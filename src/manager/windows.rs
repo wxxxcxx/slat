@@ -13,6 +13,7 @@ use objc2_core_foundation::{
     CFArray, CFBoolean, CFDictionary, CFHash, CFNumber, CFRetained, CFString, CFType, CGPoint,
     CGRect, CGSize, kCFBooleanFalse, kCFBooleanTrue,
 };
+use objc2_core_graphics::CGError;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, OnceLock, RwLock};
 use std::thread;
@@ -23,10 +24,12 @@ use tracing::{Level, debug, instrument, trace, warn};
 
 use super::skylight::{
     _AXUIElementGetWindow, _SLPSSetFrontProcessWithOptions, AXUIElementPerformAction,
-    AXUIElementSetAttributeValue, SLPSPostEventRecordTo, SLSWindowIteratorAdvance,
+    AXUIElementSetAttributeValue, SLPSPostEventRecordTo, SLSGetWindowBounds, SLSMainConnectionID,
+    SLSWindowIteratorAdvance,
 };
 use crate::config::Config;
 use crate::errors::{Error, Result};
+use crate::manager::padding::{WindowPadding, native_origin, native_size, padded_frame};
 use crate::manager::{Origin, Size, irect_from};
 use crate::platform::{Pid, ProcessSerialNumber, WinID, WindowIncarnation, macos_major_version};
 use crate::util::{AXUIAttributes, AXUIWrapper, MacResult};
@@ -156,12 +159,6 @@ fn observe_geometry_write_result(
     }
 }
 
-#[derive(Debug)]
-pub enum WindowPadding {
-    Vertical(i32),
-    Horizontal(i32),
-}
-
 #[automock]
 pub trait WindowApi: Send + Sync {
     fn default_floating(&self) -> bool;
@@ -210,8 +207,8 @@ pub trait WindowApi: Send + Sync {
     fn raise_without_focus(&self);
     fn pid(&self) -> Result<Pid>;
     fn set_padding(&mut self, padding: WindowPadding);
-    fn horizontal_padding(&self) -> i32;
-    fn vertical_padding(&self) -> i32;
+    /// The padding this window's geometry is reported in.
+    fn padding(&self) -> WindowPadding;
     fn border_radius(&self) -> Option<f64>;
 }
 
@@ -277,8 +274,7 @@ pub struct WindowOS {
     id: WinID,
     ax_element: CFRetained<AXUIWrapper>,
     frame: IRect,
-    vertical_padding: i32,
-    horizontal_padding: i32,
+    padding: WindowPadding,
     border_radius: OnceLock<Option<f64>>,
     pid: OnceLock<Result<Pid>>,
     /// The application this window belongs to, for the census label. The window's
@@ -296,6 +292,10 @@ pub struct WindowOS {
     /// `kAXTitleChangedNotification`. Missing that notification is the one
     /// way this can go stale.
     title: RwLock<Option<String>>,
+
+    /// Whether a geometry write is in flight, so a frame read taken now is a
+    /// readback rather than an observation of a settled window.
+    readback_in_flight: bool,
 }
 
 #[derive(Default)]
@@ -338,6 +338,98 @@ impl WindowEvidence {
 }
 
 impl WindowOS {
+    /// The largest single-coordinate difference between two frames, in points.
+    /// Compares each edge rather than the origin, because an AX read may report
+    /// a size change as a moved origin without the window having moved.
+    fn frame_delta(left: IRect, right: IRect) -> i32 {
+        [
+            left.min.x - right.min.x,
+            left.min.y - right.min.y,
+            left.max.x - right.max.x,
+            left.max.y - right.max.y,
+        ]
+        .into_iter()
+        .map(i32::abs)
+        .max()
+        .unwrap_or(0)
+    }
+
+    /// Whether a failed [`SLSGetWindowBounds`] answered "no window carries this
+    /// id".
+    ///
+    /// The window server stores the sentinel `(inf, inf, 0, 0)` when it fails to
+    /// find the window and leaves the rectangle untouched when it never got that
+    /// far. The sentinel is therefore the only thing separating "the window is
+    /// gone" from "the read did not happen", and the census keeps the two apart:
+    /// the first is an answer, the second is a gap in the evidence.
+    fn native_rect_was_absent(rect: CGRect) -> bool {
+        !rect.origin.x.is_finite() || !rect.origin.y.is_finite()
+    }
+
+    /// Reads this window's outer frame from the window server and counts the
+    /// outcome under `source=skylight`.
+    ///
+    /// The result is deliberately not consumed: AX stays the frame this window
+    /// reports, and this read exists to give the census a second, application
+    /// independent rate to compare it against. It answers for windows AX cannot
+    /// frame at all, so a failure here is the window server declining, not an
+    /// application being slow.
+    fn observe_native_frame(&self) -> Result<IRect> {
+        let mut rect = CGRect::default();
+        let status = unsafe { SLSGetWindowBounds(SLSMainConnectionID(), self.id, &mut rect) };
+        if status == CGError::Success {
+            super::ax_census::skylight_read(
+                &self.census_context(),
+                "SLSGetWindowBounds",
+                super::ax_census::Kind::Success,
+            );
+            return Ok(irect_from(rect));
+        }
+        let kind = if status == CGError::Failure && Self::native_rect_was_absent(rect) {
+            super::ax_census::Kind::Absent
+        } else {
+            super::ax_census::Kind::Failure
+        };
+        super::ax_census::skylight_read(&self.census_context(), "SLSGetWindowBounds", kind);
+        Err(Error::invalid_window(&format!(
+            "window server has no frame for window {} (status {})",
+            self.id, status.0
+        )))
+    }
+
+    /// Reads one AX frame attribute, counting an unusable answer against the
+    /// window-server frame read that already ran for this window.
+    fn ax_frame_attribute(
+        &self,
+        attribute: &'static str,
+        native: &Result<IRect>,
+    ) -> Result<CFRetained<AXUIWrapper>> {
+        let name = CFString::from_static_str(attribute);
+        self.ax_element
+            .get_attribute::<AXUIWrapper>(&name)
+            .inspect_err(|_| self.census_frame_comparison(native, None))
+    }
+
+    /// Counts one AX frame read against its window-server sibling, so the
+    /// summary can state how often the two sources disagree and by how much.
+    ///
+    /// `ax` is `None` when AX produced no frame. Neither outcome is a failure:
+    /// two reads that both succeeded and disagree is exactly the measurement.
+    fn census_frame_comparison(&self, native: &Result<IRect>, ax: Option<IRect>) {
+        let subject = match (ax, native) {
+            (None, _) => super::ax_census::FRAME_AX_UNAVAILABLE,
+            (Some(_), Err(_)) => super::ax_census::FRAME_NATIVE_UNAVAILABLE,
+            (Some(ax), Ok(native)) => {
+                super::ax_census::frame_delta_subject(Self::frame_delta(ax, *native))
+            }
+        };
+        super::ax_census::skylight_compare(
+            &self.census_context(),
+            subject,
+            self.readback_in_flight,
+        );
+    }
+
     /// Who this window is, for the accessibility census. The bundle id is filled
     /// in where the caller knows the application; the window number and the pid
     /// are always known here.
@@ -439,14 +531,14 @@ impl WindowOS {
             id,
             ax_element: element.clone(),
             frame: IRect::default(),
-            vertical_padding: 0,
-            horizontal_padding: 0,
+            padding: WindowPadding::NONE,
             border_radius: OnceLock::new(),
             pid: OnceLock::new(),
             app_bundle: None,
             app_reference: OnceLock::new(),
             presentation_anchor: OnceLock::new(),
             title: RwLock::new(None),
+            readback_in_flight: false,
         }
     }
 
@@ -705,10 +797,8 @@ impl WindowOS {
     }
 
     fn set_ax_position(&mut self, origin: Origin) -> Result<()> {
-        let mut point = CGPoint::new(
-            f64::from(origin.x + self.horizontal_padding),
-            f64::from(origin.y + self.vertical_padding),
-        );
+        let native = native_origin(origin, self.padding);
+        let mut point = CGPoint::new(f64::from(native.x), f64::from(native.y));
         let position_ref = unsafe {
             AXValueCreate(
                 kAXValueTypeCGPoint,
@@ -736,12 +826,8 @@ impl WindowOS {
     }
 
     fn set_ax_size(&mut self, size: Size) -> Result<()> {
-        let width_padding = 2 * self.horizontal_padding;
-        let height_padding = 2 * self.vertical_padding;
-        let mut cgsize = CGSize::new(
-            f64::from(size.x - width_padding),
-            f64::from(size.y - height_padding),
-        );
+        let native = native_size(size, self.padding);
+        let mut cgsize = CGSize::new(f64::from(native.x), f64::from(native.y));
         let size_ref = unsafe {
             AXValueCreate(
                 kAXValueTypeCGSize,
@@ -1032,8 +1118,13 @@ impl WindowApi for WindowOS {
     #[instrument(level = Level::TRACE)]
     fn reposition(&mut self, origin: Origin) -> Result<IRect> {
         let enhanced_ui_lease = self.disable_enhanced_ui();
+        // Any frame read in here is reading back a write, not observing a
+        // settled window: the census separates the two, because a disagreement
+        // between AX and the window server means something different in each.
+        self.readback_in_flight = true;
         let write_result = self.set_ax_position(origin);
         let result = self.observe_geometry_write("reposition", write_result);
+        self.readback_in_flight = false;
         Self::reenable_enhanced_ui(enhanced_ui_lease);
         result
     }
@@ -1041,6 +1132,7 @@ impl WindowApi for WindowOS {
     #[instrument(level = Level::TRACE)]
     fn resize_preserving_origin(&mut self, target: IRect) -> Result<IRect> {
         let enhanced_ui_lease = self.disable_enhanced_ui();
+        self.readback_in_flight = true;
         let write_result = self.set_ax_size(target.size());
         let mut result = self.observe_geometry_write("resize_preserving_origin", write_result);
 
@@ -1052,6 +1144,7 @@ impl WindowApi for WindowOS {
             result = self.observe_geometry_write("restore_resize_origin", write_result);
         }
 
+        self.readback_in_flight = false;
         Self::reenable_enhanced_ui(enhanced_ui_lease);
         result
     }
@@ -1060,8 +1153,10 @@ impl WindowApi for WindowOS {
     fn set_frame(&mut self, frame: IRect) -> Result<IRect> {
         let previous_frame = self.frame;
         let enhanced_ui_lease = self.disable_enhanced_ui();
+        self.readback_in_flight = true;
         let write_result = self.write_ax_frame(frame, previous_frame);
         let result = self.observe_geometry_write("set_frame", write_result);
+        self.readback_in_flight = false;
         Self::reenable_enhanced_ui(enhanced_ui_lease);
         result
     }
@@ -1077,12 +1172,13 @@ impl WindowApi for WindowOS {
     ///
     /// `Ok(())` if the frame is updated successfully, otherwise `Err(Error)`.
     fn update_frame(&mut self) -> Result<IRect> {
-        let position = self
-            .ax_element
-            .get_attribute::<AXUIWrapper>(&CFString::from_static_str(kAXPositionAttribute))?;
-        let size = self
-            .ax_element
-            .get_attribute::<AXUIWrapper>(&CFString::from_static_str(kAXSizeAttribute))?;
+        // The window-server read runs first and unconditionally: it is a local
+        // call that no application can block, so it is the one frame still
+        // available when AX has none. Its value is counted, not consumed.
+        let native = self.observe_native_frame();
+
+        let position = self.ax_frame_attribute(kAXPositionAttribute, &native)?;
+        let size = self.ax_frame_attribute(kAXSizeAttribute, &native)?;
 
         let mut frame = CGRect::default();
         let (position_ok, size_ok) = unsafe {
@@ -1099,20 +1195,18 @@ impl WindowApi for WindowOS {
             (position_ok, size_ok)
         };
         if !position_ok || !size_ok {
+            self.census_frame_comparison(&native, None);
             return Err(Error::invalid_window(&format!(
                 "unable to decode AX frame for window {} (position: {position_ok}, size: {size_ok})",
                 self.id
             )));
         }
+        let ax_frame = irect_from(frame);
+        self.census_frame_comparison(&native, Some(ax_frame));
         // if (CGRectEqualToRect(new_frame, window->frame)) {
         //     debug("%s:DEBOUNCED %s %d\n", __FUNCTION__, window->application->name, window->id);
         // }
-        self.frame = irect_from(frame);
-
-        self.frame.min.x -= self.horizontal_padding;
-        self.frame.min.y -= self.vertical_padding;
-        self.frame.max.x += self.horizontal_padding;
-        self.frame.max.y += self.vertical_padding;
+        self.frame = padded_frame(ax_frame, self.padding);
 
         Ok(self.frame)
     }
@@ -1204,18 +1298,11 @@ impl WindowApi for WindowOS {
     }
 
     fn set_padding(&mut self, padding: WindowPadding) {
-        match padding {
-            WindowPadding::Vertical(padding) => self.vertical_padding = padding,
-            WindowPadding::Horizontal(padding) => self.horizontal_padding = padding,
-        }
+        self.padding = padding;
     }
 
-    fn horizontal_padding(&self) -> i32 {
-        self.horizontal_padding
-    }
-
-    fn vertical_padding(&self) -> i32 {
-        self.vertical_padding
+    fn padding(&self) -> WindowPadding {
+        self.padding
     }
 
     // Based on:
@@ -1298,6 +1385,54 @@ mod tests {
     use std::sync::Arc;
     use std::sync::Barrier;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn only_the_sentinel_counts_as_a_window_that_is_gone() {
+        // The window server writes this rectangle when it could not find the
+        // window at all, which is what makes "absent" an answer rather than a
+        // failure. Anything else is a read that did not happen.
+        let sentinel = CGRect::new(
+            CGPoint::new(f64::INFINITY, f64::INFINITY),
+            CGSize::new(0.0, 0.0),
+        );
+        assert!(WindowOS::native_rect_was_absent(sentinel));
+        // An untouched output is not evidence that the window is gone. Casting
+        // it to integer coordinates would produce a frame instead of an error.
+        assert!(!WindowOS::native_rect_was_absent(CGRect::default()));
+        assert!(!WindowOS::native_rect_was_absent(CGRect::new(
+            CGPoint::new(-560.0, 924.0),
+            CGSize::new(600.0, 400.0),
+        )));
+        assert!(!WindowOS::native_rect_was_absent(CGRect::new(
+            CGPoint::new(0.0, 0.0),
+            CGSize::new(600.0, 400.0),
+        )));
+    }
+
+    #[test]
+    fn frame_delta_reports_the_worst_edge_not_the_origin() {
+        let base = IRect::new(100, 200, 700, 600);
+        assert_eq!(WindowOS::frame_delta(base, base), 0);
+        // One point on one edge: a rounding difference between the two sources.
+        assert_eq!(
+            WindowOS::frame_delta(base, IRect::new(100, 200, 701, 600)),
+            1
+        );
+        assert_eq!(
+            WindowOS::frame_delta(base, IRect::new(99, 200, 700, 600)),
+            1
+        );
+        // A resize moves two edges at once and must not be reported as the
+        // smaller of them.
+        assert_eq!(
+            WindowOS::frame_delta(base, IRect::new(100, 200, 800, 700)),
+            100
+        );
+        assert_eq!(
+            WindowOS::frame_delta(base, IRect::new(50, 200, 750, 600)),
+            50
+        );
+    }
 
     #[test]
     fn an_unreadable_child_list_keeps_the_window_as_its_own_control_target() {

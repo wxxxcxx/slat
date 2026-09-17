@@ -97,19 +97,26 @@ fn test_window_shuffle() {
         }, // 10
     ];
 
-    // Logical width includes padding expansion on each side.
+    // Logical width includes padding expansion on each side, and these are
+    // positions in that padded space: the width term therefore carries both
+    // paddings while the parked offset carries one of them. Reading them off a
+    // frame that had no padding is what let this expectation drift away from
+    // what the layout actually produces.
     let logical_width = TEST_WINDOW_WIDTH;
+    let horizontal_padding = TEST_WINDOW_HORIZONTAL_PADDING;
     let top_edge = TEST_MENUBAR_HEIGHT + i32::from(PADDING_TOP);
     let left_edge = i32::from(PADDING_LEFT);
     let right_edge = TEST_DISPLAY_WIDTH - i32::from(PADDING_RIGHT);
-    let offscreen_right = right_edge - i32::from(SLIVER_WIDTH) + i32::from(PADDING_RIGHT);
-    let offscreen_left =
-        left_edge - logical_width + i32::from(SLIVER_WIDTH) - i32::from(PADDING_LEFT);
+    let offscreen_right =
+        right_edge - i32::from(SLIVER_WIDTH) + i32::from(PADDING_RIGHT) - horizontal_padding;
+    let offscreen_left = left_edge - logical_width + i32::from(SLIVER_WIDTH)
+        - i32::from(PADDING_LEFT)
+        + horizontal_padding;
     let centered = (TEST_DISPLAY_WIDTH - logical_width) / 2;
 
     let mut params = WindowParams::new(".*", None);
     params.vertical_padding = Some(3);
-    params.horizontal_padding = Some(2);
+    params.horizontal_padding = Some(TEST_WINDOW_HORIZONTAL_PADDING);
     // This clipping/stacking scenario deliberately uses 400-point columns.
     params.width = Some(
         f64::from(logical_width)

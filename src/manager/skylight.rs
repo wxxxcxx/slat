@@ -2,7 +2,7 @@ use std::{ffi::c_void, os::raw::c_float, ptr::NonNull};
 
 use accessibility_sys::AXUIElementRef;
 use objc2_core_foundation::{
-    CFArray, CFDictionary, CFMutableData, CFNumber, CFString, CFType, CFUUID, CGPoint,
+    CFArray, CFDictionary, CFMutableData, CFNumber, CFString, CFType, CFUUID, CGPoint, CGRect,
 };
 use objc2_core_graphics::{CGDirectDisplayID, CGError};
 
@@ -59,7 +59,18 @@ unsafe extern "C" {
         window_count: i32,
     ) -> CGError;
 
-    /// Retrieves the bounding rectangle (`CGRect`) of a window.
+    /// Retrieves the bounding rectangle (`CGRect`) of a window straight from
+    /// the window server, without asking the owning application.
+    ///
+    /// This is the observation-side counterpart of the AX frame read: it answers
+    /// for minimised, ordered-out and off-Space windows, where reading
+    /// `AXPosition`/`AXSize` needs the application to still respond. The value
+    /// equals `kCGWindowBounds` for the same window.
+    ///
+    /// A failed call still writes `frame`: the window server stores the sentinel
+    /// `(inf, inf, 0, 0)` there. Read the returned status first, and never feed
+    /// the sentinel to a coordinate conversion. Only `kCGErrorFailure` carries
+    /// that sentinel; other statuses leave `frame` untouched.
     ///
     /// # Arguments
     ///
@@ -67,13 +78,9 @@ unsafe extern "C" {
     /// * `window_id` - The `WinID` of the window.
     /// * `frame` - A mutable reference to a `CGRect` where the window bounds will be stored.
     ///
-    /// # Returns
-    ///
-    /// A `CGError` indicating success or failure.
-    ///
     /// # Original signature
     /// extern `CGError` SLSGetWindowBounds(int cid, `uint32_t` wid, `CGRect` *frame);
-    // pub fn SLSGetWindowBounds(cid: ConnID, window_id: WinID, frame: &mut CGRect) -> CGError;
+    pub fn SLSGetWindowBounds(cid: ConnID, window_id: WinID, frame: &mut CGRect) -> CGError;
 
     /// Moves a window to a new position at the compositor level (no IPC to the app).
     ///

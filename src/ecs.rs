@@ -986,18 +986,19 @@ impl WindowProperties {
         self.params.iter().find_map(|props| props.width)
     }
 
-    pub fn vertical_padding(&self) -> i32 {
-        self.params
-            .iter()
-            .find_map(|props| props.vertical_padding)
-            .unwrap_or(0)
-    }
-
-    pub fn horizontal_padding(&self) -> i32 {
-        self.params
-            .iter()
-            .find_map(|props| props.horizontal_padding)
-            .unwrap_or(0)
+    /// The padding the matched rules give this window, as one pair: the two
+    /// axes are always applied together, so they cannot drift apart.
+    pub fn padding(&self) -> crate::manager::WindowPadding {
+        crate::manager::WindowPadding::new(
+            self.params
+                .iter()
+                .find_map(|props| props.horizontal_padding)
+                .unwrap_or(0),
+            self.params
+                .iter()
+                .find_map(|props| props.vertical_padding)
+                .unwrap_or(0),
+        )
     }
 }
 

@@ -11,6 +11,11 @@
 //! unchanged, and failures are only counted and summarised. The summary is one
 //! `INFO` line per key every [`SUMMARY_INTERVAL`], so a normal foreground run
 //! captures it without `RUST_LOG=debug`.
+//!
+//! The private window-server reads are counted here too, under
+//! `source=skylight`, so the two observation sources can be compared by rate
+//! instead of by argument: one row counts each source's own outcome, and a
+//! `compare` row counts how far the two frames were apart for the same window.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -33,6 +38,7 @@ const SUMMARY_ROWS: usize = 500;
 pub(crate) enum Source {
     Ax,
     Cg,
+    Skylight,
 }
 
 impl Source {
@@ -40,6 +46,7 @@ impl Source {
         match self {
             Self::Ax => "ax",
             Self::Cg => "cg",
+            Self::Skylight => "skylight",
         }
     }
 }
@@ -61,6 +68,11 @@ pub(crate) enum Kind {
     NotPermitted,
     /// The request itself was malformed.
     IllegalArgument,
+    /// The window server answered that no window carries this id. That is a
+    /// window which is gone, not a read that failed: the private window list can
+    /// say this outright, where a CoreGraphics snapshot can only omit the window
+    /// and leave the caller to infer it.
+    Absent,
     /// The target process does not implement the accessibility API.
     NotImplemented,
     /// A failure the API did not otherwise classify.
@@ -102,6 +114,7 @@ impl Kind {
             Self::Invalidated => "invalidated",
             Self::NotPermitted => "not_permitted",
             Self::IllegalArgument => "illegal_argument",
+            Self::Absent => "absent",
             Self::NotImplemented => "not_implemented",
             Self::Failure => "failure",
             Self::Malformed => "malformed",
@@ -331,6 +344,63 @@ pub(crate) fn ax_observer<T>(
     result
 }
 
+/// Records the outcome of a private window-server read.
+///
+/// This is not an AX call: the window server answers it directly, so an
+/// application cannot make it fail by being busy or by not implementing
+/// accessibility, and [`Kind::Absent`] here means the window is gone.
+pub(crate) fn skylight_read(context: &Context, subject: &str, kind: Kind) {
+    record(Source::Skylight, "read", subject, kind, context);
+}
+
+/// The AX frame and the window-server frame were identical.
+pub(crate) const FRAME_DELTA_0: &str = "frame_delta_0";
+/// The two frames differed on one point.
+pub(crate) const FRAME_DELTA_1: &str = "frame_delta_1";
+/// The two frames differed by two to eight points.
+pub(crate) const FRAME_DELTA_2_8: &str = "frame_delta_2_8";
+/// The two frames differed by more than eight points.
+pub(crate) const FRAME_DELTA_OVER_8: &str = "frame_delta_over_8";
+/// AX had no frame to compare. Its read failed while the window server's
+/// succeeded, which is the case a private observation source exists for.
+pub(crate) const FRAME_AX_UNAVAILABLE: &str = "frame_ax_unavailable";
+/// The window server had no frame to compare, so the rows above cannot say
+/// whether the two sources would have agreed.
+pub(crate) const FRAME_NATIVE_UNAVAILABLE: &str = "frame_native_unavailable";
+
+/// Which bucket one comparison of the two frame sources belongs to, by the
+/// largest single-coordinate difference in points.
+///
+/// The bucket is the subject rather than a [`Kind`] because two reads that both
+/// succeeded and disagree are not a failure: how often that happens, and by how
+/// much, is the fact worth counting.
+pub(crate) fn frame_delta_subject(max_delta: i32) -> &'static str {
+    match max_delta {
+        0 => FRAME_DELTA_0,
+        1 => FRAME_DELTA_1,
+        2..=8 => FRAME_DELTA_2_8,
+        _ => FRAME_DELTA_OVER_8,
+    }
+}
+
+/// Counts one comparison between the two frame sources for a single window.
+///
+/// Counted as a success: the comparison itself always succeeds, and the subject
+/// says which situation it found. `readback` separates the two cases the census
+/// has to keep apart — a read taken while a geometry write is in flight, and a
+/// read of a window nobody is touching. A disagreement means something
+/// different in each: mid-flight it is the compositor and the application
+/// applying the same write at different moments; at rest it is the two sources
+/// genuinely disagreeing.
+pub(crate) fn skylight_compare(context: &Context, subject: &str, readback: bool) {
+    let operation = if readback {
+        "compare_readback"
+    } else {
+        "compare"
+    };
+    record(Source::Skylight, operation, subject, Kind::Success, context);
+}
+
 /// Records a CoreGraphics outcome that is not an error: a missing field, an
 /// empty window list, an unreadable value.
 pub(crate) fn cg(subject: &str, kind: Kind, context: &Context) {
@@ -407,6 +477,60 @@ mod tests {
             }
             .label(),
             "com.example.app|7|42"
+        );
+    }
+
+    #[test]
+    fn frame_comparisons_land_in_distinct_buckets() {
+        assert_eq!(frame_delta_subject(0), FRAME_DELTA_0);
+        assert_eq!(frame_delta_subject(1), FRAME_DELTA_1);
+        assert_eq!(frame_delta_subject(2), FRAME_DELTA_2_8);
+        assert_eq!(frame_delta_subject(8), FRAME_DELTA_2_8);
+        assert_eq!(frame_delta_subject(9), FRAME_DELTA_OVER_8);
+        // A large disagreement cannot fall back into "agreed".
+        assert_eq!(frame_delta_subject(i32::MAX), FRAME_DELTA_OVER_8);
+        assert_ne!(FRAME_AX_UNAVAILABLE, FRAME_NATIVE_UNAVAILABLE);
+    }
+
+    #[test]
+    fn a_private_read_is_counted_under_its_own_source() {
+        // The whole point of the private reads is the rate beside the AX rate,
+        // so the source has to survive into the key and the kind into the count.
+        let context = Context {
+            window: Some(41),
+            pid: Some(9),
+            bundle_id: Some("com.example.app"),
+        };
+        skylight_read(&context, "SLSGetWindowBounds", Kind::Absent);
+        skylight_read(&context, "SLSGetWindowBounds", Kind::Success);
+        skylight_compare(&context, FRAME_DELTA_2_8, false);
+        skylight_compare(&context, FRAME_DELTA_2_8, true);
+
+        let tallies = census().lock().expect("census").tallies.clone();
+        let read = tallies
+            .iter()
+            .find(|(key, _)| key.starts_with("source=skylight operation=read"))
+            .map(|(_, tally)| tally)
+            .expect("a skylight read row");
+        assert_eq!(read.success, 1);
+        assert_eq!(read.kinds.get("absent").copied(), Some(1));
+        assert!(
+            tallies.iter().any(
+                |(key, tally)| key.starts_with("source=skylight operation=compare")
+                    && !key.contains("compare_readback")
+                    && key.contains(FRAME_DELTA_2_8)
+                    && tally.success == 1
+            ),
+            "{tallies:?}"
+        );
+        // A readback and a settled observation are different measurements and
+        // must not be summed into one rate.
+        assert!(
+            tallies.iter().any(|(key, tally)| key
+                .starts_with("source=skylight operation=compare_readback")
+                && key.contains(FRAME_DELTA_2_8)
+                && tally.success == 1),
+            "{tallies:?}"
         );
     }
 

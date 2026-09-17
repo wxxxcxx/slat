@@ -41,6 +41,7 @@ use crate::ecs::{
 };
 use crate::events::{Event, FocusSource, InputEvent};
 use crate::manager::discovery::{DiscoveryOwner, WindowDiscovery};
+use crate::manager::padding::native_frame;
 use crate::manager::{Application, Display, Process, Window, WindowManager, WindowOS};
 use crate::overlay::{FlashMessageManager, OverlayManager, SpaceOverlayTarget};
 use crate::platform::{PlatformCallbacks, WinID, WindowIncarnation, WorkspaceId};
@@ -1286,17 +1287,12 @@ fn resolve_overlay_target(
         return Ok(None);
     }
 
-    let h_pad = window.horizontal_padding();
-    let v_pad = window.vertical_padding();
+    // The overlay is a native surface: convert out of the padded space the
+    // layout speaks instead of repeating the arithmetic here.
+    let native = native_frame(frame, window.padding());
     let frame = NSRect::new(
-        NSPoint::new(
-            f64::from(frame.min.x + h_pad),
-            f64::from(frame.min.y + v_pad),
-        ),
-        NSSize::new(
-            f64::from(frame.width() - 2 * h_pad),
-            f64::from(frame.height() - 2 * v_pad),
-        ),
+        NSPoint::new(f64::from(native.min.x), f64::from(native.min.y)),
+        NSSize::new(f64::from(native.width()), f64::from(native.height())),
     );
     Ok(Some((frame, entity)))
 }

@@ -9,6 +9,7 @@ use stdext::prelude::RwLockExt;
 use crate::errors::Error;
 use crate::events::{DestroySource, Event};
 use crate::manager::app::MockApplicationApi;
+use crate::manager::padding::{native_frame, native_origin, padded_frame};
 use crate::manager::{
     Application, Display, DisplayObservation, MockProcessApi, MockWindowApi, MockWindowManagerApi,
     Origin, Size, Window, WindowPadding, origin_from, origin_to,
@@ -50,8 +51,7 @@ pub(crate) struct MockWindowData {
     pub(crate) movable: bool,
     pub(crate) capabilities_available: bool,
     pub(crate) border_radius: Option<f64>,
-    pub(crate) horizontal_padding: i32,
-    pub(crate) vertical_padding: i32,
+    pub(crate) padding: WindowPadding,
     pub(crate) child_role: bool,
     pub(crate) default_floating: bool,
 }
@@ -77,8 +77,7 @@ impl Default for MockWindowData {
             movable: true,
             capabilities_available: true,
             border_radius: None,
-            horizontal_padding: 0,
-            vertical_padding: 0,
+            padding: WindowPadding::NONE,
             child_role: false,
             default_floating: false,
         }
@@ -99,10 +98,13 @@ struct MockDisplayData {
 struct MockStateInner {
     apps: HashMap<Pid, MockAppData>,
     windows: HashMap<WinID, MockWindowData>,
-    /// Last frame observed through the mocked AX handle. `windows[*].frame`
-    /// is the `WindowServer` truth; keeping the two separate lets tests model a
-    /// lost move/resize notification and a stale optimistic cache.
-    cached_frames: HashMap<WinID, IRect>,
+    /// What a reader still sees after `WindowServer` changed a window without
+    /// telling Spool, in the padded space `WindowApi` speaks. `windows[*].frame`
+    /// is the native truth; this override exists only for a change nobody has
+    /// read yet, and any read or write clears it. Every frame the mock reports
+    /// is derived through [`padded_frame`], so it cannot quietly disagree with
+    /// the backend it stands in for about what a frame means.
+    unread_reports: HashMap<WinID, IRect>,
     displays: HashMap<u32, MockDisplayData>,
     display_observation_count: usize,
     workspace_membership_query_count: usize,
@@ -170,6 +172,30 @@ struct MockStateInner {
     next_window_incarnation: crate::platform::WindowIncarnation,
 }
 
+/// The frame the mocked handle answers for `id`, in the padded space `WindowApi`
+/// speaks: a value a change left behind that nobody has read yet, otherwise the
+/// padded view of the native truth. Padding is applied here and nowhere else, so
+/// changing it cannot leave a stale answer behind.
+fn reported_mock_frame(inner: &MockStateInner, id: WinID) -> Option<IRect> {
+    if let Some(unread) = inner.unread_reports.get(&id) {
+        return Some(*unread);
+    }
+    inner
+        .windows
+        .get(&id)
+        .map(|window| padded_frame(window.frame, window.padding))
+}
+
+/// Stores a frame a caller asked for in the padded space and answers with what
+/// the mock now holds. Every `set_*` path goes through here, so the mock cannot
+/// model a different geometry contract than the backend it stands in for.
+fn write_mock_frame(inner: &mut MockStateInner, id: WinID, padded: IRect) -> Option<IRect> {
+    inner.unread_reports.remove(&id);
+    let window = inner.windows.get_mut(&id)?;
+    window.frame = native_frame(padded, window.padding);
+    Some(padded_frame(window.frame, window.padding))
+}
+
 fn application_inventory_omits(inner: &MockStateInner, pid: Pid, window_id: WinID) -> bool {
     inner
         .omitted_application_inventory_windows
@@ -191,7 +217,7 @@ impl MockState {
             inner: Arc::new(RwLock::new(MockStateInner {
                 apps: HashMap::new(),
                 windows: HashMap::new(),
-                cached_frames: HashMap::new(),
+                unread_reports: HashMap::new(),
                 displays: HashMap::new(),
                 display_observation_count: 0,
                 workspace_membership_query_count: 0,
@@ -359,7 +385,6 @@ impl MockState {
                 ..default()
             },
         );
-        inner.cached_frames.insert(id, frame);
         drop(inner);
         self.create_window(id)
     }
@@ -590,9 +615,18 @@ impl MockState {
         }
     }
 
-    /// Changes the `WindowServer` frame without sending an AX notification.
+    /// Changes the `WindowServer` frame without sending an AX notification, so
+    /// whatever a reader saw before is what it keeps seeing until it reads.
     pub fn os_set_window_frame_silently(&self, id: WinID, frame: IRect) {
-        self.update_window(id, |window| window.frame = frame);
+        let mut inner = self.inner.force_write();
+        if !inner.unread_reports.contains_key(&id)
+            && let Some(previous) = reported_mock_frame(&inner, id)
+        {
+            inner.unread_reports.insert(id, previous);
+        }
+        if let Some(window) = inner.windows.get_mut(&id) {
+            window.frame = frame;
+        }
     }
 
     pub fn actual_window_frame(&self, id: WinID) -> Option<IRect> {
@@ -603,8 +637,11 @@ impl MockState {
             .map(|window| window.frame)
     }
 
+    /// What the mocked AX handle answers, in the padded space. The native truth
+    /// is [`Self::actual_window_frame`]; the two differ only while a change has
+    /// gone unread.
     pub fn cached_window_frame(&self, id: WinID) -> Option<IRect> {
-        self.inner.force_read().cached_frames.get(&id).copied()
+        reported_mock_frame(&self.inner.force_read(), id)
     }
 
     pub fn set_window_server_inventory_available(&self, available: bool) {
@@ -1100,29 +1137,22 @@ impl MockState {
         });
 
         let s = self.clone();
-        mw.expect_frame().returning(move || {
-            s.inner
-                .force_read()
-                .cached_frames
-                .get(&id)
-                .copied()
-                .unwrap_or_default()
-        });
+        mw.expect_frame()
+            .returning(move || reported_mock_frame(&s.inner.force_read(), id).unwrap_or_default());
 
         let s_move = self.clone();
         mw.expect_reposition().returning(move |origin| {
             let mut inner = s_move.inner.force_write();
             *inner.position_write_attempts.entry(id).or_default() += 1;
-            let frame = if let Some(w) = inner.windows.get_mut(&id) {
-                let size = w.frame.size();
-                w.frame.min = origin;
-                w.frame.max = origin + size;
-                w.frame
-            } else {
+            let Some(w) = inner.windows.get_mut(&id) else {
                 return Err(Error::InvalidWindow);
             };
-            inner.cached_frames.insert(id, frame);
-            Ok(frame)
+            let native_min = native_origin(origin, w.padding);
+            let size = w.frame.size();
+            w.frame = IRect::from_corners(native_min, native_min + size);
+            let padded = padded_frame(w.frame, w.padding);
+            inner.unread_reports.remove(&id);
+            Ok(padded)
         });
 
         let s_resize = self.clone();
@@ -1131,24 +1161,18 @@ impl MockState {
                 let mut inner = s_resize.inner.force_write();
                 *inner.resize_write_attempts.entry(id).or_default() += 1;
                 if inner.constrained_frame_writes.contains(&id) {
-                    return inner
-                        .windows
-                        .get(&id)
-                        .map(|window| window.frame)
-                        .ok_or(Error::InvalidWindow);
+                    return reported_mock_frame(&inner, id).ok_or(Error::InvalidWindow);
                 }
-                let Some(window) = inner.windows.get_mut(&id) else {
+                let Some(observed) = write_mock_frame(&mut inner, id, frame) else {
                     return Err(Error::InvalidWindow);
                 };
-                window.frame = frame;
                 if let Some(remaining) = inner.frame_write_readback_failures.get_mut(&id)
                     && *remaining > 0
                 {
                     *remaining -= 1;
                     return Err(Error::Generic("mock AX frame readback failure".to_string()));
                 }
-                inner.cached_frames.insert(id, frame);
-                Ok(frame)
+                Ok(observed)
             });
 
         let s = self.clone();
@@ -1165,31 +1189,25 @@ impl MockState {
                 let Some(window) = inner.windows.get_mut(&id) else {
                     return Err(Error::InvalidWindow);
                 };
+                // The OS applies only part of the request.
                 window.frame =
                     IRect::from_corners(window.frame.min + IVec2::X, window.frame.max + IVec2::X);
-                let observed = window.frame;
-                inner.cached_frames.insert(id, observed);
-                return Ok(observed);
+                inner.unread_reports.remove(&id);
+                return reported_mock_frame(&inner, id).ok_or(Error::InvalidWindow);
             }
             if inner.constrained_frame_writes.contains(&id) {
-                return inner
-                    .windows
-                    .get(&id)
-                    .map(|window| window.frame)
-                    .ok_or(Error::InvalidWindow);
+                return reported_mock_frame(&inner, id).ok_or(Error::InvalidWindow);
             }
-            let Some(window) = inner.windows.get_mut(&id) else {
+            let Some(observed) = write_mock_frame(&mut inner, id, frame) else {
                 return Err(Error::InvalidWindow);
             };
-            window.frame = frame;
             if let Some(remaining) = inner.frame_write_readback_failures.get_mut(&id)
                 && *remaining > 0
             {
                 *remaining -= 1;
                 return Err(Error::Generic("mock AX frame readback failure".to_string()));
             }
-            inner.cached_frames.insert(id, frame);
-            Ok(frame)
+            Ok(observed)
         });
 
         let s = self.clone();
@@ -1235,17 +1253,13 @@ impl MockState {
                 *remaining -= 1;
                 return Err(Error::Generic("mock AX frame update failure".to_string()));
             }
-            if let Some(frame) = inner.windows.get(&id).map(|window| window.frame) {
-                inner.cached_frames.insert(id, frame);
-                Ok(frame)
-            } else if inner.stale_window_ids.contains_key(&id)
-                || inner.stale_ax_handles.contains(&id)
-            {
-                inner
-                    .cached_frames
-                    .get(&id)
-                    .copied()
-                    .ok_or(Error::InvalidWindow)
+            // A read is what makes an unread change visible.
+            inner.unread_reports.remove(&id);
+            let known = inner.windows.contains_key(&id)
+                || inner.stale_window_ids.contains_key(&id)
+                || inner.stale_ax_handles.contains(&id);
+            if known {
+                reported_mock_frame(&inner, id).ok_or(Error::InvalidWindow)
             } else {
                 Err(Error::InvalidWindow)
             }
@@ -1285,22 +1299,12 @@ impl MockState {
         });
 
         let s = self.clone();
-        mw.expect_horizontal_padding().returning(move || {
+        mw.expect_padding().returning(move || {
             s.inner
                 .force_read()
                 .windows
                 .get(&id)
-                .map(|w| w.horizontal_padding)
-                .unwrap_or_default()
-        });
-
-        let s = self.clone();
-        mw.expect_vertical_padding().returning(move || {
-            s.inner
-                .force_read()
-                .windows
-                .get(&id)
-                .map(|w| w.vertical_padding)
+                .map(|w| w.padding)
                 .unwrap_or_default()
         });
 
@@ -1350,13 +1354,12 @@ impl MockState {
         let s = self.clone();
         mw.expect_set_padding().returning(move |padding| {
             let mut inner = s.inner.force_write();
-            match padding {
-                WindowPadding::Horizontal(value) => {
-                    inner.applied_horizontal_padding.insert(id, value);
-                }
-                WindowPadding::Vertical(value) => {
-                    inner.applied_vertical_padding.insert(id, value);
-                }
+            inner
+                .applied_horizontal_padding
+                .insert(id, padding.horizontal);
+            inner.applied_vertical_padding.insert(id, padding.vertical);
+            if let Some(window) = inner.windows.get_mut(&id) {
+                window.padding = padding;
             }
         });
 

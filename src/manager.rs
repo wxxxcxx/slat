@@ -41,6 +41,7 @@ use crate::util::{AXUIWrapper, MacResult, create_array, round_px};
 use app::ApplicationOS;
 pub use app::{Application, ApplicationApi};
 pub use display::{Display, DisplayObservation};
+pub use padding::WindowPadding;
 pub use process::{Process, ProcessApi};
 pub use skylight::AXUIElementCopyAttributeValue;
 use skylight::{
@@ -52,7 +53,7 @@ use skylight::{
     SLSWindowIteratorGetAttributes, SLSWindowIteratorGetParentID, SLSWindowIteratorGetTags,
     SLSWindowIteratorGetWindowID, SLSWindowQueryResultCopyWindows, SLSWindowQueryWindows,
 };
-pub use windows::{Window, WindowApi, WindowOS, WindowPadding, ax_window_id};
+pub use windows::{Window, WindowApi, WindowOS, ax_window_id};
 
 #[cfg(test)]
 pub use process::MockProcessApi;
@@ -64,6 +65,7 @@ pub(crate) mod ax_census;
 pub(crate) mod discovery;
 mod display;
 pub(crate) mod inspection;
+pub mod padding;
 mod process;
 mod skylight;
 mod windows;
@@ -268,8 +270,14 @@ pub fn size_from(size: CGSize) -> Size {
 }
 
 pub fn irect_from(rect: CGRect) -> IRect {
-    let mid = rect.mid();
-    IRect::from_center_size(origin_from(mid), size_from(rect.size))
+    // Round the origin and the size independently and rebuild the far corner
+    // from them, so the rectangle keeps the size the platform reported — odd
+    // sizes included. Converting through the centre and a truncated half-size
+    // instead loses a point on an odd axis and shifts its origin by one, and the
+    // frame that comes out of here is what the next geometry commit writes back,
+    // so that missing point used to move the window one point per commit.
+    let min = origin_from(rect.origin);
+    IRect::from_corners(min, min + size_from(rect.size))
 }
 
 /// Defines the interface for a window manager, abstracting OS-specific operations.

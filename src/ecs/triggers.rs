@@ -34,6 +34,7 @@ use crate::ecs::{
     WindowProperties,
 };
 use crate::events::{DestroySource, Event, FocusObservation, FocusSource};
+use crate::manager::padding::native_frame;
 use crate::manager::{
     Application, Display, Origin, Process, Size, Window, WindowManager, WindowPadding,
 };
@@ -1515,12 +1516,8 @@ fn replacement_source(
                 .as_ref()
                 .is_some_and(|ids| ids.contains(&id) && !ids.contains(&previous.id()))
             && {
-                let padding = bevy::math::IVec2::new(
-                    previous.horizontal_padding(),
-                    previous.vertical_padding(),
-                );
-                let observed = previous.frame();
-                IRect::from_corners(observed.min + padding, observed.max - padding) == frame
+                // The candidate reports a padded frame; compare like with like.
+                native_frame(previous.frame(), previous.padding()) == frame
             }
     });
     let (entity, _, _) = matches.next()?;
@@ -1539,10 +1536,7 @@ fn adopt_window_representation(
         return Some(candidate);
     };
     let id = candidate.id();
-    let horizontal = previous.horizontal_padding();
-    let vertical = previous.vertical_padding();
-    candidate.set_padding(crate::manager::WindowPadding::Horizontal(horizontal));
-    candidate.set_padding(crate::manager::WindowPadding::Vertical(vertical));
+    candidate.set_padding(previous.padding());
     let _ = candidate.represented_window_id();
     let Ok(frame) = candidate.update_frame() else {
         return Some(candidate);
@@ -1990,10 +1984,11 @@ pub(super) fn apply_window_defaults(
             }
             continue;
         }
-        let vpadding = properties.vertical_padding();
-        let hpadding = properties.horizontal_padding();
-        window.set_padding(WindowPadding::Vertical(vpadding.clamp(0, 50)));
-        window.set_padding(WindowPadding::Horizontal(hpadding.clamp(0, 50)));
+        let padding = properties.padding();
+        window.set_padding(WindowPadding::new(
+            padding.horizontal.clamp(0, 50),
+            padding.vertical.clamp(0, 50),
+        ));
         let Ok(frame) = window.update_frame() else {
             invalidate_default_frame(entity, &mut commands);
             continue;

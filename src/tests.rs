@@ -43,6 +43,10 @@ pub(crate) const EXT_DISPLAY_HEIGHT: i32 = 1200;
 pub(crate) const TEST_MENUBAR_HEIGHT: i32 = 20;
 pub(crate) const TEST_WINDOW_WIDTH: i32 = 400;
 pub(crate) const TEST_WINDOW_HEIGHT: i32 = 1000;
+/// Padding the harness gives a window whose rules ask for the default gap. The
+/// window's reported frame is the native one grown by this on every edge, so
+/// tests that build window geometry by hand need it to state what they mean.
+pub(crate) const TEST_WINDOW_HORIZONTAL_PADDING: i32 = 2;
 
 #[allow(unused_imports)]
 use crate::events::Event;

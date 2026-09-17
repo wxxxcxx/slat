@@ -2120,7 +2120,7 @@ fn position_layout_windows(
             bounds.0,
             projection,
             viewport,
-            window.horizontal_padding(),
+            window.padding().horizontal,
             &config,
         ) else {
             continue;
@@ -2605,7 +2605,7 @@ mod tests {
             .insert(LayoutPosition(Origin::new(i32::MAX - 400, 0)));
         let config = world.resource::<Config>();
         let expected_x = 1024 - config.sliver_width() + config.edge_padding().1
-            - world.get::<Window>(entity).unwrap().horizontal_padding();
+            - world.get::<Window>(entity).unwrap().padding().horizontal;
         world.run_system_once(position_layout_windows).unwrap();
         let frame = world.get::<DesiredWindowFrame>(entity).unwrap().0;
         assert_eq!(frame.min.x, expected_x);

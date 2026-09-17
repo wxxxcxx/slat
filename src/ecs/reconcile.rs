@@ -28,9 +28,7 @@ use crate::ecs::{
 };
 use crate::errors::Error;
 use crate::events::{Event, FocusSource, ReconcileScope};
-use crate::manager::{
-    Application, Window, WindowManager, WindowPadding, app::ApplicationWindowInventory,
-};
+use crate::manager::{Application, Window, WindowManager, app::ApplicationWindowInventory};
 use crate::platform::{Pid, WinID, WindowIncarnation};
 
 const CONFIRMATION_DELAY: Duration = Duration::from_millis(250);
@@ -1365,8 +1363,7 @@ fn refresh_window_representations(
             continue;
         }
         let candidate = &mut inventory.candidates[index];
-        candidate.set_padding(WindowPadding::Horizontal(previous.horizontal_padding()));
-        candidate.set_padding(WindowPadding::Vertical(previous.vertical_padding()));
+        candidate.set_padding(previous.padding());
         let Ok(frame) = candidate.update_frame() else {
             continue;
         };

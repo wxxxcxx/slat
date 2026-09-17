@@ -21,8 +21,11 @@ Accessibility 是**同步的跨进程协议**，由每个应用自己实现：�
 | AX | write | `AXPosition`/`AXSize`（真实的移动与缩放） |
 | AX | observe | 应用级 AX 观察者注册 |
 | CG | read | `CGWindowListCopyWindowInfo`（含缺字段 `kCGWindowLayer`/`kCGWindowAlpha`） |
+| SkyLight | read | `SLSGetWindowBounds`（每窗口一次；与 `AXPosition`/`AXSize` 读并行采样，结果不参与几何决策） |
+| SkyLight | compare | 稳态对账：AX frame 与窗口服务器 frame 在**没有写入飞行**时的差异，`frame_delta_0`/`_1`/`_2_8`/`_over_8`，或 `frame_ax_unavailable`/`frame_native_unavailable` |
+| SkyLight | compare_readback | 同一次对账，但读发生在**几何写入飞行中**（写后回读）。与上一条分开计数：两者都在时，混在一起算出的差异率没有意义 |
 
-**尚未接入**（已知缺口，采集时按"未覆盖"看待）：`_AXUIElementGetWindow`、窗口级观察者注册/移除、`AXFocusedWindow`/`AXFocusedUIElement`、`AXMain`/`AXMinimized`、`AXRaise`/perform action、应用创建（`AXUIElementCreateApplication`）与 `AXObserverCreate`、SkyLight 私有查询。这些会在访问层切片里并入同一个漏斗。
+**尚未接入**（已知缺口，采集时按"未覆盖"看待）：`_AXUIElementGetWindow`、窗口级观察者注册/移除、`AXFocusedWindow`/`AXFocusedUIElement`、`AXMain`/`AXMinimized`、`AXRaise`/perform action、应用创建（`AXUIElementCreateApplication`）与 `AXObserverCreate`。这些会在访问层切片里并入同一个漏斗。SkyLight 侧目前只有 `SLSGetWindowBounds` 一个读点；约束包、level/alpha、Space membership 等其余私有读尚未接入（见 [sip-on-private-api-2026-09-17.md](sip-on-private-api-2026-09-17.md) §8）。
 
 判读方式：每行是 `ax_census source=… operation=… subject=… app=… success=N failures=M <kind>=…`，按失败数降序。关心的量：
 
@@ -30,6 +33,8 @@ Accessibility 是**同步的跨进程协议**，由每个应用自己实现：�
 2. **`no_value` 与 `unsupported` 的比例**：这两类是"合法缺失"，占比高说明属性本身可缺（例如面板没有关闭按钮），**不是**不稳定。
 3. **`invalidated` 的分布**：元素寿命问题的规模（对应 27 号票的 incarnation 议题）。
 4. **写操作的失败率**：`AXPosition`/`AXSize` 的 `unsupported`/`illegal_argument` 比例，决定"写成功≠做到"到底有多常见。
+5. **两个 frame 源的差异分布**，且必须把 `operation=compare`（稳态）与 `operation=compare_readback`（写后回读）**分开看**：`frame_delta_over_8` 在稳态里的占比决定私有读能不能当几何事实源；`frame_ax_unavailable` 的占比是"AX 答不出来而窗口服务器答得出来"的实际规模，也就是私有观察源真正值多少。两行都计 `success`，因为两条读都成功而互不相同不是失败——这是被测量的现象本身。2026-09-17 的一次采样已经说明为什么不能合并：稳态 0.7–3.0% 不一致，写后回读 100% 不一致，合并后得到一个没有含义的 17%。
+6. **`absent` 的分布**（`source=skylight operation=read subject=SLSGetWindowBounds`）：这是**窗口真的没了**，与 AX 的 `invalidated`（元素句柄失效）是不同的两类事实，不要合并统计。
 
 ## 初步观察（非普查数据，2026-09-17 当天）
 
