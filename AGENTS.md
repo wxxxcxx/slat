@@ -11,6 +11,10 @@ is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). When a skill refers to root-
 `docs/research/`, reviews in `docs/reviews/`, and decisions in `docs/adr/`.
 Only the repository entry point (`README.md`), agent instructions (`AGENTS.md`),
 license, and tool-owned skill files stay outside `docs/`.
+The two mermaid decision-path diagrams (whether a window is managed at all, and
+tile-versus-float) live in `docs/WINDOW_POLICY.md`, next to the contract they
+draw; a change to those rules or their order updates the matching diagram in the
+same change.
 
 ## 1. Bevy ECS Architecture & Patterns
 

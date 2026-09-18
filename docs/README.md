@@ -4,7 +4,8 @@
 
 - [Development loop](DEVELOPMENT.md)
 - [Configuration](CONFIGURATION.md)
-- [Window admission and layout policy](WINDOW_POLICY.md)
+- [Window admission and layout policy](WINDOW_POLICY.md)（含两张判定路径图）
+- [Window admission rule set: synthesis from measurements](research/window-admission-rule-set-2026-09-18.md)（规则待定）
 - [Lua scripting](SCRIPTING.md)
 - [Query and subscribe format](QUERY_AND_SUBSCRIBE_FORMAT.md)
 - [Logs and diagnostic information plan](LOGGING.md)

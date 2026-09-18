@@ -945,8 +945,29 @@ impl WindowProperties {
         if self.pending {
             crate::window_policy::LayoutDecision::Defer
         } else {
-            window.layout_decision(self.floating())
+            window.layout_decision(self.placement_preference())
         }
+    }
+
+    /// What the spawn path may act on itself: the admission default, unless a
+    /// rule asked for tiling. A *stated* float stays with the defaults
+    /// transaction, which owns rule placement until it completes.
+    pub fn spawn_preference(&self, window: &Window) -> Option<bool> {
+        match self.params.iter().find_map(|props| props.floating) {
+            Some(false) => Some(false),
+            _ => window.default_floating().then_some(true),
+        }
+    }
+
+    /// The placement preference the layout decision receives: `Some` only when
+    /// somebody stated one — a rule, or the default the admission decision
+    /// handed over. `None` lets the chrome-less preference apply (see
+    /// [`crate::window_policy::layout`]).
+    pub fn placement_preference(&self) -> Option<bool> {
+        self.params
+            .iter()
+            .find_map(|props| props.floating)
+            .or_else(|| self.default_floating.then_some(true))
     }
 
     pub fn floating(&self) -> bool {

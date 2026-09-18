@@ -31,11 +31,46 @@ Floating Window 仍是 Tracked Window，参与现有查询和聚焦流程，不�
 ## 准入契约
 
 1. AX 必须给出有效窗口 ID。物理 surface 本身不自动产生可控制窗口。
-2. `track=false` 排除匹配窗口。`track=true` 可放行非标准 subrole，但不能放行非 `AXWindow` 元素或已确认附属于另一个窗口的条目。
-3. 默认接收 `AXWindow` 下的 `AXStandardWindow`、`AXFloatingWindow`、`AXDialog`、`AXSystemDialog`，**并且**要求窗口样证据：关闭或最小化按钮至少存在一个，或 AXPosition 与 AXSize 都明确可写（无边框但可移动可缩放的窗口）。独立 dialog 不再仅因 subrole 被排除，也不因此在核心里默认 float。
+2. `track=false` 排除匹配窗口。`track=true` 可放行非标准 subrole、以及 role 与窗口不符的元素，但不能放行已知非窗口角色（菜单、菜单项、sheet、drawer、按钮、滚动区）或已确认附属于另一个窗口的条目。
+3. 默认接收 `AXStandardWindow`、`AXFloatingWindow`、`AXDialog`、`AXSystemDialog` 四个 subrole，**并且**要求窗口样证据：关闭或最小化按钮至少存在一个，或 AXPosition 与 AXSize 都明确可写（无边框但可移动可缩放的窗口）。独立 dialog 不再仅因 subrole 被排除，也不因此在核心里默认 float。
 3.1. **subrole 单独不构成窗口**（2026-09-17）。macOS 自己的面板也会回答这四个 subrole 之一：控制中心的面板（`com.apple.controlcenter`，CG 层 22，656×967）就是如此，它没有关闭/最小化按钮、也不可移动不可缩放，却被旧判定直接 `Track` 并当成一个浮动窗口管理。现在窗口样证据对**所有** subrole 路径生效：明确缺失 → 排除；读取失败 → 暂缓（失败不等于没有）。显式 `track=true` 仍然单独决定。标题**不作为**证据——控制中心的面板本身就有标题。
 4. 已确认 AXParent role 为 `AXWindow`、`AXSheet`、`AXDrawer` 时，不另建独立跟踪项。父属性不可用不等于已证明是子窗口：以 AX 窗口列表为基础，不把缺失父属性作为全局否决条件。
-5. role/subrole 读取失败与实际返回非标准值不同。元数据或必要规则匹配尚未确定时暂缓准入；应用 inventory 保留原始身份供核对，不把它当作窗口销毁。
+5. role/subrole 读取失败与实际返回非标准值不同。元数据或必要规则匹配尚未确定时暂缓准入；应用 inventory 保留原始身份供核对，不把它当作窗口销毁。**单个元素的 role 读不到不再使整个应用 inventory 失败**（2026-09-17）：读不到是未知，未知由策略分层处理，不是对应用的否定。
+6. **role 是证据，不是门槛**（2026-09-17）。窗口与系统表面的区分由 subrole + 窗口样证据承担；role 只在一处作为否决——AX 规范为菜单/sheet/drawer/控件保留的那几个角色（`AXMenuBar`、`AXMenu`、`AXMenuItem`、`AXMenuBarItem`、`AXSheet`、`AXDrawer`、`AXButton`、`AXScrollArea`），这些即使 `track=true` 也不放行。其余 role（含与窗口不符的值）交给 subrole 与证据判。起因：Emacs 30 把它的 frame 报成 `AXTextField`（上游 bug#77062），旧规则在清单与准入两处硬性要求 `role == AXWindow`，于是 Emacs 的窗口存在、证据齐全，却始终 `window_count: 0`。
+7. **窗口服务器说了算**（2026-09-18）。前面几条都是 Accessibility 侧的事实——**应用对自己的描述**。macOS 的系统面板（Spotlight 的面板、控制中心的面板）会把这些描述报得和真正的无边框应用窗口一模一样：`AXWindow` + 一个窗口 subrole + 父为应用 + 无任何红绿灯 + 可写的 frame。区分它们的是窗口服务器侧的两份列表：该 Space 的**呈现列表**（`presentation_windows_in_workspace`）与**窗口列表**（`windows_in_workspace`）。两者都不包含这个 surface（且该窗口不是全屏、不是最小化）时，它就不是窗口：不纳入、不建实体。两份列表只要有一份读不到就是未知，未知**不否决**（刚接上显示器的窗口不能被当成不是窗口）；列表未覆盖该窗口所在的显示器时同样不否决。
+
+条目 7 与前面几条的差别很重要：1–6 是准入**证据**（有则可能纳入），7 是**否决**（窗口服务器说不是窗口就一定不纳入）。两者的实现位置也不同：证据在策略模块（`src/window_policy/`），否决在漏斗（`src/ecs/triggers.rs` 的 `collect_spawn_candidates`，那里才有 `WindowManager` 与 Space 列表）。因此下列情况仍需要用户规则（已知偏差）：**无边框且不可移动/不可缩放的窗口**——它在窗口服务器列表里，但 AX 侧没有任何正面证据，策略层就把它排除了。
+
+上述契约在代码里的判定路径分两套流程，见下面两张图（mermaid 源码就地维护；改动本节契约或下面的判定顺序时，同一次改动里同步改图）：**是否纳入管理**（候选来源、规则 / role / subrole / 窗口样证据、漏斗）与**平铺还是浮动**（规则 `floating`、能力可写性、落位）。
+
+```mermaid
+flowchart TD
+    S["候选：路径 1 启动 / 新应用，路径 2 AXCreated 通知，<br/>路径 3 周期对账清单，路径 4 分步发现"]
+    S --> E["读证据：窗口号 → role / subrole / title / parent_role<br/>→ chrome 按钮 → AXPosition / AXSize 可写性"]
+
+    E --> G0{"规则元数据读全了吗 ?"}
+    G0 -->|"未读全"| DEF["本轮不纳入<br/>下一轮重新判定"]
+    G0 -->|是| G1{"规则 track == false ?"}
+    G1 -->|是| REJ["不纳入管理<br/>（判定不是窗口）"]
+    G1 -->|否| G3{"结构化否决 ?<br/>role 是已知非窗口角色（菜单 / sheet / drawer / 按钮 / 滚动区），<br/>或 parent_role 已确认属另一个窗口"}
+    G3 -->|"role 读不到"| DEF
+    G3 -->|"是（即使 track=true）"| REJ
+    G3 -->|"否"| G2{"规则 track == true ?"}
+    G2 -->|是| OK
+    G2 -->|否| G4{"subrole 或回退路径成立 ?<br/>标准 subrole，或非标准 subrole + 父级 AXApplication<br/>+ 几何 / 屏幕面 + 窗口样证据"}
+    G4 -->|"读不到"| DEF
+    G4 -->|"否"| REJ
+    G4 -->|"是"| G5{"窗口样证据：关闭或最小化按钮存在，<br/>或 AXPosition 与 AXSize 都明确可写 ?"}
+    G5 -->|"读不到"| DEF
+    G5 -->|"两者都没有"| REJ
+    G5 -->|"有"| SRV{"窗口服务器把它当窗口吗 ?<br/>在该 Space 的呈现列表或窗口列表里<br/>（未覆盖 / 读不到 / 全屏 → 不否决）"}
+    SRV -->|"不是"| REJ2["不纳入管理<br/>窗口服务器未把它算作窗口"]
+    SRV -->|"是"| OK["准入通过：Track，或非标准 subrole 的浮动偏好"]
+
+    OK --> F{"漏斗：CG 会话有同 id 且 pid 一致 ∧ 属于该应用<br/>∧ 已发布或已呈现 ∧ incarnation 唯一 ∧ 尚未跟踪"}
+    F -->|"不过"| DEF2["本轮不纳入<br/>下一轮重新判定"]
+    F -->|"过"| MGT["纳入管理<br/>平铺还是浮动见下一张图"]
+```
 
 ### 非标准窗口兜底（2026-09-08）
 
@@ -72,6 +107,32 @@ settable 不保证任意尺寸可达。明确返回 attribute unsupported 也归
 创建、默认布局、重新平铺使用同一能力函数。浮动切换命令不再直接插入 strip，取消最小化等既有重新平铺入口也经过检查。手动 tile 可覆盖默认浮动偏好，不能绕过物理能力。
 
 浮动 `grid` 需要完整几何操作：能力未知时等待，明确受限时不执行 grid，保留当前 frame。固定窗口也不执行浮动切换时的装饰性缩放。
+
+**无边框窗口默认浮动**（2026-09-18）。没有系统 chrome（既无关闭也无最小化按钮）的窗口起始就不占列——它是覆盖层或悬浮面板，把它放进一列会产生那种 63 像素高的"歌词条被平铺"的结果。`floating` 的三态在这里起作用：**不写** = 无边框则浮动；`floating = false` = 用户明确要求平铺，能力允许时照做（手动 `tile` 请求走的是能力判断，不受这条偏好否决）；`floating = true` 自然是浮动。读取失败（chrome 未知）不触发这条偏好，仍由能力决定。
+
+上面那张准入图之后的第二套流程：
+
+```mermaid
+flowchart TD
+    M["窗口已纳入管理"] --> P0{"规则元数据读全了吗 ?<br/>rules.pending"}
+    P0 -->|"未读全"| DEF["先按浮动占位<br/>挂 RetilePending，稍后重试"]
+    P0 -->|是| P1{"floating：命中的规则写明了就用它，<br/>否则用准入给的默认偏好"}
+    P1 -->|"true"| FR["Float Rule<br/>规则要求浮动"]
+    P1 -->|"false"| C0{"有系统 chrome 吗 ?<br/>（读不到 → 不适用，继续看能力）"}
+    C0 -->|"没有，且没人明确要求平铺"| FN0["Float NoChrome<br/>无边框窗口不占列"]
+    C0 -->|"有 / 读不到 / 规则要求平铺"| P2{"读能力：movable = AXPosition 可写，<br/>resizable = AXSize 可写"}
+    P2 -->|"读不到"| DEF
+    P2 -->|"movable 为假"| FN["Float NotMovable<br/>动不了"]
+    P2 -->|"resizable 为假"| FZ["Float NotResizable<br/>缩放不了"]
+    P2 -->|"两者都为真"| TI["Tile 平铺<br/>进入 LayoutStrip 列 / 栈"]
+
+    FR --> AP["落位：插入或移除 Floating 组件，<br/>并在所属 LayoutStrip 中入列 / 出列"]
+    FN0 --> AP
+    FN --> AP
+    FZ --> AP
+    TI --> AP
+    AP --> TRG[/"再次判定的时机：默认值事务、配置或规则变化、<br/>命令 SetFloating、取消浮动 / 可见性 / Space 变化（RetileWindow）"/]
+```
 
 ## 控制目标身份（2026-09-15）
 
@@ -165,8 +226,10 @@ spool.setup { windows = {
 
 - 注册发生通信/权限失败时中止剩余通知，包含“已有部分通知成功”的情况；错误交给上层，避免每项 ERROR 再叠加一次应用 WARN。
 - `WindowStateSync` 按 Application Entity 保存失败状态。注册或 AXWindows inventory 返回 `-25204` / `-25211` 后，等待 **1、2、4、8、16、30 秒**，持续失败时最多每 30 秒探测一次。实际探测发生在到期后的下一次对账，事件风暴不绕过冷却。
-- 当轮注册通信失败，不继续读取同一应用的 AXWindows。冷却期间跳过该应用在 reconciliation 中的注册、inventory、焦点和 frame AX 查询。其他应用保持正常频率；这不是所有用户命令和平台调用的全局熔断器。
-- 对账中的同一连续故障、同一错误码只首次 WARN，带 PID、应用名、bundle ID 和真实错误。后续失败记 DEBUG，错误码变化重新 WARN。成功读取 inventory 后清除退避并记恢复 DEBUG，下次故障从一秒开始。启动路径的一次性诊断不属于这项日志去重范围。
+- **订阅与读取各有各的时钟**（2026-09-18）。两份退避状态分开保存：inventory 读失败只延后读取，注册失败只延后注册。通知是新鲜度，窗口清单是存在性；注册不上不能拖住读取。
+- 当轮注册通信失败后，**仍然读取同一应用的 AXWindows**（旧行为是当轮一并跳过——Emacs 的窗口就是这样从未被发现的）。读取失败则按上面同一条退避一并延后两者；冷却期间跳过该应用在 reconciliation 中的 inventory、焦点和 frame AX 查询。其他应用保持正常频率；这不是所有用户命令和平台调用的全局熔断器。
+- `-25207` 与其他非瞬时错误不进入观察者退避：应用没实现这个通知不是停止提问的理由。
+- 对账中的同一连续故障、同一错误码只首次 WARN，带 PID、应用名、bundle ID 和真实错误。后续失败记 DEBUG，错误码变化重新 WARN。成功读取 inventory 后清除读取退避并记恢复 DEBUG，注册成功同样清除注册退避；下次故障从一秒开始。注册退避的 WARN 措辞会说明窗口清单仍在读（`application notifications unavailable; the window list is still read`）。启动路径的一次性诊断不属于这项日志去重范围。
 - 进程存活与 WindowServer 观察继续执行。AX 失败或冷却不能当成窗口销毁证据，保留既有身份和布局；物理 surface 缺失仍按原有暂不可用流程处理。明确进程退出可立即清理，不必等待冷却结束。退避随 Entity 清理，复用 PID 的新应用不继承旧故障。
 
 2026-09-07 的只读现场样本：日志 PID `80780` 对应 `com.apple.WebKit.Networking`，应用名为“飞牛同步 Networking”，`activationPolicy=Accessory`、`isFinishedLaunching=false`。原有进程初始化路径只检查可观察策略，没有经过后续启动路径的 `ready()`；随后通知批次继续访问失败端点，心跳又立即重试，形成持续错误。这个样本说明 Accessory 不是 AX 可用性的保证，不代表所有 WebKit helper 或所有 Accessory 应用都应排除。
@@ -185,7 +248,8 @@ spool.setup { windows = {
 
 ## 实现入口
 
-- [window_policy.rs](../src/window_policy.rs)：不依赖 AppKit/ECS 的准入与能力决策。
+- [window_policy/admission.rs](../src/window_policy/admission.rs)：是否纳入管理（`Admission`、初始浮动偏好 `InitialPlacement`）。不依赖 AppKit/ECS。
+- [window_policy/layout.rs](../src/window_policy/layout.rs)：平铺还是浮动（`layout`、`LayoutDecision`、`FloatReason`）。不依赖 AppKit/ECS。
 - [config.rs](../src/config.rs)：匹配、未知值和确定顺序。
 - [windows.rs](../src/manager/windows.rs)、[process.rs](../src/manager/process.rs)：平台属性和应用观察。
 - [triggers.rs](../src/ecs/triggers.rs)、[defaults.rs](../src/ecs/defaults.rs)：初始事务、浮动和重试。

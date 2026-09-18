@@ -33,7 +33,7 @@ use crate::manager::padding::{WindowPadding, native_origin, native_size, padded_
 use crate::manager::{Origin, Size, irect_from};
 use crate::platform::{Pid, ProcessSerialNumber, WinID, WindowIncarnation, macos_major_version};
 use crate::util::{AXUIAttributes, AXUIWrapper, MacResult};
-use crate::window_policy::{self, Admission, LayoutDecision};
+use crate::window_policy::{self, Admission, InitialPlacement, LayoutDecision, Parent};
 use objc2_core_graphics::{CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -184,6 +184,10 @@ pub trait WindowApi: Send + Sync {
     fn try_is_full_screen(&self) -> Result<bool>;
     fn is_movable(&self) -> Result<bool>;
     fn is_resizable(&self) -> Result<bool>;
+    /// Whether the window carries system chrome (a close or minimize button).
+    /// Recorded while the candidate was admitted, so the layout decision does
+    /// not pay for a second AX read. `None` is unknown, not "no chrome".
+    fn system_chrome(&self) -> Option<bool>;
     fn is_full_screen(&self) -> bool;
     /// Requests a new origin and returns the frame read back from AX.
     fn reposition(&mut self, origin: Origin) -> Result<IRect>;
@@ -220,11 +224,25 @@ impl Window {
         Window(window)
     }
 
-    pub(crate) fn layout_decision(&self, floating: bool) -> LayoutDecision {
-        if floating {
-            return window_policy::layout(None, None, true);
+    /// `floating` is the *stated* preference: `Some(false)` is a user asking for
+    /// tiling, and only a statement that exists can override the chrome-less
+    /// preference. A stated float short-circuits before the capability reads.
+    pub(crate) fn layout_decision(&self, floating: Option<bool>) -> LayoutDecision {
+        if floating == Some(true) {
+            return window_policy::placement(None, None, None, floating);
         }
-        window_policy::layout(self.is_movable().ok(), self.is_resizable().ok(), false)
+        window_policy::placement(
+            self.is_movable().ok(),
+            self.is_resizable().ok(),
+            self.system_chrome(),
+            floating,
+        )
+    }
+
+    /// Whether this window can occupy a column at all. Used where the caller is
+    /// already acting on an explicit request to tile it.
+    pub(crate) fn capability_decision(&self) -> LayoutDecision {
+        window_policy::capability(self.is_movable().ok(), self.is_resizable().ok())
     }
 }
 
@@ -271,6 +289,9 @@ const CPS_USER_GENERATED: u32 = 0x200;
 #[derive(Debug)]
 pub struct WindowOS {
     default_floating: bool,
+    /// System chrome seen when the candidate was admitted (see
+    /// [`window_policy::system_chrome`]).
+    system_chrome: Option<bool>,
     id: WinID,
     ax_element: CFRetained<AXUIWrapper>,
     frame: IRect,
@@ -303,16 +324,21 @@ pub(super) struct WindowEvidence {
     pub role: Option<String>,
     pub subrole: Option<String>,
     pub title: Option<String>,
-    pub parent_role: Option<String>,
+    pub parent: Parent,
     pub fallback: window_policy::FallbackEvidence,
     pub position_valid: Option<bool>,
 }
 
 impl WindowEvidence {
+    /// Whether the extra evidence of the fallback path — geometry and the
+    /// on-screen surface — is what this candidate's decision is waiting for.
+    ///
+    /// The role is deliberately not part of the condition: it is evidence, not
+    /// a gate, so a window whose application misreports its role can still be
+    /// asked for the evidence that decides it.
     pub(super) fn needs_fallback(&self, config: &Config, bundle_id: Option<&str>) -> bool {
-        self.role.as_deref() == Some("AXWindow")
-            && self.subrole.is_some()
-            && self.parent_role.as_deref() == Some("AXApplication")
+        self.subrole.is_some()
+            && self.parent == Parent::Application
             && self.admission(config, bundle_id) == Admission::Defer
     }
     pub(super) fn admission(&self, config: &Config, bundle_id: Option<&str>) -> Admission {
@@ -329,11 +355,35 @@ impl WindowEvidence {
             window_policy::admission_with_fallback(
                 self.role.as_deref(),
                 self.subrole.as_deref(),
-                self.parent_role.as_deref(),
+                self.parent,
                 rules.params.iter().find_map(|rule| rule.track),
                 self.fallback,
             )
         }
+    }
+}
+
+/// What a parent element's window number and role together say about an
+/// element.
+///
+/// The window number decides first because it is the only signal that survives
+/// an application misreporting its frame's role: a parent that resolves to the
+/// same window as the element is part of that window, whatever it is called.
+/// Otherwise the parent's role answers whether this is a top-level element:
+/// another window, sheet or drawer means chrome.
+fn classify_parent(
+    own_id: WinID,
+    parent_window_id: Option<WinID>,
+    parent_role: Option<&str>,
+) -> Parent {
+    if parent_window_id == Some(own_id) {
+        return Parent::Attached;
+    }
+    match parent_role {
+        Some("AXWindow" | "AXSheet" | "AXDrawer") => Parent::Attached,
+        Some("AXApplication") => Parent::Application,
+        Some(_) => Parent::Other,
+        None => Parent::Unknown,
     }
 }
 
@@ -433,7 +483,7 @@ impl WindowOS {
     /// Who this window is, for the accessibility census. The bundle id is filled
     /// in where the caller knows the application; the window number and the pid
     /// are always known here.
-    fn census_context(&self) -> super::ax_census::Context<'_> {
+    pub(in crate::manager) fn census_context(&self) -> super::ax_census::Context<'_> {
         super::ax_census::Context {
             window: Some(self.id),
             pid: self.pid.get().and_then(|pid| pid.as_ref().ok().copied()),
@@ -503,10 +553,7 @@ impl WindowOS {
             role: window.role().ok(),
             subrole: window.subrole().ok(),
             title: window.title().ok(),
-            parent_role: window
-                .parent_element()
-                .and_then(|parent| parent.role())
-                .ok(),
+            parent: window.parent(),
             ..Default::default()
         };
         // Window chrome and movable/resizable are read for every candidate: the
@@ -528,6 +575,7 @@ impl WindowOS {
     pub(super) fn from_element(id: WinID, element: &CFRetained<AXUIWrapper>) -> Self {
         Self {
             default_floating: false,
+            system_chrome: None,
             id,
             ax_element: element.clone(),
             frame: IRect::default(),
@@ -542,9 +590,42 @@ impl WindowOS {
         }
     }
 
+    /// The parent element, counted: this read belongs to the window's evidence
+    /// and stayed invisible to the census until it was labelled here.
     pub(super) fn parent_element(&self) -> Result<CFRetained<AXUIWrapper>> {
-        self.ax_element
-            .get_attribute(&CFString::from_static_str(kAXParentAttribute))
+        super::ax_census::ax_read(
+            &self.census_context(),
+            "AXParent",
+            self.ax_element
+                .get_attribute(&CFString::from_static_str(kAXParentAttribute)),
+        )
+    }
+
+    /// What this window's parent says about it.
+    ///
+    /// Two facts, and the window number comes first: an application that
+    /// misreports its frame's role also misreports what its children call their
+    /// parent, so the role string alone misses exactly those applications (Emacs
+    /// 30 answers `AXTextField` for both).
+    pub(super) fn parent(&self) -> Parent {
+        let Ok(parent) = self.parent_element() else {
+            return Parent::Unknown;
+        };
+        self.classify_parent_of(&parent)
+    }
+
+    /// The classification for a parent element the caller already holds: staged
+    /// discovery reads the parent in its own step and must not read it twice.
+    pub(super) fn classify_parent_of(&self, parent: &CFRetained<AXUIWrapper>) -> Parent {
+        let window_id = super::ax_census::ax_read(
+            &self.census_context(),
+            "AXParentWindowId",
+            ax_window_id(parent.as_ptr()),
+        )
+        .ok();
+        let role =
+            super::ax_census::ax_read(&self.census_context(), "AXParentRole", parent.role()).ok();
+        classify_parent(self.id, window_id, role.as_deref())
     }
 
     /// Each stage issues at most one cross-process AX read.
@@ -657,8 +738,10 @@ impl WindowOS {
         }
     }
 
-    pub(super) fn set_admission_preference(&mut self, decision: Admission) {
-        self.default_floating = decision == Admission::TrackFloating;
+    /// Records the placement the admission decision handed over. Layout is a
+    /// separate decision: this is only the preference the window starts from.
+    pub(super) fn set_initial_placement(&mut self, placement: InitialPlacement) {
+        self.default_floating = placement == InitialPlacement::Floating;
     }
 
     /// Pure admission shared by `AXWindows` inventory and staged discovery.
@@ -669,6 +752,10 @@ impl WindowOS {
         bundle_id: Option<&str>,
     ) -> Result<Self> {
         let decision = evidence.admission(config, bundle_id);
+        self.system_chrome = window_policy::system_chrome(
+            evidence.fallback.close_button,
+            evidence.fallback.minimize_button,
+        );
         debug!(window_id = self.id, ?decision, fallback = ?evidence.fallback,
             "window admission");
         // The admission outcome is a fact about a candidate, not a call result: it
@@ -678,8 +765,8 @@ impl WindowOS {
             super::ax_census::Source::Ax,
             "admit",
             match decision {
-                Admission::Track => "track",
-                Admission::TrackFloating => "track_floating",
+                Admission::Track(InitialPlacement::Tiled) => "track",
+                Admission::Track(InitialPlacement::Floating) => "track_floating",
                 Admission::Ignore => "ignore",
                 Admission::Defer => "defer",
             },
@@ -692,13 +779,13 @@ impl WindowOS {
             title,
             ..
         } = evidence;
-        if !matches!(decision, Admission::Track | Admission::TrackFloating) {
+        let Admission::Track(placement) = decision else {
             return Err(Error::invalid_window(&format!(
                 "Window admission {decision:?}, id: {}, role {role:?}, subrole {subrole:?}",
                 self.id()
             )));
-        }
-        self.set_admission_preference(decision);
+        };
+        self.set_initial_placement(placement);
 
         trace!(
             "created {} title: {} role: {} subrole: {}",
@@ -1099,6 +1186,10 @@ impl WindowApi for WindowOS {
         )
     }
 
+    fn system_chrome(&self) -> Option<bool> {
+        self.system_chrome
+    }
+
     fn is_movable(&self) -> Result<bool> {
         super::ax_census::ax_settable(
             &self.census_context(),
@@ -1477,7 +1568,7 @@ mod tests {
             role: Some("AXWindow".into()),
             subrole: Some("Quick Look".into()),
             title: Some(String::new()),
-            parent_role: Some("AXApplication".into()),
+            parent: Parent::Application,
             ..Default::default()
         };
         let config = Config::default();
@@ -1493,9 +1584,12 @@ mod tests {
         };
         assert_eq!(
             evidence.admission(&config, Some("test")),
-            Admission::TrackFloating
+            Admission::Track(InitialPlacement::Floating)
         );
-        for (track, expected) in [(false, Admission::Ignore), (true, Admission::Track)] {
+        for (track, expected) in [
+            (false, Admission::Ignore),
+            (true, Admission::Track(InitialPlacement::Tiled)),
+        ] {
             let config = Config::try_from(
                 format!(r#"{{"windows":{{"rule":{{"track":{track}}}}}}}"#).as_str(),
             )
@@ -1518,7 +1612,10 @@ mod tests {
             minimize_button: Some(false),
             ..Default::default()
         };
-        assert_eq!(evidence.admission(&config, Some("test")), Admission::Track);
+        assert_eq!(
+            evidence.admission(&config, Some("test")),
+            Admission::Track(InitialPlacement::Tiled)
+        );
         assert!(!evidence.needs_fallback(&config, Some("test")));
     }
 

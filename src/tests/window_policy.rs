@@ -2,7 +2,9 @@ use bevy::ecs::system::RunSystemOnce as _;
 use bevy::prelude::*;
 
 use super::harness::{TestHarness, find_window_entity};
-use super::{TEST_DISPLAY_ID, TEST_PROCESS_ID, TEST_WORKSPACE_ID};
+use super::{
+    TEST_DISPLAY_ID, TEST_PROCESS_ID, TEST_WINDOW_HEIGHT, TEST_WINDOW_WIDTH, TEST_WORKSPACE_ID,
+};
 use crate::commands::{Action, Operation};
 use crate::config::Config;
 use crate::ecs::layout::LayoutStrip;
@@ -782,4 +784,103 @@ fn window_policy_existing_process_waits_for_readiness_before_observing_ax() {
     let mut apps = world.query::<&Application>();
     assert!(apps.iter(world).any(|app| app.pid() == pid));
     assert!(harness.mock_state.application_ax_attempts(pid).0 > 0);
+}
+
+/// Whether the ECS tracks this window id at all, without panicking.
+fn tracked(harness: &mut TestHarness, id: WinID) -> bool {
+    let world = harness.world();
+    let mut query = world.query::<&crate::manager::Window>();
+    query.iter(world).any(|window| window.id() == id)
+}
+
+/// A surface no Space presents and no Space lists is not a window: this is the
+/// Spotlight and Control Center case, where the panel answers the same AX facts
+/// as a borderless application window (see
+/// `docs/research/window-admission-rule-set-2026-09-18.md` §2.5).
+#[test]
+fn a_surface_the_window_server_does_not_count_is_not_tracked() {
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.pump_frames(20);
+
+    let window = harness.mock_state.spawn_window(
+        TEST_PROCESS_ID,
+        TEST_WORKSPACE_ID,
+        9,
+        IRect::new(0, 0, TEST_WINDOW_WIDTH, TEST_WINDOW_HEIGHT),
+    );
+    harness.mock_state.set_window_server_window(9, false);
+    harness
+        .world()
+        .trigger(crate::ecs::SpawnWindowTrigger::new(vec![window]));
+    harness.pump_frames(30);
+    assert!(
+        !tracked(&mut harness, 9),
+        "a surface in no Space's window lists must not be tracked"
+    );
+
+    // The same surface counted as a window is tracked: the refusal is about the
+    // window server's answer, not about the window itself.
+    harness.mock_state.set_window_server_window(9, true);
+    harness.pump_frames(60);
+    assert!(tracked(&mut harness, 9));
+}
+
+/// A minimized window leaves the presentation list but stays in its Space's
+/// window list, so it must remain a window: losing track of a minimized window
+/// would drop its layout membership.
+#[test]
+fn a_minimized_window_is_still_a_window() {
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.pump_frames(20);
+
+    let window = harness.mock_state.spawn_window(
+        TEST_PROCESS_ID,
+        TEST_WORKSPACE_ID,
+        9,
+        IRect::new(0, 0, TEST_WINDOW_WIDTH, TEST_WINDOW_HEIGHT),
+    );
+    harness.mock_state.update_window(9, |window| {
+        window.minimized = true;
+    });
+    harness
+        .world()
+        .trigger(crate::ecs::SpawnWindowTrigger::new(vec![window]));
+    harness.pump_frames(30);
+    assert!(
+        tracked(&mut harness, 9),
+        "a minimized window is still listed by its Space"
+    );
+}
+
+/// The desktop-lyrics case: a borderless window answers `AXPosition` and
+/// `AXSize` as writable but carries no system chrome, and tiling it produced a
+/// 63-pixel column. It starts outside the strip unless a rule asks for tiling.
+#[test]
+fn a_chromeless_window_starts_outside_the_strip() {
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.pump_frames(20);
+
+    let window = harness.mock_state.spawn_window(
+        TEST_PROCESS_ID,
+        TEST_WORKSPACE_ID,
+        9,
+        IRect::new(0, 0, TEST_WINDOW_WIDTH, TEST_WINDOW_HEIGHT),
+    );
+    harness.mock_state.set_window_system_chrome(9, Some(false));
+    harness
+        .world()
+        .trigger(crate::ecs::SpawnWindowTrigger::new(vec![window]));
+    harness.pump_frames(30);
+    assert_outside_layout(&mut harness, 9);
+
+    // An explicit `floating = false` is a statement: capability allows tiling,
+    // so the window tiles.
+    let mut params = crate::config::WindowParams::new(".*", None);
+    params.floating = Some(false);
+    let config: Config = (crate::config::MainOptions::default(), vec![params]).into();
+    harness.world().insert_resource(config);
+    let entity = find_window_entity(9, harness.world());
+    harness.world().trigger(RetileWindow(entity));
+    harness.pump_frames(30);
+    assert_tiled(&mut harness, 9);
 }

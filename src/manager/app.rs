@@ -64,11 +64,16 @@ fn inventory_window_identity(
     role: Result<String>,
     identity: impl FnOnce() -> Result<(WinID, WindowIncarnation)>,
 ) -> Result<Option<(WinID, WindowIncarnation)>> {
-    // Finder includes its desktop AXScrollArea in AXWindows. It is not a
-    // missing window identity and must not poison the complete snapshot.
-    if role? != "AXWindow" {
+    // Finder includes its desktop AXScrollArea in AXWindows. A role the policy
+    // already refuses is skipped before spending a window-number read on it,
+    // and skipping it is not a missing identity: the snapshot stays complete.
+    if matches!(&role, Ok(role) if crate::window_policy::non_window_role(role)) {
         return Ok(None);
     }
+    // Everything else still gets its identity read, including a role that could
+    // not be read: a failed read is not a refusal, and one unreadable element
+    // must not empty the whole application's inventory. The admission policy
+    // decides what the element is (see `docs/WINDOW_POLICY.md` §准入契约).
     identity().map(Some)
 }
 
@@ -294,7 +299,11 @@ impl ApplicationApi for ApplicationOS {
         let mut candidates = Vec::new();
         let mut complete = true;
         for element in super::ax_census::ax_read(&context, "AXWindows", self.element.windows())? {
-            let identity = inventory_window_identity(element.role(), || {
+            // Counted here as well: this role read decides whether the element
+            // gets a window-number read at all, and it was the one row missing
+            // from the census when an application's windows went unmanaged.
+            let role = super::ax_census::ax_read(&context, "AXRole", element.role());
+            let identity = inventory_window_identity(role, || {
                 Ok((
                     super::ax_census::ax_read(
                         &context,
@@ -885,11 +894,15 @@ mod tests {
 
     #[test]
     fn unreadable_role_does_not_silently_discard_a_window() {
+        // The role is evidence for the admission policy, not a gate: an
+        // unreadable one must not empty the application's inventory, and it
+        // must not drop the element either. The identity read still gets its
+        // say, and the policy decides what the element is.
         let result =
             super::inventory_window_identity(Err(crate::errors::Error::InvalidWindow), || {
                 Ok((42, 1))
             });
-        assert!(result.is_err());
+        assert_eq!(result.unwrap(), Some((42, 1)));
     }
     use std::{
         collections::HashMap,

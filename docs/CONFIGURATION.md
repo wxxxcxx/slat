@@ -246,8 +246,8 @@ for admission, retries, editable defaults, and migration limits.
 | `role` | String | Optional exact AX role, e.g. `AXWindow`. |
 | `subrole` | String | Optional exact AX subrole, e.g. `AXDialog`. |
 | `priority` | Integer | Higher wins; default `0`. Shipped preferences use `-100`. |
-| `floating` | Boolean | Start the tracked window outside the tiling layout. |
-| `track` | Boolean | `false` excludes new candidates; `true` permits nonstandard independent AXWindow subroles and may expand process observation. Cannot force controls, menus, or attached windows into independent tracking. |
+| `floating` | Boolean | Start the tracked window outside the tiling layout. Unset, a window with no system chrome floats and everything else is decided by capability; `false` is an explicit request to tile. |
+| `track` | Boolean | `false` excludes new candidates; `true` permits nonstandard independent subroles and elements whose role does not say `AXWindow`, and forces the process to be observed even when macOS reports it as unobservable. Cannot force menus, sheets, drawers, controls or attached windows into independent tracking. |
 | `index` | Integer | Preferred position in the strip when spawned. |
 | `dont_focus` | Boolean | Prevent the window from taking focus when spawned. |
 | `width` | Positive Float | Initial width ratio for the window. Values above `1.0` create an oversized, horizontally scrollable window. |
@@ -276,9 +276,11 @@ and system-dialog windows do not need `track=true`. Purpose does not inherently
 force float: the editable template supplies low-priority preferences, and existing
 scripts are not rewritten or auto-merged.
 
-Use `track=true` for verified independent windows with nonstandard subroles, not
-to promote AXTable/AXTextField controls. Admission applies to new candidates:
-reloading `track=false` does not revoke already tracked identities. Initial layout
+Use `track=true` for verified independent windows with nonstandard subroles or a
+misreported role (see [§准入契约 6](WINDOW_POLICY.md)); it still cannot promote a
+role the policy reserves for chrome, such as `AXMenu`, `AXSheet` or `AXButton`.
+Admission applies to new candidates: reloading `track=false` does not revoke
+already tracked identities. Initial layout
 rules do not reclassify every existing window on reload; pending defaults use new
 rules, and dynamic settings keep their existing update behavior.
 

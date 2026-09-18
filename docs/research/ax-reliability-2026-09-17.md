@@ -16,7 +16,7 @@ Accessibility 是**同步的跨进程协议**，由每个应用自己实现：�
 
 | 来源 | 操作 | 覆盖面 |
 | --- | --- | --- |
-| AX | read | `AXRole`/`AXSubrole`/`AXTitle`/`AXParent`/`AXFullScreen`/`AXPosition`/`AXSize`/`AXCloseButton`/`AXMinimizeButton`/`AXWindows`（应用清单） |
+| AX | read | `AXRole`/`AXSubrole`/`AXTitle`/`AXParent`/`AXParentRole`/`AXFullScreen`/`AXPosition`/`AXSize`/`AXCloseButton`/`AXMinimizeButton`/`AXWindows`（应用清单）。其中 **清单元素上的 role 读、`AXParent` 与父 role 读当时未接**，2026-09-17 才补上，见 §2.1 |
 | AX | settable | `AXPosition.settable`/`AXSize.settable` |
 | AX | write | `AXPosition`/`AXSize`（真实的移动与缩放） |
 | AX | observe | 应用级 AX 观察者注册 |
@@ -57,7 +57,9 @@ Accessibility 是**同步的跨进程协议**，由每个应用自己实现：�
 | 不是"窗口样证据"门槛挡的 | 通过守护进程自己的检查面读 Emacs 主框：`AXCloseButton` **存在**（值为 AXUIElement），`AXMinimizeButton`、`AXFullScreenButton` 均在 |
 | 仍然没被纳入 | `window_count` 依旧 0（当时尚未定案，见下） |
 
-机制（代码）：`reconcile.rs` 的 `can_probe = application_ax_ready(app) && refresh_application_observer(...)`，只有为真才调用 `refresh_application_inventory`。也就是说**订阅失败会把"读窗口清单"一起挡掉**，把应用放进指数退避（1s→30s 封顶）且每次重试都失败——外部表现与"这个应用坏了"完全一样。
+机制（代码）：当时 `reconcile.rs` 的 `can_probe = application_ax_ready(app) && refresh_application_observer(...)`，只有为真才调用 `refresh_application_inventory`。也就是说**订阅失败会把"读窗口清单"一起挡掉**，把应用放进指数退避（1s→30s 封顶）且每次重试都失败——外部表现与"这个应用坏了"完全一样。
+
+**已修（2026-09-18）**：两件事拆开了。窗口清单是存在性、通知是新鲜度，`WindowStateSync` 为两者各存一份退避：读失败只延后读，注册失败只延后注册，当轮注册失败后**仍然读** AXWindows（测试 `a_failed_subscription_still_reads_the_window_list` 在旧耦合上会失败）。这不等于解决慢应用：超时机制本身仍待按应用分级（下面"三个结构性修复"的第二项）。
 
 余下的三种可能（普查按应用标签后即可分辨）：① Emacs 的 `AXWindows` 是空表（其 AX 实现稀疏）；② 分步发现没有 enqueue 到它的窗口；③ 候选被静默 `Ignore`/`Defer`。
 
@@ -75,6 +77,23 @@ ax_census source=ax operation=settable subject=AXPosition.settable app=org.gnu.E
 即：**窗口清单读得到、从不失败**（345 次/5 分钟 ≈ 审计频率），但 5 分钟里只有**一个窗口号 59532** 被完整读了 2–3 次——说明绝大多数候选在**进入准入之前**就被丢弃。最可能的丢弃点正是当时**尚未接仪表**的 `ax_window_id`（`_AXUIElementGetWindow`）：`window_inventory` 对清单里每个元素都要先取窗口号，取不到就静默 `continue`。这与另一条既有日志吻合：`triggers.rs:135 can not get current focus: Unable to get window id from element 0x...`。
 
 因此已补两处仪表（下一次运行即可定案）：`subject=AXWindowId`（窗口号解析的成功/失败，按应用）与 `operation=admit`（每个候选的准入结局 `track`/`track_floating`/`ignore`/`defer`，按应用与窗口）。后者把"这个应用读不到"与"它的窗口读到了但被拒了"分开——这两者在外面看起来一样。
+
+**结论（2026-09-17 晚，诊断与修复）**。三种可能里的第三种成立，但丢弃点比预想更早，也不是窗口号：
+
+- 直接对着 pid 5243 读：`AXWindows` 返回**一个**元素，`_AXUIElementGetWindow` → 59532，`AXSubrole = AXStandardWindow`，关闭/最小化按钮都在，`AXPosition` / `AXSize` 均可读且可写——**而它的 `AXRole` 是 `AXTextField`**。System Events 也数出 Emacs 有 0 个窗口，即任何按 role 类型判定的使用者都看不见它。上游原因：GNU Emacs bug#77062，`[EmacsWindow accessibilityAttributeValue:]` 返回 `NSAccessibilityTextFieldRole`；修复在 master（commit `6e1054a40bf`，仅 master/emacs-31），本机那个 30.2 构建没有。
+- Spool 的两处硬门槛正好都要求 `role == AXWindow`：清单路径的 `inventory_window_identity`（静默跳过，且 `complete` 仍为 `true`，于是 `window_count: 0` 而毫无报错）与 `window_policy` 的准入（`role != AXWindow` → `Ignore`，且排在 `track == true` 之前，连显式规则也救不回来）。`chrome_evidence` 与 `layout` 读到的可写性、按钮都齐了，却因为 role 闸门从未被使用——这与普查里 `app=org.gnu.Emacs|5243|59532` 那几行"证据全成功、窗口仍未纳管"完全对上。
+- 修复（同日晚，见 `docs/WINDOW_POLICY.md` §准入契约 3/6）：role 降为证据，只保留 AX 规范为菜单/sheet/drawer/控件保留的那几个角色作为否决；清单路径只在"已知非窗口角色"时跳过，**role 读不到不再使整个应用的 inventory 失败**。
+
+### 2.1 两个让这次诊断变慢的仪表缺口（已修）
+
+Emacs 这件事在日志里之所以看不出来，是因为两个读取点当时**没有接仪表**：
+
+| 缺口 | 影响 | 现状 |
+| --- | --- | --- |
+| 清单元素的 role 读（`ApplicationApi::window_inventory` 里 `element.role()`） | 这是决定"要不要为它读窗口号"的那次读，也是最关键的否决点，日志里却完全没有它的行 | 已接，`subject=AXRole app=<bundle>|<pid>`（无窗口号） |
+| 父元素读与其 role 读 | `AXParent` 与父 role 属于证据链的一环，之前声称覆盖但实际只有窗口自身的 role/subrole/title 在计 | 已接，`subject=AXParent`、`subject=AXParentRole` |
+
+`AXWindows success=345` 这样的行只说明调用返回 `kAXSuccess`：**空数组与单元素数组长得一样**，所以"读到 345 次清单"并不等于"清单里有东西"。上面第一条补上后，这类问题下一次会直接在日志里自证。
 
 ### 3. 当天日志里的其他失败类别
 

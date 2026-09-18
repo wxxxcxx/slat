@@ -14,6 +14,46 @@ use crate::events::Event;
 use crate::manager::{Display, DisplayObservation, WindowManager};
 use crate::platform::{WinID, WorkspaceId};
 
+/// What the window server counts as a window, per this epoch.
+#[derive(Debug, Default)]
+pub(crate) struct WindowServerWindows {
+    /// Windows in a Space's presentation list: ordinary windows that are
+    /// currently presented, borderless ones included.
+    presented: HashSet<WinID>,
+    /// Windows in a Space's own list, which is what still holds a minimized
+    /// ordinary window.
+    listed: HashSet<WinID>,
+    /// The displays this scan covered.
+    displays: Vec<IRect>,
+}
+
+impl WindowServerWindows {
+    /// Whether the scan covered the display this frame overlaps.
+    ///
+    /// Overlap rather than containment: a window's origin can sit above the
+    /// display's own top edge (the menubar inset), and a window may straddle two
+    /// displays.
+    pub(crate) fn covers(&self, frame: IRect) -> bool {
+        self.displays.iter().any(|bounds| {
+            bounds.min.x < frame.max.x
+                && frame.min.x < bounds.max.x
+                && bounds.min.y < frame.max.y
+                && frame.min.y < bounds.max.y
+        })
+    }
+
+    /// Whether the window server presents this window in some Space.
+    pub(crate) fn presents(&self, window_id: WinID) -> bool {
+        self.presented.contains(&window_id)
+    }
+
+    /// Whether some Space still lists this window — true for a minimized
+    /// ordinary window, which the presentation list drops.
+    pub(crate) fn lists(&self, window_id: WinID) -> bool {
+        self.listed.contains(&window_id)
+    }
+}
+
 /// Membership from one complete scan. Absence and overlapping memberships do
 /// not establish a destination; a failed scan never publishes a partial map.
 #[derive(Debug)]
@@ -150,6 +190,42 @@ impl NativeTopology {
             manager,
             scan: self.observe_memberships(manager).ok(),
         }
+    }
+
+    /// Which surfaces the window server counts as windows, from every Space of
+    /// every display this epoch knows.
+    ///
+    /// Two lists are needed and neither is enough alone: the presentation list
+    /// (`options = 0x2`) holds ordinary windows that are currently presented —
+    /// borderless ones included — and the Space's window list (`options = 0x7`
+    /// plus the attribute/tag filter) holds ordinary windows that are minimized.
+    /// A system panel — Spotlight's, Control Center's — is presented in neither
+    /// (see `docs/research/window-admission-rule-set-2026-09-18.md` §2.5).
+    ///
+    /// The answer is only conclusive for windows on the displays the scan
+    /// covered, and `None` means a Space could not be read at all: both cases
+    /// stay fail-open, because a display that appeared between two observations
+    /// is not evidence that its windows are not windows.
+    pub(crate) fn window_server_windows(
+        &self,
+        manager: &WindowManager,
+    ) -> Option<WindowServerWindows> {
+        if !self.is_complete() {
+            return None;
+        }
+        let mut facts = WindowServerWindows::default();
+        for (display, spaces) in self.known_displays() {
+            facts.displays.push(display.bounds());
+            for space in spaces {
+                facts
+                    .presented
+                    .extend(manager.presentation_windows_in_workspace(*space).ok()?);
+                facts
+                    .listed
+                    .extend(manager.windows_in_workspace(*space).ok()?);
+            }
+        }
+        Some(facts)
     }
 
     pub(crate) fn observe_memberships(&self, manager: &WindowManager) -> Result<WindowMemberships> {

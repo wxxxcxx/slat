@@ -14,8 +14,10 @@ use super::{Window, WindowApi, WindowOS};
 use crate::config::Config;
 use crate::errors::Result;
 use crate::platform::{Pid, ProcessSerialNumber, WinID};
-use crate::util::{AXUIAttributes, AXUIWrapper};
-use crate::window_policy::Admission;
+use crate::util::AXUIWrapper;
+#[cfg(test)]
+use crate::window_policy::InitialPlacement;
+use crate::window_policy::{Admission, Parent};
 
 const ELEMENT_LIMIT: u16 = 0x7fff;
 const METADATA_ATTEMPTS: u8 = 3;
@@ -138,7 +140,7 @@ enum Probe<T> {
 impl<T> Probe<T> {
     fn admitted(id: WinID, window: T, decision: Admission) -> Self {
         match decision {
-            Admission::Track | Admission::TrackFloating => Self::Resolved(id, Some(window)),
+            Admission::Track(_) => Self::Resolved(id, Some(window)),
             Admission::Ignore => Self::Resolved(id, None),
             Admission::Defer => Self::Deferred(id),
         }
@@ -498,10 +500,13 @@ impl NativeProbe {
                         Attribute::ParentRole
                     }
                     Attribute::ParentRole => {
-                        candidate.evidence.parent_role = candidate
-                            .parent
-                            .as_ref()
-                            .and_then(|parent| parent.role().ok());
+                        // The parent element is already in hand; classifying it
+                        // reads only its window number and role, in this window's
+                        // census context.
+                        candidate.evidence.parent =
+                            candidate.parent.as_ref().map_or(Parent::Unknown, |parent| {
+                                candidate.window.classify_parent_of(parent)
+                            });
                         // Chrome and capability first: every candidate needs them
                         // to be told apart from a system surface. Geometry and the
                         // on-screen surface are gathered only for the fallback path.
@@ -533,7 +538,9 @@ impl NativeProbe {
                 } = *candidate;
                 let id = window.id();
                 let decision = evidence.admission(&self.config, self.bundle_id.as_deref());
-                window.set_admission_preference(decision);
+                if let Admission::Track(placement) = decision {
+                    window.set_initial_placement(placement);
+                }
                 debug!(id, ?decision, fallback = ?evidence.fallback, "discovered window admission");
                 return Probe::admitted(id, Window::new(Box::new(window)), decision);
             }
@@ -639,7 +646,7 @@ mod tests {
                         role: Some("AXWindow".into()),
                         subrole: Some("AXStandardWindow".into()),
                         title: title.ok(),
-                        parent_role: Some("AXApplication".into()),
+                        parent: Parent::Application,
                         // Window chrome, as the probe always gathers: the title is
                         // the only evidence still missing here.
                         fallback: crate::window_policy::FallbackEvidence {
@@ -915,7 +922,7 @@ mod tests {
                         deferred_reads += 1;
                         Probe::admitted(42, 42, Admission::Defer)
                     }
-                    1 => Probe::admitted(43, 43, Admission::Track),
+                    1 => Probe::admitted(43, 43, Admission::Track(InitialPlacement::Tiled)),
                     _ => panic!("all remaining identities already have tokens"),
                 },
             ));
@@ -976,7 +983,7 @@ mod tests {
                             if last_reads == 1 {
                                 Admission::Defer
                             } else {
-                                Admission::Track
+                                Admission::Track(InitialPlacement::Tiled)
                             },
                         )
                     } else {

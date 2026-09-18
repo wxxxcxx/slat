@@ -882,7 +882,7 @@ pub(super) fn window_floating_trigger(
     };
     // Capability fallback must not run the cosmetic "pop out" resize or a grid
     // write that the window cannot support (including a failed retile request).
-    if window.layout_decision(false) != LayoutDecision::Tile {
+    if window.capability_decision() != LayoutDecision::Tile {
         return;
     }
     let Some(frame) = ctx.windows.frame(entity) else {
@@ -1098,7 +1098,7 @@ fn prepare_retile(
     {
         LayoutDecision::Defer
     } else {
-        window.layout_decision(false)
+        window.capability_decision()
     };
     match decision {
         LayoutDecision::Defer => {
@@ -1577,7 +1577,9 @@ fn collect_spawn_candidates(
 ) -> (Vec<(Entity, Window)>, SpawnCandidateBuckets) {
     let mut candidates = Vec::new();
     let mut buckets = SpawnCandidateBuckets::new();
-    let mut publications = HashMap::new();
+    // Whether the window server counts a surface as one of its Spaces' windows
+    // is a per-batch question: one scan, and `None` stays fail-open.
+    let mut server_windows = None;
 
     for window in new_windows {
         let window_id = window.id();
@@ -1599,31 +1601,29 @@ fn collect_spawn_candidates(
             trace!("unable to find application with pid {pid}.");
             continue;
         };
-        let publication = publications.entry(app_entity).or_insert_with(|| {
-            ctx.apps
-                .get(app_entity)
-                .ok()
-                .and_then(|(_, app)| app.window_inventory(&ctx.config).ok())
-                .filter(|inventory| inventory.complete)
-                .map(|inventory| inventory.identities.into_iter().collect::<HashSet<_>>())
+        // Accessibility describes what an application says about an element; this
+        // asks the window server what it is. A system panel is in no Space's
+        // window lists while a borderless or minimized application window is,
+        // and the two are otherwise indistinguishable (same role, same subrole
+        // family, no chrome, same writable frame).
+        //
+        // The scan is incomplete when any Space could not be read, and an
+        // incomplete scan must not refuse a real window: only a complete scan
+        // that lists the surface nowhere makes it a non-window.
+        let server_windows = server_windows
+            .get_or_insert_with(|| ctx.topology.window_server_windows(&ctx.window_manager));
+        let counts_as_window = server_windows.as_ref().is_none_or(|facts| {
+            !facts.covers(window.frame())
+                || facts.presents(window_id)
+                || (window.is_minimized() && facts.lists(window_id))
         });
-        if publication
-            .as_ref()
-            .is_some_and(|identities| !identities.contains(&(window_id, window.incarnation())))
-            && !window.is_minimized()
-            && let Ok(memberships) = ctx.topology.observe_memberships(&ctx.window_manager)
-            && let Some(space) = memberships.unique_space(window_id).filter(|space| {
-                ctx.topology.visible_display_for_space(*space).is_some()
-                    && !ctx.topology.is_fullscreen(*space)
-            })
-            && ctx
-                .window_manager
-                .presentation_windows_in_workspace(space)
-                .is_ok_and(|ids| !ids.contains(&window_id))
-        {
+        // A fullscreen window lives in a fullscreen Space, whose lists answer a
+        // different question; its own declaration settles it, and an unreadable
+        // answer stays fail-open.
+        if !counts_as_window && !window.try_is_full_screen().unwrap_or(true) {
             debug!(
                 window_id,
-                "not admitting an unpublished, nonpresented native object as a layout window"
+                "not admitting a surface the window server does not count as a window"
             );
             continue;
         }
@@ -1716,8 +1716,7 @@ pub(super) fn spawn_window_trigger(mut trigger: On<SpawnWindowTrigger>, mut ctx:
         let properties = WindowProperties::new(&app, &window, &ctx.config);
         // Native capability and current rules govern initial placement.
         let starts_floating = properties.pending
-            || window.layout_decision(window.default_floating() && properties.floating())
-                != LayoutDecision::Tile;
+            || window.layout_decision(properties.spawn_preference(&window)) != LayoutDecision::Tile;
 
         log_spawned_window(&window);
 
@@ -1928,7 +1927,7 @@ pub(super) fn apply_window_defaults(
             }
             let grid = properties.grid_ratios();
             let grid_capability = if !initializing && grid.is_some() {
-                window.layout_decision(false)
+                window.capability_decision()
             } else {
                 decision
             };

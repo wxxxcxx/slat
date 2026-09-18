@@ -48,6 +48,42 @@ struct ApplicationAxRetry {
     retry_after: Duration,
 }
 
+/// The next backoff step for one application-level AX failure, and whether the
+/// failure kind changed (which is what makes the log line informative).
+///
+/// One policy, two callers: an unreadable window list and a subscription that
+/// cannot be registered back off on the same curve but on separate clocks.
+fn next_ax_retry(
+    previous: Option<&ApplicationAxRetry>,
+    code: i32,
+    elapsed: Duration,
+) -> (ApplicationAxRetry, bool) {
+    let changed = previous.is_none_or(|retry| retry.code != code);
+    let delay = previous.map_or(HEARTBEAT_INTERVAL, |retry| {
+        retry
+            .delay
+            .saturating_mul(2)
+            .min(MAX_APPLICATION_AX_RETRY_DELAY)
+    });
+    (
+        ApplicationAxRetry {
+            code,
+            delay,
+            retry_after: elapsed.saturating_add(delay),
+        },
+        changed,
+    )
+}
+
+/// The transient AX codes worth backing off for: the application did not answer
+/// in time, or accessibility is switched off for it. Anything else is a fact
+/// about the request, not a reason to stop asking.
+fn is_transient_ax_failure(error: &Error) -> Option<i32> {
+    error
+        .macos_code()
+        .filter(|code| *code == kAXErrorCannotComplete || *code == kAXErrorAPIDisabled)
+}
+
 /// The domain edit a frame round is bound to (see `FrameConvergence::intent`).
 type FrameIntent = (super::layout::ColumnId, u64, u64, u64, u64);
 
@@ -117,6 +153,7 @@ pub(crate) struct WindowStateSync {
     frame_convergence: HashMap<Entity, FrameConvergence>,
     application_observers: HashSet<Entity>,
     application_ax_retries: HashMap<Entity, ApplicationAxRetry>,
+    application_observer_retries: HashMap<Entity, ApplicationAxRetry>,
     window_observers: HashSet<Entity>,
     focus_absent: HashMap<Entity, FocusSnapshot>,
     retired_window_incarnations: HashSet<(Entity, WindowKey)>,
@@ -160,6 +197,7 @@ impl WindowStateSync {
     fn forget_application(&mut self, application: Entity) {
         self.application_observers.remove(&application);
         self.application_ax_retries.remove(&application);
+        self.application_observer_retries.remove(&application);
         self.focus_absent.remove(&application);
         self.retired_window_incarnations
             .retain(|(owner, _)| *owner != application);
@@ -169,6 +207,8 @@ impl WindowStateSync {
         self.application_observers
             .retain(|entity| live.contains(entity));
         self.application_ax_retries
+            .retain(|entity, _| live.contains(entity));
+        self.application_observer_retries
             .retain(|entity, _| live.contains(entity));
         self.focus_absent.retain(|entity, _| live.contains(entity));
         self.retired_window_incarnations
@@ -192,29 +232,13 @@ impl WindowStateSync {
     }
 
     fn defer_application_ax(&mut self, entity: Entity, app: &Application, error: &Error) -> bool {
-        let Some(code) = error
-            .macos_code()
-            .filter(|code| *code == kAXErrorCannotComplete || *code == kAXErrorAPIDisabled)
-        else {
+        let Some(code) = is_transient_ax_failure(error) else {
             return false;
         };
-        let previous = self.application_ax_retries.get(&entity);
-        let changed = previous.is_none_or(|retry| retry.code != code);
-        let delay = previous.map_or(HEARTBEAT_INTERVAL, |retry| {
-            retry
-                .delay
-                .saturating_mul(2)
-                .min(MAX_APPLICATION_AX_RETRY_DELAY)
-        });
-        let retry_after = self.elapsed.saturating_add(delay);
-        self.application_ax_retries.insert(
-            entity,
-            ApplicationAxRetry {
-                code,
-                delay,
-                retry_after,
-            },
-        );
+        let (retry, changed) =
+            next_ax_retry(self.application_ax_retries.get(&entity), code, self.elapsed);
+        let delay = retry.delay;
+        self.application_ax_retries.insert(entity, retry);
         if changed {
             warn!(
                 pid = app.pid(), app = app.name(), bundle_id = ?app.bundle_id(),
@@ -225,6 +249,56 @@ impl WindowStateSync {
             debug!(pid = app.pid(), %error, ?delay, "application AX retry deferred");
         }
         true
+    }
+
+    /// Whether this application's notification registration may be attempted
+    /// now. Subscriptions run on their own clock: failing to subscribe says
+    /// nothing about whether the window list can be read.
+    fn application_observer_due(&self, entity: Entity) -> bool {
+        self.application_observer_retries
+            .get(&entity)
+            .is_none_or(|retry| self.elapsed >= retry.retry_after)
+    }
+
+    /// Records a failed subscription and returns whether it was deferred. Only
+    /// the transient codes back off; a notification an application does not
+    /// implement is not a reason to stop reading its windows.
+    fn defer_application_observer(
+        &mut self,
+        entity: Entity,
+        app: &Application,
+        error: &Error,
+    ) -> bool {
+        let Some(code) = is_transient_ax_failure(error) else {
+            return false;
+        };
+        let (retry, changed) = next_ax_retry(
+            self.application_observer_retries.get(&entity),
+            code,
+            self.elapsed,
+        );
+        let delay = retry.delay;
+        self.application_observer_retries.insert(entity, retry);
+        if changed {
+            warn!(
+                pid = app.pid(), app = app.name(), bundle_id = ?app.bundle_id(),
+                %error, ?delay,
+                "application notifications unavailable; the window list is still read"
+            );
+        } else {
+            debug!(pid = app.pid(), %error, ?delay, "application observer retry deferred");
+        }
+        true
+    }
+
+    fn application_observer_registered(&mut self, entity: Entity, app: &Application) {
+        if self.application_observer_retries.remove(&entity).is_some() {
+            debug!(
+                pid = app.pid(),
+                app = app.name(),
+                "application notifications recovered"
+            );
+        }
     }
 
     fn application_ax_recovered(&mut self, entity: Entity, app: &Application) {
@@ -739,14 +813,20 @@ impl ReconcileState<'_, '_> {
                     warn!(pid, %error, "application liveness audit failed open");
                 }
             }
-            let can_probe = sync.application_ax_ready(app_entity)
-                && refresh_application_observer(app_entity, &mut app, sync);
+            // Reading the window list and subscribing to notifications are two
+            // facts: existence and freshness. A subscription that cannot be
+            // registered must not stop the read, and a deferred read already
+            // defers the application below.
+            let can_probe = sync.application_ax_ready(app_entity);
             if audit.window_server.is_none() {
                 continue;
             }
             let inventory = can_probe
                 .then(|| refresh_application_inventory(app_entity, &app, config, sync))
                 .flatten();
+            if can_probe && sync.application_observer_due(app_entity) {
+                refresh_application_observer(app_entity, &mut app, sync);
+            }
             let Some(mut inventory) = inventory else {
                 suspend_windows_missing_from_window_server(
                     app_entity,
@@ -1434,30 +1514,31 @@ pub(super) fn reconcile_windows(
     state.reconcile_frames(&request, &audit, &mut sync, &mut commands, postponed);
 }
 
-fn refresh_application_observer(
-    entity: Entity,
-    app: &mut Application,
-    sync: &mut WindowStateSync,
-) -> bool {
+/// Registers the application's notifications, if it is worth asking now.
+///
+/// This is a freshness concern and never gates the window list: a subscription
+/// that fails backs off on its own clock and the audit keeps reading. That
+/// separation is what makes a slow application's windows discoverable at all
+/// (see `docs/research/ax-reliability-2026-09-17.md`).
+fn refresh_application_observer(entity: Entity, app: &mut Application, sync: &mut WindowStateSync) {
     let pid = app.pid();
     if sync.application_observers.contains(&entity) {
-        return true;
+        return;
     }
     match app.observe() {
         Ok(true) => {
             sync.application_observers.insert(entity);
+            sync.application_observer_registered(entity, app);
         }
         Ok(false) => {
             debug!(pid, "application observer registration remains incomplete");
         }
         Err(error) => {
-            if sync.defer_application_ax(entity, app, &error) {
-                return false;
+            if !sync.defer_application_observer(entity, app, &error) {
+                warn!(pid, %error, "unable to refresh application observers");
             }
-            warn!(pid, %error, "unable to refresh application observers");
         }
     }
-    true
 }
 
 fn refresh_application_inventory(
@@ -2099,6 +2180,64 @@ mod tests {
         );
         assert!(!levels.contains(&tracing::Level::ERROR));
     }
+    /// A subscription failure gets the same bounded curve as an unreadable
+    /// window list, but on its own clock: the two never gate each other, and a
+    /// notification an application simply does not implement is not a failure
+    /// worth backing off for.
+    #[test]
+    fn observer_retries_back_off_independently_of_the_window_list() {
+        let mut world = World::new();
+        let entity = world.spawn_empty().id();
+        let mut mock = MockApplicationApi::new();
+        mock.expect_pid().return_const(1);
+        mock.expect_name().return_const("Test".to_owned());
+        mock.expect_bundle_id().return_const(None);
+        let app = Application::new(Box::new(mock));
+        let mut sync = WindowStateSync::default();
+        let error = Error::macos(
+            "AXObserverAddNotification(AXCreated)",
+            kAXErrorCannotComplete,
+        );
+
+        for seconds in [1, 2, 4, 8, 16, 30, 30] {
+            let delay = Duration::from_secs(seconds);
+            assert!(sync.defer_application_observer(entity, &app, &error));
+            assert_eq!(sync.application_observer_retries[&entity].delay, delay);
+            assert!(!sync.application_observer_due(entity));
+            // The window list is never deferred by a subscription failure.
+            assert!(sync.application_ax_ready(entity));
+            sync.tick(delay.checked_sub(Duration::from_millis(1)).unwrap());
+            assert!(!sync.application_observer_due(entity));
+            sync.tick(Duration::from_millis(1));
+            assert!(sync.application_observer_due(entity));
+        }
+
+        // A notification the application does not implement is a fact about the
+        // request, not a reason to stop asking.
+        assert!(!sync.defer_application_observer(
+            entity,
+            &app,
+            &Error::macos(
+                "AXObserverAddNotification",
+                accessibility_sys::kAXErrorNotificationUnsupported
+            )
+        ));
+        // Registration success clears the retry state.
+        sync.application_observer_registered(entity, &app);
+        assert!(sync.application_observer_due(entity));
+        assert!(sync.defer_application_observer(entity, &app, &error));
+        assert_eq!(
+            sync.application_observer_retries[&entity].delay,
+            HEARTBEAT_INTERVAL
+        );
+        // A retired application forgets its observer backoff too.
+        sync.forget_application(entity);
+        assert!(sync.application_observer_due(entity));
+        sync.defer_application_observer(entity, &app, &error);
+        sync.retain_applications(&HashSet::new());
+        assert!(sync.application_observer_due(entity));
+    }
+
     #[test]
     fn animation_attempt_covers_all_frames_and_failed_retries_are_bounded() {
         let entity = World::new().spawn_empty().id();

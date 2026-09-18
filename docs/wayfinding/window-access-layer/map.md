@@ -12,12 +12,12 @@ Status: open
 ## Decisions so far
 
 - [01 调用普查与采集](issues/01-call-census.md) — 仪表已实现（`src/manager/ax_census.rs`），数据待采；采集与判读标准见 [AX 与 CG 调用可靠性](../../research/ax-reliability-2026-09-17.md)。
-- 设计（三值类型、能力快照、断路器、操作契约）**待数据**，未开票。
+- 设计（三值类型、能力快照、断路器、操作契约）**待数据**，仍未开票。
 
 ## Not yet specified
 
 - 三值里 `why` 的最终枚举（由数据决定）。
-- 能力快照的 TTL 与失效触发（由 `invalidated`/`unresponsive` 分布决定）。
+- 能力快照的 TTL 与失效触发（由 `invalidated`/`unresponsive` 分布决定）。**同一份能力事实的"只读一次"（`movable` / `resizable` 目前准入与布局各读一遍）属于这项快照，不单列切片**：按判定拆缓存会把刚拆开的准入/布局耦合换个方向焊回去，按事实建快照才是对的接缝。
 - 是否需要一个只读的 CLI 出口暴露普查（目前只有日志汇总）。
 - 私有 SkyLight 查询是否纳入同一漏斗。
 

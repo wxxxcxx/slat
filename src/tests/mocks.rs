@@ -54,6 +54,13 @@ pub(crate) struct MockWindowData {
     pub(crate) padding: WindowPadding,
     pub(crate) child_role: bool,
     pub(crate) default_floating: bool,
+    /// `None` is unknown chrome, which the layout decision treats as "decide by
+    /// capability". Tests that model a borderless overlay set `Some(false)`.
+    pub(crate) system_chrome: Option<bool>,
+    /// Whether the window server counts this surface as one of a Space's
+    /// windows. Tests that model a system panel (Spotlight, Control Center) set
+    /// this to `false`: such a surface is in no Space list at all.
+    pub(crate) window_server_window: bool,
 }
 
 impl Default for MockWindowData {
@@ -80,6 +87,8 @@ impl Default for MockWindowData {
             padding: WindowPadding::NONE,
             child_role: false,
             default_floating: false,
+            system_chrome: Some(true),
+            window_server_window: true,
         }
     }
 }
@@ -146,6 +155,9 @@ struct MockStateInner {
     window_observer_attempts: HashMap<WinID, u32>,
     application_inventory_failures: HashMap<Pid, u32>,
     application_ax_errors: HashMap<Pid, i32>,
+    /// Failures of the subscription alone: the window list keeps answering, the
+    /// way a slow application behaves when its notifications time out.
+    application_observer_errors: HashMap<Pid, i32>,
     application_observer_attempts: HashMap<Pid, u32>,
     application_inventory_attempts: HashMap<Pid, u32>,
     incomplete_application_inventories: HashSet<Pid>,
@@ -250,6 +262,7 @@ impl MockState {
                 window_observer_attempts: HashMap::new(),
                 application_inventory_failures: HashMap::new(),
                 application_ax_errors: HashMap::new(),
+                application_observer_errors: HashMap::new(),
                 application_observer_attempts: HashMap::new(),
                 application_inventory_attempts: HashMap::new(),
                 incomplete_application_inventories: HashSet::new(),
@@ -592,7 +605,8 @@ impl MockState {
             .windows
             .values()
             .chain(inner.withdrawn_surfaces.values())
-            .filter_map(|window| (window.workspace_id == workspace_id).then_some(window.id))
+            .filter(|window| window.workspace_id == workspace_id && window.window_server_window)
+            .map(|window| window.id)
             .collect::<Vec<_>>();
         windows.sort_unstable();
         Ok(windows)
@@ -679,12 +693,37 @@ impl MockState {
             .insert(pid, attempts);
     }
 
+    /// Models a surface the window server does not count as one of its Space
+    /// windows (a system panel), or restores a normal window.
+    pub fn set_window_server_window(&self, id: WinID, counted: bool) {
+        if let Some(window) = self.inner.force_write().windows.get_mut(&id) {
+            window.window_server_window = counted;
+        }
+    }
+
+    /// Models a borderless overlay: no close or minimize button.
+    pub fn set_window_system_chrome(&self, id: WinID, chrome: Option<bool>) {
+        if let Some(window) = self.inner.force_write().windows.get_mut(&id) {
+            window.system_chrome = chrome;
+        }
+    }
+
     pub fn set_application_ax_error(&self, pid: Pid, error: Option<i32>) {
         let mut inner = self.inner.force_write();
         if let Some(code) = error {
             inner.application_ax_errors.insert(pid, code);
         } else {
             inner.application_ax_errors.remove(&pid);
+        }
+    }
+
+    /// Fails only the notification subscription: the window list still answers.
+    pub fn set_application_observer_error(&self, pid: Pid, error: Option<i32>) {
+        let mut inner = self.inner.force_write();
+        if let Some(code) = error {
+            inner.application_observer_errors.insert(pid, code);
+        } else {
+            inner.application_observer_errors.remove(&pid);
         }
     }
 
@@ -1112,6 +1151,15 @@ impl MockState {
                 .filter(|window| window.capabilities_available)
                 .map(|window| window.resizable)
                 .ok_or(Error::InvalidWindow)
+        });
+
+        let s = self.clone();
+        mw.expect_system_chrome().returning(move || {
+            s.inner
+                .force_read()
+                .windows
+                .get(&id)
+                .and_then(|window| window.system_chrome)
         });
 
         let s = self.clone();
@@ -1603,7 +1651,11 @@ impl MockState {
         ma.expect_observe().returning(move || {
             let mut inner = s.inner.force_write();
             *inner.application_observer_attempts.entry(pid).or_default() += 1;
-            if let Some(&code) = inner.application_ax_errors.get(&pid) {
+            if let Some(&code) = inner
+                .application_observer_errors
+                .get(&pid)
+                .or_else(|| inner.application_ax_errors.get(&pid))
+            {
                 Err(Error::macos("AXObserverAddNotification(AXCreated)", code))
             } else {
                 Ok(true)
@@ -1701,6 +1753,7 @@ impl MockState {
                         window.workspace_id == workspace_id
                             && !window.ordered_out
                             && !window.minimized
+                            && window.window_server_window
                     })
                     .map(|window| window.id)
                     .collect())

@@ -74,9 +74,10 @@ fn application_ax_failure_backs_off_event_storms_and_recovers() {
         (1..=4).contains(&observers),
         "ten seconds of AX failure must use bounded retries, got {observers}"
     );
-    assert_eq!(
-        inventories, 0,
-        "do not query AXWindows after communication failed"
+    assert!(
+        (1..=4).contains(&inventories),
+        "the window list is the existence read: it is attempted on its own clock \
+         and backed off, not skipped because the subscription failed, got {inventories}"
     );
     assert!(harness.world().get::<Application>(application).is_some());
     assert!(
@@ -108,6 +109,62 @@ fn application_ax_failure_backs_off_event_storms_and_recovers() {
     assert!(
         recovered.1 > attempts.1,
         "recovery restores regular inventory audits"
+    );
+}
+
+/// A subscription failure is a freshness problem, and the window list is the
+/// existence read: an application that cannot register notifications must still
+/// have its windows discovered. This is the Emacs case — at the default 0.25s
+/// timeout its `AXObserverAddNotification` failed with `-25204`, the observer
+/// error deferred the whole application, and the inventory read that would have
+/// found window 59532 never happened (see
+/// `docs/research/ax-reliability-2026-09-17.md`).
+#[test]
+fn a_failed_subscription_still_reads_the_window_list() {
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.pump_frames(20);
+    let pid = TEST_PROCESS_ID + 3;
+    harness.mock_state.spawn_app(pid, "slow.test", "Slow");
+    // Failing before the application is observed keeps every subscription
+    // attempt failing, while `window_inventory` keeps answering.
+    harness
+        .mock_state
+        .set_application_observer_error(pid, Some(accessibility_sys::kAXErrorCannotComplete));
+    let app = harness.mock_state.create_application(pid);
+    let application = harness.world().spawn(app).id();
+    let before = harness.mock_state.application_ax_attempts(pid);
+
+    let window_id = 4242;
+    harness.mock_state.spawn_window(
+        pid,
+        TEST_WORKSPACE_ID,
+        window_id,
+        IRect::new(0, 0, 400, 400),
+    );
+    for _ in 0..100 {
+        harness
+            .world()
+            .write_message(crate::events::Event::ReconcileWindows {
+                scope: crate::events::ReconcileScope::All,
+            });
+        harness.pump_frames(1);
+    }
+
+    let attempts = harness.mock_state.application_ax_attempts(pid);
+    assert!(
+        attempts.1 > before.1,
+        "the window list is still read while notifications are unavailable"
+    );
+    assert!(
+        attempts.0 <= before.0 + 4,
+        "ten seconds of subscription failure must stay bounded, got {}",
+        attempts.0 - before.0
+    );
+    let window = find_window_entity(window_id, harness.world());
+    assert_eq!(
+        harness.world().get::<ChildOf>(window).unwrap().parent(),
+        application,
+        "a window of an application whose subscription failed is still tracked"
     );
 }
 
