@@ -884,3 +884,32 @@ fn a_chromeless_window_starts_outside_the_strip() {
     harness.pump_frames(30);
     assert_tiled(&mut harness, 9);
 }
+
+/// A surface that declares itself a system dialog and carries no system chrome
+/// is a panel even when the window server currently lists it: the daemon's own
+/// geometry writes moved the window server's answer for the Spotlight panel
+/// (`attributes` 0x0 → 0x2, `tags` 0x2003000d0002 → 0x2003000d2022 while it was
+/// being tiled), but the application's own declaration did not move.
+#[test]
+fn a_system_dialog_without_chrome_is_not_tracked() {
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.pump_frames(20);
+
+    let window = harness.mock_state.spawn_window(
+        TEST_PROCESS_ID,
+        TEST_WORKSPACE_ID,
+        9,
+        IRect::new(0, 0, TEST_WINDOW_WIDTH, TEST_WINDOW_HEIGHT),
+    );
+    harness.mock_state.update_window(9, |window| {
+        window.subrole = "AXSystemDialog".to_string();
+    });
+    harness.mock_state.set_window_system_chrome(9, Some(false));
+    // It is presented and listed: only the declaration marks it, which is the
+    // state the Spotlight panel reached once the old build had resized it.
+    harness
+        .world()
+        .trigger(crate::ecs::SpawnWindowTrigger::new(vec![window]));
+    harness.pump_frames(30);
+    assert!(!tracked(&mut harness, 9));
+}

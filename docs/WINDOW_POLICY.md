@@ -39,6 +39,8 @@ Floating Window 仍是 Tracked Window，参与现有查询和聚焦流程，不�
 6. **role 是证据，不是门槛**（2026-09-17）。窗口与系统表面的区分由 subrole + 窗口样证据承担；role 只在一处作为否决——AX 规范为菜单/sheet/drawer/控件保留的那几个角色（`AXMenuBar`、`AXMenu`、`AXMenuItem`、`AXMenuBarItem`、`AXSheet`、`AXDrawer`、`AXButton`、`AXScrollArea`），这些即使 `track=true` 也不放行。其余 role（含与窗口不符的值）交给 subrole 与证据判。起因：Emacs 30 把它的 frame 报成 `AXTextField`（上游 bug#77062），旧规则在清单与准入两处硬性要求 `role == AXWindow`，于是 Emacs 的窗口存在、证据齐全，却始终 `window_count: 0`。
 7. **窗口服务器说了算**（2026-09-18）。前面几条都是 Accessibility 侧的事实——**应用对自己的描述**。macOS 的系统面板（Spotlight 的面板、控制中心的面板）会把这些描述报得和真正的无边框应用窗口一模一样：`AXWindow` + 一个窗口 subrole + 父为应用 + 无任何红绿灯 + 可写的 frame。区分它们的是窗口服务器侧的两份列表：该 Space 的**呈现列表**（`presentation_windows_in_workspace`）与**窗口列表**（`windows_in_workspace`）。两者都不包含这个 surface（且该窗口不是全屏、不是最小化）时，它就不是窗口：不纳入、不建实体。两份列表只要有一份读不到就是未知，未知**不否决**（刚接上显示器的窗口不能被当成不是窗口）；列表未覆盖该窗口所在的显示器时同样不否决。
 
+**窗口服务器的答案描述的是 surface 的当前状态，而我们的写入会改变它**（2026-09-18 实测）：老版本在把 Spotlight 面板当平铺窗拉尺寸的过程中，它的记录从 `attributes 0x0 / tags 0x2003000d0002 / 640×467` 变成 `attributes 0x2 / tags 0x2003000d2022 / 640×56`，并进入呈现列表——也就是说，一旦误纳管并写过几何，它看起来就越来越像一个正常窗口。因此这条否决之外还有一条**不随我们的写入移动**的判据：应用自己声明为**系统对话**（`AXSystemDialog` / `AXSystemFloatingWindow`）**且没有任何系统 chrome** 的元素，一律不纳入。真正的系统对话框（认证、权限授权）会带按钮，因此不受这条影响。
+
 条目 7 与前面几条的差别很重要：1–6 是准入**证据**（有则可能纳入），7 是**否决**（窗口服务器说不是窗口就一定不纳入）。两者的实现位置也不同：证据在策略模块（`src/window_policy/`），否决在漏斗（`src/ecs/triggers.rs` 的 `collect_spawn_candidates`，那里才有 `WindowManager` 与 Space 列表）。因此下列情况仍需要用户规则（已知偏差）：**无边框且不可移动/不可缩放的窗口**——它在窗口服务器列表里，但 AX 侧没有任何正面证据，策略层就把它排除了。
 
 上述契约在代码里的判定路径分两套流程，见下面两张图（mermaid 源码就地维护；改动本节契约或下面的判定顺序时，同一次改动里同步改图）：**是否纳入管理**（候选来源、规则 / role / subrole / 窗口样证据、漏斗）与**平铺还是浮动**（规则 `floating`、能力可写性、落位）。
@@ -63,7 +65,9 @@ flowchart TD
     G4 -->|"是"| G5{"窗口样证据：关闭或最小化按钮存在，<br/>或 AXPosition 与 AXSize 都明确可写 ?"}
     G5 -->|"读不到"| DEF
     G5 -->|"两者都没有"| REJ
-    G5 -->|"有"| SRV{"窗口服务器把它当窗口吗 ?<br/>在该 Space 的呈现列表或窗口列表里<br/>（未覆盖 / 读不到 / 全屏 → 不否决）"}
+    G5 -->|"有"| SYS{"声明是系统面板吗 ?<br/>subrole 是 AXSystemDialog / AXSystemFloatingWindow<br/>且没有任何系统 chrome"}
+    SYS -->|"是"| REJ2
+    SYS -->|"否"| SRV{"窗口服务器把它当窗口吗 ?<br/>在该 Space 的呈现列表或窗口列表里<br/>（未覆盖 / 读不到 / 全屏 → 不否决）"}
     SRV -->|"不是"| REJ2["不纳入管理<br/>窗口服务器未把它算作窗口"]
     SRV -->|"是"| OK["准入通过：Track，或非标准 subrole 的浮动偏好"]
 

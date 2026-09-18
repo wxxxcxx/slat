@@ -1601,8 +1601,31 @@ fn collect_spawn_candidates(
             trace!("unable to find application with pid {pid}.");
             continue;
         };
+        // Two refusals, from two sources, because neither alone is stable.
+        //
+        // An application that declares its element a *system* dialog and gives it
+        // no system chrome is describing a system panel. That declaration does not
+        // move when we touch the surface.
+        let system_panel = window.system_chrome() != Some(true)
+            && window.subrole().is_ok_and(|subrole| {
+                matches!(
+                    subrole.as_str(),
+                    "AXSystemDialog" | "AXSystemFloatingWindow"
+                )
+            });
+        if system_panel {
+            debug!(window_id, "not admitting a system dialog surface");
+            continue;
+        }
         // Accessibility describes what an application says about an element; this
-        // asks the window server what it is. A system panel is in no Space's
+        // asks the window server what it is. The window server's answer describes
+        // the surface's *current state*, and our own writes move it: while the
+        // previous build was tiling the Spotlight panel, its record gained the
+        // ordinary-window attribute and the presented bits (measured 2026-09-18:
+        // `attributes` 0x0 -> 0x2, `tags` 0x2003000d0002 -> 0x2003000d2022, size
+        // 640x467 -> 640x56). So it cannot be the only refusal — but it is the one
+        // that recognizes a borderless application window, which no declaration
+        // distinguishes from a panel. A system panel is in no Space's
         // window lists while a borderless or minimized application window is,
         // and the two are otherwise indistinguishable (same role, same subrole
         // family, no chrome, same writable frame).
