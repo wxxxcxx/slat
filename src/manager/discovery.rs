@@ -20,6 +20,15 @@ use crate::window_policy::InitialPlacement;
 use crate::window_policy::{Admission, Parent};
 
 const ELEMENT_LIMIT: u16 = 0x7fff;
+/// Probes in one full lap of the remote-token element range.
+const LAP_STEPS: usize = ELEMENT_LIMIT as usize;
+/// Laps a job may walk before Spool gives up on the ids it has not associated.
+/// A lap that resolves nothing is what a cold AX server looks like, so a single
+/// lap cannot conclude that the windows are absent; the ids came from the
+/// window server, so they exist. Each lap costs ~0.37s of probing on this
+/// machine (~12µs per element), and the queue spreads those laps over ticks, so
+/// the retry is also the backoff.
+const LAP_ATTEMPTS: u8 = 2;
 const METADATA_ATTEMPTS: u8 = 3;
 const PUBLICATION_ATTEMPTS: u8 = 3;
 
@@ -43,8 +52,12 @@ impl Default for DiscoveryBudget {
         Self {
             tick_steps: 256,
             tick_time: Duration::from_millis(2),
-            app_steps: usize::from(ELEMENT_LIMIT) * 8,
-            app_time: Duration::from_millis(250),
+            // Steps are the authoritative bound: `LAP_ATTEMPTS` full laps, so
+            // the lap that resolved nothing can be walked again instead of
+            // giving up at the end of the first one. The wall clock only
+            // catches an AX server slower than the one measured here.
+            app_steps: LAP_STEPS * usize::from(LAP_ATTEMPTS),
+            app_time: Duration::from_millis(1500),
         }
     }
 }
@@ -80,6 +93,7 @@ struct DiscoveryJob<S> {
     scan_next: bool,
     steps: usize,
     elapsed: Duration,
+    laps: u8,
     state: S,
 }
 
@@ -238,6 +252,7 @@ impl<S> DiscoveryQueue<S> {
             scan_next: true,
             steps: 0,
             elapsed: Duration::ZERO,
+            laps: 0,
             state,
         });
     }
@@ -335,12 +350,28 @@ impl<S> DiscoveryQueue<S> {
                 Probe::Deferred(id) => job.finish_element(Some(id)),
                 Probe::Cancelled => continue,
             }
-            if job.remaining.is_empty()
-                || (job.element >= u64::from(ELEMENT_LIMIT) && job.retry.is_none())
-            {
+            if job.remaining.is_empty() {
                 continue;
             }
+            if job.element >= u64::from(ELEMENT_LIMIT) && job.retry.is_none() {
+                // The whole range answered and ids are still missing. Walk it
+                // again: a lap that associates nothing is what a cold AX server
+                // looks like, and these ids came from the window server, so
+                // they name windows that exist. The number of laps is bounded
+                // and each one is charged against the same work allowance.
+                job.laps += 1;
+                if job.laps >= LAP_ATTEMPTS {
+                    warn!(?job.owner, laps = job.laps, unresolved = ?job.remaining,
+                        "AX discovery gave up with window ids still unresolved");
+                    continue;
+                }
+                job.element = 0;
+                job.scan_next = true;
+            }
             if job.elapsed >= self.budget.app_time || job.steps >= self.budget.app_steps {
+                // The allowance is spent, so one of the laps it pays for was
+                // more expensive than the ceiling allowed. Name the ids: they
+                // stay undiscovered until the application is seen again.
                 warn!(?job.owner, element = job.element, unresolved = ?job.remaining,
                     "AX discovery exhausted its active-work budget");
                 continue;
@@ -397,9 +428,10 @@ impl WindowDiscovery {
         self.publications.cancel();
     }
 
-    /// The 2ms tick and 250ms active-app budgets are soft wall-clock ceilings.
-    /// One synchronous call may overrun them; no further probe starts that tick.
-    /// Waiting between ticks does not reduce an application's search allowance.
+    /// The tick and active-work ceilings are soft wall-clock ceilings. One
+    /// synchronous call may overrun them; no further probe starts that tick.
+    /// Waiting between ticks does not reduce an application's work allowance,
+    /// which pays for `LAP_ATTEMPTS` laps of the element range.
     pub fn advance(
         &mut self,
         is_running: impl FnMut(DiscoveryOwner) -> Result<bool>,
@@ -661,6 +693,82 @@ mod tests {
         }
         assert_eq!(found, vec![(owner(1), 42)]);
         assert!(queue.is_settled());
+    }
+
+    /// A lap that resolves nothing is what a cold AX server looks like: every
+    /// token answers, none is associated with a window. The ids came from the
+    /// window server, so the windows exist and the job must walk the range
+    /// again instead of dropping them.
+    #[test]
+    fn a_pass_that_resolves_nothing_is_walked_again_and_then_resolves() {
+        let mut queue = DiscoveryQueue::new(DiscoveryBudget {
+            tick_steps: usize::from(ELEMENT_LIMIT) + 2,
+            ..DiscoveryBudget::default()
+        });
+        queue.enqueue(owner(1), vec![42], ());
+        let mut probes = 0;
+        let mut found = Vec::new();
+        for _ in 0..2 {
+            found.extend(queue.advance(
+                || Duration::ZERO,
+                |_, _, _, ()| {
+                    probes += 1;
+                    if probes <= usize::from(ELEMENT_LIMIT) {
+                        Probe::NextElement
+                    } else {
+                        Probe::Resolved(42, Some(42))
+                    }
+                },
+            ));
+        }
+        assert_eq!(
+            probes,
+            usize::from(ELEMENT_LIMIT) + 1,
+            "one lap, then the second lap finds the window"
+        );
+        assert_eq!(found, vec![(owner(1), 42)]);
+        assert!(queue.is_settled());
+    }
+
+    /// The allowance has to cover the lap it retries. A lap is `0x7fff` probes,
+    /// ~0.37s at the ~12µs/probe measured with the `brute` probe on this
+    /// machine, while the allowance used to be a 250ms ceiling: the range was
+    /// cut near element 20000, so the retry above could only ever see the part
+    /// of the range the first lap had already answered. Steps are the
+    /// authoritative bound; the wall clock is the fallback for a slower AX
+    /// server.
+    #[test]
+    fn the_active_work_allowance_covers_the_laps_it_retries() {
+        let mut queue = DiscoveryQueue::new(DiscoveryBudget::default());
+        queue.enqueue(owner(1), vec![42], ());
+        let clock = Cell::new(Duration::ZERO);
+        let mut probes = 0;
+        let mut highest = None;
+        while !queue.is_settled() {
+            queue.advance::<()>(
+                || clock.get(),
+                |_, element, _, ()| {
+                    probes += 1;
+                    highest = Some(element);
+                    clock.set(clock.get() + Duration::from_micros(12));
+                    Probe::NextElement
+                },
+            );
+            assert!(
+                probes <= 2 * usize::from(ELEMENT_LIMIT),
+                "the job has to end by itself"
+            );
+        }
+        assert_eq!(
+            highest,
+            Some(u64::from(ELEMENT_LIMIT) - 1),
+            "the retried lap reaches the end of the range"
+        );
+        assert_eq!(
+            probes,
+            2 * usize::from(ELEMENT_LIMIT),
+            "two laps, and the second one ends the job"
+        );
     }
 
     #[test]

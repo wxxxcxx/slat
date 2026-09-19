@@ -123,10 +123,14 @@ and frame schedules; platform initialization rejects a non-main caller.
 
 `src/manager/discovery.rs` owns a resumable `WindowDiscovery` queue on the main
 thread. Applications take turns probing inactive-Space AX tokens. Identity and
-attribute reads are separate steps, with a 256-step/2ms per-tick budget and a
-250ms active-work allowance per application. These time limits are soft: one
-synchronous native call may overrun them. Waiting between ticks does not consume
-an application's allowance. The process-wide AX timeout is initialized through
+attribute reads are separate steps, with a 256-step/2ms per-tick budget and an
+active-work allowance per application that pays for `LAP_ATTEMPTS` (currently
+two) full laps of the token range: one lap is `0x7fff` probes, ~0.37s of probing
+at the ~12µs per element measured on this machine. The step bound is the
+authoritative one; the wall-clock ceiling is 1.5s and only catches an AX server
+slower than that. These time limits are soft: one synchronous native call may
+overrun them. Waiting between ticks does not consume an application's
+allowance. The process-wide AX timeout is initialized through
 the system-wide accessibility object, and initialization fails if setting it
 fails; setting only an application object's timeout does not cover its windows.
 
@@ -135,6 +139,13 @@ liveness before publication. Exit cancels pending probes. Startup retains
 `Initializing` until the queue and its last spawn batch settle, so initialization
 starts afterwards; the event pump keeps its short timeout during this work.
 Neither AX handles nor discovered windows enter a background task pool.
+
+A lap that associates no window is what a cold AX server looks like, so a job
+whose lap ends with ids still unassociated starts another lap instead of ending.
+When the last lap ends the same way, or the allowance is spent first, the
+unresolved ids are named in a warning and the job is dropped; those windows stay
+undiscovered until the application is seen again, and application spawn is the
+only enqueue point.
 
 Deferred admission retains its discovered token for at most three metadata
 attempts within the original application allowance; definitive rejection does
