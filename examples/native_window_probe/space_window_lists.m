@@ -14,6 +14,12 @@
 //
 //   /tmp/space_window_lists 1              # every option set, Space 1
 //   /tmp/space_window_lists 1 5066 63449   # only these window numbers
+//   /tmp/space_window_lists direct 5066 63449
+//                                          # ask about these ids with no Space
+//                                          # query at all: the parked surfaces of a
+//                                          # tabbed window belong to no Space list,
+//                                          # so this is the only way to read their
+//                                          # parent/attributes/tags/attached list
 //
 // Option sets, as Spool uses them: 0x2 is the presentation list
 // (`presentation_windows_in_workspace`), 0x7 is the membership list including
@@ -34,6 +40,7 @@ extern bool SLSWindowIteratorAdvance(CFTypeRef iterator);
 extern int32_t SLSWindowIteratorGetWindowID(CFTypeRef iterator);
 extern int32_t SLSWindowIteratorGetParentID(CFTypeRef iterator);
 extern int64_t SLSWindowIteratorGetTags(CFTypeRef iterator);
+extern CFTypeRef SLSWindowIteratorCopyAttachedWindows(CFTypeRef iterator);
 extern int64_t SLSWindowIteratorGetAttributes(CFTypeRef iterator);
 
 static const uint32_t OPTION_SETS[] = {0x0, 0x1, 0x2, 0x4, 0x7};
@@ -76,14 +83,58 @@ static void print_list(int cid, int64_t space, uint32_t options,
     }
 }
 
+/// Ask the window server about explicitly listed window ids, without going
+/// through a Space membership query. Surfaces the server keeps but presents in
+/// no Space (the parked tabs of a tabbed window) are only reachable this way.
+static void print_direct(int cid, const int32_t *ids, size_t count) {
+    CFMutableArrayRef windows = CFArrayCreateMutable(kCFAllocatorDefault, (CFIndex)count,
+                                                     &kCFTypeArrayCallBacks);
+    for (size_t i = 0; i < count; i++) {
+        CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &ids[i]);
+        CFArrayAppendValue(windows, number);
+        CFRelease(number);
+    }
+    CFTypeRef query = SLSWindowQueryWindows(cid, windows, (long)count);
+    CFTypeRef iterator = SLSWindowQueryResultCopyWindows(query);
+    CFIndex seen = 0;
+    while (SLSWindowIteratorAdvance(iterator)) {
+        printf("   wid=%-6d parent=%-4d attributes=0x%-3llx tags=0x%llx",
+               SLSWindowIteratorGetWindowID(iterator), SLSWindowIteratorGetParentID(iterator),
+               (unsigned long long)SLSWindowIteratorGetAttributes(iterator),
+               (unsigned long long)SLSWindowIteratorGetTags(iterator));
+        // The declared return type is a lie: the server answers with another
+        // `SLSWindowIterator` (a private type, id 81 here), so the attached set
+        // is enumerated with the same iterator calls as the outer list.
+        CFTypeRef attached = SLSWindowIteratorCopyAttachedWindows(iterator);
+        printf(" attached=[");
+        int attached_count = 0;
+        if (attached != NULL) {
+            while (SLSWindowIteratorAdvance(attached)) {
+                printf("%s%d", attached_count++ == 0 ? "" : ",", SLSWindowIteratorGetWindowID(attached));
+            }
+            CFRelease(attached);
+        }
+        printf("]/%d\n", attached_count);
+        seen++;
+    }
+    printf("   (%ld of %zu ids answered by the window server)\n", (long)seen, count);
+    CFRelease(windows);
+}
+
 int main(int argc, const char *argv[]) {
-    int64_t space = argc > 1 ? strtoll(argv[1], NULL, 10) : 1;
+    bool direct = argc > 1 && strcmp(argv[1], "direct") == 0;
+    int64_t space = argc > 1 && !direct ? strtoll(argv[1], NULL, 10) : 1;
     int32_t only[64];
     size_t only_count = 0;
     for (int i = 2; i < argc && only_count < 64; i++) {
         only[only_count++] = (int32_t)strtol(argv[i], NULL, 10);
     }
     int cid = SLSMainConnectionID();
+    if (argc > 1 && strcmp(argv[1], "direct") == 0) {
+        printf("connection=%d direct query, %zu ids\n", cid, only_count);
+        print_direct(cid, only, only_count);
+        return 0;
+    }
     printf("connection=%d space=%lld%s\n", cid, space,
            only_count > 0 ? " (filtered)" : "");
     for (size_t i = 0; i < OPTION_SET_COUNT; i++) {
