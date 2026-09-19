@@ -23,8 +23,13 @@ target/native-window-probe com.apple.finder 20
 ```
 
 最后一个参数保留 AX chrome 句柄一段时间，结束后读取其 owner；用于用户手动
-切换 tab 的对照。仅采集窗口/控件身份、角色、几何和 WindowServer 元数据，
-不读取终端内容，不输入命令。PID 和以下 ID 只适用于本次观测。
+切换 tab 的对照。2026-09-18 复核另用
+`examples/native_window_probe/ax_element_tree.m`（元素树与 `CFHash`，含跨越
+变更的 `hold`、时间线 `watch` 模式）、`examples/native_window_probe/ax_window_facts.m`
+（`AXWindows` 事实与 CG 表面）与 `examples/native_window_probe/ax_press.m`
+（唯一会执行动作的探针：菜单、全屏、关 tab/窗口），见下文各小节。仅采集窗口/控件身份、角色、
+几何和 WindowServer 元数据，不读取终端内容，不输入命令。PID 和以下 ID
+只适用于本次观测。
 
 | 实机场景 | 观测结果 |
 | --- | --- |
@@ -50,6 +55,196 @@ Ghostty 界面自动操作受 Computer Use 的终端应用限制；切换由用�
 `cargo clippy --locked --all-targets -- -D warnings`、`cargo fmt -- --check`
 和 `git diff --check` 通过。IPC 测试经独立授权在沙盒外执行。
 临时 Finder a/b/c 窗口已关闭，原有 Finder 窗口和 Ghostty 会话未关闭。
+
+### 保留对象的边界：切 tab、增 tab 与宿主表面（2026-09-18 复核）
+
+2026-09-18 22:11–22:28 复测。样本：Finder pid 836，一个窗口；用户手动切换选中
+tab、新增第三个 tab，探针全程只读。复现命令：
+
+```sh
+clang -fobjc-arc -Wall -Wextra -framework Cocoa -framework ApplicationServices \
+  -o /tmp/ax_element_tree examples/native_window_probe/ax_element_tree.m
+/tmp/ax_element_tree pid:836 0 anchor    # 与 WindowApi::represented_window_id 同一条解析
+/tmp/ax_element_tree pid:836 3 window    # 首个 AXWindows 条目的子树
+/tmp/ax_element_tree pid:836 1 windows   # AXWindows 逐条（含 wid=0 的桌面）
+/tmp/ax_element_tree pid:836 240 hold    # 持有锚点，等公开窗口变化后再问它指向谁
+/tmp/ax_element_tree com.apple.finder 900 watch  # 每次结构变化打一行，边操作边观察
+clang -fobjc-arc -framework Cocoa -framework ApplicationServices \
+  -o /tmp/ax_window_facts examples/native_window_probe/ax_window_facts.m
+/tmp/ax_window_facts 836
+```
+
+| 时刻 | 用户操作 | 公开 wid | AXWindow hash | AXTabGroup hash | tab 数 |
+| --- | --- | --- | --- | --- | --- |
+| 22:11 | 选中 Downloads | 62259 | 1903127939 | 1903128067 | 2 |
+| 22:12 | 切回 Movies | 62245 | 1903127763 | 1903128067 | 2 |
+| 22:14 | 新增 tab “W” | 64090 | 1903129011 | 1903128067 | 3 |
+| 22:22 | 切回 Movies | 62245 | 1903127763 | 1903128067 | 3 |
+| 22:24 | 切到 “W” | 64115 | 1903129555 | 1903128067 | 3 |
+| 22:27 | 切到 Downloads | 62259 | 1903127939 | 1903128067 | 3 |
+
+**保留对象是 `AXTabGroup`，不是被公开的 `AXWindow` 元素。** 六次读数里
+`AXTabGroup` 的 `CFHash` 恒为 1903128067，而被公开的 `AXWindow` 元素随选中表面
+更换（62245 ↔ 62259 ↔ 64090 ↔ 64115），其 hash 与 wid 一一对应且可复现
+（62259 两次都是 1903127939）。所以上一节“保留 chrome、解析当前控制目标”的做法
+在**新增 tab** 这一更剧烈的变化下同样成立。
+
+**跨变更的持句柄验证（同日 22:26:40–22:27:10）。** `hold` 模式在公开窗口为
+`64115` 时取得 `AXTabGroup` 句柄并保留，30.4 秒后检测到公开窗口变为 `62259`，
+随即用**同一个句柄**读 `AXWindow` 属性：
+
+```
+published window changed after 30400ms: 64115 -> 62259
+retained anchor after:   hash=1903128067 role=AXTabGroup owner via AXWindow: err=0 wid=62259 MATCHES new published window
+```
+
+变更前取得的句柄在变更后仍解析到新的公开窗口——这是保留锚点设计的直接证据。
+若句柄跨表面即失效，`represented_window_id` 就必须每次重新枚举窗口 children；
+本次实测排除了这一必要。
+
+保留/重建矩阵（22:12 → 22:14，两次读数之间只发生了一次新增 tab）：
+
+| 元素 | 22:12（Movies, wid 62245） | 22:14（W, wid 64090） | 是否保留 |
+| --- | --- | --- | --- |
+| `AXTabGroup` | 1903128067 | 1903128067 | ✅ |
+| `AXTab` “Movies” / “Downloads” | 1903127987 / 1903127971 | 1903127987 / 1903127971 | ✅（宽度收窄，`AXValue` 由 1/0 变 0/1） |
+| `AXWindow` 元素本身 | 1903127763 | 1903129011 | ❌ |
+| `AXToolbar`、三个红绿灯、侧栏与内容区子树 | 1903127843 / 1903127795 / 1903127811 / 1903127859 / 1903128531 | 1903129107 / 1903129059 / 1903129075 / 1903129123 / 1903129139 | ❌ |
+| tab 内的 “Close tab” 与 “new tab” 按钮 | 1903128931 / 1903128947 / 1903128963 | 1903129491 / 1903129507 / 1903129523 / 1903129475 | ❌（每次都重建） |
+
+因此“保留 chrome”的准确范围是 **tab group 本身及其 tab 元素**：其余窗口 chrome
+（标题栏按钮、工具栏、内容区）都是按表面存在的元素，公开表面一换就重建，不存在
+“整个 chrome 都保留”的更强结论。
+
+要点：
+
+- **切 tab 与增 tab 是两种不同的原生变化。** 切 tab 只在既有表面之间翻转发布对象
+  （62245 ↔ 62259），表面集合不变；增 tab 新建表面（64090、64115），旧表面继续
+  存活一段时间。
+- **同一时刻可以有多个几何完全相同的表面。** 22:26:40 的清单里 `64090`(@992,38)
+  与 `62245`(@992,38) 逐位相同（layer 0、alpha 1.00），只差 `onscreen`；22:28 的
+  清单里这一对换成 `64115` 与 `62245`。候选数随 tab 数增长，仅凭几何或呈现无法
+  唯一确定控制目标，只有保留的 `AXTabGroup` 能唯一定位——这是
+  [窗口准入规则集](window-admission-rule-set-2026-09-18.md)与 `WINDOW_POLICY.md`
+  里“多个直接 `AXTabGroup` 即歧义、拒绝提交”这一保护不应放宽的现场依据。
+- **表面会被回收，但时点不明。** 22:26:40 同时存在 4 个窗口尺寸表面
+  （64115 / 64090 / 62259 / 62245），22:28 只剩 3 个（64090 消失）。本次只采样，
+  不能判定回收由哪个操作触发。**（2026-09-18 第二轮补测：触发条件是关闭 tab，
+  见下文）**
+- **`onscreen` 是窗口服务器的放置标志，不是几何可见性。** 本次 `onscreen=yes`
+  的 64115 位于 `x=1915`（1920 宽的屏上大半在屏外），而完全落在屏内的 `62259`
+  是 `no`。
+- **窗口子树里会间歇出现另一进程的宿主视图。** 全屏按钮下嵌套的 `AXGroup`，其
+  窗口号属于 `ThemeWidgetControlViewService.xpc`，本次先后观测到 64000 / 64021 /
+  64100，每次都是新号，随后自行消失。它既不能当作“附属元素”判据的证据，也不能
+  被缓存或匹配；判据修正见
+  [窗口准入规则集 §2.2](window-admission-rule-set-2026-09-18.md)。
+
+### 变化触发条件：watch 时间线（2026-09-18 第二轮）
+
+第二轮换用 `ax_element_tree ... watch`：每 0.5 秒采样一次，只在结构发生变化时打印
+一行（公开表面、当前锚点及其解析、tab 数与选中项、会话开始时取得的 HELD 锚点、
+该进程的全部 CG 表面）。用户按脚本操作，不再对时。样本：Finder pid 836（3 tab，
+一个窗口）与 Ghostty pid 820（4 tab）。复现命令见上文的 `/tmp/ax_element_tree
+com.apple.finder 900 watch`。
+
+已验证：
+
+| 问题 | 观测 | 结论 |
+| --- | --- | --- |
+| 表面何时被回收 | 关掉一个 tab 后（T+79.3），当时的公开表面 `62259` 从 CG 列表消失，此前 parked 的 `64115`（@8）被提升为公开表面（@542\*） | **关闭 tab 会回收被取消发布的那个表面**，并让一个已有的 parked 表面接替 |
+| tab 数降到 1 时锚点如何 | T+90.2：`HELD h=1903128067 err=-25202`（invalid element），同一行 `anchor (none)`，而窗口本身仍公开（`64115`） | **锚点在剩最后一个 tab 前就消失**：Finder 在只剩 1 个 tab 时收起 tab bar，`AXTabGroup` 元素被销毁。此时窗口自己就是控制目标——即准入表第三行那条路径首次得到现场证据 |
+| 全屏 / 跨 Space 往返 | T+152.9：锚点 hash 由 `1903130051` 变为 `1919903683`（窗口 wid、tab 数与选中项不变）；T+235.1 又变为 `1919903795` | **锚点自身会被替换**：保留的是“当前 chrome 对象”，不是永恒句柄。实体连续性不能建在“锚点不变”上，只能建在“锚点解析出的目标属于同一实体”上 |
+| 第二应用是否同样成立 | Ghostty T+320.5：会话开始前取得、已持有 320 秒的锚点 `1668246403` 在真实切 tab 后解析到新表面 `42463`（旧 `5066` park 到 @312） | `hold` 机制不限于 Finder |
+| 拖动时的 AX 读取 | 两个进程的日志都出现 `AXWindows empty` 的瞬时行（拖动中），随后恢复 | **空 / 失败的 `AXWindows` 不能当缺失**，与既有 fail-open 分界一致 |
+| `AXWindows` 的顺序 | 多次出现 layer 103 的小面板（`5508`）与桌面 `AXScrollArea`（wid=0）成为**第一个**条目 | **不能假定 `AXWindows[0]` 是主窗口**；探针因此改为优先选 role=`AXWindow` 的条目，Spool 侧同样只能按 role / 窗口号筛 |
+
+仍未验证（本轮没有取得证据，不得写成契约）：
+
+- **应用重启**：本步由用户手动执行时未做，改由探针程序化驱动补测（见下一小节）。
+- **多个直接 `AXTabGroup`**：整轮 `groups=1`，没有采到真歧义样本；`Merge All Windows`
+  也试过了（见下），该分支目前只有 `direct_presentation_anchor` 的单元测试覆盖。
+- **同一个 tab 换上全新表面**（上一轮的 W：64090 → 64115）：本轮只观测到“关闭 tab
+  时公开表面切换到另一个 parked 表面”，未观测到“同一个 tab 换新表面”，触发条件仍不明。
+- **进入不可见 Space**：第三轮未做，由第四轮补测（见下）。
+
+### 程序化驱动：重启、全屏与合并（2026-09-18 第三轮）
+
+前两轮靠人按顺序操作，留下三个“触发归因不清”或“拿不到样本”的问题。这一轮改用
+`examples/native_window_probe/ax_press.m`（同目录里唯一会执行动作的探针，子命令
+`menu-items` / `menu` / `fullscreen` / `set-fullscreen` / `close-tab` / `close-window`）
+自己触发变更，`watch` 只读观察。Finder 的新 pid 是 87963。
+
+**应用重启（`killall Finder`，重启前持有的锚点 `h=1919903795`）：**
+
+```
+T+ 12.5s pid=836  | AXWindows unreadable | HELD h=1919903795 role=? err=-25204 | surfaces (empty)
+T+ 13.1s pid=836  | application restarted, re-resolved | HELD err=-25204 | surfaces 65452@0 65453@0
+T+ 14.5s pid=87963 | published wid=65453 h=1668332970 | groups=1 anchor h=1668333050
+                   | tabs=3 sel=0 | HELD h=1919903795 role=? err=-25204 | surfaces 65452@0* 65453@29* …
+```
+
+- **跨进程一切原生身份全部更新**：pid（836 → 87963）、wid、`CFHash`、锚点、全部 CG
+  表面号。Finder 只是按自己的恢复逻辑把同一扇窗（同位置、同 3 个 tab）重建出来。
+- **旧锚点跨重启不可用，错误是 `-25204`（`kAXErrorCannotComplete`）**；而进程内被
+  销毁（tab 数降到 1）时是 `-25202`（`kAXErrorInvalidUIElement`）。两者语义不同，
+  不应合并成“锚点失效”一种判断。
+- 实体延续因此只能靠启动接续路径（旧 ID 退出 + 同几何 + 同 Space + 进程存活证据），
+  不能靠锚点继承。
+
+**全屏（`ax_press ... fullscreen` 按绿灯）：**
+
+- 进入全屏后 `published wid` 变为新表面（65459 → 65466），**`groups=0`、`anchor (none)`**：
+  全屏窗口没有直接 `AXTabGroup`，此时窗口自己就是控制目标。
+- 过渡期间 Finder 的 `AXWindows` 只剩桌面 `AXScrollArea`(wid=0)，三个真实窗口在 AX
+  侧**完全不可见**（daemon 视角：一个 `ax_only` 加一串只有 CG 引用的 `unresolved` 表面）。
+  **“AX 侧没有 `AXWindow`”不能当“窗口不存在”**，与既有的 fail-open 分界一致，也再次
+  说明零窗口号的桌面元素必须排除。
+
+**合并与拆分：**
+
+- `Window > Merge All Windows` 把 3 个窗口合并成 1 个窗口 4 个 tab，**`groups` 仍是 1**
+  ——没有构造出“一个窗口带两个直接 `AXTabGroup`”的真歧义样本。合并过程中 tab 元素被
+  重建（hash 全换），tab group 对象保留。
+- `Window > Move Tab to New Window` 把选中的 tab 拆成独立窗口，剩余窗口保留原 wid 与
+  共享 chrome，与本文开头那行“Finder 拆出 c”的观测一致。
+
+**由探针驱动时需要知道的边界：** `AXUIElementPerformAction` 对非 key 窗口的按钮会
+返回成功但不产生效果（实测 `close-tab` 报 `err=0` 而 tab 数不变），菜单项则有效。
+需要窗口级动作时先让窗口成为 key（或改用菜单项），否则会得到“成功但无效”的假证据。
+
+### 不可见 Space 下的锚点与表面（2026-09-18 第四轮）
+
+用户一次 Space 切换（`Ctrl+→` 进入不可见 Space，停约 20 秒，`Ctrl+←` 返回），两个
+`watch` 同时观察：Finder（pid 87963，持有切换前取得的活锚点 `h=1668333690`）与
+Chrome（pid 91292，其窗口全部位于不可见 Space）。
+
+| 时刻 | Finder 的读数 |
+| --- | --- |
+| T+ 0.1s | `published wid=65453`、锚点 `1668333690 → 65453`、`tabs=3`、`65453@542*` |
+| T+31.6s | 表面开始滑动（`65452@-658*`、`65453@-116*`）——切换动画 |
+| **T+32.1s** | **`published wid=0`（只剩桌面元素）、`groups=0`、`anchor (none)`**；`HELD h=1668333690 role=AXTabGroup wid=65453`；`65453` 仍在 surfaces 列表里，但**不带 `*`** |
+| T+54.3s | 同上（表面回滑） |
+| T+54.8s | 恢复 `published wid=65453`、锚点解析、`tabs=3` |
+
+- **窗口进入不可见 Space 后，它从该应用的 `AXWindows` 里消失**，只剩零窗口号的桌面
+  `AXScrollArea`（因此“清单非空”同样不能当“窗口在”）。
+- **保留的锚点在整个不可见期间仍然解析到同一个 wid**：控制目标解析不依赖 Space 可见性，
+  `represented_window_id` 在窗口不可见时照样工作。ADR 0006 想要的“不可见 Space 也能接受
+  desired-layout 编辑”在解析这一环已经成立。
+- **CG 表面在不可见期间继续存在**，只是 `onscreen` 标志为 false。“表面存在”与“被呈现”
+  是两件事，与本文前面几轮的结论一致。
+
+Chrome 的读数指向同一个方向，但不干净：它全部窗口位于不可见 Space 时 `AXWindows` 计数
+为 0（连桌面元素都没有），用户访问并返回后它公开了一个**新 id** 的窗口（65752）。期间
+macOS 26 的窗口集重排同时发生，两次读数不能直接对比，因此只记为方向性证据。
+
+**本轮暴露的新开放问题：窗口集（window sets）。** 这次访问后 Space 列表从 3 个变成 4 个
+（新增 680）。macOS 26 的窗口集（Window 菜单里的 `Full Screen Tile` /
+`Remove Window from Set` / `Arrange in Front`）会创建与回收 Space 与窗口 id，而且全屏集
+里的窗口不出现在应用的 `AXWindows` 里（第三轮按绿灯进入全屏后也是这个现象）。窗口集 ↔
+Space ↔ AX 公开这三者的关系尚未研究；在它清楚之前，**“AX 清单为空”不能当作窗口不存在
+的证据**。
 
 ## 结论
 

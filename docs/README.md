@@ -25,6 +25,7 @@
 - [Declarative state implementation specification index](wayfinding/declarative-state/spec.md)
 - [Declarative column-width implementation and verification](wayfinding/declarative-state/implementation.md)
 - [Explicit intent ownership and bounded realization](adr/0007-explicit-intent-ownership-and-realization.md)
+- [An identity source falls back in place; the entity outlives it](adr/0012-identity-source-fallback-keeps-the-entity.md)
 - [Resource CLI and native inspection design (in progress)](NATIVE_INSPECTION.md)
 - [Resource CLI implementation plan](CLI_IMPLEMENTATION_PLAN.md)
 
@@ -32,6 +33,8 @@
 
 - [Window exclusion policy: DockDoor and AltTab](research/window-exclusion-policy.md)
 - [Window tiling policy: yabai, AeroSpace and Rift](research/window-tiling-policy.md)
+- [Window identity in peer tools: yabai, Rift and PaperWM.spoon](research/window-identity-yabai-rift-paper-2026-09-18.md)
+- [Window identity: number reuse, NSWindow.windowNumber and CFHash(AXUIElement)](research/window-identity-2026-09-16.md)
 - [Bar click to window switch latency](research/bar-click-focus-latency-2026-09-12.md)
 - [Native tabs as one layout window](research/native-tab-platform-observation-2026-09-11.md)
 - [macOS window capability matrix](research/macos-window-capability-matrix.md)

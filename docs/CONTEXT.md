@@ -36,6 +36,28 @@ A one-to-one publication withdrawal may bootstrap continuity only with matching
 physical geometry, live process ownership and same-Space presentation evidence.
 Geometry or onscreen visibility alone is insufficient.
 
+**Surface Generation**:
+The `CFHash` of a window's Accessibility element, carried as `WindowIncarnation`.
+It identifies the surface that element currently belongs to, not the window: an
+application that publishes a different surface for the same window (a native tab
+selection, a newly created tab) answers a different value, reproducibly for the
+same surface. Use it to match an event that names an incarnation to the window
+it concerns; never use it to decide whether two observations are the same window.
+_Avoid_: window identity, window generation
+
+**Retained Window Identity**:
+The `CFHash` of the chrome object an application hands out for a window
+(`AXTabGroup`), tracked as `WindowApi::retained_identity`. The application keeps
+that object across a native tab change, where the published window element and
+its window number change, so this is the window's own identity rather than the
+surface's. It is absent for applications whose tabs are drawn inside the window,
+where the surface identity already holds, and it dies when the application
+destroys the object (a tab bar collapsing at one tab) — then `retained_identity` is `None`, without a surface-hash fallback; the dead
+anchor's cached hash lingers only until a validation read invalidates it, and
+the entity keeps its slot while only the control target falls back to the
+window element.
+_Avoid_: window id, surface generation
+
 **Legacy Tab Layout**:
 `Column::Tabs` and `StackItem::Tabs` remain supported for existing layout state.
 Their first eligible member represents the item; inactive members are not
