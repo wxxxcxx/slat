@@ -327,3 +327,182 @@ fn complete_inventory_recovers_duplicate_slots_without_writing_the_dormant_root(
     let right = harness.mock_state.actual_window_frame(2).unwrap();
     assert_eq!(right.min.x - left.min.x, TEST_WINDOW_WIDTH);
 }
+
+fn tracked_window_ids(harness: &mut TestHarness) -> Vec<crate::platform::WinID> {
+    let mut ids = harness
+        .world()
+        .query::<&Window>()
+        .iter(harness.world())
+        .map(|window| window.id())
+        .collect::<Vec<_>>();
+    ids.sort_unstable();
+    ids
+}
+
+/// A tab switch moves the selection to a different surface while the previous
+/// one stays alive at the same rectangle. Once both are published, geometry and
+/// publication alone leave two candidates standing; the retained anchor is the
+/// only evidence that says which one the tracked window now is.
+#[test]
+fn identical_geometry_surfaces_are_resolved_by_the_retained_anchor() {
+    let mut harness = TestHarness::new().with_windows(1).with_focused_window(0);
+    harness.pump_frames(30);
+    let original = find_window_entity(0, harness.world());
+    let frame = harness.mock_state.actual_window_frame(0).unwrap();
+    let selected = harness
+        .mock_state
+        .spawn_window(TEST_PROCESS_ID, TEST_WORKSPACE_ID, 1, frame);
+    let twin = harness
+        .mock_state
+        .spawn_window(TEST_PROCESS_ID, TEST_WORKSPACE_ID, 2, frame);
+    // Two published surfaces share one rectangle: the window that was selected
+    // and the one that is now. Neither withdraws the other.
+    published(&harness, 0, false);
+    published(&harness, 1, true);
+    published(&harness, 2, true);
+    harness
+        .mock_state
+        .update_window(0, |window| window.represented_window_id = Some(1));
+    harness.mock_state.focus_window(1);
+    harness
+        .world()
+        .trigger(SpawnWindowTrigger::new(vec![selected, twin]));
+    harness.pump_frames(80);
+    assert_eq!(
+        find_window_entity(1, harness.world()),
+        original,
+        "the anchor must carry the entity to the surface it names"
+    );
+    assert_eq!(
+        tracked_window_ids(&mut harness),
+        vec![1, 2],
+        "the same-rectangle twin is its own window, never an adopted replacement"
+    );
+    assert_ne!(find_window_entity(2, harness.world()), original);
+    let strip = harness
+        .world()
+        .query::<&LayoutStrip>()
+        .single(harness.world())
+        .unwrap();
+    assert_eq!(strip.len(), 2);
+    assert!(matches!(strip.get(0), Ok(Column::Single(entity)) if entity == original));
+}
+
+/// Adding a native tab creates a surface without changing the selection. That
+/// surface is parked chrome, not a new layout window.
+#[test]
+fn an_unpublished_surface_does_not_take_a_column_while_the_anchor_holds() {
+    let mut harness = TestHarness::new().with_windows(1).with_focused_window(0);
+    harness.pump_frames(30);
+    let original = find_window_entity(0, harness.world());
+    let frame = harness.mock_state.actual_window_frame(0).unwrap();
+    harness
+        .mock_state
+        .spawn_window(TEST_PROCESS_ID, TEST_WORKSPACE_ID, 1, frame);
+    published(&harness, 1, false);
+    let added = harness.mock_state.create_window(1);
+    harness
+        .world()
+        .trigger(SpawnWindowTrigger::new(vec![added]));
+    harness.pump_frames(60);
+    assert_eq!(find_window_entity(0, harness.world()), original);
+    assert_eq!(tracked_window_ids(&mut harness), vec![0]);
+    assert_eq!(harness.mock_state.position_write_attempts(1), 0);
+    let strip = harness
+        .world()
+        .query::<&LayoutStrip>()
+        .single(harness.world())
+        .unwrap();
+    assert_eq!(strip.len(), 1);
+    assert!(matches!(strip.get(0), Ok(Column::Single(entity)) if entity == original));
+}
+
+/// The application's own chrome object identifies which window it belongs to,
+/// which is stronger than an unpublished-target count and a matching rectangle:
+/// here both new surfaces are published at one rectangle, so the publication
+/// path cannot choose.
+#[test]
+fn a_retained_chrome_identity_outranks_ambiguous_publication_evidence() {
+    let mut harness = TestHarness::new().with_windows(1).with_focused_window(0);
+    harness.pump_frames(30);
+    let original = find_window_entity(0, harness.world());
+    let frame = harness.mock_state.actual_window_frame(0).unwrap();
+    let selected = harness
+        .mock_state
+        .spawn_window(TEST_PROCESS_ID, TEST_WORKSPACE_ID, 1, frame);
+    let twin = harness
+        .mock_state
+        .spawn_window(TEST_PROCESS_ID, TEST_WORKSPACE_ID, 2, frame);
+    // One chrome object for the tracked window and the surface it now presents;
+    // the twin carries a different one.
+    harness
+        .mock_state
+        .update_window(0, |window| window.retained_identity = Some(7));
+    harness
+        .mock_state
+        .update_window(1, |window| window.retained_identity = Some(7));
+    harness
+        .mock_state
+        .update_window(2, |window| window.retained_identity = Some(8));
+    published(&harness, 0, false);
+    published(&harness, 1, true);
+    published(&harness, 2, true);
+    harness.mock_state.focus_window(1);
+    harness
+        .world()
+        .trigger(SpawnWindowTrigger::new(vec![selected, twin]));
+    harness.pump_frames(80);
+    assert_eq!(
+        find_window_entity(1, harness.world()),
+        original,
+        "the retained chrome identity names the window, not the rectangle"
+    );
+    assert_ne!(find_window_entity(2, harness.world()), original);
+    assert_eq!(tracked_window_ids(&mut harness), vec![1, 2]);
+}
+
+/// A native tab group dies when the application stops showing its tab bar
+/// (Finder collapses it at one tab), and the application then presents another of
+/// the window's surfaces. The window must keep its slot: the withdrawn publication
+/// plus one unique same-rectangle replacement is enough evidence for the entity to
+/// follow the new presentation, and no column is added.
+///
+/// The backend's half of this contract — a destroyed retained object resolves to
+/// the window itself instead of an error — is pinned by
+/// `only_a_destroyed_retained_object_falls_back_to_the_window_itself`: that decision
+/// lives in the platform element, which this mock replaces.
+#[test]
+fn a_window_whose_retained_chrome_died_keeps_its_slot() {
+    let mut harness = TestHarness::new().with_windows(1).with_focused_window(0);
+    harness.pump_frames(30);
+    let original = find_window_entity(0, harness.world());
+    let frame = harness.mock_state.actual_window_frame(0).unwrap();
+    let presented = harness
+        .mock_state
+        .spawn_window(TEST_PROCESS_ID, TEST_WORKSPACE_ID, 1, frame);
+    published(&harness, 0, false);
+    harness.mock_state.update_window(0, |window| {
+        window.retained_identity = None;
+        window.represented_window_id = None;
+    });
+    harness.mock_state.focus_window(1);
+    harness
+        .world()
+        .trigger(SpawnWindowTrigger::new(vec![presented]));
+    harness.pump_frames(80);
+    assert_eq!(
+        find_window_entity(1, harness.world()),
+        original,
+        "the window keeps its entity when its retained chrome object dies"
+    );
+    let strip = harness
+        .world()
+        .query::<&LayoutStrip>()
+        .single(harness.world())
+        .unwrap();
+    assert_eq!(
+        strip.len(),
+        1,
+        "collapsing the tab bar must not add a column"
+    );
+}

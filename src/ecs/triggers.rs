@@ -1417,6 +1417,27 @@ type RepresentationBlocked = bevy::ecs::query::Or<(
     With<WindowVisibility>,
 )>;
 
+/// The single eligible window whose retained chrome object is `identity`.
+///
+/// More than one match stays unresolved: two windows share an object only through
+/// a hash collision on this machine, and guessing is worse than waiting.
+fn retained_identity_match(
+    ctx: &SpawnWindowCtx,
+    application: Entity,
+    eligible: &HashSet<Entity>,
+    identity: WindowIncarnation,
+) -> Option<Entity> {
+    let mut matches = eligible.iter().filter_map(|entity| {
+        let (_, previous, owner) = ctx.windows.get(*entity).ok()?;
+        (owner.parent() == application && previous.retained_identity() == Some(identity))
+            .then_some(*entity)
+    });
+    match (matches.next(), matches.next()) {
+        (Some(entity), None) => Some(entity),
+        _ => None,
+    }
+}
+
 fn replacement_source(
     candidate: &mut Window,
     application: Entity,
@@ -1458,6 +1479,14 @@ fn replacement_source(
         .collect();
     if eligible.is_empty() || candidate.try_is_full_screen().unwrap_or(true) {
         return None;
+    }
+    // The application's own chrome object names the window it belongs to and is
+    // kept across a native tab change, which the publication evidence below
+    // cannot establish when two surfaces share one rectangle.
+    if let Some(identity) = candidate.retained_identity()
+        && let Some(entity) = retained_identity_match(ctx, application, &eligible, identity)
+    {
+        return Some(entity);
     }
     // Geometry cannot disambiguate simultaneous new roots. Only bootstrap a
     // one-to-one publication transition; retained native ownership is stronger.

@@ -164,6 +164,14 @@ pub trait WindowApi: Send + Sync {
     fn default_floating(&self) -> bool;
     fn id(&self) -> WinID;
     fn incarnation(&self) -> WindowIncarnation;
+    /// The identity of the retained chrome object, when the application publishes
+    /// one (`None` otherwise).
+    ///
+    /// This is the window's own identity rather than the surface's: the object is
+    /// kept while the application changes which native tab is presented, so a
+    /// native tab change moves [`Self::represented_window_id`] without moving this
+    /// (measured 2026-09-18, `docs/research/window-identity-2026-09-16.md` §6).
+    fn retained_identity(&self) -> Option<WindowIncarnation>;
     /// Current native control target for this independently presented window.
     /// The backend may retain shared chrome while the application changes its AX root.
     fn represented_window_id(&self) -> Result<WinID>;
@@ -286,6 +294,20 @@ pub(crate) fn ax_window_incarnation(element: &AXUIWrapper) -> WindowIncarnation 
 const CPS_USER_GENERATED: u32 = 0x200;
 // const CPS_NO_WINDOWS: u32 = 0x400;
 
+/// The application-owned chrome object this window is controlled through.
+///
+/// Re-resolvable rather than resolved once: the application destroys that object
+/// when the tab bar stops being needed (Finder collapses it at one tab) and
+/// replaces it when it reparents chrome to another AX root. A set-once cache
+/// would park every geometry commit for the window as soon as the object died.
+#[derive(Debug, Default)]
+enum RetainedAnchor {
+    #[default]
+    Unenumerated,
+    Retained(CFRetained<AXUIWrapper>),
+    Absent,
+}
+
 #[derive(Debug)]
 pub struct WindowOS {
     default_floating: bool,
@@ -302,7 +324,7 @@ pub struct WindowOS {
     /// own element has no bundle id, and the caller already knows it.
     app_bundle: Option<String>,
     app_reference: OnceLock<Option<CFRetained<AXUIWrapper>>>,
-    presentation_anchor: OnceLock<Option<CFRetained<AXUIWrapper>>>,
+    retained_anchor: RwLock<RetainedAnchor>,
 
     /// The last title read off the element, cached because reading one is a
     /// synchronous cross-process call and many callers want it for every
@@ -584,7 +606,7 @@ impl WindowOS {
             pid: OnceLock::new(),
             app_bundle: None,
             app_reference: OnceLock::new(),
-            presentation_anchor: OnceLock::new(),
+            retained_anchor: RwLock::new(RetainedAnchor::Unenumerated),
             title: RwLock::new(None),
             readback_in_flight: false,
         }
@@ -1040,11 +1062,61 @@ impl WindowOS {
             .map(|child| child.role().map(|role| (role, child)))
             .collect()
     }
+    /// The retained chrome object, enumerating this window's children once when
+    /// nothing has been resolved yet. `Err` only for an ambiguous child list.
+    fn retained_anchor(&self) -> Result<Option<CFRetained<AXUIWrapper>>> {
+        match &*self.retained_anchor.force_read() {
+            RetainedAnchor::Retained(anchor) => return Ok(Some(anchor.clone())),
+            RetainedAnchor::Absent => return Ok(None),
+            RetainedAnchor::Unenumerated => {}
+        }
+        let children = self.children_with_roles();
+        if let Err(error) = children.as_ref() {
+            // Failing to enumerate this window's children is not evidence
+            // that another window owns this element. Some applications
+            // advertise `AXChildren` and then always fail the read
+            // (Telegram 12.8 answers `kAXErrorFailure` in about a
+            // millisecond), and treating that as an unknown control target
+            // suspends every geometry commit for the window indefinitely.
+            // Resolve to "no retained anchor" once, which also stops paying
+            // the failing synchronous read on every commit attempt.
+            warn!(
+                window_id = self.id,
+                %error,
+                "window child list unreadable; treating the element as its own control target"
+            );
+        }
+        let (retained, resolved) = match direct_presentation_anchor(children)? {
+            Some(anchor) => (Some(anchor.clone()), RetainedAnchor::Retained(anchor)),
+            None => (None, RetainedAnchor::Absent),
+        };
+        *self.retained_anchor.force_write() = resolved;
+        Ok(retained)
+    }
+
+    /// Drops the retained chrome object so the next resolution enumerates again.
+    fn invalidate_retained_anchor(&self) {
+        *self.retained_anchor.force_write() = RetainedAnchor::Unenumerated;
+    }
 }
 
 impl WindowApi for WindowOS {
     fn default_floating(&self) -> bool {
         self.default_floating
+    }
+
+    /// The identity of the retained chrome object, when the application
+    /// publishes one. Reading it never blocks: the anchor is served from its
+    /// cache and hashed without an AX read, so a destroyed anchor keeps
+    /// yielding its own hash until a validation read (in
+    /// [`Self::represented_window_id`]) invalidates it — no new candidate can
+    /// carry that hash again. With no anchor the identity is `None`; there is
+    /// no surface-hash fallback (ADR 0012).
+    fn retained_identity(&self) -> Option<WindowIncarnation> {
+        self.retained_anchor()
+            .ok()
+            .flatten()
+            .map(|anchor| ax_window_incarnation(&anchor))
     }
     /// Returns the ID of the window.
     ///
@@ -1060,32 +1132,29 @@ impl WindowApi for WindowOS {
     }
 
     fn represented_window_id(&self) -> Result<WinID> {
-        if self.presentation_anchor.get().is_none() {
-            let children = self.children_with_roles();
-            if let Err(error) = children.as_ref() {
-                // Failing to enumerate this window's children is not evidence
-                // that another window owns this element. Some applications
-                // advertise `AXChildren` and then always fail the read
-                // (Telegram 12.8 answers `kAXErrorFailure` in about a
-                // millisecond), and treating that as an unknown control target
-                // suspends every geometry commit for the window indefinitely.
-                // Resolve to "no retained anchor" once, which also stops paying
-                // the failing synchronous read on every commit attempt.
-                warn!(
-                    window_id = self.id,
-                    %error,
-                    "window child list unreadable; treating the element as its own control target"
-                );
-            }
-            let anchor = direct_presentation_anchor(children)?;
-            let _ = self.presentation_anchor.set(anchor);
-        }
-        let Some(Some(anchor)) = self.presentation_anchor.get() else {
+        let Some(anchor) = self.retained_anchor()? else {
             return Ok(self.id);
         };
         // Retain the chrome object, not a hash or a list of application tabs.
         // AppKit reparents this object when the independently visible AX root changes.
-        let root = anchor.get_attribute::<AXUIWrapper>(&CFString::from_static_str("AXWindow"))?;
+        let root = match anchor.get_attribute::<AXUIWrapper>(&CFString::from_static_str("AXWindow"))
+        {
+            Ok(root) => root,
+            Err(error) if retained_chrome_is_gone(&error) => {
+                // The application destroyed the object it handed us (Finder hides
+                // the tab bar when one tab is left). The window itself is the
+                // control target now, and the object may come back; parking the
+                // commit instead leaves the window unmovable for the rest of the
+                // session.
+                warn!(
+                    window_id = self.id,
+                    "retained chrome object is gone; treating the window as its own control target"
+                );
+                self.invalidate_retained_anchor();
+                return Ok(self.id);
+            }
+            Err(error) => return Err(error),
+        };
         let mut pid = 0;
         unsafe { accessibility_sys::AXUIElementGetPid(root.as_ptr(), &raw mut pid) }
             .to_result(function_name!())?;
@@ -1429,10 +1498,18 @@ impl WindowApi for WindowOS {
     }
 }
 
-/// Resolves a window's retained native chrome anchor from its enumerated direct
-/// children.
+/// Whether an AX read failure means the retained chrome object no longer exists.
 ///
-/// `children` is the enumeration outcome, each child paired with its
+/// Measured 2026-09-18 and re-confirmed live 2026-09-19: reading the retained
+/// `AXTabGroup` after the application destroyed it (Finder collapsing the tab
+/// bar at one tab) answers `kAXErrorInvalidUIElement`, while reading anything
+/// from a process that has exited answers `kAXErrorCannotComplete`. Only the
+/// first is evidence about this object: the second may be an application that
+/// is merely busy, which must stay unresolved rather than be written to.
+fn retained_chrome_is_gone(error: &Error) -> bool {
+    error.macos_code() == Some(accessibility_sys::kAXErrorInvalidUIElement)
+}
+
 /// accessibility role: `Err` means the list could not be read at all. An
 /// unreadable list resolves to "no direct anchor" rather than an unknown control
 /// target. A failing read is not evidence that another window owns the element,
@@ -1523,6 +1600,29 @@ mod tests {
             WindowOS::frame_delta(base, IRect::new(50, 200, 750, 600)),
             50
         );
+    }
+
+    #[test]
+    fn only_a_destroyed_retained_object_falls_back_to_the_window_itself() {
+        // Measured 2026-09-18: reading the retained `AXTabGroup` after the
+        // application destroyed it (Finder hides the tab bar at one tab) answers
+        // kAXErrorInvalidUIElement, and reading anything from a process that has
+        // exited answers kAXErrorCannotComplete. Only the first is evidence about
+        // this object; a busy application must stay unresolved rather than be
+        // written to through the window element.
+        assert!(retained_chrome_is_gone(&Error::macos(
+            "AXWindow",
+            accessibility_sys::kAXErrorInvalidUIElement
+        )));
+        assert!(!retained_chrome_is_gone(&Error::macos(
+            "AXWindow",
+            accessibility_sys::kAXErrorCannotComplete
+        )));
+        assert!(!retained_chrome_is_gone(&Error::macos(
+            "AXWindow",
+            accessibility_sys::kAXErrorFailure
+        )));
+        assert!(!retained_chrome_is_gone(&Error::InvalidWindow));
     }
 
     #[test]

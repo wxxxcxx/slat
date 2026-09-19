@@ -44,6 +44,9 @@ pub(crate) struct MockWindowData {
     pub(crate) ordered_out: bool,
     pub(crate) published: bool,
     pub(crate) represented_window_id: Option<WinID>,
+    /// The identity of the retained chrome object, when a test models an
+    /// application that publishes one (`AXTabGroup`).
+    pub(crate) retained_identity: Option<crate::platform::WindowIncarnation>,
     pub(crate) role: String,
     pub(crate) subrole: String,
     pub(crate) is_full_screen: bool,
@@ -77,6 +80,7 @@ impl Default for MockWindowData {
             ordered_out: false,
             published: true,
             represented_window_id: None,
+            retained_identity: None,
             role: "AXWindow".to_string(),
             subrole: "AXStandardWindow".to_string(),
             is_full_screen: false,
@@ -1132,6 +1136,14 @@ impl MockState {
                 .is_some_and(|window| window.default_floating)
         });
         mw.expect_incarnation().return_const(incarnation);
+        let s = self.clone();
+        mw.expect_retained_identity().returning(move || {
+            s.inner
+                .force_read()
+                .windows
+                .get(&id)
+                .and_then(|window| window.retained_identity)
+        });
         let s = self.clone();
         mw.expect_represented_window_id().returning(move || {
             s.inner
