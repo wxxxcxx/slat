@@ -1,0 +1,18 @@
+[
+  {
+    "plan": "tab-close",
+    "i": 1,
+    "attempt": 0,
+    "pid": 28403,
+    "wid": 76309,
+    "rc": 0
+  },
+  {
+    "plan": "tab-switch",
+    "i": 0,
+    "attempt": 0,
+    "pid": 30133,
+    "wid": 76324,
+    "rc": 0
+  }
+]

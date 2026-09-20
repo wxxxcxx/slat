@@ -1,0 +1,30 @@
+[
+  {
+    "scenario": "detach",
+    "attempt": 0,
+    "pid": 66874,
+    "wid": 76651,
+    "rc": 4
+  },
+  {
+    "scenario": "detach",
+    "attempt": 1,
+    "pid": 67808,
+    "wid": 76662,
+    "rc": 4
+  },
+  {
+    "scenario": "fullscreen-exit",
+    "attempt": 0,
+    "pid": 68831,
+    "wid": 76673,
+    "rc": 4
+  },
+  {
+    "scenario": "fullscreen-exit",
+    "attempt": 1,
+    "pid": 69929,
+    "wid": 76684,
+    "rc": 4
+  }
+]

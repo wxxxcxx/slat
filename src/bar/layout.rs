@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use spool_shared_types::commands::Placement;
 use spool_shared_types::state::SpaceKind;
 
-use super::model::{BarColumn, BarDisplay, BarSpace, BarWindow};
+use super::model::{BarColumn, BarDisplay, BarSpace, BarWindow, PresentationKey};
 use super::preferences::{BarPreferences, NotchSide};
 use super::toolbar::TOOLBAR_WIDTH;
 
@@ -512,7 +512,15 @@ pub enum ItemKind {
         fullscreen: bool,
     },
     Window {
+        /// Stable presentation identity, used to match an icon across frames.
+        key: PresentationKey,
+        /// The native id this icon's commands currently target. Changes on a
+        /// Space handover without the icon being a different icon.
         window_id: i32,
+        /// Whether commands may address this window's native surface right now.
+        /// A retained icon whose surface is unresolved still paints, and is not
+        /// operable.
+        operable: bool,
         space_id: u64,
         column_window_id: Option<i32>,
         floating: bool,
@@ -1005,7 +1013,9 @@ fn place_expanded(space: &BarSpace, rect: Rect, metrics: &BarMetrics, items: &mu
                     height: size,
                 },
                 kind: ItemKind::Window {
+                    key: window.key,
                     window_id: window.id,
+                    operable: window.native_operable,
                     space_id: space.id,
                     column_window_id: Some(anchor),
                     floating: false,
@@ -1060,7 +1070,9 @@ fn place_expanded(space: &BarSpace, rect: Rect, metrics: &BarMetrics, items: &mu
                 height: metrics.icon_size,
             },
             kind: ItemKind::Window {
+                key: window.key,
                 window_id: window.id,
+                operable: window.native_operable,
                 space_id: space.id,
                 column_window_id: None,
                 floating: true,
@@ -1078,7 +1090,9 @@ fn place_expanded(space: &BarSpace, rect: Rect, metrics: &BarMetrics, items: &mu
 
 fn collapsed_window_kind(space: &BarSpace, window: &BarWindow) -> ItemKind {
     ItemKind::Window {
+        key: window.key,
         window_id: window.id,
+        operable: window.native_operable,
         space_id: space.id,
         column_window_id: None,
         floating: false,
@@ -1129,13 +1143,26 @@ pub(super) mod tests {
 
     fn window(id: i32, focused: bool) -> BarWindow {
         BarWindow {
+            key: key_for(id),
             id,
             bundle_id: format!("com.example.{id}"),
             app_name: format!("App {id}"),
             title: format!("Window {id}"),
             focused,
             visible: true,
+            native_operable: true,
         }
+    }
+
+    /// Fixture windows are not tracked by any world, so their stable identity is
+    /// derived from the native id they are built with. Tests that need to move a
+    /// window between native ids override `key` directly.
+    pub(in crate::bar) fn key_for(id: i32) -> PresentationKey {
+        // `Entity::from_bits` needs a non-max index and any generation; 0 is the
+        // first generation, which is all a fixture needs.
+        PresentationKey::Tracked(bevy::ecs::entity::Entity::from_bits(
+            u64::try_from(id).unwrap_or_default(),
+        ))
     }
 
     #[test]

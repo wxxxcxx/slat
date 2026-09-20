@@ -1,0 +1,160 @@
+{
+  "label": "detach#1",
+  "scenario": "detach",
+  "pid": 67808,
+  "wid": 76662,
+  "start_column": [
+    "1",
+    58
+  ],
+  "start_surfaces": [
+    [
+      76658,
+      false
+    ],
+    [
+      76659,
+      false
+    ],
+    [
+      76660,
+      false
+    ],
+    [
+      76661,
+      false
+    ],
+    [
+      76662,
+      true
+    ],
+    [
+      76663,
+      false
+    ]
+  ],
+  "columns_total_start": 8,
+  "steps": [
+    {
+      "step": "add tab (Cmd+T)",
+      "ok": true,
+      "raw": "{\n  \"id\": \"d912c78b-06dc-4993-a4e4-f52594df46bb\",\n  \"ok\": true,\n  \"result\": {\n    \"action\": {\n      \"actionName\": \"hotkey\",\n      \"path\": \"synthetic\",\n      \"verification\": {\n        \"actualPreview\": "
+    },
+    {
+      "step": "Move Tab to New Window",
+      "rc": 0,
+      "raw": "pressed 'Move Tab to New Window' (AXMenuItem) -> 0\n"
+    }
+  ],
+  "native_change_observed": false,
+  "column_relocated": null,
+  "observations": [
+    {
+      "tag": "baseline",
+      "column": [
+        "1",
+        58
+      ],
+      "columns_total": 8,
+      "surfaces": [
+        [
+          76658,
+          false
+        ],
+        [
+          76659,
+          false
+        ],
+        [
+          76660,
+          false
+        ],
+        [
+          76661,
+          false
+        ],
+        [
+          76662,
+          true
+        ],
+        [
+          76663,
+          false
+        ]
+      ]
+    },
+    {
+      "tag": "after-add-tab",
+      "column": [
+        "1",
+        58
+      ],
+      "columns_total": 8,
+      "surfaces": [
+        [
+          76658,
+          false
+        ],
+        [
+          76659,
+          false
+        ],
+        [
+          76660,
+          false
+        ],
+        [
+          76661,
+          false
+        ],
+        [
+          76662,
+          true
+        ],
+        [
+          76663,
+          false
+        ]
+      ]
+    },
+    {
+      "tag": "after-detach",
+      "column": [
+        "1",
+        58
+      ],
+      "columns_total": 8,
+      "surfaces": [
+        [
+          76658,
+          false
+        ],
+        [
+          76659,
+          false
+        ],
+        [
+          76660,
+          false
+        ],
+        [
+          76661,
+          false
+        ],
+        [
+          76662,
+          true
+        ],
+        [
+          76663,
+          false
+        ]
+      ]
+    }
+  ],
+  "unreadable_observations": [],
+  "final_column": [
+    "1",
+    58
+  ]
+}

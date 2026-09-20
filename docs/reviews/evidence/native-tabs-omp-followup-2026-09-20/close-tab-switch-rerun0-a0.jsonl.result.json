@@ -1,0 +1,19 @@
+{
+  "label": "tab-switch#rerun0",
+  "pid": 30133,
+  "wid": 76330,
+  "action_interval": [
+    1789866526.927702,
+    1789866527.061192
+  ],
+  "dispatch_ok": true,
+  "samples": 44,
+  "pre_action_samples": 6,
+  "post_action_samples": 38,
+  "unreadable_samples": 0,
+  "first_absent_t": 1789866527.877845,
+  "observed_absence_upper_bound_s": 1.0795249938964844,
+  "sustained_row_absence": true,
+  "column_removal_observed": true,
+  "native_effect_seen": true
+}

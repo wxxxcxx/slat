@@ -20,17 +20,22 @@
 - [Architecture guide](ARCHITECTURE.md)
 - [Domain glossary](CONTEXT.md)
 - [Architecture decisions](adr/)
+- [Space handover as the only native identity evidence (ADR 0013)](adr/0013-space-handover-only-native-identity.md)
 - [Declarative, state-driven window management](adr/0006-declarative-state-driven-window-management.md)
 - [Declarative state model and migration map](wayfinding/declarative-state/map.md)
 - [Declarative state implementation specification index](wayfinding/declarative-state/spec.md)
 - [Declarative column-width implementation and verification](wayfinding/declarative-state/implementation.md)
 - [Explicit intent ownership and bounded realization](adr/0007-explicit-intent-ownership-and-realization.md)
-- [An identity source falls back in place; the entity outlives it](adr/0012-identity-source-fallback-keeps-the-entity.md)
+- [An identity source falls back in place; the entity outlives it (superseded by ADR 0013)](adr/0012-identity-source-fallback-keeps-the-entity.md)
 - [Resource CLI and native inspection design (in progress)](NATIVE_INSPECTION.md)
 - [Resource CLI implementation plan](CLI_IMPLEMENTATION_PLAN.md)
 
 ## Research
 
+- [Anchor lineage: inheriting chrome identity across a tab-bar collapse](research/anchor-lineage-2026-09-19.md)
+- [How other macOS window managers handle native tabs](research/other-macos-wms-native-tabs-2026-09-19.md)
+- [Measured: the 1325/1326 Space handover edge as a native-tab identity signal](research/space-handover-signal-2026-09-19.md)
+- [Making native tabs transparent to the layers above: encapsulation design](research/tab-transparency-design-2026-09-19.md)
 - [Window exclusion policy: DockDoor and AltTab](research/window-exclusion-policy.md)
 - [Window tiling policy: yabai, AeroSpace and Rift](research/window-tiling-policy.md)
 - [Window identity in peer tools: yabai, Rift and PaperWM.spoon](research/window-identity-yabai-rift-paper-2026-09-18.md)
@@ -49,6 +54,27 @@
 
 ## Reviews
 
+- [Native-tab border and Bar presentation diagnosis / repair plan](reviews/native-tab-presentation-plan-2026-09-20.md)
+- [Native-tab presentation acceptance](reviews/native-tab-presentation-acceptance-2026-09-20.md) — passed: Finder/Ghostty normal and rapid switching, tab close, fullscreen focus and hidden-Space reflow; final build and evidence recorded.
+- [Hidden-Space native move/resize experiment](reviews/hidden-space-layout-native-write-test-2026-09-20.md)
+- [Hidden-Space layout convergence implementation](reviews/hidden-space-layout-implementation-2026-09-20.md)
+- [Fullscreen restoration focus and motion acceptance](reviews/fullscreen-focus-motion-acceptance-2026-09-20.md)
+- [Finder teardown-before-handover fix](reviews/native-tab-finder-retirement-fix-2026-09-20.md)
+
+- [Native-tab acceptance evidence audit](reviews/native-tab-acceptance-audit-2026-09-20.md)
+
+- [Handover-only implementation and live-test handoff](reviews/native-tab-handover-only-implementation-2026-09-20.md)
+- [Native tab handover acceptance: Ghostty and Finder pass](reviews/native-tab-handover-only-acceptance-2026-09-20.md)
+- [Native tab concurrent/whole-desktop verification: Finder selected-close fails](reviews/native-tab-concurrent-desktop-verification-2026-09-20.md)
+- [Native tab fix verification: Finder selected-close fixed](reviews/native-tab-fix-verification-2026-09-20.md)
+- [Native tab final acceptance: authoritative teardown](reviews/native-tab-final-acceptance-2026-09-20.md)
+- [Native tab OMP follow-up: close residuals, edge coverage](reviews/native-tab-omp-followup-2026-09-20.md)
+
+- [Native tab implementation/documentation consistency review](reviews/native-tab-code-doc-consistency-2026-09-20.md)
+- [Native tab live verification: Ghostty and Finder remain broken](reviews/native-tab-live-verification-2026-09-20.md)
+
+- [Window management live test](reviews/window-management-live-test-2026-09-19.md)
+- [Multi-tab window adaptation: Safari, Finder, Ghostty](reviews/multi-tab-adaptation-2026-09-19.md)
 - [Resource CLI and native inspection design review](reviews/resource-cli-design-review-2026-09-13.md)
 - [Main program boundary review](reviews/main-program-boundaries-2026-09-07.md)
 - [Release readiness](reviews/release-readiness.md)
@@ -58,3 +84,6 @@ See the [repository README](../README.md) for the project overview and
 [agent instructions](../AGENTS.md) for contribution conventions.
 
 - [Resource CLI implementation review](reviews/resource-cli-implementation-review-2026-09-13.md)
+
+- [Hidden-Space layout coordinator acceptance](reviews/hidden-space-layout-acceptance-2026-09-20.md) — hidden native reflow, width write, fullscreen return focus and motion.
+- [Hidden-Space AX omission follow-up](reviews/native-tab-hidden-neighbor-followup-2026-09-20.md) — same-window availability qualification and regression tests.

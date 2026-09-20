@@ -1,0 +1,27 @@
+{
+  "run": "close-tabs3-collapse-0.jsonl.gz",
+  "action_interval": [
+    1789866275.872671,
+    1789866276.022002
+  ],
+  "observation_end_s": 1789866282.9943922,
+  "definitive_events": [
+    {
+      "event": "invalid_root",
+      "t": 1789866276.644771
+    }
+  ],
+  "supporting_events": [],
+  "events_outside_observation": [
+    {
+      "event": "rebound",
+      "t": 1789866269.490504
+    },
+    {
+      "event": "rebound",
+      "t": 1789866271.957173
+    }
+  ],
+  "first_definitive_after_action_s": 0.7721002101898193,
+  "spool_reaction_bound_s": 0.2526278495788574
+}

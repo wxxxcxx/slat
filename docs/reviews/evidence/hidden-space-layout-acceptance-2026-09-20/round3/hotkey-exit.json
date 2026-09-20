@@ -1,0 +1,58 @@
+{
+ "id": "343b9fdc-6495-4be7-8cc6-6c2eacdf3a11",
+ "ok": true,
+ "result": {
+  "snapshot": {
+   "elementCount": 5,
+   "focusedElementId": 2,
+   "coordinateSpace": "window",
+   "window": {
+    "y": 30,
+    "width": 1920,
+    "isOffscreen": false,
+    "title": "~",
+    "height": 1050,
+    "platform": {
+     "layer": 0
+    },
+    "x": 0,
+    "screenIndex": 0,
+    "id": 79897,
+    "isMinimized": false
+   },
+   "truncation": {
+    "maxDepthReached": false,
+    "maxNodes": 1200,
+    "maxDepth": 64,
+    "truncated": false
+   },
+   "treeText": "App=com.mitchellh.ghostty (pid 41186)\nWindow: \"~\", App: Ghostty.\n\n0 standard window ~\n\t1 scroll area, Secondary Actions: scroll up, scroll down\n\t\t2 text entry area Last login: Sun Sep 20 14:35:43 on tty?? direnv: unloading                                                                                          ~ \u276f\n\t\t3 scroll bar (disabled) 0\n\t4 text ~\n\nThe focused UI element is 2 text entry area Last login: Sun Sep 20 14:35:43 on tty?? direnv: unloading                                                                                          ~ \u276f.",
+   "app": {
+    "name": "Ghostty",
+    "bundleId": "com.mitchellh.ghostty",
+    "pid": 41186
+   },
+   "id": "BC484707-8C5C-4F28-8C02-0C273805DAE5"
+  },
+  "action": {
+   "actionName": "hotkey",
+   "fallbackReason": null,
+   "verification": {
+    "actualPreview": null,
+    "reason": "synthetic_input",
+    "expected": null,
+    "state": "unverified"
+   },
+   "targetWindowId": 79897,
+   "path": "synthetic"
+  },
+  "screenshot": null,
+  "screenshotStatus": {
+   "reason": "no_screenshot_flag",
+   "state": "skipped"
+  }
+ },
+ "_meta": {
+  "runtimeId": "58dab336-7cc9-42d6-8461-b814d86dd260"
+ }
+}

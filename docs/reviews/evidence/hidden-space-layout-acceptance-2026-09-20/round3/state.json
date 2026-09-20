@@ -1,0 +1,259 @@
+{
+ "started_at": 1789886205.626525,
+ "granted_hash": "0540b3047d43bf383a01f3c73b15183e983bae7fbc904550b25b9f35a87fb064",
+ "running_binary": {
+  "pid": "26935",
+  "mapped_path": "/Users/W/.orca/workspaces/spool/cowfish/target/debug/spool",
+  "mapped_inode": 99956294,
+  "disk_inode": 99956294,
+  "disk_sha256": "0540b3047d43bf383a01f3c73b15183e983bae7fbc904550b25b9f35a87fb064",
+  "running_matches_disk": true,
+  "running_sha256": "0540b3047d43bf383a01f3c73b15183e983bae7fbc904550b25b9f35a87fb064"
+ },
+ "restore_space": 736,
+ "source_space_requested": 1,
+ "pre_focus": {
+  "space_id": 1,
+  "ok": true,
+  "doc": {
+   "code": null,
+   "message": null,
+   "request_id": "329b7f41-bc58-4e83-a578-8fbac2d4f254",
+   "status": "accepted"
+  },
+  "raw": "{\"code\":null,\"message\":null,\"request_id\":\"329b7f41-bc58-4e83-a578-8fbac2d4f254\",\"status\":\"accepted\"}\n"
+ },
+ "fixtures": {
+  "A": {
+   "label": "A",
+   "config": "/tmp/spool-hidden-acceptance/cfg-A/config",
+   "pid": 41186,
+   "bound_windows": [
+    {
+     "wid": 79897,
+     "title": "~",
+     "ax": {
+      "x": 1058.0,
+      "y": 38.0,
+      "w": 854.0,
+      "h": 1032.0,
+      "position_rc": "ok",
+      "size_rc": "ok"
+     }
+    }
+   ],
+   "cg_rows": [
+    {
+     "id": 79898,
+     "pid": 41186,
+     "onscreen": 0,
+     "layer": 0,
+     "x": 0.0,
+     "y": 580.0,
+     "w": 500.0,
+     "h": 500.0
+    },
+    {
+     "id": 79897,
+     "pid": 41186,
+     "onscreen": 1,
+     "layer": 0,
+     "x": 1070.0,
+     "y": 38.0,
+     "w": 854.0,
+     "h": 1032.0
+    },
+    {
+     "id": 79896,
+     "pid": 41186,
+     "onscreen": 0,
+     "layer": 0,
+     "x": 0.0,
+     "y": 0.0,
+     "w": 1920.0,
+     "h": 30.0
+    },
+    {
+     "id": 79893,
+     "pid": 41186,
+     "onscreen": 0,
+     "layer": 0,
+     "x": 0.0,
+     "y": 0.0,
+     "w": 1920.0,
+     "h": 30.0
+    },
+    {
+     "id": 79894,
+     "pid": 41186,
+     "onscreen": 0,
+     "layer": 0,
+     "x": 0.0,
+     "y": 0.0,
+     "w": 1920.0,
+     "h": 30.0
+    },
+    {
+     "id": 79895,
+     "pid": 41186,
+     "onscreen": 0,
+     "layer": 0,
+     "x": 0.0,
+     "y": 0.0,
+     "w": 1920.0,
+     "h": 30.0
+    }
+   ],
+   "wid": 79897
+  },
+  "B": {
+   "label": "B",
+   "config": "/tmp/spool-hidden-acceptance/cfg-B/config",
+   "pid": 41356,
+   "bound_windows": [
+    {
+     "wid": 79904,
+     "title": "~",
+     "ax": {
+      "x": 1058.0,
+      "y": 38.0,
+      "w": 854.0,
+      "h": 1032.0,
+      "position_rc": "ok",
+      "size_rc": "ok"
+     }
+    }
+   ],
+   "cg_rows": [
+    {
+     "id": 79904,
+     "pid": 41356,
+     "onscreen": 1,
+     "layer": 0,
+     "x": 1058.0,
+     "y": 38.0,
+     "w": 854.0,
+     "h": 1032.0
+    },
+    {
+     "id": 79903,
+     "pid": 41356,
+     "onscreen": 0,
+     "layer": 0,
+     "x": 0.0,
+     "y": 0.0,
+     "w": 1920.0,
+     "h": 30.0
+    },
+    {
+     "id": 79902,
+     "pid": 41356,
+     "onscreen": 0,
+     "layer": 0,
+     "x": 0.0,
+     "y": 0.0,
+     "w": 1920.0,
+     "h": 30.0
+    },
+    {
+     "id": 79901,
+     "pid": 41356,
+     "onscreen": 0,
+     "layer": 0,
+     "x": 0.0,
+     "y": 0.0,
+     "w": 1920.0,
+     "h": 30.0
+    },
+    {
+     "id": 79900,
+     "pid": 41356,
+     "onscreen": 0,
+     "layer": 0,
+     "x": 0.0,
+     "y": 0.0,
+     "w": 1920.0,
+     "h": 30.0
+    },
+    {
+     "id": 79905,
+     "pid": 41356,
+     "onscreen": 0,
+     "layer": 0,
+     "x": 0.0,
+     "y": 580.0,
+     "w": 500.0,
+     "h": 500.0
+    }
+   ],
+   "wid": 79904
+  }
+ },
+ "source_space": {
+  "display_id": 2,
+  "id": 1,
+  "kind": "user",
+  "match_status": "matched",
+  "ordinal": 1,
+  "visible": true,
+  "window_count": 5
+ },
+ "placement": {
+  "A": {
+   "column": 6,
+   "display_id": 2,
+   "previous_column": null,
+   "space_id": 1
+  },
+  "B": {
+   "column": 7,
+   "display_id": 2,
+   "previous_column": null,
+   "space_id": 1
+  }
+ },
+ "sampler_pid": 41554,
+ "sampler_meta": {
+  "kind": "meta",
+  "t": 765609.765067,
+  "ax_trusted": true,
+  "seconds": 100.0,
+  "hz": 120.0,
+  "out": "/Users/W/.orca/workspaces/spool/cowfish/docs/reviews/evidence/hidden-space-layout-acceptance-2026-09-20/round3/samples.jsonl",
+  "targets": [
+   {
+    "label": "A",
+    "pid": 41186,
+    "wid": 79897,
+    "follow": true,
+    "app_ok": 1,
+    "axwindows_rc": 0,
+    "axwindows_rc_name": "ok",
+    "axwindows_readable": true,
+    "axwindows_count": 1,
+    "wid_matched": 1,
+    "wid_read_rc": 0,
+    "bound_rc": 0,
+    "bound_rc_name": "ok",
+    "bound": true
+   },
+   {
+    "label": "B",
+    "pid": 41356,
+    "wid": 79904,
+    "follow": true,
+    "app_ok": 1,
+    "axwindows_rc": 0,
+    "axwindows_rc_name": "ok",
+    "axwindows_readable": true,
+    "axwindows_count": 1,
+    "wid_matched": 1,
+    "wid_read_rc": 0,
+    "bound_rc": 0,
+    "bound_rc_name": "ok",
+    "bound": true
+   }
+  ]
+ },
+ "finished_at": 1789886325.513268
+}

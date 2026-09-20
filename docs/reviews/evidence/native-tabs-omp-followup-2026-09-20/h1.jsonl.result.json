@@ -1,0 +1,21 @@
+{
+  "label": "h1-hardened",
+  "pid": 85150,
+  "wid": 76098,
+  "action_interval": [
+    1789865893.785763,
+    1789865893.973793
+  ],
+  "dispatch_ok": true,
+  "samples": 73,
+  "sample_errors": 0,
+  "first_absent_t": 1789865894.268058,
+  "first_absent_interval": [
+    1789865894.320369,
+    1789865894.430835
+  ],
+  "observed_absence_upper_bound_s": 0.6450891494750977,
+  "sustained_row_absence": true,
+  "column_removal_t": 1789865894.268058,
+  "native_effect_seen": true
+}

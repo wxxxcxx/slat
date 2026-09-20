@@ -1,0 +1,100 @@
+[
+  {
+    "stage": "before",
+    "time": 1789899051.5522602,
+    "visible": true,
+    "neighbor": [
+      {
+        "id": 80897,
+        "onscreen": 1,
+        "x": -841.0,
+        "y": 38.0,
+        "w": 846.0,
+        "h": 1032.0
+      }
+    ],
+    "available": [
+      true
+    ],
+    "native_record_sources": [
+      "ax",
+      "cg"
+    ],
+    "native_membership": [
+      1
+    ]
+  },
+  {
+    "stage": "hidden",
+    "time": 1789899060.7827919,
+    "visible": false,
+    "neighbor": [
+      {
+        "id": 80897,
+        "onscreen": 0,
+        "x": 0.0,
+        "y": 38.0,
+        "w": 846.0,
+        "h": 1032.0
+      }
+    ],
+    "available": [
+      false
+    ],
+    "native_record_sources": [
+      "cg"
+    ],
+    "native_membership": [
+      1
+    ]
+  },
+  {
+    "stage": "hidden-late",
+    "time": 1789899067.2528782,
+    "visible": false,
+    "neighbor": [
+      {
+        "id": 80897,
+        "onscreen": 0,
+        "x": 0.0,
+        "y": 38.0,
+        "w": 846.0,
+        "h": 1032.0
+      }
+    ],
+    "available": [
+      false
+    ],
+    "native_record_sources": [
+      "cg"
+    ],
+    "native_membership": [
+      1
+    ]
+  },
+  {
+    "stage": "restored",
+    "time": 1789899074.853803,
+    "visible": true,
+    "neighbor": [
+      {
+        "id": 80897,
+        "onscreen": 1,
+        "x": -841.0,
+        "y": 38.0,
+        "w": 846.0,
+        "h": 1032.0
+      }
+    ],
+    "available": [
+      true
+    ],
+    "native_record_sources": [
+      "ax",
+      "cg"
+    ],
+    "native_membership": [
+      1
+    ]
+  }
+]

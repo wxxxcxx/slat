@@ -1,0 +1,231 @@
+{
+  "time": 1789901004.07294,
+  "session": {
+    "schema_version": 1,
+    "source": "spool",
+    "resource": "session",
+    "status": "complete",
+    "collection": {
+      "operations": [],
+      "requested": {
+        "resource": "session",
+        "source": "spool",
+        "mode": {
+          "Inspect": {
+            "id": null
+          }
+        },
+        "show": [
+          "active"
+        ],
+        "filters": [],
+        "timeout_ms": 5000
+      },
+      "started_at": "2026-09-20T10:43:24.079784+00:00",
+      "finished_at": "2026-09-20T10:43:24.080990+00:00",
+      "duration_ms": 1
+    },
+    "data": {
+      "active": {
+        "display_id": 2,
+        "space_id": 1,
+        "window_id": 46791
+      },
+      "identity": {
+        "id": null
+      }
+    },
+    "issues": []
+  },
+  "finder": {
+    "schema_version": 1,
+    "source": "spool",
+    "resource": "window",
+    "status": "complete",
+    "collection": {
+      "operations": [],
+      "requested": {
+        "resource": "window",
+        "source": "spool",
+        "mode": "List",
+        "show": [],
+        "filters": [
+          {
+            "field": "pid",
+            "values": [
+              "87963"
+            ]
+          }
+        ],
+        "timeout_ms": 5000
+      },
+      "started_at": "2026-09-20T10:43:24.095716+00:00",
+      "finished_at": "2026-09-20T10:43:24.096056+00:00",
+      "duration_ms": 0
+    },
+    "data": [
+      {
+        "available": true,
+        "bundle_id": "com.apple.finder",
+        "display_id": 2,
+        "floating": false,
+        "id": 80657,
+        "match_status": "matched",
+        "minimized": false,
+        "on_screen": true,
+        "pid": 87963,
+        "space_id": 1,
+        "title": "W"
+      }
+    ],
+    "issues": []
+  },
+  "ghostty": {
+    "schema_version": 1,
+    "source": "spool",
+    "resource": "window",
+    "status": "complete",
+    "collection": {
+      "operations": [],
+      "requested": {
+        "resource": "window",
+        "source": "spool",
+        "mode": "List",
+        "show": [],
+        "filters": [
+          {
+            "field": "pid",
+            "values": [
+              "58008"
+            ]
+          }
+        ],
+        "timeout_ms": 5000
+      },
+      "started_at": "2026-09-20T10:43:24.103551+00:00",
+      "finished_at": "2026-09-20T10:43:24.103858+00:00",
+      "duration_ms": 0
+    },
+    "data": [],
+    "issues": []
+  },
+  "finder_native": {
+    "ok": true,
+    "windows": [
+      {
+        "id": 80657,
+        "pid": 87963,
+        "owner": "Finder",
+        "name": "W",
+        "bounds_ok": true,
+        "onscreen": 1,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": -1146.0,
+        "y": 38.0,
+        "w": 1230.0,
+        "h": 1032.0
+      },
+      {
+        "id": 80659,
+        "pid": 87963,
+        "owner": "Finder",
+        "name": "W",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 658.0,
+        "y": 38.0,
+        "w": 1254.0,
+        "h": 1032.0
+      },
+      {
+        "id": 71715,
+        "pid": 87963,
+        "owner": "Finder",
+        "name": "",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1920.0,
+        "h": 30.0
+      },
+      {
+        "id": 65573,
+        "pid": 87963,
+        "owner": "Finder",
+        "name": "",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 0.0,
+        "y": 580.0,
+        "w": 64.0,
+        "h": 64.0
+      },
+      {
+        "id": 71713,
+        "pid": 87963,
+        "owner": "Finder",
+        "name": "",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1920.0,
+        "h": 30.0
+      },
+      {
+        "id": 71714,
+        "pid": 87963,
+        "owner": "Finder",
+        "name": "",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1920.0,
+        "h": 30.0
+      },
+      {
+        "id": 71712,
+        "pid": 87963,
+        "owner": "Finder",
+        "name": "",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1920.0,
+        "h": 30.0
+      },
+      {
+        "id": 76826,
+        "pid": 87963,
+        "owner": "Finder",
+        "name": "",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 103,
+        "alpha": 1.0,
+        "x": 332.0,
+        "y": 134.0,
+        "w": 24.0,
+        "h": 19.0
+      }
+    ]
+  },
+  "ghostty_process_gone": true,
+  "source_still_verified": true
+}

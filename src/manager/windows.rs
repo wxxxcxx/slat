@@ -164,17 +164,19 @@ pub trait WindowApi: Send + Sync {
     fn default_floating(&self) -> bool;
     fn id(&self) -> WinID;
     fn incarnation(&self) -> WindowIncarnation;
-    /// The identity of the retained chrome object, when the application publishes
-    /// one (`None` otherwise).
+    /// Whether this entity is currently presented through its own surface, so a
+    /// geometry write or a raise reaches the window the entity stands for.
     ///
-    /// This is the window's own identity rather than the surface's: the object is
-    /// kept while the application changes which native tab is presented, so a
-    /// native tab change moves [`Self::represented_window_id`] without moving this
-    /// (measured 2026-09-18, `docs/research/window-identity-2026-09-16.md` §6).
-    fn retained_identity(&self) -> Option<WindowIncarnation>;
-    /// Current native control target for this independently presented window.
-    /// The backend may retain shared chrome while the application changes its AX root.
-    fn represented_window_id(&self) -> Result<WinID>;
+    /// This is the question callers actually have. An application that presents
+    /// one logical window through several native surfaces (a native tab group)
+    /// moves which surface is shown without the entity changing; asking "is this
+    /// one mine" keeps that fact inside the backend.
+    ///
+    /// `Ok(false)` is an ordinary state, not a fault: a different surface is
+    /// being shown and this one belongs to the application. `Err` means the
+    /// control target could not be established, which a caller must not read as
+    /// "not presented" — the two need different handling.
+    fn is_presenting(&self) -> Result<bool>;
     fn frame(&self) -> IRect;
     fn element(&self) -> Option<CFRetained<AXUIWrapper>>;
     fn title(&self) -> Result<String>;
@@ -300,12 +302,68 @@ const CPS_USER_GENERATED: u32 = 0x200;
 /// when the tab bar stops being needed (Finder collapses it at one tab) and
 /// replaces it when it reparents chrome to another AX root. A set-once cache
 /// would park every geometry commit for the window as soon as the object died.
+///
+/// Because re-resolution is the point, "no object" is two different states.
+/// `Absent` is a window that never published one; `Lost` is a window that had
+/// one and may be handed another, so only `Lost` keeps asking.
 #[derive(Debug, Default)]
 enum RetainedAnchor {
     #[default]
     Unenumerated,
     Retained(CFRetained<AXUIWrapper>),
+    /// Enumerated, and the window published no chrome object. Final: an
+    /// application that has never shown a tab bar for this window has none to
+    /// start showing later.
     Absent,
+    /// The application destroyed the object this window was controlled through
+    /// (its tab bar went away, or the chrome moved to another AX root). Not
+    /// final: the replacement is a *different* object, and the hash of the dead
+    /// one never names it again — measured on Ghostty 2026-09-19, where
+    /// collapsing to one tab and adding one back produced an `AXTabGroup` whose
+    /// hash had never been seen before.
+    Lost,
+}
+
+impl RetainedAnchor {
+    /// Whether the next read enumerates this window's children again.
+    ///
+    /// `Absent` is a window that never published an object, so enumerating it
+    /// again cannot find one — that is what keeps a window with no tab bar from
+    /// paying a synchronous AX read on every commit attempt. `Lost` is the state
+    /// that must keep asking, because its replacement is a new object.
+    fn should_enumerate(&self) -> bool {
+        matches!(self, RetainedAnchor::Unenumerated | RetainedAnchor::Lost)
+    }
+
+    /// The state to store when an enumeration found no chrome object.
+    ///
+    /// Only a window that *had* one keeps re-asking, because its replacement is
+    /// a **different** object: the dead anchor's hash never names it again
+    /// (measured on Ghostty 2026-09-19). Latching `Absent` there left the anchor
+    /// unreachable when the tab bar came back.
+    ///
+    /// `readable` separates "the window published nothing" from "the read
+    /// failed". A failure says nothing about the object, so it parks the window
+    /// instead of re-paying a failing synchronous AX read on every commit
+    /// attempt (Telegram 12.8 always fails `AXChildren`).
+    fn without_anchor(&self, readable: bool) -> RetainedAnchor {
+        match (readable, self) {
+            (true, RetainedAnchor::Lost) => RetainedAnchor::Lost,
+            _ => RetainedAnchor::Absent,
+        }
+    }
+
+    /// Which variant this is, for tests. `CFRetained` is not comparable, so
+    /// equality is decided on the state alone.
+    #[cfg(test)]
+    fn state(&self) -> &'static str {
+        match self {
+            RetainedAnchor::Unenumerated => "unenumerated",
+            RetainedAnchor::Retained(_) => "retained",
+            RetainedAnchor::Absent => "absent",
+            RetainedAnchor::Lost => "lost",
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -1048,89 +1106,6 @@ impl WindowOS {
         Ok(())
     }
 
-    /// This window's direct children, each paired with its accessibility role.
-    ///
-    /// One read: [`WindowApi::represented_window_id`] picks the retained anchor
-    /// out of these handles, so the child list is never enumerated twice.
-    fn children_with_roles(&self) -> Result<Vec<(String, CFRetained<AXUIWrapper>)>> {
-        let children = self
-            .ax_element
-            .get_attribute::<CFArray<AXUIWrapper>>(&CFString::from_static_str("AXChildren"))?;
-        children
-            .to_vec()
-            .into_iter()
-            .map(|child| child.role().map(|role| (role, child)))
-            .collect()
-    }
-    /// The retained chrome object, enumerating this window's children once when
-    /// nothing has been resolved yet. `Err` only for an ambiguous child list.
-    fn retained_anchor(&self) -> Result<Option<CFRetained<AXUIWrapper>>> {
-        match &*self.retained_anchor.force_read() {
-            RetainedAnchor::Retained(anchor) => return Ok(Some(anchor.clone())),
-            RetainedAnchor::Absent => return Ok(None),
-            RetainedAnchor::Unenumerated => {}
-        }
-        let children = self.children_with_roles();
-        if let Err(error) = children.as_ref() {
-            // Failing to enumerate this window's children is not evidence
-            // that another window owns this element. Some applications
-            // advertise `AXChildren` and then always fail the read
-            // (Telegram 12.8 answers `kAXErrorFailure` in about a
-            // millisecond), and treating that as an unknown control target
-            // suspends every geometry commit for the window indefinitely.
-            // Resolve to "no retained anchor" once, which also stops paying
-            // the failing synchronous read on every commit attempt.
-            warn!(
-                window_id = self.id,
-                %error,
-                "window child list unreadable; treating the element as its own control target"
-            );
-        }
-        let (retained, resolved) = match direct_presentation_anchor(children)? {
-            Some(anchor) => (Some(anchor.clone()), RetainedAnchor::Retained(anchor)),
-            None => (None, RetainedAnchor::Absent),
-        };
-        *self.retained_anchor.force_write() = resolved;
-        Ok(retained)
-    }
-
-    /// Drops the retained chrome object so the next resolution enumerates again.
-    fn invalidate_retained_anchor(&self) {
-        *self.retained_anchor.force_write() = RetainedAnchor::Unenumerated;
-    }
-}
-
-impl WindowApi for WindowOS {
-    fn default_floating(&self) -> bool {
-        self.default_floating
-    }
-
-    /// The identity of the retained chrome object, when the application
-    /// publishes one. Reading it never blocks: the anchor is served from its
-    /// cache and hashed without an AX read, so a destroyed anchor keeps
-    /// yielding its own hash until a validation read (in
-    /// [`Self::represented_window_id`]) invalidates it — no new candidate can
-    /// carry that hash again. With no anchor the identity is `None`; there is
-    /// no surface-hash fallback (ADR 0012).
-    fn retained_identity(&self) -> Option<WindowIncarnation> {
-        self.retained_anchor()
-            .ok()
-            .flatten()
-            .map(|anchor| ax_window_incarnation(&anchor))
-    }
-    /// Returns the ID of the window.
-    ///
-    /// # Returns
-    ///
-    /// The window ID as `WinID`.
-    fn id(&self) -> WinID {
-        self.id
-    }
-
-    fn incarnation(&self) -> WindowIncarnation {
-        ax_window_incarnation(&self.ax_element)
-    }
-
     fn represented_window_id(&self) -> Result<WinID> {
         let Some(anchor) = self.retained_anchor()? else {
             return Ok(self.id);
@@ -1162,6 +1137,102 @@ impl WindowApi for WindowOS {
             return Err(Error::InvalidWindow);
         }
         ax_window_id(root.as_ptr())
+    }
+
+    /// This window's direct children, each paired with its accessibility role.
+    ///
+    /// One read: [`Self::represented_window_id`] picks the retained anchor
+    /// out of these handles, so the child list is never enumerated twice.
+    fn children_with_roles(&self) -> Result<Vec<(String, CFRetained<AXUIWrapper>)>> {
+        let children = self
+            .ax_element
+            .get_attribute::<CFArray<AXUIWrapper>>(&CFString::from_static_str("AXChildren"))?;
+        children
+            .to_vec()
+            .into_iter()
+            .map(|child| child.role().map(|role| (role, child)))
+            .collect()
+    }
+
+    /// The retained chrome object, enumerating this window's children once when
+    /// nothing has been resolved yet. `Err` only for an ambiguous child list.
+    fn retained_anchor(&self) -> Result<Option<CFRetained<AXUIWrapper>>> {
+        {
+            let anchor = self.retained_anchor.force_read();
+            if !anchor.should_enumerate() {
+                return match &*anchor {
+                    RetainedAnchor::Retained(anchor) => Ok(Some(anchor.clone())),
+                    _ => Ok(None),
+                };
+            }
+        }
+        let children = self.children_with_roles();
+        let readable = children.is_ok();
+        if let Err(error) = children.as_ref() {
+            // Failing to enumerate this window's children is not evidence
+            // that another window owns this element. Some applications
+            // advertise `AXChildren` and then always fail the read
+            // (Telegram 12.8 answers `kAXErrorFailure` in about a
+            // millisecond), and treating that as an unknown control target
+            // suspends every geometry commit for the window indefinitely.
+
+            warn!(
+                window_id = self.id,
+                %error,
+                "window child list unreadable; treating the element as its own control target"
+            );
+        }
+        let anchor = direct_presentation_anchor(children)?;
+        // Decide and store under ONE guard: a concurrent reader may have
+        // resolved an object while this enumeration was in flight, and its
+        // answer is at least as fresh as this one.
+        let mut state = self.retained_anchor.force_write();
+        match (anchor, &*state) {
+            (Some(anchor), _) => {
+                *state = RetainedAnchor::Retained(anchor.clone());
+                Ok(Some(anchor))
+            }
+            (None, RetainedAnchor::Retained(anchor)) => Ok(Some(anchor.clone())),
+            (None, current) => {
+                let next = current.without_anchor(readable);
+                *state = next;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Records that the retained chrome object was destroyed.
+    ///
+    /// `Lost` rather than `Unenumerated`: both re-enumerate, but they differ on
+    /// what an empty enumeration afterwards means. `Unenumerated` resolves to
+    /// `Absent` and parks the window forever; `Lost` keeps asking, which is what
+    /// lets the window adopt the replacement object. Callers only reach this
+    /// with a resolved object in hand, so the window did have an anchor.
+    fn invalidate_retained_anchor(&self) {
+        *self.retained_anchor.force_write() = RetainedAnchor::Lost;
+    }
+}
+
+impl WindowApi for WindowOS {
+    fn default_floating(&self) -> bool {
+        self.default_floating
+    }
+
+    /// Returns the ID of the window.
+    ///
+    /// # Returns
+    ///
+    /// The window ID as `WinID`.
+    fn id(&self) -> WinID {
+        self.id
+    }
+
+    fn incarnation(&self) -> WindowIncarnation {
+        ax_window_incarnation(&self.ax_element)
+    }
+
+    fn is_presenting(&self) -> Result<bool> {
+        self.represented_window_id().map(|target| target == self.id)
     }
 
     /// Returns the current frame (`CGRect`) of the window.
@@ -1510,6 +1581,9 @@ fn retained_chrome_is_gone(error: &Error) -> bool {
     error.macos_code() == Some(accessibility_sys::kAXErrorInvalidUIElement)
 }
 
+/// Resolves a window's retained native chrome anchor from its enumerated direct
+/// children.
+///
 /// accessibility role: `Err` means the list could not be read at all. An
 /// unreadable list resolves to "no direct anchor" rather than an unknown control
 /// target. A failing read is not evidence that another window owns the element,
@@ -1600,6 +1674,38 @@ mod tests {
             WindowOS::frame_delta(base, IRect::new(50, 200, 750, 600)),
             50
         );
+    }
+
+    #[test]
+    fn a_destroyed_retained_object_keeps_asking_for_its_replacement() {
+        // A window with no tab bar is not the same as one whose tab bar was
+        // destroyed: the application hands the second a NEW object when the bar
+        // comes back. Latching `Absent` for it would leave the anchor
+        // unreachable — the window could never name a replacement again
+        // (Ghostty, measured 2026-09-19).
+        assert!(RetainedAnchor::Lost.should_enumerate());
+        assert_eq!(RetainedAnchor::Lost.without_anchor(true).state(), "lost");
+
+        // A window that never published an object stays parked: enumerating it
+        // again cannot find one, and the read is synchronous on the commit path.
+        assert!(!RetainedAnchor::Absent.should_enumerate());
+        assert_eq!(
+            RetainedAnchor::Absent.without_anchor(true).state(),
+            "absent"
+        );
+
+        // The first read of a window must enumerate and, finding nothing,
+        // park — that is the window that has never had a tab bar.
+        assert!(RetainedAnchor::Unenumerated.should_enumerate());
+        assert_eq!(
+            RetainedAnchor::Unenumerated.without_anchor(true).state(),
+            "absent"
+        );
+
+        // A FAILED read says nothing about the object, so it must park even a
+        // window whose object died rather than re-pay a failing synchronous AX
+        // read on every commit attempt (Telegram 12.8 always fails AXChildren).
+        assert_eq!(RetainedAnchor::Lost.without_anchor(false).state(), "absent");
     }
 
     #[test]

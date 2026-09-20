@@ -1,0 +1,245 @@
+{
+  "result": "FAIL",
+  "border_discontinuities": [
+    {
+      "old": 74441,
+      "new": 74439,
+      "empty_at": "2026-09-20T07:00:08.714232+00:00",
+      "restored_at": "2026-09-20T07:00:08.756957+00:00",
+      "gap_ms": 42.725,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74439,
+      "new": 74437,
+      "empty_at": "2026-09-20T07:00:09.271569+00:00",
+      "restored_at": "2026-09-20T07:00:09.378953+00:00",
+      "gap_ms": 107.384,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74437,
+      "new": 74441,
+      "empty_at": "2026-09-20T07:00:13.679789+00:00",
+      "restored_at": "2026-09-20T07:00:13.719488+00:00",
+      "gap_ms": 39.699,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74441,
+      "new": 74439,
+      "empty_at": "2026-09-20T07:00:14.205870+00:00",
+      "restored_at": "2026-09-20T07:00:14.253006+00:00",
+      "gap_ms": 47.135999999999996,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74439,
+      "new": 74437,
+      "empty_at": "2026-09-20T07:00:14.748807+00:00",
+      "restored_at": "2026-09-20T07:00:14.824871+00:00",
+      "gap_ms": 76.06400000000001,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74437,
+      "new": 74439,
+      "empty_at": "2026-09-20T07:00:15.211235+00:00",
+      "restored_at": "2026-09-20T07:00:15.332932+00:00",
+      "gap_ms": 121.697,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74439,
+      "new": 74441,
+      "empty_at": "2026-09-20T07:00:15.699224+00:00",
+      "restored_at": "2026-09-20T07:00:15.755433+00:00",
+      "gap_ms": 56.209,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74441,
+      "new": 74439,
+      "empty_at": "2026-09-20T07:01:03.921632+00:00",
+      "restored_at": "2026-09-20T07:01:04.020181+00:00",
+      "gap_ms": 98.54899999999999,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74439,
+      "new": 74437,
+      "empty_at": "2026-09-20T07:01:04.454696+00:00",
+      "restored_at": "2026-09-20T07:01:04.554148+00:00",
+      "gap_ms": 99.452,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74437,
+      "new": 74439,
+      "empty_at": "2026-09-20T07:01:05.009246+00:00",
+      "restored_at": "2026-09-20T07:01:05.104305+00:00",
+      "gap_ms": 95.059,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74439,
+      "new": 74441,
+      "empty_at": "2026-09-20T07:01:05.422385+00:00",
+      "restored_at": "2026-09-20T07:01:05.507397+00:00",
+      "gap_ms": 85.012,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74441,
+      "new": 74439,
+      "empty_at": "2026-09-20T07:01:05.927773+00:00",
+      "restored_at": "2026-09-20T07:01:06.012957+00:00",
+      "gap_ms": 85.184,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74439,
+      "new": 74437,
+      "empty_at": "2026-09-20T07:01:06.560015+00:00",
+      "restored_at": "2026-09-20T07:01:06.657251+00:00",
+      "gap_ms": 97.236,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74437,
+      "new": 74439,
+      "empty_at": "2026-09-20T07:01:07.074558+00:00",
+      "restored_at": "2026-09-20T07:01:07.192403+00:00",
+      "gap_ms": 117.845,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74439,
+      "new": 74441,
+      "empty_at": "2026-09-20T07:01:07.724153+00:00",
+      "restored_at": "2026-09-20T07:01:07.761661+00:00",
+      "gap_ms": 37.508,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74441,
+      "new": 74439,
+      "empty_at": "2026-09-20T07:01:08.042116+00:00",
+      "restored_at": "2026-09-20T07:01:08.126003+00:00",
+      "gap_ms": 83.887,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74439,
+      "new": 74437,
+      "empty_at": "2026-09-20T07:01:08.452728+00:00",
+      "restored_at": "2026-09-20T07:01:08.565325+00:00",
+      "gap_ms": 112.59700000000001,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74437,
+      "new": 74439,
+      "empty_at": "2026-09-20T07:01:08.921823+00:00",
+      "restored_at": "2026-09-20T07:01:09.032847+00:00",
+      "gap_ms": 111.024,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74439,
+      "new": 74441,
+      "empty_at": "2026-09-20T07:01:09.369353+00:00",
+      "restored_at": "2026-09-20T07:01:09.464129+00:00",
+      "gap_ms": 94.776,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74441,
+      "new": 74439,
+      "empty_at": "2026-09-20T07:01:11.473195+00:00",
+      "restored_at": "2026-09-20T07:01:11.517189+00:00",
+      "gap_ms": 43.994,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74439,
+      "new": 74437,
+      "empty_at": "2026-09-20T07:01:12.464382+00:00",
+      "restored_at": "2026-09-20T07:01:12.515964+00:00",
+      "gap_ms": 51.582,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74437,
+      "new": 74439,
+      "empty_at": "2026-09-20T07:01:12.968590+00:00",
+      "restored_at": "2026-09-20T07:01:13.039791+00:00",
+      "gap_ms": 71.201,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74439,
+      "new": 74441,
+      "empty_at": "2026-09-20T07:01:13.380449+00:00",
+      "restored_at": "2026-09-20T07:01:13.452902+00:00",
+      "gap_ms": 72.453,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74441,
+      "new": 74439,
+      "empty_at": "2026-09-20T07:01:13.896819+00:00",
+      "restored_at": "2026-09-20T07:01:13.999818+00:00",
+      "gap_ms": 102.999,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74439,
+      "new": 74437,
+      "empty_at": "2026-09-20T07:01:14.420082+00:00",
+      "restored_at": "2026-09-20T07:01:14.511592+00:00",
+      "gap_ms": 91.50999999999999,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74437,
+      "new": 74441,
+      "empty_at": "2026-09-20T07:02:46.186326+00:00",
+      "restored_at": "2026-09-20T07:02:46.236773+00:00",
+      "gap_ms": 50.446999999999996,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74441,
+      "new": 74439,
+      "empty_at": "2026-09-20T07:02:46.990174+00:00",
+      "restored_at": "2026-09-20T07:02:47.027764+00:00",
+      "gap_ms": 37.589999999999996,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74439,
+      "new": 74441,
+      "empty_at": "2026-09-20T07:03:24.906411+00:00",
+      "restored_at": "2026-09-20T07:03:24.977017+00:00",
+      "gap_ms": 70.60600000000001,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74441,
+      "new": 74439,
+      "empty_at": "2026-09-20T07:03:25.946216+00:00",
+      "restored_at": "2026-09-20T07:03:26.041134+00:00",
+      "gap_ms": 94.918,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    },
+    {
+      "old": 74439,
+      "new": 74437,
+      "empty_at": "2026-09-20T07:03:26.590198+00:00",
+      "restored_at": "2026-09-20T07:03:26.715625+00:00",
+      "gap_ms": 125.427,
+      "unchanged_rect": "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+    }
+  ]
+}

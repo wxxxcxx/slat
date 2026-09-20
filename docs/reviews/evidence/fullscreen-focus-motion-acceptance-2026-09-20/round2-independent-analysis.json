@@ -1,0 +1,14 @@
+{
+  "samples": 10660,
+  "span_seconds": 44.99780999997165,
+  "global_focus_targets": {
+    "(18508, 78341, 1)": 10660
+  },
+  "global_focus_failed_reads": 0,
+  "gap_ms_median": 4.149000043980777,
+  "gap_ms_p95": 5.375999957323074,
+  "gap_ms_max": 70.07999997586012,
+  "entry_epoch": 1789881435.037911,
+  "exit_epoch": 1789881441.4489222,
+  "exit_motion_verdict": "Unverified: sampled return frame matches pre-fullscreen frame; earlier intermediate geometry belongs to pre-entry movement."
+}

@@ -1,0 +1,182 @@
+{
+  "before": {
+    "time": 1789900644.9839392,
+    "visible": true,
+    "active": {
+      "display_id": 2,
+      "space_id": 1,
+      "window_id": 80892
+    },
+    "neighbor": [
+      {
+        "id": 80897,
+        "pid": 58008,
+        "owner": "Ghostty",
+        "name": "~",
+        "bounds_ok": true,
+        "onscreen": 1,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 870.0,
+        "y": 38.0,
+        "w": 838.0,
+        "h": 1032.0
+      }
+    ],
+    "source_windows": [
+      {
+        "available": true,
+        "bundle_id": "com.mitchellh.ghostty",
+        "display_id": 2,
+        "floating": false,
+        "id": 80897,
+        "minimized": false,
+        "on_screen": true,
+        "pid": 58008,
+        "space_id": 1,
+        "title": "~"
+      },
+      {
+        "available": true,
+        "bundle_id": "com.mitchellh.ghostty",
+        "display_id": 2,
+        "floating": false,
+        "id": 80892,
+        "minimized": false,
+        "on_screen": true,
+        "pid": 58008,
+        "space_id": 1,
+        "title": "~"
+      }
+    ]
+  },
+  "hidden": {
+    "time": 1789900654.154432,
+    "visible": false,
+    "active": {
+      "display_id": 2,
+      "space_id": 955,
+      "window_id": 80892
+    },
+    "neighbor": [
+      {
+        "id": 80897,
+        "pid": 58008,
+        "owner": "Ghostty",
+        "name": "~",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 8.0,
+        "y": 38.0,
+        "w": 838.0,
+        "h": 1032.0
+      }
+    ],
+    "source_windows": [
+      {
+        "available": true,
+        "bundle_id": "com.mitchellh.ghostty",
+        "display_id": 2,
+        "floating": false,
+        "id": 80897,
+        "minimized": false,
+        "on_screen": false,
+        "pid": 58008,
+        "space_id": 1,
+        "title": "~"
+      }
+    ]
+  },
+  "hidden-late": {
+    "time": 1789900660.700934,
+    "visible": false,
+    "active": {
+      "display_id": 2,
+      "space_id": 955,
+      "window_id": 80892
+    },
+    "neighbor": [
+      {
+        "id": 80897,
+        "pid": 58008,
+        "owner": "Ghostty",
+        "name": "~",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 8.0,
+        "y": 38.0,
+        "w": 838.0,
+        "h": 1032.0
+      }
+    ],
+    "source_windows": [
+      {
+        "available": true,
+        "bundle_id": "com.mitchellh.ghostty",
+        "display_id": 2,
+        "floating": false,
+        "id": 80897,
+        "minimized": false,
+        "on_screen": false,
+        "pid": 58008,
+        "space_id": 1,
+        "title": "~"
+      }
+    ]
+  },
+  "restored": {
+    "time": 1789900668.441417,
+    "visible": true,
+    "active": {
+      "display_id": 2,
+      "space_id": 1,
+      "window_id": 80892
+    },
+    "neighbor": [
+      {
+        "id": 80897,
+        "pid": 58008,
+        "owner": "Ghostty",
+        "name": "~",
+        "bounds_ok": true,
+        "onscreen": 1,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": -833.0,
+        "y": 38.0,
+        "w": 838.0,
+        "h": 1032.0
+      }
+    ],
+    "source_windows": [
+      {
+        "available": true,
+        "bundle_id": "com.mitchellh.ghostty",
+        "display_id": 2,
+        "floating": false,
+        "id": 80897,
+        "minimized": false,
+        "on_screen": true,
+        "pid": 58008,
+        "space_id": 1,
+        "title": "~"
+      },
+      {
+        "available": true,
+        "bundle_id": "com.mitchellh.ghostty",
+        "display_id": 2,
+        "floating": false,
+        "id": 80892,
+        "minimized": false,
+        "on_screen": true,
+        "pid": 58008,
+        "space_id": 1,
+        "title": "~"
+      }
+    ]
+  }
+}

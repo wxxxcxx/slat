@@ -176,31 +176,33 @@ flowchart TD
 | 层 | 标识 | 生命周期 | 能承担的证据 |
 | --- | --- | --- | --- |
 | 实体 | Spool 的 `Window` / 布局成员 | 跨 tab 选择与新增不变 | 布局、焦点、Bar 的唯一身份 |
-| 控制目标 | 被公开的 `AXWindow` 元素（`WindowApi::represented_window_id`） | 随选中表面重建 | 归属解析与几何写入 |
+| 控制目标 | 被公开的 `AXWindow` 元素（`WindowApi::is_presenting` 回答它是否在呈现） | 随选中表面重建 | 归属解析与几何写入 |
 | 表面 | `CGWindowID`（`WindowIncarnation` = `CFHash(元素)`） | 每 tab 一个；增 tab 新建；会被回收 | 只用于事件对齐与「存在」 |
 
 强度顺序（实测见 [native tabs 复核](research/native-tab-platform-observation-2026-09-11.md)）：
 
-1. **保留的直接 `AXTabGroup` 归属**：唯一能穿越 tab 变化的证据。实测持句柄跨越一次真实表面切换（64115 → 62259）后仍解析到新目标。
-2. **一对一 publication withdrawal**：旧 ID 退出公开 ∧ 仍属原进程 ∧ 同用户 Space ∧ 呈现集合含新不含旧 ∧ 同矩形。仅在没有锚点时使用。
-3. **窗口号**：只在进程存活期内作候选，不能当身份——同一个 tab 会换表面。
-4. **`WindowIncarnation`**：表面世代号，随表面更换；同 wid 可复现。
-5. **几何与 `onscreen`**：佐证。同矩形在多表面下不唯一（实测两个被移开的表面逐位相同）；`onscreen` 是窗口服务器的放置标志，不是可见性（实测 `onscreen=yes` 的窗口大半在屏外）。
+1. **Space leave/join 配对**：唯一能建立跨表面连续性的证据。同一 Native Space 上的一次 leave 与一次 join 配对成一条 handover，实体的原生目标随之更换（实测 Ghostty 上约 40µs，见 [space handover 信号](research/space-handover-signal-2026-09-19.md)）。
+2. **窗口号**：只在进程存活期内作候选，不能当身份——同一个 tab 会换表面。
+3. **`WindowIncarnation`**：表面世代号，随表面更换；同 wid 可复现。
+4. **几何与 `onscreen`**：佐证。同矩形在多表面下不唯一（实测两个被移开的表面逐位相同）；`onscreen` 是窗口服务器的放置标志，不是可见性（实测 `onscreen=yes` 的窗口大半在屏外）。
+
+保留的 chrome 句柄（`RetainedAnchor`）是后端**私有**的写入/抬升安全检查，不是身份判据：
+它能拒绝通过一个陈旧目标操作，但**不能**选择另一个实体的身份或重绑句柄，焦点路径也不行。
 
 规则：
 
 - **准入**：`AXWindow` + 非 0 窗口号 + 父为 `AXApplication`。Finder 桌面（`AXScrollArea`、窗口号 0）排除；窗口子树里属于**别的进程**的宿主视图元素（实测 `ThemeWidgetControlViewService.xpc`，每次新号）不参与准入、不参与附属判据、不缓存、不产生事件。
-- **解析**：唯一直接 `AXTabGroup` 为锚点；多个即歧义拒绝；读失败 fail-open 且只结算一次（见上节）。
-- **转移**：锚点指向另一个窗口号时按「同一实体更换控制目标」处理，**不要求同几何**（各 tab 表面坐标本来就不同）；要求目标唯一、在应用清单里唯一、窗口服务器中仍属该 pid，且实体未挂起。`refresh_window_representations` 与 `replacement_source` 即此规则。
-- **锚点失效不等于控制目标未知**（2026-09-18）：应用会销毁它交出的 chrome 对象——Finder 在只剩 1 个 tab 时收起 tab bar，实测读该对象返回 `kAXErrorInvalidUIElement`。**契约**：这扇窗的**实体与布局槽位都不变**（不新增列、不产生"新窗口"），只有**控制目标**回落到窗口元素本身（=「没有 tab group 时窗口自己就是控制目标」那一行），锚点缓存作废并在下一次重新枚举；原生身份来源随即缺席（无锚点时 `retained_identity` 为 `None`，不以窗口表面哈希充当身份），chrome 若再出现（新 tab 条是新对象，2026-09-19 实测）则锚点缓存重新枚举并切回。**扣留提交会让这扇窗在本会话内再也推不动**。进程退出读到的 `kAXErrorCannotComplete` 不同：应用可能只是忙，仍按未解析处理（`manager/windows.rs` 的 `retained_chrome_is_gone` 只认前者）。
-  回归：`a_window_whose_retained_chrome_died_keeps_its_slot`（关到 1 个 tab 不新增列）、`only_a_destroyed_retained_object_falls_back_to_the_window_itself`（哪类错误才回落）。
-- **保留身份优先于几何**（2026-09-18）：应用保留的那个 chrome 对象（`AXTabGroup`）跨切 tab / 增 tab 不变，因此它的 `CFHash` 就是这扇窗自己的身份（`WindowApi::retained_identity`）。`replacement_source` 先按它匹配唯一候选，几何与发布证据退为后备——实测本机已出现**两个表面完全同矩形**（64090/62245、69066/69160），几何本身无法判据。
-- **原生 tab 的完整判据**：窗口有直接 `AXTabGroup` ⇒ 身份取锚点（切 tab 不换身份）；没有 ⇒ tab 是应用内自绘、表面不随 tab 变，身份取窗口元素（Chrome 实测）。锚点消失（tab bar 收起）后身份证据缺席（`retained_identity` 为 `None`），不回落为窗口表面哈希；再出现新锚点时按「同一实体更换目标」切回。
+- **解析**：`WindowApi::is_presenting` 回答「这扇窗此刻是否由自己的表面呈现」，是调用方真正的问题；`represented_window_id` 留在后端。读失败 fail-open 且只结算一次（见上节）。
+- **转移**：只有 handover 建立连续性，**不要求同几何**（各 tab 表面坐标本来就不同）。事务里校验应用、绑定的原始 incarnation、后继清单与当前 Space；已知过渡与相互矛盾的所有权一律拒绝。
+- **保留 chrome 失效不等于控制目标未知**（2026-09-18）：应用会销毁它交出的 chrome 对象——Finder 在只剩 1 个 tab 时收起 tab bar，实测读该对象返回 `kAXErrorInvalidUIElement`。**契约**：这扇窗的**实体与布局槽位都不变**（不新增列、不产生"新窗口"），只有**控制目标**回落到窗口元素本身（=「没有 tab group 时窗口自己就是控制目标」那一行），锚点缓存作废并在下一次重新枚举。**扣留提交会让这扇窗在本会话内再也推不动**。进程退出读到的 `kAXErrorCannotComplete` 不同：应用可能只是忙，仍按未解析处理（`manager/windows.rs` 的 `retained_chrome_is_gone` 只认前者）。
+  回归：`a_window_whose_retained_chrome_died_keeps_its_slot`（关到 1 个 tab 不新增列，且仅 handover 授权接续）、`a_destroyed_retained_object_keeps_asking_for_its_replacement`（哪类错误才继续追问）、`only_a_destroyed_retained_object_falls_back_to_the_window_itself`（哪类错误才回落）。
+- **几何、公开撤回都不是身份判据**（2026-09-19 起，[ADR 0012](adr/0013-space-handover-only-native-identity.md)）：一对一 publication withdrawal 曾用于在没有锚点时引导连续性，现已废除；实测两个被移开的表面逐位相同，几何无法判据。回归：`unique_withdrawal_and_same_geometry_are_not_identity_evidence`、`identical_geometry_surfaces` 不再由锚点裁决，而由 handover 命名后继。
+- **原生 tab 的完整判据**：窗口的身份只由 handover 决定；应用自绘 tab（Chrome）不产生表面更替，因此不产生 handover，实体与表面都不变。
 - **存活**：以窗口服务器清单（`window_owners_in_session`，排除桌面元素）为准；AX 与窗口服务器都成功才判定缺失。`onscreen` 布尔不作依据。
-- **记账**：一个实体可同时对应多个活着的表面，模型必须是集合；锚点转移时旧表面留在集合里，直到窗口服务器不再列出。
+- **记账**：一个实体可同时对应多个活着的表面，模型必须是集合；handover 接续时旧表面留在集合里，直到窗口服务器不再列出。
 - **不缓存**：`CFHash`、外来宿主窗口号、`onscreen`、几何匹配结果。
 
-回归：`src/tests/independent_windows.rs` 覆盖后台身份不占列、同实体换控制目标、同几何多表面由锚点裁决、未公开表面不占列、同矩形不自动合组、清单不完整不接续、合并不重复控制目标。
+回归：`src/tests/independent_windows.rs` 覆盖后台身份不占列、同实体换控制目标、同几何多表面由 handover 命名后继、未公开表面不占列、同矩形不自动合组、清单不完整不接续、合并不重复控制目标。
 
 ## 用户规则
 

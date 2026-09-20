@@ -1,0 +1,11 @@
+{
+ "space_id": 1,
+ "ok": true,
+ "doc": {
+  "code": null,
+  "message": null,
+  "request_id": "2cd27166-7bed-4872-a88f-d3a6a1706b6d",
+  "status": "accepted"
+ },
+ "raw": "{\"code\":null,\"message\":null,\"request_id\":\"2cd27166-7bed-4872-a88f-d3a6a1706b6d\",\"status\":\"accepted\"}\n"
+}

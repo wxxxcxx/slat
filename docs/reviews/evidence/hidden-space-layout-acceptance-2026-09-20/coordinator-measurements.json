@@ -1,0 +1,493 @@
+{
+  "markers": {
+    "baseline": {
+      "kind": "marker",
+      "name": "baseline",
+      "n": 237,
+      "t": 1.975111
+    },
+    "entry": {
+      "kind": "marker",
+      "name": "entry",
+      "n": 237,
+      "t": 1.975111
+    },
+    "hidden": {
+      "kind": "marker",
+      "name": "hidden",
+      "n": 801,
+      "t": 6.71998
+    },
+    "width_edit": {
+      "kind": "marker",
+      "name": "width_edit",
+      "n": 2034,
+      "t": 16.994661
+    },
+    "width_done": {
+      "kind": "marker",
+      "name": "width_done",
+      "n": 2348,
+      "t": 19.611287
+    },
+    "exit": {
+      "kind": "marker",
+      "name": "exit",
+      "n": 2348,
+      "t": 19.611287
+    },
+    "post_exit": {
+      "kind": "marker",
+      "name": "post_exit",
+      "n": 3142,
+      "t": 26.30127
+    }
+  },
+  "phase_samples": 2906,
+  "focus_unknown": 0,
+  "focus_other": 0,
+  "max_sample_gap_seconds": 0.059807000000000166,
+  "phase_first_samples": {
+    "baseline": {
+      "kind": "sample",
+      "n": 237,
+      "t": 1.975111,
+      "targets": [
+        {
+          "label": "A",
+          "pid": 41186,
+          "wid": 79897,
+          "present": true,
+          "bounds_ok": true,
+          "cg": {
+            "x": 196.0,
+            "y": 38.0,
+            "w": 854.0,
+            "h": 1032.0,
+            "onscreen": 1,
+            "alpha": 1.0,
+            "layer": 0
+          },
+          "ax": {
+            "x": 196.0,
+            "y": 38.0,
+            "w": 854.0,
+            "h": 1032.0,
+            "position_rc": "ok",
+            "size_rc": "ok"
+          }
+        },
+        {
+          "label": "B",
+          "pid": 41356,
+          "wid": 79904,
+          "present": true,
+          "bounds_ok": true,
+          "cg": {
+            "x": 1058.0,
+            "y": 38.0,
+            "w": 854.0,
+            "h": 1032.0,
+            "onscreen": 1,
+            "alpha": 1.0,
+            "layer": 0
+          },
+          "ax": {
+            "x": 1058.0,
+            "y": 38.0,
+            "w": 854.0,
+            "h": 1032.0,
+            "position_rc": "ok",
+            "size_rc": "ok"
+          }
+        }
+      ],
+      "sys": {
+        "app_ok": 1,
+        "app_pid": 41186,
+        "app_err": 0,
+        "win_ok": 1,
+        "cg_ok": 1,
+        "cg": 79897
+      }
+    },
+    "entry": {
+      "kind": "sample",
+      "n": 237,
+      "t": 1.975111,
+      "targets": [
+        {
+          "label": "A",
+          "pid": 41186,
+          "wid": 79897,
+          "present": true,
+          "bounds_ok": true,
+          "cg": {
+            "x": 196.0,
+            "y": 38.0,
+            "w": 854.0,
+            "h": 1032.0,
+            "onscreen": 1,
+            "alpha": 1.0,
+            "layer": 0
+          },
+          "ax": {
+            "x": 196.0,
+            "y": 38.0,
+            "w": 854.0,
+            "h": 1032.0,
+            "position_rc": "ok",
+            "size_rc": "ok"
+          }
+        },
+        {
+          "label": "B",
+          "pid": 41356,
+          "wid": 79904,
+          "present": true,
+          "bounds_ok": true,
+          "cg": {
+            "x": 1058.0,
+            "y": 38.0,
+            "w": 854.0,
+            "h": 1032.0,
+            "onscreen": 1,
+            "alpha": 1.0,
+            "layer": 0
+          },
+          "ax": {
+            "x": 1058.0,
+            "y": 38.0,
+            "w": 854.0,
+            "h": 1032.0,
+            "position_rc": "ok",
+            "size_rc": "ok"
+          }
+        }
+      ],
+      "sys": {
+        "app_ok": 1,
+        "app_pid": 41186,
+        "app_err": 0,
+        "win_ok": 1,
+        "cg_ok": 1,
+        "cg": 79897
+      }
+    },
+    "hidden": {
+      "kind": "sample",
+      "n": 801,
+      "t": 6.71998,
+      "targets": [
+        {
+          "label": "A",
+          "pid": 41186,
+          "wid": 79897,
+          "present": true,
+          "bounds_ok": true,
+          "cg": {
+            "x": 0.0,
+            "y": 30.0,
+            "w": 1920.0,
+            "h": 1050.0,
+            "onscreen": 1,
+            "alpha": 1.0,
+            "layer": 0
+          },
+          "ax": {
+            "x": 0.0,
+            "y": 30.0,
+            "w": 1920.0,
+            "h": 1050.0,
+            "position_rc": "ok",
+            "size_rc": "ok"
+          }
+        },
+        {
+          "label": "B",
+          "pid": 41356,
+          "wid": 79904,
+          "present": true,
+          "bounds_ok": true,
+          "cg": {
+            "x": 196.0,
+            "y": 38.0,
+            "w": 854.0,
+            "h": 1032.0,
+            "onscreen": 0,
+            "alpha": 1.0,
+            "layer": 0
+          },
+          "ax": {
+            "x": 196.0,
+            "y": 38.0,
+            "w": 854.0,
+            "h": 1032.0,
+            "position_rc": "ok",
+            "size_rc": "ok"
+          }
+        }
+      ],
+      "sys": {
+        "app_ok": 1,
+        "app_pid": 41186,
+        "app_err": 0,
+        "win_ok": 1,
+        "cg_ok": 1,
+        "cg": 79897
+      }
+    },
+    "width_edit": {
+      "kind": "sample",
+      "n": 2034,
+      "t": 16.994661,
+      "targets": [
+        {
+          "label": "A",
+          "pid": 41186,
+          "wid": 79897,
+          "present": true,
+          "bounds_ok": true,
+          "cg": {
+            "x": 0.0,
+            "y": 30.0,
+            "w": 1920.0,
+            "h": 1050.0,
+            "onscreen": 1,
+            "alpha": 1.0,
+            "layer": 0
+          },
+          "ax": {
+            "x": 0.0,
+            "y": 30.0,
+            "w": 1920.0,
+            "h": 1050.0,
+            "position_rc": "ok",
+            "size_rc": "ok"
+          }
+        },
+        {
+          "label": "B",
+          "pid": 41356,
+          "wid": 79904,
+          "present": true,
+          "bounds_ok": true,
+          "cg": {
+            "x": 196.0,
+            "y": 38.0,
+            "w": 854.0,
+            "h": 1032.0,
+            "onscreen": 0,
+            "alpha": 1.0,
+            "layer": 0
+          },
+          "ax": {
+            "x": 196.0,
+            "y": 38.0,
+            "w": 854.0,
+            "h": 1032.0,
+            "position_rc": "ok",
+            "size_rc": "ok"
+          }
+        }
+      ],
+      "sys": {
+        "app_ok": 1,
+        "app_pid": 41186,
+        "app_err": 0,
+        "win_ok": 1,
+        "cg_ok": 1,
+        "cg": 79897
+      }
+    },
+    "width_done": {
+      "kind": "sample",
+      "n": 2348,
+      "t": 19.611287,
+      "targets": [
+        {
+          "label": "A",
+          "pid": 41186,
+          "wid": 79897,
+          "present": true,
+          "bounds_ok": true,
+          "cg": {
+            "x": 0.0,
+            "y": 30.0,
+            "w": 1920.0,
+            "h": 1050.0,
+            "onscreen": 1,
+            "alpha": 1.0,
+            "layer": 0
+          },
+          "ax": {
+            "x": 0.0,
+            "y": 30.0,
+            "w": 1920.0,
+            "h": 1050.0,
+            "position_rc": "ok",
+            "size_rc": "ok"
+          }
+        },
+        {
+          "label": "B",
+          "pid": 41356,
+          "wid": 79904,
+          "present": true,
+          "bounds_ok": true,
+          "cg": {
+            "x": 196.0,
+            "y": 38.0,
+            "w": 974.0,
+            "h": 1032.0,
+            "onscreen": 0,
+            "alpha": 1.0,
+            "layer": 0
+          },
+          "ax": {
+            "x": 196.0,
+            "y": 38.0,
+            "w": 974.0,
+            "h": 1032.0,
+            "position_rc": "ok",
+            "size_rc": "ok"
+          }
+        }
+      ],
+      "sys": {
+        "app_ok": 1,
+        "app_pid": 41186,
+        "app_err": 0,
+        "win_ok": 1,
+        "cg_ok": 1,
+        "cg": 79897
+      }
+    },
+    "exit": {
+      "kind": "sample",
+      "n": 2348,
+      "t": 19.611287,
+      "targets": [
+        {
+          "label": "A",
+          "pid": 41186,
+          "wid": 79897,
+          "present": true,
+          "bounds_ok": true,
+          "cg": {
+            "x": 0.0,
+            "y": 30.0,
+            "w": 1920.0,
+            "h": 1050.0,
+            "onscreen": 1,
+            "alpha": 1.0,
+            "layer": 0
+          },
+          "ax": {
+            "x": 0.0,
+            "y": 30.0,
+            "w": 1920.0,
+            "h": 1050.0,
+            "position_rc": "ok",
+            "size_rc": "ok"
+          }
+        },
+        {
+          "label": "B",
+          "pid": 41356,
+          "wid": 79904,
+          "present": true,
+          "bounds_ok": true,
+          "cg": {
+            "x": 196.0,
+            "y": 38.0,
+            "w": 974.0,
+            "h": 1032.0,
+            "onscreen": 0,
+            "alpha": 1.0,
+            "layer": 0
+          },
+          "ax": {
+            "x": 196.0,
+            "y": 38.0,
+            "w": 974.0,
+            "h": 1032.0,
+            "position_rc": "ok",
+            "size_rc": "ok"
+          }
+        }
+      ],
+      "sys": {
+        "app_ok": 1,
+        "app_pid": 41186,
+        "app_err": 0,
+        "win_ok": 1,
+        "cg_ok": 1,
+        "cg": 79897
+      }
+    },
+    "post_exit": {
+      "kind": "sample",
+      "n": 3142,
+      "t": 26.30127,
+      "targets": [
+        {
+          "label": "A",
+          "pid": 41186,
+          "wid": 79897,
+          "present": true,
+          "bounds_ok": true,
+          "cg": {
+            "x": 1058.0,
+            "y": 38.0,
+            "w": 854.0,
+            "h": 1032.0,
+            "onscreen": 1,
+            "alpha": 1.0,
+            "layer": 0
+          },
+          "ax": {
+            "x": 1058.0,
+            "y": 38.0,
+            "w": 854.0,
+            "h": 1032.0,
+            "position_rc": "ok",
+            "size_rc": "ok"
+          }
+        },
+        {
+          "label": "B",
+          "pid": 41356,
+          "wid": 79904,
+          "present": true,
+          "bounds_ok": true,
+          "cg": {
+            "x": 76.0,
+            "y": 38.0,
+            "w": 974.0,
+            "h": 1032.0,
+            "onscreen": 1,
+            "alpha": 1.0,
+            "layer": 0
+          },
+          "ax": {
+            "x": 76.0,
+            "y": 38.0,
+            "w": 974.0,
+            "h": 1032.0,
+            "position_rc": "ok",
+            "size_rc": "ok"
+          }
+        }
+      ],
+      "sys": {
+        "app_ok": 1,
+        "app_pid": 41186,
+        "app_err": 0,
+        "win_ok": 1,
+        "cg_ok": 1,
+        "cg": 79897
+      }
+    }
+  }
+}

@@ -1,6 +1,7 @@
 use std::time::Instant;
 
 use super::layout::{BarLayout, ItemKind, NotchSplit, PlacedItem, Rect};
+use super::model::PresentationKey;
 
 // Shared by Space resizing, deck movement and selection. No overshoot at clip edges.
 /// Shared by Bar content motion and the panel's own collapse animation, so the
@@ -41,13 +42,19 @@ impl VisualItem {
         }
     }
 
-    fn key(&self) -> (u64, u8, i32) {
+    /// What makes two painted icons the same icon across frames.
+    ///
+    /// A window is identified by its stable presentation key, never by the
+    /// native id its commands target: a Space handover swaps the native id on
+    /// the same window, and matching on it would read as one icon leaving and
+    /// another arriving.
+    pub(crate) fn key(&self) -> (u64, u8, Option<PresentationKey>) {
         let (kind, id) = match self.item.kind {
-            ItemKind::Space { .. } => (0, 0),
-            ItemKind::Window { window_id, .. } => (1, window_id),
-            ItemKind::Label { .. } => (2, 0),
-            ItemKind::Placeholder { .. } => (3, 0),
-            ItemKind::Focus { .. } => (4, 0),
+            ItemKind::Space { .. } => (0, None),
+            ItemKind::Window { key, .. } => (1, Some(key)),
+            ItemKind::Label { .. } => (2, None),
+            ItemKind::Placeholder { .. } => (3, None),
+            ItemKind::Focus { .. } => (4, None),
             ItemKind::ColumnDrop { .. } => unreachable!("drop targets are not painted"),
         };
         (self.space_id(), kind, id)
@@ -237,10 +244,25 @@ impl BarMotion {
             || (self.target.height - target.height).abs() > f64::EPSILON
             || self.target.split != target.split
         {
+            let before = std::mem::replace(&mut self.presented, target.clone());
             self.from = target.clone();
-            self.presented = target.clone();
             self.target = target;
             self.active = false;
+            trace_presentation("retarget_immediate", &self.presented, &before, &self.target);
+            return;
+        }
+        // Only geometry, opacity, emphasis and deck animate. A target that
+        // differs from the frame on screen in nothing else — a Space handover
+        // rebinding an icon's native id, a retitled window — presents at once,
+        // with no transition to run and nothing to fade. Comparing against the
+        // *presented* frame keeps an interrupted transition honest: a frame
+        // that already looks like the target really is the target.
+        if same_animation(&self.presented, &target) {
+            let before = std::mem::replace(&mut self.presented, target.clone());
+            self.from = target.clone();
+            self.target = target;
+            self.active = false;
+            trace_presentation("retarget_no_motion", &self.presented, &before, &self.target);
             return;
         }
         // Retarget from the last frame actually submitted, including unfinished fades.
@@ -248,6 +270,7 @@ impl BarMotion {
         self.target = target;
         self.started = now;
         self.active = true;
+        trace_presentation("retarget", &self.presented, &self.from, &self.target);
     }
 
     pub fn advance(&mut self, now: Instant) -> bool {
@@ -258,6 +281,7 @@ impl BarMotion {
         if elapsed >= 1.0 {
             self.presented = self.target.clone();
             self.active = false;
+            trace_presentation("settled", &self.presented, &self.from, &self.target);
             return true;
         }
         let t = 1.0 - (1.0 - elapsed).powi(3);
@@ -294,8 +318,104 @@ impl BarMotion {
             split: self.target.split.clone(),
             items,
         };
+        trace_presentation("tick", &self.presented, &self.from, &self.target);
         true
     }
+}
+
+/// Whether two frames would paint the same thing.
+///
+/// Everything a frame can animate — the panel's own geometry and each icon's
+/// rect, opacity, emphasis and deck — has to match. Everything else a frame
+/// carries is metadata the next frame adopts immediately: the native id a
+/// command targets, the bundle id, the title. A window whose native surface was
+/// handed over is the same window on the Bar, so it must not be presented as one
+/// icon leaving and another arriving.
+fn same_animation(from: &Presentation, to: &Presentation) -> bool {
+    if !same(from.width, to.width)
+        || !same(from.height, to.height)
+        || !same(from.content_left, to.content_left)
+        || !same(from.toolbar_origin, to.toolbar_origin)
+        || from.split != to.split
+        || from.items.len() != to.items.len()
+    {
+        return false;
+    }
+    to.items.iter().all(|target| {
+        from.items
+            .iter()
+            .find(|painted| painted.key() == target.key())
+            .is_some_and(|painted| {
+                same(painted.item.rect.x, target.item.rect.x)
+                    && same(painted.item.rect.y, target.item.rect.y)
+                    && same(painted.item.rect.width, target.item.rect.width)
+                    && same(painted.item.rect.height, target.item.rect.height)
+                    && same(painted.opacity, target.opacity)
+                    && same(painted.emphasis, target.emphasis)
+                    && same(painted.deck, target.deck)
+            })
+    })
+}
+
+/// The repo's comparison for two values that are expected to be the same
+/// computation's result, so only a real difference counts.
+fn same(a: f64, b: f64) -> bool {
+    (a - b).abs() <= f64::EPSILON
+}
+
+/// The tracing target an acceptance run enables to watch presentation identity.
+///
+/// A Space handover is visibly undecidable from the outside: the same icon has
+/// to keep its key while its native id changes. This names each retarget and
+/// each animated frame with the key, native id, rect and opacity of every icon,
+/// so a real-machine run can tell a zero-delta rebind from a ghost.
+const PRESENTATION_DIAGNOSTICS: &str = "spool::presentation_diagnostics";
+
+fn trace_presentation(
+    event: &'static str,
+    painted: &Presentation,
+    from: &Presentation,
+    target: &Presentation,
+) {
+    if !tracing::enabled!(target: PRESENTATION_DIAGNOSTICS, tracing::Level::DEBUG) {
+        return;
+    }
+    let items = painted
+        .items
+        .iter()
+        .map(|visual| {
+            (
+                visual.key(),
+                match visual.item.kind {
+                    ItemKind::Window { window_id, .. } => Some(window_id),
+                    _ => None,
+                },
+                visual.item.rect,
+                visual.opacity,
+            )
+        })
+        .collect::<Vec<_>>();
+    let entered = target.items.len().saturating_sub(
+        from.items
+            .iter()
+            .filter(|old| target.items.iter().any(|new| new.key() == old.key()))
+            .count(),
+    );
+    let left = from.items.len().saturating_sub(
+        target
+            .items
+            .iter()
+            .filter(|new| from.items.iter().any(|old| old.key() == new.key()))
+            .count(),
+    );
+    tracing::debug!(
+        target: PRESENTATION_DIAGNOSTICS,
+        event,
+        entered,
+        left,
+        items = ?items,
+        "bar_presentation"
+    );
 }
 
 fn entry_rect(item: &VisualItem, frame: &Presentation) -> Rect {
@@ -759,5 +879,341 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A tracked entity built from an index and a generation, the way the ECS
+    /// identifies one: the same index at a different generation is a different
+    /// window.
+    fn entity(index: u32, generation: u32) -> bevy::ecs::entity::Entity {
+        bevy::ecs::entity::Entity::from_bits(u64::from(index) | (u64::from(generation) << 32))
+    }
+
+    fn tracked(index: u32, generation: u32) -> PresentationKey {
+        PresentationKey::Tracked(entity(index, generation))
+    }
+
+    /// A Space and the given windows, each with its own identity, native id and
+    /// x. Three icons at 10/40/70 is the fixed layout the handover regression
+    /// samples.
+    fn deck(space_id: u64, windows: &[(PresentationKey, i32, f64)]) -> BarLayout {
+        let mut items = vec![PlacedItem {
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 110.0,
+                height: 34.0,
+            },
+            kind: ItemKind::Space {
+                space_id,
+                ordinal: 0,
+                visible: true,
+                focused: true,
+                empty: false,
+                fullscreen: false,
+            },
+        }];
+        items.extend(windows.iter().map(|(key, window_id, x)| PlacedItem {
+            rect: Rect {
+                x: *x,
+                y: 6.0,
+                width: 22.0,
+                height: 22.0,
+            },
+            kind: ItemKind::Window {
+                key: *key,
+                window_id: *window_id,
+                operable: true,
+                space_id,
+                column_window_id: None,
+                floating: false,
+                focused: false,
+                bundle_id: "com.example".into(),
+                title: String::new(),
+                collapsed: false,
+                stacked: false,
+                fullscreen: false,
+            },
+        }));
+        BarLayout {
+            width: 300.0,
+            height: 34.0,
+            content_width: 300.0,
+            content_left: 0.0,
+            toolbar_origin: 0.0,
+            split: None,
+            spans: Vec::new(),
+            items,
+        }
+    }
+
+    fn three(ids: [i32; 3], xs: [f64; 3]) -> BarLayout {
+        deck(
+            1,
+            &[
+                (tracked(1, 0), ids[0], xs[0]),
+                (tracked(2, 0), ids[1], xs[1]),
+                (tracked(3, 0), ids[2], xs[2]),
+            ],
+        )
+    }
+
+    fn window_ids(frame: &Presentation) -> Vec<i32> {
+        frame
+            .items
+            .iter()
+            .filter_map(|visual| match visual.item.kind {
+                ItemKind::Window { window_id, .. } => Some(window_id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn window_by_key(frame: &Presentation, key: PresentationKey) -> Option<&VisualItem> {
+        frame.items.iter().find(|visual| {
+            matches!(visual.item.kind, ItemKind::Window { key: painted, .. } if painted == key)
+        })
+    }
+
+    /// The real-machine case: three icons stay at 10/40/70 while a paired Space
+    /// handover swaps the middle window's native surface. The window is the same
+    /// window, so the icon may not fade, drift or ghost — and the commands it
+    /// offers must address the surface it now binds to.
+    #[test]
+    fn native_only_handover_neither_animates_nor_keeps_the_old_binding() {
+        let now = Instant::now();
+        let before = three([1, 2, 3], [10.0, 40.0, 70.0]);
+        let mut motion = BarMotion::new(&before, now);
+        let after = three([1, 22, 3], [10.0, 40.0, 70.0]);
+        motion.retarget(&after, now);
+
+        assert!(
+            !motion.is_active(),
+            "a handover that only replaces the native id must not animate the Bar"
+        );
+        assert_eq!(
+            motion.presented,
+            Presentation::from_layout(&after),
+            "an ID-only replacement must present the target immediately"
+        );
+        for millis in [0, 1, 16, 60, 120, 240, 1000] {
+            assert!(
+                !motion.advance(now + Duration::from_millis(millis)),
+                "there is no frame to advance at {millis}ms"
+            );
+            assert_eq!(
+                motion.presented,
+                Presentation::from_layout(&after),
+                "the presented frame must be unchanged at {millis}ms"
+            );
+            assert_eq!(
+                window_ids(&motion.presented),
+                vec![1, 22, 3],
+                "exactly the three icons, with the middle one rebound, at {millis}ms"
+            );
+            for visual in &motion.presented.items {
+                if matches!(visual.item.kind, ItemKind::Window { .. }) {
+                    assert!(
+                        (visual.opacity - 1.0).abs() < f64::EPSILON,
+                        "no icon fades at {millis}ms: {}",
+                        visual.opacity
+                    );
+                }
+            }
+        }
+
+        // The binding the Bar offers is the one it now holds, and it is hit
+        // testable where it is drawn.
+        let hits = motion.presented.interaction_layout(&after);
+        let point = (51.0, 17.0);
+        let hit =
+            crate::bar::layout::window_at(&hits, point).expect("the middle icon is addressable");
+        assert!(
+            matches!(hit.kind, ItemKind::Window { window_id: 22, .. }),
+            "a click on the icon must command the current native surface, got {:?}",
+            hit.kind
+        );
+    }
+
+    /// The same, but the replacement's native id happens to be the id a third
+    /// icon once used. Identity is the entity, so nothing is inherited by
+    /// coincidence.
+    #[test]
+    fn a_native_id_that_moved_between_icons_does_not_transfer_identity() {
+        let now = Instant::now();
+        let before = three([1, 2, 3], [10.0, 40.0, 70.0]);
+        let mut motion = BarMotion::new(&before, now);
+        // The third window is gone and the middle one now binds to its id.
+        let after = deck(1, &[(tracked(1, 0), 1, 10.0), (tracked(2, 0), 3, 40.0)]);
+        motion.retarget(&after, now);
+        assert!(
+            motion.is_active(),
+            "a window leaving is a real change and still animates"
+        );
+        motion.advance(now + Duration::from_millis(120));
+        let faded = motion
+            .presented
+            .items
+            .iter()
+            .find(|visual| {
+                matches!(
+                    visual.item.kind,
+                    ItemKind::Window {
+                        key: PresentationKey::Tracked(entity),
+                        ..
+                    } if entity == self::entity(3, 0)
+                )
+            })
+            .expect("the departed window fades out");
+        assert!(
+            faded.opacity < 1.0,
+            "the departed window fades out rather than being adopted by the id it left"
+        );
+    }
+
+    /// A genuine insertion is still a movement: the icon drifts in from the end
+    /// of the lane and fades up, which is what tells apart "a window arrived"
+    /// from "a window was rebound".
+    #[test]
+    fn an_inserted_window_still_enters_and_a_removed_one_still_leaves() {
+        let now = Instant::now();
+        let before = three([1, 2, 3], [10.0, 40.0, 70.0]);
+        let mut motion = BarMotion::new(&before, now);
+        let mut inserted = before.clone();
+        inserted.items.push(PlacedItem {
+            rect: Rect {
+                x: 100.0,
+                y: 6.0,
+                width: 22.0,
+                height: 22.0,
+            },
+            kind: ItemKind::Window {
+                key: tracked(4, 0),
+                window_id: 4,
+                operable: true,
+                space_id: 1,
+                column_window_id: None,
+                floating: false,
+                focused: false,
+                bundle_id: "com.example".into(),
+                title: String::new(),
+                collapsed: false,
+                stacked: false,
+                fullscreen: false,
+            },
+        });
+        motion.retarget(&inserted, now);
+        assert!(motion.is_active(), "an insertion animates");
+        motion.advance(now + Duration::from_millis(1));
+        let mut ids = window_ids(&motion.presented);
+        ids.sort_unstable();
+        assert_eq!(
+            ids,
+            vec![1, 2, 3, 4],
+            "a real insertion adds one icon, not two"
+        );
+        let entered = window_by_key(&motion.presented, tracked(4, 0)).expect("the new icon paints");
+        assert!(
+            entered.opacity < 1.0,
+            "the new icon fades up: {}",
+            entered.opacity
+        );
+        assert!(
+            entered.item.rect.x > 70.0 && entered.item.rect.x < 100.0,
+            "the new icon drifts in from the end of the lane, got {}",
+            entered.item.rect.x
+        );
+        motion.advance(now + Duration::from_millis(240));
+        assert_eq!(
+            motion.presented,
+            Presentation::from_layout(&inserted),
+            "the insertion settles on its own layout"
+        );
+
+        // And the removal is the mirror image.
+        motion.retarget(&before, now + Duration::from_millis(300));
+        assert!(motion.is_active(), "a removal animates");
+        motion.advance(now + Duration::from_millis(301));
+        let mut ids = window_ids(&motion.presented);
+        ids.sort_unstable();
+        assert_eq!(
+            ids,
+            vec![1, 2, 3, 4],
+            "the departing icon is still painted while it fades"
+        );
+        let departed = window_by_key(&motion.presented, tracked(4, 0)).expect("it still paints");
+        assert!(
+            departed.opacity < 1.0,
+            "the departing icon fades out: {}",
+            departed.opacity
+        );
+        assert!(
+            departed.item.rect.x < 100.0 && departed.item.rect.x > 70.0,
+            "the departing icon drifts toward the lane's end, got {}",
+            departed.item.rect.x
+        );
+        motion.advance(now + Duration::from_millis(600));
+        assert_eq!(motion.presented, Presentation::from_layout(&before));
+    }
+
+    /// A reused entity index at a new generation is a different window. The Bar
+    /// must not hand the new window the dead one's icon just because the two
+    /// share an index.
+    #[test]
+    fn a_reused_entity_index_does_not_inherit_the_previous_icon() {
+        let now = Instant::now();
+        let before = three([1, 2, 3], [10.0, 40.0, 70.0]);
+        let mut motion = BarMotion::new(&before, now);
+        let after = deck(
+            1,
+            &[
+                (tracked(1, 0), 1, 10.0),
+                (tracked(2, 1), 2, 40.0),
+                (tracked(3, 0), 3, 70.0),
+            ],
+        );
+        motion.retarget(&after, now);
+        assert!(
+            motion.is_active(),
+            "a different window at the same index is a real change"
+        );
+        motion.advance(now + Duration::from_millis(1));
+        let same_id: Vec<&VisualItem> = motion
+            .presented
+            .items
+            .iter()
+            .filter(|visual| matches!(visual.item.kind, ItemKind::Window { window_id: 2, .. }))
+            .collect();
+        assert_eq!(
+            same_id.len(),
+            2,
+            "the old window leaves and the new one enters; neither inherits the other"
+        );
+        for visual in same_id {
+            assert!(
+                visual.opacity < 1.0,
+                "both the outgoing and the incoming icon transition: {}",
+                visual.opacity
+            );
+        }
+        assert_eq!(
+            motion
+                .presented
+                .items
+                .iter()
+                .filter(|visual| {
+                    matches!(
+                        visual.item.kind,
+                        ItemKind::Window {
+                            key: PresentationKey::Tracked(entity),
+                            ..
+                        } if entity == self::entity(2, 1)
+                    )
+                })
+                .count(),
+            1,
+            "the new generation is the window that stays"
+        );
+        motion.advance(now + Duration::from_millis(240));
+        assert_eq!(motion.presented, Presentation::from_layout(&after));
     }
 }

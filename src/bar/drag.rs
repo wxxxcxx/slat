@@ -4,25 +4,46 @@ use spool_shared_types::commands::{Action, MoveFocus, Placement};
 use spool_shared_types::state::SpaceKind;
 
 use super::layout::{BarLayout, ItemKind, PlacedItem, Rect};
-use super::model::BarDisplay;
+use super::model::{BarDisplay, BarSpace, PresentationKey};
 use super::motion::{Presentation, VisualItem};
 
 /// How long global button state may lead a queued `mouseUp` before the drag is
 /// treated as released: a missing-event watchdog, not the normal release path.
 pub const DRAG_RELEASE_GRACE: Duration = Duration::from_millis(250);
 
+/// Where a release would put the dragged window.
+///
+/// Each anchor carries both its stable identity and the native id that identity
+/// resolved to when the target was chosen. The identity is what the target is
+/// re-validated against; the native id is what the command carries, and it may
+/// only be used while it is still that identity's binding.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DropTarget {
-    Column { anchor: i32, placement: Placement },
-    Floating { anchor: i32, before: bool },
+    Column {
+        key: PresentationKey,
+        anchor: i32,
+        placement: Placement,
+    },
+    Floating {
+        key: PresentationKey,
+        anchor: i32,
+        before: bool,
+    },
     Space(u64),
 }
 
 #[derive(Clone, Debug)]
 pub struct BarDrag {
+    /// Stable presentation identity of the dragged window: what makes the
+    /// gesture still be about the same window across frames.
+    pub key: PresentationKey,
+    /// The native id the gesture captured. Commands carry it, so it must still
+    /// be the window's binding when the gesture ends.
     pub window_id: i32,
     pub space_id: u64,
-    pub column_window_id: Option<i32>,
+    /// Identity of the column's anchor, captured at grab time. The column is
+    /// the same column across a handover; the native id it anchors to is not.
+    pub column_key: Option<PresentationKey>,
     pub floating: bool,
     pub active: bool,
     pub target: Option<DropTarget>,
@@ -30,11 +51,18 @@ pub struct BarDrag {
     pointer: (f64, f64),
     activation_rect: Option<Rect>,
     payload: Vec<VisualItem>,
+    /// Each painted payload icon's identity and native binding at grab time.
+    ///
+    /// Membership is matched on identity, so a handover does not read as the
+    /// window leaving the column; the captured native id is matched too, so a
+    /// rebound gesture ends instead of commanding the surface it started on.
+    members: Vec<(PresentationKey, i32)>,
 }
 
 impl BarDrag {
     pub fn begin(item: &PlacedItem, frame: &Presentation, point: (f64, f64)) -> Option<Self> {
         let ItemKind::Window {
+            key,
             window_id,
             space_id,
             column_window_id,
@@ -45,14 +73,60 @@ impl BarDrag {
         else {
             return None;
         };
-        let payload = frame.items.iter().filter(|visual| matches!(visual.item.kind,
-            ItemKind::Window { window_id: id, space_id: space, column_window_id: column, .. }
-            if space == space_id && if floating { id == window_id } else { column == column_window_id }
-        )).cloned().collect();
+        // The column's identity is its anchor's, resolved within this one frame:
+        // the anchor is whichever painted icon the layout named.
+        let column_key = column_window_id.and_then(|anchor| {
+            frame
+                .items
+                .iter()
+                .find_map(|visual| match visual.item.kind {
+                    ItemKind::Window {
+                        key,
+                        window_id: id,
+                        space_id: space,
+                        ..
+                    } if id == anchor && space == space_id => Some(key),
+                    _ => None,
+                })
+        });
+        let (payload, members) = frame
+            .items
+            .iter()
+            .filter(|visual| match visual.item.kind {
+                ItemKind::Window {
+                    key: candidate,
+                    window_id: id,
+                    space_id: space,
+                    column_window_id: column,
+                    ..
+                } => {
+                    // Within this one frame the layout groups a column by the
+                    // anchor's native id; the identity the gesture keeps is the
+                    // anchor's key, captured separately above.
+                    space == space_id
+                        && if floating {
+                            candidate == key && id == window_id
+                        } else {
+                            column == column_window_id
+                        }
+                }
+                _ => false,
+            })
+            .map(|visual| {
+                let ItemKind::Window {
+                    key, window_id: id, ..
+                } = visual.item.kind
+                else {
+                    unreachable!("filtered to windows")
+                };
+                (visual.clone(), (key, id))
+            })
+            .unzip();
         Some(Self {
+            key,
             window_id,
             space_id,
-            column_window_id,
+            column_key,
             floating,
             active: false,
             target: None,
@@ -60,6 +134,7 @@ impl BarDrag {
             pointer: point,
             activation_rect: None,
             payload,
+            members,
         })
     }
 
@@ -117,6 +192,15 @@ impl BarDrag {
     /// with `bar.collapse_inactive_spaces` off every Space draws its windows, so
     /// a drag can start in any of them. Whether a Space's icons are live is
     /// decided where the gesture begins (`BarView::press_at`), not here.
+    ///
+    /// Identity is what is compared: a window whose native surface was handed
+    /// over is still in its column, so a handover does not end the gesture.
+    /// The captured native bindings are required too, so a rebound gesture is
+    /// dropped rather than commanding the surface it started on.
+    ///
+    /// Operability is required on both counts: a window whose native surface is
+    /// unresolved — the pending half of a handover — is painted but cannot be
+    /// commanded, so the gesture ends instead of dispatching its stale binding.
     pub fn is_valid(&self, display: &BarDisplay) -> bool {
         let Some(space) = display
             .spaces
@@ -125,32 +209,60 @@ impl BarDrag {
         else {
             return false;
         };
-        if self.floating {
-            return space
-                .floating
-                .iter()
-                .any(|window| window.id == self.window_id);
+        if self.members.iter().any(|(key, bound)| {
+            // A member that has left the Space entirely is caught by the
+            // membership checks below; one that is present but unresolved or
+            // rebound ends the gesture here.
+            space
+                .windows()
+                .find(|window| window.key == *key)
+                .is_some_and(|window| window.id != *bound || !window.native_operable)
+        }) {
+            return false;
         }
-        space.columns.iter().any(|column| {
-            column.anchor_window_id() == self.column_window_id
+        if self.floating {
+            return space.floating.iter().any(|window| window.key == self.key);
+        }
+        self.source_column(space).is_some()
+    }
+
+    /// The index of the column this gesture captured, if the Space still has it.
+    ///
+    /// The one predicate both validity and the preview use, so a gesture that
+    /// passes validity can always be previewed: the column is the one whose
+    /// anchor is the identity captured at grab time, and whose members are
+    /// exactly the painted payload. A column whose anchor changed identity is a
+    /// different column, which also keeps the "not your own column" test in
+    /// [`Self::resolve_target`] honest.
+    fn source_column(&self, space: &BarSpace) -> Option<usize> {
+        let column_key = self.column_key?;
+        space.columns.iter().position(|column| {
+            column
+                .anchor()
+                .is_some_and(|anchor| anchor.key == column_key)
                 && column.windows.len() == self.payload.len()
                 && column
                     .windows
                     .iter()
-                    .all(|window| self.contains_window(window.id))
+                    .all(|window| self.contains_key(window.key))
         })
     }
 
-    pub fn contains_window(&self, id: i32) -> bool {
-        self.payload.iter().any(
-            |item| matches!(item.item.kind, ItemKind::Window { window_id, .. } if window_id == id),
-        )
+    pub fn contains_key(&self, key: PresentationKey) -> bool {
+        self.members.iter().any(|(candidate, _)| *candidate == key)
+    }
+
+    /// The native id this gesture captured for an identity, if it captured one.
+    /// A target anchor is the payload only while it is still that window's
+    /// binding; a rebound id is a different surface now, whatever it used to be.
+    fn contains_binding(&self, id: i32) -> bool {
+        self.members.iter().any(|(_, bound)| *bound == id)
     }
 
     pub fn hides(&self, item: &VisualItem) -> bool {
         self.active
             && match item.item.kind {
-                ItemKind::Window { window_id, .. } => self.contains_window(window_id),
+                ItemKind::Window { key, .. } => self.contains_key(key),
                 ItemKind::Focus { space_id }
                     if space_id == self.space_id || space_id == self.target_space() =>
                 {
@@ -172,7 +284,7 @@ impl BarDrag {
     pub fn gap_rect(&self, frame: &Presentation) -> Option<Rect> {
         self.target?;
         union(frame.items.iter().filter(|item| item.space_id() == self.target_space()
-            && matches!(item.item.kind, ItemKind::Window { window_id, .. } if self.contains_window(window_id)))
+            && matches!(item.item.kind, ItemKind::Window { key, .. } if self.contains_key(key)))
             .map(|item| item.item.rect))
     }
 
@@ -245,12 +357,17 @@ impl BarDrag {
                     space_id,
                     anchor_window_id,
                     placement,
-                } if !self.floating
-                    && space_id == self.space_id
-                    && Some(anchor_window_id) != self.column_window_id =>
-                {
+                } if !self.floating && space_id == self.space_id => {
+                    // The slot's anchor identity comes from the frame being
+                    // aimed at; its native id is only how that identity is
+                    // addressed right now.
+                    let anchor_key = window_key(layout, space_id, anchor_window_id)?;
+                    if Some(anchor_key) == self.column_key {
+                        return None;
+                    }
                     Some((
                         DropTarget::Column {
+                            key: anchor_key,
                             anchor: anchor_window_id,
                             placement,
                         },
@@ -258,14 +375,16 @@ impl BarDrag {
                     ))
                 }
                 ItemKind::Window {
+                    key: anchor_key,
                     window_id,
                     space_id,
                     floating: true,
                     ..
-                } if self.floating && space_id == self.space_id && window_id != self.window_id => {
+                } if self.floating && space_id == self.space_id && anchor_key != self.key => {
                     let before = self.pointer.0 < item.rect.x + item.rect.width / 2.0;
                     Some((
                         DropTarget::Floating {
+                            key: anchor_key,
                             anchor: window_id,
                             before,
                         },
@@ -291,18 +410,26 @@ impl BarDrag {
         };
         match self.target {
             Some(DropTarget::Space(id)) => id != self.space_id,
-            Some(DropTarget::Column { anchor, .. }) => {
+            Some(DropTarget::Column { key, anchor, .. }) => {
                 !self.floating
-                    && !self.contains_window(anchor)
-                    && space
-                        .columns
-                        .iter()
-                        .any(|column| column.anchor_window_id() == Some(anchor))
+                    && key != self.key
+                    && !self.contains_binding(anchor)
+                    && space.columns.iter().any(|column| {
+                        // The slot is still addressable only while this identity
+                        // is the one its native id resolves to, and only while
+                        // that window can be commanded: a rebound or unresolved
+                        // anchor is not a slot the release may name.
+                        column.anchor().is_some_and(|window| {
+                            window.key == key && window.id == anchor && window.native_operable
+                        })
+                    })
             }
-            Some(DropTarget::Floating { anchor, .. }) => {
+            Some(DropTarget::Floating { key, anchor, .. }) => {
                 self.floating
-                    && anchor != self.window_id
-                    && space.floating.iter().any(|window| window.id == anchor)
+                    && key != self.key
+                    && space.floating.iter().any(|window| {
+                        window.key == key && window.id == anchor && window.native_operable
+                    })
             }
             None => false,
         }
@@ -313,6 +440,11 @@ impl BarDrag {
     /// `source_visible` says whether the Space the drag started in is the one
     /// macOS is showing. Focusing a window anywhere else means going to it
     /// first, which cannot be expressed by [`Action::FocusWindow`] alone.
+    ///
+    /// Every command carries the native id captured at grab time. A release is
+    /// only allowed while those are still the windows' bindings, which the
+    /// validity checks upstream enforce; `None` means nothing is commanded
+    /// rather than something stale being commanded.
     pub fn action(&self, source_visible: bool) -> Option<Action> {
         if !self.active {
             return Some(if source_visible {
@@ -327,7 +459,9 @@ impl BarDrag {
             });
         }
         match self.target? {
-            DropTarget::Column { anchor, placement } => Some(Action::ReorderColumn {
+            DropTarget::Column {
+                anchor, placement, ..
+            } => Some(Action::ReorderColumn {
                 window_id: self.window_id,
                 anchor_window_id: anchor,
                 placement,
@@ -365,15 +499,15 @@ impl BarDrag {
             let windows = &mut preview.spaces[source].floating;
             let index = windows
                 .iter()
-                .position(|window| window.id == self.window_id)
+                .position(|window| window.key == self.key)
                 .expect("validated floating window");
             let window = windows.remove(index);
             let windows = &mut preview.spaces[destination].floating;
             let index = match self.target {
-                Some(DropTarget::Floating { anchor, before }) => {
+                Some(DropTarget::Floating { key, before, .. }) => {
                     windows
                         .iter()
-                        .position(|window| window.id == anchor)
+                        .position(|window| window.key == key)
                         .expect("validated floating anchor")
                         + usize::from(!before)
                 }
@@ -381,11 +515,12 @@ impl BarDrag {
             };
             windows.insert(index, window);
         } else {
-            let columns = &mut preview.spaces[source].columns;
-            let index = columns
-                .iter()
-                .position(|column| column.anchor_window_id() == self.column_window_id)
+            // The same predicate `is_valid` accepted, so a validated gesture
+            // can always be previewed.
+            let index = self
+                .source_column(&preview.spaces[source])
                 .expect("validated column");
+            let columns = &mut preview.spaces[source].columns;
             let mut column = columns.remove(index);
             if source != destination
                 && column.kind == spool_shared_types::windowset::ColumnKind::Fullscreen
@@ -394,10 +529,15 @@ impl BarDrag {
             }
             let columns = &mut preview.spaces[destination].columns;
             let index = match self.target {
-                Some(DropTarget::Column { anchor, placement }) => {
+                Some(DropTarget::Column { key, placement, .. }) => {
                     columns
                         .iter()
-                        .position(|column| column.anchor_window_id() == Some(anchor))
+                        .position(|column| {
+                            // The identity the target was validated against, so
+                            // a rebound anchor cannot make the preview insert
+                            // the column somewhere else than the command names.
+                            column.anchor().is_some_and(|window| window.key == key)
+                        })
                         .expect("validated column anchor")
                         + usize::from(placement == Placement::After)
                 }
@@ -409,6 +549,23 @@ impl BarDrag {
         preview.spaces[destination].visible = true;
         preview
     }
+}
+
+/// The presentation identity of the window a layout draws with this native id.
+///
+/// A drop slot names its anchor by native id; within one resolved layout that is
+/// enough to find the window, and the identity it yields is what the slot is
+/// later re-validated and commanded against.
+fn window_key(layout: &BarLayout, space_id: u64, window_id: i32) -> Option<PresentationKey> {
+    layout.items.iter().find_map(|item| match item.kind {
+        ItemKind::Window {
+            key,
+            window_id: id,
+            space_id: space,
+            ..
+        } if id == window_id && space == space_id => Some(key),
+        _ => None,
+    })
 }
 
 fn union(rects: impl Iterator<Item = Rect>) -> Option<Rect> {
@@ -427,6 +584,7 @@ fn union(rects: impl Iterator<Item = Rect>) -> Option<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bar::layout::tests::key_for;
     use crate::bar::motion::BarMotion;
     use std::time::Instant;
 
@@ -462,6 +620,7 @@ mod tests {
         let (display, initial, mut drag) = setup();
         drag.active = true;
         drag.target = Some(DropTarget::Column {
+            key: key_for(3),
             anchor: 3,
             placement: Placement::After,
         });
@@ -488,6 +647,7 @@ mod tests {
         let (display, _, mut drag) = setup();
         drag.active = true;
         drag.target = Some(DropTarget::Column {
+            key: key_for(3),
             anchor: 3,
             placement: Placement::After,
         });
@@ -527,6 +687,7 @@ mod tests {
         drag.move_pointer((target.rect.x + target.rect.width / 2.0, target.rect.y + 8.0));
         drag.update_target(&display, &initial, &motion.presented, true);
         let expected = Some(DropTarget::Column {
+            key: key_for(3),
             anchor: 3,
             placement: Placement::After,
         });
@@ -626,6 +787,31 @@ mod tests {
         );
     }
 
+    /// A column whose anchor is replaced is a different column: the gesture must
+    /// be invalid, not merely un-previewable. Both decisions come from the one
+    /// predicate, so a gesture that passes validity can always be previewed.
+    #[test]
+    fn a_column_whose_anchor_was_replaced_changes_the_gesture() {
+        let (display, _, mut drag) = setup();
+        drag.active = true;
+        drag.target = Some(DropTarget::Space(10));
+        // Same members, same count, same payload identities: only the anchor
+        // identity differs, which is what the column is named by now.
+        let mut reanchored = display.clone();
+        let column = &mut reanchored.spaces[1].columns[0];
+        column.windows[0].key = key_for(99);
+        column.selected = 1;
+        assert!(
+            !drag.is_valid(&reanchored),
+            "the captured column does not exist under a different anchor"
+        );
+        assert_eq!(
+            drag.preview_display(&reanchored),
+            reanchored,
+            "an invalid gesture previews the display unchanged"
+        );
+    }
+
     #[test]
     fn removed_window_changed_column_or_space_switch_invalidates_gesture() {
         let (display, _, mut drag) = setup();
@@ -651,6 +837,7 @@ mod tests {
         let (mut display, _, _) = setup();
         let mut second = display.spaces[1].floating[0].clone();
         second.id = 8;
+        second.key = key_for(8);
         display.spaces[1].floating.push(second);
         let layout = BarLayout::resolve(&display, 1200.0);
         let frame = BarMotion::new(&layout, Instant::now()).presented;
@@ -672,6 +859,7 @@ mod tests {
         assert_eq!(
             drag.target,
             Some(DropTarget::Floating {
+                key: key_for(8),
                 anchor: 8,
                 before: false
             })

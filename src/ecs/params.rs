@@ -395,6 +395,13 @@ impl Windows<'_, '_> {
         self.available.contains(entity)
     }
 
+    /// Whether a detached tiled slot is parked. Suspended windows leave the
+    /// availability projection, so presentation checks this separately when it
+    /// evaluates a held window's own visibility.
+    pub(crate) fn is_parked(&self, entity: Entity) -> bool {
+        self.parked.contains(entity)
+    }
+
     pub fn find_parent_matching(
         &self,
         window_id: WinID,

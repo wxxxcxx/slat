@@ -1,0 +1,23 @@
+{
+  "run": "close-tab-close-rerun1-a0.jsonl.gz",
+  "action_interval": [
+    1789866504.274185,
+    1789866504.4722219
+  ],
+  "observation_end_s": 1789866511.3982599,
+  "definitive_events": [
+    {
+      "event": "invalid_root",
+      "t": 1789866504.465606
+    }
+  ],
+  "supporting_events": [],
+  "events_outside_observation": [
+    {
+      "event": "rebound",
+      "t": 1789866500.30686
+    }
+  ],
+  "first_definitive_after_action_s": 0.1914210319519043,
+  "spool_reaction_bound_s": 0.3507990837097168
+}

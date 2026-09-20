@@ -8,6 +8,7 @@ use bevy::ecs::observer::On;
 use bevy::ecs::query::{Has, With, Without};
 use bevy::ecs::system::{Commands, Populated, Query, Res, ResMut, Single, SystemParam};
 use bevy::math::IRect;
+use bevy::time::Time;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -23,18 +24,16 @@ use crate::ecs::focus::{FocusCoordinator, FocusSignal};
 use crate::ecs::layout::{LayoutStrip, WidthIntent};
 use crate::ecs::params::{GlobalState, WindowCtx, Windows};
 use crate::ecs::reconcile::{WindowStateSync, WindowUnavailable};
-use crate::ecs::window_frame::{DefaultWindowFrame, WindowFrameCorrection};
+use crate::ecs::window_frame::DefaultWindowFrame;
 use crate::ecs::workspace::{PendingSpaceDestruction, WindowSpaceReassignmentPending};
 use crate::ecs::{
     ActiveWorkspaceMarker, Bounds, DesiredWindowFrame, DockPosition, FullscreenDefaultsDeferred,
     InitialWindowMarker, Initializing, LayoutPosition, ObservedWindowFrame, Position,
     PresentedWindowFrame, RepositionMarker, ResizeMarker, RetilePending, Scrolling,
     SendMessageTrigger, SpawnCommandsExt, VerifyWindowPosition, WindowDefaultsApplied,
-    WindowDefaultsPending, WindowFrameCommitSuspended, WindowFrameMotion, WindowOwnershipChanged,
-    WindowProperties,
+    WindowDefaultsPending, WindowFrameMotion, WindowOwnershipChanged, WindowProperties,
 };
 use crate::events::{DestroySource, Event, FocusObservation, FocusSource};
-use crate::manager::padding::native_frame;
 use crate::manager::{
     Application, Display, Origin, Process, Size, Window, WindowManager, WindowPadding,
 };
@@ -109,8 +108,8 @@ pub(super) struct SpawnWindowCtx<'w, 's> {
     config: Res<'w, Config>,
     window_manager: Res<'w, WindowManager>,
     topology: Res<'w, super::topology::NativeTopology>,
-    targets: Query<'w, 's, &'static DesiredWindowFrame>,
-    representation_blocked: Query<'w, 's, (), RepresentationBlocked>,
+    admissions: ResMut<'w, super::handover::SurfaceAdmissions>,
+    time: Res<'w, Time>,
     commands: Commands<'w, 's>,
 }
 
@@ -1246,16 +1245,33 @@ pub(super) fn retile_window_trigger(
 /// * `focus` - Confirmed, requested, and per-Space navigation focus state.
 /// * `windows` - A query for all windows with their parent.
 /// * `commands` - Bevy commands to despawn entities and trigger events.
+#[derive(SystemParam)]
+pub(super) struct DestroyWindowState<'w, 's> {
+    focus: ResMut<'w, FocusCoordinator>,
+    sync: ResMut<'w, WindowStateSync>,
+    alignments: ResMut<'w, crate::ecs::alignment::RealizationAlignments>,
+    /// Suspended windows, whose first departure instant a deferred disposal
+    /// must reuse instead of starting its own grace period.
+    holds: Query<'w, 's, &'static crate::ecs::reconcile::WindowUnavailable>,
+    time: Res<'w, Time>,
+}
+
 #[instrument(level = Level::DEBUG, skip_all)]
 pub(super) fn window_destroyed_trigger(
     mut messages: MessageReader<Event>,
     mut apps: Query<&mut Application>,
-    mut focus: ResMut<FocusCoordinator>,
-    mut sync: ResMut<WindowStateSync>,
-    mut alignments: ResMut<crate::ecs::alignment::RealizationAlignments>,
+    state: DestroyWindowState,
     windows: Windows,
+    mut admissions: ResMut<super::handover::SurfaceAdmissions>,
     mut commands: Commands,
 ) {
+    let DestroyWindowState {
+        mut focus,
+        mut sync,
+        mut alignments,
+        holds,
+        time,
+    } = state;
     for event in messages.read() {
         let Event::WindowDestroyed {
             window_id,
@@ -1271,6 +1287,7 @@ pub(super) fn window_destroyed_trigger(
             // integer ID. The inventory reconciler resolves those against AX
             // and process ownership instead of risking deletion of a new use
             // of the same ID.
+
             continue;
         };
         let Some((window, entity, parent)) =
@@ -1279,6 +1296,19 @@ pub(super) fn window_destroyed_trigger(
             debug!("Duplicate event: window {window_id} already destroyed.");
             continue;
         };
+
+        // Native teardown can precede the Space pair. Disposal is bounded;
+        // retaining a handle alone never establishes continuity. When a
+        // suspension already recorded this entity's first departure, the
+        // deferred disposal reuses that instant instead of starting a second
+        // grace period for the same departure.
+        let departure = holds.get(entity).map_or_else(
+            |_| time.elapsed(),
+            |held| held.suspended_at().min(time.elapsed()),
+        );
+        if admissions.defer_retirement(entity, window, *source, departure) {
+            continue;
+        }
 
         // Only the SLS notification is ambiguous — it also fires when a window merely leaves a
         // space, so it needs confirming. A `kAXUIElementDestroyedNotification` means the AX element
@@ -1295,7 +1325,6 @@ pub(super) fn window_destroyed_trigger(
             );
             continue;
         }
-
         let Ok(mut app) = apps.get_mut(parent) else {
             error!("Window {} has no parent!", window.id());
             continue;
@@ -1384,14 +1413,25 @@ fn transfer_window_ownership(
 fn reconcile_existing_window(
     mut window: Window,
     application: Entity,
+    admission_ready: bool,
     ctx: &mut SpawnWindowCtx,
 ) -> Option<Window> {
     let window_id = window.id();
     let incarnation = window.incarnation();
-    window = adopt_window_representation(window, application, ctx)?;
     let Some((entity, existing, parent)) = ctx.windows.iter().find(|(_, existing, _)| {
         existing.id() == window_id && existing.incarnation() == incarnation
     }) else {
+        if !admission_ready
+            && ctx.initializing.is_none()
+            && ctx
+                .windows
+                .iter()
+                .any(|(_, _, owner)| owner.parent() == application)
+        {
+            ctx.admissions
+                .stage(application, window, ctx.time.elapsed());
+            return None;
+        }
         return Some(window);
     };
     if parent.parent() != application {
@@ -1406,194 +1446,6 @@ fn reconcile_existing_window(
         }
         transfer_window_ownership(entity, application, window, frame, ctx);
     }
-    None
-}
-
-/// An application may replace its public AX root without creating another
-/// independently presented window. Keep layout identity out of that protocol.
-type RepresentationBlocked = bevy::ecs::query::Or<(
-    With<WindowSpaceReassignmentPending>,
-    With<super::native_space::NativeMoveOwner>,
-    With<WindowVisibility>,
-)>;
-
-/// The single eligible window whose retained chrome object is `identity`.
-///
-/// More than one match stays unresolved: two windows share an object only through
-/// a hash collision on this machine, and guessing is worse than waiting.
-fn retained_identity_match(
-    ctx: &SpawnWindowCtx,
-    application: Entity,
-    eligible: &HashSet<Entity>,
-    identity: WindowIncarnation,
-) -> Option<Entity> {
-    let mut matches = eligible.iter().filter_map(|entity| {
-        let (_, previous, owner) = ctx.windows.get(*entity).ok()?;
-        (owner.parent() == application && previous.retained_identity() == Some(identity))
-            .then_some(*entity)
-    });
-    match (matches.next(), matches.next()) {
-        (Some(entity), None) => Some(entity),
-        _ => None,
-    }
-}
-
-fn replacement_source(
-    candidate: &mut Window,
-    application: Entity,
-    ctx: &mut SpawnWindowCtx,
-) -> Option<Entity> {
-    let id = candidate.id();
-    let existing: Vec<_> = ctx
-        .windows
-        .iter()
-        .filter(|(_, _, owner)| owner.parent() == application)
-        .collect();
-    if existing.is_empty() || existing.iter().any(|(_, window, _)| window.id() == id) {
-        return None;
-    }
-    let (_, app) = ctx.apps.get(application).ok()?;
-    let inventory = app.window_inventory(&ctx.config).ok()?;
-    if !inventory.complete
-        || !inventory
-            .identities
-            .contains(&(id, candidate.incarnation()))
-    {
-        return None;
-    }
-    let eligible: HashSet<_> = ctx
-        .windows
-        .iter()
-        .filter_map(|(entity, previous, owner)| {
-            (owner.parent() == application
-                && !ctx.representation_blocked.contains(entity)
-                && (previous
-                    .represented_window_id()
-                    .is_ok_and(|target| target == id)
-                    || !inventory
-                        .identities
-                        .iter()
-                        .any(|(published, _)| *published == previous.id())))
-            .then_some(entity)
-        })
-        .collect();
-    if eligible.is_empty() || candidate.try_is_full_screen().unwrap_or(true) {
-        return None;
-    }
-    // The application's own chrome object names the window it belongs to and is
-    // kept across a native tab change, which the publication evidence below
-    // cannot establish when two surfaces share one rectangle.
-    if let Some(identity) = candidate.retained_identity()
-        && let Some(entity) = retained_identity_match(ctx, application, &eligible, identity)
-    {
-        return Some(entity);
-    }
-    // Geometry cannot disambiguate simultaneous new roots. Only bootstrap a
-    // one-to-one publication transition; retained native ownership is stronger.
-    let unpublished_targets = inventory
-        .identities
-        .iter()
-        .filter(|(published, _)| {
-            !ctx.windows.iter().any(|(_, window, owner)| {
-                owner.parent() == application && window.id() == *published
-            })
-        })
-        .count();
-    let frame = candidate.update_frame().ok()?;
-    let owners = ctx.window_manager.window_owners_in_session();
-    let memberships = ctx.topology.observe_memberships(&ctx.window_manager).ok();
-    let new_space = memberships
-        .as_ref()
-        .and_then(|memberships| memberships.unique_space(id));
-    let presented = new_space.and_then(|space| {
-        ctx.window_manager
-            .presentation_windows_in_workspace(space)
-            .ok()
-    });
-    let mut matches = ctx.windows.iter().filter(|(entity, previous, owner)| {
-        if !eligible.contains(entity)
-            || owner.parent() != application
-            || previous.id() == id
-            || previous.is_minimized()
-            || ctx.representation_blocked.contains(*entity)
-            || previous.try_is_full_screen().unwrap_or(true)
-        {
-            return false;
-        }
-        let represented = previous.represented_window_id();
-        if represented.is_ok_and(|target| target == id) {
-            return true;
-        }
-        // Bootstrap before shared native chrome existed. Require one uniquely
-        // withdrawn, still-live public root with the same physical rectangle.
-        unpublished_targets == 1
-            && !inventory
-                .identities
-                .iter()
-                .any(|(id, _)| *id == previous.id())
-            && owners
-                .as_ref()
-                .is_some_and(|owners| owners.get(&previous.id()) == Some(&app.pid()))
-            && new_space.is_some_and(|space| {
-                !ctx.topology.is_fullscreen(space)
-                    && memberships
-                        .as_ref()
-                        .and_then(|memberships| memberships.unique_space(previous.id()))
-                        == Some(space)
-            })
-            && presented
-                .as_ref()
-                .is_some_and(|ids| ids.contains(&id) && !ids.contains(&previous.id()))
-            && {
-                // The candidate reports a padded frame; compare like with like.
-                native_frame(previous.frame(), previous.padding()) == frame
-            }
-    });
-    let (entity, _, _) = matches.next()?;
-    matches.next().is_none().then_some(entity)
-}
-
-fn adopt_window_representation(
-    mut candidate: Window,
-    application: Entity,
-    ctx: &mut SpawnWindowCtx,
-) -> Option<Window> {
-    let Some(entity) = replacement_source(&mut candidate, application, ctx) else {
-        return Some(candidate);
-    };
-    let Ok((_, previous, _)) = ctx.windows.get(entity) else {
-        return Some(candidate);
-    };
-    let id = candidate.id();
-    candidate.set_padding(previous.padding());
-    let _ = candidate.represented_window_id();
-    let Ok(frame) = candidate.update_frame() else {
-        return Some(candidate);
-    };
-    if let Ok((_, mut app)) = ctx.apps.get_mut(application) {
-        app.unobserve_window(previous);
-        _ = app
-            .observe_window(&candidate)
-            .inspect_err(|error| warn!(id, %error, "window representation observer failed"));
-    }
-    ctx.sync.forget_window(entity);
-    let target = ctx.targets.get(entity).map(|frame| frame.0).ok();
-    let mut commands = ctx.commands.entity(entity);
-    commands.insert((candidate, ObservedWindowFrame(frame)));
-    commands.remove::<(
-        WindowUnavailable,
-        RepositionMarker,
-        ResizeMarker,
-        WindowFrameMotion,
-        WindowFrameCommitSuspended,
-    )>();
-    if let Some(target) = target {
-        commands.insert(WindowFrameCorrection(target));
-    }
-    debug!(
-        ?entity,
-        id, "rebound independent window control target without changing layout"
-    );
     None
 }
 
@@ -1679,8 +1531,8 @@ fn collect_spawn_candidates(
             );
             continue;
         }
-        // Capture opaque native chrome before the application changes its AX root.
-        let _ = window.represented_window_id();
+        // Prime the safety check only; chrome never establishes identity continuity.
+        let _ = window.is_presenting();
         if ctx.sync.is_window_retired(app_entity, &window) {
             debug!(
                 window_id,
@@ -1727,6 +1579,7 @@ fn log_spawned_window(window: &Window) {
 /// * `commands` - Bevy commands to manage components and trigger events.
 #[instrument(level = Level::DEBUG, skip_all)]
 pub(super) fn spawn_window_trigger(mut trigger: On<SpawnWindowTrigger>, mut ctx: SpawnWindowCtx) {
+    let admission_ready = trigger.event().admission_ready;
     let target_application = trigger.event().application;
     let new_windows = std::mem::take(&mut trigger.event_mut().windows);
     let (candidates, candidate_buckets) =
@@ -1755,7 +1608,9 @@ pub(super) fn spawn_window_trigger(mut trigger: On<SpawnWindowTrigger>, mut ctx:
             trace!("Unable to get window pid for {window_id}");
             continue;
         };
-        let Some(mut window) = reconcile_existing_window(window, app_entity, &mut ctx) else {
+        let Some(mut window) =
+            reconcile_existing_window(window, app_entity, admission_ready, &mut ctx)
+        else {
             continue;
         };
 

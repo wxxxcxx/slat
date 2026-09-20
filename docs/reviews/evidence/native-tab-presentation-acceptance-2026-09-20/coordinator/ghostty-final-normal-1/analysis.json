@@ -1,0 +1,73 @@
+{
+  "run": "ghostty-final-normal-1",
+  "bar_frames": 12,
+  "bar_subject_keys": [
+    "200v0"
+  ],
+  "bar_subject_rects": [
+    [
+      860.0,
+      5.5,
+      20.0,
+      20.0
+    ]
+  ],
+  "bar_subject_opacity": [
+    1.0
+  ],
+  "bar_events": {
+    "retarget_no_motion": 12
+  },
+  "bar_insert_delete_frames": 0,
+  "bar_wrong_subject_count": 0,
+  "space_1_counts": [
+    9
+  ],
+  "overlay_observations": 36,
+  "overlay_keys": [
+    "200v0"
+  ],
+  "overlay_frames": [
+    "CGRect { origin: CGPoint { x: 8.0, y: 38.0 }, size: CGSize { width: 862.0, height: 1032.0 } }"
+  ],
+  "overlay_sources": {
+    "Observed": 30,
+    "Retained": 6
+  },
+  "overlay_withdrawn": 0,
+  "space_handover_rebinds": 6,
+  "native_samples": 2876,
+  "native_max_gap_ms": 40.72500000000012,
+  "native_visible_frames": {
+    "tab2": [
+      [
+        8.0,
+        38.0,
+        862.0,
+        1032.0
+      ]
+    ],
+    "neighbor": [
+      [
+        878.0,
+        38.0,
+        846.0,
+        1032.0
+      ]
+    ],
+    "tab1": [
+      [
+        8.0,
+        38.0,
+        862.0,
+        1032.0
+      ]
+    ]
+  },
+  "native_unconfirmed_bounds_count": 0,
+  "native_focus_ids": [
+    80868,
+    80892
+  ],
+  "trace_continuity_pass": true
+}

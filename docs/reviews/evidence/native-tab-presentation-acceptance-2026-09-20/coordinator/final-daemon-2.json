@@ -1,0 +1,9 @@
+{
+  "sha256": "6cbf83aa8d85d536a671afc3f61b6b2eb6237612ce5c0d904c3b2e10ebd3172c",
+  "inode": 100225469,
+  "source_stable": true,
+  "verified_at": 1789900610.855011,
+  "pid": 21224,
+  "command": "/Users/W/.orca/workspaces/spool/cowfish/target/debug/spool service run",
+  "log": "/Users/W/.orca/workspaces/spool/cowfish/docs/reviews/evidence/native-tab-presentation-acceptance-2026-09-20/coordinator/final-daemon-2.log"
+}

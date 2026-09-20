@@ -5,6 +5,7 @@ use objc2_core_graphics::CGDirectDisplayID;
 use spool_shared_types::wire::{Response, ScriptStateRequest};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Instant;
 
 use crate::commands::Action;
 use crate::config::Config;
@@ -32,8 +33,8 @@ pub enum DestroySource {
     /// macOS 15 and newer. Unlike the Space notification, this identifies an
     /// actual `WindowServer` close.
     WindowServer,
-    /// A complete AX plus `WindowServer` inventory audit confirmed that one
-    /// specific tracked incarnation disappeared.
+    /// An inventory audit confirmed disappearance or definitive AX teardown
+    /// for one tracked incarnation; `WindowServer` may still cache its surface.
     Reconciliation,
 }
 
@@ -173,6 +174,42 @@ pub enum Event {
         /// absent and are confirmed through inventory reconciliation.
         incarnation: Option<WindowIncarnation>,
     },
+    /// Candidate continuity evidence from a paired Space leave/join notification.
+    /// This is the sole cross-surface identity source; consumers must validate
+    /// application, incarnation, Space and transition guards before rebinding.
+    ///
+    /// Intake derives these from [`Event::SpaceHandoverHalf`]; tests and the
+    /// host seam name one directly to exercise the same transaction.
+    #[cfg_attr(not(test), allow(dead_code))]
+    SpaceHandover {
+        left: WinID,
+        joined: WinID,
+        space_id: WorkspaceId,
+    },
+    /// One raw half of a Space leave/join pair, carrying the `WindowServer`
+    /// callback's own timestamp.
+    ///
+    /// Private intake: the pairing that turns two halves into a
+    /// [`Event::SpaceHandover`] runs on the ECS main thread, so pairing is
+    /// judged on the timestamps the notifications actually arrived with rather
+    /// than the moment a frame happened to read them. A half says only that a
+    /// window joined or left a Space; it is not identity evidence on its own.
+    SpaceHandoverHalf {
+        space_id: WorkspaceId,
+        window_id: WinID,
+        joined: bool,
+        at: Instant,
+    },
+    /// A Space's membership changed at `at` (`SpaceCreated`, `SpaceDestroyed`
+    /// or `SpaceCurrentChanged`). Its own join/leave burst is not a
+    /// substitution, so halves arriving at or before this instant, and halves
+    /// pairing within the settling window after it, are refused.
+    ///
+    /// Distinct from [`Event::SpaceChanged`], which drives the visible-layout
+    /// lifecycle and carries no timestamp. Membership moving anywhere means the
+    /// joins and leaves in flight cannot be attributed to one substitution, so
+    /// this names no Space: the guard is global by construction.
+    SpaceTransitionObserved { at: Instant },
     /// A window has gained focus.
     WindowFocused(FocusObservation),
     /// A macOS signal changed what may be focused, but did not itself provide

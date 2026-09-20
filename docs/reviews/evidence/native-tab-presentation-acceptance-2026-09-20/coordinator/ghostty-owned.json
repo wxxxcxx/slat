@@ -1,0 +1,101 @@
+{
+  "pid": 58008,
+  "config": "/tmp/spool-presentation-ghostty-20260920",
+  "windows": [
+    {
+      "id": 80886,
+      "pid": 58008,
+      "owner": "Ghostty",
+      "name": "",
+      "bounds_ok": true,
+      "onscreen": 0,
+      "layer": 0,
+      "alpha": 1.0,
+      "x": 0.0,
+      "y": 580.0,
+      "w": 500.0,
+      "h": 500.0
+    },
+    {
+      "id": 80865,
+      "pid": 58008,
+      "owner": "Ghostty",
+      "name": "",
+      "bounds_ok": true,
+      "onscreen": 0,
+      "layer": 0,
+      "alpha": 1.0,
+      "x": 0.0,
+      "y": 0.0,
+      "w": 1920.0,
+      "h": 30.0
+    },
+    {
+      "id": 80864,
+      "pid": 58008,
+      "owner": "Ghostty",
+      "name": "",
+      "bounds_ok": true,
+      "onscreen": 0,
+      "layer": 0,
+      "alpha": 1.0,
+      "x": 0.0,
+      "y": 0.0,
+      "w": 1920.0,
+      "h": 30.0
+    },
+    {
+      "id": 80866,
+      "pid": 58008,
+      "owner": "Ghostty",
+      "name": "",
+      "bounds_ok": true,
+      "onscreen": 0,
+      "layer": 0,
+      "alpha": 1.0,
+      "x": 0.0,
+      "y": 0.0,
+      "w": 1920.0,
+      "h": 30.0
+    },
+    {
+      "id": 80868,
+      "pid": 58008,
+      "owner": "Ghostty",
+      "name": "~",
+      "bounds_ok": true,
+      "onscreen": 1,
+      "layer": 0,
+      "alpha": 1.0,
+      "x": 1050.0,
+      "y": 38.0,
+      "w": 862.0,
+      "h": 1032.0
+    },
+    {
+      "id": 80867,
+      "pid": 58008,
+      "owner": "Ghostty",
+      "name": "",
+      "bounds_ok": true,
+      "onscreen": 0,
+      "layer": 0,
+      "alpha": 1.0,
+      "x": 0.0,
+      "y": 0.0,
+      "w": 1920.0,
+      "h": 30.0
+    }
+  ],
+  "tab_ids": [
+    80868,
+    80892
+  ],
+  "other_owned_windows": [
+    80897
+  ],
+  "current_tab": 80892,
+  "cleanup_pending": false,
+  "cleaned_at": 1789900973.296124,
+  "cleanup": "owned tab IDs closed and absence verified; Ghostty dedicated fixture process terminated"
+}

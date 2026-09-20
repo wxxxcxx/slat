@@ -1,0 +1,44 @@
+[
+  {
+    "name": "fmt",
+    "argv": [
+      "cargo",
+      "fmt",
+      "--check"
+    ],
+    "exit": 0,
+    "seconds": 0.6692969799041748
+  },
+  {
+    "name": "workspace-tests",
+    "argv": [
+      "cargo",
+      "test",
+      "--workspace"
+    ],
+    "exit": 0,
+    "seconds": 20.919103145599365
+  },
+  {
+    "name": "clippy",
+    "argv": [
+      "cargo",
+      "clippy",
+      "--workspace",
+      "--all-targets"
+    ],
+    "exit": 0,
+    "seconds": 6.283027172088623
+  },
+  {
+    "name": "build",
+    "argv": [
+      "cargo",
+      "build",
+      "-p",
+      "spool"
+    ],
+    "exit": 0,
+    "seconds": 5.6993489265441895
+  }
+]

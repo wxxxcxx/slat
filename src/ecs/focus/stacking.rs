@@ -89,9 +89,7 @@ impl TiledStacking<'_, '_> {
         if let Some((window, _, state)) = self.windows.get_tracked(entity)
             && state.is_visible()
             && self.windows.layout_is_writable(entity)
-            && window
-                .represented_window_id()
-                .is_ok_and(|id| id == window.id())
+            && window.is_presenting().unwrap_or(false)
         {
             window.raise_without_focus();
         }
@@ -207,6 +205,7 @@ fn overlapping_raise_order(
 pub(super) fn reconcile_tiled_stacking(
     stacking: TiledStacking,
     focus: Res<FocusCoordinator>,
+    intake: Res<crate::ecs::handover::SurfaceAdmissions>,
     mut state: ResMut<TiledStackingState>,
 ) {
     let snapshot = focus.snapshot();
@@ -216,23 +215,11 @@ pub(super) fn reconcile_tiled_stacking(
     }
     if let Some(entity) = snapshot.confirmed_entity() {
         stacking.raise_strip(entity, &mut state, false);
-    } else if !state.last_requested.as_ref().is_some_and(|plan| {
-        let ObservedFocus::Untracked {
-            pid: Some(pid),
-            window_id: Some(id),
-        } = snapshot.observed
-        else {
-            return false;
-        };
-        // A native tab can publish its new root before identity reconciliation.
-        // This is not a change of independently focused window or z-order.
-        stacking.windows.get(plan.focus).is_some_and(|window| {
-            window.pid().is_ok_and(|owner| owner == pid)
-                && window
-                    .represented_window_id()
-                    .is_ok_and(|target| target == id)
-        })
-    }) {
+    } else if !matches!(snapshot.observed,
+        ObservedFocus::Untracked { window_id: Some(id), .. } if intake.is_pending(id))
+    {
+        // A candidate awaiting admission/handovers has no settled layout yet.
+        // Preserve the request cache, without claiming that it is the old window.
         state.last_requested = None;
     }
 }

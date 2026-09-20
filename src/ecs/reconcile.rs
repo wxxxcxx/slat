@@ -717,27 +717,179 @@ impl LifecycleAudit {
     }
 }
 
+/// How long an unresolved departure may keep its presentation slot, Bar icon
+/// and last confirmed border. Deliberately the same bound as the native intake
+/// grace: this is the existing bounded lifecycle window, not a second timer.
+const PRESENTATION_HOLD: Duration = super::handover::ADMISSION_GRACE;
+
+/// Whether a suspended window is still a presentation subject.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnavailablePhase {
+    /// Unusable for native operations, but not established as removed. The
+    /// layout slot, the Bar icon and the last confirmed border stay, so a
+    /// cross-surface transition never publishes a temporary absence.
+    ///
+    /// `observed` is the instant of the **first** suspension of this entity and
+    /// is never renewed. `bounded` records whether that first departure already
+    /// showed the native surface gone, which is what puts an end to the hold:
+    /// the hold ends at `observed + PRESENTATION_HOLD`, computed from the first
+    /// departure rather than re-armed by later observations. A hold with live
+    /// surface evidence behind it stays until the audit resumes or retires the
+    /// window, which is what keeps a hidden Space's and a minimized window's
+    /// icon in place.
+    Provisional { observed: Duration, bounded: bool },
+    /// Confirmed not presented. The ordinary removal rules apply to the slot,
+    /// the icon and the border. The departure instant is kept: a retirement
+    /// decided after this point must still measure from the first observation
+    /// rather than starting a second clock.
+    Absent { observed: Duration },
+}
+
+impl UnavailablePhase {
+    /// The phase one suspension request leaves behind. Neither the first
+    /// departure timestamp nor the boundedness is ever revised: a later
+    /// tightening observation cannot extend a hold that already began.
+    fn after_suspension_request(self, surface_absent: bool) -> Self {
+        match self {
+            Self::Provisional {
+                observed,
+                bounded: false,
+            } if surface_absent => Self::Provisional {
+                observed,
+                bounded: true,
+            },
+            unchanged => unchanged,
+        }
+    }
+
+    fn is_absent(self) -> bool {
+        matches!(self, Self::Absent { .. })
+    }
+
+    /// The first instant this entity was seen departing. Retained through every
+    /// phase, including a confirmed absence, so one departure always has one
+    /// clock.
+    fn epoch(self) -> Duration {
+        match self {
+            Self::Provisional { observed, .. } | Self::Absent { observed } => observed,
+        }
+    }
+
+    /// Whether the projection slot and Bar icon are removed.
+    ///
+    /// Only a departure whose first observation already showed the native
+    /// surface gone is bounded this way. A hold backed by a still-reported
+    /// surface keeps the slot and icon (the hidden-Space and minimized cases),
+    /// which is the behaviour this projection already had.
+    fn slot_expires_at(self, now: Duration, epoch: Duration, extended: bool) -> bool {
+        match self {
+            Self::Absent { .. } => true,
+            Self::Provisional { bounded, .. } => {
+                bounded && !extended && now >= epoch.saturating_add(PRESENTATION_HOLD)
+            }
+        }
+    }
+
+    /// Whether the retained frame may still be drawn.
+    ///
+    /// This is bounded in *every* case, including one whose only evidence is
+    /// that the native surface is still reported. A live handle explains why a
+    /// slot and an icon may stay; it is not a reason to draw a border
+    /// indefinitely at a frame that describes no current native surface.
+    fn border_expires_at(self, now: Duration, epoch: Duration, extended: bool) -> bool {
+        match self {
+            Self::Absent { .. } => true,
+            Self::Provisional { .. } => !extended && now >= epoch.saturating_add(PRESENTATION_HOLD),
+        }
+    }
+}
+
 /// The AX window is no longer usable, but `CoreGraphics` has not yet confirmed
 /// that its identity was destroyed. Retained layout membership is restoration
 /// data; a confirmed non-presented surface no longer occupies a tile or Bar icon.
 #[derive(Component, Debug)]
 pub(crate) struct WindowUnavailable {
+    phase: UnavailablePhase,
+    /// The last confirmed native frame, cached for presentation while native
+    /// operations are prohibited. It is not a new observation, it is never
+    /// published as an [`ObservedWindowFrame`], and it is only ever the frame
+    /// this entity was last confirmed at.
+    retained: Option<IRect>,
+    /// Whether the retained frame may still be drawn. Decided once per frame by
+    /// [`resolve_presentation_holds`], so the overlay consumes a decision
+    /// rather than measuring time itself.
+    border_held: bool,
     confirmation: Timer,
-    layout_projection_invalidated: bool,
 }
 
 impl WindowUnavailable {
-    fn new(layout_projection_invalidated: bool) -> Self {
+    fn suspended(
+        previous: Option<&Self>,
+        surface_absent: bool,
+        observed_frame: Option<IRect>,
+        now: Duration,
+    ) -> Self {
+        let phase = previous.map_or(
+            UnavailablePhase::Provisional {
+                observed: now,
+                bounded: surface_absent,
+            },
+            |state| state.phase.after_suspension_request(surface_absent),
+        );
+        // First observation wins: the hold describes where the window was last
+        // seen, and re-suspending never re-frames it.
+        let retained = previous.and_then(|state| state.retained).or(observed_frame);
+        // A suspension happens now, so its own hold cannot already be expired:
+        // only a confirmed absence or a missing frame refuses the border.
+        // Deciding it here, rather than defaulting to `false` until the next
+        // resolution pass, means a repeated suspension never blinks the border
+        // off for a frame.
+        let border_held = !phase.is_absent() && retained.is_some();
         Self {
-            confirmation: Timer::new(CONFIRMATION_DELAY, TimerMode::Once),
-            layout_projection_invalidated,
+            phase,
+            retained,
+            border_held,
+            // A repeated suspension continues the existing confirmation window
+            // instead of restarting it.
+            confirmation: previous.map_or_else(
+                || Timer::new(CONFIRMATION_DELAY, TimerMode::Once),
+                |state| state.confirmation.clone(),
+            ),
         }
     }
 
+    /// The first instant this entity was seen departing, if it has been
+    /// suspended. Retained through every phase, so a retirement decided later
+    /// reuses this clock.
+    pub(crate) fn suspended_at(&self) -> Duration {
+        self.phase.epoch()
+    }
+
+    /// Whether the window is confirmed gone. Only this removes its projection
+    /// slot, its Bar icon and its border; a provisional hold keeps all three.
     pub(crate) fn excludes_from_layout_projection(&self) -> bool {
-        self.layout_projection_invalidated
+        self.phase.is_absent()
+    }
+
+    /// The frame to draw the border at, if this window may still be decorated.
+    /// `None` once absence is confirmed or the hold has ended. The decision is
+    /// made by [`resolve_presentation_holds`], never re-derived by a consumer.
+    pub(crate) fn retained_presentation(&self) -> Option<IRect> {
+        self.border_held.then_some(self.retained).flatten()
     }
 }
+
+/// The last frame a native surface was actually confirmed at.
+///
+/// `ObservedWindowFrame` is the *current* observation and is withdrawn the
+/// moment a window becomes unreadable — which can happen in the same pass, and
+/// in several paths, *before* any suspension is recorded. Withdrawing it must
+/// not erase where the window last was, or a later suspension would have no
+/// frame to hold its border at. This is retention, never publication: it is
+/// never read back as a native observation, and it is never an
+/// [`ObservedWindowFrame`] again.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ConfirmedPresentation(pub IRect);
 
 type ReconcileWindowData = (
     Entity,
@@ -767,12 +919,15 @@ pub(super) struct ReconcileState<'w, 's> {
     workspaces: Query<'w, 's, &'static mut LayoutStrip, Without<Window>>,
     focus: ResMut<'w, FocusCoordinator>,
     mission_control: Res<'w, MissionControlActive>,
+    admissions: ResMut<'w, super::handover::SurfaceAdmissions>,
     initializing: Option<Res<'w, Initializing>>,
     settling: Res<'w, WindowGeometrySettling>,
     topology: Res<'w, super::topology::NativeTopology>,
     alignments: ResMut<'w, super::alignment::RealizationAlignments>,
     refusals: Query<'w, 's, &'static super::alignment::FrameWriteRefused>,
     native_moves: Query<'w, 's, (), bevy::ecs::query::With<super::native_space::NativeMoveOwner>>,
+    /// Last confirmed native frames, retained across a withdrawn observation.
+    confirmed: Query<'w, 's, &'static ConfirmedPresentation>,
 }
 
 impl ReconcileState<'_, '_> {
@@ -782,6 +937,7 @@ impl ReconcileState<'_, '_> {
         request: &SyncRequest,
         window_manager: &WindowManager,
         config: &Config,
+        now: Duration,
         sync: &mut WindowStateSync,
         commands: &mut Commands,
     ) -> LifecycleAudit {
@@ -827,7 +983,7 @@ impl ReconcileState<'_, '_> {
             if can_probe && sync.application_observer_due(app_entity) {
                 refresh_application_observer(app_entity, &mut app, sync);
             }
-            let Some(mut inventory) = inventory else {
+            let Some(inventory) = inventory else {
                 suspend_windows_missing_from_window_server(
                     app_entity,
                     pid,
@@ -837,18 +993,6 @@ impl ReconcileState<'_, '_> {
                 );
                 continue;
             };
-            if inventory.complete && !self.mission_control.0 {
-                refresh_window_representations(
-                    app_entity,
-                    &mut app,
-                    &mut inventory,
-                    &mut self.windows,
-                    &self.native_moves,
-                    sync,
-                    &audit,
-                    commands,
-                );
-            }
             let buckets = inventory_buckets(inventory.identities, app_entity, sync);
             if !inventory.complete {
                 debug!(
@@ -896,7 +1040,7 @@ impl ReconcileState<'_, '_> {
                 .retain(|entity, _| live_windows.contains(entity));
         }
         self.exclude_nonpresented_surfaces(&mut audit, window_manager);
-        self.apply_lifecycle_actions(&mut audit, commands);
+        self.apply_lifecycle_actions(&mut audit, now, commands);
         audit
     }
 
@@ -942,12 +1086,57 @@ impl ReconcileState<'_, '_> {
             else {
                 continue;
             };
-            let Some(space) = memberships.unique_space(window.id()).filter(|space| {
-                self.topology.visible_display_for_space(*space).is_some()
-                    && !self.topology.is_fullscreen(*space)
-            }) else {
+            let Some(space) = memberships.unique_space(window.id()) else {
                 continue;
             };
+            // A complete AX enumeration omits a sibling surface whose Space is
+            // not the one macOS is showing: the read succeeds, no element is
+            // unreadable, and the window is simply not among `AXWindows`. That
+            // omission is not evidence about *this* window only when everything
+            // else still agrees it is there — its retained control target still
+            // names its own window, the strip that owns it in layout really is
+            // its one unique native Space, that Space is attached to exactly one
+            // connected display, and that display is positively showing some
+            // *other* Space. An unknown visibility is not a hidden Space, and a
+            // window whose owning strip disagrees with its native membership is
+            // unresolved rather than qualified.
+            //
+            // A withdrawn tab lives in the *visible* Space, so it keeps the
+            // presentation-list rule below, which only ever tightens a visible
+            // Space.
+            if !self.topology.is_fullscreen(space)
+                && let Some(display_id) = self.topology.attached_display_for_space(space)
+                && self
+                    .topology
+                    .visible_space(display_id)
+                    .is_some_and(|visible| visible != space)
+                && self
+                    .workspaces
+                    .iter()
+                    .any(|strip| strip.id() == space && strip.contains(entity))
+                && window.is_presenting().unwrap_or(false)
+            {
+                debug!(
+                    window_id = window.id(),
+                    space_id = space,
+                    "AX omission is not evidence for a window on an attached, hidden Space"
+                );
+                audit.actions.retain(|action| {
+                    !matches!(action, LifecycleAction::Suspend(target, _) if *target == entity)
+                });
+                audit.confirmed.insert(entity);
+                // A confirmed absence never reached this branch: the guard above
+                // skips it. So the only hold that can be released is provisional.
+                if unavailable.is_some() {
+                    audit.actions.push(LifecycleAction::Resume(entity, false));
+                }
+                continue;
+            }
+            if self.topology.visible_display_for_space(space).is_none()
+                || self.topology.is_fullscreen(space)
+            {
+                continue;
+            }
             let ids = presented.entry(space).or_insert_with(|| {
                 // An empty Space is `Ok(vec![])`; `None` here means the read
                 // itself failed, which is not evidence of absence.
@@ -962,7 +1151,12 @@ impl ReconcileState<'_, '_> {
         }
     }
 
-    fn apply_lifecycle_actions(&mut self, audit: &mut LifecycleAudit, commands: &mut Commands) {
+    fn apply_lifecycle_actions(
+        &mut self,
+        audit: &mut LifecycleAudit,
+        now: Duration,
+        commands: &mut Commands,
+    ) {
         audit.actions.sort_by_key(LifecycleAction::priority);
         for action in audit.actions.drain(..) {
             match action {
@@ -976,17 +1170,36 @@ impl ReconcileState<'_, '_> {
                     suspend_window(
                         entity,
                         invalidate_layout_projection,
+                        now,
+                        &self.confirmed,
+                        &mut self.windows,
                         &mut self.workspaces,
                         &mut self.focus,
                         commands,
                     );
                 }
                 LifecycleAction::Destroy(entity) => {
-                    let Ok((_, window, parent, ..)) = self.windows.get_mut(entity) else {
+                    let Ok((_, window, parent, unavailable, ..)) = self.windows.get_mut(entity)
+                    else {
                         continue;
                     };
                     let window_id = window.id();
                     let incarnation = window.incarnation();
+                    // One departure, one clock. If a suspension already
+                    // recorded when this entity was first seen departing, the
+                    // deferred disposal measures from that same instant rather
+                    // than starting a fresh grace period of its own.
+                    let departure = unavailable
+                        .as_deref()
+                        .map_or(now, |state| state.suspended_at().min(now));
+                    if self.admissions.defer_retirement(
+                        entity,
+                        &window,
+                        crate::events::DestroySource::Reconciliation,
+                        departure,
+                    ) {
+                        continue;
+                    }
                     if let Ok((_, mut app)) = self.applications.get_mut(parent.parent()) {
                         app.unobserve_window(&window);
                     }
@@ -1167,7 +1380,7 @@ impl ReconcileState<'_, '_> {
                     sync.frame_convergence.remove(&entity);
                 }
                 if unavailable {
-                    remove_observed_frame(entity, commands);
+                    remove_observed_frame(entity, observed.as_deref(), commands);
                 }
                 continue;
             }
@@ -1177,7 +1390,7 @@ impl ReconcileState<'_, '_> {
                 let Ok(frame) = window.update_frame().inspect_err(|error| {
                     warn!(window_id, %error, "unable to observe transitioning window frame");
                 }) else {
-                    remove_observed_frame(entity, commands);
+                    remove_observed_frame(entity, observed.as_deref(), commands);
                     continue;
                 };
                 adopt_floating_frame(
@@ -1203,7 +1416,7 @@ impl ReconcileState<'_, '_> {
             let Ok(frame) = window.update_frame().inspect_err(|error| {
                 warn!(window_id, %error, "unable to observe window frame");
             }) else {
-                remove_observed_frame(entity, commands);
+                remove_observed_frame(entity, observed.as_deref(), commands);
                 continue;
             };
 
@@ -1374,103 +1587,6 @@ impl ReconcileState<'_, '_> {
     }
 }
 
-/// Follow an explicitly retained native chrome owner before the lifecycle audit
-/// interprets changed AX roots as independent window births/deaths.
-#[allow(clippy::too_many_arguments)]
-fn refresh_window_representations(
-    application: Entity,
-    app: &mut Application,
-    inventory: &mut ApplicationWindowInventory,
-    windows: &mut Query<ReconcileWindowData>,
-    native_moves: &Query<(), bevy::ecs::query::With<super::native_space::NativeMoveOwner>>,
-    sync: &mut WindowStateSync,
-    audit: &LifecycleAudit,
-    commands: &mut Commands,
-) {
-    let targets = windows
-        .iter()
-        .filter_map(|(entity, window, owner, ..)| {
-            (owner.parent() == application && !native_moves.contains(entity))
-                .then(|| window.represented_window_id().ok())
-                .flatten()
-                .filter(|target| *target != window.id())
-                .map(|target| (entity, target))
-        })
-        .collect::<Vec<_>>();
-    for &(entity, target) in &targets {
-        if targets.iter().filter(|(_, id)| *id == target).count() != 1
-            || inventory
-                .identities
-                .iter()
-                .filter(|(id, _)| *id == target)
-                .count()
-                != 1
-            || !audit.contains_window(target, app.pid())
-            || windows.iter().any(|(other, window, owner, ..)| {
-                other != entity && owner.parent() == application && window.id() == target
-            })
-        {
-            continue;
-        }
-        let Some(index) = inventory
-            .candidates
-            .iter()
-            .position(|window| window.id() == target)
-        else {
-            continue;
-        };
-        let Ok((
-            _,
-            mut previous,
-            _,
-            _,
-            _,
-            _,
-            desired,
-            _,
-            _,
-            _,
-            visibility,
-            (_, _, _, _, reassigned),
-        )) = windows.get_mut(entity)
-        else {
-            continue;
-        };
-        if reassigned
-            || visibility.is_some()
-            || sync.is_window_retired(application, &inventory.candidates[index])
-        {
-            continue;
-        }
-        let candidate = &mut inventory.candidates[index];
-        candidate.set_padding(previous.padding());
-        let Ok(frame) = candidate.update_frame() else {
-            continue;
-        };
-        let _ = candidate.represented_window_id();
-        app.unobserve_window(&previous);
-        _ = app
-            .observe_window(candidate)
-            .inspect_err(|error| warn!(target, %error, "representation observer failed"));
-        *previous = inventory.candidates.swap_remove(index);
-        sync.forget_window(entity);
-        commands
-            .entity(entity)
-            .insert((ObservedWindowFrame(frame), WindowFrameCorrection(desired.0)))
-            .remove::<(
-                WindowUnavailable,
-                RepositionMarker,
-                ResizeMarker,
-                WindowFrameMotion,
-                WindowFrameCommitSuspended,
-            )>();
-        debug!(
-            ?entity,
-            target, "refreshed independent window native control target"
-        );
-    }
-}
-
 /// Reconciles the macOS window inventory with ECS. Query failures are
 /// deliberately fail-open: absence is actionable only when both AX and the
 /// full `WindowServer` session inventory succeeded.
@@ -1504,7 +1620,14 @@ pub(super) fn reconcile_windows(
     }
 
     let focus_audit_enabled = state.initializing.is_none() && !state.mission_control.0;
-    let audit = state.audit_lifecycle(&request, &window_manager, &config, &mut sync, &mut commands);
+    let audit = state.audit_lifecycle(
+        &request,
+        &window_manager,
+        &config,
+        time.elapsed(),
+        &mut sync,
+        &mut commands,
+    );
     // Mouse-up and Space signals request a full lifecycle pass immediately,
     // while AX focus may still lag the direct interaction evidence. Audit
     // focus only after the heartbeat debounce or an application-scoped signal.
@@ -1653,7 +1776,7 @@ fn audit_application_windows(
                 if let Some(unavailable) = unavailable.as_deref() {
                     audit.actions.push(LifecycleAction::Resume(
                         entity,
-                        unavailable.layout_projection_invalidated,
+                        unavailable.excludes_from_layout_projection(),
                     ));
                 }
             }
@@ -1671,6 +1794,21 @@ fn audit_application_windows(
                     pid = inventory.pid,
                     "incomplete AX inventory omitted a live WindowServer surface"
                 );
+            }
+            (false, true)
+                if window.role().is_err_and(|error| {
+                    error.macos_code() == Some(accessibility_sys::kAXErrorInvalidUIElement)
+                }) =>
+            {
+                // WindowServer can retain a closed app surface after AX teardown.
+                // A complete inventory plus a definitively invalid retained root
+                // is destruction, not a transient read failure or identity match.
+                debug!(
+                    window_id,
+                    pid = inventory.pid,
+                    "complete AX inventory and invalid retained root confirmed window teardown"
+                );
+                retire_tracked_window(inventory.entity, key, entity, sync, audit);
             }
             (false, true) => {
                 audit.ax_absent.insert(entity);
@@ -1706,22 +1844,30 @@ fn request_suspension(
     audit: &mut LifecycleAudit,
     entity: Entity,
     unavailable: Option<&WindowUnavailable>,
-    invalidate_layout_projection: bool,
+    surface_absent: bool,
 ) {
-    let needs_transition = unavailable.is_none()
-        || invalidate_layout_projection
-            && unavailable.is_some_and(|state| !state.layout_projection_invalidated);
+    // Only an actual transition warrants a suspension. The audit repeats its
+    // observation on every pass, and re-inserting the component each time would
+    // mark it changed forever — which the overlay's change gate would read as a
+    // presentation change on every frame. So this mirrors exactly what
+    // `after_suspension_request` would alter: a first suspension, or a first
+    // look at this departure that shows the native surface gone.
+    let needs_transition = unavailable.is_none_or(|state| {
+        matches!(
+            state.phase,
+            UnavailablePhase::Provisional { bounded: false, .. }
+        ) && surface_absent
+    });
     if needs_transition {
         if let Some(LifecycleAction::Suspend(_, invalidate)) = audit.actions.iter_mut().find(
             |action| matches!(action, LifecycleAction::Suspend(target, _) if *target == entity),
         ) {
-            *invalidate |= invalidate_layout_projection;
+            *invalidate |= surface_absent;
             return;
         }
-        audit.actions.push(LifecycleAction::Suspend(
-            entity,
-            invalidate_layout_projection,
-        ));
+        audit
+            .actions
+            .push(LifecycleAction::Suspend(entity, surface_absent));
     }
 }
 
@@ -1765,8 +1911,19 @@ fn should_skip_frame(
             && !audit.confirmed.contains(&entity))
 }
 
-fn remove_observed_frame(entity: Entity, commands: &mut Commands) {
+/// Withdraws the current native observation. The last confirmed frame is kept
+/// in [`ConfirmedPresentation`], because withdrawing an observation is exactly
+/// the moment a departure's presentation needs to know where the window last
+/// was. This never publishes a frame: it only refuses to forget one.
+fn remove_observed_frame(
+    entity: Entity,
+    observed: Option<&ObservedWindowFrame>,
+    commands: &mut Commands,
+) {
     if let Ok(mut entity_commands) = commands.get_entity(entity) {
+        if let Some(observed) = observed {
+            entity_commands.try_insert(ConfirmedPresentation(observed.0));
+        }
         entity_commands.try_remove::<ObservedWindowFrame>();
     }
 }
@@ -1938,9 +2095,16 @@ pub(crate) fn frames_equivalent(left: IRect, right: IRect) -> bool {
     origin_delta.max_element() <= 1 && size_delta.max_element() <= 1
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one call site pairs the audit's decision with its projections"
+)]
 fn suspend_window(
     entity: Entity,
     invalidate_layout_projection: bool,
+    now: Duration,
+    world_confirmed: &Query<&ConfirmedPresentation>,
+    windows: &mut Query<ReconcileWindowData>,
     workspaces: &mut Query<&mut LayoutStrip, Without<Window>>,
     focus: &mut FocusCoordinator,
     commands: &mut Commands,
@@ -1951,8 +2115,28 @@ fn suspend_window(
             strip.set_changed();
         }
     }
+    // The last frame this entity was confirmed at is cached before the
+    // observation is withdrawn, so presentation never has to guess one. The
+    // current observation is preferred, but the retained confirmation is what
+    // survives a path that already withdrew it earlier in the same frame. Only
+    // a real native observation qualifies: a requested or animated frame is
+    // not published as a fact about the surface.
+    let unavailable = match windows.get_mut(entity) {
+        Ok((_, _, _, previous, _, _, _, _, observed, ..)) => {
+            let confirmed = world_confirmed.get(entity).ok().copied();
+            WindowUnavailable::suspended(
+                previous.as_deref(),
+                invalidate_layout_projection,
+                observed
+                    .map(|frame| frame.0)
+                    .or_else(|| confirmed.map(|held| held.0)),
+                now,
+            )
+        }
+        Err(_) => WindowUnavailable::suspended(None, invalidate_layout_projection, None, now),
+    };
     if let Ok(mut entity_commands) = commands.get_entity(entity) {
-        entity_commands.try_insert(WindowUnavailable::new(invalidate_layout_projection));
+        entity_commands.try_insert(unavailable);
         entity_commands.remove::<(
             RepositionMarker,
             ResizeMarker,
@@ -1960,7 +2144,85 @@ fn suspend_window(
             ObservedWindowFrame,
         )>();
     }
-    debug!(?entity, "suspended unavailable window operations and focus");
+    debug!(
+        ?entity,
+        "suspended native operations while presentation is unresolved"
+    );
+}
+
+/// The one place a departure's presentation is decided each frame.
+///
+/// An unresolved departure may keep its slot, its Bar icon and its border, but
+/// only for the same bounded window the native intake already uses. The bound is
+/// measured from the departure instant the lifecycle owner recorded — the same
+/// clock `defer_retirement` uses, not a second one started here — so a later
+/// observation can only shorten the wait, never restart it. The one extension is
+/// a paired Space handover bound to this entity's own incarnation: that is
+/// evidence about *this* window's departure, unlike a pending intake of the
+/// successor's ID, which is target-bound and deliberately not consulted.
+///
+/// This system publishes both decisions the consumers need: whether the window
+/// still occupies a projection slot (via [`UnavailablePhase::is_absent`]) and
+/// whether its retained frame may still be drawn (`border_held`). Expiry also
+/// dirties the owning strip so the layout and the Bar re-project.
+pub(super) fn resolve_presentation_holds(
+    time: Res<Time>,
+    admissions: Res<super::handover::SurfaceAdmissions>,
+    mut windows: Query<(
+        Entity,
+        &Window,
+        &mut WindowUnavailable,
+        Option<&ObservedWindowFrame>,
+    )>,
+    mut workspaces: Query<&mut LayoutStrip, Without<Window>>,
+) {
+    let now = time.elapsed();
+    for (entity, window, mut unavailable, observed) in &mut windows {
+        // Every write below is conditional. A decision that has not changed
+        // must not mark this component, or the overlay's change detection would
+        // re-render on every frame while the gate is supposed to stay quiet.
+        if let Some(observed) = observed
+            && unavailable.retained != Some(observed.0)
+        {
+            unavailable.retained = Some(observed.0);
+        }
+        let extended = admissions.holds_departure(window.id(), window.incarnation());
+        // One departure has one clock: the earliest instant the lifecycle owner
+        // recorded, or this hold's own first suspension when nothing was ever
+        // deferred. A later deferral can only move that instant earlier, never
+        // restart it.
+        let recorded = admissions.departure_observed(entity);
+        let epoch = match recorded {
+            Some(recorded) => recorded.min(unavailable.phase.epoch()),
+            None => unavailable.phase.epoch(),
+        };
+        let phase = unavailable.phase;
+        let slot_expired = phase.slot_expires_at(now, epoch, extended);
+        // Guarded: re-writing the absence every frame would mark this component
+        // changed forever, and the overlay's change gate watches it.
+        if slot_expired && !phase.is_absent() {
+            unavailable.phase = UnavailablePhase::Absent {
+                observed: phase.epoch(),
+            };
+        }
+        let border_held =
+            !phase.border_expires_at(now, epoch, extended) && unavailable.retained.is_some();
+        if unavailable.border_held != border_held {
+            unavailable.border_held = border_held;
+        }
+        // Only a newly removed slot has to be reprojected. A hold that was
+        // never bounded keeps the slot exactly as it was.
+        if slot_expired && !phase.is_absent() {
+            for mut strip in workspaces.iter_mut().filter(|strip| strip.contains(entity)) {
+                strip.set_changed();
+            }
+            debug!(
+                ?entity,
+                id = window.id(),
+                "presentation hold ended; applying the confirmed absence"
+            );
+        }
+    }
 }
 
 fn resume_window(
@@ -1975,7 +2237,9 @@ fn resume_window(
         }
     }
     if let Ok(mut entity_commands) = commands.get_entity(entity) {
-        entity_commands.try_remove::<WindowUnavailable>();
+        // A resumed window has a live observation again; the retained
+        // confirmation existed only to survive the suspension.
+        entity_commands.try_remove::<(WindowUnavailable, ConfirmedPresentation)>();
     }
     debug!(?entity, "resumed available window operations");
 }
@@ -1990,7 +2254,13 @@ pub(super) fn confirm_unavailable_windows(
 ) {
     let mut pids = HashSet::new();
     for (mut unavailable, parent) in &mut windows {
-        unavailable.confirmation.tick(time.delta());
+        // Internal bookkeeping only: ticking through change detection would
+        // mark every suspended window changed on every frame, which the
+        // overlay gate would read as a presentation change.
+        unavailable
+            .bypass_change_detection()
+            .confirmation
+            .tick(time.delta());
         if unavailable.confirmation.just_finished()
             && let Ok(app) = applications.get(parent.parent())
         {

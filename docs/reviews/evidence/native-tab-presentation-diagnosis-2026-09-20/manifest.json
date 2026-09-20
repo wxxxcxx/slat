@@ -1,0 +1,15 @@
+{
+  "source_log": "docs/reviews/evidence/hidden-space-layout-acceptance-2026-09-20/daemon.log",
+  "source_log_snapshot_bytes": 5096909,
+  "source_log_snapshot_sha256": "73976217f5333004c06a5b7cfd2bf30a40ee997fceef42bdc6b16c2fc407bfe2",
+  "source_files": {
+    "src/ecs/handover.rs": "223f7faba858ecd6a57d4813a261a8ab7384868cbde3df75f6419ed767f246c5",
+    "src/ecs/reconcile.rs": "8a3d73f714a9af43583ec692c24055346a3757132a3e6ba8552dcf5c1bc46e2f",
+    "src/ecs/systems.rs": "a7ff6dbebfd29adaab6e37e6a2de709e3660e58d4df86618ae29303dc81bb7f4",
+    "src/ecs/params.rs": "9d0c2e3a4b3e2efbde9cff3e349e24382cea469084a30a6a9d8504cdf12dc005",
+    "src/ecs/layout.rs": "f9024666eec9f53a618629a8448637ea8735839bc629edb4704c83b70f076750",
+    "src/bar/state.rs": "646d90b332a8709a63d68a6006a275dddfb5d6e127e429bf171316a3a62d62ff",
+    "src/bar/motion.rs": "3f1344266048bcc6e98173dda50923d813f65991158063daaf40869a7ecb5733",
+    "src/overlay.rs": "ec139126501a1193522a499a5645a738ffa78457d4daf70d02f4bbeb12b4256d"
+  }
+}

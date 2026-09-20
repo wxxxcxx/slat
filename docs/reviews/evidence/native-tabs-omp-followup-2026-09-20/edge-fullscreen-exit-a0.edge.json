@@ -1,0 +1,160 @@
+{
+  "label": "fullscreen-exit#0",
+  "scenario": "fullscreen-exit",
+  "pid": 68831,
+  "wid": 76673,
+  "start_column": [
+    "1",
+    59
+  ],
+  "start_surfaces": [
+    [
+      76669,
+      false
+    ],
+    [
+      76670,
+      false
+    ],
+    [
+      76671,
+      false
+    ],
+    [
+      76672,
+      false
+    ],
+    [
+      76673,
+      true
+    ],
+    [
+      76674,
+      false
+    ]
+  ],
+  "columns_total_start": 8,
+  "steps": [
+    {
+      "step": "enter fullscreen",
+      "ok": true,
+      "raw": "{\n  \"id\": \"be18ead9-1126-44df-adc0-23c9a4cdefd7\",\n  \"ok\": true,\n  \"result\": {\n    \"action\": {\n      \"fallbackReason\": null,\n      \"path\": \"synthetic\",\n      \"actionName\": \"hotkey\",\n      \"targetWindow"
+    },
+    {
+      "step": "exit fullscreen",
+      "ok": true,
+      "raw": "{\n  \"id\": \"e947a62a-4d1b-4d9f-9789-3c1341205dcb\",\n  \"ok\": true,\n  \"result\": {\n    \"screenshot\": null,\n    \"snapshot\": {\n      \"truncation\": {\n        \"maxDepthReached\": false,\n        \"truncated\": fal"
+    }
+  ],
+  "native_change_observed": false,
+  "column_relocated": null,
+  "observations": [
+    {
+      "tag": "baseline",
+      "column": [
+        "1",
+        59
+      ],
+      "columns_total": 8,
+      "surfaces": [
+        [
+          76669,
+          false
+        ],
+        [
+          76670,
+          false
+        ],
+        [
+          76671,
+          false
+        ],
+        [
+          76672,
+          false
+        ],
+        [
+          76673,
+          true
+        ],
+        [
+          76674,
+          false
+        ]
+      ]
+    },
+    {
+      "tag": "after-enter-fullscreen",
+      "column": [
+        "1",
+        59
+      ],
+      "columns_total": 8,
+      "surfaces": [
+        [
+          76669,
+          false
+        ],
+        [
+          76670,
+          false
+        ],
+        [
+          76671,
+          false
+        ],
+        [
+          76672,
+          false
+        ],
+        [
+          76673,
+          true
+        ],
+        [
+          76674,
+          false
+        ]
+      ]
+    },
+    {
+      "tag": "after-exit-fullscreen",
+      "column": [
+        "1",
+        59
+      ],
+      "columns_total": 8,
+      "surfaces": [
+        [
+          76669,
+          false
+        ],
+        [
+          76670,
+          false
+        ],
+        [
+          76671,
+          false
+        ],
+        [
+          76672,
+          false
+        ],
+        [
+          76673,
+          true
+        ],
+        [
+          76674,
+          false
+        ]
+      ]
+    }
+  ],
+  "unreadable_observations": [],
+  "final_column": [
+    "1",
+    59
+  ]
+}

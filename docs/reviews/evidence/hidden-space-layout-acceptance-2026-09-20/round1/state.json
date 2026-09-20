@@ -1,0 +1,27 @@
+{
+ "started_at": 1789885923.890721,
+ "granted_hash": "0540b3047d43bf383a01f3c73b15183e983bae7fbc904550b25b9f35a87fb064",
+ "running_binary": {
+  "pid": "26935",
+  "mapped_path": "/Users/W/.orca/workspaces/spool/cowfish/target/debug/spool",
+  "mapped_inode": 99956294,
+  "disk_inode": 99956294,
+  "disk_sha256": "0540b3047d43bf383a01f3c73b15183e983bae7fbc904550b25b9f35a87fb064",
+  "running_matches_disk": true,
+  "running_sha256": "0540b3047d43bf383a01f3c73b15183e983bae7fbc904550b25b9f35a87fb064"
+ },
+ "restore_space": 736,
+ "source_space_requested": 1,
+ "pre_focus": {
+  "space_id": 1,
+  "ok": true,
+  "doc": {
+   "code": null,
+   "message": null,
+   "request_id": "2cd27166-7bed-4872-a88f-d3a6a1706b6d",
+   "status": "accepted"
+  },
+  "raw": "{\"code\":null,\"message\":null,\"request_id\":\"2cd27166-7bed-4872-a88f-d3a6a1706b6d\",\"status\":\"accepted\"}\n"
+ },
+ "finished_at": 1789885956.98766
+}

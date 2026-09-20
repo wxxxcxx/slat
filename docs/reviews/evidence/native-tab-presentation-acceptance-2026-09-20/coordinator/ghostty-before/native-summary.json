@@ -1,0 +1,39 @@
+{
+  "sample_count": 2641,
+  "max_sample_gap_ms": 48.11500000000013,
+  "visible_frames": {
+    "tab1": [
+      [
+        180.0,
+        38.0,
+        862.0,
+        1032.0
+      ]
+    ],
+    "tab2": [
+      [
+        180.0,
+        38.0,
+        862.0,
+        1032.0
+      ]
+    ],
+    "neighbor": [
+      [
+        1050.0,
+        38.0,
+        862.0,
+        1032.0
+      ]
+    ]
+  },
+  "nonconfirmed_bounds_samples": {
+    "tab1": 0,
+    "tab2": 0,
+    "neighbor": 0
+  },
+  "observed_focus_ids": [
+    80868,
+    80892
+  ]
+}

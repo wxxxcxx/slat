@@ -273,12 +273,34 @@ impl NativeTopology {
         if !self.is_complete() {
             return None;
         }
+        let (display, _) = self.unique_display_for_space(space_id)?;
+        (self.visible_space(display.id()) == Some(space_id)).then_some(display.id())
+    }
+
+    /// The one connected display whose Space inventory lists `space_id`.
+    ///
+    /// `None` means the answer is not positively known: the inventory is
+    /// incomplete, no display lists the Space, or more than one does. Unlike
+    /// visibility, this says nothing about which Space a display is showing, so
+    /// it stays true for a Space the user is not looking at — including one
+    /// whose own window made it invisible by going fullscreen.
+    pub(crate) fn attached_display_for_space(&self, space_id: WorkspaceId) -> Option<u32> {
+        if !self.is_complete() {
+            return None;
+        }
+        self.unique_display_for_space(space_id)
+            .map(|(display, _)| display.id())
+    }
+
+    fn unique_display_for_space(
+        &self,
+        space_id: WorkspaceId,
+    ) -> Option<(&Display, &[WorkspaceId])> {
         let mut owners = self
             .known_displays()
             .filter(|(_, spaces)| spaces.contains(&space_id));
-        let (display, _) = owners.next()?;
-        (owners.next().is_none() && self.visible_space(display.id()) == Some(space_id))
-            .then_some(display.id())
+        let owner = owners.next()?;
+        owners.next().is_none().then_some(owner)
     }
 
     /// Confirms a caller's claim that `window_id` sits in `space_id` and that

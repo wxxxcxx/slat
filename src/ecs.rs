@@ -67,6 +67,7 @@ pub mod display;
 pub(crate) mod exit_restore;
 pub mod floating_geometry;
 pub mod focus;
+pub(crate) mod handover;
 pub mod layout;
 #[cfg(feature = "lua")]
 pub mod layout_ops;
@@ -106,6 +107,11 @@ fn overlay_dirty(
     // Overlay targets also include requested/navigation windows and hidden
     // Spaces. Their readbacks remain relevant while FocusedMarker is absent.
     observed_moved: Query<(), Changed<ObservedWindowFrame>>,
+    // A retained border is decided, not observed: withdrawing the observation
+    // removes an `ObservedWindowFrame` and adding it back reports `Changed`, but
+    // the *end* of a hold changes neither. Without this term a bounded border
+    // would keep being drawn until some unrelated change happened to arrive.
+    hold_decided: Query<(), Changed<reconcile::WindowUnavailable>>,
     config: Option<Res<Config>>,
     focus: Option<Res<focus::FocusCoordinator>>,
     mission_control: Option<Res<MissionControlActive>>,
@@ -122,6 +128,7 @@ fn overlay_dirty(
         || !focused_moved.is_empty()
         || !focused_resized.is_empty()
         || !observed_moved.is_empty()
+        || !hold_decided.is_empty()
         || config.is_some_and(|config| config.is_changed())
         || focus.is_some_and(|focus| focus.is_changed())
         || mission_control.is_some_and(|state| state.is_changed())
@@ -282,6 +289,13 @@ pub fn register_systems(app: &mut bevy::app::App) {
                 // direct focus resolution and its resulting observation.
                 .after(triggers::window_focused_trigger)
                 .run_if(not(resource_exists::<exit_restore::ExitInProgress>)),
+            // Decided after the lifecycle audit, which is what produces a
+            // suspension, and after handover::reconcile, which is what extends
+            // one. Never before: a decision made earlier in the frame would be
+            // made stale by the audit in the same frame.
+            reconcile::resolve_presentation_holds
+                .after(reconcile::reconcile_windows)
+                .after(handover::reconcile),
             reconcile::confirm_unavailable_windows,
             systems::refresh_window_notifications,
             script_state::periodic_script_state_save.run_if(on_timer(Duration::from_mins(5))),
@@ -330,6 +344,7 @@ pub fn register_systems(app: &mut bevy::app::App) {
 
 /// Registers all the event triggers for the window manager.
 pub fn register_triggers(app: &mut bevy::app::App) {
+    app.init_resource::<handover::SurfaceAdmissions>();
     app.add_observer(tiled_visibility::added)
         .add_observer(tiled_visibility::removed);
     app.add_systems(
@@ -340,6 +355,9 @@ pub fn register_triggers(app: &mut bevy::app::App) {
             triggers::mission_control_trigger,
             triggers::application_event_trigger,
             triggers::dispatch_application_messages,
+            handover::reconcile
+                .before(triggers::window_destroyed_trigger)
+                .before(triggers::window_focused_trigger),
             triggers::window_destroyed_trigger,
             triggers::invalidate_window_title,
             triggers::theme_change_trigger,
@@ -462,10 +480,12 @@ pub struct Bounds(pub Size);
 #[derive(Component, Clone, Copy, Debug, Deref, DerefMut, PartialEq, Eq)]
 pub struct ObservedWindowFrame(pub bevy::math::IRect);
 
-/// Marks a window entity that is currently on a native macOS fullscreen space.
-/// The window has been removed from its tiled position in the strip.
-/// `order` gives the sequence in which windows went fullscreen (0, 1, 2, …)
-/// so they can be navigated left-to-right in that order after the tiled strip.
+/// Marks the layout strip that currently holds a natively fullscreen window.
+/// The member has been removed from its tiled position in its source strip.
+/// `layout_strip`/`workspace_id` record that source Space and `index` records
+/// where the window used to sit, so the source can still be navigated and
+/// frozen left-to-right while macOS owns the fullscreen Space.
+/// This is a strip component, never a window component.
 #[derive(Clone, Component, Debug)]
 pub struct NativeFullscreenMarker {
     pub layout_strip: Entity,
@@ -650,6 +670,7 @@ pub struct Initializing;
 pub struct SpawnWindowTrigger {
     windows: Vec<Window>,
     application: Option<Entity>,
+    admission_ready: bool,
 }
 
 impl SpawnWindowTrigger {
@@ -657,6 +678,15 @@ impl SpawnWindowTrigger {
         Self {
             windows,
             application: None,
+            admission_ready: false,
+        }
+    }
+
+    pub(crate) fn admitted(application: Entity, windows: Vec<Window>) -> Self {
+        Self {
+            windows,
+            application: Some(application),
+            admission_ready: true,
         }
     }
 
@@ -664,6 +694,7 @@ impl SpawnWindowTrigger {
         Self {
             windows,
             application: Some(application),
+            admission_ready: false,
         }
     }
 }

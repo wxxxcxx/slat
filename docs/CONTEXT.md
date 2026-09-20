@@ -27,14 +27,14 @@ _Avoid_: Unmanaged window
 
 **Independent Window**:
 An application-owned outer frame represented by one ordinary layout entity.
-Native tab count, order, selection and internal layout belong to the application.
-The backend may retain native chrome to resolve a changing AX control target;
-reconciliation replaces that target on the same entity without adding a column.
-A child enumeration the application cannot answer resolves to the window itself,
-never to an unknown control target that would park its geometry.
-A one-to-one publication withdrawal may bootstrap continuity only with matching
-physical geometry, live process ownership and same-Space presentation evidence.
-Geometry or onscreen visibility alone is insufficient.
+Native tab count, order, selection and internal layout belong to the application;
+changing its native control target preserves the frame's layout identity and intent.
+
+**Space Handover**:
+A window's outgoing and incoming native surfaces identified by a paired leave/join
+observation on one Native Space. It is Spool's only evidence for continuity across
+surfaces; missing or contradictory evidence does not establish a shared identity.
+_Avoid_: Tab group identity, geometric replacement
 
 **Surface Generation**:
 The `CFHash` of a window's Accessibility element, carried as `WindowIncarnation`.
@@ -45,17 +45,15 @@ same surface. Use it to match an event that names an incarnation to the window
 it concerns; never use it to decide whether two observations are the same window.
 _Avoid_: window identity, window generation
 
-**Retained Window Identity**:
-The `CFHash` of the chrome object an application hands out for a window
-(`AXTabGroup`), tracked as `WindowApi::retained_identity`. The application keeps
-that object across a native tab change, where the published window element and
-its window number change, so this is the window's own identity rather than the
-surface's. It is absent for applications whose tabs are drawn inside the window,
-where the surface identity already holds, and it dies when the application
-destroys the object (a tab bar collapsing at one tab) — then `retained_identity` is `None`, without a surface-hash fallback; the dead
-anchor's cached hash lingers only until a validation read invalidates it, and
-the entity keeps its slot while only the control target falls back to the
-window element.
+**Presented Surface**:
+Whether a tracked entity is currently shown through its own native surface
+(`WindowApi::is_presenting`), so a geometry write or a raise reaches the window
+it stands for. An application that presents one logical window through several
+native surfaces moves which one is shown without the entity changing, so the
+question is "is this surface mine", not "which surface is my identity".
+`Ok(false)` is an ordinary state — a different surface is being shown — and
+`Err` means the control target could not be established, which is not the same
+answer.
 _Avoid_: window id, surface generation
 
 **Legacy Tab Layout**:
@@ -85,6 +83,10 @@ The decision to accept a runtime action and carry it out against current Spool a
 
 **Layout Capability**:
 The operations the current backend can perform on a window, distinguished as supported, unsupported, or unknown. Capability does not describe the window's purpose.
+
+**Attached Space Ownership**:
+The positively known native location of a Space: exactly one connected display whose inventory lists it. Ownership is independent of visibility — a display owns a Space whether or not it is currently showing it — so an invisible Space that one connected display owns is still a valid target for native layout effects. An unreadable inventory leaves ownership unknown; detached or ambiguously located Spaces do not establish a unique connected owner.
+_Avoid_: Visible Space, current Space, focused Space
 
 **Layout Preference**:
 A default or user-specified choice of tiled or floating behavior. Explicit choices override the fallback-admission default. A preference cannot create missing capabilities.
@@ -171,6 +173,14 @@ Requests do not prove native z-order and never substitute for focus confirmation
 
 **Retained Presentation Slot**:
 A temporarily inaccessible identity may keep its layout structure for recovery without occupying a tile or Bar icon. Lifecycle reconciliation excludes that presentation slot when a complete AX inventory omits the identity and its uniquely known, visible user Space no longer presents it. Unknown queries, inactive Spaces, and native transitions do not establish that absence. Bar and tiling consume the same exclusion state; renewed AX availability restores the original slot.
+
+**Bounded Presentation Hold**:
+The single lifecycle decision that a window whose departure is unresolved is still a presentation subject. It reuses the existing 100 ms native intake window (`handover::ADMISSION_GRACE`), measured once from the first observed departure and never renewed: a later observation that finally sees the surface gone ends the hold rather than extending it, and the only extension is a paired Space handover bound to that same window's incarnation. Layout, Bar and overlay border all consume this one decision instead of classifying absence separately; native operations stay prohibited for the whole hold. A confirmed absence, a genuine close, or a native Space that is itself fullscreen still removes the projection as before.
+_Avoid_: pending window, grace period, debounce
+
+**Retained Presentation Frame**:
+The last window geometry that was actually confirmed by macOS, kept only so an unresolved departure can still be decorated. It is never republished as an Observed Window Frame, never invented, and is discarded as soon as the window resumes or is confirmed gone. A hold backed only by a still-reported native surface keeps its slot and Bar icon, but its border is bounded like every other hold: a live handle explains a retained icon, not an indefinitely drawn border.
+_Avoid_: cached frame, stale frame, last known frame
 
 **Desired Window Frame**:
 The final window geometry implied by the current Layout State. It is unaffected by animation progress or an unsuccessful macOS write.

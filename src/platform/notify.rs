@@ -3,8 +3,9 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Instant;
 use stdext::function_name;
-use tracing::{Level, debug, error, instrument};
+use tracing::{Level, debug, error, instrument, warn};
 
 use crate::errors::{Error, Result};
 use crate::events::{DestroySource, Event, EventSender};
@@ -131,12 +132,23 @@ impl NotifyHandler {
         }
     }
 
+    #[cfg(test)]
+    fn for_test(events: EventSender) -> Self {
+        Self { events, conn: 0 }
+    }
+
     pub(super) fn start(self) -> Result<PinnedNotifyHandler> {
         let mut events = vec![
             KnownCGSEvent::SpaceCreated,
             KnownCGSEvent::SpaceCurrentChanged,
             KnownCGSEvent::SpaceDestroyed,
             KnownCGSEvent::SpaceWindowDestroyed,
+            // A native tab change retires the shown surface and brings another
+            // forward, which is a leave/join pair on one Space. Registering only
+            // the leaving half made that pair unobservable, so a native tab that
+            // changed surface looked like an independent window (Ghostty,
+            // measured 2026-09-19).
+            KnownCGSEvent::SpaceWindowCreated,
         ];
         if macos_major_version() >= 15 {
             events.push(KnownCGSEvent::WindowClosed);
@@ -185,6 +197,29 @@ impl NotifyHandler {
         }
     }
 
+    /// Emits one raw half of a Space handover exactly as the callback sees it.
+    ///
+    /// The two halves are `SpaceWindowCreated` (a window joined a Space) and
+    /// `SpaceWindowDestroyed` (one left). Arriving close together on the same
+    /// Space they mean one window took another's place — the shape a native tab
+    /// change has at the `WindowServer`, and the only positive evidence of it.
+    ///
+    /// This carries no identity claim. Which halves may pair, and whether the
+    /// pair names a real substitution, is decided in ECS intake against the
+    /// tracked window set: a callback that paired here would guess before
+    /// knowing what Spool tracks, and consuming a join with an auxiliary
+    /// surface's leave destroys the pair a real successor still needs. The
+    /// callback's own timestamp travels with the half so pairing is judged on
+    /// arrival times even when a frame reads the queue late.
+    fn record_handover_half(&self, space_id: WorkspaceId, window_id: WinID, joined: bool) {
+        _ = self.events.send(Event::SpaceHandoverHalf {
+            space_id,
+            window_id,
+            joined,
+            at: Instant::now(),
+        });
+    }
+
     #[instrument(level = Level::DEBUG, skip_all, fields(event_id, len))]
     fn notify_handler(&self, event_id: u32, data: *mut c_void, len: usize, _cid: ConnID) {
         let CGSEventType::Known(event) = event_id.into() else {
@@ -207,6 +242,15 @@ impl NotifyHandler {
                             debug!("{event} space = {space_id}, space_type = {space_type}");
                         }
                     }
+                    // The Space's membership just changed, so the joins and
+                    // leaves that follow belong to it rather than to one window
+                    // replacing another. Intake drops the halves this change is
+                    // responsible for; the signal carries the callback's own
+                    // instant so that decision does not depend on when a frame
+                    // reads the queue.
+                    _ = self
+                        .events
+                        .send(Event::SpaceTransitionObserved { at: Instant::now() });
                 }
             }
 
@@ -219,6 +263,7 @@ impl NotifyHandler {
                     )
                 {
                     debug!("{event} space = {space}, window_id = {window_id}");
+                    self.record_handover_half(space, window_id, false);
                     _ = self.events.send(Event::WindowDestroyed {
                         window_id,
                         source: DestroySource::SpaceNotification,
@@ -238,8 +283,19 @@ impl NotifyHandler {
                 }
             }
 
-            KnownCGSEvent::SpaceWindowCreated
-            | KnownCGSEvent::WindowMoved
+            KnownCGSEvent::SpaceWindowCreated => {
+                let offset = std::mem::size_of::<u64>();
+                if let Some(space) = from_bytes::<WorkspaceId>(data, len)
+                    && let Some(window_id) = from_bytes::<WinID>(
+                        unsafe { data.byte_add(offset) },
+                        len.saturating_sub(offset),
+                    )
+                {
+                    debug!("{event} space = {space}, window_id = {window_id}");
+                    self.record_handover_half(space, window_id, true);
+                }
+            }
+            KnownCGSEvent::WindowMoved
             | KnownCGSEvent::WindowResized
             | KnownCGSEvent::WindowReordered
             | KnownCGSEvent::WindowLevelChanged
@@ -383,13 +439,13 @@ impl std::fmt::Display for CGSEventType {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
     use super::{KnownCGSEvent, NOTIFY_CONTEXTS, NotifyApi, NotifyHandler, from_bytes};
     use crate::errors::{Error, Result};
     use crate::events::{DestroySource, Event, EventSender};
-    use crate::platform::ConnID;
+    use crate::platform::{ConnID, WinID, WorkspaceId};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::mpsc::Receiver;
 
     #[derive(Default)]
     struct RegistrationLog {
@@ -429,7 +485,7 @@ mod tests {
 
     fn notification_fixture() -> NotifyHandler {
         let (events, _receiver) = EventSender::new();
-        NotifyHandler { events, conn: 0 }
+        NotifyHandler::for_test(events)
     }
 
     #[test]
@@ -482,7 +538,7 @@ mod tests {
     fn notification_retirement_ignores_late_tokens_and_keeps_in_flight_context_alive() {
         let (events, receiver) = EventSender::new();
         let log = Rc::new(RefCell::new(RegistrationLog::default()));
-        let registration = NotifyHandler { events, conn: 0 }
+        let registration = NotifyHandler::for_test(events)
             .start_with_api(
                 Box::new(FakeNotifyApi {
                     log: log.clone(),
@@ -594,7 +650,7 @@ mod tests {
     #[test]
     fn window_server_close_notification_reports_definitive_destruction() {
         let (events, receiver) = EventSender::new();
-        let handler = NotifyHandler { events, conn: 0 };
+        let handler = NotifyHandler::for_test(events);
         let window_id = 42;
 
         handler.notify_handler(
@@ -612,5 +668,153 @@ mod tests {
                 incarnation: None,
             })
         ));
+    }
+
+    /// Feeds one `join`/`leave` half the way the `WindowServer` delivers it:
+    /// a `[space_id: u64][window_id: i32]` payload.
+    fn send_handover_half(
+        handler: &NotifyHandler,
+        space: WorkspaceId,
+        window: WinID,
+        joined: bool,
+    ) {
+        let mut payload = [0u8; 12];
+        payload[..8].copy_from_slice(&space.to_ne_bytes());
+        payload[8..].copy_from_slice(&window.to_ne_bytes());
+        let event = if joined {
+            KnownCGSEvent::SpaceWindowCreated
+        } else {
+            KnownCGSEvent::SpaceWindowDestroyed
+        };
+        handler.notify_handler(event as u32, payload.as_mut_ptr().cast(), payload.len(), 0);
+    }
+
+    /// A Space change: membership moved, so its halves must not be paired.
+    fn send_space_change(handler: &NotifyHandler, space: WorkspaceId) {
+        let mut payload = space.to_ne_bytes();
+        handler.notify_handler(
+            KnownCGSEvent::SpaceCurrentChanged as u32,
+            payload.as_mut_ptr().cast(),
+            payload.len(),
+            0,
+        );
+    }
+
+    /// Drains the raw halves the callbacks emitted.
+    fn take_halves(receiver: &Receiver<Event>) -> Vec<(WorkspaceId, WinID, bool)> {
+        let mut taken = Vec::new();
+        while let Ok(event) = receiver.try_recv() {
+            if let Event::SpaceHandoverHalf {
+                space_id,
+                window_id,
+                joined,
+                ..
+            } = event
+            {
+                taken.push((space_id, window_id, joined));
+            }
+        }
+        taken
+    }
+
+    /// The callback reports both halves of a tab change raw, in the order they
+    /// arrive, with the timestamp each notification carried. It decides nothing:
+    /// pairing needs the tracked window set, which only ECS intake has.
+    #[test]
+    fn each_space_window_notification_is_reported_raw_with_its_own_timestamp() {
+        let (events, receiver) = EventSender::new();
+        let handler = NotifyHandler::for_test(events);
+
+        send_handover_half(&handler, 1, 700, true);
+        send_handover_half(&handler, 1, 699, false);
+
+        assert_eq!(
+            take_halves(&receiver),
+            vec![(1, 700, true), (1, 699, false)]
+        );
+    }
+
+    /// Both polarities are reported, so intake can pair whichever order the
+    /// `WindowServer` chose. Reversing the delivery changes the order, not the
+    /// claim each half carries.
+    #[test]
+    fn delivery_order_does_not_change_what_each_half_reports() {
+        let (events, receiver) = EventSender::new();
+        let handler = NotifyHandler::for_test(events);
+
+        send_handover_half(&handler, 1, 699, false);
+        send_handover_half(&handler, 1, 700, true);
+
+        assert_eq!(
+            take_halves(&receiver),
+            vec![(1, 699, false), (1, 700, true)]
+        );
+    }
+
+    /// A single join is a genuinely new window, and the callback says only that.
+    /// No identity follows from one half, so nothing is claimed about it here.
+    #[test]
+    fn a_lone_join_reports_one_raw_half_and_no_identity() {
+        let (events, receiver) = EventSender::new();
+        let handler = NotifyHandler::for_test(events);
+
+        send_handover_half(&handler, 1, 700, true);
+
+        assert_eq!(take_halves(&receiver), vec![(1, 700, true)]);
+    }
+
+    /// A Space change emits joins and leaves for every window it moves, and the
+    /// callback still reports each one: refusing the burst is intake's job,
+    /// which knows which of those windows Spool tracks.
+    #[test]
+    fn a_space_change_still_reports_every_half_it_moves() {
+        let (events, receiver) = EventSender::new();
+        let handler = NotifyHandler::for_test(events);
+
+        send_space_change(&handler, 1);
+        send_handover_half(&handler, 1, 700, true);
+        send_handover_half(&handler, 1, 699, false);
+
+        assert_eq!(
+            take_halves(&receiver),
+            vec![(1, 700, true), (1, 699, false)]
+        );
+    }
+
+    /// The transition itself is published as intake evidence, carrying the
+    /// callback's instant, and is not the layout-facing `SpaceChanged`.
+    #[test]
+    fn a_space_change_publishes_its_own_observation() {
+        let (events, receiver) = EventSender::new();
+        let handler = NotifyHandler::for_test(events);
+
+        send_space_change(&handler, 7);
+
+        let mut observed = 0;
+        while let Ok(event) = receiver.try_recv() {
+            if matches!(event, Event::SpaceTransitionObserved { .. }) {
+                observed += 1;
+            }
+            assert!(
+                !matches!(event, Event::SpaceChanged),
+                "the layout lifecycle event is not what intake times its guard from"
+            );
+        }
+        assert_eq!(observed, 1);
+    }
+
+    /// Each Space reports on its own; the callback never relates two Spaces.
+    #[test]
+    fn halves_on_different_spaces_are_reported_separately() {
+        let (events, receiver) = EventSender::new();
+        let handler = NotifyHandler::for_test(events);
+
+        send_handover_half(&handler, 1, 700, true);
+        send_handover_half(&handler, 2, 699, false);
+
+        assert_eq!(
+            take_halves(&receiver),
+            vec![(1, 700, true), (2, 699, false)]
+        );
     }
 }

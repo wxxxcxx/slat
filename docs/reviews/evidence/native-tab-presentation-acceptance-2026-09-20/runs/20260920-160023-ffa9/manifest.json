@@ -1,0 +1,27 @@
+{
+  "run_id": "20260920-160023-ffa9",
+  "seconds": 3.0,
+  "hz": 120.0,
+  "poll_hz": 1.0,
+  "started_at": 1789891223.398164,
+  "probe": "/Users/W/.orca/workspaces/spool/cowfish/docs/reviews/evidence/hidden-space-layout-acceptance-2026-09-20/hiddenobs",
+  "log": "/Users/W/.orca/workspaces/spool/cowfish/docs/reviews/evidence/hidden-space-layout-acceptance-2026-09-20/daemon.log",
+  "trace_targets": [
+    "spool::focus_diagnostics",
+    "spool::presentation_diagnostics"
+  ],
+  "contract": "read-only observation; no mutation, no input, no focus/move/close, no restart",
+  "targets": [
+    {
+      "label": "finder",
+      "pid": 87963,
+      "wid": 80918
+    }
+  ],
+  "ended_at": 1789891226.58406,
+  "probe_rc": 0,
+  "poll_records": 4,
+  "poll_records_with_read_failures": 0,
+  "log_matched": 4,
+  "log_read_errors": 0
+}

@@ -1,0 +1,18 @@
+{
+  "run": "close-none-0.jsonl.gz",
+  "action_interval": [
+    1789866120.420085,
+    1789866120.5898502
+  ],
+  "observation_end_s": 1789866127.408509,
+  "definitive_events": [
+    {
+      "event": "invalid_root",
+      "t": 1789866120.652742
+    }
+  ],
+  "supporting_events": [],
+  "events_outside_observation": [],
+  "first_definitive_after_action_s": 0.23265695571899414,
+  "spool_reaction_bound_s": 0.34632110595703125
+}

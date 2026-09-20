@@ -8,6 +8,7 @@ mod exit_restore;
 mod floating_geometry;
 mod harness;
 mod height_intent;
+mod hidden_space_layout;
 mod independent_windows;
 mod interaction;
 #[cfg(feature = "lua")]
@@ -17,6 +18,9 @@ mod native_focus;
 mod native_move;
 mod native_space_projection;
 mod navigation;
+mod presentation_hold;
+mod space_handover_intake;
+mod space_pairing;
 mod stacking;
 mod state;
 mod tabs;

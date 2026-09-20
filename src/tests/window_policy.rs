@@ -85,9 +85,20 @@ fn assert_new_window_insertion(anchor: WinID, insertion: Option<usize>, minimize
         3,
         IRect::new(0, 0, 400, 400),
     );
+    // This test starts after native intake: it specifically controls focus
+    // between entity admission and defaults/column placement. The handover
+    // tests cover the earlier candidate grace and event-only identity decision.
+    let application = harness
+        .world()
+        .query_filtered::<Entity, With<Application>>()
+        .single(harness.world())
+        .unwrap();
     harness
         .world()
-        .trigger(crate::ecs::SpawnWindowTrigger::new(vec![window]));
+        .trigger(crate::ecs::SpawnWindowTrigger::admitted(
+            application,
+            vec![window],
+        ));
     harness.world().flush();
     let new = find_window_entity(3, harness.world());
     harness.mock_state.focus_window(3);

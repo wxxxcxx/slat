@@ -1,0 +1,13 @@
+capture_start
+switch_0_begin
+switch_0_verified
+switch_1_begin
+switch_1_verified
+switch_2_begin
+switch_2_verified
+switch_3_begin
+switch_3_verified
+switch_4_begin
+switch_4_verified
+switch_5_begin
+switch_5_verified

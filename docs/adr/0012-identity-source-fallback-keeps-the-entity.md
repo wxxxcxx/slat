@@ -1,6 +1,15 @@
 # An identity source falls back in place; the entity outlives it
 
-Status: Accepted and implemented, 2026-09-19. The implementation is
+Status: **Superseded by [ADR 0013](0013-space-handover-only-native-identity.md)**
+(2026-09-20). The retained chrome object is no longer an identity predicate; it
+survives only as a private write/raise safety check. What stays true from this
+decision is that the *entity* outlives its surfaces and that a destroyed chrome
+object is not a new window. What it decided here — that the anchor's `CFHash` is
+the window's own identity and that `replacement_source` matches candidates by it
+— is withdrawn. Keep reading it as the record of the measurements, not as the
+current contract.
+
+Originally: Accepted and implemented, 2026-09-19. The implementation was
 `WindowApi::retained_identity`, the `RetainedAnchor` cache with
 `retained_chrome_is_gone` and `invalidate_retained_anchor`, and the dead-anchor
 fallback in `represented_window_id` (`src/manager/windows.rs`); the

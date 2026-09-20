@@ -7,7 +7,7 @@ use bevy::ecs::system::{Query, Res, SystemParam};
 use spool_shared_types::windowset::ColumnKind;
 
 use super::BarSnapshot;
-use super::model::{BarColumn, BarSpace, BarWindow};
+use super::model::{BarColumn, BarSpace, BarWindow, PresentationKey};
 use crate::ecs::focus::FocusCoordinator;
 use crate::ecs::layout::{Column, LayoutStrip};
 use crate::ecs::reconcile::WindowUnavailable;
@@ -181,6 +181,9 @@ impl BarStateParams<'_, '_> {
         }
         let (_, app) = self.apps.get(parent.parent()).ok()?;
         Some(BarWindow {
+            // The full entity, generation included: a rebound native surface is
+            // the same window here, and a reused index is a different one.
+            key: PresentationKey::Tracked(entity),
             id: window.id(),
             bundle_id: app.bundle_id().unwrap_or_default(),
             app_name: app.name().to_owned(),
@@ -192,6 +195,11 @@ impl BarStateParams<'_, '_> {
                 .unwrap_or_default(),
             focused: selected == Some(entity),
             visible: space_visible && !hidden && unavailable.is_none(),
+            // The one authoritative inclusion predicate, owned by lifecycle
+            // reconciliation. Pending is unavailable, so its retained icon
+            // paints but cannot be commanded; a minimized-but-available window
+            // stays operable, because raising it is a real native operation.
+            native_operable: unavailable.is_none(),
         })
     }
 }
@@ -1163,6 +1171,27 @@ mod tests {
             .find(|s| s.id == TEST_WORKSPACE_ID + 1)
             .unwrap();
         assert_eq!(space.windows().map(|w| w.id).collect::<Vec<_>>(), vec![10]);
+        // The retained icon paints, and is not a target: its only native id
+        // addresses a surface that is gone.
+        assert!(
+            space.windows().all(|window| !window.native_operable),
+            "a window whose native surface is unresolved stays painted but is not operable"
+        );
+        // Once the real surface is back, so is the ability to command it.
+        harness.mock_state.os_restore_withdrawn_window(10);
+        harness.world().write_message(Event::SpaceChanged);
+        harness.pump_frames(15);
+        let restored = harness.world().run_system_once(snapshot).unwrap();
+        let space = restored.displays[0]
+            .spaces
+            .iter()
+            .find(|s| s.id == TEST_WORKSPACE_ID + 1)
+            .unwrap();
+        assert_eq!(space.windows().map(|w| w.id).collect::<Vec<_>>(), vec![10]);
+        assert!(
+            space.windows().all(|window| window.native_operable),
+            "a restored surface is operable again"
+        );
     }
 
     #[test]

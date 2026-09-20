@@ -1,0 +1,7 @@
+  46791 com.google.Chrome 91292
+  60889 com.microsoft.VSCode 824
+  70657 com.stablyai.orca 88508
+  70683 com.apple.systempreferences 97358
+  74441 com.mitchellh.ghostty 22997
+  76818 com.mitchellh.ghostty 820
+  76954 com.mitchellh.ghostty 22997

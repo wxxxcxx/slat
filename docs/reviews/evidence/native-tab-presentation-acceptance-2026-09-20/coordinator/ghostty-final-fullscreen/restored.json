@@ -1,0 +1,304 @@
+{
+  "time": 1789898816.3553221,
+  "native": {
+    "ok": true,
+    "windows": [
+      {
+        "id": 80892,
+        "pid": 58008,
+        "owner": "Ghostty",
+        "name": "~",
+        "bounds_ok": true,
+        "onscreen": 1,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 1050.0,
+        "y": 38.0,
+        "w": 862.0,
+        "h": 1032.0
+      },
+      {
+        "id": 80886,
+        "pid": 58008,
+        "owner": "Ghostty",
+        "name": "",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 3,
+        "alpha": 1.0,
+        "x": 4.0,
+        "y": 136.0,
+        "w": 84.0,
+        "h": 77.0
+      },
+      {
+        "id": 80865,
+        "pid": 58008,
+        "owner": "Ghostty",
+        "name": "",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1920.0,
+        "h": 30.0
+      },
+      {
+        "id": 80864,
+        "pid": 58008,
+        "owner": "Ghostty",
+        "name": "",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1920.0,
+        "h": 30.0
+      },
+      {
+        "id": 80866,
+        "pid": 58008,
+        "owner": "Ghostty",
+        "name": "",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1920.0,
+        "h": 30.0
+      },
+      {
+        "id": 80868,
+        "pid": 58008,
+        "owner": "Ghostty",
+        "name": "~",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 8.0,
+        "y": 38.0,
+        "w": 862.0,
+        "h": 1032.0
+      },
+      {
+        "id": 80867,
+        "pid": 58008,
+        "owner": "Ghostty",
+        "name": "",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1920.0,
+        "h": 30.0
+      },
+      {
+        "id": 80897,
+        "pid": 58008,
+        "owner": "Ghostty",
+        "name": "~",
+        "bounds_ok": true,
+        "onscreen": 1,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": -841.0,
+        "y": 38.0,
+        "w": 846.0,
+        "h": 1032.0
+      }
+    ]
+  },
+  "session": {
+    "schema_version": 1,
+    "source": "spool",
+    "resource": "session",
+    "status": "complete",
+    "collection": {
+      "operations": [],
+      "requested": {
+        "resource": "session",
+        "source": "spool",
+        "mode": {
+          "Inspect": {
+            "id": null
+          }
+        },
+        "show": [
+          "active"
+        ],
+        "filters": [],
+        "timeout_ms": 5000
+      },
+      "started_at": "2026-09-20T10:06:56.445727+00:00",
+      "finished_at": "2026-09-20T10:06:56.447914+00:00",
+      "duration_ms": 2
+    },
+    "data": {
+      "active": {
+        "display_id": 2,
+        "space_id": 1,
+        "window_id": 80892
+      },
+      "identity": {
+        "id": null
+      }
+    },
+    "issues": []
+  },
+  "source_space": {
+    "schema_version": 1,
+    "source": "spool",
+    "resource": "space",
+    "status": "complete",
+    "collection": {
+      "operations": [],
+      "requested": {
+        "resource": "space",
+        "source": "spool",
+        "mode": {
+          "Inspect": {
+            "id": 1
+          }
+        },
+        "show": [],
+        "filters": [],
+        "timeout_ms": 5000
+      },
+      "started_at": "2026-09-20T10:06:56.458410+00:00",
+      "finished_at": "2026-09-20T10:06:56.459189+00:00",
+      "duration_ms": 0
+    },
+    "data": {
+      "identity": {
+        "display_id": 2,
+        "id": 1,
+        "kind": "user",
+        "ordinal": 1
+      },
+      "state": {
+        "active": true,
+        "visible": true
+      },
+      "windows": [
+        {
+          "available": true,
+          "bundle_id": "com.mitchellh.ghostty",
+          "display_id": 2,
+          "floating": false,
+          "id": 76818,
+          "minimized": false,
+          "on_screen": true,
+          "pid": 820,
+          "space_id": 1,
+          "title": "~"
+        },
+        {
+          "available": true,
+          "bundle_id": "com.microsoft.VSCode",
+          "display_id": 2,
+          "floating": false,
+          "id": 60889,
+          "minimized": false,
+          "on_screen": true,
+          "pid": 824,
+          "space_id": 1,
+          "title": "WINDOW_POLICY.md \u2014 spool"
+        },
+        {
+          "available": true,
+          "bundle_id": "com.google.Chrome",
+          "display_id": 2,
+          "floating": false,
+          "id": 46791,
+          "minimized": false,
+          "on_screen": true,
+          "pid": 91292,
+          "space_id": 1,
+          "title": "leviathan - Proxmox Virtual Environment - Google Chrome - W"
+        },
+        {
+          "available": true,
+          "bundle_id": "com.tencent.xinWeChat",
+          "display_id": 2,
+          "floating": false,
+          "id": 51322,
+          "minimized": false,
+          "on_screen": true,
+          "pid": 10962,
+          "space_id": 1,
+          "title": "\u5fae\u4fe1"
+        },
+        {
+          "available": true,
+          "bundle_id": "com.apple.finder",
+          "display_id": 2,
+          "floating": false,
+          "id": 80657,
+          "minimized": false,
+          "on_screen": true,
+          "pid": 87963,
+          "space_id": 1,
+          "title": "W"
+        },
+        {
+          "available": true,
+          "bundle_id": "com.apple.finder",
+          "display_id": 2,
+          "floating": false,
+          "id": 80913,
+          "minimized": false,
+          "on_screen": true,
+          "pid": 87963,
+          "space_id": 1,
+          "title": "spool-presentation-finder-20260920"
+        },
+        {
+          "available": true,
+          "bundle_id": "com.mitchellh.ghostty",
+          "display_id": 2,
+          "floating": false,
+          "id": 74439,
+          "minimized": false,
+          "on_screen": true,
+          "pid": 22997,
+          "space_id": 1,
+          "title": "~"
+        },
+        {
+          "available": true,
+          "bundle_id": "com.mitchellh.ghostty",
+          "display_id": 2,
+          "floating": false,
+          "id": 80897,
+          "minimized": false,
+          "on_screen": true,
+          "pid": 58008,
+          "space_id": 1,
+          "title": "~"
+        },
+        {
+          "available": true,
+          "bundle_id": "com.mitchellh.ghostty",
+          "display_id": 2,
+          "floating": false,
+          "id": 80892,
+          "minimized": false,
+          "on_screen": true,
+          "pid": 58008,
+          "space_id": 1,
+          "title": "~"
+        }
+      ]
+    },
+    "issues": []
+  }
+}

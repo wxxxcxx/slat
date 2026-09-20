@@ -404,9 +404,17 @@ impl ViewState {
         }
         let hit_layout = self.motion.presented.interaction_layout(&self.layout);
         if let Some(item) = window_at(&hit_layout, point)
-            && let ItemKind::Window { space_id, .. } = item.kind
+            && let ItemKind::Window {
+                space_id, operable, ..
+            } = item.kind
             && self.space_shows_windows(space_id)
         {
+            // A retained icon whose native binding is unresolved is painted but
+            // not a target: there is no id to command, and the last one it had
+            // belongs to a surface that is gone.
+            if !operable {
+                return None;
+            }
             // A drag can start in any Space that draws its windows; what a
             // release means is settled in `release_drag`, once it is known
             // whether the pointer moved.
@@ -454,7 +462,7 @@ impl ViewState {
             && (!pressed.active || self.can_move_windows && pressed.target_valid(&self.display));
         let action = if allowed {
             if pressed.active
-                && let Some(DropTarget::Floating { anchor, before }) = pressed.target
+                && let Some(DropTarget::Floating { anchor, before, .. }) = pressed.target
             {
                 self.reorder_floating(pressed.space_id, pressed.window_id, anchor, before);
             }
@@ -2019,6 +2027,143 @@ mod tests {
         assert!(
             surface.hidden_previews.contains(&1),
             "the release takes the preview away"
+        );
+    }
+
+    /// The pending half of a Space handover: the icon is still drawn where it
+    /// was, and it is not a target, because the only id available for it names a
+    /// surface that is gone.
+    #[test]
+    fn an_unresolved_icon_paints_but_dispatches_no_command() {
+        let mut displays = vec![crate::bar::layout::tests::display()];
+        displays[0].spaces[1].columns[0].windows[0].native_operable = false;
+        let mut bar = Bar::default();
+        let mut surface = recording(&displays);
+        bar.update(
+            snapshot(displays.clone()),
+            BarPreferences::default(),
+            &mut surface,
+        );
+        let frame = window_frame(&surface, 1);
+        let render = presented(&surface, 1);
+        let point = icon_point(&render, 1);
+
+        for input in [
+            BarInput::Press {
+                display_id: 1,
+                point,
+            },
+            BarInput::Release {
+                display_id: 1,
+                point,
+            },
+        ] {
+            surface.pointer = to_global(frame, point);
+            surface.inputs.push(input);
+            assert!(
+                bar.animate(Instant::now(), &mut surface).actions.is_empty(),
+                "an unresolved icon must not dispatch a stale native id"
+            );
+        }
+
+        // A Space with no window to show is still reachable by clicking its
+        // blank padding, which is a Space action and not a window command.
+        let space = render
+            .presentation
+            .space_rect(displays[0].spaces[1].id)
+            .unwrap();
+        let blank = (space.x + space.width - 1.0, 1.0);
+        surface.pointer = to_global(frame, blank);
+        surface.inputs.push(BarInput::Press {
+            display_id: 1,
+            point: blank,
+        });
+        assert_eq!(
+            bar.animate(Instant::now(), &mut surface).actions,
+            vec![Action::FocusSpace {
+                space_id: displays[0].spaces[1].id
+            }],
+            "the Space itself is still a target"
+        );
+    }
+
+    /// A gesture that started on a live window must not survive the window
+    /// becoming unresolved: its captured id may not be commanded afterwards.
+    #[test]
+    fn an_in_flight_drag_is_cancelled_when_its_window_loses_its_surface() {
+        let displays = vec![crate::bar::layout::tests::display()];
+        let mut bar = Bar::default();
+        let mut surface = recording(&displays);
+        bar.update(
+            snapshot(displays.clone()),
+            BarPreferences::default(),
+            &mut surface,
+        );
+        let frame = window_frame(&surface, 1);
+        let render = presented(&surface, 1);
+        let point = icon_point(&render, 1);
+        surface.pointer = to_global(frame, point);
+        surface.inputs.push(BarInput::Press {
+            display_id: 1,
+            point,
+        });
+        bar.animate(Instant::now(), &mut surface);
+        assert!(
+            bar.displays.get(&1).unwrap().pressed.is_some(),
+            "the press started a gesture"
+        );
+
+        let mut suspended = displays.clone();
+        suspended[0].spaces[1].columns[0].windows[0].native_operable = false;
+        bar.update(snapshot(suspended), BarPreferences::default(), &mut surface);
+        assert!(
+            bar.displays.get(&1).unwrap().pressed.is_none(),
+            "the gesture ends when its window stops being a native target"
+        );
+
+        surface.inputs.push(BarInput::Release {
+            display_id: 1,
+            point,
+        });
+        assert!(
+            bar.animate(Instant::now(), &mut surface).actions.is_empty(),
+            "no stale command survives the cancellation"
+        );
+    }
+
+    /// The paired handover's other half: the same window comes back operable
+    /// under a new native id, and the icon commands the new id.
+    #[test]
+    fn a_rebound_window_commands_its_new_native_id() {
+        let displays = vec![crate::bar::layout::tests::display()];
+        let mut bar = Bar::default();
+        let mut surface = recording(&displays);
+        bar.update(
+            snapshot(displays.clone()),
+            BarPreferences::default(),
+            &mut surface,
+        );
+
+        let mut rebound = displays.clone();
+        rebound[0].spaces[1].columns[0].windows[0].id = 22;
+        bar.update(snapshot(rebound), BarPreferences::default(), &mut surface);
+        let frame = window_frame(&surface, 1);
+        let render = presented(&surface, 1);
+        let point = icon_point(&render, 22);
+        surface.pointer = to_global(frame, point);
+        surface.inputs.push(BarInput::Press {
+            display_id: 1,
+            point,
+        });
+        bar.animate(Instant::now(), &mut surface);
+        surface.inputs.push(BarInput::Release {
+            display_id: 1,
+            point,
+        });
+        assert_eq!(
+            bar.animate(Instant::now(), &mut surface).actions,
+            vec![Action::FocusWindow { window_id: 22 }],
+            "a click after the rebind addresses the surface the window now has"
         );
     }
 }

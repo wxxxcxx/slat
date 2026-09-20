@@ -22,6 +22,7 @@ Status: open
 - [撤掉准入闸门](issues/02-admission.md) — F1：Mission Control/初始化交给结局 3，退出全拒，`Writable` 分类退役。
 - [退役落盘与启动重建](issues/03-retire-persistence.md) — F3：删 `state.json`/保存/候选/导入/CLI，启动按"规则 → 观测 → 默认"重建，更新受影响的票与文档。
 - [规则字段缺口](issues/04-rule-gaps.md) — F4：宽度/高度/浮动位置/Space/焦点/栈成员，按需一张一票。
+- [优雅退出把窗口缩窄 2×padding](issues/05-exit-restore-padding-space.md) — 实测缺陷：每次优雅退出/重启每个平铺窗口缩窄 8px，`main` 同样复现；指向启动快照按原生空间捕获、`set_frame` 按 padded 空间解释。未修，待排查。
 
 ## Not yet specified
 

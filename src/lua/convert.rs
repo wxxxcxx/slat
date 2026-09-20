@@ -250,6 +250,12 @@ impl TryFrom<&Event> for LuaEvent {
             | Event::ScriptState { .. }
             | Event::FocusRevalidationRequested { .. }
             | Event::CheckedActionRequested { .. }
+            // Reconciliation detail: a script sees one window, never the
+            // surfaces an application shows it through, and raw halves of a
+            // Space handover are intake evidence.
+            | Event::SpaceHandover { .. }
+            | Event::SpaceHandoverHalf { .. }
+            | Event::SpaceTransitionObserved { .. }
             | Event::Inspect { .. } => return Err(NotMarshallable),
         })
     }

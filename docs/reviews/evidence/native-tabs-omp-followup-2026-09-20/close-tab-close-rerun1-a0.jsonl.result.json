@@ -1,0 +1,19 @@
+{
+  "label": "tab-close#rerun1",
+  "pid": 28403,
+  "wid": 76309,
+  "action_interval": [
+    1789866504.274185,
+    1789866504.4722219
+  ],
+  "dispatch_ok": true,
+  "samples": 47,
+  "pre_action_samples": 6,
+  "post_action_samples": 41,
+  "unreadable_samples": 0,
+  "first_absent_t": 1789866504.659679,
+  "observed_absence_upper_bound_s": 0.5422360897064209,
+  "sustained_row_absence": true,
+  "column_removal_observed": true,
+  "native_effect_seen": true
+}

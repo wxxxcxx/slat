@@ -1,0 +1,37 @@
+{
+ "round": 1,
+ "samples": 5833,
+ "span_s": 24.995,
+ "rate_hz": 233.4,
+ "geometry_transitions": [
+  {
+   "t": 0.0,
+   "geom": [
+    8.0,
+    38.0,
+    1904.0,
+    1032.0
+   ],
+   "onscreen": 1
+  },
+  {
+   "t": 8.189,
+   "geom": [
+    0.0,
+    30.0,
+    1920.0,
+    1050.0
+   ],
+   "onscreen": 0
+  }
+ ],
+ "global_focus_targets": [
+  [
+   18508,
+   78341
+  ]
+ ],
+ "global_focus_unknown": 0,
+ "fixture_defect": "window was already full-width (1912) before entry, so the restored frame (8,38,1904,1032) sat within ~8px of the layout target (4,34,1912,1040) - sub-threshold on one axis; no motion observable by design",
+ "coverage": "sampler ended before the exit; exit occurred after sampler end"
+}

@@ -1,0 +1,19 @@
+{
+  "label": "none#0",
+  "pid": 3273,
+  "wid": 76169,
+  "action_interval": [
+    1789866120.420085,
+    1789866120.5898502
+  ],
+  "dispatch_ok": true,
+  "samples": 47,
+  "pre_action_samples": 6,
+  "post_action_samples": 41,
+  "unreadable_samples": 0,
+  "first_absent_t": 1789866120.857494,
+  "observed_absence_upper_bound_s": 0.578991174697876,
+  "sustained_row_absence": true,
+  "column_removal_observed": true,
+  "native_effect_seen": true
+}

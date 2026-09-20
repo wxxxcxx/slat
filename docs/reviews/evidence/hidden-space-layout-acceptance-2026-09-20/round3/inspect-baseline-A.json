@@ -1,0 +1,82 @@
+{
+ "floating": {
+  "status": "not_recorded"
+ },
+ "geometry": {
+  "desired": {
+   "coordinates": "global_y_down",
+   "height": 1040,
+   "units": "points",
+   "width": 862,
+   "x": 192,
+   "y": 34
+  },
+  "observed": {
+   "coordinates": "global_y_down",
+   "height": 1040,
+   "units": "points",
+   "width": 862,
+   "x": 192,
+   "y": 34
+  },
+  "presented": {
+   "coordinates": "global_y_down",
+   "height": 1040,
+   "units": "points",
+   "width": 862,
+   "x": 192,
+   "y": 34
+  },
+  "realization": {
+   "active": false,
+   "attempts": 1,
+   "blocked": false,
+   "checks_pending": false,
+   "confirmed": true
+  }
+ },
+ "identity": {
+  "app_name": "Ghostty",
+  "bundle_id": "com.mitchellh.ghostty",
+  "id": 79897,
+  "pid": 41186,
+  "title": "~"
+ },
+ "layout": {
+  "column": 6,
+  "display_id": 2,
+  "previous_column": null,
+  "space_id": 1
+ },
+ "membership": {
+  "attempt": {
+   "status": "not_recorded"
+  },
+  "declared": 1,
+  "observed": 1,
+  "repairs": [
+   {
+    "from": null,
+    "reason": "target_resolved",
+    "to": 1
+   }
+  ]
+ },
+ "state": {
+  "available": true,
+  "blockers": {
+   "commit_suspended": false,
+   "native_move": false,
+   "parked": false,
+   "space_reassignment": false,
+   "unavailable": false
+  },
+  "floating": false,
+  "focused": true,
+  "migration": false,
+  "minimized": false,
+  "motion": false,
+  "on_screen": true,
+  "visible": true
+ }
+}

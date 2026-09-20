@@ -127,8 +127,12 @@ fn edit(harness: &mut TestHarness, space: u64, column: usize, width: ColumnWidth
     harness.world().run_schedule(PreUpdate);
 }
 
+/// A retained width edit on a Space the user is not looking at is admitted and
+/// realized on that Space's window without activating the Space or moving
+/// focus. The earlier superseded edit leaves no separate effect: only the
+/// latest intent has a frame to reach the native surface.
 #[test]
-fn background_latest_intent_is_admitted_without_native_effects_or_focus() {
+fn background_latest_intent_realizes_without_activating_the_space_or_focus() {
     let mut harness = TestHarness::new()
         .with_display(
             TEST_DISPLAY_ID,
@@ -153,7 +157,6 @@ fn background_latest_intent_is_admitted_without_native_effects_or_focus() {
         .unwrap()
         .column_id(window)
         .unwrap();
-    let writes = harness.mock_state.frame_write_attempts(0);
     harness.mock_state.take_focus_requests();
     edit(&mut harness, 77, 1, ColumnWidth::Points(800.0));
     edit(&mut harness, 77, 1, ColumnWidth::Points(900.0));
@@ -164,19 +167,21 @@ fn background_latest_intent_is_admitted_without_native_effects_or_focus() {
         WidthIntent::Absolute(900.0)
     );
     assert_eq!(strip.column_state(0).unwrap().intent_revision, 2);
-    assert_eq!(harness.mock_state.frame_write_attempts(0), writes);
-    assert!(harness.mock_state.take_focus_requests().is_empty());
-    harness.pump_frames(20);
-    assert_eq!(harness.mock_state.frame_write_attempts(0), writes);
-    assert!(harness.mock_state.native_space_intents().is_empty());
-    harness
-        .mock_state
-        .activate_workspace(TEST_DISPLAY_ID, 77, false);
-    harness.world().write_message(Event::SpaceChanged);
-    harness.pump_frames(90);
+    harness.pump_frames(40);
+    // Space 77 stays off screen and unactivated throughout; only its window's
+    // retained frame was written.
+    assert!(
+        harness.mock_state.take_focus_requests().is_empty(),
+        "realizing a background layout edit must not move focus"
+    );
+    assert!(
+        harness.mock_state.native_space_intents().is_empty(),
+        "realizing a background layout edit must not activate a Space"
+    );
     assert_eq!(
         harness.mock_state.actual_window_frame(0).unwrap().width(),
-        900
+        900,
+        "the latest retained intent must reach the invisible Space's window"
     );
 }
 

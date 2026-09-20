@@ -16,7 +16,7 @@ Which state is retained under this rule, and which is repaired instead, is decid
 
 ## Retained state is a choice, not a default
 
-Retaining desired state is only justified when the user cannot cheaply retry at the moment the condition becomes true, and when the blocked state is common and long-lived. Column widths, stack heights and arrangement meet that test: a Space's layout cannot be written while it is invisible, the user cannot visit and return merely to resize a column, and the desired value stays meaningful for as long as the window and column exist. Their retained intent is realized when the Space is shown.
+Retaining desired state is only justified when the user cannot cheaply retry at the moment the condition becomes true, and when the blocked state is common and long-lived. Column widths, stack heights and arrangement meet that test: native writes can be temporarily unavailable, the user should not need to visit and return merely to resize a column, and the desired value stays meaningful for as long as the window and column exist. Invisibility alone does not prohibit native writes: the retained AX reference accepted writes in the [Ghostty native probe](../reviews/hidden-space-layout-native-write-test-2026-09-20.md). Coordinated layout effects now permit an invisible Space when its unique connected display is confirmed and matches the strip's parent display; per-window and projection protections still apply. This permits attempting realization, not a guarantee that every application accepts it.
 
 **Target Space membership does not meet it.** Its failures are "not permitted right now" — the capability is off, a move is already in flight, the display is unreachable — the user can see the target and retry cheaply, and a target whose Space does not exist cannot be validated at all. Membership therefore has no waiting target:
 
@@ -36,6 +36,6 @@ Existing identity, native-transition, and write-safety protections remain in for
 
 The resource-CLI first version may restrict explicit geometry and arrangement mutations to confirmed visible user Spaces, including visible secondary displays, while inspection covers all available Spaces. This is an accepted temporary implementation limitation, not a permanent rule of the domain or public architecture. It must not be encoded as an inherent requirement that a valid desired layout can only change while visible.
 
-Future work should remove that coupling by separating state edits from deferred platform effects. Until then, report rejected mutations honestly; do not claim the invisible-Space state-edit capability is already implemented.
+Retained column-width and stack-height edits already separate state admission from platform effects, and coordinated frame commits no longer require Space visibility. Other commands may retain visible-only admission limits; report those rejections honestly without extending them to all retained layout edits.
 
 Removing that coupling does not create a waiting target for membership. An edit whose effect cannot be attempted is still refused and reported, per the section above; the temporary boundary governs whether a *retained* layout edit may be admitted while its Space is invisible, not whether an unrealizable target should be held.

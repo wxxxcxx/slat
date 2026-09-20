@@ -17,6 +17,8 @@ use objc2_foundation::{
     NSString, ns_string,
 };
 
+use bevy::ecs::entity::Entity;
+
 use crate::manager::{move_owned_window_to_space, owned_window_is_in_space};
 use crate::platform::{WinID, WorkspaceId};
 
@@ -39,7 +41,14 @@ pub struct SpaceOverlayTarget {
     pub space_id: WorkspaceId,
     pub display_id: CGDirectDisplayID,
     pub focused_abs_cg: Option<NSRect>,
+    /// Current native handle of the decorated window, carried as metadata for
+    /// the decoration view. A handover replaces it; it is never the border's
+    /// identity and never orders the overlay.
     pub focused_window_id: Option<WinID>,
+    /// Stable logical identity of the decorated window. Unlike the native
+    /// handle this survives a Space handover, so an ID-only replacement does
+    /// not read as a focus change.
+    pub focused_entity: Option<Entity>,
     pub border: Option<BorderParams>,
 }
 
@@ -470,10 +479,28 @@ fn project_decoration(
     }
 }
 
+/// Whether the overlay's own surface must be re-ordered.
+///
+/// Only a change of *logical* identity counts. The native handle is a command
+/// target, not the overlay's binding: it is not what `orderFrontRegardless` or
+/// `move_owned_window_to_space` bind, so a Space handover that replaces it must
+/// not drop the surface's alpha to zero and re-order it again.
+fn requires_reorder(presented: Option<Entity>, target: Option<Entity>) -> bool {
+    presented != target
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct DecorationPresentation {
     presented: NSRect,
     target: NSRect,
+    /// Stable logical identity the border follows. A Space handover replaces
+    /// the native handle but not this, so an ID-only replacement is not a
+    /// focus change and starts no geometry interpolation.
+    identity: Option<Entity>,
+    /// Native handle of the window being decorated, carried as metadata for the
+    /// decoration view. The overlay's own ordering follows [`Self::identity`]
+    /// instead: ordering targets the overlay's surface, which this handle does
+    /// not name.
     target_id: WinID,
     animating: bool,
     last_advanced_at: Instant,
@@ -482,15 +509,24 @@ struct DecorationPresentation {
 fn retarget_decoration(
     current: Option<DecorationPresentation>,
     target: NSRect,
+    identity: Option<Entity>,
     target_id: WinID,
     allow_animation: bool,
 ) -> DecorationPresentation {
-    retarget_decoration_at(current, target, target_id, allow_animation, Instant::now())
+    retarget_decoration_at(
+        current,
+        target,
+        identity,
+        target_id,
+        allow_animation,
+        Instant::now(),
+    )
 }
 
 fn retarget_decoration_at(
     current: Option<DecorationPresentation>,
     target: NSRect,
+    identity: Option<Entity>,
     target_id: WinID,
     allow_animation: bool,
     now: Instant,
@@ -499,13 +535,17 @@ fn retarget_decoration_at(
         return DecorationPresentation {
             presented: target,
             target,
+            identity,
             target_id,
             animating: false,
             last_advanced_at: now,
         };
     };
 
-    let focus_changed = current.target_id != target_id;
+    // Only a change of logical identity is a focus transition. The native
+    // handle is a command target: rebinding it must not animate the border,
+    // and must not cancel an animation already running for this identity.
+    let focus_changed = current.identity != identity;
     // A focus transition can also move or resize its destination window.
     // Retarget from the rendered border until that transition settles; an AX
     // geometry update must not cancel it. Settled geometry still follows
@@ -515,6 +555,7 @@ fn retarget_decoration_at(
     DecorationPresentation {
         presented: if animate { current.presented } else { target },
         target,
+        identity,
         target_id,
         animating: animate,
         // A new transition must not consume time before its target existed.
@@ -608,6 +649,16 @@ mod tests {
 
     fn rect(x: f64, y: f64, width: f64, height: f64) -> NSRect {
         NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
+    }
+
+    /// Two distinct logical identities, as an ECS entity and its generation
+    /// distinguish them. The native ID is deliberately independent of these.
+    fn one() -> Entity {
+        Entity::from_bits(1)
+    }
+
+    fn two() -> Entity {
+        Entity::from_bits(2)
     }
 
     #[test]
@@ -804,8 +855,8 @@ mod tests {
         let now = previous_tick + std::time::Duration::from_millis(120);
         let original = rect(8.0, 10.0, 856.0, 1032.0);
         let target = rect(872.0, 10.0, 856.0, 1032.0);
-        let settled = retarget_decoration_at(None, original, 1, true, previous_tick);
-        let mut moving = retarget_decoration_at(Some(settled), target, 2, true, now);
+        let settled = retarget_decoration_at(None, original, Some(one()), 1, true, previous_tick);
+        let mut moving = retarget_decoration_at(Some(settled), target, Some(two()), 2, true, now);
 
         // The focus target was created at the end of a 120ms ECS frame.
         advance_decorations(std::iter::once(&mut moving), 32.0, now);
@@ -825,17 +876,18 @@ mod tests {
         let start = Instant::now();
         let original = rect(0.0, 0.0, 400.0, 600.0);
         let target = rect(800.0, 0.0, 400.0, 600.0);
-        let settled = retarget_decoration_at(None, original, 1, true, start);
-        let moving = retarget_decoration_at(Some(settled), target, 2, true, start);
+        let settled = retarget_decoration_at(None, original, Some(one()), 1, true, start);
+        let moving = retarget_decoration_at(Some(settled), target, Some(two()), 2, true, start);
         let now = start + std::time::Duration::from_millis(16);
-        let mut repeated = retarget_decoration_at(Some(moving), target, 2, true, now);
+        let mut repeated = retarget_decoration_at(Some(moving), target, Some(two()), 2, true, now);
         advance_decorations(std::iter::once(&mut repeated), 32.0, now);
         assert!(repeated.presented.origin.x > 0.0);
 
         // A reversal starts at the last rendered rectangle, with a fresh clock.
         let before = repeated.presented;
         let now = now + std::time::Duration::from_millis(100);
-        let mut reversed = retarget_decoration_at(Some(repeated), original, 1, true, now);
+        let mut reversed =
+            retarget_decoration_at(Some(repeated), original, Some(one()), 1, true, now);
         advance_decorations(std::iter::once(&mut reversed), 32.0, now);
         assert_eq!(reversed.presented, before);
     }
@@ -844,9 +896,9 @@ mod tests {
     fn focus_change_animates_from_the_current_presented_border() {
         let original = rect(20.0, 20.0, 300.0, 500.0);
         let next = rect(340.0, 20.0, 300.0, 500.0);
-        let current = retarget_decoration(None, original, 1, true);
+        let current = retarget_decoration(None, original, Some(one()), 1, true);
 
-        let retargeted = retarget_decoration(Some(current), next, 2, true);
+        let retargeted = retarget_decoration(Some(current), next, Some(two()), 2, true);
 
         assert_eq!(retargeted.presented, original);
         assert_eq!(retargeted.target, next);
@@ -857,10 +909,10 @@ mod tests {
     fn repeated_projection_of_the_same_focus_preserves_the_running_animation() {
         let original = rect(20.0, 20.0, 300.0, 500.0);
         let next = rect(340.0, 20.0, 300.0, 500.0);
-        let current = retarget_decoration(None, original, 1, true);
-        let moving = retarget_decoration(Some(current), next, 2, true);
+        let current = retarget_decoration(None, original, Some(one()), 1, true);
+        let moving = retarget_decoration(Some(current), next, Some(two()), 2, true);
 
-        let repeated = retarget_decoration(Some(moving), next, 2, true);
+        let repeated = retarget_decoration(Some(moving), next, Some(two()), 2, true);
 
         assert_eq!(repeated.presented, original);
         assert_eq!(repeated.target, next);
@@ -871,14 +923,14 @@ mod tests {
     fn moving_focus_target_preserves_border_continuity() {
         let original = rect(700.0, 20.0, 700.0, 900.0);
         let initial_target = rect(0.0, 20.0, 700.0, 900.0);
-        let current = retarget_decoration(None, original, 1, true);
-        let mut moving = retarget_decoration(Some(current), initial_target, 2, true);
+        let current = retarget_decoration(None, original, Some(one()), 1, true);
+        let mut moving = retarget_decoration(Some(current), initial_target, Some(two()), 2, true);
 
         for step in 1..=10 {
             advance_decoration(&mut moving, 12.0, 1.0 / 60.0);
             let presented = moving.presented;
             let observed = rect(0.0, 20.0, 700.0 + f64::from(step) * 20.0, 900.0);
-            moving = retarget_decoration(Some(moving), observed, 2, true);
+            moving = retarget_decoration(Some(moving), observed, Some(two()), 2, true);
             assert_eq!(moving.presented, presented, "geometry update must not jump");
             assert_eq!(moving.target, observed);
             assert!(moving.animating);
@@ -895,9 +947,9 @@ mod tests {
     fn changing_the_same_focused_window_geometry_does_not_add_border_lag() {
         let original = rect(20.0, 20.0, 300.0, 500.0);
         let next = rect(40.0, 20.0, 280.0, 500.0);
-        let current = retarget_decoration(None, original, 1, true);
+        let current = retarget_decoration(None, original, Some(one()), 1, true);
 
-        let retargeted = retarget_decoration(Some(current), next, 1, true);
+        let retargeted = retarget_decoration(Some(current), next, Some(one()), 1, true);
 
         assert_eq!(retargeted.presented, next);
         assert!(!retargeted.animating);
@@ -907,20 +959,83 @@ mod tests {
     fn focus_change_after_overlay_suppression_snaps_instead_of_crossing_spaces() {
         let original = rect(20.0, 20.0, 300.0, 500.0);
         let next = rect(340.0, 20.0, 300.0, 500.0);
-        let current = retarget_decoration(None, original, 1, true);
+        let current = retarget_decoration(None, original, Some(one()), 1, true);
 
-        let retargeted = retarget_decoration(Some(current), next, 2, false);
+        let retargeted = retarget_decoration(Some(current), next, Some(two()), 2, false);
 
         assert_eq!(retargeted.presented, next);
         assert!(!retargeted.animating);
+    }
+
+    /// Ordering the overlay's own surface is a focus transition, not a native
+    /// rebind. A handover that only replaces the handle must not force the
+    /// surface transparent and ordered again.
+    #[test]
+    fn an_id_only_rebind_does_not_reorder_the_overlay_surface() {
+        assert!(
+            !requires_reorder(Some(one()), Some(one())),
+            "the same logical window never re-orders the surface"
+        );
+        assert!(
+            requires_reorder(Some(one()), Some(two())),
+            "a genuine focus change does re-order the surface"
+        );
+        assert!(
+            requires_reorder(Some(one()), None),
+            "losing the target withdraws the decoration"
+        );
+        assert!(
+            requires_reorder(None, Some(one())),
+            "gaining a target orders the decoration in"
+        );
+    }
+
+    /// The same logical window, the same rectangle, a new native handle: a
+    /// Space handover. The border must neither move nor restart an animation,
+    /// while the carried native metadata follows the current handle.
+    #[test]
+    fn rebinding_the_native_handle_keeps_the_border_and_refreshes_its_metadata() {
+        let original = rect(20.0, 20.0, 300.0, 500.0);
+        let current = retarget_decoration(None, original, Some(one()), 80657, true);
+
+        let rebound = retarget_decoration(Some(current), original, Some(one()), 80659, true);
+
+        assert_eq!(rebound.presented, original, "an ID-only rebind never moves");
+        assert_eq!(rebound.target, original);
+        assert!(!rebound.animating, "an ID-only rebind starts no motion");
+        assert_eq!(
+            rebound.target_id, 80659,
+            "the carried native metadata is the current handle"
+        );
+    }
+
+    /// A rebind arriving mid-transition must not cancel the running border
+    /// animation: the identity it belongs to has not changed.
+    #[test]
+    fn rebinding_mid_animation_preserves_the_running_transition() {
+        let original = rect(20.0, 20.0, 300.0, 500.0);
+        let next = rect(340.0, 20.0, 300.0, 500.0);
+        let current = retarget_decoration(None, original, Some(one()), 80657, true);
+        let mut moving = retarget_decoration(Some(current), next, Some(two()), 80657, true);
+        advance_decoration(&mut moving, 12.0, 1.0 / 60.0);
+        let presented = moving.presented;
+
+        let rebound = retarget_decoration(Some(moving), next, Some(two()), 80659, true);
+
+        assert_eq!(
+            rebound.presented, presented,
+            "the transition continues from the frame on screen"
+        );
+        assert!(rebound.animating, "the transition is still running");
+        assert_eq!(rebound.target_id, 80659);
     }
 
     #[test]
     fn border_animation_advances_position_and_size_together() {
         let original = rect(0.0, 20.0, 300.0, 500.0);
         let next = rect(100.0, 40.0, 500.0, 300.0);
-        let current = retarget_decoration(None, original, 1, true);
-        let mut retargeted = retarget_decoration(Some(current), next, 2, true);
+        let current = retarget_decoration(None, original, Some(one()), 1, true);
+        let mut retargeted = retarget_decoration(Some(current), next, Some(two()), 2, true);
 
         assert!(advance_decoration(
             &mut retargeted,
@@ -935,8 +1050,8 @@ mod tests {
     fn every_space_animation_advances_on_the_same_frame() {
         let original = rect(0.0, 20.0, 300.0, 500.0);
         let next = rect(100.0, 40.0, 500.0, 300.0);
-        let current = retarget_decoration(None, original, 1, true);
-        let moving = retarget_decoration(Some(current), next, 2, true);
+        let current = retarget_decoration(None, original, Some(one()), 1, true);
+        let moving = retarget_decoration(Some(current), next, Some(two()), 2, true);
         let now =
             moving.last_advanced_at + std::time::Duration::from_secs_f64(std::f64::consts::LN_2);
         let mut presentations = [moving.clone(), moving];
@@ -1159,6 +1274,10 @@ impl OverlayManager {
                 .focused_abs_cg
                 .map(|frame| cg_abs_to_cocoa(frame, primary_screen_height));
             let focused = focused_cocoa.zip(target.focused_window_id);
+            // Identity is deliberately not paired with the frame: a window
+            // held through a transition still has a stable identity and a
+            // border, and a rebound native handle is the same window.
+            let identity = target.focused_entity.filter(|_| focused.is_some());
 
             if let Some(overlay) = self.decoration_overlays.get_mut(&target.space_id) {
                 if overlay.display_id != screen.id || overlay.screen_frame != screen.frame {
@@ -1170,20 +1289,28 @@ impl OverlayManager {
                     overlay.screen_frame = screen.frame;
                     overlay.needs_order = true;
                 }
-                overlay.needs_order |=
-                    overlay.presentation.as_ref().map(|p| p.target_id) != focused.map(|(_, id)| id);
+                overlay.needs_order |= requires_reorder(
+                    overlay.presentation.as_ref().and_then(|p| p.identity),
+                    identity,
+                );
                 if overlay
                     .presentation
                     .as_ref()
-                    .map(|p| (p.target, p.target_id))
-                    != focused
+                    .map(|p| (p.target, p.target_id, p.identity))
+                    != focused.map(|(frame, id)| (frame, id, identity))
                 {
                     tracing::debug!(target: "spool::focus_diagnostics", space_id = target.space_id,
-                        before = ?overlay.presentation, ?focused, hidden = self.hidden,
+                        before = ?overlay.presentation, ?focused, ?identity, hidden = self.hidden,
                         "overlay_retarget");
                 }
                 overlay.presentation = focused.map(|(frame, window_id)| {
-                    retarget_decoration(overlay.presentation.take(), frame, window_id, !self.hidden)
+                    retarget_decoration(
+                        overlay.presentation.take(),
+                        frame,
+                        identity,
+                        window_id,
+                        !self.hidden,
+                    )
                 });
                 overlay.style = style;
                 continue;
@@ -1199,8 +1326,9 @@ impl OverlayManager {
             let view = DecorationView::new(self.mtm, view_frame, &empty_state);
             window.setContentView(Some(&view));
             window.setAlphaValue(0.0);
-            let presentation = focused
-                .map(|(frame, target_id)| retarget_decoration(None, frame, target_id, false));
+            let presentation = focused.map(|(frame, target_id)| {
+                retarget_decoration(None, frame, identity, target_id, false)
+            });
             self.decoration_overlays.insert(
                 target.space_id,
                 DecorationOverlay {

@@ -1,5 +1,14 @@
 # Native Tabs: 一个标签组作为一个布局窗口
 
+> **Historical record — superseded policy (2026-09-20).**
+> [ADR 0013](../adr/0013-space-handover-only-native-identity.md) now requires
+> Space handover as the only cross-surface identity evidence. Anchor identity
+> and geometric/publication replacement are removed, not retained as fallback.
+> Implementation/acceptance claims below describe earlier versions; consult the
+> current architecture and subsequent verification rather than treating them
+> as current guarantees.
+
+
 调研日期：2026-09-11。本地代码基线：`9cbf7882ba0664ff6a6ec75186611f65cfcd5bf0` 加本轮开始前已有的未提交改动。Apple 部分来自官方文档与本机 macOS 26.4 SDK。下方“结论”至“验证与后续验收”保留初始调研记录，其 detector/config 描述属于修改前状态；最新实现和实机证据以本节为准。尚未部署或重启 daemon。
 
 ## 实施与实机观测更新

@@ -32,6 +32,9 @@ fn owner(harness: &mut TestHarness, id: i32) -> (Entity, Entity) {
     (strip, window)
 }
 
+/// A retained stack height edit on a Space the user is not looking at is
+/// admitted and realized on that Space's windows without activating the Space
+/// or moving focus, and only the latest intent has a frame.
 #[test]
 fn background_stack_and_last_item_height_realize_only_latest_intent() {
     let mut harness = TestHarness::new()
@@ -43,10 +46,6 @@ fn background_stack_and_last_item_height_realize_only_latest_intent() {
         .with_workspace_window(0, 77, |_| {})
         .with_workspace_window(1, 77, |_| {});
     harness.pump_frames(20);
-    let writes = [
-        harness.mock_state.frame_write_attempts(0),
-        harness.mock_state.frame_write_attempts(1),
-    ];
     harness.mock_state.take_focus_requests();
     stack(&mut harness, 1);
     let (owner, window) = owner(&mut harness, 1);
@@ -78,24 +77,20 @@ fn background_stack_and_last_item_height_realize_only_latest_intent() {
     assert!((heights[1].requested - initial - 2.0 * step).abs() < 0.01);
     let expected = heights[1].slot;
     let latest = strip.height_state(window).unwrap().clone();
-    harness.pump_frames(20);
-    assert_eq!(
-        [
-            harness.mock_state.frame_write_attempts(0),
-            harness.mock_state.frame_write_attempts(1)
-        ],
-        writes
+    harness.pump_frames(40);
+    // Space 77 stays off screen and unactivated throughout.
+    assert!(
+        harness.mock_state.take_focus_requests().is_empty(),
+        "realizing a background layout edit must not move focus"
     );
-    assert!(harness.mock_state.take_focus_requests().is_empty());
-    assert!(harness.mock_state.native_space_intents().is_empty());
-    harness
-        .mock_state
-        .activate_workspace(TEST_DISPLAY_ID, 77, false);
-    harness.world().write_message(Event::SpaceChanged);
-    harness.pump_frames(90);
+    assert!(
+        harness.mock_state.native_space_intents().is_empty(),
+        "realizing a background layout edit must not activate a Space"
+    );
     assert_eq!(
         harness.mock_state.actual_window_frame(1).unwrap().height(),
-        expected
+        expected,
+        "the latest retained intent must reach the invisible Space's window"
     );
     let current = harness
         .world()

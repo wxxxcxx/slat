@@ -1,0 +1,193 @@
+{
+  "native": {
+    "ok": true,
+    "windows": [
+      {
+        "id": 80913,
+        "pid": 87963,
+        "owner": "Finder",
+        "name": "spool-presentation-finder-20260920",
+        "bounds_ok": true,
+        "onscreen": 1,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 8.0,
+        "y": 38.0,
+        "w": 896.0,
+        "h": 1032.0
+      },
+      {
+        "id": 80657,
+        "pid": 87963,
+        "owner": "Finder",
+        "name": "W",
+        "bounds_ok": true,
+        "onscreen": 1,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 912.0,
+        "y": 38.0,
+        "w": 1230.0,
+        "h": 1032.0
+      },
+      {
+        "id": 80659,
+        "pid": 87963,
+        "owner": "Finder",
+        "name": "W",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 658.0,
+        "y": 38.0,
+        "w": 1254.0,
+        "h": 1032.0
+      },
+      {
+        "id": 71715,
+        "pid": 87963,
+        "owner": "Finder",
+        "name": "",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1920.0,
+        "h": 30.0
+      },
+      {
+        "id": 65573,
+        "pid": 87963,
+        "owner": "Finder",
+        "name": "",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 0.0,
+        "y": 580.0,
+        "w": 64.0,
+        "h": 64.0
+      },
+      {
+        "id": 80918,
+        "pid": 87963,
+        "owner": "Finder",
+        "name": "spool-presentation-finder-20260920",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 8.0,
+        "y": 38.0,
+        "w": 896.0,
+        "h": 1032.0
+      },
+      {
+        "id": 71713,
+        "pid": 87963,
+        "owner": "Finder",
+        "name": "",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1920.0,
+        "h": 30.0
+      },
+      {
+        "id": 71714,
+        "pid": 87963,
+        "owner": "Finder",
+        "name": "",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1920.0,
+        "h": 30.0
+      },
+      {
+        "id": 71712,
+        "pid": 87963,
+        "owner": "Finder",
+        "name": "",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 0,
+        "alpha": 1.0,
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1920.0,
+        "h": 30.0
+      },
+      {
+        "id": 76826,
+        "pid": 87963,
+        "owner": "Finder",
+        "name": "",
+        "bounds_ok": true,
+        "onscreen": 0,
+        "layer": 103,
+        "alpha": 1.0,
+        "x": 332.0,
+        "y": 134.0,
+        "w": 24.0,
+        "h": 19.0
+      }
+    ]
+  },
+  "ui": {
+    "id": "f728d271-ef16-4fbc-92ab-09063e839e73",
+    "ok": true,
+    "result": {
+      "screenshotStatus": {
+        "reason": "no_screenshot_flag",
+        "state": "skipped"
+      },
+      "snapshot": {
+        "coordinateSpace": "window",
+        "id": "6BE5E7ED-0A5A-433C-A070-64DF163A3DCD",
+        "treeText": "App=com.apple.finder (pid 87963)\nWindow: \"spool-presentation-finder-20260920\", App: Finder.\n\n0 standard window spool-presentation-finder-20260920\n\t1 split group\n\t\t2 scroll area, Secondary Actions: scroll up, scroll down\n\t\t\t3 outline sidebar\n\t\t\t\t4 outline row Favorites\n\t\t\t\t\t5 cell Favorites\n\t\t\t\t\t\t6 text Favorites\n\t\t\t\t7 outline row Desktop\n\t\t\t\t\t8 cell Desktop, Secondary Actions: open\n\t\t\t\t\t\t9 text Desktop\n\t\t\t\t\t\t10 image move\n\t\t\t\t11 outline row Documents\n\t\t\t\t\t12 cell Documents, Secondary Actions: open\n\t\t\t\t\t\t13 text Documents\n\t\t\t\t\t\t14 image move\n\t\t\t\t15 outline row Downloads\n\t\t\t\t\t16 cell Downloads, Secondary Actions: open\n\t\t\t\t\t\t17 text Downloads\n\t\t\t\t\t\t18 image move\n\t\t\t\t19 outline row Pictures\n\t\t\t\t\t20 cell Pictures, Secondary Actions: open\n\t\t\t\t\t\t21 text Pictures\n\t\t\t\t\t\t22 image move\n\t\t\t\t23 outline row Music\n\t\t\t\t\t24 cell Music, Secondary Actions: open\n\t\t\t\t\t\t25 text Music\n\t\t\t\t\t\t26 image move\n\t\t\t\t27 outline row Movies\n\t\t\t\t\t28 cell Movies, Secondary Actions: open\n\t\t\t\t\t\t29 text Movies\n\t\t\t\t\t\t30 image move\n\t\t\t\t31 outline row Workspace\n\t\t\t\t\t32 cell Workspace, Secondary Actions: open\n\t\t\t\t\t\t33 text Workspace\n\t\t\t\t\t\t34 image move\n\t\t\t\t35 outline row Applications\n\t\t\t\t\t36 cell Applications, Secondary Actions: open\n\t\t\t\t\t\t37 text Applications\n\t\t\t\t\t\t38 image\n\t\t\t\t39 outline row Locations\n\t\t\t\t\t40 cell Locations\n\t\t\t\t\t\t41 text Locations\n\t\t\t\t42 outline row iCloud\u00a0Drive\n\t\t\t\t\t43 cell iCloud\u00a0Drive, Secondary Actions: open\n\t\t\t\t\t\t44 text iCloud\u00a0Drive\n\t\t\t\t\t\t45 image iCloud\n\t\t\t\t46 outline row W\n\t\t\t\t\t47 cell W, Secondary Actions: open\n\t\t\t\t\t\t48 text W\n\t\t\t\t\t\t49 image home\n\t\t\t\t50 outline row Orca\n\t\t\t\t\t51 cell Orca, Secondary Actions: open\n\t\t\t\t\t\t52 text Orca\n\t\t\t\t\t\t53 image Macbook\n\t\t\t\t54 outline row AirDrop\n\t\t\t\t\t55 cell AirDrop, Secondary Actions: open\n\t\t\t\t\t\t56 text AirDrop\n\t\t\t\t\t\t57 image\n\t\t\t\t58 outline row ABYSS\n\t\t\t\t\t59 cell ABYSS, Secondary Actions: open\n\t\t\t\t\t\t60 text ABYSS\n\t\t\t\t\t\t61 image\n\t\t\t\t\t\t62 button Eject, Description: eject\n\t\t\t\t63 outline row Network\n\t\t\t\t\t64 cell Network, Secondary Actions: open\n\t\t\t\t\t\t65 text Network\n\t\t\t\t\t\t66 image\n\t\t\t\t67 outline row Trash\n\t\t\t\t\t68 cell Trash, Secondary Actions: open\n\t\t\t\t\t\t69 text Trash\n\t\t\t\t\t\t70 image trash\n\t\t\t\t71 outline row Tags\n\t\t\t\t\t72 cell Tags\n\t\t\t\t\t\t73 text Tags\n\t\t\t\t74 outline row \u7ea2\u8272\n\t\t\t\t\t75 cell \u7ea2\u8272, Secondary Actions: open\n\t\t\t\t\t\t76 text \u7ea2\u8272\n\t\t\t\t\t\t77 image\n\t\t\t\t78 outline row \u6a59\u8272\n\t\t\t\t\t79 cell \u6a59\u8272, Secondary Actions: open\n\t\t\t\t\t\t80 text \u6a59\u8272\n\t\t\t\t\t\t81 image\n\t\t82 splitter, Value: 164\n\t\t83 split group\n\t\t\t84 scroll area, Secondary Actions: scroll up, scroll down\n\t\t\t\t85 outline list view\n\t\t\t\t\t86 outline row Name Date Modified Size Kind\n\t\t\t\t\t\t87 cell Name Date Modified Size Kind\n\t\t\t\t\t\t\t88 text Name\n\t\t\t\t\t\t\t89 image go up\n\t\t\t\t\t\t\t90 text Date Modified\n\t\t\t\t\t\t\t91 text Size\n\t\t\t\t\t\t\t92 text Kind\n\t\t\t93 text 0 items, 32.12 GB available\n\t\t\t94 list path\n\t\t\t\t95 text Macintosh HD, Secondary Actions: open\n\t\t\t\t96 text private, Secondary Actions: open\n\t\t\t\t97 text tmp, Secondary Actions: open\n\t\t\t\t98 text spool-presentation-finder-20260920, Secondary Actions: open\n\t99 toolbar\n\t\t100 container, Secondary Actions: name: move next\n target:0x0\n selector:(null), name: remove from toolbar\n target:0x0\n selector:(null)\n\t\t\t101 container Back/Forward\n\t\t\t\t102 button (disabled) back\n\t\t\t\t103 button (disabled) forward\n\t\t104 container, Secondary Actions: name: move previous\n target:0x0\n selector:(null), name: move next\n target:0x0\n selector:(null), name: remove from toolbar\n target:0x0\n selector:(null)\n\t\t\t105 radio group\n\t\t\t\t106 radio button icon view, Value: 0\n\t\t\t\t107 radio button list view, Value: 1\n\t\t\t\t108 radio button column view, Value: 0\n\t\t\t\t109 radio button gallery view, Value: 0\n\t\t110 menu button Group, Secondary Actions: name: move previous\n target:0x0\n selector:(null), name: move next\n target:0x0\n selector:(null), name: remove from toolbar\n target:0x0\n selector:(null)\n\t\t111 button (disabled) Share, Secondary Actions: name: move previous\n target:0x0\n selector:(null), name: move next\n target:0x0\n selector:(null), name: remove from toolbar\n target:0x0\n selector:(null)\n\t\t112 button (disabled) Edit Tags, Secondary Actions: name: move previous\n target:0x0\n selector:(null), name: move next\n target:0x0\n selector:(null), name: remove from toolbar\n target:0x0\n selector:(null)\n\t\t113 menu button Action, Secondary Actions: name: move previous\n target:0x0\n selector:(null), name: move next\n target:0x0\n selector:(null), name: remove from toolbar\n target:0x0\n selector:(null)\n\t\t114 container, Secondary Actions: name: move previous\n target:0x0\n selector:(null), name: remove from toolbar\n target:0x0\n selector:(null)\n\t\t\t115 button Search\n\t116 tab group tab bar, Description: Tab bar, 2 tabs.\n\t\t117 tab spool-presentation-finder-20260920, Value: 1\n\t\t118 tab spool-presentation-finder-20260920, Value: 0\n\t\t119 button new tab\n\t120 close button\n\t121 full screen button, Secondary Actions: zoom the window\n\t122 minimize button\n\t123 text spool-presentation-finder-20260920\n\nThe focused UI element is 85 outline list view.",
+        "app": {
+          "pid": 87963,
+          "bundleId": "com.apple.finder",
+          "name": "Finder"
+        },
+        "elementCount": 124,
+        "focusedElementId": 85,
+        "truncation": {
+          "truncated": false,
+          "maxNodes": 1200,
+          "maxDepth": 64,
+          "maxDepthReached": false
+        },
+        "window": {
+          "y": 38,
+          "title": "spool-presentation-finder-20260920",
+          "id": 80913,
+          "isOffscreen": false,
+          "height": 1032,
+          "isMinimized": false,
+          "screenIndex": 0,
+          "platform": {
+            "layer": 0
+          },
+          "x": 8,
+          "width": 896
+        }
+      },
+      "screenshot": null
+    },
+    "_meta": {
+      "runtimeId": "58dab336-7cc9-42d6-8461-b814d86dd260"
+    }
+  }
+}

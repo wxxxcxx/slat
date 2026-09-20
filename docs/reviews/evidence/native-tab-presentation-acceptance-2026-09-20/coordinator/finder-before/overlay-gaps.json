@@ -1,0 +1,40 @@
+{
+  "overlay_gaps": [
+    {
+      "old": 80913,
+      "new": 80918,
+      "gap_ms": 78.726,
+      "same_rect": true
+    },
+    {
+      "old": 80918,
+      "new": 80913,
+      "gap_ms": 57.04,
+      "same_rect": true
+    },
+    {
+      "old": 80913,
+      "new": 80918,
+      "gap_ms": 74.37,
+      "same_rect": true
+    },
+    {
+      "old": 80918,
+      "new": 80913,
+      "gap_ms": 60.609,
+      "same_rect": true
+    },
+    {
+      "old": 80913,
+      "new": 80918,
+      "gap_ms": 69.116,
+      "same_rect": true
+    }
+  ],
+  "window_ids": [
+    80913,
+    80918
+  ],
+  "lo": 1789891134.2903948,
+  "hi": 1789891143.172676
+}

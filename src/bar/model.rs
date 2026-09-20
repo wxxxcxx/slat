@@ -1,7 +1,28 @@
 use std::collections::HashMap;
 
+use bevy::ecs::entity::Entity;
 use spool_shared_types::state::{QueryState, SpaceKind};
 use spool_shared_types::windowset::{ColumnKind, WindowSet};
+
+use crate::platform::WinID;
+
+/// A Bar window's presentation identity: which window an icon stands for.
+///
+/// Separate from the native id the icon's commands target. A Space handover
+/// rebinds a window's native surface without the window becoming a different
+/// window, so identity is never the native id and is never derived from one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PresentationKey {
+    /// A window the ECS tracks, identified by its full entity: index and
+    /// generation, so a reused index is a different window and never inherits
+    /// the dead one's icon.
+    Tracked(Entity),
+    /// A row the state document supplied, which carries only a native id. The
+    /// runtime projection replaces every such row with `Tracked`; this variant
+    /// exists so the document-only snapshot can be built at all, and is what
+    /// test fixtures use.
+    SnapshotNative(WinID),
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BarSnapshot {
@@ -51,6 +72,16 @@ pub struct BarColumn {
 }
 
 impl BarColumn {
+    /// The window this column presents as its anchor: the selected one, or the
+    /// first. A column's identity across frames is this window's identity, not
+    /// the native id it happens to bind to.
+    #[must_use]
+    pub fn anchor(&self) -> Option<&BarWindow> {
+        self.windows
+            .get(self.selected)
+            .or_else(|| self.windows.first())
+    }
+
     #[must_use]
     pub fn anchor_window_id(&self) -> Option<i32> {
         self.windows
@@ -62,12 +93,23 @@ impl BarColumn {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BarWindow {
+    /// Stable presentation identity. Distinct from `id`, which is the native
+    /// target a command currently resolves to and changes on a handover.
+    pub key: PresentationKey,
+    /// The native id commands and native writes target right now.
     pub id: i32,
     pub bundle_id: String,
     pub app_name: String,
     pub title: String,
     pub focused: bool,
     pub visible: bool,
+    /// Whether native operations may address this window right now.
+    ///
+    /// Distinct from `visible`: a window in an inactive Space is drawn and
+    /// meaningful to click, while one whose native surface is unresolved — a
+    /// Space handover's pending target — is still painted where it is, but must
+    /// not be commanded, because the only id available for it is stale.
+    pub native_operable: bool,
 }
 
 impl BarSnapshot {
@@ -130,12 +172,14 @@ impl BarSnapshot {
 impl From<&spool_shared_types::windowset::WindowRec> for BarWindow {
     fn from(window: &spool_shared_types::windowset::WindowRec) -> Self {
         Self {
+            key: PresentationKey::SnapshotNative(window.id),
             id: window.id,
             bundle_id: window.bundle_id.clone(),
             app_name: window.app_name.clone(),
             title: window.title.clone(),
             focused: window.focused,
             visible: window.visible,
+            native_operable: true,
         }
     }
 }

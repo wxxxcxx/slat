@@ -44,10 +44,8 @@ pub(crate) struct MockWindowData {
     pub(crate) ordered_out: bool,
     pub(crate) published: bool,
     pub(crate) represented_window_id: Option<WinID>,
-    /// The identity of the retained chrome object, when a test models an
-    /// application that publishes one (`AXTabGroup`).
-    pub(crate) retained_identity: Option<crate::platform::WindowIncarnation>,
     pub(crate) role: String,
+    pub(crate) role_error: Option<i32>,
     pub(crate) subrole: String,
     pub(crate) is_full_screen: bool,
     pub(crate) resizable: bool,
@@ -80,8 +78,8 @@ impl Default for MockWindowData {
             ordered_out: false,
             published: true,
             represented_window_id: None,
-            retained_identity: None,
             role: "AXWindow".to_string(),
+            role_error: None,
             subrole: "AXStandardWindow".to_string(),
             is_full_screen: false,
             resizable: true,
@@ -1182,23 +1180,14 @@ impl MockState {
         });
         mw.expect_incarnation().return_const(incarnation);
         let s = self.clone();
-        mw.expect_retained_identity().returning(move || {
+        mw.expect_is_presenting().returning(move || {
             s.inner
                 .force_read()
                 .windows
                 .get(&id)
-                .and_then(|window| window.retained_identity)
-        });
-        let s = self.clone();
-        mw.expect_represented_window_id().returning(move || {
-            s.inner
-                .force_read()
-                .windows
-                .get(&id)
-                .map(|window| window.represented_window_id.unwrap_or(id))
+                .map(|window| window.represented_window_id.unwrap_or(id) == id)
                 .ok_or(Error::InvalidWindow)
         });
-
         let s = self.clone();
         mw.expect_is_resizable().returning(move || {
             s.inner
@@ -1382,6 +1371,15 @@ impl MockState {
         let s = self.clone();
         mw.expect_role().returning(move || {
             let inner = s.inner.force_read();
+            if let Some(code) = inner
+                .windows
+                .get(&id)
+                .or_else(|| inner.withdrawn_surfaces.get(&id))
+                .filter(|window| window.incarnation == incarnation)
+                .and_then(|window| window.role_error)
+            {
+                return Err(Error::macos("AXRole", code));
+            }
             if let Some(window) = inner.windows.get(&id) {
                 Ok(window.role.clone())
             } else if inner.stale_window_ids.contains_key(&id)

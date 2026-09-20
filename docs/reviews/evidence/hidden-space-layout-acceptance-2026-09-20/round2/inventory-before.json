@@ -1,0 +1,68 @@
+{
+ "windows": [
+  [
+   46791,
+   91292,
+   "com.google.Chrome",
+   1
+  ],
+  [
+   60889,
+   824,
+   "com.microsoft.VSCode",
+   1
+  ],
+  [
+   70657,
+   88508,
+   "com.stablyai.orca",
+   {
+    "status": "not_recorded"
+   }
+  ],
+  [
+   70683,
+   97358,
+   "com.apple.systempreferences",
+   1
+  ],
+  [
+   74441,
+   22997,
+   "com.mitchellh.ghostty",
+   1
+  ],
+  [
+   76818,
+   820,
+   "com.mitchellh.ghostty",
+   1
+  ],
+  [
+   76954,
+   22997,
+   "com.mitchellh.ghostty",
+   {
+    "status": "not_recorded"
+   }
+  ]
+ ],
+ "spaces": [
+  [
+   1,
+   "user",
+   true
+  ],
+  [
+   736,
+   "fullscreen",
+   false
+  ],
+  [
+   885,
+   "fullscreen",
+   false
+  ]
+ ],
+ "owned_ghostty_pids": []
+}

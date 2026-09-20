@@ -1,0 +1,44 @@
+{
+  "run": "close-tab-switch-close-1.jsonl",
+  "action_interval": [
+    1789866252.89279,
+    1789866253.063633
+  ],
+  "observation_end_s": 1789866259.966963,
+  "definitive_events": [
+    {
+      "event": "windowclosed",
+      "t": 1789866253.302436
+    },
+    {
+      "event": "audit_missing",
+      "t": 1789866253.319193
+    }
+  ],
+  "supporting_events": [
+    {
+      "event": "space_destroyed",
+      "t": 1789866253.302497
+    }
+  ],
+  "events_outside_observation": [
+    {
+      "event": "space_destroyed",
+      "t": 1789866245.2333
+    },
+    {
+      "event": "rebound",
+      "t": 1789866246.508149
+    },
+    {
+      "event": "space_destroyed",
+      "t": 1789866247.74659
+    },
+    {
+      "event": "rebound",
+      "t": 1789866249.002747
+    }
+  ],
+  "first_definitive_after_action_s": 0.40964603424072266,
+  "spool_reaction_bound_s": 0.37334394454956055
+}

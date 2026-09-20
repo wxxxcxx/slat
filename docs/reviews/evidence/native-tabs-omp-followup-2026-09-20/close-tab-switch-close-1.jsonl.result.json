@@ -1,0 +1,19 @@
+{
+  "label": "tab-switch-close#1",
+  "pid": 13462,
+  "wid": 76256,
+  "action_interval": [
+    1789866252.89279,
+    1789866253.063633
+  ],
+  "dispatch_ok": true,
+  "samples": 46,
+  "pre_action_samples": 6,
+  "post_action_samples": 40,
+  "unreadable_samples": 0,
+  "first_absent_t": 1789866253.55019,
+  "observed_absence_upper_bound_s": 0.7829990386962891,
+  "sustained_row_absence": true,
+  "column_removal_observed": true,
+  "native_effect_seen": true
+}

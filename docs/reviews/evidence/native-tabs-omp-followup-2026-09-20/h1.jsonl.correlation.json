@@ -1,0 +1,14 @@
+{
+  "run": "h1.jsonl",
+  "action_interval": [
+    1789865893.785763,
+    1789865893.973793
+  ],
+  "observed_absence_upper_bound_s": 0.6450891494750977,
+  "sustained_row_absence": true,
+  "column_removal_t": 1789865894.268058,
+  "definitive_events": [],
+  "supporting_events": [],
+  "first_definitive_after_action_s": null,
+  "sampler_vs_definitive_s": null
+}

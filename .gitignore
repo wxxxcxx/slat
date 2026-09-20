@@ -18,3 +18,17 @@ flamegraph.svg
 
 # APM dependencies
 apm_modules/
+
+# Review evidence: keep the small structured records (json/txt/md/py/c/sh),
+# drop screen recordings, bulk sample streams and daemon logs. A live daemon
+# appends to those while a review runs, and 173 MB of captures per review does
+# not belong in history. Regenerate by re-running the review's own scripts.
+docs/reviews/evidence/**/*.mov
+docs/reviews/evidence/**/*.png
+docs/reviews/evidence/**/*.gz
+docs/reviews/evidence/**/*.jsonl
+docs/reviews/evidence/**/*.log
+docs/reviews/evidence/**/axwinid
+docs/reviews/evidence/**/hiddenwid
+docs/reviews/evidence/**/axclosewid
+docs/reviews/evidence/**/hiddenobs

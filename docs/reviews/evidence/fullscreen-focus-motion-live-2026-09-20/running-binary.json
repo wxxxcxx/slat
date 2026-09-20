@@ -1,0 +1,9 @@
+{
+ "pid": "15384",
+ "mapped_path": "/Users/W/.orca/workspaces/spool/cowfish/target/debug/spool",
+ "mapped_inode": 99891156,
+ "disk_inode": 99891156,
+ "disk_sha256": "b47a1e6a27179ff75bbf8abf37bcfbae52920a33db352d2e18530344c48b216d",
+ "running_matches_disk": true,
+ "running_sha256": "b47a1e6a27179ff75bbf8abf37bcfbae52920a33db352d2e18530344c48b216d"
+}

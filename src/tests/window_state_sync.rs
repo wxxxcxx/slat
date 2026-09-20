@@ -1333,7 +1333,7 @@ fn tiled_resize_burst_defers_neighbour_reflow_until_geometry_settles() {
         );
     }
 
-    harness.pump_frames(2);
+    harness.pump_frames(3);
 
     assert_eq!(
         harness
@@ -1402,7 +1402,7 @@ fn interleaved_move_and_resize_notifications_commit_one_final_geometry() {
         "move and resize callbacks from one drag must not produce separate reflows"
     );
 
-    harness.pump_frames(2);
+    harness.pump_frames(3);
     assert_eq!(harness.mock_state.actual_window_frame(0), Some(final_frame));
     assert_eq!(
         harness
@@ -1526,7 +1526,7 @@ fn top_edge_resize_defers_stacked_neighbour_height_until_settle() {
         "the window above must not resize while the shared edge is still moving"
     );
 
-    harness.pump_frames(2);
+    harness.pump_frames(3);
 
     assert_eq!(
         harness
@@ -1589,7 +1589,7 @@ fn sustained_resize_burst_is_not_overwritten_by_the_reconciliation_heartbeat() {
         );
     }
 
-    harness.pump_frames(2);
+    harness.pump_frames(3);
     assert_eq!(
         harness
             .mock_state
@@ -1969,7 +1969,7 @@ fn configured_mouse_resize_updates_the_dragged_window_live_but_defers_its_neighb
         "the window under the pointer must still track the gesture immediately"
     );
 
-    harness.pump_frames(2);
+    harness.pump_frames(3);
     assert_eq!(
         harness
             .mock_state
@@ -3560,7 +3560,9 @@ fn suspended_animation_commit_recovers_through_bounded_reconciliation() {
     let target = original + IVec2::new(240, 0);
     harness.mock_state.reject_frame_writes(0, true);
     set_column_width_intent(&mut harness, entity, target.x);
-    harness.pump_frames(1);
+    // A freshly created transition samples zero on its birth tick, so the first
+    // commit attempt — the one that must fail and suspend — happens on the next.
+    harness.pump_frames(2);
 
     assert!(
         harness

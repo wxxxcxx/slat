@@ -1,0 +1,27 @@
+{
+  "run": "close-tab-switch-1.jsonl.gz",
+  "action_interval": [
+    1789866206.765944,
+    1789866206.909132
+  ],
+  "observation_end_s": 1789866213.7685518,
+  "definitive_events": [
+    {
+      "event": "invalid_root",
+      "t": 1789866207.510948
+    }
+  ],
+  "supporting_events": [],
+  "events_outside_observation": [
+    {
+      "event": "rebound",
+      "t": 1789866200.37739
+    },
+    {
+      "event": "rebound",
+      "t": 1789866203.005767
+    }
+  ],
+  "first_definitive_after_action_s": 0.7450039386749268,
+  "spool_reaction_bound_s": 0.34206199645996094
+}

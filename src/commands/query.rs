@@ -852,6 +852,12 @@ fn raw_state_event(event: &Event) -> Option<StateEvent> {
         | Event::ScriptState { .. }
         | Event::LayoutSpaceRequested { .. }
         | Event::CheckedActionRequested { .. }
+        // Reconciliation detail: a script sees one window, never the surfaces
+        // an application shows it through, and raw halves of a Space handover
+        // are intake evidence rather than something that happened to a window.
+        | Event::SpaceHandover { .. }
+        | Event::SpaceHandoverHalf { .. }
+        | Event::SpaceTransitionObserved { .. }
         | Event::Inspect { .. } => return None,
     })
 }

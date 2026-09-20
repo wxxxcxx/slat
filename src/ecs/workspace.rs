@@ -26,8 +26,8 @@ use crate::ecs::topology::WindowMemberships;
 use crate::ecs::{
     ActiveWorkspaceMarker, DockPosition, EnsureVisibleMarker, Floating, FullscreenDefaultsDeferred,
     Initializing, NativeFullscreenMarker, PreviousTiledStrip, RefreshWindowSizes, RepositionMarker,
-    ReshuffleAroundMarker, ResizeMarker, SpawnCommandsExt, VerifyWindowPosition, WindowFrameMotion,
-    WindowVisibility,
+    ReshuffleAroundMarker, ResizeMarker, SpawnCommandsExt, VerifyWindowPosition,
+    WindowDefaultsApplied, WindowDefaultsPending, WindowFrameMotion, WindowVisibility,
 };
 use crate::errors::Result;
 use crate::events::Event;
@@ -673,11 +673,25 @@ fn remove_windows_from_strips(entities: &[Entity], workspaces: &mut DestructionW
     }
 }
 
-fn move_fullscreen_window(
+/// Returns a window that left native fullscreen to ordinary new-window admission
+/// on its surviving Space.
+///
+/// The entity and its native lifetime are unchanged, so no birth or destruction
+/// is synthesized. Only the admission transaction is re-armed: re-running
+/// `apply_window_defaults` and `apply_window_positions` on the *existing* entity
+/// makes rules, frame readback and insertion ordinary again. The pre-fullscreen
+/// column width and stack placement are deliberately forgotten rather than
+/// restored, and the saved strip index is never reused — inserting there first
+/// would bypass ordinary placement.
+///
+/// Membership stays owned by the placement pipeline: if the destination is not
+/// a unique non-fullscreen Space yet, or a read is transiently unavailable, the
+/// entity simply stays pending and admission completes on a later observation.
+fn readmit_fullscreen_window(
     source: &PendingWorkspaceSnapshot,
     entity: Entity,
-    target: SurvivingWorkspace,
     workspaces: &mut DestructionWorkspaces,
+    commands: &mut Commands,
 ) -> bool {
     if !workspaces
         .get(source.entity)
@@ -686,17 +700,15 @@ fn move_fullscreen_window(
         return false;
     }
     remove_windows_from_strips(&[entity], workspaces);
-    let Ok((mut target_strip, ..)) = workspaces.get_mut(target.entity) else {
-        return false;
-    };
-    if let Some(index) = source
-        .fullscreen
-        .as_ref()
-        .and_then(|marker| (marker.workspace_id == target.workspace_id).then_some(marker.index))
-    {
-        target_strip.insert_at(index, entity);
-    } else {
-        target_strip.append(entity);
+    if let Ok(mut entity_commands) = commands.get_entity(entity) {
+        entity_commands
+            .try_insert(WindowDefaultsPending)
+            .try_remove::<(
+                WindowSpaceReassignmentPending,
+                FullscreenDefaultsDeferred,
+                WindowDefaultsApplied,
+                PreviousTiledStrip,
+            )>();
     }
     true
 }
@@ -814,7 +826,7 @@ fn rehome_pending_workspace(
                 .position(|entity| entity == fullscreen_window)
         {
             let entity = entities.remove(index);
-            if move_fullscreen_window(source, entity, target, workspaces) {
+            if readmit_fullscreen_window(source, entity, workspaces, commands) {
                 finish_rehomed_windows(&[entity], commands);
             }
         }
@@ -1146,6 +1158,7 @@ fn restore_focus_on_space_activation(
     trigger: On<Add, ActiveWorkspaceMarker>,
     workspaces: Query<&LayoutStrip>,
     windows: Windows,
+    applications: Query<(Entity, &Application)>,
     window_manager: Res<WindowManager>,
     focus: Res<FocusCoordinator>,
     mut commands: Commands,
@@ -1176,6 +1189,38 @@ fn restore_focus_on_space_activation(
         return;
     }
 
+    // A native Space transition can land here before the WindowFocused
+    // observation for the newly active window has been folded into the
+    // coordinator. The remembered per-Space focus is then stale — after a
+    // fullscreen exit it still names the source Space's old window — and
+    // requesting it would take focus away from the window macOS has already
+    // focused. Native focus is authoritative, so it decides:
+    //
+    // * already a member of this Space -> continuity is satisfied
+    // * definitively elsewhere -> the remembered focus is a legitimate fallback
+    // * unreadable -> unknown is not evidence; restoring history here could
+    //   steal focus during an ordinary AX transition failure, so we decline
+    //
+    // This reads native state; it never fabricates a confirmation.
+    match native_focus_outcome(&applications, &windows, workspace_window_ids.as_deref()) {
+        NativeFocus::Member(window) => {
+            debug!(
+                workspace_id,
+                window_id = window.id(),
+                "native focus already names this Space's window; not restoring remembered focus"
+            );
+            return;
+        }
+        NativeFocus::Elsewhere => {}
+        NativeFocus::Unknown => {
+            debug!(
+                workspace_id,
+                "native focus is unknown; declining to restore remembered focus"
+            );
+            return;
+        }
+    }
+
     if let Some(entity) = focus.restoration_entity(workspace_id, eligible) {
         debug!(
             workspace_id,
@@ -1183,5 +1228,78 @@ fn restore_focus_on_space_activation(
             "restoring the Space's previous focus"
         );
         commands.restore_focus_entity(entity, true);
+    }
+}
+
+/// What real native focus says about the Space being activated.
+///
+/// `Unknown` is deliberately distinct from "focused elsewhere": an unreadable
+/// AX read is not positive evidence that focus left this Space, and treating it
+/// as such would let remembered history override a real native focus.
+enum NativeFocus<'a> {
+    /// Focus is a tracked, visible native member of the activating Space.
+    Member(&'a Window),
+    /// Focus was read successfully but belongs to another Space.
+    Elsewhere,
+    /// Focus could not be read, or names something Spool cannot attribute.
+    Unknown,
+}
+
+/// Reads the frontmost application's focused window from native state and
+/// classifies it against `workspace_id`.
+///
+/// The **native membership fact is classified first**: a successful membership
+/// read that lists the focused window proves it belongs to this Space, whatever
+/// Spool's own tracking or admission happens to say yet. Layout/strip
+/// containment must not be used here, because during a Space transition the
+/// window has not been admitted into the activating Space's strip yet, and a
+/// projected containment test would report a false negative and let the stale
+/// remembered focus win.
+///
+/// Nothing about this fabricates a confirmation: it reports only what native
+/// focus and native membership already say.
+fn native_focus_outcome<'a>(
+    applications: &'a Query<(Entity, &Application)>,
+    windows: &'a Windows,
+    workspace_window_ids: Option<&[WinID]>,
+) -> NativeFocus<'a> {
+    let Some((frontmost_entity, focused_window_id)) = applications
+        .iter()
+        .find(|(_, app)| app.is_frontmost())
+        .and_then(|(entity, app)| app.focused_window_id().ok().map(|id| (entity, id)))
+    else {
+        return NativeFocus::Unknown;
+    };
+    // A failed membership read is unknown, never evidence that focus left this
+    // Space: treating it as `Elsewhere` would let remembered history override a
+    // real native focus whenever the membership query is transiently failing.
+
+    let Some(members) = workspace_window_ids else {
+        return NativeFocus::Unknown;
+    };
+    if !members.contains(&focused_window_id) {
+        // The read succeeded and positively says the window is not here.
+        return NativeFocus::Elsewhere;
+    }
+    // The window is a native member of this Space. Resolve it to a tracked
+    // entity only when it is genuinely the queried frontmost application's own
+    // window; an untracked, unavailable or foreign-application window is not
+    // proof of anything, so it stays unknown and restoration is declined.
+    let Some((window, entity)) = windows.find(focused_window_id) else {
+        return NativeFocus::Unknown;
+    };
+    let Some((_, _, parent)) = windows.get_parent(entity) else {
+        return NativeFocus::Unknown;
+    };
+    if parent != frontmost_entity {
+        return NativeFocus::Unknown;
+    }
+    let Some((_, _, state)) = windows.get_tracked(entity) else {
+        return NativeFocus::Unknown;
+    };
+    if state.is_visible() {
+        NativeFocus::Member(window)
+    } else {
+        NativeFocus::Unknown
     }
 }

@@ -1,0 +1,9 @@
+{
+  "first_close_native_verified": true,
+  "last_close_native_verified": true,
+  "handover_rebinds": 1,
+  "first_close_bar_insert_delete_frames": 0,
+  "first_close_bar_frames": 1,
+  "last_close_animates_removal": true,
+  "last_close_settles": true
+}

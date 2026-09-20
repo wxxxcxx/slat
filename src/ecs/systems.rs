@@ -1241,6 +1241,19 @@ mod discovery_lifecycle_tests {
     }
 }
 
+/// Suspended windows and the presentation evidence their hold carries.
+type RetainedFrames<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Window,
+        &'static ChildOf,
+        &'static WindowUnavailable,
+        Option<&'static WindowVisibility>,
+        Has<Floating>,
+    ),
+>;
+
 #[derive(SystemParam)]
 pub(super) struct OverlayInputs<'w, 's> {
     windows: Windows<'w, 's>,
@@ -1248,23 +1261,67 @@ pub(super) struct OverlayInputs<'w, 's> {
     applications: Query<'w, 's, &'static Application>,
     displays: Query<'w, 's, &'static Display>,
     observed_frames: Query<'w, 's, &'static ObservedWindowFrame>,
+    /// Windows whose native operations are suspended. A provisional hold keeps
+    /// the last confirmed frame as presentation evidence; a confirmed absence
+    /// has none. This query deliberately does not widen `Windows`.
+    retained_frames: RetainedFrames<'w, 's>,
     window_manager: Res<'w, WindowManager>,
     mission_control_active: Res<'w, MissionControlActive>,
     config: Res<'w, Config>,
+}
+
+/// Where a Space's overlay frame came from. Only used to make the presented
+/// decision visible in the live trace; both variants are presentable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OverlayFrameSource {
+    /// Read back from the window's own native surface.
+    Observed,
+    /// The last confirmed frame of an unresolved departure.
+    Retained,
 }
 
 fn resolve_overlay_target(
     inputs: &OverlayInputs,
     active_strip: &LayoutStrip,
     entity: Entity,
-) -> crate::errors::Result<Option<(NSRect, Entity)>> {
-    let Some((window, _, state)) = inputs.windows.get_tracked(entity) else {
+) -> crate::errors::Result<Option<(NSRect, Entity, OverlayFrameSource)>> {
+    let (window, floating, eligible, frame, source) = if let Some((window, _, state)) =
+        inputs.windows.get_tracked(entity)
+    {
+        let Some(frame) = confirmed_overlay_frame(inputs.observed_frames.get(entity).ok()) else {
+            return Ok(None);
+        };
+        (
+            window,
+            state.is_floating(),
+            overlay_target_is_eligible(state.is_visible(), window.is_full_screen()),
+            frame,
+            OverlayFrameSource::Observed,
+        )
+    } else if let Ok((window, _, held, visibility, floating)) = inputs.retained_frames.get(entity) {
+        // An unresolved departure is not a blank Space. The last confirmed
+        // border stays exactly as long as the lifecycle owner's bounded hold
+        // says it may, and native operations remain prohibited either way:
+        // this branch therefore makes no AX read. A genuinely fullscreen
+        // window is excluded the way it already is for available windows, by
+        // its own minimized/hidden state and by the entry in its native Space
+        // (`native_space_has_overlay`), not by guessing from a dead root.
+        let Some(frame) = held.retained_presentation() else {
+            return Ok(None);
+        };
+        (
+            window,
+            floating,
+            overlay_target_is_eligible(
+                visibility.is_none() && !inputs.windows.is_parked(entity),
+                false,
+            ),
+            frame,
+            OverlayFrameSource::Retained,
+        )
+    } else {
         return Ok(None);
     };
-    let Some(frame) = confirmed_overlay_frame(inputs.observed_frames.get(entity).ok()) else {
-        return Ok(None);
-    };
-    let floating = state.is_floating();
     let in_active_space = if floating {
         inputs
             .window_manager
@@ -1279,7 +1336,7 @@ fn resolve_overlay_target(
         } else {
             OverlayLayoutMode::Tiled
         },
-        eligible: overlay_target_is_eligible(state.is_visible(), window.is_full_screen()),
+        eligible,
         in_active_strip: active_strip.contains(entity),
         in_active_space,
     };
@@ -1294,13 +1351,13 @@ fn resolve_overlay_target(
         NSPoint::new(f64::from(native.min.x), f64::from(native.min.y)),
         NSSize::new(f64::from(native.width()), f64::from(native.height())),
     );
-    Ok(Some((frame, entity)))
+    Ok(Some((frame, entity, source)))
 }
 
 fn resolve_space_overlay_target(
     inputs: &OverlayInputs,
     strip: &LayoutStrip,
-) -> crate::errors::Result<Option<(NSRect, Entity)>> {
+) -> crate::errors::Result<Option<(NSRect, Entity, OverlayFrameSource)>> {
     let Some(entity) = inputs.focus.space_selection(strip.id()) else {
         return Ok(None);
     };
@@ -1323,7 +1380,7 @@ mod space_selection_tests {
             .unwrap();
         resolve_space_overlay_target(&inputs, strip)
             .unwrap()
-            .map(|(_, entity)| entity)
+            .map(|(_, entity, _)| entity)
     }
 
     #[test]
@@ -1389,6 +1446,62 @@ type OverlaySpaces<'w, 's> = Query<
     Without<PendingSpaceDestruction>,
 >;
 
+/// The presentation a Space's decoration is asked to draw this frame.
+struct PresentedTarget {
+    frame: Option<NSRect>,
+    window_id: Option<WinID>,
+    entity: Option<Entity>,
+    border: Option<crate::overlay::BorderParams>,
+}
+
+/// Resolves one Space's presented decoration target, including a window whose
+/// native operations are suspended: that read deliberately goes by identity
+/// (`get_parent_any`), because a held window is absent from the availability
+/// projection. Nothing here performs a native operation; it only draws.
+fn resolve_presented_target(
+    focused: Option<(NSRect, Entity, OverlayFrameSource)>,
+    inputs: &OverlayInputs,
+    space_id: WorkspaceId,
+    border_enabled: bool,
+    window_config_cache: &mut HashMap<WorkspaceId, OverlayWindowConfigCache>,
+) -> Option<PresentedTarget> {
+    let Some((frame, entity, source)) = focused else {
+        window_config_cache.remove(&space_id);
+        if tracing::enabled!(target: "spool::presentation_diagnostics", tracing::Level::DEBUG) {
+            debug!(target: "spool::presentation_diagnostics", space_id,
+                "overlay_target_withdrawn");
+        }
+        return Some(PresentedTarget {
+            frame: None,
+            window_id: None,
+            entity: None,
+            border: None,
+        });
+    };
+    let (window, _, application) = inputs.windows.get_parent_any(entity)?;
+    let border = if border_enabled {
+        let cache = window_config_cache.entry(space_id).or_default();
+        overlay_border_params(inputs, window, application, cache)
+    } else {
+        None
+    };
+    if tracing::enabled!(target: "spool::presentation_diagnostics", tracing::Level::DEBUG) {
+        debug!(target: "spool::presentation_diagnostics", space_id,
+            window_id = window.id(), ?entity, source = ?source, frame = ?frame,
+            "overlay_target");
+    }
+    Some(PresentedTarget {
+        frame: Some(frame),
+        window_id: Some(window.id()),
+        entity: Some(entity),
+        border,
+    })
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Bevy injects independent change readers as system parameters"
+)]
 pub(super) fn update_overlays(
     spaces: OverlaySpaces,
     inputs: OverlayInputs,
@@ -1454,29 +1567,23 @@ pub(super) fn update_overlays(
                 return;
             }
         };
-
-        let (focused_abs_cg, focused_window_id, border) = if let Some((frame, entity)) = focused {
-            let Some((window, _, application)) = inputs.windows.get_parent(entity) else {
-                continue;
-            };
-            let border = if border_enabled {
-                let cache = window_config_cache.entry(strip.id()).or_default();
-                overlay_border_params(&inputs, window, application, cache)
-            } else {
-                None
-            };
-            (Some(frame), Some(window.id()), border)
-        } else {
-            window_config_cache.remove(&strip.id());
-            (None, None, None)
+        let Some(focused) = resolve_presented_target(
+            focused,
+            &inputs,
+            strip.id(),
+            border_enabled,
+            &mut window_config_cache,
+        ) else {
+            continue;
         };
 
         targets.push(SpaceOverlayTarget {
             space_id: strip.id(),
             display_id: display.id(),
-            focused_abs_cg,
-            focused_window_id,
-            border,
+            focused_abs_cg: focused.frame,
+            focused_window_id: focused.window_id,
+            focused_entity: focused.entity,
+            border: focused.border,
         });
     }
     window_config_cache.retain(|space_id, _| target_space_ids.contains(space_id));
@@ -1690,10 +1797,10 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
         // An unresolved native control target is a retention problem, not a
         // per-frame condition: name it when the commit is withheld so a
         // permanently rejected window is diagnosable instead of silently
-        // parked. Inactive native tabs resolve to their visible owner instead
-        // and stay silent here.
-        let control_target_current = match window.represented_window_id() {
-            Ok(id) => id == window.id(),
+        // parked. A surface the application is showing instead of this one is
+        // an ordinary state and stays silent here.
+        let control_target_current = match window.is_presenting() {
+            Ok(presenting) => presenting,
             Err(error) => {
                 warn!(
                     window_id = window.id(),
@@ -1793,14 +1900,23 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
         let coordinated =
             !floating && default_frame.is_none() && interactive.is_none() && transfer.is_none();
         if coordinated {
-            // Logical edits to hidden Spaces are valid; native effects wait for
-            // the owning Space to become visible, without activating it.
+            // Logical edits to hidden Spaces are valid, and so is realizing them:
+            // macOS keeps accepting frame writes on a retained AX reference while
+            // its Space is off screen. What the effect still needs is a positively
+            // known owner: the strip's own display must be connected and must be
+            // the one display whose inventory lists that Space. An incomplete
+            // inventory, a detached display, or a Space another display also
+            // claims is not ownership, so none of them authorizes a write.
+            // Ownership says nothing about which Space a display is showing, so
+            // the user's Space may stay unseen and unactivated throughout.
             if invisible
-                || !layout_strips.iter().any(|(strip, _)| {
+                || !layout_strips.iter().any(|(strip, child)| {
                     strip.contains(entity)
                         && !strip.projection_is_blocked()
                         && !participants.height_blocked(strip)
-                        && topology.visible_display_for_space(strip.id()).is_some()
+                        && displays.get(child.parent()).is_ok_and(|(display, _)| {
+                            topology.attached_display_for_space(strip.id()) == Some(display.id())
+                        })
                 })
             {
                 sync.finish_frame_attempt(entity, desired.0, false);

@@ -16,12 +16,17 @@ with effects applied when native conditions permit, without implicit focus or
 Space switching. Deferred realization retains current desired state rather than
 replaying obsolete commands.
 
-This is an architectural target, not a claim of current feature completeness.
-The first resource-CLI version's visible-only geometry/arrangement mutation gate
-is a temporary implementation limitation. Preserve current write protections
-until state admission and effects are separated. macOS still owns observed
-lifecycle, topology, membership, visibility, and physical geometry; accepted
-intent is distinct from confirmed native completion.
+This is an architectural target with one part since implemented. The normal
+frame-commit effect no longer requires its Space to be visible: it requires the
+Space to be *owned* — its strip's display connected and uniquely listing that
+Space — so a retained layout change on an unseen Space is realized on that
+Space's windows without activating it or moving focus. Unknown (unreadable
+inventory) and detached/ambiguous ownership still refuse, and the visible-only
+gates on command admission (directional and display-edge moves, native
+operations) remain a temporary implementation limitation. Preserve current write
+protections until the rest of state admission and effects are separated. macOS
+still owns observed lifecycle, topology, membership, visibility, and physical
+geometry; accepted intent is distinct from confirmed native completion.
 
 [ADR 0007](adr/0007-explicit-intent-ownership-and-realization.md) and the
 [declarative state map](wayfinding/declarative-state/map.md) define the migration.
@@ -31,23 +36,36 @@ remain separate stages. See the [implementation record](wayfinding/declarative-s
 
 ### Independent Native Window Identity
 
-New discovery produces ordinary layout windows, not application tab groups.
-`WindowApi::represented_window_id` encapsulates native chrome ownership: the
-macOS backend retains a unique direct `AXTabGroup` and reads its `AXWindow`
-owner, without enumerating or selecting tabs. Complete application inventory
-validates replacement targets. Reconciliation updates the existing entity's
-handle, preserving its layout slot and padding. Spawn-time bootstrap requires
-a unique publication transition, matching physical geometry, same user Space
-and live WindowServer ownership. Unpublished, nonpresented objects on a confirmed
-visible user Space are not new layout windows; offscreen visibility alone never
-excludes one. Ordinary geometry commits reject stale or mismatched control
-targets. An unreadable child enumeration is not evidence of another window's
-ownership: it resolves once to "no retained anchor", so a window whose
-accessibility implementation never answers `AXChildren` keeps committing
-against the element Spool already tracks instead of being parked permanently.
-Legacy tab operations described below remain for compatibility, but automatic
-tab detection no longer creates these layouts. Live evidence and remaining
-acceptance are in `research/native-tab-platform-observation-2026-09-11.md`.
+[ADR 0013](adr/0013-space-handover-only-native-identity.md) makes Space handover
+notifications the only evidence for continuity across different native surfaces.
+`ecs/handover.rs` owns intake and validation and replaces only the control handle
+on the continuing entity. It never inserts that entity into another LayoutStrip;
+column/stack identity, width intent, declared Space and original padding remain
+owned by their existing components.
+
+The platform pairs opposite Space membership notifications for different IDs
+within 50ms on the same Space. Space-change settling and same-polarity bursts
+suppress pairing. The ECS transaction additionally checks the original bound
+entity/incarnation, same application, successor inventory, live ownership and
+current Space. Pending evidence expires after two seconds without renewal.
+A 100ms intake grace holds new same-application candidates outside layout and
+WindowSpawned publication while an event may arrive. It is an admission delay,
+not continuity evidence; a candidate without a valid handover follows ordinary
+admission afterward. AX/audit-confirmed destruction uses the same bounded
+100ms grace before final disposal, because Finder teardown can precede the pair.
+The retained disposal request binds entity and incarnation, does not renew on
+retries, and cannot destroy a replacement target. An established pending edge
+may hold disposal only until its own fixed deadline. Late or missing events
+remain a real-environment risk. A complete AX omission plus an explicit
+`kAXErrorInvalidUIElement` from the retained root also confirms teardown even
+if WindowServer still caches its surface; transient AX failures do not. This
+feeds disposal, never successor selection.
+
+AX chrome is private to the platform's `is_presenting()` safety check. It may
+refuse geometry writes or raises through a stale control target, but cannot
+rebind identities. Anchor identity matching, geometry bootstrap, and poll-based
+chrome-owner rebinding have been removed. Legacy tab layout operations remain
+separate from native window discovery.
 
 Spool manages macOS windows as a **sliding strip** (inspired by Niri and PaperWM). The core design philosophy is **Data-Driven/ECS**: instead of managing windows as complex objects with internal state, we represent the "World" as a collection of simple data components (Windows, Displays, Workspaces) that are processed by systems.
 
@@ -72,7 +90,7 @@ Bevy is typically used for games, so Spool implements a custom bridge to interac
 
 1. **Render:** `layout::position_layout_windows` derives `DesiredWindowFrame` from Layout State. This is the final target and does not advance gradually.
 2. **Present:** `window_frame::animate_presented_window_frames` derives `PresentedWindowFrame` from the desired frame. Gestures and cross-Space jumps may explicitly snap this projection.
-3. **Commit:** `systems::commit_window_frame` is the normal-operation geometry writer. It sends only the presented frame through the `Window` abstraction.
+3. **Commit:** `systems::commit_window_frame` is the normal-operation geometry writer. It sends only the presented frame through the `Window` abstraction. Coordinated writes are admitted by positively known ownership of the owning Space — its strip's parent display connected and uniquely listing that Space — not by that Space being the visible one, so a hidden Space's retained layout is realized on its own windows without activating the Space or moving focus. Unknown, detached, or ambiguously owned Spaces are withheld.
 4. **Observe:** synchronous AX readback and external notifications update `ObservedWindowFrame`. Borders and public queries use this confirmed projection.
 5. **Reconcile:** `reconcile::reconcile_windows` periodically compares desired and observed frames, retries boundedly, and also repairs missed lifecycle notifications from complete AX and WindowServer inventories.
 
@@ -82,7 +100,9 @@ Column width commands and script operations share `LayoutStrip` intent edits.
 `ColumnId` survives reordering; `WidthIntent` distinguishes inherited configuration,
 absolute slot points, and viewport ratios. Commands resolve ordinals at admission,
 without activating a Space. Geometry is derived only when the owning viewport and
-trusted constraints permit it; native writes independently check current eligibility.
+trusted constraints permit it; native writes independently check current
+eligibility — known, unique, display-attached ownership of the owning Space,
+which a hidden Space satisfies.
 `Balance` copies the reference column's original width variant. Maximize stores that
 variant for restoration and validates any unstack before publishing changes.
 `Equalize` edits those same retained stack heights: the stack-height slice moved it
@@ -299,6 +319,25 @@ structured), but those facts do not. Bar may retain a tracked identity for
 restoration while AX operations are unavailable; it never invents an icon for
 an unresolved native surface. Lifecycle reconciliation decides whether a
 retained identity still occupies a tile and icon.
+
+A window whose departure is unresolved is a single lifecycle decision, not one
+per consumer. `reconcile::resolve_presentation_holds` reuses the native intake's
+100 ms window (`handover::ADMISSION_GRACE`), measured once from the first
+observed departure and never renewed, and publishes both answers the consumers
+need: whether the identity still occupies a projection slot, and whether its
+last confirmed border may still be drawn. The Bar, the tiling projection and the
+overlay border read that decision instead of classifying absence on their own.
+Only a paired Space handover — bound to that window's own incarnation — extends
+the hold; a pending intake of a successor's ID deliberately does not. Native
+operations stay prohibited for the whole hold, and a confirmed close, an expiry
+or a fullscreen native Space still removes the projection as before.
+
+Presentation identity is deliberately separate from the native handle. The Bar
+and the border key on the full tracked entity, so a handover that only replaces
+a native target cannot read as a new window: the icon and the border stay where
+they are and the carried native metadata follows the current handle. Overlay
+ordering targets the overlay's own surface and is therefore keyed on that stable
+identity too, never on the decorated window's handle.
 
 `WorkspaceSet.active` is per-display native visibility, not the global
 `ActiveWorkspaceMarker`. `DisplaySet.active` identifies the globally active
