@@ -562,11 +562,17 @@ fn native_fullscreen_transition_removes_window_from_original_strip_without_focus
                 .expect("original strip");
             assert!(original_strip.contains(fullscreen_window));
             assert!(original_strip.contains(sibling_window));
+            // Exiting fullscreen is ordinary new-window admission, so the
+            // previous pre-fullscreen slot is deliberately not restored.
             assert_eq!(
                 original_strip
                     .index_of(fullscreen_window)
-                    .expect("restored fullscreen window index"),
-                0
+                    .expect("returning fullscreen window index"),
+                original_strip
+                    .index_of(sibling_window)
+                    .expect("surviving sibling index")
+                    + 1,
+                "the returning window is placed by ordinary admission, not at its saved index"
             );
             assert!(
                 strips
@@ -3729,5 +3735,384 @@ fn targeted_window_focus_uses_window_id() {
             Event::ActionRequested {
                 action: Action::FocusWindow { window_id: 1 },
             },
+        ]);
+}
+
+/// Exiting native fullscreen must go through ordinary new-window admission:
+/// the existing entity is re-armed for the defaults/placement pipeline, so it
+/// is placed by the configured policy rather than at its saved pre-fullscreen
+/// index. The previous custom width and stack placement are deliberately
+/// forgotten, not restored.
+#[test]
+fn fullscreen_exit_uses_ordinary_admission_and_forgets_custom_placement() {
+    const FULLSCREEN_WORKSPACE_ID: WorkspaceId = TEST_WORKSPACE_ID + 100;
+
+    TestHarness::new()
+        .with_display(
+            TEST_DISPLAY_ID,
+            IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT),
+            vec![TEST_WORKSPACE_ID, FULLSCREEN_WORKSPACE_ID],
+        )
+        .with_windows(3)
+        .on_iteration(0, |world, state| {
+            for entity in world
+                .query_filtered::<Entity, With<FocusedMarker>>()
+                .iter(world)
+                .collect::<Vec<_>>()
+            {
+                world.entity_mut(entity).remove::<FocusedMarker>();
+            }
+
+            // A distinctive custom width that ordinary admission would not
+            // reproduce for this column.
+            let departing = find_window_entity(0, world);
+            for mut strip in world
+                .query::<&mut crate::ecs::layout::LayoutStrip>()
+                .iter_mut(world)
+            {
+                if strip.contains(departing)
+                    && let Some(id) = strip.column_id(departing)
+                {
+                    strip
+                        .set_width_intent(id, crate::ecs::layout::WidthIntent::Absolute(317.0))
+                        .expect("custom width on the departing member's column");
+                }
+            }
+
+            state.update_window(0, |window| {
+                window.workspace_id = FULLSCREEN_WORKSPACE_ID;
+                window.is_full_screen = true;
+            });
+            state.activate_workspace(TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID, true);
+        })
+        .on_iteration(1, |world, state| {
+            // The marker is a strip component recording where the departing
+            // member came from, never a window component.
+            let marker = world
+                .query::<(&LayoutStrip, &NativeFullscreenMarker)>()
+                .iter(world)
+                .find(|(strip, _)| strip.id() == FULLSCREEN_WORKSPACE_ID)
+                .map(|(_, marker)| marker.clone())
+                .expect("fullscreen strip carries the source marker");
+            assert_eq!(marker.workspace_id, TEST_WORKSPACE_ID);
+
+            state.update_window(0, |window| {
+                window.workspace_id = TEST_WORKSPACE_ID;
+                window.is_full_screen = false;
+            });
+            state.activate_workspace(TEST_DISPLAY_ID, TEST_WORKSPACE_ID, false);
+            state.destroy_workspace(TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID);
+            world.write_message(Event::SpaceDestroyed {
+                space_id: FULLSCREEN_WORKSPACE_ID,
+            });
+        })
+        .on_iteration(2, |world, _| {
+            let entity = find_window_entity(0, world);
+            let strip = world
+                .query::<&LayoutStrip>()
+                .iter(world)
+                .find(|strip| strip.id() == TEST_WORKSPACE_ID)
+                .expect("normal strip")
+                .clone();
+
+            assert!(strip.contains(entity), "the returning window must rejoin");
+            assert_eq!(
+                world
+                    .query::<&LayoutStrip>()
+                    .iter(world)
+                    .filter(|candidate| candidate.contains(entity))
+                    .count(),
+                1,
+                "exactly one strip may own the returning entity"
+            );
+            assert!(world.get::<Floating>(entity).is_none(), "must be tiled");
+            assert!(
+                world
+                    .get::<crate::ecs::WindowDefaultsPending>(entity)
+                    .is_none(),
+                "ordinary admission must complete for the returning entity"
+            );
+            assert!(
+                world
+                    .get::<crate::ecs::FullscreenDefaultsDeferred>(entity)
+                    .is_none(),
+                "the deferred fullscreen defaults transaction must be released"
+            );
+            assert!(
+                world.get::<NativeFullscreenMarker>(entity).is_none(),
+                "the fullscreen marker is never a window component"
+            );
+            // It left from index 0; ordinary admission must not resurrect that
+            // saved slot, which would bypass the configured placement policy.
+            assert_ne!(
+                strip.index_of(entity).expect("returned index"),
+                0,
+                "exiting fullscreen must not be re-inserted at its saved index"
+            );
+        })
+        .run(vec![
+            Event::SpaceChanged,
+            Event::SpaceChanged,
+            Event::SpaceChanged,
+        ]);
+}
+
+/// Records the entity/incarnation observed before native fullscreen so a later
+/// iteration can prove continuity without inferring it from window ids.
+#[derive(Component, Clone, Copy)]
+struct OriginalFullscreenIdentity {
+    entity: Entity,
+    incarnation: crate::platform::WindowIncarnation,
+}
+
+/// On native fullscreen-to-windowed restoration the restored window must own
+/// focus as continuity of the current focus state — not as a late focus switch
+/// attached to layout insertion completing, and not stolen by stale
+/// source-Space focus restoration.
+///
+/// The native fact (which window macOS focuses) is modelled separately from the
+/// notification that reports it, so a delayed/lost focus event cannot hide a
+/// race: the native fact is set first and the Space activation is driven on its
+/// own.
+#[test]
+fn fullscreen_restoration_keeps_focus_on_the_restored_window() {
+    const FULLSCREEN_WORKSPACE_ID: WorkspaceId = TEST_WORKSPACE_ID + 100;
+
+    TestHarness::new()
+        .with_display(
+            TEST_DISPLAY_ID,
+            IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT),
+            vec![TEST_WORKSPACE_ID, FULLSCREEN_WORKSPACE_ID],
+        )
+        .with_windows(3)
+        .with_focused_window(1)
+        .on_iteration(0, |world, state| {
+            // The Space's remembered focus is window 1, not the window about to
+            // go fullscreen (window 0).
+            let fullscreen_window = find_window_entity(0, world);
+            let incarnation = world
+                .get::<Window>(fullscreen_window)
+                .map(|window| window.incarnation())
+                .expect("fullscreen candidate");
+            world
+                .entity_mut(fullscreen_window)
+                .insert(OriginalFullscreenIdentity {
+                    entity: fullscreen_window,
+                    incarnation,
+                });
+            state.take_focus_requests();
+
+            state.update_window(0, |window| {
+                window.workspace_id = FULLSCREEN_WORKSPACE_ID;
+                window.is_full_screen = true;
+            });
+            state.activate_workspace(TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID, true);
+            state.focus_window(0);
+        })
+        .on_iteration(1, |world, state| {
+            // macOS restores the windowed surface and keeps window 0 focused.
+            // Set the native fact directly, without queueing the notification,
+            // so delivery order cannot mask the race.
+            state.update_window(0, |window| {
+                window.workspace_id = TEST_WORKSPACE_ID;
+                window.is_full_screen = false;
+            });
+            state.update_app(TEST_PROCESS_ID, |app| {
+                app.focused_window_id = Some(0);
+            });
+            state.activate_workspace(TEST_DISPLAY_ID, TEST_WORKSPACE_ID, false);
+            state.destroy_workspace(TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID);
+            world.write_message(Event::SpaceDestroyed {
+                space_id: FULLSCREEN_WORKSPACE_ID,
+            });
+        })
+        .on_iteration(2, |world, state| {
+            let identity = world
+                .query::<&OriginalFullscreenIdentity>()
+                .iter(world)
+                .next()
+                .copied()
+                .expect("recorded identity");
+            let restored = find_window_entity(0, world);
+            assert_eq!(
+                restored, identity.entity,
+                "the fullscreen window must keep its ECS entity across exit"
+            );
+            assert_eq!(
+                world
+                    .get::<Window>(restored)
+                    .map(|window| window.incarnation()),
+                Some(identity.incarnation),
+                "the fullscreen window must keep its native incarnation"
+            );
+
+            let strip = world
+                .query::<&LayoutStrip>()
+                .iter(world)
+                .find(|strip| strip.id() == TEST_WORKSPACE_ID)
+                .expect("user strip")
+                .clone();
+            assert!(
+                strip.contains(restored),
+                "the restored window must be admitted to its user Space"
+            );
+            assert_eq!(
+                world
+                    .query::<&LayoutStrip>()
+                    .iter(world)
+                    .filter(|candidate| candidate.contains(restored))
+                    .count(),
+                1,
+                "the restored window must belong to exactly one strip"
+            );
+
+            // Continuity: no focus request may target the stale remembered
+            // window for as long as the transition runs.
+            let requests = state.take_focus_requests();
+            assert!(
+                requests.iter().all(|id| *id == 0),
+                "no stale source-Space window may be focused on restore, got {requests:?}"
+            );
+            assert_focused!(world, 0);
+            let remembered = find_window_entity(1, world);
+            assert!(
+                world.get::<FocusedMarker>(remembered).is_none(),
+                "the Space's remembered window must not steal restored focus"
+            );
+        })
+        .run(vec![
+            Event::SpaceChanged,
+            Event::SpaceChanged,
+            Event::SpaceChanged,
+            Event::SpaceChanged,
+        ]);
+}
+
+/// An unreadable native focus read is *unknown*, not evidence that focus left
+/// the activating Space. Restoring remembered focus on unknown would reproduce
+/// focus theft during an ordinary AX transition failure.
+#[test]
+fn unreadable_native_focus_does_not_restore_stale_space_focus() {
+    const FULLSCREEN_WORKSPACE_ID: WorkspaceId = TEST_WORKSPACE_ID + 100;
+
+    TestHarness::new()
+        .with_display(
+            TEST_DISPLAY_ID,
+            IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT),
+            vec![TEST_WORKSPACE_ID, FULLSCREEN_WORKSPACE_ID],
+        )
+        .with_windows(3)
+        .with_focused_window(1)
+        .on_iteration(0, |_world, state| {
+            state.take_focus_requests();
+            state.update_window(0, |window| {
+                window.workspace_id = FULLSCREEN_WORKSPACE_ID;
+                window.is_full_screen = true;
+            });
+            state.activate_workspace(TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID, true);
+            state.focus_window(0);
+        })
+        .on_iteration(1, |world, state| {
+            state.update_window(0, |window| {
+                window.workspace_id = TEST_WORKSPACE_ID;
+                window.is_full_screen = false;
+            });
+            state.update_app(TEST_PROCESS_ID, |app| {
+                app.focused_window_id = Some(0);
+            });
+            state.activate_workspace(TEST_DISPLAY_ID, TEST_WORKSPACE_ID, false);
+            state.destroy_workspace(TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID);
+            world.write_message(Event::SpaceDestroyed {
+                space_id: FULLSCREEN_WORKSPACE_ID,
+            });
+            // The AX read for the frontmost app starts failing: focus is now
+            // genuinely unknown while the Space transition completes.
+            state.fail_focused_window_queries(TEST_PROCESS_ID, 200);
+        })
+        .on_iteration(2, |_world, state| {
+            let requests = state.take_focus_requests();
+            assert!(
+                requests.iter().all(|id| *id == 0),
+                "unknown native focus must not fall back to stale Space history, got {requests:?}"
+            );
+        })
+        .run(vec![
+            Event::SpaceChanged,
+            Event::SpaceChanged,
+            Event::SpaceChanged,
+            Event::SpaceChanged,
+        ]);
+}
+
+/// A failed native **membership** read is unknown, not evidence that focus left
+/// the activating Space. Classifying it as `Elsewhere` would let remembered
+/// Space history steal focus whenever the membership query is transiently
+/// failing.
+#[test]
+fn failed_membership_read_does_not_restore_stale_space_focus() {
+    const FULLSCREEN_WORKSPACE_ID: WorkspaceId = TEST_WORKSPACE_ID + 100;
+
+    TestHarness::new()
+        .with_display(
+            TEST_DISPLAY_ID,
+            IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT),
+            vec![TEST_WORKSPACE_ID, FULLSCREEN_WORKSPACE_ID],
+        )
+        .with_windows(3)
+        .with_focused_window(1)
+        .on_iteration(0, |_world, state| {
+            state.take_focus_requests();
+            state.update_window(0, |window| {
+                window.workspace_id = FULLSCREEN_WORKSPACE_ID;
+                window.is_full_screen = true;
+            });
+            state.activate_workspace(TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID, true);
+            state.focus_window(0);
+        })
+        .on_iteration(1, |world, state| {
+            state.update_window(0, |window| {
+                window.workspace_id = TEST_WORKSPACE_ID;
+                window.is_full_screen = false;
+            });
+            state.update_app(TEST_PROCESS_ID, |app| {
+                app.focused_window_id = Some(0);
+            });
+            state.activate_workspace(TEST_DISPLAY_ID, TEST_WORKSPACE_ID, false);
+            state.destroy_workspace(TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID);
+            world.write_message(Event::SpaceDestroyed {
+                space_id: FULLSCREEN_WORKSPACE_ID,
+            });
+            // Native membership for the user Space becomes unreadable, so the
+            // classifier cannot positively place the focused window.
+            state.script_workspace_membership_queries(
+                TEST_WORKSPACE_ID,
+                std::iter::repeat_n(Err(()), 400),
+            );
+        })
+        .on_iteration(2, |world, state| {
+            let requests = state.take_focus_requests();
+            assert!(
+                requests.iter().all(|id| *id == 0),
+                "a failed membership read must not request stale Space focus, got {requests:?}"
+            );
+            // The native effect can be blocked downstream by the same failing
+            // membership query, so assert on the admitted focus *intent*: that
+            // is where a stale restoration would actually steal focus.
+            let requested = world
+                .resource::<crate::ecs::focus::FocusCoordinator>()
+                .snapshot()
+                .requested_entity();
+            let remembered = find_window_entity(1, world);
+            assert_ne!(
+                requested,
+                Some(remembered),
+                "a failed membership read must not admit intent for stale Space focus"
+            );
+        })
+        .run(vec![
+            Event::SpaceChanged,
+            Event::SpaceChanged,
+            Event::SpaceChanged,
+            Event::SpaceChanged,
         ]);
 }

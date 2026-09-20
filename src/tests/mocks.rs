@@ -103,6 +103,16 @@ struct MockDisplayData {
     workspaces: Vec<WorkspaceId>,
 }
 
+/// Which native geometry entry point a recorded write used. A jump is visible
+/// either way; keeping the kind separates a whole-frame move from a
+/// size-preserving reposition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FrameWrite {
+    SetFrame(IRect),
+    Reposition(IRect),
+    ResizePreservingOrigin(IRect),
+}
+
 /// The internal state of our "Virtual macOS".
 #[allow(
     clippy::struct_excessive_bools,
@@ -177,6 +187,10 @@ struct MockStateInner {
     refused_frame_writes: HashMap<WinID, i32>,
     progressive_frame_writes: HashSet<WinID>,
     frame_write_attempts: HashMap<WinID, u32>,
+    /// Every geometry write in submission order, so a caller can prove which
+    /// physical frame was asked for first and whether intermediate frames
+    /// preceded the final target.
+    frame_write_log: Vec<(WinID, FrameWrite)>,
     position_write_attempts: HashMap<WinID, u32>,
     resize_write_attempts: HashMap<WinID, u32>,
     frame_write_readback_failures: HashMap<WinID, u32>,
@@ -279,6 +293,7 @@ impl MockState {
                 refused_frame_writes: HashMap::new(),
                 progressive_frame_writes: HashSet::new(),
                 frame_write_attempts: HashMap::new(),
+                frame_write_log: Vec::new(),
                 position_write_attempts: HashMap::new(),
                 resize_write_attempts: HashMap::new(),
                 frame_write_readback_failures: HashMap::new(),
@@ -855,6 +870,36 @@ impl MockState {
             .unwrap_or(0)
     }
 
+    /// Geometry writes for one window, so a test can assert the first write and
+    /// the frames that followed it without other fixtures' noise.
+    pub(crate) fn frame_write_series(&self, id: WinID) -> Vec<FrameWrite> {
+        self.inner
+            .force_read()
+            .frame_write_log
+            .iter()
+            .filter(|(window_id, _)| *window_id == id)
+            .map(|(_, write)| *write)
+            .collect()
+    }
+
+    /// Frames that a write asked the native surface to display, in order.
+    pub(crate) fn requested_frame_series(&self, id: WinID) -> Vec<IRect> {
+        self.frame_write_series(id)
+            .into_iter()
+            .map(|write| match write {
+                FrameWrite::SetFrame(frame)
+                | FrameWrite::Reposition(frame)
+                | FrameWrite::ResizePreservingOrigin(frame) => frame,
+            })
+            .collect()
+    }
+
+    /// Drops recorded writes. Used between phases of one scenario so each
+    /// phase asserts its own first write.
+    pub(crate) fn clear_frame_write_log(&self) {
+        self.inner.force_write().frame_write_log.clear();
+    }
+
     pub fn resize_write_attempts(&self, id: WinID) -> u32 {
         self.inner
             .force_read()
@@ -1212,6 +1257,9 @@ impl MockState {
             w.frame = IRect::from_corners(native_min, native_min + size);
             let padded = padded_frame(w.frame, w.padding);
             inner.unread_reports.remove(&id);
+            inner
+                .frame_write_log
+                .push((id, FrameWrite::Reposition(padded)));
             Ok(padded)
         });
 
@@ -1220,6 +1268,9 @@ impl MockState {
             .returning(move |frame| {
                 let mut inner = s_resize.inner.force_write();
                 *inner.resize_write_attempts.entry(id).or_default() += 1;
+                inner
+                    .frame_write_log
+                    .push((id, FrameWrite::ResizePreservingOrigin(frame)));
                 if inner.constrained_frame_writes.contains(&id) {
                     return reported_mock_frame(&inner, id).ok_or(Error::InvalidWindow);
                 }
@@ -1239,6 +1290,9 @@ impl MockState {
         mw.expect_set_frame().returning(move |frame| {
             let mut inner = s.inner.force_write();
             *inner.frame_write_attempts.entry(id).or_default() += 1;
+            inner
+                .frame_write_log
+                .push((id, FrameWrite::SetFrame(frame)));
             if let Some(code) = inner.refused_frame_writes.get(&id).copied() {
                 return Err(Error::macos("mock AX frame write refused", code));
             }

@@ -125,7 +125,9 @@ fn desired_layout_precedes_presentation_and_os_commit() {
     harness.world().write_message(Event::ActionRequested {
         action: Action::Window(Operation::SetWidth(0.75)),
     });
-    harness.pump_frames(1);
+    // Layout state is computed on the first tick; presentation begins on the
+    // next, because a newly created transition samples zero on its birth tick.
+    harness.pump_frames(2);
 
     let desired = harness
         .world()

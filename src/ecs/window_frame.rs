@@ -350,14 +350,27 @@ pub(crate) fn animate_presented_window_frames(
             continue;
         }
         live.insert(entity);
-        let transition = transitions
-            .entry(entity)
-            .or_insert_with(|| FrameTransition::new(presented.0, desired.0));
+        // A transition created or rebased during this tick did not exist for any
+        // of the interval this tick's delta measures — that time belonged to the
+        // previous target. Crediting it lets one long stall (an AX write timeout,
+        // a Space animation, a suspended process) consume the whole ease-out, so
+        // the first step lands on the target and the window appears to jump. A
+        // fresh or rebased transition therefore samples zero and moves on the
+        // next tick. An ongoing transition — including an in-place retarget that
+        // rebases itself on the current presentation — consumes its own delta, so
+        // sustained changes stay progressive.
+        let mut fresh = false;
+        let transition = transitions.entry(entity).or_insert_with(|| {
+            fresh = true;
+            FrameTransition::new(presented.0, desired.0)
+        });
         if transition.presented != presented.0 {
             *transition = FrameTransition::new(presented.0, desired.0);
+            fresh = true;
         }
         transition.retarget(desired.0);
-        let next = transition.advance(time.delta_secs_f64(), config.animation_speed());
+        let delta = if fresh { 0.0 } else { time.delta_secs_f64() };
+        let next = transition.advance(delta, config.animation_speed());
         trace!(?entity, current = ?presented.0, target = ?desired.0, ?next, "presenting window frame");
         if presented.0 != next {
             presented.0 = next;
@@ -408,6 +421,7 @@ pub(crate) fn set_desired_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::WorkspaceId;
 
     #[test]
     fn interpolation_moves_origin_and_size_as_one_frame() {
@@ -646,5 +660,484 @@ mod tests {
         );
         assert!(!progress.active);
         assert_eq!(harness.mock_state.frame_write_attempts(0), writes);
+    }
+
+    /// Continuous-retarget control: while the desired frame keeps changing, the
+    /// transition must keep advancing.
+    ///
+    /// Only a *created* or *rebased* transition samples zero; an in-place
+    /// retarget must keep consuming its own frame delta. Otherwise a target that
+    /// changes every tick (a sustained resize gesture, a strip that reflows
+    /// while a neighbour settles) would restart the animation each tick and the
+    /// window would never move at all.
+    #[test]
+    fn a_continuously_retargeted_transition_still_advances() {
+        let config: Config = (
+            crate::config::MainOptions {
+                animation_speed: Some(8.0),
+                ..Default::default()
+            },
+            vec![],
+        )
+            .into();
+        let mut harness = crate::tests::TestHarness::new()
+            .with_config(config)
+            .with_windows(1);
+        harness.pump_frames(30);
+        let entity = crate::tests::find_window_entity(0, harness.world());
+
+        let start = harness
+            .world()
+            .get::<PresentedWindowFrame>(entity)
+            .expect("presented frame")
+            .0;
+        // Grow the target every tick, so no retarget can ever complete and the
+        // transition is continuously rebased on its own presentation.
+        for step in 1..=10 {
+            let target = IRect::from_corners(start.min, start.max + IVec2::new(step * 40, 0));
+            harness
+                .world()
+                .entity_mut(entity)
+                .insert((DesiredWindowFrame(target), WindowFrameMotion));
+            harness.pump_frames(1);
+        }
+
+        let presented = harness
+            .world()
+            .get::<PresentedWindowFrame>(entity)
+            .expect("presented frame")
+            .0;
+        assert!(
+            presented.width() > start.width(),
+            "a continuously retargeted transition must still advance, stayed at {presented:?}"
+        );
+    }
+
+    /// A long idle interval must not be credited to a transition it predates.
+    ///
+    /// A frame delta measures how long the previous tick took, and a transition
+    /// is created *during* the tick that reads it, so the interval elapsed before
+    /// that transition existed. Crediting it lets one long stall — an AX write
+    /// timeout, a Space animation, a suspended process — consume the entire
+    /// ease-out, so the first step lands on the target and the window teleports
+    /// instead of moving. Drives the real scheduled system, so the system-level
+    /// birth-delta rule is what is asserted.
+    #[test]
+    fn a_large_idle_delta_does_not_collapse_the_first_animated_step() {
+        let config: Config = (
+            crate::config::MainOptions {
+                animation_speed: Some(8.0),
+                ..Default::default()
+            },
+            vec![],
+        )
+            .into();
+        let mut harness = crate::tests::TestHarness::new()
+            .with_config(config)
+            .with_windows(1);
+        harness.pump_frames(30);
+        let entity = crate::tests::find_window_entity(0, harness.world());
+
+        let start = harness
+            .world()
+            .get::<PresentedWindowFrame>(entity)
+            .expect("presented frame")
+            .0;
+        let target = IRect::from_corners(start.min, start.max + IVec2::new(600, 0));
+
+        // The next tick spans a whole idle second, the way a stalled process or a
+        // blocking AX write presents itself.
+        harness
+            .world()
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_secs(1),
+            ));
+        harness
+            .world()
+            .entity_mut(entity)
+            .insert((DesiredWindowFrame(target), WindowFrameMotion));
+        harness.pump_frames(1);
+        // Bevy caps `Time` deltas at `Time<Virtual>`'s 0.25 s `max_delta`, so that
+        // is the largest interval a real stall can present. It is still enough to
+        // matter: at rate 8 the ease-out factor is 1 - e^(-2) = 0.865, i.e. the
+        // window would cover most of the distance in a single tick.
+        let stall_delta = harness.world().resource::<Time>().delta_secs_f64();
+        assert!(
+            (stall_delta - 0.25).abs() < f64::EPSILON,
+            "the birth tick under test must span Bevy's maximum frame delta, got {stall_delta}"
+        );
+        assert!(
+            ease_out_factor(8.0, stall_delta) > 0.8,
+            "the stalled delta must be large enough to collapse the transition"
+        );
+
+        let first = harness
+            .world()
+            .get::<PresentedWindowFrame>(entity)
+            .expect("presented frame")
+            .0;
+        assert_eq!(
+            first, start,
+            "the birth tick must not consume the idle second that elapsed before the transition existed"
+        );
+
+        // The rule bounds the birth tick only. The next ordinary frame must
+        // consume its own 16 ms and move the window part of the way, so the
+        // animation is delayed by one frame rather than disabled.
+        harness
+            .world()
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(16),
+            ));
+        harness.pump_frames(1);
+        let after_one_frame = harness
+            .world()
+            .get::<PresentedWindowFrame>(entity)
+            .expect("presented frame")
+            .0;
+        assert!(
+            after_one_frame.width() > start.width() && after_one_frame.width() < target.width(),
+            "the frame after the birth tick must be an intermediate step, got {after_one_frame:?}"
+        );
+
+        // The transition still converges afterwards, so the rule delays it by one
+        // frame rather than stranding it.
+        harness.pump_frames(60);
+        assert_eq!(
+            harness
+                .world()
+                .get::<PresentedWindowFrame>(entity)
+                .expect("presented frame")
+                .0,
+            target,
+            "the bounded transition must still converge on the target"
+        );
+    }
+
+    /// Documented invariant at the presentation seam: while a window is
+    /// animating, a native rectangle change does not splice into the transition.
+    /// The presented trajectory continues from its own origin rather than
+    /// teleporting to the foreign rectangle, so `ObservedWindowFrame` is not
+    /// allowed to become the next write's origin mid-flight. Regression guard:
+    /// adopting the foreign rectangle as the origin fails this.
+    #[test]
+    fn native_frame_change_during_motion_does_not_splice_the_trajectory() {
+        let config: Config = (
+            crate::config::MainOptions {
+                animation_speed: Some(2.0),
+                ..Default::default()
+            },
+            vec![],
+        )
+            .into();
+        let mut harness = crate::tests::TestHarness::new()
+            .with_config(config)
+            .with_windows(1);
+        harness.pump_frames(30);
+        let entity = crate::tests::find_window_entity(0, harness.world());
+
+        let start = harness
+            .world()
+            .get::<PresentedWindowFrame>(entity)
+            .unwrap()
+            .0;
+        let target = IRect::from_corners(start.min, start.max + IVec2::new(300, 0));
+        harness
+            .world()
+            .entity_mut(entity)
+            .insert((DesiredWindowFrame(target), WindowFrameMotion));
+        harness.pump_frames(1);
+        assert!(
+            harness.world().get::<WindowFrameMotion>(entity).is_some(),
+            "the window must still be mid-animation for this check"
+        );
+
+        // macOS replaces the window's rectangle behind Spool's back.
+        let foreign = IRect::new(700, 500, 1500, 900);
+        harness.mock_state.os_set_window_frame_silently(0, foreign);
+        harness.mock_state.os_move_window(0, foreign.min);
+        harness.mock_state.clear_frame_write_log();
+        harness.pump_frames(3);
+
+        let writes = harness.mock_state.requested_frame_series(0);
+        assert!(!writes.is_empty(), "the animation must keep presenting");
+        assert!(
+            writes.iter().all(|frame| *frame != foreign),
+            "the foreign native rectangle must not become a presented frame, got {writes:?}"
+        );
+        assert!(
+            writes.iter().all(|frame| frame.min == start.min),
+            "the transition must keep its own origin, got {writes:?}"
+        );
+        let distance = |frame: IRect| i64::from(frame.width()) - i64::from(target.width());
+        for window in writes.windows(2) {
+            assert!(
+                distance(window[1]).abs() <= distance(window[0]).abs(),
+                "the transition must keep converging, got {writes:?}"
+            );
+        }
+    }
+
+    /// Decisive acceptance test for the primary native ordering: macOS has
+    /// already restored its own windowed rectangle before fullscreen exit is
+    /// admitted, and that rectangle differs from both the stale fullscreen
+    /// frame and the layout target.
+    ///
+    /// The shared presentation seam must therefore derive its transition from
+    /// state: the first native write is an intermediate frame strictly between
+    /// the restored rectangle and the target, further writes approach the
+    /// target, and no write is the stale fullscreen rectangle. A hand-authored
+    /// exit tween, a snapshot restore, or a first write straight to the final
+    /// target would all fail this.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one end-to-end fullscreen entry/exit scenario with its frame-by-frame evidence"
+    )]
+    fn fullscreen_exit_motion_is_derived_from_restored_state_not_a_snap() {
+        use crate::events::Event;
+        const FULLSCREEN_WORKSPACE_ID: WorkspaceId = crate::tests::TEST_WORKSPACE_ID + 100;
+        let config: Config = (
+            crate::config::MainOptions {
+                animation_speed: Some(8.0),
+                ..Default::default()
+            },
+            vec![],
+        )
+            .into();
+
+        let mut harness = crate::tests::TestHarness::new()
+            .with_config(config)
+            .with_display(
+                crate::tests::TEST_DISPLAY_ID,
+                IRect::new(
+                    0,
+                    0,
+                    crate::tests::TEST_DISPLAY_WIDTH,
+                    crate::tests::TEST_DISPLAY_HEIGHT,
+                ),
+                vec![crate::tests::TEST_WORKSPACE_ID, FULLSCREEN_WORKSPACE_ID],
+            )
+            .with_windows(3);
+        harness.pump_frames(30);
+
+        let entity = crate::tests::find_window_entity(0, harness.world());
+
+        // Entry: the window leaves the user Space for its native fullscreen one.
+        harness.mock_state.update_window(0, |window| {
+            window.workspace_id = FULLSCREEN_WORKSPACE_ID;
+            window.is_full_screen = true;
+        });
+        harness.mock_state.activate_workspace(
+            crate::tests::TEST_DISPLAY_ID,
+            FULLSCREEN_WORKSPACE_ID,
+            true,
+        );
+        harness.mock_state.focus_window(0);
+        harness.pump_frames(30);
+
+        let fullscreen_frame = harness
+            .world()
+            .get::<super::super::ObservedWindowFrame>(entity)
+            .expect("the fullscreen surface is observed before exit")
+            .0;
+
+        // Exit: macOS has already restored a windowed rectangle, distinct from
+        // the fullscreen surface, and keeps the window focused.
+        let restored = IRect::new(900, 600, 1400, 1000);
+        harness.mock_state.clear_frame_write_log();
+        harness.mock_state.update_window(0, |window| {
+            window.workspace_id = crate::tests::TEST_WORKSPACE_ID;
+            window.is_full_screen = false;
+        });
+        harness.mock_state.os_set_window_frame_silently(0, restored);
+        harness.mock_state.activate_workspace(
+            crate::tests::TEST_DISPLAY_ID,
+            crate::tests::TEST_WORKSPACE_ID,
+            false,
+        );
+        harness
+            .mock_state
+            .destroy_workspace(crate::tests::TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID);
+        harness.mock_state.focus_window(0);
+        harness.world().write_message(Event::SpaceDestroyed {
+            space_id: FULLSCREEN_WORKSPACE_ID,
+        });
+
+        // Step frame by frame so the first native write can be compared with the
+        // origin and desired frame in effect at that exact moment. Layout staging
+        // may retarget repeatedly, so the final target alone would not identify
+        // the intended endpoint of the first step. `Update` runs layout and
+        // `PostUpdate` runs the presentation, so the origin is read before the
+        // frame and the desired frame after it.
+        let mut written = 0;
+        let mut first_step: Option<(IRect, IRect, IRect)> = None;
+        for _ in 0..40 {
+            let origin = harness
+                .world()
+                .get::<PresentedWindowFrame>(entity)
+                .map(|frame| frame.0);
+            harness.pump_frames(1);
+            let desired = harness
+                .world()
+                .get::<DesiredWindowFrame>(entity)
+                .map(|frame| frame.0);
+            let writes = harness.mock_state.requested_frame_series(0);
+            if writes.len() > written {
+                if let (Some(origin), Some(desired)) = (origin, desired)
+                    && first_step.is_none()
+                {
+                    first_step = Some((origin, desired, writes[written]));
+                }
+                written = writes.len();
+            }
+        }
+
+        let target = harness
+            .world()
+            .get::<DesiredWindowFrame>(entity)
+            .expect("the restored window has a layout target")
+            .0;
+        let writes = harness.mock_state.requested_frame_series(0);
+        let (origin, desired, step) = first_step.expect("fullscreen exit must present a frame");
+
+        assert!(
+            writes.len() >= 3,
+            "the restored window needs a multi-frame transition, got {writes:?}"
+        );
+        assert_eq!(
+            origin, restored,
+            "the transition origin must be the restored native rectangle, not the stale fullscreen frame"
+        );
+        assert!(
+            desired != restored,
+            "the step under test must be a real move"
+        );
+        assert_ne!(
+            step, desired,
+            "the first write must be a derived step, not the desired frame itself (a snap)"
+        );
+        assert_ne!(
+            step, restored,
+            "the first write must already have advanced from the restored rectangle"
+        );
+        assert_ne!(
+            step, fullscreen_frame,
+            "the first write must not present the stale fullscreen rectangle"
+        );
+        // Every edge is inside the origin/desired pair, so the step is an
+        // interpolation rather than an endpoint or an unrelated rectangle.
+        for (from, to, value) in [
+            (origin.min.x, desired.min.x, step.min.x),
+            (origin.min.y, desired.min.y, step.min.y),
+            (origin.max.x, desired.max.x, step.max.x),
+            (origin.max.y, desired.max.y, step.max.y),
+        ] {
+            let (low, high) = if from <= to { (from, to) } else { (to, from) };
+            assert!(
+                value >= low && value <= high,
+                "step edge {value} from {from} toward {to} left the origin/target interval"
+            );
+        }
+        assert_eq!(
+            *writes.last().unwrap(),
+            target,
+            "presentation must converge on the exact layout target"
+        );
+        let distance = |frame: IRect| {
+            (i64::from(frame.min.x) - i64::from(target.min.x)).abs()
+                + (i64::from(frame.min.y) - i64::from(target.min.y)).abs()
+        };
+        for window in writes.windows(2) {
+            assert!(
+                distance(window[1]) <= distance(window[0]),
+                "presentation must approach the target, got {writes:?}"
+            );
+        }
+        assert!(
+            writes.iter().all(|frame| *frame != fullscreen_frame),
+            "no write may present the stale fullscreen rectangle, got {writes:?}"
+        );
+    }
+
+    /// Control for the test above: with animation configured off, the seam
+    /// must still reach the exact target without presenting the stale
+    /// fullscreen rectangle. Disabled animation snaps; it does not invent a
+    /// trajectory.
+    #[test]
+    fn fullscreen_exit_without_animation_snaps_to_target_without_stale_origin() {
+        use crate::events::Event;
+        const FULLSCREEN_WORKSPACE_ID: WorkspaceId = crate::tests::TEST_WORKSPACE_ID + 100;
+
+        let mut harness = crate::tests::TestHarness::new().with_display(
+            crate::tests::TEST_DISPLAY_ID,
+            IRect::new(
+                0,
+                0,
+                crate::tests::TEST_DISPLAY_WIDTH,
+                crate::tests::TEST_DISPLAY_HEIGHT,
+            ),
+            vec![crate::tests::TEST_WORKSPACE_ID, FULLSCREEN_WORKSPACE_ID],
+        );
+        harness = harness.with_windows(3);
+        harness.pump_frames(30);
+
+        let entity = crate::tests::find_window_entity(0, harness.world());
+        harness.mock_state.update_window(0, |window| {
+            window.workspace_id = FULLSCREEN_WORKSPACE_ID;
+            window.is_full_screen = true;
+        });
+        harness.mock_state.activate_workspace(
+            crate::tests::TEST_DISPLAY_ID,
+            FULLSCREEN_WORKSPACE_ID,
+            true,
+        );
+        harness.mock_state.focus_window(0);
+        harness.pump_frames(30);
+        let fullscreen_frame = harness
+            .world()
+            .get::<super::super::ObservedWindowFrame>(entity)
+            .unwrap()
+            .0;
+
+        let restored = IRect::new(900, 600, 1400, 1000);
+        harness.mock_state.clear_frame_write_log();
+        harness.mock_state.update_window(0, |window| {
+            window.workspace_id = crate::tests::TEST_WORKSPACE_ID;
+            window.is_full_screen = false;
+        });
+        harness.mock_state.os_set_window_frame_silently(0, restored);
+        harness.mock_state.activate_workspace(
+            crate::tests::TEST_DISPLAY_ID,
+            crate::tests::TEST_WORKSPACE_ID,
+            false,
+        );
+        harness
+            .mock_state
+            .destroy_workspace(crate::tests::TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID);
+        harness.mock_state.focus_window(0);
+        harness.world().write_message(Event::SpaceDestroyed {
+            space_id: FULLSCREEN_WORKSPACE_ID,
+        });
+        harness.pump_frames(40);
+
+        let target = harness.world().get::<DesiredWindowFrame>(entity).unwrap().0;
+        assert_eq!(
+            harness
+                .world()
+                .get::<PresentedWindowFrame>(entity)
+                .unwrap()
+                .0,
+            target
+        );
+        assert_eq!(harness.mock_state.actual_window_frame(0), Some(target));
+        assert!(
+            harness
+                .mock_state
+                .requested_frame_series(0)
+                .iter()
+                .all(|frame| *frame != fullscreen_frame),
+            "disabled animation must not present the stale fullscreen rectangle"
+        );
     }
 }
