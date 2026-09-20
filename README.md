@@ -7,11 +7,12 @@
 A sliding, tiling window manager for macOS, built around a continuous strip of
 windows that moves like film through a camera.
 
-Spool is a fork of [Paneru](https://github.com/karinushka/paneru), the original
-Bevy-based macOS window manager. It preserves Paneru's core idea: windows live
-on an infinite horizontal strip, and opening a new window never resizes the
-existing layout. The project is renamed here to reflect the film-spool motion
-of that strip while keeping the original project and its authorship explicit.
+Spool is an independent project. It began from
+[Paneru](https://github.com/karinushka/paneru), and keeps that project's core
+idea: windows live on an infinite horizontal strip, and opening a new window
+never resizes the existing layout. The name reflects the film-spool motion of
+that strip. Paneru's MIT copyright notice is kept in
+[LICENSE.txt](./LICENSE.txt).
 
 ## About
 
@@ -394,9 +395,7 @@ scripts, `cron` jobs, or other automation tools:
 
 ## Communication
 
-Paneru's upstream community has a public Matrix room at
-[`#paneru:matrix.org`](https://matrix.to/#/%23paneru%3Amatrix.org). Questions
-specific to Spool should be reported in this repository.
+Questions and bug reports belong in this repository's issue tracker.
 
 ## Architecture Overview
 
