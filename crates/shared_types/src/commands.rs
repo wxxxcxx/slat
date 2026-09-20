@@ -11,11 +11,12 @@ pub use crate::argv::{ParseError, parse_action};
 
 /// Represents a cardinal or directional choice for window manipulation.
 ///
-/// Deserializes from either a direction name (`"east"`) or a 1-based position
-/// (`3`, meaning the third column), which is what both the argv encoding and the
-/// Lua API accept.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+/// Speaks two spellings, chosen by format. A human-readable one (JSON, the Lua
+/// table API) accepts either a direction name (`"east"`) or a 1-based position
+/// (`3`, meaning the third column). The binary wire — postcard — reads and
+/// writes the derived [`DirectionRepr`] spelling, because `untagged` needs the
+/// format to say what the next value *is* and postcard cannot.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Direction {
     North,
     South,
@@ -115,6 +116,48 @@ impl From<DirectionRepr> for Direction {
             DirectionRepr::First => Self::First,
             DirectionRepr::Last => Self::Last,
             DirectionRepr::Nth(index) => Self::Nth(index),
+        }
+    }
+}
+
+impl From<&Direction> for DirectionRepr {
+    fn from(direction: &Direction) -> Self {
+        match direction {
+            Direction::North => Self::North,
+            Direction::South => Self::South,
+            Direction::West => Self::West,
+            Direction::East => Self::East,
+            Direction::First => Self::First,
+            Direction::Last => Self::Last,
+            Direction::Nth(index) => Self::Nth(*index),
+        }
+    }
+}
+
+impl Serialize for Direction {
+    /// The exact inverse of the [`Deserialize`] impl below, and it has to be:
+    /// `Action` travels as a JSON string inside the binary wire (see
+    /// `wire::named_action`), so a `Direction` the daemon receives was written
+    /// by this impl. Emitting `{"nth":3}` here while the reader accepts only
+    /// `"east"` or `3` made every numbered selection — `window focus --nth` —
+    /// undecodable at the daemon and reported to the caller as
+    /// `acceptance_unknown`.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if !serializer.is_human_readable() {
+            return DirectionRepr::from(self).serialize(serializer);
+        }
+        match self {
+            Direction::Nth(index) => {
+                // The reader takes the position as `i64`; refusing rather than
+                // emitting a number it would reject keeps the pair invertible
+                // for every input instead of almost every input.
+                let position = index
+                    .checked_add(1)
+                    .and_then(|position| i64::try_from(position).ok())
+                    .ok_or_else(|| serde::ser::Error::custom("window number is out of range"))?;
+                serializer.serialize_i64(position)
+            }
+            named => serializer.serialize_str(&named.token()),
         }
     }
 }
@@ -445,4 +488,41 @@ pub struct RestoreMembershipBinding {
     pub target_window_id: i32,
     /// The live native Space id.
     pub target_space: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Direction;
+
+    fn render(direction: &Direction) -> String {
+        serde_json::to_string(direction).expect("directions render as JSON")
+    }
+
+    #[test]
+    fn every_direction_survives_the_json_spelling() {
+        for direction in [
+            Direction::North,
+            Direction::South,
+            Direction::West,
+            Direction::East,
+            Direction::First,
+            Direction::Last,
+            Direction::Nth(0),
+            Direction::Nth(2),
+        ] {
+            let text = render(&direction);
+            let decoded: Direction = serde_json::from_str(&text)
+                .unwrap_or_else(|error| panic!("{direction:?} rendered as {text}: {error}"));
+            assert_eq!(decoded, direction, "{direction:?} rendered as {text}");
+        }
+    }
+
+    /// The numbered form moves between the two spellings by design: a position
+    /// on the wire, `Nth` in memory. `Action` reaches the daemon as JSON, so a
+    /// renderer that disagrees with the reader settles nothing about ordering.
+    #[test]
+    fn a_numbered_direction_renders_as_the_one_based_position() {
+        assert_eq!(render(&Direction::Nth(2)), "3");
+        assert_eq!(render(&Direction::East), "\"east\"");
+    }
 }

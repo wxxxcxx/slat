@@ -200,6 +200,13 @@ mod tests {
         round_trip(&Request::Dispatch(Action::Window(Operation::Focus(
             Direction::East,
         ))));
+        round_trip(&Request::Dispatch(Action::Window(Operation::Focus(
+            Direction::Nth(2),
+        ))));
+        round_trip(&Request::Command(CheckedAction {
+            request_id: "7d9f".to_string(),
+            action: Action::Window(Operation::Focus(Direction::Nth(2))),
+        }));
         round_trip(&Request::Query(StateQueryKind::Active));
         round_trip(&Request::WindowSet);
         round_trip(&Request::WindowSetApply(
