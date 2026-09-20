@@ -41,9 +41,9 @@ Artifacts are written under `target/release-check/<host>/` (or under the chosen
 
 Version/help invocations do not start a daemon. An isolated client script loads
 the standalone module into the candidate's embedded LuaJIT and checks its API
-without invoking any daemon operation. The CI workflow runs the gate separately
-on Apple Silicon and Intel; local native validation is not evidence that the
-other architecture passed.
+without invoking any daemon operation. Run the gate per architecture: it must
+pass on Apple Silicon and Intel separately, and a pass on one is not evidence
+that the other passed.
 
 ## Nix Gate
 
