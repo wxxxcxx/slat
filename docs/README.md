@@ -54,6 +54,7 @@
 
 ## Reviews
 
+- [Whole-code review, 2026-09-25](reviews/whole-code-review-2026-09-25.md) — exit padding and stacking regressions reproduced; startup cancellation and architecture consistency findings.
 - [Native-tab border and Bar presentation diagnosis / repair plan](reviews/native-tab-presentation-plan-2026-09-20.md)
 - [Native-tab presentation acceptance](reviews/native-tab-presentation-acceptance-2026-09-20.md) — passed: Finder/Ghostty normal and rapid switching, tab close, fullscreen focus and hidden-Space reflow; final build and evidence recorded.
 - [Hidden-Space native move/resize experiment](reviews/hidden-space-layout-native-write-test-2026-09-20.md)
