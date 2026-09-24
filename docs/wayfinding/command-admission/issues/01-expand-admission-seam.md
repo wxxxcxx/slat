@@ -19,9 +19,11 @@ Blocked by: none — 可立即开始
 
 不接入 `dispatch_actions`，不改领域执行器；新能力只有测试使用。
 
-## Acceptance criteria
+## 原切片验收标准（历史记录）
 
-- [ ] `Admission` 与 `Rejection` 就位，配方方法可被领域执行器调用。
-- [ ] 类型化拒绝序列化出的字符串与现有对应码逐字节一致。
-- [ ] `src/tests/command_admission.rs` 覆盖配方分支矩阵并全绿。
-- [ ] 现有路由与领域执行器未被改动；`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test -p spool` 全绿。
+本票已 resolved；实施总状态见 [ADR 0009](../../../adr/0009-command-admission.md)。以下保留当时的标准，不作为当前未完成清单，也不表示本次重新运行了测试。
+
+- `Admission` 与 `Rejection` 就位，配方方法可被领域执行器调用。
+- 类型化拒绝序列化出的字符串与现有对应码逐字节一致。
+- `src/tests/command_admission.rs` 覆盖配方分支矩阵并全绿。
+- 现有路由与领域执行器未被改动；`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test -p spool` 全绿。

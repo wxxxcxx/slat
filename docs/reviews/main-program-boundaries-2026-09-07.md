@@ -1,5 +1,7 @@
 # Main Program Boundary Review
 
+> Status reconciliation (2026-09-24): this is a historical multi-iteration review. Its native-tab release-blocker statement is superseded for the scenarios covered by [the 2026-09-20 acceptance](native-tab-presentation-acceptance-2026-09-20.md). Other unclosed review hypotheses are not confirmed current defects; see [the consolidated open items](open-items-2026-09-24.md).
+
 Date: 2026-09-07. Baseline: `4611ee06a787e3f260ab9d680a10cb50b267dade`.
 The worktree was clean at the start of this iteration.
 

@@ -5,7 +5,7 @@ Status: resolved
 
 > **2026-09-16 后续**：本图的恢复线（24 号票保存半、26/28/29 号票、25 号票 2026-09-15 裁决）已被 [ADR 0010](../../adr/0010-runtime-state-rebuilt-from-rules.md)（state 只在运行期存在）与 [ADR 0011](../../adr/0011-realization-outcomes-and-alignment.md)（结局三分类 + 对齐显示值）取代；落地与票面更新见 [运行期状态与实现对账](../runtime-state/map.md)。本图其余结论（列宽、高度、焦点激活、归属、浮动帧的运行时模型）仍然有效。
 
-已完成：[归属状态的不变量与修复](issues/23-space-membership.md)（不保留悬空目标、编辑当场拒绝或当场尝试、外部事件修复状态；已实施、验证并推送）；已实施：[浮动窗口的完整迁移切片](issues/24-floating-windows.md)（帧权威切换、保存与候选隔离，均已验证并推送）；已裁决、实施中：[跨重启恢复的入口票（恢复地图）](issues/25-cross-restart-recovery.md)（七项已裁决）；下一片待确认接口：[恢复第一个切片](issues/26-recovery-first-slice.md)；已实施：[恢复：Space 归属的候选与导入](issues/28-recovery-membership.md)；已实施：[恢复：每 Space 焦点记忆的候选与导入](issues/29-recovery-focus.md)；待核实：[窗口唯一标识的核实](issues/27-window-identity-verification.md)。前一片：[每 Space 焦点的边框与 Bar 表达](issues/22-space-focus-presentation.md)（四项裁决已实现，测试及构建通过，原生视觉复验待加载新版）。
+当前导航（2026-09-24）：列宽、stack 高度、焦点、Space 归属及浮动帧的运行期切片已有实施记录。跨重启保存/候选/导入线已由 [runtime-state 03](../runtime-state/issues/03-retire-persistence.md) 退役，不再是下一片。仍开放的是 [27 号平台事实研究](issues/27-window-identity-verification.md) 与 [运行期地图](../runtime-state/map.md) 列出的剩余项。Native tab 和相关焦点/边框的局部真机结果见 [9 月 20 日验收](../../reviews/native-tab-presentation-acceptance-2026-09-20.md)，不代表所有显示器/窗口模式都已覆盖。
 
 ## Destination
 
@@ -23,7 +23,9 @@ Status: resolved
 
 - 列宽与排列/stack高度已提交；焦点切片的代码差距、实施边界和验收见 [焦点偏好、激活请求与实际焦点的完整迁移切片](issues/21-focus-activation.md)。用户继续授权后已实现焦点切片；最新验证见实施记录。
 
-## Decisions so far
+## 历史规划决策与实施记录
+
+以下保留规划演进。涉及保存/候选/导入的决定均已被 ADR 0010 取代；不得据此重新开启恢复实现。
 
 - [范围、开发期原则与决策授权](issues/01-scope.md) — 确定规划终点、无旧兼容和专家共识自动推进授权。
 - [外部操作如何取代旧意图](issues/02-external-policy.md) — 外部操作按领域政策接纳，未知不覆盖且不无限纠正。
@@ -50,7 +52,7 @@ Status: resolved
 
 - 排列/stack高度切片已按20号票完成并记录，进展与验证见 [实施记录](implementation.md)。用户随后指示不再使用三专家策略。地图原19张票与20号票保持历史结论，实施期决策单独记录。
 
-- [焦点偏好、激活请求与实际焦点的完整迁移切片](issues/21-focus-activation.md) — 已核对独立版本、单次尝试、让权证据与入口替换；焦点代码已实施，目标Space归属事务仍为后续切片。
+- [焦点偏好、激活请求与实际焦点的完整迁移切片](issues/21-focus-activation.md) — 已核对独立版本、单次尝试、让权证据与入口替换；焦点与后续目标 Space 归属切片均已实施（见 23 号票）。
 - [目标 Space 归属的不变量与修复](issues/23-space-membership.md) — 用户裁决：归属必须始终指向存在的用户 Space；编辑当场拒绝或当场尝试（2 秒、不重试）；外部事件触发状态修复且不写原生；保留与否按「用户无法便宜重试且卡住常见持久」判据。已实施、验证并推送（6 笔）。
 - [浮动窗口的完整迁移切片](issues/24-floating-windows.md) — 用户已裁决六项；已实施：帧权威切换（意图 + 约束派生 + 修复，不写原生）、保存与候选隔离；9+1 条测试，验证并推送。
 - [跨重启恢复的入口票](issues/25-cross-restart-recovery.md) — 恢复地图的入口：身份连续性证据、恢复域与顺序、候选 vs 自动绑定、停机冲突、版本策略、呈现影响。用户 2026-09-15 已按票中七项倾向裁决；入口与所有者、Space 归属、焦点记忆三个域已实施（26/28/29 号票）。
@@ -58,12 +60,8 @@ Status: resolved
 
 ## Not yet specified
 
-无。19张决策票全部解决，没有开放票、未裁决分歧或范围内fog。本轮规划目的已达到，可按实施规格进入另行启动的实现阶段。
+原规划的 19 张决策票已解决。后续实施已经进行；当前开放工作见上方导航，不应将规划关闭等同于所有实现和验收完成。
 
-## Out of scope
+## 原规划范围与后续取代
 
-- 完整跨重启恢复所有焦点/归属/执行进度及通用停机冲突解决；本轮仅规定首切片所需的新格式保存和导入。
-- 旧版本格式/接口兼容与旧快照迁移。
-- 跨daemon身份连续性研究、自动绑定和真实重启恢复另立恢复地图；本轮不创建相关研究票或假称已验证。
-  → 入口票：[跨重启恢复的入口票（恢复地图）](issues/25-cross-restart-recovery.md)（七项已裁决）；第一个实施切片待确认接口：[恢复第一个切片：可信映射的运行时入口](issues/26-recovery-first-slice.md)。
-- 规划轮不执行代码实现；后续授权的首片实现见实施记录。提交推送、安装部署、服务重启和真实桌面动作仍未执行。
+原规划不包含安装部署和真机动作；后续实施与验收记录按各自版本判断，不能把规划时的“尚未执行”读作项目当前状态。旧格式迁移、跨 daemon 自动绑定和完整恢复原本在规划外，现已由 ADR 0010 明确退役，跨会话偏好改用规则。新增规则仍由用户明确暂缓，见 [runtime-state 04](../runtime-state/issues/04-rule-gaps.md)。

@@ -20,9 +20,11 @@ Blocked by: 01
 
 不迁移各领域模块内部的重复配方——那是 03/04。
 
-## Acceptance criteria
+## 原切片验收标准（历史记录）
 
-- [ ] `dispatch_actions` 不再包含绕开准入的状态动作分支。
-- [ ] 每个动作的可观察结果与迁移前一致（既有 `command_dispatch.rs` + 新增等价性测试）。
-- [ ] `Layout(plan)` 的内部操作确实重新进入准入，且有测试锁定。
-- [ ] `cargo fmt --check`、`cargo clippy -D warnings`、`cargo test -p spool` 全绿。
+本票已 resolved；实施总状态见 [ADR 0009](../../../adr/0009-command-admission.md)。以下保留当时的标准，不作为当前未完成清单，也不表示本次重新运行了测试。
+
+- `dispatch_actions` 不再包含绕开准入的状态动作分支。
+- 每个动作的可观察结果与迁移前一致（既有 `command_dispatch.rs` + 新增等价性测试）。
+- `Layout(plan)` 的内部操作确实重新进入准入，且有测试锁定。
+- `cargo fmt --check`、`cargo clippy -D warnings`、`cargo test -p spool` 全绿。

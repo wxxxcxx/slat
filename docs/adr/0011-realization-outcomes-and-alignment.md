@@ -1,13 +1,16 @@
 # Realization outcomes: align to the display, and do not gate the edit
 
-Status: Accepted, 2026-09-16. **Not implemented.** Today the code still refuses
-some layout edits through `session_reach` / `session_is_writable` and keeps every
-unrealized intent without ever reconciling state to the display. The slice that
-implements this records the ARCHITECTURE.md invariant exception when it lands.
+Status: Accepted, 2026-09-16; core implementation recorded, status reconciled
+2026-09-24. Column-width and stack-height alignment, floating-refusal diagnostics,
+and exit-only session admission with postponed judgement are implemented. See
+[alignment](../wayfinding/runtime-state/issues/01-alignment.md) and
+[admission](../wayfinding/runtime-state/issues/02-admission.md). Native stability
+evidence and Mission Control desktop acceptance remain open; this is not a claim
+that the complete long-term state model has been accepted on hardware.
 
 ## Context
 
-Two things are wrong at once.
+The following describes the pre-implementation problem, not the current status.
 
 First, the admission gate is dead for the edits it names. `session_reach`
 classifies `Action::Window`, `TargetedWindow` and `SpaceLayout` as needing a

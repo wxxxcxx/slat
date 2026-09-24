@@ -1,5 +1,7 @@
 # Release Readiness
 
+> Status reconciliation (2026-09-24): build counts and artifacts below belong to the dated candidates. Later [native-tab/fullscreen/hidden-Space acceptance](native-tab-presentation-acceptance-2026-09-20.md) closes those local scenarios, not the full release hardware/platform matrix. The release gates at the end remain open; do not reuse old version or artifact hashes as the current release candidate.
+
 Date: 2026-09-07. Starting checkpoint: `e2c4406f0c50509d3beae2cb066b4b8b0c25f209`
 plus the existing uncommitted working tree. Package version: `0.4.4`.
 

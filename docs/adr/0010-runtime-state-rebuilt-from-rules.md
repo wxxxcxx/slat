@@ -1,9 +1,11 @@
 # Retained state is runtime-only; rules rebuild it after a restart
 
-Status: Accepted, 2026-09-16. **Not implemented.** The persistence and recovery
-machinery this replaces is still in the tree (`state.json`, `StatePersistence`,
-`RestoreCandidates`, the import seam, `spool session restore`), and retiring it is
-a scheduled slice. Nothing below describes behaviour the code has today.
+Status: Accepted and implemented, 2026-09-16; status reconciled 2026-09-24.
+Persistence, restore candidates and `spool session restore` were retired; startup
+rebuilds runtime intent from rules and native observations. See the
+[implementation and verification](../wayfinding/runtime-state/issues/03-retire-persistence.md).
+Rule vocabulary extensions remain explicitly deferred in
+[issue 04](../wayfinding/runtime-state/issues/04-rule-gaps.md).
 
 ## Context
 
@@ -51,7 +53,7 @@ import seam exists.
 - `state.json`, `StatePersistence`, the capture/commit/version protocol,
   `RestoreCandidates`, the trusted-binding import seam, `Action::RestoreIntents`,
   `spool session restore`, and the save systems and diagnostics that read them
-  are retired in a scheduled slice.
+  were retired in the implemented slice linked above.
 - Issue 24's save half, and issues 26, 28 and 29 in full, lose their subject.
   Issue 25's 2026-09-15 recovery adjudication is reversed by this decision; the
   tickets and the wayfinding map are updated when the slice lands.

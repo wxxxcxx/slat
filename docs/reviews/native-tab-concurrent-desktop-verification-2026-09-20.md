@@ -1,5 +1,7 @@
 # Native-tab handover acceptance — supplemental concurrent/whole-desktop run
 
+> **Historical failure record — superseded for the tested scenarios.** The verdict below belongs to this report's binary and capture. Subsequent fixes and [final presentation acceptance](native-tab-presentation-acceptance-2026-09-20.md) cover Finder/Ghostty switching and close behavior. Preserve the failure evidence; do not treat it as the current candidate's verdict. See the final report for untested boundaries.
+
 Date: 2026-09-20. Supplements (does not replace or edit)
 [the acceptance record](native-tab-handover-only-acceptance-2026-09-20.md), which
 has since received explicit audit corrections. This run closes two coverage gaps in that record and reports

@@ -1,8 +1,8 @@
 # Resource CLI and native inspection design
 
-Status: agreed design and [implementation plan](CLI_IMPLEMENTATION_PLAN.md), revised against the [document review](reviews/resource-cli-design-review-2026-09-13.md). The user subsequently authorized implementation through `woz-implement`; implementation is in progress.
+Status: implemented and reviewed; see the [implementation review](reviews/resource-cli-implementation-review-2026-09-13.md). Status reconciled 2026-09-24. The remaining invisible-Space command boundaries are listed below; the original design review is historical, not an outstanding implementation gate.
 
-Implementation gate (2026-09-13): the user requested a complete, reviewed plan before runtime or implementation-test edits. That gate was satisfied by the final plan review and explicit `woz-implement` invocation. Live installation, deployment and service restart remain outside the authorized implementation scope.
+Historical implementation gate (2026-09-13): the user requested a complete, reviewed plan before runtime or implementation-test edits. That gate was satisfied by the final plan review and explicit `woz-implement` invocation. That implementation task did not include live installation, deployment or service restart; later acceptance records have their own scopes.
 
 ## Confirmed scope
 
@@ -161,12 +161,12 @@ This gate is explicitly temporary, and the separation has begun. [ADR 0006](adr/
 
 The command-admission gates on this page are the part that remains. Directional and display-edge moves, native operations, and the visible-Space selection helpers in `commands/admission.rs` still require confirmed visibility. Do not make visible-only state editing a permanent API assumption; the remaining command gates are the next slice of the same separation.
 
-### Open decisions
+### Implementation record
 
-The remaining proposed defaults, exact migration spellings, source payloads,
-and implementation boundaries are consolidated in [the implementation
-plan](CLI_IMPLEMENTATION_PLAN.md). They are reviewable proposals covered by the
-final implementation approval, not additional silently accepted decisions.
+The defaults, migration spellings and source payloads in the [implementation
+plan](CLI_IMPLEMENTATION_PLAN.md) were authorized and implemented. Consult the
+[implementation review](reviews/resource-cli-implementation-review-2026-09-13.md)
+for validation; the temporary visibility boundary above remains a separate follow-up.
 
 ### Confirmed action acceptance receipts
 

@@ -27,7 +27,7 @@
 - [Declarative column-width implementation and verification](wayfinding/declarative-state/implementation.md)
 - [Explicit intent ownership and bounded realization](adr/0007-explicit-intent-ownership-and-realization.md)
 - [An identity source falls back in place; the entity outlives it (superseded by ADR 0013)](adr/0012-identity-source-fallback-keeps-the-entity.md)
-- [Resource CLI and native inspection design (in progress)](NATIVE_INSPECTION.md)
+- [Resource CLI and native inspection contract](NATIVE_INSPECTION.md)
 - [Resource CLI implementation plan](CLI_IMPLEMENTATION_PLAN.md)
 
 ## Research
@@ -55,6 +55,7 @@
 ## Reviews
 
 - [Whole-code review, 2026-09-25](reviews/whole-code-review-2026-09-25.md) — exit padding and stacking regressions reproduced; startup cancellation and architecture consistency findings.
+- [Open documentation items, consolidated 2026-09-24](reviews/open-items-2026-09-24.md) — remaining work, acceptance gaps, deferred items, and stale status reconciliation.
 - [Native-tab border and Bar presentation diagnosis / repair plan](reviews/native-tab-presentation-plan-2026-09-20.md)
 - [Native-tab presentation acceptance](reviews/native-tab-presentation-acceptance-2026-09-20.md) — passed: Finder/Ghostty normal and rapid switching, tab close, fullscreen focus and hidden-Space reflow; final build and evidence recorded.
 - [Hidden-Space native move/resize experiment](reviews/hidden-space-layout-native-write-test-2026-09-20.md)
@@ -66,13 +67,13 @@
 
 - [Handover-only implementation and live-test handoff](reviews/native-tab-handover-only-implementation-2026-09-20.md)
 - [Native tab handover acceptance: Ghostty and Finder pass](reviews/native-tab-handover-only-acceptance-2026-09-20.md)
-- [Native tab concurrent/whole-desktop verification: Finder selected-close fails](reviews/native-tab-concurrent-desktop-verification-2026-09-20.md)
+- [Historical native-tab failure: Finder selected-close (subsequently fixed)](reviews/native-tab-concurrent-desktop-verification-2026-09-20.md)
 - [Native tab fix verification: Finder selected-close fixed](reviews/native-tab-fix-verification-2026-09-20.md)
 - [Native tab final acceptance: authoritative teardown](reviews/native-tab-final-acceptance-2026-09-20.md)
 - [Native tab OMP follow-up: close residuals, edge coverage](reviews/native-tab-omp-followup-2026-09-20.md)
 
 - [Native tab implementation/documentation consistency review](reviews/native-tab-code-doc-consistency-2026-09-20.md)
-- [Native tab live verification: Ghostty and Finder remain broken](reviews/native-tab-live-verification-2026-09-20.md)
+- [Historical native-tab failure: Ghostty and Finder (superseded by final acceptance)](reviews/native-tab-live-verification-2026-09-20.md)
 
 - [Window management live test](reviews/window-management-live-test-2026-09-19.md)
 - [Multi-tab window adaptation: Safari, Finder, Ghostty](reviews/multi-tab-adaptation-2026-09-19.md)

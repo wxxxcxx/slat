@@ -16,8 +16,10 @@ Blocked by: 04
 - 删除配方覆盖范围内已无生产者的裸 `rejected("...")` 字符串，改用 `Rejection`。
 - 确认无死代码、无重复定义。
 
-## Acceptance criteria
+## 原切片验收标准（历史记录）
 
-- [ ] 无残留的重复准入检查/闭包/裸字符串原因（配方覆盖范围内）。
-- [ ] IPC 拒绝码字符串保持不变。
-- [ ] `cargo fmt --check`、`cargo clippy -D warnings`、`cargo test -p spool` 全绿。
+本票已 resolved；实施总状态见 [ADR 0009](../../../adr/0009-command-admission.md)。以下保留当时的标准，不作为当前未完成清单，也不表示本次重新运行了测试。
+
+- 无残留的重复准入检查/闭包/裸字符串原因（配方覆盖范围内）。
+- IPC 拒绝码字符串保持不变。
+- `cargo fmt --check`、`cargo clippy -D warnings`、`cargo test -p spool` 全绿。

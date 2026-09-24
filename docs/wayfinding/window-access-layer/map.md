@@ -11,7 +11,7 @@ Status: open
 
 ## Decisions so far
 
-- [01 调用普查与采集](issues/01-call-census.md) — 仪表已实现（`src/manager/ax_census.rs`），数据待采；采集与判读标准见 [AX 与 CG 调用可靠性](../../research/ax-reliability-2026-09-17.md)。
+- [01 调用普查与采集](issues/01-call-census.md) — 仪表已实现（`src/manager/ax_census.rs`），已有局部实测，持续采集和分布判读待完成；标准见 [AX 与 CG 调用可靠性](../../research/ax-reliability-2026-09-17.md)。
 - 设计（三值类型、能力快照、断路器、操作契约）**待数据**，仍未开票。
 
 ## Not yet specified

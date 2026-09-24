@@ -6,7 +6,10 @@ Candidate under review: SHA256 `7a46566f…8fb2b`, PID 29725 — source frozen b
 
 ## Verdict
 
-**Cause proven, correction implemented, targeted tests green, not yet accepted on hardware.**
+**Cause proven, correction implemented, targeted tests green; subsequent hardware acceptance passed.**
+The worker handoff below predates the final build. The coordinator accepted candidate 2
+(`6cbf83aa…3172c`), including hidden-Space reflow and restored focus; see the
+[final acceptance](native-tab-presentation-acceptance-2026-09-20.md).
 The failure is a **preexisting classification gap**, not a regression introduced by the
 native-tab presentation work: an AX enumeration that *succeeds* but omits a window is
 treated as a departure for that window regardless of whether its own Space is being shown.

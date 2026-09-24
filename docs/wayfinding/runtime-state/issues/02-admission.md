@@ -4,9 +4,10 @@ Id: 02
 Type: task
 Label: wayfinder:task
 Status: open
+Progress: implementation recorded; remaining evidence/desktop acceptance only (2026-09-24)
 Assignee: none
 Parent: [运行期状态与实现对账](../map.md)
-Blocked by: 01
+Blocked by: none — implementation dependency completed; desktop acceptance remains
 
 ## Question
 
@@ -73,15 +74,13 @@ Blocked by: 01
 
 **但必须如实记下**：把 `postponed` 里的 `initializing` 项去掉，这条用例**依然通过**。原因是启动期本来就无法判定——窗口进 strip 与 `Initializing` 被移除发生在同一次 `finish_setup` 里（移除是延迟命令，在本帧 reconcile 之前生效），所以"启动期的实现回合"在真实进程里几乎不存在。也就是说 `initializing` 这项今天**是防御性冗余**，保留它是为了忠实于用户"启动期同规则"的裁决，而不是因为它在起作用。哪天真出现"窗口在 `Initializing` 期间就有活跃回合"的场景，它才生效，届时需要有能区分它的用例。
 
-## 尚未实施（本票剩余）
+## 本票剩余：真实桌面验收
 
-- 真实桌面验收：概览期间写几何到底有没有害（本实现下写入照常发生）。
+概览期间继续写几何的原生行为仍需验收。当前实现是“接受编辑、照常写入、推后失败/超时判定”，不是等待概览关闭后才写入；推后判定已在上文记录实施完成。
 
-ADR 0011 把"Mission Control 打开"列为**第 3 类（暂不可判定 → 等待）**，但**实现层目前没有这道等待**：撤掉准入闸门后，Mission Control 期间接受的编辑会立刻尝试写入几何（这也正是旧代码对宽度编辑的实际行为——分类只是宣称有闸门）。要做成"等待"，需要在唯一的实现阶段（提交链路）加一道屏障。
+### 已撤销方案（历史记录，不是待办）
 
-本票试过一版并在验证中撤销：让 `commit_window_frames` 在 Mission Control 期间跳过写入（不消耗尝试）。结果 `tests::stacking::mission_control_defers_stacking_until_it_closes` 的 AX raise 序列从 `[0,3,2]` 变成 `[4,3,2]`——即概览关闭后的第一次 stacking 计划与写入延迟产生交互，需要单独理解与验证，不能在这一票里顺手接受或改写它的预期。
-
-所以本票的结论是：**闸门已撤、退出交接仍在拒；"推后判定"这一半另立切片**。在此之前，Mission Control 期间的编辑行为是"立即尝试 → 由结局分类与对齐收敛"，与 ADR 0011 的 outcome-3 列表存在已知差异，已记于此。真实桌面验收（概览期间写几何有没有害）另立。
+曾尝试让 `commit_window_frames` 在 Mission Control 期间跳过写入。该版本改变了概览关闭后的 stacking 顺序（`[0,3,2]` 变成 `[4,3,2]`），已撤销；随后用户明确选择“只推后判定”，并已实施。不得把这段实验重新解释为需要补写入屏障。
 
 ## 边界
 

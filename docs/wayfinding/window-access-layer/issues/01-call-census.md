@@ -3,7 +3,8 @@
 Id: 01
 Type: task
 Label: wayfinder:task
-Status: claimed
+Status: open
+Progress: instrumentation implemented; partial samples collected; sustained analysis pending (2026-09-24)
 Assignee: none
 Parent: [窗口访问层](../map.md)
 Blocked by: none

@@ -3,7 +3,7 @@
 Id: 03
 Type: task
 Label: wayfinder:task
-Status: open
+Status: resolved
 Assignee: none
 Parent: [运行期状态与实现对账](../map.md)
 Blocked by: none

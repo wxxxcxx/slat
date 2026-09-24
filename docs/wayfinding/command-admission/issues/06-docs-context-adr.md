@@ -16,9 +16,11 @@ Blocked by: 05
 - 新增 `docs/adr/0009-command-admission.md`：记录"唯一命令读取者 + 计划边界 + 类型化拒绝"的决定、被否决的替代方案与后果。
 - 更新 `docs/ARCHITECTURE.md` 中关于 `dispatch_actions`/命令执行的相关段落，使其与单一读取者 + 计划边界一致。
 
-## Acceptance criteria
+## 原切片验收标准（历史记录）
 
-- [ ] `CONTEXT.md` 有 Command Admission 词条，且与 Window Admission 不含糊。
-- [ ] ADR 0009 记录了决定、替代方案与后果。
-- [ ] `ARCHITECTURE.md` 的命令执行描述与新结构一致。
-- [ ] `cargo fmt --check`、`cargo clippy -D warnings`、`cargo test -p spool` 全绿。
+本票已 resolved；实施总状态见 [ADR 0009](../../../adr/0009-command-admission.md)。以下保留当时的标准，不作为当前未完成清单，也不表示本次重新运行了测试。
+
+- `CONTEXT.md` 有 Command Admission 词条，且与 Window Admission 不含糊。
+- ADR 0009 记录了决定、替代方案与后果。
+- `ARCHITECTURE.md` 的命令执行描述与新结构一致。
+- `cargo fmt --check`、`cargo clippy -D warnings`、`cargo test -p spool` 全绿。

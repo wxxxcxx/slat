@@ -7,8 +7,8 @@ for results and the separate live-deployment boundary. The original R1–R7 desi
 review closure was documentation-only.
 
 The [design](NATIVE_INSPECTION.md) records decisions reached in the interview.
-This plan makes the remaining defaults and implementation choices concrete for
-one final review. Items explicitly called proposed below are included in the
+This plan records the defaults and implementation choices used for the completed
+implementation review. Items explicitly called proposed below are included in the
 subsequently authorized implementation scope. Deployment, installation, and restarting the live
 daemon are separate from implementing and testing this change.
 
@@ -653,9 +653,4 @@ Nix configuration is not. A live rebuilt-daemon acceptance run requires separate
 authorization. The fully declarative invisible-Space write architecture remains
 the agreed direction, with this release retaining its stated temporary gate.
 
-Approve the agreed design plus the proposed defaults, remaining transfer/focus
-spellings, result details, and implementation sequence in this plan before any
-runtime code or implementation-test edit. At this checkpoint only documentation,
-agent guidance, and the explicitly requested architectural memory note have
-changed. No build, deployment, installation, or daemon restart has been performed
-for this design task.
+Historical approval checkpoint (2026-09-13): this plan was approved before runtime edits, and implementation plus isolated validation subsequently completed. The documentation-only checkpoint and request for approval are no longer pending. Results are recorded in the [implementation review](reviews/resource-cli-implementation-review-2026-09-13.md); later native acceptance is scoped to its own reports and binaries.
