@@ -169,12 +169,6 @@ and a notched display derives its collar from the Notch instead.
 
 ## Interaction
 
-  state directory as `state.json`, keyed by `CGDirectDisplayID`, and applied on
-  the next run. Only the axes a gesture touched are stored, so resizing the width
-  leaves the automatic position alone. A saved rect is clamped to its display, so
-  geometry recorded against a larger or differently arranged display cannot strand
-  the Bar off-screen. Deleting the file, or double-clicking the handle, restores
-  automatic placement.
 - Two fixed icon buttons lead the group and open Mission Control and toggle Show
   Desktop. Native buttons provide hover tooltips and click feedback without
   taking keyboard focus. The Space strip scrolls and clips independently to

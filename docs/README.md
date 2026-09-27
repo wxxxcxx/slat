@@ -54,6 +54,7 @@
 
 ## Reviews
 
+- [Refactor acceptance, 2026-09-25](reviews/refactor-acceptance-2026-09-25.md) — all four review follow-ups implemented and accepted: exit-restore padding space, completed-focus stacking gate, cancellable Lua startup handshake, architecture doc cleanup. Each carries a regression that fails without its fix.
 - [Whole-code review, 2026-09-25](reviews/whole-code-review-2026-09-25.md) — exit padding and stacking regressions reproduced; startup cancellation and architecture consistency findings.
 - [Open documentation items, consolidated 2026-09-24](reviews/open-items-2026-09-24.md) — remaining work, acceptance gaps, deferred items, and stale status reconciliation.
 - [Native-tab border and Bar presentation diagnosis / repair plan](reviews/native-tab-presentation-plan-2026-09-20.md)

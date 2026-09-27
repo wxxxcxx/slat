@@ -21,9 +21,11 @@ frame-commit effect no longer requires its Space to be visible: it requires the
 Space to be *owned* — its strip's display connected and uniquely listing that
 Space — so a retained layout change on an unseen Space is realized on that
 Space's windows without activating it or moving focus. Unknown (unreadable
-inventory) and detached/ambiguous ownership still refuse, and the visible-only
-gates on command admission (directional and display-edge moves, native
-operations) remain a temporary implementation limitation. Preserve current write
+inventory) and detached/ambiguous ownership still refuse. A targeted geometry
+edit has since joined that ownership predicate too, so admission and the writer
+no longer disagree about the same window; the visible-only gates that remain on
+command admission (directional and display-edge moves, native operations) are a
+temporary implementation limitation. Preserve current write
 protections until the rest of state admission and effects are separated. macOS
 still owns observed lifecycle, topology, membership, visibility, and physical
 geometry; accepted intent is distinct from confirmed native completion.
@@ -90,7 +92,7 @@ Bevy is typically used for games, so Spool implements a custom bridge to interac
 
 1. **Render:** `layout::position_layout_windows` derives `DesiredWindowFrame` from Layout State. This is the final target and does not advance gradually.
 2. **Present:** `window_frame::animate_presented_window_frames` derives `PresentedWindowFrame` from the desired frame. Gestures and cross-Space jumps may explicitly snap this projection.
-3. **Commit:** `systems::commit_window_frame` is the normal-operation geometry writer. It sends only the presented frame through the `Window` abstraction. Coordinated writes are admitted by positively known ownership of the owning Space — its strip's parent display connected and uniquely listing that Space — not by that Space being the visible one, so a hidden Space's retained layout is realized on its own windows without activating the Space or moving focus. Unknown, detached, or ambiguously owned Spaces are withheld.
+3. **Commit:** `systems::commit_window_frame` is the normal-operation geometry writer. It sends only the presented frame through the `Window` abstraction. Coordinated writes are admitted by positively known ownership of the owning Space — its strip's parent display connected and uniquely listing that Space — not by that Space being the visible one, so a hidden Space's retained layout is realized on its own windows without activating the Space or moving focus. Unknown, detached, or ambiguously owned Spaces are withheld. The same ownership predicate, not visibility, now admits a targeted geometry edit too, so admission and the writer no longer disagree about the same window: `Admission::window_space` (`src/commands/admission.rs`) resolves through `NativeTopology::observe_window_space` (`src/ecs/topology.rs`), which deliberately does not require the Space to be showing, and the `Admission::space_view` it feeds checks the owning display with `attached_display_for_space`; the targeted-edit path (`src/commands/targeted.rs`) uses that pair. Callers whose actual question is visibility keep asking it — the layer-focus target check, display-edge moves, display transfers, and the follow-completion paths.
 4. **Observe:** synchronous AX readback and external notifications update `ObservedWindowFrame`. Borders and public queries use this confirmed projection.
 5. **Reconcile:** `reconcile::reconcile_windows` periodically compares desired and observed frames, retries boundedly, and also repairs missed lifecycle notifications from complete AX and WindowServer inventories.
 
@@ -428,7 +430,7 @@ Renaming an action or payload field remains a wire contract change. Other
 messages retain their postcard encoding. Versions 2–4 are rejected rather than
 interpreted as current requests; daemon and CLI/Lua clients must be upgraded
 together.
-This is independent of persisted layout-state and public query-document versions.
+This is independent of the public query-document version.
 
 ### Cross-Display Command Admission
 
@@ -600,8 +602,9 @@ relocating it, keeping the offset it had, when that display is gone; an inventor
 that cannot be read leaves the intent alone with `unresolved` set, because unknown
 is not absence. Edit commands, the external gesture observer, and the
 reconciliation that adopts an observed frame all state this intent rather than
-writing the frame, and the intent survives a tiled spell. Its frame is saved as an
-isolated candidate with the rest of the layout intent.
+writing the frame, and the intent survives a tiled spell. Like the rest of the
+layout intent, its frame exists only for the running session: nothing about it is
+persisted (ADR 0010).
 
 ### Named Window Focus
 
@@ -658,8 +661,6 @@ the shared visible-Space predicate also gates follow completion.
 - **`WindowManager`:** A wrapper for the global window management state and OS bridge.
 - **`WindowDiscovery`:** A main-thread-only queue for incremental inactive-Space discovery.
 - **`Config`:** The current user configuration.
-- **`SpoolState`**: The v6 snapshot of original column-width and stack-height intent, stack item identity, candidate member hints, floating frames, declared Spaces, and per-Space focus memory.
-- **`StatePersistence`**: Accepted/saved revisions, dirty state, and monotonic atomic publication.
 - **`MissionControlActive`:** A flag indicating if macOS Mission Control is visible (disabling tiling).
 - **`FocusFollowsMouse`:** Tracks which window should gain focus based on mouse position.
 
@@ -680,7 +681,6 @@ the shared visible-Space predicate also gates follow completion.
 - **Confirmed surfaces:** Borders, hit-testing heuristics, tab detection, and public frame queries use observed geometry when it exists.
 - **Gesture coalescing:** Intermediate external move/resize notifications update observation only. Tiled Layout State changes once after the gesture quiet period, so neighbouring windows reflow once.
 - **Pure Layout:** Layout math (in `layout.rs`) should remain as pure as possible, operating on coordinates and ratios rather than directly calling OS APIs.
-- **Isolated import:** Saved candidates do not match windows automatically. The pure import seam requires trusted mappings and a frozen baseline; later edits invalidate it.
 - **Reactive Power Saving:** Systems should use Bevy's reactive scheduling to avoid CPU usage when no windows are moving or events are occurring.
 
 ## 6. Intent persistence
@@ -714,9 +714,6 @@ graph TD
     O -->|Border / query / drift comparison| Q[Consumers]
     O -. settled external geometry .-> E
     H[CommandReader] -->|Unix Socket| C
-    S[SpoolState file] -->|Startup load| R(isolated candidates)
-    R -. Explicit trusted pure import seam only .-> E
-    E -->|Periodic / exit save| S
 ```
 
 ## 8. Testing Strategy
@@ -731,7 +728,8 @@ graph TD
 Space preferences and navigation selection are retained separately from confirmed
 history. `space prefer-focus <space-id> --window <window-id>` edits that Space's
 preference and selection without activating a window or switching Spaces. This is
-session-local state; the v6 layout persistence format does not replay activation.
+session-local state; it is not replayed at startup, where current native
+observation and the defaults rebuild the selection.
 
 `FocusCoordinator` owns an activation version independent of observation resolution
 generations, bound to a window ID, entity, incarnation and Space. Unknown evidence
