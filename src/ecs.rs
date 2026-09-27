@@ -830,7 +830,14 @@ pub(crate) fn rewatch_configs(
         .ok()
 }
 
-pub fn setup_bevy_app(sender: EventSender, receiver: Receiver<Event>) -> Result<BevyApp> {
+pub fn setup_bevy_app(
+    sender: EventSender,
+    receiver: Receiver<Event>,
+    // Only the Lua worker's startup handshake consumes it; the parameter stays
+    // unconditional so `main` has one call shape either way.
+    #[cfg_attr(not(feature = "lua"), allow(unused_variables))]
+    lifecycle: crate::lifecycle::Lifecycle,
+) -> Result<BevyApp> {
     let window_manager: Box<dyn WindowManagerApi> = Box::new(WindowManagerOS::new(sender.clone())?);
 
     #[cfg(feature = "lua")]
@@ -899,9 +906,10 @@ pub fn setup_bevy_app(sender: EventSender, receiver: Receiver<Event>) -> Result<
 
     // Start the Lua worker and install its hot-reload plugin (kept out of the
     // mock harness). A missing/broken script falls back to an empty runtime so
-    // the watcher can still pick up a later fix. `spawn` blocks until the
-    // script finishes loading, so its keybinds are published before the event
-    // tap can see a keypress.
+    // the watcher can still pick up a later fix. `spawn` waits for the script
+    // to finish loading — so its keybinds are published before the event tap
+    // can see a keypress — or for the session to start stopping, whichever
+    // comes first; in the second case nothing is published.
     #[cfg(feature = "lua")]
     {
         let path = lua_path;
@@ -916,7 +924,10 @@ pub fn setup_bevy_app(sender: EventSender, receiver: Receiver<Event>) -> Result<
             .world()
             .resource::<script_state::ScriptStateStore>()
             .revision_handle();
-        let worker = lua::LuaWorker::spawn(lua::LuaSource::Path(path.clone()), revision);
+        // The worker's startup handshake is cancellable: a script that never
+        // finishes loading stops blocking startup once the session is
+        // stopping, so the process can still exit.
+        let worker = lua::LuaWorker::spawn(lua::LuaSource::Path(path.clone()), revision, lifecycle);
         // Publish Lua settings before Startup; the input tap retains the same
         // shared config handle in gather_initial_processes.
         if let Some(config) = worker.built_config() {

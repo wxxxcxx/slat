@@ -127,12 +127,19 @@ fn run() -> Result<u8> {
         cli::Invocation::Service(cli::ServiceCommand::Run) => {
             let (sender, receiver) = EventSender::new();
             let sender_c = sender.clone();
+            // The worker's startup handshake polls the phase, so a Ctrl-C that
+            // arrives while the script is still loading can abandon that wait
+            // instead of leaving the process stuck inside `setup_bevy_app`.
+            // This mirrors the IPC stop path, which also sets `Stopping`
+            // before queueing the exit, so both stopping paths agree.
+            let lifecycle = lifecycle::Lifecycle::starting();
+            let stopping_on_signal = lifecycle.clone();
             // bevy's `TerminalCtrlCHandlerPlugin` was not fast enough. maybe because of its use of `Relaxed` atomic variable?
             ctrlc::set_handler(move || {
+                stopping_on_signal.set(lifecycle::Phase::Stopping);
                 let _ = sender_c.send(events::Event::Exit); // just drop the err. we are exiting anyway.
             })
             .expect("setting Ctrl-C handler should succeed");
-            let lifecycle = lifecycle::Lifecycle::starting();
             let _command_reader =
                 RequestReader::with_lifecycle(sender.clone(), lifecycle.clone()).start()?;
             if lifecycle.phase() == lifecycle::Phase::Stopping {
@@ -144,7 +151,7 @@ fn run() -> Result<u8> {
                     return Ok(0);
                 }
             }
-            match setup_bevy_app(sender, receiver) {
+            match setup_bevy_app(sender, receiver, lifecycle.clone()) {
                 Ok(mut app) => {
                     app.insert_resource(lifecycle.clone());
                     lifecycle.set(lifecycle::Phase::Running);

@@ -12,7 +12,7 @@
 //! marshalling.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use async_channel::{Receiver, Sender, bounded, unbounded};
+use async_channel::{Receiver, Sender, TryRecvError, bounded, unbounded};
 use async_executor::LocalExecutor;
 use bevy::ecs::resource::Resource;
 use futures_lite::future::block_on;
@@ -32,6 +32,7 @@ use super::world::{DispatchBatch, DispatchWorld, WorldAccess};
 use crate::commands::Action;
 use crate::config::Config;
 use crate::ecs::state::SpoolQueryState;
+use crate::lifecycle::{Lifecycle, Phase};
 use crate::platform::input::set_lua_keybinds;
 use spool_shared_types::script_state::{ScriptState, ScriptStateWrite, WriteOutcome};
 use spool_shared_types::windowset::WindowSet;
@@ -51,6 +52,13 @@ pub enum LuaSource {
     /// Source given directly; only used by tests.
     #[cfg(test)]
     Inline(String),
+    /// Source whose load waits for `gate` to be sent on before it starts;
+    /// only used by tests that need a load they can hold open.
+    #[cfg(test)]
+    Gated {
+        gate: Receiver<()>,
+        source: String,
+    },
 }
 
 /// Work for the interpreter. Unbounded and FIFO, so a reload can never
@@ -160,15 +168,70 @@ pub struct LuaWorker {
 /// matches the one its copy was taken at.
 pub type ScriptStateRevision = Arc<AtomicU64>;
 
+/// The startup handshake's two-sided race over one word: the worker claims the
+/// right to publish once its load has returned, and the starter revokes that
+/// right if the session stops waiting first.
+///
+/// `compare_exchange` lets exactly one side win, so there is no window in which
+/// a load is both abandoned and published: if the starter revoked, the worker's
+/// `claim` fails and it publishes nothing; if the worker claimed, `abandon`
+/// fails and the starter keeps waiting for the `ready` it is about to get.
+struct Handshake(AtomicU8);
+
+impl Handshake {
+    const LOADING: u8 = 0;
+    const PUBLISHED: u8 = 1;
+    const ABANDONED: u8 = 2;
+
+    fn new() -> Self {
+        Self(AtomicU8::new(Self::LOADING))
+    }
+
+    /// Takes the right to publish, which is only valid once `load` has
+    /// returned. `false` means the starter already gave up on this load, so
+    /// whatever it produced is for nobody.
+    fn claim(&self) -> bool {
+        self.0
+            .compare_exchange(
+                Self::LOADING,
+                Self::PUBLISHED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+    }
+
+    /// Revokes the right to publish. `true` means the load's results will never
+    /// be published; `false` means the worker claimed it first.
+    fn abandon(&self) -> bool {
+        self.0
+            .compare_exchange(
+                Self::LOADING,
+                Self::ABANDONED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+    }
+}
+
 impl LuaWorker {
-    /// Starts the worker and waits for it to finish loading `source`, so a
-    /// script error is reported at startup, keybinds are published before
-    /// the event tap can see a keypress, and a broken script still leaves a
-    /// working (empty) runtime behind.
+    /// Starts the worker and waits for its script to finish loading, so a
+    /// script error is reported at startup, keybinds are published before the
+    /// event tap can see a keypress, and a broken script still leaves a working
+    /// (empty) runtime behind.
+    ///
+    /// The wait ends on either of two events: the load finishing, or `cancel`
+    /// reaching [`Phase::Stopping`]. In the second case the load is abandoned —
+    /// nothing it produces is published, not even if it finishes later — and
+    /// the worker thread is left to [`Drop`], which detaches after a bounded
+    /// grace period. A script that never finishes loading therefore delays
+    /// neither startup nor shutdown.
     ///
     /// `revision` is the script state store's stamp, shared with the ECS
-    /// resource that owns the store.
-    pub fn spawn(source: LuaSource, revision: ScriptStateRevision) -> Self {
+    /// resource that owns the store; `cancel` is the session lifecycle whose
+    /// stop signal also unblocks the script-state IPC path.
+    pub fn spawn(source: LuaSource, revision: ScriptStateRevision, cancel: Lifecycle) -> Self {
         let (to_lua, from_main) = unbounded();
         let (to_main, outbox) = unbounded();
         let (world_tx, world_queries) = unbounded();
@@ -176,10 +239,12 @@ impl LuaWorker {
         let (ready_tx, ready) = bounded(1);
         let has_handlers = Arc::new(AtomicBool::new(false));
         let built_config = Arc::new(Mutex::new(None));
+        let handshake = Arc::new(Handshake::new());
 
         let thread = {
             let has_handlers = Arc::clone(&has_handlers);
             let built_config = Arc::clone(&built_config);
+            let handshake = Arc::clone(&handshake);
             std::thread::Builder::new()
                 .name("spool-lua".to_string())
                 .spawn(move || {
@@ -193,13 +258,30 @@ impl LuaWorker {
                         &built_config,
                         &revision,
                         &ready_tx,
+                        &handshake,
                     );
                 })
                 .expect("spawning the Lua worker thread")
         };
-        // An error here means the thread died before finishing the load, which
-        // `run` only does after logging why.
-        let _ = ready.recv_blocking();
+
+        // Poll rather than block, so a stop signal arriving while the script
+        // is still loading can end the wait. A closed `ready` means the thread
+        // died before finishing the load, which `run` only does after logging
+        // why — the same case `recv_blocking` used to report.
+        loop {
+            match ready.try_recv() {
+                Ok(()) | Err(TryRecvError::Closed) => break,
+                Err(TryRecvError::Empty) => {}
+            }
+            if cancel.phase() == Phase::Stopping && handshake.abandon() {
+                warn!(
+                    "Abandoning the Lua script load: the session is stopping while the script is \
+                     still loading; nothing it builds will be published"
+                );
+                break;
+            }
+            std::thread::sleep(SHUTDOWN_POLL);
+        }
 
         Self {
             to_lua,
@@ -213,8 +295,8 @@ impl LuaWorker {
     }
 
     /// The `Config` the loaded script declared via `spool.setup{...}`, or
-    /// `None` if it never called it. Safe to read as soon as [`spawn`]
-    /// returns, which waits for the load to finish.
+    /// `None` if it never called it, or if its load was abandoned because the
+    /// session stopped first. Safe to read as soon as [`spawn`] returns.
     ///
     /// [`spawn`]: LuaWorker::spawn
     pub fn built_config(&self) -> Option<Config> {
@@ -306,9 +388,11 @@ impl Drop for LuaWorker {
 
 /// Builds the runtime for `source`, falling back to an empty one (and
 /// logging) if the script errors, so a later reload can still install a fix.
-/// Always publishes the resulting keybinds via [`set_lua_keybinds`].
+///
+/// Publication is deliberately *not* done here: it belongs to [`run`], behind
+/// the handshake, so a load the starter abandoned can never publish.
 fn load(source: &LuaSource, world: &Rc<DispatchWorld>) -> LuaRuntime {
-    let runtime = match source {
+    match source {
         LuaSource::Path(path) => match LuaRuntime::from_file(path, world) {
             Ok(runtime) => {
                 info!("Loaded Lua script {}", path.display());
@@ -324,9 +408,17 @@ fn load(source: &LuaSource, world: &Rc<DispatchWorld>) -> LuaRuntime {
             warn!("Loading inline Lua source: {err}");
             LuaRuntime::empty(world)
         }),
-    };
-    set_lua_keybinds(runtime.published_keybinds());
-    runtime
+        // Waits on the gate first, so a test can hold a load open without
+        // spinning a core in Lua.
+        #[cfg(test)]
+        LuaSource::Gated { gate, source } => {
+            let _ = gate.recv_blocking();
+            LuaRuntime::from_source(source, world).unwrap_or_else(|err| {
+                warn!("Loading gated Lua source: {err}");
+                LuaRuntime::empty(world)
+            })
+        }
+    }
 }
 
 /// Rebuilds the runtime from `path`, committing only on success so a broken
@@ -395,6 +487,7 @@ fn run(
     built_config: &Mutex<Option<Config>>,
     revision: &ScriptStateRevision,
     ready: &Sender<()>,
+    handshake: &Handshake,
 ) {
     let world = DispatchWorld::new(WorldAccess::new(
         world_queries.clone(),
@@ -402,6 +495,13 @@ fn run(
         Arc::clone(revision),
     ));
     let loaded = load(source, &world);
+    // Every side effect of a load is published behind the handshake, so a
+    // starter that has already given up cannot be raced into publishing:
+    // whoever wins the `compare_exchange` is the only one that acts.
+    if !handshake.claim() {
+        return;
+    }
+    set_lua_keybinds(loaded.published_keybinds());
     has_handlers.store(loaded.has_event_handlers(), Ordering::Relaxed);
     if let Some(config) = loaded.built_config() {
         publish_config(built_config, config);
@@ -792,7 +892,11 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         let script = directory.join("init.lua");
         std::fs::write(&script, "spool.setup { bar = { show_workspace_labels = false }, options = { sliver_width = 9 } }").unwrap();
-        let worker = LuaWorker::spawn(LuaSource::Path(script.clone()), revision());
+        let worker = LuaWorker::spawn(
+            LuaSource::Path(script.clone()),
+            revision(),
+            Lifecycle::default(),
+        );
         assert!(
             !worker
                 .built_config()
@@ -855,7 +959,7 @@ mod tests {
     fn spawn_with_store(source: LuaSource) -> LuaWorker {
         let revision = revision();
         STORE.with_borrow_mut(|store| *store = TestStore::new(Arc::clone(&revision)));
-        LuaWorker::spawn(source, revision)
+        LuaWorker::spawn(source, revision, Lifecycle::default())
     }
 
     /// A revision stamp for a test that has no store behind it.
@@ -1128,7 +1232,11 @@ mod tests {
         )
         .unwrap();
 
-        let worker = LuaWorker::spawn(LuaSource::Path(script.clone()), revision());
+        let worker = LuaWorker::spawn(
+            LuaSource::Path(script.clone()),
+            revision(),
+            Lifecycle::default(),
+        );
         let published = registered_binds(&worker);
         std::fs::write(
             &script,
@@ -1210,7 +1318,11 @@ mod tests {
         )
         .unwrap();
 
-        let worker = LuaWorker::spawn(LuaSource::Path(script.clone()), revision());
+        let worker = LuaWorker::spawn(
+            LuaSource::Path(script.clone()),
+            revision(),
+            Lifecycle::default(),
+        );
         assert!(!worker.has_event_handlers(), "no spool.on handlers yet");
 
         std::fs::write(
@@ -1643,6 +1755,111 @@ mod tests {
         assert!(
             thread.is_finished(),
             "the worker should stop with its handle"
+        );
+    }
+
+    /// A script that never finishes loading must not keep `spawn` waiting once
+    /// the session is stopping: the wait ends on the stop signal, and the
+    /// worker thread is left to the bounded `Drop`, which detaches it rather
+    /// than joining a load that will not end. This is what lets `main`'s
+    /// `if lifecycle.phase() != Phase::Stopping` guard at `main.rs:158` skip
+    /// `app.run()` and exit instead of hanging inside `setup_bevy_app`.
+    #[test]
+    fn a_load_that_never_finishes_is_abandoned_when_the_session_stops() {
+        // Held for the whole test, so the load stays short of returning.
+        let (gate, gate_receiver) = bounded::<()>(1);
+        let cancel = Lifecycle::starting();
+        let stopper = {
+            let cancel = cancel.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(30));
+                cancel.set(Phase::Stopping);
+            })
+        };
+
+        let started = Instant::now();
+        let worker = LuaWorker::spawn(
+            LuaSource::Gated {
+                gate: gate_receiver,
+                source: "spool.setup { options = { sliver_width = 77 } }".to_string(),
+            },
+            revision(),
+            cancel.clone(),
+        );
+        let waited = started.elapsed();
+        assert!(
+            waited >= Duration::from_millis(30),
+            "spawn returned after {waited:?}, before the load could even have been held"
+        );
+        assert!(
+            waited < Duration::from_secs(2),
+            "spawn waited {waited:?} for a load that never finished"
+        );
+        stopper
+            .join()
+            .expect("the stopping thread should not panic");
+        // The exact condition `main`'s guard reads before deciding to run the
+        // event loop: the wait could only have ended here on the stop signal.
+        assert_eq!(cancel.phase(), Phase::Stopping);
+        // The guard `main` reads after `setup_bevy_app` returns also depends on
+        // the stop being sticky: `set(Running)` on the way out of the startup
+        // branch must not be able to revive the loop that was just skipped.
+        cancel.set(Phase::Running);
+        assert_eq!(
+            cancel.phase(),
+            Phase::Stopping,
+            "a stop must be sticky for main's skip-`app.run` guard to hold"
+        );
+        assert!(
+            worker.built_config().is_none(),
+            "an abandoned load must publish no config"
+        );
+        // The process's exit bound: `Drop` gives up on the wedged thread after
+        // its grace period rather than joining it.
+        let dropped = Instant::now();
+        drop(worker);
+        assert!(
+            dropped.elapsed() < Duration::from_secs(2),
+            "dropping a worker with an abandoned load must be bounded"
+        );
+        // Releasing the gate afterwards lets the abandoned thread see the
+        // abandoned claim and exit instead of parking for the process's life.
+        drop(gate);
+    }
+
+    /// An abandoned load that then completes must still publish nothing: the
+    /// publication right is claimed once, after `load` returns.
+    #[test]
+    fn a_load_that_finishes_after_abandonment_publishes_nothing() {
+        let (gate, gate_receiver) = bounded::<()>(1);
+        let cancel = Lifecycle::starting();
+        cancel.set(Phase::Stopping);
+        let worker = LuaWorker::spawn(
+            LuaSource::Gated {
+                gate: gate_receiver,
+                source: "spool.setup { options = { sliver_width = 77 } }".to_string(),
+            },
+            revision(),
+            cancel,
+        );
+
+        // Let the load finish now that `spawn` has already given up on it.
+        gate.try_send(()).expect("the gate receiver is alive");
+        let deadline = Instant::now() + Duration::from_millis(200);
+        while !worker.thread.as_ref().expect("just spawned").is_finished() {
+            assert!(
+                worker.built_config().is_none(),
+                "an abandoned load must publish no config"
+            );
+            assert!(
+                Instant::now() < deadline,
+                "the abandoned worker never noticed the abandoned claim"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(
+            worker.built_config().is_none(),
+            "a load that finished after abandonment must publish nothing"
         );
     }
 
