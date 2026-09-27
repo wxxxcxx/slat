@@ -747,9 +747,13 @@ request unconfirmed; it does not infer human input. Normal observation may still
 confirm the current target after the dedicated readback budget ends.
 
 Session inspection exposes `focus.actual` and `focus.activation` (version, target,
-source, attempted, submission failure, outcome and readback budget). Space inspection
-exposes preference and logical selection. Native inspection remains independent and
-reports native facts. `FocusedMarker` and confirmed history remain observation-only.
+source, attempted, submission failure, outcome and readback budget), and Space
+inspection exposes `focus.preference_window_id` / `focus.selection_window_id`.
+Both are Spool-source selections — the native source has no counterpart and
+refuses them rather than answering an empty object. Space inspection also exposes
+preference and logical selection in its default selection. Native inspection
+remains independent and reports native facts. `FocusedMarker` and confirmed
+history remain observation-only.
 
 ### Decoration Space binding
 

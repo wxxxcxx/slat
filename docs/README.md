@@ -54,6 +54,7 @@
 
 ## Reviews
 
+- [焦点激活一次尝试政策：问题分析与处置决定](reviews/focus-policy-2026-09-26.md) — 六条已核实缺陷（含门卫日志缺失、Unconfirmed 永不终结）；处置为修终态分类与抑制作用域，不放宽门卫。
 - [Refactor acceptance, 2026-09-25](reviews/refactor-acceptance-2026-09-25.md) — all four review follow-ups implemented and accepted: exit-restore padding space, completed-focus stacking gate, cancellable Lua startup handshake, architecture doc cleanup. Each carries a regression that fails without its fix.
 - [Whole-code review, 2026-09-25](reviews/whole-code-review-2026-09-25.md) — exit padding and stacking regressions reproduced; startup cancellation and architecture consistency findings.
 - [Open documentation items, consolidated 2026-09-24](reviews/open-items-2026-09-24.md) — remaining work, acceptance gaps, deferred items, and stale status reconciliation.

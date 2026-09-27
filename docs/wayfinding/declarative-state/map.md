@@ -23,6 +23,10 @@ Status: resolved
 
 - 列宽与排列/stack高度已提交；焦点切片的代码差距、实施边界和验收见 [焦点偏好、激活请求与实际焦点的完整迁移切片](issues/21-focus-activation.md)。用户继续授权后已实现焦点切片；最新验证见实施记录。
 
+## Decisions so far
+
+- [焦点请求的终态语义：临时撤离、per-Space 否决与请求终结](issues/30-focus-request-terminal-semantics.md) — 用户 2026-09-26 裁决修根因：临时撤离改记非终态 `Withdrawn`（不再把 `Confirmed` 写成 `Invalidated`）、让权否决落到每 Space 记忆而不改写 `preference`、抑制谓词按 Space 收敛、探针耗尽落终态、门卫丢弃补日志；13/15/21 号票的一次尝试与让权政策一位不动。
+
 ## 历史规划决策与实施记录
 
 以下保留规划演进。涉及保存/候选/导入的决定均已被 ADR 0010 取代；不得据此重新开启恢复实现。

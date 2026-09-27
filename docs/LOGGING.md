@@ -83,12 +83,51 @@ collect `spool session watch --json --raw` alongside it; the `window_focused` an
 `space_changed` rows carry the window IDs that the log refers to by entity.
 
 A bounce reads as a confirmed `focus_observation` for the clicked window,
-followed by `focus_request` for an entity on the display the user left and
-`restoring the Space's previous focus`. `display became active display_id=…`
-records the active-Space projection that follows the change. No AppKit
-notification announces a menu bar display change, so that projection is driven
-by Spool's own reading of the active display; a marker that never moves leaves
-the projection pinned to one display.
+followed by `restoring the Space's previous focus` for an entity on the display
+the user left. `display became active display_id=…` records the active-Space
+projection that follows the change. No AppKit notification announces a menu bar
+display change, so that projection is driven by Spool's own reading of the
+active display; a marker that never moves leaves the projection pinned to one
+display.
+
+`restoring the Space's previous focus` (`restore_focus_on_space_activation`,
+`src/ecs/workspace.rs`, target `spool::ecs::workspace`) announces the request,
+never its realization: it is emitted before the restoration is admitted, so on
+its own it is not evidence that focus moved. The record below on
+`spool::focus_diagnostics` reports the one way that request is dropped, and its
+presence after the announcement means focus did *not* move: a realized one shows
+up instead as the confirmed `focus_observation` above.
+
+`dropped an automatic focus restoration this instance already settled` is
+emitted by `focus_window_trigger` (`src/ecs/focus.rs`): the restoration never
+reached the native call, because this window and incarnation already hold a
+non-`Confirmed` request for the same Space. It reports `entity`, `window_id`,
+`incarnation`, `space_id`, `outcome`, and `source`.
+
+A blocked request does **not** report its own end on this channel. A block — the
+target is withdrawn, the Space is not the displayed one, the application left
+tracking — is a wait, and it ends when the condition does, when the target's
+identity is lost, or when a new explicit request replaces it. It is never
+retired by a timer, so there is no "abandoned" record to look for.
+
+Read the wait itself with `spool session inspect --show focus` (Spool source;
+it is in the default selection too). A live wait shows `activation` present with
+`blocker` set and `attempted: false`:
+
+```json
+{"focus":{"actual":{"kind":"tracked","window_id":86837},"activation":{
+  "blocker":"window_withdrawn","attempted":false,"outcome":"blocked", ...}}}
+```
+
+`blocked_since_ms` is a diagnosis stamp only — it is when the current wait
+began, and nothing expires on it. `attempted` is the part worth checking: a wait
+must not have spent the request's one attempt. The same snapshot is printed in
+the `overlay_targets` record on `spool::focus_diagnostics` when the daemon runs
+with that filter, which is how a wait can be watched frame by frame.
+
+The `spool::focus_diagnostics` filter already in the command enables the record
+above; the announcement itself is on `spool::ecs::workspace`, which that filter
+line does not enable — add `spool::ecs::workspace=debug` to see the whole chain.
 
 ### Capture steps
 
