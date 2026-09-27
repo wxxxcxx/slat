@@ -45,6 +45,54 @@ fn ax_group_and_leaf_expand_to_the_same_reads_without_losing_unadvertised_reques
 }
 
 #[test]
+fn focus_diagnostics_are_selectable_only_from_the_source_that_builds_them() {
+    // The Spool projection builds `focus` on both resources, and the session
+    // row is the documented place to read `focus.actual` / `focus.activation`
+    // (ARCHITECTURE.md, "Declarative focus activation"). The group must be
+    // selectable, and so must the leaves, or the promise is unreachable.
+    for (resource, group, leaves) in [
+        (
+            Resource::Session,
+            "focus",
+            ["focus.actual", "focus.activation"].as_slice(),
+        ),
+        (
+            Resource::Space,
+            "focus",
+            ["focus.preference_window_id", "focus.selection_window_id"].as_slice(),
+        ),
+    ] {
+        let selected = Selection::new(resource, Source::Spool, &[group.into()]).unwrap();
+        assert!(selected.wants(group), "{resource:?} must select {group}");
+        for leaf in leaves {
+            assert!(
+                Selection::new(resource, Source::Spool, &[(*leaf).into()]).is_ok(),
+                "{resource:?} must select {leaf}"
+            );
+        }
+    }
+
+    // The native source has no focus counterpart. Accepting the selection there
+    // would answer an empty object instead of naming the unsupported request,
+    // which is worse than refusing it.
+    for resource in [Resource::Session, Resource::Space] {
+        assert!(
+            Selection::new(resource, Source::Native, &["focus".into()]).is_err(),
+            "the native source must keep refusing 'focus' for {resource:?}"
+        );
+    }
+    assert!(
+        Selection::new(Resource::Session, Source::Native, &["focus.actual".into()]).is_err(),
+        "a focus leaf is equally absent from the native source"
+    );
+
+    // Defaults carry the group, so a bare `inspect` reports focus without the
+    // caller having to know the selection name.
+    let defaults = Selection::new(Resource::Session, Source::Spool, &[]).unwrap();
+    assert!(defaults.wants("focus"));
+}
+
+#[test]
 fn inspection_envelope_survives_binary_transport_and_partial_status() {
     use spool_shared_types::inspection::{ReadRequest, Report, Status};
     let request = ReadRequest::detail(Resource::Window, Source::Native, Some(42));

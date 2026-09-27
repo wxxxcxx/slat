@@ -427,10 +427,22 @@ fn defaults(resource: Resource, source: Source) -> &'static [&'static str] {
             "floating",
             "state",
         ],
-        (Resource::Space | Resource::App, _) => &["identity", "state", "windows"],
+        (Resource::Space | Resource::App, Source::Native) | (Resource::App, Source::Spool) => {
+            &["identity", "state", "windows"]
+        }
+        (Resource::Space, Source::Spool) => &["identity", "state", "focus", "windows"],
         (Resource::Display, _) => &["identity", "geometry", "spaces"],
-        (Resource::Session, _) => &[
+        (Resource::Session, Source::Native) => &[
             "active",
+            "displays",
+            "spaces",
+            "windows",
+            "apps",
+            "capabilities",
+        ],
+        (Resource::Session, Source::Spool) => &[
+            "active",
+            "focus",
             "displays",
             "spaces",
             "windows",
@@ -483,6 +495,16 @@ fn valid_path(resource: Resource, source: Source, path: &str) -> bool {
         Resource::Display => matches!(
             path,
             "geometry.bounds" | "geometry.usable_frame" | "geometry.scale"
+        ),
+        // The focus diagnostic group is retained state, so only the Spool
+        // source builds it; the native source has no counterpart and must keep
+        // refusing the selection rather than answering an empty object.
+        Resource::Session if source == Source::Spool => {
+            matches!(path, "focus.actual" | "focus.activation")
+        }
+        Resource::Space if source == Source::Spool => matches!(
+            path,
+            "focus.preference_window_id" | "focus.selection_window_id"
         ),
         _ => false,
     }
