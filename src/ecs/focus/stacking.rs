@@ -209,8 +209,12 @@ pub(super) fn reconcile_tiled_stacking(
     mut state: ResMut<TiledStackingState>,
 ) {
     let snapshot = focus.snapshot();
-    // Await native confirmation; a pending command or AX invalidation is not focus.
-    if snapshot.requested.is_some() || snapshot.resolving.is_some() {
+    // Await native confirmation, but only for an in-flight request: accepted,
+    // blocked or unconfirmed. A confirmed, yielded or invalidated request is a
+    // retained diagnostic record, not an awaited focus, so it must not keep
+    // suppressing the derivation of z-order from confirmed focus and layout.
+    // An in-flight AX query is likewise not focus.
+    if snapshot.requested_entity().is_some() || snapshot.resolving.is_some() {
         return;
     }
     if let Some(entity) = snapshot.confirmed_entity() {

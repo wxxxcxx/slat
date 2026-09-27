@@ -184,6 +184,28 @@ fn layout_reordering_updates_stacking_without_a_focus_change() {
 }
 
 #[test]
+fn completed_focus_does_not_disable_stacking() {
+    let mut harness = TestHarness::new().with_windows(5).with_focused_window(2);
+    harness.pump_frames(20);
+    harness.world().write_message(Event::action_requested(
+        crate::commands::Action::FocusWindow { window_id: 2 },
+    ));
+    harness.pump_frames(20);
+    assert_eq!(
+        harness
+            .world()
+            .resource::<crate::ecs::focus::FocusCoordinator>()
+            .activation_diagnostics()["activation"]["outcome"],
+        "confirmed"
+    );
+    harness.mock_state.take_raise_requests();
+    let mut strips = harness.world().query::<&mut LayoutStrip>();
+    strips.single_mut(harness.world()).unwrap().swap(0, 4);
+    harness.pump_frames(20);
+    assert_eq!(harness.mock_state.take_raise_requests(), vec![0, 3, 2]);
+}
+
+#[test]
 fn duplicate_and_stale_focus_notifications_do_not_repeat_stacking() {
     let mut harness = TestHarness::new().with_windows(5).with_focused_window(2);
     harness.pump_frames(20);
