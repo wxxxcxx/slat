@@ -130,15 +130,26 @@ impl SpaceMemberships<'_> {
 
 /// The answer to a caller's claim that a window sits in a Space that is
 /// currently on screen.
+///
+/// The two negative answers are kept apart because they are answered by
+/// different things. `NotVisible` is answered by the Space becoming the one its
+/// display shows — which is what the user switching to it does, and also what a
+/// switch that is still animating looks like. `NotMember` is answered by a
+/// native move settling. Only `Unavailable` means the question could not be
+/// asked at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SpaceClaim {
     /// The Space is the one its display is showing, and the window is in it.
     Confirmed,
-    /// Current native evidence did not bear the claim out: the Space is not
-    /// the visible one, its display ownership is ambiguous, or the window is
-    /// not in it. A retained layout may simply be behind the window's real
-    /// Space, so this is not yet a refusal.
-    Refused,
+    /// No single display owns the Space, or the one that does is showing a
+    /// different Space. A negative answer, not a failed read: the membership
+    /// question was never reached because the Space is not on screen.
+    NotVisible,
+    /// The Space *is* shown and its membership was read, but the read does not
+    /// list this window. The read answered; the answer was no. A native move
+    /// for this window that has not settled yet can still turn it into
+    /// `Confirmed`.
+    NotMember,
     /// An inventory or membership read the answer depends on failed. The full
     /// observation refuses on the same evidence, so there is nothing to fall
     /// back to.
@@ -320,11 +331,11 @@ impl NativeTopology {
             return SpaceClaim::Unavailable;
         }
         if self.visible_display_for_space(space_id).is_none() {
-            return SpaceClaim::Refused;
+            return SpaceClaim::NotVisible;
         }
         match manager.windows_in_workspace(space_id) {
             Ok(ids) if ids.contains(&window_id) => SpaceClaim::Confirmed,
-            Ok(_) => SpaceClaim::Refused,
+            Ok(_) => SpaceClaim::NotMember,
             Err(_) => SpaceClaim::Unavailable,
         }
     }

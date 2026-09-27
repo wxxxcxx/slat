@@ -214,7 +214,18 @@ pub(super) fn reconcile_tiled_stacking(
     // retained diagnostic record, not an awaited focus, so it must not keep
     // suppressing the derivation of z-order from confirmed focus and layout.
     // An in-flight AX query is likewise not focus.
-    if snapshot.requested_entity().is_some() || snapshot.resolving.is_some() {
+    //
+    // Scoped to the Space whose z-order is about to be derived. This predicate
+    // answers "may I reorder the active strip?", and a request parked in
+    // another Space is not evidence about that strip: a window the user
+    // minimized in one Space must not stop another Space's windows from being
+    // stacked correctly. `resolving` stays global — it is an untagged AX query,
+    // not a per-Space fact.
+    if snapshot
+        .requested_in_space(stacking.active.active_strip().id())
+        .is_some()
+        || snapshot.resolving.is_some()
+    {
         return;
     }
     if let Some(entity) = snapshot.confirmed_entity() {

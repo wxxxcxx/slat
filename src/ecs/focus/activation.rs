@@ -1,4 +1,5 @@
 //! Bounded, read-only activation confirmation. Notifications alone never yield.
+
 use super::{
     ActivationEffects, ActivationOutcome, Commands, Config, Duration, Entity, Event,
     FocusCoordinator, FocusObservation, FocusRequestKind, ObservedFocus, Pid, Res, ResMut,
@@ -22,7 +23,7 @@ impl FocusCoordinator {
         let Some(request) = &mut self.requested else {
             return;
         };
-        if request.version != version || !request.pending() {
+        if request.version != version || !request.confirmable() {
             return;
         }
         let Some((pid, window_id, incarnation)) = identity else {
@@ -54,6 +55,9 @@ impl FocusCoordinator {
             // navigation over freshly confirmed Space-local history.
             if let Some(memory) = self.by_workspace.get_mut(&request.workspace) {
                 memory.selection = memory.any.last();
+                // A decline vetoes *restoration* of this target, not navigation or
+                // presentation: `preference` keeps naming the authored choice.
+                memory.declined = Some((request.entity, request.version));
             }
         } else {
             request.conflict = Some((pid, window_id, incarnation, now));
@@ -74,9 +78,11 @@ impl FocusCoordinator {
                 "incarnation":request.incarnation,"space_id":request.workspace,
                 "source":match request.kind {FocusRequestKind::Explicit=>"explicit",FocusRequestKind::Automatic=>"automatic"},
                 "attempted":request.submitted.is_some(),"submission_failed":request.submission_failed,"blocker":request.blocker,
+                "blocked_since_ms":request.blocked_since.map(|since| since.as_millis()),
                 "outcome":match request.outcome {
                     ActivationOutcome::Accepted=>"accepted", ActivationOutcome::Blocked=>"blocked",
-                    ActivationOutcome::Unconfirmed=>"unconfirmed", ActivationOutcome::Confirmed=>"confirmed",
+                    ActivationOutcome::Unconfirmed=>"unconfirmed", ActivationOutcome::Exhausted=>"exhausted",
+                    ActivationOutcome::Confirmed=>"confirmed",
                     ActivationOutcome::Yielded=>"yielded", ActivationOutcome::Invalidated=>"invalidated",
                 },
                 "readbacks":request.probes,"readback_budget_exhausted":request.probes>=PROBES.len(),
@@ -96,16 +102,36 @@ pub(crate) fn verify_activation(
     time: Res<Time>,
     mut commands: Commands,
 ) {
-    let Some(request) = focus
-        .requested
-        .filter(|request| request.pending() && request.submitted.is_some())
-    else {
+    let Some(request) = focus.requested.filter(|request| request.pending()) else {
         return;
     };
+    // A blocked request is waiting, not polling: the platform was never
+    // written, so `issues/15`'s single attempt is untouched and there is no
+    // readback to take. The wait ends when its condition ends — the window
+    // becomes visible, the Space becomes the displayed one, the application
+    // returns to tracking — or when the target's identity is lost, or when a
+    // new explicit request replaces it. It deliberately does *not* end on a
+    // timer: a request whose answer the user has yet to give is not abandoned
+    // because time passed.
+    if request.outcome == ActivationOutcome::Blocked {
+        return;
+    }
     let Some(submitted) = request.submitted else {
         return;
     };
     let Some(delay) = PROBES.get(request.probes) else {
+        // The readback budget is spent and no polling is left to gather
+        // evidence. A request that is still only `Unconfirmed` ends as
+        // `Exhausted`: not `Confirmed` (that would forge success) and not
+        // `Yielded` (no stable external competition was established). This is
+        // state only — the platform is never written here — and it releases
+        // every consumer of `requested_entity()` that the unknown evidence
+        // would otherwise suppress for the rest of the session.
+        if let Some(current) = &mut focus.requested
+            && current.outcome == ActivationOutcome::Unconfirmed
+        {
+            current.outcome = ActivationOutcome::Exhausted;
+        }
         return;
     };
     if time.elapsed().saturating_sub(submitted) < *delay {

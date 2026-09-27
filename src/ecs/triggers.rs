@@ -950,7 +950,7 @@ pub(super) fn window_visibility_trigger(
     let entity = trigger.event().entity;
     if windows.get_tracked(entity).is_some() {
         debug!("Entity {entity} is minimized or hidden.");
-        focus.observe(FocusSignal::Invalidated { entity });
+        focus.observe(FocusSignal::Withdrawn { entity });
 
         for mut strip in workspaces {
             if strip.contains(entity) {

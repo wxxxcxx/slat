@@ -737,7 +737,10 @@ fn focus_window_command(
             Some(SpaceClaim::Confirmed) => known_space,
             // An unreadable Space is not evidence that it is visible.
             Some(SpaceClaim::Unavailable) => None,
-            Some(SpaceClaim::Refused) | None => {
+            // Both negative answers fall back to the full observation: the
+            // claim had a real answer and it was "no", so the strict path's own
+            // question is still worth asking. Only a failed read settles it.
+            Some(SpaceClaim::NotVisible | SpaceClaim::NotMember) | None => {
                 topology.observe_visible_window_space(window_manager, window_id)
             }
         };

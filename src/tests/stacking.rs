@@ -2,6 +2,9 @@ use super::{TestHarness, find_window_entity};
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::{Floating, MissionControlActive, RaiseWindow};
 use crate::events::Event;
+use crate::platform::WorkspaceId;
+
+const OTHER_SPACE: WorkspaceId = super::TEST_WORKSPACE_ID + 1;
 
 #[test]
 fn native_correct_edge_overlap_does_not_raise_background_finder() {
@@ -339,4 +342,146 @@ fn changing_focus_updates_both_edge_priorities_without_focus_requests() {
         harness.pump_frames(20);
         assert!(harness.mock_state.take_raise_requests().is_empty());
     }
+}
+
+/// A request parked in one Space must not hold back another Space's automatic
+/// z-order derivation. The scenario is a window the user minimized (or that
+/// lost its AX surface) in Space A while the active Space is B: B's windows
+/// still need their occlusion order repaired.
+///
+/// `Blocked` has no timer, so before this was scoped the hold lasted until the
+/// withdrawn window was restored or destroyed — a permanent suppression for the
+/// rest of the session in the worst case.
+#[test]
+fn a_request_parked_in_another_space_does_not_disable_stacking() {
+    use crate::ecs::SpawnCommandsExt as _;
+    use bevy::ecs::system::RunSystemOnce as _;
+    use bevy::math::IRect;
+    use bevy::prelude::{Commands, Entity};
+
+    let display = super::TEST_DISPLAY_ID;
+    let width = super::TEST_DISPLAY_WIDTH;
+    let height = super::TEST_DISPLAY_HEIGHT;
+    let source = super::TEST_WORKSPACE_ID;
+    let mut harness = TestHarness::new()
+        .with_display(
+            display,
+            IRect::new(0, 0, width, height),
+            vec![source, OTHER_SPACE],
+        )
+        .with_windows(5)
+        .with_workspace_window(9, OTHER_SPACE, |_| {})
+        .with_focused_window(2);
+    harness.pump_frames(30);
+    harness.mock_state.take_raise_requests();
+
+    // A window in the other Space loses its AX surface and parks a request
+    // there, so the coordinator holds an awaited request for that Space.
+    let other = find_window_entity(9, harness.world());
+    harness.mock_state.os_withdraw_window(9);
+    harness.pump_frames(20);
+    harness
+        .world()
+        .run_system_once(move |mut commands: Commands| {
+            commands.focus_entity(other, true);
+        })
+        .unwrap();
+    harness.pump_frames(5);
+    assert_eq!(
+        harness
+            .world()
+            .resource::<crate::ecs::focus::FocusCoordinator>()
+            .activation_diagnostics()["activation"]["blocker"],
+        "window_unavailable",
+        "the other Space must be holding an awaited, blocked request"
+    );
+    harness.mock_state.take_focus_requests();
+    harness.mock_state.take_raise_requests();
+
+    // Reorder the active Space's strip: its own z-order must still be derived.
+    {
+        let entity = {
+            let world = harness.world();
+            world
+                .query::<(Entity, &LayoutStrip)>()
+                .iter(world)
+                .find(|(_, strip)| strip.id() == source)
+                .map(|(entity, _)| entity)
+                .unwrap()
+        };
+        harness
+            .world()
+            .get_mut::<LayoutStrip>(entity)
+            .unwrap()
+            .swap(0, 4);
+    }
+    harness.pump_frames(20);
+    assert_eq!(
+        harness.mock_state.take_raise_requests(),
+        vec![0, 3, 2],
+        "another Space's awaited request must not suppress this Space's z-order"
+    );
+}
+
+/// The control for the test above: the Space-scoped gate still suppresses. A
+/// request parked in the ACTIVE Space does hold back that Space's z-order,
+/// which is the whole reason the gate exists.
+#[test]
+fn a_request_parked_in_the_active_space_still_holds_back_its_stacking() {
+    use crate::ecs::SpawnCommandsExt as _;
+    use bevy::ecs::system::RunSystemOnce as _;
+    use bevy::math::IRect;
+    use bevy::prelude::{Commands, Entity};
+
+    let display = super::TEST_DISPLAY_ID;
+    let width = super::TEST_DISPLAY_WIDTH;
+    let height = super::TEST_DISPLAY_HEIGHT;
+    let active = super::TEST_WORKSPACE_ID;
+    let mut harness = TestHarness::new()
+        .with_display(
+            display,
+            IRect::new(0, 0, width, height),
+            vec![active, OTHER_SPACE],
+        )
+        .with_windows(5)
+        .with_workspace_window(9, OTHER_SPACE, |_| {})
+        .with_focused_window(2);
+    harness.pump_frames(30);
+    harness.mock_state.take_raise_requests();
+
+    // The awaited request belongs to the ACTIVE Space this time.
+    let target = find_window_entity(0, harness.world());
+    harness.mock_state.os_withdraw_window(0);
+    harness.pump_frames(20);
+    harness
+        .world()
+        .run_system_once(move |mut commands: Commands| {
+            commands.focus_entity(target, true);
+        })
+        .unwrap();
+    harness.pump_frames(5);
+    harness.mock_state.take_focus_requests();
+    harness.mock_state.take_raise_requests();
+
+    {
+        let entity = {
+            let world = harness.world();
+            world
+                .query::<(Entity, &LayoutStrip)>()
+                .iter(world)
+                .find(|(_, strip)| strip.id() == active)
+                .map(|(entity, _)| entity)
+                .unwrap()
+        };
+        harness
+            .world()
+            .get_mut::<LayoutStrip>(entity)
+            .unwrap()
+            .swap(0, 4);
+    }
+    harness.pump_frames(20);
+    assert!(
+        harness.mock_state.take_raise_requests().is_empty(),
+        "an awaited request in the active Space must still hold back its z-order"
+    );
 }

@@ -228,7 +228,7 @@ pub(super) fn added(
     if let Ok(mut position) = positions.get_mut(event.entity) {
         position.set_changed();
     }
-    focus.observe(FocusSignal::Invalidated {
+    focus.observe(FocusSignal::Withdrawn {
         entity: event.entity,
     });
 }

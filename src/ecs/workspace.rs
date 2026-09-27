@@ -1185,7 +1185,11 @@ fn restore_focus_on_space_activation(
     };
 
     let snapshot = focus.snapshot();
-    if snapshot.requested_entity().is_some() || snapshot.confirmed_entity().is_some_and(eligible) {
+    // Scope to this Space: an awaited request in another Space speaks for that
+    // Space, not this one, and must not suppress this Space's restoration.
+    if snapshot.requested_in_space(workspace_id).is_some()
+        || snapshot.confirmed_entity().is_some_and(eligible)
+    {
         return;
     }
 

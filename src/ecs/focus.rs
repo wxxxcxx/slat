@@ -60,6 +60,11 @@ impl FocusOrder {
 struct TierMemory {
     preference: Option<Entity>,
     selection: Option<Entity>,
+    /// The target this Space last yielded to an external focus, with the
+    /// activation version that decided it. A decline is a *restoration* veto,
+    /// not a navigation or presentation fact: `preference` keeps naming the
+    /// authored choice, and only `restoration_entity` consults this.
+    declined: Option<(Entity, u64)>,
     any: FocusOrder,
     tiled: FocusOrder,
     floating: FocusOrder,
@@ -101,6 +106,15 @@ pub(super) struct FocusRequest {
     pub execution_grant: Option<u64>,
     pub qualification_generation: Option<u64>,
     pub blocker: Option<&'static str>,
+    /// When the request's *current* block started, reported as
+    /// `blocked_since_ms` in the activation diagnostics.
+    ///
+    /// Nothing expires on this clock. A request blocked on an unrealizable
+    /// precondition waits until the condition ends, the target's identity is
+    /// lost, or a new explicit request replaces it — never until a deadline
+    /// passes. A wait whose end the user owns (Mission Control) is not special:
+    /// no block has a deadline.
+    pub blocked_since: Option<Duration>,
     pub submitted: Option<Duration>,
     pub probes: usize,
     pub conflict: Option<(Pid, WinID, WindowIncarnation, Duration)>,
@@ -113,12 +127,21 @@ pub(super) enum ActivationOutcome {
     Accepted,
     Blocked,
     Unconfirmed,
+    /// The dedicated readback budget is spent with the target still
+    /// unconfirmed. Not `Confirmed` (that would forge success) and not
+    /// `Yielded` (no stable external competition was ever established): the
+    /// evidence is simply unknown and no polling is left to gather it.
+    Exhausted,
     Confirmed,
     Yielded,
     Invalidated,
 }
 
 impl FocusRequest {
+    /// Whether this request is still awaited: it holds back z-order,
+    /// restoration, admission and diagnostics that need a settled focus.
+    /// An exhausted request is not awaited — it has no polling left and its
+    /// unknown evidence must not suppress the rest of the session.
     fn pending(self) -> bool {
         matches!(
             self.outcome,
@@ -126,6 +149,41 @@ impl FocusRequest {
                 | ActivationOutcome::Blocked
                 | ActivationOutcome::Unconfirmed
         )
+    }
+
+    /// Whether a later observation may still complete this request. Wider than
+    /// [`Self::pending`]: an exhausted request stopped being polled, but a
+    /// passive observation of its target remains legitimate evidence.
+    fn confirmable(self) -> bool {
+        self.pending() || self.outcome == ActivationOutcome::Exhausted
+    }
+
+    #[cfg(test)]
+    fn blocked_since(self) -> Option<Duration> {
+        self.blocked_since
+    }
+
+    /// Records a block and stamps when *this* wait started, for diagnosis only.
+    ///
+    /// Nothing expires on this stamp. A request blocked on an unrealizable
+    /// precondition waits until the condition ends, the target's identity is
+    /// lost, or a new explicit request replaces it — never until a deadline
+    /// passes. A wait whose end the user owns (Mission Control) is not special:
+    /// no block has a deadline.
+    ///
+    /// The stamp survives re-entry to the same blocker, because qualification
+    /// re-runs every frame and would otherwise restamp the wait to "just now"
+    /// on each pass. A *different* blocker is a different wait and restarts it,
+    /// so `blocked_since_ms` reports how long the request has been in the wait
+    /// it is actually in.
+    fn block(&mut self, blocker: &'static str, now: Duration) {
+        let continuing =
+            self.outcome == ActivationOutcome::Blocked && self.blocker == Some(blocker);
+        if !continuing {
+            self.blocked_since = Some(now);
+        }
+        self.outcome = ActivationOutcome::Blocked;
+        self.blocker = Some(blocker);
     }
 }
 
@@ -156,6 +214,18 @@ impl FocusSnapshot {
     pub(crate) fn requested_entity(self) -> Option<Entity> {
         self.requested
             .filter(|request| request.pending())
+            .map(|request| request.entity)
+    }
+
+    /// The awaited request for one Space, if any.
+    ///
+    /// A request carries the Space it targets, so a call that speaks for one
+    /// Space must ask about that Space. Asking [`Self::requested_entity`]
+    /// instead would let a request parked in one Space hold back every other
+    /// Space's own work.
+    pub(crate) fn requested_in_space(self, workspace: WorkspaceId) -> Option<Entity> {
+        self.requested
+            .filter(|request| request.pending() && request.workspace == workspace)
             .map(|request| request.entity)
     }
 
@@ -220,6 +290,15 @@ pub(super) enum FocusSignal {
     },
     Unresolved {
         generation: u64,
+    },
+    /// A temporary withdrawal: the window left the visible set by being
+    /// minimized, hidden, or parked at a screen edge. Its native identity and
+    /// its activation record are untouched, so this is deliberately *not*
+    /// [`Self::Invalidated`]: a terminal "invalidated" outcome would let a
+    /// later automatic restore of the same window be refused for the rest of
+    /// the session.
+    Withdrawn {
+        entity: Entity,
     },
     Invalidated {
         entity: Entity,
@@ -340,7 +419,7 @@ impl FocusCoordinator {
                     request.conflict = None;
                 }
                 if let Some(request) = &mut self.requested
-                    && request.pending()
+                    && request.confirmable()
                     && request.entity == entity
                     && request.window_id == window_id
                     && self
@@ -385,6 +464,7 @@ impl FocusCoordinator {
                 FocusUpdate::Accepted(generation)
             }
             FocusSignal::Invalidated { entity } => self.invalidate(entity),
+            FocusSignal::Withdrawn { entity } => self.withdraw(entity),
         }
     }
 
@@ -412,6 +492,35 @@ impl FocusCoordinator {
         FocusUpdate::Accepted(generation)
     }
 
+    /// A temporary removal from the visible set: minimize, hide, or edge
+    /// parking. Only observation bookkeeping changes — the activation record
+    /// keeps its outcome, so a withdrawn window stays restorable.
+    ///
+    /// `Invalidated` is terminal and reserved for the loss of the identity
+    /// itself (destroyed, replaced incarnation, or left tracking); a
+    /// minimize is neither, and treating it as terminal would permanently
+    /// disable that window's automatic restoration.
+    fn withdraw(&mut self, entity: Entity) -> FocusUpdate {
+        let observed_matches = matches!(
+            self.observed,
+            ObservedFocus::Tracked {
+                entity: focused, ..
+            } if focused == entity
+        );
+        let requested_matches = self
+            .requested
+            .is_some_and(|request| request.entity == entity);
+        if !observed_matches && !requested_matches {
+            return FocusUpdate::Stale;
+        }
+        let generation = self.next_generation();
+        self.resolving = None;
+        if observed_matches {
+            self.observed = ObservedFocus::Unresolved;
+        }
+        FocusUpdate::Accepted(generation)
+    }
+
     #[cfg(test)]
     fn request(&mut self, entity: Entity) -> u64 {
         self.admit(FocusRequest {
@@ -427,6 +536,7 @@ impl FocusCoordinator {
             execution_grant: None,
             qualification_generation: None,
             blocker: None,
+            blocked_since: None,
             submitted: None,
             probes: 0,
             conflict: None,
@@ -448,6 +558,7 @@ impl FocusCoordinator {
         let memory = self.by_workspace.entry(request.workspace).or_default();
         memory.preference = Some(request.entity);
         memory.selection = Some(request.entity);
+        memory.declined = None;
         self.requested = Some(request);
         self.activation_version
     }
@@ -534,10 +645,11 @@ impl FocusCoordinator {
     pub(crate) fn restoration_entity(
         &self,
         workspace: WorkspaceId,
-        eligible: impl FnMut(Entity) -> bool,
+        mut eligible: impl FnMut(Entity) -> bool,
     ) -> Option<Entity> {
         let memory = self.by_workspace.get(&workspace)?;
-        let mut eligible = eligible;
+        let declined = memory.declined.map(|(entity, _)| entity);
+        let mut eligible = |entity| declined != Some(entity) && eligible(entity);
         memory
             .preference
             .filter(|entity| eligible(*entity))
@@ -910,13 +1022,25 @@ fn focus_window_trigger(
     };
     // Repeated automatic restoration is not new explicit input. In particular,
     // it cannot revive an attempted or terminal activation of this instance.
+    //
+    // Scoped to the Space being asked for: a settled request in another Space
+    // names a different destination, so it does not speak for this one.
     if kind == FocusRequestKind::Automatic
-        && focus.requested.is_some_and(|request| {
+        && let Some(blocker) = focus.requested.filter(|request| {
             request.entity == entity
                 && request.incarnation == window.incarnation()
+                && request.workspace == workspace
                 && request.outcome != ActivationOutcome::Confirmed
         })
     {
+        // The caller announced this restoration before it was dropped, so the
+        // refusal has to be visible: otherwise the only diagnostic signature
+        // for a focus bounce reads "restoring the Space's previous focus" for a
+        // restoration that never happened.
+        debug!(target: "spool::focus_diagnostics", ?entity, window_id = window.id(),
+            incarnation = window.incarnation(), space_id = blocker.workspace,
+            outcome = ?blocker.outcome, source = ?blocker.kind,
+            "dropped an automatic focus restoration this instance already settled");
         return;
     }
     if kind == FocusRequestKind::Explicit {
@@ -935,6 +1059,7 @@ fn focus_window_trigger(
         execution_grant: native_space.map(|_| topology.generation()),
         qualification_generation: None,
         blocker: None,
+        blocked_since: None,
         submitted: None,
         probes: 0,
         conflict: None,
@@ -978,17 +1103,46 @@ pub(crate) fn reconcile_activation(
     if request.submitted.is_some() {
         return;
     }
-    let eligible = !effects.mission_control.0 && effects.windows.get(request.entity).is_some();
+    // One visibility vocabulary across qualification and restoration:
+    // `workspace.rs`'s restoration predicate selects through `get_tracked` +
+    // `is_visible`, so qualification must answer the same question about the
+    // same window. The identity query behind `windows.get` still answers for a
+    // minimized, hidden or parked target, which would let qualification and
+    // restoration disagree about the same window.
+    //
+    // A target that is only temporarily out of the visible set is therefore
+    // blocked rather than attempted. Nothing here claims that macOS would
+    // de-minimize such a target if asked; the point is only that the two paths
+    // agree on which windows are eligible.
+    let tracked = effects.windows.get_tracked(request.entity);
+    let eligible =
+        !effects.mission_control.0 && tracked.is_some_and(|(_, _, state)| state.is_visible());
     if !eligible {
         if let Some(current) = &mut focus.requested {
-            current.outcome = ActivationOutcome::Blocked;
             current.execution_grant = None;
             current.qualification_generation = None;
-            current.blocker = Some(if effects.mission_control.0 {
-                "mission_control"
+            if effects.mission_control.0 {
+                // Mission Control is a state with an end, and the user owns it:
+                // the request waits it out rather than spending its one
+                // attempt. Nothing about a clock speaks to when the user closes
+                // the overview, and no block here is on a clock anyway.
+                current.block("mission_control", time.elapsed());
             } else {
-                "window_unavailable"
-            });
+                // A withdrawn target and an untracked one cannot be realized
+                // *now*. Both are usually temporary — the window is minimized,
+                // hidden, parked, or on a Space that is not being displayed —
+                // so the request waits rather than spending its one attempt.
+                // The wait ends when the condition does; it never expires on a
+                // timer, and it does not cancel a request that was merely
+                // deferred.
+                let blocker = if tracked.is_some() {
+                    // Tracked but not visible: withdrawn, not gone.
+                    "window_withdrawn"
+                } else {
+                    "window_unavailable"
+                };
+                current.block(blocker, time.elapsed());
+            }
         }
         return;
     }
@@ -998,27 +1152,42 @@ pub(crate) fn reconcile_activation(
     }
     if !request.allow_native_activation
         && request.execution_grant != Some(effects.topology.generation())
-        && !matches!(
-            effects.topology.confirm_visible_window_space(
-                &effects.manager,
-                request.window_id,
-                request.workspace
-            ),
-            super::topology::SpaceClaim::Confirmed
-        )
     {
-        if let Some(current) = &mut focus.requested {
-            current.outcome = ActivationOutcome::Blocked;
-            current.execution_grant = None;
-            current.qualification_generation = Some(effects.topology.generation());
-            current.blocker = Some("visible_membership_unconfirmed");
+        // Whether a targeted command can be realized is decided by native
+        // membership, not by the retained layout, so the answer is asked here.
+        // The three answers get three names even though they share one
+        // disposition: "the display is showing another Space", "the displayed
+        // Space does not list this window" and "the read failed" are three
+        // different situations with three different remedies, and one shared
+        // `unconfirmed` name told the operator nothing about which one it was.
+        let claim = effects.topology.confirm_visible_window_space(
+            &effects.manager,
+            request.window_id,
+            request.workspace,
+        );
+        if claim != super::topology::SpaceClaim::Confirmed {
+            let blocker = match claim {
+                super::topology::SpaceClaim::NotVisible => "space_not_displayed",
+                super::topology::SpaceClaim::NotMember => "window_not_in_displayed_space",
+                _ => "visible_membership_unconfirmed",
+            };
+            if let Some(current) = &mut focus.requested {
+                current.execution_grant = None;
+                current.qualification_generation = Some(effects.topology.generation());
+                current.block(blocker, time.elapsed());
+            }
+            return;
         }
-        return;
     }
     let Ok(app) = effects.apps.get(parent) else {
+        // The parent application is gone from tracking. Relaunching or
+        // re-adopting it is not something this request controls, so it waits
+        // like a withdrawn window rather than spending its one attempt.
+        // Clearing the record instead would hand the next targeted command back
+        // to the previously confirmed window.
         if let Some(current) = &mut focus.requested {
-            current.outcome = ActivationOutcome::Blocked;
-            current.blocker = Some("application_unavailable");
+            current.execution_grant = None;
+            current.block("application_unavailable", time.elapsed());
         }
         return;
     };
@@ -1026,6 +1195,7 @@ pub(crate) fn reconcile_activation(
     if let Some(current) = &mut focus.requested {
         current.submitted = Some(time.elapsed());
         current.blocker = None;
+        current.blocked_since = None;
         current.outcome = ActivationOutcome::Unconfirmed;
     }
     let psn = app.psn();
@@ -1138,6 +1308,7 @@ pub(crate) fn set_space_preference(
     let memory = focus.by_workspace.entry(workspace).or_default();
     memory.preference = Some(entity);
     memory.selection = Some(entity);
+    memory.declined = None;
     Ok(())
 }
 
@@ -1329,5 +1500,143 @@ mod tests {
 
         assert_eq!(focus.snapshot().confirmed_entity(), None);
         assert_eq!(focus.snapshot().requested_entity(), Some(requested));
+    }
+
+    #[test]
+    fn withdrawing_keeps_a_confirmed_activation_restorable() {
+        let mut world = World::new();
+        let window = world.spawn(()).id();
+        let mut focus = FocusCoordinator::default();
+        let generation = focus
+            .observe(FocusSignal::Resolve {
+                pid: None,
+                candidate: Some(10),
+            })
+            .generation()
+            .unwrap();
+        focus.observe(FocusSignal::Tracked {
+            generation,
+            entity: window,
+            window_id: 10,
+        });
+        focus.request(window);
+        focus.requested.as_mut().unwrap().outcome = ActivationOutcome::Confirmed;
+
+        focus.observe(FocusSignal::Withdrawn { entity: window });
+
+        let request = focus.requested.expect("the activation record survives");
+        assert_eq!(
+            request.outcome,
+            ActivationOutcome::Confirmed,
+            "a minimize is not the loss of the identity, so it must not overwrite a settled outcome"
+        );
+        assert_eq!(focus.snapshot().confirmed_entity(), None);
+    }
+
+    #[test]
+    fn a_declined_target_is_not_restored_but_still_names_the_preference() {
+        let mut world = World::new();
+        let declined = world.spawn(()).id();
+        let next = world.spawn(()).id();
+        let mut focus = FocusCoordinator::default();
+        focus.record_navigation(1, declined, false, true);
+        focus.record_navigation(1, next, false, true);
+        focus.request(declined);
+        focus.by_workspace.get_mut(&1).unwrap().declined = Some((declined, 1));
+
+        assert_eq!(focus.preference_entity(1), Some(declined));
+        assert_eq!(
+            focus.space_selection(1),
+            Some(declined),
+            "a decline must not touch presentation or navigation"
+        );
+        assert_eq!(
+            focus.restoration_entity(1, |_| true),
+            Some(next),
+            "restoration falls to the newest eligible history instead of giving up"
+        );
+        assert_eq!(
+            focus.restoration_entity(1, |entity| entity == declined),
+            None,
+            "the vetoed target is ineligible even as the only candidate"
+        );
+    }
+
+    #[test]
+    fn a_new_explicit_request_lifts_the_decline() {
+        let mut world = World::new();
+        let target = world.spawn(()).id();
+        let mut focus = FocusCoordinator::default();
+        focus.record_navigation(1, target, false, true);
+        focus.by_workspace.get_mut(&1).unwrap().declined = Some((target, 1));
+        assert_eq!(focus.restoration_entity(1, |_| true), None);
+
+        focus.request(target);
+
+        assert_eq!(
+            focus.restoration_entity(1, |_| true),
+            Some(target),
+            "a new explicit request re-earns restoration eligibility"
+        );
+    }
+
+    #[test]
+    fn a_block_stamp_reports_the_wait_it_is_in_not_the_latest_frame() {
+        let mut world = World::new();
+        let entity = world.spawn(()).id();
+        let mut focus = FocusCoordinator::default();
+        focus.request(entity);
+
+        // Qualification re-runs every frame; the stamp must report when the
+        // wait began, not the most recent re-block.
+        focus
+            .requested
+            .as_mut()
+            .unwrap()
+            .block("window_withdrawn", Duration::ZERO);
+        focus
+            .requested
+            .as_mut()
+            .unwrap()
+            .block("window_withdrawn", Duration::from_secs(4));
+        assert_eq!(
+            focus.requested.unwrap().blocked_since(),
+            Some(Duration::ZERO),
+            "re-entering the same wait must not restamp it to the current frame"
+        );
+
+        // A different blocker is a different wait, so its stamp starts now.
+        focus
+            .requested
+            .as_mut()
+            .unwrap()
+            .block("mission_control", Duration::from_secs(9));
+        let request = focus.requested.unwrap();
+        assert_eq!(request.blocked_since(), Some(Duration::from_secs(9)));
+        assert_eq!(request.blocker, Some("mission_control"));
+    }
+
+    #[test]
+    fn requested_entity_reports_only_in_flight_requests() {
+        let mut world = World::new();
+        let entity = world.spawn(()).id();
+        for (outcome, in_flight) in [
+            (ActivationOutcome::Accepted, true),
+            (ActivationOutcome::Blocked, true),
+            (ActivationOutcome::Unconfirmed, true),
+            (ActivationOutcome::Exhausted, false),
+            (ActivationOutcome::Confirmed, false),
+            (ActivationOutcome::Yielded, false),
+            (ActivationOutcome::Invalidated, false),
+        ] {
+            let mut focus = FocusCoordinator::default();
+            focus.request(entity);
+            focus.requested.as_mut().unwrap().outcome = outcome;
+            assert_eq!(
+                focus.snapshot().requested_entity(),
+                in_flight.then_some(entity),
+                "{outcome:?} is a terminal diagnostic record, not an awaited focus"
+            );
+        }
     }
 }

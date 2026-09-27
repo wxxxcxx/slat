@@ -152,6 +152,10 @@ struct MockStateInner {
     native_space_intent_attempts: usize,
     associated_windows: HashMap<WinID, Vec<WinID>>,
     focus_requests: Vec<WinID>,
+    /// How many focus writes reached the platform in total, whether or not the
+    /// platform carried them out. Never drained, so a test can assert "exactly
+    /// one write" without depending on when a `take_*` happened to run.
+    focus_write_attempts: usize,
     fail_focus_requests: bool,
     raise_requests: Vec<WinID>,
     window_server_inventory_available: bool,
@@ -264,6 +268,7 @@ impl MockState {
                 native_space_intent_attempts: 0,
                 associated_windows: HashMap::new(),
                 focus_requests: Vec::new(),
+                focus_write_attempts: 0,
                 fail_focus_requests: false,
                 raise_requests: Vec::new(),
                 window_server_inventory_available: true,
@@ -438,6 +443,13 @@ impl MockState {
         std::mem::take(&mut self.inner.force_write().focus_requests)
     }
 
+    /// How many focus writes reached the platform, counting every attempt and
+    /// never drained. Use this where the question is "exactly one write", as
+    /// opposed to "no writes since I last looked".
+    pub(crate) fn focus_write_attempts(&self) -> usize {
+        self.inner.force_read().focus_write_attempts
+    }
+
     pub(crate) fn take_raise_requests(&self) -> Vec<WinID> {
         std::mem::take(&mut self.inner.force_write().raise_requests)
     }
@@ -449,6 +461,7 @@ impl MockState {
     fn request_focus(&self, id: WinID) -> crate::errors::Result<()> {
         let mut inner = self.inner.force_write();
         inner.focus_requests.push(id);
+        inner.focus_write_attempts += 1;
         if inner.fail_focus_requests {
             return Err(crate::errors::Error::Generic(
                 "mock focus submission failure".into(),
