@@ -504,3 +504,57 @@ fn rejected_offscreen_correction_is_bounded_and_does_not_block_other_windows() {
         Some(second_startup)
     );
 }
+
+#[test]
+fn exit_preserves_native_frame_with_nonzero_padding() {
+    let startup_frame = IRect::new(120, 90, 620, 490);
+    let mut params = crate::config::WindowParams::new(".*", None);
+    params.horizontal_padding = Some(4);
+    params.vertical_padding = Some(4);
+    let config: crate::config::Config =
+        (crate::config::MainOptions::default(), vec![params]).into();
+    let mut harness = TestHarness::new()
+        .with_config(config)
+        .with_window(0, |window| {
+            window.frame = startup_frame;
+        });
+    harness.pump_frames(10);
+    assert_eq!(harness.mock_state.applied_horizontal_padding(0), Some(4));
+    exit_spool(&mut harness);
+    assert_eq!(
+        harness.mock_state.actual_window_frame(0),
+        Some(startup_frame)
+    );
+}
+
+#[test]
+fn exit_reports_the_native_startup_frame_in_the_padded_space() {
+    use crate::manager::WindowPadding;
+    use crate::manager::padding::padded_frame;
+
+    let startup_frame = IRect::new(120, 90, 620, 490);
+    let mut params = crate::config::WindowParams::new(".*", None);
+    params.horizontal_padding = Some(4);
+    params.vertical_padding = Some(4);
+    let config: crate::config::Config =
+        (crate::config::MainOptions::default(), vec![params]).into();
+    let mut harness = TestHarness::new()
+        .with_config(config)
+        .with_window(0, |window| {
+            window.frame = startup_frame;
+        });
+    harness.pump_frames(10);
+    exit_spool(&mut harness);
+
+    let padding = WindowPadding::new(4, 4);
+    let native = harness
+        .mock_state
+        .actual_window_frame(0)
+        .expect("native frame");
+    assert_eq!(native, startup_frame);
+    assert_eq!(
+        harness.mock_state.cached_window_frame(0),
+        Some(padded_frame(native, padding)),
+        "the padded view and the native frame must describe the same rectangle"
+    );
+}

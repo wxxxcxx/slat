@@ -24,6 +24,7 @@ use super::layout::clamp_origin_to_viewport;
 use super::native_space::{NativeSpace, SpaceKind};
 use crate::config::Config;
 use crate::ecs::reconcile::WindowUnavailable;
+use crate::manager::padding::{WindowPadding, native_frame, padded_frame};
 use crate::manager::{Application, Display, Window, WindowManager};
 use crate::platform::{Pid, ProcessSerialNumber, WinID, WindowIncarnation};
 
@@ -51,6 +52,11 @@ pub(super) fn begin_exit(
 
 /// The exact pre-Spool frame and identity of one confirmed windowed startup
 /// window. Without a snapshot, exit only constrains the current geometry.
+///
+/// `frame` is **native**: startup discovery captures it from the authoritative
+/// AX read before `apply_window_defaults` gives the window its padding, so it
+/// is the OS rectangle, not the padded space [`WindowApi`](crate::manager::WindowApi)
+/// speaks. Exit restoration therefore converts at the `set_frame` boundary.
 #[derive(Clone, Component, Copy, Debug)]
 pub(crate) struct LaunchWindowSnapshot {
     window_id: WinID,
@@ -88,9 +94,20 @@ fn fit_frame(frame: IRect, viewport: IRect) -> IRect {
     IRect::from_corners(origin, origin + size)
 }
 
-fn restore_frame(window: &mut Window, target: IRect, viewport: IRect) -> bool {
-    let mut observed = match window.set_frame(target) {
-        Ok(frame) => frame,
+/// Writes `target` and decides whether the window ended up where it was asked.
+///
+/// `target`, `viewport` and every comparison below are **native** geometry.
+/// [`WindowApi::set_frame`](crate::manager::WindowApi::set_frame) speaks padded
+/// space and `update_frame` answers in it, so the conversion happens only at
+/// those two boundaries — never on the values being compared.
+fn restore_frame(
+    window: &mut Window,
+    target: IRect,
+    viewport: IRect,
+    padding: WindowPadding,
+) -> bool {
+    let mut observed = match window.set_frame(padded_frame(target, padding)) {
+        Ok(frame) => native_frame(frame, padding),
         Err(error) => {
             warn!(window_id = window.id(), %error, "unable to restore exit window frame");
             return false;
@@ -109,8 +126,8 @@ fn restore_frame(window: &mut Window, target: IRect, viewport: IRect) -> bool {
         }
         let corrected = IRect::from_corners(origin, origin + size);
         if corrected != observed {
-            match window.set_frame(corrected) {
-                Ok(frame) => observed = frame,
+            match window.set_frame(padded_frame(corrected, padding)) {
+                Ok(frame) => observed = native_frame(frame, padding),
                 Err(error) => {
                     warn!(window_id = window.id(), %error, "unable to correct exit window position");
                 }
@@ -288,8 +305,12 @@ pub(super) fn restore_launch_windows(
             continue;
         }
 
+        let padding = window.padding();
+        // `update_frame` answers in the padded space layout speaks; every
+        // decision here — against the native snapshot and the display bounds —
+        // is made in the native space the OS actually holds.
         let current = match window.update_frame() {
-            Ok(frame) => frame,
+            Ok(frame) => native_frame(frame, padding),
             Err(error) => {
                 warn!(window_id = window.id(), %error, "unable to read exit window frame");
                 continue;
@@ -317,7 +338,7 @@ pub(super) fn restore_launch_windows(
             continue;
         }
 
-        if restore_frame(&mut window, target, viewport) {
+        if restore_frame(&mut window, target, viewport, padding) {
             restored += 1;
         }
     }
