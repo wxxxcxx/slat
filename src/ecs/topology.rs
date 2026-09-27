@@ -340,17 +340,33 @@ impl NativeTopology {
         }
     }
 
+    /// The Space a window sits in, without requiring that Space to be the one
+    /// its display currently shows.
+    ///
+    /// Visibility is not part of the question. A window on a Space the user is
+    /// not looking at still has a positively known owner, and an edit to that
+    /// Space is realizable on the same AX reference
+    /// (`commit_window_frames`'s coordinated write admits it by ownership, not
+    /// by the Space being the visible one). Unknown and ambiguous ownership
+    /// still answer `None`.
+    pub(crate) fn observe_window_space(
+        &mut self,
+        manager: &WindowManager,
+        window_id: WinID,
+    ) -> Option<WorkspaceId> {
+        self.refresh_for_command(manager);
+        self.observe_memberships(manager)
+            .ok()?
+            .unique_space(window_id)
+    }
+
     /// A preceding command may already have changed native visibility in this batch.
     pub(crate) fn observe_visible_window_space(
         &mut self,
         manager: &WindowManager,
         window_id: WinID,
     ) -> Option<WorkspaceId> {
-        self.refresh_for_command(manager);
-        let space_id = self
-            .observe_memberships(manager)
-            .ok()?
-            .unique_space(window_id)?;
+        let space_id = self.observe_window_space(manager, window_id)?;
         self.visible_display_for_space(space_id)?;
         Some(space_id)
     }

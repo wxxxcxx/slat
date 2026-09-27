@@ -522,3 +522,191 @@ fn visible_space_omission_stays_suspended() {
         "the visible omission stays suspended, never qualified"
     );
 }
+
+/// A target on a Space the display owns but is not showing must not be refused
+/// a *targeted geometry edit*. The commit path already admits a coordinated
+/// write by ownership rather than visibility (`commit_window_frames`'s
+/// coordinated gate), so admission asking the visibility question made the two
+/// disagree about the same window: the edit was refused before it could reach
+/// the writer that would have realized it.
+///
+/// The floating/visible control and the unattached negative are the other two
+/// halves of the same matrix.
+mod targeted_edits_on_a_hidden_space {
+    use super::*;
+    use crate::commands::Operation;
+    use bevy::ecs::system::RunSystemOnce as _;
+    use bevy::prelude::Messages;
+    use spool_shared_types::wire::{AdmissionStatus, CheckedAction, Response};
+
+    const HIDDEN: WorkspaceId = TEST_WORKSPACE_ID + 7;
+
+    /// A window in `HIDDEN`, which the display lists but is not showing, and a
+    /// second sibling so the Space is an ordinary layout rather than a single
+    /// column.
+    fn hidden_space_harness(floating: bool) -> TestHarness {
+        let mut harness = TestHarness::new()
+            .with_display(
+                TEST_DISPLAY_ID,
+                IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT),
+                vec![TEST_WORKSPACE_ID, HIDDEN],
+            )
+            .with_windows(2)
+            .with_workspace_window(9, HIDDEN, |_| {})
+            .with_workspace_window(8, HIDDEN, |_| {});
+        harness.pump_frames(30);
+        if floating {
+            let entity = find_window_entity(9, harness.world());
+            harness
+                .world()
+                .entity_mut(entity)
+                .insert(crate::ecs::Floating);
+            harness.pump_frames(10);
+        }
+        harness.mock_state.take_focus_requests();
+        harness
+    }
+
+    fn receipt(harness: &mut TestHarness, action: Action) -> (AdmissionStatus, Option<String>) {
+        let (reply, received) = async_channel::bounded(1);
+        harness
+            .world()
+            .write_message(Event::CheckedActionRequested {
+                request: CheckedAction {
+                    request_id: "hidden-space-edit".into(),
+                    action,
+                },
+                respond_to: reply,
+            });
+        harness
+            .world()
+            .run_system_once(crate::commands::dispatch_actions)
+            .unwrap();
+        harness.world().resource_mut::<Messages<Event>>().clear();
+        let Response::Admission(receipt) = received.try_recv().expect("admission receipt") else {
+            panic!("admission response")
+        };
+        (receipt.status, receipt.code)
+    }
+
+    fn geometry_writes(harness: &TestHarness, id: WinID) -> u32 {
+        harness.mock_state.frame_write_attempts(id)
+            + harness.mock_state.position_write_attempts(id)
+            + harness.mock_state.resize_write_attempts(id)
+    }
+
+    fn targeted(operation: Operation) -> Action {
+        Action::TargetedWindow {
+            window_id: 9,
+            operation,
+        }
+    }
+
+    /// The Space is hidden, but its display owns it: the edit is admitted and
+    /// the native frame really changes.
+    #[test]
+    fn a_hidden_spaces_floating_window_accepts_move_and_resize() {
+        for (label, operation) in [
+            ("move", Operation::Move(crate::commands::Direction::East)),
+            (
+                "resize",
+                Operation::Resize {
+                    axis: crate::commands::ResizeAxis::Width,
+                    direction: crate::commands::ResizeDirection::Grow,
+                },
+            ),
+        ] {
+            let mut harness = hidden_space_harness(true);
+            let before = geometry_writes(&harness, 9);
+            let (status, code) = receipt(&mut harness, targeted(operation));
+            harness.pump_frames(30);
+
+            assert_eq!(status, AdmissionStatus::Accepted, "{label}: {code:?}");
+            assert!(
+                geometry_writes(&harness, 9) > before,
+                "{label}: the admitted edit must reach the native surface, not just pass admission"
+            );
+        }
+    }
+
+    /// The same Space, a tiled target: `Center` and `Snap` were reachable only
+    /// through the path that asked the visibility question, so they were
+    /// refused where the layout edits beside them were admitted.
+    #[test]
+    fn a_hidden_spaces_tiled_window_accepts_center() {
+        let mut harness = hidden_space_harness(false);
+        let before = geometry_writes(&harness, 9);
+        let (status, code) = receipt(&mut harness, targeted(Operation::Center));
+        harness.pump_frames(30);
+
+        assert_eq!(status, AdmissionStatus::Accepted, "{code:?}");
+        assert!(
+            geometry_writes(&harness, 9) > before,
+            "centering a hidden Space's window must reach the native surface"
+        );
+    }
+
+    /// The control: ownership is still required. A window whose Space no
+    /// connected display lists stays refused, so "hidden" and "unowned" are
+    /// still told apart.
+    #[test]
+    fn an_unowned_spaces_window_is_still_refused() {
+        let mut harness = TestHarness::new()
+            .with_display(
+                TEST_DISPLAY_ID,
+                IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT),
+                vec![TEST_WORKSPACE_ID],
+            )
+            .with_windows(2)
+            .with_workspace_window(9, HIDDEN, |_| {});
+        harness.pump_frames(30);
+        harness.mock_state.take_focus_requests();
+
+        assert_eq!(
+            harness
+                .world()
+                .resource::<crate::ecs::topology::NativeTopology>()
+                .attached_display_for_space(HIDDEN),
+            None,
+            "the fixture must model an unowned Space"
+        );
+        let before = geometry_writes(&harness, 9);
+        let (status, code) = receipt(
+            &mut harness,
+            targeted(Operation::Move(crate::commands::Direction::East)),
+        );
+        harness.pump_frames(20);
+
+        assert_eq!(status, AdmissionStatus::Rejected, "{code:?}");
+        assert_eq!(geometry_writes(&harness, 9), before);
+    }
+
+    /// The other control: a Space the display *is* showing behaves exactly as
+    /// before, so the change widened ownership without loosening the visible
+    /// case.
+    #[test]
+    fn a_visible_spaces_floating_window_is_unchanged() {
+        let mut harness = TestHarness::new().with_windows(2);
+        harness.pump_frames(30);
+        let entity = find_window_entity(0, harness.world());
+        harness
+            .world()
+            .entity_mut(entity)
+            .insert(crate::ecs::Floating);
+        harness.pump_frames(10);
+        harness.mock_state.take_focus_requests();
+        let before = geometry_writes(&harness, 0);
+
+        let (status, code) = receipt(
+            &mut harness,
+            Action::TargetedWindow {
+                window_id: 0,
+                operation: Operation::Move(crate::commands::Direction::East),
+            },
+        );
+        harness.pump_frames(30);
+
+        assert_eq!(status, AdmissionStatus::Accepted, "{code:?}");
+        assert!(geometry_writes(&harness, 0) > before);
+    }
+}

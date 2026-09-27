@@ -80,7 +80,12 @@ pub(super) fn execute(
     if !windows.layout_is_writable(entity) || blocked.contains(entity) {
         return Err(crate::errors::Error::rejected("window_unavailable"));
     }
-    let space = admission.visible_space(window_id)?;
+    // One query carries both the topology refresh this path needs and the
+    // window's Space. It deliberately does not require that Space to be the
+    // visible one: an edit to a Space the user is not looking at is realizable
+    // on the window's retained AX reference, and `space_view` below still
+    // refuses an unknown, detached or ambiguously owned Space.
+    let space = admission.window_space(window_id)?;
     let view = admission.space_view(space)?;
     let strip_entity = view.strip_entity;
     let strip = view.strip;
@@ -244,16 +249,29 @@ pub(super) fn execute(
             // with no later realization, so it happens only when the desktop is
             // Spool's to move a pointer on, and is skipped with a reason
             // otherwise (ADR 0011).
+            //
+            // A Space the display is not showing is the third such case. The
+            // window that motivated the command is not on screen there, so
+            // there is no arriving focus for the pointer to follow: the move
+            // would only steal the pointer, and on a display with its own
+            // Spaces it would steal it onto another monitor entirely.
             if config.mouse_follows_focus() {
-                if mission_control.as_ref().is_some_and(|overview| overview.0) || exiting.is_some()
-                {
-                    debug!(
-                        window_id,
-                        "centered the window but skipped the pointer move: the session is not \
-                         moving the pointer now"
-                    );
+                let showing = admission.visible_display_for_space(space) == Ok(display.id());
+                let reason = if mission_control.as_ref().is_some_and(|overview| overview.0) {
+                    Some("Mission Control is open")
+                } else if exiting.is_some() {
+                    Some("the session is exiting")
+                } else if !showing {
+                    Some("the window's Space is not being displayed")
                 } else {
-                    window_manager.warp_mouse(viewport.center());
+                    None
+                };
+                match reason {
+                    Some(reason) => debug!(
+                        window_id,
+                        reason, "centered the window but skipped the pointer move"
+                    ),
+                    None => window_manager.warp_mouse(viewport.center()),
                 }
             }
             Ok(())

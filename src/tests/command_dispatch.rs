@@ -949,6 +949,85 @@ fn centering_skips_the_pointer_move_while_mission_control_is_open() {
     );
 }
 
+/// The same pointer rule, for a Space the display is not showing. The window
+/// being centered is not on screen there, so there is no arriving focus for the
+/// pointer to follow: warping would move it onto a display the user is not
+/// looking at, which is the one thing `mouse_follows_focus` must not do. The
+/// centering itself is still admitted and lands.
+#[test]
+fn centering_a_hidden_spaces_window_skips_the_pointer_move() {
+    use crate::config::{Config, MainOptions};
+    use bevy::ecs::system::RunSystemOnce as _;
+    use bevy::prelude::Messages;
+
+    const HIDDEN: WorkspaceId = TEST_WORKSPACE_ID + 7;
+    let config: Config = (
+        MainOptions {
+            mouse_follows_focus: Some(true),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+    let mut harness = TestHarness::new()
+        .with_config(config)
+        .with_display(
+            TEST_DISPLAY_ID,
+            IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT),
+            vec![TEST_WORKSPACE_ID, HIDDEN],
+        )
+        .with_windows(2)
+        .with_workspace_window(9, HIDDEN, |_| {});
+    harness.pump_frames(30);
+    harness.mock_state.take_focus_requests();
+
+    let before = harness.mock_state.cursor_position();
+    let receipt = {
+        let (reply, received) = async_channel::bounded(1);
+        harness
+            .world()
+            .write_message(Event::CheckedActionRequested {
+                request: spool_shared_types::wire::CheckedAction {
+                    request_id: "hidden-space-center".into(),
+                    action: Action::TargetedWindow {
+                        window_id: 9,
+                        operation: Operation::Center,
+                    },
+                },
+                respond_to: reply,
+            });
+        harness
+            .world()
+            .run_system_once(crate::commands::dispatch_actions)
+            .unwrap();
+        harness.world().resource_mut::<Messages<Event>>().clear();
+        let spool_shared_types::wire::Response::Admission(receipt) =
+            received.try_recv().expect("admission receipt")
+        else {
+            panic!("admission response")
+        };
+        receipt
+    };
+    harness.pump_frames(30);
+
+    assert_eq!(
+        receipt.status,
+        spool_shared_types::wire::AdmissionStatus::Accepted,
+        "{:?}",
+        receipt.code
+    );
+    assert_eq!(
+        harness.mock_state.cursor_position(),
+        before,
+        "centering an off-screen Space's window must not steal the pointer"
+    );
+    assert!(
+        harness.mock_state.position_write_attempts(9) > 0
+            || harness.mock_state.frame_write_attempts(9) > 0,
+        "the centering itself must still reach the native surface"
+    );
+}
+
 #[test]
 fn dispatched_toggle_floating_flips_the_focused_window() {
     let mut harness = harness();

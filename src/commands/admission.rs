@@ -645,6 +645,29 @@ impl Admission<'_, '_> {
             .ok_or(Rejection::WindowUnavailable)
     }
 
+    /// The window's one Native Space, without requiring its display to be
+    /// showing it.
+    ///
+    /// The edit path's question, and deliberately not the same one
+    /// [`Self::visible_space`] answers: an edit to a Space the user is not
+    /// looking at is realizable on the window's retained AX reference, so
+    /// visibility is not admission. Ownership is — the caller still validates it
+    /// in [`Self::space_view`], which refuses an unknown, detached or
+    /// ambiguously owned Space.
+    ///
+    /// This also carries the topology refresh the edit path depends on:
+    /// [`Self::space_view`] reads topology without sampling it.
+    pub(crate) fn window_space(&mut self, window_id: WinID) -> Result<WorkspaceId, Rejection> {
+        let space = self
+            .topology
+            .observe_window_space(&self.manager, window_id)
+            .ok_or(Rejection::SpaceNotVisible)?;
+        if self.topology.is_fullscreen(space) {
+            return Err(Rejection::FullscreenSpace);
+        }
+        Ok(space)
+    }
+
     /// The window's one visible, non-fullscreen Native Space.
     pub(crate) fn visible_space(&mut self, window_id: WinID) -> Result<WorkspaceId, Rejection> {
         let space = self
@@ -779,6 +802,12 @@ impl Admission<'_, '_> {
     ///
     /// An ordinary window command refuses an absent or duplicated layout rather
     /// than picking the first match.
+    ///
+    /// The display must *own* the Space — be connected and be the one display
+    /// whose inventory lists it — but need not be *showing* it. That is the same
+    /// predicate the geometry committer uses to admit a coordinated write, and
+    /// for the same reason: editing a Space the user is not looking at is
+    /// ordinary, while an unknown, detached or ambiguously owned Space is not.
     pub(crate) fn space_view(&self, space: WorkspaceId) -> Result<SpaceView<'_>, Rejection> {
         let mut matches = self
             .strips
@@ -795,7 +824,7 @@ impl Admission<'_, '_> {
             .displays
             .get(display_entity)
             .map_err(|_| Rejection::DisplayNotFound)?;
-        if self.topology.visible_display_for_space(space) != Some(display.id()) {
+        if self.topology.attached_display_for_space(space) != Some(display.id()) {
             return Err(Rejection::TopologyUnresolved);
         }
         let (native, _) = self
