@@ -23,6 +23,7 @@ pub(crate) fn update_bar(
     bar: Option<NonSendMut<BarManager>>,
     state: BarStateParams,
     config: Res<crate::config::Config>,
+    overview: Option<Res<crate::ecs::MissionControlActive>>,
     mut diagnostic_windows: Local<Option<BarWindowIdentities>>,
 ) {
     let Some(mut bar) = bar else {
@@ -31,6 +32,7 @@ pub(crate) fn update_bar(
     let Ok(snapshot) = state.extract() else {
         return;
     };
+    let snapshot = snapshot.with_overview(overview.is_some_and(|state| state.0));
     if tracing::enabled!(target: "spool::bar", tracing::Level::DEBUG) {
         let windows = snapshot
             .displays

@@ -38,7 +38,7 @@ coordination. It depends only on `BarSnapshot`, `BarScreenMetrics`,
   an injected `EventSender`.
 - **One imperative `BarSurface`** whose methods carry idempotent/reconciling
   semantics (ensure/remove panel, present, set interactivity, sync toolbar,
-  set button highlight, show/hide drag preview).
+  set button highlight, show/hide drag preview, hide for the system overview).
 - **The port is main-thread-only.** `BarSurface` does not require
   `Send + Sync`, matching the existing `NonSend` `BarManager` resource; AppKit
   must run on the main thread regardless.

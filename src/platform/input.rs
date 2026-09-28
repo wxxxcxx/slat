@@ -111,7 +111,7 @@ pub(super) struct InputHandler {
     tap_port: Option<CFRetained<CFMachPort>>,
     /// Timestamp of the last swipe gesture event. Scroll wheel events
     /// are suppressed for a short window after this to prevent the OS from
-    /// scrolling windows underneath (including momentum scroll after finger lift).
+    /// scrolling windows underneath, including momentum scroll after finger lift.
     last_swipe_time: Option<Instant>,
     // Prevents from being Unpin automatically
     _pin: PhantomPinned,

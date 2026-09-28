@@ -28,6 +28,12 @@ pub enum PresentationKey {
 pub struct BarSnapshot {
     pub can_focus_spaces: bool,
     pub can_move_windows: bool,
+    /// Whether a system overview (Mission Control or Show Desktop) is showing.
+    ///
+    /// The overview takes the whole menu-bar band for its own Spaces strip, so
+    /// a Bar drawn there would be a control the user can see but cannot use.
+    /// The Bar hides for as long as this holds.
+    pub overview_active: bool,
     pub displays: Vec<BarDisplay>,
 }
 
@@ -164,8 +170,19 @@ impl BarSnapshot {
         Self {
             can_focus_spaces: state.capabilities.focus,
             can_move_windows: state.capabilities.move_windows,
+            overview_active: false,
             displays,
         }
+    }
+
+    /// Records whether a system overview is showing.
+    ///
+    /// Kept out of [`Self::from_state`] because the overview is live application
+    /// state, not part of the observed projection the document carries.
+    #[must_use]
+    pub fn with_overview(mut self, active: bool) -> Self {
+        self.overview_active = active;
+        self
     }
 }
 

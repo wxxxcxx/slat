@@ -780,6 +780,12 @@ struct PanelRecord {
     /// ever that.
     frame: Rect,
     shadow: bool,
+    /// Whether the system overview has ordered this panel out.
+    ///
+    /// Tracked because [`AppKitSurface::ensure_panel`] re-fronts a panel on
+    /// every update: without this it would put the Bar back on top of Mission
+    /// Control's strip on the very next frame.
+    overview_hidden: bool,
 }
 
 impl PanelRecord {
@@ -811,6 +817,23 @@ impl PanelRecord {
     fn set_interactive(&self, interactive: bool) {
         if self.window.ignoresMouseEvents() == interactive {
             self.window.setIgnoresMouseEvents(!interactive);
+        }
+    }
+
+    /// Take the Bar off the screen for as long as the overview owns the band.
+    ///
+    /// `orderOut` rather than a fade or an alpha change: the overview needs the
+    /// band for its own Spaces strip, and a panel that is merely transparent
+    /// would still be there to take the click.
+    fn set_hidden(&mut self, hidden: bool) {
+        if self.overview_hidden == hidden {
+            return;
+        }
+        self.overview_hidden = hidden;
+        if hidden {
+            self.window.orderOut(None);
+        } else {
+            self.window.orderFrontRegardless();
         }
     }
 }
@@ -865,6 +888,7 @@ impl BarSurface for AppKitSurface {
     fn pointer_is_on_chrome(&self) -> bool {
         self.panels
             .values()
+            .filter(|record| !record.overview_hidden)
             .any(|record| !record.window.ignoresMouseEvents())
     }
 
@@ -876,7 +900,9 @@ impl BarSurface for AppKitSurface {
                 record.window.setHasShadow(preferences.show_shadow);
                 record.shadow = preferences.show_shadow;
             }
-            record.window.orderFrontRegardless();
+            if !record.overview_hidden {
+                record.window.orderFrontRegardless();
+            }
             return;
         }
         let view = BarView::new(self.mtm, display_id, NSSize::new(frame.width, frame.height));
@@ -891,6 +917,7 @@ impl BarSurface for AppKitSurface {
                 mask,
                 frame,
                 shadow: preferences.show_shadow,
+                overview_hidden: false,
             },
         );
     }
@@ -927,6 +954,15 @@ impl BarSurface for AppKitSurface {
             record
                 .view
                 .sync_toolbar(preferences, origin, slide, buttons, hidden);
+        }
+    }
+
+    fn set_overview_hidden(&mut self, hidden: bool) {
+        // Ordering a panel out removes it from the screen *and* from every hit
+        // test, so a click aimed at where its toolbar button was can no longer
+        // land on Mission Control's strip through it.
+        for record in self.panels.values_mut() {
+            record.set_hidden(hidden);
         }
     }
 

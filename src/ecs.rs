@@ -174,6 +174,7 @@ pub(crate) fn bar_projection_dirty(
     display_changed: Query<(), Changed<Display>>,
     focus: Option<Res<focus::FocusCoordinator>>,
     config: Option<Res<Config>>,
+    mission_control: Option<Res<crate::ecs::MissionControlActive>>,
     mut visible_space_lost: RemovedComponents<native_space::VisibleNativeSpaceMarker>,
     mut focus_lost: RemovedComponents<FocusedMarker>,
     mut floating_lost: RemovedComponents<Floating>,
@@ -192,6 +193,10 @@ pub(crate) fn bar_projection_dirty(
         // is not a component change, so it has to be watched explicitly.
         || focus.is_some_and(|focus| focus.is_changed())
         || config.is_some_and(|config| config.is_changed())
+        // The overview's arrival and departure change what a band click means,
+        // so the Bar has to republish its click claim on that edge rather than
+        // waiting for the one-second heartbeat.
+        || mission_control.is_some_and(|state| state.is_changed())
         || visible_space_lost.read().next().is_some()
         || focus_lost.read().next().is_some()
         || floating_lost.read().next().is_some()

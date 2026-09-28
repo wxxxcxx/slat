@@ -26,6 +26,8 @@ use super::toolbar::{self, ToolbarButton};
 pub(crate) struct BarCapabilities {
     pub focus_spaces: bool,
     pub move_windows: bool,
+    /// Whether a system overview owns the menu-bar band this frame.
+    pub overview_active: bool,
 }
 
 /// The geometry the adapter read for one display, in `AppKit` coordinates.
@@ -157,6 +159,16 @@ pub(crate) trait BarSurface {
         hidden: bool,
     );
 
+    /// Hide or restore every Bar panel because the system overview owns the band.
+    ///
+    /// Mission Control draws its own Spaces strip across the whole menu-bar
+    /// band and takes clicks there, so a Bar drawn over it is a control the user
+    /// can see but cannot use: a click aimed at its toolbar button lands on
+    /// whichever Space thumbnail lies behind it. Leaving it visible would be a
+    /// false affordance, so the Bar steps out of the way for as long as the
+    /// overview is up.
+    fn set_overview_hidden(&mut self, hidden: bool);
+
     /// Breathe the button under the pointer and settle the rest.
     fn set_button_highlight(&mut self, display_id: u32, action: Option<Action>);
 
@@ -202,6 +214,9 @@ pub(crate) struct ViewState {
     handle_hovered: bool,
     /// Which toolbar button the pointer is over, if any.
     hover_button: Option<Action>,
+    /// Whether a system overview is showing. The overview takes the band for
+    /// its own Spaces strip, so this Bar hides rather than drawing on it.
+    overview_active: bool,
     /// Set when the panel's own rect must be recomputed: collapse and hover
     /// change the panel, not just its content.
     chrome_dirty: bool,
@@ -240,6 +255,7 @@ impl ViewState {
             hovered: false,
             handle_hovered: false,
             hover_button: None,
+            overview_active: false,
             chrome_dirty: false,
             chrome: EasedProgress::new(true, now),
             handle_grow: EasedProgress::new(false, now),
@@ -255,6 +271,7 @@ impl ViewState {
         self.display = display;
         self.can_focus_spaces = capabilities.focus_spaces;
         self.can_move_windows = capabilities.move_windows;
+        self.overview_active = capabilities.overview_active;
         self.surface = prepared.surface;
         self.metrics = prepared.metrics;
         self.panel_frame = prepared.panel_frame;
@@ -706,6 +723,7 @@ impl Bar {
         let capabilities = BarCapabilities {
             focus_spaces: snapshot.can_focus_spaces,
             move_windows: snapshot.can_move_windows,
+            overview_active: snapshot.overview_active,
         };
         let mut retained = HashSet::new();
         for display in &snapshot.displays {
@@ -724,6 +742,10 @@ impl Bar {
             surface.present(display.id, &state.render_frame());
         }
 
+        // Written every frame, including the `false` that brings the Bar back
+        // the moment the overview closes.
+        surface.set_overview_hidden(self.overview_is_active());
+
         let gone = self
             .displays
             .keys()
@@ -735,6 +757,15 @@ impl Bar {
             surface.remove_panel(display_id);
         }
         BarOutcome::default()
+    }
+
+    /// Whether any Bar this process draws should be hidden right now.
+    ///
+    /// The overview is a property of the desktop, not of one display, so any
+    /// display seeing it hides: Mission Control's strip spans the band macOS
+    /// gives the Bar, whichever screen the pointer is on.
+    fn overview_is_active(&self) -> bool {
+        self.displays.values().any(|state| state.overview_active)
     }
 
     /// Applies queued interactions, advances every animation, and presents only
@@ -762,6 +793,7 @@ impl Bar {
                 surface.present(display_id, &state.render_frame());
             }
         }
+        surface.set_overview_hidden(self.overview_is_active());
         outcome
     }
 
@@ -1661,6 +1693,8 @@ mod tests {
         interactive: Vec<(u32, bool)>,
         toolbars: Vec<(u32, Vec<Action>, bool)>,
         highlights: Vec<(u32, Option<Action>)>,
+        /// Every change to the overview hide state.
+        overview_hidden: Vec<bool>,
         previews: Vec<u32>,
         hidden_previews: Vec<u32>,
         pointer: (f64, f64),
@@ -1722,6 +1756,10 @@ mod tests {
             ));
         }
 
+        fn set_overview_hidden(&mut self, hidden: bool) {
+            self.overview_hidden.push(hidden);
+        }
+
         fn set_button_highlight(&mut self, display_id: u32, action: Option<Action>) {
             self.highlights.push((display_id, action));
         }
@@ -1761,6 +1799,7 @@ mod tests {
         BarSnapshot {
             can_focus_spaces: true,
             can_move_windows: true,
+            overview_active: false,
             displays,
         }
     }
@@ -1995,6 +2034,65 @@ mod tests {
             surface.highlights.last(),
             Some(&(1, Some(Action::MissionControl)))
         );
+    }
+
+    #[test]
+    fn an_overview_hides_the_bar_instead_of_leaving_a_dead_toolbar() {
+        // Mission Control's own Spaces strip spans the band and takes clicks
+        // there, so a Bar drawn over it is a control the user can see but not
+        // use: clicking its Mission Control icon lands on whichever Space
+        // thumbnail is behind it and switches Space. The Bar steps out of the
+        // way for as long as the overview is up.
+        let displays = vec![crate::bar::layout::tests::display()];
+        let mut bar = Bar::default();
+        let mut surface = recording(&displays);
+        let mut snapshot = snapshot(displays);
+        snapshot.overview_active = true;
+        bar.update(snapshot, BarPreferences::default(), &mut surface);
+        assert_eq!(
+            surface.overview_hidden.last(),
+            Some(&true),
+            "the overview owns the band, so no Bar is drawn on it"
+        );
+        bar.animate(Instant::now(), &mut surface);
+        assert_eq!(
+            surface.overview_hidden.last(),
+            Some(&true),
+            "and it stays hidden while the overview is up"
+        );
+    }
+
+    #[test]
+    fn the_bar_comes_back_when_the_overview_closes() {
+        // The hide is republished every frame, so closing the overview restores
+        // the Bar on that same update rather than waiting for a heartbeat.
+        let displays = vec![crate::bar::layout::tests::display()];
+        let mut bar = Bar::default();
+        let mut surface = recording(&displays);
+        let mut view = snapshot(displays.clone());
+        view.overview_active = true;
+        bar.update(view, BarPreferences::default(), &mut surface);
+        assert_eq!(surface.overview_hidden.last(), Some(&true));
+
+        bar.update(snapshot(displays), BarPreferences::default(), &mut surface);
+        assert_eq!(
+            surface.overview_hidden.last(),
+            Some(&false),
+            "with the overview gone the Bar is drawn again"
+        );
+    }
+
+    #[test]
+    fn an_overview_on_any_display_hides_every_bar() {
+        // The overview is a property of the desktop, not of the display the
+        // pointer is on, so a second screen's Bar hides too.
+        let displays = vec![crate::bar::layout::tests::display(), second_display()];
+        let mut bar = Bar::default();
+        let mut surface = recording(&displays);
+        let mut snapshot = snapshot(displays);
+        snapshot.overview_active = true;
+        bar.update(snapshot, BarPreferences::default(), &mut surface);
+        assert_eq!(surface.overview_hidden.last(), Some(&true));
     }
 
     #[test]
