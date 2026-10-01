@@ -498,6 +498,15 @@ pub struct NativeFullscreenMarker {
     pub index: usize,
 }
 
+/// The column width a window had before it left for native fullscreen.
+///
+/// The source column is removed while the window is fullscreen, and ordinary
+/// re-admission on exit builds a fresh one that starts at the default width, so
+/// an explicitly set width has to travel on the window or it is lost. Placement
+/// is still decided by the configured policy; this carries the width alone.
+#[derive(Clone, Copy, Component, Debug)]
+pub struct FullscreenReturnWidth(pub crate::ecs::layout::WidthIntent);
+
 #[derive(Component)]
 pub struct FullWidthMarker {
     pub width_ratio: f64,

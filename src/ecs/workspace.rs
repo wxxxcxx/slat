@@ -18,16 +18,17 @@ use tracing::{Level, debug, instrument, warn};
 use super::{ActiveDisplayMarker, SpawnWindowTrigger};
 use crate::config::Config;
 use crate::ecs::focus::FocusCoordinator;
-use crate::ecs::layout::LayoutStrip;
+use crate::ecs::layout::{LayoutStrip, WidthIntent};
 use crate::ecs::native_space::{self, VisibleNativeSpaceMarker};
 use crate::ecs::params::{WindowCtx, Windows};
 use crate::ecs::reconcile::WindowUnavailable;
 use crate::ecs::topology::WindowMemberships;
 use crate::ecs::{
     ActiveWorkspaceMarker, DockPosition, EnsureVisibleMarker, Floating, FullscreenDefaultsDeferred,
-    Initializing, NativeFullscreenMarker, PreviousTiledStrip, RefreshWindowSizes, RepositionMarker,
-    ReshuffleAroundMarker, ResizeMarker, SpawnCommandsExt, VerifyWindowPosition,
-    WindowDefaultsApplied, WindowDefaultsPending, WindowFrameMotion, WindowVisibility,
+    FullscreenReturnWidth, Initializing, NativeFullscreenMarker, PreviousTiledStrip,
+    RefreshWindowSizes, RepositionMarker, ReshuffleAroundMarker, ResizeMarker, SpawnCommandsExt,
+    VerifyWindowPosition, WindowDefaultsApplied, WindowDefaultsPending, WindowFrameMotion,
+    WindowVisibility,
 };
 use crate::errors::Result;
 use crate::events::Event;
@@ -192,6 +193,20 @@ pub(super) fn reconcile_fullscreen_spaces(
         // It needs a native strip even when there is no previous tiled slot.
         if let Some((source, source_id, index)) = source {
             if let Ok((mut strip, _, _)) = workspaces.get_mut(source) {
+                // The source column goes away with the window, so an explicitly
+                // set width has to travel on the window: ordinary re-admission
+                // on exit builds a fresh column, which would otherwise start at
+                // the default width. A column that never had an explicit intent
+                // is left alone, so the ordinary initial-width path still owns
+                // that decision.
+                if let Some(width) = strip
+                    .column_state(index)
+                    .map(|state| state.width)
+                    .filter(|width| !matches!(width, WidthIntent::InheritConfig))
+                    && let Ok(mut entity_commands) = commands.get_entity(window)
+                {
+                    entity_commands.try_insert(FullscreenReturnWidth(width));
+                }
                 strip.remove(window);
             }
             commands.entity(target).insert(NativeFullscreenMarker {

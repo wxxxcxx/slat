@@ -3741,8 +3741,10 @@ fn targeted_window_focus_uses_window_id() {
 /// Exiting native fullscreen must go through ordinary new-window admission:
 /// the existing entity is re-armed for the defaults/placement pipeline, so it
 /// is placed by the configured policy rather than at its saved pre-fullscreen
-/// index. The previous custom width and stack placement are deliberately
-/// forgotten, not restored.
+/// index. Column membership and stack placement are deliberately forgotten with
+/// the source column; an explicitly set column width is not — that is the user's
+/// intent for the window, and it survives the trip (see
+/// `fullscreen_exit_keeps_the_custom_column_width`).
 #[test]
 fn fullscreen_exit_uses_ordinary_admission_and_forgets_custom_placement() {
     const FULLSCREEN_WORKSPACE_ID: WorkspaceId = TEST_WORKSPACE_ID + 100;
@@ -3848,6 +3850,85 @@ fn fullscreen_exit_uses_ordinary_admission_and_forgets_custom_placement() {
                 strip.index_of(entity).expect("returned index"),
                 0,
                 "exiting fullscreen must not be re-inserted at its saved index"
+            );
+        })
+        .run(vec![
+            Event::SpaceChanged,
+            Event::SpaceChanged,
+            Event::SpaceChanged,
+        ]);
+}
+
+/// A column's width is the user's intent for those windows, not a property of a
+/// fullscreen excursion, so it must survive the trip. Ordinary admission still
+/// decides *where* the returning window lands; this is only about the width it
+/// lands with.
+#[test]
+fn fullscreen_exit_keeps_the_custom_column_width() {
+    const FULLSCREEN_WORKSPACE_ID: WorkspaceId = TEST_WORKSPACE_ID + 100;
+
+    TestHarness::new()
+        .with_display(
+            TEST_DISPLAY_ID,
+            IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT),
+            vec![TEST_WORKSPACE_ID, FULLSCREEN_WORKSPACE_ID],
+        )
+        .with_windows(3)
+        .on_iteration(0, |world, state| {
+            for entity in world
+                .query_filtered::<Entity, With<FocusedMarker>>()
+                .iter(world)
+                .collect::<Vec<_>>()
+            {
+                world.entity_mut(entity).remove::<FocusedMarker>();
+            }
+
+            let departing = find_window_entity(0, world);
+            for mut strip in world
+                .query::<&mut crate::ecs::layout::LayoutStrip>()
+                .iter_mut(world)
+            {
+                if strip.contains(departing)
+                    && let Some(id) = strip.column_id(departing)
+                {
+                    strip
+                        .set_width_intent(id, crate::ecs::layout::WidthIntent::Absolute(317.0))
+                        .expect("custom width on the departing member's column");
+                }
+            }
+
+            state.update_window(0, |window| {
+                window.workspace_id = FULLSCREEN_WORKSPACE_ID;
+                window.is_full_screen = true;
+            });
+            state.activate_workspace(TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID, true);
+        })
+        .on_iteration(1, |world, state| {
+            state.update_window(0, |window| {
+                window.workspace_id = TEST_WORKSPACE_ID;
+                window.is_full_screen = false;
+            });
+            state.activate_workspace(TEST_DISPLAY_ID, TEST_WORKSPACE_ID, false);
+            state.destroy_workspace(TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID);
+            world.write_message(Event::SpaceDestroyed {
+                space_id: FULLSCREEN_WORKSPACE_ID,
+            });
+        })
+        .on_iteration(2, |world, _| {
+            let entity = find_window_entity(0, world);
+            let strip = world
+                .query::<&LayoutStrip>()
+                .iter(world)
+                .find(|strip| strip.id() == TEST_WORKSPACE_ID)
+                .expect("normal strip")
+                .clone();
+            let index = strip
+                .index_of(entity)
+                .expect("the returning window must rejoin");
+            assert_eq!(
+                strip.column_state(index).expect("column state").width,
+                crate::ecs::layout::WidthIntent::Absolute(317.0),
+                "the width set before fullscreen must survive the round trip"
             );
         })
         .run(vec![

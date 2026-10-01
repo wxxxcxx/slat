@@ -28,8 +28,8 @@ use crate::ecs::window_frame::DefaultWindowFrame;
 use crate::ecs::workspace::{PendingSpaceDestruction, WindowSpaceReassignmentPending};
 use crate::ecs::{
     ActiveWorkspaceMarker, Bounds, DesiredWindowFrame, DockPosition, FullscreenDefaultsDeferred,
-    InitialWindowMarker, Initializing, LayoutPosition, ObservedWindowFrame, Position,
-    PresentedWindowFrame, RepositionMarker, ResizeMarker, RetilePending, Scrolling,
+    FullscreenReturnWidth, InitialWindowMarker, Initializing, LayoutPosition, ObservedWindowFrame,
+    Position, PresentedWindowFrame, RepositionMarker, ResizeMarker, RetilePending, Scrolling,
     SendMessageTrigger, SpawnCommandsExt, VerifyWindowPosition, WindowDefaultsApplied,
     WindowDefaultsPending, WindowFrameMotion, WindowOwnershipChanged, WindowProperties,
 };
@@ -87,7 +87,11 @@ type DefaultableWindows<'w, 's> = Populated<
 type PositionedWindows<'w, 's> = Populated<
     'w,
     's,
-    (Entity, Has<InitialWindowMarker>),
+    (
+        Entity,
+        Has<InitialWindowMarker>,
+        Option<&'static FullscreenReturnWidth>,
+    ),
     (
         With<WindowDefaultsPending>,
         With<WindowDefaultsApplied>,
@@ -1934,6 +1938,7 @@ fn finish_pending_window_defaults(entity: Entity, commands: &mut Commands) {
             FullscreenDefaultsDeferred,
             InitialWindowMarker,
             WindowOwnershipChanged,
+            FullscreenReturnWidth,
         )>();
     }
 }
@@ -1960,7 +1965,7 @@ pub(super) fn apply_window_positions(
         window: mut ctx,
     } = ctx;
     let mut memberships = None;
-    for (entity, initial_window) in added {
+    for (entity, initial_window, return_width) in added {
         if workspaces.iter().any(|(strip, _)| strip.tabbed(entity)) {
             debug!("Ignoring tabbed {entity} attributes.");
             finish_pending_window_defaults(entity, &mut ctx.commands);
@@ -2057,6 +2062,13 @@ pub(super) fn apply_window_positions(
                     strip.insert_at(after, entity);
                 }
                 None => strip.append(entity),
+            }
+            // A fresh column starts at the default width; give a window coming
+            // back from fullscreen the width its column had before it left.
+            if let Some(width) = return_width
+                && let Some(id) = strip.column_id(entity)
+            {
+                let _ = strip.set_width_intent(id, width.0);
             }
         }
 
