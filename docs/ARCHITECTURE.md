@@ -132,6 +132,13 @@ provide eligibility and height, never authoritative column width.
 
 Global frame projection keeps intermediate offsets in wide integers, applies
 the existing padding/sliver rules, and narrows only a representable final frame.
+A strip's offset is a projection of its content, not an independent value:
+`layout::derive_strip_offset` re-derives it whenever the strip's columns change,
+so removing the column that made the strip overflow brings the survivors back
+on-screen without any command asking for it. The bounded, non-centered layout
+rule itself is unchanged — `reshuffle_layout_strip` and ensure-visible still
+apply the same edge invariant per window, and a legal offset is retained so a
+scroll or focus change stays where it was put.
 Ensure-visible processing skips a no-op or invalid request without starving later
 markers. Viewport-origin changes validate both the current strip origin and its
 pending target before rebasing either or advancing the saved viewport; rejected

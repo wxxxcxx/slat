@@ -134,7 +134,12 @@ type RepositionedWindows<'w, 's> = Populated<
 type ChangedLayoutStrips<'w, 's> = Populated<
     'w,
     's,
-    (&'static LayoutStrip, &'static ChildOf),
+    (
+        Entity,
+        &'static LayoutStrip,
+        &'static ChildOf,
+        &'static Position,
+    ),
     (Changed<LayoutStrip>, Without<PendingSpaceDestruction>),
 >;
 
@@ -229,6 +234,39 @@ fn clamp_axis_origin(origin: i64, size: i32, near: i32, far: i32) -> i32 {
     }
 }
 
+/// Measures a strip's content extent: the far edge of its last column.
+///
+/// Columns are laid out contiguously, so the last one bounds the strip. `None`
+/// when that column cannot be measured.
+fn strip_content_extent(strip: &LayoutStrip, windows: &Windows) -> Option<(i32, i32)> {
+    strip
+        .last()
+        .ok()
+        .and_then(|column| column.top())
+        .and_then(|last| {
+            windows
+                .layout_position(last)
+                .map(|position| position.0.x)
+                .zip(windows.moving_frame(last).map(|frame| frame.width()))
+        })
+}
+
+/// The content-legal offset for a bounded, non-centered strip of `total` width.
+///
+/// While the columns overflow the display the offset has to keep the right edge
+/// at or past the display's; once they fit there is no space to the left of the
+/// first column, so the strip belongs against the left edge.
+fn clamped_strip_offset(offset: i64, total: i64, display_bounds: IRect) -> i64 {
+    if i64::from(display_bounds.width()) < total {
+        offset.clamp(
+            i64::from(display_bounds.max.x) - total,
+            i64::from(display_bounds.min.x),
+        )
+    } else {
+        i64::from(display_bounds.min.x)
+    }
+}
+
 impl Plugin for LayoutEventsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
@@ -246,6 +284,7 @@ impl Plugin for LayoutEventsPlugin {
                     super::triggers::refresh_column_width_defaults,
                     layout_sizes_changed,
                     layout_strip_changed,
+                    derive_strip_offset,
                     reshuffle_layout_strip,
                     ensure_visible_in_strip,
                     position_layout_strips,
@@ -1702,7 +1741,7 @@ fn layout_strip_changed(
 
     let changed = changed_strips
         .into_iter()
-        .filter_map(|(layout_strip, child_of)| {
+        .filter_map(|(_, layout_strip, child_of, _)| {
             displays
                 .get(child_of.parent())
                 .map(|(display, dock)| {
@@ -1723,6 +1762,71 @@ fn layout_strip_changed(
                 bounds.0 = frame.size();
             }
         }
+    }
+}
+
+/// Re-derives a strip's offset from what the strip now contains.
+///
+/// The offset is a function of the columns, so it has to be re-derived whenever
+/// they change. [`reshuffle_layout_strip`] and [`ensure_visible_in_strip`] both
+/// apply the same edge invariant, but only for the window that prompted them.
+/// When a column is removed there is no such window left to ask on behalf of the
+/// survivors, so the strip keeps the offset it needed while the removed column
+/// was still making it overflow — and the remaining columns sit off-screen even
+/// though they now fit.
+///
+/// Only an offset the content no longer allows is corrected. A legal offset is
+/// retained, so a scroll or a focus change is left where the user or the focus
+/// put it. The invariant itself is the existing non-continuous layout rule; this
+/// adds no new policy, only the state change that was missing from its inputs.
+#[instrument(level = Level::DEBUG, skip_all)]
+fn derive_strip_offset(
+    changed_strips: ChangedLayoutStrips,
+    displays: DisplayViewports,
+    windows: Windows,
+    config: Res<Config>,
+    mut commands: Commands,
+) {
+    // The edge invariant exists only for the bounded, non-centered layout. With
+    // continuous scrolling the user may expose empty desktop, and when focus
+    // drives the position the focus change re-derives it.
+    if config.auto_center() || config.continuous_swipe() {
+        return;
+    }
+    for (strip_entity, strip, child_of, position) in changed_strips {
+        let Ok((display, dock)) = displays.get(child_of.parent()) else {
+            continue;
+        };
+        let display_bounds = display.actual_display_bounds(dock, &config);
+        if checked_frame_size(display_bounds).is_none() {
+            continue;
+        }
+        // Columns are laid out contiguously, so the last one bounds the strip.
+        let Some((last_x, last_width)) = strip_content_extent(strip, &windows) else {
+            continue;
+        };
+        let Some(total) = i64::from(last_x)
+            .checked_add(i64::from(last_width))
+            .filter(|width| *width > 0)
+        else {
+            continue;
+        };
+        let Some(derived) = i32::try_from(clamped_strip_offset(
+            i64::from(position.0.x),
+            total,
+            display_bounds,
+        ))
+        .ok() else {
+            continue;
+        };
+        if derived == position.0.x {
+            continue;
+        }
+        trace!(
+            "derive_strip_offset: strip {strip_entity} offset {} -> {derived}",
+            position.0.x
+        );
+        commands.reposition_entity(strip_entity, Origin::new(derived, position.0.y));
     }
 }
 
@@ -1774,30 +1878,15 @@ fn reshuffle_layout_strip(
         // if more than 1 windows in workspace.
         if !config.auto_center()
             && !config.continuous_swipe()
-            && let Some((last_x, last_width)) = strip
-                .last()
-                .ok()
-                .and_then(|column| column.top())
-                .and_then(|last| {
-                    windows
-                        .layout_position(last)
-                        .map(|position| position.0.x)
-                        .zip(windows.moving_frame(last).map(|frame| frame.width()))
-                })
+            && let Some((last_x, last_width)) = strip_content_extent(strip, &windows)
         {
-            let Some(total_strip_width) = last_x.checked_add(last_width).filter(|width| *width > 0)
+            let Some(total) = i64::from(last_x)
+                .checked_add(i64::from(last_width))
+                .filter(|width| *width > 0)
             else {
                 return;
             };
-            strip_x = if display_bounds.width() < total_strip_width {
-                strip_x.clamp(
-                    i64::from(display_bounds.max.x) - i64::from(total_strip_width),
-                    i64::from(display_bounds.min.x),
-                )
-            } else {
-                // Strip fits entirely: pin the leftmost window to the left edge.
-                i64::from(display_bounds.min.x)
-            };
+            strip_x = clamped_strip_offset(strip_x, total, display_bounds);
         }
         let Ok(strip_x) = i32::try_from(strip_x) else {
             return;

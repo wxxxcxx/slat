@@ -972,3 +972,99 @@ fn window_exists(world: &mut World, id: i32) -> bool {
     let mut query = world.query::<&crate::manager::Window>();
     query.iter(world).any(|window| window.id() == id)
 }
+
+/// Shrinking the strip is a layout fact, not a command: once the wide column is
+/// gone the remaining columns fit the display, so the projection must put the
+/// leftmost one against the left edge. Nothing told the strip to re-read
+/// itself after the removal, so it kept the offset it had while the strip
+/// still overflowed and the survivor stayed off-screen.
+#[test]
+fn closing_the_overflowing_column_brings_the_survivor_back_on_screen() {
+    use crate::ecs::Position;
+    use spool_shared_types::commands::{ColumnWidth, SpaceLayoutOperation};
+
+    let config: Config = (
+        MainOptions {
+            auto_center: Some(false),
+            continuous_swipe: Some(false),
+            animation_speed: Some(500.0),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+
+    let mut harness = TestHarness::new().with_config(config).with_windows(2);
+    harness.pump_frames(20);
+
+    let strip_x = |harness: &mut TestHarness| {
+        let world = harness.world();
+        let mut query =
+            world.query_filtered::<&Position, With<crate::ecs::ActiveWorkspaceMarker>>();
+        query.single(world).expect("one active strip").0.x
+    };
+
+    // Make the second column wide enough to overflow the 1024px display.
+    harness
+        .world()
+        .write_message(Event::action_requested(Action::SpaceLayout {
+            space_id: Some(TEST_WORKSPACE_ID),
+            operation: SpaceLayoutOperation::SetWidth {
+                column: 2,
+                width: ColumnWidth::Points(1000.0),
+            },
+        }));
+    harness.world().run_schedule(PreUpdate);
+    harness.pump_frames(40);
+
+    // Focus the wide column, which is what scrolls the strip off to the left.
+    harness
+        .world()
+        .write_message(Event::action_requested(Action::FocusWindow {
+            window_id: 1,
+        }));
+    harness.pump_frames(30);
+    harness.world().write_message(Event::window_focused(1));
+    harness.pump_frames(40);
+
+    assert!(
+        window_x(harness.world(), 0) < 0,
+        "the survivor must start off-screen, otherwise the test proves nothing"
+    );
+
+    // Close the wide column.
+    harness.mock_state.os_vanish_window(1);
+    harness.world().write_message(Event::WindowDestroyed {
+        window_id: 1,
+        source: crate::events::DestroySource::Accessibility,
+        incarnation: None,
+    });
+    harness.pump_frames(40);
+
+    // The remaining column fits the display, so the strip's own edge rule
+    // puts it against the left edge. No command asked for this.
+    assert!(
+        !window_exists(harness.world(), 1),
+        "the closed window must be gone before the layout is asserted"
+    );
+    assert_eq!(
+        strip_x(&mut harness),
+        0,
+        "the strip still holds the offset from when it overflowed"
+    );
+    assert_eq!(
+        window_x(harness.world(), 0),
+        0,
+        "the survivor must be back at the left edge"
+    );
+    let frame = harness.mock_state.actual_window_frame(0).unwrap();
+    assert_eq!(
+        frame.size().x,
+        DEFAULT_TILED_WIDTH,
+        "the survivor keeps its own width"
+    );
+    assert!(
+        frame.min.x >= 0 && frame.max.x <= TEST_DISPLAY_WIDTH,
+        "the survivor must be fully on screen, got {frame:?}"
+    );
+}
