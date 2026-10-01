@@ -97,8 +97,16 @@ A retained request to tile after temporary capability or native-state uncertaint
 **Layout State**:
 The Spool-owned arrangement of tiled windows, including strip membership, column structure, ordering, and logical sizes.
 
+**Strip Offset**:
+How far a Space's strip content lies to the left of its display. It is retained state per Space, not a function of Layout State: it is carried across a layout change so that adding, removing or resizing a column does not move what is already on screen. A scroll does not change it — scrolling is a peek.
+_Avoid_: scroll position, strip position, offset (unqualified) — a column's own position is a `LayoutPosition`, a different thing
+
+**Position Mode**:
+The global preference for where the focused window sits on its display, applied when the user changes focus. One of **Fixed** (a chosen screen side — center, left or right), **Visible** (merely fully on screen, empty screen tolerated), or **Packed** (fully on screen with as little empty screen as the layout allows).
+_Avoid_: auto_center (the boolean option this replaces), alignment (already means Realization Alignment), anchoring
+
 **Retained State**:
-The desired arrangement, declared Spaces, floating frames and focus memory Spool holds while the daemon runs. It exists only for that run: a restart rebuilds it from rules and current native observation, and no document of it is kept.
+The desired arrangement, declared Spaces, floating frames, focus memory and each Space's Strip Offset that Spool holds while the daemon runs. It exists only for that run: a restart rebuilds it from rules and current native observation, and no document of it is kept.
 _Avoid_: saved state, persisted state, snapshot
 
 **Declarative Window Management**:
