@@ -39,11 +39,10 @@ General behavior settings for the window manager.
 | `horizontal_mouse_warp_offset` | Integer (px) | `0` | Vertical pixel offset applied to the `horizontal_mouse_warp` landing position, signed by warp direction. Positive values shift the cursor lower when warping to a display *below* (in macOS arrangement) and higher when warping to one *above*. Use to compensate for physical desk arrangement differing from the macOS arrangement (e.g. portrait monitor sitting physically higher or lower than the laptop). |
 | `preset_column_widths` | Array (Float) | `[0.25, 0.33, 0.5, 0.66, 0.75, 1.0, 1.5, 2.0]` | Ratios of the screen width used by tiled `window grow width` / `window shrink width` actions and the menu bar width picker. Values above `1.0` create a horizontally scrollable oversized window. |
 | `animation_speed` | Float | *None* | Speed of window animations. Comfortable range is from 8 to 20. Unset or set to a very high value to effectively disable animations. |
-| `auto_center` | Boolean | `false` | Automatically center the focused window on the screen when switching focus. |
+| `position_mode` | String | `"visible"` | Where the focused window sits on its display, applied when the user changes focus. One of `"center"`, `"left"`, `"right"`, `"visible"`, `"packed"`. `center`, `left` and `right` are **Fixed**: the focused window is placed at that screen side. `visible` only keeps it fully on screen, tolerating empty space. `packed` keeps it fully on screen with as little empty space as the layout allows. |
 | `sliver_height` | Float (0.1–1.0) | `1.0` | Vertical ratio of off-screen windows kept visible to prevent macOS from relocating them. |
 | `sliver_width` | Integer (px) | `5` | Horizontal width of off-screen windows kept visible. |
 | `menubar_height` | Integer (px) | *Auto* | Manually override the detected macOS menubar height. |
-| `window_hidden_ratio` | Float (0.0–1.0) | `0.0` | How much of a window can be hidden before it's forced into view on focus change. `0.0` = eager, `1.0` = lazy. |
 | `window_resize_cycle` | Boolean | `true` | If disabled, tiled width grow/shrink stops at the largest/smallest preset instead of cycling back. |
 | `floating_window_move_step` | Integer (px) | `20` | Distance a floating window moves for each directional `window move` action. |
 | `floating_window_resize_step` | Integer (px) | `40` | Width or height change applied to a floating window for each grow/shrink action. |

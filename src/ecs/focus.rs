@@ -20,12 +20,13 @@ use crate::config::Config;
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::{ActiveDisplay, GlobalState, WindowCtx, Windows};
 use crate::ecs::{
-    ActiveWorkspaceMarker, RaiseWindow, Scrolling, SendMessageTrigger, SpawnCommandsExt,
+    ActiveWorkspaceMarker, Position, RaiseWindow, Scrolling, SendMessageTrigger, SpawnCommandsExt,
     StrayFocusEvent,
 };
 use crate::events::{Event, FocusObservation};
-use crate::manager::{Application, Display, Window, WindowManager};
+use crate::manager::{Application, Display, Origin, Window, WindowManager};
 use crate::platform::{Pid, WinID, WindowIncarnation, WorkspaceId};
+use crate::position::ColumnSlot;
 
 pub(crate) mod activation;
 mod stacking;
@@ -824,7 +825,9 @@ fn autocenter_window_on_focus(
     focused: Single<Entity, Added<FocusedMarker>>,
     mouse_held: Query<&MouseHeldMarker>,
     global_state: GlobalState,
+    focus: Res<FocusCoordinator>,
     active_display: ActiveDisplay,
+    strips: Query<(Entity, &LayoutStrip, &Position)>,
     mut ctx: WindowCtx,
 ) {
     let entity = *focused;
@@ -835,19 +838,63 @@ fn autocenter_window_on_focus(
     if active_display.active_strip().tabbed(entity) {
         return;
     }
-    if ctx.config.auto_center()
-        && ctx
+    // The mode governs a user-initiated focus change — one Spool asked for
+    // (`Explicit`) or one the user performed natively and macOS reported. Focus
+    // falling to a survivor (a destroyed window's automatic restoration) is
+    // continuity instead: the layout change already held its screen position,
+    // so it must not move the strip again.
+    let automatic = focus.snapshot().requested.is_some_and(|request| {
+        request.kind == FocusRequestKind::Automatic && request.entity == entity
+    });
+    if automatic
+        || !ctx
             .windows
             .get_tracked(entity)
             .is_some_and(|(_, _, state)| state.is_tiled() && state.is_visible())
-        && let Some(size) = ctx.windows.size(entity)
-        && let Some(mut origin) = ctx.windows.origin(entity)
     {
-        let center = active_display.bounds().center();
-        origin.x = center.x - size.x / 2;
-        ctx.commands.reposition_entity(entity, origin);
+        return;
     }
-    ctx.commands.reshuffle_around(entity);
+    let Some((strip_entity, strip, position)) =
+        strips.iter().find(|(_, strip, _)| strip.contains(entity))
+    else {
+        return;
+    };
+    let viewport = active_display.actual_bounds(&ctx.config);
+    let get_window_frame = |member| ctx.windows.moving_frame(member);
+    let mut columns = Vec::new();
+    let mut focused_index = None;
+    for (column, layout_x) in strip.column_positions(&get_window_frame) {
+        let Some(top) = column.top() else {
+            continue;
+        };
+        let Some(width) = ctx.windows.moving_frame(top).map(|frame| frame.width()) else {
+            continue;
+        };
+        if column.window_iter().any(|member| member == entity) {
+            focused_index = Some(columns.len());
+        }
+        columns.push(ColumnSlot { layout_x, width });
+    }
+    let Some(focused_index) = focused_index else {
+        return;
+    };
+    let Some(offset) = crate::position::placement_offset(
+        ctx.config.position_mode(),
+        &columns,
+        focused_index,
+        viewport,
+        position.0.x,
+    ) else {
+        return;
+    };
+    if offset != position.0.x {
+        trace!(
+            "autocenter_window_on_focus: strip {strip_entity} offset {} -> {offset}",
+            position.0.x
+        );
+        ctx.commands
+            .reposition_entity(strip_entity, Origin::new(offset, position.0.y));
+    }
 }
 
 #[instrument(level = Level::DEBUG, skip_all, fields(trigger))]

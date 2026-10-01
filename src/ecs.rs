@@ -457,6 +457,10 @@ pub struct EnsureVisibleMarker;
 pub struct Scrolling {
     pub velocity: f64,
     pub position: f64,
+    /// The strip's offset before the gesture started. A scroll is a peek: while
+    /// it runs `position` follows the fingers, and when it ends the strip is put
+    /// back on this retained offset.
+    pub retained: f64,
     /// When true, the user's fingers are on the trackpad.
     pub is_user_swiping: bool,
     /// Last time a physical swipe event was received.

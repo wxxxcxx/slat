@@ -132,13 +132,32 @@ provide eligibility and height, never authoritative column width.
 
 Global frame projection keeps intermediate offsets in wide integers, applies
 the existing padding/sliver rules, and narrows only a representable final frame.
-A strip's offset is a projection of its content, not an independent value:
-`layout::derive_strip_offset` re-derives it whenever the strip's columns change,
-so removing the column that made the strip overflow brings the survivors back
-on-screen without any command asking for it. The bounded, non-centered layout
-rule itself is unchanged — `reshuffle_layout_strip` and ensure-visible still
-apply the same edge invariant per window, and a legal offset is retained so a
-scroll or focus change stays where it was put.
+
+A Space's **Strip Offset** is retained state, one per Space, not a value derived
+from the layout: rendering is a pure function of retained state,
+`render = f(layout, focus, offset, mode)`, and the offset is one of its inputs.
+Exactly two things write it. A user-initiated focus change applies the global
+**Position Mode** — `center`, `left`, `right` (Fixed) place the focused window at
+that screen side, `visible` moves the strip only when the focused window is not
+already fully on screen and then by the least amount that makes it so, and
+`packed` keeps it fully on screen with as little empty space as the layout
+allows. A layout change instead preserves **continuity**: the offset is adjusted
+so the focused window's screen position does not change. Continuity needs memory,
+which is why the offset is retained — removing the column that made the strip
+overflow leaves a layout bit-for-bit identical to one where that window never
+existed, so no function of Layout State can bring the survivors back
+on-screen without the jump continuity forbids.
+
+A scroll is a **peek**: the strip moves freely while the gesture runs and returns
+to the retained offset when it ends, so scrolling never changes what a Space's
+offset is.
+
+Retaining the offset is a deliberate exception to
+[ADR 0006](adr/0006-declarative-state-driven-window-management.md), not a drift
+from it: that ADR separates accepted state from realization and does not require
+every displayed value to be derived. See
+[ADR 0014](adr/0014-position-mode-and-strip-offset-state.md).
+
 Ensure-visible processing skips a no-op or invalid request without starving later
 markers. Viewport-origin changes validate both the current strip origin and its
 pending target before rebasing either or advancing the saved viewport; rejected

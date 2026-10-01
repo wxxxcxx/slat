@@ -30,12 +30,13 @@ use crate::ecs::window_frame::{checked_frame_size, checked_window_frame};
 use crate::ecs::workspace::{PendingSpaceDestruction, WindowSpaceReassignmentPending};
 use crate::ecs::{
     ActiveWorkspaceMarker, Bounds, DesiredWindowFrame, DockPosition, EnsureVisibleMarker,
-    Initializing, LayoutPosition, Position, PresentedWindowFrame, RepositionMarker,
+    FocusedMarker, Initializing, LayoutPosition, Position, PresentedWindowFrame, RepositionMarker,
     ReshuffleAroundMarker, Scrolling, SpawnCommandsExt,
 };
 use crate::errors::{Error, Result};
 use crate::manager::{Display, Origin, Size, Window};
 use crate::platform::WorkspaceId;
+use crate::position::ColumnSlot;
 use crate::util::round_px;
 
 use super::reconcile::WindowUnavailable;
@@ -234,39 +235,6 @@ fn clamp_axis_origin(origin: i64, size: i32, near: i32, far: i32) -> i32 {
     }
 }
 
-/// Measures a strip's content extent: the far edge of its last column.
-///
-/// Columns are laid out contiguously, so the last one bounds the strip. `None`
-/// when that column cannot be measured.
-fn strip_content_extent(strip: &LayoutStrip, windows: &Windows) -> Option<(i32, i32)> {
-    strip
-        .last()
-        .ok()
-        .and_then(|column| column.top())
-        .and_then(|last| {
-            windows
-                .layout_position(last)
-                .map(|position| position.0.x)
-                .zip(windows.moving_frame(last).map(|frame| frame.width()))
-        })
-}
-
-/// The content-legal offset for a bounded, non-centered strip of `total` width.
-///
-/// While the columns overflow the display the offset has to keep the right edge
-/// at or past the display's; once they fit there is no space to the left of the
-/// first column, so the strip belongs against the left edge.
-fn clamped_strip_offset(offset: i64, total: i64, display_bounds: IRect) -> i64 {
-    if i64::from(display_bounds.width()) < total {
-        offset.clamp(
-            i64::from(display_bounds.max.x) - total,
-            i64::from(display_bounds.min.x),
-        )
-    } else {
-        i64::from(display_bounds.min.x)
-    }
-}
-
 impl Plugin for LayoutEventsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
@@ -283,8 +251,10 @@ impl Plugin for LayoutEventsPlugin {
                     display_viewport_changed,
                     super::triggers::refresh_column_width_defaults,
                     layout_sizes_changed,
-                    layout_strip_changed,
+                    // Before `layout_strip_changed`: continuity needs the
+                    // pre-change `LayoutPosition` the columns still carry.
                     derive_strip_offset,
+                    layout_strip_changed,
                     reshuffle_layout_strip,
                     ensure_visible_in_strip,
                     position_layout_strips,
@@ -383,6 +353,14 @@ fn display_viewport_changed(
             }
             previous.0 = viewport;
         } else {
+            // First observation: the strip rests at the display's padded
+            // origin. From here it is retained state — later viewport changes
+            // translate it, and continuity or the position mode absorb layout
+            // shifts.
+            let origin = Origin::new(viewport.min.x, viewport.min.y);
+            if position.0 != origin {
+                position.0 = origin;
+            }
             commands.entity(entity).insert(LayoutViewport(viewport));
         }
         if !strip.is_fullscreen() {
@@ -1765,68 +1743,92 @@ fn layout_strip_changed(
     }
 }
 
-/// Re-derives a strip's offset from what the strip now contains.
+/// Windows that already owe an exposure pass this frame. A command that moves a
+/// window queues one of these markers; that is a user-commanded reorder, so
+/// continuity leaves the placement to the marker systems.
+type WindowPlacementPending<'w, 's> =
+    Query<'w, 's, (), Or<(With<EnsureVisibleMarker>, With<ReshuffleAroundMarker>)>>;
+
+/// Keeps the focused window at its current screen position across a layout
+/// change.
 ///
-/// The offset is a function of the columns, so it has to be re-derived whenever
-/// they change. [`reshuffle_layout_strip`] and [`ensure_visible_in_strip`] both
-/// apply the same edge invariant, but only for the window that prompted them.
-/// When a column is removed there is no such window left to ask on behalf of the
-/// survivors, so the strip keeps the offset it needed while the removed column
-/// was still making it overflow — and the remaining columns sit off-screen even
-/// though they now fit.
+/// The strip offset is retained state (ADR 0014): adding, removing or resizing
+/// a column shifts every column's layout x, and the offset absorbs exactly that
+/// shift for the focused window instead of a position being re-derived from the
+/// new layout. That is why closing the overflowing column leaves the survivor
+/// where it was rather than jumping it to a display edge.
 ///
-/// Only an offset the content no longer allows is corrected. A legal offset is
-/// retained, so a scroll or a focus change is left where the user or the focus
-/// put it. The invariant itself is the existing non-continuous layout rule; this
-/// adds no new policy, only the state change that was missing from its inputs.
+/// Runs before [`layout_strip_changed`], so `LayoutPosition` still holds each
+/// column's pre-change layout x. Only the focused window is held; its
+/// neighbours may move as their columns do.
 #[instrument(level = Level::DEBUG, skip_all)]
 fn derive_strip_offset(
     changed_strips: ChangedLayoutStrips,
-    displays: DisplayViewports,
     windows: Windows,
-    config: Res<Config>,
+    focused: Query<Entity, With<FocusedMarker>>,
+    placement: WindowPlacementPending,
     mut commands: Commands,
 ) {
-    // The edge invariant exists only for the bounded, non-centered layout. With
-    // continuous scrolling the user may expose empty desktop, and when focus
-    // drives the position the focus change re-derives it.
-    if config.auto_center() || config.continuous_swipe() {
+    let Ok(focused) = focused.single() else {
+        return;
+    };
+    // A command that moves a window (swap, move, stack) queues an exposure
+    // marker; that is a user-commanded reorder, not the structural change
+    // continuity compensates. The marker systems place the window instead.
+    if placement.contains(focused) {
         return;
     }
-    for (strip_entity, strip, child_of, position) in changed_strips {
-        let Ok((display, dock)) = displays.get(child_of.parent()) else {
-            continue;
-        };
-        let display_bounds = display.actual_display_bounds(dock, &config);
-        if checked_frame_size(display_bounds).is_none() {
+    let get_window_frame = |entity| windows.moving_frame(entity);
+    for (strip_entity, strip, _child_of, position) in changed_strips {
+        if !strip.contains(focused) {
             continue;
         }
-        // Columns are laid out contiguously, so the last one bounds the strip.
-        let Some((last_x, last_width)) = strip_content_extent(strip, &windows) else {
+        // The surviving columns, addressed by their post-change layout x. Each
+        // one's pre-change x comes from the `LayoutPosition` the strip has not
+        // rewritten yet, so the two lists line up: `continuity_offset` reads the
+        // same index from both.
+        let mut new_columns = Vec::new();
+        let mut old_columns = Vec::new();
+        let mut focused_index = None;
+        for (column, layout_x) in strip.column_positions(&get_window_frame) {
+            let Some(top) = column.top() else {
+                continue;
+            };
+            let Some(width) = windows.moving_frame(top).map(|frame| frame.width()) else {
+                continue;
+            };
+            let old_x = windows
+                .layout_position(top)
+                .map_or(layout_x, |layout_position| layout_position.0.x);
+            if column.window_iter().any(|member| member == focused) {
+                focused_index = Some(new_columns.len());
+            }
+            new_columns.push(ColumnSlot { layout_x, width });
+            old_columns.push(ColumnSlot {
+                layout_x: old_x,
+                width,
+            });
+        }
+        let Some(index) = focused_index else {
             continue;
         };
-        let Some(total) = i64::from(last_x)
-            .checked_add(i64::from(last_width))
-            .filter(|width| *width > 0)
-        else {
+        let Some(offset) = crate::position::continuity_offset(
+            &old_columns,
+            &new_columns,
+            index,
+            index,
+            position.0.x,
+        ) else {
             continue;
         };
-        let Some(derived) = i32::try_from(clamped_strip_offset(
-            i64::from(position.0.x),
-            total,
-            display_bounds,
-        ))
-        .ok() else {
-            continue;
-        };
-        if derived == position.0.x {
+        if offset == position.0.x {
             continue;
         }
         trace!(
-            "derive_strip_offset: strip {strip_entity} offset {} -> {derived}",
+            "derive_strip_offset: strip {strip_entity} offset {} -> {offset}",
             position.0.x
         );
-        commands.reposition_entity(strip_entity, Origin::new(derived, position.0.y));
+        commands.reposition_entity(strip_entity, Origin::new(offset, position.0.y));
     }
 }
 
@@ -1843,7 +1845,7 @@ fn reshuffle_layout_strip(
         if let Ok(mut cmd) = commands.get_entity(entity) {
             cmd.try_remove::<ReshuffleAroundMarker>();
         }
-        let Some((strip, strip_entity, active_strip, child, active_marker)) =
+        let Some((_strip, strip_entity, _active_strip, child, active_marker)) =
             strips.into_iter().find(|strip| strip.0.contains(entity))
         else {
             return;
@@ -1865,52 +1867,18 @@ fn reshuffle_layout_strip(
         };
 
         let size = frame.size();
-        let visible_width = display_bounds.intersect(frame).width();
 
-        // Expose the window by clamping it into the viewport.
+        // Expose the window by clamping it into the viewport. The retained
+        // offset is the position mode's or continuity's to write; this only
+        // moves the strip when the window would otherwise fall past an edge.
         frame.min = clamp_origin_to_viewport(frame.min, size, display_bounds);
         frame.max = frame.min + size;
 
-        let mut strip_x = i64::from(frame.min.x) - i64::from(layout_position.0.x);
-
-        // Enforce the edge invariant when auto-center is off: the leftmost
-        // window must touch the left edge and the rightmost the right edge
-        // if more than 1 windows in workspace.
-        if !config.auto_center()
-            && !config.continuous_swipe()
-            && let Some((last_x, last_width)) = strip_content_extent(strip, &windows)
-        {
-            let Some(total) = i64::from(last_x)
-                .checked_add(i64::from(last_width))
-                .filter(|width| *width > 0)
-            else {
-                return;
-            };
-            strip_x = clamped_strip_offset(strip_x, total, display_bounds);
-        }
+        let strip_x = i64::from(frame.min.x) - i64::from(layout_position.0.x);
         let Ok(strip_x) = i32::try_from(strip_x) else {
             return;
         };
         let strip_position = Origin::new(strip_x, display_bounds.min.y);
-
-        // Check how much of the window is hidden. Slivers don't count as
-        // meaningfully visible, so subtract sliver_width from the visible
-        // portion. If the hidden fraction is within the allowed ratio, skip.
-        let hidden_ratio = config.window_hidden_ratio();
-        if hidden_ratio > 0.0 {
-            let meaningful = (visible_width - config.sliver_width()).max(0);
-            let visible_fraction = f64::from(meaningful) / f64::from(frame.width().max(1));
-            let hidden_fraction = 1.0 - visible_fraction;
-
-            // Do not move the window if the hidden fraction is lower than threshold
-            // or if the layout strip movement is shorter than the hidden width.
-            let strip_movement = active_strip.x.abs_diff(strip_position.x);
-            if hidden_fraction <= hidden_ratio
-                && (frame.width() - visible_width).unsigned_abs() >= strip_movement
-            {
-                return;
-            }
-        }
 
         trace!("reshuffle_layout_strip: triggered for entity {entity}, offset {strip_position}");
         commands.reposition_entity(strip_entity, strip_position);
@@ -2639,15 +2607,7 @@ mod tests {
     fn reshuffle_handles_discarded_y_translation_and_full_range_movement() {
         use crate::tests::{TestHarness, find_window_entity};
         for (logical_y, strip_x) in [(i32::MIN, 0), (0, i32::MIN)] {
-            let config = (
-                crate::config::MainOptions {
-                    window_hidden_ratio: Some(0.5),
-                    ..Default::default()
-                },
-                vec![],
-            )
-                .into();
-            let mut harness = TestHarness::new().with_config(config).with_windows(1);
+            let mut harness = TestHarness::new().with_windows(1);
             harness.pump_frames(5);
             let entity = find_window_entity(0, harness.world());
             let world = harness.world();

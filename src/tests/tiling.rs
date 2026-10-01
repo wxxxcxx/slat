@@ -18,7 +18,7 @@ fn edge_padding_reload_repositions_and_resizes_existing_windows() {
         let lua = mlua::Lua::new();
         let value = lua
             .load(format!(
-                "return {{ options = {{ auto_center = false }}, \
+                "return {{ options = {{ position_mode = \"visible\" }}, \
                  swipe = {{ continuous = false }}, \
                  padding = {{ top = {padding}, bottom = {padding}, \
                  left = {padding}, right = {padding} }} }}"
@@ -973,28 +973,32 @@ fn window_exists(world: &mut World, id: i32) -> bool {
     query.iter(world).any(|window| window.id() == id)
 }
 
-/// Shrinking the strip is a layout fact, not a command: once the wide column is
-/// gone the remaining columns fit the display, so the projection must put the
-/// leftmost one against the left edge. Nothing told the strip to re-read
-/// itself after the removal, so it kept the offset it had while the strip
-/// still overflowed and the survivor stayed off-screen.
+/// Closing a column is a layout change, and the strip offset is retained state
+/// (ADR 0014): continuity adjusts it by the shift the removal imposes on the
+/// focused column, so the focused window keeps its screen position. It is not
+/// re-derived from the new layout — the removed column took with it the only
+/// evidence that the survivor used to sit further right.
+///
+/// Closing the wide middle column shifts the focused last column left by that
+/// column's width. Continuity moves the strip left by the same amount and the
+/// focused window stays put; a re-derived offset (the old edge-clamp) would
+/// leave it off screen.
 #[test]
-fn closing_the_overflowing_column_brings_the_survivor_back_on_screen() {
+fn closing_the_overflowing_column_keeps_the_focused_window_in_place() {
     use crate::ecs::Position;
     use spool_shared_types::commands::{ColumnWidth, SpaceLayoutOperation};
 
     let config: Config = (
         MainOptions {
-            auto_center: Some(false),
             continuous_swipe: Some(false),
-            animation_speed: Some(500.0),
+            animation_speed: Some(10_000.0),
             ..Default::default()
         },
         vec![],
     )
         .into();
 
-    let mut harness = TestHarness::new().with_config(config).with_windows(2);
+    let mut harness = TestHarness::new().with_config(config).with_windows(3);
     harness.pump_frames(20);
 
     let strip_x = |harness: &mut TestHarness| {
@@ -1003,6 +1007,99 @@ fn closing_the_overflowing_column_brings_the_survivor_back_on_screen() {
             world.query_filtered::<&Position, With<crate::ecs::ActiveWorkspaceMarker>>();
         query.single(world).expect("one active strip").0.x
     };
+
+    // Make the middle column wide enough to overflow the 1024px display.
+    harness
+        .world()
+        .write_message(Event::action_requested(Action::SpaceLayout {
+            space_id: Some(TEST_WORKSPACE_ID),
+            operation: SpaceLayoutOperation::SetWidth {
+                column: 2,
+                width: ColumnWidth::Points(1000.0),
+            },
+        }));
+    harness.world().run_schedule(PreUpdate);
+    harness.pump_frames(40);
+
+    // Focus the last column: Visible mode scrolls the strip just enough to put
+    // it fully on screen, which leaves the first column off to the left.
+    harness
+        .world()
+        .write_message(Event::action_requested(Action::FocusWindow {
+            window_id: 2,
+        }));
+    harness.pump_frames(30);
+    harness.world().write_message(Event::window_focused(2));
+    harness.pump_frames(40);
+
+    let focused_before = window_x(harness.world(), 2);
+    let strip_before = strip_x(&mut harness);
+    assert!(
+        focused_before > 0,
+        "the focused column must have been scrolled into view"
+    );
+    assert!(
+        window_x(harness.world(), 0) < 0,
+        "a column must start off-screen, otherwise the test proves nothing"
+    );
+
+    // Close the wide middle column.
+    harness.mock_state.os_vanish_window(1);
+    harness.world().write_message(Event::WindowDestroyed {
+        window_id: 1,
+        source: crate::events::DestroySource::Accessibility,
+        incarnation: None,
+    });
+    harness.pump_frames(40);
+
+    assert!(
+        !window_exists(harness.world(), 1),
+        "the closed window must be gone before the layout is asserted"
+    );
+    // Continuity: the focused window's screen position is unchanged, and the
+    // offset absorbed exactly the removed column's width.
+    assert_eq!(
+        window_x(harness.world(), 2),
+        focused_before,
+        "continuity must hold the focused window's screen position"
+    );
+    assert_eq!(
+        strip_x(&mut harness),
+        strip_before + 1000,
+        "the offset must absorb the removed column's width"
+    );
+    let frame = harness.mock_state.actual_window_frame(2).unwrap();
+    assert_eq!(
+        frame.size().x,
+        DEFAULT_TILED_WIDTH,
+        "the survivor keeps its own width"
+    );
+    assert!(
+        frame.min.x >= 0 && frame.max.x <= TEST_DISPLAY_WIDTH,
+        "the survivor must be fully on screen, got {frame:?}"
+    );
+}
+
+/// Focus falling to a survivor is continuity, not a user-initiated focus
+/// change: closing the wide focused column must not jump the survivor into
+/// view. ADR 0014 — an automatic restoration applies no position mode, so the
+/// strip keeps the offset the layout change left it.
+#[test]
+fn closing_the_focused_column_does_not_jump_the_survivor_into_view() {
+    use spool_shared_types::commands::{ColumnWidth, SpaceLayoutOperation};
+
+    let config: Config = (
+        MainOptions {
+            continuous_swipe: Some(false),
+            animation_speed: Some(10_000.0),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+
+    let mut harness = TestHarness::new().with_config(config).with_windows(2);
+    harness.pump_frames(20);
 
     // Make the second column wide enough to overflow the 1024px display.
     harness
@@ -1017,7 +1114,8 @@ fn closing_the_overflowing_column_brings_the_survivor_back_on_screen() {
     harness.world().run_schedule(PreUpdate);
     harness.pump_frames(40);
 
-    // Focus the wide column, which is what scrolls the strip off to the left.
+    // Focus the wide column: Visible mode scrolls it fully on screen, leaving
+    // the first column off to the left.
     harness
         .world()
         .write_message(Event::action_requested(Action::FocusWindow {
@@ -1027,12 +1125,13 @@ fn closing_the_overflowing_column_brings_the_survivor_back_on_screen() {
     harness.world().write_message(Event::window_focused(1));
     harness.pump_frames(40);
 
+    let survivor_before = window_x(harness.world(), 0);
     assert!(
-        window_x(harness.world(), 0) < 0,
+        survivor_before < 0,
         "the survivor must start off-screen, otherwise the test proves nothing"
     );
 
-    // Close the wide column.
+    // Close the focused wide column; focus falls to window 0 automatically.
     harness.mock_state.os_vanish_window(1);
     harness.world().write_message(Event::WindowDestroyed {
         window_id: 1,
@@ -1041,30 +1140,9 @@ fn closing_the_overflowing_column_brings_the_survivor_back_on_screen() {
     });
     harness.pump_frames(40);
 
-    // The remaining column fits the display, so the strip's own edge rule
-    // puts it against the left edge. No command asked for this.
-    assert!(
-        !window_exists(harness.world(), 1),
-        "the closed window must be gone before the layout is asserted"
-    );
-    assert_eq!(
-        strip_x(&mut harness),
-        0,
-        "the strip still holds the offset from when it overflowed"
-    );
     assert_eq!(
         window_x(harness.world(), 0),
-        0,
-        "the survivor must be back at the left edge"
-    );
-    let frame = harness.mock_state.actual_window_frame(0).unwrap();
-    assert_eq!(
-        frame.size().x,
-        DEFAULT_TILED_WIDTH,
-        "the survivor keeps its own width"
-    );
-    assert!(
-        frame.min.x >= 0 && frame.max.x <= TEST_DISPLAY_WIDTH,
-        "the survivor must be fully on screen, got {frame:?}"
+        survivor_before,
+        "an automatic restoration is continuity: the survivor must not be pulled into view"
     );
 }

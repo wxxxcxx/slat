@@ -24,6 +24,7 @@ use self::swipe::SwipeGestureDirection;
 #[cfg(test)]
 use crate::commands::{Action, Operation, ResizeAxis, ResizeDirection};
 use crate::errors::{Error, Result};
+use crate::position::PositionMode;
 use crate::{
     manager::ProcessApi,
     platform::{Modifiers, macos_major_version},
@@ -494,14 +495,10 @@ impl Config {
         }
     }
 
-    /// Returns the allowed hidden fraction of a window before a focus change
-    /// forces it into view. 0.0 = always bring into view (eager),
-    /// 1.0 = never move unless fully invisible (lazy). Default: 0.0.
-    pub fn window_hidden_ratio(&self) -> f64 {
-        self.options()
-            .window_hidden_ratio
-            .unwrap_or(0.0)
-            .clamp(0.0, 1.0)
+    /// Returns where a user-initiated focus change places the focused window.
+    /// Defaults to [`PositionMode::Visible`].
+    pub fn position_mode(&self) -> PositionMode {
+        self.options().position_mode.unwrap_or_default()
     }
 
     pub fn window_resize_cycle(&self) -> bool {
@@ -520,10 +517,6 @@ impl Config {
             .floating_window_resize_step
             .unwrap_or(40)
             .max(1)
-    }
-
-    pub fn auto_center(&self) -> bool {
-        self.options().auto_center.is_some_and(|center| center)
     }
 
     pub fn horizontal_mouse_warp(&self) -> Option<i16> {
@@ -661,8 +654,8 @@ pub struct MainOptions {
     pub preset_column_widths: Vec<f64>,
     /// The animation speed for window movements in pixels per second.
     pub animation_speed: Option<f64>,
-    /// Automatically center the window when switching focus with keyboard.
-    pub auto_center: Option<bool>,
+    /// Where a user-initiated focus change places the focused window.
+    pub position_mode: Option<PositionMode>,
     /// Full inventory sweeps on the one-second heartbeat and mouse-up, on by
     /// default. Disabling preserves frame/focus heartbeats, structural event
     /// sweeps (Space/display changes, wake and Mission Control exit), scoped
@@ -707,10 +700,6 @@ pub struct MainOptions {
     /// Override the system menubar height (in pixels).
     /// When set, this value is used instead of the height reported by macOS.
     pub menubar_height: Option<u16>,
-    /// How much of a window may be hidden before a focus change forces it into
-    /// view. 0.0 (default) = always bring into view. 1.0 = never move unless
-    /// fully invisible. E.g. 0.5 = tolerate up to 50% hidden.
-    pub window_hidden_ratio: Option<f64>,
 
     /// Whether grow/shrink cycles back when reaching the end of presets.
     /// Default: true (cycles). Set to false to stop at the limits.
@@ -740,7 +729,7 @@ impl Default for MainOptions {
             horizontal_mouse_warp_offset: None,
             preset_column_widths: default_preset_column_widths(),
             animation_speed: None,
-            auto_center: None,
+            position_mode: None,
             sliver_height: None,
             sliver_width: None,
             padding_top: None,
@@ -761,7 +750,6 @@ impl Default for MainOptions {
             swipe_deceleration: None,
             mouse_resize_modifier: None,
             menubar_height: None,
-            window_hidden_ratio: None,
             window_resize_cycle: None,
             floating_window_move_step: None,
             floating_window_resize_step: None,
@@ -1824,7 +1812,6 @@ mod lua_setup_tests {
             "options = { border_opacity = NUMBER }",
             "options = { border_width = NUMBER }",
             "options = { border_radius = NUMBER }",
-            "options = { window_hidden_ratio = NUMBER }",
             "options = { preset_column_widths = { 0.5, NUMBER, 2.0 } }",
             "decorations = { active = { border = { opacity = NUMBER } } }",
             "decorations = { active = { border = { width = NUMBER } } }",
@@ -1858,7 +1845,6 @@ mod lua_setup_tests {
                 options = {
                     animation_speed = -1,
                     sliver_height = 0,
-                    window_hidden_ratio = 2,
                     border_width = -1,
                     border_radius = "auto",
                     preset_column_widths = { 0.5, 1, 2 },
@@ -1869,7 +1855,6 @@ mod lua_setup_tests {
         );
         assert_eq!(config.animation_speed(), 0.0);
         assert_eq!(config.sliver_height(), 0.1);
-        assert_eq!(config.window_hidden_ratio(), 1.0);
         assert_eq!(config.border_width(), 0.0);
         assert_eq!(config.swipe_sensitivity(), 0.1);
         assert_eq!(config.swipe_deceleration(), 10.0);

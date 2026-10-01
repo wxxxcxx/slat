@@ -218,7 +218,6 @@ struct MouseDownCtx<'w, 's> {
     active_workspace:
         Query<'w, 's, (Entity, Option<&'static Scrolling>), With<ActiveWorkspaceMarker>>,
     window_manager: Res<'w, WindowManager>,
-    config: Res<'w, Config>,
     mouse_held: Query<'w, 's, Entity, With<MouseHeldMarker>>,
     focus: ResMut<'w, FocusCoordinator>,
     /// The Bar's own panels, when a Bar is running. Its clicks are the Bar's,
@@ -279,14 +278,12 @@ fn mouse_down_trigger(mut messages: MessageReader<InputEvent>, mut ctx: MouseDow
             }
         }
 
-        if ctx.config.window_hidden_ratio() >= 1.0 {
-            // At max hidden ratio, never reshuffle on click.
-        } else {
-            // Defer reshuffle until mouse-up so the window doesn't shift
-            // mid-click. The Timeout auto-despawns if mouse-up is lost.
-            let timeout = Timeout::new(Duration::from_secs(5), None, &mut ctx.commands);
-            ctx.commands.spawn((MouseHeldMarker(entity), timeout));
-        }
+        // A click is a user-initiated focus change, so every `position_mode`
+        // requires the clicked window to end up on screen. Defer that reshuffle
+        // until mouse-up so the window doesn't shift mid-click; the Timeout
+        // auto-despawns if mouse-up is lost.
+        let timeout = Timeout::new(Duration::from_secs(5), None, &mut ctx.commands);
+        ctx.commands.spawn((MouseHeldMarker(entity), timeout));
     }
 }
 

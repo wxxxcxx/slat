@@ -54,7 +54,6 @@ impl MainOptions {
                 ("border_radius", radius_value(self.border_radius.as_ref())),
                 ("swipe_sensitivity", self.swipe_sensitivity),
                 ("swipe_deceleration", self.swipe_deceleration),
-                ("window_hidden_ratio", self.window_hidden_ratio),
             ],
         )?;
         for (index, ratio) in self.preset_column_widths.iter().copied().enumerate() {

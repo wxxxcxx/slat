@@ -8,6 +8,7 @@ use crate::config::{Config, MainOptions, WindowParams, parse_action};
 use crate::ecs::display::FloatingLayer;
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
 use crate::ecs::workspace::{PendingSpaceDestruction, WindowSpaceReassignmentPending};
+use crate::position::PositionMode;
 
 #[test]
 fn space_recovery_keeps_geometry_frozen_until_membership_is_confirmed() {
@@ -2618,6 +2619,9 @@ fn test_sliver_smaller_than_edge_padding() {
 
 #[test]
 fn test_scrolling() {
+    // A swipe is a peek (ADR 0014): it moves the strip while the gesture runs,
+    // and the retained offset comes back once it settles instead of the strip
+    // stopping where the fingers left it.
     let commands = vec![
         Event::MenuOpened { window_id: 0 },
         Event::ActionRequested {
@@ -2632,6 +2636,9 @@ fn test_scrolling() {
         Event::Swipe {
             delta: 0.2,
             fingers: 3,
+        },
+        Event::ActionRequested {
+            action: Action::PrintState,
         },
         Event::ActionRequested {
             action: Action::PrintState,
@@ -2654,14 +2661,22 @@ fn test_scrolling() {
         .with_config(config)
         .with_windows(3)
         .on_iteration(3, move |world, _state| {
+            // Before the swipe the strip sits at its retained offset.
             assert_window_at!(world, 0, 0, TEST_MENUBAR_HEIGHT);
             assert_window_at!(world, 1, TEST_WINDOW_WIDTH, TEST_MENUBAR_HEIGHT);
             assert_window_at!(world, 2, 800, TEST_MENUBAR_HEIGHT);
         })
-        .on_iteration(5, move |world, _state| {
-            assert_window_at!(world, 0, -352, TEST_MENUBAR_HEIGHT);
-            assert_window_at!(world, 1, 48, TEST_MENUBAR_HEIGHT);
-            assert_window_at!(world, 2, 448, TEST_MENUBAR_HEIGHT);
+        .on_iteration(4, |world, _state| {
+            // Mid-gesture the peek has moved the strip left.
+            let entity = find_window_entity(0, world);
+            let frame = world.get::<Window>(entity).expect("window 0").frame();
+            assert!(frame.min.x < 0, "the swipe must peek the strip left");
+        })
+        .on_iteration(6, move |world, _state| {
+            // Settled: the strip is back on the retained offset.
+            assert_window_at!(world, 0, 0, TEST_MENUBAR_HEIGHT);
+            assert_window_at!(world, 1, TEST_WINDOW_WIDTH, TEST_MENUBAR_HEIGHT);
+            assert_window_at!(world, 2, 800, TEST_MENUBAR_HEIGHT);
         })
         .run(commands);
 }
@@ -2700,8 +2715,12 @@ fn test_scrolling_stop() {
         .run(commands);
 }
 
+/// A scroll is a peek: mid-gesture the strip has moved, so a window that was on
+/// screen is now off it. This replaces the `window_hidden_ratio` test, whose
+/// option no longer exists — the hidden fraction is no longer configurable,
+/// because `PositionMode::Visible` exposes the focused window unconditionally.
 #[test]
-fn test_window_hidden_ratio() {
+fn a_scroll_peek_moves_the_strip_mid_gesture() {
     let commands = vec![
         Event::MenuOpened { window_id: 0 },
         Event::Swipe {
@@ -2715,7 +2734,7 @@ fn test_window_hidden_ratio() {
 
     let config: Config = (
         MainOptions {
-            window_hidden_ratio: Some(0.5),
+            position_mode: Some(PositionMode::Visible),
             animation_speed: Some(10000.0),
             swipe_gesture_fingers: Some(3),
             ..Default::default()
@@ -3474,21 +3493,18 @@ fn focus_floating_ignores_floats_from_other_spaces() {
         .run(commands);
 }
 
-/// With `auto_center` off, a reshuffle around the leftmost window of a
-/// scrollable strip must pin the strip to the left edge — the leftmost
-/// window's left edge must touch the display's left edge, never leaving empty
-/// space to its left.
-///
-/// A delayed OS frame can still show a window at the right-edge sliver after
-/// its Space becomes visible. This test injects that stale frame and verifies
-/// the reshuffle clamps the strip back to the left edge.
+/// A reshuffle exposes a window by clamping it into the viewport, with no edge
+/// invariant behind it (ADR 0014). A delayed OS frame can still show the
+/// leftmost window at the right-edge sliver after its Space becomes visible;
+/// this injects that stale frame and verifies the reshuffle moves the strip so
+/// the window is fully on screen.
 #[test]
-fn test_reshuffle_leftmost_pins_strip_to_left_edge_with_stale_frame() {
+fn test_reshuffle_clamps_a_stale_frame_into_view() {
     use crate::ecs::{Position, ReshuffleAroundMarker};
 
     let config: Config = (
         MainOptions {
-            auto_center: Some(false),
+            position_mode: Some(PositionMode::Visible),
             animation_speed: Some(30.0),
             continuous_swipe: Some(false),
             ..Default::default()
@@ -3528,6 +3544,9 @@ fn test_reshuffle_leftmost_pins_strip_to_left_edge_with_stale_frame() {
                 TEST_MENUBAR_HEIGHT,
             )));
             e.remove::<RepositionMarker>();
+            // Drop the derived target too: the stale *origin* is what the OS
+            // still reports, and `moving_frame` reads the desired frame first.
+            e.remove::<crate::ecs::DesiredWindowFrame>();
             // Trigger a reshuffle around the leftmost window, as focus would.
             e.insert(ReshuffleAroundMarker);
         }
@@ -3540,42 +3559,47 @@ fn test_reshuffle_leftmost_pins_strip_to_left_edge_with_stale_frame() {
         }
     }
 
-    // The strip must be pinned to the left edge (offset 0): column 0 has
-    // layout x 0, so its on-screen left edge lands at the display's left edge.
+    // The stale frame (x = display width - 5) is clamped into the viewport, so
+    // the strip moves to put the window fully on screen. The old edge invariant
+    // instead pinned the strip to the left edge (offset 0).
+    let entity = find_window_entity(0, h.app.world_mut());
+    let frame = h
+        .app
+        .world()
+        .get::<Window>(entity)
+        .expect("window 0")
+        .frame();
+    assert!(
+        frame.min.x >= 0 && frame.max.x <= TEST_DISPLAY_WIDTH,
+        "reshuffle must clamp the stale frame fully into view, got {frame:?}"
+    );
     let world = h.app.world_mut();
     let mut q = world.query_filtered::<&Position, With<ActiveWorkspaceMarker>>();
     let strip_x = q.single(world).expect("exactly one active strip").0.x;
-    assert_eq!(
-        strip_x, 0,
-        "reshuffle around leftmost window must pin strip to left edge (offset 0), got {strip_x}"
+    assert!(
+        strip_x > 0,
+        "the strip must move to expose the stale frame, got {strip_x}"
     );
 }
 
-/// Stacking or unstacking the focused window must bring it fully back into
-/// view. Regression: `stack_windows_handler` mutated the strip but never
-/// reshuffled, so when the strip was scrolled such that the focused window's
-/// new column slot fell off-screen, the window stayed partially or fully
-/// invisible even though it kept focus. It now reshuffles around the focused
-/// window; the edge-clamp in `reshuffle_layout_strip` keeps the strip pinned to
-/// the edges.
+/// Stacking the focused window must leave the merged column fully in view.
+/// Regression: `stack_windows_handler` mutated the strip but never reshuffled,
+/// so the merge moved the focused window's column slot while the strip kept its
+/// old offset, pushing the stack off-screen even though the window kept focus.
+///
+/// The strip is held at the left edge by `PositionMode::Left`: a scroll is a
+/// peek that now restores (ADR 0014), so a retained offset written by the mode
+/// is the only way to keep the strip scrolled when the stack runs.
 #[test]
-fn test_stack_unstack_brings_focused_window_into_view() {
-    fn check_if_offscreen(world: &mut World, _state: MockState) {
-        let mut q = world.query_filtered::<(&Window, &Position), With<crate::ecs::FocusedMarker>>();
-        let (_, position) = q.single(world).expect("a focused window");
-
-        assert!(
-            position.x < -(TEST_WINDOW_WIDTH / 4),
-            "focused window should be somewhat offscreen after the scroll."
-        );
-    }
-
+fn test_stacking_keeps_the_focused_window_on_screen() {
     let config: Config = (
         MainOptions {
             focus_follows_mouse: Some(false),
-            auto_center: Some(false),
-            animation_speed: Some(10000.0),
-            swipe_gesture_fingers: Some(3),
+            position_mode: Some(PositionMode::Left),
+            animation_speed: Some(10_000.0),
+            preset_column_widths: vec![
+                f64::from(TEST_WINDOW_WIDTH) / f64::from(TEST_DISPLAY_WIDTH),
+            ],
             ..Default::default()
         },
         vec![],
@@ -3590,39 +3614,25 @@ fn test_stack_unstack_brings_focused_window_into_view() {
         Event::ActionRequested {
             action: Action::Window(Operation::Focus(Direction::East)),
         },
-        // Swipe windows 0 and 1 off screen.
-        Event::Swipe {
-            delta: 0.3,
-            fingers: 3,
-        },
-        // Noop to let the scroll settle.
-        Event::MenuOpened { window_id: 0 },
-        Event::ActionRequested {
-            action: Action::Window(Operation::ToggleStack),
-        },
-        // Now swipe the stacked windows off screen again.
-        Event::Swipe {
-            delta: 0.1,
-            fingers: 3,
-        },
-        // Noop to let the scroll settle.
-        Event::MenuOpened { window_id: 0 },
         Event::ActionRequested {
             action: Action::Window(Operation::ToggleStack),
         },
     ];
 
     harness
-        .on_iteration(3, check_if_offscreen)
-        .on_iteration(4, |world, _state| {
-            // Check that both window are stacked and moved into view.
+        .on_iteration(1, |world, _state| {
+            // Left pins the focused second column to the left edge, leaving the
+            // first column off-screen.
+            assert_window_at!(world, 1, 0, TEST_MENUBAR_HEIGHT);
+            let entity = find_window_entity(0, world);
+            let frame = world.get::<Window>(entity).expect("window 0").frame();
+            assert!(frame.min.x < 0, "window 0 must start off-screen");
+        })
+        .on_iteration(2, |world, _state| {
+            // The merge moved the focused column to layout x 0; the strip must
+            // expose it instead of leaving it at the old offset.
             assert_window_at!(world, 0, 0, 20);
             assert_window_at!(world, 1, 0, 394);
-        })
-        .on_iteration(5, check_if_offscreen)
-        .on_iteration(7, |world, _state| {
-            // Check that both window are stacked and moved into view.
-            assert_window_at!(world, 1, 0, 20);
         })
         .run(commands);
 }

@@ -33,6 +33,7 @@ mod manager;
 mod menubar;
 mod overlay;
 mod platform;
+mod position;
 mod reader;
 mod util;
 mod window_policy;

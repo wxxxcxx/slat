@@ -1,9 +1,11 @@
 use bevy::app::{App, Plugin, Update};
 use bevy::ecs::entity::Entity;
+use bevy::ecs::lifecycle::Remove;
 use bevy::ecs::message::MessageReader;
+use bevy::ecs::observer::On;
 use bevy::ecs::query::{With, Without};
 use bevy::ecs::schedule::IntoScheduleConfigs as _;
-use bevy::ecs::system::{Commands, Populated, Res, Single};
+use bevy::ecs::system::{Commands, Populated, Query, Res, Single};
 use bevy::math::IRect;
 use bevy::time::Time;
 use std::time::Duration;
@@ -54,13 +56,38 @@ impl Plugin for ScrollEventsPlugin {
                     .run_if(mission_control_inactive)
                     .run_if(on_message::<InputEvent>),
                 apply_inertia,
-                apply_snap_force,
                 scrolling_integrator,
                 apply_scrolling_constraints,
                 swiping_timeout,
             )
                 .chain(),),
         );
+        app.add_observer(restore_retained_offset);
+    }
+}
+
+/// A scroll is a peek, so ending it puts the strip back on the offset it held
+/// before the gesture. Every way a peek can end — settling in
+/// [`swiping_timeout`], a click (`mouse_down_trigger`), or Mission Control
+/// (which discards all scroll state) — removes `Scrolling`, so restoring on the
+/// removal covers them all and loses the retained offset on none of them.
+#[instrument(level = Level::TRACE, skip_all)]
+fn restore_retained_offset(
+    trigger: On<Remove, Scrolling>,
+    scrolling: Query<&Scrolling>,
+    mut positions: Query<&mut Position, With<LayoutStrip>>,
+) {
+    // `Remove` runs before the component is gone, so the retained offset is
+    // still readable here.
+    let Ok(scroll) = scrolling.get(trigger.entity) else {
+        return;
+    };
+    let Ok(mut position) = positions.get_mut(trigger.entity) else {
+        return;
+    };
+    let retained = round_px(scroll.retained);
+    if position.0.x != retained {
+        position.0.x = retained;
     }
 }
 
@@ -160,6 +187,9 @@ fn swipe_gesture(
                 velocity: new_velocity,
                 position: f64::from(position.0.x)
                     + total_delta * viewport_width * direction_modifier * swipe_sensitivity,
+                // Captured before this gesture's delta: the offset the peek must
+                // return to.
+                retained: f64::from(position.0.x),
                 is_user_swiping: true,
                 last_event: time.elapsed(),
             });
@@ -217,53 +247,6 @@ fn apply_inertia(
         } else {
             scroll.velocity = 0.0;
         }
-    }
-}
-
-#[instrument(level = Level::TRACE, skip_all)]
-fn apply_snap_force(
-    mut strip: Single<(&LayoutStrip, &Position, &mut Scrolling)>,
-    active_display: ActiveDisplay,
-    windows: Windows,
-    config: Res<Config>,
-    time: Res<Time>,
-) {
-    const CENTER_MAGNETIC_FORCE: f64 = 10.0;
-    const SNAP_DISPLAY_RATIO: f64 = 0.45;
-
-    if !config.auto_center() {
-        return;
-    }
-
-    let viewport = active_display.actual_bounds(&config);
-    let viewport_center = viewport.center().x;
-    let snap_threshold = SNAP_DISPLAY_RATIO * f64::from(viewport.width());
-
-    let (strip, position, ref mut scroll) = *strip;
-    if scroll.is_user_swiping || scroll.velocity.abs() > 0.5 {
-        return;
-    }
-
-    let target_offset = strip
-        .all_columns()
-        .into_iter()
-        .filter_map(|entity| {
-            windows
-                .layout_position(entity)
-                .map(|p| p.0.x)
-                .zip(Some(entity))
-        })
-        .map(|(position, entity)| {
-            let col_width = windows.moving_frame(entity).map_or(0, |f| f.width());
-            viewport_center - (position + col_width / 2)
-        })
-        .min_by_key(|target| (position.x - target).abs())
-        .unwrap_or(position.x);
-
-    let dist_to_snap = f64::from(position.x - target_offset);
-    if dist_to_snap.abs() < snap_threshold {
-        let dt = time.delta_secs_f64();
-        scroll.position -= dist_to_snap * dt * CENTER_MAGNETIC_FORCE;
     }
 }
 
@@ -363,4 +346,82 @@ where
             current_offset.clamp(viewport.min.x, viewport.max.x - total_strip_width)
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::Action;
+    use crate::config::{Config, MainOptions};
+    use crate::events::Event;
+    use crate::position::PositionMode;
+    use crate::tests::{TEST_DISPLAY_WIDTH, TEST_WINDOW_WIDTH, TestHarness};
+    use bevy::prelude::World;
+
+    fn active_offset(world: &mut World) -> i32 {
+        let mut query = world.query_filtered::<&Position, With<ActiveWorkspaceMarker>>();
+        query.single(world).expect("exactly one active strip").0.x
+    }
+
+    /// A gesture is a peek: it moves the strip while it runs, and the retained
+    /// offset comes back once it settles. Guards ADR 0014's rule that a scroll
+    /// never writes what a Space's offset is.
+    #[test]
+    fn a_settled_scroll_restores_the_retained_offset() {
+        let config: Config = (
+            MainOptions {
+                position_mode: Some(PositionMode::Center),
+                swipe_gesture_fingers: Some(3),
+                animation_speed: Some(10_000.0),
+                preset_column_widths: vec![
+                    f64::from(TEST_WINDOW_WIDTH) / f64::from(TEST_DISPLAY_WIDTH),
+                ],
+                ..Default::default()
+            },
+            vec![],
+        )
+            .into();
+
+        let mut harness = TestHarness::new().with_config(config).with_windows(3);
+        harness.pump_frames(20);
+
+        // Center the second column: 312 is the centered origin, less its own
+        // layout x of one column width.
+        harness
+            .world()
+            .write_message(Event::action_requested(Action::FocusWindow {
+                window_id: 1,
+            }));
+        harness.pump_frames(20);
+        harness.world().write_message(Event::window_focused(1));
+        harness.pump_frames(20);
+
+        let centered = (TEST_DISPLAY_WIDTH - TEST_WINDOW_WIDTH) / 2;
+        let retained = active_offset(harness.world());
+        assert_eq!(
+            retained,
+            centered - TEST_WINDOW_WIDTH,
+            "Center must place the focused column in the middle"
+        );
+
+        // Peek: the strip moves freely while the gesture runs.
+        harness.world().write_message(Event::Swipe {
+            delta: 0.4,
+            fingers: 3,
+        });
+        harness.pump_frames(2);
+        assert_ne!(
+            active_offset(harness.world()),
+            retained,
+            "the gesture must move the strip, otherwise the probe proves nothing"
+        );
+
+        // Settle, then the retained offset is back.
+        harness.pump_frames(80);
+        assert_eq!(
+            active_offset(harness.world()),
+            retained,
+            "a settled scroll is a peek: the strip must return to its retained offset"
+        );
+    }
 }

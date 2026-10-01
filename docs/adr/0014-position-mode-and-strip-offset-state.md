@@ -1,6 +1,6 @@
 # A position mode decides where the focused window sits; the strip offset is state
 
-Status: proposed, 2026-10-01. Not implemented. This ADR replaces the
+Status: accepted, 2026-10-02. This ADR replaces the
 `auto_center` and `window_hidden_ratio` options with one `position_mode` choice,
 and makes a Space's strip offset explicit retained state. It supersedes the
 direction of commit `6b97670` (`derive_strip_offset`) while keeping the defect
@@ -38,9 +38,8 @@ The mode decides what a **user-initiated focus change** writes:
   already fully on screen, and then by the least amount that makes it so.
 - **Packed** — the focused window is placed so the layout wastes as little screen
   as it can: it is pushed toward the side on which it has no neighbours, as far
-  as the display edge; when the columns cannot fill the display the empty space
-  gathers on one side rather than splitting; when the focused window has
-  neighbours on both sides it is centered.
+  as the display edge, which gathers any empty space on the opposite side; when
+  it has neighbours on both sides it is centered.
 
 **A Space's strip offset is explicit retained state**, and rendering stays a pure
 function of state — the offset is one of its inputs rather than something
