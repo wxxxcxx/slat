@@ -54,6 +54,7 @@
 
 ## Reviews
 
+- [全屏往返列宽保留 / Bar 概览隐藏：实现与验收](reviews/fullscreen-width-and-bar-overview-acceptance-2026-10-01.md) — 两项独立修复：列宽随窗口跨全屏往返保留（显式意图压过 config 规则），概览期间隐藏 Bar 以消除假承诺按钮。各有判别测试与真机验收。
 - [焦点激活一次尝试政策：问题分析与处置决定](reviews/focus-policy-2026-09-26.md) — 六条已核实缺陷（含门卫日志缺失、Unconfirmed 永不终结）；处置为修终态分类与抑制作用域，不放宽门卫。
 - [Refactor acceptance, 2026-09-25](reviews/refactor-acceptance-2026-09-25.md) — all four review follow-ups implemented and accepted: exit-restore padding space, completed-focus stacking gate, cancellable Lua startup handshake, architecture doc cleanup. Each carries a regression that fails without its fix.
 - [Whole-code review, 2026-09-25](reviews/whole-code-review-2026-09-25.md) — exit padding and stacking regressions reproduced; startup cancellation and architecture consistency findings.
