@@ -1,0 +1,28 @@
+# 从状态到桌面布局
+
+Label: wayfinder:map
+Status: open
+
+把"状态 → 桌面布局"拆成四个职责单一的模块：**Render**（状态算成目标桌面布局）、**Diff**（当前与目标的差）、**Present**（驱动趋近的动画，可打断）、**Write**（写原生）。名字取自 [ARCHITECTURE.md](../../ARCHITECTURE.md) 既有的流水线阶段，不新造词。ADR 0001 的三投影与 ADR 0006 的意图/实现分离是方向基线；本图只记录次序与边界，决策细节存子票。
+
+## Destination
+
+让"某时刻整张桌面的目标布局"成为一个可以先算好的**值**：给定状态与几何输入，纯函数产出它；Diff 只描述当前与它的差别；Present 只负责把当前值推向目标值，不认识布局语义、不读配置、不碰原生失败预算；Write 只做写原生。四步各自可单独测试。
+
+## Notes
+
+- 基线 `eac688e`。术语见 [领域词汇](../../CONTEXT.md)（Strip Offset、Position Mode）。
+- 现在的实际情况：目标计算混在 `position_layout_windows` 里（读世界、写组件、还顺带决定 snap）；目标没有类型，靠 Bevy 变更检测隐式表达"还没到位"；动画层（`FrameTransition`）方向已对，但与提交中止和尝试预算耦合。
+- 可对照的先例：[Bar 表面接缝 02 号票](../bar-surface-seam/issues/02-pure-viewstate-render-frame.md)（纯 ViewState + 绘制只读 RenderFrame）、[ADR 0014](../../adr/0014-position-mode-and-strip-offset-state.md)（条带偏移成为显式保留状态，使 `render = f(layout, focus, offset, mode)` 成立）。
+- 开发期不需要旧兼容；但既有 marker 管道（`RepositionMarker`/`ResizeMarker`）承载"同一批命令内累积 pending 几何"的语义，撤掉会改变行为，是否保留见 01 号票裁决。
+- 不启动三专家策略；裁决由用户逐项给出。
+
+## Decisions so far
+
+- [目标桌面布局的 Render / Diff / Present / Write 四层拆分](issues/01-target-layout-projection.md) — 用户 2026-10-02 裁决十项：目标布局成为聚合值 `DesktopLayout`；Render 纯函数全部按值传入；Diff 在目标变化时算一次；非声明式输入统一归「输入状态」；Present 可打断且保速度、目标变化当帧起步、改为临界阻尼弹簧且 `animation_speed` 当 ω；Write 独立成只写原生的模块（准入与记账留在效果层）；一次切换并一并迁移 6 个写入点。**模块命名采用既有流水线阶段名 Render / Diff / Present / Write，弃用"投影"**（该词在仓库已有 312 处、五种含义）。已 resolved，实现未开始。
+
+## Not yet specified
+
+- 浮动窗口的目标几何是否并入同一张目标布局，还是走它自己的 `FloatingGeometry` 投影（`floating_geometry.rs`）。
+- 原生全屏、Space 交接、退出恢复期间的投影暂停如何在同一接口下表达。
+- 脚本/Lua 的布局操作是否经由此投影复核。
