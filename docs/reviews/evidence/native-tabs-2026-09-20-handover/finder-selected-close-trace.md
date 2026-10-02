@@ -95,7 +95,7 @@ target=75505`) because no retire had happened yet at `23:46:32.076`.
 
 `destruction-before-edge`, not missing pairing and not validation rejection:
 
-1. `audit_application_windows` ([reconcile.rs:1475](../../src/ecs/reconcile.rs#L1475),
+1. `audit_application_windows` ([reconcile.rs:1475](../../../../src/ecs/reconcile.rs#L1475),
    arm `(false, false) if inventory.complete`) → `retire_tracked_window(270v1)`
    at `34.047329`.
 2. `SpaceHandover` halves arrive at `34.071742` / `34.071780`.

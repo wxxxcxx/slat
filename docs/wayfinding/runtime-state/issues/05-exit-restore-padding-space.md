@@ -12,7 +12,7 @@ Blocked by: none
 
 实测发现：每次**优雅退出/重启**，每个平铺窗口都被缩窄恰好 `2 × horizontal_padding`（本机 8px），单调、无下界、空闲不漂。本票追这条写入的来源、判定它是否属于既有政策，并给出修复与"在旧代码上失败"的证据。
 
-完整实测记录（环境、步骤、原始数字）见 [窗口管理实测](../../reviews/window-management-live-test-2026-09-19.md) 的 Defect 2。
+完整实测记录（环境、步骤、原始数字）见 [窗口管理实测](../../../reviews/window-management-live-test-2026-09-19.md) 的 Defect 2。
 
 ## 证据（2026-09-19）
 

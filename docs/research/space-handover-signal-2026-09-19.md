@@ -120,7 +120,7 @@ $$\text{同 Space 内、时间紧邻、同一应用的 } \text{join}(1325) + \te
 > **边界已迁移（2026-09-20）**：配对不再发生在 `src/platform/notify.rs` 的回调里，
 > 而是在 `src/ecs/handover.rs` 的 ECS intake 中（回调只发出带原始时间戳的
 > `Event::SpaceHandoverHalf` 与 `Event::SpaceTransitionObserved`）。原因见
-> [native-tab-space-pairing-fix-2026-09-20.md](../../reviews/native-tab-space-pairing-fix-2026-09-20.md)：
+> [native-tab-space-pairing-fix-2026-09-20.md](../reviews/native-tab-space-pairing-fix-2026-09-20.md)：
 > 回调无法知道 Spool 追踪哪些窗口，因而会把一次 join 消耗在辅助表面上。
 > 下文描述的 `HandoverPairing` 结构已删除；其**语义**（50ms 配对窗、200ms 变更沉降、
 > 同极性拒绝、先去的一半等待伙伴）在 ECS intake 中原样保留。

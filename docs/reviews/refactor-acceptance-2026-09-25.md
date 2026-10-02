@@ -34,7 +34,7 @@ exit_preserves_native_frame_with_nonzero_padding ... FAILED
 exit_reports_the_native_startup_frame_in_the_padded_space ... FAILED
 ```
 
-缩窄恰为 `2×padding`：`min +4/+4`、`max −4/−4`，与 [05 号票](../../wayfinding/runtime-state/issues/05-exit-restore-padding-space.md)
+缩窄恰为 `2×padding`：`min +4/+4`、`max −4/−4`，与 [05 号票](../wayfinding/runtime-state/issues/05-exit-restore-padding-space.md)
 记载的机制一致。修复后 22 条 `exit_restore::` 用例全通过。
 
 **边界。** padding 为 0 时两空间重合，既有用例逐字不变（`exit_` 33 条、`layout::` 103 条全通过）。
