@@ -3503,11 +3503,15 @@ fn focus_floating_ignores_floats_from_other_spaces() {
         .run(commands);
 }
 
-/// A reshuffle exposes a window by clamping it into the viewport, with no edge
-/// invariant behind it (ADR 0014). A delayed OS frame can still show the
-/// leftmost window at the right-edge sliver after its Space becomes visible;
-/// this injects that stale frame and verifies the reshuffle moves the strip so
-/// the window is fully on screen.
+/// A reshuffle exposes a *non-focused* window by clamping it into the viewport,
+/// with no edge invariant behind it (ADR 0014). A delayed OS frame can still
+/// show a window at the right-edge sliver after its Space becomes visible; this
+/// injects that stale frame on a window that is not the focus and verifies the
+/// reshuffle moves the strip so the window is fully on screen.
+///
+/// The focused window is deliberately excluded from this path: its placement is
+/// the position mode's to decide, so a stale physical frame must not drag the
+/// strip away from what the mode asked for.
 #[test]
 fn test_reshuffle_clamps_a_stale_frame_into_view() {
     use crate::ecs::{Position, ReshuffleAroundMarker};
@@ -3540,6 +3544,9 @@ fn test_reshuffle_clamps_a_stale_frame_into_view() {
 
     // Boot the strip; column 0 (window id 0) sits at layout x 0.
     pump(&mut h, Action::PrintState);
+    // Move focus off window 0 so the exposure path, not the position mode, is
+    // what answers the marker below.
+    pump(&mut h, Action::Window(Operation::Focus(Direction::East)));
 
     let leftmost = find_window_entity(0, h.app.world_mut());
 

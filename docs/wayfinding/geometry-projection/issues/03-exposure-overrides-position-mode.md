@@ -3,7 +3,7 @@
 Id: 03
 Type: task
 Label: wayfinder:task
-Status: open
+Status: resolved
 Assignee: none
 Parent: [从状态到桌面布局](../map.md)
 Blocked by: none
@@ -43,13 +43,26 @@ focus west  → Orca  x=4      ← 稳定复现，连续 6 次都是 4
 
 （见上"已证实的部分"两条。）即：这是既有缺陷，与本轮 Render/Diff/Present/Write 拆分及 02 号票的两处改动无关。
 
-## 待裁决
+## Resolution
 
-1. **位置模式优先**：已聚焦曝光只在窗口真的屏外时移动条带，且移动量以"把它完整露出来"为准，**不重新推导偏移**（不写 `strip_x = frame.min.x − layout_position.x`）。这样 `center` 下聚焦第 1 列会居中。
-2. **曝光优先（现状）**：保持贴边，承认"点已聚焦窗口 = 把它拉到最近边"是既有语义，与位置模式冲突时曝光赢。
-3. **两者分工**：显式焦点（`FocusRequestKind::Explicit`）应用模式；只有非焦点来源的曝光（鼠标点击、手势 settle）贴边。需要区分触发来源，改动最大。
+用户 2026-10-02 选择选项 1，已实施。
 
-（倾向：1。它最符合 `position_mode` 对用户的承诺，且修的是那句与注释不符的无条件写入。）
+**改动**（`reshuffle_layout_strip`，[layout.rs](../../../../src/ecs/layout.rs)）：新增 `focused` 查询，按"被标记的窗口是不是焦点窗口"分流。
+
+- **是焦点窗口** → 调 `placement_offset(position_mode, …)`，与 `autocenter_window_on_focus` 用同一个函数。位置模式的落位不再被这条路径覆盖。
+- **不是焦点窗口** → 保持夹取（把窗口露进屏内）。
+
+两者都与条带当前偏移比较，相等则不写。这样"焦点窗口的落位"只有一个规则，而"把非焦点窗口带回屏内"（重复焦点事件 `b17acff`、Space 过渡后的过期帧）依然成立。
+
+**真机验证**（单显示器 1920×1050，两列各 1262，`position_mode = "center"`）：5 轮 east/west 往返共 10 次，**焦点列每次都居中 329，0 异常**（修复前聚焦第 1 列必偏到 4）。
+
+**测试**：
+
+- `test_repeated_external_focus_reshuffles_already_focused_window` 通过——上游"通知激活的隐藏窗口要恢复"的意图保住。
+- `test_reshuffle_clamps_a_stale_frame_into_view` 按新契约改写：该场景改为把过期帧注入到**非焦点**窗口（那才是曝光要守的路径），断言不变；反向验证过——去掉非聚焦分支的夹取即变红。
+- 全量 1392 通过 / 0 失败；两套 clippy 与 `fmt --check` 干净。
+
+**遗留**：`strip Position` 仍有多个写者（`focus.rs`、`scroll.rs` 的 peek、`targeted.rs`、`window_geometry.rs`）。本票只消除了这一处冲突，完整收敛（把偏移的写入权收进一个地方）未做。
 
 ## 边界
 

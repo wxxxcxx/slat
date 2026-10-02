@@ -1851,14 +1851,16 @@ fn reshuffle_layout_strip(
     strips: StripPlacements,
     displays: DisplayViewports,
     windows: Windows,
+    focused: Query<Entity, With<FocusedMarker>>,
     config: Res<Config>,
     mut commands: Commands,
 ) {
+    let focused = focused.single().ok();
     markers.into_iter().for_each(|(entity, layout_position)| {
         if let Ok(mut cmd) = commands.get_entity(entity) {
             cmd.try_remove::<ReshuffleAroundMarker>();
         }
-        let Some((_strip, strip_entity, _active_strip, child, active_marker)) =
+        let Some((strip, strip_entity, strip_offset, child, active_marker)) =
             strips.into_iter().find(|strip| strip.0.contains(entity))
         else {
             return;
@@ -1879,18 +1881,62 @@ fn reshuffle_layout_strip(
             return;
         };
 
-        let size = frame.size();
-
-        // Expose the window by clamping it into the viewport. The retained
-        // offset is the position mode's or continuity's to write; this only
-        // moves the strip when the window would otherwise fall past an edge.
-        frame.min = clamp_origin_to_viewport(frame.min, size, display_bounds);
-        frame.max = frame.min + size;
-
-        let strip_x = i64::from(frame.min.x) - i64::from(layout_position.0.x);
-        let Ok(strip_x) = i32::try_from(strip_x) else {
-            return;
+        let strip_x = if focused == Some(entity) {
+            // The focused window's placement is the position mode's to decide,
+            // and this pass is not allowed to overrule it. Clamping the window
+            // to the nearest edge would do exactly that: a column sitting
+            // off-screen to the left clamps to the viewport's left edge, and the
+            // offset then records *that* — so focusing the leftmost column while
+            // a later one is centered parked it at the edge instead of centering
+            // it. Asking the same function the focus path uses keeps one rule for
+            // one piece of state.
+            let get_window_frame = |member| windows.moving_frame(member);
+            let mut columns = Vec::new();
+            let mut focused_index = None;
+            for (column, layout_x) in strip.column_positions(&get_window_frame) {
+                let Some(top) = column.top() else {
+                    continue;
+                };
+                let Some(width) = windows.moving_frame(top).map(|frame| frame.width()) else {
+                    continue;
+                };
+                if column.window_iter().any(|member| member == entity) {
+                    focused_index = Some(columns.len());
+                }
+                columns.push(crate::position::ColumnSlot { layout_x, width });
+            }
+            let Some(focused_index) = focused_index else {
+                return;
+            };
+            let Some(offset) = crate::position::placement_offset(
+                config.position_mode(),
+                &columns,
+                focused_index,
+                display_bounds,
+                strip_offset.0.x,
+            ) else {
+                return;
+            };
+            offset
+        } else {
+            // A marked window that is not the focused one is being brought back
+            // into view — the duplicate focus event macOS sends, a stale frame
+            // after a Space transition. Expose it against the nearest edge.
+            let size = frame.size();
+            frame.min = clamp_origin_to_viewport(frame.min, size, display_bounds);
+            frame.max = frame.min + size;
+            let Some(strip_x) = i64::from(frame.min.x)
+                .checked_sub(i64::from(layout_position.0.x))
+                .and_then(|strip_x| i32::try_from(strip_x).ok())
+            else {
+                return;
+            };
+            strip_x
         };
+
+        if strip_x == strip_offset.0.x {
+            return;
+        }
         let strip_position = Origin::new(strip_x, display_bounds.min.y);
 
         trace!("reshuffle_layout_strip: triggered for entity {entity}, offset {strip_position}");

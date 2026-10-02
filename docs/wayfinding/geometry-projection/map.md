@@ -24,11 +24,16 @@ Status: open
 
 ## Open
 
-- [已聚焦窗口的曝光重设条带偏移，压掉位置模式](issues/03-exposure-overrides-position-mode.md) — 真机验收浮动路径时发现的**既有**缺陷（非本轮引入）：`position_mode = "center"` 下聚焦第 1 列，窗口稳定停在左边缘 x=4 而非居中 329。算术精确吻合 `reshuffle_layout_strip` 的无条件偏移重设；触发链为推断，未在日志中直接观测；harness 三种写法均不复现。三个选项待裁决。
+（无。）
+
+## Decisions so far（续）
+
+- [已聚焦窗口的曝光重设条带偏移，压掉位置模式](issues/03-exposure-overrides-position-mode.md) — 真机验收浮动路径时发现的**既有**缺陷（非本轮引入）：`position_mode = "center"` 下聚焦第 1 列，窗口稳定停在左边缘 x=4 而非居中 329。已按用户裁决修复：`reshuffle_layout_strip` 按"被标记的是不是焦点窗口"分流——焦点窗口走 `placement_offset`（与焦点路径同一规则），非焦点窗口保持夹取。**真机验证 10 次往返 0 异常**；全量 1392 通过。遗留：`strip Position` 仍有多写者，未收敛。
 
 ## Not yet specified
 
 - 浮动窗口的目标几何是否并入同一张目标布局，还是走它自己的 `FloatingGeometry` 投影（`floating_geometry.rs`）。
 - 原生全屏、Space 交接、退出恢复期间的投影暂停如何在同一接口下表达。
 - 脚本/Lua 的布局操作是否经由此投影复核。
-- 条带偏移 −608 的偶发（01 号票真机验收记录）：受控复现 0/30，证据指向本次未触及的条带偏移域，尚未用重构前的二进制对照定性。
+- 条带偏移的写入权仍分散在 `focus.rs`、`scroll.rs`（peek）、`targeted.rs`、`window_geometry.rs` 与 `layout.rs`：把"谁可以写偏移"收进一个地方，是 03 号票记录但未做的收敛。
+- 01 号票真机验收记录的 −608 偶发：受控复现 0/30，证据指向条带偏移域；03 号票查明该域的曝光路径确有真实缺陷，两者是否同源未验。
