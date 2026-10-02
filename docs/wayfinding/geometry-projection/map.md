@@ -24,7 +24,7 @@ Status: open
 
 ## Open
 
-（无。）
+- [已聚焦窗口的曝光重设条带偏移，压掉位置模式](issues/03-exposure-overrides-position-mode.md) — 真机验收浮动路径时发现的**既有**缺陷（非本轮引入）：`position_mode = "center"` 下聚焦第 1 列，窗口稳定停在左边缘 x=4 而非居中 329。算术精确吻合 `reshuffle_layout_strip` 的无条件偏移重设；触发链为推断，未在日志中直接观测；harness 三种写法均不复现。三个选项待裁决。
 
 ## Not yet specified
 
