@@ -19,7 +19,11 @@ Status: open
 
 ## Decisions so far
 
-- [目标桌面布局的 Render / Diff / Present / Write 四层拆分](issues/01-target-layout-projection.md) — 用户 2026-10-02 裁决十项：目标布局成为聚合值 `DesktopLayout`；Render 纯函数全部按值传入；Diff 在目标变化时算一次；非声明式输入统一归「输入状态」；Present 可打断且保速度、目标变化当帧起步、改为临界阻尼弹簧且 `animation_speed` 当 ω；Write 独立成只写原生的模块（准入与记账留在效果层）；一次切换并一并迁移 6 个写入点。**模块命名采用既有流水线阶段名 Render / Diff / Present / Write，弃用"投影"**（该词在仓库已有 312 处、五种含义）。已 resolved。实现已落地：`src/ecs/{render,diff,present,write}.rs`，见子票 Implementation 一节（含两处保留的写入点及理由）。
+- [目标桌面布局的 Render / Diff / Present / Write 四层拆分](issues/01-target-layout-projection.md) — 用户 2026-10-02 裁决十项：目标布局成为聚合值 `DesktopLayout`；Render 纯函数全部按值传入；Diff 在目标变化时算一次；非声明式输入统一归「输入状态」；Present 可打断且保速度、目标变化当帧起步、改为临界阻尼弹簧且 `animation_speed` 当 ω；Write 独立成只写原生的模块（准入与记账留在效果层）；一次切换并一并迁移 6 个写入点。**模块命名采用既有流水线阶段名 Render / Diff / Present / Write，弃用"投影"**（该词在仓库已有 312 处、五种含义）。**已实现、验收并推送**（`5b15d2a`、`a09ed2f`）；裁决 9 实际完成 4/6，缺口转 [02 号票](issues/02-pending-geometry-base.md)。
+
+## Open
+
+- [pending 几何的累加基准不再借用 DesiredWindowFrame](issues/02-pending-geometry-base.md) — 01 号票裁决 4 的缺口：`window_frame::apply_window_frame_requests` 仍写 `DesiredWindowFrame`，因为 `Windows::moving_frame` 把它当"同批命令内 pending 几何的累加基准"。该字段因此兼"Render 的产出"与"尚未提交的意图"两职。三个选项待裁决。
 
 ## Not yet specified
 
