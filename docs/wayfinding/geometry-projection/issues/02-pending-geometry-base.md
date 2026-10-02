@@ -54,6 +54,47 @@ Blocked by: 01
 
 这不是纯美观问题：`moving_frame` 的 13 个消费点里，`focus.rs` 用它算位置模式的列宽、`scroll.rs` 用它决定滚动吸附、`tiled_visibility.rs` 用它决定停放侧——它们都在读一个可能尚未成为目标的值。今天这些调用点都在同一帧的 marker 之后，所以结果正确；但这个正确性依赖调用顺序，不依赖类型。
 
+## 已实施：种子的读取来源（2026-10-02）
+
+**改动**：`derive_floating_frames`（[floating_geometry.rs:190](../../../../src/ecs/floating_geometry.rs)）播种第一份意图时，从窗口自身的逻辑几何取，即 `frame_at(position.0, bounds.0)`；`DesiredWindowFrame` 不再参与播种。
+
+**票内原假设被实测推翻一处**：原来说"取 `ObservedWindowFrame`（或 `Position`/`Bounds`）"。实测证明 `ObservedWindowFrame` **是错的来源**——窗口刚变成浮动时，平台仍报告它的平铺矩形：
+
+```
+SEED: observed=(400,20..800,768)   ← 满高（还没真的搬过去）
+      pos/bounds=(432,52..832,650) ← 浮动几何，正确
+      desired=(432,52..832,650)    ← 此刻也正确（适配器写的）
+```
+
+用 observed 播种会让种子取到满高矩形，反而弄坏 4 个原本通过的测试。所以只有 `Position`/`Bounds` 是可靠来源。
+
+**回归测试**：`tests::floating_geometry::a_first_floating_intent_seeds_from_the_held_geometry_not_a_queued_frame`。反向验证：把种子改回 `desired` 即变红。
+
+**对适配器那处写入的影响**：去掉 `apply_window_frame_requests` 的 `desired` 写入后，失败数从 **5 降到 1**（原机制已消除）。
+
+## 剩下的 1 个失败揭示新缺口（待裁决）
+
+`: tests::layout_ops::script_frame_accepts_negative_origins_and_normalizes_empty_dimensions`
+
+**根因**：Lua 的 `LayoutOp::SetFrame`（[layout_ops.rs:308](../../../../src/ecs/layout_ops.rs)）**从不写浮动意图**，只发 marker：
+
+```rust
+commands.reposition_entity(entity, origin);
+commands.resize_entity(entity, size);
+```
+
+而其他所有浮动编辑都调 `floating_geometry::set_floating_frame`（`targeted.rs` 有 5 处）。所以 SetFrame 一直靠适配器写 `DesiredWindowFrame` 生效——这是"两处表达"的最后一个依赖方。
+
+**为什么不能顺手加**：一旦 `SetFrame` 陈述意图，`derive_floating_frames` 就会按浮动修复规则把它夹进视口（票 24 裁决的 `clamped_to_viewport`）。而现有测试断言的是**原始**离屏帧 `(-400,-300..-100,-100)` 原样成为 `DesiredWindowFrame`。即：加 `set_floating_frame` 会让"脚本可以把浮动窗口放到屏幕外"变成"脚本设的帧会被夹回屏幕内"。
+
+这是**行为可见的取舍**，需用户裁决：
+
+1. **`SetFrame` 陈述意图**，接受越界被夹取——与其他浮动编辑一致，且让适配器的 `desired` 写入可以真正摘掉（裁决 4 达成）。代价：脚本不再能把浮动窗口放到屏幕外；该测试的期望值需按新语义改写。
+2. **保持 SetFrame 现状**，适配器的 `desired` 写入继续保留——裁决 4 无法完成，`DesiredWindowFrame` 继续兼两职。
+3. **让 `SetFrame` 陈述意图但跳过修复**（意图保原始帧，只有显示层夹取）——语义分裂，需引入"不修复的意图"概念，与票 24 的裁决冲突。
+
+（倾向：1。它与既定的浮动几何模型一致，并且是摘掉适配器写入的唯一途径。）
+
 ## 机制查明（2026-10-02，协调者实测）
 
 **结论：那 5 个测试的根因不在 `moving_frame` 的读取来源，而在浮动意图的「种子」。**

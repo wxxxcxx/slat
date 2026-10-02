@@ -393,3 +393,51 @@ fn a_refused_floating_move_is_kept_as_a_diagnostic() {
         "the refused target does not survive as intent"
     );
 }
+
+/// A floating window's first intent is the geometry Spool holds for it.
+///
+/// `DesiredWindowFrame` also carries geometry a command batch has queued but not
+/// committed, so a frame found there is not evidence of where the window sits.
+/// Seeding the intent from one hands the window a rectangle it never occupied —
+/// a full-height tiled frame, say — and every later move, clamped against that
+/// rectangle, becomes a no-op.
+#[test]
+fn a_first_floating_intent_seeds_from_the_held_geometry_not_a_queued_frame() {
+    use crate::ecs::{Bounds, Position};
+
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.pump_frames(15);
+    let entity = find_window_entity(0, harness.world());
+    harness.world().entity_mut(entity).insert(Floating);
+    harness.pump_frames(10);
+
+    let held = {
+        let world = harness.world();
+        let origin = world.get::<Position>(entity).expect("a position").0;
+        let size = world.get::<Bounds>(entity).expect("some bounds").0;
+        IRect::new(origin.x, origin.y, origin.x + size.x, origin.y + size.y)
+    };
+    // A queued frame that disagrees with the geometry Spool holds, and no intent,
+    // so the next pass has to seed one.
+    let queued = IRect::new(0, 20, 1920, 1048);
+    {
+        let world = harness.world();
+        world.entity_mut(entity).remove::<FloatingGeometry>();
+        world.entity_mut(entity).insert(DesiredWindowFrame(queued));
+    }
+    harness.pump_frames(1);
+
+    let seeded = harness
+        .world()
+        .get::<FloatingGeometry>(entity)
+        .expect("the pass seeds an intent for a floating window that has none")
+        .frame;
+    assert_ne!(
+        seeded, queued,
+        "a queued desired frame must not become the window's geometry intent"
+    );
+    assert_eq!(
+        seeded, held,
+        "the first intent is the geometry Spool holds for the window"
+    );
+}

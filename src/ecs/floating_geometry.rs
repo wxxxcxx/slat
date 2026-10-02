@@ -189,9 +189,15 @@ pub(crate) fn derive_floating_frames(
     for (entity, geometry, mut position, mut bounds, desired, presented) in &mut floating {
         let Some(mut geometry) = geometry else {
             // A floating window the pipeline has never seen edited or moved
-            // starts from the frame it has: the observation is the first intent,
-            // and the next pass derives from it.
-            let frame = desired.map_or_else(|| frame_at(position.0, bounds.0), |desired| desired.0);
+            // starts from the frame it has. That is its own logical geometry:
+            // neither of the other candidates is evidence of it.
+            // `DesiredWindowFrame` also carries geometry a command batch has
+            // queued but not committed, so it can hold a frame the window never
+            // occupied; `ObservedWindowFrame` is the platform's rectangle, which
+            // still reports the tiled frame while the window is becoming
+            // floating. Seeding from either can give the window a full-height
+            // rectangle that clamps every later move to a no-op.
+            let frame = frame_at(position.0, bounds.0);
             commands
                 .entity(entity)
                 .try_insert(FloatingGeometry::new(frame));
