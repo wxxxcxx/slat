@@ -54,11 +54,60 @@ Blocked by: 01
 
 这不是纯美观问题：`moving_frame` 的 13 个消费点里，`focus.rs` 用它算位置模式的列宽、`scroll.rs` 用它决定滚动吸附、`tiled_visibility.rs` 用它决定停放侧——它们都在读一个可能尚未成为目标的值。今天这些调用点都在同一帧的 marker 之后，所以结果正确；但这个正确性依赖调用顺序，不依赖类型。
 
+## 机制查明（2026-10-02，协调者实测）
+
+**结论：那 5 个测试的根因不在 `moving_frame` 的读取来源，而在浮动意图的「种子」。**
+
+### 因果链（逐环有 trace 证据）
+
+1. 浮动窗口第一次进入管线时，`derive_floating_frames` 给它播下初始意图
+   （[floating_geometry.rs:194](../../../../src/ecs/floating_geometry.rs)）：
+
+   ```rust
+   let frame = desired.map_or_else(|| frame_at(position.0, bounds.0), |desired| desired.0);
+   ```
+
+   **优先取 `DesiredWindowFrame`**，取不到才退回 `Position`/`Bounds`。
+
+2. 实测（broken 配置，即去掉适配器的 `desired` 写入）：
+
+   ```
+   SEED: from_desired=true  seeded=(400,20..800,768)  pos=(432,52)  bounds=(400,598)
+   ```
+
+   即：此刻 `desired` 是**平铺满高**几何 `(400,20..800,768)`，而 `Position`/`Bounds` 是真正的浮动几何 `(432,52..832,650)`。种子取了错的那个（优先项）。
+
+3. 同一帧内 `derive_floating_frames` 把种子写进 `Position`/`Bounds`
+   （`if position.0 != frame.min { position.0 = frame.min; }`），
+   于是浮动窗口的几何被改成满高。
+
+4. 随后的浮动移动命令：
+
+   ```
+   CMD: floating move frame=(400,20..800,768) delta=(0,20) origin=(400,40) target=(400,20..800,768)
+   ```
+
+   `target == frame`——窗口满高，往南移动被 `clamp_origin_to_viewport` 钳成**原地不动**，意图因此不变。
+
+5. 测试断言意图位移了 `step`（`left: 20, right: 40`）→ 红。
+
+### 对选项判定
+
+- **选项 2 不可行。** 它的前提是"问题出在 `moving_frame` 读 `DesiredWindowFrame`"。实测表明问题在**浮动意图的种子**读它；把 `moving_frame` 改读 `Position`/`Bounds` 完全不触及这条链路。
+- **选项 1 可行，但只说对了一半。** 新增 `PendingFrame` 能清掉 `DesiredWindowFrame` 的双重身份，但**必须同时修种子的读取来源**——否则种子会从一个仍是"混合值"的字段取数，同样的错位只是换了字段名。
+- **更小的可行切口（新发现）**：种子应当取窗口的**真实几何**，即 `ObservedWindowFrame`（或 `Position`/`Bounds`），而不是 `desired`。浮动窗口的"第一份意图"语义上就是"它现在实际在哪"。这一处改动同时让适配器的 `desired` 写入不再承重。
+
+### 未查明的部分（如实记录）
+
+- `desired` 在种子时刻为何是平铺几何（即"是谁在适配器之外写了它"）未追到底。它是直接观测到的事实，但其上游写入者未定位。
+- 因此上面第三条是**基于最窄证据提出的切口**，不是已验证的修复。
+
 ## 待裁决
 
-1. **累加基准搬到独立字段（新增 `PendingFrame`）**，只被 marker 路径写，`moving_frame` 改读它；`DesiredWindowFrame` 只剩 Render 的产出。语义最清楚，但 `moving_frame` 要改读来源，13 个消费点需逐一核对。（倾向：是。）
-2. **`moving_frame` 改从 `Position`/`Bounds` + marker 叠加计算**，不再读 `DesiredWindowFrame`。改动面最小（适配器已在写这两个字段），但 `apply_frame_changes` 只写 `Position` 不写 `Bounds` 的不对称要先补齐，否则平铺窗口会读到过期尺寸。（倾向：否，除非先查清那 5 个测试的失败机制。）
-3. **接受现状**，只把"该字段兼两职"写进 `CONTEXT.md` 的 `Desired Window Frame` 词条与 `window_frame.rs` 的模块文档。（倾向：否，这与 01 票的裁决方向相反。）
+1. **新增 `PendingFrame` + 修种子读取来源**：累加基准独立成字段，同时让 `derive_floating_frames` 的种子取真实几何。语义最干净，改动最大。（倾向：是，但见 3。）
+2. ~~`moving_frame` 改从 `Position`/`Bounds` 叠加计算~~ → **实测判定不可行**，见上。
+3. **只修种子**（`derive_floating_frames` 优先取真实几何而非 `desired`），观察那 5 个测试是否自行转绿，再决定是否还需要 `PendingFrame`。改动最小、可增量验证。（倾向：先做这个，它同时是 1 的前置步骤。）
+4. **接受现状**，只把"该字段兼两职"写进 `CONTEXT.md` 与 `window_frame.rs` 文档。（倾向：否。）
 
 ## 边界
 
