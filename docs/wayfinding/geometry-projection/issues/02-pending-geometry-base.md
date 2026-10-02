@@ -3,7 +3,7 @@
 Id: 02
 Type: task
 Label: wayfinder:task
-Status: open
+Status: resolved
 Assignee: none
 Parent: [从状态到桌面布局](../map.md)
 Blocked by: 01
@@ -53,6 +53,28 @@ Blocked by: 01
 裁决 1 的意图是"整张桌面的目标"成为单一值，而 `DesiredWindowFrame` 降级为它的下游投影。现在该字段同时是"Render 的产出"和"本批命令的累加基准"，所以它既不是纯粹的下游投影，也无法保证"读它 = 读当前目标"——一个正被 marker 覆盖的窗口，读它得到的是尚未提交的意图。
 
 这不是纯美观问题：`moving_frame` 的 13 个消费点里，`focus.rs` 用它算位置模式的列宽、`scroll.rs` 用它决定滚动吸附、`tiled_visibility.rs` 用它决定停放侧——它们都在读一个可能尚未成为目标的值。今天这些调用点都在同一帧的 marker 之后，所以结果正确；但这个正确性依赖调用顺序，不依赖类型。
+
+## 已实施：选项 1（2026-10-02）——裁决 4 完成
+
+**改动**：
+
+1. `LayoutOp::SetFrame`（[layout_ops.rs:308](../../../../src/ecs/layout_ops.rs)）现在陈述浮动意图：
+   `floating_geometry::set_floating_frame(commands, entity, target)`，与 keybinding 的浮动 Move/Snap/Center/Maximize 一致。越界帧由 `derive_floating_frames` 夹进可用视口，并按既有模型记为 `clamped_to_viewport` 修复。
+2. `apply_window_frame_requests`（[window_frame.rs:169](../../../../src/ecs/window_frame.rs)）**不再写 `DesiredWindowFrame`**，其查询里该字段一并移除。标记路径从此只写输入状态（`Position`/`Bounds`/`PresentedWindowFrame`/`WindowFrameMotion`）。
+
+**结果**：裁决 4 的两个缺口都已关闭。`DesiredWindowFrame` 的生产写入者现在只剩：
+
+| 写入者 | 性质 |
+|---|---|
+| `layout.rs:2106/2110`（`apply_frame_changes`） | 平铺目标的派生 |
+| `floating_geometry.rs:271`（`derive_floating_frames`） | 浮动几何意图的派生 |
+| `systems.rs:1997`（默认事务） | 采纳已确认几何为状态 |
+| `systems.rs:2021`（浮动指针 resize） | 采纳已确认几何为意图 |
+| `window_frame.rs:226`（`seed_observed_window_frame`） | 出生时的观测种子 |
+
+**没有一个代表"命令批次排队的几何"** —— 这正是裁决 1 与裁决 4 想要的状态。`moving_frame` 仍读该字段，但它读到的值不再有歧义。
+
+**行为变更（用户裁决取舍）**：脚本 `SetFrame` 到屏幕外的帧现在会被夹回可用视口，不再原样保留。测试已按新契约改写为 `script_frame_states_the_intent_and_is_clamped_into_the_display`（同时断言意图被陈述与投影出的目标一致，覆盖越界夹取与空/负尺寸归一化两种情形）。
 
 ## 已实施：种子的读取来源（2026-10-02）
 
@@ -157,4 +179,6 @@ commands.resize_entity(entity, size);
 
 ## Resolution
 
-（待用户裁决。）
+用户 2026-10-02 就最后一个缺口选择选项 1：脚本 `SetFrame` 陈述浮动意图，接受越界帧被夹取。实施后裁决 4 完成——`apply_window_frame_requests` 不再写 `DesiredWindowFrame`，该字段的生产写入者只剩派生目标与采纳的观测。见上「已实施：选项 1」。
+
+验证：`cargo test -p spool` 1392 通过 / 0 失败；两套 clippy 与 `cargo fmt --check` 干净。

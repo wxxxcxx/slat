@@ -203,8 +203,8 @@ The last window geometry that was actually confirmed by macOS, kept only so an u
 _Avoid_: cached frame, stale frame, last known frame
 
 **Desired Window Frame**:
-The final window geometry implied by the current Layout State. It is unaffected by animation progress or an unsuccessful macOS write.
-_Avoid_: Layout frame, target position
+The final window geometry implied by the current Layout State — or, for a floating window, by its retained geometry intent — replaced by an observation only when a policy adopts one. It is unaffected by animation progress or an unsuccessful macOS write. A command that queues geometry writes only its input state; the queued frame is not a Desired Window Frame until the derivation publishes it, so reading this value never returns a frame the window has merely been asked to move to.
+_Avoid_: Layout frame, target position, pending frame
 
 **Presented Window Frame**:
 The window geometry Spool is currently asking macOS to display. It converges toward the Desired Window Frame and may be between two layouts.

@@ -1116,7 +1116,9 @@ fn script_stack_and_unstack_predictions_match_replayed_column_order() {
 }
 
 #[test]
-fn script_frame_accepts_negative_origins_and_normalizes_empty_dimensions() {
+fn script_frame_states_the_intent_and_is_clamped_into_the_display() {
+    use crate::ecs::floating_geometry::FloatingGeometry;
+
     let mut rule = crate::config::WindowParams::new(".*", None);
     rule.floating = Some(true);
     let mut harness = TestHarness::new()
@@ -1124,7 +1126,10 @@ fn script_frame_accepts_negative_origins_and_normalizes_empty_dimensions() {
         .with_windows(1);
     harness.pump_frames(5);
     let entity = find_window_entity(0, harness.world());
-    for (width, height) in [(300, 200), (0, -1)] {
+    // Authored off the top-left of the display, whose usable area starts below
+    // the menu bar. Empty or negative dimensions normalize to one point, and the
+    // frame is then clamped flush into that usable origin.
+    for (authored_width, authored_height) in [(300, 200), (0, -1)] {
         replay(
             &mut harness,
             vec![LayoutOp::SetFrame {
@@ -1132,18 +1137,34 @@ fn script_frame_accepts_negative_origins_and_normalizes_empty_dimensions() {
                 frame: Frame {
                     x: -400,
                     y: -300,
-                    width,
-                    height,
+                    width: authored_width,
+                    height: authored_height,
                 },
             }],
+        );
+        let expected = IRect::new(
+            0,
+            TEST_MENUBAR_HEIGHT,
+            authored_width.max(1),
+            TEST_MENUBAR_HEIGHT + authored_height.max(1),
+        );
+        assert_eq!(
+            harness
+                .world()
+                .get::<FloatingGeometry>(entity)
+                .expect("a floating window keeps an intent")
+                .frame,
+            expected,
+            "a script frame edit states the intent, normalized and clamped on screen"
         );
         assert_eq!(
             harness
                 .world()
                 .get::<crate::ecs::DesiredWindowFrame>(entity)
-                .unwrap()
+                .expect("the intent is projected")
                 .0,
-            IRect::new(-400, -300, -400 + width.max(1), -300 + height.max(1))
+            expected,
+            "the projected target matches the retained intent"
         );
     }
 }

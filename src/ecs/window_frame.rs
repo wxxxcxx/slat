@@ -98,7 +98,6 @@ type WindowFrameRequests<'w, 's> = Query<
         Entity,
         &'static mut Position,
         &'static mut Bounds,
-        Option<&'static DesiredWindowFrame>,
         Option<&'static PresentedWindowFrame>,
         Option<&'static RepositionMarker>,
         Option<&'static ResizeMarker>,
@@ -171,7 +170,7 @@ pub(crate) fn apply_window_frame_requests(
     mut windows: WindowFrameRequests,
     mut commands: Commands,
 ) {
-    for (entity, mut position, mut bounds, desired, presented, reposition, resize) in &mut windows {
+    for (entity, mut position, mut bounds, presented, reposition, resize) in &mut windows {
         if reposition.is_none() && resize.is_none() {
             continue;
         }
@@ -199,9 +198,11 @@ pub(crate) fn apply_window_frame_requests(
 
         if let Ok(mut entity_commands) = commands.get_entity(entity) {
             entity_commands.remove::<(RepositionMarker, ResizeMarker)>();
-            if desired.is_none_or(|desired| desired.0 != target) {
-                entity_commands.try_insert(DesiredWindowFrame(target));
-            }
+            // The markers write input state only. `DesiredWindowFrame` belongs
+            // to the stage that derives a target from layout state — or, for a
+            // floating window, to the projection of its own geometry intent —
+            // so this adapter must not write it: a queued frame is not a
+            // derived target.
             if presented.is_none() {
                 entity_commands.try_insert(PresentedWindowFrame(target));
             } else if presented.is_some_and(|presented| presented.0 != target) {

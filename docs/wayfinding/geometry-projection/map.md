@@ -11,22 +11,24 @@ Status: open
 
 ## Notes
 
-- 基线 `eac688e`。术语见 [领域词汇](../../CONTEXT.md)（Strip Offset、Position Mode）。
-- 现在的实际情况：目标计算混在 `position_layout_windows` 里（读世界、写组件、还顺带决定 snap）；目标没有类型，靠 Bevy 变更检测隐式表达"还没到位"；动画层（`FrameTransition`）方向已对，但与提交中止和尝试预算耦合。
+- 基线 `9d17efc`。术语见 [领域词汇](../../CONTEXT.md)（Strip Offset、Position Mode、Desired Window Frame）。
+- 拆分的动机（实现前）：目标计算混在 `position_layout_windows` 里（读世界、写组件、还顺带决定 snap）；目标没有类型，靠 Bevy 变更检测隐式表达"还没到位"；动画层（`FrameTransition`）方向已对，但与提交中止和尝试预算耦合。以上均已在 01 号票中解决。
 - 可对照的先例：[Bar 表面接缝 02 号票](../bar-surface-seam/issues/02-pure-viewstate-render-frame.md)（纯 ViewState + 绘制只读 RenderFrame）、[ADR 0014](../../adr/0014-position-mode-and-strip-offset-state.md)（条带偏移成为显式保留状态，使 `render = f(layout, focus, offset, mode)` 成立）。
-- 开发期不需要旧兼容；但既有 marker 管道（`RepositionMarker`/`ResizeMarker`）承载"同一批命令内累积 pending 几何"的语义，撤掉会改变行为，是否保留见 01 号票裁决。
+- marker 管道（`RepositionMarker`/`ResizeMarker`）保留：它承载"同一批命令内累积 pending 几何"的语义。02 号票之后它只写输入状态，不再写 `DesiredWindowFrame`。
 - 不启动三专家策略；裁决由用户逐项给出。
 
 ## Decisions so far
 
-- [目标桌面布局的 Render / Diff / Present / Write 四层拆分](issues/01-target-layout-projection.md) — 用户 2026-10-02 裁决十项：目标布局成为聚合值 `DesktopLayout`；Render 纯函数全部按值传入；Diff 在目标变化时算一次；非声明式输入统一归「输入状态」；Present 可打断且保速度、目标变化当帧起步、改为临界阻尼弹簧且 `animation_speed` 当 ω；Write 独立成只写原生的模块（准入与记账留在效果层）；一次切换并一并迁移 6 个写入点。**模块命名采用既有流水线阶段名 Render / Diff / Present / Write，弃用"投影"**（该词在仓库已有 312 处、五种含义）。**已实现、验收并推送**（`5b15d2a`、`a09ed2f`）；裁决 9 实际完成 4/6，缺口转 [02 号票](issues/02-pending-geometry-base.md)。
+- [目标桌面布局的 Render / Diff / Present / Write 四层拆分](issues/01-target-layout-projection.md) — 用户 2026-10-02 裁决十项：目标布局成为聚合值 `DesktopLayout`；Render 纯函数全部按值传入；Diff 在目标变化时算一次；非声明式输入统一归「输入状态」；Present 可打断且保速度、目标变化当帧起步、改为临界阻尼弹簧且 `animation_speed` 当 ω；Write 独立成只写原生的模块（准入与记账留在效果层）；一次切换并一并迁移 6 个写入点。**模块命名采用既有流水线阶段名 Render / Diff / Present / Write，弃用"投影"**（该词在仓库已有 312 处、五种含义）。**已实现、验收并推送**（`5b15d2a`、`a09ed2f`）；裁决 9 当初只完成 4/6，缺口转 02 号票。
+- [pending 几何的累加基准不再借用 DesiredWindowFrame](issues/02-pending-geometry-base.md) — 01 号票裁决 4 的缺口，分两步关闭：① 浮动意图的种子改从窗口自身的逻辑几何取（原先从 `DesiredWindowFrame` 取，而该字段可能存着排队未提交的几何，会给出满高帧并把后续移动钳成空操作）；② 用户 2026-10-02 选择选项 1，让脚本 `SetFrame` 陈述浮动意图，从而摘掉适配器对 `DesiredWindowFrame` 的写入。**裁决 4 完成**：该字段的生产写入者只剩派生目标与采纳的观测。**行为变更**：脚本把浮动窗口设到屏幕外时，帧现在会被夹回可用视口。
 
 ## Open
 
-- [pending 几何的累加基准不再借用 DesiredWindowFrame](issues/02-pending-geometry-base.md) — 01 号票裁决 4 的缺口：`window_frame::apply_window_frame_requests` 仍写 `DesiredWindowFrame`，因为 `Windows::moving_frame` 把它当"同批命令内 pending 几何的累加基准"。该字段因此兼"Render 的产出"与"尚未提交的意图"两职。三个选项待裁决。
+（无。）
 
 ## Not yet specified
 
 - 浮动窗口的目标几何是否并入同一张目标布局，还是走它自己的 `FloatingGeometry` 投影（`floating_geometry.rs`）。
 - 原生全屏、Space 交接、退出恢复期间的投影暂停如何在同一接口下表达。
 - 脚本/Lua 的布局操作是否经由此投影复核。
+- 条带偏移 −608 的偶发（01 号票真机验收记录）：受控复现 0/30，证据指向本次未触及的条带偏移域，尚未用重构前的二进制对照定性。

@@ -315,10 +315,19 @@ fn apply(
             }
             let origin = Origin::new(frame.x, frame.y);
             let size = Size::new(frame.width.max(1), frame.height.max(1));
-            if checked_window_frame(origin, size).is_none() {
+            let Some(target) = checked_window_frame(origin, size) else {
                 debug!(target: "spool::lua", "skipping {op:?}: the frame endpoints overflow");
                 return;
-            }
+            };
+            // A script's frame edit is authored state, exactly like a floating
+            // move or resize from a keybinding: it states the intent, and the
+            // effect pipeline carries it. Stating it here is what makes the edit
+            // survive without the command markers also writing a frame target.
+            //
+            // A frame no display can hold is clamped to the display's usable
+            // viewport by the floating derivation, which records that clamp as a
+            // repair — the same treatment any other floating frame gets.
+            crate::ecs::floating_geometry::set_floating_frame(commands, entity, target);
             commands.reposition_entity(entity, origin);
             commands.resize_entity(entity, size);
         }
