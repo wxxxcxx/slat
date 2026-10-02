@@ -98,7 +98,7 @@ A retained request to tile after temporary capability or native-state uncertaint
 The Spool-owned arrangement of tiled windows, including strip membership, column structure, ordering, and logical sizes.
 
 **Strip Offset**:
-How far a Space's strip content lies to the left of its display. It is retained state per Space, not a function of Layout State: it is carried across a layout change so that adding, removing or resizing a column does not move what is already on screen. A scroll does not change it — scrolling is a peek.
+How far a Space's strip content lies to the left of its display, and where the strip is retained to rest. It is retained state per Space, not a function of Layout State: it is carried across a layout change so that adding, removing or resizing a column does not move what is already on screen. It is its own component (`StripOffset`) on the strip entity; the strip's `Position` is the presented value, which animates toward it and is overridden by a scroll peek. A scroll does not change the retained offset — scrolling is a peek, and its end restores the offset in force at that moment rather than one snapshotted when it began.
 _Avoid_: scroll position, strip position, offset (unqualified) — a column's own position is a `LayoutPosition`, a different thing
 
 **Position Mode**:

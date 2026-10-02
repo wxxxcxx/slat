@@ -137,7 +137,18 @@ the existing padding/sliver rules, and narrows only a representable final frame.
 A Space's **Strip Offset** is retained state, one per Space, not a value derived
 from the layout: rendering is a pure function of retained state,
 `render = f(layout, focus, offset, mode)`, and the offset is one of its inputs.
-Exactly two things write it. A user-initiated focus change applies the global
+It is its own component (`StripOffset`) on the strip entity, separate from the
+strip's `Position`. `Position` is the *presented* value: it animates toward the
+retained offset and a scroll peek overrides it while the gesture runs. Keeping
+the two apart is what lets a layout change during a gesture reach the retained
+offset instead of being lost to a value captured before it, and it leaves one
+door for every writer: `set_strip_offset`.
+
+Unlike `Position`, the retained offset is not animated, so the comparisons that
+decide whether to write it see the value a rule actually decided rather than a
+mid-animation frame.
+
+Three things write it. A user-initiated focus change applies the global
 **Position Mode** — `center`, `left`, `right` (Fixed) place the focused window at
 that screen side, `visible` moves the strip only when the focused window is not
 already fully on screen and then by the least amount that makes it so, and
@@ -149,9 +160,15 @@ overflow leaves a layout bit-for-bit identical to one where that window never
 existed, so no function of Layout State can bring the survivors back
 on-screen without the jump continuity forbids.
 
-A scroll is a **peek**: the strip moves freely while the gesture runs and returns
-to the retained offset when it ends, so scrolling never changes what a Space's
-offset is.
+An exposure pass brings a non-focused window back into view, and it reads the
+offset the same way — a focused window's placement belongs to the mode, so the
+pass asks for that placement rather than clamping the window to an edge.
+
+A scroll is a **peek**: the presentation moves freely while the gesture runs and
+is put back on the *current* retained offset when it ends. Restoring to a value
+snapshotted at gesture start would discard any layout change the gesture spanned,
+so a peek never snapshots; scrolling therefore never changes what a Space's
+offset is, and never undoes what did.
 
 Retaining the offset is a deliberate exception to
 [ADR 0006](adr/0006-declarative-state-driven-window-management.md), not a drift

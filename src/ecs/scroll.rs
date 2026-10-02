@@ -17,6 +17,7 @@ use crate::ecs::layout::{Column, LayoutStrip};
 use crate::ecs::params::{ActiveDisplay, Windows};
 use crate::ecs::{
     ActiveWorkspaceMarker, MissionControlActive, Position, Scrolling, SendMessageTrigger,
+    StripOffset,
 };
 use crate::errors::Result;
 use bevy::ecs::schedule::common_conditions::on_message;
@@ -66,28 +67,29 @@ impl Plugin for ScrollEventsPlugin {
     }
 }
 
-/// A scroll is a peek, so ending it puts the strip back on the offset it held
-/// before the gesture. Every way a peek can end — settling in
-/// [`swiping_timeout`], a click (`mouse_down_trigger`), or Mission Control
-/// (which discards all scroll state) — removes `Scrolling`, so restoring on the
-/// removal covers them all and loses the retained offset on none of them.
+/// A scroll is a peek, so ending it puts the strip back on its retained offset.
+/// Every way a peek can end — settling in [`swiping_timeout`], a click
+/// (`mouse_down_trigger`), or Mission Control (which discards all scroll state)
+/// — removes `Scrolling`, so restoring on the removal covers them all.
+///
+/// It restores the *current* retained offset rather than a value captured when
+/// the gesture started. A layout change during the gesture moves the retained
+/// offset (continuity), and the peek must not undo it: capturing a snapshot at
+/// gesture start would restore a value that the desktop has already moved past.
 #[instrument(level = Level::TRACE, skip_all)]
 fn restore_retained_offset(
     trigger: On<Remove, Scrolling>,
-    scrolling: Query<&Scrolling>,
+    offsets: Query<&StripOffset, With<LayoutStrip>>,
     mut positions: Query<&mut Position, With<LayoutStrip>>,
 ) {
-    // `Remove` runs before the component is gone, so the retained offset is
-    // still readable here.
-    let Ok(scroll) = scrolling.get(trigger.entity) else {
+    let Ok(offset) = offsets.get(trigger.entity) else {
         return;
     };
     let Ok(mut position) = positions.get_mut(trigger.entity) else {
         return;
     };
-    let retained = round_px(scroll.retained);
-    if position.0.x != retained {
-        position.0.x = retained;
+    if position.0 != offset.0 {
+        position.0 = offset.0;
     }
 }
 
@@ -187,9 +189,6 @@ fn swipe_gesture(
                 velocity: new_velocity,
                 position: f64::from(position.0.x)
                     + total_delta * viewport_width * direction_modifier * swipe_sensitivity,
-                // Captured before this gesture's delta: the offset the peek must
-                // return to.
-                retained: f64::from(position.0.x),
                 is_user_swiping: true,
                 last_event: time.elapsed(),
             });
@@ -422,6 +421,74 @@ mod tests {
             active_offset(harness.world()),
             retained,
             "a settled scroll is a peek: the strip must return to its retained offset"
+        );
+    }
+
+    /// A peek does not lose a layout change that happens while it runs.
+    ///
+    /// The peek is transient, so it must not decide where the strip rests. When the
+    /// retained offset was a snapshot taken at gesture start, a layout change during
+    /// the gesture — here, removing the focused column's left neighbour, which
+    /// continuity compensates by one column width — reached the strip and was then
+    /// thrown away on release, so the focused window jumped back.
+    #[test]
+    fn a_layout_change_during_a_peek_survives_the_release() {
+        use crate::ecs::layout::LayoutStrip;
+        use crate::tests::find_window_entity;
+
+        let config: Config = (
+            MainOptions {
+                position_mode: Some(PositionMode::Center),
+                swipe_gesture_fingers: Some(3),
+                animation_speed: Some(10_000.0),
+                preset_column_widths: vec![
+                    f64::from(TEST_WINDOW_WIDTH) / f64::from(TEST_DISPLAY_WIDTH),
+                ],
+                ..Default::default()
+            },
+            vec![],
+        )
+            .into();
+
+        let mut harness = TestHarness::new().with_config(config).with_windows(3);
+        harness.pump_frames(20);
+
+        // Focus the last column, so removing the first one shifts *its* layout x and
+        // continuity has something to compensate.
+        harness
+            .world()
+            .write_message(Event::action_requested(Action::FocusWindow {
+                window_id: 2,
+            }));
+        harness.pump_frames(20);
+        harness.world().write_message(Event::window_focused(2));
+        harness.pump_frames(20);
+        let before = active_offset(harness.world());
+
+        // Start the peek, then change the layout while the fingers are down.
+        harness.world().write_message(Event::Swipe {
+            delta: 0.4,
+            fingers: 3,
+        });
+        harness.pump_frames(2);
+        {
+            let victim = find_window_entity(0, harness.world());
+            let world = harness.world();
+            let mut strips = world.query::<&mut LayoutStrip>();
+            let mut strip = strips
+                .iter_mut(world)
+                .find(|strip| strip.contains(victim))
+                .expect("the strip holding the removed column");
+            strip.remove(victim);
+        }
+        harness.pump_frames(120);
+
+        assert_eq!(
+            active_offset(harness.world()),
+            before + TEST_WINDOW_WIDTH,
+            "continuity moved the retained offset by the removed column's width, and the \
+         peek's release must land on that value rather than the one from before the \
+         layout change"
         );
     }
 }

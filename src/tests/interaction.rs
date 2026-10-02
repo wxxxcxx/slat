@@ -346,7 +346,7 @@ use crate::ecs::{
     ActiveWorkspaceMarker, Floating, FocusedMarker, NativeFullscreenMarker, Position,
     PreviousTiledStrip, WindowVisibility, layout::LayoutStrip,
 };
-use crate::ecs::{RepositionMarker, SpawnWindowTrigger};
+use crate::ecs::{RepositionMarker, SpawnWindowTrigger, StripOffset};
 use crate::events::{DestroySource, Event, FocusSource, ReconcileScope};
 use crate::manager::{Origin, Size, Window};
 use crate::platform::Modifiers;
@@ -3208,9 +3208,12 @@ fn test_repeated_external_focus_reshuffles_already_focused_window() {
                 .iter(world)
                 .find(|(_, _, active)| *active)
                 .expect("active strip");
+            // The strip rests displaced, which is what leaves the focused
+            // window off-screen: the retained offset is where the strip rests,
+            // so a displaced strip is expressed by that value.
             world.commands().entity(entity).insert((
-                Position(Origin::new(0, 0)),
-                RepositionMarker(Origin::new(-TEST_DISPLAY_WIDTH, 0)),
+                Position(Origin::new(-TEST_DISPLAY_WIDTH, 0)),
+                StripOffset(Origin::new(-TEST_DISPLAY_WIDTH, 0)),
             ));
         })
         .on_iteration(2, |_world, state| {

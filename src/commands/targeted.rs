@@ -151,7 +151,7 @@ pub(super) fn execute(
                     .y
                     .checked_sub(position.y)
                     .ok_or_else(|| crate::errors::Error::rejected("invalid_geometry"))?;
-                commands.reposition_entity(strip_entity, IVec2::new(x, y));
+                commands.set_strip_offset(strip_entity, IVec2::new(x, y));
             }
             Ok(())
         }
@@ -226,7 +226,7 @@ pub(super) fn execute(
                     .y
                     .checked_sub(position.0.y)
                     .ok_or_else(|| crate::errors::Error::rejected("invalid_geometry"))?;
-                commands.reposition_entity(strip_entity, IVec2::new(x, y));
+                commands.set_strip_offset(strip_entity, IVec2::new(x, y));
             } else {
                 let origin = clamp_origin_to_viewport(
                     viewport.center() - frame.size() / 2,

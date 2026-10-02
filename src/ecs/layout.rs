@@ -31,7 +31,7 @@ use crate::ecs::workspace::{PendingSpaceDestruction, WindowSpaceReassignmentPend
 use crate::ecs::{
     ActiveWorkspaceMarker, Bounds, DesiredWindowFrame, DockPosition, EnsureVisibleMarker,
     FocusedMarker, Initializing, LayoutPosition, Position, PresentedWindowFrame, RepositionMarker,
-    ReshuffleAroundMarker, Scrolling, SpawnCommandsExt, WindowFrameMotion,
+    ReshuffleAroundMarker, Scrolling, SpawnCommandsExt, StripOffset, WindowFrameMotion,
 };
 use crate::errors::{Error, Result};
 use crate::manager::{Display, Origin, Size, Window};
@@ -52,7 +52,7 @@ type StripPlacements<'w, 's> = Query<
     (
         &'static LayoutStrip,
         Entity,
-        &'static Position,
+        &'static StripOffset,
         &'static ChildOf,
         Option<Ref<'static, ActiveWorkspaceMarker>>,
     ),
@@ -74,6 +74,7 @@ type LayoutViewports<'w, 's> = Query<
         Option<&'static ChildOf>,
         &'static mut LayoutStrip,
         &'static mut Position,
+        &'static mut StripOffset,
         Option<&'static mut RepositionMarker>,
         Option<&'static mut LayoutViewport>,
     ),
@@ -152,7 +153,7 @@ type ChangedLayoutStrips<'w, 's> = Populated<
         Entity,
         &'static LayoutStrip,
         &'static ChildOf,
-        &'static Position,
+        &'static StripOffset,
     ),
     (Changed<LayoutStrip>, Without<PendingSpaceDestruction>),
 >;
@@ -301,7 +302,8 @@ fn display_viewport_changed(
             .copied()
             .unwrap_or(0.5),
     );
-    for (entity, child, mut strip, mut position, pending, previous) in &mut strips {
+    for (entity, child, mut strip, mut position, mut strip_offset, pending, previous) in &mut strips
+    {
         let Some((display, dock)) = child.and_then(|child| displays.get(child.parent()).ok())
         else {
             let changed = strip
@@ -345,6 +347,12 @@ fn display_viewport_changed(
                     .ok()?,
                 ))
             };
+            // Translate the *retained* offset: a display move is the same
+            // decision in new coordinates, not a new decision. The presentation
+            // follows it below.
+            let Some(next_offset) = translate(strip_offset.0) else {
+                continue;
+            };
             let Some(next_position) = translate(position.0) else {
                 continue;
             };
@@ -356,6 +364,9 @@ fn display_viewport_changed(
             } else {
                 None
             };
+            if strip_offset.0 != next_offset {
+                strip_offset.0 = next_offset;
+            }
             if position.0 != next_position {
                 position.0 = next_position;
             }
@@ -371,6 +382,9 @@ fn display_viewport_changed(
             // translate it, and continuity or the position mode absorb layout
             // shifts.
             let origin = Origin::new(viewport.min.x, viewport.min.y);
+            if strip_offset.0 != origin {
+                strip_offset.0 = origin;
+            }
             if position.0 != origin {
                 position.0 = origin;
             }
@@ -1792,7 +1806,7 @@ fn derive_strip_offset(
         return;
     }
     let get_window_frame = |entity| windows.moving_frame(entity);
-    for (strip_entity, strip, _child_of, position) in changed_strips {
+    for (strip_entity, strip, _child_of, strip_offset) in changed_strips {
         if !strip.contains(focused) {
             continue;
         }
@@ -1830,18 +1844,18 @@ fn derive_strip_offset(
             &new_columns,
             index,
             index,
-            position.0.x,
+            strip_offset.0.x,
         ) else {
             continue;
         };
-        if offset == position.0.x {
+        if offset == strip_offset.0.x {
             continue;
         }
         trace!(
             "derive_strip_offset: strip {strip_entity} offset {} -> {offset}",
-            position.0.x
+            strip_offset.0.x
         );
-        commands.reposition_entity(strip_entity, Origin::new(offset, position.0.y));
+        commands.set_strip_offset(strip_entity, Origin::new(offset, strip_offset.0.y));
     }
 }
 
@@ -1940,7 +1954,7 @@ fn reshuffle_layout_strip(
         let strip_position = Origin::new(strip_x, display_bounds.min.y);
 
         trace!("reshuffle_layout_strip: triggered for entity {entity}, offset {strip_position}");
-        commands.reposition_entity(strip_entity, strip_position);
+        commands.set_strip_offset(strip_entity, strip_position);
     });
 }
 
@@ -1998,7 +2012,7 @@ fn ensure_visible_in_strip(
         }
         let strip_target = Origin::new(strip_x, strip_position.0.y);
         trace!("ensure_visible_in_strip: entity {entity}, scroll strip to {strip_target}");
-        commands.reposition_entity(strip_entity, strip_target);
+        commands.set_strip_offset(strip_entity, strip_target);
     }
 }
 
@@ -2673,9 +2687,11 @@ mod tests {
                 .query_filtered::<Entity, With<LayoutStrip>>()
                 .single(world)
                 .unwrap();
+            // The reshuffle reads where the strip rests, so the extreme value
+            // under test belongs on the retained offset.
             world
                 .entity_mut(strip_entity)
-                .insert(Position(Origin::new(strip_x, 20)));
+                .insert(StripOffset(Origin::new(strip_x, 20)));
             world.entity_mut(entity).insert((
                 ReshuffleAroundMarker,
                 LayoutPosition(Origin::new(0, logical_y)),
@@ -2739,6 +2755,9 @@ mod tests {
         world.entity_mut(strip_entity).insert((
             LayoutViewport(IRect::new(i32::MIN, 20, i32::MIN + 1024, 768)),
             Position(Origin::new(i32::MIN + 100, 20)),
+            // The retained offset is what the rebase translates; the presented
+            // position follows it.
+            StripOffset(Origin::new(i32::MIN + 100, 20)),
             RepositionMarker(Origin::new(i32::MIN + 200, 20)),
         ));
         world.run_system_once(display_viewport_changed).unwrap();

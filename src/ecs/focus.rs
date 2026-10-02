@@ -20,8 +20,8 @@ use crate::config::Config;
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::{ActiveDisplay, GlobalState, WindowCtx, Windows};
 use crate::ecs::{
-    ActiveWorkspaceMarker, Position, RaiseWindow, Scrolling, SendMessageTrigger, SpawnCommandsExt,
-    StrayFocusEvent,
+    ActiveWorkspaceMarker, RaiseWindow, Scrolling, SendMessageTrigger, SpawnCommandsExt,
+    StrayFocusEvent, StripOffset,
 };
 use crate::events::{Event, FocusObservation};
 use crate::manager::{Application, Display, Origin, Window, WindowManager};
@@ -827,7 +827,7 @@ fn autocenter_window_on_focus(
     global_state: GlobalState,
     focus: Res<FocusCoordinator>,
     active_display: ActiveDisplay,
-    strips: Query<(Entity, &LayoutStrip, &Position)>,
+    strips: Query<(Entity, &LayoutStrip, &StripOffset)>,
     mut ctx: WindowCtx,
 ) {
     let entity = *focused;
@@ -854,7 +854,7 @@ fn autocenter_window_on_focus(
     {
         return;
     }
-    let Some((strip_entity, strip, position)) =
+    let Some((strip_entity, strip, strip_offset)) =
         strips.iter().find(|(_, strip, _)| strip.contains(entity))
     else {
         return;
@@ -883,17 +883,17 @@ fn autocenter_window_on_focus(
         &columns,
         focused_index,
         viewport,
-        position.0.x,
+        strip_offset.0.x,
     ) else {
         return;
     };
-    if offset != position.0.x {
+    if offset != strip_offset.0.x {
         trace!(
             "autocenter_window_on_focus: strip {strip_entity} offset {} -> {offset}",
-            position.0.x
+            strip_offset.0.x
         );
         ctx.commands
-            .reposition_entity(strip_entity, Origin::new(offset, position.0.y));
+            .set_strip_offset(strip_entity, Origin::new(offset, strip_offset.0.y));
     }
 }
 

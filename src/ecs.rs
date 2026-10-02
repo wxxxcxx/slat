@@ -461,10 +461,6 @@ pub struct EnsureVisibleMarker;
 pub struct Scrolling {
     pub velocity: f64,
     pub position: f64,
-    /// The strip's offset before the gesture started. A scroll is a peek: while
-    /// it runs `position` follows the fingers, and when it ends the strip is put
-    /// back on this retained offset.
-    pub retained: f64,
     /// When true, the user's fingers are on the trackpad.
     pub is_user_swiping: bool,
     /// Last time a physical swipe event was received.
@@ -483,6 +479,19 @@ pub struct Position(pub Origin);
 /// It is neither animation progress nor confirmed macOS geometry.
 #[derive(Component, Clone, Debug, Deref, DerefMut)]
 pub struct Bounds(pub Size);
+
+/// Where a Space's strip is retained to rest, in global coordinates.
+///
+/// This is the strip's **retained offset** and the only thing the offset
+/// writers decide. [`Position`] on the same entity is the *presented* value: it
+/// is animated toward this one, and a scroll peek overrides it while the gesture
+/// runs. Keeping them apart is what lets a layout change during a gesture reach
+/// the retained value instead of being lost to a snapshot taken before it.
+///
+/// One function writes this field ([`SpawnCommandsExt::set_strip_offset`]), so
+/// "what decides where the strip rests" has a single answer.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Deref, DerefMut)]
+pub struct StripOffset(pub Origin);
 
 /// The most recent window frame successfully read back from macOS.
 ///
@@ -736,6 +745,15 @@ pub struct RaiseWindow {
 pub trait SpawnCommandsExt {
     fn reposition_entity(&mut self, entity: Entity, origin: Origin);
 
+    /// Decides where a Space's strip rests.
+    ///
+    /// This is the **only** writer of [`StripOffset`]: every rule that has an
+    /// opinion about the strip's resting place comes through here, so the
+    /// retained offset has one home and one set of callers. It also requests the
+    /// presentation, because the strip animates toward its new offset rather
+    /// than jumping.
+    fn set_strip_offset(&mut self, strip_entity: Entity, origin: Origin);
+
     fn resize_entity(&mut self, entity: Entity, size: Size);
 
     fn reshuffle_around(&mut self, entity: Entity);
@@ -765,6 +783,13 @@ impl SpawnCommandsExt for Commands<'_, '_> {
     fn reposition_entity(&mut self, entity: Entity, origin: Origin) {
         if let Ok(mut entity_commands) = self.get_entity(entity) {
             entity_commands.try_insert(RepositionMarker(origin));
+        }
+    }
+
+    #[instrument(level = Level::TRACE, skip(self))]
+    fn set_strip_offset(&mut self, strip_entity: Entity, origin: Origin) {
+        if let Ok(mut entity_commands) = self.get_entity(strip_entity) {
+            entity_commands.try_insert((StripOffset(origin), RepositionMarker(origin)));
         }
     }
 
@@ -832,7 +857,12 @@ impl SpawnCommandsExt for Commands<'_, '_> {
         display_entity: Entity,
         active: bool,
     ) -> EntityCommands<'_> {
-        let mut spawned = self.spawn((layout_strip, Position(origin), ChildOf(display_entity)));
+        let mut spawned = self.spawn((
+            layout_strip,
+            Position(origin),
+            StripOffset(origin),
+            ChildOf(display_entity),
+        ));
         if active {
             spawned.insert(ActiveWorkspaceMarker);
         }
