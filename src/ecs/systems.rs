@@ -1630,34 +1630,6 @@ pub(super) struct WindowFrameCommitCtx<'w, 's> {
     commands: Commands<'w, 's>,
 }
 
-fn write_presented_frame(
-    window: &mut Window,
-    target: IRect,
-    observed: Option<IRect>,
-    complete_frame: bool,
-) -> crate::errors::Result<IRect> {
-    if complete_frame {
-        return window.set_frame(target);
-    }
-    if observed == Some(target) {
-        return Ok(target);
-    }
-    let height_only = observed.is_some_and(|frame| {
-        frame.min == target.min
-            && frame.width() == target.width()
-            && frame.height() != target.height()
-    });
-    if height_only {
-        // Dock/menu-bar changes need only a height write unless AX moves the origin.
-        window.resize_preserving_origin(target)
-    } else if observed.is_none_or(|frame| frame.size() != target.size()) {
-        // Resizing can move the origin, so commit the complete presentation.
-        window.set_frame(target)
-    } else {
-        window.reposition(target.min)
-    }
-}
-
 fn suspend_failed_frame_commit(
     entity: Entity,
     window: &mut Window,
@@ -1975,7 +1947,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
         let diagnostic_started =
             tracing::enabled!(target: "spool::focus_diagnostics", tracing::Level::DEBUG)
                 .then(Instant::now);
-        let result = write_presented_frame(
+        let result = super::write::write_window_frame(
             &mut window,
             target,
             observed.as_ref().map(|frame| frame.0),
@@ -2019,6 +1991,9 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                     if bounds.0 != frame.size() {
                         bounds.0 = frame.size();
                     }
+                    // The defaults transaction's readback is the window's initial
+                    // geometry; adopting it keeps the projection and the physical
+                    // frame in step until the layout pass derives a target.
                     desired.set_if_neq(DesiredWindowFrame(frame));
                     presented.bypass_change_detection().0 = frame;
                     commands
@@ -2038,6 +2013,11 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                         if bounds.0 != frame.size() {
                             bounds.0 = frame.size();
                         }
+                        // A floating window's pointer resize is authored state:
+                        // the confirmed frame becomes the intent the next step
+                        // accumulates on. This is an adoption of observed
+                        // geometry, not a layout target — `moving_frame` reads
+                        // it, and the floating projection derives from intent.
                         desired.set_if_neq(DesiredWindowFrame(frame));
                     } else if let Some(context) = layout_strips.iter().find_map(|(strip, _)| {
                         super::window_geometry::GeometryContext::capture(

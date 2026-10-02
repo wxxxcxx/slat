@@ -149,4 +149,65 @@ flowchart TB
 
 ## Resolution
 
-用户 2026-10-02 裁决完毕：目标布局成为聚合值、纯函数全部按值传入、差异在目标变化时算一次、非声明式输入归「输入状态」、**动画可打断且保速度、当帧起步、改为临界阻尼弹簧且 `animation_speed` 当 ω**、**移动独立成只写原生的模块**、一次切换并一并迁移 6 个写入点。要求按本地 tracker 约定先落规格再实施。实现未开始。
+用户 2026-10-02 裁决完毕：目标布局成为聚合值、纯函数全部按值传入、差异在目标变化时算一次、非声明式输入归「输入状态」、**动画可打断且保速度、当帧起步、改为临界阻尼弹簧且 `animation_speed` 当 ω**、**移动独立成只写原生的模块**、一次切换并一并迁移 6 个写入点。要求按本地 tracker 约定先落规格再实施。
+
+## Implementation
+
+四层已落地（2026-10-02），规格与实现的对应：
+
+| 层 | 位置 | 说明 |
+|---|---|---|
+| Render | `src/ecs/render.rs` | `render_desktop_layout` + `DesktopLayout`（帧表 + 版本号 + snap 策略）。纯函数，脱离 Bevy 单测。 |
+| Diff | `src/ecs/diff.rs` | `FrameChange { entity, from, to, snap }` + `diff_desktop_layout`。snap 判据（swiping ∨ 竖直跳变）在此。 |
+| Present | `src/ecs/present.rs` | `WindowSpring`（私有 position/velocity，临界阻尼，`ω = animation_speed`）+ `present_window_frames` 系统。 |
+| Write | `src/ecs/write.rs` | `write_window_frame`（原 `write_presented_frame`），只写原生。 |
+
+接线：`layout::position_layout_windows` 现在渲染→求差→应用；`DesiredWindowFrame`
+对每个目标成员都由 Render 的产物物化（presented 已等于目标时也写，避免意图滞后）。
+`WindowFrameMotion` 仍是动画准入标记，`WindowFrameCommitSuspended` 与
+`WindowStateSync` 记账留在效果层。
+
+与规格的两处出入，均有测试证据：
+
+1. **`systems.rs` 的两处 `desired.set_if_neq` 保留**（默认事务与浮动指针 resize 的
+   提交路径）。删掉会让 `moving_frame`（读 `DesiredWindowFrame`）与物理帧脱节，
+   7 个测试失败。它们是"把已确认几何采纳为意图"，不是布局目标的第二产出者。
+2. **`window_frame::apply_window_frame_requests` 仍写 `DesiredWindowFrame`**。
+   这是 `RepositionMarker`/`ResizeMarker` 的 legacy 输入适配器，去掉后 5 个浮动/
+   脚本帧测试失败——marker 承载"同一批命令内累积 pending 几何"的语义，输入状态
+   单独表达不了。
+
+其余四个写入点已迁移：`native_space.rs`（Space 交接回读只写状态）、
+`triggers.rs` 两处（经 `seed_observed_window_frame` 声明为观测种子）、
+`floating_geometry.rs`（浮动投影自带）。
+
+## Review and acceptance (2026-10-02, coordinator)
+
+四层已落地并通过独立验收。以下结论来自协调者自己的探针与复现，不是实施方摘要的转述。
+
+### 独立验证的行为
+
+| 断言 | 方法 | 结果 |
+|---|---|---|
+| 保速度（反向 retarget） | 直接测 `WindowSpring`：正向跑到 v=2738 后反向设目标 | 首步位移 20.00，而 `v·dt` = 22.82 —— 速度确实带过去了（一阶实现此处约为 0） |
+| 连续改目标仍在动 | 30 帧每帧换目标 | 累计位移 680px |
+| 精确收敛、尺寸不漂 | 400→800 宽 | 73 帧后精确落在目标，速度归零，宽度全程 800 |
+| 当帧起步（端到端） | 一个 16ms 帧内改目标 | 400 → **476**（不是 0，也不是 800） |
+| 滚动偷看还原 | 逐帧采样 | 312 → 97 → −11 → … → −217（惯性衰减）→ **312** |
+| 四种位置模式 | 原生焦点后读条带偏移 | center −88 / left −400 / packed −88 / visible 0，与重构前逐位一致 |
+| 全量 | `cargo test --workspace --locked` | 1391 passed / 0 failed / 2 ignored（基线 1375 + 16 新增） |
+| 静态检查 | 两套 clippy + `cargo fmt --check` | 全绿 |
+
+### 两处与裁决的偏差（已核对证据，非合理化）
+
+1. **裁决 9 只完成 4/6。** 保留的写入点是 `systems.rs` 的默认事务采纳与浮动指针 resize 采纳。协调者独立复现：去掉 `apply_window_frame_requests` 的 `desired` 写入恰好 5 个测试变红（`floating_geometry`、`layout_ops`×2、`tiling`、`window_state_sync`），**无一是平铺布局目标**。平铺路径确实由 Render 独占——marker 适配器在 `Update` 链中位于 `position_layout_windows` **之前**，Render 随后为每个成员重写目标。故该保留成立。
+
+2. **但 `RepositionMarker`/`ResizeMarker` 适配器仍写 `DesiredWindowFrame`，未按裁决 4 改为写「输入状态」。** 后果：该字段仍承载两种含义——「Render 的产出」与「同批命令内 pending 几何的累加基准」（`moving_frame` 读它）。这正是本次重构要消除的"一件事被两处表达"。建议另立一票，把 pending 几何累加基准移入独立的输入状态字段；本票不阻塞。
+
+3. **`DesktopLayout.version` 目前只有诊断价值。** 它被计算、递增、写进 trace、在测试中断言，但没有任何生产逻辑读取它。裁决 1 明确要求"带单调版本号"，故不是缺陷；但按仓库"删除无重量代码"的标准，若后续不产生消费方，应考虑去掉。
+
+### 边界确认
+
+- 窗口策略（哪些窗口被管理、平铺 vs 浮动）未变，`docs/WINDOW_POLICY.md` 无需同步。
+- 浮动窗口几何仍走 `floating_geometry.rs` 自己的投影，未并入 `DesktopLayout`（属 map 的 Not yet specified）。
+- 真机手感验收待用户授权重启守护进程后进行；`animation_speed = 32.0` 在新弹簧模型下 ω=32，0.125s 覆盖约 91%，预期比旧一阶更干脆。

@@ -63,6 +63,7 @@ use crate::platform::{Modifiers, Pid, PlatformCallbacks, WinID, WorkspaceId};
 
 pub(crate) mod alignment;
 pub(crate) mod defaults;
+pub(crate) mod diff;
 pub mod display;
 pub(crate) mod exit_restore;
 pub mod floating_geometry;
@@ -75,7 +76,9 @@ pub(crate) mod layout_snapshot;
 pub mod mouse;
 pub mod native_space;
 pub mod params;
+pub(crate) mod present;
 pub(crate) mod reconcile;
+pub(crate) mod render;
 pub mod script_state;
 pub mod scroll;
 pub mod state;
@@ -86,6 +89,7 @@ mod triggers;
 pub mod window_frame;
 pub(crate) mod window_geometry;
 pub mod workspace;
+pub(crate) mod write;
 
 pub use window_frame::{
     DesiredWindowFrame, PresentedWindowFrame, WindowFrameCommitSuspended, WindowFrameMotion,
@@ -314,17 +318,17 @@ pub fn register_systems(app: &mut bevy::app::App) {
             systems::animate_resize_entities
                 .run_if(not(resource_exists::<exit_restore::ExitInProgress>)),
             window_frame::resume_suspended_window_frame_commits
-                .before(window_frame::animate_presented_window_frames),
-            window_frame::animate_presented_window_frames
+                .before(present::present_window_frames),
+            present::present_window_frames
                 .after(systems::animate_entities)
                 .after(systems::animate_resize_entities)
                 .run_if(not(resource_exists::<exit_restore::ExitInProgress>)),
             systems::commit_window_frame
-                .after(window_frame::animate_presented_window_frames)
+                .after(present::present_window_frames)
                 .run_if(not(resource_exists::<Initializing>))
                 .run_if(not(resource_exists::<exit_restore::ExitInProgress>)),
             systems::verify_window_position
-                .after(window_frame::animate_presented_window_frames)
+                .after(present::present_window_frames)
                 .before(systems::commit_window_frame)
                 .run_if(not(resource_exists::<Initializing>))
                 .run_if(not(resource_exists::<exit_restore::ExitInProgress>)),

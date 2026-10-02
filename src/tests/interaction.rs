@@ -2719,19 +2719,12 @@ fn test_scrolling_stop() {
 /// screen is now off it. This replaces the `window_hidden_ratio` test, whose
 /// option no longer exists — the hidden fraction is no longer configurable,
 /// because `PositionMode::Visible` exposes the focused window unconditionally.
+///
+/// The peek is asserted while the gesture runs. Once it settles the retained
+/// offset comes back and the window is on screen again; that half is covered
+/// for the strip itself by `a_settled_scroll_restores_the_retained_offset`.
 #[test]
 fn a_scroll_peek_moves_the_strip_mid_gesture() {
-    let commands = vec![
-        Event::MenuOpened { window_id: 0 },
-        Event::Swipe {
-            delta: 0.3,
-            fingers: 3,
-        },
-        Event::ActionRequested {
-            action: Action::Window(Operation::Focus(Direction::First)),
-        },
-    ];
-
     let config: Config = (
         MainOptions {
             position_mode: Some(PositionMode::Visible),
@@ -2743,15 +2736,32 @@ fn a_scroll_peek_moves_the_strip_mid_gesture() {
     )
         .into();
 
-    TestHarness::new()
-        .with_config(config)
-        .with_windows(2)
-        .on_iteration(2, |world, _state| {
-            let entity = find_window_entity(0, world);
-            let window = world.get::<Window>(entity).expect("finding window");
-            assert!(window.frame().min.x < 0);
-        })
-        .run(commands);
+    let mut harness = TestHarness::new().with_config(config).with_windows(2);
+    harness.pump_frames(20);
+    let entity = find_window_entity(0, harness.world());
+    let on_screen = harness
+        .world()
+        .get::<crate::ecs::PresentedWindowFrame>(entity)
+        .expect("presented frame")
+        .0;
+    assert!(
+        on_screen.min.x >= 0,
+        "the focused window must start on screen, got {on_screen:?}"
+    );
+
+    harness.world().write_message(Event::Swipe {
+        delta: 0.3,
+        fingers: 3,
+    });
+    harness.pump_frames(2);
+    let window = harness
+        .world()
+        .get::<Window>(entity)
+        .expect("finding window");
+    assert!(
+        window.frame().min.x < 0,
+        "mid-gesture the strip has moved, so the window is off screen"
+    );
 }
 
 #[test]

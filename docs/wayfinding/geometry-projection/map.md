@@ -19,7 +19,7 @@ Status: open
 
 ## Decisions so far
 
-- [目标桌面布局的 Render / Diff / Present / Write 四层拆分](issues/01-target-layout-projection.md) — 用户 2026-10-02 裁决十项：目标布局成为聚合值 `DesktopLayout`；Render 纯函数全部按值传入；Diff 在目标变化时算一次；非声明式输入统一归「输入状态」；Present 可打断且保速度、目标变化当帧起步、改为临界阻尼弹簧且 `animation_speed` 当 ω；Write 独立成只写原生的模块（准入与记账留在效果层）；一次切换并一并迁移 6 个写入点。**模块命名采用既有流水线阶段名 Render / Diff / Present / Write，弃用"投影"**（该词在仓库已有 312 处、五种含义）。已 resolved，实现未开始。
+- [目标桌面布局的 Render / Diff / Present / Write 四层拆分](issues/01-target-layout-projection.md) — 用户 2026-10-02 裁决十项：目标布局成为聚合值 `DesktopLayout`；Render 纯函数全部按值传入；Diff 在目标变化时算一次；非声明式输入统一归「输入状态」；Present 可打断且保速度、目标变化当帧起步、改为临界阻尼弹簧且 `animation_speed` 当 ω；Write 独立成只写原生的模块（准入与记账留在效果层）；一次切换并一并迁移 6 个写入点。**模块命名采用既有流水线阶段名 Render / Diff / Present / Write，弃用"投影"**（该词在仓库已有 312 处、五种含义）。已 resolved。实现已落地：`src/ecs/{render,diff,present,write}.rs`，见子票 Implementation 一节（含两处保留的写入点及理由）。
 
 ## Not yet specified
 

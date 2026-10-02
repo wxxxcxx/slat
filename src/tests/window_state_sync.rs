@@ -306,7 +306,7 @@ fn frame_audit_leaves_physical_writes_to_the_presentation_committer() {
                 "audit must observe without writing before presentation"
             );
         })
-        .before(crate::ecs::window_frame::animate_presented_window_frames),
+        .before(crate::ecs::present::present_window_frames),
     );
     harness
         .world()
@@ -345,7 +345,7 @@ fn frame_correction_yields_to_new_intent_before_commit() {
                 PresentedWindowFrame(replacement),
             ));
         })
-        .before(crate::ecs::window_frame::animate_presented_window_frames),
+        .before(crate::ecs::present::present_window_frames),
     );
     harness
         .world()
@@ -382,7 +382,7 @@ fn frame_correction_yields_to_space_reassignment_before_commit() {
         (move |mut commands: Commands| {
             crate::ecs::workspace::freeze_window_for_space_reassignment(entity, 0, &mut commands);
         })
-        .before(crate::ecs::window_frame::animate_presented_window_frames),
+        .before(crate::ecs::present::present_window_frames),
     );
     harness
         .world()
@@ -1783,7 +1783,7 @@ fn mouse_resize_request_is_discarded_if_space_migration_starts_before_commit() {
         (move |mut commands: Commands| {
             crate::ecs::workspace::freeze_window_for_space_reassignment(entity, 0, &mut commands);
         })
-        .before(crate::ecs::window_frame::animate_presented_window_frames),
+        .before(crate::ecs::present::present_window_frames),
     );
     for x in [300.0, 310.0] {
         harness

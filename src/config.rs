@@ -168,10 +168,24 @@ impl Config {
         self.inner().bar.clone()
     }
 
-    // Exponential ease-out decay rate (per second) consumed by the animation
-    // systems as `t = 1 - e^(-rate*dt)`. Higher values feel snappier; very large
-    // values collapse to an instant snap.
-    // Suggested range: 8..20 for a fluid feel. Unset = instant (no animation),
+    // Envelope decay rate (per second). One number describes one thing across
+    // both animation models: how long motion takes to settle.
+    //
+    // - First-order consumers (`animate_entities`, `animate_resize_entities`,
+    //   `animate_decorations`) use it directly as the ease-out rate:
+    //   `x(t) - target = (x₀ - target)·e^(-rate·t)`.
+    // - Window frames are a critically damped second-order spring with damping
+    //   ratio one. Its envelope also decays as `e^(-ω·t)`, so ω = this rate:
+    //   `u(t) = (u₀ + (v₀ + ω·u₀)·t)·e^(-ω·t)` for `u = position - target`.
+    //
+    // The initial response is therefore slower than a first-order ease-out at
+    // the same value (the spring has to build speed); at ω = 8 after 0.125 s the
+    // first-order model has covered 63% and the spring 26%. That is the cost of
+    // a second-order, velocity-preserving animation.
+    //
+    // Higher values feel snappier; very large values collapse to an instant
+    // snap (a committed endpoint), including for the spring. Suggested range:
+    // 8..20 for a fluid feel. Unset = instant (no animation),
     pub fn animation_speed(&self) -> f64 {
         self.options()
             .animation_speed

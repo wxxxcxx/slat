@@ -17,7 +17,7 @@ use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::query::{Changed, Has, Or, With, Without};
 use bevy::ecs::schedule::IntoScheduleConfigs as _;
 use bevy::ecs::schedule::common_conditions::{not, resource_exists};
-use bevy::ecs::system::{Commands, Populated, Query, Res};
+use bevy::ecs::system::{Commands, Local, Populated, Query, Res};
 use bevy::math::IRect;
 use spool_shared_types::commands::Placement;
 use std::collections::VecDeque;
@@ -31,7 +31,7 @@ use crate::ecs::workspace::{PendingSpaceDestruction, WindowSpaceReassignmentPend
 use crate::ecs::{
     ActiveWorkspaceMarker, Bounds, DesiredWindowFrame, DockPosition, EnsureVisibleMarker,
     FocusedMarker, Initializing, LayoutPosition, Position, PresentedWindowFrame, RepositionMarker,
-    ReshuffleAroundMarker, Scrolling, SpawnCommandsExt,
+    ReshuffleAroundMarker, Scrolling, SpawnCommandsExt, WindowFrameMotion,
 };
 use crate::errors::{Error, Result};
 use crate::manager::{Display, Origin, Size, Window};
@@ -40,6 +40,7 @@ use crate::position::ColumnSlot;
 use crate::util::round_px;
 
 use super::reconcile::WindowUnavailable;
+use super::{diff, render};
 
 pub struct LayoutEventsPlugin;
 
@@ -109,23 +110,35 @@ type WindowFrames<'w, 's> = Query<
     ),
 >;
 
-/// Windows the layout just assigned a new slot to, with the frame fields that
-/// slot has to be translated into.
+/// Windows whose strip slot changed this tick. Only Spaces with such a member
+/// are re-rendered, so an unchanged Space costs nothing.
 type RepositionedWindows<'w, 's> = Populated<
     'w,
     's,
+    Entity,
     (
-        Entity,
+        Or<(Changed<LayoutPosition>, Changed<Bounds>)>,
+        With<Window>,
+        Without<LayoutStrip>,
+        Without<WindowSpaceReassignmentPending>,
+    ),
+>;
+
+/// Every tiled window's live geometry and frame projections, as the render
+/// stage reads them and the diff is applied to them.
+type ProjectedWindows<'w, 's> = Query<
+    'w,
+    's,
+    (
         &'static Window,
-        &'static LayoutPosition,
         &'static mut Position,
         &'static Bounds,
         Option<&'static mut DesiredWindowFrame>,
         Option<&'static mut PresentedWindowFrame>,
         Option<&'static super::tiled_visibility::ParkedTile>,
+        Option<&'static WindowUnavailable>,
     ),
     (
-        Or<(Changed<LayoutPosition>, Changed<Bounds>)>,
         With<Window>,
         Without<LayoutStrip>,
         Without<WindowSpaceReassignmentPending>,
@@ -1959,15 +1972,15 @@ fn position_layout_strips(
     }
 }
 
-#[derive(Clone, Copy)]
-struct StripWindowContext {
-    strip_position: Origin,
-    swiping: bool,
-    display_entity: Entity,
-    stacked: bool,
+/// The projection inputs one strip member needs, by value.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StripWindowContext {
+    pub(crate) strip_position: Origin,
+    pub(crate) swiping: bool,
+    pub(crate) stacked: bool,
 }
 
-fn projected_window_frame(
+pub(crate) fn projected_window_frame(
     layout_origin: Origin,
     size: Size,
     context: StripWindowContext,
@@ -2006,197 +2019,199 @@ fn projected_window_frame(
     )
 }
 
-fn insert_strip_window_contexts(
-    contexts: &mut EntityHashMap<StripWindowContext>,
-    strip: &LayoutStrip,
-    strip_position: Origin,
-    swiping: bool,
-    display_entity: Entity,
-) {
-    for column in &strip.columns {
-        insert_column_window_contexts(
-            contexts,
-            column,
-            strip_position,
-            swiping,
-            display_entity,
-            matches!(column, Column::Stack(_)),
-        );
-    }
-}
-
-fn insert_column_window_contexts(
-    contexts: &mut EntityHashMap<StripWindowContext>,
-    column: &Column,
-    strip_position: Origin,
-    swiping: bool,
-    display_entity: Entity,
-    stacked: bool,
-) {
-    match column {
-        Column::Single(entity) | Column::Fullscreen(entity) => {
-            contexts.insert(
-                *entity,
-                StripWindowContext {
-                    strip_position,
-                    swiping,
-                    display_entity,
-                    stacked,
-                },
-            );
-        }
-        Column::Stack(items) => {
-            for item in items {
-                insert_stack_item_window_contexts(
-                    contexts,
-                    item,
-                    strip_position,
-                    swiping,
-                    display_entity,
-                    stacked,
-                );
-            }
-        }
-        Column::Tabs(entities) => {
-            for entity in entities {
-                contexts.insert(
-                    *entity,
-                    StripWindowContext {
-                        strip_position,
-                        swiping,
-                        display_entity,
-                        stacked,
-                    },
-                );
-            }
-        }
-    }
-}
-
-fn insert_stack_item_window_contexts(
-    contexts: &mut EntityHashMap<StripWindowContext>,
-    item: &StackItem,
-    strip_position: Origin,
-    swiping: bool,
-    display_entity: Entity,
-    stacked: bool,
-) {
-    match item {
-        StackItem::Single(entity) => {
-            contexts.insert(
-                *entity,
-                StripWindowContext {
-                    strip_position,
-                    swiping,
-                    display_entity,
-                    stacked,
-                },
-            );
-        }
-        StackItem::Tabs(entities) => {
-            for entity in entities {
-                contexts.insert(
-                    *entity,
-                    StripWindowContext {
-                        strip_position,
-                        swiping,
-                        display_entity,
-                        stacked,
-                    },
-                );
-            }
-        }
-    }
-}
-
-/// Reacts to changes of logical window layout in the strip and any have been changed, reposition
-/// the layout strip against the current display viewport.
-#[instrument(level = Level::DEBUG, skip_all)]
-fn position_layout_windows(
-    positioned_windows: RepositionedWindows,
-    workspaces: StableWorkspacePlacements,
-    displays: DisplayViewports,
-    config: Res<Config>,
-    mut commands: Commands,
-) {
-    let mut strip_contexts = EntityHashMap::default();
-    for (layout_strip, Position(strip_position), swiping, child_of) in &workspaces {
-        insert_strip_window_contexts(
-            &mut strip_contexts,
-            layout_strip,
-            *strip_position,
-            swiping,
-            child_of.parent(),
-        );
-    }
-
-    for (
-        entity,
-        window,
-        layout_position,
-        mut position,
-        bounds,
-        mut desired,
-        mut presented,
-        parked,
-    ) in positioned_windows
-    {
-        let Some(context) = strip_contexts.get(&entity) else {
+/// Render's inputs, by value: each member's checked frame, padding, and parking.
+/// An unavailable window carries no slot.
+fn render_snapshot(
+    windows: &mut ProjectedWindows<'_, '_>,
+    members: &[Entity],
+) -> EntityHashMap<render::RenderWindow> {
+    let mut snapshot = EntityHashMap::default();
+    for &entity in members {
+        let Ok((window, position, bounds, _, _, parked, unavailable)) = windows.get_mut(entity)
+        else {
             continue;
         };
-        let Ok((display, dock)) = displays.get(context.display_entity) else {
+        if unavailable.is_some_and(WindowUnavailable::excludes_from_layout_projection) {
+            continue;
+        }
+        let Some(frame) = checked_window_frame(position.0, bounds.0) else {
+            continue;
+        };
+        snapshot.insert(
+            entity,
+            render::RenderWindow {
+                frame,
+                horizontal_padding: window.padding().horizontal,
+                parking: parked.map(|parked| parked.side),
+            },
+        );
+    }
+    snapshot
+}
+
+/// The layout the members currently present. This is the feedback edge that
+/// makes an interrupted retarget continue from the animated position and speed
+/// rather than restarting from a stale target.
+fn presented_frames(
+    windows: &mut ProjectedWindows<'_, '_>,
+    members: &[Entity],
+) -> render::DesktopLayout {
+    let mut current = render::DesktopLayout::new();
+    for &entity in members {
+        let Ok((_, position, bounds, _, presented, _, unavailable)) = windows.get_mut(entity)
+        else {
+            continue;
+        };
+        if unavailable.is_some_and(WindowUnavailable::excludes_from_layout_projection) {
+            continue;
+        }
+        let frame = presented
+            .map(|presented| presented.0)
+            .or_else(|| checked_window_frame(position.0, bounds.0));
+        if let Some(frame) = frame {
+            current.insert(entity, frame);
+        }
+    }
+    current
+}
+
+/// Applies a rendered target: materializes the derived `DesiredWindowFrame` for
+/// every member, and hands each change either a snap or the animation stage.
+///
+/// `DesiredWindowFrame` is the downstream projection of the target, so it is
+/// written for every member — not only for the ones that need to move. A member
+/// whose presented frame already equals the target (an external geometry
+/// adoption rebased it, say) still takes the derived target as its intent.
+fn apply_frame_changes(
+    windows: &mut ProjectedWindows<'_, '_>,
+    target: &render::DesktopLayout,
+    changes: &[diff::FrameChange],
+    commands: &mut Commands,
+) {
+    let moving = changes
+        .iter()
+        .map(|change| (change.entity, change))
+        .collect::<EntityHashMap<&diff::FrameChange>>();
+    for (entity, to) in target.entries() {
+        let Ok((_, mut position, _, desired, presented, _, _)) = windows.get_mut(entity) else {
+            continue;
+        };
+        // `Position` stays a compatibility projection of the final target, never
+        // the animated origin.
+        if position.0 != to.min {
+            position.0 = to.min;
+        }
+        match desired {
+            Some(mut desired) => {
+                desired.set_if_neq(DesiredWindowFrame(to));
+            }
+            None => {
+                if let Ok(mut entity_commands) = commands.get_entity(entity) {
+                    entity_commands.try_insert(DesiredWindowFrame(to));
+                }
+            }
+        }
+        match moving.get(&entity) {
+            // The member's target did not change; leave its presentation alone.
+            None => {}
+            Some(change) if change.snap => {
+                match presented {
+                    Some(mut presented) => {
+                        if presented.0 != change.to {
+                            presented.0 = change.to;
+                        }
+                    }
+                    None => {
+                        if let Ok(mut entity_commands) = commands.get_entity(entity) {
+                            entity_commands.try_insert(PresentedWindowFrame(change.to));
+                        }
+                    }
+                }
+                if let Ok(mut entity_commands) = commands.get_entity(entity) {
+                    entity_commands.try_remove::<WindowFrameMotion>();
+                }
+            }
+            Some(change) => {
+                if presented.is_none()
+                    && let Ok(mut entity_commands) = commands.get_entity(entity)
+                {
+                    entity_commands.try_insert(PresentedWindowFrame(change.from));
+                }
+                if let Ok(mut entity_commands) = commands.get_entity(entity) {
+                    entity_commands.try_insert(WindowFrameMotion);
+                }
+            }
+        }
+    }
+}
+
+/// Renders each affected Space's target layout, diffs it against what the
+/// windows currently present, and applies the difference.
+///
+/// Render owns the target: `DesiredWindowFrame` is only ever written from the
+/// derived [`render::DesktopLayout`] here (or seeded from an observation at
+/// spawn, and derived by the floating projection for floating windows). The
+/// animation stage then advances the presented frames independently.
+#[instrument(level = Level::DEBUG, skip_all)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the render inputs are independent by design; grouping them would hide the seam"
+)]
+fn position_layout_windows(
+    repositioned: RepositionedWindows,
+    workspaces: StableWorkspacePlacements,
+    displays: DisplayViewports,
+    focused: Query<Entity, With<FocusedMarker>>,
+    config: Res<Config>,
+    mut windows: ProjectedWindows,
+    mut version: Local<u64>,
+    mut commands: Commands,
+) {
+    let repositioned_entities = repositioned.iter().collect::<EntityHashSet>();
+    if repositioned_entities.is_empty() {
+        return;
+    }
+    let focus = focused.single().ok();
+    for (strip, Position(strip_position), swiping, child_of) in &workspaces {
+        let members = strip.all_windows();
+        if !members
+            .iter()
+            .any(|entity| repositioned_entities.contains(entity))
+        {
+            continue;
+        }
+        let Ok((display, dock)) = displays.get(child_of.parent()) else {
             continue;
         };
         let viewport = display.actual_display_bounds(dock, &config);
-        let Some(viewport_size) = checked_frame_size(viewport) else {
+        if checked_frame_size(viewport).is_none() {
             continue;
-        };
-        // Gets 80% of the display height as threshold.
-        let Ok(vertical_move_threshold) = u32::try_from(i64::from(viewport_size.y) * 8 / 10) else {
-            continue;
-        };
-        // Keep logical positions untouched: parking only replaces the physical
-        // projection, using the same sliver geometry as strip overflow.
-        let mut projection = *context;
-        let mut layout_origin = layout_position.0;
-        if let Some(parked) = parked {
-            projection.strip_position.x = 0;
-            projection.swiping = false;
-            let Some(x) = (match parked.side {
-                super::tiled_visibility::ParkingSide::Left => {
-                    viewport.min.x.checked_sub(bounds.0.x)
-                }
-                super::tiled_visibility::ParkingSide::Right => Some(viewport.max.x),
-            }) else {
-                continue;
-            };
-            layout_origin.x = x;
         }
-        let Some(frame) = projected_window_frame(
-            layout_origin,
-            bounds.0,
-            projection,
-            viewport,
-            window.padding().horizontal,
-            &config,
-        ) else {
-            continue;
-        };
 
-        // Position remains a compatibility projection for the existing strip
-        // math. It is the final target, never the animated/presented origin.
-        let offscreen_move = position.0.y.abs_diff(frame.min.y) > vertical_move_threshold;
-        if position.0 != frame.min {
-            position.0 = frame.min;
-        }
-        super::window_frame::set_desired_frame(
-            entity,
-            frame,
-            context.swiping || offscreen_move,
-            desired.as_deref_mut(),
-            presented.as_deref_mut(),
-            &mut commands,
+        let snapshot = render_snapshot(&mut windows, &members);
+        let next_version = version.wrapping_add(1);
+        *version = next_version;
+        let target = render::render_desktop_layout(
+            strip,
+            focus,
+            *strip_position,
+            config.position_mode(),
+            viewport,
+            swiping,
+            &snapshot,
+            &config,
+            next_version,
         );
+        trace!(
+            space_id = ?strip.id(),
+            version = target.version(),
+            members = target.len(),
+            "rendered a desktop layout target"
+        );
+
+        let current = presented_frames(&mut windows, &members);
+        let changes = diff::diff_desktop_layout(&current, &target);
+        apply_frame_changes(&mut windows, &target, &changes, &mut commands);
     }
 }
 
@@ -2464,14 +2479,11 @@ mod tests {
             vec![],
         )
             .into();
-        let mut world = World::new();
-        let display_entity = world.spawn_empty().id();
         for swiping in [false, true] {
             for stacked in [false, true] {
                 let context = StripWindowContext {
                     strip_position: Origin::new(-1024, 20),
                     swiping,
-                    display_entity,
                     stacked,
                 };
                 for (x, expected_x) in [
@@ -2501,11 +2513,9 @@ mod tests {
 
     #[test]
     fn projected_frames_reject_unrepresentable_final_endpoints() {
-        let mut world = World::new();
         let context = StripWindowContext {
             strip_position: Origin::ZERO,
             swiping: true,
-            display_entity: world.spawn_empty().id(),
             stacked: false,
         };
         let config = Config::default();
@@ -2637,28 +2647,36 @@ mod tests {
 
     #[test]
     fn window_projection_clips_before_narrowing_global_coordinates() {
-        use crate::tests::{TestHarness, find_window_entity};
-        let mut harness = TestHarness::new().with_windows(1);
-        harness.pump_frames(5);
-        let entity = find_window_entity(0, harness.world());
-        let world = harness.world();
-        let strip_entity = world
-            .query_filtered::<Entity, With<LayoutStrip>>()
-            .single(world)
-            .unwrap();
-        world
-            .entity_mut(strip_entity)
-            .insert(Position(Origin::new(1000, 20)));
-        world
-            .entity_mut(entity)
-            .insert(LayoutPosition(Origin::new(i32::MAX - 400, 0)));
-        let config = world.resource::<Config>();
-        let expected_x = 1024 - config.sliver_width() + config.edge_padding().1
-            - world.get::<Window>(entity).unwrap().padding().horizontal;
-        world.run_system_once(position_layout_windows).unwrap();
-        let frame = world.get::<DesiredWindowFrame>(entity).unwrap().0;
-        assert_eq!(frame.min.x, expected_x);
-        assert_eq!(frame.width(), crate::tests::TEST_WINDOW_WIDTH);
+        let config: Config = (
+            crate::config::MainOptions {
+                padding_left: Some(0),
+                padding_right: Some(3),
+                sliver_width: Some(16),
+                ..Default::default()
+            },
+            vec![],
+        )
+            .into();
+        let viewport = IRect::new(0, 20, 1024, 768);
+        // Swiping and stacked keep the vertical inset out of this assertion;
+        // only the horizontal clip is under test.
+        let context = StripWindowContext {
+            strip_position: Origin::new(1000, 20),
+            swiping: true,
+            stacked: true,
+        };
+        let size = Size::new(crate::tests::TEST_WINDOW_WIDTH, 748);
+        let frame = projected_window_frame(
+            Origin::new(i32::MAX - 400, 0),
+            size,
+            context,
+            viewport,
+            0,
+            &config,
+        )
+        .expect("a global origin past the right edge still projects a representable sliver");
+        assert_eq!(frame.min.x, 1024 - 16 + 3);
+        assert_eq!(frame.width(), size.x);
         assert!(checked_frame_size(frame).is_some());
     }
 
@@ -3027,28 +3045,6 @@ mod tests {
         changed.insert(world.spawn_empty().id());
 
         assert!(!strip_has_changed_window(&strip, &changed));
-    }
-
-    #[test]
-    fn strip_window_contexts_capture_stack_membership_once() {
-        let (mut world, mut strip, entities) = setup_world_and_strip();
-        strip.stack(entities[1]).unwrap();
-        let display_entity = world.spawn_empty().id();
-        let strip_position = Origin::new(10, 20);
-        let mut contexts = EntityHashMap::default();
-
-        insert_strip_window_contexts(&mut contexts, &strip, strip_position, true, display_entity);
-
-        let stacked_leader = contexts.get(&entities[0]).unwrap();
-        let stacked_follower = contexts.get(&entities[1]).unwrap();
-        let single_window = contexts.get(&entities[2]).unwrap();
-
-        assert_eq!(stacked_leader.strip_position, strip_position);
-        assert_eq!(stacked_leader.display_entity, display_entity);
-        assert!(stacked_leader.swiping);
-        assert!(stacked_leader.stacked);
-        assert!(stacked_follower.stacked);
-        assert!(!single_window.stacked);
     }
 
     #[test]

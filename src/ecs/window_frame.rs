@@ -7,78 +7,12 @@
 
 use bevy::ecs::entity::Entity;
 use bevy::ecs::query::{With, Without};
-use bevy::ecs::system::{Commands, Local, Query, Res};
+use bevy::ecs::system::{Commands, Query};
 use bevy::math::{IRect, IVec2};
-use bevy::time::Time;
-use std::collections::{HashMap, HashSet};
-use tracing::{Level, debug, instrument, trace};
+use tracing::{Level, debug, instrument};
 
 use super::workspace::WindowSpaceReassignmentPending;
 use super::{Bounds, Position, RepositionMarker, ResizeMarker, Window};
-use crate::config::Config;
-
-const ANIMATE_SNAP_THRESHOLD: i64 = 5;
-const MAX_FRAME_ANIMATION_SECONDS: f64 = 1.0;
-
-/// Pure presentation transition. Native observations and attempt budgets have
-/// separate owners; reaching this target never claims that macOS accepted it.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct FrameTransition {
-    target: IRect,
-    presented: IRect,
-    origin: IRect,
-    elapsed: f64,
-}
-
-impl FrameTransition {
-    fn new(presented: IRect, target: IRect) -> Self {
-        Self {
-            target,
-            presented,
-            origin: presented,
-            elapsed: 0.0,
-        }
-    }
-
-    fn retarget(&mut self, target: IRect) {
-        if self.target != target {
-            self.origin = self.presented;
-            self.target = target;
-            self.elapsed = 0.0;
-        }
-    }
-
-    fn advance(&mut self, delta: f64, rate: f64) -> IRect {
-        if delta.is_finite() && delta > 0.0 {
-            self.elapsed += delta;
-        }
-        if !rate.is_finite() || rate <= 0.0 || self.elapsed >= MAX_FRAME_ANIMATION_SECONDS {
-            return self.snap_to_target();
-        }
-        // Sample from the origin using accumulated time, rather than rounding
-        // each increment back into the next frame. Small steps cannot stall.
-        let next = interpolate_frame(
-            self.origin,
-            self.target,
-            ease_out_factor(rate, self.elapsed),
-        );
-        self.presented = if frame_is_close(next, self.target) {
-            self.target
-        } else {
-            next
-        };
-        self.presented
-    }
-
-    fn snap_to_target(&mut self) -> IRect {
-        self.presented = self.target;
-        self.presented
-    }
-
-    fn is_finished(&self) -> bool {
-        self.presented == self.target
-    }
-}
 
 /// The final frame derived from Spool's current layout state.
 ///
@@ -172,21 +106,6 @@ type WindowFrameRequests<'w, 's> = Query<
     (With<Window>, Without<WindowSpaceReassignmentPending>),
 >;
 
-type AnimatedWindowFrames<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        &'static DesiredWindowFrame,
-        &'static mut PresentedWindowFrame,
-    ),
-    (
-        With<WindowFrameMotion>,
-        Without<WindowFrameCommitSuspended>,
-        Without<WindowSpaceReassignmentPending>,
-    ),
->;
-
 type SuspendedWindowFrames<'w, 's> = Query<
     'w,
     's,
@@ -244,7 +163,9 @@ pub(crate) fn resume_suspended_window_frame_commits(
 /// `LayoutStrip` still uses `Position`/`Bounds` internally while the migration
 /// is in progress. The request becomes an immediate desired frame; when it
 /// also changes tiled layout inputs, the following layout pass may replace
-/// that target with the fully derived frame.
+/// that target with the fully derived frame. This is the one remaining legacy
+/// input adapter: the command markers carry "accumulate pending geometry within
+/// one batch" semantics that the input state alone cannot express.
 #[instrument(level = Level::TRACE, skip_all)]
 pub(crate) fn apply_window_frame_requests(
     mut windows: WindowFrameRequests,
@@ -290,177 +211,27 @@ pub(crate) fn apply_window_frame_requests(
     }
 }
 
-#[allow(
-    clippy::cast_possible_truncation,
-    reason = "the value is clamped to [0, 1], so only sub-pixel precision is discarded"
-)]
-fn ease_out_factor(rate: f64, delta: f64) -> f32 {
-    (1.0 - (-rate * delta).exp()).clamp(0.0, 1.0) as f32
-}
-
-fn interpolate_vector(current: IVec2, target: IVec2, factor: f32) -> IVec2 {
-    current
-        .as_vec2()
-        .lerp(target.as_vec2(), factor)
-        .round()
-        .as_ivec2()
-}
-
-pub(crate) fn interpolate_frame(current: IRect, target: IRect, factor: f32) -> IRect {
-    IRect::from_corners(
-        interpolate_vector(current.min, target.min, factor),
-        interpolate_vector(current.max, target.max, factor),
-    )
-}
-
-fn frame_is_close(left: IRect, right: IRect) -> bool {
-    [left.min.x, left.min.y, left.max.x, left.max.y]
-        .into_iter()
-        .zip([right.min.x, right.min.y, right.max.x, right.max.y])
-        .all(|(left, right)| (i64::from(left) - i64::from(right)).abs() <= ANIMATE_SNAP_THRESHOLD)
-}
-
-/// Derives presentation while keeping target change detection independent.
-#[instrument(level = Level::TRACE, skip_all)]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "independent ECS inputs gate presentation before advancing it"
-)]
-pub(crate) fn animate_presented_window_frames(
-    mut windows: AnimatedWindowFrames,
-    time: Res<Time>,
-    config: Res<Config>,
-    strips: Query<&super::layout::LayoutStrip>,
-    participants: super::params::LayoutParticipants,
-    mut sync: bevy::ecs::system::ResMut<super::reconcile::WindowStateSync>,
-    mut transitions: Local<HashMap<Entity, FrameTransition>>,
-    mut commands: Commands,
-) {
-    let mut live = HashSet::new();
-    for (entity, desired, mut presented) in &mut windows {
-        if strips.iter().any(|strip| {
-            strip.contains(entity)
-                && (strip.projection_is_blocked() || participants.height_blocked(strip))
-        }) {
-            sync.finish_frame_attempt(entity, desired.0, false);
-            commands
-                .entity(entity)
-                .remove::<WindowFrameMotion>()
-                .insert(WindowFrameCommitSuspended::new(desired.0));
-            continue;
-        }
-        live.insert(entity);
-        // A transition created or rebased during this tick did not exist for any
-        // of the interval this tick's delta measures — that time belonged to the
-        // previous target. Crediting it lets one long stall (an AX write timeout,
-        // a Space animation, a suspended process) consume the whole ease-out, so
-        // the first step lands on the target and the window appears to jump. A
-        // fresh or rebased transition therefore samples zero and moves on the
-        // next tick. An ongoing transition — including an in-place retarget that
-        // rebases itself on the current presentation — consumes its own delta, so
-        // sustained changes stay progressive.
-        let mut fresh = false;
-        let transition = transitions.entry(entity).or_insert_with(|| {
-            fresh = true;
-            FrameTransition::new(presented.0, desired.0)
-        });
-        if transition.presented != presented.0 {
-            *transition = FrameTransition::new(presented.0, desired.0);
-            fresh = true;
-        }
-        transition.retarget(desired.0);
-        let delta = if fresh { 0.0 } else { time.delta_secs_f64() };
-        let next = transition.advance(delta, config.animation_speed());
-        trace!(?entity, current = ?presented.0, target = ?desired.0, ?next, "presenting window frame");
-        if presented.0 != next {
-            presented.0 = next;
-        }
-        if transition.is_finished()
-            && let Ok(mut entity_commands) = commands.get_entity(entity)
-        {
-            entity_commands.try_remove::<WindowFrameMotion>();
-        }
-    }
-    transitions.retain(|entity, _| live.contains(entity));
-}
-
-/// Updates the desired frame and schedules presentation convergence.
-pub(crate) fn set_desired_frame(
-    entity: Entity,
+/// Seeds a freshly observed window's frame projections from its native rectangle.
+///
+/// This is an observation, not a layout target: `DesiredWindowFrame` is a
+/// derived downstream projection, and the next Render pass replaces this seed
+/// with the derived target. Without a seed the defaults transaction and the
+/// commitment path — both of which require the projections to exist — could not
+/// run at all.
+pub(crate) fn seed_observed_window_frame(
+    entity_commands: &mut bevy::ecs::system::EntityCommands<'_>,
     frame: IRect,
-    snap: bool,
-    desired: Option<&mut DesiredWindowFrame>,
-    presented: Option<&mut PresentedWindowFrame>,
-    commands: &mut Commands,
 ) {
-    let presented_matches = presented.as_ref().is_some_and(|value| value.0 == frame);
-    if let Some(desired) = desired {
-        if desired.0 != frame {
-            desired.0 = frame;
-        }
-    } else if let Ok(mut entity_commands) = commands.get_entity(entity) {
-        entity_commands.try_insert(DesiredWindowFrame(frame));
-    }
-
-    if snap {
-        if let Some(presented) = presented {
-            if presented.0 != frame {
-                presented.0 = frame;
-            }
-        } else if let Ok(mut entity_commands) = commands.get_entity(entity) {
-            entity_commands.try_insert(PresentedWindowFrame(frame));
-        }
-        if let Ok(mut entity_commands) = commands.get_entity(entity) {
-            entity_commands.try_remove::<WindowFrameMotion>();
-        }
-    } else if !presented_matches && let Ok(mut entity_commands) = commands.get_entity(entity) {
-        entity_commands.try_insert(WindowFrameMotion);
-    }
+    entity_commands.try_insert((DesiredWindowFrame(frame), PresentedWindowFrame(frame)));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
     use crate::platform::WorkspaceId;
+    use bevy::time::Time;
 
-    #[test]
-    fn interpolation_moves_origin_and_size_as_one_frame() {
-        let current = IRect::new(0, 20, 400, 300);
-        let target = IRect::new(100, 40, 800, 600);
-
-        assert_eq!(
-            interpolate_frame(current, target, 0.5),
-            IRect::new(50, 30, 600, 450)
-        );
-    }
-    #[test]
-    fn transition_is_bounded_even_when_integer_steps_would_stall() {
-        let start = IRect::new(0, 0, 600, 400);
-        let end = IRect::new(0, 0, 900, 400);
-        for rate in [0.001, 0.0, -1.0, f64::NAN, f64::INFINITY] {
-            let mut transition = FrameTransition::new(start, end);
-            for _ in 0..101 {
-                transition.advance(0.01, rate);
-            }
-            assert_eq!(transition.presented, end);
-            assert!(transition.is_finished());
-        }
-    }
-
-    #[test]
-    fn retarget_preserves_presentation_and_equal_targets_do_not_restart() {
-        let mut transition =
-            FrameTransition::new(IRect::new(0, 0, 600, 400), IRect::new(0, 0, 900, 400));
-        let midway = transition.advance(0.1, 5.0);
-        transition.retarget(IRect::new(0, 0, 1200, 400));
-        assert_eq!(transition.presented, midway);
-        assert_eq!(transition.advance(0.0, 5.0), midway);
-        for _ in 0..101 {
-            transition.retarget(IRect::new(0, 0, 1200, 400));
-            transition.advance(0.01, 0.001);
-        }
-        assert!(transition.is_finished());
-    }
     #[test]
     fn native_animation_frames_share_one_attempt_and_finish_at_exact_target() {
         use crate::ecs::reconcile::WindowStateSync;
@@ -492,7 +263,7 @@ mod tests {
         let mut schedule = Schedule::default();
         schedule.add_systems(
             (
-                animate_presented_window_frames,
+                crate::ecs::present::present_window_frames,
                 crate::ecs::systems::commit_window_frame,
             )
                 .chain(),
@@ -546,7 +317,7 @@ mod tests {
         let mut schedule = Schedule::default();
         schedule.add_systems(
             (
-                animate_presented_window_frames,
+                crate::ecs::present::present_window_frames,
                 crate::ecs::systems::commit_window_frame,
             )
                 .chain(),
@@ -713,17 +484,16 @@ mod tests {
         );
     }
 
-    /// A long idle interval must not be credited to a transition it predates.
+    /// A target change starts on its own frame, so a stalled tick moves the
+    /// window across that whole interval. That is the velocity-preserving
+    /// model's expected cost, not a birth-frame bug: the failure this guards
+    /// against is the *other* collapse — the stall consuming the animation and
+    /// leaving the window on its endpoint with no speed left.
     ///
-    /// A frame delta measures how long the previous tick took, and a transition
-    /// is created *during* the tick that reads it, so the interval elapsed before
-    /// that transition existed. Crediting it lets one long stall — an AX write
-    /// timeout, a Space animation, a suspended process — consume the entire
-    /// ease-out, so the first step lands on the target and the window teleports
-    /// instead of moving. Drives the real scheduled system, so the system-level
-    /// birth-delta rule is what is asserted.
+    /// Drives the real scheduled system, so the system-level rule is what is
+    /// asserted.
     #[test]
-    fn a_large_idle_delta_does_not_collapse_the_first_animated_step() {
+    fn a_large_idle_delta_moves_the_window_without_collapsing_onto_the_target() {
         let config: Config = (
             crate::config::MainOptions {
                 animation_speed: Some(8.0),
@@ -758,17 +528,11 @@ mod tests {
             .insert((DesiredWindowFrame(target), WindowFrameMotion));
         harness.pump_frames(1);
         // Bevy caps `Time` deltas at `Time<Virtual>`'s 0.25 s `max_delta`, so that
-        // is the largest interval a real stall can present. It is still enough to
-        // matter: at rate 8 the ease-out factor is 1 - e^(-2) = 0.865, i.e. the
-        // window would cover most of the distance in a single tick.
+        // is the largest interval a real stall can present.
         let stall_delta = harness.world().resource::<Time>().delta_secs_f64();
         assert!(
             (stall_delta - 0.25).abs() < f64::EPSILON,
-            "the birth tick under test must span Bevy's maximum frame delta, got {stall_delta}"
-        );
-        assert!(
-            ease_out_factor(8.0, stall_delta) > 0.8,
-            "the stalled delta must be large enough to collapse the transition"
+            "the tick under test must span Bevy's maximum frame delta, got {stall_delta}"
         );
 
         let first = harness
@@ -776,14 +540,21 @@ mod tests {
             .get::<PresentedWindowFrame>(entity)
             .expect("presented frame")
             .0;
-        assert_eq!(
-            first, start,
-            "the birth tick must not consume the idle second that elapsed before the transition existed"
+        let moved = first.max.x - start.max.x;
+        assert!(
+            moved > 0,
+            "the change frame must move the window, stayed at {first:?}"
+        );
+        assert!(
+            first.max.x < target.max.x,
+            "the stalled tick must not consume the whole animation and land on the endpoint, got {first:?}"
+        );
+        assert!(
+            moved > 60,
+            "the stalled tick must move the window a substantial part of the way, moved {moved}"
         );
 
-        // The rule bounds the birth tick only. The next ordinary frame must
-        // consume its own 16 ms and move the window part of the way, so the
-        // animation is delayed by one frame rather than disabled.
+        // The window keeps moving afterwards: the stall did not zero its speed.
         harness
             .world()
             .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
@@ -796,13 +567,12 @@ mod tests {
             .expect("presented frame")
             .0;
         assert!(
-            after_one_frame.width() > start.width() && after_one_frame.width() < target.width(),
-            "the frame after the birth tick must be an intermediate step, got {after_one_frame:?}"
+            after_one_frame.max.x > first.max.x && after_one_frame.max.x < target.max.x,
+            "the frame after the stall must continue the motion, got {after_one_frame:?}"
         );
 
-        // The transition still converges afterwards, so the rule delays it by one
-        // frame rather than stranding it.
-        harness.pump_frames(60);
+        // The spring still converges on the exact target.
+        harness.pump_frames(240);
         assert_eq!(
             harness
                 .world()
@@ -810,7 +580,7 @@ mod tests {
                 .expect("presented frame")
                 .0,
             target,
-            "the bounded transition must still converge on the target"
+            "the spring must still converge on the target"
         );
     }
 

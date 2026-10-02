@@ -24,9 +24,9 @@ use crate::ecs::workspace::{
     PendingSpaceDestruction, WindowSpaceReassignmentPending, freeze_window_for_space_reassignment,
 };
 use crate::ecs::{
-    ActiveDisplayMarker, ActiveWorkspaceMarker, Bounds, DesiredWindowFrame, Position,
-    PresentedWindowFrame, PreviousTiledStrip, RefreshWindowSizes, SpawnCommandsExt,
-    WindowFrameCommitSuspended, WindowFrameMotion, WindowVisibility,
+    ActiveDisplayMarker, ActiveWorkspaceMarker, Bounds, Position, PresentedWindowFrame,
+    PreviousTiledStrip, RefreshWindowSizes, SpawnCommandsExt, WindowFrameCommitSuspended,
+    WindowFrameMotion, WindowVisibility,
 };
 use crate::events::Event;
 use crate::manager::{Display, NativeSpaceCapabilities, NativeSpaceIntent, Origin, WindowManager};
@@ -1347,12 +1347,14 @@ pub(crate) fn reconcile_native_space_transactions(ctx: NativeSpaceReconciliation
                     && readback.incarnation == window.incarnation()
                     && readback.tiled == state.is_tiled()
                 {
+                    // The readback is state, not a target: it records where the
+                    // window physically is after the transfer. Render derives
+                    // the target from the new Space's layout.
                     commands
                         .entity(entity)
                         .insert((
                             Position(readback.frame.min),
                             Bounds(readback.frame.size()),
-                            DesiredWindowFrame(readback.frame),
                             PresentedWindowFrame(readback.frame),
                         ))
                         .remove::<(WindowFrameMotion, WindowFrameCommitSuspended)>();

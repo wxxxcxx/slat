@@ -105,6 +105,18 @@ _Avoid_: scroll position, strip position, offset (unqualified) — a column's ow
 The global preference for where the focused window sits on its display, applied when the user changes focus. One of **Fixed** (a chosen screen side — center, left or right), **Visible** (merely fully on screen, empty screen tolerated), or **Packed** (fully on screen with as little empty screen as the layout allows).
 _Avoid_: auto_center (the boolean option this replaces), alignment (already means Realization Alignment), anchoring
 
+**Desktop Layout**:
+One Space's target geometry as a value: a map from each tiled member to the rectangle it should have, tagged with a monotonic version and the snap policy that produced it. It is the currency between pipeline stages, not a module: Render returns it, Diff compares two of them.
+_Avoid_: render frame (that is the Bar's), layout snapshot
+
+**Frame Change**:
+One window's move from the rectangle it currently presents to the one a Desktop Layout targets, plus whether it must land immediately (`snap`) instead of animating. A swipe or a deep vertical parking move snaps; everything else animates.
+_Avoid_: delta, diff (unqualified)
+
+**Window Spring**:
+The per-window animation state: a position and a velocity driven toward the target by a critically damped spring. A target change swaps only the target, so an interrupted animation keeps its speed.
+_Avoid_: transition (the first-order interpolation it replaces), tween
+
 **Retained State**:
 The desired arrangement, declared Spaces, floating frames, focus memory and each Space's Strip Offset that Spool holds while the daemon runs. It exists only for that run: a restart rebuilds it from rules and current native observation, and no document of it is kept.
 _Avoid_: saved state, persisted state, snapshot

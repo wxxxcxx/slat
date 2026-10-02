@@ -1396,12 +1396,11 @@ fn transfer_window_ownership(
             ChildOf(application),
             Position(frame.min),
             Bounds(frame.size()),
-            DesiredWindowFrame(frame),
-            PresentedWindowFrame(frame),
             ObservedWindowFrame(frame),
             WindowOwnershipChanged,
             WindowDefaultsPending,
         ));
+        super::window_frame::seed_observed_window_frame(&mut entity_commands, frame);
         entity_commands.remove::<(
             PreviousTiledStrip,
             WindowUnavailable,
@@ -1665,14 +1664,13 @@ pub(super) fn spawn_window_trigger(mut trigger: On<SpawnWindowTrigger>, mut ctx:
         let mut entity_commands = ctx.commands.spawn((
             position,
             bounds,
-            DesiredWindowFrame(frame),
-            PresentedWindowFrame(frame),
             ObservedWindowFrame(frame),
             window,
             layout_position,
             ChildOf(app_entity),
             WindowDefaultsPending,
         ));
+        super::window_frame::seed_observed_window_frame(&mut entity_commands, frame);
         if starts_floating {
             entity_commands.insert(Floating);
         }
