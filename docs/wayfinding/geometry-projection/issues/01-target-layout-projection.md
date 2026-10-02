@@ -3,7 +3,7 @@
 Id: 01
 Type: task
 Label: wayfinder:task
-Status: open
+Status: resolved
 Assignee: none
 Parent: [从状态到桌面布局](../map.md)
 Blocked by: none

@@ -3,7 +3,7 @@
 Id: 05
 Type: task
 Label: wayfinder:task
-Status: open
+Status: resolved
 Assignee: none
 Parent: [运行期状态与实现对账](../map.md)
 Blocked by: none
@@ -81,3 +81,13 @@ Blocked by: none
 ## 验证契约
 
 `cargo fmt --all --check`；`cargo clippy -p spool --all-targets`（默认与 `--no-default-features --locked -- -D warnings`）；`cargo test -p spool`；切片边界跑 `cargo test --workspace --locked`。修复处附"在旧代码上失败"的证据：至少一条断言"退出+重启后原生宽度不变"。
+
+## Resolution
+
+已由提交 `f466e9a`「Decide exit restore in the native coordinate space」修复（2026-09-27），验收记录见 [refactor-acceptance-2026-09-25](../../../reviews/refactor-acceptance-2026-09-25.md) 的 F1。
+
+修法与票中待办第 2 条的第二种选择一致：整个恢复决策在**原生空间**进行，只在 `WindowApi` 边界做一次换算（写入 `padded_frame(target, padding)`，读回 `native_frame(frame, padding)`），因此 `target == current` 的比较也在同一空间成立，票中描述的"两个空间不一致导致守卫看不见"不再存在。
+
+回归测试：`exit_preserves_native_frame_with_nonzero_padding`、`exit_reports_the_native_startup_frame_in_the_padded_space`（去掉修复即失败，宽度差恰好 2×padding）。`exit_restore::` 共 22 条全过。
+
+票中待办 1、3、4 未再单独追查：机制已按提交信息确认，保留列宽的同步下移随同一修复消失，零漂移那次未复现。
