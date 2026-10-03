@@ -24,8 +24,8 @@ use super::reconcile::WindowUnavailable;
 use super::workspace::WindowSpaceReassignmentPending;
 use super::{
     Bounds, DesiredWindowFrame, Floating, MouseHeldMarker, ObservedWindowFrame, Position,
-    PresentedWindowFrame, RepositionMarker, ResizeMarker, SpawnCommandsExt, WindowFrameMotion,
-    WindowVisibility,
+    PresentedWindowFrame, RepositionMarker, ResizeMarker, SpawnCommandsExt, StripOffset,
+    WindowFrameMotion, WindowVisibility,
 };
 use crate::events::Event;
 use crate::manager::Window;
@@ -396,7 +396,12 @@ type SettledWindows<'w, 's> = Query<
 type GeometryStrips<'w, 's> = Query<
     'w,
     's,
-    (&'static mut LayoutStrip, &'static mut Position),
+    (
+        Entity,
+        &'static mut LayoutStrip,
+        &'static mut StripOffset,
+        &'static mut Position,
+    ),
     (With<LayoutStrip>, Without<Window>),
 >;
 
@@ -499,8 +504,8 @@ pub(crate) fn settle_external_window_geometry(
         };
         let current = strips
             .iter()
-            .filter(|(strip, _)| !participants.height_blocked(strip))
-            .find_map(|(strip, _)| {
+            .filter(|(_, strip, _, _)| !participants.height_blocked(strip))
+            .find_map(|(_, strip, _, _)| {
                 GeometryContext::capture(
                     entity,
                     desired.0,
@@ -515,8 +520,8 @@ pub(crate) fn settle_external_window_geometry(
         if !pending.explicit
             && strips
                 .iter()
-                .find(|(strip, _)| strip.contains(entity))
-                .is_some_and(|(strip, _)| {
+                .find(|(_, strip, _, _)| strip.contains(entity))
+                .is_some_and(|(_, strip, _, _)| {
                     height_adoption_blocked(strip, entity, &participants)
                         || strip.index_of(entity).ok().is_none_or(|index| {
                             strip
@@ -527,7 +532,7 @@ pub(crate) fn settle_external_window_geometry(
         {
             continue;
         }
-        if strips.iter().any(|(strip, _)| {
+        if strips.iter().any(|(_, strip, _, _)| {
             (strip.is_fullscreen() && strip.contains(entity)) || strip.is_inactive_tab(entity)
         }) {
             continue;
@@ -559,8 +564,9 @@ pub(crate) fn settle_external_window_geometry(
                 continue;
             }
         }
-        let Some((mut strip, mut strip_position)) =
-            strips.iter_mut().find(|(strip, _)| strip.contains(entity))
+        let Some((_strip_entity, mut strip, mut strip_offset, mut strip_position)) = strips
+            .iter_mut()
+            .find(|(_, strip, _, _)| strip.contains(entity))
         else {
             continue;
         };
@@ -592,16 +598,22 @@ pub(crate) fn settle_external_window_geometry(
         }
         let resized = pending.start.size() != pending.latest.size();
         let next_x = if resized && !strip.tabbed(entity) {
-            i64::from(strip_position.0.x) + i64::from(pending.latest.min.x)
+            i64::from(strip_offset.0.x) + i64::from(pending.latest.min.x)
                 - i64::from(pending.start.min.x)
         } else {
-            i64::from(strip_position.0.x)
+            i64::from(strip_offset.0.x)
         };
         let Ok(next_x) = i32::try_from(next_x) else {
             continue;
         };
         if resized {
             *strip = proposed;
+            // Part of the gesture's own edit, not a motion: the user just let
+            // go, so it lands now rather than animating. It belongs on the
+            // retained offset — that is what the neighbours' placement is
+            // computed from — and the presentation moves with it, the way a
+            // peek moves the presentation directly.
+            strip_offset.0.x = next_x;
             strip_position.0.x = next_x;
         }
         // Reality is a presentation starting point; the layout pass alone
