@@ -6,13 +6,13 @@
 //! never masquerade as physical truth.
 
 use bevy::ecs::entity::Entity;
-use bevy::ecs::query::{With, Without};
+use bevy::ecs::query::{Has, With, Without};
 use bevy::ecs::system::{Commands, Query};
 use bevy::math::{IRect, IVec2};
 use tracing::{Level, debug, instrument};
 
 use super::workspace::WindowSpaceReassignmentPending;
-use super::{Bounds, Position, RepositionMarker, ResizeMarker, Window};
+use super::{Bounds, Floating, Position, RepositionMarker, ResizeMarker, Window};
 
 /// The final frame derived from Spool's current layout state.
 ///
@@ -101,6 +101,7 @@ type WindowFrameRequests<'w, 's> = Query<
         Option<&'static PresentedWindowFrame>,
         Option<&'static RepositionMarker>,
         Option<&'static ResizeMarker>,
+        Has<Floating>,
     ),
     (With<Window>, Without<WindowSpaceReassignmentPending>),
 >;
@@ -170,7 +171,8 @@ pub(crate) fn apply_window_frame_requests(
     mut windows: WindowFrameRequests,
     mut commands: Commands,
 ) {
-    for (entity, mut position, mut bounds, presented, reposition, resize) in &mut windows {
+    for (entity, mut position, mut bounds, presented, reposition, resize, floating) in &mut windows
+    {
         if reposition.is_none() && resize.is_none() {
             continue;
         }
@@ -199,10 +201,17 @@ pub(crate) fn apply_window_frame_requests(
         if let Ok(mut entity_commands) = commands.get_entity(entity) {
             entity_commands.remove::<(RepositionMarker, ResizeMarker)>();
             // The markers write input state only. `DesiredWindowFrame` belongs
-            // to the stage that derives a target from layout state — or, for a
-            // floating window, to the projection of its own geometry intent —
-            // so this adapter must not write it: a queued frame is not a
-            // derived target.
+            // to the stage that derives a target from layout state — so this
+            // adapter must not write it: a queued frame is not a derived target.
+            //
+            // A floating window is the exception, and the only one: it has no
+            // layout to derive from, the platform owns where it ends up, and the
+            // request is therefore the target itself. Without this the request
+            // would go nowhere — the animation and the commit both read the
+            // target, and nothing else writes it for a window outside the strip.
+            if floating {
+                entity_commands.try_insert(DesiredWindowFrame(target));
+            }
             if presented.is_none() {
                 entity_commands.try_insert(PresentedWindowFrame(target));
             } else if presented.is_some_and(|presented| presented.0 != target) {

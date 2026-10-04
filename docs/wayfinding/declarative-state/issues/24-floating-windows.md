@@ -1,5 +1,7 @@
 # 浮动窗口的完整迁移切片
 
+> **2026-10-04 取代**：本票建立的整个浮动几何层（`FloatingGeometry`、`FloatingRepair`、`FloatingMoveRefused`、`derive_floating_frames`）已被删除——浮动窗口的几何归平台所有。见 [ADR 0015](../../../adr/0015-floating-geometry-belongs-to-the-platform.md)。本票保留为它当时的决定与其理由。
+
 Id: 24
 Type: task
 Label: wayfinder:task

@@ -66,7 +66,6 @@ pub(crate) mod defaults;
 pub(crate) mod diff;
 pub mod display;
 pub(crate) mod exit_restore;
-pub mod floating_geometry;
 pub mod focus;
 pub(crate) mod handover;
 pub mod layout;

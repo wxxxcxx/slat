@@ -19,6 +19,7 @@ Status: open
 
 ## Decisions so far
 
+- [浮动窗口的几何归平台所有](../../adr/0015-floating-geometry-belongs-to-the-platform.md) — 用户 2026-10-04 裁决，并已实施：**删掉整个浮动几何层**（`FloatingGeometry`、`FloatingRepair`、`FloatingMoveRefused`、`derive_floating_frames`）。两条依据是实测的：① 该层在 `src/` 里唯一的外部读者是 `window inspect` 的诊断；② 它持有的帧本来就不落盘，而系统自己记住并恢复窗口位置——所以它是在替系统记第二遍。浮动的**标记**保留，所以焦点、顶栏浮动区、窗口规则、移动/吸附/居中/最大化/调整尺寸全部照旧。**这一手同时取消了 06 号票的问题**：不再有"浮动的目标帧要并进平铺目标表"这回事。**一处实现漏洞在删除中暴露并修好**：`apply_window_frame_requests` 按 02 号票的决定不写 `DesiredWindowFrame`（排队的请求不是派生目标），而被删的那层原本是浮动窗口唯一的写入者——所以浮动窗口的请求必须由该适配器写目标，且仅对浮动窗口写。**行为变更**：浮动窗口不再被夹回屏幕内、显示器拔掉后不再由 Spool 搬迁（交系统）；脚本 `SetFrame` 原样落位（撤销 02 号票的夹取裁决，因为夹取随该层一起消失）；`window inspect` 失去 floating 组与"为什么没动"的诊断。
 - [目标桌面布局的 Render / Diff / Present / Write 四层拆分](issues/01-target-layout-projection.md) — 用户 2026-10-02 裁决十项：目标布局成为聚合值 `DesktopLayout`；Render 纯函数全部按值传入；Diff 在目标变化时算一次；非声明式输入统一归「输入状态」；Present 可打断且保速度、目标变化当帧起步、改为临界阻尼弹簧且 `animation_speed` 当 ω；Write 独立成只写原生的模块（准入与记账留在效果层）；一次切换并一并迁移 6 个写入点。**模块命名采用既有流水线阶段名 Render / Diff / Present / Write，弃用"投影"**（该词在仓库已有 312 处、五种含义）。**已实现、验收并推送**（`5b15d2a`、`a09ed2f`）；裁决 9 当初只完成 4/6，缺口转 02 号票。
 - [pending 几何的累加基准不再借用 DesiredWindowFrame](issues/02-pending-geometry-base.md) — 01 号票裁决 4 的缺口，分两步关闭：① 浮动意图的种子改从窗口自身的逻辑几何取（原先从 `DesiredWindowFrame` 取，而该字段可能存着排队未提交的几何，会给出满高帧并把后续移动钳成空操作）；② 用户 2026-10-02 选择选项 1，让脚本 `SetFrame` 陈述浮动意图，从而摘掉适配器对 `DesiredWindowFrame` 的写入。**裁决 4 完成**：该字段的生产写入者只剩派生目标与采纳的观测。**行为变更**：脚本把浮动窗口设到屏幕外时，帧现在会被夹回可用视口。
 - [已聚焦窗口的曝光重设条带偏移，压掉位置模式](issues/03-exposure-overrides-position-mode.md) — 真机验收浮动路径时发现的**既有**缺陷（非本轮引入）：`position_mode = "center"` 下聚焦第 1 列，窗口稳定停在左边缘 x=4 而非居中 329。已按用户裁决修复：`reshuffle_layout_strip` 按"被标记的是不是焦点窗口"分流——焦点窗口走 `placement_offset`（与焦点路径同一规则），非焦点窗口保持夹取。**真机验证 10 次往返 0 异常**。
@@ -26,7 +27,7 @@ Status: open
 
 ## Open
 
-- [浮动几何并入同一张目标布局](issues/06-floating-frames-join-one-target-layout.md) — 用户 2026-10-04 裁决**切口丙**：给浮动窗口补一份与平铺同级的「属于哪个 Space」的保留记录（登记处不再跳过浮动），之后目标帧并入同一张按-Space 的 `DesktopLayout`，Diff/Present/Write 共用；浮动的意图与修复仍留在 `FloatingGeometry`。关键修正：「问系统窗口在哪个桌面」**不是新增依赖**，Spool 已在登记/核对/交接/桌面观察多处问它，丙只是把答案留下来。**实施前第一件事**：验证纠正路径覆盖浮动记录（故意改错能否纠回），做不到则退回「只并步骤不并表」。
+（无。）
 
 ## Closed without implementing
 

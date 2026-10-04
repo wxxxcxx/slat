@@ -97,7 +97,7 @@ Bevy is typically used for games, so Spool implements a custom bridge to interac
 5. **Observe:** synchronous AX readback and external notifications update `ObservedWindowFrame`. Borders and public queries use this confirmed projection.
 6. **Reconcile:** `reconcile::reconcile_windows` periodically compares desired and observed frames, retries boundedly, and also repairs missed lifecycle notifications from complete AX and WindowServer inventories.
 
-The flow is intentionally one-way. An ordinary macOS readback never mutates tiled Layout State. User- or application-driven geometry is first collected as a `Geometry Gesture`; only the settled final frame becomes a single Layout State action. A floating window is the exception in policy rather than in retention: it has no tiling neighbours to disturb, so a settled observation is adopted immediately, and what it is adopted *into* is the window's retained frame intent (see below) rather than the frame itself.
+The flow is intentionally one-way. An ordinary macOS readback never mutates tiled Layout State. User- or application-driven geometry is first collected as a `Geometry Gesture`; only the settled final frame becomes a single Layout State action. A floating window is the exception in policy and in ownership: it has no tiling neighbours to disturb, a settled observation is adopted immediately, and Spool retains no frame for it at all (see below) — the platform owns where it ends up.
 
 Column width commands and script operations share `LayoutStrip` intent edits.
 `ColumnId` survives reordering; `WidthIntent` distinguishes inherited configuration,
@@ -261,7 +261,6 @@ objects stay on their owning threads.
 | `src/ecs/window_frame.rs` | Desired/presented frame projections and animation. |
 | `src/ecs/window_geometry.rs` | Debounced adoption of externally initiated move/resize gestures. |
 | `src/ecs/reconcile.rs` | Lifecycle audits and bounded desired/observed convergence. |
-| `src/ecs/floating_geometry.rs` | A floating window's retained frame intent, its anchor and unresolved state, and the bounded repair history that stands in for a native write. |
 | `src/ecs/exit_restore.rs` | Session-local launch-frame restoration and on-screen placement of live tracked windows at exit. |
 | `src/ecs/systems.rs` | Bevy systems for lifecycle management, event pumping, and state syncing. |
 | `src/ecs/params.rs` | High-level Bevy `SystemParam` abstractions for querying the World. |
@@ -623,9 +622,7 @@ Normal admission resumes only when both transaction ownership and the geometry
 barrier have cleared. Timeout alone does not bypass an unresolved membership
 barrier; native confirmation or the ordinary membership audit releases it.
 
-### Retained Space membership and floating frames
-
-Two per-window facts are authored state rather than observations.
+### Retained Space membership; floating frames are not retained
 
 `DeclaredSpace` is the Space a tracked window is declared to belong to. It must
 name a Space that exists and is a user Space, or be unknown while no valid target
@@ -639,16 +636,19 @@ flight the attempt owns realization, so a lagging observation cannot pull a just
 accepted declaration back. `SpaceMoveAttempt` records the last attempt and its
 outcome for diagnosis only; no layout, effect, or admission decision reads it.
 
-`FloatingGeometry` is a floating window's authored frame — position and size, one
-per window rather than per Space. `derive_floating_frames` projects the frame the
-pipeline presents from it, clamping it into the display that holds it and
-relocating it, keeping the offset it had, when that display is gone; an inventory
-that cannot be read leaves the intent alone with `unresolved` set, because unknown
-is not absence. Edit commands, the external gesture observer, and the
-reconciliation that adopts an observed frame all state this intent rather than
-writing the frame, and the intent survives a tiled spell. Like the rest of the
-layout intent, its frame exists only for the running session: nothing about it is
-persisted (ADR 0010).
+**Spool holds no frame for a floating window.** The platform owns where a
+floating window ends up (ADR 0015). A floating window keeps the `Floating` marker,
+so it stays focusable, operable, listed in the Bar, and subject to the window
+rules that place it when it is admitted — but nothing retains, derives, repairs or
+presents its frame. A command writes a frame once, and because a floating window
+has no layout to derive a target from, the request *is* the target
+(`apply_window_frame_requests` writes `DesiredWindowFrame` for a floating window
+and only for one). An external move is adopted from the observation, which writes
+the window's projections directly. Spool does not clamp a floating window back
+into the viewport and does not relocate it when its display disappears: a
+display change is the platform's to handle. A command still bounds its own
+incremental step — that is the command's semantics, not an invariant — while a
+one-shot authored frame is placed exactly as stated.
 
 ### Named Window Focus
 
@@ -689,7 +689,6 @@ the shared visible-Space predicate also gates follow completion.
 - **`ObservedWindowFrame`:** The latest geometry successfully read back from macOS.
 - **`ColumnState` / `WidthIntent`:** Stable column identity and original width, with separate intent and structure revisions.
 - **`DeclaredSpace`:** The Space a tracked window is declared to belong to, with the membership last observed and a bounded repair history.
-- **`FloatingGeometry`:** A floating window's authored frame, the display it was authored against, its unresolved flag, and a bounded repair history.
 - **`SpaceMoveAttempt`:** The last membership attempt and how it ended. Diagnostic only.
 - **`FocusedMarker`:** Identifies the currently focused window.
 - **`ActiveWorkspaceMarker`**: Identifies the currently active workspace.

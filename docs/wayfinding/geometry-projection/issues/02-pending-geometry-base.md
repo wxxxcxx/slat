@@ -78,7 +78,7 @@ Blocked by: 01
 
 ## 已实施：种子的读取来源（2026-10-02）
 
-**改动**：`derive_floating_frames`（[floating_geometry.rs:190](../../../../src/ecs/floating_geometry.rs)）播种第一份意图时，从窗口自身的逻辑几何取，即 `frame_at(position.0, bounds.0)`；`DesiredWindowFrame` 不再参与播种。
+**改动**：`derive_floating_frames`（`floating_geometry.rs:190`）播种第一份意图时，从窗口自身的逻辑几何取，即 `frame_at(position.0, bounds.0)`；`DesiredWindowFrame` 不再参与播种。
 
 **票内原假设被实测推翻一处**：原来说"取 `ObservedWindowFrame`（或 `Position`/`Bounds`）"。实测证明 `ObservedWindowFrame` **是错的来源**——窗口刚变成浮动时，平台仍报告它的平铺矩形：
 
@@ -124,7 +124,7 @@ commands.resize_entity(entity, size);
 ### 因果链（逐环有 trace 证据）
 
 1. 浮动窗口第一次进入管线时，`derive_floating_frames` 给它播下初始意图
-   （[floating_geometry.rs:194](../../../../src/ecs/floating_geometry.rs)）：
+   （`floating_geometry.rs:194`）：
 
    ```rust
    let frame = desired.map_or_else(|| frame_at(position.0, bounds.0), |desired| desired.0);

@@ -22,6 +22,7 @@
 - [Architecture decisions](adr/)
 - [Space handover as the only native identity evidence (ADR 0013)](adr/0013-space-handover-only-native-identity.md)
 - [A position mode decides where the focused window sits; the strip offset is state (ADR 0014)](adr/0014-position-mode-and-strip-offset-state.md)
+- [Spool does not own a floating window's geometry (ADR 0015)](adr/0015-floating-geometry-belongs-to-the-platform.md)
 - [Declarative, state-driven window management](adr/0006-declarative-state-driven-window-management.md)
 - [Declarative state model and migration map](wayfinding/declarative-state/map.md)
 - [Declarative state implementation specification index](wayfinding/declarative-state/spec.md)

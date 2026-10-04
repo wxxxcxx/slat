@@ -5,7 +5,7 @@ mod cross_display_focus;
 mod display;
 mod display_commands;
 mod exit_restore;
-mod floating_geometry;
+mod floating_windows;
 mod harness;
 mod height_intent;
 mod hidden_space_layout;

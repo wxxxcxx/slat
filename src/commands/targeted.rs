@@ -116,10 +116,7 @@ pub(super) fn execute(
                     clamp_origin_to_viewport(origin, frame.size(), viewport),
                     frame.size(),
                 )?;
-                // The effect keeps its pending overlay (two moves in one batch
-                // accumulate); the intent records where the window should be.
-                crate::ecs::floating_geometry::set_floating_frame(&mut commands, entity, target);
-                commands.reposition_entity(entity, origin);
+                commands.reposition_entity(entity, target.min);
                 return Ok(());
             }
             Err(crate::errors::Error::rejected("invalid_geometry_domain"))
@@ -131,11 +128,6 @@ pub(super) fn execute(
                 .ok_or_else(|| crate::errors::Error::rejected("geometry_unavailable"))?;
             let origin = clamp_origin_to_viewport(frame.min, frame.size(), viewport);
             if state.is_floating() {
-                crate::ecs::floating_geometry::set_floating_frame(
-                    &mut commands,
-                    entity,
-                    floating_target(origin, frame.size())?,
-                );
                 commands.reposition_entity(entity, origin);
             } else {
                 Admission::tiled_column(strip, entity)?;
@@ -196,9 +188,6 @@ pub(super) fn execute(
                     floating_frame: state.is_floating().then_some(frame),
                 });
             }
-            if state.is_floating() {
-                crate::ecs::floating_geometry::set_floating_frame(&mut commands, entity, target);
-            }
             commands.reposition_entity(entity, target.min);
             if state.is_tiled() {
                 commands.reshuffle_around(entity);
@@ -232,11 +221,6 @@ pub(super) fn execute(
                     viewport.center() - frame.size() / 2,
                     frame.size(),
                     viewport,
-                );
-                crate::ecs::floating_geometry::set_floating_frame(
-                    &mut commands,
-                    entity,
-                    floating_target(origin, frame.size())?,
                 );
                 commands.reposition_entity(entity, origin);
             }
@@ -282,11 +266,6 @@ pub(super) fn execute(
                     .ok_or_else(|| crate::errors::Error::rejected("invalid_geometry"))?;
                 if target != frame {
                     commands.entity(entity).remove::<FullWidthMarker>();
-                    crate::ecs::floating_geometry::set_floating_frame(
-                        &mut commands,
-                        entity,
-                        target,
-                    );
                     commands.reposition_entity(entity, target.min);
                     commands.resize_entity(entity, target.size());
                 }

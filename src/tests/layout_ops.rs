@@ -1115,21 +1115,19 @@ fn script_stack_and_unstack_predictions_match_replayed_column_order() {
     }
 }
 
+/// A script frame edit is a frame write, not retained intent: what the script
+/// asked for is what the platform gets, with empty or negative dimensions
+/// normalized. Nothing decides afterwards that the window belonged elsewhere.
 #[test]
-fn script_frame_states_the_intent_and_is_clamped_into_the_display() {
-    use crate::ecs::floating_geometry::FloatingGeometry;
-
+fn script_frame_is_written_as_authored() {
     let mut rule = crate::config::WindowParams::new(".*", None);
     rule.floating = Some(true);
     let mut harness = TestHarness::new()
         .with_config((crate::config::MainOptions::default(), vec![rule]).into())
         .with_windows(1);
     harness.pump_frames(5);
-    let entity = find_window_entity(0, harness.world());
-    // Authored off the top-left of the display, whose usable area starts below
-    // the menu bar. Empty or negative dimensions normalize to one point, and the
-    // frame is then clamped flush into that usable origin.
     for (authored_width, authored_height) in [(300, 200), (0, -1)] {
+        harness.mock_state.clear_frame_write_log();
         replay(
             &mut harness,
             vec![LayoutOp::SetFrame {
@@ -1143,28 +1141,15 @@ fn script_frame_states_the_intent_and_is_clamped_into_the_display() {
             }],
         );
         let expected = IRect::new(
-            0,
-            TEST_MENUBAR_HEIGHT,
-            authored_width.max(1),
-            TEST_MENUBAR_HEIGHT + authored_height.max(1),
+            -400,
+            -300,
+            -400 + authored_width.max(1),
+            -300 + authored_height.max(1),
         );
         assert_eq!(
-            harness
-                .world()
-                .get::<FloatingGeometry>(entity)
-                .expect("a floating window keeps an intent")
-                .frame,
-            expected,
-            "a script frame edit states the intent, normalized and clamped on screen"
-        );
-        assert_eq!(
-            harness
-                .world()
-                .get::<crate::ecs::DesiredWindowFrame>(entity)
-                .expect("the intent is projected")
-                .0,
-            expected,
-            "the projected target matches the retained intent"
+            harness.mock_state.requested_frame_series(0).last().copied(),
+            Some(expected),
+            "a script frame edit reaches the platform as authored"
         );
     }
 }

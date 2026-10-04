@@ -3,10 +3,13 @@
 Id: 06
 Type: decision
 Label: wayfinder:decision
-Status: open
+Status: superseded
 Assignee: none
 Parent: [从状态到桌面布局](../map.md)
 Blocked by: none
+
+**已由 [ADR 0015](../../../adr/0015-floating-geometry-belongs-to-the-platform.md) 取代（2026-10-04，用户裁决）。**
+问题前提被推翻：本票问"浮动的目标帧如何并入平铺的目标表"，而用户选择的方向是**Spool 不再持有浮动窗口的几何**——没有目标帧要并，也没有表要合。下面保留的是调查过程与两个切口（甲/乙/丙）的分析，以及实施前的阻塞清单，作为"为什么合并这条路不值得走"的记录。
 
 ## Question
 
@@ -33,7 +36,7 @@ let members = strip.all_windows();      // layout.rs:2236
 
 浮动窗口带 `Floating` 而不在条带里，**因此根本不在这张目标表上**。
 
-浮动走 [`derive_floating_frames`](../../../../src/ecs/floating_geometry.rs)（`layout.rs:263`），自己算、自己写四个字段：`Position`（`floating_geometry.rs:263`）、`Bounds`（`:265`）、`DesiredWindowFrame`（`:271`）、`PresentedWindowFrame` 或 `WindowFrameMotion`。
+浮动走 `derive_floating_frames`（`layout.rs:263`），自己算、自己写四个字段：`Position`（`floating_geometry.rs:263`）、`Bounds`（`:265`）、`DesiredWindowFrame`（`:271`）、`PresentedWindowFrame` 或 `WindowFrameMotion`。
 
 代码自陈这是例外，`layout.rs:2207`：
 
