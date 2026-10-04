@@ -26,6 +26,7 @@
 - [Declarative state model and migration map](wayfinding/declarative-state/map.md)
 - [Declarative state implementation specification index](wayfinding/declarative-state/spec.md)
 - [Declarative column-width implementation and verification](wayfinding/declarative-state/implementation.md)
+- [From state to desktop layout](wayfinding/geometry-projection/map.md)
 - [Explicit intent ownership and bounded realization](adr/0007-explicit-intent-ownership-and-realization.md)
 - [An identity source falls back in place; the entity outlives it (superseded by ADR 0013)](adr/0012-identity-source-fallback-keeps-the-entity.md)
 - [Resource CLI and native inspection contract](NATIVE_INSPECTION.md)

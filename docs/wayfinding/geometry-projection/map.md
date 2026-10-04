@@ -26,7 +26,7 @@ Status: open
 
 ## Open
 
-（无。）
+- [浮动几何并入同一张目标布局（只并输出，不并修复）](issues/06-floating-frames-join-one-target-layout.md) — 用户 2026-10-04 裁定了切口方向，票已开出（`Status: open`，未实施）：浮动继续自己持有意图与修复，只把目标帧发布进同一张 `DesktopLayout`，Diff/Present/Write 共用。票内记了三个具体阻塞点（触发谓词不覆盖纯位移、`derived`/`revision` 幂等守卫换位置后由谁保证、`Bounds` 语义分歧）与快照策略的取舍（浮动永不 snap，保留"修复应当被看见"）。
 
 ## Closed without implementing
 
@@ -34,7 +34,6 @@ Status: open
 
 ## Not yet specified
 
-- 浮动窗口的目标几何是否并入同一张目标布局，还是走它自己的 `FloatingGeometry` 投影（`floating_geometry.rs`）。
 - 原生全屏、Space 交接、退出恢复期间的投影暂停如何在同一接口下表达。
 - 脚本/Lua 的布局操作是否经由此投影复核。
 - `Position`（呈现值）仍由两条路径写：动画趋近保留值，偷看在手势期间覆盖它。两者语义正交，未收成一个系统。
