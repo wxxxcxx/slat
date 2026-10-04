@@ -21,7 +21,7 @@ use super::{
 };
 use crate::config::Config;
 use crate::ecs::focus::{FocusCoordinator, FocusSignal};
-use crate::ecs::layout::{LayoutStrip, WidthIntent};
+use crate::ecs::layout::{LayoutStrip, WidthIntent, enter_layout};
 use crate::ecs::params::{GlobalState, WindowCtx, Windows};
 use crate::ecs::reconcile::{WindowStateSync, WindowUnavailable};
 use crate::ecs::window_frame::DefaultWindowFrame;
@@ -1139,7 +1139,6 @@ fn prepare_retile(
 
 pub(super) fn retile_window_trigger(
     trigger: On<RetileWindow>,
-    apps: Query<(Entity, &Application)>,
     mut workspaces: RetileWorkspaces,
     state: RetileState,
     initializing: Option<Res<Initializing>>,
@@ -1167,22 +1166,7 @@ pub(super) fn retile_window_trigger(
     let Some((workspace_id, _display_bounds)) = destination else {
         return;
     };
-    let previous_strips = &state.previous_strips;
-
     debug!("Entity {entity} is tiled again.");
-    let previous = previous_strips
-        .get(entity)
-        .ok()
-        .filter(|previous| previous.workspace_id == workspace_id);
-    let mut insert_at = previous.map(|previous| previous.index);
-
-    if let Some((window, _, parent)) = ctx.windows.get_parent(entity)
-        && let Ok((_, app)) = apps.get(parent)
-    {
-        let properties = WindowProperties::new(app, window, &ctx.config);
-
-        insert_at = properties.insertion().or(insert_at);
-    }
 
     for (_, mut strip, _, _) in &mut workspaces {
         strip.remove(entity);
@@ -1196,22 +1180,12 @@ pub(super) fn retile_window_trigger(
         .find(|(_, strip, _, _)| strip.id() == workspace_id)
     {
         landed_in = Some((strip_entity, active));
-        if let Some(index) = insert_at {
-            target_strip.insert_at(index, entity);
-        } else {
-            // Insert at the column the floating window visually overlaps so the
-            // strip doesn't have to scroll to the end to expose the new column.
-            let insertion = ctx.windows.frame(entity).and_then(|frame| {
-                let center_x = frame.center().x;
-                target_strip.all_columns().into_iter().position(|top| {
-                    ctx.windows
-                        .frame(top)
-                        .is_some_and(|col| col.center().x > center_x)
-                })
-            });
-            let insertion = insertion.unwrap_or(target_strip.len());
-            target_strip.insert_at(insertion, entity);
-        }
+        // Coming back into the layout has no special place: the window takes the
+        // last column, the same way it takes the last column the first time it is
+        // admitted. Neither the slot it left nor where it currently sits decides
+        // — one would have to be recorded, and the other is not the layout's to
+        // read.
+        target_strip.append(entity);
     }
 
     if let Ok(mut entity_commands) = ctx.commands.get_entity(entity) {
@@ -2030,41 +2004,12 @@ pub(super) fn apply_window_positions(
             else {
                 continue;
             };
-            // Attempt inserting the window at a pre-defined position.
-            let insert_at = properties.insertion().map_or_else(
-                || {
-                    // Native focus may already belong to the new window before
-                    // it has a column. Retain the owning Space's tiled anchor.
-                    let eligible = |entity| {
-                        strip.contains(entity)
-                            && ctx
-                                .windows
-                                .get_tracked(entity)
-                                .is_some_and(|(_, _, state)| state.is_tiled() && state.is_visible())
-                    };
-                    ctx.windows
-                        .focused()
-                        .map(|(_, entity)| entity)
-                        .filter(|&entity| eligible(entity))
-                        .or_else(|| focus.last_tiled_matching(workspace_id, eligible))
-                        .and_then(|entity| strip.index_of(entity).ok())
-                        .map(|index| index + 1)
-                },
-                Some,
-            );
-
             debug!("New window {entity} adding at {}", *strip);
-            match insert_at {
-                Some(after) => {
-                    debug!("New window inserted at {after}");
-                    strip.insert_at(after, entity);
-                }
-                None => strip.append(entity),
-            }
+            let placed = enter_layout(&mut strip, entity);
             // A fresh column starts at the default width; a window coming back
             // from fullscreen instead gets the width of the frame macOS
             // restored, as an absolute value. Only this path reads the frame.
-            if fullscreen_return && let Some(id) = strip.column_id(entity) {
+            if fullscreen_return && let Some(id) = placed {
                 let _ = strip
                     .set_width_intent(id, WidthIntent::Absolute(f64::from(observed.0.width())));
             }

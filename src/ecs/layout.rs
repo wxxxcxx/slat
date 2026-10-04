@@ -1609,6 +1609,19 @@ impl LayoutStrip {
     }
 }
 
+/// Puts a window into its Space's strip — the one place that decides where a
+/// window enters the layout.
+///
+/// A window arriving for the first time and a window coming back take the same
+/// place: the last column. Nothing here reads the configured insert index, the
+/// focused column, the slot the window left, or where it currently sits, because
+/// all four would have to be remembered or looked up, and none of them is the
+/// layout's business. Returns the id of the column it landed in.
+pub(crate) fn enter_layout(strip: &mut LayoutStrip, entity: Entity) -> Option<ColumnId> {
+    strip.append(entity);
+    strip.column_id(entity)
+}
+
 impl std::fmt::Display for LayoutStrip {
     /// Formats the `LayoutStrip` for display, showing the arrangement of its panels.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

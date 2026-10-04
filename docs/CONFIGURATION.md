@@ -247,7 +247,6 @@ for admission, retries, editable defaults, and migration limits.
 | `priority` | Integer | Higher wins; default `0`. Shipped preferences use `-100`. |
 | `floating` | Boolean | Start the tracked window outside the tiling layout. Unset, a window with no system chrome floats and everything else is decided by capability; `false` is an explicit request to tile. |
 | `track` | Boolean | `false` excludes new candidates; `true` permits nonstandard independent subroles and elements whose role does not say `AXWindow`, and forces the process to be observed even when macOS reports it as unobservable. Cannot force menus, sheets, drawers, controls or attached windows into independent tracking. |
-| `index` | Integer | Preferred position in the strip when spawned. |
 | `dont_focus` | Boolean | Prevent the window from taking focus when spawned. |
 | `width` | Positive Float | Initial width ratio for the window. Values above `1.0` create an oversized, horizontally scrollable window. |
 | `grid` | String | placement for floating windows: `"cols:rows:x:y:w:h"`. Requires exactly six finite numbers, positive column/row counts, and finite resulting ratios. Malformed strings are ignored, never partially parsed. |
@@ -311,12 +310,12 @@ three sources, in order:
 | Floating position | `grid` | the window's own position at launch | placed in the viewport |
 | Which Space a window is in | - | native membership | the visible Space |
 | Which window a Space focuses | - | the window macOS focuses | the first eligible window |
-| Column order | `index` | discovery order | discovery order |
+| Column order | - | discovery order | discovery order |
 
 What no rule expresses is not preserved: a width dragged at runtime, an adjusted
 stack share, an exact floating position and per-Space focus memory are lost on
 restart. Arrangement structure (columns, stacks, tabs and their order) is rebuilt
-from discovery order, which `index` can influence. There is no state file, no
+from discovery order. There is no state file, no
 candidate document and no import command.
 
 A successful command accepts intent; it does not guarantee a completed native

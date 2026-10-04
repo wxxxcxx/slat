@@ -780,7 +780,7 @@ pub fn default_preset_column_widths() -> Vec<f64> {
 }
 
 /// `WindowParams` defines rules and properties for specific windows based on their title or bundle ID.
-/// These parameters can override default window management behavior, such as forcing a window to float or setting its initial index.
+/// These parameters can override default window management behavior, such as forcing a window to float or fixing its width.
 #[derive(Clone, Debug, Deserialize)]
 pub struct WindowParams {
     /// A regular expression to match against the window's title.
@@ -797,8 +797,6 @@ pub struct WindowParams {
     /// Explicit admission override. False excludes; true permits nonstandard
     /// independent windows, but cannot turn a menu/control/child into a window.
     pub track: Option<bool>,
-    /// An optional preferred index for the window's position in the window strip.
-    pub index: Option<usize>,
     pub vertical_padding: Option<i32>,
     pub horizontal_padding: Option<i32>,
     pub dont_focus: Option<bool>,
@@ -833,7 +831,6 @@ impl WindowParams {
             priority: 0,
             floating: None,
             track: None,
-            index: None,
             vertical_padding: None,
             horizontal_padding: None,
             dont_focus: None,
@@ -1551,7 +1548,6 @@ fn test_grid_ratios() {
         priority: 0,
         floating: None,
         track: None,
-        index: None,
         vertical_padding: None,
         horizontal_padding: None,
         dont_focus: None,

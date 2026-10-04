@@ -1070,10 +1070,6 @@ impl WindowProperties {
             .unwrap_or(self.default_floating)
     }
 
-    pub fn insertion(&self) -> Option<usize> {
-        self.params.iter().find_map(|props| props.index)
-    }
-
     pub fn dont_focus(&self) -> bool {
         self.params
             .iter()

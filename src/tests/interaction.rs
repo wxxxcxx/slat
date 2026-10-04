@@ -2408,7 +2408,6 @@ fn test_dont_focus() {
     let mut params = WindowParams::new(".*", None);
     params.dont_focus = Some(true);
     params.width = Some(0.25);
-    params.index = Some(100);
     let config: Config = (MainOptions::default(), vec![params]).into();
 
     let harness = TestHarness::new().with_config(config).with_windows(3);
