@@ -26,7 +26,7 @@ Status: open
 
 ## Open
 
-- [浮动几何并入同一张目标布局（只并输出，不并修复）](issues/06-floating-frames-join-one-target-layout.md) — 用户 2026-10-04 裁定了切口方向，票已开出（`Status: open`，未实施）：浮动继续自己持有意图与修复，只把目标帧发布进同一张 `DesktopLayout`，Diff/Present/Write 共用。票内记了三个具体阻塞点（触发谓词不覆盖纯位移、`derived`/`revision` 幂等守卫换位置后由谁保证、`Bounds` 语义分歧）与快照策略的取舍（浮动永不 snap，保留"修复应当被看见"）。
+- [浮动几何并入同一张目标布局](issues/06-floating-frames-join-one-target-layout.md) — 用户 2026-10-04 裁决**切口丙**：给浮动窗口补一份与平铺同级的「属于哪个 Space」的保留记录（登记处不再跳过浮动），之后目标帧并入同一张按-Space 的 `DesktopLayout`，Diff/Present/Write 共用；浮动的意图与修复仍留在 `FloatingGeometry`。关键修正：「问系统窗口在哪个桌面」**不是新增依赖**，Spool 已在登记/核对/交接/桌面观察多处问它，丙只是把答案留下来。**实施前第一件事**：验证纠正路径覆盖浮动记录（故意改错能否纠回），做不到则退回「只并步骤不并表」。
 
 ## Closed without implementing
 
