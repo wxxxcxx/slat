@@ -123,6 +123,39 @@ let snap = target.swiping()
 
 明确**不做**：把 `clamped_into`、`shifted_into`、`FloatingRepair` 的历史搬进 `diff`。`DesktopLayout` 的定位是"阶段之间的流通值"，不是模块（`render.rs:44`）；让它知道怎么修窗口会把 Diff 从"比较两个值"变成"知道浮动几何怎么修"。
 
+## 实施前发现的阻断：目标表按 Space 建，浮动目标是全局的（2026-10-04）
+
+**这条推翻上面那个切口的核心前提，需重新裁决。**
+
+「并入同一张 `DesktopLayout`」假定两者是同一维度上的东西。读代码后发现不是：
+
+- **平铺目标是按 Space 的。** `render_desktop_layout` → `diff` → `apply_frame_changes` **全部在一次 workspace 循环体内**（[layout.rs:2254-2276](../../../../src/ecs/layout.rs)）：
+
+  ```rust
+  for (strip, Position(strip_position), swiping, child_of) in &workspaces {
+      ...
+      let target = render::render_desktop_layout(strip, focus, *strip_position, ..., next_version);
+      let current = presented_frames(&mut windows, &members);
+      let changes = diff::diff_desktop_layout(&current, &target);
+      apply_frame_changes(&mut windows, &target, &changes, &mut commands);
+  }
+  ```
+
+  即：每次只建一个条带的目标表，算完、写完、丢掉。成员来自 `strip.all_windows()`，偏移来自该条带的 `Position`。
+
+- **浮动目标是全局的。** `derive_floating_frames` 的查询是 `With<Floating>`，不含任何 Space 关系；它对显示器视口推导，一个浮动窗口的位置**不随 Space 变**。
+
+要把浮动帧放进那张按 Space 的表，就得先知道它属于哪个 Space。而 Space 归属在 Spool 里**不是 ECS 关系**，是一次原生成员扫描（`WindowMemberships`，见 [state.rs:122](../../../../src/ecs/state.rs)），注释还写明它"只在真有浮动窗口要摆时才取"。让布局流水线去读原生成员关系，是新引入的一层依赖。
+
+### 因此有两个切口，需重选
+
+- **切口甲（票内原案，代价已查明）**：连表一起并。需要给布局流水线加原生成员扫描这一输入，并处理"一次扫描供该帧所有条带共用"。收益是目标只有一个产出方；代价是把一个原生事实引进了纯布局推导。
+- **切口乙（推荐）**：**只并步骤，不并表。** 把 `diff_desktop_layout` + `apply_frame_changes` 收成一个共享入口，平铺与浮动各自按自己的维度建目标（平铺按 Space、浮动全局），然后**调用同一个书写实现**。`DesktopLayout` 仍是平铺的流通值；浮动的目标表是它自己的一行。
+  - 达成原意的主干：`DesiredWindowFrame`/`PresentedWindowFrame` 只剩**一份书写实现**（原案表里的第二行消失），快照策略只有一个判定点，浮动传入"不 snap"。
+  - 不达成的：字面意义上的"同一张表"。但两者的目标本来就不同维度，硬并进一张表只是把 Space 归属问题换个地方付账。
+
+倾向 **乙**。
+
 ## 待验证的风险（实施前须先查清）
 
 1. **`derive_floating_frames` 的幂等守卫会换位置。** 今天的守卫是 `geometry.derived == geometry.revision → continue`（`floating_geometry.rs:258`），它的职责是"这次修订只派生一次"。并入后共用层每帧都会跑 Diff，而 `apply_frame_changes` 对每个成员都写 `DesiredWindowFrame`（`layout.rs:2166`）——"只派生一次"由谁保证需明确，否则会出现每帧重复插 `WindowFrameMotion` 的可能。
