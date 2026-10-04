@@ -505,27 +505,23 @@ pub struct StripOffset(pub Origin);
 #[derive(Component, Clone, Copy, Debug, Deref, DerefMut, PartialEq, Eq)]
 pub struct ObservedWindowFrame(pub bevy::math::IRect);
 
-/// Marks the layout strip that currently holds a natively fullscreen window.
-/// The member has been removed from its tiled position in its source strip.
-/// `layout_strip`/`workspace_id` record that source Space and `index` records
-/// where the window used to sit, so the source can still be navigated and
-/// frozen left-to-right while macOS owns the fullscreen Space.
-/// This is a strip component, never a window component.
-#[derive(Clone, Component, Debug)]
-pub struct NativeFullscreenMarker {
-    pub layout_strip: Entity,
-    pub workspace_id: WorkspaceId,
-    pub index: usize,
-}
-
-/// The column width a window had before it left for native fullscreen.
+/// A tracked window macOS has taken into a native fullscreen Space.
 ///
-/// The source column is removed while the window is fullscreen, and ordinary
-/// re-admission on exit builds a fresh one that starts at the default width, so
-/// an explicitly set width has to travel on the window or it is lost. Placement
-/// is still decided by the configured policy; this carries the width alone.
+/// The window has left every `LayoutStrip`: the platform owns its Space and its
+/// geometry. This is a window component, so native fullscreen is never inferred
+/// from the shape of a strip. It is the one fact that suppresses layout writes
+/// and placement while the window is out.
+#[derive(Clone, Component, Debug)]
+pub struct NativeFullscreen;
+
+/// Marks the one transition back from native fullscreen to ordinary admission.
+///
+/// The column width a fullscreen window returns to is the width of the frame
+/// macOS restored, not a value remembered on the way in. The marker says "this
+/// admission is the fullscreen exit", so only that path reads the restored
+/// frame width instead of the configured column policy.
 #[derive(Clone, Copy, Component, Debug)]
-pub struct FullscreenReturnWidth(pub crate::ecs::layout::WidthIntent);
+pub struct FullscreenReturn;
 
 #[derive(Component)]
 pub struct FullWidthMarker {

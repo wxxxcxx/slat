@@ -27,6 +27,7 @@ Status: open
 - [pending 几何的累加基准不再借用 DesiredWindowFrame](issues/02-pending-geometry-base.md) — 01 号票裁决 4 的缺口，分两步关闭：① 浮动意图的种子改从窗口自身的逻辑几何取（原先从 `DesiredWindowFrame` 取，而该字段可能存着排队未提交的几何，会给出满高帧并把后续移动钳成空操作）；② 用户 2026-10-02 选择选项 1，让脚本 `SetFrame` 陈述浮动意图，从而摘掉适配器对 `DesiredWindowFrame` 的写入。**裁决 4 完成**：该字段的生产写入者只剩派生目标与采纳的观测。**行为变更**：脚本把浮动窗口设到屏幕外时，帧现在会被夹回可用视口。
 - [已聚焦窗口的曝光重设条带偏移，压掉位置模式](issues/03-exposure-overrides-position-mode.md) — 真机验收浮动路径时发现的**既有**缺陷（非本轮引入）：`position_mode = "center"` 下聚焦第 1 列，窗口稳定停在左边缘 x=4 而非居中 329。已按用户裁决修复：`reshuffle_layout_strip` 按"被标记的是不是焦点窗口"分流——焦点窗口走 `placement_offset`（与焦点路径同一规则），非焦点窗口保持夹取。**真机验证 10 次往返 0 异常**。
 - [条带偏移的写入权收进一个地方](issues/04-strip-offset-single-writer.md) — 用户 2026-10-02 选选项 B。保留偏移独立成 `StripOffset` 组件，唯一写入者 `set_strip_offset`；`Position` 降为呈现值（动画趋近 + 偷看覆盖）。**修掉本会话引入的缺陷**：偷看结束时改读**当前**保留值而非手势起点的快照，于是手势期间的布局变化不再被丢弃。回归测试 `a_layout_change_during_a_peek_survives_the_release`（鉴别力已验证）。1393 通过。这条同时关闭了 03 号票留下的"偏移多写者"遗留。
+- [原生全屏改成窗口级事实，不再造临时 Space](issues/07-unify-fullscreen-with-floating.md) — 用户 2026-10-04 裁决做法（图标要保住、列宽只从系统还原的框取数值、退出要动画、全屏中切焦点不响应）。实施前先查清了"空间销毁路径的全屏分支除返回外还做什么"（结论：只做返回，承重的是条带上的 `NativeFullscreenMarker` 门；把门拿掉才会红那批与全屏无关的重排测试）。**已实施**：`NativeFullscreen` 窗口组件取代条带形状；进入=摘出所有条带+打标记；退出在 `Last` 采纳系统还原的矩形再走普通接纳；顶栏按保留的 `DeclaredSpace.observed` 归位；`Column::Fullscreen` 等一并删除，`ColumnKind::Fullscreen` 保留。见 [ADR 0016](../../adr/0016-native-fullscreen-is-a-window-fact.md)。真机观感待现场验收。
 
 ## Open
 
@@ -38,6 +39,5 @@ Status: open
 
 ## Not yet specified
 
-- 原生全屏窗口的"离开/回来"要与浮动、最小化统一成一种形状（不再为它造临时 Space）。用户 2026-10-04 已裁决做法（含四条取舍：图标要保住、列宽只保数值、退出要动画、全屏中切焦点不响应）；调查中撞出四处耦合，其中一处（空间销毁路径那条分支的额外职责）尚未查清。见 [07 号票](issues/07-unify-fullscreen-with-floating.md)。
 - Space 交接、退出恢复期间的链暂停如何表达（全屏那条已并入 07 号票）。
 - 非焦点窗口的曝光夹取分支（`reshuffle_layout_strip`）会改写条带偏移，未被验收覆盖。01 号票那个 −608 偶发以此结案：算术上等于「第 2 列被夹到右边缘」（`654 − 1262 = −608`，1920 屏时），经 84 次突发测试不可复现——因为 03 号票已把焦点窗口的曝光改走位置模式，而突发中被标记的总是刚获焦点的窗口。**风险仅被绕开，未被验证**：若出现「标记落在非焦点窗口且该窗口在屏外」的时序，同一条夹取会再次改写偏移。

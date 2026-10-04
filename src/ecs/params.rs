@@ -14,7 +14,7 @@ use crate::{
     config::Config,
     ecs::{
         ActiveWorkspaceMarker, Bounds, DesiredWindowFrame, DockPosition, FlashMessage, Floating,
-        FocusedMarker, FullWidthMarker, Initializing, LayoutPosition, NativeFullscreenMarker,
+        FocusedMarker, FullWidthMarker, Initializing, LayoutPosition, NativeFullscreen,
         ObservedWindowFrame, Position, PresentedWindowFrame, RepositionMarker, ResizeMarker,
         Scrolling, WindowFrameMotion, WindowVisibility, layout::LayoutStrip,
         reconcile::WindowUnavailable,
@@ -83,16 +83,7 @@ impl GlobalState<'_> {
 /// It ensures that only one display is marked as active at any given time.
 #[derive(SystemParam)]
 pub struct ActiveDisplay<'w, 's> {
-    strip: Single<
-        'w,
-        's,
-        (
-            &'static LayoutStrip,
-            Entity,
-            Option<&'static NativeFullscreenMarker>,
-        ),
-        With<ActiveWorkspaceMarker>,
-    >,
+    strip: Single<'w, 's, (&'static LayoutStrip, Entity), With<ActiveWorkspaceMarker>>,
     /// The single active `Display` component, marked with `ActiveDisplayMarker`.
     display: Single<
         'w,
@@ -114,10 +105,6 @@ impl ActiveDisplay<'_, '_> {
 
     pub fn active_strip_entity(&self) -> Entity {
         self.strip.1
-    }
-
-    pub fn fullscreen(&self) -> Option<&NativeFullscreenMarker> {
-        self.strip.2
     }
 
     /// Returns the `IRect` representing the bounds of the active display.
@@ -246,6 +233,7 @@ pub struct Windows<'w, 's> {
     positions: WindowPlacements<'w, 's>,
     reassigned: ReassignedWindows<'w, 's>,
     parked: Query<'w, 's, (), With<super::tiled_visibility::ParkedTile>>,
+    native_fullscreen: Query<'w, 's, (), With<NativeFullscreen>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -330,6 +318,10 @@ impl Windows<'_, '_> {
                 visibility,
             },
         ))
+    }
+
+    pub(crate) fn is_native_fullscreen(&self, entity: Entity) -> bool {
+        self.native_fullscreen.contains(entity)
     }
 
     pub(crate) fn get_any(&self, entity: Entity) -> Option<&Window> {

@@ -209,32 +209,46 @@ fn window_set_keeps_hidden_floating_records_without_marking_them_visible() {
 }
 
 #[test]
-fn window_set_does_not_guess_ambiguous_floating_membership() {
+fn window_set_keeps_a_floats_retained_space_across_an_ambiguous_scan() {
     let mut harness = floating_snapshot_harness(TEST_WORKSPACE_ID);
+    harness.mock_state.script_workspace_membership_queries(
+        TEST_WORKSPACE_ID,
+        std::iter::repeat_n(Ok(vec![0, 1]), 3),
+    );
     harness
         .mock_state
-        .script_workspace_membership_queries(TEST_WORKSPACE_ID, [Ok(vec![0, 1])]);
-    harness
-        .mock_state
-        .script_workspace_membership_queries(FLOAT_SPACE, [Ok(vec![1])]);
+        .script_workspace_membership_queries(FLOAT_SPACE, std::iter::repeat_n(Ok(vec![1]), 3));
+    harness.pump_frames(1);
     let snapshot = layout_snapshot(&mut harness);
-    assert!(snapshot.window(1).is_none());
+    assert_eq!(
+        snapshot.workspace_of(1).map(|space| space.space_id),
+        Some(TEST_WORKSPACE_ID),
+        "an ambiguous scan must not move a float away from its retained Space"
+    );
     assert!(snapshot.window(0).is_some(), "tiled projection is retained");
 }
 
 #[test]
-fn window_set_rejects_partial_floating_membership_then_recovers() {
+fn window_set_keeps_a_floats_retained_space_across_a_partial_scan() {
     let mut harness = floating_snapshot_harness(TEST_WORKSPACE_ID);
     let entity = crate::tests::find_window_entity(1, harness.world());
     let frame = harness.mock_state.actual_window_frame(1);
     let writes = harness.mock_state.frame_write_attempts(1);
+    harness.mock_state.script_workspace_membership_queries(
+        TEST_WORKSPACE_ID,
+        std::iter::repeat_n(Ok(vec![0, 1]), 3),
+    );
     harness
         .mock_state
-        .script_workspace_membership_queries(TEST_WORKSPACE_ID, [Ok(vec![0, 1])]);
-    harness
-        .mock_state
-        .script_workspace_membership_queries(FLOAT_SPACE, [Err(())]);
-    assert!(layout_snapshot(&mut harness).window(1).is_none());
+        .script_workspace_membership_queries(FLOAT_SPACE, std::iter::repeat_n(Err(()), 3));
+    harness.pump_frames(1);
+    assert_eq!(
+        layout_snapshot(&mut harness)
+            .workspace_of(1)
+            .map(|space| space.space_id),
+        Some(TEST_WORKSPACE_ID),
+        "a failed scan must not move a float away from its retained Space"
+    );
     assert!(
         harness
             .world()
@@ -249,22 +263,18 @@ fn window_set_rejects_partial_floating_membership_then_recovers() {
     );
     assert_eq!(harness.mock_state.actual_window_frame(1), frame);
     assert_eq!(harness.mock_state.frame_write_attempts(1), writes);
-    let recovered = layout_snapshot(&mut harness);
-    assert_eq!(
-        recovered.workspace_of(1).unwrap().space_id,
-        TEST_WORKSPACE_ID
-    );
 }
 
 #[test]
-fn window_set_deduplicates_floating_membership_without_reordering_it() {
+fn window_set_places_each_float_once_in_the_tracked_order() {
     let mut harness = floating_snapshot_harness(TEST_WORKSPACE_ID);
-    harness
-        .mock_state
-        .script_workspace_membership_queries(TEST_WORKSPACE_ID, [Ok(vec![2, 1, 2, 1, 0])]);
     let snapshot = layout_snapshot(&mut harness);
     assert_eq!(
         snapshot.windows().filter(|window| window.id == 1).count(),
+        1
+    );
+    assert_eq!(
+        snapshot.windows().filter(|window| window.id == 2).count(),
         1
     );
     assert_eq!(
@@ -275,7 +285,8 @@ fn window_set_deduplicates_floating_membership_without_reordering_it() {
             .iter()
             .map(|window| window.id)
             .collect::<Vec<_>>(),
-        vec![2, 1]
+        vec![1, 2],
+        "floats keep the tracked-window order, which placement does not scan to find"
     );
 }
 
@@ -307,36 +318,43 @@ fn window_set_distinguishes_known_membership_from_unknown_visibility() {
 }
 
 #[test]
-fn public_query_requires_complete_unique_floating_membership() {
+fn public_query_places_a_float_from_its_retained_space() {
     for other_members in [Ok(vec![1]), Err(())] {
         let mut harness = floating_snapshot_harness(TEST_WORKSPACE_ID);
         let frame = harness.mock_state.actual_window_frame(1);
         let writes = harness.mock_state.frame_write_attempts(1);
-        harness
-            .mock_state
-            .script_workspace_membership_queries(TEST_WORKSPACE_ID, [Ok(vec![0, 1])]);
-        harness
-            .mock_state
-            .script_workspace_membership_queries(FLOAT_SPACE, [other_members]);
+        harness.mock_state.script_workspace_membership_queries(
+            TEST_WORKSPACE_ID,
+            std::iter::repeat_n(Ok(vec![0, 1]), 3),
+        );
+        harness.mock_state.script_workspace_membership_queries(
+            FLOAT_SPACE,
+            std::iter::repeat_n(other_members, 3),
+        );
         let query = harness
             .world()
             .run_system_once(extract_query_state)
             .unwrap()
             .unwrap();
-        assert!(
-            !query
-                .spaces
-                .iter()
-                .flat_map(|space| &space.windows)
-                .any(|window| window.window_id == 1)
-        );
-        assert!(
+        let owners = |window_id| {
             query
                 .spaces
                 .iter()
-                .flat_map(|space| &space.windows)
-                .any(|window| window.window_id == 0)
+                .filter(|space| {
+                    space
+                        .windows
+                        .iter()
+                        .any(|window| window.window_id == window_id)
+                })
+                .map(|space| space.space_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            owners(1),
+            vec![TEST_WORKSPACE_ID],
+            "a float stays on its retained Space whatever the scan says"
         );
+        assert_eq!(owners(0), vec![TEST_WORKSPACE_ID]);
         assert_eq!(harness.mock_state.actual_window_frame(1), frame);
         assert_eq!(harness.mock_state.frame_write_attempts(1), writes);
         assert_query_window_matches_snapshot(&mut harness, 1);
@@ -369,7 +387,7 @@ fn public_query_uses_native_floating_membership_instead_of_a_retained_column() {
 }
 
 #[test]
-fn window_set_defers_floating_membership_on_incomplete_topology() {
+fn window_set_keeps_a_floats_retained_space_with_incomplete_topology() {
     let mut harness = floating_snapshot_harness(TEST_WORKSPACE_ID);
     harness
         .mock_state
@@ -380,9 +398,13 @@ fn window_set_defers_floating_membership_on_incomplete_topology() {
         .unwrap();
     harness
         .mock_state
-        .script_workspace_membership_queries(TEST_WORKSPACE_ID, [Err(())]);
+        .script_workspace_membership_queries(TEST_WORKSPACE_ID, std::iter::repeat_n(Err(()), 3));
     let snapshot = layout_snapshot(&mut harness);
-    assert!(snapshot.window(1).is_none());
+    assert_eq!(
+        snapshot.workspace_of(1).map(|space| space.space_id),
+        Some(TEST_WORKSPACE_ID),
+        "incomplete topology must not move a float away from its retained Space"
+    );
     assert!(snapshot.window(0).is_some());
     assert!(
         harness
@@ -390,13 +412,8 @@ fn window_set_defers_floating_membership_on_incomplete_topology() {
             .resource::<crate::manager::WindowManager>()
             .windows_in_workspace(TEST_WORKSPACE_ID)
             .is_err(),
-        "incomplete topology must not start a membership scan"
+        "placing a float must not start a membership scan"
     );
-    harness
-        .world()
-        .run_system_once(crate::ecs::topology::gather_initial_topology)
-        .unwrap();
-    assert!(layout_snapshot(&mut harness).window(1).is_some());
 }
 
 #[test]

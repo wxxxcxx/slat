@@ -21,7 +21,7 @@ type BlockedWindows<'w, 's> = Query<
     's,
     (),
     Or<(
-        With<crate::ecs::NativeFullscreenMarker>,
+        With<crate::ecs::NativeFullscreen>,
         With<crate::ecs::WindowDefaultsPending>,
     )>,
 >;

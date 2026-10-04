@@ -688,12 +688,13 @@ the shared visible-Space predicate also gates follow completion.
 - **`PresentedWindowFrame`:** The current animation/effect output and sole normal commit input.
 - **`ObservedWindowFrame`:** The latest geometry successfully read back from macOS.
 - **`ColumnState` / `WidthIntent`:** Stable column identity and original width, with separate intent and structure revisions.
-- **`DeclaredSpace`:** The Space a tracked window is declared to belong to, with the membership last observed and a bounded repair history.
+- **`DeclaredSpace`:** The Space a tracked window is declared to belong to, the membership last observed (retained across a round whose read was unavailable, so the Bar does not flicker), and a bounded repair history.
 - **`SpaceMoveAttempt`:** The last membership attempt and how it ended. Diagnostic only.
 - **`FocusedMarker`:** Identifies the currently focused window.
 - **`ActiveWorkspaceMarker`**: Identifies the currently active workspace.
 - **`VisibleNativeSpaceMarker`**: Marks the native Space currently visible on each display.
-- **`NativeFullscreenMarker`**: Marks a window that is in macOS native fullscreen mode.
+- **`NativeFullscreen`**: A window-level fact: macOS has taken this window into a native fullscreen Space. It has left every `LayoutStrip`; the platform owns its Space and geometry. It is never inferred from a strip's shape.
+- **`FullscreenReturn`:** Marks the one admission that is a native-fullscreen exit, whose column width comes from the frame macOS restored.
 - **`Floating`:** Marks a tracked window that is outside the tiling layout but remains focusable and operable.
 - **`WindowVisibility`:** Records why a tracked window is temporarily unavailable (`Minimized` or `Hidden`) without changing whether it is tiled or floating.
 - **`RepositionMarker` / `ResizeMarker`**: Command requests. For windows they are consumed into layout state; for layout strips they continue to drive strip animation.

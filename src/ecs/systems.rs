@@ -35,8 +35,8 @@ use crate::ecs::window_frame::{
 use crate::ecs::workspace::{PendingSpaceDestruction, WindowSpaceReassignmentPending};
 use crate::ecs::{
     ActiveWorkspaceMarker, Bounds, DesiredWindowFrame, DockPosition, FlashMessage, Floating,
-    Initializing, LowPowerMode, MissionControlActive, ObservedWindowFrame, Position,
-    PresentedWindowFrame, ReadDisplayProperties, Scrolling, SendMessageTrigger,
+    Initializing, LowPowerMode, MissionControlActive, NativeFullscreen, ObservedWindowFrame,
+    Position, PresentedWindowFrame, ReadDisplayProperties, Scrolling, SendMessageTrigger,
     WindowFrameCommitSuspended, WindowFrameMotion, WindowProperties, WindowVisibility,
 };
 use crate::events::{Event, FocusSource, InputEvent};
@@ -353,10 +353,15 @@ pub(crate) fn advance_window_discovery(
 /// * `displays` - A query for all `Display` entities, including whether they have the `ActiveDisplayMarker`.
 /// * `window_manager` - The `WindowManager` resource for refreshing displays and getting active space information.
 /// * `commands` - Bevy commands used to publish the observed AX focus.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one startup projection pass: discovery, windows, topology, displays, strips, commands"
+)]
 #[instrument(level = Level::DEBUG, skip_all)]
 pub(crate) fn finish_setup(
     process_query: Query<Entity, With<ExistingMarker>>,
     windows: Windows,
+    topology: Res<super::topology::NativeTopology>,
     applications: Query<&Application>,
     discovery: Option<NonSend<WindowDiscovery>>,
     mut workspaces: Query<&mut LayoutStrip>,
@@ -380,6 +385,11 @@ pub(crate) fn finish_setup(
     );
 
     for mut strip in &mut workspaces {
+        // A native fullscreen Space owns its window's Space and geometry; the
+        // startup projection must not seed a layout column for it.
+        if topology.is_fullscreen(strip.id()) {
+            continue;
+        }
         debug!("space {}: before refresh {strip:?}", strip.id());
         let workspace_windows = window_manager
             .windows_in_workspace(strip.id())
@@ -1618,6 +1628,7 @@ pub(super) struct WindowFrameCommitCtx<'w, 's> {
     windows: PendingWindowFrames<'w, 's>,
     layout_strips:
         Query<'w, 's, (&'static LayoutStrip, &'static ChildOf), Without<PendingSpaceDestruction>>,
+    fullscreen: Query<'w, 's, (), With<NativeFullscreen>>,
     displays: Query<'w, 's, (&'static Display, Option<&'static DockPosition>)>,
     config: Res<'w, Config>,
     topology: ResMut<'w, super::topology::NativeTopology>,
@@ -1695,6 +1706,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
         participants,
         mut windows,
         layout_strips,
+        fullscreen,
         displays,
         config,
         mut topology,
@@ -1760,7 +1772,6 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                 })
                 && layout_strips.iter().any(|(strip, child)| {
                     strip.id() == request.target_space_id
-                        && !strip.is_fullscreen()
                         && displays
                             .get(child.parent())
                             .is_ok_and(|(display, _)| display.id() == request.display_id)
@@ -1833,9 +1844,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
         {
             continue;
         }
-        let native_fullscreen = layout_strips
-            .iter()
-            .any(|(strip, _)| strip.is_fullscreen() && strip.contains(entity));
+        let native_fullscreen = fullscreen.contains(entity);
         if native_fullscreen || window.try_is_full_screen().unwrap_or(true) {
             sync.finish_frame_attempt(entity, desired.0, false);
             commands

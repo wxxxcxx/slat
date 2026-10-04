@@ -18,17 +18,17 @@ use tracing::{Level, debug, instrument, warn};
 use super::{ActiveDisplayMarker, SpawnWindowTrigger};
 use crate::config::Config;
 use crate::ecs::focus::FocusCoordinator;
-use crate::ecs::layout::{LayoutStrip, WidthIntent};
+use crate::ecs::layout::LayoutStrip;
 use crate::ecs::native_space::{self, VisibleNativeSpaceMarker};
 use crate::ecs::params::{WindowCtx, Windows};
 use crate::ecs::reconcile::WindowUnavailable;
 use crate::ecs::topology::WindowMemberships;
 use crate::ecs::{
-    ActiveWorkspaceMarker, DockPosition, EnsureVisibleMarker, Floating, FullscreenDefaultsDeferred,
-    FullscreenReturnWidth, Initializing, NativeFullscreenMarker, PreviousTiledStrip,
-    RefreshWindowSizes, RepositionMarker, ReshuffleAroundMarker, ResizeMarker, SpawnCommandsExt,
-    VerifyWindowPosition, WindowDefaultsApplied, WindowDefaultsPending, WindowFrameMotion,
-    WindowVisibility,
+    ActiveWorkspaceMarker, Bounds, DesiredWindowFrame, DockPosition, EnsureVisibleMarker, Floating,
+    FullscreenDefaultsDeferred, FullscreenReturn, Initializing, NativeFullscreen,
+    ObservedWindowFrame, Position, PresentedWindowFrame, PreviousTiledStrip, RefreshWindowSizes,
+    RepositionMarker, ReshuffleAroundMarker, ResizeMarker, SpawnCommandsExt, VerifyWindowPosition,
+    WindowDefaultsApplied, WindowDefaultsPending, WindowFrameMotion, WindowVisibility,
 };
 use crate::errors::Result;
 use crate::events::Event;
@@ -81,9 +81,9 @@ impl Plugin for WorkspaceEventsPlugin {
             (
                 native_space::reconcile_native_spaces
                     .after(super::display::reconcile_displays)
-                    .before(reconcile_fullscreen_spaces)
+                    .before(reconcile_native_fullscreen)
                     .before(super::systems::finish_setup),
-                reconcile_fullscreen_spaces
+                reconcile_native_fullscreen
                     .after(super::reconcile::reconcile_windows)
                     .before(detect_moved_windows),
                 detect_moved_windows.run_if(not(resource_exists::<Initializing>)),
@@ -97,6 +97,10 @@ impl Plugin for WorkspaceEventsPlugin {
             (
                 reconcile_destroyed_workspace_membership,
                 native_space::reconcile_native_space_transactions,
+                // The fullscreen exit re-arms the ordinary admission transaction;
+                // it must run after this round's layout followed the facts and
+                // before the declaration reads the restored Space.
+                rehome_native_fullscreen_windows,
                 // Declared membership is reconciled after the layout has followed
                 // the facts, so a repair names the Space the window is actually
                 // in rather than one the transaction is about to leave.
@@ -115,11 +119,22 @@ type FullscreenWindows<'w, 's> = (
     Query<'w, 's, Entity, With<FullscreenDefaultsDeferred>>,
 );
 
+/// Records the one window-level fact for native fullscreen: enter.
+///
+/// A Space the system reports as native fullscreen owns exactly one tracked
+/// window. That window leaves every `LayoutStrip` and takes [`NativeFullscreen`];
+/// no temporary Space or strip is ever built for it. Exit is detected separately
+/// in the `Last` schedule ([`rehome_native_fullscreen_windows`]).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one reconciler pass over events, windows, strips and topology"
+)]
 #[instrument(level = Level::DEBUG, skip_all, fields(trigger))]
-pub(super) fn reconcile_fullscreen_spaces(
+pub(super) fn reconcile_native_fullscreen(
     mut messages: MessageReader<Event>,
     (windows, discovered, deferred): FullscreenWindows,
-    mut workspaces: Query<(&mut LayoutStrip, Entity, Has<NativeFullscreenMarker>)>,
+    mut workspaces: Query<&mut LayoutStrip>,
+    marked: Query<Entity, With<NativeFullscreen>>,
     topology: Res<super::topology::NativeTopology>,
     window_manager: Res<WindowManager>,
     mut commands: Commands,
@@ -134,10 +149,11 @@ pub(super) fn reconcile_fullscreen_spaces(
     *generation = topology.generation();
     let detached = deferred
         .iter()
-        .filter(|entity| !workspaces.iter().any(|(strip, ..)| strip.contains(*entity)))
+        .filter(|entity| !workspaces.iter().any(|strip| strip.contains(*entity)))
         .collect::<Vec<_>>();
     // Unknown capabilities can keep a startup fullscreen window outside every
-    // strip. Such a window has no source-strip destruction to resume its defaults.
+    // strip. Such a window has no exit transition to resume its defaults, so a
+    // windowed read that has already left the fullscreen Space ends the deferral.
     if !detached.is_empty()
         && let Ok(memberships) = topology.observe_memberships(&window_manager)
     {
@@ -154,13 +170,12 @@ pub(super) fn reconcile_fullscreen_spaces(
             }
         }
     }
-    let targets = workspaces
-        .iter()
-        .filter_map(|(strip, entity, marked)| {
-            (topology.is_fullscreen(strip.id()) && !marked).then_some((entity, strip.id()))
-        })
+    let fullscreen_spaces = topology
+        .known_displays()
+        .flat_map(|(_, spaces)| spaces.iter().copied())
+        .filter(|space| topology.is_fullscreen(*space))
         .collect::<Vec<_>>();
-    for (target, workspace_id) in targets {
+    for workspace_id in fullscreen_spaces {
         let Ok(members) = window_manager.windows_in_workspace(workspace_id) else {
             continue;
         };
@@ -168,74 +183,134 @@ pub(super) fn reconcile_fullscreen_spaces(
             .into_iter()
             .collect::<HashSet<_>>()
             .into_iter()
-            .filter_map(|id| windows.find_tiled(id).map(|(_, entity)| entity));
+            .filter_map(|id| windows.find_any(id).map(|(_, entity)| entity));
         let Some(window) = candidates.next() else {
             continue;
         };
         if candidates.next().is_some() {
-            warn!(
+            debug!(
                 workspace_id,
                 "fullscreen membership has multiple tracked windows; deferring migration"
             );
             continue;
         }
-        let source = workspaces.iter().find_map(|(strip, entity, _)| {
-            (entity != target)
-                .then(|| {
-                    strip
-                        .index_of(window)
-                        .ok()
-                        .map(|index| (entity, strip.id(), index))
-                })
-                .flatten()
-        });
-        // AX may first expose an inactive fullscreen window after startup.
-        // It needs a native strip even when there is no previous tiled slot.
-        if let Some((source, source_id, index)) = source {
-            if let Ok((mut strip, _, _)) = workspaces.get_mut(source) {
-                // The source column goes away with the window, so an explicitly
-                // set width has to travel on the window: ordinary re-admission
-                // on exit builds a fresh column, which would otherwise start at
-                // the default width. A column that never had an explicit intent
-                // is left alone, so the ordinary initial-width path still owns
-                // that decision.
-                if let Some(width) = strip
-                    .column_state(index)
-                    .map(|state| state.width)
-                    .filter(|width| !matches!(width, WidthIntent::InheritConfig))
-                    && let Ok(mut entity_commands) = commands.get_entity(window)
-                {
-                    entity_commands.try_insert(FullscreenReturnWidth(width));
-                }
+        // Removal is idempotent: another phase may seed a column for a marked
+        // window in the same frame (startup projection, a Space move), so the
+        // invariant is enforced whenever this runs, not only at entry.
+        for mut strip in &mut workspaces {
+            if strip.contains(window) {
                 strip.remove(window);
             }
-            commands.entity(target).insert(NativeFullscreenMarker {
-                layout_strip: source,
-                workspace_id: source_id,
-                index,
-            });
         }
-        if let Ok((mut strip, _, _)) = workspaces.get_mut(target)
-            && (!strip.is_fullscreen() || !strip.contains(window))
-        {
-            *strip = LayoutStrip::fullscreen(workspace_id, window);
+        if marked.contains(window) {
+            continue;
         }
-        commands.entity(window).remove::<(
-            RepositionMarker,
-            ResizeMarker,
-            WindowFrameMotion,
-            VerifyWindowPosition,
-        )>();
+        commands
+            .entity(window)
+            .try_insert(NativeFullscreen)
+            .try_remove::<(
+                RepositionMarker,
+                ResizeMarker,
+                WindowFrameMotion,
+                VerifyWindowPosition,
+            )>();
     }
 }
 
+/// Returns windows that left native fullscreen to ordinary admission.
+///
+/// The entity and its native lifetime are unchanged, so no birth or destruction
+/// is synthesized: only the admission transaction is re-armed. A mark is
+/// released once the window's Space is a non-fullscreen one, or — when the
+/// membership read cannot place it — once AX reads it as windowed again.
+///
+/// Adopting the restored frame here is what gives the exit animation its
+/// origin: the platform has already restored the windowed rectangle, this runs
+/// in `Last`, and the write that follows starts from the adopted value rather
+/// than the stale fullscreen frame. Ordinary admission then re-arms in the next
+/// `Update`.
+#[instrument(level = Level::DEBUG, skip_all)]
+fn rehome_native_fullscreen_windows(
+    windows: Query<&Window, Without<WindowUnavailable>>,
+    mut workspaces: Query<&mut LayoutStrip>,
+    marked: Query<Entity, With<NativeFullscreen>>,
+    mut frames: Query<(
+        &ObservedWindowFrame,
+        &mut Position,
+        &mut Bounds,
+        &mut DesiredWindowFrame,
+        &mut PresentedWindowFrame,
+    )>,
+    topology: Res<super::topology::NativeTopology>,
+    window_manager: Res<WindowManager>,
+    mut commands: Commands,
+) {
+    let marked = marked.iter().collect::<Vec<_>>();
+    if marked.is_empty() {
+        return;
+    }
+    let memberships = topology.observe_memberships(&window_manager).ok();
+    for entity in marked {
+        let Ok(window) = windows.get(entity) else {
+            continue;
+        };
+        let space = memberships
+            .as_ref()
+            .and_then(|members| members.unique_space(window.id()));
+        let exited = match space {
+            Some(space) => !topology.is_fullscreen(space),
+            None => matches!(window.try_is_full_screen(), Ok(false)),
+        };
+        if !exited {
+            continue;
+        }
+        for mut strip in &mut workspaces {
+            if strip.contains(entity) {
+                strip.remove(entity);
+            }
+        }
+        if let Ok((observed, mut position, mut bounds, mut desired, mut presented)) =
+            frames.get_mut(entity)
+        {
+            let frame = observed.0;
+            position.0 = frame.min;
+            bounds.0 = frame.size();
+            desired.0 = frame;
+            presented.0 = frame;
+        }
+        if let Ok(mut entity_commands) = commands.get_entity(entity) {
+            entity_commands
+                .try_insert((WindowDefaultsPending, FullscreenReturn))
+                .try_remove::<(
+                    NativeFullscreen,
+                    FullscreenDefaultsDeferred,
+                    WindowDefaultsApplied,
+                    PreviousTiledStrip,
+                    WindowSpaceReassignmentPending,
+                    RepositionMarker,
+                    ResizeMarker,
+                    WindowFrameMotion,
+                    VerifyWindowPosition,
+                    ReshuffleAroundMarker,
+                    EnsureVisibleMarker,
+                )>();
+        }
+        commands.reshuffle_around(entity);
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one move-detection pass over the activated Space, its windows and the fullscreen fact"
+)]
 #[instrument(level = Level::DEBUG, skip_all, fields(trigger))]
 fn detect_moved_windows(
     activated_workspace: Single<
         (Entity, Option<&native_space::NativeSpace>),
         Added<ActiveWorkspaceMarker>,
     >,
-    mut workspaces: Query<(&mut LayoutStrip, Entity, Has<NativeFullscreenMarker>)>,
+    mut workspaces: Query<(&mut LayoutStrip, Entity)>,
+    fullscreen: Query<(), With<NativeFullscreen>>,
     pending_windows: Query<(), With<WindowSpaceReassignmentPending>>,
     apps: Query<&mut Application>,
     window_manager: Res<WindowManager>,
@@ -258,7 +333,7 @@ fn detect_moved_windows(
 
     let strips = workspaces
         .iter()
-        .filter_map(|strip| (strip.0.id() == workspace_id).then_some(strip.0))
+        .filter_map(|(strip, _)| (strip.id() == workspace_id).then_some(strip))
         .collect::<Vec<_>>();
     let find_window = |window_id| {
         ctx.windows
@@ -312,21 +387,18 @@ fn detect_moved_windows(
     }
 
     for entity in moved_windows {
-        if workspaces
-            .iter()
-            .any(|(strip, _, fullscreen)| fullscreen && strip.contains(entity))
-        {
-            // Do not relocate fullscreen windows, this will happen
-            // during the destructino of their workspace.
+        if fullscreen.contains(entity) {
+            // A native fullscreen window left the layout; it returns through the
+            // fullscreen exit path, not as a Space move.
             continue;
         }
 
         debug!("Window {entity} moved to workspace {workspace_id}.");
         let moving_entities = workspaces
             .iter()
-            .find_map(|(strip, _, _)| strip.tab_group(entity))
+            .find_map(|(strip, _)| strip.tab_group(entity))
             .unwrap_or_else(|| vec![entity]);
-        for (mut strip, strip_entity, _) in &mut workspaces {
+        for (mut strip, strip_entity) in &mut workspaces {
             if strip_entity == activated_workspace {
                 strip.append_tab_group(&moving_entities);
             } else {
@@ -346,7 +418,6 @@ type InvalidatedWorkspaces<'w, 's> = Populated<
         Entity,
         Option<&'static ChildOf>,
         Option<&'static PendingSpaceDestruction>,
-        Option<&'static NativeFullscreenMarker>,
         Has<ActiveWorkspaceMarker>,
         Option<&'static native_space::DetachedSpace>,
     ),
@@ -395,18 +466,12 @@ pub(crate) fn freeze_window_for_space_reassignment(
 
 fn freeze_workspace_windows(
     strip: &LayoutStrip,
-    fullscreen: Option<&NativeFullscreenMarker>,
     detached_windows: &DetachedPreviousWindows,
     attached_windows: &HashSet<Entity>,
     commands: &mut Commands,
 ) {
     for window in strip.all_windows() {
-        let index = fullscreen
-            .filter(|_| strip.first().ok().and_then(|column| column.top()) == Some(window))
-            .map_or_else(
-                || strip.index_of(window).unwrap_or(strip.len()),
-                |marker| marker.index,
-            );
+        let index = strip.index_of(window).unwrap_or(strip.len());
         freeze_window_for_space_reassignment(window, index, commands);
     }
     for (window, previous, pending) in detached_windows {
@@ -459,7 +524,7 @@ fn invalidate_missing_workspaces(
         .flat_map(|(strip, ..)| strip.all_windows())
         .collect::<HashSet<_>>();
 
-    for (strip, entity, child, pending, fullscreen, active, detached) in &workspaces {
+    for (strip, entity, child, pending, active, detached) in &workspaces {
         let source_display_id = pending
             .map(|pending| pending.source_display_id)
             .or_else(|| detached.map(|detached| detached.source_display_id))
@@ -505,13 +570,7 @@ fn invalidate_missing_workspaces(
                         || pending.is_some_and(|pending| pending.explicit),
                 });
         }
-        freeze_workspace_windows(
-            strip,
-            fullscreen,
-            &detached_windows,
-            &attached_windows,
-            &mut commands,
-        );
+        freeze_workspace_windows(strip, &detached_windows, &attached_windows, &mut commands);
     }
 }
 
@@ -526,7 +585,6 @@ struct PendingWorkspaceSnapshot {
     workspace_id: WorkspaceId,
     source_display_id: u32,
     windows: Vec<Entity>,
-    fullscreen: Option<NativeFullscreenMarker>,
     was_active: bool,
     changed: bool,
 }
@@ -551,7 +609,6 @@ type DestructionWorkspaces<'w, 's> = Query<
     (
         &'static mut LayoutStrip,
         Entity,
-        Option<&'static NativeFullscreenMarker>,
         Option<Ref<'static, PendingSpaceDestruction>>,
         Has<ActiveWorkspaceMarker>,
         Has<VisibleNativeSpaceMarker>,
@@ -561,13 +618,12 @@ type DestructionWorkspaces<'w, 's> = Query<
 fn pending_workspace_snapshot(workspaces: &DestructionWorkspaces) -> Vec<PendingWorkspaceSnapshot> {
     workspaces
         .iter()
-        .filter_map(|(strip, entity, fullscreen, pending, _, _)| {
+        .filter_map(|(strip, entity, pending, _, _)| {
             pending.map(|pending| PendingWorkspaceSnapshot {
                 entity,
                 workspace_id: pending.workspace_id,
                 source_display_id: pending.source_display_id,
                 windows: strip.all_windows(),
-                fullscreen: fullscreen.cloned(),
                 was_active: pending.was_active,
                 changed: pending.is_changed(),
             })
@@ -583,7 +639,7 @@ fn live_space_snapshot(
 ) -> LiveSpaceSnapshot {
     let destroyed_spaces = workspaces
         .iter()
-        .filter_map(|(_, _, _, pending, _, _)| pending.map(|pending| pending.workspace_id))
+        .filter_map(|(_, _, pending, _, _)| pending.map(|pending| pending.workspace_id))
         .collect::<HashSet<_>>();
     let topology = observation.known_displays().collect::<Vec<_>>();
     let observed_display_ids = topology
@@ -601,7 +657,7 @@ fn live_space_snapshot(
         .collect::<HashSet<_>>();
     let mut candidates = workspaces
         .iter()
-        .filter_map(|(strip, entity, _, pending, active, visible)| {
+        .filter_map(|(strip, entity, pending, active, visible)| {
             (pending.is_none()
                 && !destroyed_spaces.contains(&strip.id())
                 && present_spaces.contains(&strip.id())
@@ -688,46 +744,7 @@ fn remove_windows_from_strips(entities: &[Entity], workspaces: &mut DestructionW
     }
 }
 
-/// Returns a window that left native fullscreen to ordinary new-window admission
-/// on its surviving Space.
-///
-/// The entity and its native lifetime are unchanged, so no birth or destruction
-/// is synthesized. Only the admission transaction is re-armed: re-running
-/// `apply_window_defaults` and `apply_window_positions` on the *existing* entity
-/// makes rules, frame readback and insertion ordinary again. The pre-fullscreen
-/// column width and stack placement are deliberately forgotten rather than
-/// restored, and the saved strip index is never reused — inserting there first
-/// would bypass ordinary placement.
-///
-/// Membership stays owned by the placement pipeline: if the destination is not
-/// a unique non-fullscreen Space yet, or a read is transiently unavailable, the
-/// entity simply stays pending and admission completes on a later observation.
-fn readmit_fullscreen_window(
-    source: &PendingWorkspaceSnapshot,
-    entity: Entity,
-    workspaces: &mut DestructionWorkspaces,
-    commands: &mut Commands,
-) -> bool {
-    if !workspaces
-        .get(source.entity)
-        .is_ok_and(|(strip, ..)| strip.contains(entity))
-    {
-        return false;
-    }
-    remove_windows_from_strips(&[entity], workspaces);
-    if let Ok(mut entity_commands) = commands.get_entity(entity) {
-        entity_commands
-            .try_insert(WindowDefaultsPending)
-            .try_remove::<(
-                WindowSpaceReassignmentPending,
-                FullscreenDefaultsDeferred,
-                WindowDefaultsApplied,
-                PreviousTiledStrip,
-            )>();
-    }
-    true
-}
-
+/// Moves the selected windows to `target`, rebuilding the extracted layout.
 fn move_layout_group(
     source: Entity,
     target: SurvivingWorkspace,
@@ -827,24 +844,10 @@ fn rehome_pending_workspace(
         }
     }
 
-    let fullscreen_window = source
-        .fullscreen
-        .as_ref()
-        .and_then(|_| source.windows.first());
-    for (workspace_id, mut entities) in tiled_by_target {
+    for (workspace_id, entities) in tiled_by_target {
         let Some(target) = target_workspace(snapshot, workspace_id) else {
             continue;
         };
-        if let Some(fullscreen_window) = fullscreen_window
-            && let Some(index) = entities
-                .iter()
-                .position(|entity| entity == fullscreen_window)
-        {
-            let entity = entities.remove(index);
-            if readmit_fullscreen_window(source, entity, workspaces, commands) {
-                finish_rehomed_windows(&[entity], commands);
-            }
-        }
         let moved = move_layout_group(source.entity, target, &entities, workspaces);
         finish_rehomed_windows(&moved, commands);
         if !moved.is_empty() {
@@ -869,7 +872,7 @@ fn rehome_detached_pending_windows(
     for (entity, window, floating, visibility, pending) in windows {
         let source = workspaces
             .iter()
-            .find_map(|(strip, source, _, retiring, _, _)| {
+            .find_map(|(strip, source, retiring, _, _)| {
                 strip
                     .contains(entity)
                     .then_some((source, retiring.is_some()))

@@ -2,7 +2,7 @@
 use super::admission::Admission;
 use super::{Action, Operation, ResizeAxis};
 use crate::config::Config;
-use crate::ecs::layout::{Column, LayoutStrip, WidthIntent};
+use crate::ecs::layout::{LayoutStrip, WidthIntent};
 use crate::ecs::params::Windows;
 use crate::ecs::{ActiveWorkspaceMarker, DockPosition};
 use crate::manager::Display;
@@ -164,7 +164,6 @@ pub(super) fn execute(
         let ids = proposed
             .columns()
             .enumerate()
-            .filter(|(_, column)| !matches!(column, Column::Fullscreen(_)))
             .filter_map(|(index, _)| proposed.column_state(index).map(|s| s.id))
             .collect::<Vec<_>>();
         ids.into_iter()

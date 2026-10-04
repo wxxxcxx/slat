@@ -7,7 +7,7 @@ use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::message::MessageReader;
-use bevy::ecs::query::{Has, Without};
+use bevy::ecs::query::{Has, With, Without};
 use bevy::ecs::resource::Resource;
 use bevy::ecs::system::{Commands, Query, Res, ResMut, SystemParam};
 use bevy::math::IRect;
@@ -21,10 +21,10 @@ use crate::ecs::window_frame::WindowFrameCorrection;
 use crate::ecs::window_geometry::WindowGeometrySettling;
 use crate::ecs::workspace::WindowSpaceReassignmentPending;
 use crate::ecs::{
-    Bounds, DesiredWindowFrame, Floating, Initializing, MissionControlActive, ObservedWindowFrame,
-    Position, PresentedWindowFrame, RepositionMarker, ResizeMarker, SendMessageTrigger,
-    SpawnWindowTrigger, WindowDefaultsPending, WindowFrameCommitSuspended, WindowFrameMotion,
-    WindowVisibility,
+    Bounds, DesiredWindowFrame, Floating, Initializing, MissionControlActive, NativeFullscreen,
+    ObservedWindowFrame, Position, PresentedWindowFrame, RepositionMarker, ResizeMarker,
+    SendMessageTrigger, SpawnWindowTrigger, WindowDefaultsPending, WindowFrameCommitSuspended,
+    WindowFrameMotion, WindowVisibility,
 };
 use crate::errors::Error;
 use crate::events::{Event, FocusSource, ReconcileScope};
@@ -917,6 +917,7 @@ pub(super) struct ReconcileState<'w, 's> {
     applications: Query<'w, 's, (Entity, &'static mut Application)>,
     windows: Query<'w, 's, ReconcileWindowData>,
     workspaces: Query<'w, 's, &'static mut LayoutStrip, Without<Window>>,
+    fullscreen: Query<'w, 's, Entity, With<NativeFullscreen>>,
     focus: ResMut<'w, FocusCoordinator>,
     mission_control: Res<'w, MissionControlActive>,
     admissions: ResMut<'w, super::handover::SurfaceAdmissions>,
@@ -1343,12 +1344,7 @@ impl ReconcileState<'_, '_> {
                     .then_some(row.0)
             })
             .collect::<HashSet<_>>();
-        let native_fullscreen_windows = self
-            .workspaces
-            .iter()
-            .filter(|strip| strip.is_fullscreen())
-            .flat_map(LayoutStrip::all_windows)
-            .collect::<HashSet<_>>();
+        let native_fullscreen_windows = self.fullscreen.iter().collect::<HashSet<_>>();
         // Notifications only invalidate the projection. Read the AX frame for
         // explicit signals and for every live window on the heartbeat.
         for (

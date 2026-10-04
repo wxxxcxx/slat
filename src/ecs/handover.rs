@@ -15,7 +15,7 @@ use super::topology::NativeTopology;
 use super::window_frame::WindowFrameCorrection;
 use super::workspace::WindowSpaceReassignmentPending;
 use super::{
-    DesiredWindowFrame, MissionControlActive, NativeFullscreenMarker, ObservedWindowFrame,
+    DesiredWindowFrame, MissionControlActive, NativeFullscreen, ObservedWindowFrame,
     RepositionMarker, ResizeMarker, SpawnWindowTrigger, WindowFrameCommitSuspended,
     WindowFrameMotion, WindowVisibility,
 };
@@ -313,7 +313,7 @@ fn blocked(world: &World, entity: Entity) -> bool {
             .get::<WindowSpaceReassignmentPending>(entity)
             .is_some()
         || world.get::<WindowVisibility>(entity).is_some()
-        || world.get::<NativeFullscreenMarker>(entity).is_some()
+        || world.get::<NativeFullscreen>(entity).is_some()
 }
 
 fn belongs_to(world: &mut World, entity: Entity, space: WorkspaceId) -> bool {

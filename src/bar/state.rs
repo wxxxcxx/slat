@@ -12,7 +12,7 @@ use crate::ecs::focus::FocusCoordinator;
 use crate::ecs::layout::{Column, LayoutStrip};
 use crate::ecs::reconcile::WindowUnavailable;
 use crate::ecs::state::QueryStateParams;
-use crate::ecs::{Floating, FocusedMarker, WindowVisibility};
+use crate::ecs::{Floating, FocusedMarker, NativeFullscreen, WindowVisibility};
 use crate::manager::{Application, Window};
 
 // Presentation must retain tracked identity even while AX operations are suspended.
@@ -28,6 +28,7 @@ type BarWindows<'w, 's> = Query<
         Has<FocusedMarker>,
         Option<&'static WindowUnavailable>,
         Has<WindowVisibility>,
+        Has<NativeFullscreen>,
     ),
 >;
 
@@ -50,12 +51,8 @@ impl BarStateParams<'_, '_> {
         let memberships = self.state.space_memberships();
         let floating_by_window = self.state.floating_windows();
         let mut snapshot = BarSnapshot::from_state(
-            &self
-                .state
-                .query_state(&floating_by_window, memberships.scan())?,
-            &self
-                .state
-                .window_set(&floating_by_window, memberships.scan()),
+            &self.state.query_state(&floating_by_window)?,
+            &self.state.window_set(&floating_by_window),
         );
         let strips = self
             .strips
@@ -65,7 +62,9 @@ impl BarStateParams<'_, '_> {
         let floating = self
             .windows
             .iter()
-            .filter_map(|(_, entity, _, floating, _, _, _)| floating.then_some(entity))
+            .filter_map(|(_, entity, _, floating, _, _, _, fullscreen)| {
+                (floating || fullscreen).then_some(entity)
+            })
             .collect::<Vec<_>>();
         for display in &mut snapshot.displays {
             for space in &mut display.spaces {
@@ -109,7 +108,7 @@ impl BarStateParams<'_, '_> {
                     .filter(|entity| {
                         self.windows
                             .get(*entity)
-                            .is_ok_and(|(_, _, _, floating, _, _, _)| !floating)
+                            .is_ok_and(|(_, _, _, floating, _, _, _, _)| !floating)
                     })
                     .filter_map(|entity| {
                         self.window_record(entity, space.visible, &known, selected)
@@ -130,7 +129,6 @@ impl BarStateParams<'_, '_> {
                         Column::Single(_) => ColumnKind::Single,
                         Column::Stack(_) => ColumnKind::Stack,
                         Column::Tabs(_) => ColumnKind::Tabs,
-                        Column::Fullscreen(_) => ColumnKind::Fullscreen,
                     },
                     selected,
                     windows,
@@ -163,12 +161,12 @@ impl BarStateParams<'_, '_> {
         known: &HashMap<i32, BarWindow>,
         selected: Option<Entity>,
     ) -> Option<BarWindow> {
-        let (window, _, parent, _, _, unavailable, hidden) = self.windows.get(entity).ok()?;
+        let (window, _, parent, _, _, unavailable, hidden, _) = self.windows.get(entity).ok()?;
         if unavailable.is_some()
             && self
                 .windows
                 .iter()
-                .any(|(other, _, _, _, _, unavailable, _)| {
+                .any(|(other, _, _, _, _, unavailable, _, _)| {
                     other.id() == window.id() && unavailable.is_none()
                 })
         {

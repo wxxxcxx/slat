@@ -12,11 +12,11 @@ use crate::config::Config;
 use crate::ecs::layout::{Column, LayoutStrip, StackItem};
 use crate::ecs::native_space::{NativeSpace, SpaceControl, VisibleNativeSpaceMarker};
 use crate::ecs::params::Windows;
-use crate::ecs::topology::{SpaceMemberships, WindowMemberships};
+use crate::ecs::topology::SpaceMemberships;
 use crate::ecs::{ActiveDisplayMarker, ActiveWorkspaceMarker};
 use crate::manager::{Application, Display, WindowManager};
 use crate::platform::{WinID, WorkspaceId};
-use spool_shared_types::windowset::{ColumnKind, ColumnSet, StackItemSet, WindowRec, WindowSet};
+use spool_shared_types::windowset::{ColumnSet, StackItemSet, WindowRec, WindowSet};
 
 pub use spool_shared_types::state::{
     ActiveState as SpoolActiveState, DisplayState as SpoolDisplayState, Frame,
@@ -61,6 +61,7 @@ pub struct QueryStateParams<'w, 's> {
     displays: Query<'w, 's, (&'static Display, Entity, Has<ActiveDisplayMarker>)>,
     windows: Windows<'w, 's>,
     apps: Query<'w, 's, &'static Application>,
+    declared: Query<'w, 's, &'static crate::ecs::native_space::DeclaredSpace>,
     window_manager: Res<'w, WindowManager>,
     topology: Res<'w, super::topology::NativeTopology>,
     layout_session: Res<'w, super::layout_snapshot::LayoutSession>,
@@ -82,80 +83,61 @@ impl QueryStateParams<'_, '_> {
             })
     }
 
-    /// One membership scan, shared by every read model built from this world.
-    ///
-    /// A caller that needs more than one model — the Bar builds both — takes
-    /// this once and hands it down; `None` means the scan failed, and a failed
-    /// scan publishes no destination at all rather than a partial map.
-    pub(crate) fn memberships(&self) -> Option<WindowMemberships> {
-        self.topology.observe_memberships(&self.window_manager).ok()
-    }
-
     /// Membership answers for one epoch, asked a Space at a time.
     ///
-    /// Use this instead of [`Self::memberships`] when the caller also answers
-    /// per-Space questions: it takes the scan once and reads a Space on its own
-    /// when the scan could not cover it, rather than publishing nothing for
-    /// every Space.
+    /// Use this when the caller also answers per-Space questions: it takes the
+    /// scan once and reads a Space on its own when the scan could not cover it,
+    /// rather than publishing nothing for every Space.
     pub(crate) fn space_memberships(&self) -> SpaceMemberships<'_> {
         self.topology.space_memberships(&self.window_manager)
     }
 
     /// Tracked floating windows by native window id.
+    ///
+    /// A native fullscreen window is included: it has left the tiling layout, so
+    /// the Bar and the window set place it the same way they place a float.
     pub(crate) fn floating_windows(&self) -> HashMap<WinID, Entity> {
         self.windows
             .iter()
             .filter_map(|(window, entity)| {
-                self.windows
+                (self
+                    .windows
                     .get_tracked(entity)
                     .is_some_and(|(_, _, state)| state.is_floating())
-                    .then_some((window.id(), entity))
+                    || self.windows.is_native_fullscreen(entity))
+                .then_some((window.id(), entity))
             })
             .collect()
     }
 
-    /// The membership scan a read model needs, taken only when a float exists
-    /// to place: nothing else in either model depends on Space membership.
-    ///
-    /// A caller that builds more than one model — the Bar builds both — takes
-    /// [`Self::memberships`] once instead and hands the same scan to each.
-    pub(crate) fn floating_memberships(
-        &self,
-        floating: &HashMap<WinID, Entity>,
-    ) -> Option<WindowMemberships> {
-        if floating.is_empty() {
-            return None;
-        }
-        self.memberships()
-    }
-
-    /// Both public read models use one complete membership scan per extraction.
-    ///
-    /// `memberships` is that scan; `None` means no scan was needed or it
-    /// failed, and either way no float gets a destination from it.
+    /// Each float's Space comes from its retained declaration, so a failing
+    /// native membership scan never moves a window the Bar is already drawing.
+    /// The order within a Space is the tracked-window order, which is stable
+    /// frame to frame; it is not the native list's order, because reading that
+    /// list is exactly the scan this path must not depend on.
     fn floating_by_space(
         &self,
         floating: &HashMap<WinID, Entity>,
-        memberships: Option<&WindowMemberships>,
     ) -> HashMap<WorkspaceId, Vec<Entity>> {
+        let mut by_space: HashMap<WorkspaceId, Vec<Entity>> = HashMap::new();
         if floating.is_empty() {
-            return HashMap::new();
+            return by_space;
         }
-        let Some(memberships) = memberships else {
-            return HashMap::new();
-        };
-        self.workspaces
-            .iter()
-            .map(|(_, strip, _, _, _)| {
-                (
-                    strip.id(),
-                    memberships
-                        .windows_in_space(strip.id())
-                        .filter_map(|id| floating.get(&id).copied())
-                        .collect(),
-                )
-            })
-            .collect()
+        for (window, entity) in self.windows.iter() {
+            if !floating.contains_key(&window.id()) {
+                continue;
+            }
+            let Some(space) = self
+                .declared
+                .get(entity)
+                .ok()
+                .and_then(|declared| declared.observed)
+            else {
+                continue;
+            };
+            by_space.entry(space).or_default().push(entity);
+        }
+        by_space
     }
 }
 
@@ -166,22 +148,16 @@ impl QueryStateParams<'_, '_> {
 impl QueryStateParams<'_, '_> {
     pub fn extract_window_set(&self) -> WindowSet {
         let floating = self.floating_windows();
-        let memberships = self.floating_memberships(&floating);
-        self.window_set(&floating, memberships.as_ref())
+        self.window_set(&floating)
     }
 
-    /// The same read model from a float set and membership scan the caller
-    /// already took.
-    pub(crate) fn window_set(
-        &self,
-        floating: &HashMap<WinID, Entity>,
-        memberships: Option<&WindowMemberships>,
-    ) -> WindowSet {
+    /// The same read model from a float set the caller already took.
+    pub(crate) fn window_set(&self, floating: &HashMap<WinID, Entity>) -> WindowSet {
         use spool_shared_types::windowset::{DisplaySet, WorkspaceSet};
 
         let focused_entity = self.windows.focused().map(|(_, entity)| entity);
         let sliver_width = self.config.sliver_width();
-        let floating_by_space = self.floating_by_space(floating, memberships);
+        let floating_by_space = self.floating_by_space(floating);
 
         // Group the workspace strips by the display entity that owns them, so
         // each display can be built with its own workspaces in one pass.
@@ -276,11 +252,9 @@ impl QueryStateParams<'_, '_> {
             StackItemSet::from_windows(tiled)
         };
         let items = match column {
-            Column::Single(entity) | Column::Fullscreen(entity) => {
-                project_item(std::slice::from_ref(entity))
-                    .into_iter()
-                    .collect()
-            }
+            Column::Single(entity) => project_item(std::slice::from_ref(entity))
+                .into_iter()
+                .collect(),
             Column::Tabs(members) => project_item(members).into_iter().collect(),
             Column::Stack(items) => items
                 .iter()
@@ -291,9 +265,6 @@ impl QueryStateParams<'_, '_> {
                 .collect(),
         };
         let mut projected = ColumnSet::from_items(items, width_ratio)?;
-        if matches!(column, Column::Fullscreen(_)) {
-            projected.kind = ColumnKind::Fullscreen;
-        }
         let selected = column
             .top()
             .and_then(|top| self.windows.get(top).map(|window| window.id()))
@@ -371,12 +342,10 @@ impl QueryStateParams<'_, '_> {
     )]
     pub fn extract(&self) -> crate::errors::Result<SpoolQueryState> {
         let floating = self.floating_windows();
-        let memberships = self.floating_memberships(&floating);
-        self.query_state(&floating, memberships.as_ref())
+        self.query_state(&floating)
     }
 
-    /// The same read model from a float set and membership scan the caller
-    /// already took.
+    /// The same read model from a float set the caller already took.
     #[allow(clippy::too_many_lines)]
     #[allow(
         clippy::unnecessary_wraps,
@@ -385,7 +354,6 @@ impl QueryStateParams<'_, '_> {
     pub(crate) fn query_state(
         &self,
         floating_by_window: &HashMap<WinID, Entity>,
-        memberships: Option<&WindowMemberships>,
     ) -> crate::errors::Result<SpoolQueryState> {
         let Self {
             workspaces,
@@ -397,7 +365,7 @@ impl QueryStateParams<'_, '_> {
         } = self;
         let focused_entity = windows.focused().map(|(_, entity)| entity);
         let sliver_width = config.sliver_width();
-        let floating = self.floating_by_space(floating_by_window, memberships);
+        let floating = self.floating_by_space(floating_by_window);
 
         let active_display = displays
             .iter()

@@ -89,12 +89,6 @@ fn writable_window_column(
     admission.writable_column(&strip, entity)
 }
 
-fn fullscreen_column(In(entity): In<Entity>, windows: Windows) -> Result<(), Rejection> {
-    let strip = LayoutStrip::fullscreen(TEST_WORKSPACE_ID, entity);
-    Admission::eligible_column_in(&windows, &strip, 0)?;
-    Admission::tiled_column(&strip, entity)
-}
-
 fn require_topology(mut admission: Admission) -> Result<(), Rejection> {
     admission.require_topology()
 }
@@ -200,17 +194,6 @@ fn column_beyond_end_is_out_of_range() {
         .run_system_once_with(column_index, (TEST_WORKSPACE_ID, 99))
         .unwrap();
     assert_eq!(result, Err(Rejection::ColumnOutOfRange));
-}
-
-#[test]
-fn fullscreen_column_is_ineligible() {
-    let mut harness = harness();
-    let entity = find_window_entity(0, harness.world());
-    let result = harness
-        .world()
-        .run_system_once_with(fullscreen_column, entity)
-        .unwrap();
-    assert_eq!(result, Err(Rejection::IneligibleLayoutEntry));
 }
 
 #[test]

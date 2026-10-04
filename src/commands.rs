@@ -29,7 +29,7 @@ use crate::ecs::params::{ActiveDisplay, Windows};
 use crate::ecs::window_frame::{checked_frame_size, checked_window_frame};
 use crate::ecs::{
     ActiveDisplayMarker, ActiveWorkspaceMarker, Floating, FocusedMarker, FullWidthMarker,
-    NativeFullscreenMarker, RaiseWindow, SendMessageTrigger, SpawnCommandsExt,
+    NativeFullscreen, RaiseWindow, SendMessageTrigger, SpawnCommandsExt,
 };
 use crate::events::{Event, ReconcileScope};
 use crate::manager::{Application, Display, Origin, Size, Window, WindowManager, origin_from};
@@ -243,7 +243,7 @@ fn get_window_in_direction(
         Direction::Nth(index) => strip.get(*index).ok().and_then(|column| column.top()),
 
         Direction::North => match strip.get(index).ok()? {
-            Column::Single(_) | Column::Tabs(_) | Column::Fullscreen(_) => None,
+            Column::Single(_) | Column::Tabs(_) => None,
             Column::Stack(stack) => stack
                 .iter()
                 .enumerate()
@@ -253,7 +253,7 @@ fn get_window_in_direction(
         },
 
         Direction::South => match strip.get(index).ok()? {
-            Column::Single(_) | Column::Tabs(_) | Column::Fullscreen(_) => None,
+            Column::Single(_) | Column::Tabs(_) => None,
             Column::Stack(stack) => stack
                 .iter()
                 .enumerate()
@@ -418,46 +418,6 @@ fn focus_by_step(
     }
 }
 
-fn focus_from_native_fullscreen(
-    direction: Option<&Direction>,
-    windows: &Windows,
-    active_display: &ActiveDisplay,
-    workspaces: &Query<(&LayoutStrip, Entity, Option<&NativeFullscreenMarker>)>,
-    commands: &mut Commands,
-) -> bool {
-    let Some(NativeFullscreenMarker {
-        layout_strip,
-        workspace_id,
-        index: _,
-    }) = active_display.fullscreen()
-    else {
-        return false;
-    };
-    if !matches!(direction, Some(Direction::West)) {
-        return false;
-    }
-
-    let strip = workspaces
-        .iter()
-        .find_map(|(strip, entity, _)| (entity == *layout_strip).then_some(strip))
-        .or_else(|| {
-            workspaces
-                .iter()
-                .find_map(|(strip, _, _)| (strip.id() == *workspace_id).then_some(strip))
-        });
-    if let Some(entity) = strip.and_then(|strip| {
-        windows
-            .navigable_strip(strip)
-            .last()
-            .ok()
-            .and_then(|col| col.top())
-    }) {
-        debug!("fullscreen: swap raising {entity}");
-        commands.focus_entity(entity, true);
-    }
-    true
-}
-
 fn entry_focus_target(direction: &Direction, strip: &LayoutStrip) -> Option<Entity> {
     match direction {
         Direction::East | Direction::First => strip.first().ok().and_then(|column| column.top()),
@@ -505,7 +465,7 @@ fn log_focus_navigation(
 fn command_move_focus(
     In(operation): In<Operation>,
     windows: Windows,
-    workspaces: Query<(&LayoutStrip, Entity, Option<&NativeFullscreenMarker>)>,
+    fullscreen: Query<Entity, With<NativeFullscreen>>,
     active_display: ActiveDisplay,
     window_manager: Res<WindowManager>,
     focus: Res<FocusCoordinator>,
@@ -529,17 +489,6 @@ fn command_move_focus(
             .ok_or_else(|| crate::errors::Error::rejected("column_out_of_range"))?;
         commands.focus_entity(target, true);
         commands.ensure_visible(target);
-        return Ok(());
-    }
-
-    // On a fullscreen space, west returns to the last column in the workspace.
-    if focus_from_native_fullscreen(
-        direction,
-        &windows,
-        &active_display,
-        &workspaces,
-        &mut commands,
-    ) {
         return Ok(());
     }
 
@@ -603,22 +552,13 @@ fn command_move_focus(
     // appropriate side so subsequent presses behave normally.
     let candidate = if active_strip.contains(focused_entity) {
         get_window_in_direction(direction, focused_entity, active_strip).or_else(|| {
-            // At the right edge going East, enter the fullscreen workspaces.
+            // At the right edge going East, enter the native fullscreen Space.
             (matches!(direction, Direction::East)
                 && active_strip.right_neighbour(focused_entity).is_none())
             .then(|| {
-                workspaces
+                fullscreen
                     .iter()
-                    .find(|(strip, _, fullscreen)| {
-                        fullscreen.is_some() && strip.id() != active_strip.id()
-                    })
-                    .and_then(|(strip, _, _)| {
-                        windows
-                            .navigable_strip(strip)
-                            .get(0)
-                            .ok()
-                            .and_then(|col| col.top())
-                    })
+                    .find(|entity| !active_strip.contains(*entity))
             })
             .flatten()
         })
@@ -1274,37 +1214,6 @@ mod tests {
     }
 
     #[test]
-    fn geometry_commands_ignore_native_fullscreen_columns() {
-        use crate::ecs::{RepositionMarker, ResizeMarker};
-        use crate::tests::{TestHarness, find_window_entity};
-        for operation in [
-            Operation::SetWidth(0.75),
-            Operation::Maximize,
-            Operation::Snap,
-        ] {
-            let mut harness = TestHarness::new().with_windows(1);
-            harness.pump_frames(5);
-            let entity = find_window_entity(0, harness.world());
-            let world = harness.world();
-            *world
-                .query::<&mut LayoutStrip>()
-                .single_mut(world)
-                .unwrap()
-                .get_column_mut(0)
-                .unwrap() = Column::Fullscreen(entity);
-            world.entity_mut(entity).insert(FullWidthMarker {
-                width_ratio: 0.5,
-                floating_frame: None,
-            });
-            world.write_message(Event::action_requested(Action::Window(operation)));
-            world.run_system_once(dispatch_actions).unwrap();
-            assert!(world.get::<FullWidthMarker>(entity).is_some());
-            assert_eq!(world.query::<&ResizeMarker>().iter(world).count(), 0);
-            assert_eq!(world.query::<&RepositionMarker>().iter(world).count(), 0);
-        }
-    }
-
-    #[test]
     fn floating_resize_height_accumulates_on_pending_dimensions() {
         use crate::tests::find_window_entity;
         let mut harness =
@@ -1482,84 +1391,71 @@ mod tests {
     fn rejected_stack_commands_preserve_restore_state_and_do_not_reshuffle() {
         use crate::tests::{TestHarness, find_window_entity};
 
-        for (focused, fullscreen) in [(0, None), (1, Some(0)), (1, Some(1))] {
-            let mut harness = TestHarness::new()
-                .with_windows(3)
-                .with_focused_window(focused);
-            harness.pump_frames(5);
-            let entity = find_window_entity(focused, harness.world());
-            if let Some(index) = fullscreen {
-                let world = harness.world();
-                let mut strip = world.query::<&mut LayoutStrip>().single_mut(world).unwrap();
-                let member = strip.get(index).unwrap().top().unwrap();
-                *strip.get_column_mut(index).unwrap() = Column::Fullscreen(member);
-            }
-            harness.world().entity_mut(entity).insert(FullWidthMarker {
-                width_ratio: 0.5,
-                floating_frame: None,
-            });
-            let before = {
-                let world = harness.world();
-                world
-                    .query::<&LayoutStrip>()
-                    .single(world)
-                    .unwrap()
-                    .columns()
-                    .map(|column| {
-                        (
-                            std::mem::discriminant(column),
-                            column.window_iter().collect::<Vec<_>>(),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            };
-            let strip_entity = {
-                let world = harness.world();
-                world
-                    .query_filtered::<Entity, With<LayoutStrip>>()
-                    .single(world)
-                    .unwrap()
-            };
-            harness.world().clear_trackers();
+        let mut harness = TestHarness::new().with_windows(3).with_focused_window(0);
+        harness.pump_frames(5);
+        let entity = find_window_entity(0, harness.world());
+        harness.world().entity_mut(entity).insert(FullWidthMarker {
+            width_ratio: 0.5,
+            floating_frame: None,
+        });
+        let before = {
+            let world = harness.world();
+            world
+                .query::<&LayoutStrip>()
+                .single(world)
+                .unwrap()
+                .columns()
+                .map(|column| {
+                    (
+                        std::mem::discriminant(column),
+                        column.window_iter().collect::<Vec<_>>(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let strip_entity = {
+            let world = harness.world();
+            world
+                .query_filtered::<Entity, With<LayoutStrip>>()
+                .single(world)
+                .unwrap()
+        };
+        harness.world().clear_trackers();
+        harness
+            .world()
+            .write_message(Event::action_requested(Action::Window(
+                Operation::ToggleStack,
+            )));
+        harness.world().run_system_once(dispatch_actions).unwrap();
+        assert!(harness.world().get::<FullWidthMarker>(entity).is_some());
+        assert!(
             harness
                 .world()
-                .write_message(Event::action_requested(Action::Window(
-                    Operation::ToggleStack,
-                )));
-            harness.world().run_system_once(dispatch_actions).unwrap();
-            assert!(
-                harness.world().get::<FullWidthMarker>(entity).is_some(),
-                "focused={focused}, fullscreen={fullscreen:?}"
-            );
-            assert!(
-                harness
-                    .world()
-                    .get::<crate::ecs::ReshuffleAroundMarker>(entity)
-                    .is_none()
-            );
-            assert!(
-                !harness
-                    .world()
-                    .entity(strip_entity)
-                    .get_ref::<LayoutStrip>()
-                    .unwrap()
-                    .is_changed()
-            );
-            let world = harness.world();
-            assert_eq!(
-                world
-                    .query::<&LayoutStrip>()
-                    .single(world)
-                    .unwrap()
-                    .columns()
-                    .map(|column| (
-                        std::mem::discriminant(column),
-                        column.window_iter().collect::<Vec<_>>()
-                    ))
-                    .collect::<Vec<_>>(),
-                before
-            );
-        }
+                .get::<crate::ecs::ReshuffleAroundMarker>(entity)
+                .is_none()
+        );
+        assert!(
+            !harness
+                .world()
+                .entity(strip_entity)
+                .get_ref::<LayoutStrip>()
+                .unwrap()
+                .is_changed()
+        );
+        let world = harness.world();
+        assert_eq!(
+            world
+                .query::<&LayoutStrip>()
+                .single(world)
+                .unwrap()
+                .columns()
+                .map(|column| (
+                    std::mem::discriminant(column),
+                    column.window_iter().collect::<Vec<_>>()
+                ))
+                .collect::<Vec<_>>(),
+            before
+        );
     }
 
     #[test]

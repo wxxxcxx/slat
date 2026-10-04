@@ -64,6 +64,10 @@ independently moved. New native window discovery does not create these groups.
 **Window Visibility**:
 Whether a tracked window is visible, minimized, or hidden. Visibility is independent of whether the window is tiled or floating.
 
+**Native Fullscreen**:
+A window-level fact: macOS has taken the window into a fullscreen Space. The window has left every Layout Strip, and the platform owns its Space and geometry. Distinct from a Native Space whose kind is fullscreen: the fact names the window, never a strip's shape. Returning is one transition back through ordinary admission, and the column width it returns with is the width of the frame macOS restored.
+_Avoid_: fullscreen strip, temporary Space, NativeFullscreenMarker
+
 **Action Intake**:
 The path by which a requested action reaches a running Spool instance: a checked control request that is owed a receipt, a fire-and-forget request, a keybinding, or a script. Intakes differ in acknowledgement, not in whether the action must be admitted.
 _Avoid_: Action source, Entry point

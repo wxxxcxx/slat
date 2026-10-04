@@ -37,40 +37,33 @@ Blocked by: none
 1. **渲染的唤醒条件**原来靠"条带形状/位置变化"。把窗口移出条带后要显式唤醒。
 2. **列宽不能用在通用重入列路径上**。放上去会盖掉规则里的宽度（实测：期望"原生归属显示器的一半"1000，被盖成框宽 400）。**只对"退出全屏"这一种回来生效**——用一个小标记（`FullscreenReturn`，不带值）标这一次转移。
 3. **退出动画有帧边界契约**。测试 `fullscreen_exit_motion_is_derived_from_restored_state_not_a_snap` 要求：系统还原的矩形必须在"发生第一次写入的那一帧之前"就被采纳，否则起点会读成上一帧的旧画面（实测 `0,20..400,768`，应为 `900,600..1400,1000`）。也就是"回来"要占**两帧**：先采纳、再入列（旧路径靠延迟重新接纳顺带拿到了这一帧）。
-4. **空间销毁路径里的全屏分支不只是"返回"**。删掉它之后，**与全屏无关的**若干重新安置测试（`destroyed_space_waits_for_unique_membership` 等 8+ 个）在 `9b8875a` 上是绿的、改后变红。这条分支承担的作用尚未查清 —— **下次动手前必须先查明它**，这是本票的第一个任务。
+4. **空间销毁路径里的全屏分支的作用已查明**（2026-10-04，基线 `9b8875a`；每条都跑了完整 `cargo test -p spool`，共 1385 条）：它**只做"返回"这一件事**，承重的是 `NativeFullscreenMarker` 这道**门**，不是分支体。
+   - H1（销毁类查询里两个相邻 bool 写反）：**否**。只把 `Has<ActiveWorkspaceMarker>` 与 `Has<VisibleNativeSpaceMarker>` 对调 → 1385 全绿；删掉 `Option<&NativeFullscreenMarker>` 字段后再对调 → 也只红 2 条全屏测试。
+   - H2（`readmit_fullscreen_window` 移除 `PreviousTiledStrip`）：**否**。删掉该移除 → 1385 全绿。
+   - H3（`entities.remove(index)` 影响**别的**窗口的分组）：**否**。它只把已识别的那个窗口从桶里摘出，其他窗口的分组不受影响。
+   - `freeze_workspace_windows` 里用 marker 取源索引那段：**否**。改成一律用条带索引 → 1385 全绿。
+   - H4（`FullscreenReturn` 残留）：**无法复现**——该标记在本仓不存在，属尝试中新加的代码。
+   - **整条分支停用**（`PendingWorkspaceSnapshot.fullscreen` 恒 `None`）：只红 2 条，且都是全屏返回本身——`fullscreen_exit_keeps_the_custom_column_width`、`fullscreen_membership_failure_retries_without_losing_the_source_index`。⇒ 对全屏以外的测试，这条分支**不产生任何可观测影响**。
+   - **把门去掉**（`source.windows.first()` 无条件当全屏返回者）才会红，且红的正是与全屏无关的重新安置测试：`destroyed_space_tombstone_waits_for_source_display_topology_after_transient_omission`、`destroyed_user_space_rehomes_every_window_from_live_membership`、`repeated_space_destruction_preserves_pending_active_state`、`startup_fullscreen_exit_is_order_independent_when_space_events_share_a_frame`、`startup_fullscreen_exit_waits_for_live_space_membership_before_destroying_strip`、`unavailable_before_space_destroy_waits_in_source_then_rehomes`（6 条）。机制：分支体会把被销毁 Space 的**第一个窗口**从 `tiled_by_target` 桶里摘出，改走 `WindowDefaultsPending` 的新窗口接纳，而不是随 `move_layout_group` 一起挪走，那个窗口于是落不进目标条带。
+   - **结论**：上一轮那 8 条的成因不是分支自身逻辑，而是**替换检测门时门失效**。用"窗口级事实"替代条带形状时，该事实必须对普通窗口判为**非全屏**；分支体本身除"返回"外无需额外保留任何行为。
 
-## 计划
+## 计划（已实施）
 
-1. **先查清耦合 4**：那条分支除了"返回全屏窗口"还在做什么。做法是**按改动分块二分**，而不是通读代码。
-
-   **要读的位置**（全在 `src/ecs/workspace.rs`）：
-   - `rehome_pending_workspace`：`let fullscreen_window = source.fullscreen.as_ref().and_then(|_| source.windows.first());` 以及它下面 `entities.remove(index)` 的那一段；
-   - `readmit_fullscreen_window`：它做的四件事（清标记、`WindowDefaultsPending`、**移除 `PreviousTiledStrip`**、从条带里摘掉）；
-   - `pending_workspace_snapshot`：`windows: strip.all_windows()`；
-   - `tiled_by_target` 的构造方式。
-
-   **按这个顺序排除**（从最便宜、最可疑开始）：
-   - **H1（先查）**：删掉销毁类查询里的 `Option<&NativeFullscreenMarker>` 字段后，**元组的元素顺序**是否错位。解构里 `Has<ActiveWorkspaceMarker>` 与 `Has<VisibleNativeSpaceMarker>` **都是 bool**，写反了照样编译通过。修法是只应用这一处改动，跑那 8 个测试，红则说明错位或另有依赖。
-   - **H2**：`readmit_fullscreen_window` 里的 `try_remove::<PreviousTiledStrip>()` 是否被别处依赖（歧义成员关系那几条测试都涉及它）。
-   - **H3**：`entities.remove(index)` 从组里摘掉全屏窗口这一步，是否借着"全屏窗口本来就在被销毁 Space 的 `all_windows()` 里"影响了**别的**窗口的重新安置分组。
-   - **H4**：`rejoin_restored_windows` + `FullscreenReturn` 是否会**残留**（未被重入列消费时每帧重触发）。这条最容易验证：跑那 8 个测试时断言没有窗口带着 `FullscreenReturn`。
-
-   查清后把结论写回本票，再往下做第 2 步。
-2. 窗口级的"我在原生全屏中"事实（替代从条带形状反推）；把 8 处形状判断换成它或系统拓扑。
-3. 不再造临时 Space：进入 = 从条带摘掉 + 打标记。
-4. 退出 = 采纳系统还原的矩形（第 N 帧）→ 清标记 + 重入列（第 N+1 帧）；宽度只在这一路径取框宽。
-5. 顶栏：`floating_windows` 把全屏窗口纳入，`floating_by_space` 改用 `DeclaredSpace.observed` 归位（不再依赖可能失败的扫描）。
-6. 焦点：删掉 `focus_from_native_fullscreen`，全屏时直接不响应。
-7. 删掉 `FullscreenReturnWidth`；`Column::Fullscreen` 这个变体连同各分支一起删（读模型的 `ColumnKind::Fullscreen` 保留，属对外 wire）。
+1. ~~**先查清耦合 4**~~ ✅ 已查清，见上方耦合 4：分支只做"返回"，承重的是 `NativeFullscreenMarker` 门；H1/H2/H3 与 freeze 源索引均无瓜葛，H4 不可复现。实现时替代门必须对普通窗口判非全屏。
+2. ✅ 窗口级事实 `NativeFullscreen`（窗口组件）。8 处形状判断改读它或系统拓扑：`display_viewport_changed`、`reconcile_frames`、`commit_window_frames`（两处）、`apply_window_positions`、`observe_external_window_geometry`、`settle_external_window_geometry`、`TiledStacking::paused`；另加 `finish_setup`（启动投影按 `topology.is_fullscreen(space)` 跳过全屏 Space）与 `detect_moved_windows`。
+3. ✅ 进入 = 从所有条带摘掉 + 打标记，不再造临时 Space/条带；摘除是幂等的（同帧里别的阶段又给已标记窗口塞了列时会再摘一次）。
+4. ✅ 退出在 `Last`：采纳 `ObservedWindowFrame`（系统还原的矩形）到 `Position/Bounds/DesiredWindowFrame/PresentedWindowFrame`，清 `NativeFullscreen`，插 `WindowDefaultsPending` + `FullscreenReturn`；下一帧走普通接纳。宽度只在这一路径取框宽，转 `WidthIntent::Absolute`。
+5. ✅ 顶栏：`floating_windows` 纳入全屏窗口；`floating_by_space` 改按 `DeclaredSpace.observed` 归位；`reconcile_declared_space` 在读不可用时**保留**上一次的 `observed`（否则一次失败的扫描仍会丢窗口），窗口内顺序取跟踪顺序，不读扫描。
+6. ✅ 删掉 `focus_from_native_fullscreen`；全屏时向西切焦点无反应（向东仍进全屏窗口）。读模型不依赖可能失败的扫描，所以顶栏图标不闪。
+7. ✅ 删掉 `FullscreenReturnWidth`、`Column::Fullscreen`（连同各分支）、`NativeFullscreenMarker`、`LayoutStrip::fullscreen`/`is_fullscreen` 与销毁路径的全屏分支；读模型 `ColumnKind::Fullscreen` 保留。
 
 ## 验收
 
-- `cargo test --workspace`、两套 clippy、`cargo fmt --check` 干净。
-- 真机：全屏进出（回到原列、原宽度、**动画**回去）、取消浮动、最小化恢复各走一遍。
-- 顶栏的全屏图标在进出过程中**不闪**。
-- 全屏中按"往西切焦点"**无反应**。
+- ✅ `cargo test --workspace`（1382 + 133 条全绿）、`cargo fmt --all`、两套 clippy（`--all-targets`、`--no-default-features --locked`，均 `-D warnings`）干净。
+- ⏳ 真机（需用户在桌面上验收）：全屏进出（回到原列、**动画**回去、宽度取系统还原框）、取消浮动、最小化恢复；顶栏图标不闪；全屏中"往西切焦点"无反应。退出动画的帧边界契约由 `fullscreen_exit_motion_is_derived_from_restored_state_not_a_snap` 与无动画对照覆盖，但真机观感仍需现场确认。
 
 ## 边界
 
 - 不改读模型的 `ColumnKind::Fullscreen`（对外契约）。
 - 不做"按比例保宽"：用户在本次裁决中明确只要数值。
+- 决策细节见 [ADR 0016](../../../adr/0016-native-fullscreen-is-a-window-fact.md)。

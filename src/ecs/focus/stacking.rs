@@ -11,7 +11,7 @@ use crate::ecs::exit_restore::ExitInProgress;
 use crate::ecs::layout::{Column, LayoutStrip, StackItem};
 use crate::ecs::params::{ActiveDisplay, Windows};
 use crate::ecs::topology::NativeTopology;
-use crate::ecs::{Initializing, MissionControlActive, NativeFullscreenMarker, Scrolling};
+use crate::ecs::{Initializing, MissionControlActive, NativeFullscreen, Scrolling};
 use crate::manager::WindowManager;
 
 type PendingGeometry = Or<(
@@ -44,7 +44,7 @@ pub(super) struct TiledStacking<'w, 's> {
     window_manager: Res<'w, WindowManager>,
     initializing: Option<Res<'w, Initializing>>,
     exiting: Option<Res<'w, ExitInProgress>>,
-    fullscreen: Query<'w, 's, (), With<NativeFullscreenMarker>>,
+    fullscreen: Query<'w, 's, (), With<NativeFullscreen>>,
     scrolling: Query<'w, 's, &'static Scrolling>,
     pending_geometry: Query<'w, 's, (), PendingGeometry>,
 }
@@ -54,8 +54,7 @@ impl TiledStacking<'_, '_> {
         self.initializing.is_some()
             || self.exiting.is_some()
             || self.mission_control.0
-            || self.active.fullscreen().is_some()
-            || self.active.active_strip().is_fullscreen()
+            || self.topology.is_fullscreen(self.active.active_strip().id())
             || self.topology.visible_space(self.active.display().id())
                 != Some(self.active.active_strip().id())
             || self
@@ -265,7 +264,6 @@ fn bottom_to_top(
                     }
                 }
             }
-            Column::Fullscreen(_) => {}
         }
         members.retain(|entity| eligible(*entity));
         if !members.is_empty() {

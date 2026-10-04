@@ -130,9 +130,11 @@ const SPACE_REPAIR_HISTORY: usize = 4;
 ///
 /// `target` is the declared membership: it must name a Space that exists and is
 /// a user Space, or be `None` while no valid target is known. `observed` is the
-/// membership this reconciliation last saw, kept for diagnosis. There is no
-/// waiting target here: a fact that invalidates a target which *was* valid
-/// repairs it, and a fact that cannot be read is unknown rather than absence.
+/// membership this reconciliation last saw; it is retained across a round whose
+/// read was unavailable or ambiguous, so a reader that must not flicker (the
+/// Bar's floating lane) keeps the window where it last was. There is no waiting
+/// target here: a fact that invalidates a target which *was* valid repairs it,
+/// and a fact that cannot be read is unknown rather than absence.
 #[derive(Component, Clone, Debug)]
 pub(crate) struct DeclaredSpace {
     pub(crate) target: Option<WorkspaceId>,
@@ -261,7 +263,13 @@ pub(crate) fn reconcile_declared_space(
             ));
             continue;
         };
-        state.observed = observed;
+        // An unavailable or ambiguous read is not an observation. Keep the last
+        // known Space so a reader that must not flicker — the Bar's floating
+        // lane — does not lose a window to a transient scan failure; the repair
+        // below still uses this round's fresh value.
+        if observed.is_some() {
+            state.observed = observed;
+        }
         if moving.contains(entity) {
             // An accepted attempt owns realization: the declaration stays where
             // the caller asked until the audit settles it, so the observation

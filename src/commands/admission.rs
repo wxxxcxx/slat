@@ -7,11 +7,11 @@ use spool_shared_types::commands::SpaceLayoutOperation;
 use super::{Action, DisplayTarget, Operation};
 use crate::config::Config;
 use crate::ecs::focus::FocusCoordinator;
-use crate::ecs::layout::{Column, LayoutStrip};
+use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::Windows;
 use crate::ecs::topology::{NativeTopology, WindowMemberships};
 use crate::ecs::workspace::PendingSpaceDestruction;
-use crate::ecs::{ActiveWorkspaceMarker, DockPosition, NativeFullscreenMarker};
+use crate::ecs::{ActiveWorkspaceMarker, DockPosition};
 use crate::manager::{Display, Window, WindowManager};
 use crate::platform::{WinID, WorkspaceId};
 
@@ -560,10 +560,7 @@ type WritableTransferStrips<'w, 's> = Query<
     'w,
     's,
     (Entity, &'static LayoutStrip, Option<&'static ChildOf>),
-    (
-        Without<PendingSpaceDestruction>,
-        Without<NativeFullscreenMarker>,
-    ),
+    Without<PendingSpaceDestruction>,
 >;
 
 type FullscreenInclusiveStrips<'w, 's> = Query<
@@ -927,10 +924,10 @@ impl Admission<'_, '_> {
         column.top().ok_or(Rejection::ColumnUnavailable)
     }
 
-    /// A column addressed for editing must exist and not be native fullscreen.
+    /// A column addressed for editing must exist.
     pub(crate) fn ineligible_column(strip: &LayoutStrip, index: usize) -> Result<(), Rejection> {
         match strip.get(index) {
-            Ok(column) if !matches!(column, Column::Fullscreen(_)) => Ok(()),
+            Ok(_) => Ok(()),
             _ => Err(Rejection::IneligibleLayoutEntry),
         }
     }
@@ -957,9 +954,6 @@ impl Admission<'_, '_> {
         index: usize,
     ) -> Result<(), Rejection> {
         let column = strip.get(index).map_err(|_| Rejection::ColumnUnavailable)?;
-        if matches!(column, Column::Fullscreen(_)) {
-            return Err(Rejection::IneligibleLayoutEntry);
-        }
         if column.window_iter().any(|member| {
             windows.get_any(member).is_none() || windows.layout_transition_pending(member)
         }) {
@@ -968,10 +962,10 @@ impl Admission<'_, '_> {
         Ok(())
     }
 
-    /// A tiled window's containing column must exist and not be fullscreen.
+    /// A tiled window's containing column must exist.
     pub(crate) fn tiled_column(strip: &LayoutStrip, entity: Entity) -> Result<(), Rejection> {
         match strip.column_containing(entity) {
-            Some(column) if !matches!(column, Column::Fullscreen(_)) => Ok(()),
+            Some(_) => Ok(()),
             _ => Err(Rejection::IneligibleLayoutEntry),
         }
     }

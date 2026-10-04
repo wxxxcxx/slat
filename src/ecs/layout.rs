@@ -276,7 +276,7 @@ impl Plugin for LayoutEventsPlugin {
                     .after(super::systems::finish_setup)
                     .after(super::display::reconcile_displays)
                     .after(super::native_space::reconcile_native_spaces)
-                    .after(super::workspace::reconcile_fullscreen_spaces)
+                    .after(super::workspace::reconcile_native_fullscreen)
                     .run_if(not(resource_exists::<Initializing>)),
             ),
         );
@@ -387,9 +387,7 @@ fn display_viewport_changed(
             }
             commands.entity(entity).insert(LayoutViewport(viewport));
         }
-        if !strip.is_fullscreen() {
-            strip.set_changed();
-        }
+        strip.set_changed();
     }
 }
 
@@ -462,8 +460,6 @@ pub enum Column {
     Stack(Vec<StackItem>),
     /// A panel containing a group of native tabs.
     Tabs(Vec<Entity>),
-    /// A panel holding a window that macOS made natively fullscreen.
-    Fullscreen(Entity),
 }
 
 impl Column {
@@ -475,7 +471,6 @@ impl Column {
                 .contains(&entity)
                 .then(|| StackItem::Tabs(tabs.clone())),
             Self::Stack(items) => items.iter().find(|item| item.contains(entity)).cloned(),
-            Self::Fullscreen(_) => None,
         }
     }
 
@@ -484,7 +479,7 @@ impl Column {
     /// For a `Stack` or `Tabs`, it's the first window in the vector.
     pub fn top(&self) -> Option<Entity> {
         match self {
-            Column::Single(id) | Column::Fullscreen(id) => Some(*id),
+            Column::Single(id) => Some(*id),
             Column::Stack(stack) => stack.first().and_then(StackItem::top),
             Column::Tabs(tabs) => tabs.first().copied(),
         }
@@ -493,9 +488,7 @@ impl Column {
     /// Returns an iterator over all window entities in this column
     pub fn window_iter(&self) -> ColumnWindowIter<'_> {
         match self {
-            Column::Single(entity) | Column::Fullscreen(entity) => {
-                ColumnWindowIter::Single(std::iter::once(*entity))
-            }
+            Column::Single(entity) => ColumnWindowIter::Single(std::iter::once(*entity)),
             Column::Tabs(tabs) => ColumnWindowIter::Tabs(tabs.iter().copied()),
             Column::Stack(items) => {
                 ColumnWindowIter::Stack(items.iter().flat_map(StackItem::window_iter))
@@ -506,7 +499,7 @@ impl Column {
     /// Returns the entity at the given index, or the last entity if the index exceeds the size.
     pub fn at_or_last(&self, index: usize) -> Option<Entity> {
         match self {
-            Column::Single(id) | Column::Fullscreen(id) => Some(*id),
+            Column::Single(id) => Some(*id),
             Column::Stack(stack) => stack
                 .get(index)
                 .or_else(|| stack.last())
@@ -518,7 +511,7 @@ impl Column {
     /// Returns the position of an entity within this column (0 for Single/Tabs, index for Stack).
     pub fn position_of(&self, entity: Entity) -> Option<usize> {
         match self {
-            Column::Single(id) | Column::Fullscreen(id) => (*id == entity).then_some(0),
+            Column::Single(id) => (*id == entity).then_some(0),
             Column::Stack(stack) => stack.iter().position(|item| item.contains(entity)),
             Column::Tabs(tabs) => tabs.contains(&entity).then_some(0),
         }
@@ -528,7 +521,7 @@ impl Column {
     /// Native tab ordering is stable; the focused tab is tracked by `FocusedMarker`.
     pub fn move_to_front(&mut self, entity: Entity) {
         match self {
-            Column::Single(_) | Column::Fullscreen(_) => {}
+            Column::Single(_) => {}
             Column::Stack(stack) => {
                 if let Some(StackItem::Tabs(tabs)) =
                     stack.iter_mut().find(|item| item.contains(entity))
@@ -590,19 +583,6 @@ impl LayoutStrip {
             columns: VecDeque::new(),
             ..Self::default()
         }
-    }
-
-    pub fn fullscreen(id: WorkspaceId, entity: Entity) -> Self {
-        let mut columns = VecDeque::new();
-        columns.push_back(Column::Fullscreen(entity));
-        let mut strip = Self {
-            id,
-            columns,
-            column_states: VecDeque::from([ColumnState::default()]),
-            ..Self::default()
-        };
-        strip.sync_height_items();
-        strip
     }
 
     pub fn column_states(&self) -> impl Iterator<Item = &ColumnState> {
@@ -763,11 +743,7 @@ impl LayoutStrip {
             .column_states
             .get(index)
             .ok_or(WidthProjectionBlocked::InvalidIntent)?;
-        let width = if matches!(self.columns[index], Column::Fullscreen(_)) {
-            WidthIntent::ViewportRatio(1.0)
-        } else {
-            state.width
-        };
+        let width = state.width;
         project_column_width(
             width,
             state.configured_width.unwrap_or(self.inherited_width),
@@ -849,7 +825,7 @@ impl LayoutStrip {
         self.columns
             .iter()
             .position(|column| match column {
-                Column::Single(id) | Column::Fullscreen(id) => *id == entity,
+                Column::Single(id) => *id == entity,
                 Column::Stack(stack) => stack.iter().any(|item| item.contains(entity)),
                 Column::Tabs(stack) => stack.contains(&entity),
             })
@@ -862,7 +838,7 @@ impl LayoutStrip {
     /// Returns `true` if the strip contains the given entity.
     pub fn contains(&self, entity: Entity) -> bool {
         self.columns.iter().any(|column| match column {
-            Column::Single(id) | Column::Fullscreen(id) => *id == entity,
+            Column::Single(id) => *id == entity,
             Column::Stack(stack) => stack.iter().any(|item| item.contains(entity)),
             Column::Tabs(stack) => stack.contains(&entity),
         })
@@ -939,18 +915,13 @@ impl LayoutStrip {
             .and_then(|index| self.columns.get(index).cloned())
     }
 
-    /// Appends an already grouped column, normalizing native fullscreen into a
-    /// regular tiled column when it leaves its fullscreen Space.
+    /// Appends an already grouped column.
     #[cfg(test)]
     pub(crate) fn append_column(&mut self, column: Column) {
         self.append_column_with_state(column, ColumnState::default());
     }
 
     pub(crate) fn append_column_with_state(&mut self, column: Column, state: ColumnState) {
-        let column = match column {
-            Column::Fullscreen(entity) => Column::Single(entity),
-            other => other,
-        };
         for entity in column.window_iter().collect::<Vec<_>>() {
             self.remove(entity);
         }
@@ -1023,11 +994,6 @@ impl LayoutStrip {
                 if split_item_ids.contains(&item.id) {
                     *item = item.split();
                 }
-            }
-        }
-        for column in &mut extracted.columns {
-            if let Column::Fullscreen(entity) = column {
-                *column = Column::Single(*entity);
             }
         }
         extracted
@@ -1119,7 +1085,7 @@ impl LayoutStrip {
         let index = self.index_of(leader)?;
         let column = self.columns.remove(index).unwrap();
         match column {
-            Column::Single(id) | Column::Fullscreen(id) => {
+            Column::Single(id) => {
                 self.columns.insert(index, Column::Tabs(vec![follower, id]));
             }
             Column::Stack(mut items) => {
@@ -1165,7 +1131,7 @@ impl LayoutStrip {
         if let Some((column, index)) = removed {
             let count_after_removal = self.columns.len();
             match column {
-                Column::Single(_) | Column::Fullscreen(_) => {
+                Column::Single(_) => {
                     // Already removed from self.columns.
                 }
                 Column::Stack(mut stack) => {
@@ -1315,12 +1281,6 @@ impl LayoutStrip {
             // Can not stack to the left if left most window already.
             return Ok(false);
         }
-        if [index - 1, index]
-            .into_iter()
-            .any(|index| matches!(self.columns[index], Column::Fullscreen(_)))
-        {
-            return Ok(false);
-        }
 
         let column_to_stack = self.columns.remove(index).unwrap();
         let source_state = self.column_states.remove(index).expect("column metadata");
@@ -1328,7 +1288,6 @@ impl LayoutStrip {
             .height_items
             .extend(source_state.height_items);
         let items_to_stack = match column_to_stack {
-            Column::Fullscreen(_) => unreachable!("fullscreen endpoints rejected before removal"),
             Column::Single(id) => vec![StackItem::Single(id)],
             Column::Tabs(tabs) => vec![StackItem::Tabs(tabs)],
             Column::Stack(items) => items,
@@ -1336,7 +1295,6 @@ impl LayoutStrip {
 
         let target_column = self.columns.remove(index - 1).unwrap();
         let new_column = match target_column {
-            Column::Fullscreen(_) => unreachable!("fullscreen endpoints rejected before removal"),
             Column::Single(id) => {
                 Column::Stack([vec![StackItem::Single(id)], items_to_stack].concat())
             }
@@ -1356,7 +1314,7 @@ impl LayoutStrip {
     pub(crate) fn stack_onto(&mut self, entity: Entity, onto: Entity) -> Result<bool> {
         let source = self.index_of(entity)?;
         let target = self.index_of(onto)?;
-        if source == target || matches!(self.columns[target], Column::Fullscreen(_)) {
+        if source == target {
             return Ok(false);
         }
         let Some(item) = self.columns[source].item_containing(entity) else {
@@ -1381,7 +1339,6 @@ impl LayoutStrip {
                 self.columns[target] = Column::Stack(vec![StackItem::Tabs(tabs), item]);
             }
             Column::Stack(items) => items.push(item),
-            Column::Fullscreen(_) => unreachable!("validated before removing the source"),
         }
         self.structure_changed();
         Ok(true)
@@ -1492,7 +1449,7 @@ impl LayoutStrip {
         self.columns
             .iter()
             .flat_map(|column| match column {
-                Column::Single(entity) | Column::Fullscreen(entity) => vec![*entity],
+                Column::Single(entity) => vec![*entity],
                 Column::Stack(items) => items.iter().flat_map(StackItem::window_iter).collect(),
                 Column::Tabs(ids) => ids.clone(),
             })
@@ -1622,7 +1579,7 @@ impl LayoutStrip {
                         false
                     }
                 }),
-                Column::Single(_) | Column::Fullscreen(_) => false,
+                Column::Single(_) => false,
             })
             .is_ok_and(|t| t)
     }
@@ -1647,14 +1604,8 @@ impl LayoutStrip {
                 }
                 StackItem::Single(_) | StackItem::Tabs(_) => None,
             }),
-            Column::Single(_) | Column::Fullscreen(_) | Column::Tabs(_) => None,
+            Column::Single(_) | Column::Tabs(_) => None,
         })
-    }
-
-    pub fn is_fullscreen(&self) -> bool {
-        self.columns
-            .front()
-            .is_some_and(|column| matches!(column, Column::Fullscreen(_)))
     }
 }
 
@@ -1703,7 +1654,7 @@ fn strip_has_changed_window(strip: &LayoutStrip, changed_entities: &EntityHashSe
 
 fn column_has_changed_window(column: &Column, changed_entities: &EntityHashSet) -> bool {
     match column {
-        Column::Single(entity) | Column::Fullscreen(entity) => changed_entities.contains(entity),
+        Column::Single(entity) => changed_entities.contains(entity),
         Column::Stack(stack) => stack
             .iter()
             .any(|item| stack_item_has_changed_window(item, changed_entities)),
@@ -3014,28 +2965,6 @@ mod tests {
     }
 
     #[test]
-    fn stacking_a_native_fullscreen_endpoint_preserves_every_column() {
-        for fullscreen_index in [0, 1] {
-            let (_, mut strip, entities) = setup_world_and_strip();
-            strip.columns[fullscreen_index] = Column::Fullscreen(entities[fullscreen_index]);
-            let before: Vec<Vec<Entity>> = strip
-                .columns()
-                .map(|column| column.window_iter().collect())
-                .collect();
-            strip.stack(entities[1]).unwrap();
-            let after: Vec<Vec<Entity>> = strip
-                .columns()
-                .map(|column| column.window_iter().collect())
-                .collect();
-            assert_eq!(after, before, "fullscreen column {fullscreen_index}");
-            assert!(matches!(
-                strip.get(fullscreen_index).unwrap(),
-                Column::Fullscreen(_)
-            ));
-        }
-    }
-
-    #[test]
     fn column_width_budget_checks_explicit_intents_without_observed_frames() {
         let (_, mut strip, entities) = setup_world_and_strip();
         strip.set_width_context(None, WidthIntent::Absolute(400.0));
@@ -3165,7 +3094,7 @@ mod tests {
                 assert_eq!(stack[0], StackItem::Single(entities[0]));
                 assert_eq!(stack[1], StackItem::Single(entities[1]));
             }
-            Column::Single(_) | Column::Fullscreen(_) | Column::Tabs(_) => {
+            Column::Single(_) | Column::Tabs(_) => {
                 panic!("Expected a stack")
             }
         }
@@ -3793,7 +3722,7 @@ mod tests {
     }
 
     #[test]
-    fn append_column_preserves_tabs_and_normalizes_fullscreen() {
+    fn append_column_preserves_tabs() {
         let mut world = World::new();
         let a = world.spawn_empty().id();
         let b = world.spawn_empty().id();
@@ -3809,8 +3738,5 @@ mod tests {
         target.append_column(tabs);
         assert_eq!(target.all_windows(), vec![c, b, a]);
         assert!(matches!(target.get(1), Ok(Column::Tabs(_))));
-
-        target.append_column(Column::Fullscreen(a));
-        assert!(matches!(target.last(), Ok(Column::Single(entity)) if entity == a));
     }
 }

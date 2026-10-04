@@ -69,22 +69,8 @@ impl WindowMemberships {
 
     /// Every window macOS lists in this Space, including ones another Space
     /// also lists.
-    ///
-    /// [`Self::windows_in_space`] answers a different question: it removes
-    /// overlapping memberships, which is what a destination needs but not what
-    /// a projection of the Space's own contents needs.
     pub(crate) fn listed_in(&self, space: WorkspaceId) -> impl Iterator<Item = WinID> + '_ {
         self.by_space.get(&space).into_iter().flatten().copied()
-    }
-
-    /// Unique members in the native list's order, with duplicate entries removed.
-    pub(crate) fn windows_in_space(&self, space: WorkspaceId) -> impl Iterator<Item = WinID> + '_ {
-        self.by_space
-            .get(&space)
-            .into_iter()
-            .flatten()
-            .copied()
-            .filter(move |&window| self.unique_space(window) == Some(space))
     }
 }
 
@@ -102,14 +88,6 @@ pub(crate) struct SpaceMemberships<'a> {
 }
 
 impl SpaceMemberships<'_> {
-    /// The complete scan, for read models that need every Space at once.
-    ///
-    /// `None` means the scan failed, and a failed scan publishes no destination
-    /// at all rather than a partial map.
-    pub(crate) fn scan(&self) -> Option<&WindowMemberships> {
-        self.scan.as_ref()
-    }
-
     /// Windows macOS lists in one Space.
     ///
     /// `Some` may be empty: that is a Space holding no windows. `None` means no
@@ -491,18 +469,10 @@ mod tests {
         assert_eq!(memberships.unique_space(30), Some(1));
         assert_eq!(memberships.unique_space(40), Some(3));
         assert_eq!(memberships.unique_space(99), None);
-        assert_eq!(
-            memberships.windows_in_space(1).collect::<Vec<_>>(),
-            vec![30]
-        );
-        assert_eq!(
-            memberships.windows_in_space(2).collect::<Vec<_>>(),
-            vec![20]
-        );
-        assert_eq!(
-            memberships.windows_in_space(3).collect::<Vec<_>>(),
-            vec![40]
-        );
+        // The raw Space lists keep each Space's own members, duplicates removed.
+        assert_eq!(memberships.listed_in(1).collect::<Vec<_>>(), vec![10, 30]);
+        assert_eq!(memberships.listed_in(2).collect::<Vec<_>>(), vec![10, 20]);
+        assert_eq!(memberships.listed_in(3).collect::<Vec<_>>(), vec![10, 40]);
         assert!(
             manager.windows_in_workspace(2).is_err(),
             "each Space is read only once"
@@ -580,7 +550,6 @@ mod tests {
 
         let memberships = topology.space_memberships(&manager);
         let reads_after_scan = state.workspace_membership_query_count();
-        assert!(memberships.scan().is_some());
         assert_eq!(memberships.listed_in(1), Some(HashSet::from([10])));
         assert_eq!(memberships.listed_in(2), Some(HashSet::new()));
         assert_eq!(
@@ -602,7 +571,6 @@ mod tests {
         state.script_workspace_membership_queries(1, [Ok(vec![10])]);
         state.script_workspace_membership_queries(2, [Err(())]);
         let memberships = topology.space_memberships(&manager);
-        assert!(memberships.scan().is_none());
         assert_eq!(memberships.listed_in(1), Some(HashSet::from([10])));
         assert_eq!(
             memberships.listed_in(2),

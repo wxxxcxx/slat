@@ -23,8 +23,8 @@ use super::layout::{ColumnId, LayoutStrip, WidthIntent};
 use super::reconcile::WindowUnavailable;
 use super::workspace::WindowSpaceReassignmentPending;
 use super::{
-    Bounds, DesiredWindowFrame, Floating, MouseHeldMarker, ObservedWindowFrame, Position,
-    PresentedWindowFrame, RepositionMarker, ResizeMarker, SpawnCommandsExt, StripOffset,
+    Bounds, DesiredWindowFrame, Floating, MouseHeldMarker, NativeFullscreen, ObservedWindowFrame,
+    Position, PresentedWindowFrame, RepositionMarker, ResizeMarker, SpawnCommandsExt, StripOffset,
     WindowFrameMotion, WindowVisibility,
 };
 use crate::events::Event;
@@ -229,6 +229,7 @@ pub(crate) fn observe_external_window_geometry(
     mut messages: MessageReader<Event>,
     mut windows: GeometryWindows,
     layout_strips: Query<&LayoutStrip>,
+    fullscreen: Query<(), With<NativeFullscreen>>,
     participants: super::params::LayoutParticipants,
     config: Res<Config>,
     time: Res<Time>,
@@ -295,11 +296,7 @@ pub(crate) fn observe_external_window_geometry(
         if echoed_write || moving || resizing || presenting {
             continue;
         }
-        if layout_strips
-            .iter()
-            .any(|strip| strip.is_fullscreen() && strip.contains(entity))
-            || window.try_is_full_screen().unwrap_or(true)
-        {
+        if fullscreen.contains(entity) || window.try_is_full_screen().unwrap_or(true) {
             continue;
         }
 
@@ -489,6 +486,7 @@ pub(crate) fn settle_external_window_geometry(
     mut settling: ResMut<WindowGeometrySettling>,
     mut windows: SettledWindows,
     mut strips: GeometryStrips,
+    fullscreen: Query<(), With<NativeFullscreen>>,
     participants: super::params::LayoutParticipants,
     mouse_held: Query<&MouseHeldMarker>,
     mut commands: Commands,
@@ -528,9 +526,11 @@ pub(crate) fn settle_external_window_geometry(
         {
             continue;
         }
-        if strips.iter().any(|(_, strip, _, _)| {
-            (strip.is_fullscreen() && strip.contains(entity)) || strip.is_inactive_tab(entity)
-        }) {
+        if fullscreen.contains(entity)
+            || strips
+                .iter()
+                .any(|(_, strip, _, _)| strip.is_inactive_tab(entity))
+        {
             continue;
         }
         {

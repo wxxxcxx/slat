@@ -28,10 +28,11 @@ use crate::ecs::window_frame::DefaultWindowFrame;
 use crate::ecs::workspace::{PendingSpaceDestruction, WindowSpaceReassignmentPending};
 use crate::ecs::{
     ActiveWorkspaceMarker, Bounds, DesiredWindowFrame, DockPosition, FullscreenDefaultsDeferred,
-    FullscreenReturnWidth, InitialWindowMarker, Initializing, LayoutPosition, ObservedWindowFrame,
-    Position, PresentedWindowFrame, RepositionMarker, ResizeMarker, RetilePending, Scrolling,
-    SendMessageTrigger, SpawnCommandsExt, VerifyWindowPosition, WindowDefaultsApplied,
-    WindowDefaultsPending, WindowFrameMotion, WindowOwnershipChanged, WindowProperties,
+    FullscreenReturn, InitialWindowMarker, Initializing, LayoutPosition, NativeFullscreen,
+    ObservedWindowFrame, Position, PresentedWindowFrame, RepositionMarker, ResizeMarker,
+    RetilePending, Scrolling, SendMessageTrigger, SpawnCommandsExt, VerifyWindowPosition,
+    WindowDefaultsApplied, WindowDefaultsPending, WindowFrameMotion, WindowOwnershipChanged,
+    WindowProperties,
 };
 use crate::events::{DestroySource, Event, FocusObservation, FocusSource};
 use crate::manager::{
@@ -90,7 +91,8 @@ type PositionedWindows<'w, 's> = Populated<
     (
         Entity,
         Has<InitialWindowMarker>,
-        Option<&'static FullscreenReturnWidth>,
+        Has<FullscreenReturn>,
+        &'static ObservedWindowFrame,
     ),
     (
         With<WindowDefaultsPending>,
@@ -1936,7 +1938,7 @@ fn finish_pending_window_defaults(entity: Entity, commands: &mut Commands) {
             FullscreenDefaultsDeferred,
             InitialWindowMarker,
             WindowOwnershipChanged,
-            FullscreenReturnWidth,
+            FullscreenReturn,
         )>();
     }
 }
@@ -1952,6 +1954,7 @@ pub(super) fn apply_window_positions(
         (&mut LayoutStrip, Has<ActiveWorkspaceMarker>),
         Without<PendingSpaceDestruction>,
     >,
+    fullscreen: Query<(), With<NativeFullscreen>>,
     apps: Query<&Application>,
     initializing: Option<Res<Initializing>>,
     ctx: ApplyWindowPositionsCtx,
@@ -1963,7 +1966,7 @@ pub(super) fn apply_window_positions(
         window: mut ctx,
     } = ctx;
     let mut memberships = None;
-    for (entity, initial_window, return_width) in added {
+    for (entity, initial_window, fullscreen_return, observed) in added {
         if workspaces.iter().any(|(strip, _)| strip.tabbed(entity)) {
             debug!("Ignoring tabbed {entity} attributes.");
             finish_pending_window_defaults(entity, &mut ctx.commands);
@@ -1977,10 +1980,7 @@ pub(super) fn apply_window_positions(
             continue;
         };
 
-        let in_fullscreen_strip = workspaces
-            .iter()
-            .any(|(strip, _)| strip.is_fullscreen() && strip.contains(entity));
-        if in_fullscreen_strip || window.try_is_full_screen().unwrap_or(true) {
+        if fullscreen.contains(entity) || window.try_is_full_screen().unwrap_or(true) {
             continue;
         }
 
@@ -2061,12 +2061,12 @@ pub(super) fn apply_window_positions(
                 }
                 None => strip.append(entity),
             }
-            // A fresh column starts at the default width; give a window coming
-            // back from fullscreen the width its column had before it left.
-            if let Some(width) = return_width
-                && let Some(id) = strip.column_id(entity)
-            {
-                let _ = strip.set_width_intent(id, width.0);
+            // A fresh column starts at the default width; a window coming back
+            // from fullscreen instead gets the width of the frame macOS
+            // restored, as an absolute value. Only this path reads the frame.
+            if fullscreen_return && let Some(id) = strip.column_id(entity) {
+                let _ = strip
+                    .set_width_intent(id, WidthIntent::Absolute(f64::from(observed.0.width())));
             }
         }
 

@@ -343,8 +343,8 @@ fn reappearing_native_space_resumes_its_retained_layout() {
     );
 }
 use crate::ecs::{
-    ActiveWorkspaceMarker, Floating, FocusedMarker, NativeFullscreenMarker, Position,
-    PreviousTiledStrip, WindowVisibility, layout::LayoutStrip,
+    ActiveWorkspaceMarker, Floating, FocusedMarker, NativeFullscreen, Position, PreviousTiledStrip,
+    WindowVisibility, layout::LayoutStrip,
 };
 use crate::ecs::{RepositionMarker, SpawnWindowTrigger, StripOffset};
 use crate::events::{DestroySource, Event, FocusSource, ReconcileScope};
@@ -354,20 +354,31 @@ use crate::{assert_focused, assert_window_at, assert_window_size};
 
 use super::*;
 
+/// The id of every strip that currently owns `window`. A native fullscreen
+/// window owns none: it has left the layout and returns through admission.
+fn strips_owning(harness: &mut TestHarness, window: Entity) -> Vec<WorkspaceId> {
+    let mut strips = harness.world().query::<&LayoutStrip>();
+    strips
+        .iter(harness.world())
+        .filter(|strip| strip.contains(window))
+        .map(LayoutStrip::id)
+        .collect()
+}
+
 #[test]
-fn fullscreen_membership_failure_retries_without_losing_the_source_index() {
+fn fullscreen_membership_failure_retries_without_losing_the_source_layout() {
     const FULLSCREEN: WorkspaceId = TEST_WORKSPACE_ID + 100;
     let mut harness = TestHarness::new().with_windows(3);
     harness.pump_frames(30);
     let window = find_window_entity(1, harness.world());
-    let (source, index) = {
+    let source = {
         let world = harness.world();
-        let (entity, strip) = world
+        let (entity, _) = world
             .query::<(Entity, &LayoutStrip)>()
             .iter(world)
             .find(|(_, strip)| strip.contains(window))
             .unwrap();
-        (entity, strip.index_of(window).unwrap())
+        entity
     };
     harness.mock_state.update_window(1, |window| {
         window.workspace_id = FULLSCREEN;
@@ -395,14 +406,17 @@ fn fullscreen_membership_failure_retries_without_losing_the_source_index() {
     harness.pump_frames(20);
     {
         let world = harness.world();
-        let (strip, marker) = world
-            .query::<(&LayoutStrip, &NativeFullscreenMarker)>()
-            .iter(world)
-            .find(|(strip, _)| strip.id() == FULLSCREEN)
-            .expect("heartbeat completes fullscreen migration");
-        assert!(strip.contains(window));
-        assert_eq!(marker.layout_strip, source);
-        assert_eq!(marker.index, index);
+        assert!(
+            world.get::<NativeFullscreen>(window).is_some(),
+            "heartbeat completes fullscreen migration"
+        );
+        assert!(
+            world
+                .query::<&LayoutStrip>()
+                .iter(world)
+                .all(|strip| !strip.contains(window)),
+            "a fullscreen window leaves every strip; no temporary Space holds it"
+        );
     }
     harness.mock_state.update_window(1, |window| {
         window.workspace_id = TEST_WORKSPACE_ID;
@@ -418,14 +432,17 @@ fn fullscreen_membership_failure_retries_without_losing_the_source_index() {
         space_id: FULLSCREEN,
     });
     harness.pump_frames(20);
-    assert_eq!(
-        harness
-            .world()
-            .get::<LayoutStrip>(source)
-            .unwrap()
-            .index_of(window)
-            .unwrap(),
-        index
+    let world = harness.world();
+    assert!(
+        world.get::<NativeFullscreen>(window).is_none(),
+        "exiting fullscreen clears the window fact"
+    );
+    assert!(
+        world
+            .query::<&LayoutStrip>()
+            .iter(world)
+            .any(|strip| strip.id() == TEST_WORKSPACE_ID && strip.contains(window)),
+        "the window returns through ordinary admission"
     );
 }
 
@@ -445,10 +462,15 @@ fn fullscreen_transition_recovers_when_the_space_changed_event_is_lost() {
     harness.pump_frames(20);
     let world = harness.world();
     assert!(
+        world.get::<NativeFullscreen>(window).is_some(),
+        "the heartbeat records the window-level fullscreen fact"
+    );
+    assert!(
         world
-            .query::<(&LayoutStrip, &NativeFullscreenMarker)>()
+            .query::<&LayoutStrip>()
             .iter(world)
-            .any(|(strip, _)| strip.id() == FULLSCREEN && strip.contains(window))
+            .all(|strip| !strip.contains(window)),
+        "no strip holds a native fullscreen window"
     );
 }
 
@@ -488,12 +510,14 @@ fn ambiguous_fullscreen_membership_preserves_sources_until_a_unique_read() {
     harness.pump_frames(20);
     let world = harness.world();
     assert!(
+        world.get::<NativeFullscreen>(window).is_some(),
+        "a unique read records the window-level fullscreen fact"
+    );
+    assert!(
         world
-            .query::<(&LayoutStrip, &NativeFullscreenMarker)>()
+            .query::<&LayoutStrip>()
             .iter(world)
-            .any(|(strip, marker)| strip.id() == FULLSCREEN
-                && strip.contains(window)
-                && marker.layout_strip == source)
+            .all(|strip| !strip.contains(window))
     );
     let strip = world.get::<LayoutStrip>(source).unwrap();
     assert!(strip.contains(sibling));
@@ -524,26 +548,28 @@ fn native_fullscreen_transition_removes_window_from_original_strip_without_focus
         .on_iteration(1, |world, state| {
             let fullscreen_window = find_window_entity(0, world);
             let sibling_window = find_window_entity(1, world);
-            let mut strips = world.query::<(&LayoutStrip, Option<&NativeFullscreenMarker>)>();
+            let marked = world.get::<NativeFullscreen>(fullscreen_window).is_some();
+            let mut strips = world.query::<&LayoutStrip>();
 
             let original_strip = strips
                 .iter(world)
-                .find_map(|(strip, marker)| {
-                    (strip.id() == TEST_WORKSPACE_ID && marker.is_none()).then_some(strip)
-                })
+                .find(|strip| strip.id() == TEST_WORKSPACE_ID)
                 .expect("original strip");
             assert!(
                 !original_strip.contains(fullscreen_window),
                 "fullscreen window must not leave a reserved column in the original strip"
             );
             assert!(original_strip.contains(sibling_window));
-
-            let (fullscreen_strip, fullscreen_marker) = strips
-                .iter(world)
-                .find(|(strip, _)| strip.id() == FULLSCREEN_WORKSPACE_ID)
-                .expect("fullscreen strip");
-            assert!(fullscreen_strip.contains(fullscreen_window));
-            assert!(fullscreen_marker.is_some());
+            assert!(
+                marked,
+                "entry records the window-level fullscreen fact, with no temporary strip"
+            );
+            assert!(
+                strips
+                    .iter(world)
+                    .all(|strip| !strip.contains(fullscreen_window)),
+                "no strip of any shape holds a native fullscreen window"
+            );
 
             state.update_window(0, |window| {
                 window.workspace_id = TEST_WORKSPACE_ID;
@@ -563,17 +589,14 @@ fn native_fullscreen_transition_removes_window_from_original_strip_without_focus
                 .expect("original strip");
             assert!(original_strip.contains(fullscreen_window));
             assert!(original_strip.contains(sibling_window));
-            // Exiting fullscreen is ordinary new-window admission, so the
-            // previous pre-fullscreen slot is deliberately not restored.
+            // Exiting fullscreen is ordinary new-window admission: the window
+            // returns to its Space exactly once, without a temporary strip.
             assert_eq!(
-                original_strip
-                    .index_of(fullscreen_window)
-                    .expect("returning fullscreen window index"),
-                original_strip
-                    .index_of(sibling_window)
-                    .expect("surviving sibling index")
-                    + 1,
-                "the returning window is placed by ordinary admission, not at its saved index"
+                strips
+                    .iter(world)
+                    .filter(|strip| strip.contains(fullscreen_window))
+                    .count(),
+                1
             );
             assert!(
                 strips
@@ -620,12 +643,17 @@ fn startup_fullscreen_window_reenters_layout_strip_when_fullscreen_space_is_dest
     harness.pump_frames(10);
 
     let fullscreen_window = find_window_entity(0, harness.world());
-    let mut strips = harness.world().query::<&LayoutStrip>();
-    let fullscreen_strip = strips
-        .iter(harness.world())
-        .find(|strip| strip.id() == FULLSCREEN_WORKSPACE_ID)
-        .expect("startup fullscreen strip");
-    assert!(fullscreen_strip.contains(fullscreen_window));
+    assert!(
+        harness
+            .world()
+            .get::<NativeFullscreen>(fullscreen_window)
+            .is_some(),
+        "a startup window in a native fullscreen Space takes the window-level fact"
+    );
+    assert!(
+        strips_owning(&mut harness, fullscreen_window).is_empty(),
+        "no strip holds a native fullscreen window"
+    );
     assert!(harness.world().get::<Floating>(fullscreen_window).is_none());
     assert!(
         harness
@@ -897,22 +925,14 @@ fn startup_fullscreen_exit_is_order_independent_when_space_events_share_a_frame(
             harness.world().write_message(Event::SpaceChanged);
             harness.world().write_message(destroyed);
         }
-        harness.pump_frames(1);
+        harness.pump_frames(3);
 
-        let mut strips = harness.world().query::<&LayoutStrip>();
-        let normal_strip = strips
-            .iter(harness.world())
-            .find(|strip| strip.id() == TEST_WORKSPACE_ID)
-            .expect("normal strip");
-        assert!(normal_strip.contains(fullscreen_window));
         assert_eq!(
-            strips
-                .iter(harness.world())
-                .filter(|strip| strip.contains(fullscreen_window))
-                .count(),
-            1,
-            "message order must not create a transient orphan"
+            strips_owning(&mut harness, fullscreen_window),
+            vec![TEST_WORKSPACE_ID],
+            "message order must not orphan or duplicate the window"
         );
+        let mut strips = harness.world().query::<&LayoutStrip>();
         assert!(
             strips
                 .iter(harness.world())
@@ -967,31 +987,26 @@ fn repeated_space_destruction_preserves_pending_active_state() {
             .any(|strip| strip.id() == FULLSCREEN_WORKSPACE_ID),
         "an active-state read failure must keep the pending source recoverable"
     );
-    assert_eq!(
-        strips
-            .iter(harness.world())
-            .filter(|strip| strip.contains(fullscreen_window))
-            .count(),
-        1,
-        "active-state uncertainty must not orphan or duplicate the window"
+    assert!(
+        strips_owning(&mut harness, fullscreen_window).len() <= 1,
+        "active-state uncertainty must not duplicate the window"
     );
 
     harness.world().write_message(Event::SpaceDestroyed {
         space_id: FULLSCREEN_WORKSPACE_ID,
     });
-    harness.pump_frames(1);
+    harness.pump_frames(3);
 
+    assert_eq!(
+        strips_owning(&mut harness, fullscreen_window),
+        vec![TEST_WORKSPACE_ID],
+        "active-state uncertainty must not orphan the window"
+    );
     let mut strips = harness.world().query::<&LayoutStrip>();
     assert!(
         strips
             .iter(harness.world())
             .all(|strip| strip.id() != FULLSCREEN_WORKSPACE_ID)
-    );
-    assert!(
-        strips
-            .iter(harness.world())
-            .find(|strip| strip.id() == TEST_WORKSPACE_ID)
-            .is_some_and(|strip| strip.contains(fullscreen_window))
     );
     let mut active_strips = harness
         .world()
@@ -1037,39 +1052,26 @@ fn startup_fullscreen_exit_waits_for_live_space_membership_before_destroying_str
     });
     harness.pump_frames(1);
 
-    let mut strips = harness.world().query::<&LayoutStrip>();
-    let pending_strip = strips
-        .iter(harness.world())
-        .find(|strip| strip.id() == FULLSCREEN_WORKSPACE_ID)
-        .expect("unsettled fullscreen strip must remain recoverable");
-    assert!(pending_strip.contains(fullscreen_window));
-    assert_eq!(
-        strips
-            .iter(harness.world())
-            .filter(|strip| strip.contains(fullscreen_window))
-            .count(),
-        1
+    assert!(
+        harness
+            .world()
+            .get::<NativeFullscreen>(fullscreen_window)
+            .is_some(),
+        "a window still reported fullscreen stays out of the layout"
     );
+    assert!(strips_owning(&mut harness, fullscreen_window).is_empty());
 
     harness.mock_state.update_window(0, |window| {
         window.workspace_id = TEST_WORKSPACE_ID;
         window.is_full_screen = false;
     });
-    harness.pump_frames(2);
+    harness.pump_frames(3);
 
-    let mut strips = harness.world().query::<&LayoutStrip>();
-    let normal_strip = strips
-        .iter(harness.world())
-        .find(|strip| strip.id() == TEST_WORKSPACE_ID)
-        .expect("normal strip");
-    assert!(normal_strip.contains(fullscreen_window));
     assert_eq!(
-        strips
-            .iter(harness.world())
-            .filter(|strip| strip.contains(fullscreen_window))
-            .count(),
-        1
+        strips_owning(&mut harness, fullscreen_window),
+        vec![TEST_WORKSPACE_ID]
     );
+    let mut strips = harness.world().query::<&LayoutStrip>();
     assert!(
         strips
             .iter(harness.world())
@@ -1131,13 +1133,9 @@ fn startup_fullscreen_exit_retries_after_membership_query_failure() {
     });
     harness.pump_frames(1);
 
-    let mut strips = harness.world().query::<&LayoutStrip>();
     assert!(
-        strips
-            .iter(harness.world())
-            .any(|strip| strip.id() == FULLSCREEN_WORKSPACE_ID
-                && strip.contains(fullscreen_window)),
-        "a failed membership read must preserve the recoverable source strip"
+        strips_owning(&mut harness, fullscreen_window).is_empty(),
+        "a failed membership read leaves the window pending admission, not guessed into a Space"
     );
 
     harness.pump_frames(8);
@@ -1202,7 +1200,7 @@ fn destroyed_space_tombstone_waits_for_source_display_topology_after_transient_o
     harness.world().write_message(Event::SpaceDestroyed {
         space_id: FULLSCREEN_WORKSPACE_ID,
     });
-    harness.pump_frames(1);
+    harness.pump_frames(2);
 
     let mut pending = harness
         .world()
@@ -1210,12 +1208,10 @@ fn destroyed_space_tombstone_waits_for_source_display_topology_after_transient_o
     assert!(pending.iter(harness.world()).any(|(strip, pending)| {
         strip.id() == FULLSCREEN_WORKSPACE_ID && pending && strip.all_windows().is_empty()
     }));
-    let mut strips = harness.world().query::<&LayoutStrip>();
-    assert!(
-        strips
-            .iter(harness.world())
-            .find(|strip| strip.id() == SECOND_WORKSPACE_ID)
-            .is_some_and(|strip| strip.contains(fullscreen_window))
+    assert_eq!(
+        strips_owning(&mut harness, fullscreen_window),
+        vec![SECOND_WORKSPACE_ID],
+        "the window returns to its live Space through admission"
     );
 
     harness
@@ -1306,20 +1302,13 @@ fn destroyed_space_waits_for_a_complete_membership_snapshot() {
     });
     harness.pump_frames(1);
 
-    let mut strips = harness.world().query::<&LayoutStrip>();
     assert!(
-        strips
-            .iter(harness.world())
-            .any(|strip| strip.id() == FULLSCREEN_WORKSPACE_ID
-                && strip.contains(fullscreen_window)),
-        "one failed candidate query must keep the source recoverable"
+        strips_owning(&mut harness, fullscreen_window).is_empty(),
+        "a partial snapshot must not choose a stale successful candidate"
     );
     assert!(
-        strips
-            .iter(harness.world())
-            .filter(|strip| [FIRST_TARGET_ID, SECOND_TARGET_ID].contains(&strip.id()))
-            .all(|strip| !strip.contains(fullscreen_window)),
-        "a partial snapshot must not choose a stale successful candidate"
+        harness.world().get::<Window>(fullscreen_window).is_some(),
+        "the window stays tracked while its destination is unresolved"
     );
 
     harness.pump_frames(8);
@@ -1394,20 +1383,13 @@ fn destroyed_space_waits_for_unique_membership() {
     });
     harness.pump_frames(1);
 
-    let mut strips = harness.world().query::<&LayoutStrip>();
     assert!(
-        strips
-            .iter(harness.world())
-            .any(|strip| strip.id() == FULLSCREEN_WORKSPACE_ID
-                && strip.contains(fullscreen_window)),
-        "ambiguous membership must keep the source recoverable"
+        strips_owning(&mut harness, fullscreen_window).is_empty(),
+        "a window reported by two Spaces must not be guessed into either one"
     );
     assert!(
-        strips
-            .iter(harness.world())
-            .filter(|strip| [FIRST_TARGET_ID, SECOND_TARGET_ID].contains(&strip.id()))
-            .all(|strip| !strip.contains(fullscreen_window)),
-        "a window reported by two Spaces must not be guessed into either one"
+        harness.world().get::<Window>(fullscreen_window).is_some(),
+        "the window stays tracked while its destination is unresolved"
     );
 
     harness.pump_frames(8);
@@ -1434,20 +1416,18 @@ fn destroyed_space_waits_for_unique_membership() {
 
 #[test]
 fn hidden_window_during_space_reassignment_retiles_into_its_live_target() {
-    const FULLSCREEN_WORKSPACE_ID: WorkspaceId = TEST_WORKSPACE_ID + 100;
+    const SOURCE_WORKSPACE_ID: WorkspaceId = TEST_WORKSPACE_ID + 100;
 
     let mut harness = TestHarness::new()
         .with_display(
             TEST_DISPLAY_ID,
             IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT),
-            vec![FULLSCREEN_WORKSPACE_ID, TEST_WORKSPACE_ID],
+            vec![SOURCE_WORKSPACE_ID, TEST_WORKSPACE_ID],
         )
-        .with_workspace_window(0, FULLSCREEN_WORKSPACE_ID, |window| {
-            window.is_full_screen = true;
-        });
+        .with_workspace_window(0, SOURCE_WORKSPACE_ID, |_| {});
     harness
         .mock_state
-        .activate_workspace(TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID, true);
+        .activate_workspace(TEST_DISPLAY_ID, SOURCE_WORKSPACE_ID, false);
     harness.pump_frames(10);
 
     let entity = find_window_entity(0, harness.world());
@@ -1456,9 +1436,9 @@ fn hidden_window_during_space_reassignment_retiles_into_its_live_target() {
         .activate_workspace(TEST_DISPLAY_ID, TEST_WORKSPACE_ID, false);
     harness
         .mock_state
-        .destroy_workspace(TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID);
+        .destroy_workspace(TEST_DISPLAY_ID, SOURCE_WORKSPACE_ID);
     harness.world().write_message(Event::SpaceDestroyed {
-        space_id: FULLSCREEN_WORKSPACE_ID,
+        space_id: SOURCE_WORKSPACE_ID,
     });
     harness.pump_frames(1);
     assert!(
@@ -1471,7 +1451,6 @@ fn hidden_window_during_space_reassignment_retiles_into_its_live_target() {
 
     harness.mock_state.update_window(0, |window| {
         window.workspace_id = TEST_WORKSPACE_ID;
-        window.is_full_screen = false;
     });
     harness
         .world()
@@ -1502,7 +1481,7 @@ fn hidden_window_during_space_reassignment_retiles_into_its_live_target() {
     assert!(
         strips
             .iter(harness.world())
-            .all(|strip| strip.id() != FULLSCREEN_WORKSPACE_ID)
+            .all(|strip| strip.id() != SOURCE_WORKSPACE_ID)
     );
 
     harness
@@ -1531,20 +1510,18 @@ fn hidden_window_during_space_reassignment_retiles_into_its_live_target() {
 
 #[test]
 fn hidden_before_space_destroy_rehomes_from_live_membership() {
-    const FULLSCREEN_WORKSPACE_ID: WorkspaceId = TEST_WORKSPACE_ID + 100;
+    const SOURCE_WORKSPACE_ID: WorkspaceId = TEST_WORKSPACE_ID + 100;
 
     let mut harness = TestHarness::new()
         .with_display(
             TEST_DISPLAY_ID,
             IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT),
-            vec![FULLSCREEN_WORKSPACE_ID, TEST_WORKSPACE_ID],
+            vec![SOURCE_WORKSPACE_ID, TEST_WORKSPACE_ID],
         )
-        .with_workspace_window(0, FULLSCREEN_WORKSPACE_ID, |window| {
-            window.is_full_screen = true;
-        });
+        .with_workspace_window(0, SOURCE_WORKSPACE_ID, |_| {});
     harness
         .mock_state
-        .activate_workspace(TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID, true);
+        .activate_workspace(TEST_DISPLAY_ID, SOURCE_WORKSPACE_ID, false);
     harness.pump_frames(10);
 
     let entity = find_window_entity(0, harness.world());
@@ -1560,7 +1537,7 @@ fn hidden_before_space_destroy_rehomes_from_live_membership() {
             .get::<PreviousTiledStrip>(entity)
             .expect("hidden window must remember its source Space")
             .workspace_id,
-        FULLSCREEN_WORKSPACE_ID
+        SOURCE_WORKSPACE_ID
     );
     let mut strips = harness.world().query::<&LayoutStrip>();
     assert!(
@@ -1574,9 +1551,9 @@ fn hidden_before_space_destroy_rehomes_from_live_membership() {
         .activate_workspace(TEST_DISPLAY_ID, TEST_WORKSPACE_ID, false);
     harness
         .mock_state
-        .destroy_workspace(TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID);
+        .destroy_workspace(TEST_DISPLAY_ID, SOURCE_WORKSPACE_ID);
     harness.world().write_message(Event::SpaceDestroyed {
-        space_id: FULLSCREEN_WORKSPACE_ID,
+        space_id: SOURCE_WORKSPACE_ID,
     });
     harness.pump_frames(1);
 
@@ -1590,7 +1567,6 @@ fn hidden_before_space_destroy_rehomes_from_live_membership() {
 
     harness.mock_state.update_window(0, |window| {
         window.workspace_id = TEST_WORKSPACE_ID;
-        window.is_full_screen = false;
     });
     harness.pump_frames(2);
 
@@ -1627,21 +1603,19 @@ fn hidden_before_space_destroy_rehomes_from_live_membership() {
 #[test]
 #[allow(clippy::too_many_lines)]
 fn restored_unavailable_pending_window_rehomes_while_source_still_exists() {
-    const FULLSCREEN_WORKSPACE_ID: WorkspaceId = TEST_WORKSPACE_ID + 100;
+    const SOURCE_WORKSPACE_ID: WorkspaceId = TEST_WORKSPACE_ID + 100;
 
     let mut harness = TestHarness::new()
         .with_display(
             TEST_DISPLAY_ID,
             IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT),
-            vec![FULLSCREEN_WORKSPACE_ID, TEST_WORKSPACE_ID],
+            vec![SOURCE_WORKSPACE_ID, TEST_WORKSPACE_ID],
         )
-        .with_workspace_window(0, FULLSCREEN_WORKSPACE_ID, |window| {
-            window.is_full_screen = true;
-        })
-        .with_workspace_window(1, FULLSCREEN_WORKSPACE_ID, |_| {});
+        .with_workspace_window(0, SOURCE_WORKSPACE_ID, |_| {})
+        .with_workspace_window(1, SOURCE_WORKSPACE_ID, |_| {});
     harness
         .mock_state
-        .activate_workspace(TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID, true);
+        .activate_workspace(TEST_DISPLAY_ID, SOURCE_WORKSPACE_ID, false);
     harness.pump_frames(10);
 
     let entity = find_window_entity(0, harness.world());
@@ -1650,7 +1624,7 @@ fn restored_unavailable_pending_window_rehomes_while_source_still_exists() {
     assert!(
         strips
             .iter(harness.world())
-            .find(|strip| strip.id() == FULLSCREEN_WORKSPACE_ID)
+            .find(|strip| strip.id() == SOURCE_WORKSPACE_ID)
             .is_some_and(|strip| strip.contains(entity) && strip.contains(sibling)),
         "fixture must keep a sibling in the disappearing source"
     );
@@ -1660,9 +1634,9 @@ fn restored_unavailable_pending_window_rehomes_while_source_still_exists() {
         .activate_workspace(TEST_DISPLAY_ID, TEST_WORKSPACE_ID, false);
     harness
         .mock_state
-        .destroy_workspace(TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID);
+        .destroy_workspace(TEST_DISPLAY_ID, SOURCE_WORKSPACE_ID);
     harness.world().write_message(Event::SpaceDestroyed {
-        space_id: FULLSCREEN_WORKSPACE_ID,
+        space_id: SOURCE_WORKSPACE_ID,
     });
     harness.pump_frames(1);
     assert!(
@@ -1694,7 +1668,7 @@ fn restored_unavailable_pending_window_rehomes_while_source_still_exists() {
     assert!(
         strips
             .iter(harness.world())
-            .find(|strip| strip.id() == FULLSCREEN_WORKSPACE_ID)
+            .find(|strip| strip.id() == SOURCE_WORKSPACE_ID)
             .is_some_and(|strip| strip.contains(entity) && strip.contains(sibling)),
         "lifecycle suspension must preserve the source layout until membership can settle"
     );
@@ -1708,7 +1682,7 @@ fn restored_unavailable_pending_window_rehomes_while_source_still_exists() {
         scope: ReconcileScope::Application(TEST_PROCESS_ID),
     });
     harness.world().write_message(Event::SpaceDestroyed {
-        space_id: FULLSCREEN_WORKSPACE_ID,
+        space_id: SOURCE_WORKSPACE_ID,
     });
     harness.pump_frames(4);
 
@@ -1735,27 +1709,25 @@ fn restored_unavailable_pending_window_rehomes_while_source_still_exists() {
     assert!(
         strips
             .iter(harness.world())
-            .find(|strip| strip.id() == FULLSCREEN_WORKSPACE_ID)
+            .find(|strip| strip.id() == SOURCE_WORKSPACE_ID)
             .is_some_and(|strip| !strip.contains(entity) && strip.contains(sibling))
     );
 }
 
 #[test]
 fn unavailable_before_space_destroy_waits_in_source_then_rehomes() {
-    const FULLSCREEN_WORKSPACE_ID: WorkspaceId = TEST_WORKSPACE_ID + 100;
+    const SOURCE_WORKSPACE_ID: WorkspaceId = TEST_WORKSPACE_ID + 100;
 
     let mut harness = TestHarness::new()
         .with_display(
             TEST_DISPLAY_ID,
             IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT),
-            vec![FULLSCREEN_WORKSPACE_ID, TEST_WORKSPACE_ID],
+            vec![SOURCE_WORKSPACE_ID, TEST_WORKSPACE_ID],
         )
-        .with_workspace_window(0, FULLSCREEN_WORKSPACE_ID, |window| {
-            window.is_full_screen = true;
-        });
+        .with_workspace_window(0, SOURCE_WORKSPACE_ID, |_| {});
     harness
         .mock_state
-        .activate_workspace(TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID, true);
+        .activate_workspace(TEST_DISPLAY_ID, SOURCE_WORKSPACE_ID, false);
     harness.pump_frames(10);
 
     let entity = find_window_entity(0, harness.world());
@@ -1783,9 +1755,9 @@ fn unavailable_before_space_destroy_waits_in_source_then_rehomes() {
         .activate_workspace(TEST_DISPLAY_ID, TEST_WORKSPACE_ID, false);
     harness
         .mock_state
-        .destroy_workspace(TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID);
+        .destroy_workspace(TEST_DISPLAY_ID, SOURCE_WORKSPACE_ID);
     harness.world().write_message(Event::SpaceDestroyed {
-        space_id: FULLSCREEN_WORKSPACE_ID,
+        space_id: SOURCE_WORKSPACE_ID,
     });
     harness.pump_frames(1);
 
@@ -1800,7 +1772,7 @@ fn unavailable_before_space_destroy_waits_in_source_then_rehomes() {
     assert!(
         strips
             .iter(harness.world())
-            .find(|strip| strip.id() == FULLSCREEN_WORKSPACE_ID)
+            .find(|strip| strip.id() == SOURCE_WORKSPACE_ID)
             .is_some_and(|strip| strip.contains(entity)),
         "the destroyed source must remain as a tombstone while its window is suspended"
     );
@@ -3772,9 +3744,13 @@ fn targeted_window_focus_uses_window_id() {
 /// the existing entity is re-armed for the defaults/placement pipeline, so it
 /// is placed by the configured policy rather than at its saved pre-fullscreen
 /// index. Column membership and stack placement are deliberately forgotten with
-/// the source column; an explicitly set column width is not — that is the user's
-/// intent for the window, and it survives the trip (see
-/// `fullscreen_exit_keeps_the_custom_column_width`).
+/// the source column; the width is the one thing the trip decides, and it is
+/// the width of the frame macOS restored (see
+/// `fullscreen_exit_takes_the_restored_frame_width`).
+#[allow(
+    clippy::too_many_lines,
+    reason = "the regression follows the complete fullscreen-to-windowed lifecycle"
+)]
 #[test]
 fn fullscreen_exit_uses_ordinary_admission_and_forgets_custom_placement() {
     const FULLSCREEN_WORKSPACE_ID: WorkspaceId = TEST_WORKSPACE_ID + 100;
@@ -3818,15 +3794,19 @@ fn fullscreen_exit_uses_ordinary_admission_and_forgets_custom_placement() {
             state.activate_workspace(TEST_DISPLAY_ID, FULLSCREEN_WORKSPACE_ID, true);
         })
         .on_iteration(1, |world, state| {
-            // The marker is a strip component recording where the departing
-            // member came from, never a window component.
-            let marker = world
-                .query::<(&LayoutStrip, &NativeFullscreenMarker)>()
-                .iter(world)
-                .find(|(strip, _)| strip.id() == FULLSCREEN_WORKSPACE_ID)
-                .map(|(_, marker)| marker.clone())
-                .expect("fullscreen strip carries the source marker");
-            assert_eq!(marker.workspace_id, TEST_WORKSPACE_ID);
+            // The fullscreen fact lives on the window; no strip holds it.
+            let fullscreen_window = find_window_entity(0, world);
+            assert!(
+                world.get::<NativeFullscreen>(fullscreen_window).is_some(),
+                "entry records the window-level fullscreen fact"
+            );
+            assert!(
+                world
+                    .query::<&LayoutStrip>()
+                    .iter(world)
+                    .all(|strip| !strip.contains(fullscreen_window)),
+                "no temporary strip holds the fullscreen window"
+            );
 
             state.update_window(0, |window| {
                 window.workspace_id = TEST_WORKSPACE_ID;
@@ -3871,8 +3851,8 @@ fn fullscreen_exit_uses_ordinary_admission_and_forgets_custom_placement() {
                 "the deferred fullscreen defaults transaction must be released"
             );
             assert!(
-                world.get::<NativeFullscreenMarker>(entity).is_none(),
-                "the fullscreen marker is never a window component"
+                world.get::<NativeFullscreen>(entity).is_none(),
+                "exiting fullscreen clears the window fact"
             );
             // It left from index 0; ordinary admission must not resurrect that
             // saved slot, which would bypass the configured placement policy.
@@ -3889,12 +3869,12 @@ fn fullscreen_exit_uses_ordinary_admission_and_forgets_custom_placement() {
         ]);
 }
 
-/// A column's width is the user's intent for those windows, not a property of a
-/// fullscreen excursion, so it must survive the trip. Ordinary admission still
-/// decides *where* the returning window lands; this is only about the width it
-/// lands with.
+/// The width a fullscreen window returns with is the width of the frame macOS
+/// restored, taken as an absolute value on that one transition — not a value
+/// remembered from the column it left, and not a ratio. Ordinary admission still
+/// decides *where* the returning window lands.
 #[test]
-fn fullscreen_exit_keeps_the_custom_column_width() {
+fn fullscreen_exit_takes_the_restored_frame_width() {
     const FULLSCREEN_WORKSPACE_ID: WorkspaceId = TEST_WORKSPACE_ID + 100;
 
     TestHarness::new()
@@ -3946,6 +3926,10 @@ fn fullscreen_exit_keeps_the_custom_column_width() {
         })
         .on_iteration(2, |world, _| {
             let entity = find_window_entity(0, world);
+            let restored = world
+                .get::<crate::ecs::ObservedWindowFrame>(entity)
+                .expect("the returning window has an observed frame")
+                .0;
             let strip = world
                 .query::<&LayoutStrip>()
                 .iter(world)
@@ -3957,8 +3941,8 @@ fn fullscreen_exit_keeps_the_custom_column_width() {
                 .expect("the returning window must rejoin");
             assert_eq!(
                 strip.column_state(index).expect("column state").width,
-                crate::ecs::layout::WidthIntent::Absolute(317.0),
-                "the width set before fullscreen must survive the round trip"
+                crate::ecs::layout::WidthIntent::Absolute(f64::from(restored.width())),
+                "the returned column takes the restored frame width, not the pre-fullscreen intent"
             );
         })
         .run(vec![
