@@ -160,9 +160,12 @@ overflow leaves a layout bit-for-bit identical to one where that window never
 existed, so no function of Layout State can bring the survivors back
 on-screen without the jump continuity forbids.
 
-An exposure pass brings a non-focused window back into view, and it reads the
-offset the same way — a focused window's placement belongs to the mode, so the
-pass asks for that placement rather than clamping the window to an edge.
+An exposure pass moves the strip only for the focused window, and it reads the
+offset the same way — placement belongs to the position mode. A marked window
+that is *not* the focus leaves the strip alone: a column outside the viewport is
+drawn as a sliver at the edge, so it is never invisible, and dragging the strip
+to make it fully visible would carry the focused window off the position its mode
+just chose.
 
 A scroll is a **peek**: the presentation moves freely while the gesture runs and
 is put back on the *current* retained offset when it ends. Restoring to a value

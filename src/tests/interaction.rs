@@ -3477,102 +3477,6 @@ fn focus_floating_ignores_floats_from_other_spaces() {
         .run(commands);
 }
 
-/// A reshuffle exposes a *non-focused* window by clamping it into the viewport,
-/// with no edge invariant behind it (ADR 0014). A delayed OS frame can still
-/// show a window at the right-edge sliver after its Space becomes visible; this
-/// injects that stale frame on a window that is not the focus and verifies the
-/// reshuffle moves the strip so the window is fully on screen.
-///
-/// The focused window is deliberately excluded from this path: its placement is
-/// the position mode's to decide, so a stale physical frame must not drag the
-/// strip away from what the mode asked for.
-#[test]
-fn test_reshuffle_clamps_a_stale_frame_into_view() {
-    use crate::ecs::{Position, ReshuffleAroundMarker};
-
-    let config: Config = (
-        MainOptions {
-            position_mode: Some(PositionMode::Visible),
-            animation_speed: Some(30.0),
-            continuous_swipe: Some(false),
-            ..Default::default()
-        },
-        vec![],
-    )
-        .into();
-
-    // 5 windows @ 400px = 2000px strip on a 1024px display → scrollable.
-    let mut h = TestHarness::new().with_config(config).with_windows(5);
-
-    let pump = |h: &mut TestHarness, c: Action| {
-        h.app
-            .world_mut()
-            .write_message::<Event>(Event::ActionRequested { action: c });
-        for _ in 0..10 {
-            h.app.update();
-            for e in h.mock_state.drain_events() {
-                h.app.world_mut().write_message::<Event>(e);
-            }
-        }
-    };
-
-    // Boot the strip; column 0 (window id 0) sits at layout x 0.
-    pump(&mut h, Action::PrintState);
-    // Move focus off window 0 so the exposure path, not the position mode, is
-    // what answers the marker below.
-    pump(&mut h, Action::Window(Operation::Focus(Direction::East)));
-
-    let leftmost = find_window_entity(0, h.app.world_mut());
-
-    // Simulate a stale Space-transition frame: the leftmost window's on-screen
-    // frame is parked at the right-edge sliver while its layout position is
-    // still 0. Clear any in-flight animation so moving_frame reads the origin.
-    {
-        let world = h.app.world_mut();
-        if let Ok(mut e) = world.get_entity_mut(leftmost) {
-            e.insert(Position(Origin::new(
-                TEST_DISPLAY_WIDTH - 5,
-                TEST_MENUBAR_HEIGHT,
-            )));
-            e.remove::<RepositionMarker>();
-            // Drop the derived target too: the stale *origin* is what the OS
-            // still reports, and `moving_frame` reads the desired frame first.
-            e.remove::<crate::ecs::DesiredWindowFrame>();
-            // Trigger a reshuffle around the leftmost window, as focus would.
-            e.insert(ReshuffleAroundMarker);
-        }
-    }
-
-    for _ in 0..15 {
-        h.app.update();
-        for e in h.mock_state.drain_events() {
-            h.app.world_mut().write_message::<Event>(e);
-        }
-    }
-
-    // The stale frame (x = display width - 5) is clamped into the viewport, so
-    // the strip moves to put the window fully on screen. The old edge invariant
-    // instead pinned the strip to the left edge (offset 0).
-    let entity = find_window_entity(0, h.app.world_mut());
-    let frame = h
-        .app
-        .world()
-        .get::<Window>(entity)
-        .expect("window 0")
-        .frame();
-    assert!(
-        frame.min.x >= 0 && frame.max.x <= TEST_DISPLAY_WIDTH,
-        "reshuffle must clamp the stale frame fully into view, got {frame:?}"
-    );
-    let world = h.app.world_mut();
-    let mut q = world.query_filtered::<&Position, With<ActiveWorkspaceMarker>>();
-    let strip_x = q.single(world).expect("exactly one active strip").0.x;
-    assert!(
-        strip_x > 0,
-        "the strip must move to expose the stale frame, got {strip_x}"
-    );
-}
-
 /// Stacking the focused window must leave the merged column fully in view.
 /// Regression: `stack_windows_handler` mutated the strip but never reshuffled,
 /// so the merge moved the focused window's column slot while the strip kept its
@@ -4285,4 +4189,74 @@ fn a_peek_displaces_the_strip_without_taking_over_its_origin() {
         origin + crate::util::round_px(delta),
         "the render composes the strip's origin with the gesture's displacement"
     );
+}
+
+/// A marked window that is not the focus does not move the strip.
+///
+/// Exposing a non-focused column used to clamp it into the viewport and rewrite
+/// the strip offset with the result — which carried the *focused* window off the
+/// position its mode had just chosen. Measured before the change, with
+/// `position_mode = center`: the focused column sat at 312 (centered), and
+/// marking either neighbour dragged it to 400 or 224. A column outside the
+/// viewport is drawn as a sliver at the edge, so it is never invisible and there
+/// is nothing to expose; placement belongs to the focused window's mode.
+#[test]
+fn a_non_focused_exposure_does_not_move_the_strip() {
+    use crate::ecs::{PresentedWindowFrame, ReshuffleAroundMarker};
+
+    let config: Config = (
+        MainOptions {
+            position_mode: Some(PositionMode::Center),
+            animation_speed: Some(10_000.0),
+            preset_column_widths: vec![
+                f64::from(TEST_WINDOW_WIDTH) / f64::from(TEST_DISPLAY_WIDTH),
+            ],
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+    let mut harness = TestHarness::new().with_config(config).with_windows(3);
+    harness.pump_frames(20);
+    harness
+        .world()
+        .write_message(Event::action_requested(Action::FocusWindow {
+            window_id: 1,
+        }));
+    harness.pump_frames(20);
+    harness.world().write_message(Event::window_focused(1));
+    harness.pump_frames(20);
+
+    let focused = find_window_entity(1, harness.world());
+    let centered = (TEST_DISPLAY_WIDTH - TEST_WINDOW_WIDTH) / 2;
+    let x = |h: &mut TestHarness| {
+        h.world()
+            .get::<PresentedWindowFrame>(focused)
+            .expect("the focused window presents")
+            .0
+            .min
+            .x
+    };
+    assert_eq!(
+        x(&mut harness),
+        centered,
+        "the mode centers the focused window"
+    );
+
+    for neighbour in [0, 2] {
+        let other = find_window_entity(neighbour, harness.world());
+        harness
+            .world()
+            .entity_mut(other)
+            .insert(ReshuffleAroundMarker);
+        harness.pump_frames(3);
+        assert_eq!(
+            x(&mut harness),
+            centered,
+            "marking non-focused window {neighbour} must leave the focused window where \
+             its mode put it"
+        );
+        harness.world().write_message(Event::window_focused(1));
+        harness.pump_frames(10);
+    }
 }
