@@ -14,7 +14,7 @@ use bevy::ecs::change_detection::{DetectChanges, DetectChangesMut, Ref};
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::{Entity, EntityHashMap, EntityHashSet};
 use bevy::ecs::hierarchy::ChildOf;
-use bevy::ecs::query::{Changed, Has, Or, With, Without};
+use bevy::ecs::query::{Changed, Or, With, Without};
 use bevy::ecs::schedule::IntoScheduleConfigs as _;
 use bevy::ecs::schedule::common_conditions::{not, resource_exists};
 use bevy::ecs::system::{Commands, Local, Populated, Query, Res};
@@ -199,7 +199,7 @@ type StableWorkspacePlacements<'w, 's> = Query<
     (
         &'static LayoutStrip,
         &'static Position,
-        Has<Scrolling>,
+        Option<&'static Scrolling>,
         &'static ChildOf,
     ),
     (With<LayoutStrip>, Without<PendingSpaceDestruction>),
@@ -2013,13 +2013,25 @@ fn ensure_visible_in_strip(
     }
 }
 
-/// Reacts to changes in the position of the `LayoutStrip` to Display, and if changed,
-/// marks all the windows in the strip as requiring re-positioning.
-#[instrument(level = Level::DEBUG, skip_all)]
-fn position_layout_strips(
-    moved_strips: Populated<&LayoutStrip, (Changed<Position>, Without<PendingSpaceDestruction>)>,
-    mut windows: StableLayoutPositions,
-) {
+/// Strips whose rendered position changed this tick: either their own movement
+/// moved them, or a gesture is displacing them.
+type MovedStrips<'w, 's> = Populated<
+    'w,
+    's,
+    &'static LayoutStrip,
+    (
+        Or<(Changed<Position>, Changed<Scrolling>)>,
+        Without<PendingSpaceDestruction>,
+    ),
+>;
+
+/// Marks a strip's members when the strip itself moves, which is what wakes the
+/// render for them.
+///
+/// A strip moves either by its own animation (`Position`) or by a gesture
+/// displacing it (`Scrolling`). Both are inputs the render reads, so both must
+/// invalidate the members that depend on them.
+fn position_layout_strips(moved_strips: MovedStrips, mut windows: StableLayoutPositions) {
     for strip in moved_strips {
         for entity in strip.all_windows() {
             if let Ok(mut position) = windows.get_mut(entity) {
@@ -2229,7 +2241,18 @@ fn position_layout_windows(
         return;
     }
     let focus = focused.single().ok();
-    for (strip, Position(strip_position), swiping, child_of) in &workspaces {
+    for (strip, Position(strip_position), scrolling, child_of) in &workspaces {
+        // The strip's own movement stays the base; a peek is an overlay added on
+        // top of it, so a gesture running while the offset animates cannot be
+        // pulled back — the two compose instead of overwriting each other.
+        let offset = match scrolling {
+            Some(scroll) => Origin::new(
+                strip_position.x.saturating_add(round_px(scroll.delta)),
+                strip_position.y,
+            ),
+            None => *strip_position,
+        };
+        let swiping = scrolling.is_some();
         let members = strip.all_windows();
         if !members
             .iter()
@@ -2251,7 +2274,7 @@ fn position_layout_windows(
         let target = render::render_desktop_layout(
             strip,
             focus,
-            *strip_position,
+            offset,
             config.position_mode(),
             viewport,
             swiping,

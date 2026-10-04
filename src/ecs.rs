@@ -459,7 +459,11 @@ pub struct EnsureVisibleMarker;
 #[derive(Component, Debug)]
 pub struct Scrolling {
     pub velocity: f64,
-    pub position: f64,
+    /// How far the gesture has displaced the strip, in points, relative to where
+    /// the strip rests. It is an overlay, not a position: the strip's own
+    /// movement keeps animating underneath, and the render adds this on top, so
+    /// a peek and an in-flight offset animation cannot overwrite each other.
+    pub delta: f64,
     /// When true, the user's fingers are on the trackpad.
     pub is_user_swiping: bool,
     /// Last time a physical swipe event was received.

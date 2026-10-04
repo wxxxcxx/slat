@@ -1,4 +1,5 @@
 use bevy::app::{App, Plugin, Update};
+use bevy::ecs::change_detection::DetectChangesMut as _;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::lifecycle::Remove;
 use bevy::ecs::message::MessageReader;
@@ -17,7 +18,6 @@ use crate::ecs::layout::{Column, LayoutStrip};
 use crate::ecs::params::{ActiveDisplay, Windows};
 use crate::ecs::{
     ActiveWorkspaceMarker, MissionControlActive, Position, Scrolling, SendMessageTrigger,
-    StripOffset,
 };
 use crate::errors::Result;
 use bevy::ecs::schedule::common_conditions::on_message;
@@ -35,7 +35,7 @@ type ScrollingStrip<'w, 's> = Single<
     's,
     (
         &'static LayoutStrip,
-        &'static mut Position,
+        &'static Position,
         &'static mut Scrolling,
     ),
     (With<ActiveWorkspaceMarker>, Without<Window>),
@@ -63,44 +63,35 @@ impl Plugin for ScrollEventsPlugin {
             )
                 .chain(),),
         );
-        app.add_observer(restore_retained_offset);
+        app.add_observer(peek_ended);
     }
 }
 
-/// A scroll is a peek, so ending it puts the strip back on its retained offset.
-/// Every way a peek can end — settling in [`swiping_timeout`], a click
-/// (`mouse_down_trigger`), or Mission Control (which discards all scroll state)
-/// — removes `Scrolling`, so restoring on the removal covers them all.
+/// A peek ends by `Scrolling` being removed — settling in [`swiping_timeout`], a
+/// click (`mouse_down_trigger`), or Mission Control (which discards all scroll
+/// state), so covering the removal covers them all.
 ///
-/// It restores the *current* retained offset rather than a value captured when
-/// the gesture started. A layout change during the gesture moves the retained
-/// offset (continuity), and the peek must not undo it: capturing a snapshot at
-/// gesture start would restore a value that the desktop has already moved past.
+/// The strip's own origin never moved during the peek: the gesture was an
+/// overlay the render added to it. So dropping the overlay restores the windows
+/// by itself only if the render runs once more, and nothing else announces that
+/// — the members it displaced are the same ones it displaces back. Mark the
+/// origin changed to wake them.
 #[instrument(level = Level::TRACE, skip_all)]
-fn restore_retained_offset(
+fn peek_ended(
     trigger: On<Remove, Scrolling>,
-    offsets: Query<&StripOffset, With<LayoutStrip>>,
     mut positions: Query<&mut Position, With<LayoutStrip>>,
 ) {
-    let Ok(offset) = offsets.get(trigger.entity) else {
-        return;
-    };
     let Ok(mut position) = positions.get_mut(trigger.entity) else {
         return;
     };
-    if position.0 != offset.0 {
-        position.0 = offset.0;
-    }
+    position.set_changed();
 }
 
 #[instrument(level = Level::TRACE, skip_all)]
 fn swipe_gesture(
     mut messages: MessageReader<InputEvent>,
     active_display: ActiveDisplay,
-    mut active_workspace: Single<
-        (Entity, &Position, Option<&mut Scrolling>),
-        With<ActiveWorkspaceMarker>,
-    >,
+    mut active_workspace: Single<(Entity, Option<&mut Scrolling>), With<ActiveWorkspaceMarker>>,
     time: Res<Time>,
     config: Res<Config>,
     mut commands: Commands,
@@ -149,7 +140,7 @@ fn swipe_gesture(
         return;
     }
 
-    let (entity, position, scrolling) = &mut *active_workspace;
+    let (entity, scrolling) = &mut *active_workspace;
 
     if touchpad_down && let Some(scrolling) = scrolling.as_mut() {
         scrolling.velocity = 0.0;
@@ -182,13 +173,14 @@ fn swipe_gesture(
             };
             scrolling.is_user_swiping = true;
             scrolling.last_event = time.elapsed();
-            scrolling.position +=
+            scrolling.delta +=
                 total_delta * viewport_width * direction_modifier * swipe_sensitivity;
         } else if let Ok(mut entity_commands) = commands.get_entity(*entity) {
             entity_commands.try_insert(Scrolling {
                 velocity: new_velocity,
-                position: f64::from(position.0.x)
-                    + total_delta * viewport_width * direction_modifier * swipe_sensitivity,
+                // A peek starts where the strip rests: the gesture is a
+                // displacement from it, not a position of its own.
+                delta: total_delta * viewport_width * direction_modifier * swipe_sensitivity,
                 is_user_swiping: true,
                 last_event: time.elapsed(),
             });
@@ -268,7 +260,7 @@ fn scrolling_integrator(
 
     let scroll = &mut *strip;
     if scroll.velocity.abs() > 0.0001 {
-        scroll.position += scroll.velocity * dt * viewport_width * direction_modifier;
+        scroll.delta += scroll.velocity * dt * viewport_width * direction_modifier;
     }
 }
 
@@ -280,19 +272,23 @@ fn apply_scrolling_constraints(
     config: Res<Config>,
 ) {
     let viewport = active_display.actual_bounds(&config);
-    let (strip, ref mut position, ref mut scroll) = *strip;
+    let (strip, position, ref mut scroll) = *strip;
+    let base = position.x;
 
     let get_window_frame = |entity| windows.moving_frame(entity);
-    if let Some(clamped_offset) = clamp_viewport_offset(
-        round_px(scroll.position),
+    if let Some(clamped) = clamp_viewport_offset(
+        round_px(f64::from(base) + scroll.delta),
         strip,
         &windows,
         &get_window_frame,
         &viewport,
         &config,
     ) {
-        position.x = clamped_offset;
-        scroll.position = f64::from(clamped_offset);
+        // Trim the gesture's displacement at the edge rather than rewriting the
+        // strip's position. The strip keeps whatever its own movement is doing —
+        // the peek is an overlay, so the two compose instead of overwriting each
+        // other — and the gesture cannot overshoot the content.
+        scroll.delta = f64::from(clamped - base);
     } else {
         scroll.velocity = 0.0;
     }
@@ -357,9 +353,14 @@ mod tests {
     use crate::tests::{TEST_DISPLAY_WIDTH, TEST_WINDOW_WIDTH, TestHarness};
     use bevy::prelude::World;
 
+    /// Where the strip actually is: its own origin, plus whatever a gesture is
+    /// displacing it by. The peek is an overlay, so reading the origin alone
+    /// would report where the strip would be without the fingers.
     fn active_offset(world: &mut World) -> i32 {
-        let mut query = world.query_filtered::<&Position, With<ActiveWorkspaceMarker>>();
-        query.single(world).expect("exactly one active strip").0.x
+        let mut query =
+            world.query_filtered::<(&Position, Option<&Scrolling>), With<ActiveWorkspaceMarker>>();
+        let (position, scrolling) = query.single(world).expect("exactly one active strip");
+        position.0.x + scrolling.map_or(0, |scroll| round_px(scroll.delta))
     }
 
     /// A gesture is a peek: it moves the strip while it runs, and the retained

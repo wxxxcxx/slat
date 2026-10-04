@@ -4227,3 +4227,79 @@ fn failed_membership_read_does_not_restore_stale_space_focus() {
             Event::SpaceChanged,
         ]);
 }
+
+/// A peek is an overlay, not a position.
+///
+/// The gesture reaches the windows by adding its displacement to the strip's own
+/// origin, so a peek and the strip's own movement are separate animations that
+/// compose. Before this, both wrote `Position`, and because the strip's
+/// animation runs later in the frame it pulled the gesture back — measured at 94
+/// of 250 points — so the strip lagged the fingers whenever an offset change was
+/// in flight.
+#[test]
+fn a_peek_displaces_the_strip_without_taking_over_its_origin() {
+    use crate::ecs::layout::LayoutStrip;
+    use crate::ecs::{LayoutPosition, Position, PresentedWindowFrame, Scrolling};
+
+    let config: Config = (
+        MainOptions {
+            swipe_gesture_fingers: Some(3),
+            animation_speed: Some(8.0),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+
+    let mut harness = TestHarness::new().with_config(config).with_windows(2);
+    harness.pump_frames(20);
+    let strip = harness
+        .world()
+        .query_filtered::<Entity, With<LayoutStrip>>()
+        .single(harness.world())
+        .unwrap();
+    let window = find_window_entity(0, harness.world());
+    let layout_x = harness
+        .world()
+        .get::<LayoutPosition>(window)
+        .expect("a layout slot")
+        .0
+        .x;
+
+    harness.world().write_message(Event::Swipe {
+        delta: 0.3,
+        fingers: 3,
+    });
+    harness.pump_frames(1);
+
+    let delta = harness
+        .world()
+        .get::<Scrolling>(strip)
+        .expect("the gesture is running")
+        .delta;
+    assert_ne!(
+        crate::util::round_px(delta),
+        0,
+        "the gesture must move the strip, otherwise the probe proves nothing"
+    );
+
+    // The peek does not write the strip's origin; the render adds it.
+    let origin = harness
+        .world()
+        .get::<Position>(strip)
+        .expect("a strip origin")
+        .0
+        .x;
+    let requested = harness
+        .world()
+        .get::<PresentedWindowFrame>(window)
+        .expect("a presented frame")
+        .0
+        .min
+        .x;
+    assert_eq!(
+        requested - layout_x,
+        origin + crate::util::round_px(delta),
+        "the render composes the strip's origin with the gesture's displacement"
+    );
+}
