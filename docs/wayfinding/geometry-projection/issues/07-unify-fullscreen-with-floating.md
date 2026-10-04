@@ -41,7 +41,21 @@ Blocked by: none
 
 ## 计划
 
-1. **先查清耦合 4**：那条分支除了"返回全屏窗口"还在做什么（对哪些窗口、在什么状态下是必需的）。做到能说出"删掉它之后 X 会怎样"再往下。
+1. **先查清耦合 4**：那条分支除了"返回全屏窗口"还在做什么。做法是**按改动分块二分**，而不是通读代码。
+
+   **要读的位置**（全在 `src/ecs/workspace.rs`）：
+   - `rehome_pending_workspace`：`let fullscreen_window = source.fullscreen.as_ref().and_then(|_| source.windows.first());` 以及它下面 `entities.remove(index)` 的那一段；
+   - `readmit_fullscreen_window`：它做的四件事（清标记、`WindowDefaultsPending`、**移除 `PreviousTiledStrip`**、从条带里摘掉）；
+   - `pending_workspace_snapshot`：`windows: strip.all_windows()`；
+   - `tiled_by_target` 的构造方式。
+
+   **按这个顺序排除**（从最便宜、最可疑开始）：
+   - **H1（先查）**：删掉销毁类查询里的 `Option<&NativeFullscreenMarker>` 字段后，**元组的元素顺序**是否错位。解构里 `Has<ActiveWorkspaceMarker>` 与 `Has<VisibleNativeSpaceMarker>` **都是 bool**，写反了照样编译通过。修法是只应用这一处改动，跑那 8 个测试，红则说明错位或另有依赖。
+   - **H2**：`readmit_fullscreen_window` 里的 `try_remove::<PreviousTiledStrip>()` 是否被别处依赖（歧义成员关系那几条测试都涉及它）。
+   - **H3**：`entities.remove(index)` 从组里摘掉全屏窗口这一步，是否借着"全屏窗口本来就在被销毁 Space 的 `all_windows()` 里"影响了**别的**窗口的重新安置分组。
+   - **H4**：`rejoin_restored_windows` + `FullscreenReturn` 是否会**残留**（未被重入列消费时每帧重触发）。这条最容易验证：跑那 8 个测试时断言没有窗口带着 `FullscreenReturn`。
+
+   查清后把结论写回本票，再往下做第 2 步。
 2. 窗口级的"我在原生全屏中"事实（替代从条带形状反推）；把 8 处形状判断换成它或系统拓扑。
 3. 不再造临时 Space：进入 = 从条带摘掉 + 打标记。
 4. 退出 = 采纳系统还原的矩形（第 N 帧）→ 清标记 + 重入列（第 N+1 帧）；宽度只在这一路径取框宽。
