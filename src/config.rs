@@ -442,17 +442,6 @@ impl Config {
             .clamp(0.1, 2.0)
     }
 
-    pub fn continuous_swipe(&self) -> bool {
-        let config = self.inner();
-        config
-            .swipe
-            .as_ref()
-            .and_then(|swipe| swipe.continuous)
-            .or(config.options.continuous_swipe)
-            // Default: true (enabled).
-            .unwrap_or(true)
-    }
-
     pub fn swipe_deceleration(&self) -> f64 {
         let config = self.inner();
         config
@@ -704,8 +693,6 @@ pub struct MainOptions {
     pub swipe_gesture_fingers: Option<usize>,
     pub swipe_gesture_direction: Option<SwipeGestureDirection>,
 
-    #[allow(dead_code)]
-    pub continuous_swipe: Option<bool>,
     pub swipe_sensitivity: Option<f64>,
     pub swipe_deceleration: Option<f64>,
     /// The modifier key used for mouse-based window resizing.
@@ -759,7 +746,6 @@ impl Default for MainOptions {
             border_radius: None,
             swipe_gesture_fingers: None,
             swipe_gesture_direction: None,
-            continuous_swipe: None,
             swipe_sensitivity: None,
             swipe_deceleration: None,
             mouse_resize_modifier: None,

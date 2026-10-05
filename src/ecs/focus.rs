@@ -15,18 +15,16 @@ use std::time::Duration;
 
 use tracing::{Level, debug, instrument, trace, warn};
 
-use super::{FocusedMarker, MouseHeldMarker, SystemTheme};
+use super::{FocusedMarker, SystemTheme};
 use crate::config::Config;
 use crate::ecs::layout::LayoutStrip;
-use crate::ecs::params::{ActiveDisplay, GlobalState, WindowCtx, Windows};
+use crate::ecs::params::{ActiveDisplay, GlobalState, LayoutParticipants, WindowCtx, Windows};
 use crate::ecs::{
-    ActiveWorkspaceMarker, RaiseWindow, Scrolling, SendMessageTrigger, SpawnCommandsExt,
-    StrayFocusEvent, StripOffset,
+    ActiveWorkspaceMarker, RaiseWindow, Scrolling, SendMessageTrigger, StrayFocusEvent, StripOffset,
 };
 use crate::events::{Event, FocusObservation};
-use crate::manager::{Application, Display, Origin, Window, WindowManager};
+use crate::manager::{Application, Display, Window, WindowManager};
 use crate::platform::{Pid, WinID, WindowIncarnation, WorkspaceId};
-use crate::position::ColumnSlot;
 
 pub(crate) mod activation;
 mod stacking;
@@ -820,37 +818,33 @@ pub(crate) fn project_confirmed_focus(
     }
 }
 
+/// Any observed focus change brings the focused window to place under the
+/// configured mode — a click, a keyboard change, a macOS notification, and
+/// Spool's own restorations alike. The mode decides even when the window is
+/// already fully visible (`center`/`left`/`right` reposition; `visible` leaves
+/// it), which is why a manual scroll away from a window is undone when it is
+/// next focused.
 #[instrument(level = Level::DEBUG, skip_all, fields(trigger))]
 fn autocenter_window_on_focus(
     focused: Single<Entity, Added<FocusedMarker>>,
-    mouse_held: Query<&MouseHeldMarker>,
     global_state: GlobalState,
-    focus: Res<FocusCoordinator>,
     active_display: ActiveDisplay,
     strips: Query<(Entity, &LayoutStrip, &StripOffset)>,
+    participants: LayoutParticipants,
     mut ctx: WindowCtx,
 ) {
     let entity = *focused;
 
-    if global_state.skip_reshuffle() || global_state.initializing() || !mouse_held.is_empty() {
+    if global_state.skip_reshuffle() || global_state.initializing() {
         return;
     }
     if active_display.active_strip().tabbed(entity) {
         return;
     }
-    // The mode governs a user-initiated focus change — one Spool asked for
-    // (`Explicit`) or one the user performed natively and macOS reported. Focus
-    // falling to a survivor (a destroyed window's automatic restoration) is
-    // continuity instead: the layout change already held its screen position,
-    // so it must not move the strip again.
-    let automatic = focus.snapshot().requested.is_some_and(|request| {
-        request.kind == FocusRequestKind::Automatic && request.entity == entity
-    });
-    if automatic
-        || !ctx
-            .windows
-            .get_tracked(entity)
-            .is_some_and(|(_, _, state)| state.is_tiled() && state.is_visible())
+    if !ctx
+        .windows
+        .get_tracked(entity)
+        .is_some_and(|(_, _, state)| state.is_tiled() && state.is_visible())
     {
         return;
     }
@@ -860,41 +854,20 @@ fn autocenter_window_on_focus(
         return;
     };
     let viewport = active_display.actual_bounds(&ctx.config);
-    let get_window_frame = |member| ctx.windows.moving_frame(member);
-    let mut columns = Vec::new();
-    let mut focused_index = None;
-    for (column, layout_x) in strip.column_positions(&get_window_frame) {
-        let Some(top) = column.top() else {
-            continue;
-        };
-        let Some(width) = ctx.windows.moving_frame(top).map(|frame| frame.width()) else {
-            continue;
-        };
-        if column.window_iter().any(|member| member == entity) {
-            focused_index = Some(columns.len());
-        }
-        columns.push(ColumnSlot { layout_x, width });
-    }
-    let Some(focused_index) = focused_index else {
-        return;
-    };
-    let Some(offset) = crate::position::placement_offset(
-        ctx.config.position_mode(),
-        &columns,
-        focused_index,
-        viewport,
-        strip_offset.0.x,
-    ) else {
-        return;
-    };
-    if offset != strip_offset.0.x {
-        trace!(
-            "autocenter_window_on_focus: strip {strip_entity} offset {} -> {offset}",
-            strip_offset.0.x
-        );
-        ctx.commands
-            .set_strip_offset(strip_entity, Origin::new(offset, strip_offset.0.y));
-    }
+    crate::ecs::scroll::scroll_into_view(
+        super::scroll::ScrollTarget {
+            entity: strip_entity,
+            strip,
+            mode: ctx.config.position_mode(),
+            viewport,
+            current: strip_offset.0,
+        },
+        entity,
+        strip_offset.0.y,
+        &ctx.windows,
+        &participants,
+        &mut ctx.commands,
+    );
 }
 
 #[instrument(level = Level::DEBUG, skip_all, fields(trigger))]

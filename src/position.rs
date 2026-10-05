@@ -35,8 +35,89 @@ pub enum PositionMode {
 pub struct ColumnSlot {
     /// The column's layout x in the strip's own coordinate space.
     pub layout_x: i32,
-    /// The column's width, in points.
+    /// The column's **slot** width, in points, padding included — the same
+    /// width `LayoutStrip::column_positions` lays the column out at. A window's
+    /// own frame is narrower by its horizontal padding, so measuring it here
+    /// would make the range too short.
     pub width: i32,
+}
+
+/// The offsets a strip may rest at, for `mode`, as `(min, max)`.
+///
+/// The values are offsets for the strip's own origin, in the same global
+/// coordinate space [`placement_offset`] returns, so `offset + layout_x` is the
+/// screen x of a column. Let `W` be the total column width, `V` the viewport
+/// width, and `min_x` its left edge.
+///
+/// The **core** range keeps the content covering the viewport:
+///
+/// * `W >= V`: `[min_x + V - W, min_x]` — the last column's right edge is flush
+///   against `max_x`, or the first column's left edge against `min_x`.
+/// * `W < V`: `[min_x, min_x + V - W]` — the whole, narrower strip slides inside.
+///
+/// Every mode except [`PositionMode::Packed`] extends each core end outward
+/// toward the offset that puts the edge column flush against the far viewport
+/// edge: the low end toward the last column's left edge at `min_x`
+/// (`min_x + w_last - W`), the high end toward the first column's right edge at
+/// `max_x` (`max_x - w_first`). `Packed` stays on the core range, so at least
+/// one column is always on screen while `W >= V`.
+/// [`PositionMode::Center`] moves each end halfway toward its flush end; the
+/// other modes take the flush end in full.
+///
+/// A bound is the `min` (low) or `max` (high) of the core and flush ends, which
+/// is what keeps the two from inverting: a single column wider than the viewport
+/// has both flush ends inside the core, so its range is
+/// `[min_x + V - w, min_x]` — the slide from "left edge visible" to "right edge
+/// visible".
+///
+/// Computed in `i64`. A bound that does not fit an `i32` **saturates** to
+/// [`i32::MIN`] or [`i32::MAX`] rather than panicking, and the result is ordered
+/// so `min <= max`. With no columns the content is empty and the range is the
+/// core range with no allowance.
+pub fn scroll_range(mode: PositionMode, columns: &[ColumnSlot], viewport: IRect) -> (i32, i32) {
+    let min_x = i64::from(viewport.min.x);
+    let max_x = i64::from(viewport.max.x);
+    let viewport_width = i64::from(viewport.width());
+    let strip_width: i64 = columns.iter().map(|column| i64::from(column.width)).sum();
+
+    let (core_low, core_high) = if strip_width >= viewport_width {
+        (min_x + viewport_width - strip_width, min_x)
+    } else {
+        (min_x, min_x + viewport_width - strip_width)
+    };
+
+    // The edge column flush against the far viewport edge. With no columns the
+    // allowance is empty and each end stays on its core value.
+    let flush_low = columns.last().map_or(core_low, |column| {
+        min_x + i64::from(column.width) - strip_width
+    });
+    let flush_high = columns
+        .first()
+        .map_or(core_high, |column| max_x - i64::from(column.width));
+
+    let (low, high) = match mode {
+        PositionMode::Packed => (core_low, core_high),
+        PositionMode::Center => (
+            core_low + (flush_low - core_low) / 2,
+            core_high + (flush_high - core_high) / 2,
+        ),
+        PositionMode::Left | PositionMode::Right | PositionMode::Visible => {
+            (core_low.min(flush_low), core_high.max(flush_high))
+        }
+    };
+
+    let low = saturating_offset(low);
+    let high = saturating_offset(high);
+    if low <= high {
+        (low, high)
+    } else {
+        (high, low)
+    }
+}
+
+/// An `i64` offset as an `i32`, saturating at the type's ends.
+fn saturating_offset(offset: i64) -> i32 {
+    i32::try_from(offset).unwrap_or(if offset < 0 { i32::MIN } else { i32::MAX })
 }
 
 /// Computes the offset that places `focused` where `mode` wants it.
@@ -122,29 +203,6 @@ fn pack_offset(
 
     // Rule 2: neighbours on both sides — center the focused window.
     min_x + (viewport_width - width) / 2 - layout_x
-}
-
-/// The offset that keeps the focused window at its current screen position
-/// across a layout change.
-///
-/// `old_focused` and `new_focused` name the *same* window in the two lists: a
-/// change that removes or adds a column before the focused one shifts its
-/// index, so one shared index cannot address both.
-///
-/// Returns `None` when either column list lacks its index, or the result does
-/// not fit an `i32`. The result is deliberately **not clamped**: clamping is
-/// the jump continuity exists to prevent.
-pub fn continuity_offset(
-    old_columns: &[ColumnSlot],
-    new_columns: &[ColumnSlot],
-    old_focused: usize,
-    new_focused: usize,
-    current_offset: i32,
-) -> Option<i32> {
-    let old = *old_columns.get(old_focused)?;
-    let new = *new_columns.get(new_focused)?;
-    let delta = i64::from(old.layout_x) - i64::from(new.layout_x);
-    i32::try_from(i64::from(current_offset) + delta).ok()
 }
 
 #[cfg(test)]
@@ -481,57 +539,160 @@ mod tests {
         );
     }
 
-    // --- Continuity -------------------------------------------------------
+    // --- scroll_range -----------------------------------------------------
 
-    #[test]
-    fn continuity_keeps_the_focused_screen_position_when_the_left_column_closes() {
-        // Two 512-wide columns fill the 1024 display. Closing the left one
-        // leaves the survivor at layout x 0 — index 1 in the old list, index 0
-        // in the new one. Continuity must add 512 so it stays where the user
-        // last saw it.
-        let old = [slot(0, 512), slot(512, 512)];
-        let new = [slot(0, 512)];
-        let offset = continuity_offset(&old, &new, 1, 0, 0);
-        assert_eq!(offset, Some(512));
-        let old_screen = old[1].layout_x;
-        let new_screen = new[0].layout_x + offset.unwrap();
-        assert_eq!(old_screen, new_screen);
+    /// The viewport the range tests use. Its origin is zero unless a test wants
+    /// to prove the range is expressed in global coordinates.
+    fn range_columns(widths: &[i32]) -> Vec<ColumnSlot> {
+        let mut layout_x = 0;
+        widths
+            .iter()
+            .map(|&width| {
+                let column = slot(layout_x, width);
+                layout_x += width;
+                column
+            })
+            .collect()
+    }
+
+    fn at(mode: PositionMode, widths: &[i32], viewport_width: i32) -> (i32, i32) {
+        scroll_range(mode, &range_columns(widths), viewport(viewport_width))
     }
 
     #[test]
-    fn continuity_is_the_identity_when_nothing_moved() {
-        let columns = [slot(0, 512), slot(512, 512)];
-        assert_eq!(continuity_offset(&columns, &columns, 0, 0, -37), Some(-37));
+    fn visible_content_wider_than_the_viewport_reaches_both_flush_ends() {
+        // Three 400-wide columns, W = 1200 on a 1000 viewport. Core (-200, 0);
+        // flush (-800, 600). At -800 the last column renders [0, 400]; at 600
+        // the first renders [600, 1000].
+        for mode in [
+            PositionMode::Visible,
+            PositionMode::Left,
+            PositionMode::Right,
+        ] {
+            assert_eq!(at(mode, &[400, 400, 400], 1000), (-800, 600), "{mode:?}");
+        }
     }
 
     #[test]
-    fn continuity_applies_the_layout_delta() {
-        let old = [slot(0, 512), slot(512, 512)];
-        let new = [slot(0, 600), slot(600, 512)];
-        assert_eq!(continuity_offset(&old, &new, 1, 1, 100), Some(12));
+    fn packed_keeps_the_core_range_so_the_content_covers_the_viewport() {
+        let (low, high) = at(PositionMode::Packed, &[400, 400, 400], 1000);
+        assert_eq!((low, high), (-200, 0));
+        // Both extremes still cover the viewport, so no blank can appear.
+        assert_eq!(low + 1200, 1000, "last right edge flush at max_x");
+        assert_eq!(high, 0, "first left edge flush at min_x");
     }
 
     #[test]
-    fn continuity_does_not_clamp_the_result() {
-        let old = [slot(0, 512), slot(512, 512)];
-        let new = [slot(0, 512), slot(1024, 512)];
-        // The delta pushes the offset far past the viewport; that is intended.
-        assert_eq!(continuity_offset(&old, &new, 1, 1, 0), Some(-512));
+    fn center_reaches_halfway_toward_each_flush_end() {
+        // Wider: core (-200, 0), flush (-800, 600) -> (-500, 300).
+        assert_eq!(
+            at(PositionMode::Center, &[400, 400, 400], 1000),
+            (-500, 300)
+        );
+        // Narrower: core (0, 400), flush (-300, 700) -> (-150, 550).
+        assert_eq!(at(PositionMode::Center, &[300, 300], 1000), (-150, 550));
     }
 
     #[test]
-    fn continuity_rejects_an_out_of_bounds_focus_on_either_list() {
-        let old = [slot(0, 512), slot(512, 512)];
-        let new = [slot(0, 512)];
-        assert_eq!(continuity_offset(&old, &new, 5, 0, 0), None);
-        assert_eq!(continuity_offset(&old, &new, 0, 5, 0), None);
-        assert_eq!(continuity_offset(&old, &new, 0, 1, 0), None);
+    fn a_narrower_content_slides_inside_the_viewport() {
+        // W = 600 < V = 1000. Core (0, 400); flush (-300, 700).
+        for mode in [
+            PositionMode::Visible,
+            PositionMode::Left,
+            PositionMode::Right,
+        ] {
+            assert_eq!(at(mode, &[300, 300], 1000), (-300, 700), "{mode:?}");
+        }
+        assert_eq!(
+            at(PositionMode::Packed, &[300, 300], 1000),
+            (0, 400),
+            "packed keeps the strip inside the viewport"
+        );
     }
 
     #[test]
-    fn continuity_returns_none_when_the_result_overflows_i32() {
-        let old = [slot(0, 512)];
-        let new = [slot(-1, 512)];
-        assert_eq!(continuity_offset(&old, &new, 0, 0, i32::MAX), None);
+    fn a_last_column_wider_than_the_viewport_falls_back_to_the_core_end() {
+        // [400, 1600], W = 2000, V = 1000. flush_low = 1600 - 2000 = -400 is
+        // inside the core (-1000, 0), so the low end is the core end.
+        assert_eq!(at(PositionMode::Visible, &[400, 1600], 1000), (-1000, 600));
+    }
+
+    #[test]
+    fn a_first_column_wider_than_the_viewport_falls_back_to_the_core_end() {
+        // [1600, 400], W = 2000, V = 1000. flush_high = 1000 - 1600 = -600 is
+        // inside the core (-1000, 0), so the high end is the core end.
+        assert_eq!(at(PositionMode::Visible, &[1600, 400], 1000), (-1600, 0));
+    }
+
+    #[test]
+    fn a_single_column_wider_than_the_viewport_slides_between_its_edges() {
+        // The fallback: left edge visible to right edge visible, (V - w, 0).
+        for mode in [
+            PositionMode::Visible,
+            PositionMode::Left,
+            PositionMode::Right,
+        ] {
+            assert_eq!(at(mode, &[1500], 1000), (-500, 0), "{mode:?}");
+        }
+        // Centering the same single sliding column collapses to its midpoint,
+        // where the overflow is split evenly.
+        assert_eq!(at(PositionMode::Center, &[1500], 1000), (-250, -250));
+        assert_eq!(at(PositionMode::Packed, &[1500], 1000), (-500, 0));
+    }
+
+    #[test]
+    fn content_exactly_as_wide_as_the_viewport_has_a_touching_core() {
+        // W == V == 1000. Core (0, 0); flush (-500, 500).
+        assert_eq!(at(PositionMode::Packed, &[500, 500], 1000), (0, 0));
+        assert_eq!(at(PositionMode::Visible, &[500, 500], 1000), (-500, 500));
+        assert_eq!(at(PositionMode::Center, &[500, 500], 1000), (-250, 250));
+    }
+
+    #[test]
+    fn the_range_is_expressed_in_global_viewport_coordinates() {
+        // A viewport whose left edge is at x = 100 shifts every bound by 100.
+        let viewport = IRect::new(100, 0, 1124, 768);
+        let columns = range_columns(&[400, 400, 400]);
+        assert_eq!(
+            scroll_range(PositionMode::Visible, &columns, viewport),
+            (-700, 724)
+        );
+    }
+
+    #[test]
+    fn a_saturated_bound_does_not_panic() {
+        // A strip far wider than any i32 makes the low core bound unrepresentable.
+        let columns = [slot(0, i32::MAX), slot(0, i32::MAX)];
+        let (low, high) = scroll_range(PositionMode::Visible, &columns, viewport(100));
+        assert_eq!(low, i32::MIN, "an unrepresentable low bound saturates");
+        assert!(low <= high);
+    }
+
+    #[test]
+    fn the_range_never_inverts() {
+        let cases: &[(&[i32], i32)] = &[
+            (&[], 1000),
+            (&[10], 1000),
+            (&[1500], 1000),
+            (&[400, 400, 400], 1000),
+            (&[300, 300], 1000),
+            (&[1600, 400], 1000),
+            (&[400, 1600], 1000),
+            (&[500, 500], 1000),
+            (&[1, 1, 1], 1000),
+            (&[2000, 2000], 1000),
+        ];
+        for &(widths, viewport_width) in cases {
+            for mode in [
+                PositionMode::Center,
+                PositionMode::Left,
+                PositionMode::Right,
+                PositionMode::Visible,
+                PositionMode::Packed,
+            ] {
+                let (low, high) = at(mode, widths, viewport_width);
+                assert!(low <= high, "{mode:?} {widths:?} gave ({low}, {high})");
+            }
+        }
     }
 }

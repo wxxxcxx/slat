@@ -2590,9 +2590,8 @@ fn test_sliver_smaller_than_edge_padding() {
 
 #[test]
 fn test_scrolling() {
-    // A swipe is a peek (ADR 0014): it moves the strip while the gesture runs,
-    // and the retained offset comes back once it settles instead of the strip
-    // stopping where the fingers left it.
+    // A swipe moves the strip, and the movement is state: the strip stays where
+    // the gesture left it instead of returning to a retained offset.
     let commands = vec![
         Event::MenuOpened { window_id: 0 },
         Event::ActionRequested {
@@ -2638,16 +2637,20 @@ fn test_scrolling() {
             assert_window_at!(world, 2, 800, TEST_MENUBAR_HEIGHT);
         })
         .on_iteration(4, |world, _state| {
-            // Mid-gesture the peek has moved the strip left.
+            // Mid-gesture the swipe has moved the strip left.
             let entity = find_window_entity(0, world);
             let frame = world.get::<Window>(entity).expect("window 0").frame();
-            assert!(frame.min.x < 0, "the swipe must peek the strip left");
+            assert!(frame.min.x < 0, "the swipe must move the strip left");
         })
-        .on_iteration(6, move |world, _state| {
-            // Settled: the strip is back on the retained offset.
-            assert_window_at!(world, 0, 0, TEST_MENUBAR_HEIGHT);
-            assert_window_at!(world, 1, TEST_WINDOW_WIDTH, TEST_MENUBAR_HEIGHT);
-            assert_window_at!(world, 2, 800, TEST_MENUBAR_HEIGHT);
+        .on_iteration(6, |world, _state| {
+            // A settled scroll is state: the strip stays where the gesture left
+            // it rather than returning to a retained offset.
+            let entity = find_window_entity(0, world);
+            let frame = world.get::<Window>(entity).expect("window 0").frame();
+            assert!(
+                frame.min.x < 0,
+                "a scroll is state and must not be restored on settle"
+            );
         })
         .run(commands);
 }
@@ -2686,16 +2689,16 @@ fn test_scrolling_stop() {
         .run(commands);
 }
 
-/// A scroll is a peek: mid-gesture the strip has moved, so a window that was on
-/// screen is now off it. This replaces the `window_hidden_ratio` test, whose
-/// option no longer exists — the hidden fraction is no longer configurable,
-/// because `PositionMode::Visible` exposes the focused window unconditionally.
+/// A scroll moves the strip, so a window that was on screen is now off it. This
+/// replaces the `window_hidden_ratio` test, whose option no longer exists — the
+/// hidden fraction is no longer configurable, because `PositionMode::Visible`
+/// exposes the focused window unconditionally.
 ///
-/// The peek is asserted while the gesture runs. Once it settles the retained
-/// offset comes back and the window is on screen again; that half is covered
-/// for the strip itself by `a_settled_scroll_restores_the_retained_offset`.
+/// The movement is asserted while the gesture runs, and after it settles: a
+/// scroll is state, so the window stays off screen until a structural or focus
+/// change overwrites the offset.
 #[test]
-fn a_scroll_peek_moves_the_strip_mid_gesture() {
+fn a_scroll_moves_the_strip_and_the_movement_stays() {
     let config: Config = (
         MainOptions {
             position_mode: Some(PositionMode::Visible),
@@ -2732,6 +2735,18 @@ fn a_scroll_peek_moves_the_strip_mid_gesture() {
     assert!(
         window.frame().min.x < 0,
         "mid-gesture the strip has moved, so the window is off screen"
+    );
+
+    // Let the gesture settle: the offset is state, so the window stays off
+    // screen instead of returning under the focused column.
+    harness.pump_frames(120);
+    let window = harness
+        .world()
+        .get::<Window>(entity)
+        .expect("finding window");
+    assert!(
+        window.frame().min.x < 0,
+        "a settled scroll stays where it left the strip"
     );
 }
 
@@ -3482,9 +3497,9 @@ fn focus_floating_ignores_floats_from_other_spaces() {
 /// so the merge moved the focused window's column slot while the strip kept its
 /// old offset, pushing the stack off-screen even though the window kept focus.
 ///
-/// The strip is held at the left edge by `PositionMode::Left`: a scroll is a
-/// peek that now restores (ADR 0014), so a retained offset written by the mode
-/// is the only way to keep the strip scrolled when the stack runs.
+/// The strip is held at the left edge by `PositionMode::Left`: a scroll is
+/// state, so a retained offset written by the mode is the only way to keep the
+/// strip scrolled when the stack runs.
 #[test]
 fn test_stacking_keeps_the_focused_window_on_screen() {
     let config: Config = (
@@ -4115,23 +4130,19 @@ fn failed_membership_read_does_not_restore_stale_space_focus() {
         ]);
 }
 
-/// A peek is an overlay, not a position.
-///
-/// The gesture reaches the windows by adding its displacement to the strip's own
-/// origin, so a peek and the strip's own movement are separate animations that
-/// compose. Before this, both wrote `Position`, and because the strip's
-/// animation runs later in the frame it pulled the gesture back — measured at 94
-/// of 250 points — so the strip lagged the fingers whenever an offset change was
-/// in flight.
+/// A scroll writes the strip's offset directly. There is no overlay: the
+/// gesture's displacement *is* the strip's displacement, and the render reads
+/// the offset like any other. A settled scroll therefore stays where it left the
+/// strip.
 #[test]
-fn a_peek_displaces_the_strip_without_taking_over_its_origin() {
+fn a_scroll_writes_the_strip_offset_directly() {
     use crate::ecs::layout::LayoutStrip;
-    use crate::ecs::{LayoutPosition, Position, PresentedWindowFrame, Scrolling};
+    use crate::ecs::{Position, StripOffset};
 
     let config: Config = (
         MainOptions {
             swipe_gesture_fingers: Some(3),
-            animation_speed: Some(8.0),
+            animation_speed: Some(10_000.0),
             ..Default::default()
         },
         vec![],
@@ -4145,11 +4156,10 @@ fn a_peek_displaces_the_strip_without_taking_over_its_origin() {
         .query_filtered::<Entity, With<LayoutStrip>>()
         .single(harness.world())
         .unwrap();
-    let window = find_window_entity(0, harness.world());
-    let layout_x = harness
+    let origin_before = harness
         .world()
-        .get::<LayoutPosition>(window)
-        .expect("a layout slot")
+        .get::<StripOffset>(strip)
+        .expect("a strip offset")
         .0
         .x;
 
@@ -4157,37 +4167,30 @@ fn a_peek_displaces_the_strip_without_taking_over_its_origin() {
         delta: 0.3,
         fingers: 3,
     });
-    harness.pump_frames(1);
+    // Let the gesture and its momentum settle.
+    harness.pump_frames(120);
 
-    let delta = harness
+    let offset = harness
         .world()
-        .get::<Scrolling>(strip)
-        .expect("the gesture is running")
-        .delta;
+        .get::<StripOffset>(strip)
+        .expect("a strip offset")
+        .0
+        .x;
     assert_ne!(
-        crate::util::round_px(delta),
-        0,
+        offset, origin_before,
         "the gesture must move the strip, otherwise the probe proves nothing"
     );
-
-    // The peek does not write the strip's origin; the render adds it.
-    let origin = harness
-        .world()
-        .get::<Position>(strip)
-        .expect("a strip origin")
-        .0
-        .x;
-    let requested = harness
-        .world()
-        .get::<PresentedWindowFrame>(window)
-        .expect("a presented frame")
-        .0
-        .min
-        .x;
+    // The render reads the offset: the strip's own position follows it, rather
+    // than a separate overlay composing with it.
     assert_eq!(
-        requested - layout_x,
-        origin + crate::util::round_px(delta),
-        "the render composes the strip's origin with the gesture's displacement"
+        harness
+            .world()
+            .get::<Position>(strip)
+            .expect("a strip origin")
+            .0
+            .x,
+        offset,
+        "the render reads the strip's offset"
     );
 }
 
@@ -4259,4 +4262,84 @@ fn a_non_focused_exposure_does_not_move_the_strip() {
         harness.world().write_message(Event::window_focused(1));
         harness.pump_frames(10);
     }
+}
+
+/// An explicit focus change must fully expose the focused window even when a
+/// member of the strip is ordered out of the layout projection.
+///
+/// The placement path derives the focused window's layout x from the strip's
+/// columns, so it must skip exactly the columns the render and layout passes
+/// skip. A retained window whose absence is confirmed (`WindowUnavailable`
+/// with `excludes_from_layout_projection`) still sits in the strip — a close
+/// not yet retired, a dormant duplicate slot — but it holds no slot in the
+/// projection. Counting it placed the focused window one slot width to the
+/// right of where the render draws it, so the offset the focus path wrote left
+/// the focused window off screen instead of fully visible.
+///
+/// Discriminating: with the placement path counting the excluded column, the
+/// focused window lands at x=-395 — a 5-point sliver — and this fails.
+#[test]
+fn explicit_focus_exposes_the_focused_window_past_an_ordered_out_column() {
+    let config: Config = (
+        MainOptions {
+            position_mode: Some(PositionMode::Visible),
+            animation_speed: Some(10_000.0),
+            swipe_gesture_fingers: Some(3),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+
+    let mut harness = TestHarness::new()
+        .with_config(config)
+        .with_windows(5)
+        .without_focused_window();
+    harness.pump_frames(20);
+
+    // Order the first column out of the layout projection through the real
+    // lifecycle while it stays in the strip. The renderer then lays the
+    // survivors out from x=0, as if the column were not there.
+    harness.mock_state.update_window(0, |window| {
+        window.published = false;
+        window.ordered_out = true;
+        window.visible = false;
+    });
+    harness.pump_frames(40);
+    let excluded = find_window_entity(0, harness.world());
+    assert!(
+        harness
+            .world()
+            .get::<crate::ecs::reconcile::WindowUnavailable>(excluded)
+            .is_some_and(crate::ecs::reconcile::WindowUnavailable::excludes_from_layout_projection),
+        "precondition: the first column is ordered out of the projection"
+    );
+
+    // Scroll the strip left so the first surviving column sits partly
+    // off-screen, otherwise the focus would be a no-op.
+    harness.world().write_message(Event::Swipe {
+        delta: 0.3,
+        fingers: 3,
+    });
+    harness.pump_frames(60);
+    let before = harness.mock_state.actual_window_frame(1).unwrap();
+    assert!(
+        before.min.x < 0,
+        "precondition: the first surviving column is partly off-screen, got {before:?}"
+    );
+
+    harness
+        .world()
+        .write_message(Event::action_requested(Action::FocusWindow {
+            window_id: 1,
+        }));
+    harness.pump_frames(20);
+    harness.world().write_message(Event::window_focused(1));
+    harness.pump_frames(40);
+
+    let after = harness.mock_state.actual_window_frame(1).unwrap();
+    assert!(
+        after.min.x >= 0 && after.max.x <= TEST_DISPLAY_WIDTH,
+        "explicit focus must fully expose the focused window, got {after:?}"
+    );
 }

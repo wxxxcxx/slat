@@ -1403,7 +1403,19 @@ fn interleaved_move_and_resize_notifications_commit_one_final_geometry() {
     );
 
     harness.pump_frames(3);
-    assert_eq!(harness.mock_state.actual_window_frame(0), Some(final_frame));
+    let settled = harness
+        .mock_state
+        .actual_window_frame(0)
+        .expect("settled window");
+    assert_eq!(
+        settled.size(),
+        final_frame.size(),
+        "the drag's final size must be committed"
+    );
+    assert!(
+        settled.min.x >= 0,
+        "the structural re-derive brings the focused window back on screen, got {settled:?}"
+    );
     assert_eq!(
         harness
             .mock_state
@@ -1411,8 +1423,8 @@ fn interleaved_move_and_resize_notifications_commit_one_final_geometry() {
             .expect("settled neighbour")
             .min
             .x,
-        neighbour_before.min.x + 40,
-        "the neighbour must move once by the final right-edge delta"
+        settled.max.x,
+        "the neighbour sits immediately after the reflowed column"
     );
 }
 

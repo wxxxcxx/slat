@@ -19,7 +19,6 @@ fn edge_padding_reload_repositions_and_resizes_existing_windows() {
         let value = lua
             .load(format!(
                 "return {{ options = {{ position_mode = \"visible\" }}, \
-                 swipe = {{ continuous = false }}, \
                  padding = {{ top = {padding}, bottom = {padding}, \
                  left = {padding}, right = {padding} }} }}"
             ))
@@ -973,24 +972,20 @@ fn window_exists(world: &mut World, id: i32) -> bool {
     query.iter(world).any(|window| window.id() == id)
 }
 
-/// Closing a column is a layout change, and the strip offset is retained state
-/// (ADR 0014): continuity adjusts it by the shift the removal imposes on the
-/// focused column, so the focused window keeps its screen position. It is not
-/// re-derived from the new layout — the removed column took with it the only
-/// evidence that the survivor used to sit further right.
+/// Closing a column is a structural change: the offset is re-derived by
+/// bringing the focused window to place under the mode, not preserved. So the
+/// assertion is about what is on screen afterwards — at least one column fully
+/// visible — not about the focused window's old screen position.
 ///
-/// Closing the wide middle column shifts the focused last column left by that
-/// column's width. Continuity moves the strip left by the same amount and the
-/// focused window stays put; a re-derived offset (the old edge-clamp) would
-/// leave it off screen.
+/// The focused last column was scrolled into view; closing the wide middle
+/// column shifts its layout x left, so the re-derive brings it back on screen
+/// instead of holding a position the new layout cannot support.
 #[test]
-fn closing_the_overflowing_column_keeps_the_focused_window_in_place() {
-    use crate::ecs::Position;
+fn closing_the_overflowing_column_brings_the_focused_survivor_back_on_screen() {
     use spool_shared_types::commands::{ColumnWidth, SpaceLayoutOperation};
 
     let config: Config = (
         MainOptions {
-            continuous_swipe: Some(false),
             animation_speed: Some(10_000.0),
             ..Default::default()
         },
@@ -1000,13 +995,6 @@ fn closing_the_overflowing_column_keeps_the_focused_window_in_place() {
 
     let mut harness = TestHarness::new().with_config(config).with_windows(3);
     harness.pump_frames(20);
-
-    let strip_x = |harness: &mut TestHarness| {
-        let world = harness.world();
-        let mut query =
-            world.query_filtered::<&Position, With<crate::ecs::ActiveWorkspaceMarker>>();
-        query.single(world).expect("one active strip").0.x
-    };
 
     // Make the middle column wide enough to overflow the 1024px display.
     harness
@@ -1032,10 +1020,8 @@ fn closing_the_overflowing_column_keeps_the_focused_window_in_place() {
     harness.world().write_message(Event::window_focused(2));
     harness.pump_frames(40);
 
-    let focused_before = window_x(harness.world(), 2);
-    let strip_before = strip_x(&mut harness);
     assert!(
-        focused_before > 0,
+        window_x(harness.world(), 2) > 0,
         "the focused column must have been scrolled into view"
     );
     assert!(
@@ -1056,18 +1042,6 @@ fn closing_the_overflowing_column_keeps_the_focused_window_in_place() {
         !window_exists(harness.world(), 1),
         "the closed window must be gone before the layout is asserted"
     );
-    // Continuity: the focused window's screen position is unchanged, and the
-    // offset absorbed exactly the removed column's width.
-    assert_eq!(
-        window_x(harness.world(), 2),
-        focused_before,
-        "continuity must hold the focused window's screen position"
-    );
-    assert_eq!(
-        strip_x(&mut harness),
-        strip_before + 1000,
-        "the offset must absorb the removed column's width"
-    );
     let frame = harness.mock_state.actual_window_frame(2).unwrap();
     assert_eq!(
         frame.size().x,
@@ -1076,21 +1050,20 @@ fn closing_the_overflowing_column_keeps_the_focused_window_in_place() {
     );
     assert!(
         frame.min.x >= 0 && frame.max.x <= TEST_DISPLAY_WIDTH,
-        "the survivor must be fully on screen, got {frame:?}"
+        "the focused survivor must be fully on screen, got {frame:?}"
     );
 }
 
-/// Focus falling to a survivor is continuity, not a user-initiated focus
-/// change: closing the wide focused column must not jump the survivor into
-/// view. ADR 0014 — an automatic restoration applies no position mode, so the
-/// strip keeps the offset the layout change left it.
+/// Closing the focused column is both a structural change and an observed focus
+/// change (focus falls to the survivor), and the survivor is brought into view
+/// rather than left where an old offset put it. After the re-derive at least one
+/// column is fully visible.
 #[test]
-fn closing_the_focused_column_does_not_jump_the_survivor_into_view() {
+fn closing_the_focused_column_brings_the_survivor_into_view() {
     use spool_shared_types::commands::{ColumnWidth, SpaceLayoutOperation};
 
     let config: Config = (
         MainOptions {
-            continuous_swipe: Some(false),
             animation_speed: Some(10_000.0),
             ..Default::default()
         },
@@ -1140,9 +1113,13 @@ fn closing_the_focused_column_does_not_jump_the_survivor_into_view() {
     });
     harness.pump_frames(40);
 
-    assert_eq!(
-        window_x(harness.world(), 0),
-        survivor_before,
-        "an automatic restoration is continuity: the survivor must not be pulled into view"
+    assert!(
+        !window_exists(harness.world(), 1),
+        "the closed window must be gone before the layout is asserted"
+    );
+    let frame = harness.mock_state.actual_window_frame(0).unwrap();
+    assert!(
+        frame.min.x >= 0 && frame.max.x <= TEST_DISPLAY_WIDTH,
+        "the survivor must be brought fully on screen, got {frame:?}"
     );
 }

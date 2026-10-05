@@ -58,33 +58,20 @@ and does nothing else** (decision 3).
 
 ### 2. The range - AGREED
 
-**The core range** is defined so the content never leaves the viewport empty.
-For content width `W` and viewport width `V`:
+The range is stated as two ends. For content width `W`, viewport width `V`, the
+last column's width `w_last` and the first column's width `w_first`:
 
-* `W >= V`: `o in [-(W - V), 0]`. At either end the content exactly fills the
-  viewport - last window's right edge against the viewport's right edge, or first
-  window's left edge against its left edge - so the content covers the viewport at
-  every offset in the range and **blank space cannot appear**.
-* `W < V`: the content is narrower than the viewport and cannot cover it, so the
-  range is `o in [0, V - W]`: the whole strip slides inside the viewport. (Written
-  the other way the two bounds would cross, which is the same inversion as the
-  oversized-column case below.)
+```
+core_low, core_high = if W >= V { (V - W, 0) } else { (0, V - W) }
+flush_low  = w_last - W      (last column's LEFT edge at the viewport's left)
+flush_high = V - w_first     (first column's RIGHT edge at the viewport's right)
+range = ( min(core_low, flush_low), max(core_high, flush_high) )
+```
 
-**Every mode except `packed` adds an extra allowance** of up to `V - w` at each
-end, where `w` is the window at that edge: the strip may then be scrolled until a
-single window sits flush against the edge and the rest of the viewport is empty.
-`center` halves that extra allowance.
-
-**`packed` is the core range and nothing more.** It therefore never reveals blank
-space while `W >= V` - the content always covers the viewport, so at least one
-window is always on screen. This makes `packed` the *strictest* of the modes; the
-others are the ones that relax the guarantee, by buying the extra allowance.
-(Written once in this document as though `packed` gave up that guarantee: that was
-backwards and is corrected here.)
-
-**Fallback, AGREED:** when a column is wider than the viewport the two bounds
-would otherwise cross. Each end is therefore defined as "that column fully visible
-if it fits, and its inner edge flush against the viewport edge if it cannot".
+`packed` is the core only. `center` is each end moved halfway from its core end
+toward its flush end. All other modes are the range above. The min/max keeps it
+from ever inverting; for a single column wider than the viewport it yields
+`(V - w, 0)`.
 
 ### 3. The anchor when nothing is focused - AGREED
 
@@ -112,9 +99,10 @@ undone when that window is next focused.
 
 Any observed change of the focused window: a click, a keyboard focus change, a
 newly focused window, a macOS focus notification, and Spool's own internal
-restorations. The distinction between `Explicit` and `Automatic` requests
-therefore has no remaining user, and the branch in `autocenter_window_on_focus`
-built on it - the fork this session's failures kept landing on - goes away.
+restorations. The branch in `autocenter_window_on_focus` built on that distinction - the fork
+this session's failures kept landing on - goes away. The enum itself stays: at
+HEAD it also drives the focus policy's restoration veto and pending-follow
+cancellation, which are out of scope here, so only the fork is removed.
 
 ### 6. Display changes - AGREED
 
@@ -130,12 +118,15 @@ is clamped. Strips on untouched displays do not move.
 * **Delete continuity** (`derive_strip_offset`'s compensation) and rewrite the
   test that pins "a close does not jump the survivor into view" to the new
   contract: after clamping, at least one column is fully visible.
-* **Delete `FocusRequestKind`'s `Explicit`/`Automatic` distinction** and the
-  branch in `autocenter_window_on_focus` built on it.
-* **Write ADR 0018** (the strip as a scrollable surface: the offset is the only
+* **Delete only the branch** in `autocenter_window_on_focus` built on
+  `FocusRequestKind`'s `Explicit`/`Automatic` distinction. The enum, and the
+  focus-policy behaviours it also drives (the restoration veto, pending-follow
+  cancellation), stay.
+* **Write ADR 0017** (the strip as a scrollable surface: the offset is the only
   state, the range is derived from the mode, two ways to write it) and mark the
-  peek and continuity parts of ADR 0014, and the re-anchor rule of ADR 0017,
-  superseded. Update `ARCHITECTURE.md`, `CONTEXT.md`, `CONFIGURATION.md` and the
+  peek and continuity parts of ADR 0014 superseded. The removal ADR lived only in
+  an unpushed commit that was dropped, so it is not restored and the new ADR takes
+  the number 0017. Update `ARCHITECTURE.md`, `CONTEXT.md`, `CONFIGURATION.md` and the
   decision diagrams in `WINDOW_POLICY.md` in the same change.
 * **`packed` survives** as the core range alone: no extra allowance, so no blank
   space while the content is at least as wide as the viewport, and at least one
@@ -161,7 +152,51 @@ Pending the confirmation below. In dependency order:
 4. Wire the triggers: any observed focus change, any structural change, a mouse
    scroll, and a viewport change on the strips whose viewport changed.
 5. Delete the legacy machinery listed in decision 7.
-6. ADR 0018 plus the documentation sync.
+6. ADR 0017 plus the documentation sync.
+
+## Settled during acceptance (2026-10-05)
+
+The implementation raised five points the design did not cover; the reviewer
+settled them as follows.
+
+1. **`MouseHeldMarker` stays.** Its *strip-deferral* role is deleted - a click
+   brings the window to place immediately - but the marker is also the native-drag
+   signal `window_geometry` uses for drag adoption, so deleting it outright would
+   regress that. Only the strip role went.
+2. **A viewport change translates the offset before re-deriving it.** A pure
+   origin shift (edge-padding reload, display moved) has to keep coordinates
+   meaningful, so the offset follows the origin and is then re-derived against the
+   new size, rather than being reset to the new origin.
+3. **Focus-follows-mouse hover does not scroll.** Decision 5 lists a click, a
+   keyboard focus change, a new window, a native notification and an internal
+   restoration. Hover is not among them: `skip_reshuffle` still suppresses the
+   scroll for it, so the strip does not chase the pointer.
+4. **Two consequences the design implies, now pinned by tests:** an oversized
+   focused column resized past the viewport sits with its right edge flush (the
+   `visible` minimal-move rule), and a window resized partly off screen by a native
+   drag is pulled back on screen by the structural re-derive.
+5. **Gesture math is unchanged**: event displacement and inertial velocity each
+   apply per frame, as under the old overlay, so a swipe covers the same distance.
+
+## Found by the live stress test, and fixed (2026-10-05)
+
+6. **Placement counts the projection's columns, not the strip's.** A retained but
+   ordered-out column occupies no slot in the layout, so it must not occupy one in
+   the arithmetic either. The live stress test caught the divergence: with five
+   columns and an ordered-out one, focusing a partially visible window computed a
+   target from the whole strip while the render used only the projection, so the
+   focused window stayed partially off screen (Orca at x=-236 with 608 points of
+   width, only 368 visible) and the two windows shifted by different deltas
+   (+154 against +482) in the same step. Fixed by giving the focus path, the
+   structural path and the gesture clamp one shared participation predicate, with a
+   regression test: `explicit_focus_exposes_the_focused_window_past_an_ordered_out_column`
+   (it fails at `min: -395, max: 5` without the gate and passes with it).
+   Verified live on the same reproduction: the focused window now lands at x=4,
+   fully on screen, native and internal agreeing.
+7. **The range is measured in slot widths**, padding included - the same
+   measurement the layout uses. Measuring it from window frames instead leaves the
+   bounds a few points off (2 x padding per column), so a focused window could sit a
+   few points out of view.
 
 ## Facts checked, not asked
 
@@ -182,5 +217,6 @@ Pending the confirmation below. In dependency order:
 * The viewport is `ActiveDisplay::actual_bounds(&config)`.
 * The display on this machine: one built-in display, 1470x956 points, scale 2.
 * The focus policy keeps "no focus" as a meaningful state and refuses to focus a
-  window on platform hearsay; ADR 0017 records that attempt and its refutation.
+  window on platform hearsay; this document and the five tests named in decision 4
+record that attempt and its refutation.
   This model does not need to touch it: focus is only ever *read* here.

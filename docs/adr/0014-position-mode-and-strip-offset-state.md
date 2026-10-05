@@ -1,6 +1,19 @@
 # A position mode decides where the focused window sits; the strip offset is state
 
-Status: accepted, 2026-10-02. This ADR replaces the
+Status: **Superseded in part by [ADR 0017](0017-the-strip-is-a-scrollable-surface.md)**
+(2026-10-05). What stays true is that one global `position_mode` names where the
+focused window sits, and that a Space's strip offset is retained state rather than
+a value derived from the layout. What is withdrawn: the **peek** — a scroll is no
+longer restored on settle, it writes the offset and stays; **continuity** — a
+layout change no longer compensates the offset to hold the focused window still,
+it re-derives the offset by scrolling the focused window into view and clamps when
+nothing is focused; and the branch in `autocenter_window_on_focus` that forked on
+the `FocusRequestKind` `Explicit`/`Automatic` distinction, because any observed
+focus change now applies the mode — the enum itself and its other policy uses
+stay. The mode also stops being a render input:
+rendering reads the retained offset alone, `render = f(layout, offset)`.
+
+Originally: Accepted and implemented, 2026-10-02. This ADR replaces the
 `auto_center` and `window_hidden_ratio` options with one `position_mode` choice,
 and makes a Space's strip offset explicit retained state. It supersedes the
 direction of commit `6b97670` (`derive_strip_offset`) while keeping the defect

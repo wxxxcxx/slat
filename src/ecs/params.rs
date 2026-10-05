@@ -541,3 +541,13 @@ impl LayoutParticipants<'_, '_> {
         strip.height_projection_is_blocked_for(&|entity| self.contains(entity))
     }
 }
+
+/// The window queries a strip placement reads: live geometry and the layout
+/// projection's eligibility. One parameter because they are always read
+/// together — a slot derived from geometry the projection excludes is the
+/// stale-column defect this pairing prevents.
+#[derive(SystemParam)]
+pub(crate) struct LayoutPlacement<'w, 's> {
+    pub windows: Windows<'w, 's>,
+    pub participants: LayoutParticipants<'w, 's>,
+}

@@ -102,12 +102,16 @@ A retained request to tile after temporary capability or native-state uncertaint
 The Spool-owned arrangement of tiled windows, including strip membership, column structure, ordering, and logical sizes.
 
 **Strip Offset**:
-How far a Space's strip content lies to the left of its display, and where the strip is retained to rest. It is retained state per Space, not a function of Layout State: it is carried across a layout change so that adding, removing or resizing a column does not move what is already on screen. It is its own component (`StripOffset`) on the strip entity; the strip's `Position` is the presented value, which animates toward it and is overridden by a scroll peek. A scroll does not change the retained offset — scrolling is a peek, and its end restores the offset in force at that moment rather than one snapshotted when it began.
-_Avoid_: scroll position, strip position, offset (unqualified) — a column's own position is a `LayoutPosition`, a different thing
+How far a Space's strip is scrolled inside its viewport. The strip is one surface — wider than the display whenever its columns do not fit — and the offset is its only state: rendering computes every window's position from it, so the position mode is not a render input. It is retained because a mouse scroll writes it as real state that stays where the gesture left it; a structural change or a focus change may overwrite it. It is its own component (`StripOffset`) on the strip entity; the strip's `Position` is the presented value, which animates toward it and carries a running gesture's displacement as an overlay.
+_Avoid_: strip position, offset (unqualified) — a column's own position is a `LayoutPosition`, a different thing
 
 **Position Mode**:
-The global preference for where the focused window sits on its display, applied when the user changes focus. One of **Fixed** (a chosen screen side — center, left or right), **Visible** (merely fully on screen, empty screen tolerated), or **Packed** (fully on screen with as little empty screen as the layout allows).
+The global preference for where the focused window sits on its display, applied on any observed focus change, and the source of the strip's scroll range. One of **Fixed** (a chosen screen side — center, left or right, placed at that anchor even when already visible), **Visible** (moved only when not fully on screen), or **Packed** (the core scroll range and nothing more: the content always covers the viewport, so at least one window stays on screen — the strictest mode, which the others relax by adding scroll allowance).
 _Avoid_: auto_center (the boolean option this replaces), alignment (already means Realization Alignment), anchoring
+
+**Scroll Into View**:
+The offset writer that puts a window where a position mode says and then writes the offset; a raw scroll, which writes the offset without asking where any window sits, is the other. Any observed focus change calls it with the configured mode, a structural change calls it for the focused window, and a click uses it.
+_Avoid_: reveal (an existing command), focus centering
 
 **Desktop Layout**:
 One Space's target geometry as a value: a map from each tiled member to the rectangle it should have, tagged with a monotonic version and the snap policy that produced it. It is the currency between pipeline stages, not a module: Render returns it, Diff compares two of them.

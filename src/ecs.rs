@@ -456,14 +456,16 @@ pub struct ReshuffleAroundMarker;
 #[derive(Component)]
 pub struct EnsureVisibleMarker;
 
+/// A scroll gesture in progress on a strip.
+///
+/// The gesture edits the strip's offset directly (the raw set): the offset is
+/// the only state, and a scroll is *not* restored on settle. This component
+/// only carries what the gesture needs to keep moving — the remaining
+/// velocity — and the bookkeeping that decides when it ends.
 #[derive(Component, Debug)]
 pub struct Scrolling {
+    /// Remaining gesture velocity, carried across frames for momentum.
     pub velocity: f64,
-    /// How far the gesture has displaced the strip, in points, relative to where
-    /// the strip rests. It is an overlay, not a position: the strip's own
-    /// movement keeps animating underneath, and the render adds this on top, so
-    /// a peek and an in-flight offset animation cannot overwrite each other.
-    pub delta: f64,
     /// When true, the user's fingers are on the trackpad.
     pub is_user_swiping: bool,
     /// Last time a physical swipe event was received.
@@ -483,13 +485,13 @@ pub struct Position(pub Origin);
 #[derive(Component, Clone, Debug, Deref, DerefMut)]
 pub struct Bounds(pub Size);
 
-/// Where a Space's strip is retained to rest, in global coordinates.
+/// Where a Space's strip rests, in global coordinates: the one value every
+/// movement edits, and the only state a scroll keeps.
 ///
-/// This is the strip's **retained offset** and the only thing the offset
-/// writers decide. [`Position`] on the same entity is the *presented* value: it
-/// is animated toward this one, and a scroll peek overrides it while the gesture
-/// runs. Keeping them apart is what lets a layout change during a gesture reach
-/// the retained value instead of being lost to a snapshot taken before it.
+/// [`Position`] on the same entity is the *presented* value, animated toward
+/// this one. A scroll writes this field directly (clamped into the range its
+/// position mode derives), so a gesture is state rather than an overlay that is
+/// restored on settle.
 ///
 /// One function writes this field ([`SpawnCommandsExt::set_strip_offset`]), so
 /// "what decides where the strip rests" has a single answer.
@@ -679,8 +681,13 @@ pub struct SystemTheme {
 #[derive(Resource)]
 pub struct SkipReshuffle(pub bool);
 
-/// Component marking a deferred reshuffle while the mouse button is held down.
-/// Spawned with a `Timeout` so it auto-despawns if the mouse-up event is lost.
+/// Component recording that the pointer button is held on a window.
+///
+/// It marks a native drag/resize gesture: while it exists, that window's
+/// observed geometry is adopted as explicit intent, and other windows wait out
+/// the gesture before settling. Spawned with a `Timeout` so it auto-despawns if
+/// the mouse-up event is lost. It no longer defers the strip: a click's focus
+/// change scrolls the strip into view immediately.
 #[derive(Component)]
 pub struct MouseHeldMarker(pub Entity);
 

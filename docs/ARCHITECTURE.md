@@ -90,7 +90,7 @@ Bevy is typically used for games, so Spool implements a custom bridge to interac
 
 ### Declarative Frame Pipeline (ECS -> macOS -> ECS)
 
-1. **Render:** `render::render_desktop_layout` derives a Space's target desktop layout from Layout State, the retained strip offset, the position mode, the viewport, and a by-value snapshot of each member's geometry. It is pure — it reads no `World` — so a whole target layout can be asserted without Bevy.
+1. **Render:** `render::render_desktop_layout` derives a Space's target desktop layout from Layout State, the retained strip offset, the viewport, and a by-value snapshot of each member's geometry. It is pure — it reads no `World` — so a whole target layout can be asserted without Bevy.
 2. **Diff:** `diff::diff_desktop_layout(current, target)` compares the layout the windows currently present with the target and reports each `FrameChange`: the entity, `from`, `to`, and whether it snaps. A swipe or a deep vertical parking move snaps; everything else animates.
 3. **Present:** `present::present_window_frames` drives a per-window critically damped spring (`WindowSpring`) that carries `(position, velocity)`, so a target change only swaps the target and an interrupted animation continues at its current speed instead of restarting. Gestures and cross-Space jumps snap instead of entering the spring.
 4. **Commit:** `systems::commit_window_frame` is the normal-operation geometry writer. It sends only the presented frame through the `Window` abstraction, using `write::write_window_frame`. Coordinated writes are admitted by positively known ownership of the owning Space — its strip's parent display connected and uniquely listing that Space — not by that Space being the visible one, so a hidden Space's retained layout is realized on its own windows without activating the Space or moving focus. Unknown, detached, or ambiguously owned Spaces are withheld. The same ownership predicate, not visibility, now admits a targeted geometry edit too, so admission and the writer no longer disagree about the same window: `Admission::window_space` (`src/commands/admission.rs`) resolves through `NativeTopology::observe_window_space` (`src/ecs/topology.rs`), which deliberately does not require the Space to be showing, and the `Admission::space_view` it feeds checks the owning display with `attached_display_for_space`; the targeted-edit path (`src/commands/targeted.rs`) uses that pair. Callers whose actual question is visibility keep asking it — the layer-focus target check, display-edge moves, display transfers, and the follow-completion paths.
@@ -134,50 +134,68 @@ provide eligibility and height, never authoritative column width.
 Global frame projection keeps intermediate offsets in wide integers, applies
 the existing padding/sliver rules, and narrows only a representable final frame.
 
-A Space's **Strip Offset** is retained state, one per Space, not a value derived
-from the layout: rendering is a pure function of retained state,
-`render = f(layout, focus, offset, mode)`, and the offset is one of its inputs.
-It is its own component (`StripOffset`) on the strip entity, separate from the
-strip's `Position`. `Position` is the *presented* value: it animates toward the
-retained offset and a scroll peek overrides it while the gesture runs. Keeping
-the two apart is what lets a layout change during a gesture reach the retained
-offset instead of being lost to a value captured before it, and it leaves one
-door for every writer: `set_strip_offset`.
+A Space's **Strip Offset** is the only state its surface keeps. The strip is one
+surface whose width is the sum of its columns' slot widths — padding included, so
+there is no separate gap to account for — and it is wider than the display
+whenever the columns do not fit. The offset is how far that surface is scrolled
+inside the viewport, the active display's usable area. Rendering computes every
+window's position from the offset, so `render = f(layout, offset)`, and the
+**Position Mode** is not a render input: the mode states the scroll range and is
+the argument to scroll-into-view, nothing else. The offset is its own component
+(`StripOffset`) on the strip entity, separate from the strip's `Position`.
+`Position` is the *presented* value: it animates toward the retained offset and
+carries a running gesture's displacement as an overlay. Keeping the two apart lets
+a layout change during a gesture reach the retained offset instead of being lost
+to a value captured before it, and it leaves one door for every writer:
+`set_strip_offset`.
 
 Unlike `Position`, the retained offset is not animated, so the comparisons that
 decide whether to write it see the value a rule actually decided rather than a
 mid-animation frame.
 
-Three things write it. A user-initiated focus change applies the global
-**Position Mode** — `center`, `left`, `right` (Fixed) place the focused window at
-that screen side, `visible` moves the strip only when the focused window is not
-already fully on screen and then by the least amount that makes it so, and
-`packed` keeps it fully on screen with as little empty space as the layout
-allows. A layout change instead preserves **continuity**: the offset is adjusted
-so the focused window's screen position does not change. Continuity needs memory,
-which is why the offset is retained — removing the column that made the strip
-overflow leaves a layout bit-for-bit identical to one where that window never
-existed, so no function of Layout State can bring the survivors back
-on-screen without the jump continuity forbids.
+The scroll **range** is derived from the position mode. With content width `W`,
+viewport width `V`, last column width `w_last` and first column width `w_first`,
+the core is `(V - W, 0)` when `W >= V` and `(0, V - W)` otherwise; the flush ends
+are `flush_low = w_last - W` (last column's left edge at the viewport's left) and
+`flush_high = V - w_first` (first column's right edge at the viewport's right);
+and the range is `(min(core_low, flush_low), max(core_high, flush_high))`.
+`packed` is the core only; `center` is each end moved halfway from its core end
+toward its flush end; all other modes use the full range. The min/max keeps the
+two ends from inverting — a single column wider than the viewport yields
+`(V - w, 0)`. So the content covers the viewport at every offset in the core, the
+flush ends place a single column's edge at the viewport edge, and `packed` is
+the strictest mode, the others relaxing its guarantee by buying the allowance.
 
-An exposure pass moves the strip only for the focused window, and it reads the
-offset the same way — placement belongs to the position mode. A marked window
-that is *not* the focus leaves the strip alone: a column outside the viewport is
-drawn as a sliver at the edge, so it is never invisible, and dragging the strip
-to make it fully visible would carry the focused window off the position its mode
-just chose.
+Two writers, the second built on the first: a **raw set** writes the offset
+directly, and that is what the mouse wheel uses; **scroll-into-view
+`(entity, mode)`** computes the offset that puts that window where the mode says
+and calls the raw set. Every movement is one of the two.
 
-A scroll is a **peek**: the presentation moves freely while the gesture runs and
-is put back on the *current* retained offset when it ends. Restoring to a value
-snapshotted at gesture start would discard any layout change the gesture spanned,
-so a peek never snapshots; scrolling therefore never changes what a Space's
-offset is, and never undoes what did.
+Four triggers. Any **observed focus change** — a click, a keyboard change, a newly
+focused window, a macOS notification, or Spool's own restoration — calls
+scroll-into-view with the configured mode, so `center`, `left` and `right` place
+the window at that anchor even when it is already fully visible, and `visible`
+moves it only when it is not. A **structural change** (a column added, removed or
+resized) scrolls the focused window into view; the old offset is not preserved —
+there is no **continuity** compensation — and with nothing focused it clamps the
+offset into the range and does nothing else. A **mouse scroll** writes the offset
+directly and stays where the gesture left it; only a structural change or a focus
+change overwrites it. A **display change** treats only the strips whose viewport
+actually changed as structurally changed, so strips on untouched displays do not
+move.
 
-Retaining the offset is a deliberate exception to
+A marked window that is *not* the focus is not exposed: a column outside the
+viewport is drawn as a sliver at the edge, so it is never invisible, and moving
+the strip to show it would carry the focused window off the position its mode
+chose.
+
+The offset is retained because it is written by a scroll and must survive the
+gesture; it is not a value the layout can reproduce. This is a deliberate
+exception to
 [ADR 0006](adr/0006-declarative-state-driven-window-management.md), not a drift
 from it: that ADR separates accepted state from realization and does not require
 every displayed value to be derived. See
-[ADR 0014](adr/0014-position-mode-and-strip-offset-state.md).
+[ADR 0017](adr/0017-the-strip-is-a-scrollable-surface.md).
 
 Ensure-visible processing skips a no-op or invalid request without starving later
 markers. Viewport-origin changes validate both the current strip origin and its

@@ -30,13 +30,12 @@ use crate::ecs::window_frame::{checked_frame_size, checked_window_frame};
 use crate::ecs::workspace::{PendingSpaceDestruction, WindowSpaceReassignmentPending};
 use crate::ecs::{
     ActiveWorkspaceMarker, Bounds, DesiredWindowFrame, DockPosition, EnsureVisibleMarker,
-    FocusedMarker, Initializing, LayoutPosition, Position, PresentedWindowFrame, RepositionMarker,
+    FocusedMarker, Initializing, LayoutPosition, Position, PresentedWindowFrame,
     ReshuffleAroundMarker, Scrolling, SpawnCommandsExt, StripOffset, WindowFrameMotion,
 };
 use crate::errors::{Error, Result};
 use crate::manager::{Display, Origin, Size, Window};
 use crate::platform::WorkspaceId;
-use crate::position::ColumnSlot;
 use crate::util::round_px;
 
 use super::reconcile::WindowUnavailable;
@@ -75,7 +74,6 @@ type LayoutViewports<'w, 's> = Query<
         &'static mut LayoutStrip,
         &'static mut Position,
         &'static mut StripOffset,
-        Option<&'static mut RepositionMarker>,
         Option<&'static mut LayoutViewport>,
     ),
     Without<PendingSpaceDestruction>,
@@ -262,9 +260,7 @@ impl Plugin for LayoutEventsPlugin {
                     display_viewport_changed,
                     super::triggers::refresh_column_width_defaults,
                     layout_sizes_changed,
-                    // Before `layout_strip_changed`: continuity needs the
-                    // pre-change `LayoutPosition` the columns still carry.
-                    derive_strip_offset,
+                    scroll_strip_after_layout_change,
                     layout_strip_changed,
                     reshuffle_layout_strip,
                     ensure_visible_in_strip,
@@ -299,8 +295,7 @@ fn display_viewport_changed(
             .copied()
             .unwrap_or(0.5),
     );
-    for (entity, child, mut strip, mut position, mut strip_offset, pending, previous) in &mut strips
-    {
+    for (entity, child, mut strip, mut position, mut strip_offset, previous) in &mut strips {
         let Some((display, dock)) = child.and_then(|child| displays.get(child.parent()).ok())
         else {
             let changed = strip
@@ -330,36 +325,18 @@ fn display_viewport_changed(
             if previous.0 == viewport {
                 continue;
             }
-            let translate = |origin: Origin| -> Option<Origin> {
-                Some(Origin::new(
-                    i32::try_from(
-                        i64::from(origin.x) + i64::from(viewport.min.x)
-                            - i64::from(previous.0.min.x),
-                    )
-                    .ok()?,
-                    i32::try_from(
-                        i64::from(origin.y) + i64::from(viewport.min.y)
-                            - i64::from(previous.0.min.y),
-                    )
-                    .ok()?,
-                ))
-            };
-            // Translate the *retained* offset: a display move is the same
-            // decision in new coordinates, not a new decision. The presentation
-            // follows it below.
-            let Some(next_offset) = translate(strip_offset.0) else {
+            // A viewport change is a structural change. First the present offset
+            // is moved into the new coordinate space — an origin move is the
+            // same decision in new coordinates, so a display move does not
+            // discard the strip's own scroll. The strip is then marked changed
+            // so `scroll_strip_after_layout_change` re-derives it: the focused
+            // window is brought to place under the mode, and a strip with no
+            // focus is clamped against the new size.
+            let Some(next_offset) = translate_origin(strip_offset.0, previous.0, viewport) else {
                 continue;
             };
-            let Some(next_position) = translate(position.0) else {
+            let Some(next_position) = translate_origin(position.0, previous.0, viewport) else {
                 continue;
-            };
-            let next_pending = if let Some(pending) = pending.as_ref() {
-                let Some(next) = translate(pending.0) else {
-                    continue;
-                };
-                Some(next)
-            } else {
-                None
             };
             if strip_offset.0 != next_offset {
                 strip_offset.0 = next_offset;
@@ -367,17 +344,11 @@ fn display_viewport_changed(
             if position.0 != next_position {
                 position.0 = next_position;
             }
-            if let (Some(mut pending), Some(next)) = (pending, next_pending)
-                && pending.0 != next
-            {
-                pending.0 = next;
-            }
             previous.0 = viewport;
         } else {
             // First observation: the strip rests at the display's padded
-            // origin. From here it is retained state — later viewport changes
-            // translate it, and continuity or the position mode absorb layout
-            // shifts.
+            // origin. From here it is retained state — the position mode and
+            // the range absorb later layout and viewport changes.
             let origin = Origin::new(viewport.min.x, viewport.min.y);
             if strip_offset.0 != origin {
                 strip_offset.0 = origin;
@@ -389,6 +360,15 @@ fn display_viewport_changed(
         }
         strip.set_changed();
     }
+}
+
+/// Move an origin by the shift between two viewports, or `None` when the result
+/// does not fit an `i32`.
+fn translate_origin(origin: Origin, from: IRect, to: IRect) -> Option<Origin> {
+    Some(Origin::new(
+        i32::try_from(i64::from(origin.x) + i64::from(to.min.x) - i64::from(from.min.x)).ok()?,
+        i32::try_from(i64::from(origin.y) + i64::from(to.min.y) - i64::from(from.min.y)).ok()?,
+    ))
 }
 
 /// Represents an item within a stack, which can either be a single window or a group of tabs.
@@ -1508,12 +1488,11 @@ impl LayoutStrip {
         });
         self.column_positions(get_window_frame)
             .filter(move |_| projection_ready)
-            .filter_map(move |(column, position)| {
+            .filter_map(move |(column, position, column_width)| {
                 let index = self
                     .columns
                     .iter()
                     .position(|candidate| std::ptr::eq(candidate, column))?;
-                let column_width = self.effective_column_width(index).ok()?.slot;
                 let heights = self
                     .effective_stack_heights_for(index, Some(layout_strip_height), &eligible)
                     .ok()?;
@@ -1540,8 +1519,18 @@ impl LayoutStrip {
             .flatten()
     }
 
+    /// Each laid-out column as its slot origin and slot width, skipping the
+    /// columns the projection excludes.
+    ///
+    /// The width comes from [`Self::effective_column_width`] here — the one
+    /// place the layout derivation reads it — and callers consume it instead of
+    /// re-measuring the column from a window frame, whose padding makes it
+    /// narrower than the slot.
     #[instrument(level = Level::TRACE, skip_all)]
-    pub fn column_positions<W>(&self, get_window_frame: &W) -> impl Iterator<Item = (&Column, i32)>
+    pub fn column_positions<W>(
+        &self,
+        get_window_frame: &W,
+    ) -> impl Iterator<Item = (&Column, i32, i32)>
     where
         W: Fn(Entity) -> Option<IRect>,
     {
@@ -1560,7 +1549,7 @@ impl LayoutStrip {
                 }
                 let width = self.effective_column_width(index).ok()?.slot;
                 let right = left.checked_add(width)?;
-                positions.push((column, left));
+                positions.push((column, left, width));
                 Some((positions, right))
             },
         );
@@ -1732,91 +1721,73 @@ fn layout_strip_changed(
 }
 
 /// Windows that already owe an exposure pass this frame. A command that moves a
-/// window queues one of these markers; that is a user-commanded reorder, so
-/// continuity leaves the placement to the marker systems.
+/// window queues one of these markers; that is a user-commanded reorder, so the
+/// marker systems own the placement and the structural re-derive stands down.
 type WindowPlacementPending<'w, 's> =
     Query<'w, 's, (), Or<(With<EnsureVisibleMarker>, With<ReshuffleAroundMarker>)>>;
 
-/// Keeps the focused window at its current screen position across a layout
-/// change.
+/// After a structural change — a column added, removed or resized, or a
+/// viewport change — re-derives the offset instead of preserving it.
 ///
-/// The strip offset is retained state (ADR 0014): adding, removing or resizing
-/// a column shifts every column's layout x, and the offset absorbs exactly that
-/// shift for the focused window instead of a position being re-derived from the
-/// new layout. That is why closing the overflowing column leaves the survivor
-/// where it was rather than jumping it to a display edge.
-///
-/// Runs before [`layout_strip_changed`], so `LayoutPosition` still holds each
-/// column's pre-change layout x. Only the focused window is held; its
-/// neighbours may move as their columns do.
+/// The focused window is brought to place under the configured mode; a strip
+/// with no focused window only has its offset clamped into the mode's range, so
+/// no stale offset can strand it. The old offset is *not* preserved: the mode
+/// decides, which is why a column width change moves the screen.
 #[instrument(level = Level::DEBUG, skip_all)]
-fn derive_strip_offset(
+fn scroll_strip_after_layout_change(
     changed_strips: ChangedLayoutStrips,
-    windows: Windows,
+    displays: DisplayViewports,
+    placement: super::params::LayoutPlacement,
     focused: Query<Entity, With<FocusedMarker>>,
-    placement: WindowPlacementPending,
+    placement_pending: WindowPlacementPending,
+    config: Res<Config>,
     mut commands: Commands,
 ) {
-    let Ok(focused) = focused.single() else {
-        return;
-    };
-    // A command that moves a window (swap, move, stack) queues an exposure
-    // marker; that is a user-commanded reorder, not the structural change
-    // continuity compensates. The marker systems place the window instead.
-    if placement.contains(focused) {
-        return;
-    }
-    let get_window_frame = |entity| windows.moving_frame(entity);
-    for (strip_entity, strip, _child_of, strip_offset) in changed_strips {
-        if !strip.contains(focused) {
-            continue;
-        }
-        // The surviving columns, addressed by their post-change layout x. Each
-        // one's pre-change x comes from the `LayoutPosition` the strip has not
-        // rewritten yet, so the two lists line up: `continuity_offset` reads the
-        // same index from both.
-        let mut new_columns = Vec::new();
-        let mut old_columns = Vec::new();
-        let mut focused_index = None;
-        for (column, layout_x) in strip.column_positions(&get_window_frame) {
-            let Some(top) = column.top() else {
-                continue;
-            };
-            let Some(width) = windows.moving_frame(top).map(|frame| frame.width()) else {
-                continue;
-            };
-            let old_x = windows
-                .layout_position(top)
-                .map_or(layout_x, |layout_position| layout_position.0.x);
-            if column.window_iter().any(|member| member == focused) {
-                focused_index = Some(new_columns.len());
-            }
-            new_columns.push(ColumnSlot { layout_x, width });
-            old_columns.push(ColumnSlot {
-                layout_x: old_x,
-                width,
-            });
-        }
-        let Some(index) = focused_index else {
+    let focused = focused.single().ok();
+    let mode = config.position_mode();
+    for (strip_entity, strip, child_of, strip_offset) in changed_strips {
+        let Ok((display, dock)) = displays.get(child_of.parent()) else {
             continue;
         };
-        let Some(offset) = crate::position::continuity_offset(
-            &old_columns,
-            &new_columns,
-            index,
-            index,
-            strip_offset.0.x,
-        ) else {
-            continue;
-        };
-        if offset == strip_offset.0.x {
+        let viewport = display.actual_display_bounds(dock, &config);
+        if checked_frame_size(viewport).is_none() {
             continue;
         }
-        trace!(
-            "derive_strip_offset: strip {strip_entity} offset {} -> {offset}",
-            strip_offset.0.x
+        let Some(entity) = focused.filter(|entity| strip.contains(*entity)) else {
+            crate::ecs::scroll::clamp_strip_offset(
+                crate::ecs::scroll::ScrollTarget {
+                    entity: strip_entity,
+                    strip,
+                    mode,
+                    viewport,
+                    current: strip_offset.0,
+                },
+                &placement.windows,
+                &placement.participants,
+                &mut commands,
+            );
+            continue;
+        };
+        // A command that moves a window (swap, move, stack) queues an exposure
+        // marker; that is a user-commanded reorder, and the marker systems own
+        // the placement.
+        if placement_pending.contains(entity) {
+            continue;
+        }
+        crate::ecs::scroll::scroll_into_view(
+            crate::ecs::scroll::ScrollTarget {
+                entity: strip_entity,
+                strip,
+                mode,
+                viewport,
+                current: strip_offset.0,
+            },
+            entity,
+            strip_offset.0.y,
+            &placement.windows,
+            &placement.participants,
+            &mut commands,
         );
-        commands.set_strip_offset(strip_entity, Origin::new(offset, strip_offset.0.y));
     }
 }
 
@@ -1824,7 +1795,7 @@ fn reshuffle_layout_strip(
     markers: ReshuffleMarkers,
     strips: StripPlacements,
     displays: DisplayViewports,
-    windows: Windows,
+    placement: super::params::LayoutPlacement,
     focused: Query<Entity, With<FocusedMarker>>,
     config: Res<Config>,
     mut commands: Commands,
@@ -1862,52 +1833,23 @@ fn reshuffle_layout_strip(
         if focused != Some(entity) {
             return;
         }
-        let strip_x = {
-            // The focused window's placement is the position mode's to decide,
-            // and this pass is not allowed to overrule it. Clamping the window
-            // to the nearest edge would do exactly that: a column sitting
-            // off-screen to the left clamps to the viewport's left edge, and the
-            // offset then records *that* — so focusing the leftmost column while
-            // a later one is centered parked it at the edge instead of centering
-            // it. Asking the same function the focus path uses keeps one rule for
-            // one piece of state.
-            let get_window_frame = |member| windows.moving_frame(member);
-            let mut columns = Vec::new();
-            let mut focused_index = None;
-            for (column, layout_x) in strip.column_positions(&get_window_frame) {
-                let Some(top) = column.top() else {
-                    continue;
-                };
-                let Some(width) = windows.moving_frame(top).map(|frame| frame.width()) else {
-                    continue;
-                };
-                if column.window_iter().any(|member| member == entity) {
-                    focused_index = Some(columns.len());
-                }
-                columns.push(crate::position::ColumnSlot { layout_x, width });
-            }
-            let Some(focused_index) = focused_index else {
-                return;
-            };
-            let Some(offset) = crate::position::placement_offset(
-                config.position_mode(),
-                &columns,
-                focused_index,
-                display_bounds,
-                strip_offset.0.x,
-            ) else {
-                return;
-            };
-            offset
-        };
-
-        if strip_x == strip_offset.0.x {
-            return;
-        }
-        let strip_position = Origin::new(strip_x, display_bounds.min.y);
-
-        trace!("reshuffle_layout_strip: triggered for entity {entity}, offset {strip_position}");
-        commands.set_strip_offset(strip_entity, strip_position);
+        // The focused window's placement is the position mode's to decide, and
+        // this pass may not overrule it: it runs the same scroll-into-view the
+        // focus path uses, so one rule owns the offset.
+        crate::ecs::scroll::scroll_into_view(
+            crate::ecs::scroll::ScrollTarget {
+                entity: strip_entity,
+                strip,
+                mode: config.position_mode(),
+                viewport: display_bounds,
+                current: strip_offset.0,
+            },
+            entity,
+            display_bounds.min.y,
+            &placement.windows,
+            &placement.participants,
+            &mut commands,
+        );
     });
 }
 
@@ -2198,16 +2140,9 @@ fn position_layout_windows(
     }
     let focus = focused.single().ok();
     for (strip, Position(strip_position), scrolling, child_of) in &workspaces {
-        // The strip's own movement stays the base; a peek is an overlay added on
-        // top of it, so a gesture running while the offset animates cannot be
-        // pulled back — the two compose instead of overwriting each other.
-        let offset = match scrolling {
-            Some(scroll) => Origin::new(
-                strip_position.x.saturating_add(round_px(scroll.delta)),
-                strip_position.y,
-            ),
-            None => *strip_position,
-        };
+        // The strip's own position is the offset: a gesture edits it directly,
+        // so nothing is added on top here.
+        let offset = *strip_position;
         let swiping = scrolling.is_some();
         let members = strip.all_windows();
         if !members
@@ -2254,6 +2189,7 @@ fn position_layout_windows(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ecs::RepositionMarker;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::prelude::*;
 
@@ -2719,7 +2655,7 @@ mod tests {
     }
 
     #[test]
-    fn viewport_rebase_accepts_a_wide_translation_when_both_results_fit() {
+    fn a_viewport_change_translates_the_retained_offset_into_the_new_space() {
         use crate::tests::TestHarness;
         let mut harness = TestHarness::new().with_windows(1);
         harness.pump_frames(5);
@@ -2731,62 +2667,19 @@ mod tests {
         world.entity_mut(strip_entity).insert((
             LayoutViewport(IRect::new(i32::MIN, 20, i32::MIN + 1024, 768)),
             Position(Origin::new(i32::MIN + 100, 20)),
-            // The retained offset is what the rebase translates; the presented
-            // position follows it.
             StripOffset(Origin::new(i32::MIN + 100, 20)),
-            RepositionMarker(Origin::new(i32::MIN + 200, 20)),
         ));
         world.run_system_once(display_viewport_changed).unwrap();
+        // An origin move is the same decision in new coordinates: the offset and
+        // its presentation follow the viewport, and the strip is then left
+        // changed for the structural path to re-derive against the new size.
         assert_eq!(
-            world.get::<Position>(strip_entity).unwrap().0,
+            world.get::<StripOffset>(strip_entity).unwrap().0,
             Origin::new(100, 20)
         );
         assert_eq!(
-            world.get::<RepositionMarker>(strip_entity).unwrap().0,
-            Origin::new(200, 20)
-        );
-    }
-
-    #[test]
-    fn viewport_rebase_rejects_an_unrepresentable_pending_target_atomically() {
-        use crate::tests::TestHarness;
-        let mut harness = TestHarness::new().with_windows(1);
-        harness.pump_frames(5);
-        let world = harness.world();
-        let strip_entity = world
-            .query_filtered::<Entity, With<LayoutStrip>>()
-            .single(world)
-            .unwrap();
-        let previous = IRect::new(-100, 20, 924, 768);
-        world.entity_mut(strip_entity).insert((
-            LayoutViewport(previous),
-            Position(Origin::new(0, 20)),
-            RepositionMarker(Origin::new(i32::MAX, 20)),
-        ));
-        world.run_system_once(display_viewport_changed).unwrap();
-        assert_eq!(
-            world.get::<Position>(strip_entity).unwrap().0,
-            Origin::new(0, 20)
-        );
-        assert_eq!(
-            world.get::<RepositionMarker>(strip_entity).unwrap().0,
-            Origin::new(i32::MAX, 20)
-        );
-        assert_eq!(
-            world.get::<LayoutViewport>(strip_entity).unwrap().0,
-            previous
-        );
-        world
-            .entity_mut(strip_entity)
-            .insert(RepositionMarker(Origin::new(100, 20)));
-        world.run_system_once(display_viewport_changed).unwrap();
-        assert_eq!(
             world.get::<Position>(strip_entity).unwrap().0,
             Origin::new(100, 20)
-        );
-        assert_eq!(
-            world.get::<RepositionMarker>(strip_entity).unwrap().0,
-            Origin::new(200, 20)
         );
         assert_eq!(
             world.get::<LayoutViewport>(strip_entity).unwrap().0,

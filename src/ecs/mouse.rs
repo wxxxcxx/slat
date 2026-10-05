@@ -17,7 +17,6 @@ use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::{GlobalState, Windows};
 use crate::ecs::reconcile::WindowUnavailable;
 use crate::ecs::window_frame::InteractiveWindowFrame;
-use crate::ecs::window_geometry::WindowGeometrySettling;
 use crate::ecs::workspace::WindowSpaceReassignmentPending;
 use crate::ecs::{
     ActiveWorkspaceMarker, Bounds, DockPosition, MissionControlActive, Position, Scrolling,
@@ -278,21 +277,20 @@ fn mouse_down_trigger(mut messages: MessageReader<InputEvent>, mut ctx: MouseDow
             }
         }
 
-        // A click is a user-initiated focus change, so every `position_mode`
-        // requires the clicked window to end up on screen. Defer that reshuffle
-        // until mouse-up so the window doesn't shift mid-click; the Timeout
-        // auto-despawns if mouse-up is lost.
+        // Record the button hold for the geometry gesture: while it lasts the
+        // clicked window's native frames are adopted as an explicit drag. The
+        // Timeout auto-despawns if mouse-up is lost. The click's focus change
+        // is not deferred — it scrolls the strip into view immediately.
         let timeout = Timeout::new(Duration::from_secs(5), None, &mut ctx.commands);
         ctx.commands.spawn((MouseHeldMarker(entity), timeout));
     }
 }
 
-/// Handles mouse-up events. Triggers the deferred reshuffle so the clicked
-/// window slides into view after the user releases the button.
+/// Handles mouse-up events by clearing the button-hold marker so window
+/// geometry settles once the gesture has ended.
 fn mouse_up_trigger(
     mut messages: MessageReader<InputEvent>,
-    mouse_held: Query<(Entity, &MouseHeldMarker)>,
-    mut settling: ResMut<WindowGeometrySettling>,
+    mouse_held: Query<Entity, With<MouseHeldMarker>>,
     mut commands: Commands,
 ) {
     for InputEvent(event) in messages.read() {
@@ -300,10 +298,7 @@ fn mouse_up_trigger(
             continue;
         }
 
-        for (held_entity, marker) in &mouse_held {
-            if !settling.defer_reshuffle(marker.0) {
-                commands.reshuffle_around(marker.0);
-            }
+        for held_entity in &mouse_held {
             if let Ok(mut entity_commands) = commands.get_entity(held_entity) {
                 entity_commands.try_despawn();
             }

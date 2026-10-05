@@ -24,8 +24,8 @@ use super::reconcile::WindowUnavailable;
 use super::workspace::WindowSpaceReassignmentPending;
 use super::{
     Bounds, DesiredWindowFrame, Floating, MouseHeldMarker, NativeFullscreen, ObservedWindowFrame,
-    Position, PresentedWindowFrame, RepositionMarker, ResizeMarker, SpawnCommandsExt, StripOffset,
-    WindowFrameMotion, WindowVisibility,
+    Position, PresentedWindowFrame, RepositionMarker, ResizeMarker, StripOffset, WindowFrameMotion,
+    WindowVisibility,
 };
 use crate::events::Event;
 use crate::manager::Window;
@@ -90,7 +90,6 @@ struct PendingGeometry {
     start: IRect,
     latest: IRect,
     last_signal: Duration,
-    reshuffle_on_settle: bool,
     context: GeometryContext,
     explicit: bool,
 }
@@ -135,7 +134,6 @@ impl WindowGeometrySettling {
                         start,
                         latest,
                         last_signal: now,
-                        reshuffle_on_settle: false,
                         context: context.clone(),
                         explicit,
                     };
@@ -147,7 +145,6 @@ impl WindowGeometrySettling {
                 start,
                 latest,
                 last_signal: now,
-                reshuffle_on_settle: false,
                 context,
                 explicit,
             });
@@ -155,16 +152,6 @@ impl WindowGeometrySettling {
 
     pub(crate) fn contains(&self, entity: Entity) -> bool {
         self.pending.contains_key(&entity)
-    }
-
-    /// Returns `true` when the reshuffle was attached to an active geometry
-    /// gesture and will therefore be emitted after the final frame settles.
-    pub(crate) fn defer_reshuffle(&mut self, entity: Entity) -> bool {
-        let Some(pending) = self.pending.get_mut(&entity) else {
-            return false;
-        };
-        pending.reshuffle_on_settle = true;
-        true
     }
 
     fn take_ready(
@@ -607,8 +594,7 @@ pub(crate) fn settle_external_window_geometry(
             // Part of the gesture's own edit, not a motion: the user just let
             // go, so it lands now rather than animating. It belongs on the
             // retained offset — that is what the neighbours' placement is
-            // computed from — and the presentation moves with it, the way a
-            // peek moves the presentation directly.
+            // computed from — and the presentation moves with it.
             strip_offset.0.x = next_x;
             strip_position.0.x = next_x;
         }
@@ -630,9 +616,6 @@ pub(crate) fn settle_external_window_geometry(
             final_frame = ?pending.latest,
             "settled external window geometry"
         );
-        if pending.reshuffle_on_settle {
-            commands.reshuffle_around(entity);
-        }
     }
 }
 

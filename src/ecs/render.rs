@@ -9,7 +9,7 @@
 //!
 //! The strip offset is retained state (ADR 0014), not something this stage
 //! computes: `render = f(layout, focus, offset, mode)` receives the offset the
-//! focus/continuity/scroll writers have already resolved. `focus` and `mode` are
+//! focus/structural/scroll writers have already resolved. `focus` and `mode` are
 //! therefore carried as inputs for that model and recorded in the trace; the
 //! offset already encodes their resolved decision.
 

@@ -43,7 +43,9 @@ fn increasing_column_width_scrolls_only_the_overflow_into_view() {
                 operation: Operation::SetWidth(1.5),
             }],
             1536,
-            0,
+            // Wider than the viewport, so `visible` cannot fit it; the structural
+            // re-derive puts its right edge on the viewport's right edge.
+            -512,
         ),
     ] {
         let mut harness = TestHarness::new().with_windows(2).with_focused_window(1);
