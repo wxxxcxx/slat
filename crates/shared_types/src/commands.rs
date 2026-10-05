@@ -296,6 +296,63 @@ impl MoveFocus {
     }
 }
 
+/// Where the focused window sits on its display; also the range the strip may
+/// scroll within. Replaces the `auto_center` boolean.
+///
+/// It lives with the action vocabulary because [`Action`] carries it — a
+/// reveal's mode is a command argument — while the daemon's `position` module
+/// owns the strip-offset arithmetic built on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PositionMode {
+    /// The focused window is centered on the display.
+    Center,
+    /// The focused window is pinned to the display's left edge.
+    Left,
+    /// The focused window is pinned to the display's right edge.
+    Right,
+    /// The focused window only has to be fully visible; whitespace is tolerated.
+    #[default]
+    Visible,
+    /// The focused window is fully visible, wasting as little display as it can.
+    Packed,
+}
+
+impl PositionMode {
+    /// Parses the argv spelling of a mode. The one-base-10 numeric spellings a
+    /// direction accepts do not apply here; only the names do.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] if `input` is not a recognized position mode.
+    pub fn parse(input: &str) -> Result<Self, ParseError> {
+        Ok(match input {
+            "center" => Self::Center,
+            "left" => Self::Left,
+            "right" => Self::Right,
+            "visible" => Self::Visible,
+            "packed" => Self::Packed,
+            other => {
+                return Err(ParseError::new(format!(
+                    "unhandled position mode '{other}'"
+                )));
+            }
+        })
+    }
+
+    /// The argv token a mode encodes to, the inverse of [`Self::parse`].
+    #[must_use]
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::Center => "center",
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Visible => "visible",
+            Self::Packed => "packed",
+        }
+    }
+}
+
 /// Defines the various operations that can be performed on windows.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -341,6 +398,14 @@ pub enum Operation {
     FocusStep(FocusStep),
     /// Parks/restores the current Space's tiled windows at the screen edge.
     ToggleTiledVisibility,
+    /// Scrolls the focused window into view under `mode`, or the configured
+    /// position mode when omitted.
+    ///
+    /// The way back after a manual scroll parks the focused window out of view:
+    /// exactly one scroll-into-view, through the same clamped writer a focus
+    /// change uses. A floating focused window belongs to no strip, so there is
+    /// nothing to scroll and the command does nothing.
+    Reveal { mode: Option<PositionMode> },
 }
 
 /// Defines operations that can be performed on the mouse.

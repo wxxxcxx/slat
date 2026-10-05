@@ -1118,6 +1118,37 @@ mod tests {
         );
     }
 
+    /// The bare `reveal` function is registered as the configured-mode action,
+    /// so binding it directly needs no wrapper; a Lua wrapper can still pass an
+    /// explicit mode.
+    #[test]
+    fn reveal_binds_default_or_explicit_mode() {
+        let default = worker(r#"spool.bind("alt+r", spool.action.window.reveal)"#);
+        send_binds(&default, &[1]);
+        let FromLua::Action(action) = next_effect(&default, "the bound reveal") else {
+            panic!("expected an action");
+        };
+        assert_eq!(
+            action,
+            Action::Window(crate::commands::Operation::Reveal { mode: None }),
+            "binding the bare function must use the configured mode"
+        );
+
+        let explicit =
+            worker(r#"spool.bind("alt+r", function() spool.action.window.reveal("center") end)"#);
+        send_binds(&explicit, &[1]);
+        let FromLua::Action(action) = next_effect(&explicit, "the bound explicit reveal") else {
+            panic!("expected an action");
+        };
+        assert_eq!(
+            action,
+            Action::Window(crate::commands::Operation::Reveal {
+                mode: Some(crate::position::PositionMode::Center),
+            }),
+            "a wrapper passes its mode through"
+        );
+    }
+
     #[test]
     fn invalid_flash_durations_cannot_panic_the_main_thread() {
         use crate::ecs::{FlashMessage, SpawnCommandsExt, Timeout};

@@ -4,8 +4,8 @@
 //! together here and are checked against each other by round-trip tests.
 
 use crate::commands::{
-    Action, ColumnWidth, Direction, FocusStep, MouseMove, MoveFocus, Operation, ResizeAxis,
-    ResizeDirection, SpaceLayoutOperation,
+    Action, ColumnWidth, Direction, FocusStep, MouseMove, MoveFocus, Operation, PositionMode,
+    ResizeAxis, ResizeDirection, SpaceLayoutOperation,
 };
 
 /// Why an tokens vector is not an action. Consumers wrap this in their own error
@@ -122,13 +122,28 @@ fn move_focus(options: &Options<'_>) -> Result<MoveFocus> {
 fn parse_window_action(tokens: &[&str]) -> Result<Action> {
     let (args, opts) = options(
         tokens,
-        &["--window", "--space", "--nth"],
+        &["--window", "--space", "--nth", "--mode"],
         &["--follow", "--stay"],
     )?;
     let window_id = opts
         .get("--window")
         .map(|v| positive(v, "window ID"))
         .transpose()?;
+    if args.len() == 1 && args[0] == "reveal" {
+        if window_id.is_some() || opts.keys().any(|key| *key != "--mode") {
+            return Err(ParseError::invalid(tokens));
+        }
+        let mode = opts
+            .get("--mode")
+            .map(|value| PositionMode::parse(value))
+            .transpose()?;
+        return Ok(Action::Window(Operation::Reveal { mode }));
+    }
+    // `--mode` belongs to `reveal` alone; without this, a `--mode` on any other
+    // window verb would be silently dropped.
+    if opts.contains_key("--mode") {
+        return Err(ParseError::invalid(tokens));
+    }
     if args.first() == Some(&"focus") {
         if window_id.is_some() || opts.contains_key("--follow") || opts.contains_key("--stay") {
             return Err(ParseError::invalid(tokens));
@@ -461,6 +476,15 @@ impl Operation {
             Operation::Move(direction) => vec!["move".to_string(), direction.token()],
             Operation::Center => owned(&["center"]),
             Operation::Resize { axis, direction } => owned(&[direction.token(), axis.token()]),
+            Operation::Reveal { mode } => {
+                let mut tokens = vec!["reveal".to_string()];
+                if let Some(mode) = mode {
+                    tokens.extend(["--mode".to_string(), mode.token().to_string()]);
+                }
+                tokens
+            }
+            // No token form: `SetWidth` is spelled by `space layout width`
+            // instead.
             Operation::SetWidth(_) => Vec::new(),
             Operation::Maximize => owned(&["maximize"]),
             Operation::ToNextDisplay(MoveFocus::Follow) => {
@@ -558,6 +582,37 @@ mod tests {
         parse_action(&borrowed).unwrap_or_else(|err| panic!("re-parsing {tokens:?}: {err}"))
     }
 
+    /// Reveal's argv: `window reveal` uses the configured mode, and
+    /// `window reveal --mode <mode>` overrides it. `--mode` is reveal's alone.
+    #[test]
+    fn reveal_encodes_and_parses_its_optional_mode() {
+        let default = parse_action(&["window", "reveal"]).expect("reveal parses");
+        assert_eq!(default, Action::Window(Operation::Reveal { mode: None }));
+        assert_eq!(default.to_argv().unwrap(), vec!["window", "reveal"]);
+
+        let centered = parse_action(&["window", "reveal", "--mode", "center"]).expect("reveal");
+        assert_eq!(
+            centered,
+            Action::Window(Operation::Reveal {
+                mode: Some(PositionMode::Center),
+            })
+        );
+        assert_eq!(
+            centered.to_argv().unwrap(),
+            vec!["window", "reveal", "--mode", "center"]
+        );
+
+        for tokens in [
+            vec!["window", "reveal", "--mode", "sideways"],
+            vec!["window", "reveal", "--window", "42"],
+            vec!["window", "reveal", "--space", "9"],
+            vec!["window", "focus", "42", "--mode", "center"],
+            vec!["window", "center", "--mode", "center"],
+        ] {
+            assert!(parse_action(&tokens).is_err(), "accepted {tokens:?}");
+        }
+    }
+
     #[test]
     fn every_operation_round_trips_through_argv() {
         let operations = [
@@ -586,6 +641,10 @@ mod tests {
             Operation::FocusFloating,
             Operation::FocusTiled,
             Operation::FocusOtherLayer,
+            Operation::Reveal { mode: None },
+            Operation::Reveal {
+                mode: Some(PositionMode::Packed),
+            },
         ];
 
         for operation in operations {

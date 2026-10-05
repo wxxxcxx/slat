@@ -106,7 +106,7 @@ spool.bind("alt+3", function(ws)
 end)
 ```
 
-Action functions live under the singular `spool.action` namespace. The main groups are `spool.action.window`, `spool.action.space`, `spool.action.mouse`, and `spool.action.bar` (which collapses or expands the Bar on the active display); lifecycle actions such as `spool.action.quit` and `spool.action.restart` live directly on it. Command strings remain available through the explicit `spool.run(...)` escape hatch, not as bind handlers. `spool.setup.bindings` is intentionally unsupported.
+Action functions live under the singular `spool.action` namespace. The main groups are `spool.action.window`, `spool.action.space`, `spool.action.mouse`, and `spool.action.bar` (which collapses or expands the Bar on the active display); lifecycle actions such as `spool.action.quit` and `spool.action.restart` live directly on it. `spool.action.window.reveal` scrolls the strip so the focused window is visible, under an optional position mode (the configured `position_mode` when omitted) - the way back after scrolling the focused window out of view by hand. Pass a mode through a handler, since the bare name is the function itself: `spool.bind("alt+r", function() spool.action.window.reveal("center") end)`. Command strings remain available through the explicit `spool.run(...)` escape hatch, not as bind handlers. `spool.setup.bindings` is intentionally unsupported.
 
 ### Reloading
 

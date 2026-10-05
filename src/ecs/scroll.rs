@@ -1,9 +1,10 @@
 use bevy::app::{App, Plugin, Update};
 use bevy::ecs::entity::Entity;
+use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::message::MessageReader;
 use bevy::ecs::query::With;
 use bevy::ecs::schedule::IntoScheduleConfigs as _;
-use bevy::ecs::system::{Commands, Populated, Res, Single};
+use bevy::ecs::system::{Commands, In, Populated, Query, Res, Single};
 use bevy::math::IRect;
 use bevy::time::Time;
 use std::time::Duration;
@@ -14,11 +15,11 @@ use crate::config::swipe::SwipeGestureDirection;
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::{ActiveDisplay, LayoutParticipants, LayoutPlacement, Windows};
 use crate::ecs::{
-    ActiveWorkspaceMarker, MissionControlActive, Scrolling, SendMessageTrigger, SpawnCommandsExt,
-    StripOffset,
+    ActiveWorkspaceMarker, DockPosition, MissionControlActive, Scrolling, SendMessageTrigger,
+    SpawnCommandsExt, StripOffset,
 };
 use crate::events::{Event, InputEvent};
-use crate::manager::{Origin, WindowManager};
+use crate::manager::{Display, Origin, WindowManager};
 use crate::platform::Modifiers;
 use crate::position::{ColumnSlot, PositionMode, placement_offset, scroll_range};
 use crate::util::round_px;
@@ -140,6 +141,57 @@ pub(super) fn scroll_into_view(
         );
         commands.set_strip_offset(entity, Origin::new(offset, target_y));
     }
+}
+
+/// Scrolls the focused window into view under `mode`, or the configured
+/// position mode when `None`.
+///
+/// The command is the way back after a manual scroll parks the focused window
+/// out of view: exactly one scroll-into-view, through the same clamped writer a
+/// focus change uses, so the mode decides where the strip lands and no caller
+/// writes the raw offset. A floating window is a member of no strip, so there is
+/// nothing to scroll and the command succeeds having moved nothing; with nothing
+/// focused it is refused.
+#[instrument(level = Level::DEBUG, skip_all)]
+pub(crate) fn reveal_focused_window(
+    In(mode): In<Option<PositionMode>>,
+    placement: LayoutPlacement,
+    strips: Query<(Entity, &LayoutStrip, &StripOffset, &ChildOf)>,
+    displays: Query<(&Display, Option<&DockPosition>)>,
+    config: Res<Config>,
+    mut commands: Commands,
+) -> crate::errors::Result<()> {
+    let Some((_, entity)) = placement.windows.focused() else {
+        return Err(crate::errors::Error::rejected("no_focused_window"));
+    };
+    let Some((strip_entity, strip, strip_offset, child_of)) = strips
+        .iter()
+        .find(|(_, strip, _, _)| strip.contains(entity))
+    else {
+        return Ok(());
+    };
+    let Ok((display, dock)) = displays.get(child_of.parent()) else {
+        return Err(crate::errors::Error::rejected("display_not_found"));
+    };
+    let viewport = display.actual_display_bounds(dock, &config);
+    if crate::ecs::window_frame::checked_frame_size(viewport).is_none() {
+        return Ok(());
+    }
+    scroll_into_view(
+        ScrollTarget {
+            entity: strip_entity,
+            strip,
+            mode: mode.unwrap_or_else(|| config.position_mode()),
+            viewport,
+            current: strip_offset.0,
+        },
+        entity,
+        strip_offset.0.y,
+        &placement.windows,
+        &placement.participants,
+        &mut commands,
+    );
+    Ok(())
 }
 
 /// The raw set: clamp `target_x` into the strip's range and write it when it
@@ -455,6 +507,65 @@ mod tests {
         assert_eq!(
             measured, slots,
             "the placement must measure each column by its slot width"
+        );
+    }
+
+    /// With nothing focused there is no window to reveal, so the command is
+    /// refused with the shared `no_focused_window` code rather than guessing.
+    #[test]
+    fn reveal_refuses_a_missing_focus() {
+        let mut harness = TestHarness::new().with_windows(1).without_focused_window();
+        harness.pump_frames(20);
+        let outcome = harness
+            .world()
+            .run_system_once_with(reveal_focused_window, None::<PositionMode>)
+            .expect("the system runs");
+        let error = outcome.expect_err("a missing focus must be refused");
+        assert_eq!(error.admission_code(), "no_focused_window");
+    }
+
+    /// A floating window is a member of no strip, so there is nothing to scroll:
+    /// the command succeeds having moved the strip nothing.
+    #[test]
+    fn reveal_ignores_a_floating_focus() {
+        let mut harness = TestHarness::new().with_windows(2);
+        harness.pump_frames(20);
+        let focused = find_window_entity(0, harness.world());
+        harness
+            .world()
+            .entity_mut(focused)
+            .insert(crate::ecs::Floating);
+        harness.pump_frames(20);
+
+        let strip = {
+            let world = harness.world();
+            assert!(
+                world.get::<crate::ecs::FocusedMarker>(focused).is_some(),
+                "precondition: the floating window kept focus"
+            );
+            let strip = world
+                .query_filtered::<Entity, With<LayoutStrip>>()
+                .single(world)
+                .expect("the Space's strip");
+            assert!(
+                !world
+                    .get::<LayoutStrip>(strip)
+                    .expect("strip")
+                    .contains(focused),
+                "precondition: a floating window leaves its strip"
+            );
+            strip
+        };
+        let before = harness.world().get::<StripOffset>(strip).expect("offset").0;
+        let outcome = harness
+            .world()
+            .run_system_once_with(reveal_focused_window, None::<PositionMode>)
+            .expect("the system runs");
+        assert!(outcome.is_ok(), "a floating focus has no strip to scroll");
+        let after = harness.world().get::<StripOffset>(strip).expect("offset").0;
+        assert_eq!(
+            before, after,
+            "the strip must not move for a floating focus"
         );
     }
 }

@@ -3547,6 +3547,77 @@ fn test_stacking_keeps_the_focused_window_on_screen() {
         .run(commands);
 }
 
+/// The reveal command is the way back after the user scrolls the focused window
+/// out of view by hand: exactly one scroll-into-view under the given mode,
+/// through the same writer a focus change uses.
+///
+/// The strip is displaced directly to the state a manual scroll leaves it in —
+/// the offset *is* retained state — so nothing about the command's own path
+/// produces the exposure. A no-op handler leaves the focused window off screen
+/// and the final assertion fails.
+#[test]
+fn reveal_brings_the_focused_window_back_into_view() {
+    let config: Config = (
+        MainOptions {
+            animation_speed: Some(10_000.0),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+
+    let commands = vec![
+        Event::MenuOpened { window_id: 0 },
+        Event::ActionRequested {
+            action: Action::PrintState,
+        },
+        Event::ActionRequested {
+            action: Action::Window(Operation::Reveal {
+                mode: Some(PositionMode::Visible),
+            }),
+        },
+        Event::ActionRequested {
+            action: Action::PrintState,
+        },
+        Event::ActionRequested {
+            action: Action::PrintState,
+        },
+    ];
+
+    TestHarness::new()
+        .with_config(config)
+        .with_windows(2)
+        .on_iteration(0, |world, _state| {
+            let strip = world
+                .query_filtered::<Entity, With<LayoutStrip>>()
+                .single(world)
+                .expect("one strip");
+            let displaced = Origin::new(-TEST_DISPLAY_WIDTH, 0);
+            world
+                .commands()
+                .entity(strip)
+                .insert((Position(displaced), StripOffset(displaced)));
+            assert_focused!(world, 0);
+        })
+        .on_iteration(1, |world, _state| {
+            let focused = find_window_entity(0, world);
+            let frame = world.get::<Window>(focused).expect("window 0").frame();
+            assert!(
+                frame.min.x < 0,
+                "the displaced strip must leave the focused window not fully on screen, got {frame:?}"
+            );
+        })
+        .on_iteration(4, |world, _state| {
+            let focused = find_window_entity(0, world);
+            let frame = world.get::<Window>(focused).expect("window 0").frame();
+            assert!(
+                frame.min.x >= 0 && frame.max.x <= TEST_DISPLAY_WIDTH,
+                "reveal must bring the focused window fully on screen, got {frame:?}"
+            );
+        })
+        .run(commands);
+}
+
 /// A window parked on a hidden virtual row must stay parked when its app
 /// hides and re-shows itself (e.g. 1Password self-activating periodically),
 /// which runs the whole hide/show cycle unprompted. Regression: the restore

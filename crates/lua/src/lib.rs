@@ -56,8 +56,8 @@ use std::rc::Rc;
 use mlua::{Function, Lua, LuaSerdeExt, Result, Table, Value};
 use regex::Regex;
 use spool_shared_types::commands::{
-    Action, Direction, FocusStep, MouseMove, MoveFocus, Operation, ResizeAxis, ResizeDirection,
-    parse_action,
+    Action, Direction, FocusStep, MouseMove, MoveFocus, Operation, PositionMode, ResizeAxis,
+    ResizeDirection, parse_action,
 };
 
 /// Dispatches an [`Action`]. The only thing the two hosts differ by.
@@ -235,6 +235,8 @@ fn window_table(lua: &Lua, dispatch: &Dispatch) -> Result<Table> {
         window.set(name, verb(lua, dispatch, Action::Window(operation))?)?;
     }
 
+    window.set("reveal", reveal_verb(lua, dispatch)?)?;
+
     Ok(window)
 }
 
@@ -303,13 +305,12 @@ fn space_table(lua: &Lua, dispatch: &Dispatch) -> Result<Table> {
     Ok(space)
 }
 
-/// A zero-argument verb dispatching a fixed action.
-fn verb(lua: &Lua, dispatch: &Dispatch, action: Action) -> Result<Function> {
-    let dispatch = Rc::clone(dispatch);
-    // Embedded keybind handlers receive a WindowSet argument. Fixed action
-    // functions deliberately ignore it, while direct calls simply pass nil.
-    let dispatched = action.clone();
-    let function = lua.create_function(move |lua, _: Value| dispatch(lua, dispatched.clone()))?;
+/// Records `function` as the action it dispatches when called bare, so
+/// `spool.bind(chord, function)` resolves it without a Lua call.
+///
+/// `action` must be exactly what calling `function` with no argument
+/// dispatches; that equality is what lets a bare bind bypass the interpreter.
+fn register_action_function(lua: &Lua, function: &Function, action: &Action) -> Result<()> {
     let functions = if let Ok(table) = lua.named_registry_value::<Table>(ACTION_FUNCTIONS_REGISTRY)
     {
         table
@@ -318,7 +319,43 @@ fn verb(lua: &Lua, dispatch: &Dispatch, action: Action) -> Result<Function> {
         lua.set_named_registry_value(ACTION_FUNCTIONS_REGISTRY, table.clone())?;
         table
     };
-    functions.set(function.clone(), lua.to_value(&action)?)?;
+    functions.set(function.clone(), lua.to_value(action)?)?;
+    Ok(())
+}
+
+/// A zero-argument verb dispatching a fixed action.
+fn verb(lua: &Lua, dispatch: &Dispatch, action: Action) -> Result<Function> {
+    let dispatch = Rc::clone(dispatch);
+    // Embedded keybind handlers receive a WindowSet argument. Fixed action
+    // functions deliberately ignore it, while direct calls simply pass nil.
+    let dispatched = action.clone();
+    let function = lua.create_function(move |lua, _: Value| dispatch(lua, dispatched.clone()))?;
+    register_action_function(lua, &function, &action)?;
+    Ok(function)
+}
+
+/// `spool.action.window.reveal([mode])` — scroll the focused window into view.
+///
+/// The mode is optional and positional, like `spool.action.space.focus(id)`:
+/// call it bare for the configured `position_mode`, or pass `"center"`,
+/// `"left"`, `"right"`, `"visible"` or `"packed"`. An unknown value fails at
+/// the call site through the same enum deserialization the structured action
+/// tables use. The bare function is registered as the configured-mode action, so
+/// `spool.bind("alt+r", spool.action.window.reveal)` binds the default without a
+/// wrapper.
+fn reveal_verb(lua: &Lua, dispatch: &Dispatch) -> Result<Function> {
+    let dispatched = Rc::clone(dispatch);
+    let function = lua.create_function(move |lua, mode: Option<String>| {
+        let mode = mode
+            .map(|mode| lua.from_value::<PositionMode>(Value::String(lua.create_string(&mode)?)))
+            .transpose()?;
+        dispatched(lua, Action::Window(Operation::Reveal { mode }))
+    })?;
+    register_action_function(
+        lua,
+        &function,
+        &Action::Window(Operation::Reveal { mode: None }),
+    )?;
     Ok(function)
 }
 
@@ -533,6 +570,63 @@ mod tests {
                 Action::Window(Operation::ToNextDisplay(MoveFocus::Follow)),
                 Action::Window(Operation::ToNextDisplay(MoveFocus::Stay)),
             ])
+        );
+    }
+
+    #[test]
+    fn reveal_takes_an_optional_position_mode() {
+        let commands = run(r#"
+            spool.action.window.reveal()
+            spool.action.window.reveal("center")
+            local bare = spool.action.window.reveal
+            bare()
+        "#)
+        .unwrap();
+
+        assert_eq!(
+            commands,
+            vec![
+                Action::Window(Operation::Reveal { mode: None }),
+                Action::Window(Operation::Reveal {
+                    mode: Some(PositionMode::Center),
+                }),
+                Action::Window(Operation::Reveal { mode: None }),
+            ]
+        );
+    }
+
+    #[test]
+    fn reveal_rejects_an_unknown_mode_at_the_call_site() {
+        assert!(run(r#"spool.action.window.reveal("sideways")"#).is_err());
+    }
+
+    /// `spool.run` reaches reveal through both escape hatches: the string/argv
+    /// form parsed by the shared action parser, and the structured table
+    /// deserialized straight into the enums.
+    #[test]
+    fn run_accepts_the_reveal_string_and_structured_forms() {
+        let commands = run(r#"
+            spool.run("window reveal")
+            spool.run("window reveal --mode center")
+            spool.run({ "window", "reveal", "--mode", "packed" })
+            spool.run({ window = { reveal = { mode = "left" } } })
+        "#)
+        .unwrap();
+
+        assert_eq!(
+            commands,
+            vec![
+                Action::Window(Operation::Reveal { mode: None }),
+                Action::Window(Operation::Reveal {
+                    mode: Some(PositionMode::Center),
+                }),
+                Action::Window(Operation::Reveal {
+                    mode: Some(PositionMode::Packed),
+                }),
+                Action::Window(Operation::Reveal {
+                    mode: Some(PositionMode::Left),
+                }),
+            ]
         );
     }
 }

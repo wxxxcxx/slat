@@ -2,33 +2,23 @@
 //!
 //! This module is the layer shared by configuration and ECS: it turns a
 //! [`PositionMode`] plus the laid-out columns into the strip offset a Space
-//! should take. It therefore depends on nothing but geometry and `serde` — no
-//! `bevy::ecs`, no `Config`. See ADR 0014 for the model:
+//! should take. It therefore depends on nothing but geometry and the
+//! [`PositionMode`] vocabulary the shared action types own. See ADR 0014 for
+//! the model:
 //!
 //! ```text
 //! render = f(layout, focus, offset, mode)
 //! ```
 
 use bevy::math::IRect;
-use serde::Deserialize;
 
 /// Where the focused window sits on its display. Replaces the `auto_center`
 /// boolean.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PositionMode {
-    /// The focused window is centered on the display.
-    Center,
-    /// The focused window is pinned to the display's left edge.
-    Left,
-    /// The focused window is pinned to the display's right edge.
-    Right,
-    /// The focused window only has to be fully visible; whitespace is tolerated.
-    #[default]
-    Visible,
-    /// The focused window is fully visible, wasting as little display as it can.
-    Packed,
-}
+///
+/// Defined with the shared action vocabulary because [`PositionMode`] is a
+/// command argument there; re-exported here so the offset arithmetic reads
+/// naturally.
+pub use spool_shared_types::commands::PositionMode;
 
 /// The geometry of one column that a placement computation needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -330,6 +330,9 @@ fn execute_action(world: &mut World, action: Action) -> crate::errors::Result<()
         action @ Action::TargetedWindow { .. } => {
             invoked(world.run_system_cached_with(super::targeted::execute, action))?
         }
+        Action::Window(Operation::Reveal { mode }) => {
+            invoked(world.run_system_cached_with(crate::ecs::scroll::reveal_focused_window, mode))?
+        }
         Action::SpaceLayout {
             space_id,
             operation: SpaceLayoutOperation::ToggleTiledVisibility,

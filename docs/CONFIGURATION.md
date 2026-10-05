@@ -166,6 +166,17 @@ spool.bind("alt+shift+h", spool.action.window.move_west)
 spool.bind("alt+minus", spool.action.window.shrink_width)
 spool.bind("alt+equal", spool.action.window.grow_width)
 spool.bind("alt+s", spool.action.window.toggle_stack)
+spool.bind("alt+r", spool.action.window.reveal)
+
+`reveal` scrolls the strip so the focused window is visible: the way back after you
+have scrolled the focused window out of view by hand. It takes an optional position
+mode, and without one it uses the configured `position_mode`. An explicit mode needs
+a handler, because the bare name is the function itself and would be called at
+binding time:
+
+```lua
+spool.bind("alt+shift+r", function() spool.action.window.reveal("center") end)
+```
 spool.bind("alt+v", spool.action.window.toggle_tiled_visibility)
 ```
 
