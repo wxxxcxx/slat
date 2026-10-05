@@ -1371,7 +1371,25 @@ fn resolve_space_overlay_target(
     let Some(entity) = inputs.focus.space_selection(strip.id()) else {
         return Ok(None);
     };
-    resolve_overlay_target(inputs, strip, entity)
+    let resolved = resolve_overlay_target(inputs, strip, entity)?;
+    // A Space's selection is presentation memory, not a focus fact: it is kept
+    // through a temporary AX failure and is filled back from the Space's
+    // confirmed history when the selected window leaves. Neither earns this
+    // Space a border while nothing holds confirmed focus — otherwise the last
+    // selection (or its history fallback) would keep a border and a dim cutout
+    // on a window no one focused, which is exactly the window the decoration is
+    // describing. With no focused window the only thing still allowed to keep
+    // its border is a window inside its bounded departure hold: that window was
+    // focused and its absence is unresolved, not a confirmed "nothing focused"
+    // (`overlay.rs` renders a target-less Space dimmed whole, with no border).
+    if inputs.windows.focused().is_none()
+        && resolved
+            .as_ref()
+            .is_some_and(|(_, _, source)| *source != OverlayFrameSource::Retained)
+    {
+        return Ok(None);
+    }
+    Ok(resolved)
 }
 
 #[cfg(test)]
@@ -1404,6 +1422,54 @@ mod space_selection_tests {
                 .run_system_once(visible_inactive_target)
                 .unwrap(),
             Some(entity)
+        );
+    }
+
+    /// With nothing focused the Space must draw no border and no dim cutout.
+    ///
+    /// Regression for a live bug: after the focused window closed, the Space's
+    /// selection stayed on — or fell back through its history to — a window
+    /// that was not focused, so the decoration kept a border and a dim cutout
+    /// on it while macOS and Spool both agreed no window was focused.
+    #[test]
+    fn no_confirmed_focus_withdraws_the_space_border_target() {
+        let mut harness = TestHarness::new().with_windows(2);
+        harness.pump_frames(15);
+        let focused = find_window_entity(0, harness.world());
+        assert_eq!(
+            harness
+                .world()
+                .run_system_once(visible_inactive_target)
+                .unwrap(),
+            Some(focused),
+            "precondition: a focused window is the Space's border target"
+        );
+
+        // The front app reports no focused window (macOS `focusedWindow` is
+        // None): Spool agrees nothing is focused, yet the Space still
+        // remembers a selection.
+        harness
+            .mock_state
+            .update_app(crate::tests::TEST_PROCESS_ID, |app| {
+                app.focused_window_id = None;
+            });
+        harness.pump_frames(40);
+
+        let mut marked = harness
+            .world()
+            .query_filtered::<Entity, With<crate::ecs::FocusedMarker>>();
+        assert_eq!(
+            marked.iter(harness.world()).count(),
+            0,
+            "precondition: nothing is focused"
+        );
+        assert_eq!(
+            harness
+                .world()
+                .run_system_once(visible_inactive_target)
+                .unwrap(),
+            None,
+            "no focused window must mean no border anywhere"
         );
     }
 }

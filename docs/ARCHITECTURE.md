@@ -315,6 +315,13 @@ entries. AX unavailability alone retains the selection. Global `FocusedMarker`
 continues to represent confirmed native focus, independently of local highlights.
 See the [Space focus presentation specification](wayfinding/declarative-state/issues/22-space-focus-presentation.md).
 
+A Space's *decoration* is further conditioned on a window holding confirmed focus
+(`Windows::focused()`). With nothing focused, every Space's border and dim cutout
+withdraw and the decoration renders as a whole-screen dim with no border; the one
+exception is a window inside its bounded departure hold, whose absence is
+unresolved rather than a confirmed "nothing focused". The Bar's local-selection
+highlight is not conditioned this way.
+
 The Bar is not an `NSStatusItem`: macOS reserves no horizontal space for it, so
 it takes the menu bar's own rect instead — full display width, the menu bar's
 height, flush with the screen top, with no inset — and deliberately covers the
