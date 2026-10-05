@@ -59,7 +59,7 @@ fn focus_diagnostics_are_selectable_only_from_the_source_that_builds_them() {
         (
             Resource::Space,
             "focus",
-            ["focus.preference_window_id", "focus.selection_window_id"].as_slice(),
+            ["focus.preference_window_id"].as_slice(),
         ),
     ] {
         let selected = Selection::new(resource, Source::Spool, &[group.into()]).unwrap();

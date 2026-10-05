@@ -38,7 +38,6 @@ pub(crate) struct BarStateParams<'w, 's> {
     strips: Query<'w, 's, &'static LayoutStrip>,
     windows: BarWindows<'w, 's>,
     apps: Query<'w, 's, (Entity, &'static Application)>,
-    /// Per-Space selection is presentation state, independent of native focus.
     focus: Option<Res<'w, FocusCoordinator>>,
 }
 
@@ -96,10 +95,16 @@ impl BarStateParams<'_, '_> {
                 |ids| ids.contains(&window_id),
             )
         };
-        let selected = self
-            .focus
-            .as_ref()
-            .and_then(|focus| focus.space_selection(space.id));
+        // Only the selected Space's icons carry the focused state, and within
+        // it the state is the Space's live focus (the activation in flight,
+        // otherwise the confirmed window) — never a remembered local choice.
+        let snapshot = self.focus.as_ref().map(|focus| focus.snapshot());
+        let focused = snapshot.and_then(|snapshot| {
+            snapshot
+                .requested_in_space(space.id)
+                .or_else(|| snapshot.confirmed_entity())
+        });
+        let selected = if space.focused { focused } else { None };
         space.columns = strip
             .columns()
             .filter_map(|column| {
@@ -237,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn background_space_preference_is_visible_without_activation() {
+    fn background_space_preference_is_state_only_and_paints_no_icon() {
         for floating in [false, true] {
             let mut harness = TestHarness::new()
                 .with_display(
@@ -255,22 +260,21 @@ mod tests {
                 .unwrap()
                 .unwrap();
             let state = harness.world().run_system_once(snapshot).unwrap();
-            assert!(draws_focused(&state, 0));
-            assert!(draws_focused(&state, 1));
+            assert!(
+                draws_focused(&state, 0),
+                "floating={floating}: the selected Space's actual focus is painted"
+            );
+            assert!(
+                !draws_focused(&state, 1),
+                "floating={floating}: a background Space's preference paints no icon"
+            );
             assert!(harness.mock_state.take_focus_requests().is_empty());
             assert!(harness.mock_state.native_space_intents().is_empty());
-            harness.mock_state.os_withdraw_window(1);
-            harness.world().write_message(Event::SpaceChanged);
-            harness.pump_frames(3);
-            assert!(draws_focused(
-                &harness.world().run_system_once(snapshot).unwrap(),
-                1
-            ));
         }
     }
 
     #[test]
-    fn local_selection_falls_back_after_close_or_minimize_and_clears_without_candidates() {
+    fn icon_clears_when_the_focused_window_leaves_without_a_confirmed_successor() {
         for close in [false, true] {
             let mut harness = TestHarness::new().with_windows(2);
             harness.pump_frames(15);
@@ -282,21 +286,22 @@ mod tests {
                 &harness.world().run_system_once(snapshot).unwrap(),
                 1
             ));
-            for (id, expected) in [(1, Some(0)), (0, None)] {
-                if close {
-                    harness.mock_state.os_close_window(id);
-                } else {
-                    harness.mock_state.os_minimize_window(id, true);
-                }
-                harness.pump_frames(3);
-                let state = harness.world().run_system_once(snapshot).unwrap();
-                let selected = original_space(&state)
-                    .windows()
-                    .filter(|window| window.focused)
-                    .map(|window| window.id)
-                    .collect::<Vec<_>>();
-                assert_eq!(selected, expected.into_iter().collect::<Vec<_>>());
+            if close {
+                harness.mock_state.os_close_window(1);
+            } else {
+                harness.mock_state.os_minimize_window(1, true);
             }
+            harness.pump_frames(3);
+            let state = harness.world().run_system_once(snapshot).unwrap();
+            let selected = original_space(&state)
+                .windows()
+                .filter(|window| window.focused)
+                .map(|window| window.id)
+                .collect::<Vec<_>>();
+            assert!(
+                selected.is_empty(),
+                "close={close}: an unconfirmed successor must paint no icon"
+            );
         }
     }
 
@@ -641,7 +646,10 @@ mod tests {
         let window = space.windows().next().expect("fullscreen application icon");
         assert_eq!(window.bundle_id, "test");
         assert_eq!(window.app_name, "TestApp");
-        assert!(window.focused);
+        assert!(
+            !window.focused,
+            "an inactive Space paints no icon-selected state"
+        );
     }
 
     #[test]

@@ -502,10 +502,7 @@ fn valid_path(resource: Resource, source: Source, path: &str) -> bool {
         Resource::Session if source == Source::Spool => {
             matches!(path, "focus.actual" | "focus.activation")
         }
-        Resource::Space if source == Source::Spool => matches!(
-            path,
-            "focus.preference_window_id" | "focus.selection_window_id"
-        ),
+        Resource::Space if source == Source::Spool => matches!(path, "focus.preference_window_id"),
         _ => false,
     }
 }

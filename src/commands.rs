@@ -547,13 +547,15 @@ fn command_move_focus(
         return Ok(());
     }
 
-    // Directional focus starts at the focused window when there is one. With
-    // nothing focused, start from the centre of the screen instead of refusing:
-    // the pressed direction then selects the nearest window lying that way.
-    // The focus memory (`navigation_entity`) is deliberately not consumed here;
-    // it still backs the local border/Bar selection and CLI inspection.
+    // Directional focus starts at the window an activation is still in flight
+    // for, so a rapid sequence of presses chains from what the last press asked
+    // for even before macOS confirms it. Otherwise it starts at the window that
+    // is actually focused, and with nothing focused from the centre of the
+    // screen instead of refusing: the pressed direction then selects the
+    // nearest window lying that way.
     let Some(focused_entity) = focus
-        .navigation_entity(active_strip.id())
+        .snapshot()
+        .requested_in_space(active_strip.id())
         .or_else(|| windows.focused().map(|(_, entity)| entity))
     else {
         return move_focus_from_screen_centre(

@@ -1,6 +1,6 @@
 # 每 Space 焦点的边框与 Bar 表达
 
-Status: resolved
+Status: resolved（展示范围已被 2026-10-05 的[裁决 5](#已裁决-52026-10-05推翻裁决-1-的展示范围)推翻）
 Assignee: codex
 Parent: [声明式状态迁移地图](../map.md)
 
@@ -39,6 +39,14 @@ Bar 的折叠 Space 使用容量有限的叠放图标；仅给原有可见图标
 焦点窗口确认关闭或最小化后，将该 Space 的局部选择回退到最近使用且仍可用的窗口；没有候选则无选中标记。该显示政策本身不触发额外原生聚焦或 Space 切换。
 
 后台 Space 不可见或一次 AX 读取失败，不应被当作窗口关闭或最小化。暂时证据不足时保留选择身份；能否绘制边框仍取决于可信几何与原生归属。用户回复“可以”，已确认。
+
+## 已裁决 5（2026-10-05，推翻裁决 1 的展示范围）
+
+用户重新裁决：**只有当前选中的（活动）Space 展示窗口边框与 dim**。未选中的 Space 不画边框、不显示图标选中态。活动 Space 内，边框与 Bar 图标跟随该 Space 的**实际焦点**（`FocusSnapshot`：该 Space 进行中的激活请求优先，否则已确认焦点），不再使用任何“记住的局部选择”。没有焦点窗口时，活动 Space 整屏 dim、不画边框；装饰仍受原生归属与可信几何保护。
+
+同时删除 `WorkspaceFocusMemory::selection`、`FocusCoordinator::space_selection`、`FocusCoordinator::navigation_entity` 与 CLI 的 `focus.selection_window_id`。保留单条历史序列、各调用点的层级过滤、`declined` 与 `preference`（分别供 Space 激活恢复、切回历史与 `space prefer-focus`）。
+
+以下裁决 1 的具体结论自此**作废**：“每个 Space 的选择均应可见”“可见但非活动的 Space 也显示自己的边框目标”“背景 Space 的保留选择在 Bar 上独立表达”。仍成立的部分：隐藏 Space 的装饰不跨 Space 显示，装饰仍受原生 Space 归属与可信几何保护，激活/切换副作用不因展示而产生。裁决 2/3/4 中与“每 Space 局部选择”绑定的表述同样不再适用；Bar 的图标选中态现在只在活动 Space 里表达实际焦点。
 
 ## 实施范围
 

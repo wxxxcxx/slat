@@ -307,20 +307,22 @@ objects stay on their owning threads.
 
 ### Bar presentation
 
-Bar icons and Space decorations share `FocusCoordinator::space_selection` as
-their local selection source. A focus-domain lifecycle system reconciles closed
-or hidden/minimized selections against that Space's confirmed history before
-either presentation runs. It does not issue activation requests or add history
-entries. AX unavailability alone retains the selection. Global `FocusedMarker`
-continues to represent confirmed native focus, independently of local highlights.
-See the [Space focus presentation specification](wayfinding/declarative-state/issues/22-space-focus-presentation.md).
+Only the **selected** (active) Space presents. The Bar's window icons and the
+Space's window decoration both follow that Space's live focus state —
+`FocusCoordinator::snapshot`, taking the activation still in flight for the Space
+and otherwise the confirmed focus — so a background Space shows neither a border
+nor an icon-selected state. The Bar gates this on the Space's own active flag;
+the decoration is handed only the active Space's surface. No remembered per-Space
+selection survives; the retained history feeds only Space-activation restore,
+toggle-back history and `space prefer-focus`. See the
+[Space focus presentation specification](wayfinding/declarative-state/issues/22-space-focus-presentation.md).
 
 A Space's *decoration* is further conditioned on a window holding confirmed focus
-(`Windows::focused()`). With nothing focused, every Space's border and dim cutout
-withdraw and the decoration renders as a whole-screen dim with no border; the one
-exception is a window inside its bounded departure hold, whose absence is
-unresolved rather than a confirmed "nothing focused". The Bar's local-selection
-highlight is not conditioned this way.
+(`Windows::focused()`). With nothing focused, the selected Space's border and dim
+cutout withdraw and its decoration renders as a whole-screen dim with no border;
+the one exception is a window inside its bounded departure hold, whose absence is
+unresolved rather than a confirmed "nothing focused". The Bar's icon highlight is
+not conditioned this way.
 
 The Bar is not an `NSStatusItem`: macOS reserves no horizontal space for it, so
 it takes the menu bar's own rect instead — full display width, the menu bar's
@@ -797,11 +799,11 @@ graph TD
 
 ## Declarative focus activation
 
-Space preferences and navigation selection are retained separately from confirmed
+Space preferences are retained separately from confirmed
 history. `space prefer-focus <space-id> --window <window-id>` edits that Space's
-preference and selection without activating a window or switching Spaces. This is
-session-local state; it is not replayed at startup, where current native
-observation and the defaults rebuild the selection.
+preference without activating a window or switching Spaces. This is session-local
+state; it is not replayed at startup, where current native observation and the
+defaults rebuild the preference.
 
 `FocusCoordinator` owns an activation version independent of observation resolution
 generations, bound to a window ID, entity, incarnation and Space. Unknown evidence
@@ -820,12 +822,10 @@ confirm the current target after the dedicated readback budget ends.
 
 Session inspection exposes `focus.actual` and `focus.activation` (version, target,
 source, attempted, submission failure, outcome and readback budget), and Space
-inspection exposes `focus.preference_window_id` / `focus.selection_window_id`.
-Both are Spool-source selections — the native source has no counterpart and
-refuses them rather than answering an empty object. Space inspection also exposes
-preference and logical selection in its default selection. Native inspection
-remains independent and reports native facts. `FocusedMarker` and confirmed
-history remain observation-only.
+inspection exposes `focus.preference_window_id`. Both are Spool-source selections
+— the native source has no counterpart and refuses them rather than answering an
+empty object. Native inspection remains independent and reports native facts.
+`FocusedMarker` and confirmed history remain observation-only.
 
 ### Decoration Space binding
 

@@ -2874,7 +2874,8 @@ fn test_rapid_focus_not_swallowed() {
     let requested = harness
         .world()
         .resource::<crate::ecs::focus::FocusCoordinator>()
-        .navigation_entity(TEST_WORKSPACE_ID)
+        .snapshot()
+        .requested_in_space(TEST_WORKSPACE_ID)
         .expect("rapid commands retain their requested navigation target");
     assert_eq!(entity_to_window_id(harness.world(), requested), 1);
     assert_focused!(harness.world(), 4);

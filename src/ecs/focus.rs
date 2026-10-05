@@ -38,10 +38,6 @@ impl FocusOrder {
         self.0.push(entity);
     }
 
-    fn last(&self) -> Option<Entity> {
-        self.0.last().copied()
-    }
-
     fn newest_matching(&self, mut eligible: impl FnMut(Entity) -> bool) -> Option<Entity> {
         self.0
             .iter()
@@ -58,7 +54,6 @@ impl FocusOrder {
 #[derive(Default)]
 struct TierMemory {
     preference: Option<Entity>,
-    selection: Option<Entity>,
     /// The target this Space last yielded to an external focus, with the
     /// activation version that decided it. A decline is a *restoration* veto,
     /// not a navigation or presentation fact: `preference` keeps naming the
@@ -560,7 +555,6 @@ impl FocusCoordinator {
         request.version = self.activation_version;
         let memory = self.by_workspace.entry(request.workspace).or_default();
         memory.preference = Some(request.entity);
-        memory.selection = Some(request.entity);
         memory.declined = None;
         self.requested = Some(request);
         self.activation_version
@@ -597,14 +591,11 @@ impl FocusCoordinator {
         if !visible {
             return;
         }
-        let pending_in_space = self
-            .requested
-            .is_some_and(|request| request.pending() && request.workspace == workspace);
-        let memory = self.by_workspace.entry(workspace).or_default();
-        if !pending_in_space {
-            memory.selection = Some(entity);
-        }
-        memory.any.record(entity);
+        self.by_workspace
+            .entry(workspace)
+            .or_default()
+            .any
+            .record(entity);
     }
 
     /// Newest focus recorded for `workspace` that satisfies `eligible`.
@@ -621,15 +612,6 @@ impl FocusCoordinator {
             .get(&workspace)?
             .any
             .newest_matching(eligible)
-    }
-
-    pub(crate) fn space_selection(&self, workspace: WorkspaceId) -> Option<Entity> {
-        self.by_workspace.get(&workspace)?.selection
-    }
-
-    pub(crate) fn navigation_entity(&self, workspace: WorkspaceId) -> Option<Entity> {
-        let memory = self.by_workspace.get(&workspace)?;
-        memory.selection.or_else(|| memory.any.last())
     }
 
     pub(crate) fn restoration_entity(
@@ -650,9 +632,6 @@ impl FocusCoordinator {
         for memory in self.by_workspace.values_mut() {
             if memory.preference == Some(entity) {
                 memory.preference = None;
-            }
-            if memory.selection == Some(entity) {
-                memory.selection = None;
             }
             memory.any.forget(entity);
         }
@@ -675,9 +654,6 @@ impl Plugin for FocusEventsPlugin {
                 reconcile_activation,
                 activation::verify_activation,
                 project_confirmed_focus,
-                reconcile_space_selections
-                    .before(super::systems::update_overlays)
-                    .before(crate::bar::update_bar),
                 autocenter_window_on_focus.after(super::systems::animate_resize_entities),
                 mouse_follows_focus.after(super::systems::animate_resize_entities),
                 stacking::reconcile_tiled_stacking.after(super::systems::commit_window_frame),
@@ -717,68 +693,6 @@ fn maintain_focus_singleton(_trigger: On<Add, FocusedMarker>, mut config: Global
         config.set_skip_reshuffle(false);
     }
     config.set_ffm_flag(None);
-}
-
-type SelectionWindows<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        &'static Window,
-        Option<&'static super::WindowVisibility>,
-        Option<&'static super::reconcile::WindowUnavailable>,
-        Has<super::Floating>,
-    ),
->;
-
-/// Lifecycle edits only the local selection; no activation or history writes.
-fn reconcile_space_selections(
-    mut focus: ResMut<FocusCoordinator>,
-    windows: SelectionWindows,
-    strips: Query<&LayoutStrip>,
-    manager: Res<WindowManager>,
-) {
-    let mut updates = Vec::new();
-    for (&space, memory) in &focus.by_workspace {
-        if memory.selection.is_some_and(|entity| {
-            windows
-                .get(entity)
-                .is_ok_and(|(_, _, visibility, _, _)| visibility.is_none())
-        }) {
-            // A suspended AX endpoint is not proof the retained choice vanished.
-            continue;
-        }
-        let strip = strips.iter().find(|strip| strip.id() == space);
-        let mut native = None;
-        let next = memory.any.newest_matching(|entity| {
-            let Ok((_, window, visibility, unavailable, floating)) = windows.get(entity) else {
-                return false;
-            };
-            if visibility.is_some() || unavailable.is_some() {
-                return false;
-            }
-            if strip.is_some_and(|strip| strip.contains(entity)) {
-                return true;
-            }
-            if !floating {
-                return false;
-            }
-            native
-                .get_or_insert_with(|| manager.windows_in_workspace(space).ok())
-                .as_ref()
-                .is_some_and(|ids| ids.contains(&window.id()))
-        });
-        if next != memory.selection {
-            updates.push((space, next));
-        }
-    }
-    if !updates.is_empty() {
-        for (space, next) in updates {
-            if let Some(memory) = focus.by_workspace.get_mut(&space) {
-                memory.selection = next;
-            }
-        }
-    }
 }
 
 pub(crate) fn project_confirmed_focus(
@@ -1316,7 +1230,6 @@ pub(crate) fn set_space_preference(
     }
     let memory = focus.by_workspace.entry(workspace).or_default();
     memory.preference = Some(entity);
-    memory.selection = Some(entity);
     memory.declined = None;
     Ok(())
 }
@@ -1559,11 +1472,6 @@ mod tests {
         focus.by_workspace.get_mut(&1).unwrap().declined = Some((declined, 1));
 
         assert_eq!(focus.preference_entity(1), Some(declined));
-        assert_eq!(
-            focus.space_selection(1),
-            Some(declined),
-            "a decline must not touch presentation or navigation"
-        );
         assert_eq!(
             focus.restoration_entity(1, |_| true),
             Some(next),

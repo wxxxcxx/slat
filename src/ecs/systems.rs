@@ -1364,24 +1364,28 @@ fn resolve_overlay_target(
     Ok(Some((frame, entity, source)))
 }
 
+/// The decoration target for one Space's overlay surface.
+///
+/// The caller asks only about the selected Space. Within it the border follows
+/// the Space's live focus state — the activation still in flight for that Space,
+/// otherwise the confirmed focus — never the removed visualization memory. With
+/// nothing focused the Space presents no target at all, so its overlay dims
+/// whole with no border and no cutout.
 fn resolve_space_overlay_target(
     inputs: &OverlayInputs,
     strip: &LayoutStrip,
 ) -> crate::errors::Result<Option<(NSRect, Entity, OverlayFrameSource)>> {
-    let Some(entity) = inputs.focus.space_selection(strip.id()) else {
+    let snapshot = inputs.focus.snapshot();
+    let Some(entity) = snapshot
+        .requested_in_space(strip.id())
+        .or_else(|| snapshot.confirmed_entity())
+    else {
         return Ok(None);
     };
     let resolved = resolve_overlay_target(inputs, strip, entity)?;
-    // A Space's selection is presentation memory, not a focus fact: it is kept
-    // through a temporary AX failure and is filled back from the Space's
-    // confirmed history when the selected window leaves. Neither earns this
-    // Space a border while nothing holds confirmed focus — otherwise the last
-    // selection (or its history fallback) would keep a border and a dim cutout
-    // on a window no one focused, which is exactly the window the decoration is
-    // describing. With no focused window the only thing still allowed to keep
-    // its border is a window inside its bounded departure hold: that window was
-    // focused and its absence is unresolved, not a confirmed "nothing focused"
-    // (`overlay.rs` renders a target-less Space dimmed whole, with no border).
+    // The selected Space presents its live focus only while a window actually
+    // holds confirmed focus; with nothing focused it dims whole with no border.
+    // The one exception remains a window inside its bounded departure hold.
     if inputs.windows.focused().is_none()
         && resolved
             .as_ref()
@@ -1393,15 +1397,12 @@ fn resolve_space_overlay_target(
 }
 
 #[cfg(test)]
-mod space_selection_tests {
+mod space_overlay_tests {
     use super::*;
     use crate::tests::{TEST_WORKSPACE_ID, TestHarness, find_window_entity};
     use bevy::ecs::system::RunSystemOnce;
 
-    fn visible_inactive_target(
-        inputs: OverlayInputs,
-        strips: Query<&LayoutStrip>,
-    ) -> Option<Entity> {
+    fn space_border_target(inputs: OverlayInputs, strips: Query<&LayoutStrip>) -> Option<Entity> {
         let strip = strips
             .iter()
             .find(|strip| strip.id() == TEST_WORKSPACE_ID)
@@ -1411,17 +1412,27 @@ mod space_selection_tests {
             .map(|(_, entity, _)| entity)
     }
 
+    /// The border target is the window macOS actually focuses, never the
+    /// Space's remembered preference for a different window.
     #[test]
-    fn visible_inactive_space_keeps_its_selected_border_target() {
-        let mut harness = TestHarness::new().with_windows(1);
+    fn space_border_target_is_the_actual_focus_not_the_space_preference() {
+        let mut harness = TestHarness::new().with_windows(2);
         harness.pump_frames(15);
-        let entity = find_window_entity(0, harness.world());
+        let focused = find_window_entity(0, harness.world());
+        harness
+            .world()
+            .run_system_once_with(
+                crate::ecs::focus::set_space_preference,
+                (TEST_WORKSPACE_ID, 1),
+            )
+            .unwrap()
+            .unwrap();
         assert_eq!(
             harness
                 .world()
-                .run_system_once(visible_inactive_target)
+                .run_system_once(space_border_target)
                 .unwrap(),
-            Some(entity)
+            Some(focused)
         );
     }
 
@@ -1439,15 +1450,15 @@ mod space_selection_tests {
         assert_eq!(
             harness
                 .world()
-                .run_system_once(visible_inactive_target)
+                .run_system_once(space_border_target)
                 .unwrap(),
             Some(focused),
             "precondition: a focused window is the Space's border target"
         );
 
         // The front app reports no focused window (macOS `focusedWindow` is
-        // None): Spool agrees nothing is focused, yet the Space still
-        // remembers a selection.
+        // None): Spool agrees nothing is focused, so the Space must present no
+        // border even though its history still names a window.
         harness
             .mock_state
             .update_app(crate::tests::TEST_PROCESS_ID, |app| {
@@ -1466,7 +1477,7 @@ mod space_selection_tests {
         assert_eq!(
             harness
                 .world()
-                .run_system_once(visible_inactive_target)
+                .run_system_once(space_border_target)
                 .unwrap(),
             None,
             "no focused window must mean no border anywhere"
@@ -1624,8 +1635,10 @@ pub(super) fn update_overlays(
 
     let mut target_space_ids = HashSet::new();
     let mut targets = Vec::new();
-    for (_, strip, native_space, child, _, _) in &spaces {
-        if !native_space_has_overlay(native_space.kind) {
+    for (_, strip, native_space, child, active, _) in &spaces {
+        // Only the selected Space presents a border or dim. Every other Space is
+        // left out of `targets`, which retires its overlay surface entirely.
+        if !active || !native_space_has_overlay(native_space.kind) {
             continue;
         }
         let Ok(display) = inputs.displays.get(child.parent()) else {

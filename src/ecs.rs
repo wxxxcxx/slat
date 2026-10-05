@@ -107,8 +107,8 @@ fn overlay_dirty(
     native_space_changed: ChangedNativeSpaces,
     focused_moved: Query<(), (With<FocusedMarker>, Changed<Position>)>,
     focused_resized: Query<(), (With<FocusedMarker>, Changed<Bounds>)>,
-    // Overlay targets also include requested/navigation windows and hidden
-    // Spaces. Their readbacks remain relevant while FocusedMarker is absent.
+    // The selected Space's decoration follows the focused window's confirmed
+    // frame, which can change while the marker and its layout do not.
     observed_moved: Query<(), Changed<ObservedWindowFrame>>,
     // A retained border is decided, not observed: withdrawing the observation
     // removes an `ObservedWindowFrame` and adding it back reports `Changed`, but

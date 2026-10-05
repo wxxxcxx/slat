@@ -51,12 +51,9 @@ impl FocusCoordinator {
         {
             request.outcome = ActivationOutcome::Yielded;
             request.conflict = None;
-            // A yielded preference remains retained, but it no longer owns
-            // navigation over freshly confirmed Space-local history.
+            // A yield vetoes *restoration* of this target only: `preference`
+            // keeps naming the authored choice, and the history is untouched.
             if let Some(memory) = self.by_workspace.get_mut(&request.workspace) {
-                memory.selection = memory.any.last();
-                // A decline vetoes *restoration* of this target, not navigation or
-                // presentation: `preference` keeps naming the authored choice.
                 memory.declined = Some((request.entity, request.version));
             }
         } else {
@@ -308,11 +305,10 @@ mod tests {
     }
 
     #[test]
-    fn activation_navigation_selection_is_space_local_and_history_is_observed() {
+    fn activation_navigation_history_is_space_local() {
         let (mut focus, a, b) = requested();
         focus.record_navigation(2, b, true);
-        assert_eq!(focus.navigation_entity(1), Some(a));
-        assert_eq!(focus.navigation_entity(2), Some(b));
+        assert_eq!(focus.last_matching(2, |_| true), Some(b));
         assert_eq!(focus.last_matching(1, |_| true), None);
         focus.suspend(a);
         assert_eq!(focus.snapshot().requested_entity(), Some(a));

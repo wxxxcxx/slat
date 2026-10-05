@@ -990,7 +990,6 @@ fn activation_background_preference_is_state_only_and_space_local() {
         .world()
         .resource::<crate::ecs::focus::FocusCoordinator>();
     assert_eq!(focus.preference_entity(TARGET), Some(target));
-    assert_eq!(focus.navigation_entity(TARGET), Some(target));
     assert_eq!(focus.snapshot(), before);
     assert!(harness.mock_state.take_focus_requests().is_empty());
     assert!(harness.mock_state.native_space_intents().is_empty());
@@ -1378,11 +1377,6 @@ fn a_yielded_target_is_not_re_activated_and_its_space_falls_to_next_history() {
             focus.preference_entity(TEST_WORKSPACE_ID),
             Some(yielded),
             "a decline must not rewrite the authored preference"
-        );
-        assert_eq!(
-            focus.space_selection(TEST_WORKSPACE_ID),
-            Some(yielded),
-            "a decline must not touch presentation"
         );
         assert_eq!(
             focus.restoration_entity(TEST_WORKSPACE_ID, |_| true),
