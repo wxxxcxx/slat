@@ -972,86 +972,6 @@ fn a_mission_control_block_waits_for_the_user_not_a_clock() {
 }
 
 #[test]
-fn activation_background_preference_is_state_only_and_space_local() {
-    let mut harness = focus_harness();
-    let before = harness
-        .world()
-        .resource::<crate::ecs::focus::FocusCoordinator>()
-        .snapshot();
-    run_commands(
-        &mut harness,
-        [Action::SetSpaceFocusPreference {
-            space_id: TARGET,
-            window_id: 1,
-        }],
-    );
-    let target = find_window_entity(1, harness.world());
-    let focus = harness
-        .world()
-        .resource::<crate::ecs::focus::FocusCoordinator>();
-    assert_eq!(focus.preference_entity(TARGET), Some(target));
-    assert_eq!(focus.snapshot(), before);
-    assert!(harness.mock_state.take_focus_requests().is_empty());
-    assert!(harness.mock_state.native_space_intents().is_empty());
-}
-
-/// `set_space_preference` is state-only, but it is still a new authored choice,
-/// so it must clear a restoration veto along with naming the new preference.
-#[test]
-fn a_space_preference_clears_the_restoration_veto_without_activating() {
-    let mut harness = two_window_harness();
-    let target = find_window_entity(0, harness.world());
-
-    // Veto window 0 for this Space.
-    harness.mock_state.fail_focus_requests(true);
-    focus(&mut harness, 0);
-    harness.mock_state.update_app(TEST_PROCESS_ID, |app| {
-        app.focused_window_id = Some(1);
-    });
-    settle(&mut harness, 250);
-    settle(&mut harness, 800);
-    assert_eq!(outcome(&mut harness), "yielded");
-    harness.mock_state.fail_focus_requests(false);
-    assert_eq!(
-        harness
-            .world()
-            .resource::<crate::ecs::focus::FocusCoordinator>()
-            .restoration_entity(TEST_WORKSPACE_ID, |entity| entity == target),
-        None
-    );
-    harness.mock_state.take_focus_requests();
-    let before = harness
-        .world()
-        .resource::<crate::ecs::focus::FocusCoordinator>()
-        .snapshot();
-
-    run_commands(
-        &mut harness,
-        [Action::SetSpaceFocusPreference {
-            space_id: TEST_WORKSPACE_ID,
-            window_id: 0,
-        }],
-    );
-
-    let focus = harness
-        .world()
-        .resource::<crate::ecs::focus::FocusCoordinator>();
-    let restoration = focus.restoration_entity(TEST_WORKSPACE_ID, |entity| entity == target);
-    let after = focus.snapshot();
-    assert_eq!(
-        restoration,
-        Some(target),
-        "a fresh authored preference must clear the veto"
-    );
-    assert_eq!(
-        after, before,
-        "naming a preference must not create an activation"
-    );
-    assert!(harness.mock_state.take_focus_requests().is_empty());
-    assert!(harness.mock_state.native_space_intents().is_empty());
-}
-
-#[test]
 fn activation_failed_submission_yields_only_after_stable_native_readback() {
     let mut harness = TestHarness::new().with_windows(2);
     harness.pump_frames(20);
@@ -1340,15 +1260,13 @@ fn a_parked_tile_defers_its_automatic_restoration_until_it_is_visible() {
     );
 }
 
-/// A yield is a restoration veto for that one target, not a navigation or
-/// presentation fact. Coming back to the Space must not re-send a native write
-/// for the target that yielded, and must fall to the next newest eligible
-/// window instead of restoring nothing at all.
+/// A yield is a terminal activation outcome, nothing more: it no longer vetoes
+/// restoration. The Space's newest history is the window that yielded, so a
+/// return restores it again — the flicker the decision accepts.
 #[test]
-fn a_yielded_target_is_not_re_activated_and_its_space_falls_to_next_history() {
+fn a_yield_does_not_veto_space_restoration() {
     let mut harness = two_window_harness();
     let yielded = find_window_entity(0, harness.world());
-    let fallback = find_window_entity(1, harness.world());
 
     // A real user history: click 1, then click 0.
     harness.mock_state.focus_window(1);
@@ -1369,90 +1287,13 @@ fn a_yielded_target_is_not_re_activated_and_its_space_falls_to_next_history() {
     assert_eq!(outcome(&mut harness), "yielded");
     harness.mock_state.fail_focus_requests(false);
 
-    {
-        let focus = harness
-            .world()
-            .resource::<crate::ecs::focus::FocusCoordinator>();
-        assert_eq!(
-            focus.preference_entity(TEST_WORKSPACE_ID),
-            Some(yielded),
-            "a decline must not rewrite the authored preference"
-        );
-        assert_eq!(
-            focus.restoration_entity(TEST_WORKSPACE_ID, |_| true),
-            Some(fallback),
-            "restoration falls to the next newest confirmed history"
-        );
-        assert_eq!(
-            focus.restoration_entity(TEST_WORKSPACE_ID, |entity| entity == yielded),
-            None,
-            "the vetoed target stays ineligible even as the only candidate"
-        );
-    }
-    harness.mock_state.take_focus_requests();
-
-    leave_and_return(&mut harness);
-
-    let writes = harness.mock_state.take_focus_requests();
-    assert!(
-        !writes.contains(&0),
-        "the yielded target must not be re-activated by a Space return: {writes:?}"
-    );
-    assert_eq!(
-        writes,
-        vec![1],
-        "the Space restores its next newest eligible window instead of nothing"
-    );
-}
-
-/// A new explicit request re-earns restoration eligibility, so a single click
-/// cannot turn the veto into a permanent lockout.
-#[test]
-fn an_explicit_request_lifts_the_restoration_veto() {
-    let mut harness = two_window_harness();
-    let target = find_window_entity(0, harness.world());
-    harness.mock_state.focus_window(0);
-    harness.pump_frames(5);
-    harness.mock_state.take_focus_requests();
-
-    harness.mock_state.fail_focus_requests(true);
-    focus(&mut harness, 0);
-    harness.mock_state.update_app(TEST_PROCESS_ID, |app| {
-        app.focused_window_id = Some(1);
-    });
-    settle(&mut harness, 250);
-    settle(&mut harness, 800);
-    assert_eq!(outcome(&mut harness), "yielded");
-    harness.mock_state.fail_focus_requests(false);
     assert_eq!(
         harness
             .world()
             .resource::<crate::ecs::focus::FocusCoordinator>()
-            .restoration_entity(TEST_WORKSPACE_ID, |entity| entity == target),
-        None
-    );
-
-    // The user clicks the window itself again; that is new explicit input.
-    harness.mock_state.focus_window(0);
-    harness.pump_frames(5);
-    focus(&mut harness, 0);
-    settle(&mut harness, 6000);
-    assert_eq!(
-        harness
-            .world()
-            .resource::<crate::ecs::focus::FocusCoordinator>()
-            .restoration_entity(TEST_WORKSPACE_ID, |entity| entity == target),
-        Some(target),
-        "a new explicit request must re-earn restoration eligibility"
-    );
-    harness.mock_state.take_focus_requests();
-
-    leave_and_return(&mut harness);
-
-    assert_eq!(
-        harness.mock_state.take_focus_requests(),
-        vec![0],
-        "a new explicit request must re-earn restoration eligibility"
+            .restoration_entity(TEST_WORKSPACE_ID, |_| true),
+        Some(yielded),
+        "the yielded window is still the Space's newest history"
     );
 }
 

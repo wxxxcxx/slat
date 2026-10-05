@@ -313,8 +313,8 @@ Space's window decoration both follow that Space's live focus state —
 and otherwise the confirmed focus — so a background Space shows neither a border
 nor an icon-selected state. The Bar gates this on the Space's own active flag;
 the decoration is handed only the active Space's surface. No remembered per-Space
-selection survives; the retained history feeds only Space-activation restore,
-toggle-back history and `space prefer-focus`. See the
+selection survives; the retained history feeds only Space-activation restore and
+toggle-back history. See the
 [Space focus presentation specification](wayfinding/declarative-state/issues/22-space-focus-presentation.md).
 
 A Space's *decoration* is further conditioned on a window holding confirmed focus
@@ -799,12 +799,6 @@ graph TD
 
 ## Declarative focus activation
 
-Space preferences are retained separately from confirmed
-history. `space prefer-focus <space-id> --window <window-id>` edits that Space's
-preference without activating a window or switching Spaces. This is session-local
-state; it is not replayed at startup, where current native observation and the
-defaults rebuild the preference.
-
 `FocusCoordinator` owns an activation version independent of observation resolution
 generations, bound to a window ID, entity, incarnation and Space. Unknown evidence
 retains pending intent. The main-thread activation coordinator reserves one attempt
@@ -821,11 +815,11 @@ request unconfirmed; it does not infer human input. Normal observation may still
 confirm the current target after the dedicated readback budget ends.
 
 Session inspection exposes `focus.actual` and `focus.activation` (version, target,
-source, attempted, submission failure, outcome and readback budget), and Space
-inspection exposes `focus.preference_window_id`. Both are Spool-source selections
-— the native source has no counterpart and refuses them rather than answering an
-empty object. Native inspection remains independent and reports native facts.
-`FocusedMarker` and confirmed history remain observation-only.
+source, attempted, submission failure, outcome and readback budget). Both are
+Spool-source selections — the native source has no counterpart and refuses them
+rather than answering an empty object. Native inspection remains independent and
+reports native facts. `FocusedMarker` and confirmed history remain
+observation-only.
 
 ### Decoration Space binding
 

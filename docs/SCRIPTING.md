@@ -455,14 +455,6 @@ Cross-display Space focus can be rejected even if the pure prediction selects
 that display. Create/delete and the old hidden-workspace scratchpad pattern are
 not provided by the observe-only core.
 
-### Space focus preference
-
-`spool space prefer-focus 42 --window 123` accepts a Space-local preference without
-native activation, including a retained background Space. It uses the same action
-argv path available to configured commands and Lua action dispatch. Invalid or
-ambiguous identities and mismatched Space membership are rejected. Preferences are
-session-local; saved layout format v6 is unchanged.
-
 Explicit focus still requests activation. Each accepted activation has at most one
 native attempt, followed only by bounded readback. Read `spool session inspect` for
 activation outcome; acceptance does not mean the window became focused.

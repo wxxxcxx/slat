@@ -59,6 +59,7 @@ Blocked by: none
 - **刻意只对 Spool 源放行**：native 源没有对应物，接受该选择会返回空对象而不是指名「不支持」，比拒绝更糟。native 仍拒绝 `focus` 与 `focus.*`。
 - 回归测试 `focus_diagnostics_are_selectable_only_from_the_source_that_builds_them`（`crates/shared_types/tests/inspection.rs`），钉住「Spool 可选、native 拒绝、默认含 `focus`」。**变异检验：回退投影后该测试失败**。
 - 真机验证：`session inspect --show focus` 返回 `{"actual":{...},"activation":{...}}`；`space inspect 1 --show focus` 返回 `preference_window_id` / `selection_window_id`；`--source native` 两者都仍报 `unsupported selection`。
+  （2026-10-06 修订：Space 行的 `focus` 组与 `focus.preference_window_id` / `focus.selection_window_id` 已删除，`valid_path` 不再放行 Space 的 `focus` 选择；session 的 `focus.actual` / `focus.activation` 仍在。上面这条真机输出现属历史记录。）
 
 ## 真机证据（2026-09-27，本机）
 

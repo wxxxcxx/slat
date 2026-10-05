@@ -767,18 +767,12 @@ fn mission_control_accepts_every_edit_instead_of_refusing_it() {
         receipt
     };
 
-    let preference = receipt(
-        &mut harness,
-        Action::SetSpaceFocusPreference {
-            space_id: TEST_WORKSPACE_ID,
-            window_id: 0,
-        },
-    );
+    let state_only = receipt(&mut harness, Action::Window(Operation::ToggleFloating));
     assert_eq!(
-        preference.status,
+        state_only.status,
         AdmissionStatus::Accepted,
-        "a state-only preference is accepted while realization is blocked: {:?}",
-        preference.code
+        "a state-only edit is accepted while realization is blocked: {:?}",
+        state_only.code
     );
 
     let activation = receipt(
@@ -834,10 +828,7 @@ fn the_exit_handover_refuses_every_edit() {
 
     for action in [
         Action::Window(Operation::Center),
-        Action::SetSpaceFocusPreference {
-            space_id: TEST_WORKSPACE_ID,
-            window_id: 0,
-        },
+        Action::Window(Operation::ToggleFloating),
         Action::FocusSpace {
             space_id: TEST_WORKSPACE_ID,
         },

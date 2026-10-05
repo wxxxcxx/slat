@@ -242,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn background_space_preference_is_state_only_and_paints_no_icon() {
+    fn background_space_window_never_paints_the_icon_selected_state() {
         for floating in [false, true] {
             let mut harness = TestHarness::new()
                 .with_display(
@@ -254,11 +254,6 @@ mod tests {
                 .with_workspace_window(1, 77, |window| window.default_floating = floating);
             harness.pump_frames(15);
             harness.mock_state.take_focus_requests();
-            harness
-                .world()
-                .run_system_once_with(crate::ecs::focus::set_space_preference, (77, 1))
-                .unwrap()
-                .unwrap();
             let state = harness.world().run_system_once(snapshot).unwrap();
             assert!(
                 draws_focused(&state, 0),
@@ -266,7 +261,7 @@ mod tests {
             );
             assert!(
                 !draws_focused(&state, 1),
-                "floating={floating}: a background Space's preference paints no icon"
+                "floating={floating}: a background Space paints no icon-selected state"
             );
             assert!(harness.mock_state.take_focus_requests().is_empty());
             assert!(harness.mock_state.native_space_intents().is_empty());

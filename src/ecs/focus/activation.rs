@@ -1,9 +1,9 @@
 //! Bounded, read-only activation confirmation. Notifications alone never yield.
 
 use super::{
-    ActivationEffects, ActivationOutcome, Commands, Config, Duration, Entity, Event,
-    FocusCoordinator, FocusObservation, FocusRequestKind, ObservedFocus, Pid, Res, ResMut,
-    SendMessageTrigger, Time, WinID, WindowIncarnation, WorkspaceId,
+    ActivationEffects, ActivationOutcome, Commands, Config, Duration, Event, FocusCoordinator,
+    FocusObservation, FocusRequestKind, ObservedFocus, Pid, Res, ResMut, SendMessageTrigger, Time,
+    WinID, WindowIncarnation,
 };
 
 // Engineering defaults for this coordinator, not native causality guarantees.
@@ -51,11 +51,6 @@ impl FocusCoordinator {
         {
             request.outcome = ActivationOutcome::Yielded;
             request.conflict = None;
-            // A yield vetoes *restoration* of this target only: `preference`
-            // keeps naming the authored choice, and the history is untouched.
-            if let Some(memory) = self.by_workspace.get_mut(&request.workspace) {
-                memory.declined = Some((request.entity, request.version));
-            }
         } else {
             request.conflict = Some((pid, window_id, incarnation, now));
         }
@@ -85,10 +80,6 @@ impl FocusCoordinator {
                 "readbacks":request.probes,"readback_budget_exhausted":request.probes>=PROBES.len(),
             })),
         })
-    }
-
-    pub(crate) fn preference_entity(&self, workspace: WorkspaceId) -> Option<Entity> {
-        self.by_workspace.get(&workspace)?.preference
     }
 }
 
@@ -200,6 +191,7 @@ fn read_focus_identity(
 mod tests {
     use super::*;
     use crate::ecs::focus::FocusSignal;
+    use bevy::ecs::entity::Entity;
     use bevy::ecs::world::World;
 
     fn requested() -> (FocusCoordinator, Entity, Entity) {

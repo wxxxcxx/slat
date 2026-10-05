@@ -86,6 +86,7 @@ Balance的继承语义经过三位专家一致确认：若参考列继承规则0
 
 - 激活版本与观测resolution generation独立；请求绑定entity/window ID/PID/incarnation/Space，终态保留诊断。unknown不清掉请求，旧采样可以接纳事实但不能完成新激活。
 - 每Space偏好、逻辑选择、确认历史分开；`space prefer-focus <Space ID> --window <窗口 ID>`只编辑状态。浮动窗口可按确认归属接纳，保留平铺项允许后台/暂缺编辑。非法或歧义身份拒绝。
+  （2026-10-06 修订：`space prefer-focus`、`Action::SetSpaceFocusPreference` 及每 Space 的偏好/逻辑选择已删除；每 Space 记忆只剩一条确认历史，`restoration_entity` 就是它的最新合格项。）
 - 聚焦observer只接纳，由同一个主线程协调器处理即时与延期执行。首次原生调用前消耗一次尝试；部分提交失败保留失败标记，只读确认，不自动重发。AppKit底层activate/key/raise错误向上返回。
 - 可用性、Mission Control、可见归属不足表现为blocked并报告原因；可见性资格失败只在新拓扑generation后复查，不逐帧查询。已确认命令携带本次原生Space资格，避免用旧strip覆盖当前原生归属或重复消耗资格读。
 - 原生复验250ms/1s/5s后停止专用读；两次同一完整身份样本至少相隔250ms才可让权。完整应用inventory、前台/焦点复核、可见成员归属以及Space事务/Mission Control门禁共同取证。unknown或不同竞争事实打断稳定候选；旧候选不能结束新请求。

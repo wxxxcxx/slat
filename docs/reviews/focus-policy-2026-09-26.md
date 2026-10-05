@@ -98,6 +98,11 @@
 
 ## 处置决定（A 计划）
 
+> **修订（2026-10-06）**：本记录写于 `declined`、`preference` 与每 Space `selection` 仍存在之时，这些名字已从代码删除，下面的处置按当时实现理解：
+> - `declined` 位与让权否决已删除：`restoration_entity` 现在只是 Space 历史的最新合格项，让权不再否决恢复（用户接受由此产生的回弹闪烁）。
+> - `preference`、`set_space_preference` 与 `space prefer-focus`（`Action::SetSpaceFocusPreference`）已删除。
+> - `navigation_entity` 与每 Space `selection` 已删除：导航从携带 Space 的在途请求或实际焦点出发；Bar 与窗口边框改读 `FocusCoordinator::snapshot`。
+
 修根因而非放宽症状：政策一位不动、门卫的存在不动，只改终态分类与作用域；全部写入点仍在 `FocusCoordinator` 内部（`issues/21-focus-activation.md:31` 禁止第二套竞争 writer），不新增模块、不新增 Resource。
 
 - **`Invalidated` 拆出非终态 `Withdrawn`，表示临时撤离。**

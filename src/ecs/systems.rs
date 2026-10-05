@@ -1412,27 +1412,36 @@ mod space_overlay_tests {
             .map(|(_, entity, _)| entity)
     }
 
-    /// The border target is the window macOS actually focuses, never the
-    /// Space's remembered preference for a different window.
+    /// The border follows the Space's live focus: an activation still in flight
+    /// for the Space outranks the already-confirmed window.
     #[test]
-    fn space_border_target_is_the_actual_focus_not_the_space_preference() {
+    fn space_border_target_prefers_the_activation_in_flight() {
         let mut harness = TestHarness::new().with_windows(2);
         harness.pump_frames(15);
-        let focused = find_window_entity(0, harness.world());
+        let confirmed = find_window_entity(0, harness.world());
+        let requested = find_window_entity(1, harness.world());
+        assert_eq!(
+            harness
+                .world()
+                .run_system_once(space_border_target)
+                .unwrap(),
+            Some(confirmed),
+            "precondition: the confirmed window is the target"
+        );
+        harness.world().write_message(Event::action_requested(
+            crate::commands::Action::FocusWindow { window_id: 1 },
+        ));
         harness
             .world()
-            .run_system_once_with(
-                crate::ecs::focus::set_space_preference,
-                (TEST_WORKSPACE_ID, 1),
-            )
-            .unwrap()
+            .run_system_once(crate::commands::dispatch_actions)
             .unwrap();
         assert_eq!(
             harness
                 .world()
                 .run_system_once(space_border_target)
                 .unwrap(),
-            Some(focused)
+            Some(requested),
+            "the in-flight activation must be the border target"
         );
     }
 

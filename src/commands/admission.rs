@@ -142,7 +142,6 @@ fn session_reach(action: &Action) -> SessionReach {
         | Action::TargetedWindow { .. }
         | Action::SpaceLayout { .. }
         | Action::Layout(_)
-        | Action::SetSpaceFocusPreference { .. }
         | Action::FocusWindow { .. }
         | Action::FocusWindowInSpace { .. }
         | Action::FocusSpace { .. }
@@ -264,13 +263,6 @@ fn execute_action(world: &mut World, action: Action) -> crate::errors::Result<()
         Action::Mouse(super::MouseMove::ToNextDisplay) => invoked(world.run_system_cached_with(
             super::checked_focus_other_display,
             (None, DisplayTarget::Next),
-        ))?,
-        Action::SetSpaceFocusPreference {
-            space_id,
-            window_id,
-        } => invoked(world.run_system_cached_with(
-            crate::ecs::focus::set_space_preference,
-            (space_id, window_id),
         ))?,
         action @ (Action::FocusWindow { .. }
         | Action::FocusWindowInSpace { .. }

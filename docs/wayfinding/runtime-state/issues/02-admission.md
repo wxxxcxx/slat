@@ -30,7 +30,7 @@ Blocked by: none — implementation dependency completed; desktop acceptance rem
 ## 验收矩阵
 
 - Mission Control 打开时：宽度编辑、排列编辑、`Center` 均被**接受**（进入等待），不再出现 `session_not_writable`。
-- 退出中（`ExitInProgress`）：上述编辑全部被拒（含 `space prefer-focus` 这类纯记忆编辑）。
+- 退出中（`ExitInProgress`）：上述编辑全部被拒（含 `space layout width` 这类纯状态编辑）。
 - 初始化期间：目标存在即接受，缺目标返回身份拒绝（不是会话拒绝）。
 - 新增一个 `Action` 变体而忘记声明时**编译失败**（穷尽性仍被编译器强制）。
 - `Center` 在不能立即 warp 时：窗口仍被居中，诊断显示 warp 跳过；能立即 warp 时行为与今天一致。

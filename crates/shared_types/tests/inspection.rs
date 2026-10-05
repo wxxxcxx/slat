@@ -50,18 +50,11 @@ fn focus_diagnostics_are_selectable_only_from_the_source_that_builds_them() {
     // row is the documented place to read `focus.actual` / `focus.activation`
     // (ARCHITECTURE.md, "Declarative focus activation"). The group must be
     // selectable, and so must the leaves, or the promise is unreachable.
-    for (resource, group, leaves) in [
-        (
-            Resource::Session,
-            "focus",
-            ["focus.actual", "focus.activation"].as_slice(),
-        ),
-        (
-            Resource::Space,
-            "focus",
-            ["focus.preference_window_id"].as_slice(),
-        ),
-    ] {
+    for (resource, group, leaves) in [(
+        Resource::Session,
+        "focus",
+        ["focus.actual", "focus.activation"].as_slice(),
+    )] {
         let selected = Selection::new(resource, Source::Spool, &[group.into()]).unwrap();
         assert!(selected.wants(group), "{resource:?} must select {group}");
         for leaf in leaves {

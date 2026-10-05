@@ -53,12 +53,6 @@ impl FocusOrder {
 
 #[derive(Default)]
 struct TierMemory {
-    preference: Option<Entity>,
-    /// The target this Space last yielded to an external focus, with the
-    /// activation version that decided it. A decline is a *restoration* veto,
-    /// not a navigation or presentation fact: `preference` keeps naming the
-    /// authored choice, and only `restoration_entity` consults this.
-    declined: Option<(Entity, u64)>,
     /// One chronological history of visible focus changes for the Space.
     ///
     /// It deliberately carries no tiled/floating classification: a window can
@@ -553,9 +547,6 @@ impl FocusCoordinator {
         }
         self.activation_version = self.activation_version.wrapping_add(1).max(1);
         request.version = self.activation_version;
-        let memory = self.by_workspace.entry(request.workspace).or_default();
-        memory.preference = Some(request.entity);
-        memory.declined = None;
         self.requested = Some(request);
         self.activation_version
     }
@@ -614,25 +605,21 @@ impl FocusCoordinator {
             .newest_matching(eligible)
     }
 
+    /// The newest eligible window in the Space's history.
+    ///
+    /// This is what a Space-activation restore falls back to. There is no
+    /// separate authored preference and no yield veto: restoring re-focuses
+    /// whatever the Space last focused that is still eligible.
     pub(crate) fn restoration_entity(
         &self,
         workspace: WorkspaceId,
-        mut eligible: impl FnMut(Entity) -> bool,
+        eligible: impl FnMut(Entity) -> bool,
     ) -> Option<Entity> {
-        let memory = self.by_workspace.get(&workspace)?;
-        let declined = memory.declined.map(|(entity, _)| entity);
-        let mut eligible = |entity| declined != Some(entity) && eligible(entity);
-        memory
-            .preference
-            .filter(|entity| eligible(*entity))
-            .or_else(|| memory.any.newest_matching(eligible))
+        self.last_matching(workspace, eligible)
     }
 
     pub(super) fn forget(&mut self, entity: Entity) {
         for memory in self.by_workspace.values_mut() {
-            if memory.preference == Some(entity) {
-                memory.preference = None;
-            }
             memory.any.forget(entity);
         }
     }
@@ -1192,48 +1179,6 @@ pub(super) fn stray_focus_observer(
         });
 }
 
-/// State-only admission: background preference never creates an activation.
-pub(crate) fn set_space_preference(
-    bevy::prelude::In((workspace, window_id)): bevy::prelude::In<(WorkspaceId, WinID)>,
-    workspaces: Query<&LayoutStrip>,
-    windows: Query<(
-        Entity,
-        &Window,
-        Has<super::Floating>,
-        Option<&super::PreviousTiledStrip>,
-    )>,
-    manager: Res<WindowManager>,
-    mut focus: ResMut<FocusCoordinator>,
-) -> crate::errors::Result<()> {
-    let strip = workspaces
-        .iter()
-        .find(|strip| strip.id() == workspace)
-        .ok_or_else(|| crate::errors::Error::rejected("space_not_found"))?;
-    let mut matches = windows
-        .iter()
-        .filter(|(_, window, _, _)| window.id() == window_id);
-    let (entity, _, floating, previous) = matches
-        .next()
-        .ok_or_else(|| crate::errors::Error::rejected("window_not_found"))?;
-    if matches.next().is_some() {
-        return Err(crate::errors::Error::rejected("ambiguous_window_identity"));
-    }
-    let retained = strip.contains(entity)
-        || previous.is_some_and(|previous| previous.workspace_id == workspace);
-    if !(retained
-        || (floating
-            && manager
-                .windows_in_workspace(workspace)?
-                .contains(&window_id)))
-    {
-        return Err(crate::errors::Error::rejected("window_not_in_space"));
-    }
-    let memory = focus.by_workspace.entry(workspace).or_default();
-    memory.preference = Some(entity);
-    memory.declined = None;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1461,45 +1406,25 @@ mod tests {
     }
 
     #[test]
-    fn a_declined_target_is_not_restored_but_still_names_the_preference() {
+    fn restoration_is_the_newest_eligible_history_entry() {
         let mut world = World::new();
-        let declined = world.spawn(()).id();
-        let next = world.spawn(()).id();
+        let requested = world.spawn(()).id();
+        let newer = world.spawn(()).id();
         let mut focus = FocusCoordinator::default();
-        focus.record_navigation(1, declined, true);
-        focus.record_navigation(1, next, true);
-        focus.request(declined);
-        focus.by_workspace.get_mut(&1).unwrap().declined = Some((declined, 1));
 
-        assert_eq!(focus.preference_entity(1), Some(declined));
+        // A request names one window, but a later focus change is the newest
+        // history and therefore the restore target: there is no authored
+        // preference and no veto that would keep `requested` in front.
+        focus.record_navigation(1, requested, true);
+        focus.record_navigation(1, newer, true);
+        focus.request(requested);
+
+        assert_eq!(focus.restoration_entity(1, |_| true), Some(newer));
         assert_eq!(
-            focus.restoration_entity(1, |_| true),
-            Some(next),
-            "restoration falls to the newest eligible history instead of giving up"
+            focus.restoration_entity(1, |entity| entity == requested),
+            Some(requested)
         );
-        assert_eq!(
-            focus.restoration_entity(1, |entity| entity == declined),
-            None,
-            "the vetoed target is ineligible even as the only candidate"
-        );
-    }
-
-    #[test]
-    fn a_new_explicit_request_lifts_the_decline() {
-        let mut world = World::new();
-        let target = world.spawn(()).id();
-        let mut focus = FocusCoordinator::default();
-        focus.record_navigation(1, target, true);
-        focus.by_workspace.get_mut(&1).unwrap().declined = Some((target, 1));
-        assert_eq!(focus.restoration_entity(1, |_| true), None);
-
-        focus.request(target);
-
-        assert_eq!(
-            focus.restoration_entity(1, |_| true),
-            Some(target),
-            "a new explicit request re-earns restoration eligibility"
-        );
+        assert_eq!(focus.restoration_entity(1, |_| false), None);
     }
 
     #[test]

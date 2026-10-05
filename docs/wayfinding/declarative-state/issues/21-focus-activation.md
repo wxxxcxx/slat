@@ -21,7 +21,7 @@ Blocked by: none
 基线为本地提交 `bd94944`，本轮只读核对代码，未重跑历史测试。
 
 - [focus.rs](../../../../src/ecs/focus.rs) 的 `FocusRequest` 仅存 entity；`FocusCoordinator::request` 与 `begin_resolution` 共用 generation。`Tracked`、`Untracked`、`Unresolved` 均直接清空 requested，不能区分命中目标、稳定竞争或证据未知。需要独立激活版本与观测采样版本，不能把任意观测结果当激活终态。
-- `navigation_entity(workspace)` 优先取全局 requested，再取 Space 历史。请求本身未携带 Space 作用域；应由每 Space 逻辑选择回答导航，避免将全局请求当每 Space 偏好。调用者可能另有过滤，本结论不宣称已复现跨 Space 用户故障。
+- `navigation_entity(workspace)` 优先取全局 requested，再取 Space 历史。请求本身未携带 Space 作用域；应由每 Space 逻辑选择回答导航，避免将全局请求当每 Space 偏好。调用者可能另有过滤，本结论不宣称已复现跨 Space 用户故障。（2026-10-06 修订：`navigation_entity` 与每 Space `selection` 已删除，导航改从携带 Space 的在途请求或实际焦点出发。）
 - `focus_window_trigger` 在 observer 内记录请求并立即调用平台；需拆为接纳、资格检查、一次尝试、只读确认。`Explicit/Automatic` 来源必须保留，自动恢复不能为已尝试请求重新发放预算。
 - [systems.rs](../../../../src/ecs/systems.rs) 的 `retry_front_switch` 重试的是 `focused_window_id()` 读取，已有定时探测与超时。保留读侧恢复能力，不因名称含 retry 就删除；它不能再以 Unresolved 抹除独立激活记录。
 - [manager/windows.rs](../../../../src/manager/windows.rs) 的 `focus_with_raise` / `focus_without_raise` 返回 unit，当前无法用调用返回值证明原生成功。提交结果需明确已尝试/失败/未知；即使底层调用成功，也只表示提交，完成仍需新鲜观测。

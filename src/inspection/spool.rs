@@ -169,7 +169,7 @@ impl Projection<'_, '_> {
         self.strips.iter().take_while(|_| budget.admit()).map(|(strip,parent,native,visible,active)| {
             let display = self.displays.get(parent.parent()).ok().map(|row|row.1.id());
             json!({"identity":{"id":strip.id(),"display_id":recorded(display),"ordinal":recorded(native.map(|space|space.ordinal+1)),"kind":recorded(native.map(|space|space.kind))},
-                "state":{"visible":visible,"active":active},"focus":{"preference_window_id":self.focus.preference_entity(strip.id()).and_then(|entity|self.windows.get(entity).ok().map(|row|row.1.id()))},"windows":windows.iter().filter(|row|row["layout"]["space_id"]==strip.id()).map(window_summary).collect::<Vec<_>>()})
+                "state":{"visible":visible,"active":active},"windows":windows.iter().filter(|row|row["layout"]["space_id"]==strip.id()).map(window_summary).collect::<Vec<_>>()})
         }).collect()
     }
 

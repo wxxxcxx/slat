@@ -430,7 +430,7 @@ fn defaults(resource: Resource, source: Source) -> &'static [&'static str] {
         (Resource::Space | Resource::App, Source::Native) | (Resource::App, Source::Spool) => {
             &["identity", "state", "windows"]
         }
-        (Resource::Space, Source::Spool) => &["identity", "state", "focus", "windows"],
+        (Resource::Space, Source::Spool) => &["identity", "state", "windows"],
         (Resource::Display, _) => &["identity", "geometry", "spaces"],
         (Resource::Session, Source::Native) => &[
             "active",
@@ -502,7 +502,6 @@ fn valid_path(resource: Resource, source: Source, path: &str) -> bool {
         Resource::Session if source == Source::Spool => {
             matches!(path, "focus.actual" | "focus.activation")
         }
-        Resource::Space if source == Source::Spool => matches!(path, "focus.preference_window_id"),
         _ => false,
     }
 }
