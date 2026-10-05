@@ -44,7 +44,9 @@ Bar 的折叠 Space 使用容量有限的叠放图标；仅给原有可见图标
 
 用户重新裁决：**只有当前选中的（活动）Space 展示窗口边框与 dim**。未选中的 Space 不画边框、不显示图标选中态。活动 Space 内，边框与 Bar 图标跟随该 Space 的**实际焦点**（`FocusSnapshot`：该 Space 进行中的激活请求优先，否则已确认焦点），不再使用任何“记住的局部选择”。没有焦点窗口时，活动 Space 整屏 dim、不画边框；装饰仍受原生归属与可信几何保护。
 
-同时删除 `WorkspaceFocusMemory::selection`、`FocusCoordinator::space_selection`、`FocusCoordinator::navigation_entity` 与 CLI 的 `focus.selection_window_id`。保留单条历史序列、各调用点的层级过滤、`declined` 与 `preference`（分别供 Space 激活恢复、切回历史与 `space prefer-focus`）。
+同时删除 `WorkspaceFocusMemory::selection`、`FocusCoordinator::space_selection`、`FocusCoordinator::navigation_entity` 与 CLI 的 `focus.selection_window_id`。
+
+（2026-10-06 补记：`declined` 与 `preference` 随后**也被删除**——`space prefer-focus` / `Action::SetSpaceFocusPreference` 不再存在，`restoration_entity` 现在只是该 Space 历史的最新合格项，让权不再否决恢复。上文「保留 `declined` 与 `preference`」的措辞已不成立。）
 
 以下裁决 1 的具体结论自此**作废**：“每个 Space 的选择均应可见”“可见但非活动的 Space 也显示自己的边框目标”“背景 Space 的保留选择在 Bar 上独立表达”。仍成立的部分：隐藏 Space 的装饰不跨 Space 显示，装饰仍受原生 Space 归属与可信几何保护，激活/切换副作用不因展示而产生。裁决 2/3/4 中与“每 Space 局部选择”绑定的表述同样不再适用；Bar 的图标选中态现在只在活动 Space 里表达实际焦点。
 

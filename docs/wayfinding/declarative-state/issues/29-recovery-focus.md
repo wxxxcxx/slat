@@ -52,9 +52,9 @@ Blocked by: none
 - `TrustedFocusBinding::new` 要求候选条目**在该角色上确有提示**（候选没有的提示不是可证明的映射），且该提示的 `window_id`/`pid`/`bundle_id` 与现场窗口**三者全等**，否则拒绝。
 - 目标 Space 必须存在且不是原生全屏 Space（`import_target_space_not_found` / `import_target_space_not_user`），与归属组同一检查。
 - 同一 `(candidate, role)` 或同一 `(space, role)` 重复 → 拒绝；组内先校验全部绑定再写任何一条。
-- `import_space_focus` 只写 `FocusCoordinator` 的每 Space 记忆：像 `set_space_preference` 一样是作者状态，不产生激活请求、不动确认历史与 ordering 记录、不写原生。分组顺序为 列 → 浮动 → 归属 → 焦点。
+- `import_space_focus` 只写 `FocusCoordinator` 的每 Space 记忆：像 `set_space_preference` 一样是作者状态，不产生激活请求、不动确认历史与 ordering 记录、不写原生。分组顺序为 列 → 浮动 → 归属 → 焦点。（2026-10-06 补记：`set_space_preference` 与每 Space 偏好已删除，记忆只剩一条确认历史；本行按当时实现保留。）
 
-**不检查且记录在案的边界**：导入不验证现场窗口当前是否属于目标 Space。同一次导入可能正是建立该归属的请求（归属组对还没有 `DeclaredSpace` 的窗口用 `Commands` 补建，在本系统内尚未生效），而消费侧本来就按资格过滤（`restoration_entity` 带 eligible 过滤；导航在不属于活动条带时回退入口目标），因此留下的是惰性记忆而不是悬空效果。前台用户编辑仍由 `set_space_preference` 的归属检查把关。
+**不检查且记录在案的边界**：导入不验证现场窗口当前是否属于目标 Space。同一次导入可能正是建立该归属的请求（归属组对还没有 `DeclaredSpace` 的窗口用 `Commands` 补建，在本系统内尚未生效），而消费侧本来就按资格过滤（`restoration_entity` 带 eligible 过滤；导航在不属于活动条带时回退入口目标），因此留下的是惰性记忆而不是悬空效果。前台用户编辑仍由 `set_space_preference` 的归属检查把关。（2026-10-06 补记：`set_space_preference` 已删除，这条前台把关随之取消；`restoration_entity` 现在只按资格过滤历史。）
 
 ## 验收矩阵
 

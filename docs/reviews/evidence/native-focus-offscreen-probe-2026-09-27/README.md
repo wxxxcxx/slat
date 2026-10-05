@@ -313,6 +313,8 @@ the `declined` veto. The check's read is deliberately the **systemwide focused
 window, read natively**, not Spool's own bookkeeping — "otherwise the check
 would only prove Spool agrees with itself."
 
+> **修订（2026-10-06）**：`declined` 位与让权否决已删除，`FocusCoordinator::navigation_entity` 与每 Space `selection` 也已删除。让权现在只是终态激活结果，不再否决 Space 恢复；恢复读该 Space 历史的最新合格项。上文记录的是当时的行为，按原样保留。
+
 **Mock cannot.** Which window macOS actually gives focus to after a real Space
 round trip. A mock has no window server and no Space activation.
 

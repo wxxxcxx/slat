@@ -50,6 +50,7 @@ Blocked by: none
 - **换算**：`aligned_width_intent` 保持变体——`Absolute`/`InheritConfig` → `Absolute(显示宽)`，`ViewportRatio` → 按当前 viewport 重算比例，viewport 未知或宽 ≤ 0 时**不采纳**。`LayoutStrip::viewport_width()` 为此开放。
 - **两条路径**：提交失败且错误码是明确拒绝 → **立即对齐**；回合已 exhausted 且**已经过最后一个只读检查点**（宽限期 = 250ms/1s/5s 全序列）且观测稳定 → 对齐。
 - **作者编辑门（本次实施中发现的关键约束）**：只在“这回合绑定的宽度意图版本尚未被证实实现过”时对齐（`WindowStateSync::unrealized_edit`，经 `realized_intent` 跟踪）。否则**外部漂移**与**内部修正**会把 authored 宽度一路拖走——那正是既有测试护住的“有界重试不得变成无界循环”。最初版本没有这道门，四个既有测试立刻失败（多出一次尝试 / 目标被写回）；补门后它们全部恢复原断言。
+  （2026-10-06 修订：宽度的门已改为「这回合绑定的**已解析槽宽**」。视口变化会让同一 intent 在不改 revision 的情况下重新解析成不同槽宽，旧门因此永不对齐——列槽会窄于它承载的窗口而相邻列重叠，隐藏 Space 的提交也会长期挂起。外部漂移不改变已解析槽宽，仍被排除；高度仍按 stack item 的 intent revision 判定。）
 - **不再无限 blocked**：回合结束后不再每帧重插 `WindowFrameCorrection` 标记（只在回合仍活时插）。
 
 ### 本增量验证

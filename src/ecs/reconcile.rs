@@ -85,7 +85,12 @@ fn is_transient_ax_failure(error: &Error) -> Option<i32> {
 }
 
 /// The domain edit a frame round is bound to (see `FrameConvergence::intent`).
-type FrameIntent = (super::layout::ColumnId, u64, u64, u64, u64);
+///
+/// The last field is the *resolved* column slot width this round projects. It is
+/// not the authored intent revision: a viewport change re-resolves the same
+/// intent to a different slot, and the alignment gate must judge that like an
+/// edit. `-1` means the width cannot be projected at all.
+type FrameIntent = (super::layout::ColumnId, u64, u64, u64, u64, i32);
 
 #[derive(Clone, Copy, Debug)]
 struct FrameConvergence {
@@ -428,10 +433,15 @@ impl WindowStateSync {
         self.elapsed
     }
 
-    /// Whether the width this round is bound to was edited since the previous
-    /// bind: the gate for letting the authored width follow the display.
+    /// Whether the resolved width this round is bound to changed since the
+    /// previous bind: the gate for letting the authored width follow the display.
+    ///
+    /// It compares the *resolved slot*, not the authored intent revision, so a
+    /// viewport change re-resolving the same intent to a slot the window cannot
+    /// reach is judged like an edit. External displacement never changes the
+    /// resolved slot, so it still may not rewrite the authored width.
     pub(crate) fn unrealized_edit(&self, entity: Entity) -> bool {
-        self.field_changed(entity, |previous, current| previous.1 != current.1)
+        self.field_changed(entity, |previous, current| previous.5 != current.5)
     }
 
     /// The same gate for the stack item's height: only the item whose weight was
@@ -1443,6 +1453,11 @@ impl ReconcileState<'_, '_> {
                 let item_revision = strip
                     .height_state(entity)
                     .map_or(0, |item| item.intent_revision);
+                let resolved_width = strip
+                    .index_of(entity)
+                    .ok()
+                    .and_then(|index| strip.effective_column_width(index).ok())
+                    .map_or(-1, |width| width.slot);
                 sync.bind_frame_intent(
                     entity,
                     window.incarnation(),
@@ -1453,6 +1468,7 @@ impl ReconcileState<'_, '_> {
                         strip.structure_revision(),
                         state.height_revision,
                         item_revision,
+                        resolved_width,
                     ),
                 );
             }
@@ -2573,7 +2589,7 @@ mod tests {
         let entity = Entity::from_bits(1);
         let target = IRect::new(0, 0, 800, 200);
         let mut sync = WindowStateSync::default();
-        let first = (super::super::layout::ColumnId(1), 0, 0, 0, 0);
+        let first = (super::super::layout::ColumnId(1), 0, 0, 0, 0, 0);
         sync.bind_frame_intent(entity, 7, target, first);
         for _ in 0..3 {
             assert!(sync.begin_frame_attempt(entity, 7, target, Duration::ZERO, true, false));
@@ -2582,7 +2598,7 @@ mod tests {
         assert!(!sync.begin_frame_attempt(entity, 7, target, Duration::ZERO, true, false));
         sync.bind_frame_intent(entity, 7, target, first);
         assert!(!sync.begin_frame_attempt(entity, 7, target, Duration::ZERO, true, false));
-        sync.bind_frame_intent(entity, 7, target, (first.0, 0, 0, 1, 0));
+        sync.bind_frame_intent(entity, 7, target, (first.0, 0, 0, 1, 0, 0));
         assert!(sync.begin_frame_attempt(entity, 7, target, Duration::ZERO, true, false));
         assert_eq!(sync.frame_progress(entity).unwrap().attempts, 1);
     }

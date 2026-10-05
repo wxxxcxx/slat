@@ -60,7 +60,7 @@ Blocked by: 06
 
 - `SetSpaceFocusPreference` 与 native Space 命令仍分类为 `Running`：它们确实
   改状态，但 native 命令系统自行复核会话。提升为 `Writable` 是独立改动，需要
-  自己的测试。
+  自己的测试。（2026-10-06 补记：`Action::SetSpaceFocusPreference` 已删除，此条只剩 native Space 命令。）
 - `Action::Lua` 由 reader 异步处理（脚本返回的计划稍后入队），因此分类为
   `Running` 且当前没有执行分支。
 - `Admission` 仍有 5 处 `#[cfg(test)]` 适配器；`unique_strip` 已改为复用

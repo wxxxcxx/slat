@@ -2006,6 +2006,11 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                 let item_revision = strip
                     .height_state(entity)
                     .map_or(0, |item| item.intent_revision);
+                let resolved_width = strip
+                    .index_of(entity)
+                    .ok()
+                    .and_then(|index| strip.effective_column_width(index).ok())
+                    .map_or(-1, |width| width.slot);
                 sync.bind_frame_intent(
                     entity,
                     window.incarnation(),
@@ -2016,6 +2021,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                         strip.structure_revision(),
                         state.height_revision,
                         item_revision,
+                        resolved_width,
                     ),
                 );
             }

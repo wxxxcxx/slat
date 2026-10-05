@@ -56,6 +56,8 @@ older request never rewrites a field a newer edit owns. Without that evidence th
 outcome stays 3. Alignment corrects an authored intent field only; derived
 targets are recomputed, never reconciled.
 
+> **修订（2026-10-06）**：宽度的对齐闸门从「绑定的 width intent revision」放宽为「绑定的**已解析槽宽**」。视口变化（Dock、内边距、显示器几何）会让同一个 intent 在不改 revision 的情况下重新解析成不同的槽宽；若窗口无法收缩到新槽（原生最小尺寸），旧闸门让对齐永不发生——列槽长期窄于它承载的窗口而相邻列重叠，隐藏 Space 的提交也因此一直挂起。改用已解析槽宽后，「同一 intent、不同视口」与一次编辑同样对待。纯外部位移不改变已解析槽宽，因此仍不会改写作者宽度。高度仍按 stack item 的 intent revision 判定。
+
 **The grace period is the existing readback sequence** (250 ms, 1 s, 5 s). If the
 window has by then shown a stable value that differs from the target, that is
 outcome 2 and alignment follows. An unreadable or in-motion observation *extends*

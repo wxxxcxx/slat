@@ -710,3 +710,71 @@ mod targeted_edits_on_a_hidden_space {
         assert!(geometry_writes(&harness, 0) > before);
     }
 }
+
+/// A column's slot must never be narrower than the window it holds, even while
+/// the owning Space is invisible (ADR 0006). A viewport change re-resolves the
+/// same ratio intent to a narrower slot; when the window cannot shrink to it —
+/// what a native minimum size looks like — the authored width must follow the
+/// window instead of leaving a slot the next column overlaps.
+#[test]
+fn hidden_space_column_never_narrows_below_the_window_it_holds() {
+    let mut harness = TestHarness::new().with_windows(2);
+    let windows = settled(&mut harness, 2);
+    let survivor = windows[1];
+    {
+        let mut strips = harness.world().query::<&mut LayoutStrip>();
+        for mut strip in strips.iter_mut(harness.world()) {
+            if let Some(id) = strip.column_id(survivor) {
+                strip
+                    .set_width_intent(id, WidthIntent::ViewportRatio(0.5))
+                    .unwrap();
+                break;
+            }
+        }
+    }
+    harness.pump_frames(30);
+    assert_eq!(
+        native(&harness, 1).width(),
+        512,
+        "precondition: the ratio column reached its slot while visible"
+    );
+
+    enter_native_fullscreen(&mut harness);
+    // The display cannot shrink this window below the width it holds.
+    harness.mock_state.constrain_frame_writes(1, true);
+    let config: crate::config::Config = (
+        crate::config::MainOptions {
+            padding_left: Some(200),
+            padding_right: Some(200),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+    harness.world().insert_resource(config);
+    harness.pump_frames(160);
+
+    let slot = harness
+        .world()
+        .get::<crate::ecs::Bounds>(survivor)
+        .expect("the retained column keeps a slot")
+        .0;
+    let window = native(&harness, 1);
+    assert_eq!(
+        slot.x,
+        window.width(),
+        "a hidden Space's column slot must be the width of the window it holds"
+    );
+    assert_eq!(
+        desired(&mut harness, survivor).width(),
+        window.width(),
+        "the derived frame must not be narrower than the window it holds"
+    );
+    assert!(
+        harness
+            .world()
+            .get::<crate::ecs::WindowFrameCommitSuspended>(survivor)
+            .is_none(),
+        "the window must not stay frozen after the slot follows it"
+    );
+}

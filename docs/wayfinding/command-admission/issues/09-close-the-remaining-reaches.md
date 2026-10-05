@@ -30,13 +30,15 @@ Blocked by: 08
 
 ### 2. `SetSpaceFocusPreference` 与 native Space 命令：保持 `Running`（不改行为）
 
+（2026-10-06 补记：`SetSpaceFocusPreference` 已删除；本节结论只剩 native Space 命令。）
+
 原注释（沿用自并行分支）说「native 命令系统自行复核会话」。查证后**不成立**：
 `execute_native_space_command` 里没有任何 Mission Control / 初始化 / 退出检查，它
 复核的是 `LayoutSession::accepts` 的**快照身份**，与这里的门槛是两回事。
 
 真正的原因是另一条，而且方向相反 —— 不该提升为 `Writable`：
 
-- 焦点偏好是纯状态编辑（`set_space_preference` 不查 Mission Control）；
+- 焦点偏好是纯状态编辑（`set_space_preference` 不查 Mission Control）；（2026-10-06：`set_space_preference` 已删除，此条不再适用。）
 - 激活请求由 `focus::reconcile_activation`（持有 `Res<MissionControlActive>`）在
   Mission Control 期间挂起，可用性无法证明时报告 blocked —— 这是**延迟**，不是拒绝。
 
