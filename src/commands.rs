@@ -418,6 +418,61 @@ fn focus_by_step(
     }
 }
 
+/// Directional focus with no origin window: start at the centre of the active
+/// display and take the nearest window lying in the pressed direction, using
+/// the same 45° cone and squared-distance rule as [`pick_nearest_in_direction`].
+///
+/// Candidates are everything the user can see and focus on this display: the
+/// visible tiled windows of the active strip, plus its visible floating
+/// windows. `First`/`Last`/`Nth`, and the step command (no direction), are
+/// strip/state-relative and still refuse without a focused window. A compass
+/// direction with no window in its cone also refuses — no fallback pick.
+fn move_focus_from_screen_centre(
+    direction: Option<&Direction>,
+    windows: &Windows,
+    window_manager: &WindowManager,
+    active_display: &ActiveDisplay,
+    commands: &mut Commands,
+) -> crate::errors::Result<()> {
+    let Some(direction) = direction else {
+        return Err(crate::errors::Error::rejected("no_focused_window"));
+    };
+    match direction {
+        Direction::West | Direction::East | Direction::North | Direction::South => {}
+        Direction::First | Direction::Last | Direction::Nth(_) => {
+            return Err(crate::errors::Error::rejected("no_focused_window"));
+        }
+    }
+
+    let bounds = active_display.bounds();
+    let strip = windows.navigable_strip(active_display.active_strip());
+    let mut candidates = strip.all_windows();
+    candidates.extend(visible_floating_entities(
+        windows,
+        window_manager,
+        strip.id(),
+        bounds,
+    ));
+
+    let origin = bounds.center();
+    let Some(entity) = pick_nearest_in_direction(
+        direction,
+        origin,
+        candidates
+            .into_iter()
+            .filter_map(|entity| windows.frame(entity).map(|frame| (entity, frame.center()))),
+    ) else {
+        return Err(crate::errors::Error::rejected("focus_target_not_found"));
+    };
+
+    debug!(target: "spool::navigation", ?origin,
+        target_window = ?windows.get(entity).map(|window| window.id()),
+        "focus navigation target from screen centre");
+    commands.focus_entity(entity, true);
+    commands.ensure_visible(entity);
+    Ok(())
+}
+
 fn entry_focus_target(direction: &Direction, strip: &LayoutStrip) -> Option<Entity> {
     match direction {
         Direction::East | Direction::First => strip.first().ok().and_then(|column| column.top()),
@@ -492,11 +547,22 @@ fn command_move_focus(
         return Ok(());
     }
 
+    // Directional focus starts at the focused window when there is one. With
+    // nothing focused, start from the centre of the screen instead of refusing:
+    // the pressed direction then selects the nearest window lying that way.
+    // The focus memory (`navigation_entity`) is deliberately not consumed here;
+    // it still backs the local border/Bar selection and CLI inspection.
     let Some(focused_entity) = focus
         .navigation_entity(active_strip.id())
         .or_else(|| windows.focused().map(|(_, entity)| entity))
     else {
-        return Err(crate::errors::Error::rejected("no_focused_window"));
+        return move_focus_from_screen_centre(
+            direction,
+            &windows,
+            &window_manager,
+            &active_display,
+            &mut commands,
+        );
     };
 
     log_focus_navigation(
