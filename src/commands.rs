@@ -670,8 +670,7 @@ pub(crate) fn command_focus_floating(
     let is_visible_float = |entity: Entity| -> bool { visible_floats.contains(&entity) };
 
     let target = focus
-        .last_floating(workspace_id)
-        .filter(|entity| is_visible_float(*entity))
+        .last_matching(workspace_id, is_visible_float)
         .or_else(|| visible_floats.into_iter().next());
 
     if let Some(entity) = target {
@@ -689,8 +688,7 @@ fn command_focus_tiled(
     let workspace_id = active_strip.id();
 
     let target = focus
-        .last_tiled(workspace_id)
-        .filter(|entity| active_strip.contains(*entity))
+        .last_matching(workspace_id, |entity| active_strip.contains(entity))
         .or_else(|| active_strip.all_columns().into_iter().next());
 
     if let Some(entity) = target {
@@ -726,13 +724,11 @@ fn command_focus_other_layer(
         .is_some_and(|(_, _, state)| state.is_floating());
     let target = if focus_floating {
         focus
-            .last_floating(workspace_id)
-            .filter(|entity| visible_float(*entity))
+            .last_matching(workspace_id, &visible_float)
             .or_else(|| visible_floats.iter().copied().find(|e| visible_float(*e)))
     } else {
         focus
-            .last_tiled(workspace_id)
-            .filter(|entity| active_strip.contains(*entity))
+            .last_matching(workspace_id, |entity| active_strip.contains(entity))
             .or_else(|| active_strip.all_columns().into_iter().next())
     };
     let Some(target) = target else {

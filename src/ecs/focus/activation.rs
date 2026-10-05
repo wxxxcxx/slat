@@ -310,10 +310,10 @@ mod tests {
     #[test]
     fn activation_navigation_selection_is_space_local_and_history_is_observed() {
         let (mut focus, a, b) = requested();
-        focus.record_navigation(2, b, false, true);
+        focus.record_navigation(2, b, true);
         assert_eq!(focus.navigation_entity(1), Some(a));
         assert_eq!(focus.navigation_entity(2), Some(b));
-        assert_eq!(focus.last_tiled(1), None);
+        assert_eq!(focus.last_matching(1, |_| true), None);
         focus.suspend(a);
         assert_eq!(focus.snapshot().requested_entity(), Some(a));
     }

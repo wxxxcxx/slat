@@ -3447,6 +3447,33 @@ fn focus_other_layer_tracks_the_focused_tier() {
         .run(commands);
 }
 
+/// The focus history carries no tiled/floating classification, so
+/// `FocusFloating` selects the newest focus that is floating *now*. Both
+/// windows below were focused while tiled and floated afterwards; a per-layer
+/// view would have found no float in history and fallen back to window-id
+/// order (window 0).
+#[test]
+fn focus_floating_selects_newest_history_entry_that_is_a_float_now() {
+    let mut harness = TestHarness::new().with_windows(2).with_focused_window(0);
+    harness.pump_frames(30);
+    let first = find_window_entity(0, harness.world());
+    let second = find_window_entity(1, harness.world());
+    harness.world().entity_mut(first).insert(Floating);
+    harness.pump_frames(30);
+    harness.mock_state.focus_window(1);
+    harness.pump_frames(30);
+    harness.world().entity_mut(second).insert(Floating);
+    harness.pump_frames(30);
+    harness.mock_state.take_focus_requests();
+
+    harness.world().write_message(Event::ActionRequested {
+        action: Action::Window(Operation::FocusFloating),
+    });
+    harness.pump_frames(10);
+
+    assert_eq!(harness.mock_state.take_focus_requests(), vec![1]);
+}
+
 #[test]
 fn focus_floating_ignores_floats_from_other_spaces() {
     let workspaces = vec![TEST_WORKSPACE_ID, TEST_WORKSPACE_ID + 1];

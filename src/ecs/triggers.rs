@@ -532,12 +532,7 @@ pub(super) fn window_focused_trigger(
         if let Some(workspace_id) = owning_workspace_id.or(active_workspace_id)
             && let Some((_, _, state)) = ctx.windows.get_tracked(entity)
         {
-            focus.record_navigation(
-                workspace_id,
-                entity,
-                state.is_floating(),
-                state.is_visible(),
-            );
+            focus.record_navigation(workspace_id, entity, state.is_visible());
         }
 
         if already_focused {

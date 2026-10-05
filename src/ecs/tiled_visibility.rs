@@ -55,7 +55,7 @@ fn parking_anchor(
         .snapshot()
         .confirmed_entity()
         .filter(|entity| eligible(*entity))
-        .or_else(|| focus.last_tiled_matching(strip.id(), eligible))?;
+        .or_else(|| focus.last_matching(strip.id(), eligible))?;
     Some((
         strip.index_of(entity).ok()?,
         ParkingSide::nearest(windows.moving_frame(entity)?, viewport),

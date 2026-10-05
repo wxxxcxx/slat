@@ -27,7 +27,7 @@ Blocked by: none
 3. **浮动窗口不进布局投影。** [layout.rs](../../../../src/ecs/layout.rs) 的 `position_layout_windows` 只为有 strip context 的实体建立投影（`strip_contexts.get(&entity) else { continue }`），浮动窗口被整体跳过 —— 没有几何求解、没有约束投影、没有"有效目标"这一步，它们的期望帧只会被写入者设置。
 4. **保存不含浮动几何。** [state.rs](../../../../src/ecs/state.rs) 的 `SavedWindow { window_id, pid, bundle_id }` 只有身份；v6 保存的是列宽与 stack 高度意图、stack item 身份与成员提示。浮动窗口的位置与尺寸不进保存。
 5. **归属已经迁完**（23 号票）：浮动窗口有 `DeclaredSpace`（观测优先、记忆兜底、修复不写原生、未知不等于缺席）。
-6. **焦点侧已基本覆盖**：`FocusCoordinator` 有每 Space 的 `last_floating` 与浮动层导航，聚焦切片按"确认归属"接纳浮动窗口。
+6. **焦点侧已基本覆盖**：`FocusCoordinator` 为每个 Space 保留一份焦点历史（浮动侧由读取方按当前是否浮动过滤），另有浮动层导航，聚焦切片按"确认归属"接纳浮动窗口。
 7. **可复用的既有设施**：`clamp_origin_to_viewport`、`checked_actual_display_bounds`、`Display::update_geometry` 的新鲜度检查、`exit_restore` 的"限制到可用显示器"逻辑、以及 23 号票确立的"不变量 + 修复（只改状态、不写原生）"模式。
 8. **命令面缺可保留的表达**：今天无法表达"把这个浮动窗口放回主屏左上角"之类的目标，只能"以当前帧为基值再挪一点"；因此连续微调、显示器变化后的恢复、重启后的位置都无处安放。
 

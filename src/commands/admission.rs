@@ -464,14 +464,14 @@ fn validate_layer_target(
             active.bounds(),
         );
         focus
-            .last_floating(active.active_strip().id())
-            .filter(|entity| candidates.contains(entity))
+            .last_matching(active.active_strip().id(), |entity| {
+                candidates.contains(&entity)
+            })
             .or_else(|| candidates.into_iter().next())
     } else {
         let strip = windows.navigable_strip(active.active_strip());
         focus
-            .last_tiled(strip.id())
-            .filter(|entity| strip.contains(*entity))
+            .last_matching(strip.id(), |entity| strip.contains(entity))
             .or_else(|| strip.all_columns().into_iter().next())
     }
     .ok_or_else(|| crate::errors::Error::rejected("focus_target_not_found"))?;

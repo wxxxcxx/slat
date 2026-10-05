@@ -64,9 +64,13 @@ struct TierMemory {
     /// not a navigation or presentation fact: `preference` keeps naming the
     /// authored choice, and only `restoration_entity` consults this.
     declined: Option<(Entity, u64)>,
+    /// One chronological history of visible focus changes for the Space.
+    ///
+    /// It deliberately carries no tiled/floating classification: a window can
+    /// be toggled between layers after it was focused, so each reader applies
+    /// the predicate it actually means instead of the layer it had at focus
+    /// time.
     any: FocusOrder,
-    tiled: FocusOrder,
-    floating: FocusOrder,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -588,7 +592,6 @@ impl FocusCoordinator {
         &mut self,
         workspace: WorkspaceId,
         entity: Entity,
-        floating: bool,
         visible: bool,
     ) {
         if !visible {
@@ -602,34 +605,22 @@ impl FocusCoordinator {
             memory.selection = Some(entity);
         }
         memory.any.record(entity);
-        if floating {
-            memory.floating.record(entity);
-        } else {
-            memory.tiled.record(entity);
-        }
     }
 
-    pub(crate) fn last_tiled(&self, workspace: WorkspaceId) -> Option<Entity> {
-        self.by_workspace
-            .get(&workspace)
-            .and_then(|memory| memory.tiled.last())
-    }
-
-    pub(crate) fn last_tiled_matching(
+    /// Newest focus recorded for `workspace` that satisfies `eligible`.
+    ///
+    /// This is the only read path into the Space's focus history. The history
+    /// stores no tiled/floating classification, so a caller that wants the
+    /// newest window *currently* in a layer supplies that predicate here.
+    pub(crate) fn last_matching(
         &self,
         workspace: WorkspaceId,
         eligible: impl FnMut(Entity) -> bool,
     ) -> Option<Entity> {
         self.by_workspace
             .get(&workspace)?
-            .tiled
+            .any
             .newest_matching(eligible)
-    }
-
-    pub(crate) fn last_floating(&self, workspace: WorkspaceId) -> Option<Entity> {
-        self.by_workspace
-            .get(&workspace)
-            .and_then(|memory| memory.floating.last())
     }
 
     pub(crate) fn space_selection(&self, workspace: WorkspaceId) -> Option<Entity> {
@@ -663,8 +654,6 @@ impl FocusCoordinator {
             if memory.selection == Some(entity) {
                 memory.selection = None;
             }
-            memory.tiled.forget(entity);
-            memory.floating.forget(entity);
             memory.any.forget(entity);
         }
     }
@@ -1369,17 +1358,24 @@ mod tests {
     }
 
     #[test]
-    fn record_and_read_per_tier() {
+    fn history_keeps_one_sequence_and_filters_at_read() {
         let mut world = World::new();
-        let tiled = world.spawn(()).id();
-        let floating = world.spawn(()).id();
+        let first = world.spawn(()).id();
+        let second = world.spawn(()).id();
         let mut focus = FocusCoordinator::default();
 
-        focus.record_navigation(1, tiled, false, true);
-        focus.record_navigation(1, floating, true, true);
+        focus.record_navigation(1, first, true);
+        focus.record_navigation(1, second, true);
 
-        assert_eq!(focus.last_tiled(1), Some(tiled));
-        assert_eq!(focus.last_floating(1), Some(floating));
+        // One sequence ordered by focus time; each reader supplies its own
+        // predicate, so the older entry stays reachable even though it is not
+        // the newest.
+        assert_eq!(focus.last_matching(1, |_| true), Some(second));
+        assert_eq!(
+            focus.last_matching(1, |entity| entity == first),
+            Some(first)
+        );
+        assert_eq!(focus.last_matching(1, |_| false), None);
     }
 
     #[test]
@@ -1388,11 +1384,9 @@ mod tests {
         let entity = world.spawn(()).id();
         let mut focus = FocusCoordinator::default();
 
-        focus.record_navigation(1, entity, false, false);
-        focus.record_navigation(1, entity, true, false);
+        focus.record_navigation(1, entity, false);
 
-        assert_eq!(focus.last_tiled(1), None);
-        assert_eq!(focus.last_floating(1), None);
+        assert_eq!(focus.last_matching(1, |_| true), None);
     }
 
     #[test]
@@ -1402,11 +1396,11 @@ mod tests {
         let b = world.spawn(()).id();
         let mut focus = FocusCoordinator::default();
 
-        focus.record_navigation(1, a, false, true);
-        focus.record_navigation(2, b, false, true);
+        focus.record_navigation(1, a, true);
+        focus.record_navigation(2, b, true);
 
-        assert_eq!(focus.last_tiled(1), Some(a));
-        assert_eq!(focus.last_tiled(2), Some(b));
+        assert_eq!(focus.last_matching(1, |_| true), Some(a));
+        assert_eq!(focus.last_matching(2, |_| true), Some(b));
     }
 
     #[test]
@@ -1416,15 +1410,15 @@ mod tests {
         let other = world.spawn(()).id();
         let mut focus = FocusCoordinator::default();
 
-        focus.record_navigation(1, target, false, true);
-        focus.record_navigation(2, target, true, true);
-        focus.record_navigation(2, other, false, true);
+        focus.record_navigation(1, target, true);
+        focus.record_navigation(2, target, true);
+        focus.record_navigation(2, other, true);
 
         focus.forget(target);
 
-        assert_eq!(focus.last_tiled(1), None);
-        assert_eq!(focus.last_floating(2), None);
-        assert_eq!(focus.last_tiled(2), Some(other));
+        assert_eq!(focus.last_matching(1, |_| true), None);
+        assert_eq!(focus.last_matching(2, |entity| entity == target), None);
+        assert_eq!(focus.last_matching(2, |_| true), Some(other));
     }
 
     #[test]
@@ -1433,10 +1427,10 @@ mod tests {
         let entity = world.spawn(()).id();
         let mut focus = FocusCoordinator::default();
 
-        focus.record_navigation(1, entity, false, true);
+        focus.record_navigation(1, entity, true);
         focus.forget_workspace(1);
 
-        assert_eq!(focus.last_tiled(1), None);
+        assert_eq!(focus.last_matching(1, |_| true), None);
     }
 
     #[test]
@@ -1559,8 +1553,8 @@ mod tests {
         let declined = world.spawn(()).id();
         let next = world.spawn(()).id();
         let mut focus = FocusCoordinator::default();
-        focus.record_navigation(1, declined, false, true);
-        focus.record_navigation(1, next, false, true);
+        focus.record_navigation(1, declined, true);
+        focus.record_navigation(1, next, true);
         focus.request(declined);
         focus.by_workspace.get_mut(&1).unwrap().declined = Some((declined, 1));
 
@@ -1587,7 +1581,7 @@ mod tests {
         let mut world = World::new();
         let target = world.spawn(()).id();
         let mut focus = FocusCoordinator::default();
-        focus.record_navigation(1, target, false, true);
+        focus.record_navigation(1, target, true);
         focus.by_workspace.get_mut(&1).unwrap().declined = Some((target, 1));
         assert_eq!(focus.restoration_entity(1, |_| true), None);
 
