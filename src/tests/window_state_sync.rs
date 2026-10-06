@@ -1129,6 +1129,81 @@ fn window_frame_commit_publishes_confirmed_geometry_without_notification() {
 }
 
 #[test]
+fn constrained_size_commit_uses_the_final_layout_origin() {
+    let mut harness = TestHarness::new().with_windows(2);
+    harness.pump_frames(15);
+
+    let left_entity = find_window_entity(0, harness.world());
+    let right_entity = find_window_entity(1, harness.world());
+    let left_start = harness
+        .mock_state
+        .actual_window_frame(0)
+        .expect("left native frame");
+    let right_start = harness
+        .mock_state
+        .actual_window_frame(1)
+        .expect("right native frame");
+    assert_eq!(left_start.max.x, right_start.min.x, "fixture columns touch");
+
+    let left_target = right_start;
+    let right_target = IRect::from_corners(
+        left_start.min,
+        IVec2::new(left_start.max.x, left_start.max.y - 40),
+    );
+    let intermediate_origin = IVec2::new(right_start.min.x - 20, right_start.min.y);
+    let intermediate = IRect::from_corners(
+        intermediate_origin,
+        intermediate_origin + IVec2::new(right_target.width(), right_target.height()),
+    );
+    harness.mock_state.constrain_frame_writes(1, true);
+    harness.app.add_systems(
+        PostUpdate,
+        (move |mut commands: Commands| {
+            commands
+                .entity(left_entity)
+                .remove::<(
+                    crate::ecs::window_frame::WindowFrameCorrection,
+                    crate::ecs::WindowFrameCommitSuspended,
+                    crate::ecs::WindowFrameMotion,
+                )>()
+                .insert((
+                    crate::ecs::DesiredWindowFrame(left_target),
+                    PresentedWindowFrame(left_target),
+                ));
+            commands
+                .entity(right_entity)
+                .remove::<(
+                    crate::ecs::window_frame::WindowFrameCorrection,
+                    crate::ecs::WindowFrameCommitSuspended,
+                    crate::ecs::WindowFrameMotion,
+                )>()
+                .insert((
+                    crate::ecs::DesiredWindowFrame(right_target),
+                    PresentedWindowFrame(intermediate),
+                ));
+        })
+        .before(crate::ecs::present::present_window_frames),
+    );
+
+    harness.pump_frames(1);
+
+    let left = harness
+        .mock_state
+        .actual_window_frame(0)
+        .expect("left native frame");
+    let right = harness
+        .mock_state
+        .actual_window_frame(1)
+        .expect("right native frame");
+    assert_eq!(left.min.x, left_target.min.x);
+    assert_eq!(
+        right.min.x, right_target.min.x,
+        "the size-limited window must use the final origin, not its animation sample"
+    );
+    assert!(left.max.x <= right.min.x || right.max.x <= left.min.x);
+}
+
+#[test]
 fn failed_geometry_setter_preserves_a_successful_followup_readback() {
     let mut harness = TestHarness::new().with_windows(1);
     harness.pump_frames(15);

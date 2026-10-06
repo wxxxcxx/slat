@@ -2049,11 +2049,15 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
         let diagnostic_started =
             tracing::enabled!(target: "spool::focus_diagnostics", tracing::Level::DEBUG)
                 .then(Instant::now);
+        let complete_frame =
+            correcting || interactive.is_some() || default_frame.is_some() || transfer.is_some();
+        let endpoint = if complete_frame { target } else { desired.0 };
         let result = super::write::write_window_frame(
             &mut window,
             target,
+            endpoint,
             observed.as_ref().map(|frame| frame.0),
-            correcting || interactive.is_some() || default_frame.is_some() || transfer.is_some(),
+            complete_frame,
         );
 
         match result {

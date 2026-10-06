@@ -778,3 +778,25 @@ fn hidden_space_column_never_narrows_below_the_window_it_holds() {
         "the window must not stay frozen after the slot follows it"
     );
 }
+
+/// A native window can report success while keeping an unachievable size. Its
+/// column still needs the requested horizontal placement; refusing the size must
+/// not leave newly laid-out windows at overlapping origins.
+#[test]
+fn constrained_native_sizes_do_not_leave_tiled_columns_overlapping() {
+    let mut harness = TestHarness::new().with_windows(3);
+    for id in 0..3 {
+        harness.mock_state.constrain_frame_writes(id, true);
+    }
+    harness.pump_frames(40);
+
+    for id in 0..2 {
+        let left = native(&harness, id);
+        let right = native(&harness, id + 1);
+        assert!(
+            left.max.x <= right.min.x,
+            "columns {id} and {} overlap: {left:?}, {right:?}",
+            id + 1
+        );
+    }
+}
