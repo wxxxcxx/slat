@@ -190,7 +190,10 @@ move.
 A marked window that is *not* the focus is not exposed: a column outside the
 viewport is drawn as a sliver at the edge, so it is never invisible, and moving
 the strip to show it would carry the focused window off the position its mode
-chose.
+chose. Off-screen columns on one side share that position instead of fanning
+out, so they form one stack: **Tiled Stacking Order** raises them
+farthest-from-focus first, which leaves the nearest one on top — the window an
+edge click or a directional focus resolves to.
 
 The offset is retained because it is written by a scroll and must survive the
 gesture; it is not a value the layout can reproduce. This is a deliberate
