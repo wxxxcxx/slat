@@ -821,6 +821,33 @@ rather than answering an empty object. Native inspection remains independent and
 reports native facts. `FocusedMarker` and confirmed history remain
 observation-only.
 
+### One read path for the focused window
+
+Window, layout and presentation code asks `Windows::focused()`; it never queries
+`FocusedMarker` directly. The one exception is the accessor's own definition in
+`src/ecs/params.rs`. Focus-domain code — the projection in `src/ecs/focus.rs`,
+reconcile, stacking, and the coordinator itself — reads the coordinator's
+confirmed entity instead: that is the truth, and reading it is not a violation.
+The `FocusedMarker` triggers (`Added`, `On<Add|Remove>`) and the code that writes
+the marker stay: they are the change signal.
+
+`Windows::focused()` carries `Without<WindowUnavailable>`, and that is the one
+deliberate difference from the raw marker. `project_confirmed_focus` keeps the
+marker on a window the coordinator still confirms through a transient AX
+failure, while a focus *reader* must not treat a surface that is gone as the
+current focus. Do not delete the filter to "match" the marker.
+
+The marker is written in `PostUpdate` (`project_confirmed_focus`), after the
+layout and presentation readers that run in `Update`. So within one frame every
+ECS reader observes the same value — the confirmed focus as of the end of the
+previous frame — and no reader sees a torn, newer, or differently-resolved
+value; a focus change made during a frame lands for every reader on the next
+frame. That one-frame lag is the accepted cost of reading a component written
+later in the frame. `focused()` reads with `single()`, so at most one holder may
+carry the marker: `project_confirmed_focus` writes it, and a per-frame
+enforcement removes and logs a stray second holder rather than letting every
+reader silently read "no focus".
+
 ### Decoration Space binding
 
 Each Space decoration stays transparent while it is ordered and bound. Forward

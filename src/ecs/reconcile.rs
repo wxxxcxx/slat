@@ -833,7 +833,7 @@ pub(crate) struct WindowUnavailable {
 }
 
 impl WindowUnavailable {
-    fn suspended(
+    pub(crate) fn suspended(
         previous: Option<&Self>,
         surface_absent: bool,
         observed_frame: Option<IRect>,

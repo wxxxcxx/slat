@@ -1475,14 +1475,13 @@ mod space_overlay_tests {
             });
         harness.pump_frames(40);
 
-        let mut marked = harness
+        let focused = harness
             .world()
-            .query_filtered::<Entity, With<crate::ecs::FocusedMarker>>();
-        assert_eq!(
-            marked.iter(harness.world()).count(),
-            0,
-            "precondition: nothing is focused"
-        );
+            .run_system_once(|windows: crate::ecs::params::Windows| {
+                windows.focused().map(|(_, entity)| entity)
+            })
+            .unwrap();
+        assert_eq!(focused, None, "precondition: nothing is focused");
         assert_eq!(
             harness
                 .world()

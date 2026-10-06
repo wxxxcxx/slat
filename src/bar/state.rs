@@ -12,7 +12,7 @@ use crate::ecs::focus::FocusCoordinator;
 use crate::ecs::layout::{Column, LayoutStrip};
 use crate::ecs::reconcile::WindowUnavailable;
 use crate::ecs::state::QueryStateParams;
-use crate::ecs::{Floating, FocusedMarker, NativeFullscreen, WindowVisibility};
+use crate::ecs::{Floating, NativeFullscreen, WindowVisibility};
 use crate::manager::{Application, Window};
 
 // Presentation must retain tracked identity even while AX operations are suspended.
@@ -25,7 +25,6 @@ type BarWindows<'w, 's> = Query<
         Entity,
         &'static ChildOf,
         Has<Floating>,
-        Has<FocusedMarker>,
         Option<&'static WindowUnavailable>,
         Has<WindowVisibility>,
         Has<NativeFullscreen>,
@@ -61,7 +60,7 @@ impl BarStateParams<'_, '_> {
         let floating = self
             .windows
             .iter()
-            .filter_map(|(_, entity, _, floating, _, _, _, fullscreen)| {
+            .filter_map(|(_, entity, _, floating, _, _, fullscreen)| {
                 (floating || fullscreen).then_some(entity)
             })
             .collect::<Vec<_>>();
@@ -113,7 +112,7 @@ impl BarStateParams<'_, '_> {
                     .filter(|entity| {
                         self.windows
                             .get(*entity)
-                            .is_ok_and(|(_, _, _, floating, _, _, _, _)| !floating)
+                            .is_ok_and(|(_, _, _, floating, _, _, _)| !floating)
                     })
                     .filter_map(|entity| {
                         self.window_record(entity, space.visible, &known, selected)
@@ -166,12 +165,12 @@ impl BarStateParams<'_, '_> {
         known: &HashMap<i32, BarWindow>,
         selected: Option<Entity>,
     ) -> Option<BarWindow> {
-        let (window, _, parent, _, _, unavailable, hidden, _) = self.windows.get(entity).ok()?;
+        let (window, _, parent, _, unavailable, hidden, _) = self.windows.get(entity).ok()?;
         if unavailable.is_some()
             && self
                 .windows
                 .iter()
-                .any(|(other, _, _, _, _, unavailable, _, _)| {
+                .any(|(other, _, _, _, unavailable, _, _)| {
                     other.id() == window.id() && unavailable.is_none()
                 })
         {
@@ -212,6 +211,7 @@ mod tests {
     use super::*;
     use crate::bar::layout::{BarLayout, ItemKind};
     use crate::ecs::ActiveWorkspaceMarker;
+    use crate::ecs::FocusedMarker;
     use crate::ecs::layout::LayoutStrip;
     use crate::ecs::native_space::VisibleNativeSpaceMarker;
     use crate::ecs::reconcile::WindowUnavailable;

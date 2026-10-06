@@ -17,7 +17,7 @@ use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::query::{Changed, Or, With, Without};
 use bevy::ecs::schedule::IntoScheduleConfigs as _;
 use bevy::ecs::schedule::common_conditions::{not, resource_exists};
-use bevy::ecs::system::{Commands, Local, Populated, Query, Res};
+use bevy::ecs::system::{Commands, Local, ParamSet, Populated, Query, Res};
 use bevy::math::IRect;
 use spool_shared_types::commands::Placement;
 use std::collections::VecDeque;
@@ -30,8 +30,8 @@ use crate::ecs::window_frame::{checked_frame_size, checked_window_frame};
 use crate::ecs::workspace::{PendingSpaceDestruction, WindowSpaceReassignmentPending};
 use crate::ecs::{
     ActiveWorkspaceMarker, Bounds, DesiredWindowFrame, DockPosition, EnsureVisibleMarker,
-    FocusedMarker, Initializing, LayoutPosition, Position, PresentedWindowFrame,
-    ReshuffleAroundMarker, Scrolling, SpawnCommandsExt, StripOffset, WindowFrameMotion,
+    Initializing, LayoutPosition, Position, PresentedWindowFrame, ReshuffleAroundMarker, Scrolling,
+    SpawnCommandsExt, StripOffset, WindowFrameMotion,
 };
 use crate::errors::{Error, Result};
 use crate::manager::{Display, Origin, Size, Window};
@@ -1738,12 +1738,11 @@ fn scroll_strip_after_layout_change(
     changed_strips: ChangedLayoutStrips,
     displays: DisplayViewports,
     placement: super::params::LayoutPlacement,
-    focused: Query<Entity, With<FocusedMarker>>,
     placement_pending: WindowPlacementPending,
     config: Res<Config>,
     mut commands: Commands,
 ) {
-    let focused = focused.single().ok();
+    let focused = placement.windows.focused().map(|(_, entity)| entity);
     let mode = config.position_mode();
     for (strip_entity, strip, child_of, strip_offset) in changed_strips {
         let Ok((display, dock)) = displays.get(child_of.parent()) else {
@@ -1796,11 +1795,10 @@ fn reshuffle_layout_strip(
     strips: StripPlacements,
     displays: DisplayViewports,
     placement: super::params::LayoutPlacement,
-    focused: Query<Entity, With<FocusedMarker>>,
     config: Res<Config>,
     mut commands: Commands,
 ) {
-    let focused = focused.single().ok();
+    let focused = placement.windows.focused().map(|(_, entity)| entity);
     markers.into_iter().for_each(|(entity, _)| {
         if let Ok(mut cmd) = commands.get_entity(entity) {
             cmd.try_remove::<ReshuffleAroundMarker>();
@@ -2128,9 +2126,8 @@ fn position_layout_windows(
     repositioned: RepositionedWindows,
     workspaces: StableWorkspacePlacements,
     displays: DisplayViewports,
-    focused: Query<Entity, With<FocusedMarker>>,
+    mut params: ParamSet<(Windows, ProjectedWindows)>,
     config: Res<Config>,
-    mut windows: ProjectedWindows,
     mut version: Local<u64>,
     mut commands: Commands,
 ) {
@@ -2138,7 +2135,13 @@ fn position_layout_windows(
     if repositioned_entities.is_empty() {
         return;
     }
-    let focus = focused.single().ok();
+    // A `ParamSet`, not two parameters: the focus reader conflicts with the
+    // projected windows it renders (both touch `Position` / the frame
+    // projections, one read and one write).
+    let focus = {
+        let focus = params.p0();
+        focus.focused().map(|(_, entity)| entity)
+    };
     for (strip, Position(strip_position), scrolling, child_of) in &workspaces {
         // The strip's own position is the offset: a gesture edits it directly,
         // so nothing is added on top here.
@@ -2159,6 +2162,7 @@ fn position_layout_windows(
             continue;
         }
 
+        let mut windows = params.p1();
         let snapshot = render_snapshot(&mut windows, &members);
         let next_version = version.wrapping_add(1);
         *version = next_version;

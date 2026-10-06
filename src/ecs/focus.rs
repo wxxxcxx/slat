@@ -641,6 +641,7 @@ impl Plugin for FocusEventsPlugin {
                 reconcile_activation,
                 activation::verify_activation,
                 project_confirmed_focus,
+                enforce_focus_singleton,
                 autocenter_window_on_focus.after(super::systems::animate_resize_entities),
                 mouse_follows_focus.after(super::systems::animate_resize_entities),
                 stacking::reconcile_tiled_stacking.after(super::systems::commit_window_frame),
@@ -705,6 +706,43 @@ pub(crate) fn project_confirmed_focus(
         && let Ok(mut entity_commands) = commands.get_entity(entity)
     {
         entity_commands.try_insert(FocusedMarker);
+    }
+}
+
+/// Executes the singleton that `Windows::focused()` relies on.
+///
+/// `focused()` reads with `single()`, so two holders make it return `None` and
+/// every reader would report "no focus" with nothing on screen to explain it.
+/// `project_confirmed_focus` is the only writer and already keeps at most one;
+/// this runs every frame (the projection itself only runs when the coordinator
+/// changed) so a stray second holder is removed and named rather than hidden.
+fn enforce_focus_singleton(
+    marked: Query<Entity, With<FocusedMarker>>,
+    coordinator: Res<FocusCoordinator>,
+    mut commands: Commands,
+) {
+    let holders = marked.iter().collect::<Vec<Entity>>();
+    if holders.len() <= 1 {
+        return;
+    }
+    let confirmed = coordinator.snapshot().confirmed_entity();
+    // Keep the coordinator's holder whenever it is one of them; fall back to the
+    // first so the marker set never empties on a transient mismatch.
+    let keep = confirmed
+        .filter(|entity| holders.contains(entity))
+        .unwrap_or(holders[0]);
+    warn!(
+        ?confirmed,
+        holders = holders.len(),
+        "more than one FocusedMarker; keeping the confirmed focus and removing the rest"
+    );
+    for entity in holders {
+        if entity == keep {
+            continue;
+        }
+        if let Ok(mut entity_commands) = commands.get_entity(entity) {
+            entity_commands.try_remove::<FocusedMarker>();
+        }
     }
 }
 

@@ -436,6 +436,16 @@ impl Windows<'_, '_> {
             })
     }
 
+    /// The one window macOS confirms as focused, excluding a window whose native
+    /// surface is unavailable.
+    ///
+    /// Window, layout and presentation code reads focus here, never from
+    /// `FocusedMarker` directly. `Without<WindowUnavailable>` is the one
+    /// deliberate difference from the raw marker: `project_confirmed_focus`
+    /// keeps the marker on a window the coordinator still confirms through a
+    /// transient AX failure, while a focus *reader* must not treat a gone
+    /// surface as the current focus. Do not remove the filter to "match" the
+    /// marker.
     pub fn focused(&self) -> Option<(&Window, Entity)> {
         self.focus.single().ok()
     }
