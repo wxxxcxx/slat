@@ -155,27 +155,29 @@ impl Display {
         self.notch_height = height;
     }
 
+    /// The usable viewport a display offers, for layout, rendering, mouse and
+    /// trigger code.
+    ///
+    /// This is the layout-side view of [`Self::checked_actual_display_bounds`]:
+    /// it returns that viewport when it is representable, and otherwise degrades
+    /// to the display's frame below the menu bar ([`Self::bounds`]) — a value
+    /// that ignores padding and Dock but is always a valid rectangle. Admission
+    /// and validation callers use the checked form and reject instead of
+    /// degrading.
     #[instrument(level = Level::TRACE, skip_all, ret)]
     pub fn actual_display_bounds(&self, dock: Option<&DockPosition>, config: &Config) -> IRect {
-        let (pad_top, pad_right, pad_bottom, pad_left) = config.edge_padding();
-        let mut viewport = self.bounds();
-        viewport.min.x += pad_left;
-        viewport.min.y += pad_top;
-        viewport.max.x -= pad_right;
-        viewport.max.y -= pad_bottom;
-
-        match dock {
-            Some(DockPosition::Bottom(size)) => viewport.max.y -= size,
-            Some(DockPosition::Left(size)) => {
-                viewport.min.x += size;
-            }
-            Some(DockPosition::Right(size)) => viewport.max.x -= size,
-            _ => (),
-        }
-        viewport
+        self.checked_actual_display_bounds(dock, config)
+            .unwrap_or_else(|| self.bounds())
     }
 
-    /// Command admission must reject an invalid viewport before changing layout.
+    /// The display's usable viewport: its frame below the menu bar, inset by the
+    /// configured edge padding and the Dock. Returns `None` when the viewport is
+    /// not representable — an arithmetic overflow, a negative Dock size, or a
+    /// non-positive resulting size.
+    ///
+    /// This is the single implementation of the viewport formula; the
+    /// infallible [`Self::actual_display_bounds`] derives from it. Command
+    /// admission must reject an invalid viewport before changing layout.
     pub(crate) fn checked_actual_display_bounds(
         &self,
         dock: Option<&DockPosition>,
@@ -207,5 +209,91 @@ impl Display {
         (viewport.max.x.checked_sub(viewport.min.x)? > 0
             && viewport.max.y.checked_sub(viewport.min.y)? > 0)
             .then_some(viewport)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::MainOptions;
+
+    /// A 1024x768 display with a 20px menu bar and no notch or override.
+    fn display() -> Display {
+        Display::new(1, IRect::new(0, 0, 1024, 768), 20)
+    }
+
+    fn config_with_padding_top(top: u16) -> Config {
+        (
+            MainOptions {
+                padding_top: Some(top),
+                ..Default::default()
+            },
+            vec![],
+        )
+            .into()
+    }
+
+    /// The two entries must answer identically whenever the viewport is valid;
+    /// this is what breaks if the infallible form grows a second formula again.
+    #[test]
+    fn the_layout_viewport_matches_the_checked_viewport_on_valid_inputs() {
+        let display = display();
+        let docks = [
+            None,
+            Some(DockPosition::Bottom(80)),
+            Some(DockPosition::Left(40)),
+            Some(DockPosition::Right(40)),
+            Some(DockPosition::Hidden),
+        ];
+        for dock in docks {
+            let config = config_with_padding_top(4);
+            let checked = display
+                .checked_actual_display_bounds(dock.as_ref(), &config)
+                .expect("valid viewport");
+            assert_eq!(
+                display.actual_display_bounds(dock.as_ref(), &config),
+                checked
+            );
+        }
+    }
+
+    /// `padding_top` is an unclamped `u16`, so a legal configuration can collapse
+    /// the viewport. The checked form refuses it; the layout form falls back to
+    /// the menu-bar frame rather than returning an inverted rectangle.
+    #[test]
+    fn a_viewport_collapsed_by_padding_degrades_to_the_menu_bar_frame() {
+        let display = display();
+        let config = config_with_padding_top(1200);
+        assert_eq!(display.checked_actual_display_bounds(None, &config), None);
+        assert_eq!(
+            display.actual_display_bounds(None, &config),
+            display.bounds()
+        );
+    }
+
+    #[test]
+    fn a_negative_dock_degrades_to_the_menu_bar_frame() {
+        let display = display();
+        let config = config_with_padding_top(0);
+        let dock = DockPosition::Bottom(-1);
+        assert_eq!(
+            display.checked_actual_display_bounds(Some(&dock), &config),
+            None
+        );
+        assert_eq!(
+            display.actual_display_bounds(Some(&dock), &config),
+            display.bounds()
+        );
+    }
+
+    #[test]
+    fn an_overflowing_viewport_degrades_without_panicking() {
+        let display = Display::new(1, IRect::new(100, i32::MAX - 1200, 2020, i32::MAX), 24);
+        let config = config_with_padding_top(u16::MAX);
+        assert_eq!(display.checked_actual_display_bounds(None, &config), None);
+        assert_eq!(
+            display.actual_display_bounds(None, &config),
+            display.bounds()
+        );
     }
 }

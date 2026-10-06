@@ -29,6 +29,7 @@
 - [Declarative state implementation specification index](wayfinding/declarative-state/spec.md)
 - [Declarative column-width implementation and verification](wayfinding/declarative-state/implementation.md)
 - [From state to desktop layout](wayfinding/geometry-projection/map.md)
+- [Same data through one read path](wayfinding/read-path-consistency/map.md) — 18 处「同一事实多条读取路径」的收口 effort，证据见审查文档。
 - [Explicit intent ownership and bounded realization](adr/0007-explicit-intent-ownership-and-realization.md)
 - [An identity source falls back in place; the entity outlives it (superseded by ADR 0013)](adr/0012-identity-source-fallback-keeps-the-entity.md)
 - [Resource CLI and native inspection contract](NATIVE_INSPECTION.md)
@@ -58,6 +59,7 @@
 
 ## Reviews
 
+- [同一数据的多种读取路径（代码一致性审查）](reviews/code-read-path-inconsistency-2026-10-06.md) — 18 处「同一事实多条读取路径」：可用视口两份实现、`Display::bounds()` 坐标系混用、`Windows` 四个 frame 访问器、选中 Tab 双写、活动工作区五写入者、配置回退与解析各自重复。全部定位到行号并分级。
 - [全屏往返列宽保留 / Bar 概览隐藏：实现与验收](reviews/fullscreen-width-and-bar-overview-acceptance-2026-10-01.md) — 两项独立修复：列宽随窗口跨全屏往返保留（显式意图压过 config 规则），概览期间隐藏 Bar 以消除假承诺按钮。各有判别测试与真机验收。
 - [焦点激活一次尝试政策：问题分析与处置决定](reviews/focus-policy-2026-09-26.md) — 六条已核实缺陷（含门卫日志缺失、Unconfirmed 永不终结）；处置为修终态分类与抑制作用域，不放宽门卫。
 - [Refactor acceptance, 2026-09-25](reviews/refactor-acceptance-2026-09-25.md) — all four review follow-ups implemented and accepted: exit-restore padding space, completed-focus stacking gate, cancellable Lua startup handshake, architecture doc cleanup. Each carries a regression that fails without its fix.
