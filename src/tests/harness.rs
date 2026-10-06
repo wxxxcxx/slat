@@ -288,13 +288,13 @@ macro_rules! assert_window_at {
             .find(|w| w.id() == $id)
             .expect("window not found");
         assert_eq!(
-            window.frame().min.x,
+            window.cached_frame().min.x,
             $x,
             "window {} x position mismatch",
             $id
         );
         assert_eq!(
-            window.frame().min.y,
+            window.cached_frame().min.y,
             $y,
             "window {} y position mismatch",
             $id
@@ -310,7 +310,7 @@ macro_rules! assert_window_size {
             .iter($world)
             .find(|w| w.id() == $id)
             .expect("window not found");
-        let frame = window.frame();
+        let frame = window.cached_frame();
         assert_eq!(frame.width(), $w, "window {} width mismatch", $id);
         assert_eq!(frame.height(), $h, "window {} height mismatch", $id);
     }};

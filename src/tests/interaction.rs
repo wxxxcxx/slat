@@ -2639,14 +2639,20 @@ fn test_scrolling() {
         .on_iteration(4, |world, _state| {
             // Mid-gesture the swipe has moved the strip left.
             let entity = find_window_entity(0, world);
-            let frame = world.get::<Window>(entity).expect("window 0").frame();
+            let frame = world
+                .get::<Window>(entity)
+                .expect("window 0")
+                .cached_frame();
             assert!(frame.min.x < 0, "the swipe must move the strip left");
         })
         .on_iteration(6, |world, _state| {
             // A settled scroll is state: the strip stays where the gesture left
             // it rather than returning to a retained offset.
             let entity = find_window_entity(0, world);
-            let frame = world.get::<Window>(entity).expect("window 0").frame();
+            let frame = world
+                .get::<Window>(entity)
+                .expect("window 0")
+                .cached_frame();
             assert!(
                 frame.min.x < 0,
                 "a scroll is state and must not be restored on settle"
@@ -2733,7 +2739,7 @@ fn a_scroll_moves_the_strip_and_the_movement_stays() {
         .get::<Window>(entity)
         .expect("finding window");
     assert!(
-        window.frame().min.x < 0,
+        window.cached_frame().min.x < 0,
         "mid-gesture the strip has moved, so the window is off screen"
     );
 
@@ -2745,7 +2751,7 @@ fn a_scroll_moves_the_strip_and_the_movement_stays() {
         .get::<Window>(entity)
         .expect("finding window");
     assert!(
-        window.frame().min.x < 0,
+        window.cached_frame().min.x < 0,
         "a settled scroll stays where it left the strip"
     );
 }
@@ -3403,6 +3409,53 @@ fn mouse_outside_corner_still_changes_focus() {
 }
 
 #[test]
+fn hit_test_reads_the_observed_projection_not_the_cache() {
+    use crate::ecs::ObservedWindowFrame;
+    use crate::ecs::params::Windows;
+    use crate::manager::origin_from;
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut harness = TestHarness::new().with_windows(2);
+    harness.pump_frames(5);
+    let focused = find_window_entity(0, harness.world());
+    let other = find_window_entity(1, harness.world());
+
+    // A point above every padded tiled window: no cached frame covers it.
+    let pointer = origin_from(CGPoint { x: 512.0, y: 2.0 });
+    assert!(
+        !harness
+            .world()
+            .get::<Window>(focused)
+            .expect("window")
+            .cached_frame()
+            .contains(pointer),
+        "the cache must not cover the pointer, or the test proves nothing"
+    );
+
+    // The observation, however, puts the focused window under the pointer and
+    // keeps every other window clear of it.
+    harness
+        .world()
+        .entity_mut(focused)
+        .insert(ObservedWindowFrame(IRect::new(400, 0, 624, 100)));
+    harness
+        .world()
+        .entity_mut(other)
+        .insert(ObservedWindowFrame(IRect::new(5000, 5000, 5100, 5100)));
+
+    let inside = harness
+        .world()
+        .run_system_once(move |windows: Windows| {
+            crate::ecs::mouse::pointer_unambiguously_inside(&windows, focused, pointer)
+        })
+        .unwrap();
+    assert!(
+        inside,
+        "the hit test must read ObservedWindowFrame, not the write-through cache"
+    );
+}
+
+#[test]
 fn focus_other_layer_tracks_the_focused_tier() {
     fn current_layer(world: &mut World) -> FloatingLayer {
         let mut query = world.query::<(&LayoutStrip, &FloatingLayer)>();
@@ -3563,7 +3616,10 @@ fn test_stacking_keeps_the_focused_window_on_screen() {
             // first column off-screen.
             assert_window_at!(world, 1, 0, TEST_MENUBAR_HEIGHT);
             let entity = find_window_entity(0, world);
-            let frame = world.get::<Window>(entity).expect("window 0").frame();
+            let frame = world
+                .get::<Window>(entity)
+                .expect("window 0")
+                .cached_frame();
             assert!(frame.min.x < 0, "window 0 must start off-screen");
         })
         .on_iteration(2, |world, _state| {
@@ -3629,7 +3685,7 @@ fn reveal_brings_the_focused_window_back_into_view() {
         })
         .on_iteration(1, |world, _state| {
             let focused = find_window_entity(0, world);
-            let frame = world.get::<Window>(focused).expect("window 0").frame();
+            let frame = world.get::<Window>(focused).expect("window 0").cached_frame();
             assert!(
                 frame.min.x < 0,
                 "the displaced strip must leave the focused window not fully on screen, got {frame:?}"
@@ -3637,7 +3693,7 @@ fn reveal_brings_the_focused_window_back_into_view() {
         })
         .on_iteration(4, |world, _state| {
             let focused = find_window_entity(0, world);
-            let frame = world.get::<Window>(focused).expect("window 0").frame();
+            let frame = world.get::<Window>(focused).expect("window 0").cached_frame();
             assert!(
                 frame.min.x >= 0 && frame.max.x <= TEST_DISPLAY_WIDTH,
                 "reveal must bring the focused window fully on screen, got {frame:?}"

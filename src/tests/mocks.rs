@@ -1244,7 +1244,7 @@ impl MockState {
         });
 
         let s = self.clone();
-        mw.expect_frame()
+        mw.expect_cached_frame()
             .returning(move || reported_mock_frame(&s.inner.force_read(), id).unwrap_or_default());
 
         let s_move = self.clone();

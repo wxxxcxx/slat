@@ -249,7 +249,7 @@ fn wake_preserves_valid_floating_window_position() {
         .world()
         .get::<Window>(entity)
         .expect("window")
-        .frame();
+        .cached_frame();
     assert_eq!(before, IRect::new(220, 160, 620, 460));
     harness.world().write_message(Event::SystemWoke {
         msg: "same topology".into(),
@@ -268,7 +268,7 @@ fn wake_preserves_valid_floating_window_position() {
         .world()
         .get::<Window>(entity)
         .expect("window")
-        .frame();
+        .cached_frame();
     assert_eq!(after, before);
 }
 
@@ -766,7 +766,7 @@ fn test_mouse_to_next_display() {
         .on_iteration(1, move |world, state| {
             let entity = find_window_entity(100, world);
             let window = world.get::<Window>(entity).expect("need window");
-            assert_eq!(state.cursor_position(), window.frame().center());
+            assert_eq!(state.cursor_position(), window.cached_frame().center());
         })
         .on_iteration(3, move |world, state| {
             let mut query = world.query::<(&Display, Option<&DockPosition>)>();

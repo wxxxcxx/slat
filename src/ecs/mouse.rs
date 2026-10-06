@@ -19,8 +19,8 @@ use crate::ecs::reconcile::WindowUnavailable;
 use crate::ecs::window_frame::InteractiveWindowFrame;
 use crate::ecs::workspace::WindowSpaceReassignmentPending;
 use crate::ecs::{
-    ActiveWorkspaceMarker, Bounds, DockPosition, MissionControlActive, Position, Scrolling,
-    SpawnCommandsExt,
+    ActiveWorkspaceMarker, Bounds, DockPosition, MissionControlActive, ObservedWindowFrame,
+    Position, Scrolling, SpawnCommandsExt,
 };
 use bevy::ecs::schedule::common_conditions::on_message;
 
@@ -74,6 +74,31 @@ fn is_in_corner_dead_zone(
 ) -> bool {
     let bounds = display.viewport(dock, config);
     point.x >= bounds.max.x - CORNER_DEAD_ZONE_PX && point.y >= bounds.max.y - CORNER_DEAD_ZONE_PX
+}
+
+/// Whether the pointer sits unambiguously inside the focused window: within the
+/// focused window's observed frame and within no other window's observed frame.
+///
+/// Reads `ObservedWindowFrame`, the physical projection, never the backend's
+/// write-through cache: a pointer decision answers "what is on screen", which an
+/// animation sample or an optimistic write would misstate.
+pub(crate) fn pointer_unambiguously_inside(
+    windows: &Windows,
+    focused: Entity,
+    pointer: Origin,
+) -> bool {
+    if !windows
+        .observed_frame(focused)
+        .is_some_and(|frame| frame.contains(pointer))
+    {
+        return false;
+    }
+    !windows.iter().any(|(_, entity)| {
+        entity != focused
+            && windows
+                .observed_frame(entity)
+                .is_some_and(|frame| frame.contains(pointer))
+    })
 }
 
 /// Handles mouse moved events.
@@ -137,16 +162,11 @@ fn mouse_moved_trigger(
             continue;
         }
         let pointer = origin_from(*point);
-        if let Some((focused, _)) = windows.focused()
-            && focused.frame().contains(pointer)
+        if let Some((_, focused_entity)) = windows.focused()
+            && pointer_unambiguously_inside(&windows, focused_entity, pointer)
         {
-            let has_overlap = windows
-                .iter()
-                .any(|(w, _)| w.id() != focused.id() && w.frame().contains(pointer));
-            if !has_overlap {
-                trace!("pointer unambiguously inside focused window.");
-                continue;
-            }
+            trace!("pointer unambiguously inside focused window.");
+            continue;
         }
 
         let now = time.elapsed();
@@ -316,7 +336,13 @@ pub(super) struct MouseResizeState {
 type MouseResizeWindows<'w, 's> = Query<
     'w,
     's,
-    (&'static Window, Entity, &'static Position, &'static Bounds),
+    (
+        &'static Window,
+        Entity,
+        &'static Position,
+        &'static Bounds,
+        Option<&'static ObservedWindowFrame>,
+    ),
     (
         Without<LayoutStrip>,
         Without<WindowUnavailable>,
@@ -381,7 +407,7 @@ fn mouse_resize_trigger(
             window_id
         };
 
-        let Some((window, entity, position, bounds)) =
+        let Some((window, entity, position, bounds, observed)) =
             windows.iter().find(|(window, ..)| window.id() == window_id)
         else {
             continue;
@@ -393,9 +419,17 @@ fn mouse_resize_trigger(
         }
         state.identity = Some(identity);
 
-        let mut frame = requests
-            .get(&entity)
-            .map_or_else(|| window.frame(), |request| request.target);
+        // A resize gesture starts from the last confirmed physical frame, not the
+        // write-through cache: an external move or an unfinished animation must
+        // be what the drag grows from. A request queued earlier in this frame
+        // still wins, so a batch accumulates on its own pending geometry.
+        let mut frame = match requests.get(&entity) {
+            Some(request) => request.target,
+            None => match observed.map(|frame| frame.0) {
+                Some(observed) => observed,
+                None => continue,
+            },
+        };
         let start = IRect::from_corners(position.0, position.0 + bounds.0);
         let center = frame.center();
 

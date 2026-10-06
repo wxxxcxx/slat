@@ -1490,8 +1490,14 @@ fn collect_spawn_candidates(
         // that lists the surface nowhere makes it a non-window.
         let server_windows = server_windows
             .get_or_insert_with(|| ctx.topology.window_server_windows(&ctx.window_manager));
+        // A candidate here is a raw native `Window`, not an ECS entity: there is
+        // no `ObservedWindowFrame` to read, and construction never fetched the
+        // geometry, so `cached_frame()` is still the default rectangle. The
+        // overlap test therefore fails open for a fresh candidate; the
+        // window-server facts that matter are `presents`/`lists`. (Latent: see
+        // read-path-consistency 04.)
         let counts_as_window = server_windows.as_ref().is_none_or(|facts| {
-            !facts.covers(window.frame())
+            !facts.covers(window.cached_frame())
                 || facts.presents(window_id)
                 || (window.is_minimized() && facts.lists(window_id))
         });
@@ -2105,7 +2111,10 @@ pub(super) fn refresh_column_width_defaults(
                 let width = WindowProperties::new(app, window, &config)
                     .width_ratio()
                     .map(WidthIntent::ViewportRatio);
-                Some((state.id, source, width, window.frame().width()))
+                // The initial column width follows the layout intent, not the
+                // write-through cache: this seeds a slot, not a physical read.
+                let initial_width = windows.target_frame(source)?.width();
+                Some((state.id, source, width, initial_width))
             })
             .collect::<Vec<_>>();
         for (id, source, width, initial_width) in updates {

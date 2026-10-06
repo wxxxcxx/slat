@@ -177,7 +177,14 @@ pub trait WindowApi: Send + Sync {
     /// control target could not be established, which a caller must not read as
     /// "not presented" — the two need different handling.
     fn is_presenting(&self) -> Result<bool>;
-    fn frame(&self) -> IRect;
+    /// The backend's write-through frame cache: the last frame a write or a
+    /// readback left here, kept so the write path can answer immediately
+    /// without a fresh AX read. It is not a logical truth — a consumer that
+    /// must follow the real surface reads `ObservedWindowFrame` instead. The
+    /// only logical readers are the native-handle admission probe and the
+    /// Space-handover continuity seed, both of which hold a raw `Window` and no
+    /// ECS entity.
+    fn cached_frame(&self) -> IRect;
     fn element(&self) -> Option<CFRetained<AXUIWrapper>>;
     fn title(&self) -> Result<String>;
     /// Reads only the retained title. Never fetches AX data on a cache miss.
@@ -1240,7 +1247,7 @@ impl WindowApi for WindowOS {
     /// # Returns
     ///
     /// The window's frame as `CGRect`.
-    fn frame(&self) -> IRect {
+    fn cached_frame(&self) -> IRect {
         self.frame
     }
 

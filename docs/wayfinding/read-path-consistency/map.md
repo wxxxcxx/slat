@@ -24,6 +24,7 @@ Status: open
 - **01 验收通过**（2026-10-06，GLM-5.3-Flash）：独立核对公式只剩一份、合法输入两入口恒等、四类非法输入按契约退化、15 处调用点无依赖旧值、新增测试鉴别力充足；独立复跑门禁全绿（1398/0/2）。01 结案。
 - **02 已验收通过**（2026-10-06，GLM-5.3-Flash）：三层命名定为 `screen_area`（全帧）/ `safe_area`（去菜单栏带）/ `viewport`（再去边距/Dock），45 处调用点按「命中/求交/排序用全帧、布局用有效区域、OSD/strip/退化保留可用区」改判；`DisplaySet` 新增 `screen_area` 字段，`frame` 保持可用区原义。新增 3 条鉴别性回归。workspace 1401+24+9+99+5 全绿，fmt 与两套 clippy 干净。02 结案。
 - **03 已验收通过**（2026-10-06，GLM-5.3-Flash）：删除 `Windows::frame` 的 `observed→presented→Position+Bounds` 兜底链，6 处生产调用点改读 `observed_frame`（行为变更：AX 观测缺失的窗口退出导航候选，用户已裁决接受）；`moving_frame`/`requested_frame` 合并为 `target_frame`（优先 `DesiredWindowFrame`）与 `input_frame`（仅 `Position`+`Bounds`），`targeted.rs` 的 Snap 与 Move 统一为 `input_frame`。新增 2 条鉴别性回归。workspace 1403+24+9+99+5 全绿，fmt 与两套 clippy 干净。03 结案。
+- **04 已验收通过**（2026-10-06，GLM-5.3-Flash）：`WindowApi::frame()` 重命名为 `cached_frame()`（写穿缓存，显式化）；ECS 逻辑消费者改读观测 / 意图——命中判定（`pointer_unambiguously_inside`）与诊断打印读 `ObservedWindowFrame`，交互缩放起始帧读观测，列宽初值读 `target_frame`；`handover.rs:474`、`triggers.rs:1494` 两处原生句柄缓存读取保留并注释（后者 latent：新候选读到 default 帧，`covers` 子句 fail-open，另记）。新增 1 条鉴别性回归。workspace 1404+24+9+99+5 全绿，fmt 与两套 clippy 干净。04 结案。
 
 ## Open
 

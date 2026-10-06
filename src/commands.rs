@@ -29,7 +29,7 @@ use crate::ecs::params::{ActiveDisplay, Windows};
 use crate::ecs::window_frame::{checked_frame_size, checked_window_frame};
 use crate::ecs::{
     ActiveDisplayMarker, ActiveWorkspaceMarker, Floating, FocusedMarker, FullWidthMarker,
-    NativeFullscreen, RaiseWindow, SendMessageTrigger, SpawnCommandsExt,
+    NativeFullscreen, ObservedWindowFrame, RaiseWindow, SendMessageTrigger, SpawnCommandsExt,
 };
 use crate::events::{Event, ReconcileScope};
 use crate::manager::{Application, Display, Origin, Size, Window, WindowManager, origin_from};
@@ -969,28 +969,57 @@ fn checked_focus_other_display(
     Ok(())
 }
 
+type PrintStateWindows<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Window,
+        Entity,
+        &'static ChildOf,
+        Has<Floating>,
+        Option<&'static ObservedWindowFrame>,
+    ),
+>;
+
 #[instrument(level = Level::DEBUG, skip_all)]
 fn print_internal_state_handler(
     focused: Query<(&Window, Entity), With<FocusedMarker>>,
-    windows: Query<(&Window, Entity, &ChildOf, Has<Floating>)>,
+    windows: PrintStateWindows,
     apps: Query<&Application>,
     workspaces: StripsWithVisibility,
     displays: Query<(&Display, Entity, Has<ActiveDisplayMarker>)>,
 ) {
     let focused = focused.single().ok();
-    let print_window = |(window, entity, child, floating): (&Window, Entity, &ChildOf, bool)| {
+    let print_window = |(window, entity, child, floating, observed): (
+        &Window,
+        Entity,
+        &ChildOf,
+        bool,
+        Option<&ObservedWindowFrame>,
+    )| {
         let bundle_id = apps
             .get(child.parent())
             .ok()
             .and_then(|app| app.bundle_id())
             .unwrap_or_default();
+        // The diagnostic reports the physical projection, matching the
+        // overlay and inspection readers, not the write-through cache.
+        let geometry = observed.map_or_else(
+            || "no-frame".to_string(),
+            |frame| {
+                let frame = frame.0;
+                format!(
+                    "{}:{}, {}x{}",
+                    frame.min.x,
+                    frame.min.y,
+                    frame.width(),
+                    frame.height()
+                )
+            },
+        );
         format!(
-            "\tid: {}, {entity}, {}:{}, {}x{}{}{}, bundle: {}, role: {}, subrole: {}, title: '{:.70}'",
+            "\tid: {}, {entity}, {geometry}{}{}, bundle: {}, role: {}, subrole: {}, title: '{:.70}'",
             window.id(),
-            window.frame().min.x,
-            window.frame().min.y,
-            window.frame().width(),
-            window.frame().height(),
             if focused.is_some_and(|(_, focus)| focus == entity) {
                 ", focused"
             } else {
@@ -1015,7 +1044,7 @@ fn print_internal_state_handler(
                 .all_windows()
                 .iter()
                 .filter_map(|entity| windows.get(*entity).ok())
-                .inspect(|(_, entity, _, _)| {
+                .inspect(|(_, entity, ..)| {
                     seen.insert(*entity);
                 })
                 .map(print_window)

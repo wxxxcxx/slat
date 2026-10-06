@@ -332,7 +332,7 @@ fn assert_oversized_window_is_pannable(world: &mut World, id: i32) {
         .iter(world)
         .find(|window| window.id() == id)
         .expect("window not found");
-    let x = window.frame().min.x;
+    let x = window.cached_frame().min.x;
     assert!(
         (-TEST_DISPLAY_WIDTH..=0).contains(&x),
         "oversized window must stay within its pannable range, got x={x}"
@@ -962,7 +962,7 @@ fn window_x(world: &mut World, id: i32) -> i32 {
         .iter(world)
         .find(|window| window.id() == id)
         .unwrap_or_else(|| panic!("window {id} not found"))
-        .frame()
+        .cached_frame()
         .min
         .x
 }

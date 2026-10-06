@@ -914,7 +914,7 @@ fn window_state_sync_silent_frame_drift_converges_cache_and_ecs() {
         .world()
         .get::<Window>(entity)
         .expect("tracked window")
-        .frame();
+        .cached_frame();
     let position = harness.world().get::<Position>(entity).expect("position").0;
     let bounds = harness.world().get::<Bounds>(entity).expect("bounds").0;
     assert_eq!(harness.mock_state.actual_window_frame(0), Some(actual));
@@ -944,7 +944,11 @@ fn disabled_automatic_sweeps_still_recover_silent_frame_drift() {
     harness.pump_frames(40);
     assert_eq!(harness.mock_state.cached_window_frame(0), Some(actual));
     assert_eq!(
-        harness.world().get::<Window>(entity).unwrap().frame(),
+        harness
+            .world()
+            .get::<Window>(entity)
+            .unwrap()
+            .cached_frame(),
         actual
     );
 }

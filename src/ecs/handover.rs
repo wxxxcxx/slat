@@ -471,7 +471,11 @@ fn resolve(world: &mut World, pending: PendingHandover) -> bool {
 /// successor's Window removes only the successor from its own strip.
 #[instrument(level = Level::DEBUG, skip_all, fields(source = ?source.entity, target = candidate.id()))]
 fn replace_target(world: &mut World, source: Endpoint, candidate: Window) {
-    let frame = candidate.frame();
+    // The successor is a raw native `Window` with no ECS entity of its own. Both
+    // callers force `update_frame()` immediately before this (see the `Ready`
+    // arms above), so the write-through cache already holds a fresh readback —
+    // this is a native-handle read, not a logical read of the ECS cache.
+    let frame = candidate.cached_frame();
     let desired = world
         .get::<DesiredWindowFrame>(source.entity)
         .map(|frame| frame.0);
