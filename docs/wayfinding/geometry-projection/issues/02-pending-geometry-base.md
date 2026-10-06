@@ -182,3 +182,7 @@ commands.resize_entity(entity, size);
 用户 2026-10-02 就最后一个缺口选择选项 1：脚本 `SetFrame` 陈述浮动意图，接受越界帧被夹取。实施后裁决 4 完成——`apply_window_frame_requests` 不再写 `DesiredWindowFrame`，该字段的生产写入者只剩派生目标与采纳的观测。见上「已实施：选项 1」。
 
 验证：`cargo test -p spool` 1392 通过 / 0 失败；两套 clippy 与 `cargo fmt --check` 干净。
+
+## 同步（2026-10-06）
+
+03 号票（read-path-consistency）已把 `Windows::moving_frame` 改名为 `target_frame`、`requested_frame` 改名为 `input_frame`，并删除 `Windows::frame`。本文正文里的 `moving_frame` 均为当时的名字，阅读时按新名理解；其"读 `DesiredWindowFrame`"的语义由 `target_frame` 承接。
