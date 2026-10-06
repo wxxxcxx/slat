@@ -198,6 +198,10 @@ fn pending_hidden_layout_write_lands_when_ownership_is_known() {
 /// unreadable, so ownership was unknown — must be written once ownership is
 /// known again, even though the layout target did not change in between. The
 /// suspension records "this frame is not confirmed", not "this window is done".
+///
+/// Nothing here tells Spool the display is back: `topology::refresh_topology`
+/// re-samples on its own heartbeat, so a transiently unreadable inventory heals
+/// without any display event.
 #[test]
 fn a_target_parked_by_unknown_ownership_is_written_once_ownership_returns() {
     let mut harness = TestHarness::new().with_windows(2);
@@ -224,14 +228,11 @@ fn a_target_parked_by_unknown_ownership_is_written_once_ownership_returns() {
         "precondition: the parked target is not realized"
     );
 
-    // Ownership returns: the display's Space inventory reads again, and the
-    // display is re-observed as macOS would on a change.
+    // The Space inventory reads again. No event is sent: the topology heartbeat
+    // re-samples within a second and ownership is known again on its own.
     harness
         .mock_state
         .script_present_display_topology_queries(TEST_DISPLAY_ID, [Ok(())]);
-    harness.world().write_message(Event::DisplayConfigured {
-        display_id: TEST_DISPLAY_ID,
-    });
     harness.pump_frames(80);
 
     assert_eq!(
