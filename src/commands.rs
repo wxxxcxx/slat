@@ -315,7 +315,7 @@ fn visible_floating_entities(
             if !workspace_window_ids.contains(&window.id()) {
                 return None;
             }
-            let frame = windows.frame(entity)?;
+            let frame = windows.observed_frame(entity)?;
             (!display_bounds.intersect(frame).is_empty()).then_some((window.id(), entity))
         })
         .collect::<Vec<_>>();
@@ -331,13 +331,17 @@ fn nearest_float_in_direction(
     workspace_id: WorkspaceId,
     display_bounds: IRect,
 ) -> Option<Entity> {
-    let focused_center = windows.frame(focused_entity)?.center();
+    let focused_center = windows.observed_frame(focused_entity)?.center();
 
     let candidates =
         visible_floating_entities(windows, window_manager, workspace_id, display_bounds)
             .into_iter()
             .filter(|entity| *entity != focused_entity)
-            .filter_map(|entity| windows.frame(entity).map(|frame| (entity, frame.center())));
+            .filter_map(|entity| {
+                windows
+                    .observed_frame(entity)
+                    .map(|frame| (entity, frame.center()))
+            });
 
     pick_nearest_in_direction(direction, focused_center, candidates)
 }
@@ -458,9 +462,11 @@ fn move_focus_from_screen_centre(
     let Some(entity) = pick_nearest_in_direction(
         direction,
         origin,
-        candidates
-            .into_iter()
-            .filter_map(|entity| windows.frame(entity).map(|frame| (entity, frame.center()))),
+        candidates.into_iter().filter_map(|entity| {
+            windows
+                .observed_frame(entity)
+                .map(|frame| (entity, frame.center()))
+        }),
     ) else {
         return Err(crate::errors::Error::rejected("focus_target_not_found"));
     };
@@ -947,7 +953,7 @@ fn checked_focus_other_display(
             }
             Some((
                 entity,
-                visible_frame(viewport, windows.frame(entity)?)?,
+                visible_frame(viewport, windows.observed_frame(entity)?)?,
                 window.id(),
             ))
         })

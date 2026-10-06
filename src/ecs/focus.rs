@@ -835,7 +835,7 @@ fn mouse_follows_focus(
     if config.mouse_follows_focus()
         && !global_state.skip_reshuffle()
         && global_state.ffm_flag().is_none_or(|id| id != window.id())
-        && let Some(frame) = windows.moving_frame(entity)
+        && let Some(frame) = windows.target_frame(entity)
         && let Some(display_bounds) = workspaces
             .into_iter()
             .find_map(|(strip, child, _, _)| strip.contains(entity).then_some(child))

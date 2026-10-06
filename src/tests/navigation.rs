@@ -91,7 +91,7 @@ fn window_frame(harness: &mut TestHarness, id: i32) -> bevy::math::IRect {
     let entity = find_window_entity(id, harness.world());
     harness
         .world()
-        .run_system_once(move |windows: Windows| windows.frame(entity))
+        .run_system_once(move |windows: Windows| windows.observed_frame(entity))
         .unwrap()
         .unwrap_or_else(|| panic!("window {id} has no frame"))
 }

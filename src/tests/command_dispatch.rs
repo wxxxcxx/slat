@@ -418,7 +418,7 @@ fn command_batch_floating_moves_accumulate_pending_geometry() {
     let before = harness
         .world()
         .run_system_once(move |windows: crate::ecs::params::Windows| {
-            windows.requested_frame(entity).unwrap()
+            windows.input_frame(entity).unwrap()
         })
         .unwrap();
     let step = harness

@@ -58,7 +58,7 @@ fn parking_anchor(
         .or_else(|| focus.last_matching(strip.id(), eligible))?;
     Some((
         strip.index_of(entity).ok()?,
-        ParkingSide::nearest(windows.moving_frame(entity)?, viewport),
+        ParkingSide::nearest(windows.target_frame(entity)?, viewport),
     ))
 }
 
@@ -179,7 +179,7 @@ pub(crate) fn toggle(
             continue;
         }
         let restore_focus = focused == Some(entity);
-        let (Ok(index), Some(frame)) = (strip.index_of(entity), windows.moving_frame(entity))
+        let (Ok(index), Some(frame)) = (strip.index_of(entity), windows.target_frame(entity))
         else {
             continue;
         };

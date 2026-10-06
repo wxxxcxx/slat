@@ -885,7 +885,7 @@ pub(super) fn window_floating_trigger(
     if window.capability_decision() != LayoutDecision::Tile {
         return;
     }
-    let Some(frame) = ctx.windows.frame(entity) else {
+    let Some(frame) = ctx.windows.observed_frame(entity) else {
         return;
     };
     let Ok((_, app)) = apps.get(parent) else {

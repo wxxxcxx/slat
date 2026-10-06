@@ -483,39 +483,40 @@ impl Windows<'_, '_> {
         observed.map(|frame| frame.0)
     }
 
-    /// Best available geometry for legacy layout calculations, not a physical fact.
-    pub fn frame(&self, entity: Entity) -> Option<IRect> {
-        self.positions
-            .get(entity)
-            .ok()
-            .map(|(_, origin, size, observed, presented, _, _, _)| {
-                observed
-                    .map(|frame| frame.0)
-                    .or_else(|| presented.map(|frame| frame.0))
-                    .unwrap_or_else(|| IRect::from_corners(origin.0, origin.0 + size.0))
-            })
+    /// The frame the layout target implies, including commands queued earlier in
+    /// this frame. Prefers the derived `DesiredWindowFrame`; when there is none,
+    /// falls back to the layout inputs. A target with no positive extent has no
+    /// frame and yields `None`.
+    pub fn target_frame(&self, entity: Entity) -> Option<IRect> {
+        self.frame_with(entity, true)
     }
 
-    pub fn moving_frame(&self, entity: Entity) -> Option<IRect> {
+    /// The frame the authored layout inputs imply — `Position` and `Bounds` —
+    /// including commands queued earlier in this frame. Unlike
+    /// [`Self::target_frame`] this never consults the derived target, so it
+    /// answers from the inputs alone.
+    pub fn input_frame(&self, entity: Entity) -> Option<IRect> {
+        self.frame_with(entity, false)
+    }
+
+    /// The one implementation behind [`Self::target_frame`] and
+    /// [`Self::input_frame`]; whether the derived target is preferred is the
+    /// only thing that differs.
+    fn frame_with(&self, entity: Entity, prefer_target: bool) -> Option<IRect> {
         let (_, origin, size, _, _, desired, reposition, resize) =
             self.positions.get(entity).ok()?;
-        let frame = match desired {
-            Some(desired) => desired.0,
-            None => super::window_frame::checked_window_frame(origin.0, size.0)?,
+        let (min, size) = if prefer_target {
+            let target = match desired {
+                Some(desired) => desired.0,
+                None => super::window_frame::checked_window_frame(origin.0, size.0)?,
+            };
+            (target.min, super::window_frame::checked_frame_size(target)?)
+        } else {
+            (origin.0, size.0)
         };
-        let size = super::window_frame::checked_frame_size(frame)?;
         super::window_frame::checked_window_frame(
-            reposition.map_or(frame.min, |request| request.0),
+            reposition.map_or(min, |request| request.0),
             resize.map_or(size, |request| request.0),
-        )
-    }
-
-    /// Layout inputs including commands queued earlier in this frame.
-    pub fn requested_frame(&self, entity: Entity) -> Option<IRect> {
-        let (_, origin, size, _, _, _, reposition, resize) = self.positions.get(entity).ok()?;
-        super::window_frame::checked_window_frame(
-            reposition.map_or(origin.0, |request| request.0),
-            resize.map_or(size.0, |request| request.0),
         )
     }
 

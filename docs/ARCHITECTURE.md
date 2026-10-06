@@ -113,7 +113,7 @@ which a hidden Space satisfies.
 variant for restoration and validates any unstack before publishing changes.
 `Equalize` edits those same retained stack heights: the stack-height slice moved it
 to the state-edit path, so it is no longer a pending-height mechanism.
-`Windows::moving_frame` overlays pending requests on the desired projection and
+`Windows::target_frame` overlays pending requests on the desired projection and
 rejects unrepresentable frames. Resize centering uses wide intermediate arithmetic;
 viewport clamping preserves representable origins and positive-size endpoints.
 Snap rejects an unrepresentable strip translation instead of wrapping it.

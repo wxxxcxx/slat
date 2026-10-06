@@ -79,7 +79,7 @@ pub(super) fn column_slots(
     let get_window_frame = |entity| {
         participants
             .contains(entity)
-            .then(|| windows.moving_frame(entity))
+            .then(|| windows.target_frame(entity))
             .flatten()
     };
     let mut columns = Vec::new();
@@ -445,7 +445,7 @@ mod tests {
             for entity in strip.all_windows() {
                 frames.push(
                     windows
-                        .moving_frame(entity)
+                        .target_frame(entity)
                         .map_or(0, |frame| frame.width()),
                 );
             }

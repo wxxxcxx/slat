@@ -2121,7 +2121,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                         // A floating window's pointer resize is authored state:
                         // the confirmed frame becomes the intent the next step
                         // accumulates on. This is an adoption of observed
-                        // geometry, not a layout target — `moving_frame` reads
+                        // geometry, not a layout target — `target_frame` reads
                         // it, and the floating projection derives from intent.
                         desired.set_if_neq(DesiredWindowFrame(frame));
                     } else if let Some(context) = layout_strips.iter().find_map(|(strip, _)| {

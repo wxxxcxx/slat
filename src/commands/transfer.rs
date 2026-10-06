@@ -55,7 +55,7 @@ pub(super) fn execute(
         admission.writable_column(source_strip, entity)?;
     }
     let frame = windows
-        .requested_frame(entity)
+        .input_frame(entity)
         .ok_or_else(|| crate::errors::Error::rejected("geometry_unavailable"))?;
     let size = if state.is_tiled() {
         let index = source_strip.index_of(entity)?;

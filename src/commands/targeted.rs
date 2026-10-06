@@ -95,7 +95,7 @@ pub(super) fn execute(
         Admission::tiled_column(strip, entity)?;
     }
     let frame = windows
-        .requested_frame(entity)
+        .input_frame(entity)
         .ok_or_else(|| crate::errors::Error::rejected("geometry_unavailable"))?;
     match operation {
         Operation::Move(direction) => {
@@ -124,7 +124,7 @@ pub(super) fn execute(
         Operation::ToggleFloating => unreachable!("answered above the geometry bar"),
         Operation::Snap => {
             let frame = windows
-                .moving_frame(entity)
+                .input_frame(entity)
                 .ok_or_else(|| crate::errors::Error::rejected("geometry_unavailable"))?;
             let origin = clamp_origin_to_viewport(frame.min, frame.size(), viewport);
             if state.is_floating() {

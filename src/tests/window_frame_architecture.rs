@@ -8,7 +8,7 @@ use crate::events::Event;
 use super::*;
 
 #[test]
-fn moving_frames_validate_desired_and_pending_geometry_without_overflow() {
+fn target_frames_validate_desired_and_pending_geometry_without_overflow() {
     use crate::ecs::params::Windows;
     use crate::ecs::{Bounds, Position, RepositionMarker, ResizeMarker};
     use bevy::ecs::system::RunSystemOnce;
@@ -24,7 +24,7 @@ fn moving_frames_validate_desired_and_pending_geometry_without_overflow() {
     ));
     assert_eq!(
         world
-            .run_system_once(move |windows: Windows| windows.moving_frame(entity))
+            .run_system_once(move |windows: Windows| windows.target_frame(entity))
             .unwrap(),
         Some(IRect::new(200, 200, 800, 500))
     );
@@ -33,7 +33,7 @@ fn moving_frames_validate_desired_and_pending_geometry_without_overflow() {
         .insert(RepositionMarker(IVec2::new(i32::MAX, 200)));
     assert_eq!(
         world
-            .run_system_once(move |windows: Windows| windows.moving_frame(entity))
+            .run_system_once(move |windows: Windows| windows.target_frame(entity))
             .unwrap(),
         None
     );
@@ -45,7 +45,7 @@ fn moving_frames_validate_desired_and_pending_geometry_without_overflow() {
         .insert(DesiredWindowFrame(IRect::new(i32::MIN, 0, i32::MAX, 100)));
     assert_eq!(
         world
-            .run_system_once(move |windows: Windows| windows.moving_frame(entity))
+            .run_system_once(move |windows: Windows| windows.target_frame(entity))
             .unwrap(),
         None
     );
@@ -56,10 +56,62 @@ fn moving_frames_validate_desired_and_pending_geometry_without_overflow() {
     ));
     assert_eq!(
         world
-            .run_system_once(move |windows: Windows| windows.moving_frame(entity))
+            .run_system_once(move |windows: Windows| windows.target_frame(entity))
             .unwrap(),
         None
     );
+}
+
+#[test]
+fn target_frame_prefers_the_derived_target_while_input_frame_reads_authored_inputs() {
+    use crate::ecs::params::Windows;
+    use crate::ecs::{Bounds, Position};
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.pump_frames(5);
+    let entity = find_window_entity(0, harness.world());
+    let world = harness.world();
+    world.entity_mut(entity).insert((
+        Position(IVec2::new(0, 0)),
+        Bounds(IVec2::new(500, 200)),
+        DesiredWindowFrame(IRect::new(100, 100, 400, 300)),
+    ));
+    let target = world
+        .run_system_once(move |windows: Windows| windows.target_frame(entity))
+        .unwrap();
+    let input = world
+        .run_system_once(move |windows: Windows| windows.input_frame(entity))
+        .unwrap();
+    assert_eq!(target, Some(IRect::new(100, 100, 400, 300)));
+    assert_eq!(input, Some(IRect::new(0, 0, 500, 200)));
+    assert_ne!(target, input);
+}
+
+#[test]
+fn observed_frame_is_none_when_the_physical_read_is_absent() {
+    use crate::ecs::params::Windows;
+    use crate::ecs::{Bounds, Position};
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.pump_frames(5);
+    let entity = find_window_entity(0, harness.world());
+    let world = harness.world();
+    world
+        .entity_mut(entity)
+        .remove::<(ObservedWindowFrame, DesiredWindowFrame)>();
+    world
+        .entity_mut(entity)
+        .insert((Position(IVec2::new(0, 0)), Bounds(IVec2::new(500, 200))));
+    let observed = world
+        .run_system_once(move |windows: Windows| windows.observed_frame(entity))
+        .unwrap();
+    let target = world
+        .run_system_once(move |windows: Windows| windows.target_frame(entity))
+        .unwrap();
+    assert_eq!(observed, None);
+    assert_eq!(target, Some(IRect::new(0, 0, 500, 200)));
 }
 
 #[test]
