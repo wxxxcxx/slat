@@ -194,6 +194,68 @@ fn pending_hidden_layout_write_lands_when_ownership_is_known() {
     );
 }
 
+/// A window the commit could not even attempt — the owning Space's display was
+/// unreadable, so ownership was unknown — must be written once ownership is
+/// known again, even though the layout target did not change in between. The
+/// suspension records "this frame is not confirmed", not "this window is done".
+#[test]
+fn a_target_parked_by_unknown_ownership_is_written_once_ownership_returns() {
+    let mut harness = TestHarness::new().with_windows(2);
+    let windows = settled(&mut harness, 2);
+    let survivor = windows[1];
+
+    harness
+        .mock_state
+        .script_present_display_topology_queries(TEST_DISPLAY_ID, std::iter::repeat_n(Err(()), 40));
+    widen_source_column(&mut harness);
+    harness.pump_frames(40);
+
+    let parked = desired(&mut harness, survivor);
+    assert!(
+        harness
+            .world()
+            .get::<crate::ecs::WindowFrameCommitSuspended>(survivor)
+            .is_some(),
+        "precondition: the unknown owner parked the window"
+    );
+    assert_ne!(
+        native(&harness, 1),
+        parked,
+        "precondition: the parked target is not realized"
+    );
+
+    // Ownership returns: the display's Space inventory reads again, and the
+    // display is re-observed as macOS would on a change.
+    harness
+        .mock_state
+        .script_present_display_topology_queries(TEST_DISPLAY_ID, [Ok(())]);
+    harness.world().write_message(Event::DisplayConfigured {
+        display_id: TEST_DISPLAY_ID,
+    });
+    harness.pump_frames(80);
+
+    assert_eq!(
+        harness
+            .world()
+            .resource::<crate::ecs::topology::NativeTopology>()
+            .attached_display_for_space(TEST_WORKSPACE_ID),
+        Some(TEST_DISPLAY_ID),
+        "precondition: ownership is known again"
+    );
+    assert_eq!(
+        native(&harness, 1),
+        parked,
+        "the same target must be written once ownership is known again"
+    );
+    assert!(
+        harness
+            .world()
+            .get::<crate::ecs::WindowFrameCommitSuspended>(survivor)
+            .is_none(),
+        "the suspension must end once the frame is confirmed"
+    );
+}
+
 /// Ownership is unknown while the display's Space inventory cannot be read, so
 /// even a genuine pending write must not reach the native surface.
 #[test]
