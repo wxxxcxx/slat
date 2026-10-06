@@ -162,7 +162,7 @@ pub(crate) fn toggle(
     }
 
     let focused = focus.snapshot().confirmed_entity();
-    let anchor = parking_anchor(&windows, &focus, strip, display.bounds());
+    let anchor = parking_anchor(&windows, &focus, strip, display.screen_area());
     let mut hid_focus = false;
     let mut proposed = Vec::new();
     for entity in strip.all_windows() {
@@ -183,7 +183,7 @@ pub(crate) fn toggle(
         else {
             continue;
         };
-        let side = parking_side(index, anchor, frame, display.bounds());
+        let side = parking_side(index, anchor, frame, display.screen_area());
         hid_focus |= restore_focus;
         proposed.push((
             entity,

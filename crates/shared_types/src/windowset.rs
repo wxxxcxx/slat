@@ -422,7 +422,14 @@ impl WorkspaceSet {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DisplaySet {
     pub id: u32,
+    /// The display's usable area: its frame below the menu-bar band. Relative
+    /// window placement resolves against this.
     pub frame: Frame,
+    /// The display's full area in global display coordinates, including the
+    /// menu-bar band, for consumers that compare against native window frames
+    /// and pointer positions.
+    #[serde(default)]
+    pub screen_area: Frame,
     /// Whether it holds the focus.
     pub active: bool,
     pub workspaces: Arc<Vec<WorkspaceSet>>,
@@ -1080,6 +1087,12 @@ mod tests {
                     width: 1920,
                     height: 1080,
                 },
+                screen_area: Frame {
+                    x: 0,
+                    y: 0,
+                    width: 1920,
+                    height: 1080,
+                },
                 active: true,
                 workspaces: Arc::new(vec![
                     WorkspaceSet {
@@ -1109,6 +1122,12 @@ mod tests {
         Arc::make_mut(&mut base.displays).push(DisplaySet {
             id: 2,
             frame: Frame {
+                x: 1920,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+            screen_area: Frame {
                 x: 1920,
                 y: 0,
                 width: 1920,

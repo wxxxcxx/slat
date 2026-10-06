@@ -107,19 +107,19 @@ impl ActiveDisplay<'_, '_> {
         self.strip.1
     }
 
-    /// Returns the `IRect` representing the bounds of the active display.
-    pub fn bounds(&self) -> IRect {
-        self.display.0.bounds()
+    /// Returns the `IRect` representing the full area of the active display.
+    pub fn screen_area(&self) -> IRect {
+        self.display.0.screen_area()
     }
 
     pub fn dock(&self) -> Option<&DockPosition> {
         self.display.2
     }
 
-    /// Returns the `IRect` representing the bounds of the active display, correctly padded by
-    /// potential dock position and or padding configuration.
-    pub fn actual_bounds(&self, config: &Config) -> IRect {
-        self.display().actual_display_bounds(self.dock(), config)
+    /// Returns the `IRect` representing the usable viewport of the active
+    /// display: its area below the menu bar, inset by edge padding and the Dock.
+    pub fn viewport(&self, config: &Config) -> IRect {
+        self.display().viewport(self.dock(), config)
     }
 }
 

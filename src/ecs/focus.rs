@@ -781,7 +781,7 @@ fn autocenter_window_on_focus(
     else {
         return;
     };
-    let viewport = active_display.actual_bounds(&ctx.config);
+    let viewport = active_display.viewport(&ctx.config);
     crate::ecs::scroll::scroll_into_view(
         super::scroll::ScrollTarget {
             entity: strip_entity,
@@ -840,7 +840,7 @@ fn mouse_follows_focus(
             .into_iter()
             .find_map(|(strip, child, _, _)| strip.contains(entity).then_some(child))
             .and_then(|child| displays.get(child.parent()).ok())
-            .map(Display::bounds)
+            .map(Display::screen_area)
     {
         let visible = display_bounds.intersect(frame);
         // If the overlap is smaller than 50x50, the window is probably hidden

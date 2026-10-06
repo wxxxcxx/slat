@@ -187,7 +187,7 @@ pub(super) fn execute(
         Operation::Resize { direction, .. } => {
             let viewport = parent
                 .and_then(|parent| displays.get(parent.parent()).ok())
-                .and_then(|(display, dock)| display.checked_actual_display_bounds(dock, &config))
+                .and_then(|(display, dock)| display.checked_viewport(dock, &config))
                 .map(|bounds| bounds.height());
             let delta = f64::from(config.floating_window_resize_step())
                 * if *direction == ResizeDirection::Grow {

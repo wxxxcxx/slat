@@ -130,6 +130,12 @@ impl UserData for WindowSet {
             table.set("y", display.frame.y)?;
             table.set("width", display.frame.width)?;
             table.set("height", display.frame.height)?;
+            let screen = lua.create_table()?;
+            screen.set("x", display.screen_area.x)?;
+            screen.set("y", display.screen_area.y)?;
+            screen.set("width", display.screen_area.width)?;
+            screen.set("height", display.screen_area.height)?;
+            table.set("screen_area", screen)?;
             Ok(Value::Table(table))
         });
 

@@ -135,7 +135,7 @@ impl Projection<'_, '_> {
             let space_visible = space_id.and_then(|id| self.strips.iter().find(|(strip, _, _, _, _)| strip.id() == id).map(|row| row.3));
             let on_screen = if hidden.is_some() || parked || unavailable { Some(false) } else {
                 observed.and_then(|frame| {
-                    let max_overlap = self.displays.iter().map(|(_, display, _, _)| frame.intersect(display.bounds()))
+                    let max_overlap = self.displays.iter().map(|(_, display, _, _)| frame.intersect(display.screen_area()))
                         .filter(|rect| rect.width() > 0 && rect.height() > 0)
                         .max_by_key(|rect| i64::from(rect.width()) * i64::from(rect.height()));
                     match (space_visible, max_overlap) {
@@ -160,7 +160,7 @@ impl Projection<'_, '_> {
         self.displays.iter().take_while(|_| budget.admit()).map(|(entity, display, dock, active)| {
             let spaces = self.strips.iter().filter(|(_, parent, _, _, _)| parent.parent()==entity).collect::<Vec<_>>();
             json!({"identity":{"id":display.id(),"name":unknown(),"uuid":unknown(),"main":unknown()},
-                "geometry":{"bounds":frame(display.bounds()),"usable_frame":recorded(display.checked_actual_display_bounds(dock,&self.config).map(frame)),"scale":unknown()},
+                "geometry":{"bounds":frame(display.screen_area()),"usable_frame":recorded(display.checked_viewport(dock,&self.config).map(frame)),"scale":unknown()},
                 "spaces":{"ids":spaces.iter().map(|row|row.0.id()).collect::<Vec<_>>(),"visible_id":spaces.iter().find(|row|row.3).map(|row|row.0.id())},"state":{"active":active}})
         }).collect()
     }
@@ -185,7 +185,7 @@ impl Projection<'_, '_> {
         self.strips.iter().take_while(|_| budget.admit()).map(|(strip,parent,_,visible,active)| {
             json!({"identity":{"id":strip.id(),"space_id":strip.id(),"display_id":recorded(self.displays.get(parent.parent()).ok().map(|row|row.1.id()))},
                 "state":{"visible":visible,"active":active},"columns":strip.columns().enumerate().map(|(index,column)| {
-                    json!({"ordinal":index+1,"id":strip.column_state(index).map(|state| state.id.0),"width_intent":strip.column_state(index).map(|state| state.width),"intent_revision":strip.column_state(index).map(|state| state.intent_revision),"width_projection":match strip.effective_column_width(index) { Ok(value) => json!({"effective":value.slot,"requested":value.requested,"constrained":value.constrained}), Err(reason) => json!({"blocked":format!("{reason:?}")}) },"height_revision":strip.column_state(index).map(|state| state.height_revision),"height_items":strip.column_height_items(index).map(|items| items.iter().map(|item|json!({"id":item.id.0,"weight":item.weight,"intent_revision":item.intent_revision,"windows":item.members.iter().filter_map(|entity|self.windows.get(*entity).ok().map(|row|row.1.id())).collect::<Vec<_>>()})).collect::<Vec<_>>()),"height_projection":match strip.effective_stack_heights_for(index,self.displays.get(parent.parent()).ok().and_then(|row|row.1.checked_actual_display_bounds(row.2,&self.config)).map(|bounds|bounds.height()),&|entity|self.windows.get(entity).is_ok_and(|row|!row.6)) {Ok(values)=>json!(values.into_iter().map(|(id,value)|json!({"id":id.0,"requested":value.requested,"effective":value.slot,"constrained":value.constrained})).collect::<Vec<_>>()),Err(reason)=>json!({"blocked":format!("{reason:?}")})},"kind":column_kind(column),"windows":column.window_iter().map(|entity| {
+                    json!({"ordinal":index+1,"id":strip.column_state(index).map(|state| state.id.0),"width_intent":strip.column_state(index).map(|state| state.width),"intent_revision":strip.column_state(index).map(|state| state.intent_revision),"width_projection":match strip.effective_column_width(index) { Ok(value) => json!({"effective":value.slot,"requested":value.requested,"constrained":value.constrained}), Err(reason) => json!({"blocked":format!("{reason:?}")}) },"height_revision":strip.column_state(index).map(|state| state.height_revision),"height_items":strip.column_height_items(index).map(|items| items.iter().map(|item|json!({"id":item.id.0,"weight":item.weight,"intent_revision":item.intent_revision,"windows":item.members.iter().filter_map(|entity|self.windows.get(*entity).ok().map(|row|row.1.id())).collect::<Vec<_>>()})).collect::<Vec<_>>()),"height_projection":match strip.effective_stack_heights_for(index,self.displays.get(parent.parent()).ok().and_then(|row|row.1.checked_viewport(row.2,&self.config)).map(|bounds|bounds.height()),&|entity|self.windows.get(entity).is_ok_and(|row|!row.6)) {Ok(values)=>json!(values.into_iter().map(|(id,value)|json!({"id":id.0,"requested":value.requested,"effective":value.slot,"constrained":value.constrained})).collect::<Vec<_>>()),Err(reason)=>json!({"blocked":format!("{reason:?}")})},"kind":column_kind(column),"windows":column.window_iter().map(|entity| {
                         self.windows.get(entity).ok().map_or_else(unknown, |row|json!({"id":row.1.id(),"available":!row.6,"visible":row.5.is_none()&&!row.7}))
                     }).collect::<Vec<_>>()})
                 }).collect::<Vec<_>>()})

@@ -118,7 +118,7 @@ fn multi_display_mouse_next_visits_every_display() {
             .world()
             .query::<&crate::manager::Display>()
             .iter(harness.world())
-            .find(|display| display.bounds().contains(cursor))
+            .find(|display| display.screen_area().contains(cursor))
             .unwrap()
             .id();
         assert_eq!(actual, expected);

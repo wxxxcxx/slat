@@ -72,7 +72,7 @@ fn is_in_corner_dead_zone(
     dock: Option<&DockPosition>,
     config: &Config,
 ) -> bool {
-    let bounds = display.actual_display_bounds(dock, config);
+    let bounds = display.viewport(dock, config);
     point.x >= bounds.max.x - CORNER_DEAD_ZONE_PX && point.y >= bounds.max.y - CORNER_DEAD_ZONE_PX
 }
 
@@ -122,7 +122,7 @@ fn mouse_moved_trigger(
         // remain. See is_in_corner_dead_zone for details.
         let cursor = origin_from(*point);
         if displays.iter().any(|(display, dock)| {
-            display.bounds().contains(cursor)
+            display.screen_area().contains(cursor)
                 && is_in_corner_dead_zone(cursor, display, dock, &config)
         }) {
             trace!("mouse moved suppressed in corner dead-zone {point:?}");
@@ -475,13 +475,13 @@ fn horizontal_warp_mouse_trigger(
 
         let Some(current_display) = displays
             .iter()
-            .find(|display| display.bounds().contains(point))
+            .find(|display| display.screen_area().contains(point))
         else {
             return;
         };
 
-        let on_left_edge = (point.x - current_display.bounds().min.x).abs() < EDGE_THRESHOLD;
-        let on_right_edge = (current_display.bounds().max.x - point.x).abs() < EDGE_THRESHOLD;
+        let on_left_edge = (point.x - current_display.screen_area().min.x).abs() < EDGE_THRESHOLD;
+        let on_right_edge = (current_display.screen_area().max.x - point.x).abs() < EDGE_THRESHOLD;
         if !on_left_edge && !on_right_edge {
             return;
         }
@@ -489,8 +489,8 @@ fn horizontal_warp_mouse_trigger(
         let mut target_displays = displays
             .iter()
             .filter(|display| {
-                let above = display.bounds().min.y < current_display.bounds().min.y;
-                let below = display.bounds().min.y > current_display.bounds().min.y;
+                let above = display.screen_area().min.y < current_display.screen_area().min.y;
+                let below = display.screen_area().min.y > current_display.screen_area().min.y;
                 if on_left_edge {
                     if warp_direction > 0 { below } else { above }
                 } else if warp_direction > 0 {
@@ -501,12 +501,13 @@ fn horizontal_warp_mouse_trigger(
             })
             .collect::<Vec<_>>();
 
-        target_displays
-            .sort_by_key(|display| (display.bounds().min.y - current_display.bounds().min.y).abs());
+        target_displays.sort_by_key(|display| {
+            (display.screen_area().min.y - current_display.screen_area().min.y).abs()
+        });
         let Some(warp_to) = target_displays.first() else {
             return;
         };
-        let target = warp_to.bounds();
+        let target = warp_to.screen_area();
 
         // Land at the *opposite* edge so the cursor flow is continuous: leaving
         // the right edge appears at the left edge of the target, and vice versa.
@@ -535,8 +536,8 @@ fn horizontal_warp_mouse_trigger(
         // tall portrait monitor's bottom region maps off a shorter laptop's
         // bottom), skip the warp — matches macOS native side-by-side behavior
         // where the cursor can only cross at Y values where both displays exist.
-        let relative_y = point.y - current_display.bounds().min.y;
-        let direction_sign = if target.min.y > current_display.bounds().min.y {
+        let relative_y = point.y - current_display.screen_area().min.y;
+        let direction_sign = if target.min.y > current_display.screen_area().min.y {
             1
         } else {
             -1
@@ -615,7 +616,7 @@ mod tests {
         let config = Config::default();
         let dock = DockPosition::Bottom(80);
 
-        // With an 80px dock at the bottom, actual_display_bounds.max.y = 768 - 80 = 688.
+        // With an 80px dock at the bottom, viewport.max.y = 768 - 80 = 688.
         // Corner zone is now y >= 658.
         assert!(is_in_corner_dead_zone(
             Origin::new(1000, 680),

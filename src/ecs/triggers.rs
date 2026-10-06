@@ -875,7 +875,7 @@ pub(super) fn window_floating_trigger(
     let Some((display, dock)) = active_display.map(|display| *display) else {
         return;
     };
-    let display_bounds = display.actual_display_bounds(dock, &ctx.config);
+    let display_bounds = display.viewport(dock, &ctx.config);
 
     let Some((window, _, parent)) = ctx.windows.get_parent(entity) else {
         return;
@@ -1012,7 +1012,7 @@ impl RetileState<'_, '_> {
             .displays
             .iter()
             .find(|(display, _)| display.id() == owner)?;
-        Some((workspace_id, display.actual_display_bounds(dock, config)))
+        Some((workspace_id, display.viewport(dock, config)))
     }
 }
 
@@ -1734,7 +1734,7 @@ impl DefaultGeometry<'_, '_> {
         self.displays
             .iter()
             .find(|(display, _)| display.id() == owner)
-            .map(|(display, dock)| display.actual_display_bounds(dock, config))
+            .map(|(display, dock)| display.viewport(dock, config))
     }
 }
 

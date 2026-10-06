@@ -194,6 +194,23 @@ fn window_set_does_not_mark_inactive_tiled_windows_visible_from_geometry_alone()
 }
 
 #[test]
+fn a_window_in_the_menu_bar_band_still_belongs_to_its_display() {
+    // A display's frame is its full native area. A window whose frame sits in
+    // the menu-bar band is still on that display and visible there, rather than
+    // falling outside every display's frame.
+    let band = bevy::math::IRect::new(
+        0,
+        0,
+        TEST_DISPLAY_WIDTH,
+        crate::tests::TEST_MENUBAR_HEIGHT - 1,
+    );
+    let mut harness = TestHarness::new().with_window(0, |data| data.frame = band);
+    harness.pump_frames(10);
+    let snapshot = layout_snapshot(&mut harness);
+    assert!(snapshot.window(0).expect("window").visible);
+}
+
+#[test]
 fn window_set_keeps_hidden_floating_records_without_marking_them_visible() {
     let mut harness = floating_snapshot_harness(TEST_WORKSPACE_ID);
     let entity = crate::tests::find_window_entity(1, harness.world());

@@ -1851,8 +1851,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                 && !topology.is_fullscreen(request.target_space_id)
                 && displays.iter().any(|(display, dock)| {
                     display.id() == request.display_id
-                        && display.checked_actual_display_bounds(dock, &config)
-                            == Some(request.viewport)
+                        && display.checked_viewport(dock, &config) == Some(request.viewport)
                         && topology.known_displays().any(|(native, _)| {
                             native.id() == display.id() && !display.clone().update_geometry(native)
                         })
@@ -2319,7 +2318,7 @@ pub(crate) fn update_flash_messages(
     }
 
     let (display, _) = *active_display;
-    let bounds = display.bounds();
+    let bounds = display.safe_area();
     let top_right = NSPoint::new(f64::from(bounds.max.x), f64::from(bounds.min.y));
 
     // When several FlashMessages coexist (rapid keypresses spawn a fresh

@@ -206,7 +206,7 @@ pub(super) fn execute(
                     .ok_or_else(|| crate::errors::Error::rejected("layout_position_unavailable"))?;
                 let origin = frame
                     .min
-                    .with_x(display.bounds().center().x - frame.width() / 2);
+                    .with_x(display.screen_area().center().x - frame.width() / 2);
                 let x = origin
                     .x
                     .checked_sub(position.0.x)

@@ -2995,7 +2995,7 @@ fn grid_defaults_use_the_owning_display_origin_and_extent() {
             .query::<(&crate::manager::Display, Option<&crate::ecs::DockPosition>)>()
             .iter(world)
             .find(|(display, _)| display.id() == EXT_DISPLAY_ID)
-            .map(|(display, dock)| display.actual_display_bounds(dock, &config))
+            .map(|(display, dock)| display.viewport(dock, &config))
             .unwrap()
     };
     let window = harness.mock_state.spawn_window(

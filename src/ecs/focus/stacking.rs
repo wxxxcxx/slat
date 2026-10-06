@@ -127,7 +127,7 @@ impl TiledStacking<'_, '_> {
             {
                 return;
             }
-            let viewport = self.active.display().bounds();
+            let viewport = self.active.display().screen_area();
             plan.bottom_to_top = overlapping_raise_order(&plan.bottom_to_top, focus, |entity| {
                 self.windows
                     .observed_frame(entity)

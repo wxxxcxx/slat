@@ -34,13 +34,17 @@ pub(super) fn select_display<'a>(
     let mut ids = HashSet::new();
     if displays.len() < 2
         || displays.iter().any(|display| {
-            checked_frame_size(display.bounds()).is_none() || !ids.insert(display.id())
+            checked_frame_size(display.screen_area()).is_none() || !ids.insert(display.id())
         })
     {
         return None;
     }
     displays.sort_unstable_by_key(|display| {
-        (display.bounds().min.x, display.bounds().min.y, display.id())
+        (
+            display.screen_area().min.x,
+            display.screen_area().min.y,
+            display.id(),
+        )
     });
     let index = displays.iter().position(|display| display.id() == source)?;
     if matches!(target, DisplayTarget::Next) {
@@ -51,7 +55,7 @@ pub(super) fn select_display<'a>(
         .iter()
         .filter(|display| display.id() != source.id())
         .filter_map(|display| {
-            directional_rank(source.bounds(), display.bounds(), target)
+            directional_rank(source.screen_area(), display.screen_area(), target)
                 .map(|rank| (rank, display.id()))
         })
         .min_by_key(|&(rank, id)| (rank, id))
@@ -93,7 +97,7 @@ pub(super) fn display_at<'a>(
     displays: impl IntoIterator<Item = &'a Display>,
 ) -> Option<u32> {
     let mut owners = displays.into_iter().filter(|display| {
-        let bounds = display.bounds();
+        let bounds = display.screen_area();
         (point.cmpge(bounds.min) & point.cmplt(bounds.max)).all()
     });
     let owner = owners.next()?;
@@ -221,6 +225,33 @@ mod tests {
             display_at(IVec2::new(50, 50), [&displays[0], &display(3, 0, 0)]),
             None
         );
+    }
+
+    fn display_with_menubar(id: u32, bounds: IRect, menubar: i32) -> Display {
+        Display::new(id, bounds, menubar)
+    }
+
+    /// A cursor inside the menu-bar band still belongs to the display under it:
+    /// `display_at` compares against the display's full native area, not the
+    /// area below the bar.
+    #[test]
+    fn display_navigation_cursor_on_the_menu_bar_band_still_names_its_display() {
+        let displays = [display_with_menubar(1, IRect::new(0, 0, 1024, 768), 24)];
+        assert_eq!(display_at(IVec2::new(512, 0), &displays), Some(1));
+        assert_eq!(display_at(IVec2::new(512, 10), &displays), Some(1));
+        assert_eq!(display_at(IVec2::new(512, -1), &displays), None);
+    }
+
+    /// Two displays sharing a top edge are not vertically stacked just because
+    /// their menu bars differ in height.
+    #[test]
+    fn display_navigation_direction_ignores_menu_bar_height_differences() {
+        let displays = [
+            display_with_menubar(1, IRect::new(0, 0, 1000, 1000), 38),
+            display_with_menubar(2, IRect::new(1000, 0, 2000, 1000), 24),
+        ];
+        assert_eq!(select_display(1, DisplayTarget::North, &displays), None);
+        assert_eq!(select_display(1, DisplayTarget::South, &displays), None);
     }
 
     #[test]

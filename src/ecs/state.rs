@@ -35,7 +35,7 @@ fn window_visibility(
         .iter()
         // Pick the display showing the largest slice of the window.
         .map(|(display, _, _)| {
-            let overlap = frame.intersect(display.bounds());
+            let overlap = frame.intersect(display.screen_area());
             let (width, height) = (overlap.width().max(0), overlap.height().max(0));
             (display.id(), width, height)
         })
@@ -204,16 +204,23 @@ impl QueryStateParams<'_, '_> {
             .displays
             .iter()
             .map(|(display, entity, _)| {
-                let bounds = display.bounds();
+                let screen = display.screen_area();
+                let usable = display.safe_area();
                 let mut workspaces = strips_by_display.remove(&entity).unwrap_or_default();
                 workspaces.sort_by_key(|workspace| workspace.ordinal);
                 DisplaySet {
                     id: display.id(),
                     frame: Frame {
-                        x: bounds.min.x,
-                        y: bounds.min.y,
-                        width: bounds.width(),
-                        height: bounds.height(),
+                        x: usable.min.x,
+                        y: usable.min.y,
+                        width: usable.width(),
+                        height: usable.height(),
+                    },
+                    screen_area: Frame {
+                        x: screen.min.x,
+                        y: screen.min.y,
+                        width: screen.width(),
+                        height: screen.height(),
                     },
                     active: self.topology.active_display() == Some(display.id()),
                     workspaces: std::sync::Arc::new(workspaces),

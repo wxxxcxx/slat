@@ -353,7 +353,7 @@ fn floating_focus_target(
         windows,
         window_manager,
         active_display.active_strip().id(),
-        active_display.bounds(),
+        active_display.screen_area(),
     );
     match direction {
         Direction::First => visible.first().copied(),
@@ -366,7 +366,7 @@ fn floating_focus_target(
                 windows,
                 window_manager,
                 active_display.active_strip().id(),
-                active_display.bounds(),
+                active_display.screen_area(),
             )
         }
     }
@@ -404,7 +404,7 @@ fn focus_by_step(
             windows,
             window_manager,
             active_strip.id(),
-            active_display.bounds(),
+            active_display.screen_area(),
         )
     } else {
         windows.navigable_strip(active_strip).all_windows()
@@ -444,7 +444,7 @@ fn move_focus_from_screen_centre(
         }
     }
 
-    let bounds = active_display.bounds();
+    let bounds = active_display.screen_area();
     let strip = windows.navigable_strip(active_display.active_strip());
     let mut candidates = strip.all_windows();
     candidates.extend(visible_floating_entities(
@@ -665,7 +665,7 @@ pub(crate) fn command_focus_floating(
     focus: Res<FocusCoordinator>,
     mut commands: Commands,
 ) {
-    let display_bounds = active_display.bounds();
+    let display_bounds = active_display.screen_area();
     let workspace_id = active_display.active_strip().id();
     let visible_floats =
         visible_floating_entities(&windows, &window_manager, workspace_id, display_bounds);
@@ -711,7 +711,7 @@ fn command_focus_other_layer(
     windows: Windows,
     mut commands: Commands,
 ) {
-    let display_bounds = active_display.bounds();
+    let display_bounds = active_display.screen_area();
     let active_strip = &windows.navigable_strip(active_display.active_strip());
     let workspace_id = active_strip.id();
 
@@ -1319,7 +1319,7 @@ mod tests {
         let step = world.resource::<Config>().floating_window_resize_step();
         let viewport = world
             .run_system_once(|active: ActiveDisplay, config: Res<Config>| {
-                active.actual_bounds(&config).height()
+                active.viewport(&config).height()
             })
             .unwrap();
         world

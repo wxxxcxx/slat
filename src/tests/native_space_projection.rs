@@ -70,7 +70,7 @@ fn topology_heartbeat_projects_a_target_when_space_created_is_lost() {
         world
             .get::<Display>(target_parent)
             .expect("target display")
-            .bounds()
+            .safe_area()
             .min
     );
     assert!(
@@ -151,7 +151,7 @@ fn topology_projection_places_a_created_space_on_its_own_inactive_display() {
         .query::<(Entity, &Display)>()
         .iter(world)
         .find(|(_, display)| display.id() == SECOND_DISPLAY_ID)
-        .map(|(entity, display)| (entity, display.bounds().min))
+        .map(|(entity, display)| (entity, display.safe_area().min))
         .expect("second display projection");
     let target_entity = {
         let target = world

@@ -204,7 +204,7 @@ impl NativeTopology {
         }
         let mut facts = WindowServerWindows::default();
         for (display, spaces) in self.known_displays() {
-            facts.displays.push(display.bounds());
+            facts.displays.push(display.screen_area());
             for space in spaces {
                 facts
                     .presented

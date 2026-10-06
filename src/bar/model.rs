@@ -238,6 +238,12 @@ mod tests {
                     width: 1440,
                     height: 900,
                 },
+                screen_area: spool_shared_types::state::Frame {
+                    x: 0,
+                    y: 0,
+                    width: 1440,
+                    height: 900,
+                },
                 active: true,
                 workspaces: Arc::new(vec![WorkspaceSet {
                     space_id: 42,

@@ -327,7 +327,7 @@ fn read_display_properties_trigger(
     });
 
     let menubar_height = config.as_deref().and_then(Config::menubar_height);
-    let previous_bounds = display.bounds();
+    let previous_bounds = display.safe_area();
     {
         let display = display.bypass_change_detection();
         if let Some(height) = notch {
@@ -337,7 +337,7 @@ fn read_display_properties_trigger(
             display.set_menubar_height_override(menubar_height);
         }
     }
-    if display.bounds() != previous_bounds {
+    if display.safe_area() != previous_bounds {
         display.set_changed();
     }
 

@@ -1488,7 +1488,7 @@ pub(crate) fn reconcile_native_space_transactions(ctx: NativeSpaceReconciliation
                         && topology.known_displays().any(|(native, _)| {
                             native.id() == display.id() && !display.clone().update_geometry(native)
                         }))
-                    .then(|| display.checked_actual_display_bounds(dock, &config))
+                    .then(|| display.checked_viewport(dock, &config))
                     .flatten()
                 }) else {
                     return true;
@@ -1612,7 +1612,7 @@ fn reconcile_display_space_projections(
             debug!(space_id, display_id, "projecting new Space");
             let mut spawned = commands.spawn_layout_strip(
                 LayoutStrip::new(space_id),
-                display.bounds().min,
+                display.safe_area().min,
                 display_entity,
                 should_be_active,
             );

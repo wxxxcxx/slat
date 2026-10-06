@@ -237,9 +237,7 @@ fn edit_window(
                 WidthIntent::Absolute(points) => {
                     let viewport = parent
                         .and_then(|parent| displays.get(parent.parent()).ok())
-                        .and_then(|(display, dock)| {
-                            display.checked_actual_display_bounds(dock, config)
-                        });
+                        .and_then(|(display, dock)| display.checked_viewport(dock, config));
                     let Some(viewport) = viewport else {
                         return Some(Err(crate::errors::Error::rejected("viewport_unknown")));
                     };

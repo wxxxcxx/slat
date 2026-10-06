@@ -141,7 +141,7 @@ pub struct ActiveState {
 }
 
 /// A window frame in global display coordinates.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Frame {
     pub x: i32,
     pub y: i32,

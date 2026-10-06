@@ -307,7 +307,7 @@ fn display_viewport_changed(
             }
             continue;
         };
-        let viewport = display.actual_display_bounds(dock, &config);
+        let viewport = display.viewport(dock, &config);
         let size = checked_frame_size(viewport);
         let changed = strip
             .bypass_change_detection()
@@ -1700,7 +1700,7 @@ fn layout_strip_changed(
             displays
                 .get(child_of.parent())
                 .map(|(display, dock)| {
-                    let height = display.actual_display_bounds(dock, &config).height();
+                    let height = display.viewport(dock, &config).height();
                     layout_strip.relative_positions(height, &get_window_frame)
                 })
                 .ok()
@@ -1748,7 +1748,7 @@ fn scroll_strip_after_layout_change(
         let Ok((display, dock)) = displays.get(child_of.parent()) else {
             continue;
         };
-        let viewport = display.actual_display_bounds(dock, &config);
+        let viewport = display.viewport(dock, &config);
         if checked_frame_size(viewport).is_none() {
             continue;
         }
@@ -1816,7 +1816,7 @@ fn reshuffle_layout_strip(
         let Ok((active_display, dock)) = displays.get(child.parent()) else {
             return;
         };
-        let display_bounds = active_display.actual_display_bounds(dock, &config);
+        let display_bounds = active_display.viewport(dock, &config);
         if checked_frame_size(display_bounds).is_none() {
             return;
         }
@@ -1886,7 +1886,7 @@ fn ensure_visible_in_strip(
         let Some(size) = windows.size(entity) else {
             continue;
         };
-        let viewport = display.actual_display_bounds(dock, &config);
+        let viewport = display.viewport(dock, &config);
         if checked_frame_size(viewport).is_none() || size.x <= 0 || size.y <= 0 {
             continue;
         }
@@ -2157,7 +2157,7 @@ fn position_layout_windows(
         let Ok((display, dock)) = displays.get(child_of.parent()) else {
             continue;
         };
-        let viewport = display.actual_display_bounds(dock, &config);
+        let viewport = display.viewport(dock, &config);
         if checked_frame_size(viewport).is_none() {
             continue;
         }

@@ -226,7 +226,7 @@ impl LaunchCapture<'_, '_> {
         let viewports = self
             .displays
             .iter()
-            .map(|display| (display.id(), display.bounds()))
+            .map(|display| (display.id(), display.screen_area()))
             .filter(|(_, bounds)| bounds.width() > 0 && bounds.height() > 0)
             .collect::<Vec<_>>();
         let Some((display_id, _)) = nearest_viewport(frame, &viewports) else {
@@ -277,7 +277,7 @@ pub(super) fn restore_launch_windows(
         .iter()
         .filter_map(|(display, dock)| {
             display
-                .checked_actual_display_bounds(dock, &config)
+                .checked_viewport(dock, &config)
                 .map(|viewport| (display.id(), viewport))
         })
         .collect::<Vec<_>>();

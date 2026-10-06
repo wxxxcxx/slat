@@ -775,7 +775,7 @@ fn test_mouse_to_next_display() {
                 .find(|display| display.0.id() == EXT_DISPLAY_ID)
                 .expect("need display");
             let config = world.resource::<Config>();
-            let bounds = display.actual_display_bounds(dock, config);
+            let bounds = display.viewport(dock, config);
             assert_eq!(state.cursor_position(), bounds.center());
         })
         .run(commands);
@@ -1034,7 +1034,7 @@ fn visible_dock_reflows_the_active_strip_to_the_usable_height() {
             .get::<DockPosition>(display_entity)
             .expect("visible dock");
         display
-            .actual_display_bounds(Some(dock), world.resource::<Config>())
+            .viewport(Some(dock), world.resource::<Config>())
             .height()
     };
     assert_eq!(viewport_height, expected_height);

@@ -101,7 +101,7 @@ pub(crate) fn refresh_default_retries(
                     .find(|(candidate, _)| candidate.id() == display.id())?;
                 Some((
                     display.id(),
-                    projected.actual_display_bounds(dock, &config),
+                    projected.viewport(dock, &config),
                     spaces.to_vec(),
                 ))
             })

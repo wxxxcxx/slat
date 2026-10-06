@@ -320,6 +320,12 @@ mod tests {
                     width: 1024,
                     height: 768,
                 },
+                screen_area: Frame {
+                    x: 0,
+                    y: 0,
+                    width: 1024,
+                    height: 768,
+                },
                 active: true,
                 workspaces: Arc::new(vec![WorkspaceSet {
                     space_id: 10,

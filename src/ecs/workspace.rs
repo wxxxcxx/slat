@@ -1101,7 +1101,7 @@ fn reconcile_workspace_refresh(
         let Ok((display, dock)) = displays.get(child.parent()) else {
             continue;
         };
-        let viewport = display.actual_display_bounds(dock, &config);
+        let viewport = display.viewport(dock, &config);
 
         let Ok(mut in_workspace) =
             window_manager

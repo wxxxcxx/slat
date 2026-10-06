@@ -173,7 +173,7 @@ pub(crate) fn reveal_focused_window(
     let Ok((display, dock)) = displays.get(child_of.parent()) else {
         return Err(crate::errors::Error::rejected("display_not_found"));
     };
-    let viewport = display.actual_display_bounds(dock, &config);
+    let viewport = display.viewport(dock, &config);
     if crate::ecs::window_frame::checked_frame_size(viewport).is_none() {
         return Ok(());
     }
@@ -314,7 +314,7 @@ fn scroll_strip(
         return;
     }
 
-    let viewport = active_display.actual_bounds(&config);
+    let viewport = active_display.viewport(&config);
     let viewport_width = f64::from(viewport.width());
     let direction_modifier = match config.swipe_gesture_direction() {
         SwipeGestureDirection::Natural => -1.0,
@@ -400,7 +400,7 @@ pub(super) fn swiping_timeout(
     const FINGER_LIFT_THRESHOLD: Duration = Duration::from_millis(50);
     const MIN_VELOCITY_PX: f64 = 5.0;
     let dt = time.delta_secs_f64();
-    let viewport_width = f64::from(active_display.bounds().width());
+    let viewport_width = f64::from(active_display.screen_area().width());
 
     for (entity, mut scroll) in strips {
         if time.elapsed().abs_diff(scroll.last_event) > FINGER_LIFT_THRESHOLD {

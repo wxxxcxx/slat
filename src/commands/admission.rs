@@ -453,7 +453,7 @@ fn validate_layer_target(
             &windows,
             &manager,
             active.active_strip().id(),
-            active.bounds(),
+            active.screen_area(),
         );
         focus
             .last_matching(active.active_strip().id(), |entity| {
@@ -743,7 +743,7 @@ impl Admission<'_, '_> {
             .get(entity)
             .map_err(|_| Rejection::DisplayNotFound)?;
         let viewport = display
-            .checked_actual_display_bounds(dock, &self.config)
+            .checked_viewport(dock, &self.config)
             .ok_or(Rejection::InvalidDisplayFrame)?;
         Ok((entity, viewport))
     }
@@ -828,7 +828,7 @@ impl Admission<'_, '_> {
             return Err(Rejection::DisplayGeometryStale);
         }
         let viewport = display
-            .checked_actual_display_bounds(dock, &self.config)
+            .checked_viewport(dock, &self.config)
             .ok_or(Rejection::InvalidDisplayFrame)?;
         Ok(SpaceView {
             strip,
