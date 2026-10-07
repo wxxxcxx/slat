@@ -297,6 +297,7 @@ objects stay on their owning threads.
 | `src/ecs/scroll.rs` | Input handling for trackpad swipe gestures, inertia, and snapping. |
 | `src/ecs/focus.rs` | Focus management logic, including focus-follows-mouse and mouse-follows-focus. |
 | `src/ecs/state.rs` | Read models over retained state: the public query projection built from the live world. |
+| `src/ecs/display_attribution.rs` | The one pure geometric rule attributing a window frame to a display: largest screen-area overlap, smallest id on a tie, plus the sliver predicate. |
 | `src/manager/` | OS-agnostic traits (`WindowApi`, `ProcessApi`) and their macOS implementations (`WindowOS`). |
 | `src/platform/` | Low-level macOS FFI, event loop integration, and workspace/input hooks. |
 | `src/config/` | Configuration parsing, validation, and hot-reloading logic. |

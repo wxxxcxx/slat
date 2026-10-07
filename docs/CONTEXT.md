@@ -346,3 +346,22 @@ _Avoid_: Fallback, correction, fixup
 The most recent try at realizing a window's Declared Space, and how it ended: submitted and awaiting the membership audit, confirmed, timed out, retired with its member, or refused with the caller's reason. It is diagnostic only — no layout, effect, or admission decision reads it.
 
 _Avoid_: Move request, pending move
+
+## Screen Attribution
+
+The display a window's frame is on by geometry: the display whose screen area
+overlaps the observed frame by the largest positive area, with ties going to the
+smallest display id. It is decided from the observed frame alone, so a
+cross-display or off-screen window attributes independently of which layout
+strip holds it.
+
+_Avoid_: Membership display, layout display
+
+## Membership Display
+
+The display of the Space whose layout strip holds a window. It answers where the
+window's position belongs, not where its frame currently is: a window dragged
+onto another display keeps its membership display until its layout membership
+changes.
+
+_Avoid_: Screen attribution, geometric display

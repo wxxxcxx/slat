@@ -488,6 +488,8 @@ fn valid_path(resource: Resource, source: Source, path: &str) -> bool {
                 | "state.floating"
                 | "state.visible"
                 | "state.available"
+                | "state.display_id"
+                | "state.on_screen"
                 | "state.motion"
                 | "state.migration"
                 | "state.blockers"

@@ -5,7 +5,9 @@ use crate::ecs::state::QueryStateParams;
 use crate::tests::{
     TEST_DISPLAY_HEIGHT, TEST_DISPLAY_ID, TEST_DISPLAY_WIDTH, TEST_WORKSPACE_ID, TestHarness,
 };
+use spool_shared_types::inspection::{ReadRequest, Report, Resource, Source};
 use spool_shared_types::state::StateQueryKind;
+use spool_shared_types::state::WindowState as SpoolWindowState;
 
 const FLOAT_SPACE: u64 = TEST_WORKSPACE_ID + 1;
 
@@ -554,4 +556,207 @@ fn extract_query_state(
     params: QueryStateParams,
 ) -> crate::errors::Result<crate::ecs::state::SpoolQueryState> {
     params.extract()
+}
+
+fn set_observed_frame(
+    harness: &mut TestHarness,
+    window_id: crate::platform::WinID,
+    frame: bevy::math::IRect,
+) {
+    let entity = crate::tests::find_window_entity(window_id, harness.world());
+    harness
+        .world()
+        .entity_mut(entity)
+        .insert(crate::ecs::ObservedWindowFrame(frame));
+}
+
+fn query_window_state(harness: &mut TestHarness, window_id: i32) -> SpoolWindowState {
+    let state = harness
+        .world()
+        .run_system_once(extract_query_state)
+        .unwrap()
+        .unwrap();
+    state
+        .spaces
+        .iter()
+        .flat_map(|space| space.windows.iter())
+        .find(|window| window.window_id == window_id)
+        .cloned()
+        .expect("the window appears in the query state")
+}
+
+fn window_detail(harness: &mut TestHarness, window_id: u64, show: &[&str]) -> Report {
+    let mut request = ReadRequest::detail(Resource::Window, Source::Spool, Some(window_id));
+    request.show = show.iter().map(|path| (*path).to_string()).collect();
+    harness
+        .world()
+        .run_system_once_with(crate::inspection::spool::collect, request)
+        .unwrap()
+}
+
+/// The geometric leaf and the on-screen gate come from one maximum-overlap
+/// computation, and they sit next to the membership leaf in the same row.
+#[test]
+fn cross_display_window_reports_geometric_and_membership_attribution_side_by_side() {
+    use crate::tests::{EXT_DISPLAY_ID, EXT_WORKSPACE_ID};
+
+    let mut harness = TestHarness::new().with_window(1, |_| {}).with_display(
+        EXT_DISPLAY_ID,
+        bevy::math::IRect::new(1024, 0, 2944, 1200),
+        vec![EXT_WORKSPACE_ID],
+    );
+    harness.pump_frames(10);
+
+    // The window is a member of the first display's Space, but its observed
+    // frame sits entirely on the extended display.
+    set_observed_frame(
+        &mut harness,
+        1,
+        bevy::math::IRect::new(1500, 100, 2000, 500),
+    );
+
+    let state = query_window_state(&mut harness, 1);
+    assert_eq!(state.display_id, Some(EXT_DISPLAY_ID));
+    assert!(state.visible);
+
+    let report = window_detail(
+        &mut harness,
+        1,
+        &["state.display_id", "state.on_screen", "layout"],
+    );
+    assert_eq!(report.data["state"]["display_id"], EXT_DISPLAY_ID);
+    assert_eq!(report.data["state"]["on_screen"], true);
+    assert_eq!(report.data["layout"]["display_id"], TEST_DISPLAY_ID);
+}
+
+/// Equal overlap areas resolve to the smallest display id, and the two Boolean
+/// surfaces follow the winner's width.
+#[test]
+fn equal_area_overlap_tie_resolves_to_the_smallest_id_on_both_surfaces() {
+    use crate::tests::{EXT_DISPLAY_ID, EXT_WORKSPACE_ID};
+
+    let mut harness = TestHarness::new()
+        .with_window(1, |_| {})
+        .with_display(
+            TEST_DISPLAY_ID,
+            bevy::math::IRect::new(1000, 0, 2000, 300),
+            vec![TEST_WORKSPACE_ID],
+        )
+        .with_display(
+            EXT_DISPLAY_ID,
+            bevy::math::IRect::new(0, 0, 1000, 100),
+            vec![EXT_WORKSPACE_ID],
+        );
+    harness.pump_frames(10);
+
+    // Positive control: the gate is open, and a member window well inside the
+    // first display is on screen.
+    set_observed_frame(&mut harness, 1, bevy::math::IRect::new(1200, 0, 1500, 200));
+    assert_eq!(
+        query_window_state(&mut harness, 1).display_id,
+        Some(TEST_DISPLAY_ID)
+    );
+    assert!(query_window_state(&mut harness, 1).visible);
+    assert_eq!(
+        window_detail(&mut harness, 1, &["state.on_screen"]).data["state"]["on_screen"],
+        true
+    );
+
+    // Tie: both screens overlap 1500 points, widths 5 and 15. The smallest id
+    // wins, so the winning width is exactly the sliver and neither surface
+    // reports the window on screen.
+    set_observed_frame(&mut harness, 1, bevy::math::IRect::new(985, 0, 1005, 400));
+    let state = query_window_state(&mut harness, 1);
+    assert_eq!(state.display_id, Some(TEST_DISPLAY_ID));
+    assert!(!state.visible);
+    let report = window_detail(&mut harness, 1, &["state.display_id", "state.on_screen"]);
+    assert_eq!(report.data["state"]["display_id"], TEST_DISPLAY_ID);
+    assert_eq!(report.data["state"]["on_screen"], false);
+}
+
+/// A window wholly off every display has no geometric attribution at all,
+/// while its membership row is untouched.
+#[test]
+fn an_off_screen_window_reports_no_geometric_display_on_either_surface() {
+    let mut harness = TestHarness::new().with_window(1, |_| {});
+    harness.pump_frames(10);
+    set_observed_frame(
+        &mut harness,
+        1,
+        bevy::math::IRect::new(5000, 5000, 5100, 5100),
+    );
+
+    let state = query_window_state(&mut harness, 1);
+    assert_eq!(state.display_id, None);
+    assert!(!state.visible);
+
+    let report = window_detail(&mut harness, 1, &["state.display_id", "state.on_screen"]);
+    assert!(report.data["state"]["display_id"].is_null());
+    assert_eq!(report.data["state"]["on_screen"], false);
+}
+
+/// A window sitting entirely inside the menu-bar band is still on its display:
+/// attribution compares against the full screen area, not the usable viewport.
+#[test]
+fn a_window_inside_the_menu_bar_band_attributes_to_its_display_on_both_surfaces() {
+    use crate::tests::TEST_MENUBAR_HEIGHT;
+
+    let mut harness = TestHarness::new().with_window(1, |_| {});
+    harness.pump_frames(10);
+    let band = bevy::math::IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_MENUBAR_HEIGHT - 1);
+    set_observed_frame(&mut harness, 1, band);
+
+    let state = query_window_state(&mut harness, 1);
+    assert_eq!(state.display_id, Some(TEST_DISPLAY_ID));
+    assert!(state.visible);
+
+    let report = window_detail(&mut harness, 1, &["state.display_id", "state.on_screen"]);
+    assert_eq!(report.data["state"]["display_id"], TEST_DISPLAY_ID);
+    assert_eq!(report.data["state"]["on_screen"], true);
+}
+
+/// Exactly a sliver of overlap is not more than a sliver: both Boolean
+/// surfaces report the window off screen while the id is still reported.
+#[test]
+fn exactly_a_sliver_of_overlap_is_not_on_screen_on_either_surface() {
+    let mut harness = TestHarness::new().with_window(1, |_| {});
+    harness.pump_frames(10);
+    // Overlap with the default display is exactly the sliver width (5).
+    set_observed_frame(&mut harness, 1, bevy::math::IRect::new(-100, 0, 5, 100));
+
+    let state = query_window_state(&mut harness, 1);
+    assert_eq!(state.display_id, Some(TEST_DISPLAY_ID));
+    assert!(!state.visible);
+
+    let report = window_detail(&mut harness, 1, &["state.display_id", "state.on_screen"]);
+    assert_eq!(report.data["state"]["display_id"], TEST_DISPLAY_ID);
+    assert_eq!(report.data["state"]["on_screen"], false);
+}
+
+/// Without an observed frame the geometric leaf is `not_recorded` on both
+/// surfaces, and the inspection report names the missing leaf.
+#[test]
+fn a_window_without_an_observed_frame_reports_not_recorded_geometry() {
+    let mut harness = TestHarness::new().with_window(1, |_| {});
+    harness.pump_frames(10);
+    let entity = crate::tests::find_window_entity(1, harness.world());
+    harness
+        .world()
+        .entity_mut(entity)
+        .remove::<crate::ecs::ObservedWindowFrame>();
+
+    let state = query_window_state(&mut harness, 1);
+    assert_eq!(state.display_id, None);
+    assert!(!state.visible);
+
+    let report = window_detail(&mut harness, 1, &["state.display_id", "state.on_screen"]);
+    assert_eq!(report.data["state"]["display_id"]["status"], "not_recorded");
+    assert_eq!(report.data["state"]["on_screen"]["status"], "not_recorded");
+    assert!(report.issues.iter().any(|issue| {
+        issue.code == "not_recorded"
+            && issue
+                .target
+                .as_deref()
+                .is_some_and(|target| target.ends_with("state.display_id"))
+    }));
 }

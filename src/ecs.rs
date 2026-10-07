@@ -65,6 +65,7 @@ pub(crate) mod alignment;
 pub(crate) mod defaults;
 pub(crate) mod diff;
 pub mod display;
+pub(crate) mod display_attribution;
 pub(crate) mod exit_restore;
 pub mod focus;
 pub(crate) mod handover;

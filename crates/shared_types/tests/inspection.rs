@@ -86,6 +86,23 @@ fn focus_diagnostics_are_selectable_only_from_the_source_that_builds_them() {
 }
 
 #[test]
+fn window_state_geometry_leaves_are_selectable_only_from_the_spool_source() {
+    // `state.display_id` and `state.on_screen` are retained-state projections:
+    // the Spool source builds them, and the native source must keep refusing
+    // the selection rather than answering an empty object.
+    for leaf in ["state.display_id", "state.on_screen"] {
+        assert!(
+            Selection::new(Resource::Window, Source::Spool, &[leaf.into()]).is_ok(),
+            "the Spool source must select {leaf}"
+        );
+        assert!(
+            Selection::new(Resource::Window, Source::Native, &[leaf.into()]).is_err(),
+            "the native source must refuse {leaf}"
+        );
+    }
+}
+
+#[test]
 fn inspection_envelope_survives_binary_transport_and_partial_status() {
     use spool_shared_types::inspection::{ReadRequest, Report, Status};
     let request = ReadRequest::detail(Resource::Window, Source::Native, Some(42));

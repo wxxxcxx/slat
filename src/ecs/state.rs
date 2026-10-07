@@ -5,10 +5,9 @@ use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::query::Has;
 use bevy::ecs::system::{Query, Res, SystemParam};
-use bevy::math::IRect;
-use objc2_core_graphics::CGDirectDisplayID;
 
 use crate::config::Config;
+use crate::ecs::display_attribution::{best_overlapping_display, shows_more_than_sliver};
 use crate::ecs::layout::{Column, LayoutStrip, StackItem};
 use crate::ecs::native_space::{NativeSpace, SpaceControl, VisibleNativeSpaceMarker};
 use crate::ecs::params::Windows;
@@ -23,26 +22,6 @@ pub use spool_shared_types::state::{
     QueryState as SpoolQueryState, SpaceCapabilities, SpaceState as SpoolSpaceState, StateEvent,
     StateQueryKind, WindowState as SpoolWindowState,
 };
-
-/// Resolves which display a window frame is on and whether more than a sliver of
-/// it is showing there. Returns `None` when the frame misses every display.
-fn window_visibility(
-    frame: IRect,
-    displays: &Query<(&Display, Entity, Has<ActiveDisplayMarker>)>,
-    sliver_width: i32,
-) -> Option<(CGDirectDisplayID, bool)> {
-    displays
-        .iter()
-        // Pick the display showing the largest slice of the window.
-        .map(|(display, _, _)| {
-            let overlap = frame.intersect(display.screen_area());
-            let (width, height) = (overlap.width().max(0), overlap.height().max(0));
-            (display.id(), width, height)
-        })
-        .filter(|(_, width, height)| *width > 0 && *height > 0)
-        .max_by_key(|(_, width, height)| i64::from(*width) * i64::from(*height))
-        .map(|(display_id, width, height)| (display_id, width > sliver_width && height > 0))
-}
 
 /// The world access [`QueryStateParams::extract`] needs, bundled so callers (the
 /// socket query handler, the embedded Lua runtime) take one parameter instead
@@ -318,7 +297,17 @@ impl QueryStateParams<'_, '_> {
         // known frame says.
         let hidden = !state.is_visible();
         let visibility = frame
-            .and_then(|frame| window_visibility(frame, &self.displays, sliver_width))
+            .and_then(|frame| {
+                best_overlapping_display(
+                    frame,
+                    self.displays
+                        .iter()
+                        .map(|(display, _, _)| (display.id(), display.screen_area())),
+                )
+            })
+            .map(|(display_id, overlap)| {
+                (display_id, shows_more_than_sliver(overlap, sliver_width))
+            })
             .map(|(display, visible)| (display, space_visible && visible && !hidden));
 
         Some(SpoolWindowState {

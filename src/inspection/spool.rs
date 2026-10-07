@@ -1,6 +1,7 @@
 //! Projection of retained ECS state. This module must never fetch native data.
 
 use crate::config::Config;
+use crate::ecs::display_attribution::{best_overlapping_display, shows_more_than_sliver};
 use crate::ecs::layout::{Column, LayoutStrip};
 use crate::ecs::native_space::{NativeMoveOwner, NativeSpace, VisibleNativeSpaceMarker};
 use crate::ecs::reconcile::WindowUnavailable;
@@ -123,6 +124,13 @@ impl Budget {
 
 impl Projection<'_, '_> {
     fn window_rows(&self, budget: &Budget) -> Vec<Value> {
+        // The attribution candidates once: one `screen_area` per display, the
+        // rectangle kind the attribution contract requires.
+        let screen_areas = self
+            .displays
+            .iter()
+            .map(|(_, display, _, _)| (display.id(), display.screen_area()))
+            .collect::<Vec<_>>();
         self.windows.iter().take_while(|_| budget.admit()).map(|(entity, window, parent, floating, focused, hidden, unavailable, parked, previous, attempt, declared)| {
             let app = self.apps.get(parent.parent()).ok().map(|(_, app)| app);
             let geometry = self.geometry.get(entity).ok();
@@ -133,16 +141,21 @@ impl Projection<'_, '_> {
             let display_id = space_id.and_then(|space| self.strips.iter().find(|(strip, _, _, _, _)| strip.id() == space))
                 .and_then(|(_, parent, _, _, _)| self.displays.get(parent.parent()).ok()).map(|(_, display, _, _)| display.id());
             let space_visible = space_id.and_then(|id| self.strips.iter().find(|(strip, _, _, _, _)| strip.id() == id).map(|row| row.3));
+            // Geometric attribution from the observed frame alone: the same
+            // computation backs both the numeric leaf and the on-screen gate.
+            let attribution = observed
+                .and_then(|frame| best_overlapping_display(frame, screen_areas.iter().copied()));
+            let state_display_id = match observed {
+                None => unknown(),
+                Some(_) => attribution.map_or(Value::Null, |(display_id, _)| json!(display_id)),
+            };
             let on_screen = if hidden.is_some() || parked || unavailable { Some(false) } else {
-                observed.and_then(|frame| {
-                    let max_overlap = self.displays.iter().map(|(_, display, _, _)| frame.intersect(display.screen_area()))
-                        .filter(|rect| rect.width() > 0 && rect.height() > 0)
-                        .max_by_key(|rect| i64::from(rect.width()) * i64::from(rect.height()));
-                    match (space_visible, max_overlap) {
-                        (Some(false), _) | (_, None) => Some(false),
-                        (Some(true), Some(overlap)) => Some(overlap.width() > self.config.sliver_width()),
-                        (None, _) => None,
+                observed.and_then(|_| match (space_visible, attribution) {
+                    (Some(false), _) | (_, None) => Some(false),
+                    (Some(true), Some((_, overlap))) => {
+                        Some(shows_more_than_sliver(overlap, self.config.sliver_width()))
                     }
+                    (None, _) => None,
                 })
             };
             json!({
@@ -151,7 +164,7 @@ impl Projection<'_, '_> {
                 "layout":{"space_id":recorded(space_id),"column":column,"display_id":recorded(display_id),"previous_column":previous.map(|previous| previous.index+1)},
                 "alignment":{"records":self.alignments.records(entity).map(alignment_record).collect::<Vec<_>>()},
                 "membership":{"declared":recorded(declared.map(|declared| declared.target)),"observed":recorded(declared.map(|declared| declared.observed)),"repairs":recorded(declared.map(|declared| declared.repairs.iter().map(|repair| json!({"from":repair.from,"to":repair.to,"reason":repair.reason})).collect::<Vec<_>>())),"attempt":recorded(attempt.map(|attempt| json!({"target_space_id":attempt.target_space_id,"result":attempt.result.name(),"code":attempt.result.code()})))},
-                "state":{"available":!unavailable,"floating":floating,"focused":focused,"visible":hidden.is_none()&&!parked,"minimized":matches!(hidden,Some(WindowVisibility::Minimized)),"on_screen":recorded(on_screen),"motion":geometry.is_some_and(|row|row.3),"migration":geometry.is_some_and(|row|row.4||row.5),"blockers":{"unavailable":unavailable,"native_move":geometry.is_some_and(|row|row.4),"space_reassignment":geometry.is_some_and(|row|row.5),"parked":parked,"commit_suspended":geometry.is_some_and(|row|row.6)}}
+                "state":{"available":!unavailable,"floating":floating,"focused":focused,"visible":hidden.is_none()&&!parked,"minimized":matches!(hidden,Some(WindowVisibility::Minimized)),"display_id":state_display_id,"on_screen":recorded(on_screen),"motion":geometry.is_some_and(|row|row.3),"migration":geometry.is_some_and(|row|row.4||row.5),"blockers":{"unavailable":unavailable,"native_move":geometry.is_some_and(|row|row.4),"space_reassignment":geometry.is_some_and(|row|row.5),"parked":parked,"commit_suspended":geometry.is_some_and(|row|row.6)}}
             })
         }).collect()
     }

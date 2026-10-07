@@ -6,8 +6,6 @@
 //! focus and z-order remain owned by macOS and are never changed during exit
 //! restoration.
 
-use std::cmp::Reverse;
-
 use bevy::app::AppExit;
 use bevy::ecs::component::Component;
 use bevy::ecs::hierarchy::ChildOf;
@@ -20,6 +18,7 @@ use objc2_core_graphics::CGDirectDisplayID;
 use tracing::{debug, info, warn};
 
 use super::DockPosition;
+use super::display_attribution::best_overlapping_display;
 use super::layout::clamp_origin_to_viewport;
 use super::native_space::{NativeSpace, SpaceKind};
 use crate::config::Config;
@@ -71,21 +70,21 @@ fn nearest_viewport(
     frame: IRect,
     viewports: &[(CGDirectDisplayID, IRect)],
 ) -> Option<(CGDirectDisplayID, IRect)> {
-    viewports.iter().copied().min_by_key(|(id, viewport)| {
-        let overlap = frame.intersect(*viewport);
-        let area = i64::from(overlap.width().max(0)) * i64::from(overlap.height().max(0));
-        let dx = (i64::from(viewport.min.x) - i64::from(frame.max.x))
-            .max(i64::from(frame.min.x) - i64::from(viewport.max.x))
-            .max(0);
-        let dy = (i64::from(viewport.min.y) - i64::from(frame.max.y))
-            .max(i64::from(frame.min.y) - i64::from(viewport.max.y))
-            .max(0);
-        (
-            Reverse(area),
-            i128::from(dx).pow(2) + i128::from(dy).pow(2),
-            *id,
-        )
-    })
+    match best_overlapping_display(frame, viewports.iter().copied()) {
+        // Look the winner's viewport back up: the shared primitive returns the
+        // intersection, and `fit_frame` must be given the whole viewport.
+        Some((id, _)) => viewports.iter().find(|(vid, _)| *vid == id).copied(),
+        // No overlap at all: the nearest viewport by squared gap, then id.
+        None => viewports.iter().copied().min_by_key(|(id, viewport)| {
+            let dx = (i64::from(viewport.min.x) - i64::from(frame.max.x))
+                .max(i64::from(frame.min.x) - i64::from(viewport.max.x))
+                .max(0);
+            let dy = (i64::from(viewport.min.y) - i64::from(frame.max.y))
+                .max(i64::from(frame.min.y) - i64::from(viewport.max.y))
+                .max(0);
+            (i128::from(dx).pow(2) + i128::from(dy).pow(2), *id)
+        }),
+    }
 }
 
 fn fit_frame(frame: IRect, viewport: IRect) -> IRect {
@@ -386,5 +385,17 @@ mod tests {
             Some(right)
         );
         assert_eq!(nearest_viewport(IRect::new(0, 0, 100, 100), &[]), None);
+    }
+
+    /// The winner of an overlap tie is the smallest id, and the answer is that
+    /// display's whole viewport, not the intersection `fit_frame` would clamp.
+    #[test]
+    fn exit_display_selection_returns_the_winning_viewport_on_an_overlap_tie() {
+        let wide = (1, IRect::new(0, 0, 20, 5));
+        let narrow = (2, IRect::new(0, 0, 5, 20));
+        let frame = IRect::new(0, 0, 10, 10);
+        // Both intersections have area 50; the smaller id wins.
+        assert_eq!(nearest_viewport(frame, &[wide, narrow]), Some(wide));
+        assert_eq!(nearest_viewport(frame, &[narrow, wide]), Some(wide));
     }
 }

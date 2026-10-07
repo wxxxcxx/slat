@@ -158,13 +158,16 @@ pub struct WindowState {
     pub title: String,
     pub focused: bool,
     pub floating: bool,
-    /// Display the window is (mostly) on, when it overlaps one at all.
+    /// The display whose screen area overlaps the window's frame by the most
+    /// area, when it overlaps one at all. This is screen attribution — pure
+    /// geometry — and is not the window's layout membership, which is a
+    /// separate authority.
     pub display_id: Option<u32>,
     /// Frame in global display coordinates, when known.
     pub frame: Option<Frame>,
     /// Whether the window is meaningfully on screen right now: not minimized or
-    /// hidden, and showing more than the sliver Spool leaves poking out for
-    /// off-screen windows.
+    /// hidden, its native Space observed visible, and its frame showing more
+    /// than the sliver Spool leaves poking out for off-screen windows.
     pub visible: bool,
 }
 

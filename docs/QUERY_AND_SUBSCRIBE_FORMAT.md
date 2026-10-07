@@ -96,6 +96,10 @@ not require SIP to be disabled.
 A window contains `window_id`, `bundle_id`, `app_name`, `title`, `focused`,
 `floating`, `display_id`, `frame`, and `visible`.
 
+`display_id` is screen attribution: the display whose screen area most overlaps
+the window's observed frame. It is pure geometry, not layout membership; the
+Space that holds the window reports the membership display.
+
 `frame` contains only successfully observed native geometry. If readback is
 unavailable it is `null`, never an animation target or layout estimate, and
 `visible` is false. Visibility additionally requires the window's native Space
