@@ -3,7 +3,7 @@
 Id: 16
 Type: task
 Label: wayfinder:task
-Status: open
+Status: resolved
 Assignee: none
 Parent: [同一数据的多条读取路径](../map.md)
 Blocked by: none
@@ -31,3 +31,11 @@ Blocked by: none
 
 `cargo fmt --all --check`；两套 clippy `-D warnings`；`cargo test -p spool`。
 新增测试（或沿用）：四处映射对同一组 NSScreen 返回相同结果。
+
+## 处置（2026-10-08，轻量版雕琢流程）
+
+抽唯一 `src/util.rs::screen_display_id(&NSScreen) -> Option<u32>`（读 `NSScreenNumber` 转 `u32`）；`read_screen_property`、`bar/appkit.rs::screens_by_id`、`overlay.rs::screen_frames`、`platform/inspection/topology.rs` 四处改调它，各自过滤/去重/截断策略保留。`util.rs` 无 ECS 依赖，满足 inspection 平台边界。`examples/overlay_render_probe` 补 `mod util` 桩以保持编译。
+
+## 验收（2026-10-08）
+
+结构锁测试 `src/tests/screen_id_mapping.rs`：`NSScreenNumber` 键在生产代码只出现在 `util.rs`，四个调用点各含一次 `screen_display_id(&screen)`（变异：overlay 改回内联→两测试红）。门禁：fmt；两套 clippy；`cargo test -p spool` **1492 通过 / 0 失败 / 2 忽略**。

@@ -1,10 +1,10 @@
 //! Physical screen and native Space evidence, independent of daemon state.
 use super::plan::Plan;
 use super::{Emitter, Object, Outcome, References, array, dictionary, integer, key};
+use crate::util::screen_display_id;
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSScreen;
 use objc2_core_graphics::{CGDisplayBounds, CGMainDisplayID};
-use objc2_foundation::{NSNumber, NSString, ns_string};
 use serde_json::json;
 use spool_shared_types::inspection::{ReadMode, ReadRequest, Resource, Selection};
 use std::{
@@ -37,12 +37,7 @@ pub(super) fn collect<W: Write>(
                 complete = false;
                 break;
             }
-            let description = screen.deviceDescription();
-            let numbers = unsafe { description.cast_unchecked::<NSString, NSNumber>() };
-            let Some(id) = numbers
-                .objectForKey(ns_string!("NSScreenNumber"))
-                .map(|id| id.as_u32())
-            else {
+            let Some(id) = screen_display_id(&screen) else {
                 complete = false;
                 continue;
             };

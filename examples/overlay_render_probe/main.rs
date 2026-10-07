@@ -16,6 +16,15 @@ mod manager {
     }
 }
 
+mod util {
+    use objc2_app_kit::NSScreen;
+
+    /// The probe draws one fixed offscreen surface, so it never maps screens.
+    pub fn screen_display_id(_: &NSScreen) -> Option<u32> {
+        None
+    }
+}
+
 mod overlay {
     include!("../../src/overlay.rs");
 

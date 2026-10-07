@@ -13,14 +13,14 @@ use objc2_app_kit::{
 use objc2_core_foundation::CGFloat;
 use objc2_core_graphics::CGDirectDisplayID;
 use objc2_foundation::{
-    NSAttributedString, NSDictionary, NSMutableCopying, NSNumber, NSPoint, NSRect, NSSize,
-    NSString, ns_string,
+    NSAttributedString, NSDictionary, NSMutableCopying, NSPoint, NSRect, NSSize, NSString,
 };
 
 use bevy::ecs::entity::Entity;
 
 use crate::manager::{move_owned_window_to_space, owned_window_is_in_space};
 use crate::platform::{WinID, WorkspaceId};
+use crate::util::screen_display_id;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BorderParams {
@@ -632,11 +632,8 @@ fn screen_frames(mtm: MainThreadMarker) -> Vec<ScreenFrame> {
     (&screens)
         .into_iter()
         .filter_map(|screen| {
-            let description = screen.deviceDescription();
-            let numbers = unsafe { description.cast_unchecked::<NSString, NSNumber>() };
-            let id = numbers.objectForKey(ns_string!("NSScreenNumber"))?.as_u32();
             Some(ScreenFrame {
-                id,
+                id: screen_display_id(&screen)?,
                 frame: screen.frame(),
             })
         })

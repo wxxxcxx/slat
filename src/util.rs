@@ -420,6 +420,19 @@ impl MacResult for CGError {
     }
 }
 
+/// The `CGDirectDisplayID` an `NSScreen` publishes under its
+/// `NSScreenNumber` device-description key.
+///
+/// This is the one mapping from an `NSScreen` to the display id used across
+/// the daemon; callers layer their own filtering, ordering and dedup on top.
+pub fn screen_display_id(screen: &NSScreen) -> Option<u32> {
+    let description = screen.deviceDescription();
+    let numbers = unsafe { description.cast_unchecked::<NSString, NSNumber>() };
+    numbers
+        .objectForKey(ns_string!("NSScreenNumber"))
+        .map(|id| id.as_u32())
+}
+
 pub fn read_screen_property<F, R>(
     screens: &Retained<objc2_foundation::NSArray<NSScreen>>,
     display_id: CGDirectDisplayID,
@@ -428,13 +441,9 @@ pub fn read_screen_property<F, R>(
 where
     F: Fn(Retained<NSScreen>) -> R,
 {
-    screens.iter().find_map(|screen| {
-        let dict = screen.deviceDescription();
-        let numbers = unsafe { dict.cast_unchecked::<NSString, NSNumber>() };
-        let id = numbers.objectForKey(ns_string!("NSScreenNumber"));
-        id.is_some_and(|id| id.as_u32() == display_id)
-            .then(|| getter(screen))
-    })
+    screens
+        .iter()
+        .find_map(|screen| (screen_display_id(&screen) == Some(display_id)).then(|| getter(screen)))
 }
 
 #[cfg(test)]

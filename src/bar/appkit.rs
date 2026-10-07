@@ -17,7 +17,6 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{
     NSArray, NSAttributedString, NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString,
-    ns_string,
 };
 use objc2_quartz_core::{
     CABasicAnimation, CALayer, CAMediaTiming, CAMediaTimingFunction, CAShapeLayer,
@@ -27,6 +26,7 @@ use spool_shared_types::commands::Action;
 use tracing::warn;
 
 use crate::events::EventSender;
+use crate::util::screen_display_id;
 
 use super::layout::{ItemKind, Rect};
 use super::model::{BarDisplay, BarSnapshot};
@@ -1199,12 +1199,7 @@ fn bar_collection_behavior() -> NSWindowCollectionBehavior {
 fn screens_by_id(mtm: MainThreadMarker) -> HashMap<u32, Retained<NSScreen>> {
     NSScreen::screens(mtm)
         .iter()
-        .filter_map(|screen| {
-            let description = screen.deviceDescription();
-            let numbers = unsafe { description.cast_unchecked::<NSString, NSNumber>() };
-            let id = numbers.objectForKey(ns_string!("NSScreenNumber"))?.as_u32();
-            Some((id, screen))
-        })
+        .filter_map(|screen| Some((screen_display_id(&screen)?, screen)))
         .collect()
 }
 

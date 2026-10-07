@@ -34,6 +34,7 @@ Status: open
 - **12 已验收通过**（2026-10-08，轻量版雕琢流程）：`Config::default_column_width()` 成默认列宽单一来源；三处空列表回退由硬编码 `0.5` 改调它（非空行为不变）。reviewer-a 通过；workspace 1480+24+9+99+6 全绿。12 结案。
 - **13 已验收通过**（2026-10-08，轻量版雕琢流程）：十六进制颜色解析收敛为唯一 `util::parse_hex_color -> Option<(u8,u8,u8,u8)>`（6/8 位、trim+可选 `#`）；config 边框与 Bar 各自删实现并消费它，回退策略由调用方决定（边框失败→白、Bar→fallback；8 位 Bar 用 alpha、边框取 RGB）。reviewer-a 通过；workspace 1482+24+9+99+6 全绿。13 结案。
 - **14 已验收通过**（2026-10-08，轻量版雕琢流程）：`track` 成为 `MatchedWindowRules` 字段，由 `match_window_rules` 统一产出；`should_force_track_process` 与窗口准入消费同一解析；为保留 `WINDOW_POLICY.md`「明确 bundle」语义，进程级 force-track 仅在决定规则陈述显式 bundle 约束时生效（catch-all 只作用于窗口）。reviewer-a 通过 → 阶段 7 收窄语义扩张 + 补直调测试；workspace 1490+24+9+99+6 全绿。14 结案。
+- **16 已验收通过**（2026-10-08，轻量版雕琢流程）：`NSScreenNumber→u32` 映射收敛为唯一 `util::screen_display_id`；四处（`read_screen_property`/bar appkit/overlay/inspection topology）改调它，各自过滤策略保留；inspection 仍不依赖 ECS。结构锁测试防回退；workspace 1492+24+9+99+6 全绿。16 结案。
 
 ## Open
 
