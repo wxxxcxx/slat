@@ -28,6 +28,7 @@ use crate::position::PositionMode;
 use crate::{
     manager::ProcessApi,
     platform::{Modifiers, macos_major_version},
+    util::parse_hex_color,
 };
 #[cfg(feature = "lua")]
 use crate::{
@@ -366,7 +367,7 @@ impl Config {
             .and_then(|inactive| inactive.dim.as_ref())
             .and_then(|dim| dim.color.as_deref())
             .or(config.options.dim_inactive_color.as_deref())
-            .map_or((0.0, 0.0, 0.0), parse_hex_color)
+            .map_or((0.0, 0.0, 0.0), configured_rgb)
     }
 
     pub fn border_active_window(&self) -> bool {
@@ -390,7 +391,7 @@ impl Config {
             .and_then(|active| active.border.as_ref())
             .and_then(|border| border.color.as_deref())
             .or(config.options.border_color.as_deref())
-            .map_or((1.0, 1.0, 1.0), parse_hex_color)
+            .map_or((1.0, 1.0, 1.0), configured_rgb)
     }
 
     pub fn border_opacity(&self) -> f64 {
@@ -579,19 +580,19 @@ impl Config {
     }
 }
 
-fn parse_hex_color(hex: &str) -> (f64, f64, f64) {
-    let hex = hex.strip_prefix('#').unwrap_or(hex);
-    if hex.len() != 6 || !hex.is_ascii() {
-        return (1.0, 1.0, 1.0);
-    }
-    let r = u8::from_str_radix(&hex[0..2], 16).unwrap_or(255);
-    let g = u8::from_str_radix(&hex[2..4], 16).unwrap_or(255);
-    let b = u8::from_str_radix(&hex[4..6], 16).unwrap_or(255);
-    (
-        f64::from(r) / 255.0,
-        f64::from(g) / 255.0,
-        f64::from(b) / 255.0,
-    )
+/// Resolves a configured color string to the RGB triple the window frame uses.
+///
+/// A malformed string falls back to white, preserving the window-frame
+/// contract. The shared parser reports `None` so this call site owns that
+/// decision; eight-digit colors contribute only their RGB channels here.
+fn configured_rgb(hex: &str) -> (f64, f64, f64) {
+    parse_hex_color(hex).map_or((1.0, 1.0, 1.0), |(r, g, b, _)| {
+        (
+            f64::from(r) / 255.0,
+            f64::from(g) / 255.0,
+            f64::from(b) / 255.0,
+        )
+    })
 }
 
 impl Default for Config {
@@ -1598,18 +1599,45 @@ fn test_grid_ratios() {
 }
 
 #[test]
-fn test_parse_hex_color_valid() {
+fn configured_border_color_reads_rgb_and_rgba_hex() {
+    let rgb: Config = (
+        MainOptions {
+            border_color: Some("#89b4fa".to_string()),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
     assert_eq!(
-        parse_hex_color("#89b4fa"),
+        rgb.border_color(),
         (
             f64::from(0x89) / 255.0,
             f64::from(0xb4) / 255.0,
             f64::from(0xfa) / 255.0
         )
     );
-    assert_eq!(parse_hex_color("#000000"), (0.0, 0.0, 0.0));
-    assert_eq!(parse_hex_color("#FFFFFF"), (1.0, 1.0, 1.0));
-    assert_eq!(parse_hex_color("#FF0000"), (1.0, 0.0, 0.0));
+
+    // An eight-digit value contributes its RGB channels; the frame ignores alpha.
+    let rgba: Config = (
+        MainOptions {
+            border_color: Some("#89b4fa80".to_string()),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+    assert_eq!(rgba.border_color(), rgb.border_color());
+
+    // A malformed value falls back to white, never a per-channel guess.
+    let malformed: Config = (
+        MainOptions {
+            border_color: Some("GG0000".to_string()),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+    assert_eq!(malformed.border_color(), (1.0, 1.0, 1.0));
 }
 
 #[test]
@@ -1626,34 +1654,6 @@ fn grid_rejects_invalid_fields_and_non_finite_ratios() {
         params.grid = Some(grid.to_string());
         assert_eq!(params.grid_ratios(), None, "{grid}");
     }
-}
-
-#[test]
-fn test_parse_hex_color_no_hash() {
-    assert_eq!(
-        parse_hex_color("89b4fa"),
-        (
-            f64::from(0x89) / 255.0,
-            f64::from(0xb4) / 255.0,
-            f64::from(0xfa) / 255.0
-        )
-    );
-    assert_eq!(parse_hex_color("FF0000"), (1.0, 0.0, 0.0));
-}
-
-#[test]
-fn test_parse_hex_color_invalid_length() {
-    // Short strings fall back to white.
-    assert_eq!(parse_hex_color("#FFF"), (1.0, 1.0, 1.0));
-    assert_eq!(parse_hex_color(""), (1.0, 1.0, 1.0));
-    assert_eq!(parse_hex_color("#FF"), (1.0, 1.0, 1.0));
-}
-
-#[test]
-fn test_parse_hex_color_malformed_hex() {
-    // Non-hex digits fall back to 255 per channel.
-    assert_eq!(parse_hex_color("ZZZZZZ"), (1.0, 1.0, 1.0));
-    assert_eq!(parse_hex_color("GG0000"), (1.0, 0.0, 0.0));
 }
 
 #[test]

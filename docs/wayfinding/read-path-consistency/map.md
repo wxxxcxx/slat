@@ -32,6 +32,7 @@ Status: open
 - **10 已验收通过（含 15 并入）**（2026-10-08，雕琢流程，B 路线）：`ActiveWorkspaceMarker` 唯一所有者 = `native_space` reconciler 投影，语义钉死「活动显示器的可见 Space」；**焦点不再写 marker**（删 W2 `triggers.rs`、W3 `focus.rs`、W5 `workspace.rs`），跨显示器点击改走 `ActiveDisplayRecheck` 定向重采（1 帧内跟随，不再 0 帧猜测）；separate Spaces 关的 R1/R2/R3 使 marker/ChildOf/spawn 与处理顺序无关；票 15 的 `active.focused_*` 保持「活动 Space 内焦点」语义（焦点在别的 Space 时 `None`），取值改为 `focused_entity` + 行集合成员测试。双评审 A 通过 / B 有条件通过 → 阶段 7 修 AC-2 fixture 鉴别力（心跳对齐）+ 补 AC-4/AC-5 断言 → re-review 通过。workspace 1472+24+9+99+6 全绿。10 结案；`ActiveDisplayMarker` 两写者（复核 A 项）另立票。
 - **11 已验收通过**（2026-10-08，轻量版雕琢流程）：Space 控制可用性收敛为唯一谓词 `SpaceControl::effective`；`reconcile_native_space_transactions` 两处 follow 门槛改读 `allows(SpaceOperation::Focus)`；inspection Session 行不再发 config-only 布尔，改由 retained `Resource<SpaceControl>`（新系统 `publish_space_control` 每帧发布 effective）报告，capabilities 与快照 `SpaceCapabilities` 同形。reviewer-a 通过、6 组变异实证；workspace 1479+24+9+99+6 全绿。11 结案。
 - **12 已验收通过**（2026-10-08，轻量版雕琢流程）：`Config::default_column_width()` 成默认列宽单一来源；三处空列表回退由硬编码 `0.5` 改调它（非空行为不变）。reviewer-a 通过；workspace 1480+24+9+99+6 全绿。12 结案。
+- **13 已验收通过**（2026-10-08，轻量版雕琢流程）：十六进制颜色解析收敛为唯一 `util::parse_hex_color -> Option<(u8,u8,u8,u8)>`（6/8 位、trim+可选 `#`）；config 边框与 Bar 各自删实现并消费它，回退策略由调用方决定（边框失败→白、Bar→fallback；8 位 Bar 用 alpha、边框取 RGB）。reviewer-a 通过；workspace 1482+24+9+99+6 全绿。13 结案。
 
 ## Open
 

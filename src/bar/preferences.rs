@@ -1,6 +1,7 @@
 use serde::Deserialize;
 
 use super::layout::BarMetrics;
+use crate::util::parse_hex_color;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -185,26 +186,15 @@ impl BarPreferences {
 
     #[must_use]
     pub fn rgba(value: &str, fallback: [f64; 4]) -> [f64; 4] {
-        parse_hex_color(value).unwrap_or(fallback)
+        parse_hex_color(value).map_or(fallback, |(red, green, blue, alpha)| {
+            [
+                f64::from(red) / 255.0,
+                f64::from(green) / 255.0,
+                f64::from(blue) / 255.0,
+                f64::from(alpha) / 255.0,
+            ]
+        })
     }
-}
-
-fn parse_hex_color(value: &str) -> Option<[f64; 4]> {
-    let hex = value.trim().strip_prefix('#').unwrap_or(value.trim());
-    if !matches!(hex.len(), 6 | 8) || !hex.is_ascii() {
-        return None;
-    }
-    let component = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok();
-    Some([
-        f64::from(component(0)?) / 255.0,
-        f64::from(component(2)?) / 255.0,
-        f64::from(component(4)?) / 255.0,
-        if hex.len() == 8 {
-            f64::from(component(6)?) / 255.0
-        } else {
-            1.0
-        },
-    ])
 }
 
 #[cfg(test)]
@@ -253,15 +243,54 @@ mod tests {
 
     #[test]
     fn parses_rgb_and_rgba_colors() {
-        assert_eq!(
-            parse_hex_color("#FF8000"),
-            Some([1.0, 128.0 / 255.0, 0.0, 1.0])
-        );
-        assert_eq!(
-            parse_hex_color("00000080"),
-            Some([0.0, 0.0, 0.0, 128.0 / 255.0])
-        );
+        assert_eq!(parse_hex_color("#FF8000"), Some((0xFF, 0x80, 0x00, 0xFF)));
+        assert_eq!(parse_hex_color("00000080"), Some((0x00, 0x00, 0x00, 0x80)));
         assert_eq!(parse_hex_color("broken"), None);
+    }
+
+    #[test]
+    fn bar_and_window_border_agree_on_shared_hex_colors() {
+        use crate::config::{Config, MainOptions};
+
+        for color in ["#89b4fa", "89b4fa", "  #FF8000  ", "#89b4faff", "#89b4fa80"] {
+            let config: Config = (
+                MainOptions {
+                    border_color: Some(color.to_string()),
+                    ..Default::default()
+                },
+                vec![],
+            )
+                .into();
+            let (red, green, blue) = config.border_color();
+            let bar = BarPreferences::rgba(color, [0.0; 4]);
+            assert!(
+                (bar[0] - red).abs() < f64::EPSILON
+                    && (bar[1] - green).abs() < f64::EPSILON
+                    && (bar[2] - blue).abs() < f64::EPSILON,
+                "{color:?}: bar {bar:?} disagrees with border {:?}",
+                (red, green, blue)
+            );
+        }
+
+        // Invalid input: each call site keeps its own contract. The Bar uses
+        // its fallback; the window border falls back to white.
+        let fallback = [0.25; 4];
+        let bar = BarPreferences::rgba("broken", fallback);
+        assert!(
+            bar.iter()
+                .zip(fallback.iter())
+                .all(|(actual, expected)| (actual - expected).abs() < f64::EPSILON),
+            "the Bar must keep its fallback for invalid input"
+        );
+        let config: Config = (
+            MainOptions {
+                border_color: Some("broken".to_string()),
+                ..Default::default()
+            },
+            vec![],
+        )
+            .into();
+        assert_eq!(config.border_color(), (1.0, 1.0, 1.0));
     }
 
     #[test]

@@ -3,7 +3,7 @@
 Id: 13
 Type: task
 Label: wayfinder:task
-Status: open
+Status: resolved
 Assignee: none
 Parent: [同一数据的多条读取路径](../map.md)
 Blocked by: none
@@ -29,3 +29,16 @@ Blocked by: none
 
 `cargo fmt --all --check`；两套 clippy `-D warnings`；`cargo test -p spool`。
 新增测试：同一字符串在两处解析结果一致（含 6 位、8 位、非法输入）。
+
+## 处置（2026-10-08，轻量版雕琢流程）
+
+唯一解析器 `src/util.rs::parse_hex_color(&str) -> Option<(u8,u8,u8,u8)>`（`trim` + 可选 `#`，6/8 位，非 ASCII/长度/非法→None）；`config.rs` 与 `bar/preferences.rs` 删各自实现并消费它。回退由调用方决定：config 边框失败→白（`configured_rgb` 映射 `None→(1,1,1)`，8 位取 RGB）；Bar 失败→fallback（8 位用 alpha）。旧的「逐通道回退 255」半解析删除。
+
+## 验收（2026-10-08）
+
+reviewer-a 通过：唯一实现（`fn parse_hex_color` 仅 util.rs 一处）、回退契约符合、旧半解析清除、无新 `bar→config` 生产依赖边。门禁：fmt；两套 clippy；`cargo test -p spool` **1482 通过 / 0 失败 / 2 忽略**；`cargo test --workspace` **1482+24+9+99+6 全绿**。
+
+## 遗留（非阻断）
+
+- `configured_rgb` 文档注释以偏概全（也服务 `dim_inactive_color`）。
+- 跨消费者一致性测试在 `#[cfg(test)]` 内 import `crate::config`（仅测试期 bar→config）。

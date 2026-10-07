@@ -63,6 +63,28 @@ pub fn round_px(value: f64) -> i32 {
         .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32
 }
 
+/// Parses a hexadecimal color into RGBA bytes.
+///
+/// Accepts six (`RRGGBB`) or eight (`RRGGBBAA`) hexadecimal digits, with an
+/// optional leading `#` and surrounding whitespace. Anything else, including a
+/// non-hexadecimal digit, returns `None`, so each caller decides its own
+/// fallback instead of a malformed value being silently read as a color.
+#[must_use]
+pub fn parse_hex_color(value: &str) -> Option<(u8, u8, u8, u8)> {
+    let trimmed = value.trim();
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if !matches!(hex.len(), 6 | 8) || !hex.is_ascii() {
+        return None;
+    }
+    let component = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok();
+    Some((
+        component(0)?,
+        component(2)?,
+        component(4)?,
+        if hex.len() == 8 { component(6)? } else { 255 },
+    ))
+}
+
 /// Returns `true` if macOS is currently in Dark Mode.
 pub fn is_dark_mode() -> bool {
     autoreleasepool(|_| {
@@ -501,5 +523,46 @@ mod published_window_tests {
             |a, b| a == b,
         );
         assert!(result.is_err());
+    }
+}
+
+#[cfg(test)]
+mod hex_color_tests {
+    use super::*;
+
+    #[test]
+    fn parses_six_and_eight_digit_colors_with_or_without_a_hash() {
+        assert_eq!(parse_hex_color("#89b4fa"), Some((0x89, 0xb4, 0xfa, 0xff)));
+        assert_eq!(parse_hex_color("89b4fa"), Some((0x89, 0xb4, 0xfa, 0xff)));
+        assert_eq!(parse_hex_color("#000000"), Some((0, 0, 0, 0xff)));
+        assert_eq!(parse_hex_color("#FF800080"), Some((0xff, 0x80, 0x00, 0x80)));
+        assert_eq!(parse_hex_color("00000080"), Some((0, 0, 0, 0x80)));
+    }
+
+    #[test]
+    fn trims_surrounding_whitespace_before_parsing() {
+        assert_eq!(
+            parse_hex_color("  #FF8000  "),
+            Some((0xff, 0x80, 0x00, 0xff))
+        );
+    }
+
+    #[test]
+    fn rejects_any_other_length_or_non_hexadecimal_digit() {
+        for value in ["", "#", "#FFF", "#FF", "FF0000FF00", "ZZZZZZ", "GG0000"] {
+            assert_eq!(parse_hex_color(value), None, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn rejects_non_ascii_input_without_panicking() {
+        for value in [
+            "\u{4e2d}\u{6587}",
+            "#\u{4e2d}\u{6587}",
+            "\u{1f4a1}ab",
+            "a\u{e9}bcd",
+        ] {
+            assert_eq!(parse_hex_color(value), None, "{value:?}");
+        }
     }
 }
