@@ -247,6 +247,16 @@ overview controls. It covers the system menu bar while expanded, so collapsing
 it is how the menu bar is handed back.
 _Avoid_: Status bar, toolbar, taskbar
 
+**Menu-Bar Band**:
+The reserved strip at a display's top that the system menu bar occupies,
+measured as a scalar top inset in logical points. It is composed by one rule
+from the system menubar height, the
+safe-area top (the Notch), and a configured override, and it has one
+authoritative value per display. The layout uses that value exactly; the Bar
+draws it within its own `[18, 64]` envelope, so a band outside the envelope is a
+recorded split between the two representations, not two sources.
+_Avoid_: menu bar height, usable top
+
 **Bar Handle**:
 The small tab at the centre of a display's Bar that collapses and expands it in
 one click, and the only part of the Bar still on screen once the Bar has

@@ -54,6 +54,17 @@ impl QueryStateParams<'_, '_> {
         &self.windows
     }
 
+    /// The authoritative menu-bar band for each display, keyed by display id.
+    ///
+    /// This is the one source the Bar reads; absence means the projection has no
+    /// corresponding ECS display, so the Bar falls back to its own observation.
+    pub(crate) fn menu_band_by_display(&self) -> HashMap<u32, i32> {
+        self.displays
+            .iter()
+            .map(|(display, _, _)| (display.id(), display.menubar_height()))
+            .collect()
+    }
+
     fn space_is_visible(&self, child: &ChildOf, strip: &LayoutStrip) -> bool {
         self.displays
             .get(child.parent())

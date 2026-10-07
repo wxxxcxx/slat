@@ -40,6 +40,7 @@ use crate::util::symlink_target;
 use crate::util::{AXUIWrapper, MacResult, create_array, round_px};
 use app::ApplicationOS;
 pub use app::{Application, ApplicationApi};
+pub use band::{BandObservation, menu_band_points};
 pub use display::{Display, DisplayObservation};
 pub use padding::WindowPadding;
 pub use process::{Process, ProcessApi};
@@ -62,6 +63,7 @@ pub use windows::MockWindowApi;
 
 pub(crate) mod app;
 pub(crate) mod ax_census;
+mod band;
 pub(crate) mod discovery;
 mod display;
 pub(crate) mod inspection;

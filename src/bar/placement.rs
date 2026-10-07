@@ -8,19 +8,32 @@
 
 use super::layout::{BarSurfaceGeometry, Rect};
 use super::preferences::NotchSide;
+use crate::manager::{BandObservation, menu_band_points};
 
-/// The menu-bar band's height for one screen.
+/// The menu-bar band's height for one screen, logical points and unclamped.
 ///
-/// The top inset of the visible frame is the menu bar plus, on a notched
-/// display, the safe area; the larger of the two observations wins.
-pub fn menu_height(screen: Rect, visible: Rect, safe_top: f64, fallback: f64) -> f64 {
-    let inset = screen.y + screen.height - visible.y - visible.height;
-    let observed = inset.max(safe_top);
-    if observed > 0.0 {
-        observed.clamp(18.0, 64.0)
-    } else {
-        fallback.clamp(18.0, 64.0)
+/// An authoritative band is passed straight through: the Bar does not second-
+/// guess the one source. Otherwise the native observations — the Cocoa top
+/// inset and the safe-area top — compose through the same rule the layout uses,
+/// falling back to the status-bar thickness when neither is positive.
+pub fn band_height(
+    authoritative: Option<f64>,
+    screen: Rect,
+    visible: Rect,
+    safe_top: f64,
+    fallback: f64,
+) -> f64 {
+    if let Some(band) = authoritative {
+        return band;
     }
+    let inset = screen.y + screen.height - visible.y - visible.height;
+    menu_band_points(BandObservation {
+        system: None,
+        top_inset: Some(inset),
+        safe_top: Some(safe_top),
+        override_points: None,
+        unobserved_floor: Some(fallback),
+    })
 }
 
 /// The Bar's panel: the full width of its display, the menu-bar height, flush
@@ -601,7 +614,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_height_uses_top_inset_not_bottom_dock_and_handles_hidden_menu() {
+    fn band_height_uses_top_inset_not_bottom_dock_and_handles_hidden_menu() {
         let screen = Rect {
             x: 0.0,
             y: 0.0,
@@ -613,8 +626,27 @@ mod tests {
             height: 976.0,
             ..screen
         };
-        assert!((menu_height(screen, visible, 0.0, 22.0) - 24.0).abs() < f64::EPSILON);
-        assert!((menu_height(screen, screen, 37.0, 22.0) - 37.0).abs() < f64::EPSILON);
-        assert!((menu_height(screen, screen, 0.0, 22.0) - 22.0).abs() < f64::EPSILON);
+        assert!((band_height(None, screen, visible, 0.0, 22.0) - 24.0).abs() < f64::EPSILON);
+        assert!((band_height(None, screen, screen, 37.0, 22.0) - 37.0).abs() < f64::EPSILON);
+        assert!((band_height(None, screen, screen, 0.0, 22.0) - 22.0).abs() < f64::EPSILON);
+    }
+
+    /// An authoritative band bypasses the native observations entirely, and
+    /// `Some(0)` is authoritative: it must not fall back to the floor.
+    #[test]
+    fn an_authoritative_band_bypasses_the_native_observations() {
+        let screen = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        };
+        let visible = Rect {
+            y: 37.0,
+            height: 1043.0,
+            ..screen
+        };
+        assert!((band_height(Some(24.0), screen, visible, 37.0, 22.0) - 24.0).abs() < f64::EPSILON);
+        assert!((band_height(Some(0.0), screen, visible, 37.0, 22.0)).abs() < f64::EPSILON);
     }
 }

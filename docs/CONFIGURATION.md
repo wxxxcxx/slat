@@ -42,7 +42,7 @@ General behavior settings for the window manager.
 | `position_mode` | String | `"visible"` | Where the focused window sits on its display, applied on any observed focus change, and the source of the strip's scroll range. One of `"center"`, `"left"`, `"right"`, `"visible"`, `"packed"`. `center`, `left` and `right` are **Fixed**: the focused window is placed at that screen side even when it is already visible. `visible` moves the strip only when the focused window is not fully on screen. `packed` is the strictest: it uses the core scroll range and nothing more, so the content always covers the viewport and at least one window stays on screen, with no scroll allowance. The other modes add a scroll allowance that lets one window sit flush against a display edge (`center` adds half of it). |
 | `sliver_height` | Float (0.1–1.0) | `1.0` | Vertical ratio of off-screen windows kept visible to prevent macOS from relocating them. |
 | `sliver_width` | Integer (px) | `5` | Horizontal width of off-screen windows kept visible. |
-| `menubar_height` | Integer (px) | *Auto* | Manually override the detected macOS menubar height. |
+| `menubar_height` | Integer (points) | *Auto* | Manually override the detected macOS menubar height. The override joins the display's one authoritative menu-bar band, so it also moves the Bar panel, not just the layout. |
 | `window_resize_cycle` | Boolean | `true` | If disabled, tiled width grow/shrink stops at the largest/smallest preset instead of cycling back. |
 | `floating_window_move_step` | Integer (px) | `20` | Distance a floating window moves for each directional `window move` action. |
 | `floating_window_resize_step` | Integer (px) | `40` | Width or height change applied to a floating window for each grow/shrink action. |

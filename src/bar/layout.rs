@@ -1217,6 +1217,7 @@ pub(super) mod tests {
                 height: 800,
             },
             active: true,
+            band: None,
             spaces: vec![
                 BarSpace {
                     id: 10,

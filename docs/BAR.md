@@ -391,7 +391,14 @@ separate Bar config file or file polling in the renderer.
 | `collapse_inactive_spaces` | `false` | `true` shrinks the Spaces macOS is not showing into a compact deck of up to four icons each. `false` draws every Space's columns, each at the width it needs, so no icon of an inactive Space is traded away for a narrower slot and a window in any of them can be clicked or dragged. |
 
 The Bar is the menu bar band: it is exactly as wide and as tall as the menu bar
-on each display, so the band's own geometry is not configurable. The handle is
+on each display, so the band's own geometry is not configurable. The band's
+height is one authoritative value per display, resolved by the ECS from the
+system menubar reading, the
+safe-area top (the Notch), and the configured override; the Bar reads that value
+by display id and only falls back to its own native observation when the ECS
+has no display for it. `[18, 64]` is the Bar's *drawing* envelope, not the band:
+the layout uses the exact value, and a band outside the envelope is drawn at the
+envelope's edge and logged as a split. The handle is
 the one exception: `bar.handle_height` (4-24pt, default 5) and
 `bar.handle_radius` (0 to the handle's height, default 2.5) are the only Bar
 geometry keys there are — the width stays 64pt, and a notched display's collar

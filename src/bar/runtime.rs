@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use spool_shared_types::commands::Action;
+use tracing::warn;
 
 use super::drag::{BarDrag, DRAG_RELEASE_GRACE, DropTarget};
 use super::layout::{
@@ -682,15 +683,23 @@ pub(crate) struct Prepared {
 
 impl Prepared {
     fn from(geometry: BarScreenGeometry, base: &BarPreferences, display: &BarDisplay) -> Self {
-        let menu_height = placement::menu_height(
+        let band = placement::band_height(
+            display.band.map(f64::from),
             geometry.frame,
             geometry.visible_frame,
             geometry.safe_area_top,
             geometry.menu_bar_thickness,
         );
-        let preferences = base.for_menu_height(menu_height);
-        let panel = placement::panel_rect(geometry.frame, menu_height);
-        let gap = placement::notch_gap(geometry.notch_left, geometry.notch_right, menu_height);
+        // The one place the drawing envelope is applied: the layout band is
+        // exact, the drawn band is clamped, and everything below derives from
+        // the clamped value.
+        let preferences = base.for_menu_height(band);
+        let panel = placement::panel_rect(geometry.frame, preferences.height);
+        let gap = placement::notch_gap(
+            geometry.notch_left,
+            geometry.notch_right,
+            preferences.height,
+        );
         let surface = placement::surface(panel, gap, preferences.notch_side);
         let panel_frame = placement::window_rect(panel, preferences.handle_metrics());
         let metrics = super::layout::display_metrics(display, &preferences, geometry.label_width);
@@ -710,6 +719,10 @@ impl Prepared {
 pub(crate) struct Bar {
     preferences: BarPreferences,
     displays: HashMap<u32, ViewState>,
+    /// The last split signature warned per display: `display.id` → the
+    /// `(band, drawn.to_bits())` pair already logged. Kept across rounds so a
+    /// permanent split is recomputed every second but logged once.
+    band_split: HashMap<u32, (i32, u64)>,
 }
 
 impl Bar {
@@ -732,6 +745,30 @@ impl Bar {
             };
             retained.insert(display.id);
             let prepared = Prepared::from(geometry, &self.preferences, display);
+            // A split is a persistent property of one screen, so it is logged
+            // once per signature, not once per second: the same `(display_id,
+            // band, drawn)` recomputes every round but only the first is sent.
+            let display_id = display.id;
+            match display.band {
+                Some(band) => {
+                    let drawn = prepared.preferences.height;
+                    if (drawn - f64::from(band)).abs() > f64::EPSILON {
+                        let signature = (band, drawn.to_bits());
+                        if self.band_split.get(&display_id) != Some(&signature) {
+                            warn!(
+                                display_id,
+                                band, drawn, "menu-bar band split: layout top vs drawn band"
+                            );
+                            self.band_split.insert(display_id, signature);
+                        }
+                    } else {
+                        self.band_split.remove(&display_id);
+                    }
+                }
+                None => {
+                    self.band_split.remove(&display_id);
+                }
+            }
             let state = self
                 .displays
                 .entry(display.id)
@@ -754,6 +791,7 @@ impl Bar {
             .collect::<Vec<_>>();
         for display_id in gone {
             self.displays.remove(&display_id);
+            self.band_split.remove(&display_id);
             surface.remove_panel(display_id);
         }
         BarOutcome::default()
@@ -877,7 +915,92 @@ mod tests {
     use super::super::layout::BarAlign;
     use super::super::preferences::NotchSide;
     use super::*;
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
+    use tracing_subscriber::prelude::*;
+
+    /// Captures the `message` field of every tracing event, so a test can count
+    /// the warnings the Bar emits without a live subscriber.
+    #[derive(Clone, Default)]
+    struct Messages(Arc<Mutex<Vec<String>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Messages {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct Visitor(String);
+            impl tracing::field::Visit for Visitor {
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    if field.name() == "message" {
+                        self.0 = format!("{value:?}");
+                    }
+                }
+            }
+            let mut visitor = Visitor(String::new());
+            event.record(&mut visitor);
+            self.0.lock().unwrap().push(visitor.0);
+        }
+    }
+
+    fn split_warns(logs: &Messages) -> usize {
+        logs.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|message| message.contains("menu-bar band split"))
+            .count()
+    }
+
+    fn band_display(band: Option<i32>) -> BarDisplay {
+        BarDisplay {
+            band,
+            ..crate::bar::layout::tests::display()
+        }
+    }
+
+    /// Screen 1's native observations: top inset 24, no notch, status bar 22.
+    fn split_geometry() -> BarScreenGeometry {
+        BarScreenGeometry {
+            frame: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 1200.0,
+                height: 800.0,
+            },
+            visible_frame: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 1200.0,
+                height: 776.0,
+            },
+            safe_area_top: 0.0,
+            menu_bar_thickness: 22.0,
+            notch_left: Rect::default(),
+            notch_right: Rect::default(),
+            label_width: 0.0,
+        }
+    }
+
+    /// Native observations that deliberately contradict the authoritative band:
+    /// top inset 37, notch 37, status bar 22.
+    fn contradictory_geometry() -> BarScreenGeometry {
+        BarScreenGeometry {
+            visible_frame: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 1200.0,
+                height: 763.0,
+            },
+            safe_area_top: 37.0,
+            ..split_geometry()
+        }
+    }
 
     fn drag_state() -> (ViewState, (f64, f64)) {
         let display = crate::bar::layout::tests::display();
@@ -2262,6 +2385,197 @@ mod tests {
             bar.animate(Instant::now(), &mut surface).actions,
             vec![Action::FocusWindow { window_id: 22 }],
             "a click after the rebind addresses the surface the window now has"
+        );
+    }
+
+    /// AC-1: the authoritative band decides the drawn panel even when the
+    /// screen's own observations disagree.
+    #[test]
+    fn the_authoritative_band_decides_the_drawn_panel() {
+        let mut bar = Bar::default();
+        let mut surface = RecordingSurface::default();
+        surface.geometries.insert(1, contradictory_geometry());
+        bar.update(
+            snapshot(vec![band_display(Some(24))]),
+            BarPreferences::default(),
+            &mut surface,
+        );
+        let render = presented(&surface, 1);
+        assert!((render.preferences.height - 24.0).abs() < f64::EPSILON);
+        assert!(
+            (render.band.height - 24.0).abs() < f64::EPSILON,
+            "the drawn panel is the authoritative band, not the native inset"
+        );
+    }
+
+    /// AC-2: the fallback composes both observations, and `Some(0)` is
+    /// authoritative — it must not fall back to the status-bar thickness.
+    #[test]
+    fn the_fallback_composes_and_some_zero_is_authoritative() {
+        // ① band=None, inset 24, safe_top 0, thickness 22 → 24.
+        let mut bar = Bar::default();
+        let mut surface = RecordingSurface::default();
+        surface.geometries.insert(1, split_geometry());
+        bar.update(
+            snapshot(vec![band_display(None)]),
+            BarPreferences::default(),
+            &mut surface,
+        );
+        assert!((presented(&surface, 1).preferences.height - 24.0).abs() < f64::EPSILON);
+
+        // ② band=None, inset 0, safe_top 0 → the status-bar floor, 22.
+        let flat = BarScreenGeometry {
+            visible_frame: Rect {
+                y: 0.0,
+                height: 800.0,
+                ..split_geometry().frame
+            },
+            ..split_geometry()
+        };
+        let mut bar = Bar::default();
+        let mut surface = RecordingSurface::default();
+        surface.geometries.insert(1, flat);
+        bar.update(
+            snapshot(vec![band_display(None)]),
+            BarPreferences::default(),
+            &mut surface,
+        );
+        assert!((presented(&surface, 1).preferences.height - 22.0).abs() < f64::EPSILON);
+
+        // ③ band=Some(0): authoritative zero, drawn as the envelope's 18.
+        let mut bar = Bar::default();
+        let mut surface = RecordingSurface::default();
+        surface.geometries.insert(1, split_geometry());
+        let logs = Messages::default();
+        tracing::subscriber::with_default(
+            tracing_subscriber::registry().with(logs.clone()),
+            || {
+                bar.update(
+                    snapshot(vec![band_display(Some(0))]),
+                    BarPreferences::default(),
+                    &mut surface,
+                );
+            },
+        );
+        assert!(
+            (presented(&surface, 1).preferences.height - 18.0).abs() < f64::EPSILON,
+            "Some(0) must not fall back to 22 or 24"
+        );
+        assert_eq!(split_warns(&logs), 1);
+    }
+
+    /// AC-4 (Bar leg): the layout band is exact, but the drawn band is clamped
+    /// to the `[18, 64]` drawing envelope, and each split is warned once.
+    #[test]
+    fn the_drawn_band_is_clamped_to_the_drawing_envelope() {
+        for (band, drawn) in [(12, 18.0), (70, 64.0)] {
+            let mut bar = Bar::default();
+            let mut surface = RecordingSurface::default();
+            surface.geometries.insert(1, split_geometry());
+            let logs = Messages::default();
+            tracing::subscriber::with_default(
+                tracing_subscriber::registry().with(logs.clone()),
+                || {
+                    bar.update(
+                        snapshot(vec![band_display(Some(band))]),
+                        BarPreferences::default(),
+                        &mut surface,
+                    );
+                },
+            );
+            assert!((presented(&surface, 1).preferences.height - drawn).abs() < f64::EPSILON);
+            assert_eq!(
+                split_warns(&logs),
+                1,
+                "band {band} splits from its drawn value"
+            );
+        }
+    }
+
+    /// AC-13: the split warning is idempotent across rounds, and every branch
+    /// that ends a split clears its signature so a later one is re-logged.
+    #[test]
+    fn the_split_warning_is_idempotent_and_clears_its_signature() {
+        let mut bar = Bar::default();
+        let mut surface = RecordingSurface::default();
+        surface.geometries.insert(1, split_geometry());
+        let logs = Messages::default();
+        tracing::subscriber::with_default(
+            tracing_subscriber::registry().with(logs.clone()),
+            || {
+                // ① band 0 → drawn 18: one warning, signature recorded.
+                bar.update(
+                    snapshot(vec![band_display(Some(0))]),
+                    BarPreferences::default(),
+                    &mut surface,
+                );
+                assert_eq!(split_warns(&logs), 1);
+                assert_eq!(bar.band_split.get(&1), Some(&(0, 18.0_f64.to_bits())));
+                // ② the same signature is not re-sent.
+                bar.update(
+                    snapshot(vec![band_display(Some(0))]),
+                    BarPreferences::default(),
+                    &mut surface,
+                );
+                assert_eq!(
+                    split_warns(&logs),
+                    1,
+                    "an unchanged signature is not resent"
+                );
+                // ③ a changed signature is.
+                bar.update(
+                    snapshot(vec![band_display(Some(12))]),
+                    BarPreferences::default(),
+                    &mut surface,
+                );
+                assert_eq!(split_warns(&logs), 2);
+                assert_eq!(bar.band_split.get(&1), Some(&(12, 18.0_f64.to_bits())));
+                // ④ a healed split adds no warning and removes the signature.
+                bar.update(
+                    snapshot(vec![band_display(Some(24))]),
+                    BarPreferences::default(),
+                    &mut surface,
+                );
+                assert_eq!(split_warns(&logs), 2, "a healed split adds no warning");
+                assert!(
+                    !bar.band_split.contains_key(&1),
+                    "the healed signature must be removed"
+                );
+                // ⑤ the split is re-logged after healing.
+                bar.update(
+                    snapshot(vec![band_display(Some(12))]),
+                    BarPreferences::default(),
+                    &mut surface,
+                );
+                assert_eq!(split_warns(&logs), 3, "a healed split is re-logged");
+                // ⑥ a fallback round clears the signature too.
+                bar.update(
+                    snapshot(vec![band_display(None)]),
+                    BarPreferences::default(),
+                    &mut surface,
+                );
+                assert!(
+                    !bar.band_split.contains_key(&1),
+                    "a fallback round clears the signature"
+                );
+                // ⑦ and the split is re-logged after that.
+                bar.update(
+                    snapshot(vec![band_display(Some(12))]),
+                    BarPreferences::default(),
+                    &mut surface,
+                );
+                assert_eq!(split_warns(&logs), 4);
+                // ⑧ a vanished display is cleaned up with its state.
+                bar.update(
+                    snapshot(Vec::new()),
+                    BarPreferences::default(),
+                    &mut surface,
+                );
+                assert!(
+                    !bar.band_split.contains_key(&1),
+                    "a vanished display must not leak its signature"
+                );
+            },
         );
     }
 }

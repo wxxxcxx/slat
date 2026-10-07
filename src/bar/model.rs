@@ -42,6 +42,12 @@ pub struct BarDisplay {
     pub id: u32,
     pub frame: spool_shared_types::state::Frame,
     pub active: bool,
+    /// The authoritative menu-bar band for this display, from the ECS.
+    ///
+    /// `None` means the projection carried no ECS component for this display, so
+    /// the Bar falls back to its own native observation. `Some(0)` is an
+    /// authoritative "no reserved band" and must not fall back.
+    pub band: Option<i32>,
     pub spaces: Vec<BarSpace>,
 }
 
@@ -161,6 +167,7 @@ impl BarSnapshot {
                     id: display.id,
                     frame: display.frame,
                     active: display.active,
+                    band: None,
                     spaces: display_spaces,
                 }
             })

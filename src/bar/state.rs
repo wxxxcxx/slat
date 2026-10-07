@@ -64,7 +64,11 @@ impl BarStateParams<'_, '_> {
                 (floating || fullscreen).then_some(entity)
             })
             .collect::<Vec<_>>();
+        // The authoritative band is a pure-data channel: the ECS owns the value,
+        // the Bar reads it by display id and never re-derives it.
+        let bands = self.state.menu_band_by_display();
         for display in &mut snapshot.displays {
+            display.band = bands.get(&display.id).copied();
             for space in &mut display.spaces {
                 let membership = memberships.listed_in(space.id);
                 if let Some(strip) = strips.get(&space.id) {
@@ -1307,5 +1311,74 @@ mod tests {
             "the selection anchor is the confirmed member B, not the requested A"
         );
         assert_eq!(column.windows.get(column.selected).unwrap().id, 1);
+    }
+
+    /// AC-8: the ECS authoritative band reaches the Bar's snapshot as pure data.
+    #[test]
+    fn the_authoritative_band_reaches_the_snapshot() {
+        let mut harness = TestHarness::new();
+        harness.pump_frames(15);
+        let state = harness.world().run_system_once(snapshot).unwrap();
+        assert_eq!(
+            state.displays[0].band,
+            Some(crate::tests::TEST_MENUBAR_HEIGHT),
+            "the projection carries the ECS band, not the Bar's own observation"
+        );
+    }
+
+    /// AC-6: each display's band is paired with its own ECS value, and two
+    /// displays with different notches answer different bands.
+    #[test]
+    fn each_display_carries_its_own_authoritative_band() {
+        let mut harness = TestHarness::new().with_display(
+            crate::tests::EXT_DISPLAY_ID,
+            bevy::math::IRect::new(
+                crate::tests::TEST_DISPLAY_WIDTH,
+                0,
+                crate::tests::TEST_DISPLAY_WIDTH + crate::tests::EXT_DISPLAY_WIDTH,
+                crate::tests::EXT_DISPLAY_HEIGHT,
+            ),
+            vec![crate::tests::EXT_WORKSPACE_ID],
+        );
+        harness.pump_frames(15);
+        // Distinct notches, so the two displays cannot share a value by accident.
+        {
+            let world = harness.world();
+            let mut displays = world.query::<&mut crate::manager::Display>();
+            for mut display in displays.iter_mut(world) {
+                match display.id() {
+                    crate::tests::TEST_DISPLAY_ID => display.set_notch_height(24),
+                    crate::tests::EXT_DISPLAY_ID => display.set_notch_height(38),
+                    _ => {}
+                }
+            }
+        }
+        let state = harness.world().run_system_once(snapshot).unwrap();
+        assert_eq!(state.displays.len(), 2);
+        let expected = {
+            let world = harness.world();
+            let mut displays = world.query::<&crate::manager::Display>();
+            displays
+                .iter(world)
+                .map(|display| (display.id(), display.menubar_height()))
+                .collect::<HashMap<_, _>>()
+        };
+        for display in &state.displays {
+            assert_eq!(
+                display.band,
+                expected.get(&display.id).copied(),
+                "display {} band must equal its ECS menubar_height()",
+                display.id
+            );
+        }
+        let bands = state
+            .displays
+            .iter()
+            .map(|display| display.band.expect("every display has a band"))
+            .collect::<Vec<_>>();
+        assert_ne!(
+            bands[0], bands[1],
+            "the two displays answer different bands"
+        );
     }
 }

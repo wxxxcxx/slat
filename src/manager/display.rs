@@ -5,12 +5,14 @@ use objc2_core_graphics::CGDirectDisplayID;
 use stdext::function_name;
 use tracing::{Level, instrument};
 
+use super::band::{BandObservation, menu_band_points};
 use super::skylight::{CGDisplayCreateUUIDFromDisplayID, CGDisplayGetDisplayIDFromUUID};
 use crate::{
     config::Config,
     ecs::DockPosition,
     errors::{Error, Result},
     platform::WorkspaceId,
+    util::round_px,
 };
 
 /// Physical presence is independent of whether native Space topology can be
@@ -155,9 +157,13 @@ impl Display {
     }
 
     pub fn menubar_height(&self) -> i32 {
-        self.menubar_height_override
-            .unwrap_or(self.menubar_height)
-            .max(self.notch_height)
+        round_px(menu_band_points(BandObservation {
+            system: Some(f64::from(self.menubar_height)),
+            top_inset: None,
+            safe_top: Some(f64::from(self.notch_height)),
+            override_points: self.menubar_height_override.map(f64::from),
+            unobserved_floor: None,
+        }))
     }
 
     pub fn set_menubar_height_override(&mut self, height: Option<i32>) {
@@ -293,5 +299,51 @@ mod tests {
         let config = config_with_padding_top(u16::MAX);
         assert_eq!(display.checked_viewport(None, &config), None);
         assert_eq!(display.viewport(None, &config), display.safe_area());
+    }
+
+    /// AC-5 (guard): with the top inset unobserved (the default), the composed
+    /// band is bit-for-bit the old `override.unwrap_or(system).max(notch)`.
+    #[test]
+    fn the_composed_band_matches_the_old_rule_bit_for_bit() {
+        for system in [i32::MIN, -40, 0, 17, 18, 64, 65, i32::MAX] {
+            for override_height in [None, Some(0), Some(10), Some(70)] {
+                for notch in [None, Some(0), Some(37), Some(38)] {
+                    let mut display = Display::new(1, IRect::new(0, 0, 1200, 800), system);
+                    display.set_menubar_height_override(override_height);
+                    if let Some(notch) = notch {
+                        display.set_notch_height(notch);
+                    }
+                    let expected = override_height.unwrap_or(system).max(notch.unwrap_or(0));
+                    assert_eq!(
+                        display.menubar_height(),
+                        expected,
+                        "system={system} override={override_height:?} notch={notch:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// AC-3: the Notch is a floor the override cannot press below.
+    #[test]
+    fn the_notch_is_a_floor_the_override_cannot_press_below() {
+        let mut display = Display::new(1, IRect::new(0, 0, 1200, 800), 0);
+        display.set_notch_height(37);
+        display.set_menubar_height_override(Some(10));
+        assert_eq!(display.menubar_height(), 37);
+        display.set_menubar_height_override(Some(50));
+        assert_eq!(display.menubar_height(), 50);
+    }
+
+    /// AC-4 (layout leg): the layout band is exact and unclamped in both
+    /// directions; the `[18, 64]` envelope belongs to the Bar's drawing only.
+    #[test]
+    fn the_layout_band_is_exact_outside_the_drawing_envelope() {
+        let below = Display::new(1, IRect::new(0, 0, 1200, 800), 12);
+        assert_eq!(below.menubar_height(), 12);
+        assert_eq!(below.safe_area().min.y, 12);
+        let above = Display::new(1, IRect::new(0, 0, 1200, 800), 70);
+        assert_eq!(above.menubar_height(), 70);
+        assert_eq!(above.safe_area().min.y, 70);
     }
 }
