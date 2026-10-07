@@ -868,7 +868,10 @@ fn apply_column_sizes(sizes: Vec<(Entity, Size)>, commands: &mut Commands) {
 
 fn tiled_width_ratio(operation: &Operation, current: f64, config: &Config) -> Option<f64> {
     let widths = config.preset_column_widths();
-    let fallback = *widths.first().unwrap_or(&0.5);
+    let fallback = widths
+        .first()
+        .copied()
+        .unwrap_or_else(Config::default_column_width);
     let cycle = config.window_resize_cycle();
     match operation {
         Operation::SetWidth(ratio) if ratio.is_finite() && *ratio > 0.0 => Some(*ratio),

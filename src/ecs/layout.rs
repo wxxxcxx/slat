@@ -293,7 +293,7 @@ fn display_viewport_changed(
             .preset_column_widths()
             .first()
             .copied()
-            .unwrap_or(0.5),
+            .unwrap_or_else(Config::default_column_width),
     );
     for (entity, child, mut strip, mut position, mut strip_offset, previous) in &mut strips {
         let Some((display, dock)) = child.and_then(|child| displays.get(child.parent()).ok())

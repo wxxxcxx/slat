@@ -158,7 +158,13 @@ pub(super) fn execute(
         },
         SpaceLayoutOperation::Balance { .. } => match state.width {
             WidthIntent::InheritConfig => state.configured_width.unwrap_or_else(|| {
-                WidthIntent::ViewportRatio(*config.preset_column_widths().first().unwrap_or(&0.5))
+                WidthIntent::ViewportRatio(
+                    config
+                        .preset_column_widths()
+                        .first()
+                        .copied()
+                        .unwrap_or_else(Config::default_column_width),
+                )
             }),
             explicit => explicit,
         },

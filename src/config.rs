@@ -292,6 +292,15 @@ impl Config {
         self.options().preset_column_widths
     }
 
+    /// The column width ratio used when the configured preset list is empty.
+    ///
+    /// Equal to the first entry of [`default_preset_column_widths`], so an empty
+    /// `preset_column_widths` list resolves to the same width as the default
+    /// configuration.
+    pub fn default_column_width() -> f64 {
+        DEFAULT_COLUMN_WIDTH
+    }
+
     pub fn swipe_gesture_direction(&self) -> SwipeGestureDirection {
         let config = self.inner();
         config
@@ -760,9 +769,25 @@ impl Default for MainOptions {
     }
 }
 
+/// The width ratio a column falls back to when no preset widths are configured.
+///
+/// It is the first entry of [`default_preset_column_widths`] and the single
+/// source for that value, so `preset_column_widths = {}` behaves like the
+/// default configuration.
+const DEFAULT_COLUMN_WIDTH: f64 = 0.25;
+
 /// Returns a default set of column widths.
 pub fn default_preset_column_widths() -> Vec<f64> {
-    vec![0.25, 0.33333, 0.50, 0.66667, 0.75, 1.0, 1.5, 2.0]
+    vec![
+        DEFAULT_COLUMN_WIDTH,
+        0.33333,
+        0.50,
+        0.66667,
+        0.75,
+        1.0,
+        1.5,
+        2.0,
+    ]
 }
 
 /// `WindowParams` defines rules and properties for specific windows based on their title or bundle ID.
@@ -1665,6 +1690,31 @@ fn test_config_defaults() {
     assert_eq!(config.border_width(), 2.0);
     assert_eq!(config.border_radius(), BorderRadiusOption::Auto);
     assert_eq!(config.menubar_height(), None);
+}
+
+#[test]
+#[allow(
+    clippy::float_cmp,
+    reason = "preset widths are exact configuration constants"
+)]
+fn empty_preset_column_widths_behave_like_default() {
+    let empty = Config::try_from(r#"{"options": {"preset_column_widths": []}}"#)
+        .expect("an empty preset list is valid configuration");
+    assert!(empty.preset_column_widths().is_empty());
+
+    let default_first = default_preset_column_widths()[0];
+    // A default configuration starts from that same width.
+    assert_eq!(Config::default().preset_column_widths()[0], default_first);
+    // The fallback an empty list resolves to is the default's first width.
+    assert_eq!(Config::default_column_width(), default_first);
+    assert_eq!(
+        empty
+            .preset_column_widths()
+            .first()
+            .copied()
+            .unwrap_or_else(Config::default_column_width),
+        default_first
+    );
 }
 
 #[test]
