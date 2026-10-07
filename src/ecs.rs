@@ -227,6 +227,7 @@ pub fn register_systems(app: &mut bevy::app::App) {
     app.init_resource::<topology::NativeTopology>();
     app.init_resource::<layout_snapshot::LayoutSession>();
     app.init_resource::<defaults::DefaultRetries>();
+    app.init_resource::<native_space::SpaceControl>();
 
     let not_swiping = |scrolling: Query<&Scrolling, With<ActiveWorkspaceMarker>>| {
         scrolling
@@ -242,6 +243,7 @@ pub fn register_systems(app: &mut bevy::app::App) {
             topology::gather_initial_topology,
             systems::gather_displays,
             native_space::reconcile_native_spaces,
+            native_space::publish_space_control,
             systems::gather_initial_processes,
         )
             .chain(),
@@ -281,6 +283,7 @@ pub fn register_systems(app: &mut bevy::app::App) {
             systems::add_launched_process,
             systems::add_launched_application,
             systems::fresh_marker_cleanup,
+            native_space::publish_space_control,
             systems::timeout_ticker,
             systems::retry_front_switch.after(triggers::front_switched_trigger),
             systems::update_low_power_state

@@ -2322,6 +2322,89 @@ fn native_move_rejected_same_space_follow_preserves_an_unrelated_follow() {
     assert_eq!(harness.mock_state.take_focus_requests(), vec![0]);
 }
 
+/// A pending follow is a native capability answer, not a configuration one.
+/// Withdrawing the platform capability while the configuration still enables
+/// Space control clears the follow on the move gate, so it cannot be submitted
+/// once the capability returns. A config-only gate would keep it and submit it.
+#[test]
+fn native_move_withdrawn_capability_clears_a_pending_follow() {
+    let (mut harness, _, _) = column_harness();
+    submit(&mut harness, MoveFocus::Follow);
+    // Hold the move open: report the member as still in the source Space so the
+    // gate runs while the move is pending.
+    harness
+        .mock_state
+        .update_window(0, |window| window.workspace_id = TEST_WORKSPACE_ID);
+    harness.mock_state.disable_native_space_control();
+    reconcile(&mut harness);
+    harness.mock_state.enable_native_space_control();
+    harness
+        .mock_state
+        .update_window(0, |window| window.workspace_id = TARGET);
+    harness.mock_state.take_focus_requests();
+    reconcile(&mut harness);
+    refresh_native_observation(&mut harness);
+    reconcile(&mut harness);
+    assert!(
+        harness.mock_state.take_focus_requests().is_empty(),
+        "a follow cleared while the capability was withdrawn must not revive"
+    );
+}
+
+/// The follow gate reads the same effective predicate: a follow already in
+/// flight (no display transfer, so no visible target) is dropped when the
+/// platform capability is withdrawn, even though configuration still enables
+/// Space control.
+#[test]
+fn native_move_withdrawn_capability_drops_a_pending_follow() {
+    let (mut harness, _, _) = column_harness();
+    submit(&mut harness, MoveFocus::Follow);
+    reconcile(&mut harness);
+    harness.mock_state.disable_native_space_control();
+    reconcile(&mut harness);
+    harness.mock_state.enable_native_space_control();
+    harness.mock_state.take_focus_requests();
+    refresh_native_observation(&mut harness);
+    reconcile(&mut harness);
+    assert!(
+        harness.mock_state.take_focus_requests().is_empty(),
+        "a follow dropped while the capability was withdrawn must not revive"
+    );
+}
+
+/// Configuration off still refuses the follow even though the platform
+/// capability is available: the effective predicate is the conjunction.
+#[test]
+fn native_move_config_disabled_still_clears_a_pending_follow() {
+    let (mut harness, _, _) = column_harness();
+    submit(&mut harness, MoveFocus::Follow);
+    harness
+        .mock_state
+        .update_window(0, |window| window.workspace_id = TEST_WORKSPACE_ID);
+    harness.world().insert_resource(Config::default());
+    reconcile(&mut harness);
+    let enabled: Config = (
+        MainOptions {
+            experimental_space_control: Some(true),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+    harness.world().insert_resource(enabled);
+    harness
+        .mock_state
+        .update_window(0, |window| window.workspace_id = TARGET);
+    harness.mock_state.take_focus_requests();
+    reconcile(&mut harness);
+    refresh_native_observation(&mut harness);
+    reconcile(&mut harness);
+    assert!(
+        harness.mock_state.take_focus_requests().is_empty(),
+        "a follow cleared while configuration was disabled must not revive"
+    );
+}
+
 #[test]
 fn native_move_new_follow_supersedes_an_older_unrelated_follow() {
     for focus_submitted in [false, true] {

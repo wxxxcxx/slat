@@ -517,9 +517,10 @@ impl SpaceOperation {
 ///
 /// Configuration decides whether Space control is used at all; the platform
 /// decides what it can carry out. A capability is effective only when both
-/// agree. This is the same answer the inspection report publishes, so a gate
-/// and the report can no longer disagree about what is possible.
-#[derive(Clone, Copy, Debug, Default)]
+/// agree. This is the single predicate gates read and the inspection report
+/// publishes: the report may lag by at most one publish frame, but a gate and
+/// the report can no longer disagree about what is possible.
+#[derive(Clone, Copy, Debug, Default, Resource)]
 pub(crate) struct SpaceControl {
     capabilities: NativeSpaceCapabilities,
 }
@@ -555,6 +556,17 @@ impl SpaceControl {
     pub(crate) fn capabilities(self) -> NativeSpaceCapabilities {
         self.capabilities
     }
+}
+
+/// Publishes the one effective Space-control answer for readers that must not
+/// fetch native data (the inspection projection). Recomputing every frame keeps
+/// the retained value in step with configuration and capability changes.
+pub(crate) fn publish_space_control(
+    config: Res<Config>,
+    window_manager: Res<WindowManager>,
+    mut published: ResMut<SpaceControl>,
+) {
+    *published = SpaceControl::effective(&config, &window_manager);
 }
 
 #[derive(Debug)]
@@ -1241,6 +1253,7 @@ pub(crate) fn reconcile_native_space_transactions(ctx: NativeSpaceReconciliation
     if transactions.moves.is_empty() && transactions.follows.is_empty() {
         return;
     }
+    let space_control = SpaceControl::effective(&config, &window_manager);
     let memberships = topology.observe_memberships(&window_manager).ok();
     let belongs_to = |id, space| {
         memberships
@@ -1248,7 +1261,7 @@ pub(crate) fn reconcile_native_space_transactions(ctx: NativeSpaceReconciliation
             .is_some_and(|members| members.unique_space(id) == Some(space))
     };
     transactions.moves.retain_mut(|pending| {
-        if (pending.display.is_none() && !config.space_control_enabled())
+        if (pending.display.is_none() && !space_control.allows(SpaceOperation::Focus))
             || pending
                 .follow
                 .is_some_and(|member| invisible.contains(member.entity))
@@ -1466,7 +1479,7 @@ pub(crate) fn reconcile_native_space_transactions(ctx: NativeSpaceReconciliation
     }
     transactions.follows.extend(new_follows);
     transactions.follows.retain(|pending| {
-        if (pending.visible_display.is_none() && !config.space_control_enabled())
+        if (pending.visible_display.is_none() && !space_control.allows(SpaceOperation::Focus))
             || !pending.member.is_current(&windows)
             || invisible.contains(pending.member.entity)
             || time.elapsed().saturating_sub(pending.submitted) >= FOLLOW_TIMEOUT

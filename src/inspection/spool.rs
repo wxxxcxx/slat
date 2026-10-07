@@ -3,7 +3,9 @@
 use crate::config::Config;
 use crate::ecs::display_attribution::{best_overlapping_display, shows_more_than_sliver};
 use crate::ecs::layout::{Column, LayoutStrip};
-use crate::ecs::native_space::{NativeMoveOwner, NativeSpace, VisibleNativeSpaceMarker};
+use crate::ecs::native_space::{
+    NativeMoveOwner, NativeSpace, SpaceControl, VisibleNativeSpaceMarker,
+};
 use crate::ecs::reconcile::WindowUnavailable;
 use crate::ecs::tiled_visibility::ParkedTile;
 use crate::ecs::workspace::WindowSpaceReassignmentPending;
@@ -80,6 +82,7 @@ pub(crate) struct Projection<'w, 's> {
         ),
     >,
     config: Res<'w, Config>,
+    space_control: Res<'w, SpaceControl>,
     sync: Res<'w, crate::ecs::reconcile::WindowStateSync>,
     focus: Res<'w, crate::ecs::focus::FocusCoordinator>,
     alignments: Res<'w, crate::ecs::alignment::RealizationAlignments>,
@@ -352,7 +355,7 @@ pub(crate) fn collect(In(request): In<ReadRequest>, state: Projection) -> Report
         Resource::App => state.app_rows(&windows, &capture_budget),
         Resource::SpaceLayout => state.layout_rows(&capture_budget),
         Resource::Session => vec![
-            json!({"identity":{},"focus":state.focus.activation_diagnostics(),"active":{"display_id":state.displays.iter().find(|row|row.3).map(|row|row.1.id()),"space_id":state.strips.iter().find(|row|row.4).map(|row|row.0.id()),"window_id":state.windows.iter().find(|row|row.4).map(|row|row.1.id())},"displays":state.display_rows(&capture_budget).iter().map(|row|summary(Resource::Display,row)).collect::<Vec<_>>(),"spaces":state.space_rows(&windows, &capture_budget).iter().map(|row|summary(Resource::Space,row)).collect::<Vec<_>>(),"windows":windows.iter().map(window_summary).collect::<Vec<_>>(),"apps":state.app_rows(&windows, &capture_budget).iter().map(|row|summary(Resource::App,row)).collect::<Vec<_>>(),"capabilities":{"space_control_enabled":state.config.space_control_enabled(),"native":unknown()}}),
+            json!({"identity":{},"focus":state.focus.activation_diagnostics(),"active":{"display_id":state.displays.iter().find(|row|row.3).map(|row|row.1.id()),"space_id":state.strips.iter().find(|row|row.4).map(|row|row.0.id()),"window_id":state.windows.iter().find(|row|row.4).map(|row|row.1.id())},"displays":state.display_rows(&capture_budget).iter().map(|row|summary(Resource::Display,row)).collect::<Vec<_>>(),"spaces":state.space_rows(&windows, &capture_budget).iter().map(|row|summary(Resource::Space,row)).collect::<Vec<_>>(),"windows":windows.iter().map(window_summary).collect::<Vec<_>>(),"apps":state.app_rows(&windows, &capture_budget).iter().map(|row|summary(Resource::App,row)).collect::<Vec<_>>(),"capabilities":{"space_control":{"move_windows":state.space_control.capabilities().move_windows,"focus":state.space_control.capabilities().focus,"create":state.space_control.capabilities().create,"delete":state.space_control.capabilities().delete}}}),
         ],
     };
     rows.sort_by_key(|row| row["identity"]["id"].as_u64().unwrap_or_default());
@@ -625,5 +628,92 @@ mod tests {
             "a single participant fills the viewport without a minimum"
         );
         let _ = (first, second);
+    }
+
+    fn enabled_space_control_config() -> crate::config::Config {
+        (
+            crate::config::MainOptions {
+                experimental_space_control: Some(true),
+                ..Default::default()
+            },
+            vec![],
+        )
+            .into()
+    }
+
+    /// The report publishes the effective capability, not the configuration
+    /// alone: with Space control configured on but the platform capability
+    /// unavailable, every leaf is false. A config-only report would say true.
+    #[test]
+    fn session_report_publishes_effective_space_control_capabilities() {
+        let mut harness =
+            crate::tests::TestHarness::new().with_config(enabled_space_control_config());
+        harness.pump_frames(5);
+        let report = harness
+            .world()
+            .run_system_once_with(
+                super::collect,
+                ReadRequest::detail(Resource::Session, Source::Spool, None),
+            )
+            .unwrap();
+        let capabilities = &report.data["capabilities"];
+        assert_eq!(capabilities["space_control"]["move_windows"], false);
+        assert_eq!(capabilities["space_control"]["focus"], false);
+        assert_eq!(capabilities["space_control"]["create"], false);
+        assert_eq!(capabilities["space_control"]["delete"], false);
+        assert!(
+            capabilities.get("space_control_enabled").is_none(),
+            "the config-only boolean must be gone"
+        );
+        assert!(
+            capabilities.get("native").is_none(),
+            "the placeholder native leaf must be gone"
+        );
+    }
+
+    /// The report and the state snapshot are the same effective answer, field
+    /// for field.
+    #[test]
+    fn session_report_space_control_matches_the_query_state_snapshot() {
+        let mut harness =
+            crate::tests::TestHarness::new().with_config(enabled_space_control_config());
+        harness.mock_state.enable_native_space_control();
+        harness.pump_frames(5);
+        let report = harness
+            .world()
+            .run_system_once_with(
+                super::collect,
+                ReadRequest::detail(Resource::Session, Source::Spool, None),
+            )
+            .unwrap();
+        let state = harness
+            .world()
+            .run_system_once(|state: crate::ecs::state::QueryStateParams| state.extract())
+            .unwrap()
+            .unwrap();
+        let reported = &report.data["capabilities"]["space_control"];
+        assert_eq!(reported["move_windows"], state.capabilities.move_windows);
+        assert_eq!(reported["focus"], state.capabilities.focus);
+        assert_eq!(reported["create"], state.capabilities.create);
+        assert_eq!(reported["delete"], state.capabilities.delete);
+    }
+
+    /// The retained resource is exactly the predicate the gates compute.
+    #[test]
+    fn published_space_control_equals_the_effective_predicate() {
+        use crate::ecs::native_space::{SpaceControl, SpaceOperation};
+
+        let mut harness =
+            crate::tests::TestHarness::new().with_config(enabled_space_control_config());
+        harness.mock_state.enable_native_space_control();
+        harness.pump_frames(5);
+        let world = harness.world();
+        let published = *world.resource::<SpaceControl>();
+        let effective = SpaceControl::effective(
+            world.resource::<crate::config::Config>(),
+            world.resource::<crate::manager::WindowManager>(),
+        );
+        assert_eq!(published.capabilities(), effective.capabilities());
+        assert!(published.allows(SpaceOperation::Focus));
     }
 }

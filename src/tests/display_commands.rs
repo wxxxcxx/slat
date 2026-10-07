@@ -406,6 +406,29 @@ fn cross_display_follow_uses_the_current_target_viewport() {
     assert_eq!(harness.mock_state.take_focus_requests(), vec![0]);
 }
 
+/// A display-transfer follow carries its destination display, so it is not a
+/// capability-gated Space focus. Withdrawing native Space control while the
+/// transfer is in flight must not cancel it.
+#[test]
+fn cross_display_follow_survives_withdrawn_native_space_control() {
+    let mut harness = harness();
+    harness.mock_state.enable_native_space_control();
+    dispatch(&mut harness, Operation::ToNextDisplay(MoveFocus::Follow));
+    harness.pump_frames(2);
+    let bounds = IRect::new(3000, -1200, 4500, 0);
+    set_target_geometry(&mut harness, bounds);
+    harness.mock_state.disable_native_space_control();
+    harness
+        .mock_state
+        .update_window(0, |window| window.workspace_id = EXT_WORKSPACE_ID);
+    harness.pump_frames(3);
+    assert!(harness.mock_state.take_focus_requests().is_empty());
+    harness.world().write_message(Event::DisplayChanged);
+    harness.pump_frames(3);
+    assert!(bounds.contains(harness.mock_state.cursor_position()));
+    assert_eq!(harness.mock_state.take_focus_requests(), vec![0]);
+}
+
 #[test]
 fn cross_display_floating_transfer_keeps_size_and_waits_for_membership() {
     let mut harness = harness();
