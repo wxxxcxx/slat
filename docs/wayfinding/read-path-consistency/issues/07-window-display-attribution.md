@@ -35,4 +35,4 @@ GLM：`focus.rs:838-843` 的 strip 成员反推是**有意**的布局权威，�
 ## 验证契约
 
 `cargo fmt --all --check`；两套 clippy `-D warnings`；`cargo test -p spool`。
-新增测试：跨屏与屏外窗口在各处归属一致；inspection 不再报出 frame 与 display_id 不相交的记录。
+新增测试：跨屏与屏外窗口在各报告面归属一致——同一行的**几何**归属 `state.display_id` 与 `on_screen` 由同一次最大重叠计算得出，不存在 `on_screen==true` 而 `state.display_id` 与 observed 帧不相交的行；**成员**归属 `layout.display_id` 允许与 observed 帧不相交，且必须与几何归属在同一行同时可见（裁决 G-1，2026-10-07）。
