@@ -50,6 +50,26 @@ pub enum BorderRadiusOption {
     Value(f64),
 }
 
+impl BorderRadiusOption {
+    /// The radius `Auto` falls back to when no native corner radius can be
+    /// detected. This is also the concrete value `Auto` resolves to on macOS
+    /// versions without the native rounded-corner API, so the configuration
+    /// path and the overlay path read one source for the fallback.
+    pub const AUTO_FALLBACK_RADIUS: f64 = 10.0;
+
+    /// Resolves this option to a concrete radius: `Auto` prefers the window's
+    /// detected native radius and otherwise falls back to
+    /// [`Self::AUTO_FALLBACK_RADIUS`], while explicit values are clamped at
+    /// zero.
+    #[must_use]
+    pub fn resolved_radius(self, detected: Option<f64>) -> f64 {
+        match self {
+            Self::Auto => detected.unwrap_or(Self::AUTO_FALLBACK_RADIUS),
+            Self::Value(value) => value.max(0.0),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum BorderRadiusValue {
@@ -75,4 +95,32 @@ where
             ))),
         })
         .transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BorderRadiusOption;
+
+    #[test]
+    #[allow(clippy::float_cmp)]
+    fn auto_resolves_through_the_shared_fallback() {
+        // The fallback is a single named constant shared by the configuration
+        // and overlay paths.
+        assert_eq!(BorderRadiusOption::AUTO_FALLBACK_RADIUS, 10.0);
+
+        // `Auto` with no detected native radius uses the fallback...
+        assert_eq!(
+            BorderRadiusOption::Auto.resolved_radius(None),
+            BorderRadiusOption::AUTO_FALLBACK_RADIUS
+        );
+        // ...and prefers the detected radius when one exists.
+        assert_eq!(BorderRadiusOption::Auto.resolved_radius(Some(7.5)), 7.5);
+
+        // Explicit values are clamped at zero and never touch the fallback.
+        assert_eq!(BorderRadiusOption::Value(-3.0).resolved_radius(None), 0.0);
+        assert_eq!(
+            BorderRadiusOption::Value(4.0).resolved_radius(Some(9.0)),
+            4.0
+        );
+    }
 }

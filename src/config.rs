@@ -433,7 +433,9 @@ impl Config {
         {
             BorderRadiusOption::Auto if macos_major_version() == 26 => BorderRadiusOption::Auto,
             BorderRadiusOption::Value(value) => BorderRadiusOption::Value(value.max(0.0)),
-            BorderRadiusOption::Auto => BorderRadiusOption::Value(10.0),
+            BorderRadiusOption::Auto => {
+                BorderRadiusOption::Value(BorderRadiusOption::AUTO_FALLBACK_RADIUS)
+            }
         }
     }
 
@@ -1867,6 +1869,32 @@ fn test_config_defaults() {
     assert_eq!(config.border_width(), 2.0);
     assert_eq!(config.border_radius(), BorderRadiusOption::Auto);
     assert_eq!(config.menubar_height(), None);
+}
+
+#[test]
+#[allow(clippy::float_cmp)]
+fn auto_border_radius_reads_one_fallback_on_every_macos() {
+    // The fallback is named once; both the configuration branch below and the
+    // overlay resolver (`resolved_radius`) read it.
+    assert_eq!(BorderRadiusOption::AUTO_FALLBACK_RADIUS, 10.0);
+
+    let config = Config::try_from(r#"{"options": {"border_radius": "auto"}}"#).unwrap();
+    match config.border_radius() {
+        // macOS 26 keeps `Auto` for the overlay path to resolve against the
+        // window's detected radius, falling back to the same constant.
+        BorderRadiusOption::Auto => {
+            assert_eq!(macos_major_version(), 26);
+            assert_eq!(
+                config.border_radius().resolved_radius(/* detected */ None),
+                BorderRadiusOption::AUTO_FALLBACK_RADIUS
+            );
+        }
+        // Older macOS resolves `Auto` here, to the same constant.
+        BorderRadiusOption::Value(value) => {
+            assert_ne!(macos_major_version(), 26);
+            assert_eq!(value, BorderRadiusOption::AUTO_FALLBACK_RADIUS);
+        }
+    }
 }
 
 #[test]

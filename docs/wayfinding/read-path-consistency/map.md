@@ -36,6 +36,9 @@ Status: open
 - **14 已验收通过**（2026-10-08，轻量版雕琢流程）：`track` 成为 `MatchedWindowRules` 字段，由 `match_window_rules` 统一产出；`should_force_track_process` 与窗口准入消费同一解析；为保留 `WINDOW_POLICY.md`「明确 bundle」语义，进程级 force-track 仅在决定规则陈述显式 bundle 约束时生效（catch-all 只作用于窗口）。reviewer-a 通过 → 阶段 7 收窄语义扩张 + 补直调测试；workspace 1490+24+9+99+6 全绿。14 结案。
 - **16 已验收通过**（2026-10-08，轻量版雕琢流程）：`NSScreenNumber→u32` 映射收敛为唯一 `util::screen_display_id`；四处（`read_screen_property`/bar appkit/overlay/inspection topology）改调它，各自过滤策略保留；inspection 仍不依赖 ECS。结构锁测试防回退；workspace 1492+24+9+99+6 全绿。16 结案。
 - **17 已验收通过**（2026-10-08，轻量版雕琢流程）：非活动窗口变暗的优先级链收敛为唯一 `Config::inactive_dim()` resolver（`InactiveDim`）；`dim_inactive_opacity`/`dim_inactive_color`/`window_dim_ratio` 改薄包装，签名与语义不变。workspace 1493+24+9+99+6 全绿。17 结案。
+- **18 已验收通过**（2026-10-08，轻量版雕琢流程）：边框圆角 `Auto` 回退常量收敛为 `BorderRadiusOption::AUTO_FALLBACK_RADIUS` + `resolved_radius`；`config` 非-26 分支与 `systems` 的 macOS-26 分支均引用它（两分支互斥不变，删除重复魔数与重复 `.max(0.0)`）。workspace 1495+24+9+99+6 全绿。18 结案。
+
+至此 read-path-consistency 高/中/低各档 open 票均已收口：01–08、10–14、16–18 结案（08 待真机结案），09 用户搁置、15 并入 10。
 
 ## Open
 

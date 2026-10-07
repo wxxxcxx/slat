@@ -22,7 +22,7 @@ use super::{
     RetryFrontSwitch, SpawnWindowTrigger, Timeout, VerifyWindowPosition,
 };
 
-use crate::config::{Config, decorations::BorderRadiusOption};
+use crate::config::Config;
 use crate::ecs::focus::{FocusCoordinator, FocusSignal};
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::native_space::{NativeMoveOwner, NativeSpace, SpaceKind, VisibleNativeSpaceMarker};
@@ -1515,10 +1515,10 @@ fn overlay_border_params(
         cache.detected_border_radius = window.border_radius();
     }
 
-    let calculated_radius = match inputs.config.border_radius() {
-        BorderRadiusOption::Auto => cache.detected_border_radius.unwrap_or(10.0),
-        BorderRadiusOption::Value(value) => value.max(0.0),
-    };
+    let calculated_radius = inputs
+        .config
+        .border_radius()
+        .resolved_radius(cache.detected_border_radius);
     Some(BorderParams {
         color: inputs.config.border_color(),
         opacity: inputs.config.border_opacity(),
