@@ -854,6 +854,51 @@ carry the marker: `project_confirmed_focus` writes it, and a per-frame
 enforcement removes and logs a stray second holder rather than letting every
 reader silently read "no focus".
 
+**Command targets read the coordinator first.** The accessor answers the
+*confirmed* focus; a command that acts on "the focused window" must not. It asks
+the coordinator for the pending request first, and only then the confirmed
+focus. `Admission::focused_target_in` is that read — requested-or-confirmed,
+gated on the target being available and visible — and `command_entity`
+is the one call site commands share. `resolve_default` (the implicit window of a
+targeted operation), the implicit `Equalize` arm of `layout_edit::execute`, the
+layer judgement, and `column_width::execute`'s implicit column for `Balance` all
+resolve their target through it. Every command that names "the focused window"
+therefore agrees on one window — or refuses together — while a focus switch is
+in flight: an in-flight request owns the command, and an invalid target is
+refused, never redirected back to the previously confirmed window.
+
+Two reads stay deliberately outside that rule:
+
+- **Confirmed-only (representative/selection).** A column's representative and a
+  legacy tab group's selected member answer the confirmed focus, so an
+  unconfirmed request cannot advance the selection. `Column::representative` is
+  fed `Windows::focused()`, and `column_width`'s reveal still reads it for the
+  same reason: the column is addressed by the command target, but the member
+  revealed is the confirmed one.
+- **Per-Space presentation (requested-or-confirmed *in the Space*).** The Bar's
+  per-Space highlight and the Space overlay resolve a Space's live focus as
+  `requested_in_space(space) ∨ confirmed_entity()`. That is the Space's own
+  presentation, scoped to that Space — not a command target, and not the global
+  requested-first read.
+
+The operations below read focus and must read the *confirmed* focus
+(`Windows::focused()` or the coordinator's `confirmed_entity()`), because their
+question is what macOS has confirmed, not what the user asked for:
+
+| Operation | Read | Why confirmed |
+| --- | --- | --- |
+| Column representative / selected Tab | `Windows::focused()` | an unconfirmed request must not advance the selection |
+| `reveal_focused_window` (scroll into view) | `Windows::focused()` | presentation follows what is on screen, not an in-flight request |
+| Bar per-Space highlight | `requested_in_space ∨ confirmed` | the Space's live focus, scoped per Space |
+| Space overlay / decoration target | `requested_in_space ∨ confirmed` | the displayed Space's live focus and the surface it draws |
+| Stacking reorder gate | `requested_in_space`, then `Windows::focused()` | z-order is held while the Space has an awaited request; the raise follows confirmed focus |
+| `transfer.rs` membership gate | `confirmed_entity()` | "is the focus inside the group being transferred?", not a representative read |
+| `project_confirmed_focus` | coordinator confirmed | it writes the marker from the truth the coordinator holds |
+
+`reconcile.rs`'s frontmost-focus audit also reads requested-first
+(`requested_entity().or_else(confirmed_entity())`), but it is a reconciliation
+heuristic over native state, not a command target, and it is unchanged.
+
 ### Decoration Space binding
 
 Each Space decoration stays transparent while it is ordered and bound. Forward
