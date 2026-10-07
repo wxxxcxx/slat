@@ -33,6 +33,7 @@ Status: open
 - **11 已验收通过**（2026-10-08，轻量版雕琢流程）：Space 控制可用性收敛为唯一谓词 `SpaceControl::effective`；`reconcile_native_space_transactions` 两处 follow 门槛改读 `allows(SpaceOperation::Focus)`；inspection Session 行不再发 config-only 布尔，改由 retained `Resource<SpaceControl>`（新系统 `publish_space_control` 每帧发布 effective）报告，capabilities 与快照 `SpaceCapabilities` 同形。reviewer-a 通过、6 组变异实证；workspace 1479+24+9+99+6 全绿。11 结案。
 - **12 已验收通过**（2026-10-08，轻量版雕琢流程）：`Config::default_column_width()` 成默认列宽单一来源；三处空列表回退由硬编码 `0.5` 改调它（非空行为不变）。reviewer-a 通过；workspace 1480+24+9+99+6 全绿。12 结案。
 - **13 已验收通过**（2026-10-08，轻量版雕琢流程）：十六进制颜色解析收敛为唯一 `util::parse_hex_color -> Option<(u8,u8,u8,u8)>`（6/8 位、trim+可选 `#`）；config 边框与 Bar 各自删实现并消费它，回退策略由调用方决定（边框失败→白、Bar→fallback；8 位 Bar 用 alpha、边框取 RGB）。reviewer-a 通过；workspace 1482+24+9+99+6 全绿。13 结案。
+- **14 已验收通过**（2026-10-08，轻量版雕琢流程）：`track` 成为 `MatchedWindowRules` 字段，由 `match_window_rules` 统一产出；`should_force_track_process` 与窗口准入消费同一解析；为保留 `WINDOW_POLICY.md`「明确 bundle」语义，进程级 force-track 仅在决定规则陈述显式 bundle 约束时生效（catch-all 只作用于窗口）。reviewer-a 通过 → 阶段 7 收窄语义扩张 + 补直调测试；workspace 1490+24+9+99+6 全绿。14 结案。
 
 ## Open
 

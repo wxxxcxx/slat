@@ -443,7 +443,7 @@ impl WindowEvidence {
                 self.role.as_deref(),
                 self.subrole.as_deref(),
                 self.parent,
-                rules.params.iter().find_map(|rule| rule.track),
+                rules.track,
                 self.fallback,
             )
         }

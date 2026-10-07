@@ -244,29 +244,52 @@ impl Config {
                 matched.params.push(rule.clone());
             }
         }
+        // The same ordered match decides force-track, so a rule that names a
+        // title or a role is seen here too. Rules that only defer (unknown
+        // metadata) are absent from `params` and therefore never decide.
+        if let Some(rule) = matched.params.iter().find(|rule| rule.track.is_some()) {
+            matched.track = rule.track;
+            // Only an explicit `bundle_id` predicate lets a rule widen process
+            // observation (see `docs/WINDOW_POLICY.md`); a catch-all rule
+            // applies to windows, not to a process that carries no metadata.
+            matched.track_bundle_constrained = rule.bundle_id.is_some();
+        }
         matched
     }
 
-    /// Returns `true` if any window rule for the given bundle ID requests that the
-    /// process be forcibly tracked even when macOS reports it as unobservable.
+    /// Returns `true` if a window rule explicitly naming the process's bundle ID
+    /// requests that the process be forcibly tracked even when macOS reports it
+    /// as unobservable.
+    ///
+    /// This consumes the same [`Self::match_window_rules`] resolution the window
+    /// path uses, so priority participates. A process carries no window metadata,
+    /// so title/role/subrole are unknown here: rules that constrain them defer
+    /// rather than match. Because `docs/WINDOW_POLICY.md` gives an explicit bundle
+    /// the power to widen process observation, only a deciding rule that states a
+    /// `bundle_id` constraint can force-track the process; a catch-all
+    /// `track = true` (no bundle predicate) applies to windows, not to processes.
     pub fn should_force_track_process(&self, process: &dyn ProcessApi) -> bool {
-        self.inner().windows.as_ref().is_some_and(|windows| {
-            let Some(bundle_id) = process
-                .application()
-                .as_ref()
-                .and_then(|app| app.bundleIdentifier())
-                .map(|id| id.to_string())
-            else {
-                return false;
-            };
-            windows.values().any(|params| {
-                params
-                    .bundle_id
-                    .as_ref()
-                    .is_some_and(|id| id.as_str() == bundle_id)
-                    && params.track.is_some_and(|track| track)
-            })
-        })
+        let bundle_id = process
+            .application()
+            .as_ref()
+            .and_then(|app| app.bundleIdentifier())
+            .map(|id| id.to_string());
+        self.should_force_track_bundle(bundle_id.as_deref())
+    }
+
+    /// The bundle-only decision behind [`Self::should_force_track_process`].
+    ///
+    /// Split out so the decision can be exercised directly without a
+    /// `ProcessApi` (whose `application()` needs a real `NSRunningApplication`).
+    /// A missing bundle never force-tracks, and a rule only force-tracks the
+    /// process when the rule that decided `track` stated an explicit
+    /// `bundle_id` constraint.
+    pub fn should_force_track_bundle(&self, bundle_id: Option<&str>) -> bool {
+        let Some(bundle_id) = bundle_id else {
+            return false;
+        };
+        let matched = self.match_window_rules(None, Some(bundle_id), None, None);
+        matched.track == Some(true) && matched.track_bundle_constrained
     }
 
     pub fn sliver_height(&self) -> f64 {
@@ -895,6 +918,14 @@ where
 pub(crate) struct MatchedWindowRules {
     pub(crate) params: Vec<WindowParams>,
     pub(crate) pending: bool,
+    /// The force-track decision from the same ordered match: the highest-priority
+    /// matched rule that stated a `track` value wins. `None` means no matched rule
+    /// stated one (unknown-metadata rules only defer, they never decide).
+    pub(crate) track: Option<bool>,
+    /// Whether the rule that decided [`Self::track`] stated an explicit
+    /// `bundle_id` constraint. Process-level force-track requires it, so a
+    /// catch-all `track = true` cannot widen observation for every process.
+    pub(crate) track_bundle_constrained: bool,
 }
 
 #[cfg(test)]
@@ -959,6 +990,150 @@ mod window_rule_tests {
         let empty = config.match_window_rules(Some(""), None, None, None);
         assert!(!empty.pending);
         assert_eq!(empty.params.len(), 1);
+    }
+
+    /// The force-track decision comes from the same match as everything else, so
+    /// a rule that names a title or a role can request it. The old
+    /// `should_force_track_process` matched `bundle_id` alone and could not see
+    /// either rule.
+    #[test]
+    fn window_rules_resolve_track_from_title_and_role_matches() {
+        let config = Config::try_from(
+            r#"{"windows": {
+            "by_title": {"title": "^Terminal$", "track": true},
+            "by_role": {"role": "AXDialog", "track": true}
+        }}"#,
+        )
+        .unwrap();
+
+        let by_title = config.match_window_rules(
+            Some("Terminal"),
+            Some("test"),
+            Some("AXWindow"),
+            Some("AXStandardWindow"),
+        );
+        assert!(!by_title.pending);
+        assert_eq!(by_title.track, Some(true));
+
+        let by_role = config.match_window_rules(
+            Some("Untitled"),
+            Some("test"),
+            Some("AXDialog"),
+            Some("AXStandardWindow"),
+        );
+        assert!(!by_role.pending);
+        assert_eq!(by_role.track, Some(true));
+    }
+
+    /// Force-track follows the ordered match like every other field: a
+    /// higher-priority `track=false` wins over a lower-priority `track=true`.
+    /// The old process check used `any`, so it would have force-tracked anyway.
+    #[test]
+    fn window_rules_resolve_track_by_priority() {
+        let config = Config::try_from(
+            r#"{"windows": {
+            "allow": {"bundle_id": "test", "track": true, "priority": 5},
+            "deny": {"bundle_id": "test", "track": false, "priority": 10}
+        }}"#,
+        )
+        .unwrap();
+        let matched = config.match_window_rules(None, Some("test"), None, None);
+        assert!(!matched.pending);
+        assert_eq!(matched.track, Some(false));
+    }
+
+    /// A rule that only constrains unknown window metadata defers and does not
+    /// decide force-track: the process path has no title to offer.
+    #[test]
+    fn window_rules_deferring_rule_does_not_decide_track() {
+        let config = Config::try_from(
+            r#"{"windows": {
+            "by_title": {"bundle_id": "test", "title": "Never Read", "track": true}
+        }}"#,
+        )
+        .unwrap();
+        let matched = config.match_window_rules(None, Some("test"), None, None);
+        assert!(matched.pending);
+        assert_eq!(matched.track, None);
+    }
+
+    /// Process-level force-track needs the deciding rule to name the bundle
+    /// explicitly; that is the documented way to widen process observation.
+    #[test]
+    fn force_track_process_requires_an_explicit_bundle_rule() {
+        let config = Config::try_from(
+            r#"{"windows": {
+            "track_app": {"bundle_id": "test", "track": true}
+        }}"#,
+        )
+        .unwrap();
+        assert!(config.should_force_track_bundle(Some("test")));
+        assert!(!config.should_force_track_bundle(Some("other")));
+    }
+
+    /// A catch-all `track = true` (no bundle predicate) applies to windows, not
+    /// to a process. Widening it to every process is the behavior this guards
+    /// against, so this test must fail if the decision drops the bundle check.
+    #[test]
+    fn force_track_process_ignores_catch_all_track_rules() {
+        let config = Config::try_from(
+            r#"{"windows": {
+            "catch_all": {"track": true}
+        }}"#,
+        )
+        .unwrap();
+        assert!(!config.should_force_track_bundle(Some("test")));
+        assert!(!config.should_force_track_bundle(Some("anything")));
+    }
+
+    /// A rule that names a different bundle cannot force-track this process,
+    /// even though the process path only asks about `test`.
+    #[test]
+    fn force_track_process_ignores_other_bundles() {
+        let config = Config::try_from(
+            r#"{"windows": {
+            "track_other": {"bundle_id": "other", "track": true}
+        }}"#,
+        )
+        .unwrap();
+        assert!(!config.should_force_track_bundle(Some("test")));
+        assert!(config.should_force_track_bundle(Some("other")));
+    }
+
+    /// Force-track follows the ordered match: a higher-priority `track = false`
+    /// beats a lower-priority `track = true`, and a higher-priority catch-all
+    /// `track = true` is still not an explicit bundle rule.
+    #[test]
+    fn force_track_process_lets_priority_decide() {
+        let config = Config::try_from(
+            r#"{"windows": {
+            "allow": {"bundle_id": "test", "track": true, "priority": 5},
+            "deny": {"bundle_id": "test", "track": false, "priority": 10}
+        }}"#,
+        )
+        .unwrap();
+        assert!(!config.should_force_track_bundle(Some("test")));
+
+        let catch_all_wins = Config::try_from(
+            r#"{"windows": {
+            "catch_all": {"track": true, "priority": 10},
+            "track_app": {"bundle_id": "test", "track": true, "priority": 5}
+        }}"#,
+        )
+        .unwrap();
+        assert!(!catch_all_wins.should_force_track_bundle(Some("test")));
+    }
+
+    /// A process without a bundle never force-tracks.
+    #[test]
+    fn force_track_process_without_bundle_is_false() {
+        let config = Config::try_from(
+            r#"{"windows": {
+            "track_app": {"bundle_id": "test", "track": true}
+        }}"#,
+        )
+        .unwrap();
+        assert!(!config.should_force_track_bundle(None));
     }
 
     #[test]
