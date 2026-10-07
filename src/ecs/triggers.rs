@@ -22,8 +22,10 @@ use super::{
 use crate::config::Config;
 use crate::ecs::focus::{FocusCoordinator, FocusSignal};
 use crate::ecs::layout::{LayoutStrip, WidthIntent, enter_layout};
+use crate::ecs::native_space::VisibleNativeSpaceMarker;
 use crate::ecs::params::{GlobalState, WindowCtx, Windows};
 use crate::ecs::reconcile::{WindowStateSync, WindowUnavailable};
+use crate::ecs::topology::ActiveDisplayRecheck;
 use crate::ecs::window_frame::DefaultWindowFrame;
 use crate::ecs::workspace::{PendingSpaceDestruction, WindowSpaceReassignmentPending};
 use crate::ecs::{
@@ -46,6 +48,21 @@ use crate::window_policy::LayoutDecision;
 /// give the usable viewport a window has to be fitted into.
 type ActiveDisplayViewport<'w, 's> =
     Single<'w, 's, (&'static Display, Option<&'static DockPosition>), With<ActiveDisplayMarker>>;
+
+/// The layout strips a focus observation inspects: which Space owns the window,
+/// whether that strip is already active, whether it is visible, and which
+/// display it belongs to.
+type FocusWorkspaces<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static LayoutStrip,
+        Has<ActiveWorkspaceMarker>,
+        Has<VisibleNativeSpaceMarker>,
+        Option<&'static ChildOf>,
+    ),
+>;
 
 type ResizeVerificationWindows<'w, 's> = Query<
     'w,
@@ -413,12 +430,15 @@ fn queue_untracked_focus_observation(
 #[instrument(level = Level::DEBUG, skip_all)]
 #[allow(
     clippy::too_many_lines,
-    reason = "focus evidence and workspace projection are updated in one ordered observer"
+    clippy::too_many_arguments,
+    reason = "focus evidence, the recheck request, and workspace projection share one ordered observer"
 )]
 pub(super) fn window_focused_trigger(
     mut messages: MessageReader<Event>,
     applications: Query<&Application>,
-    workspaces: Query<(Entity, &LayoutStrip, Has<ActiveWorkspaceMarker>)>,
+    workspaces: FocusWorkspaces,
+    displays: Query<Entity, With<ActiveDisplayMarker>>,
+    mut recheck: ResMut<ActiveDisplayRecheck>,
     mut focus: ResMut<FocusCoordinator>,
     global_state: GlobalState,
     mut ctx: WindowCtx,
@@ -497,13 +517,13 @@ pub(super) fn window_focused_trigger(
         let mut owner = None;
         let mut owning_workspace_id = None;
         let mut active_workspace_id = None;
-        for (strip_entity, strip, active) in &workspaces {
+        for (_strip_entity, strip, active, visible, child) in &workspaces {
             if active {
                 active_workspace_id = Some(strip.id());
             }
             if owner.is_none() && strip.contains(entity) {
                 owning_workspace_id = Some(strip.id());
-                owner = Some((strip_entity, active));
+                owner = Some((active, visible, child.map(ChildOf::parent)));
             }
         }
 
@@ -512,11 +532,22 @@ pub(super) fn window_focused_trigger(
             continue;
         }
 
-        if let Some((strip_entity, active)) = owner
+        // A focus observation is the only cross-display clue Spool gets: when
+        // the focused window sits in a visible Space that belongs to a different
+        // display than the active one, ask the topology path for one targeted
+        // re-read. Focus never writes the active-Space marker itself — it only
+        // requests the observation that lets the single writer move it.
+        if let Some((active, visible, parent)) = owner
             && !active
-            && let Ok(mut entity_commands) = ctx.commands.get_entity(strip_entity)
+            && visible
         {
-            entity_commands.try_insert(ActiveWorkspaceMarker);
+            let mut active_displays = displays.iter();
+            if let Some(active_display_entity) = active_displays.next()
+                && active_displays.next().is_none()
+                && Some(active_display_entity) != parent
+            {
+                recheck.request();
+            }
         }
 
         // Record before the already-focused short-circuit below so tier and

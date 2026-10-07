@@ -144,9 +144,56 @@ pub(crate) struct NativeTopology {
     explicit_removal: bool,
 }
 
+/// A one-frame request to re-read the active display, set by the focus path.
+///
+/// A focus observation is the only cross-display clue Spool has — `AppKit` posts
+/// no notification when the menu-bar display moves — so the focus path asks for a
+/// targeted re-read instead of writing the active-Space projection itself. The
+/// request is a plain `bool`: repeats within an epoch coalesce, and a read that
+/// finds no change bumps nothing.
+#[derive(Default, Resource)]
+pub(crate) struct ActiveDisplayRecheck {
+    requested: bool,
+}
+
+impl ActiveDisplayRecheck {
+    pub(crate) fn request(&mut self) {
+        self.requested = true;
+    }
+
+    /// Takes the pending request, clearing it. One epoch consumes it at most
+    /// once, so a burst of focus observations costs a single re-read.
+    pub(crate) fn take(&mut self) -> bool {
+        std::mem::take(&mut self.requested)
+    }
+}
+
 impl NativeTopology {
     pub(crate) fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Re-reads only the active display id, and, when it changed, the visible
+    /// Space of the newly active display.
+    ///
+    /// This is the cheap, targeted counterpart to [`Self::sample`]: it touches
+    /// neither the display inventory, the fullscreen set, nor the audit clock,
+    /// and never calls `sample`. A failed read is not evidence of a change, so
+    /// it returns `false` without touching the epoch.
+    pub(crate) fn resample_active_display(&mut self, manager: &WindowManager) -> bool {
+        let Ok(active_display_id) = manager.active_display_id() else {
+            return false;
+        };
+        if Some(active_display_id) == self.active_display {
+            return false;
+        }
+        self.active_display = Some(active_display_id);
+        self.visible.insert(
+            active_display_id,
+            manager.active_display_space(active_display_id),
+        );
+        self.generation = self.generation.wrapping_add(1);
+        true
     }
 
     pub(crate) fn displays(&self) -> Option<&[DisplayObservation]> {
@@ -425,6 +472,7 @@ pub(crate) fn refresh_topology(
     manager: Res<WindowManager>,
     mut topology: ResMut<NativeTopology>,
     mut events: MessageReader<Event>,
+    mut recheck: ResMut<ActiveDisplayRecheck>,
     time: Res<Time>,
     mut since_audit: Local<Duration>,
 ) {
@@ -434,6 +482,14 @@ pub(crate) fn refresh_topology(
     for event in events.read() {
         invalidated |= invalidates_topology(event);
         explicit_removal |= matches!(event, Event::DisplayRemoved { .. });
+    }
+    // A focus-driven recheck is consumed here, before the heartbeat early-out:
+    // deferring it to the heartbeat would put the cross-display follow back on
+    // the one-second clock. It does not join `invalidated`, which would pay for
+    // a full `sample` rather than the one targeted read it asks for, and it does
+    // not reset the audit clock.
+    if recheck.take() {
+        topology.resample_active_display(&manager);
     }
     *since_audit = since_audit.saturating_add(time.delta());
     if topology.generation() != 0 && !invalidated && *since_audit < HEARTBEAT {

@@ -1538,6 +1538,7 @@ pub(crate) struct NativeSpaceObservationCtx<'w, 's> {
     spaces: ObservedNativeSpaces<'w, 's>,
     topology: Res<'w, super::topology::NativeTopology>,
     generation: Local<'s, u64>,
+    duplicate_warnings: Local<'s, HashSet<(WorkspaceId, u64)>>,
     commands: Commands<'w, 's>,
 }
 
@@ -1547,13 +1548,24 @@ struct DisplaySpaceProjection<'a> {
     display_active: bool,
     topology: &'a [WorkspaceId],
     visible_id: WorkspaceId,
+    /// The Space the active display shows, if the observation established one.
+    /// `None` means the marker is left exactly as it was: an unknown read is not
+    /// evidence that the holder changed.
+    marker_expected: Option<WorkspaceId>,
+    /// The active display's Space list, if known. Used only to decide which
+    /// display may claim a shared Space (reparent and spawn); `None` degrades to
+    /// today's behaviour.
+    active_spaces: Option<&'a [WorkspaceId]>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn reconcile_display_space_projections(
     projection: DisplaySpaceProjection<'_>,
     spaces: &mut ObservedNativeSpaces,
     observation: &super::topology::NativeTopology,
     commands: &mut Commands,
+    duplicate_warnings: &mut HashSet<(WorkspaceId, u64)>,
+    generation: u64,
 ) {
     let DisplaySpaceProjection {
         display,
@@ -1561,11 +1573,21 @@ fn reconcile_display_space_projections(
         display_active,
         topology,
         visible_id,
+        marker_expected,
+        active_spaces,
     } = projection;
+    // R2/R3 gate: only the active display, or a display whose Space the active
+    // display does not list, may (re)parent or spawn. With separate Spaces the
+    // lists are disjoint, so a Space handed over to another display is still
+    // accepted; when one Space is listed by several displays, exactly one
+    // display claims it, so the shared strip's parent and its single spawn do
+    // not depend on iteration order.
+    let may_claim = |space_id: WorkspaceId| {
+        display_active || !active_spaces.is_some_and(|spaces| spaces.contains(&space_id))
+    };
     for (ordinal, space_id) in topology.iter().copied().enumerate() {
         let observed = NativeSpace::new(space_id, ordinal, observation.is_fullscreen(space_id));
         let should_be_visible = space_id == visible_id;
-        let should_be_active = display_active && should_be_visible;
         let mut found = false;
         let mut tombstoned = false;
 
@@ -1579,6 +1601,19 @@ fn reconcile_display_space_projections(
                 continue;
             }
             if found {
+                // A second live strip for one Space is a transient duplicate.
+                // Only the first is projected; a residual marker on the other is
+                // taken off, warned once per (Space, epoch).
+                if active && let Ok(mut entity_commands) = commands.get_entity(entity) {
+                    if duplicate_warnings.insert((space_id, generation)) {
+                        warn!(
+                            space_id,
+                            ?entity,
+                            "duplicate strip held the active marker; removing it"
+                        );
+                    }
+                    entity_commands.try_remove::<ActiveWorkspaceMarker>();
+                }
                 continue;
             }
             found = true;
@@ -1594,7 +1629,8 @@ fn reconcile_display_space_projections(
                 if !has_layer {
                     entity_commands.try_insert(FloatingLayer::default());
                 }
-                if child.is_none_or(|child| child.parent() != display_entity) {
+                if may_claim(space_id) && child.is_none_or(|child| child.parent() != display_entity)
+                {
                     entity_commands
                         .try_remove::<DetachedSpace>()
                         .try_insert((ChildOf(display_entity), RefreshWindowSizes::default()));
@@ -1604,22 +1640,28 @@ fn reconcile_display_space_projections(
                 } else if !should_be_visible && visible {
                     entity_commands.try_remove::<VisibleNativeSpaceMarker>();
                 }
-                if should_be_active && !active {
+                // R1: the marker decision names one Space and reads nothing that
+                // depends on which display this pass belongs to, so every pass
+                // queues the same commands and the result is order-independent.
+                let should_insert = marker_expected == Some(space_id) && !active;
+                let should_remove =
+                    marker_expected != Some(space_id) && marker_expected.is_some() && active;
+                if should_insert {
                     entity_commands.try_insert(ActiveWorkspaceMarker);
-                } else if !should_be_active && active {
+                } else if should_remove {
                     entity_commands.try_remove::<ActiveWorkspaceMarker>();
                 }
             }
         }
 
-        if !found && !tombstoned {
+        if !found && !tombstoned && may_claim(space_id) {
             let display_id = display.id();
             debug!(space_id, display_id, "projecting new Space");
             let mut spawned = commands.spawn_layout_strip(
                 LayoutStrip::new(space_id),
                 display.safe_area().min,
                 display_entity,
-                should_be_active,
+                marker_expected == Some(space_id),
             );
             spawned.try_insert((observed, FloatingLayer::default()));
             if should_be_visible {
@@ -1638,6 +1680,7 @@ pub(crate) fn reconcile_native_spaces(ctx: NativeSpaceObservationCtx) {
         mut spaces,
         topology: observation,
         mut generation,
+        mut duplicate_warnings,
         mut commands,
     } = ctx;
     if *generation == observation.generation() {
@@ -1649,6 +1692,19 @@ pub(crate) fn reconcile_native_spaces(ctx: NativeSpaceObservationCtx) {
         .known_displays()
         .map(|(display, spaces)| (display.id(), spaces))
         .collect::<HashMap<_, _>>();
+
+    // The marker's one authority: the Space the active display shows. A failed
+    // active-display read falls back to whichever display still carries the
+    // observation marker, matching the per-display fallback below; with neither
+    // known, `marker_expected` is `None` and R1 writes nothing, so the last known
+    // holder is retained rather than guessed at.
+    let active_display_id = observation.active_display().or_else(|| {
+        displays
+            .iter()
+            .find_map(|(display, _, marker_active)| marker_active.then_some(display.id()))
+    });
+    let marker_expected = active_display_id.and_then(|id| observation.visible_space(id));
+    let active_spaces = active_display_id.and_then(|id| topology_by_display.get(&id).copied());
 
     for (display, display_entity, marker_active) in &displays {
         let display_id = display.id();
@@ -1690,10 +1746,14 @@ pub(crate) fn reconcile_native_spaces(ctx: NativeSpaceObservationCtx) {
                 display_active,
                 topology,
                 visible_id,
+                marker_expected,
+                active_spaces,
             },
             &mut spaces,
             &observation,
             &mut commands,
+            &mut duplicate_warnings,
+            *generation,
         );
 
         debug!(

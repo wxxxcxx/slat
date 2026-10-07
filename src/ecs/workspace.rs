@@ -67,6 +67,7 @@ impl Plugin for WorkspaceEventsPlugin {
         const REFRESH_WINDOW_CHECK_FREQ_MS: u64 = 1000;
 
         app.init_resource::<native_space::NativeSpaceTransactions>();
+        app.init_resource::<super::topology::ActiveDisplayRecheck>();
         app.add_systems(
             PreUpdate,
             (
@@ -997,12 +998,6 @@ fn reconcile_destroyed_workspace_membership(
         .and_then(|display| topology.visible_space(display.id()));
     let snapshot =
         live_space_snapshot(&workspaces, &window_manager, active_workspace_id, &topology);
-    if pending.iter().any(|workspace| workspace.was_active)
-        && let Some(active_target) = snapshot.active_target
-        && let Ok(mut entity_commands) = commands.get_entity(active_target.entity)
-    {
-        entity_commands.try_insert(ActiveWorkspaceMarker);
-    }
 
     if snapshot.memberships.is_none() {
         defer_reconciliation(&mut backoff, "membership snapshot incomplete");
@@ -1154,17 +1149,43 @@ fn reconcile_workspace_refresh(
 }
 
 /// Removes previuos `ActiveWorkspaceMarker`'s when a new one is inserted.
+///
+/// This is the safety net behind the single writer: the projection inserts the
+/// marker on exactly one strip, and this observer guarantees at most one holder
+/// even if a command buffer lands late. A removal of a holder other than the one
+/// the observation expects is the ordinary handover of a switch; removing the
+/// expected holder itself, or having no expected holder, is not explained by the
+/// observation and warns.
 #[instrument(level = Level::DEBUG, skip_all, fields(trigger))]
 fn cleanup_active_workspace_marker(
     trigger: On<Add, ActiveWorkspaceMarker>,
-    workspaces: Query<(Entity, Has<ActiveWorkspaceMarker>), With<LayoutStrip>>,
+    workspaces: Query<(Entity, &LayoutStrip, Has<ActiveWorkspaceMarker>)>,
+    displays: Query<(&Display, Has<ActiveDisplayMarker>)>,
+    topology: Res<super::topology::NativeTopology>,
     mut commands: Commands,
 ) {
-    workspaces.iter().for_each(|(entity, marker)| {
+    let expected = displays
+        .iter()
+        .find_map(|(display, active)| active.then_some(display.id()))
+        .and_then(|display_id| topology.visible_space(display_id));
+    workspaces.iter().for_each(|(entity, strip, marker)| {
         if entity != trigger.entity
             && marker
             && let Ok(mut entity_commands) = commands.get_entity(entity)
         {
+            if Some(strip.id()) == expected {
+                warn!(
+                    space_id = strip.id(),
+                    ?entity,
+                    "removed the active marker from the Space the observation expects to hold it"
+                );
+            } else {
+                debug!(
+                    space_id = strip.id(),
+                    ?entity,
+                    "removed a stale active marker"
+                );
+            }
             // Remove the active marker from any other workspace.
             entity_commands.try_remove::<ActiveWorkspaceMarker>();
         }

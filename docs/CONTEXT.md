@@ -290,6 +290,14 @@ _Avoid_: Notch spacer, cutout lane
 A macOS-managed desktop or fullscreen Space. macOS owns its lifecycle, order, visibility, and window membership.
 _Avoid_: Workspace, virtual workspace
 
+**Active Space**:
+The Native Space the active display — the display macOS puts the menu bar on —
+is currently showing. It is the scope of the state document's `active` object:
+`active.space_id` and `active.focused_*` describe this Space, so a window focused
+on any other Space leaves `active.focused_*` null. Derived from the native
+topology observation, never from focus.
+_Avoid_: focused workspace
+
 **State Snapshot**:
 Spool's current externally readable projection of displays, Native Spaces, Tracked Windows, focus, visibility, and observed geometry. It is a point-in-time value, not an event history.
 _Avoid_: Event state, Lua state

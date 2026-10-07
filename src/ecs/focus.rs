@@ -652,7 +652,6 @@ impl Plugin for FocusEventsPlugin {
         app.add_observer(dim_remove_window_trigger)
             .add_observer(dim_window_trigger)
             .add_observer(maintain_focus_singleton)
-            .add_observer(virtual_strip_activated)
             .add_observer(stray_focus_observer)
             .add_observer(focus_window_trigger)
             .add_observer(raise_window_trigger);
@@ -928,22 +927,6 @@ fn dim_remove_window_trigger(
     let dark = theme.is_some_and(|theme| theme.is_dark);
     if let Some(dim_ratio) = config.window_dim_ratio(dark) {
         window_manager.dim_windows(&[window.id()], dim_ratio);
-    }
-}
-
-#[instrument(level = Level::DEBUG, skip_all, fields(trigger))]
-fn virtual_strip_activated(
-    trigger: On<Add, FocusedMarker>,
-    workspaces: Query<(Entity, &LayoutStrip, Has<ActiveWorkspaceMarker>)>,
-    mut commands: Commands,
-) {
-    let owner_strip = workspaces.into_iter().find_map(|(entity, strip, active)| {
-        (strip.contains(trigger.entity) && !active).then_some(entity)
-    });
-    if let Some(entity) = owner_strip
-        && let Ok(mut entity_commands) = commands.get_entity(entity)
-    {
-        entity_commands.try_insert(ActiveWorkspaceMarker);
     }
 }
 

@@ -338,6 +338,27 @@ impl QueryStateParams<'_, '_> {
             focused: focused == Some(entity),
         })
     }
+
+    /// The active Space's focus projection: the confirmed focus entity, scoped to
+    /// the active Space's own row.
+    ///
+    /// The membership test reads the same entity list the row records were built
+    /// from, so there is no third predicate. `None` covers both "no focus" and
+    /// "focus is outside the active Space"; the Space document still marks the
+    /// window (`spaces[].windows[].focused`), which is how the divergence stays
+    /// explicit. When the entity is a member, the record is built by the same
+    /// `window_state` used for the row, so the four fields share one source.
+    fn active_focus_projection(
+        &self,
+        focused: Option<Entity>,
+        row_entities: &[Entity],
+    ) -> Option<SpoolWindowState> {
+        let focused = focused?;
+        if !row_entities.contains(&focused) {
+            return None;
+        }
+        self.window_state(focused, Some(focused), self.config.sliver_width(), false)
+    }
 }
 
 /// Builds the query/subscribe state document from the ECS world.
@@ -387,7 +408,11 @@ impl QueryStateParams<'_, '_> {
         for (child, strip, _, active_workspace, _) in workspaces {
             let space_visible = self.space_is_visible(child, strip);
             let floating = floating.get(&strip.id()).into_iter().flatten().copied();
-            let row_windows = strip
+            // The row's entity list is the one membership test the focus
+            // projection uses, so it is built once here and reused rather than
+            // re-derived: tiled strip members filtered to tracked tiled windows,
+            // then this Space's floats — the same construction the records use.
+            let row_entities = strip
                 .all_windows()
                 .into_iter()
                 .filter(|&entity| {
@@ -396,22 +421,22 @@ impl QueryStateParams<'_, '_> {
                         .is_some_and(|(_, _, state)| state.is_tiled())
                 })
                 .chain(floating)
-                .filter_map(|entity| {
+                .collect::<Vec<_>>();
+            let row_windows = row_entities
+                .iter()
+                .filter_map(|&entity| {
                     self.window_state(entity, focused_entity, sliver_width, space_visible)
                 })
                 .collect::<Vec<_>>();
 
             if active_workspace {
                 active.space_id = Some(strip.id());
-            }
-
-            if active_workspace
-                && let Some(window) = row_windows.iter().find(|window| window.focused)
-            {
-                active.focused_window_id = Some(window.window_id);
-                active.focused_bundle_id = Some(window.bundle_id.clone());
-                active.focused_app_name = Some(window.app_name.clone());
-                active.focused_window_title = Some(window.title.clone());
+                if let Some(window) = self.active_focus_projection(focused_entity, &row_entities) {
+                    active.focused_window_id = Some(window.window_id);
+                    active.focused_bundle_id = Some(window.bundle_id);
+                    active.focused_app_name = Some(window.app_name);
+                    active.focused_window_title = Some(window.title);
+                }
             }
 
             windows_by_space

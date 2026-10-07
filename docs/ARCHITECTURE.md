@@ -728,7 +728,7 @@ the shared visible-Space predicate also gates follow completion.
 - **`DeclaredSpace`:** The Space a tracked window is declared to belong to, the membership last observed (retained across a round whose read was unavailable, so the Bar does not flicker), and a bounded repair history.
 - **`SpaceMoveAttempt`:** The last membership attempt and how it ended. Diagnostic only.
 - **`FocusedMarker`:** Identifies the currently focused window.
-- **`ActiveWorkspaceMarker`**: Identifies the currently active workspace.
+- **`ActiveWorkspaceMarker`**: The single strip that is the active Space's projection: the Space the active display (the one carrying `ActiveDisplayMarker`) shows. It is a projection of the topology observation, never of focus — the focus path only requests a re-read. When the observation cannot establish the active display or its visible Space, the last known holder is retained.
 - **`VisibleNativeSpaceMarker`**: Marks the native Space currently visible on each display.
 - **`NativeFullscreen`**: A window-level fact: macOS has taken this window into a native fullscreen Space. It has left every `LayoutStrip`; the platform owns its Space and geometry. It is never inferred from a strip's shape.
 - **`FullscreenReturn`:** Marks the one admission that is a native-fullscreen exit, whose column width comes from the frame macOS restored.

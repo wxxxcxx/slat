@@ -389,6 +389,15 @@ pub fn register_triggers(app: &mut bevy::app::App) {
 #[derive(Component)]
 pub struct FocusedMarker;
 
+/// The one layout strip that is the active Space's projection.
+///
+/// Exactly one strip holds it when the observation is known: the strip for the
+/// Space the active display shows, whose parent is the display carrying
+/// [`ActiveDisplayMarker`]. It is a projection of that observation, never of
+/// focus — the focus path only requests a re-read, it does not write this marker.
+/// When the observation cannot establish the active display or its visible
+/// Space, the last known holder is retained rather than guessed at or cleared.
+/// The single writer is the native-Space reconciliation pass.
 #[derive(Component)]
 pub struct ActiveWorkspaceMarker;
 

@@ -82,6 +82,14 @@ The remainder of this document defines that full JSON contract.
 `kind` is `user` or `fullscreen`. Every connected display may have one visible
 Space; `focused` identifies the Space on Spool's globally active display.
 
+`active.focused_*` (`focused_window_id`, `focused_bundle_id`, `focused_app_name`,
+`focused_window_title`) describes the focus **within the active Space only**. When
+the focused window is in another Space — including another display's visible
+Space — those fields are all `null`, while `spaces[].windows[].focused` still
+marks the window, so the divergence is explicit rather than hidden. `space.focused
+⟹ space.visible` holds: the Space marked focused is the one visible on the active
+display.
+
 The capability fields are authoritative for the current process and OS. They
 remain false unless `[options].experimental_space_control = true` and
 the runtime private API probe succeeds. Spool never injects into Dock and does

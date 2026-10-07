@@ -3,7 +3,7 @@
 Id: 15
 Type: task
 Label: wayfinder:task
-Status: open
+Status: resolved
 Assignee: none
 Parent: [同一数据的多条读取路径](../map.md)
 Blocked by: none
@@ -34,3 +34,7 @@ GLM：该字段是「**活动 Space 内**焦点窗口」的作用域投影；直
 
 `cargo fmt --all --check`；两套 clippy `-D warnings`；`cargo test -p spool`。
 新增测试：焦点窗口被过滤或不在活动行集合内时，字段行为有明确断言。
+
+## 处置（2026-10-08）：并入 10 号票并结案
+
+按第一轮复核（GLM）建议并入 [10 号票](10-active-workspace-marker-owner.md)。裁决：`active.focused_*` 保持「活动 Space 内焦点窗口」作用域语义（焦点在别的 Space 时为 `None` 是正确化，非缺陷）；取值路径由「扫描行集合布尔反推」改为「取 `focused_entity` + 行集合成员测试」，成员测试与行构造共用同一判据。文档在 `QUERY_AND_SUBSCRIBE_FORMAT.md` 写明「焦点在别的 Space 时 `active.focused_*` 为 None，`spaces[].windows[].focused` 仍标记」。验收见 10 号票（1472 全绿）。15 结案。
