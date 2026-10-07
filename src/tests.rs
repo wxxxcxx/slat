@@ -20,6 +20,7 @@ mod native_move;
 mod native_space_projection;
 mod navigation;
 mod presentation_hold;
+mod selected_tab;
 mod space_handover_intake;
 mod space_pairing;
 mod stacking;
@@ -33,6 +34,7 @@ mod window_state_sync;
 
 pub(crate) use harness::*;
 pub(crate) use mocks::*;
+pub(crate) use selected_tab::divergent_harness;
 
 pub(crate) const TEST_PROCESS_ID: i32 = 1;
 pub(crate) const TEST_DISPLAY_ID: u32 = 1;

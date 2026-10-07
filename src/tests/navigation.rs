@@ -84,7 +84,10 @@ fn navigation_projection_preserves_stack_and_tab_structure_without_mutating_layo
         Some(vec![entities[2], entities[3]])
     );
     assert_eq!(projected.index_of(entities[4]).unwrap(), 0);
-    assert_eq!(projected.right_neighbour(entities[4]), Some(entities[5]));
+    assert_eq!(
+        projected.right_neighbour(entities[4], None),
+        Some(entities[5])
+    );
 }
 
 fn window_frame(harness: &mut TestHarness, id: i32) -> bevy::math::IRect {

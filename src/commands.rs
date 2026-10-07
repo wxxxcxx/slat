@@ -23,7 +23,7 @@ use display_navigation::{DisplayTarget, display_at, select_display, visible_fram
 use crate::config::Config;
 use crate::ecs::display::FloatingLayer;
 use crate::ecs::focus::FocusCoordinator;
-use crate::ecs::layout::{Column, LayoutStrip, StackItem, centered_origin_in_viewport};
+use crate::ecs::layout::{Column, LayoutStrip, centered_origin_in_viewport};
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
 use crate::ecs::params::{ActiveDisplay, Windows};
 use crate::ecs::window_frame::{checked_frame_size, checked_window_frame};
@@ -229,18 +229,28 @@ fn get_window_in_direction(
     direction: &Direction,
     entity: Entity,
     strip: &LayoutStrip,
+    focused: Option<Entity>,
 ) -> Option<Entity> {
     let index = strip.index_of(entity).ok()?;
 
     match direction {
-        Direction::West => strip.left_neighbour(entity),
-        Direction::East => strip.right_neighbour(entity),
+        Direction::West => strip.left_neighbour(entity, focused),
+        Direction::East => strip.right_neighbour(entity, focused),
 
-        Direction::First => strip.first().ok().and_then(|column| column.top()),
+        Direction::First => strip
+            .first()
+            .ok()
+            .and_then(|column| column.representative(focused)),
 
-        Direction::Last => strip.last().ok().and_then(|column| column.top()),
+        Direction::Last => strip
+            .last()
+            .ok()
+            .and_then(|column| column.representative(focused)),
 
-        Direction::Nth(index) => strip.get(*index).ok().and_then(|column| column.top()),
+        Direction::Nth(index) => strip
+            .get(*index)
+            .ok()
+            .and_then(|column| column.representative(focused)),
 
         Direction::North => match strip.get(index).ok()? {
             Column::Single(_) | Column::Tabs(_) => None,
@@ -249,7 +259,7 @@ fn get_window_in_direction(
                 .enumerate()
                 .find(|(_, item)| item.contains(entity))
                 .and_then(|(index, _)| (index > 0).then(|| stack.get(index - 1)).flatten())
-                .and_then(StackItem::top),
+                .and_then(|item| item.representative(focused)),
         },
 
         Direction::South => match strip.get(index).ok()? {
@@ -263,7 +273,7 @@ fn get_window_in_direction(
                         .then(|| stack.get(index + 1))
                         .flatten()
                 })
-                .and_then(StackItem::top),
+                .and_then(|item| item.representative(focused)),
         },
     }
 }
@@ -479,11 +489,24 @@ fn move_focus_from_screen_centre(
     Ok(())
 }
 
-fn entry_focus_target(direction: &Direction, strip: &LayoutStrip) -> Option<Entity> {
+fn entry_focus_target(
+    direction: &Direction,
+    strip: &LayoutStrip,
+    focused: Option<Entity>,
+) -> Option<Entity> {
     match direction {
-        Direction::East | Direction::First => strip.first().ok().and_then(|column| column.top()),
-        Direction::West | Direction::Last => strip.last().ok().and_then(|column| column.top()),
-        Direction::Nth(index) => strip.get(*index).ok().and_then(|column| column.top()),
+        Direction::East | Direction::First => strip
+            .first()
+            .ok()
+            .and_then(|column| column.representative(focused)),
+        Direction::West | Direction::Last => strip
+            .last()
+            .ok()
+            .and_then(|column| column.representative(focused)),
+        Direction::Nth(index) => strip
+            .get(*index)
+            .ok()
+            .and_then(|column| column.representative(focused)),
         Direction::North | Direction::South => None,
     }
 }
@@ -533,6 +556,8 @@ fn command_move_focus(
     mut commands: Commands,
 ) -> crate::errors::Result<()> {
     let operation = &operation;
+    // The one confirmed-focus read for every representative lookup below.
+    let focused = windows.focused().map(|(_, entity)| entity);
 
     let direction = match operation {
         Operation::Focus(direction) => Some(direction),
@@ -546,7 +571,7 @@ fn command_move_focus(
         let target = active_strip
             .get(*index)
             .ok()
-            .and_then(|column| column.top())
+            .and_then(|column| column.representative(focused))
             .ok_or_else(|| crate::errors::Error::rejected("column_out_of_range"))?;
         commands.focus_entity(target, true);
         commands.ensure_visible(target);
@@ -625,10 +650,12 @@ fn command_move_focus(
     // be unable to leave that window. Enter the active strip from the
     // appropriate side so subsequent presses behave normally.
     let candidate = if active_strip.contains(focused_entity) {
-        get_window_in_direction(direction, focused_entity, active_strip).or_else(|| {
+        get_window_in_direction(direction, focused_entity, active_strip, focused).or_else(|| {
             // At the right edge going East, enter the native fullscreen Space.
             (matches!(direction, Direction::East)
-                && active_strip.right_neighbour(focused_entity).is_none())
+                && active_strip
+                    .right_neighbour(focused_entity, focused)
+                    .is_none())
             .then(|| {
                 fullscreen
                     .iter()
@@ -637,7 +664,7 @@ fn command_move_focus(
             .flatten()
         })
     } else {
-        entry_focus_target(direction, active_strip)
+        entry_focus_target(direction, active_strip, focused)
     };
 
     if let Some(entity) = candidate {
@@ -694,10 +721,11 @@ fn command_focus_tiled(
 ) {
     let active_strip = windows.navigable_strip(active_display.active_strip());
     let workspace_id = active_strip.id();
+    let focused = windows.focused().map(|(_, entity)| entity);
 
     let target = focus
         .last_matching(workspace_id, |entity| active_strip.contains(entity))
-        .or_else(|| active_strip.all_columns().into_iter().next());
+        .or_else(|| active_strip.all_columns(focused).into_iter().next());
 
     if let Some(entity) = target {
         commands.focus_entity(entity, true);
@@ -720,6 +748,7 @@ fn command_focus_other_layer(
     let display_bounds = active_display.screen_area();
     let active_strip = &windows.navigable_strip(active_display.active_strip());
     let workspace_id = active_strip.id();
+    let focused = windows.focused().map(|(_, entity)| entity);
 
     let visible_floats =
         visible_floating_entities(&windows, &window_manager, workspace_id, display_bounds);
@@ -737,7 +766,7 @@ fn command_focus_other_layer(
     } else {
         focus
             .last_matching(workspace_id, |entity| active_strip.contains(entity))
-            .or_else(|| active_strip.all_columns().into_iter().next())
+            .or_else(|| active_strip.all_columns(focused).into_iter().next())
     };
     let Some(target) = target else {
         return;
@@ -2240,16 +2269,16 @@ mod tests {
         let west = Direction::West;
 
         // From e2, east should be e3, west should be e0 (top of stack)
-        assert_eq!(get_window_in_direction(&east, e2, &strip), Some(e3));
-        assert_eq!(get_window_in_direction(&west, e2, &strip), Some(e0));
+        assert_eq!(get_window_in_direction(&east, e2, &strip, None), Some(e3));
+        assert_eq!(get_window_in_direction(&west, e2, &strip, None), Some(e0));
 
         // From e3, west is e2, east is None
-        assert_eq!(get_window_in_direction(&west, e3, &strip), Some(e2));
-        assert_eq!(get_window_in_direction(&east, e3, &strip), None);
+        assert_eq!(get_window_in_direction(&west, e3, &strip, None), Some(e2));
+        assert_eq!(get_window_in_direction(&east, e3, &strip, None), None);
 
         // From e0, east is e2, west is None
-        assert_eq!(get_window_in_direction(&east, e0, &strip), Some(e2));
-        assert_eq!(get_window_in_direction(&west, e0, &strip), None);
+        assert_eq!(get_window_in_direction(&east, e0, &strip, None), Some(e2));
+        assert_eq!(get_window_in_direction(&west, e0, &strip, None), None);
     }
 
     #[test]
@@ -2261,12 +2290,12 @@ mod tests {
         let south = Direction::South;
 
         // From e0 (top of stack), south should be e1, north is None
-        assert_eq!(get_window_in_direction(&south, e0, &strip), Some(e1));
-        assert_eq!(get_window_in_direction(&north, e0, &strip), None);
+        assert_eq!(get_window_in_direction(&south, e0, &strip, None), Some(e1));
+        assert_eq!(get_window_in_direction(&north, e0, &strip, None), None);
 
         // From e1 (bottom of stack), north should be e0, south is None
-        assert_eq!(get_window_in_direction(&north, e1, &strip), Some(e0));
-        assert_eq!(get_window_in_direction(&south, e1, &strip), None);
+        assert_eq!(get_window_in_direction(&north, e1, &strip, None), Some(e0));
+        assert_eq!(get_window_in_direction(&south, e1, &strip, None), None);
     }
 
     #[test]
@@ -2290,22 +2319,22 @@ mod tests {
 
         // From e0 (top-left), east should go to e2 (top-right)
         assert_eq!(
-            get_window_in_direction(&east, entities[0], &strip),
+            get_window_in_direction(&east, entities[0], &strip, None),
             Some(entities[2])
         );
         // From e1 (bottom-left), east should go to e3 (bottom-right)
         assert_eq!(
-            get_window_in_direction(&east, entities[1], &strip),
+            get_window_in_direction(&east, entities[1], &strip, None),
             Some(entities[3])
         );
         // From e2 (top-right), west should go to e0 (top-left)
         assert_eq!(
-            get_window_in_direction(&west, entities[2], &strip),
+            get_window_in_direction(&west, entities[2], &strip, None),
             Some(entities[0])
         );
         // From e3 (bottom-right), west should go to e1 (bottom-left)
         assert_eq!(
-            get_window_in_direction(&west, entities[3], &strip),
+            get_window_in_direction(&west, entities[3], &strip, None),
             Some(entities[1])
         );
     }
@@ -2364,6 +2393,154 @@ mod tests {
         assert_eq!(
             pick_nearest_in_direction(&Direction::Last, focused, candidates),
             None,
+        );
+    }
+
+    // ---- AC-2 / AC-9: the representative read through the navigation surface.
+    // Deliberate divergence: the tab group's memory is `[a, b]` while the
+    // confirmed focus is `b`. Every reader below must answer `b`; the old
+    // `top()`/`StackItem::top()` answered `a`.
+
+    fn adjacent_tab_strip() -> (World, LayoutStrip, Entity, Entity, Entity) {
+        let mut world = World::new();
+        let x = world.spawn_empty().id();
+        let a = world.spawn_empty().id();
+        let b = world.spawn_empty().id();
+        let mut strip = LayoutStrip::default();
+        strip.append(x);
+        strip.append(a);
+        strip.append(b);
+        strip.append_tab_group(&[a, b]);
+        (world, strip, x, a, b)
+    }
+
+    fn stacked_tab_strip() -> (World, LayoutStrip, Entity, Entity, Entity) {
+        use crate::ecs::layout::StackItem;
+        let mut world = World::new();
+        let y = world.spawn_empty().id();
+        let a = world.spawn_empty().id();
+        let b = world.spawn_empty().id();
+        let mut strip = LayoutStrip::default();
+        strip.append_column(Column::Stack(vec![
+            StackItem::Single(y),
+            StackItem::Tabs(vec![a, b]),
+        ]));
+        (world, strip, y, a, b)
+    }
+
+    #[test]
+    fn representative_family_reads_the_confirmed_tab() {
+        use crate::commands::admission::Admission;
+        let (_world, strip, x, a, b) = adjacent_tab_strip();
+        let column = strip.get(1).unwrap();
+        assert_eq!(column.representative(Some(b)), Some(b));
+        assert_eq!(column.representative_at_or_last(0, Some(b)), Some(b));
+        assert_eq!(
+            strip.all_columns(Some(b)),
+            vec![strip.get(0).unwrap().representative(Some(b)).unwrap(), b]
+        );
+        assert_eq!(Admission::column_leader(&strip, 1, Some(b)).unwrap(), b);
+        // AC-9(a): East from the left column lands on the confirmed member.
+        assert_eq!(
+            get_window_in_direction(&Direction::East, x, &strip, Some(b)),
+            Some(b),
+            "east must answer the confirmed member, not the memory"
+        );
+        // AC-9(d): Nth on the current column answers the confirmed member.
+        assert_eq!(
+            get_window_in_direction(&Direction::Nth(1), x, &strip, Some(b)),
+            Some(b),
+        );
+        // AC-9(e): a focus outside the target column keeps the old answer.
+        assert_eq!(
+            entry_focus_target(&Direction::Last, &strip, Some(x)),
+            Some(a),
+            "a focus outside the target column answers the memory as before"
+        );
+    }
+
+    #[test]
+    fn entry_focus_target_first_and_east_enter_from_the_first_column() {
+        // `[Tabs([a, b]), Single(x)]`: First and East enter the strip from the
+        // first column, and a focus sitting in the other column is outside that
+        // entry target, so they answer the remembered member — bit for bit what
+        // they answered before the focus-aware resolver.
+        let mut world = World::new();
+        let a = world.spawn_empty().id();
+        let b = world.spawn_empty().id();
+        let x = world.spawn_empty().id();
+        let mut strip = LayoutStrip::default();
+        strip.append(a);
+        strip.append(b);
+        strip.append(x);
+        strip.append_tab_group(&[a, b]);
+        assert_eq!(strip.len(), 2);
+        assert!(matches!(strip.get(0).unwrap(), Column::Tabs(tabs) if tabs == vec![a, b]));
+
+        assert_eq!(
+            entry_focus_target(&Direction::First, &strip, Some(x)),
+            Some(a),
+            "First enters the strip from the first column's memory"
+        );
+        assert_eq!(
+            entry_focus_target(&Direction::East, &strip, Some(x)),
+            Some(a),
+            "East enters the strip from the first column's memory"
+        );
+        assert_eq!(
+            entry_focus_target(&Direction::Nth(0), &strip, Some(x)),
+            Some(a),
+        );
+        // A focus inside the entry target follows the confirmed member instead.
+        assert_eq!(
+            entry_focus_target(&Direction::First, &strip, Some(b)),
+            Some(b),
+        );
+        // West/Last enters from the last column, which holds the focus here.
+        assert_eq!(
+            entry_focus_target(&Direction::Last, &strip, Some(x)),
+            Some(x)
+        );
+    }
+
+    #[test]
+    fn stack_item_representative_biases_within_the_addressed_item() {
+        let (mut world, strip, y, a, b) = stacked_tab_strip();
+        // AC-9(b): focus outside the item answers the memory.
+        let outside = world.spawn_empty().id();
+        assert_eq!(
+            get_window_in_direction(&Direction::South, y, &strip, Some(outside)),
+            Some(a)
+        );
+        // AC-9(c): focus inside the item answers the focused member.
+        assert_eq!(
+            get_window_in_direction(&Direction::South, y, &strip, Some(b)),
+            Some(b),
+            "item-level bias must follow the confirmed member"
+        );
+    }
+
+    #[test]
+    fn stack_first_item_bias_and_north_direction() {
+        use crate::ecs::layout::StackItem;
+        let mut world = World::new();
+        let y = world.spawn_empty().id();
+        let a = world.spawn_empty().id();
+        let b = world.spawn_empty().id();
+        let mut strip = LayoutStrip::default();
+        strip.append_column(Column::Stack(vec![
+            StackItem::Tabs(vec![a, b]),
+            StackItem::Single(y),
+        ]));
+        let column = strip.get(0).unwrap();
+        // Column identity: focus inside the first item biases it.
+        assert_eq!(column.representative(Some(b)), Some(b));
+        // Focus in a later item does not move the column identity.
+        assert_eq!(column.representative(Some(y)), Some(a));
+        // North from the lower item lands on the first item's representative.
+        assert_eq!(
+            get_window_in_direction(&Direction::North, y, &strip, Some(b)),
+            Some(b)
         );
     }
 }

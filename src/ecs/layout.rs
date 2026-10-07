@@ -380,12 +380,24 @@ pub enum StackItem {
     Tabs(Vec<Entity>),
 }
 
+/// The one resolver for "which member of a legacy tab group represents it".
+///
+/// The confirmed focus wins when it is one of the group's members; otherwise
+/// the remembered selection (`tabs[0]`) stands. An empty group has no
+/// representative. This is the only place a `tabs.first()` selection read lives.
+pub(crate) fn tab_representative(tabs: &[Entity], focused: Option<Entity>) -> Option<Entity> {
+    focused
+        .filter(|entity| tabs.contains(entity))
+        .or_else(|| tabs.first().copied())
+}
+
 impl StackItem {
-    /// Returns the top window entity in the item.
-    pub fn top(&self) -> Option<Entity> {
+    /// Returns the window that represents this item: the focused member when it
+    /// belongs to this item's tabs, otherwise the remembered first member.
+    pub fn representative(&self, focused: Option<Entity>) -> Option<Entity> {
         match self {
             StackItem::Single(id) => Some(*id),
-            StackItem::Tabs(tabs) => tabs.first().copied(),
+            StackItem::Tabs(tabs) => tab_representative(tabs, focused),
         }
     }
 
@@ -454,14 +466,17 @@ impl Column {
         }
     }
 
-    /// Returns the top window entity in the panel.
+    /// Returns the window that represents the panel.
     /// For a `Single` panel, it's the contained window.
-    /// For a `Stack` or `Tabs`, it's the first window in the vector.
-    pub fn top(&self) -> Option<Entity> {
+    /// For `Tabs`, the focused member when it belongs to the group, otherwise
+    /// the remembered first member.
+    /// For a `Stack`, the first item's representative: a focus inside a later
+    /// item does not move the column's identity.
+    pub fn representative(&self, focused: Option<Entity>) -> Option<Entity> {
         match self {
             Column::Single(id) => Some(*id),
-            Column::Stack(stack) => stack.first().and_then(StackItem::top),
-            Column::Tabs(tabs) => tabs.first().copied(),
+            Column::Stack(stack) => stack.first().and_then(|item| item.representative(focused)),
+            Column::Tabs(tabs) => tab_representative(tabs, focused),
         }
     }
 
@@ -476,15 +491,21 @@ impl Column {
         }
     }
 
-    /// Returns the entity at the given index, or the last entity if the index exceeds the size.
-    pub fn at_or_last(&self, index: usize) -> Option<Entity> {
+    /// Returns the entity at the given index, or the last item's representative
+    /// if the index exceeds the size. `Tabs` keeps its original rule of ignoring
+    /// the index and answering the group's representative.
+    pub fn representative_at_or_last(
+        &self,
+        index: usize,
+        focused: Option<Entity>,
+    ) -> Option<Entity> {
         match self {
             Column::Single(id) => Some(*id),
             Column::Stack(stack) => stack
                 .get(index)
                 .or_else(|| stack.last())
-                .and_then(StackItem::top),
-            Column::Tabs(tabs) => tabs.first().copied(),
+                .and_then(|item| item.representative(focused)),
+            Column::Tabs(tabs) => tab_representative(tabs, focused),
         }
     }
 
@@ -497,9 +518,13 @@ impl Column {
         }
     }
 
-    /// Moves the specified entity to the front of stack-local ordering.
-    /// Native tab ordering is stable; the focused tab is tracked by `FocusedMarker`.
-    pub fn move_to_front(&mut self, entity: Entity) {
+    /// Moves the specified entity to the front of its group's selection memory.
+    /// For a `Stack`, the item containing the entity swaps it to the front of
+    /// that item only; for `Tabs`, the column swaps it to the front. Native tab
+    /// ordering is stable: the selected tab is tracked by `FocusedMarker`, and
+    /// this vector records the remembered selection for when the group holds no
+    /// confirmed focus.
+    pub(crate) fn move_to_front(&mut self, entity: Entity) {
         match self {
             Column::Single(_) => {}
             Column::Stack(stack) => {
@@ -1226,22 +1251,22 @@ impl LayoutStrip {
         )))
     }
 
-    pub fn right_neighbour(&self, entity: Entity) -> Option<Entity> {
+    pub fn right_neighbour(&self, entity: Entity, focused: Option<Entity>) -> Option<Entity> {
         let index = self.index_of(entity).ok()?;
         let stack_pos = self.columns.get(index)?.position_of(entity)?;
         (index < self.columns.len())
             .then_some(index + 1)
             .and_then(|i| self.columns.get(i))
-            .and_then(|col| col.at_or_last(stack_pos))
+            .and_then(|col| col.representative_at_or_last(stack_pos, focused))
     }
 
-    pub fn left_neighbour(&self, entity: Entity) -> Option<Entity> {
+    pub fn left_neighbour(&self, entity: Entity, focused: Option<Entity>) -> Option<Entity> {
         let index = self.index_of(entity).ok()?;
         let stack_pos = self.columns.get(index)?.position_of(entity)?;
         (index > 0)
             .then(|| index - 1)
             .and_then(|i| self.columns.get(i))
-            .and_then(|col| col.at_or_last(stack_pos))
+            .and_then(|col| col.representative_at_or_last(stack_pos, focused))
     }
 
     /// Stacks the containing column onto the column to its left, keeping native
@@ -1454,8 +1479,30 @@ impl LayoutStrip {
         true
     }
 
-    pub fn all_columns(&self) -> Vec<Entity> {
-        self.columns.iter().filter_map(Column::top).collect()
+    pub fn all_columns(&self, focused: Option<Entity>) -> Vec<Entity> {
+        self.columns
+            .iter()
+            .filter_map(|column| column.representative(focused))
+            .collect()
+    }
+
+    /// Writes the selection memory for the group `focused` belongs to: moves the
+    /// focused member to the front of its tab group (or stack item). Returns
+    /// whether the memory actually moved, so a caller can raise the strip's
+    /// change flag only on a real edit. `None` is a no-op with no side effect.
+    ///
+    /// This is the projection's write primitive. It goes through [`Self::edit_column`]
+    /// so a real move keeps the `structure_changed` revision semantics; the
+    /// caller wraps it in `bypass_change_detection` and only re-marks the strip
+    /// when this returns `true`.
+    pub(crate) fn sync_selection_memory(&mut self, focused: Option<Entity>) -> bool {
+        let Some(focused) = focused else {
+            return false;
+        };
+        let Ok(index) = self.index_of(focused) else {
+            return false;
+        };
+        self.edit_column(index, |column| column.move_to_front(focused))
     }
 
     pub fn id(&self) -> WorkspaceId {
@@ -1579,9 +1626,9 @@ impl LayoutStrip {
 
     /// Native tabs retain individual identities but only the selected member
     /// represents the physical window for ordinary geometry writes.
-    pub(crate) fn is_inactive_tab(&self, entity: Entity) -> bool {
+    pub(crate) fn is_inactive_tab(&self, entity: Entity, focused: Option<Entity>) -> bool {
         self.tab_group_members(entity)
-            .is_some_and(|tabs| tabs.first() != Some(&entity))
+            .is_some_and(|tabs| tab_representative(tabs, focused) != Some(entity))
     }
 
     fn tab_group_members(&self, entity: Entity) -> Option<&[Entity]> {
@@ -3567,10 +3614,10 @@ mod tests {
 
         // Both leader-as-focus and follower-as-focus must navigate to `b`
         // east, not back onto themselves.
-        assert_eq!(strip.right_neighbour(leader), Some(b));
-        assert_eq!(strip.right_neighbour(follower), Some(b));
-        assert_eq!(strip.left_neighbour(leader), Some(a));
-        assert_eq!(strip.left_neighbour(follower), Some(a));
+        assert_eq!(strip.right_neighbour(leader, None), Some(b));
+        assert_eq!(strip.right_neighbour(follower, None), Some(b));
+        assert_eq!(strip.left_neighbour(leader, None), Some(a));
+        assert_eq!(strip.left_neighbour(follower, None), Some(a));
     }
 
     #[test]
@@ -3592,8 +3639,8 @@ mod tests {
             Column::Tabs(tabs) => assert_eq!(tabs, vec![follower, leader]),
             other => panic!("expected Tabs column, got {other:?}"),
         }
-        assert_eq!(strip.right_neighbour(leader), Some(b));
-        assert_eq!(strip.right_neighbour(follower), Some(b));
+        assert_eq!(strip.right_neighbour(leader, None), Some(b));
+        assert_eq!(strip.right_neighbour(follower, None), Some(b));
     }
 
     #[test]
@@ -3640,5 +3687,65 @@ mod tests {
         target.append_column(tabs);
         assert_eq!(target.all_windows(), vec![c, b, a]);
         assert!(matches!(target.get(1), Ok(Column::Tabs(_))));
+    }
+
+    // AC-1: the one resolver's truth table.
+    #[test]
+    fn tab_representative_prefers_focus_then_memory() {
+        let mut world = World::new();
+        let a = world.spawn_empty().id();
+        let b = world.spawn_empty().id();
+        let c = world.spawn_empty().id();
+        let tabs = [a, b];
+        assert_eq!(tab_representative(&tabs, None), Some(a));
+        assert_eq!(tab_representative(&tabs, Some(a)), Some(a));
+        assert_eq!(tab_representative(&tabs, Some(b)), Some(b));
+        assert_eq!(tab_representative(&tabs, Some(c)), Some(a));
+        assert_eq!(tab_representative(&[], Some(a)), None);
+    }
+
+    // AC-3 (pure truth table): the write gate asks the same representative.
+    #[test]
+    fn inactive_tab_follows_the_representative() {
+        let mut world = World::new();
+        let a = world.spawn_empty().id();
+        let b = world.spawn_empty().id();
+        let c = world.spawn_empty().id();
+
+        let mut strip = LayoutStrip::default();
+        strip.append_tab_group(&[a, b]);
+        assert!(strip.is_inactive_tab(a, Some(b)));
+        assert!(!strip.is_inactive_tab(b, Some(b)));
+
+        let mut single = LayoutStrip::default();
+        single.append(c);
+        assert!(!single.is_inactive_tab(c, None));
+    }
+
+    // AC-12: a Stack keeps its column identity on the first item while the
+    // item-level readers bias inside the addressed item.
+    #[test]
+    fn stack_column_representative_only_biases_the_first_item() {
+        let mut world = World::new();
+        let a = world.spawn_empty().id();
+        let b = world.spawn_empty().id();
+        let c = world.spawn_empty().id();
+        let d = world.spawn_empty().id();
+
+        let mut strip = LayoutStrip::default();
+        strip.append_column(Column::Stack(vec![
+            StackItem::Tabs(vec![a, b]),
+            StackItem::Tabs(vec![c, d]),
+        ]));
+        let column = strip.get(0).unwrap();
+        // Column identity does not drift with focus in a later item.
+        assert_eq!(column.representative(Some(d)), Some(a));
+        // Focus inside the first item biases within it.
+        assert_eq!(column.representative(Some(b)), Some(b));
+        assert_eq!(column.representative(Some(d)), Some(a));
+        // Item-level bias.
+        assert_eq!(StackItem::Tabs(vec![c, d]).representative(Some(d)), Some(d));
+        assert_eq!(column.representative_at_or_last(1, Some(d)), Some(d));
+        assert_eq!(column.representative_at_or_last(1, None), Some(c));
     }
 }

@@ -3244,7 +3244,7 @@ fn active_strip_first_id(world: &mut World) -> i32 {
         strip
             .first()
             .expect("strip should have a column")
-            .top()
+            .representative(None)
             .expect("column should have a top entity")
     };
     entity_to_window_id(world, entity)
@@ -3257,7 +3257,7 @@ fn active_strip_last_id(world: &mut World) -> i32 {
         strip
             .last()
             .expect("strip should have a column")
-            .top()
+            .representative(None)
             .expect("column should have a top entity")
     };
     entity_to_window_id(world, entity)

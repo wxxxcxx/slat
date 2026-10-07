@@ -335,7 +335,7 @@ pub(super) fn theme_change_trigger(
 ///
 /// * `messages` - The event stream carrying the window focused event.
 /// * `applications` - A query for all applications.
-/// * `workspaces` - A query for the layout strips, to reorder the focused column.
+/// * `workspaces` - A query for the layout strips, to locate the owner and active strip.
 /// * `focus` - Confirmed, requested, and per-Space navigation focus state.
 /// * `global_state` - Focus-follows-mouse and reshuffle flags.
 /// * `ctx` - Window queries, configuration and the command buffer.
@@ -418,7 +418,7 @@ fn queue_untracked_focus_observation(
 pub(super) fn window_focused_trigger(
     mut messages: MessageReader<Event>,
     applications: Query<&Application>,
-    mut workspaces: Query<(Entity, &mut LayoutStrip, Has<ActiveWorkspaceMarker>)>,
+    workspaces: Query<(Entity, &LayoutStrip, Has<ActiveWorkspaceMarker>)>,
     mut focus: ResMut<FocusCoordinator>,
     global_state: GlobalState,
     mut ctx: WindowCtx,
@@ -490,7 +490,6 @@ pub(super) fn window_focused_trigger(
             continue;
         }
 
-        // Handle tab switching: if the focused window is a tab, make it the leader.
         // Reactivate the owning Space before treating duplicate focus
         // as a no-op; the focus marker can lag a system Space transition.
         // Track the active workspace as a fallback so the coordinator can
@@ -498,18 +497,11 @@ pub(super) fn window_focused_trigger(
         let mut owner = None;
         let mut owning_workspace_id = None;
         let mut active_workspace_id = None;
-        for (strip_entity, mut strip, active) in &mut workspaces {
+        for (strip_entity, strip, active) in &workspaces {
             if active {
                 active_workspace_id = Some(strip.id());
             }
             if owner.is_none() && strip.contains(entity) {
-                if let Ok(index) = strip.index_of(entity)
-                    && strip
-                        .bypass_change_detection()
-                        .edit_column(index, |column| column.move_to_front(entity))
-                {
-                    strip.set_changed();
-                }
                 owning_workspace_id = Some(strip.id());
                 owner = Some((strip_entity, active));
             }

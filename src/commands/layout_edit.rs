@@ -33,6 +33,7 @@ pub(super) fn execute(
     mut commands: Commands,
 ) -> Option<crate::errors::Result<()>> {
     let reject = |reason| Some(Err(crate::errors::Error::rejected(reason)));
+    let focused = windows.focused().map(|(_, entity)| entity);
     let (space, entity, operation) = match action {
         Action::SpaceLayout {
             space_id,
@@ -50,7 +51,7 @@ pub(super) fn execute(
                     Ok(index) => index,
                     Err(rejection) => return Some(Err(rejection.into())),
                 };
-                match Admission::column_leader(strip, index) {
+                match Admission::column_leader(strip, index, focused) {
                     Ok(entity) => entity,
                     Err(rejection) => return Some(Err(rejection.into())),
                 }
@@ -109,7 +110,7 @@ pub(super) fn execute(
     let visible = topology.visible_display_for_space(space).is_some();
     let mut affected = vec![index];
     let destination = if let Operation::Move(direction) = &operation {
-        let destination = super::get_window_in_direction(direction, entity, &strip);
+        let destination = super::get_window_in_direction(direction, entity, &strip, focused);
         if let Some(other) = destination {
             let Ok(other_index) = strip.index_of(other) else {
                 return reject("layout_membership_unresolved");
@@ -223,4 +224,124 @@ pub(super) fn execute(
         }
         Ok(())
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::*;
+    use crate::commands::Direction;
+    use crate::ecs::FocusedMarker;
+    use crate::tests::{TestHarness, find_window_entity};
+
+    /// Each column as the ordered list of its member entities.
+    fn strip_shape(world: &mut World) -> Vec<Vec<Entity>> {
+        let strip = world.query::<&LayoutStrip>().single(world).unwrap();
+        strip
+            .columns()
+            .map(|column| column.window_iter().collect::<Vec<_>>())
+            .collect()
+    }
+
+    /// Puts the focus marker on exactly `target`, without running the schedule
+    /// (so the projection does not also re-sync the remembered tab order).
+    fn set_only_focused(world: &mut World, target: Entity) {
+        let holders = world
+            .query_filtered::<Entity, With<FocusedMarker>>()
+            .iter(world)
+            .collect::<Vec<_>>();
+        for holder in holders {
+            world.entity_mut(holder).remove::<FocusedMarker>();
+        }
+        world.entity_mut(target).insert(FocusedMarker);
+    }
+
+    /// AC-9(f): `Move East` onto a Tabs column resolves its destination as a
+    /// column, not a member: whether the focus is outside that column or on one
+    /// of its members, the destination entity differs but lands in the same
+    /// column, so the resulting strip is identical. The focus pass-through the
+    /// spec adds at `layout_edit.rs`/`admission.rs` is behaviour-neutral.
+    #[test]
+    fn move_east_onto_tabs_is_neutral_to_where_the_focus_is() {
+        let mut harness = TestHarness::new().with_windows(3);
+        harness.pump_frames(30);
+        let a = find_window_entity(0, harness.world());
+        let b = find_window_entity(1, harness.world());
+        let c = find_window_entity(2, harness.world());
+
+        // Build `[Single(c), Tabs([a, b])]` so East from the source column lands
+        // on the tab group.
+        {
+            let world = harness.world();
+            let mut strip = world.query::<&mut LayoutStrip>().single_mut(world).unwrap();
+            strip.swap(0, 2);
+            strip.append_tab_group(&[a, b]);
+            assert_eq!(strip.len(), 2);
+            assert_eq!(strip.get(0).unwrap(), Column::Single(c));
+            assert_eq!(strip.get(1).unwrap(), Column::Tabs(vec![a, b]));
+        }
+
+        let pristine = {
+            let world = harness.world();
+            world.query::<&LayoutStrip>().single(world).unwrap().clone()
+        };
+        let before = strip_shape(harness.world());
+
+        // The two focus readings really do name different destination entities;
+        // both belong to the same (tab) column.
+        {
+            let world = harness.world();
+            let strip = world.query::<&LayoutStrip>().single(world).unwrap();
+            let outside_dest = strip.right_neighbour(c, Some(c));
+            let member_dest = strip.right_neighbour(c, Some(b));
+            assert_eq!(outside_dest, Some(a), "focus outside the column names A");
+            assert_eq!(member_dest, Some(b), "focus on a member names B");
+            assert_ne!(outside_dest, member_dest);
+            assert_eq!(
+                strip.index_of(a).unwrap(),
+                strip.index_of(b).unwrap(),
+                "both representatives live in the same column"
+            );
+        }
+
+        let move_east = || Action::TargetedWindow {
+            window_id: 2,
+            operation: Operation::Move(Direction::East),
+        };
+
+        // Focus outside the tab column.
+        set_only_focused(harness.world(), c);
+        let outside = {
+            let result = harness
+                .world()
+                .run_system_once_with(execute, move_east())
+                .unwrap();
+            assert!(matches!(result, Some(Ok(()))), "the move must be admitted");
+            strip_shape(harness.world())
+        };
+
+        // Restore the pre-move strip and re-run with a member of the tab column
+        // focused.
+        {
+            let world = harness.world();
+            let mut strip = world.query::<&mut LayoutStrip>().single_mut(world).unwrap();
+            *strip = pristine;
+        }
+        set_only_focused(harness.world(), b);
+        let member = {
+            let result = harness
+                .world()
+                .run_system_once_with(execute, move_east())
+                .unwrap();
+            assert!(matches!(result, Some(Ok(()))), "the move must be admitted");
+            strip_shape(harness.world())
+        };
+
+        assert_ne!(before, outside, "the move must actually change the strip");
+        assert_eq!(
+            outside, member,
+            "which member of the tab column the focus is on must not change the edit"
+        );
+    }
 }

@@ -8,7 +8,7 @@ use tracing::debug;
 
 use super::{FocusCoordinator, ObservedFocus};
 use crate::ecs::exit_restore::ExitInProgress;
-use crate::ecs::layout::{Column, LayoutStrip, StackItem};
+use crate::ecs::layout::{Column, LayoutStrip, StackItem, tab_representative};
 use crate::ecs::params::{ActiveDisplay, Windows};
 use crate::ecs::topology::NativeTopology;
 use crate::ecs::{Initializing, MissionControlActive, NativeFullscreen, Scrolling};
@@ -227,7 +227,7 @@ pub(super) fn reconcile_tiled_stacking(
     {
         return;
     }
-    if let Some(entity) = snapshot.confirmed_entity() {
+    if let Some((_, entity)) = stacking.windows.focused() {
         stacking.raise_strip(entity, &mut state, false);
     } else if !matches!(snapshot.observed,
         ObservedFocus::Untracked { window_id: Some(id), .. } if intake.is_pending(id))
@@ -236,12 +236,6 @@ pub(super) fn reconcile_tiled_stacking(
         // Preserve the request cache, without claiming that it is the old window.
         state.last_requested = None;
     }
-}
-
-fn selected_tab(tabs: &[Entity], focus: Entity) -> Option<Entity> {
-    tabs.contains(&focus)
-        .then_some(focus)
-        .or_else(|| tabs.first().copied())
 }
 
 /// Only the selected native tab participates: raising dormant tabs can select them.
@@ -255,12 +249,14 @@ fn bottom_to_top(
         let mut members = Vec::new();
         match column {
             Column::Single(entity) => members.push(*entity),
-            Column::Tabs(tabs) => members.extend(selected_tab(tabs, focus)),
+            Column::Tabs(tabs) => members.extend(tab_representative(tabs, Some(focus))),
             Column::Stack(items) => {
                 for item in items.iter().rev() {
                     match item {
                         StackItem::Single(entity) => members.push(*entity),
-                        StackItem::Tabs(tabs) => members.extend(selected_tab(tabs, focus)),
+                        StackItem::Tabs(tabs) => {
+                            members.extend(tab_representative(tabs, Some(focus)));
+                        }
                     }
                 }
             }
@@ -342,6 +338,30 @@ mod tests {
             bottom_to_top(&strip, e[0], |entity| entity != e[4]),
             Some(vec![e[6], e[2], e[1], e[0]]),
             "an unavailable tab leader must not promote a dormant tab"
+        );
+    }
+
+    /// AC-10: one rule per tab group. When the focus is outside the group only
+    /// the remembered member is raised; when it is inside, the focused member is.
+    #[test]
+    fn a_tab_group_raises_only_its_representative() {
+        let mut world = World::new();
+        let outside = world.spawn_empty().id();
+        let a = world.spawn_empty().id();
+        let b = world.spawn_empty().id();
+        let mut strip = LayoutStrip::new(1);
+        strip.append(outside);
+        strip.append_column(Column::Tabs(vec![a, b]));
+
+        assert_eq!(
+            bottom_to_top(&strip, outside, |_| true),
+            Some(vec![a, outside]),
+            "only the remembered member represents the group"
+        );
+        assert_eq!(
+            bottom_to_top(&strip, b, |_| true),
+            Some(vec![outside, b]),
+            "the confirmed member is the one raised"
         );
     }
 }

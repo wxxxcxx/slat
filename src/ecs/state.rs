@@ -273,7 +273,7 @@ impl QueryStateParams<'_, '_> {
         };
         let mut projected = ColumnSet::from_items(items, width_ratio)?;
         let selected = column
-            .top()
+            .representative(focused)
             .and_then(|top| self.windows.get(top).map(|window| window.id()))
             .and_then(|id| projected.windows().position(|window| window.id == id))
             .unwrap_or(0);

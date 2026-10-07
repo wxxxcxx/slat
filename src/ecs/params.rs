@@ -213,6 +213,28 @@ type AllWindows<'w, 's> = Query<
 type FocusedWindows<'w, 's> =
     Query<'w, 's, (&'static Window, Entity), (With<FocusedMarker>, Without<WindowUnavailable>)>;
 
+/// The one window macOS confirms as focused, excluding a window whose native
+/// surface is unavailable — the same read as [`Windows::focused`], for systems
+/// that already hold a `&'static mut Window` (and so cannot also carry the full
+/// `Windows` query).
+///
+/// Only use this where composing `Windows` is impossible. A system that holds
+/// `Windows` must read `windows.focused()` instead; never use this parameter to
+/// take a member set. Its filter is kept byte-for-byte equal to `FocusedWindows`
+/// above; a drift between the two silently splits the focus read.
+#[derive(SystemParam)]
+pub(crate) struct ConfirmedFocus<'w, 's> {
+    focus: Query<'w, 's, Entity, (With<FocusedMarker>, Without<WindowUnavailable>)>,
+}
+
+impl ConfirmedFocus<'_, '_> {
+    /// The confirmed, available focus, or `None` — `single()` semantics, so two
+    /// holders read as no focus just as `Windows::focused()` does.
+    pub(crate) fn focused(&self) -> Option<Entity> {
+        self.focus.single().ok()
+    }
+}
+
 type ReassignedWindows<'w, 's> = Query<
     'w,
     's,

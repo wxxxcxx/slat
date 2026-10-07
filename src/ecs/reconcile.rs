@@ -929,6 +929,7 @@ pub(super) struct ReconcileState<'w, 's> {
     workspaces: Query<'w, 's, &'static mut LayoutStrip, Without<Window>>,
     fullscreen: Query<'w, 's, Entity, With<NativeFullscreen>>,
     focus: ResMut<'w, FocusCoordinator>,
+    focused: super::params::ConfirmedFocus<'w, 's>,
     mission_control: Res<'w, MissionControlActive>,
     admissions: ResMut<'w, super::handover::SurfaceAdmissions>,
     initializing: Option<Res<'w, Initializing>>,
@@ -1425,11 +1426,14 @@ impl ReconcileState<'_, '_> {
 
             let native_fullscreen = native_fullscreen_windows.contains(&entity)
                 || window.try_is_full_screen().unwrap_or(true);
+            // Hoist the focus read out of the `workspaces` closure so the query
+            // borrow stays disjoint from the `&mut self.windows` iteration.
+            let focused = self.focused.focused();
             let inactive_tab = !floating
                 && self
                     .workspaces
                     .iter()
-                    .any(|strip| strip.is_inactive_tab(entity));
+                    .any(|strip| strip.is_inactive_tab(entity, focused));
             if inactive_tab {
                 commands
                     .entity(entity)

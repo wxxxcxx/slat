@@ -18,9 +18,9 @@ fn snapshot_preserves_legacy_tab_entries_inside_stacks() {
         let mut strip = world.query::<&mut LayoutStrip>().single_mut(world).unwrap();
         strip.append_tab_group(&members);
         strip.stack(members[0]).unwrap();
-        assert!(!strip.is_inactive_tab(members[0]));
-        assert!(strip.is_inactive_tab(members[1]));
-        assert!(!strip.is_inactive_tab(independent));
+        assert!(!strip.is_inactive_tab(members[0], None));
+        assert!(strip.is_inactive_tab(members[1], None));
+        assert!(!strip.is_inactive_tab(independent, None));
     }
     let snapshot = world
         .run_system_once(|state: crate::ecs::state::QueryStateParams| state.extract_window_set())

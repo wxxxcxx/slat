@@ -216,6 +216,7 @@ pub(crate) fn observe_external_window_geometry(
     mut messages: MessageReader<Event>,
     mut windows: GeometryWindows,
     layout_strips: Query<&LayoutStrip>,
+    focused: super::params::ConfirmedFocus,
     fullscreen: Query<(), With<NativeFullscreen>>,
     participants: super::params::LayoutParticipants,
     config: Res<Config>,
@@ -259,7 +260,7 @@ pub(crate) fn observe_external_window_geometry(
         if visibility.is_some()
             || layout_strips
                 .iter()
-                .any(|strip| strip.is_inactive_tab(entity))
+                .any(|strip| strip.is_inactive_tab(entity, focused.focused()))
         {
             continue;
         }
@@ -473,6 +474,7 @@ pub(crate) fn settle_external_window_geometry(
     mut settling: ResMut<WindowGeometrySettling>,
     mut windows: SettledWindows,
     mut strips: GeometryStrips,
+    focused: super::params::ConfirmedFocus,
     fullscreen: Query<(), With<NativeFullscreen>>,
     participants: super::params::LayoutParticipants,
     mouse_held: Query<&MouseHeldMarker>,
@@ -516,7 +518,7 @@ pub(crate) fn settle_external_window_geometry(
         if fullscreen.contains(entity)
             || strips
                 .iter()
-                .any(|(_, strip, _, _)| strip.is_inactive_tab(entity))
+                .any(|(_, strip, _, _)| strip.is_inactive_tab(entity, focused.focused()))
         {
             continue;
         }

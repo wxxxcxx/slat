@@ -375,7 +375,14 @@ fn move_destination(
         return None;
     }
     let strip = strips.iter().find(|strip| strip.contains(entity))?;
-    if super::get_window_in_direction(&direction, entity, strip).is_some() {
+    if super::get_window_in_direction(
+        &direction,
+        entity,
+        strip,
+        windows.focused().map(|(_, entity)| entity),
+    )
+    .is_some()
+    {
         return None;
     }
     DisplayTarget::from_direction(&direction)
@@ -464,7 +471,12 @@ fn validate_layer_target(
         let strip = windows.navigable_strip(active.active_strip());
         focus
             .last_matching(strip.id(), |entity| strip.contains(entity))
-            .or_else(|| strip.all_columns().into_iter().next())
+            .or_else(|| {
+                strip
+                    .all_columns(windows.focused().map(|(_, entity)| entity))
+                    .into_iter()
+                    .next()
+            })
     }
     .ok_or_else(|| crate::errors::Error::rejected("focus_target_not_found"))?;
     let window = windows
@@ -914,9 +926,15 @@ impl Admission<'_, '_> {
 
     /// The addressed column's representative entity, refusing a missing column
     /// as out of range and an empty one as unavailable.
-    pub(crate) fn column_leader(strip: &LayoutStrip, index: usize) -> Result<Entity, Rejection> {
+    pub(crate) fn column_leader(
+        strip: &LayoutStrip,
+        index: usize,
+        focused: Option<Entity>,
+    ) -> Result<Entity, Rejection> {
         let column = strip.get(index).map_err(|_| Rejection::ColumnOutOfRange)?;
-        column.top().ok_or(Rejection::ColumnUnavailable)
+        column
+            .representative(focused)
+            .ok_or(Rejection::ColumnUnavailable)
     }
 
     /// A column addressed for editing must exist.

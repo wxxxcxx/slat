@@ -1,13 +1,13 @@
 use bevy::app::{App, Plugin, PostUpdate};
-use bevy::ecs::change_detection::DetectChanges as _;
+use bevy::ecs::change_detection::{DetectChanges as _, DetectChangesMut as _};
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::lifecycle::{Add, Remove};
 use bevy::ecs::observer::On;
-use bevy::ecs::query::{Added, Has, With};
+use bevy::ecs::query::{Added, Has, With, Without};
 use bevy::ecs::resource::Resource;
 use bevy::ecs::schedule::IntoScheduleConfigs as _;
-use bevy::ecs::system::{Commands, Populated, Query, Res, ResMut, Single, SystemParam};
+use bevy::ecs::system::{Commands, Local, Populated, Query, Res, ResMut, Single, SystemParam};
 use bevy::prelude::Event as BevyEvent;
 use bevy::prelude::Time;
 use std::collections::{HashMap, HashSet};
@@ -19,6 +19,7 @@ use super::{FocusedMarker, SystemTheme};
 use crate::config::Config;
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::{ActiveDisplay, GlobalState, LayoutParticipants, WindowCtx, Windows};
+use crate::ecs::workspace::PendingSpaceDestruction;
 use crate::ecs::{
     ActiveWorkspaceMarker, RaiseWindow, Scrolling, SendMessageTrigger, StrayFocusEvent, StripOffset,
 };
@@ -686,7 +687,9 @@ fn maintain_focus_singleton(_trigger: On<Add, FocusedMarker>, mut config: Global
 pub(crate) fn project_confirmed_focus(
     coordinator: Res<FocusCoordinator>,
     windows: Query<(Entity, Has<FocusedMarker>), With<Window>>,
+    mut strips: Query<&mut LayoutStrip, Without<PendingSpaceDestruction>>,
     mut commands: Commands,
+    mut last_synced: Local<Option<Entity>>,
 ) {
     if !coordinator.is_changed() {
         return;
@@ -706,6 +709,30 @@ pub(crate) fn project_confirmed_focus(
         && let Ok(mut entity_commands) = commands.get_entity(entity)
     {
         entity_commands.try_insert(FocusedMarker);
+    }
+
+    // The marker and the group's selection memory share one writer and one
+    // frame, but the memory records the *confirmed* selection, so it is only
+    // rewritten when that target changes. A coordinator change that leaves
+    // `confirmed_entity` untouched — an unconfirmed focus request in flight —
+    // must not move `tabs[0]` or bump `structure_revision`, or it would
+    // invalidate the Lua/geometry consumers watching the revision for a
+    // selection that did not actually change. `last_synced` carries that
+    // previous target across frames (a fresh system, as in a one-shot test run,
+    // starts from `None` and syncs once).
+    if *last_synced != target {
+        *last_synced = target;
+        if let Some(entity) = target {
+            for mut strip in &mut strips {
+                if strip.contains(entity)
+                    && strip
+                        .bypass_change_detection()
+                        .sync_selection_memory(Some(entity))
+                {
+                    strip.set_changed();
+                }
+            }
+        }
     }
 }
 

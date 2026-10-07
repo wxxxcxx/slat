@@ -116,16 +116,13 @@ pub(super) fn execute(
         SpaceLayoutOperation::Balance { reference_column } => reference_column,
         _ => unreachable!(),
     };
+    let focused = windows.focused().map(|(_, entity)| entity);
     let index = match ordinal {
         Some(ordinal) => match Admission::ordinal_index(ordinal) {
             Ok(index) => index,
             Err(rejection) => return Some(Err(rejection.into())),
         },
-        None => match windows
-            .focused()
-            .map(|(_, entity)| entity)
-            .and_then(|entity| strip.index_of(entity).ok())
-        {
+        None => match focused.and_then(|entity| strip.index_of(entity).ok()) {
             Some(index) => index,
             None => return reject("no_focused_window"),
         },
@@ -178,7 +175,10 @@ pub(super) fn execute(
         *strip = proposed;
         presentation.reveal(
             strip.id(),
-            strip.get(index).ok().and_then(|column| column.top()),
+            strip
+                .get(index)
+                .ok()
+                .and_then(|column| column.representative(focused)),
         );
         Ok(())
     }))

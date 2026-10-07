@@ -1715,6 +1715,7 @@ pub(super) struct WindowFrameCommitCtx<'w, 's> {
     windows: PendingWindowFrames<'w, 's>,
     layout_strips:
         Query<'w, 's, (&'static LayoutStrip, &'static ChildOf), Without<PendingSpaceDestruction>>,
+    focused: super::params::ConfirmedFocus<'w, 's>,
     fullscreen: Query<'w, 's, (), With<NativeFullscreen>>,
     displays: Query<'w, 's, (&'static Display, Option<&'static DockPosition>)>,
     config: Res<'w, Config>,
@@ -1793,6 +1794,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
         participants,
         mut windows,
         layout_strips,
+        focused,
         fullscreen,
         displays,
         config,
@@ -1805,6 +1807,9 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
         time,
         mut commands,
     } = ctx;
+    // The marker set is stable within one frame; read it once so no window in
+    // the loop can see a different focus than its siblings.
+    let focused = focused.focused();
     // A suspended session postpones the failure and timeout checks without
     // stopping the attempt (ADR 0011): the write still happens, nothing is
     // charged, and a suspension can never be read as a failed realization.
@@ -1900,7 +1905,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
             && transfer.is_none()
             && layout_strips
                 .iter()
-                .any(|(strip, _)| strip.is_inactive_tab(entity))
+                .any(|(strip, _)| strip.is_inactive_tab(entity, focused))
         {
             sync.finish_frame_attempt(entity, desired.0, false);
             commands

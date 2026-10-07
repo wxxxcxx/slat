@@ -34,6 +34,7 @@ pub(super) fn execute(
     mut commands: Commands,
 ) -> crate::errors::Result<()> {
     let entity = admission.writable_window(window_id)?;
+    let focused = windows.focused().map(|(_, entity)| entity);
     let (_, _, state) = windows
         .get_tracked(entity)
         .ok_or_else(|| crate::errors::Error::rejected("window_unavailable"))?;
@@ -105,6 +106,8 @@ pub(super) fn execute(
         }
     }
     // Moving an unfocused window with --stay must not steal focus on completion.
+    // `confirmed_entity` here is a membership gate — "is the focus inside the
+    // group being transferred?" — not a representative read.
     let source_neighbour = focus
         .snapshot()
         .confirmed_entity()
@@ -121,7 +124,7 @@ pub(super) fn execute(
                     )
                 })
                 .or_else(|| {
-                    source.all_columns().into_iter().find(|candidate| {
+                    source.all_columns(focused).into_iter().find(|candidate| {
                         admission.remaining_member(
                             &source,
                             *candidate,

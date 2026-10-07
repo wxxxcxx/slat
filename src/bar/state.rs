@@ -104,6 +104,10 @@ impl BarStateParams<'_, '_> {
                 .or_else(|| snapshot.confirmed_entity())
         });
         let selected = if space.focused { focused } else { None };
+        // The column representative follows the same focus read layout commands
+        // use; only the entity is taken from the shared `Windows` query, never a
+        // member set.
+        let column_focus = self.state.windows().focused().map(|(_, entity)| entity);
         space.columns = strip
             .columns()
             .filter_map(|column| {
@@ -122,7 +126,7 @@ impl BarStateParams<'_, '_> {
                     return None;
                 }
                 let selected = column
-                    .top()
+                    .representative(column_focus)
                     .and_then(|entity| self.windows.get(entity).ok())
                     .and_then(|(window, ..)| {
                         windows.iter().position(|record| record.id == window.id())
@@ -1218,5 +1222,90 @@ mod tests {
             harness.world().entity_mut(entity).remove::<Application>();
         }
         assert!(bar_window_ids(&mut harness).is_empty());
+    }
+
+    /// AC-4: the Bar column's selected anchor follows the confirmed focus, not
+    /// the tab group's remembered order. The icon-highlight variable keeps its
+    /// requested-or-confirmed meaning (ticket 06) and is not touched here.
+    #[test]
+    fn bar_column_anchor_follows_the_confirmed_member() {
+        let divergence = crate::tests::divergent_harness();
+        let mut harness = divergence.harness;
+        let state = harness.world().run_system_once(snapshot).unwrap();
+        let space = original_space(&state);
+        let column = space
+            .columns
+            .iter()
+            .find(|column| column.windows.len() == 2)
+            .expect("the tab column is present");
+        assert_eq!(
+            column.anchor().map(|window| window.id),
+            Some(1),
+            "the anchor is the confirmed member B, not the memory A"
+        );
+        assert_eq!(column.windows.get(column.selected).unwrap().id, 1);
+        assert_eq!(column.anchor_window_id(), Some(1));
+    }
+
+    /// AC-4 (second leg, M7): the icon highlight keeps its requested-or-confirmed
+    /// meaning while the column's selection index/anchor stays on the confirmed
+    /// member. The two readings coexist by design (ticket 06) and must not be
+    /// collapsed into one.
+    ///
+    /// Sending the request changes the coordinator, but the narrowed projection
+    /// gate only rewrites the remembered order when the confirmed target itself
+    /// changes — so the memory array keeps its old order here. This pins the
+    /// *selected index / anchor entity* (which reads the confirmed member)
+    /// rather than the memory array's literal order.
+    #[test]
+    fn unconfirmed_request_moves_the_icon_but_not_the_column_selection() {
+        let divergence = crate::tests::divergent_harness();
+        let mut harness = divergence.harness;
+        let b = divergence.b;
+
+        // A focus request the mock never confirms: it stays in flight.
+        harness.mock_state.fail_focus_requests(true);
+        harness.world().write_message(Event::action_requested(
+            crate::commands::Action::FocusWindow { window_id: 0 },
+        ));
+        harness.pump_frames(5);
+
+        assert_eq!(
+            harness
+                .world()
+                .resource::<FocusCoordinator>()
+                .snapshot()
+                .confirmed_entity(),
+            Some(b),
+            "an unconfirmed request does not move the confirmed read"
+        );
+
+        let state = harness.world().run_system_once(snapshot).unwrap();
+
+        // M7: the icon highlight follows the requested-or-confirmed variable, so
+        // it moves to A even though the request is unconfirmed.
+        assert!(
+            draws_focused(&state, 0),
+            "the icon highlight follows the pending request to A"
+        );
+        assert!(
+            !draws_focused(&state, 1),
+            "the confirmed member B is no longer the highlight"
+        );
+
+        // ...while the selection index and its anchor still follow the confirmed
+        // member B. Collapsing the two readings (computing `selected` from the
+        // requested-or-confirmed variable) would make this answer A and fail.
+        let column = original_space(&state)
+            .columns
+            .iter()
+            .find(|column| column.windows.len() == 2)
+            .expect("the tab column is present");
+        assert_eq!(
+            column.anchor().map(|window| window.id),
+            Some(1),
+            "the selection anchor is the confirmed member B, not the requested A"
+        );
+        assert_eq!(column.windows.get(column.selected).unwrap().id, 1);
     }
 }

@@ -1330,7 +1330,12 @@ pub(crate) fn reconcile_native_space_transactions(ctx: NativeSpaceReconciliation
                             let mut projection = pending
                                 .layout
                                 .tiled_projection(pending.target_space_id, &tiled);
-                            target_anchor = projection.columns().next().and_then(Column::top);
+                            // Geometry anchor, not a selection answer: take the
+                            // remembered representative (no focus bias).
+                            target_anchor = projection
+                                .columns()
+                                .next()
+                                .and_then(|column| column.representative(None));
                             for entity in projection.all_windows() {
                                 strip.remove(entity);
                             }
