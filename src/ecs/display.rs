@@ -326,12 +326,23 @@ fn read_display_properties_trigger(
         round_px(insets.top)
     });
 
+    // The Cocoa top inset is a pure scalar subtraction inside one screen's own
+    // coordinate space: frame top minus visible-frame top.
+    let top_inset = read_screen_property(&screens, display_id, |screen| {
+        let frame = screen.frame();
+        let visible = screen.visibleFrame();
+        round_px(frame.origin.y + frame.size.height - (visible.origin.y + visible.size.height))
+    });
+
     let menubar_height = config.as_deref().and_then(Config::menubar_height);
     let previous_bounds = display.safe_area();
     {
         let display = display.bypass_change_detection();
         if let Some(height) = notch {
             display.set_notch_height(height);
+        }
+        if let Some(top_inset) = top_inset {
+            display.set_top_inset_observation(top_inset);
         }
         if config.is_some() {
             display.set_menubar_height_override(menubar_height);

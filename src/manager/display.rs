@@ -36,6 +36,11 @@ pub struct Display {
     /// Optional config override for the menubar height.
     menubar_height_override: Option<i32>,
     notch_height: i32,
+    /// The Cocoa `frame − visibleFrame` top inset, observed on the main thread.
+    ///
+    /// Zero until a read succeeds; a failed read keeps the last value rather
+    /// than being treated as an observed zero.
+    top_inset_observation: i32,
 }
 
 impl Display {
@@ -58,6 +63,7 @@ impl Display {
             menubar_height,
             menubar_height_override: None,
             notch_height: 0,
+            top_inset_observation: 0,
         }
     }
 
@@ -159,7 +165,7 @@ impl Display {
     pub fn menubar_height(&self) -> i32 {
         round_px(menu_band_points(BandObservation {
             system: Some(f64::from(self.menubar_height)),
-            top_inset: None,
+            top_inset: Some(f64::from(self.top_inset_observation)),
             safe_top: Some(f64::from(self.notch_height)),
             override_points: self.menubar_height_override.map(f64::from),
             unobserved_floor: None,
@@ -172,6 +178,10 @@ impl Display {
 
     pub fn set_notch_height(&mut self, height: i32) {
         self.notch_height = height;
+    }
+
+    pub fn set_top_inset_observation(&mut self, height: i32) {
+        self.top_inset_observation = height;
     }
 
     /// The usable viewport a display offers, for layout, rendering, mouse and
@@ -322,6 +332,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// AC-12: the Cocoa top inset joins the composition, so a display whose SLS
+    /// reading is zero but whose visible frame is inset still reserves the band.
+    #[test]
+    fn a_cocoa_top_inset_reserves_the_layout_band() {
+        let mut display = Display::new(1, IRect::new(0, 0, 1200, 800), 0);
+        display.set_top_inset_observation(24);
+        assert_eq!(display.menubar_height(), 24);
+        assert_eq!(display.safe_area().min.y, 24);
+        // Without it the old composition answers 0.
+        let plain = Display::new(1, IRect::new(0, 0, 1200, 800), 0);
+        assert_eq!(plain.menubar_height(), 0);
     }
 
     /// AC-3: the Notch is a floor the override cannot press below.

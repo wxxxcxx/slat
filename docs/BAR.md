@@ -393,7 +393,7 @@ separate Bar config file or file polling in the renderer.
 The Bar is the menu bar band: it is exactly as wide and as tall as the menu bar
 on each display, so the band's own geometry is not configurable. The band's
 height is one authoritative value per display, resolved by the ECS from the
-system menubar reading, the
+system menubar reading, the Cocoa `frame − visibleFrame` top inset, the
 safe-area top (the Notch), and the configured override; the Bar reads that value
 by display id and only falls back to its own native observation when the ECS
 has no display for it. `[18, 64]` is the Bar's *drawing* envelope, not the band:

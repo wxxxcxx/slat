@@ -250,7 +250,7 @@ _Avoid_: Status bar, toolbar, taskbar
 **Menu-Bar Band**:
 The reserved strip at a display's top that the system menu bar occupies,
 measured as a scalar top inset in logical points. It is composed by one rule
-from the system menubar height, the
+from the system menubar height, the Cocoa `frame − visibleFrame` top inset, the
 safe-area top (the Notch), and a configured override, and it has one
 authoritative value per display. The layout uses that value exactly; the Bar
 draws it within its own `[18, 64]` envelope, so a band outside the envelope is a
