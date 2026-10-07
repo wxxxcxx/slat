@@ -3,7 +3,7 @@
 Id: 17
 Type: task
 Label: wayfinder:task
-Status: open
+Status: resolved
 Assignee: none
 Parent: [同一数据的多条读取路径](../map.md)
 Blocked by: none
@@ -30,3 +30,11 @@ Blocked by: none
 
 `cargo fmt --all --check`；两套 clippy `-D warnings`；`cargo test -p spool`。
 新增测试：配置了 color 时三者的互斥关系一致（ratio 返回 None、opacity/color 生效）。
+
+## 处置（2026-10-08，轻量版雕琢流程）
+
+新增内部 `InactiveDim` + `Config::inactive_dim()` resolver，把优先级链（`decorations.inactive.dim.*` → `options.dim_inactive_*`，night 回退 opacity，color 经 `configured_rgb`）解析一次；`dim_inactive_opacity`/`dim_inactive_color`/`window_dim_ratio` 改薄包装，签名与返回语义（color 缺省/畸形→白或 0、ratio 互斥 None、不 clamp）不变。边界：不动 overlay/native 分工。
+
+## 验收（2026-10-08）
+
+测试 `dim_accessors_share_one_precedence_chain` 覆盖 legacy options/legacy color/decorations 覆盖/夜间回退，并钉「color 配置时 ratio 返回 None、opacity/color 生效」。门禁：fmt；两套 clippy；`cargo test -p spool` **1493 通过 / 0 失败 / 2 忽略**。

@@ -359,38 +359,15 @@ impl Config {
     }
 
     pub fn dim_inactive_opacity(&self) -> f32 {
-        let config = self.inner();
-        let color = config
-            .decorations
-            .as_ref()
-            .and_then(|decorations| decorations.inactive.as_ref())
-            .and_then(|inactive| inactive.dim.as_ref())
-            .and_then(|dim| dim.color.as_ref())
-            .or(config.options.dim_inactive_color.as_ref());
-        if color.is_none() {
+        let dim = self.inactive_dim();
+        if dim.color.is_none() {
             return 0.0;
         }
-        config
-            .decorations
-            .as_ref()
-            .and_then(|decorations| decorations.inactive.as_ref())
-            .and_then(|inactive| inactive.dim.as_ref())
-            .and_then(|dim| dim.opacity)
-            .or(config.options.dim_inactive_windows)
-            .unwrap_or(0.0)
-            .clamp(0.0, 1.0)
+        dim.opacity.unwrap_or(0.0).clamp(0.0, 1.0)
     }
 
     pub fn dim_inactive_color(&self) -> (f64, f64, f64) {
-        let config = self.inner();
-        config
-            .decorations
-            .as_ref()
-            .and_then(|decorations| decorations.inactive.as_ref())
-            .and_then(|inactive| inactive.dim.as_ref())
-            .and_then(|dim| dim.color.as_deref())
-            .or(config.options.dim_inactive_color.as_deref())
-            .map_or((0.0, 0.0, 0.0), configured_rgb)
+        self.inactive_dim().color.unwrap_or((0.0, 0.0, 0.0))
     }
 
     pub fn border_active_window(&self) -> bool {
@@ -501,33 +478,15 @@ impl Config {
     }
 
     pub fn window_dim_ratio(&self, is_dark: bool) -> Option<f32> {
-        let config = self.inner();
-        if config
-            .decorations
-            .as_ref()
-            .and_then(|decorations| decorations.inactive.as_ref())
-            .and_then(|inactive| inactive.dim.as_ref())
-            .and_then(|dim| dim.color.as_ref())
-            .is_some()
-            || config.options.dim_inactive_color.is_some()
-        {
+        let dim = self.inactive_dim();
+        if dim.color.is_some() {
             // This is not our dimming - it's the color one.
             return None;
         }
-
-        let dim = config
-            .decorations
-            .as_ref()
-            .and_then(|decorations| decorations.inactive.as_ref())
-            .and_then(|inactive| inactive.dim.as_ref());
-
         if is_dark {
-            dim.and_then(|d| d.opacity_night)
-                .or(dim.and_then(|d| d.opacity))
-                .or(config.options.dim_inactive_windows)
+            dim.opacity_night
         } else {
-            dim.and_then(|d| d.opacity)
-                .or(config.options.dim_inactive_windows)
+            dim.opacity
         }
     }
 
@@ -616,6 +575,49 @@ fn configured_rgb(hex: &str) -> (f64, f64, f64) {
             f64::from(b) / 255.0,
         )
     })
+}
+
+/// Inactive-window dim settings after resolving the shared precedence chain
+/// once.
+///
+/// [`Config::dim_inactive_opacity`], [`Config::dim_inactive_color`] and
+/// [`Config::window_dim_ratio`] all read the same
+/// `decorations.inactive.dim.*` -> `options.dim_inactive_*` chain. Resolving it
+/// in one place keeps the three accessors from drifting apart.
+struct InactiveDim {
+    /// The resolved dim color, already parsed to RGB. `Some` means color
+    /// dimming is configured, so the ratio-based dimming is not in use.
+    color: Option<(f64, f64, f64)>,
+    /// Day-mode dim opacity.
+    opacity: Option<f32>,
+    /// Night-mode dim opacity, falling back to [`Self::opacity`].
+    opacity_night: Option<f32>,
+}
+
+impl Config {
+    /// Resolves the inactive-window dim precedence chain once for the three
+    /// public dim accessors.
+    fn inactive_dim(&self) -> InactiveDim {
+        let config = self.inner();
+        let dim = config
+            .decorations
+            .as_ref()
+            .and_then(|decorations| decorations.inactive.as_ref())
+            .and_then(|inactive| inactive.dim.as_ref());
+        let color = dim
+            .and_then(|dim| dim.color.as_deref())
+            .or(config.options.dim_inactive_color.as_deref())
+            .map(configured_rgb);
+        let opacity = dim
+            .and_then(|dim| dim.opacity)
+            .or(config.options.dim_inactive_windows);
+        let opacity_night = dim.and_then(|dim| dim.opacity_night).or(opacity);
+        InactiveDim {
+            color,
+            opacity,
+            opacity_night,
+        }
+    }
 }
 
 impl Default for Config {
@@ -1865,6 +1867,60 @@ fn test_config_defaults() {
     assert_eq!(config.border_width(), 2.0);
     assert_eq!(config.border_radius(), BorderRadiusOption::Auto);
     assert_eq!(config.menubar_height(), None);
+}
+
+#[test]
+#[allow(
+    clippy::float_cmp,
+    reason = "dim values are exact configured constants"
+)]
+fn dim_accessors_share_one_precedence_chain() {
+    // Legacy options only: ratio dimming is active, no color.
+    let legacy = Config::try_from(r#"{"options": {"dim_inactive_windows": 0.4}}"#)
+        .expect("valid dim configuration");
+    assert_eq!(legacy.window_dim_ratio(false), Some(0.4));
+    assert_eq!(legacy.window_dim_ratio(true), Some(0.4));
+    assert_eq!(legacy.dim_inactive_opacity(), 0.0);
+    assert_eq!(legacy.dim_inactive_color(), (0.0, 0.0, 0.0));
+
+    // Configuring a color switches to color dimming: ratio reports nothing
+    // while opacity and color report the configured value.
+    let legacy_color = Config::try_from(
+        r##"{"options": {"dim_inactive_windows": 0.4, "dim_inactive_color": "#102030"}}"##,
+    )
+    .expect("valid dim configuration");
+    assert_eq!(legacy_color.window_dim_ratio(false), None);
+    assert_eq!(legacy_color.window_dim_ratio(true), None);
+    assert_eq!(legacy_color.dim_inactive_opacity(), 0.4);
+    assert_eq!(
+        legacy_color.dim_inactive_color(),
+        (16.0 / 255.0, 32.0 / 255.0, 48.0 / 255.0)
+    );
+
+    // Decorations take precedence over the legacy options on the same chain.
+    let decorated = Config::try_from(
+        r##"{"options": {"dim_inactive_windows": 0.4, "dim_inactive_color": "#102030"},
+            "decorations": {"inactive": {"dim": {
+                "color": "#405060", "opacity": 0.6, "opacity_night": 0.8
+            }}}}"##,
+    )
+    .expect("valid dim configuration");
+    assert_eq!(decorated.window_dim_ratio(false), None);
+    assert_eq!(decorated.dim_inactive_opacity(), 0.6);
+    assert_eq!(
+        decorated.dim_inactive_color(),
+        (64.0 / 255.0, 80.0 / 255.0, 96.0 / 255.0)
+    );
+
+    // Without a color, night opacity takes precedence over day opacity.
+    let night = Config::try_from(
+        r#"{"decorations": {"inactive": {"dim": {
+            "opacity": 0.3, "opacity_night": 0.7
+        }}}}"#,
+    )
+    .expect("valid dim configuration");
+    assert_eq!(night.window_dim_ratio(false), Some(0.3));
+    assert_eq!(night.window_dim_ratio(true), Some(0.7));
 }
 
 #[test]
