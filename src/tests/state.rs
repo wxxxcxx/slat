@@ -760,3 +760,62 @@ fn a_window_without_an_observed_frame_reports_not_recorded_geometry() {
                 .is_some_and(|target| target.ends_with("state.display_id"))
     }));
 }
+
+/// The state document and the inspection projection both name a field
+/// `visible`, but it is not the same predicate. In the state document
+/// `WindowState.visible` is geometric on-screen visibility (the window not
+/// minimized/hidden/parked, the native Space observed visible, *and* more than
+/// a sliver showing); in the inspection window row `state.visible` is only the
+/// row's presence (not minimized/hidden/parked), with the geometric answer in
+/// `state.on_screen`. A window that is neither hidden nor parked but shows only
+/// a sliver is the case that separates them.
+#[test]
+fn window_visible_names_are_not_the_same_predicate_across_the_two_surfaces() {
+    let mut harness = TestHarness::new().with_window(1, |_| {});
+    harness.pump_frames(10);
+
+    // Positive control: a frame well inside the visible Space is on screen in
+    // both senses, so the two surfaces agree here.
+    set_observed_frame(&mut harness, 1, bevy::math::IRect::new(100, 100, 500, 500));
+    assert!(
+        query_window_state(&mut harness, 1).visible,
+        "state document visible requires Space visible and more than a sliver"
+    );
+    let report = window_detail(&mut harness, 1, &["state"]);
+    assert_eq!(report.data["state"]["visible"], true);
+    assert_eq!(report.data["state"]["on_screen"], true);
+
+    // Exactly a sliver of overlap: the state document's geometric predicate is
+    // false, but the inspection row is present and neither hidden nor parked,
+    // so its `state.visible` stays true while the geometry lives in `on_screen`.
+    set_observed_frame(&mut harness, 1, bevy::math::IRect::new(-100, 0, 5, 100));
+    assert!(
+        !query_window_state(&mut harness, 1).visible,
+        "state document visible is the geometric on-screen predicate"
+    );
+    let report = window_detail(&mut harness, 1, &["state"]);
+    assert_eq!(
+        report.data["state"]["visible"], true,
+        "inspection visible is presence: not hidden and not parked"
+    );
+    assert_eq!(
+        report.data["state"]["on_screen"], false,
+        "inspection carries geometric visibility in on_screen"
+    );
+
+    // Hidden: presence fails too, so the inspection `visible` reads false and
+    // the geometry stays false. (The state document drops a hidden tiled window
+    // from its Space rows entirely, a separate behavior, so only the inspection
+    // surface is asserted here.)
+    let entity = crate::tests::find_window_entity(1, harness.world());
+    harness
+        .world()
+        .entity_mut(entity)
+        .insert(crate::ecs::WindowVisibility::Hidden);
+    let report = window_detail(&mut harness, 1, &["state"]);
+    assert_eq!(
+        report.data["state"]["visible"], false,
+        "a hidden window is not present"
+    );
+    assert_eq!(report.data["state"]["on_screen"], false);
+}

@@ -119,6 +119,8 @@ Expose `desired`, `presented`, and `observed` geometry separately in default `wi
 
 Alongside identity, layout placement, and visibility, expose known animation, native migration, availability, and geometry-commit/reconciliation state when available. A diagnostic projection may explain blockers only when supported by recorded state; differing geometry alone must not be labeled an error or proof of pending convergence. This adds read-model visibility into the existing pipeline, not implementation of the complete ADR 0006 target architecture.
 
+Within the Spool window `state` group, `visible` is the row's presence: the window is neither minimized, hidden nor parked, and it does not depend on geometry. Geometric on-screen visibility is `on_screen`: it is `false` whenever the window is minimized, hidden, parked or unavailable, `not_recorded` when there is no observed frame or the Space's visibility is unknown, and otherwise computed from the observed frame's maximum display overlap and the native Space's observed visibility. This `visible` therefore differs from the state document's `WindowState.visible`, which is the geometric predicate *plus* the Space-visible and sliver tests — so `WindowState.visible` implies this presence test; the two surfaces share the field name but not its meaning. Space and SpaceLayout rows use `state.visible` for whether that Space is observed visible, and a column member reuses the window-row presence predicate.
+
 Native detail retains source-specific AX/WindowServer values and does not fabricate desired or presented state. Source-specific payloads may differ while the outer envelope stays common.
 
 ### Confirmed detail selection model

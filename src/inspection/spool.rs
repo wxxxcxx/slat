@@ -161,6 +161,13 @@ impl Projection<'_, '_> {
                     (None, _) => None,
                 })
             };
+            // `state.visible` is the row's presence — not minimized, hidden or
+            // parked — and does not depend on geometry. The geometric on-screen
+            // answer is `state.on_screen` above. This differs from the state
+            // document's `WindowState.visible`, which is the geometric predicate
+            // *plus* the Space-visible and sliver tests (so it implies this
+            // presence test); the two surfaces share the name but not its
+            // meaning.
             json!({
                 "identity":{"id":window.id(),"pid":recorded(app.map(|app| app.pid())),"title":recorded(window.retained_title()),"bundle_id":recorded(app.and_then(|app| app.bundle_id())),"app_name":recorded(app.map(|app| app.name()))},
                 "geometry":{"realization": self.sync.frame_progress(entity).map(|progress| json!({"attempts":progress.attempts,"active":progress.active,"blocked":progress.blocked,"confirmed":progress.confirmed,"checks_pending":progress.checks_pending})),"desired":recorded(geometry.and_then(|row| row.0).map(|frame_| frame(frame_.0))),"presented":recorded(geometry.and_then(|row| row.1).map(|frame_| frame(frame_.0))),"observed":recorded(observed.map(frame))},
@@ -184,6 +191,9 @@ impl Projection<'_, '_> {
     fn space_rows(&self, windows: &[Value], budget: &Budget) -> Vec<Value> {
         self.strips.iter().take_while(|_| budget.admit()).map(|(strip,parent,native,visible,active)| {
             let display = self.displays.get(parent.parent()).ok().map(|row|row.1.id());
+            // For a Space row, `visible` is whether that native Space is observed
+            // visible on its display — the same meaning as the state document's
+            // `SpaceState.visible`, not the window-row presence predicate.
             json!({"identity":{"id":strip.id(),"display_id":recorded(display),"ordinal":recorded(native.map(|space|space.ordinal+1)),"kind":recorded(native.map(|space|space.kind))},
                 "state":{"visible":visible,"active":active},"windows":windows.iter().filter(|row|row["layout"]["space_id"]==strip.id()).map(window_summary).collect::<Vec<_>>()})
         }).collect()
@@ -199,9 +209,13 @@ impl Projection<'_, '_> {
 
     fn layout_rows(&self, budget: &Budget) -> Vec<Value> {
         self.strips.iter().take_while(|_| budget.admit()).map(|(strip,parent,_,visible,active)| {
+            // `state.visible` repeats the Space row's meaning: whether this Space
+            // is observed visible, not a window's presence or geometry.
             json!({"identity":{"id":strip.id(),"space_id":strip.id(),"display_id":recorded(self.displays.get(parent.parent()).ok().map(|row|row.1.id()))},
                 "state":{"visible":visible,"active":active},"columns":strip.columns().enumerate().map(|(index,column)| {
                     json!({"ordinal":index+1,"id":strip.column_state(index).map(|state| state.id.0),"width_intent":strip.column_state(index).map(|state| state.width),"intent_revision":strip.column_state(index).map(|state| state.intent_revision),"width_projection":match strip.effective_column_width(index) { Ok(value) => json!({"effective":value.slot,"requested":value.requested,"constrained":value.constrained}), Err(reason) => json!({"blocked":format!("{reason:?}")}) },"height_revision":strip.column_state(index).map(|state| state.height_revision),"height_items":strip.column_height_items(index).map(|items| items.iter().map(|item|json!({"id":item.id.0,"weight":item.weight,"intent_revision":item.intent_revision,"windows":item.members.iter().filter_map(|entity|self.windows.get(*entity).ok().map(|row|row.1.id())).collect::<Vec<_>>()})).collect::<Vec<_>>()),"height_projection":match strip.effective_stack_heights_for(index,self.displays.get(parent.parent()).ok().and_then(|row|row.1.checked_viewport(row.2,&self.config)).map(|bounds|bounds.height()),&|entity|self.windows.get(entity).is_ok_and(|row|!row.6)) {Ok(values)=>json!(values.into_iter().map(|(id,value)|json!({"id":id.0,"requested":value.requested,"effective":value.slot,"constrained":value.constrained})).collect::<Vec<_>>()),Err(reason)=>json!({"blocked":format!("{reason:?}")})},"kind":column_kind(column),"windows":column.window_iter().map(|entity| {
+                        // A column member's `visible` is the same presence predicate
+                        // as a window row: not hidden and not parked.
                         self.windows.get(entity).ok().map_or_else(unknown, |row|json!({"id":row.1.id(),"available":!row.6,"visible":row.5.is_none()&&!row.7}))
                     }).collect::<Vec<_>>()})
                 }).collect::<Vec<_>>()})
