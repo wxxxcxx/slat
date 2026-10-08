@@ -58,6 +58,6 @@ Blocked by: none
 
 ### 遗留（非阻断；结案前提）
 
-- **AC-11 真机**（结案前提，(a) 必需）：刘海屏 + 外接屏 Bar 下沿与贴顶平铺窗口上沿无缝无重叠（分裂屏除外）；自动隐藏勾选/取消热重载恢复并记录 SLS 读数；`inspect` 与 warn 无意外分裂且条数不随秒增长；**记录 SLS 在非菜单栏拥有屏的返回值**。未记录前票保持 `open`。
+- **AC-11 真机**（结案前提，(a) 必需）：刘海屏 + 外接屏 Bar 下沿与贴顶平铺窗口上沿无缝无重叠（分裂屏除外）；自动隐藏勾选/取消热重载恢复并记录 SLS 读数；`inspect` 与 warn 无意外分裂且条数不随秒增长；**记录 SLS 在非菜单栏拥有屏的返回值**。未记录前票保持 `open`。读数工具与记录表：[`scripts/probe-menubar-band.m`](../../../../scripts/probe-menubar-band.m) + [AC-11 实录](../../../reviews/evidence/menubar-band-ac11-2026-10-08/README.md)。
 - AC-3/AC-12 的 Bar 腿为组合覆盖（mock 屏无顶边差），由 AC-8 通道 + 直通测试链式覆盖。
 - `locate_dock` 的带输入随 `top_inset` 变化（(a) 的预期连带，真机留意）。
