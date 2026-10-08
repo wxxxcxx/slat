@@ -181,26 +181,27 @@ const PUMP_BUDGET: Duration = Duration::from_millis(4);
 const PUMP_MAX_EVENTS: usize = 256;
 
 /// Gathers all present displays and spawns them as entities in the Bevy world.
-/// The currently active display (identified by `window_manager.active_display_id()`) is marked with `ActiveDisplayMarker`.
+///
+/// The active display is not marked here. [`ActiveDisplayMarker`] is a
+/// projection of the native topology observation, owned solely by
+/// `reconcile_native_spaces`, which runs later on the same startup chain
+/// (`ecs.rs` `Startup`) and writes the marker in this same epoch, so no frame
+/// observes the displays without it. The early return belongs to the inventory
+/// probe: with no active-display read the topology is unknown and no display
+/// entity is spawned.
 ///
 /// # Arguments
 ///
-/// * `window_manager` - The `WindowManager` resource for querying display information.
+/// * `topology` - The `NativeTopology` resource for the display inventory.
 /// * `commands` - Bevy commands to spawn entities.
 pub fn gather_displays(topology: Res<super::topology::NativeTopology>, mut commands: Commands) {
-    let Some(active_display_id) = topology.active_display() else {
+    if topology.active_display().is_none() {
         error!("Unable to get active display id!");
         return;
-    };
+    }
     for observation in topology.displays().into_iter().flatten() {
         let display = &observation.display;
-        let display_id = display.id();
-        let entity = if display_id == active_display_id {
-            commands.spawn((display.clone(), ActiveDisplayMarker))
-        } else {
-            commands.spawn(display.clone())
-        }
-        .id();
+        let entity = commands.spawn(display.clone()).id();
 
         commands.trigger(ReadDisplayProperties(entity));
     }

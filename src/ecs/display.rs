@@ -24,7 +24,7 @@ use crate::ecs::{
     RefreshWindowSizes, SendMessageTrigger,
 };
 use crate::events::Event;
-use crate::manager::{Display, DisplayObservation, WindowManager, irect_from};
+use crate::manager::{Display, DisplayObservation, irect_from};
 use crate::platform::PlatformCallbacks;
 use crate::util::{read_screen_property, round_px};
 
@@ -72,6 +72,9 @@ fn refresh_display_properties_for_dock(
     }
 }
 
+/// Safety net for the "at most one holder" half of [`ActiveDisplayMarker`]'s
+/// contract: the single owner already moves the marker between displays, so
+/// this only clears any other holder should a second insert ever appear.
 #[instrument(level = Level::DEBUG, skip_all, fields(trigger))]
 fn cleanup_active_display_marker(
     trigger: On<Add, ActiveDisplayMarker>,
@@ -89,14 +92,16 @@ fn cleanup_active_display_marker(
     }
 }
 
-/// Handles display change events.
+/// Relays a `DisplayChanged` notification into the `SpaceChanged` nudge.
+///
+/// The active-display marker is not written here. It is a projection of the
+/// native topology observation owned solely by `reconcile_native_spaces`, which
+/// runs on the same epoch. This system's only effect is the nudge, sent
+/// unconditionally for every `DisplayChanged` so the global-Spaces path — where
+/// the active display changes without moving `ActiveWorkspaceMarker`, so no
+/// `Added<ActiveWorkspaceMarker>` fires — still publishes the state change.
 #[instrument(level = Level::DEBUG, skip_all, fields(trigger))]
-fn display_change_handler(
-    mut messages: MessageReader<Event>,
-    displays: Query<(&Display, Entity, Has<ActiveDisplayMarker>)>,
-    window_manager: Res<WindowManager>,
-    mut commands: Commands,
-) {
+fn display_change_handler(mut messages: MessageReader<Event>, mut commands: Commands) {
     if !messages
         .read()
         .any(|event| matches!(event, Event::DisplayChanged))
@@ -104,21 +109,6 @@ fn display_change_handler(
         return;
     }
 
-    let Ok(active_id) = window_manager.active_display_id() else {
-        error!("Unable to get active display id!");
-        return;
-    };
-
-    for (display, entity, focused) in displays {
-        let display_id = display.id();
-        if !focused
-            && display_id == active_id
-            && let Ok(mut cmd) = commands.get_entity(entity)
-        {
-            debug!("Display id {display_id} is active");
-            cmd.try_insert(ActiveDisplayMarker);
-        }
-    }
     commands.trigger(SendMessageTrigger(Event::SpaceChanged));
 }
 

@@ -407,7 +407,16 @@ pub struct ActiveWorkspaceMarker;
 #[derive(Component)]
 pub struct FlashMessage(pub String);
 
-/// Marker component for the currently active display.
+/// The display macOS currently puts the menu bar on — the display showing the
+/// active Space.
+///
+/// A projection of the native topology observation, not of focus. The holder is
+/// always a `Display`, and at most one holds it; with a known epoch exactly one
+/// does. When the active-display read is unavailable the last known holder is
+/// retained rather than guessed at or cleared. The sole writer is the
+/// native-Space reconciliation pass, so the set is empty only while the startup
+/// read has failed or between the holder's destruction and the next epoch (at
+/// most two frames).
 #[derive(Component)]
 pub struct ActiveDisplayMarker;
 

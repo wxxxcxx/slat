@@ -290,6 +290,14 @@ _Avoid_: Notch spacer, cutout lane
 A macOS-managed desktop or fullscreen Space. macOS owns its lifecycle, order, visibility, and window membership.
 _Avoid_: Workspace, virtual workspace
 
+**Active Display**:
+The display macOS puts the menu bar on. It is the display whose visible Native
+Space is the Active Space. It is a projection of the native topology observation,
+owned solely by the reconciliation pass, never of focus; when the read is
+unavailable the last known active display is retained rather than guessed at or
+cleared.
+_Avoid_: focused display, main display
+
 **Active Space**:
 The Native Space the active display — the display macOS puts the menu bar on —
 is currently showing. It is the scope of the state document's `active` object:

@@ -1706,6 +1706,10 @@ pub(crate) fn reconcile_native_spaces(ctx: NativeSpaceObservationCtx) {
         .map(|(display, spaces)| (display.id(), spaces))
         .collect::<HashMap<_, _>>();
 
+    // This pass is the sole writer of `ActiveDisplayMarker`, the startup chain
+    // included: the `try_insert`/`try_remove` below are its only production
+    // writes, so a display's marker always agrees with this epoch's observation.
+    //
     // The marker's one authority: the Space the active display shows. A failed
     // active-display read falls back to whichever display still carries the
     // observation marker, matching the per-display fallback below; with neither

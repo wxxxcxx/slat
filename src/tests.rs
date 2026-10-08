@@ -1,3 +1,4 @@
+mod active_display_owner;
 mod active_workspace_owner;
 mod column_intent;
 mod command_admission;
