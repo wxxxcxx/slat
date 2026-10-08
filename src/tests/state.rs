@@ -5,7 +5,7 @@ use crate::ecs::state::QueryStateParams;
 use crate::tests::{
     TEST_DISPLAY_HEIGHT, TEST_DISPLAY_ID, TEST_DISPLAY_WIDTH, TEST_WORKSPACE_ID, TestHarness,
 };
-use spool_shared_types::inspection::{ReadRequest, Report, Resource, Source};
+use spool_shared_types::inspection::{ReadRequest, Report, Resource, Source, Status};
 use spool_shared_types::state::StateQueryKind;
 use spool_shared_types::state::WindowState as SpoolWindowState;
 
@@ -761,16 +761,15 @@ fn a_window_without_an_observed_frame_reports_not_recorded_geometry() {
     }));
 }
 
-/// The state document and the inspection projection both name a field
-/// `visible`, but it is not the same predicate. In the state document
-/// `WindowState.visible` is geometric on-screen visibility (the window not
-/// minimized/hidden/parked, the native Space observed visible, *and* more than
-/// a sliver showing); in the inspection window row `state.visible` is only the
-/// row's presence (not minimized/hidden/parked), with the geometric answer in
-/// `state.on_screen`. A window that is neither hidden nor parked but shows only
-/// a sliver is the case that separates them.
+/// The state document's `WindowState.visible` is geometric on-screen
+/// visibility (the window not minimized/hidden/parked, the native Space
+/// observed visible, *and* more than a sliver showing); the inspection window
+/// row reports only the row's presence under `state.present` (not
+/// minimized/hidden/parked), with the geometric answer in `state.on_screen`. A
+/// window that is neither hidden nor parked but shows only a sliver is the case
+/// that separates them.
 #[test]
-fn window_visible_names_are_not_the_same_predicate_across_the_two_surfaces() {
+fn window_present_field_is_presence_not_the_state_visible_predicate() {
     let mut harness = TestHarness::new().with_window(1, |_| {});
     harness.pump_frames(10);
 
@@ -782,12 +781,13 @@ fn window_visible_names_are_not_the_same_predicate_across_the_two_surfaces() {
         "state document visible requires Space visible and more than a sliver"
     );
     let report = window_detail(&mut harness, 1, &["state"]);
-    assert_eq!(report.data["state"]["visible"], true);
+    assert_eq!(report.data["state"]["present"], true);
+    assert_eq!(report.data["state"]["visible"], serde_json::Value::Null);
     assert_eq!(report.data["state"]["on_screen"], true);
 
     // Exactly a sliver of overlap: the state document's geometric predicate is
     // false, but the inspection row is present and neither hidden nor parked,
-    // so its `state.visible` stays true while the geometry lives in `on_screen`.
+    // so its `state.present` stays true while the geometry lives in `on_screen`.
     set_observed_frame(&mut harness, 1, bevy::math::IRect::new(-100, 0, 5, 100));
     assert!(
         !query_window_state(&mut harness, 1).visible,
@@ -795,15 +795,15 @@ fn window_visible_names_are_not_the_same_predicate_across_the_two_surfaces() {
     );
     let report = window_detail(&mut harness, 1, &["state"]);
     assert_eq!(
-        report.data["state"]["visible"], true,
-        "inspection visible is presence: not hidden and not parked"
+        report.data["state"]["present"], true,
+        "inspection present is presence: not hidden and not parked"
     );
     assert_eq!(
         report.data["state"]["on_screen"], false,
         "inspection carries geometric visibility in on_screen"
     );
 
-    // Hidden: presence fails too, so the inspection `visible` reads false and
+    // Hidden: presence fails too, so the inspection `present` reads false and
     // the geometry stays false. (The state document drops a hidden tiled window
     // from its Space rows entirely, a separate behavior, so only the inspection
     // surface is asserted here.)
@@ -814,8 +814,20 @@ fn window_visible_names_are_not_the_same_predicate_across_the_two_surfaces() {
         .insert(crate::ecs::WindowVisibility::Hidden);
     let report = window_detail(&mut harness, 1, &["state"]);
     assert_eq!(
-        report.data["state"]["visible"], false,
+        report.data["state"]["present"], false,
         "a hidden window is not present"
     );
     assert_eq!(report.data["state"]["on_screen"], false);
+
+    // The presence leaf is selectable under its new name, and the old
+    // `state.visible` selection is refused for a window/Spool read rather than
+    // silently answering a differently-named predicate.
+    assert_eq!(
+        window_detail(&mut harness, 1, &["state.present"]).status,
+        Status::Complete,
+        "the renamed presence leaf must be selectable"
+    );
+    let refused = window_detail(&mut harness, 1, &["state.visible"]);
+    assert_eq!(refused.status, Status::Failed);
+    assert_eq!(refused.issues[0].code, "invalid_request");
 }

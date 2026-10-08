@@ -324,7 +324,7 @@ impl QueryStateParams<'_, '_> {
         // `visible` below is that geometric predicate: the window is not
         // minimized, hidden or parked, the native Space is observed visible,
         // and a display overlaps the frame by more than the sliver. It is
-        // exactly the inspection row's presence `state.visible` (not
+        // exactly the inspection row's presence `state.present` (not
         // minimized/hidden/parked) AND the Space-visible AND the sliver
         // overlap; the inspection row's geometric answer is `state.on_screen`.
         // See `docs/NATIVE_INSPECTION.md`.

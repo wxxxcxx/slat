@@ -166,17 +166,17 @@ pub struct WindowState {
     /// Frame in global display coordinates, when known.
     pub frame: Option<Frame>,
     /// Whether the window is meaningfully on screen right now: not minimized,
-    /// hidden or parked (the same presence test the Spool inspection row calls
-    /// `state.visible`), its native Space observed visible, and its frame
+    /// hidden or parked (the presence test the Spool inspection row calls
+    /// `state.present`), its native Space observed visible, and its frame
     /// showing more than the sliver Spool leaves poking out for off-screen
     /// windows. Equivalently, the inspection row's presence AND the Space's
     /// observed visibility AND the sliver overlap, all true.
     ///
     /// This is the state document's geometric on-screen predicate, sharing its
     /// maximum-overlap computation with [`Self::display_id`]. The Spool
-    /// inspection projection also names a field `visible`, but for a row's
-    /// presence alone (`not minimized/hidden/parked`), with its geometry in
-    /// `state.on_screen`; the two `visible` names are not the same predicate.
+    /// inspection projection reports a row's presence alone under
+    /// `state.present` (`not minimized/hidden/parked`), with that row's geometry
+    /// in `state.on_screen`; the two surfaces no longer share a field name.
     pub visible: bool,
 }
 

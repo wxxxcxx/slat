@@ -39,7 +39,7 @@ Status: open
 - **18 已验收通过**（2026-10-08，轻量版雕琢流程）：边框圆角 `Auto` 回退常量收敛为 `BorderRadiusOption::AUTO_FALLBACK_RADIUS` + `resolved_radius`；`config` 非-26 分支与 `systems` 的 macOS-26 分支均引用它（两分支互斥不变，删除重复魔数与重复 `.max(0.0)`）。workspace 1495+24+9+99+6 全绿。18 结案。
 - **19 已验收通过**（2026-10-08，雕琢流程）：`ActiveDisplayMarker` 唯一所有者 = `reconcile_native_spaces` 观测 pass；新鲜度 = epoch 派生 + keep-on-unknown；删 `gather_displays` spawn-marker 与 `display_change_handler` 实时读/insert，保留后者无条件 `SpaceChanged` nudge（全局 Spaces 下 `active.display_id` 变化的唯一对外驱动）；与票 10 双 `Single` 配对不变式保持。reviewer-a 通过；workspace 1502+24+9+99+6 全绿。19 结案。
 - **20/21/23 评估/核实结案**（2026-10-08）：20 显示器矩形类型——02 已三命名，不引入跨空间新类型（评估结案）；21 D2 遗漏调用点——已由 02 改判（`focus.rs` warp/`exit_restore`/`state` 均用 `screen_area`，核实结案）；23 同文件访问器混用——已由 03/04 统一（`targeted` 两处均 `input_frame`，核实结案）。三票均无代码变更。
-- **22 已验收通过**（2026-10-08，轻量版雕琢流程）：state 文档 `WindowState.visible` 与 inspection 行 `state.visible` **同名不同谓词**——前者 = presence（`not minimized/hidden/parked`）∧ Space 可见 ∧ sliver 重叠，后者仅 presence、几何在 `on_screen`；按「不改跨 row/源的过滤键」精确文档化 + 断言测试（sliver 边界分离两义）。reviewer-a 通过 → 主审补文档精度；workspace 1503+24+9+99+6 全绿。22 结案。
+- **22 已验收通过（重开彻底解决：改名）**（2026-10-08）：inspection **窗口行/列成员** presence 字段 `visible`→`present`（叶子白名单 `state.visible`→`state.present`），彻底消除与 state 文档 `WindowState.visible`（几何谓词）的同名；Space 行 `state.visible`（Space 可见性，与 state `SpaceState.visible` 同义）与 state v3 字段名不动；**无兼容别名**（窗口 `--show state.present` 生效、`state.visible` 被拒）。Space 侧与 native skylight 链未过改。三分口径：`present`（presence）/`on_screen`（几何）/`visible`（窗口面=几何、Space 面=可见性）。workspace 1503+24+9+99+6 全绿。22 结案。
 
 至此 read-path-consistency 高/中/低各档 open 票均已收口：01–08、10–14、16–18 结案（08 待真机结案），09 用户搁置、15 并入 10。
 

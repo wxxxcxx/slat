@@ -486,7 +486,7 @@ fn valid_path(resource: Resource, source: Source, path: &str) -> bool {
                 | "floating.intent"
                 | "floating.repairs"
                 | "state.floating"
-                | "state.visible"
+                | "state.present"
                 | "state.available"
                 | "state.display_id"
                 | "state.on_screen"

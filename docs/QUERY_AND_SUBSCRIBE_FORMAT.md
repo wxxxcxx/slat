@@ -113,11 +113,12 @@ unavailable it is `null`, never an animation target or layout estimate, and
 `visible` is false. Visibility additionally requires the window's native Space
 to be observed visible; screen intersection alone is insufficient.
 
-The resource inspection surface (`spool window inspect --source spool`) also
-reports a field named `visible`, but in its `state` group it means the row's
-presence — not hidden and not parked — independent of geometry; its geometric
-on-screen answer is `state.on_screen`. The two `visible` fields are not the same
-predicate.
+The resource inspection surface (`spool window inspect --source spool`) reports
+a window row's presence under `state.present` — not hidden and not parked —
+independent of geometry; its geometric on-screen answer is `state.on_screen`.
+This `present` is not the state document's `WindowState.visible`, which folds in
+the Space-visible and sliver tests as well. Space rows keep their own
+`state.visible` for whether that Space is observed visible.
 
 Floating windows on inactive Spaces, or hidden/minimized floating windows,
 remain in the complete state when their available identity and unique native

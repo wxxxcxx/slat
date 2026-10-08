@@ -161,20 +161,19 @@ impl Projection<'_, '_> {
                     (None, _) => None,
                 })
             };
-            // `state.visible` is the row's presence — not minimized, hidden or
+            // `state.present` is the row's presence — not minimized, hidden or
             // parked — and does not depend on geometry. The geometric on-screen
-            // answer is `state.on_screen` above. This differs from the state
+            // answer is `state.on_screen` above. This is distinct from the state
             // document's `WindowState.visible`, which is the geometric predicate
             // *plus* the Space-visible and sliver tests (so it implies this
-            // presence test); the two surfaces share the name but not its
-            // meaning.
+            // presence test); the two surfaces no longer share a field name.
             json!({
                 "identity":{"id":window.id(),"pid":recorded(app.map(|app| app.pid())),"title":recorded(window.retained_title()),"bundle_id":recorded(app.and_then(|app| app.bundle_id())),"app_name":recorded(app.map(|app| app.name()))},
                 "geometry":{"realization": self.sync.frame_progress(entity).map(|progress| json!({"attempts":progress.attempts,"active":progress.active,"blocked":progress.blocked,"confirmed":progress.confirmed,"checks_pending":progress.checks_pending})),"desired":recorded(geometry.and_then(|row| row.0).map(|frame_| frame(frame_.0))),"presented":recorded(geometry.and_then(|row| row.1).map(|frame_| frame(frame_.0))),"observed":recorded(observed.map(frame))},
                 "layout":{"space_id":recorded(space_id),"column":column,"display_id":recorded(display_id),"previous_column":previous.map(|previous| previous.index+1)},
                 "alignment":{"records":self.alignments.records(entity).map(alignment_record).collect::<Vec<_>>()},
                 "membership":{"declared":recorded(declared.map(|declared| declared.target)),"observed":recorded(declared.map(|declared| declared.observed)),"repairs":recorded(declared.map(|declared| declared.repairs.iter().map(|repair| json!({"from":repair.from,"to":repair.to,"reason":repair.reason})).collect::<Vec<_>>())),"attempt":recorded(attempt.map(|attempt| json!({"target_space_id":attempt.target_space_id,"result":attempt.result.name(),"code":attempt.result.code()})))},
-                "state":{"available":!unavailable,"floating":floating,"focused":focused,"visible":hidden.is_none()&&!parked,"minimized":matches!(hidden,Some(WindowVisibility::Minimized)),"display_id":state_display_id,"on_screen":recorded(on_screen),"motion":geometry.is_some_and(|row|row.3),"migration":geometry.is_some_and(|row|row.4||row.5),"blockers":{"unavailable":unavailable,"native_move":geometry.is_some_and(|row|row.4),"space_reassignment":geometry.is_some_and(|row|row.5),"parked":parked,"commit_suspended":geometry.is_some_and(|row|row.6)}}
+                "state":{"available":!unavailable,"floating":floating,"focused":focused,"present":hidden.is_none()&&!parked,"minimized":matches!(hidden,Some(WindowVisibility::Minimized)),"display_id":state_display_id,"on_screen":recorded(on_screen),"motion":geometry.is_some_and(|row|row.3),"migration":geometry.is_some_and(|row|row.4||row.5),"blockers":{"unavailable":unavailable,"native_move":geometry.is_some_and(|row|row.4),"space_reassignment":geometry.is_some_and(|row|row.5),"parked":parked,"commit_suspended":geometry.is_some_and(|row|row.6)}}
             })
         }).collect()
     }
@@ -214,9 +213,9 @@ impl Projection<'_, '_> {
             json!({"identity":{"id":strip.id(),"space_id":strip.id(),"display_id":recorded(self.displays.get(parent.parent()).ok().map(|row|row.1.id()))},
                 "state":{"visible":visible,"active":active},"columns":strip.columns().enumerate().map(|(index,column)| {
                     json!({"ordinal":index+1,"id":strip.column_state(index).map(|state| state.id.0),"width_intent":strip.column_state(index).map(|state| state.width),"intent_revision":strip.column_state(index).map(|state| state.intent_revision),"width_projection":match strip.effective_column_width(index) { Ok(value) => json!({"effective":value.slot,"requested":value.requested,"constrained":value.constrained}), Err(reason) => json!({"blocked":format!("{reason:?}")}) },"height_revision":strip.column_state(index).map(|state| state.height_revision),"height_items":strip.column_height_items(index).map(|items| items.iter().map(|item|json!({"id":item.id.0,"weight":item.weight,"intent_revision":item.intent_revision,"windows":item.members.iter().filter_map(|entity|self.windows.get(*entity).ok().map(|row|row.1.id())).collect::<Vec<_>>()})).collect::<Vec<_>>()),"height_projection":match strip.effective_stack_heights_for(index,self.displays.get(parent.parent()).ok().and_then(|row|row.1.checked_viewport(row.2,&self.config)).map(|bounds|bounds.height()),&|entity|self.windows.get(entity).is_ok_and(|row|!row.6)) {Ok(values)=>json!(values.into_iter().map(|(id,value)|json!({"id":id.0,"requested":value.requested,"effective":value.slot,"constrained":value.constrained})).collect::<Vec<_>>()),Err(reason)=>json!({"blocked":format!("{reason:?}")})},"kind":column_kind(column),"windows":column.window_iter().map(|entity| {
-                        // A column member's `visible` is the same presence predicate
+                        // A column member's `present` is the same presence predicate
                         // as a window row: not hidden and not parked.
-                        self.windows.get(entity).ok().map_or_else(unknown, |row|json!({"id":row.1.id(),"available":!row.6,"visible":row.5.is_none()&&!row.7}))
+                        self.windows.get(entity).ok().map_or_else(unknown, |row|json!({"id":row.1.id(),"available":!row.6,"present":row.5.is_none()&&!row.7}))
                     }).collect::<Vec<_>>()})
                 }).collect::<Vec<_>>()})
         }).collect()
@@ -270,6 +269,9 @@ fn filter_value<'a>(resource: Resource, row: &'a Value, field: &str) -> &'a Valu
         "display" => &row["identity"]["display_id"],
         "bundle-id" => &row["identity"]["bundle_id"],
         "on-screen" => &row["state"]["on_screen"],
+        // The filter key doubles as the row field name by an implicit contract.
+        // `visible` is a Space-only filter (window rows now carry `present`),
+        // so this arm's `visible` case reaches Space rows alone.
         "visible" | "hidden" | "minimized" => &row["state"][field],
         _ => &row["identity"][field],
     }
