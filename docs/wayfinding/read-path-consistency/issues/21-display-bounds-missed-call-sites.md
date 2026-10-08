@@ -3,7 +3,7 @@
 Id: 21
 Type: task
 Label: wayfinder:task
-Status: open
+Status: resolved
 Assignee: none
 Parent: [同一数据的多条读取路径](../map.md)
 Blocked by: none
@@ -29,3 +29,7 @@ D2（02 号票）修了大部分把 `Display::bounds()`（含菜单栏偏移）�
 
 `cargo fmt --all --check`；两套 clippy `-D warnings`；`cargo test -p spool`。
 新增测试：命中/求交用全帧 `screen_area`；启动帧匹配与对外 display frame 用正确矩形层。
+
+## 处置（2026-10-08，核实已由 02 修复，结案，无代码变更）
+
+核实当前 HEAD：`focus.rs:869` 的 warp 求交用 `Display::screen_area`；`exit_restore.rs:228` 用 `screen_area`；`state.rs:197` 的对外 display frame 用 `screen_area`（`safe_area` 另列）。三处遗漏调用点均已由 02 号票改判为正确矩形层。结案。

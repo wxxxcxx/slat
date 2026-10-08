@@ -3,7 +3,7 @@
 Id: 23
 Type: task
 Label: wayfinder:task
-Status: open
+Status: resolved
 Assignee: none
 Parent: [同一数据的多条读取路径](../map.md)
 Blocked by: none
@@ -29,3 +29,7 @@ Blocked by: none
 
 `cargo fmt --all --check`；两套 clippy `-D warnings`；`cargo test -p spool`。
 新增测试：同一文件内同类判断读同一语义的访问器。
+
+## 处置（2026-10-08，核实已由 03/04 修复，结案，无代码变更）
+
+核实当前 HEAD：`commands/targeted.rs:98` 与 `:127` 均已统一为 `input_frame`（03/04 已删 `requested_frame`/`moving_frame`）；`triggers.rs` 中 `observed_frame`（观测诊断）、局部 `target_frame` 变量、`cached_frame()`（:1518 注释说明为写路径内部保留）、`target_frame(source)`（布局意图）各按 03/04 语义使用，无同类混用。结案。
