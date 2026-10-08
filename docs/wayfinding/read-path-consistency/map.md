@@ -46,5 +46,13 @@ Status: open
 
 ## Not yet specified
 
-- D2 的延伸：是否借机把「显示器矩形」在全仓库统一成一个类型（全帧 / 菜单栏以下两种语义各自命名）。
-- 是否把本 effort 的低位项（D5、C4、C5）合并成一张「重复常量与解析器」清理票。
+- D2 的延伸 → 已立 [20 号票](issues/20-display-rectangle-type.md)（显示器矩形类型统一）。
+- 低位项合并（D5/C4/C5）→ 已由 [16](issues/16-screen-id-mapping.md)/[17](issues/17-dim-accessors.md)/[18](issues/18-border-radius-auto.md) 逐项完成，不再合并。
+
+## Filed follow-ups (19+)
+
+- [19 ActiveDisplayMarker 单一所有者](issues/19-active-display-marker-owner.md)（复核 A 项）
+- [20 显示器矩形类型统一](issues/20-display-rectangle-type.md)（map 未规格项 / D2 延伸）
+- [21 D2 遗漏坐标系混用调用点](issues/21-display-bounds-missed-call-sites.md)（复核 B 项）
+- [22 「窗口可见」同名不同义](issues/22-window-visible-naming.md)（复核 C 项）
+- [23 同文件混用 frame 访问器](issues/23-frame-accessor-mixing.md)（复核 D 项）
