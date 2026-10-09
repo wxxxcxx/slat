@@ -4,7 +4,7 @@ Date: 2026-09-27
 Status: **preparation only. No check has been executed. Nothing below is a result.**
 
 Companion script: [`scripts/probe-native-focus-and-offscreen.sh`](../../../../scripts/probe-native-focus-and-offscreen.sh)
-(1384 lines). This document is the file the script's header line 4 points at. It
+(referred to below as "the script"). This document is the file the script's header points at. It
 states, per check, what is being tested, what the mock suite already proves, what
 the mock suite cannot prove, and how the operator reads the result on a real
 desktop.
@@ -31,8 +31,8 @@ mutating commands, in each case after a confirming prompt:
 
 | Where | Command it runs itself | Line |
 |---|---|---|
-| Check 1 | `spool window move east --window <id>` (one `floating_window_move_step`, default 20 px) | `check_1`, `scripts/probe-native-focus-and-offscreen.sh:828` |
-| Check 2 | `spool window center --window <id>` | `check_2`, `scripts/probe-native-focus-and-offscreen.sh:939` |
+| Check 1 | `spool window move east --window <id>` (one `floating_window_move_step`, default 20 px) | `check_1` |
+| Check 2 | `spool window center --window <id>` | `check_2` |
 
 Everything else — toggling floating, switching Spaces, minimizing, restoring,
 clicking windows — is performed by the operator by hand. The script's own
@@ -79,7 +79,7 @@ that owns one, preferring a shown Space.
 **A fullscreen Space is never usable by checks 1–2, even by name.** They are not
 merely skipped by the automatic pick: `Admission::window_space` refuses a
 fullscreen Space before it consults visibility
-(`src/commands/admission.rs:669-671`), so a window there cannot answer what those
+(`src/commands/admission.rs` `Admission::window_space`), so a window there cannot answer what those
 two checks ask, and naming it only produces `NOT COVERED`. Checks 3–4 do accept
 one, because their focus round trips do not go through `window_space`.
 
@@ -140,7 +140,7 @@ marked **Tested**, **Mock proves**, **Mock cannot** and **On device**.
 
 ## Check 1 — floating window on an off-screen Space accepts a frame write
 
-Script section: `scripts/probe-native-focus-and-offscreen.sh:737-877`.
+Script section: `check_1`.
 
 **Tested.** The command-admission predicate for a targeted edit was widened from
 "the Space is visible" to "a connected display owns the Space"
@@ -176,14 +176,14 @@ not what the window server does with it.
   before the comparison. If `state.blockers.commit_suspended` is `true`, it
   prints a dedicated notice. On this machine that blocker is **caused by native
   fullscreen**: the frame-commit path skips the write at the native-fullscreen
-  gate (`src/ecs/systems.rs:1867-1874`, which consults the strip's fullscreen
+  gate (`src/ecs/systems.rs` `commit_window_frames`, which consults the strip's fullscreen
   flag and the window's own `AXFullScreen`) and records a suspended commit. The
   notice says so, and adds that a fullscreen target is **blocked twice over by
   two independent walls**, neither related to visibility:
 
-  1. the frame commit is suspended by native fullscreen (`systems.rs:1867-1874`);
+  1. the frame commit is suspended by native fullscreen (`src/ecs/systems.rs` `commit_window_frames`);
   2. admission refuses the Space before it looks at visibility
-     (`src/commands/admission.rs:669-671`).
+     (`src/commands/admission.rs` `Admission::window_space`).
 
   **A FAIL under either is not evidence about the admission predicate.**
 - **AX settability is printed as a third independent obstacle.** On this
@@ -193,7 +193,7 @@ not what the window server does with it.
   does not move is explained without reference to Spool at all.
 - **A fullscreen Space cannot answer this check, and is refused as a target.**
   `Admission::window_space` rejects a fullscreen Space outright
-  (`src/commands/admission.rs:669-671`, `Rejection::FullscreenSpace` → code
+  (`src/commands/admission.rs` `Admission::window_space`, `Rejection::FullscreenSpace` → code
   `fullscreen_space`) **before it consults visibility**. So a window on one is
   structurally ineligible: a rejection there is not evidence about whether a
   hidden Space is writable. The script therefore stops with `NOT COVERED` at the
@@ -239,7 +239,7 @@ not what the window server does with it.
 
 ## Check 2 — Center / Snap on a window whose Space is hidden
 
-Script section: `scripts/probe-native-focus-and-offscreen.sh:882-991`.
+Script section: `check_2`.
 
 **Tested.** Center and Snap reach the native surface for a window on a Space the
 display owns but is not showing. Center is the interesting one: it also asks
@@ -298,15 +298,14 @@ observations about the live desktop.
 
 ## Check 3 — focus returns to the Space's remembered window
 
-Script section: `scripts/probe-native-focus-and-offscreen.sh:996-1066`.
+Script section: `check_3`.
 
 **Tested.** After leaving a Space and coming back, the window that Space
 remembers is focused again. The predicate that decides whether to restore was
-narrowed to the Space being activated (`src/ecs/workspace.rs`
-`requested_in_space`, used by `restore_focus_on_space_activation` at
-`src/ecs/workspace.rs:1157`), and an external yield now vetoes only
-*restoration* of that target (`src/ecs/focus.rs` `declined`,
-`src/ecs/focus.rs:67`).
+narrowed to the Space being activated (`src/ecs/focus.rs`
+`requested_in_space`, used by `src/ecs/workspace.rs`
+`restore_focus_on_space_activation`), and an external yield now vetoes only
+*restoration* of that target (`src/ecs/focus.rs` `declined`，2026-10-06 已删除).
 
 **Mock proves.** Transcribed from the script: the narrowing of the predicate and
 the `declined` veto. The check's read is deliberately the **systemwide focused
@@ -322,9 +321,10 @@ round trip. A mock has no window server and no Space activation.
 
 - This check runs in **`any` mode**: the Space's visibility is irrelevant to
   what it tests. `requested_in_space` filters only on
-  `request.workspace == workspace` (`src/ecs/focus.rs:230-234`), and the
+  `request.workspace == workspace` (`src/ecs/focus.rs` `requested_in_space`), and the
   accompanying `eligible` predicate requires the *window* to be visible, not the
-  Space to be shown (`src/ecs/workspace.rs:1171-1185`). So the round trip is
+  Space to be shown (`src/ecs/workspace.rs` `restore_focus_on_space_activation`
+  内的 `eligible` 闭包). So the round trip is
   meaningful on a shown Space, and with no window named the script picks one
   (in practice a Space the operator can see). This matches check 4.
 - Operator does, in order, by hand:
@@ -349,17 +349,17 @@ round trip. A mock has no window server and no Space activation.
 
 ## Check 4 — focus after minimize, restore, and returning to the Space
 
-Script section: `scripts/probe-native-focus-and-offscreen.sh:1071-1116`.
+Script section: `check_4`.
 
 **Tested.** Minimizing writes `FocusSignal::Withdrawn` instead of the terminal
-`Invalidated` (`src/ecs/focus.rs` `withdraw`, `src/ecs/focus.rs:504`;
+`Invalidated` (`src/ecs/focus.rs` `withdraw`;
 `src/ecs/triggers.rs`). The point of that split is that the activation record
 survives, so a later automatic restoration of the same window is still allowed.
 
 **Mock proves.** Transcribed from the script: the `Withdrawn`/`Invalidated`
 split itself, as unit-level behaviour. The surviving activation record is
-asserted in-crate (e.g. `withdrawing_keeps_a_confirmed_activation_restorable`,
-`src/ecs/focus.rs:1495`).
+asserted in-crate (e.g. `src/ecs/focus.rs` 的测试
+`withdrawing_keeps_a_confirmed_activation_restorable`).
 
 **Mock cannot.** Whether the record surviving in the daemon actually produces a
 restored, focused window after a real minimize → Dock-restore → Space round
@@ -390,7 +390,7 @@ trip. That needs the real Dock, the real Spaces and the real focus owner.
 
 ## Check 5 — a dropped automatic restoration is logged
 
-Script section: `scripts/probe-native-focus-and-offscreen.sh:1121-1195`.
+Script section: `check_5`.
 
 **Tested.** The gatekeeper that refuses an automatic restoration this instance
 already settled now emits
@@ -400,10 +400,9 @@ dropped an automatic focus restoration this instance already settled
 ```
 
 at `DEBUG` on target `spool::focus_diagnostics`
-(`src/ecs/focus.rs`, `focus_window_trigger`, emission at
-`src/ecs/focus.rs:1044`). Before this change the only diagnostic signature for a
+(`src/ecs/focus.rs` `focus_window_trigger`). Before this change the only diagnostic signature for a
 focus bounce was `restoring the Space's previous focus`, printed by the caller
-(emitted at `src/ecs/workspace.rs:1232`) even when the restoration was then
+(emitted at `src/ecs/workspace.rs` `restore_focus_on_space_activation`) even when the restoration was then
 dropped.
 
 **Mock proves.** Transcribed from the script: this is a two-part question, and
@@ -449,21 +448,21 @@ sequence and then search the log for the record.
 
 The script's header states that every `spool` subcommand it uses was checked
 against the repository's own grammar, and that this document records the file and
-line for each. Re-checked by reading the parser while writing this document:
+symbol for each. Re-checked by reading the parser while writing this document:
 
 | Invocation | Grammar site |
 |---|---|
-| `window list` / `window inspect <id>` | `src/cli.rs:80-95` (`inventory`), `src/cli.rs:101-111` |
-| `window move <direction>` | `src/cli.rs:124`; directions `crates/shared_types/src/commands.rs:50-58` (`east` at `:55`); action tokens `crates/shared_types/src/argv.rs:207` |
-| `window center` | `src/cli.rs:125`; `crates/shared_types/src/argv.rs:208` |
-| `window snap` | `src/cli.rs:129`; `crates/shared_types/src/argv.rs:214` |
-| `window toggle floating` | `src/cli.rs:130-133`; `crates/shared_types/src/argv.rs:215` |
-| `space list` / `space inspect <id>` (positional id) | `src/cli.rs:180` + `src/cli.rs:80-95` |
-| `session inspect --source native --show active` | `src/cli.rs:217-218`; `--show`/`--source` at `src/cli.rs:64-79`, `active` at `crates/shared_types/src/inspection.rs:433` |
-| `service logs -n <n>` | `src/cli.rs:208`; `src/logs.rs:8-16` (`-n`/`--tail`) |
-| `--json` on every control call | `src/cli.rs:56-60` |
-| `--show` leaves: `layout.space_id`, `geometry`, `state` | valid leaves `crates/shared_types/src/inspection.rs:444-482`; Spool-window defaults `:422-430` |
-| native leaves `ax.AXPosition`, `ax.AXSize` | defaults for `(Window, Native)` `crates/shared_types/src/inspection.rs:410-421`; validated `:445-455` |
+| `window list` / `window inspect <id>` | `src/cli.rs` `inventory`、`command()` |
+| `window move <direction>` | `src/cli.rs` `command()` 的 `move` 子命令；方向名 `crates/shared_types/src/commands.rs` `Direction::parse`；动作令牌 `crates/shared_types/src/argv.rs` `parse_window_action` |
+| `window center` | `src/cli.rs` `command()` 的 `center` 子命令；`crates/shared_types/src/argv.rs` `parse_window_action` |
+| `window snap` | `src/cli.rs` `command()` 的 `snap` 子命令；`crates/shared_types/src/argv.rs` `parse_window_action` |
+| `window toggle floating` | `src/cli.rs` `command()` 的 `toggle floating` 子命令；`crates/shared_types/src/argv.rs` `parse_operation` |
+| `space list` / `space inspect <id>` (positional id) | `src/cli.rs` `command()` 的 `space` 子命令 + `inventory` |
+| `session inspect --source native --show active` | `src/cli.rs` `command()` 的 `session` 子命令；`--show`/`--source` 在 `read`；`active` 在 `crates/shared_types/src/inspection.rs` `Selection::defaults` |
+| `service logs -n <n>` | `src/cli.rs` `command()` 的 `service` 子命令；`src/logs.rs` `LogArgs`（`-n`/`--tail`） |
+| `--json` on every control call | `src/cli.rs` `control` |
+| `--show` leaves: `layout.space_id`, `geometry`, `state` | valid leaves `crates/shared_types/src/inspection.rs` `Selection::valid_path`；Spool 窗口默认值 `Selection::defaults` |
+| native leaves `ax.AXPosition`, `ax.AXSize` | defaults for `(Window, Native)` `crates/shared_types/src/inspection.rs` `Selection::defaults`；校验 `Selection::valid_path` |
 
 ## Defects found while writing this document
 
@@ -477,31 +476,31 @@ were found from the same real-desktop inspection (the target window is already
 floating, has a suspended frame commit, sits on a fullscreen Space, and the
 hidden Space holds no window at all). The
 "Finding" column describes the script **as it was**, before the fix — the
-script no longer behaves as described. Line numbers are the pre-fix ones.
+script no longer behaves as described. 以下引用一律给符号，不给行号。
 
 | # | Where (pre-fix) | Finding (pre-fix) |
 |---|---|---|
-| D1 | `check_3`, line 513 | It printed `spool window inspect "$window" --show layout.space_id,state.focused`. `state.focused` is **not** a valid selection and the CLI exits 2 with `unsupported selection 'state.focused' for Spool Window`. The field does exist in the `state` group (`crates/shared_types/src/state.rs:159`), so the intended command is `--show layout.space_id,state`. As written this command **aborted the whole script** under `set -euo pipefail`, because it went through the `spool()` wrapper (whose pipeline status is the CLI's), not through `collect()`. |
-| D2 | line 765, closing text | The closing advice said "To undo a move: `spool window move back` with the opposite direction." There is no `back` direction; `spool window move back` fails with `error: unhandled direction 'back'` (exit 2). The parser accepts `north`, `south`, `west`, `east`, `first`, `last` (`crates/shared_types/src/commands.rs:50-58`). The undo is `window move <opposite>`, e.g. `west` after `east`. |
-| D3 | header lines 9-14 vs. `check_1`/`check_2` | The header said it "prints the exact command for every desktop-mutating step so the operator runs it deliberately". In fact the script **runs two mutating commands itself** (`window move east` in check 1, `window center` in check 2), each behind a `confirm` prompt. Both are human-gated, but the description was inaccurate. |
-| D4 | closing text, lines 764-765 | "Nothing was changed by this script except the window moves you performed by hand" — the same discrepancy as D3, inverted: it omitted the two commands the script ran. |
-| D5 | lines 76-77, `usage()` | `usage()` printed `sed -n '2,30p'`, but the header block ran to line 31, so `--help` cut off its last line. |
-| D6 | line 37 | `SPOOL=${SPOOL:-"$SPOOL_BIN"}` was assigned but never used; every call went through `$SPOOL_BIN`. |
-| D7 | `confirm` (lines 67-74) | `read -r _` returns non-zero on EOF; under `set -e` a terminal reaching EOF without a newline aborted the script. Same abort class as D1. |
-| D8 | `check_1`, lines 316-333 | **The most consequential.** `SPOOL_TARGET_WINDOW` was applied **after** the "the Space has no window" guard, so the documented override could not rescue that `NOT COVERED` — the guard returned first. Dead code, and the reason a real user could not run check 1 at all. Verified against a stub CLI reproducing the operator's desktop: with `SPOOL_TARGET_WINDOW=86422` set, check 1 still printed `NOT COVERED: Space 3 has no tracked window to target`. **Only check_1 had this ordering defect.** `check_2` (lines 409-414), `check_3` and `check_4` all applied the override *before* their guards and were reachable; they have since been unified onto the same resolver for a different reason (D9/D10), not because they were broken. |
+| D1 | `check_3` 的 inspect 命令 | It printed `spool window inspect "$window" --show layout.space_id,state.focused`. `state.focused` is **not** a valid selection and the CLI exits 2 with `unsupported selection 'state.focused' for Spool Window`. The field does exist in the `state` group (`crates/shared_types/src/state.rs` `WindowState`), so the intended command is `--show layout.space_id,state`. As written this command **aborted the whole script** under `set -euo pipefail`, because it went through the `spool()` wrapper (whose pipeline status is the CLI's), not through `collect()`. |
+| D2 | closing text | The closing advice said "To undo a move: `spool window move back` with the opposite direction." There is no `back` direction; `spool window move back` fails with `error: unhandled direction 'back'` (exit 2). The parser accepts `north`, `south`, `west`, `east`, `first`, `last` (`crates/shared_types/src/commands.rs` `Direction::parse`). The undo is `window move <opposite>`, e.g. `west` after `east`. |
+| D3 | header vs. `check_1`/`check_2` | The header said it "prints the exact command for every desktop-mutating step so the operator runs it deliberately". In fact the script **runs two mutating commands itself** (`window move east` in check 1, `window center` in check 2), each behind a `confirm` prompt. Both are human-gated, but the description was inaccurate. |
+| D4 | closing text | "Nothing was changed by this script except the window moves you performed by hand" — the same discrepancy as D3, inverted: it omitted the two commands the script ran. |
+| D5 | `usage()` | `usage()` printed `sed -n '2,30p'`, but the header block was longer than that range, so `--help` cut off its last line. |
+| D6 | header 的 `SPOOL` 赋值 | `SPOOL=${SPOOL:-"$SPOOL_BIN"}` was assigned but never used; every call went through `$SPOOL_BIN`. |
+| D7 | `confirm` | `read -r _` returns non-zero on EOF; under `set -e` a terminal reaching EOF without a newline aborted the script. Same abort class as D1. |
+| D8 | `check_1` 的目标解析 | **The most consequential.** `SPOOL_TARGET_WINDOW` was applied **after** the "the Space has no window" guard, so the documented override could not rescue that `NOT COVERED` — the guard returned first. Dead code, and the reason a real user could not run check 1 at all. Verified against a stub CLI reproducing the operator's desktop: with `SPOOL_TARGET_WINDOW=86422` set, check 1 still printed `NOT COVERED: Space 3 has no tracked window to target`. **Only check_1 had this ordering defect.** `check_2`、`check_3` 与 `check_4` all applied the override *before* their guards and were reachable; they have since been unified onto the same resolver for a different reason (D9/D10), not because they were broken. |
 | D9 | `check_1`/`check_2`/`check_3`/`check_4` | Each check independently ran `hidden_space_candidates \| head -1` to choose a Space, then separately resolved a window. Once the operator names a window, the two picks are unrelated — so the guidance contradicted itself: check 3 would tell the operator to "switch to Space 3 and click window 86422" when that window is on Space 16 (a fullscreen Space). A window on a fullscreen Space can never be found by the user-Space default, so the guidance was unfollowable rather than merely wrong. |
 | D10 | `check_1`, `check_2`, `check_3` printing | The script printed a bare "Space $space", where `$space` is Spool's Space **id**. On this desktop id 3 is the **2nd** Space in the Bar and the 3rd is a fullscreen Space with id 16 — so "Space 3" reads naturally as "the third Space". This naming is what led the operator to believe a window was on the wrong Space. |
 | D11 | `window_space()` | Returned `layout.space_id` verbatim, but that field is **tagged**: a recorded Space is a number, an unrecorded one is an object such as `{"status":"not_recorded"}` (`crates/shared_types/src/state.rs`). The object is non-empty text, so `[ -z "$space" ]` did not catch it and the multi-line blob would be treated as a Space id — every comparison against it silently false. Found while fixing D8/D9 and confirmed against the live CLI. |
-| D12 | `check_1`, floating precondition | **Would have changed the operator's desktop into the opposite of what the check needs.** It told the operator to run `spool window toggle floating --window <id>` unconditionally. `toggle` is a **switch, not a setter** (`crates/shared_types/src/argv.rs:215`, `["toggle", "floating"]`; there is no `floating on/off` form — confirmed against `spool window --help`). The operator's window 86422 is already floating (`state.floating: true`, and it is the only floating window on the machine), so following the instruction would have made it **tiled**, which is exactly the state check 1 must not test. |
+| D12 | `check_1`, floating precondition | **Would have changed the operator's desktop into the opposite of what the check needs.** It told the operator to run `spool window toggle floating --window <id>` unconditionally. `toggle` is a **switch, not a setter** (`crates/shared_types/src/argv.rs` `parse_operation`, `["toggle", "floating"]`; there is no `floating on/off` form — confirmed against `spool window --help`). The operator's window 86422 is already floating (`state.floating: true`, and it is the only floating window on the machine), so following the instruction would have made it **tiled**, which is exactly the state check 1 must not test. |
 | D13 | `check_1`, `check_2` confound | Neither check surfaced `state.blockers`. Window 86422 has `state.blockers.commit_suspended: true`. While frame commits are suspended, a geometry write is not applied even though admission was granted and the command returned `accepted` — so the check can FAIL for a reason that has nothing to do with the admission predicate, and the record would attribute it to the wrong cause. |
-| D14 | `check_1`, `check_2` admission handling | **The worst class: an unrelated cause read as the conclusion under test.** Both checks treated any `status == "rejected"` as `FAIL`, "so the widened predicate did not admit it". But `check_admitted` discarded the receipt's `code` (`crates/shared_types/src/wire.rs:72-77`). The operator's only floating window lives on Space 16, `kind: fullscreen`, and `Admission::window_space` refuses a fullscreen Space outright (`src/commands/admission.rs:669-671`, `Rejection::FullscreenSpace` → `"fullscreen_space"`) before it ever consults visibility. So the command returns `rejected`/`fullscreen_space`, and the check reported **FAIL: the widened predicate did not admit it** — a statement about the predicate, manufactured from a rejection that had nothing to do with it. The correct reading is `NOT COVERED` with the target named as the problem. |
+| D14 | `check_1`, `check_2` admission handling | **The worst class: an unrelated cause read as the conclusion under test.** Both checks treated any `status == "rejected"` as `FAIL`, "so the widened predicate did not admit it". But `check_admitted` discarded the receipt's `code` (`crates/shared_types/src/wire.rs` `AdmissionReceipt`). The operator's only floating window lives on Space 16, `kind: fullscreen`, and `Admission::window_space` refuses a fullscreen Space outright (`src/commands/admission.rs` `Admission::window_space`, `Rejection::FullscreenSpace` → `"fullscreen_space"`) before it ever consults visibility. So the command returns `rejected`/`fullscreen_space`, and the check reported **FAIL: the widened predicate did not admit it** — a statement about the predicate, manufactured from a rejection that had nothing to do with it. The correct reading is `NOT COVERED` with the target named as the problem. |
 | D15 | `check_3` (mode), selftest WARN | `check_3` called `resolve_target` with no argument, i.e. `hidden` mode, while `check_4` called `resolve_target any`. **The selftest's WARN text claimed both were unaffected by an empty hidden Space** ("Checks 3-4 are unaffected: they accept a shown Space and will pick one of those by default"). That was false for `check_3`: on this desktop `hidden_space_candidates` yields only Space 3, which owns no tracked window (`space inspect 3` → `windows: []`), so `check_3` ended at `NOT COVERED` **permanently** — on the very desktop it was written for, and for the check that exercises the `requested_in_space` narrowing this work is about. The mode was simply wrong: nothing in the predicate depends on Space visibility. |
 
 Consequences for a run, and their fixes:
 
 | Class | Items | Why it mattered | Fix |
 |---|---|---|---|
-| Permanently unrunnable check | D15 | The check covering this work's central change (`requested_in_space`) could not run at all on the target desktop, and the selftest said the opposite — so the operator would have concluded the desktop was at fault | `check_3` now uses `resolve_target any`, matching `check_4`: visibility is not part of what it tests (`src/ecs/focus.rs:230-234`; `src/ecs/workspace.rs:1171-1185` conditions on the window's visibility, not the Space's). Its manual steps were rewritten to be unambiguous when the named Space is already the visible one, and the selftest WARN now names only checks 1–2 as affected |
+| Permanently unrunnable check | D15 | The check covering this work's central change (`requested_in_space`) could not run at all on the target desktop, and the selftest said the opposite — so the operator would have concluded the desktop was at fault | `check_3` now uses `resolve_target any`, matching `check_4`: visibility is not part of what it tests (`src/ecs/focus.rs` `requested_in_space`; `src/ecs/workspace.rs` `restore_focus_on_space_activation` conditions on the window's visibility, not the Space's). Its manual steps were rewritten to be unambiguous when the named Space is already the visible one, and the selftest WARN now names only checks 1–2 as affected |
 | Inverted verdict | D14 | The single most damaging failure mode: a rejection caused by the target's Space kind was reported as evidence that the widened admission predicate does not work. That inverts the finding — the worst thing a probe can do | `check_admitted` now reports `accepted` / `rejected:<code>` / `rejected:none` / `unknown:<raw>`; `classify_rejection` routes `fullscreen_space` to `NOT COVERED`, other codes to `FAIL` **with the code printed**, and an unusable receipt to `NOT COVERED` with the raw reply. Target selection additionally refuses a fullscreen Space up front (`resolve_target`, `hidden` mode only), so the common case never reaches the command at all |
 | Desktop-damaging | D12 | Running the advised command would have flipped the operator's only floating window to tiled — the opposite precondition, and a real change to their desktop | Read `state.floating` first; ask for the toggle only when it is `false`; when it is already `true`, say so and explicitly warn against running the toggle. Then **read it back** and `NOT COVERED` unless `true` |
 | Misattributed verdict | D13 | A FAIL could come from a suspended frame commit rather than from admission, and be recorded as evidence about the predicate | `report_blockers` prints the `state` group (including all blockers) before the comparison and attributes `commit_suspended` to native fullscreen; `report_settability` prints `AXPosition`/`AXSize` settability as a third independent obstacle |
@@ -522,12 +521,12 @@ Consequences for a run, and their fixes:
 
   - `space list` derives each Space's `windows` array by keeping the windows
     whose computed `layout.space_id` equals that Space
-    (`src/inspection/spool.rs:176`, `space_rows`).
+    (`src/inspection/spool.rs` `Projection::space_rows`).
   - That `space_id` is the id of the **one** strip containing the window; when
     no strip contains it, it falls back to the window's remembered
-    `PreviousTiledStrip` (`src/inspection/spool.rs:134`, `window_rows`).
+    `PreviousTiledStrip` (`src/inspection/spool.rs` `Projection::window_rows`).
   - A floating window is removed from its strip the moment it floats
-    (`src/ecs/triggers.rs:866`, `window_floating_trigger` — the
+    (`src/ecs/triggers.rs` `window_floating_trigger` — the
     `On<Add, Floating>` observer, which drops strip membership before anything
     below it can return early).
 

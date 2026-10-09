@@ -361,7 +361,7 @@ resolve_target() {
 
     # A fullscreen Space can never answer this check's question. It is not that
     # the widened predicate fails there: `Admission::window_space` refuses a
-    # fullscreen Space outright (`src/commands/admission.rs:669-671`,
+    # fullscreen Space outright (`src/commands/admission.rs`, `Admission::window_space`,
     # `Rejection::FullscreenSpace` -> `"fullscreen_space"`) before visibility is
     # consulted at all. So a window on one is structurally ineligible, and
     # stopping here says that plainly instead of letting the command be rejected
@@ -375,7 +375,7 @@ resolve_target() {
       say "                FULLSCREEN SPACE: this target cannot answer the"
       say "                question. Admission refuses a fullscreen Space"
       say "                before it looks at visibility"
-      say "                (src/commands/admission.rs:669-671), so whether macOS"
+      say "                (src/commands/admission.rs \`Admission::window_space\`), so whether macOS"
       say "                accepts a hidden-Space write is not what a rejection"
       say "                here would be measuring."
       TARGET_REASON="Space id $TARGET_SPACE is a fullscreen Space, which admission refuses before considering visibility, so it cannot exercise this check; pick a window on a hidden user Space"
@@ -604,7 +604,7 @@ report_blockers() {
     say "  CONFOUND: state.blockers.commit_suspended is TRUE for window $window."
     say "  On a window in native fullscreen the frame-commit path suspends the"
     say "  commit outright: the native-fullscreen gate at"
-    say "  src/ecs/systems.rs:1867-1874 (which consults the strip's fullscreen"
+    say "  src/ecs/systems.rs \`commit_window_frames\` (which consults the strip's fullscreen"
     say "  flag and the window's own AXFullScreen) records a suspended commit and"
     say "  skips the write. The geometry is then NOT applied even though"
     say "  admission was granted and the command returned accepted."
@@ -613,7 +613,7 @@ report_blockers() {
     say "  are independent of visibility:"
     say "    (a) here, the frame commit is suspended by native fullscreen;"
     say "    (b) and admission refuses the Space outright before it looks at"
-    say "        visibility (src/commands/admission.rs:669-671,"
+    say "        visibility (src/commands/admission.rs \`Admission::window_space\`,"
     say "        Rejection::FullscreenSpace -> code \"fullscreen_space\")."
     say "  A FAIL under either is not evidence about the widened admission"
     say "  predicate. Clear the blocker, or pick a target window on a hidden user"
@@ -638,7 +638,7 @@ check_admitted() {
   # The code matters as much as the status: `rejected` alone cannot distinguish
   # "the widened predicate refused this" from "the target is structurally
   # ineligible for this check" (e.g. a window on a fullscreen Space, which
-  # `Admission::window_space` refuses at `src/commands/admission.rs:669-671`
+  # `Admission::window_space` refuses at `src/commands/admission.rs`
   # regardless of visibility). Reporting one as the other would invert the
   # finding.
   local out rc status code
@@ -671,7 +671,7 @@ check_admitted() {
 #
 # Only `fullscreen_space` is singled out as structurally unrelated: admission
 # refuses a fullscreen Space before it consults visibility at all
-# (src/commands/admission.rs:669-671), so that rejection cannot be evidence
+# (`src/commands/admission.rs`, `Admission::window_space`), so that rejection cannot be evidence
 # about whether a hidden Space is writable. Every other rejection code is left
 # to the caller's own criterion, but the code is printed so the verdict can be
 # attributed rather than asserted.
@@ -830,7 +830,7 @@ check_1() {
   outcome=$(classify_rejection "$status")
   case "$outcome" in
     inconclusive)
-      verdict "NOT COVERED" "admission rejected this edit for a reason unrelated to the predicate under test: the target is on a fullscreen Space, which \`Admission::window_space\` refuses (\`src/commands/admission.rs:669-671\`, code '$status') before visibility is considered. Re-run against a window on a hidden user Space"
+      verdict "NOT COVERED" "admission rejected this edit for a reason unrelated to the predicate under test: the target is on a fullscreen Space, which \`Admission::window_space\` (\`src/commands/admission.rs\`) refuses (code '$status') before visibility is considered. Re-run against a window on a hidden user Space"
       return
       ;;
     unknown)
@@ -941,7 +941,7 @@ check_2() {
   outcome=$(classify_rejection "$status")
   case "$outcome" in
     inconclusive)
-      verdict "NOT COVERED" "admission rejected this edit for a reason unrelated to the predicate under test: the target is on a fullscreen Space, which \`Admission::window_space\` refuses (\`src/commands/admission.rs:669-671\`, code '$status') before visibility is considered. Re-run against a window on a hidden user Space"
+      verdict "NOT COVERED" "admission rejected this edit for a reason unrelated to the predicate under test: the target is on a fullscreen Space, which \`Admission::window_space\` (\`src/commands/admission.rs\`) refuses (code '$status') before visibility is considered. Re-run against a window on a hidden user Space"
       return
       ;;
     unknown)
@@ -1012,7 +1012,7 @@ check_3() {
   # whether the Space *reactivated* restores the window it remembers, and the
   # predicate does not consult visibility at all -- `requested_in_space` filters
   # only on `request.workspace == workspace`
-  # (src/ecs/focus.rs:230-234), alongside `eligible`, which requires the window
+  # (`src/ecs/focus.rs` `requested_in_space`), alongside `eligible`, which requires the window
   # to be visible but says nothing about the Space being shown. Constraining the
   # target to a hidden Space would also make this check permanently NOT COVERED
   # on any desktop where no hidden Space owns a window -- which is exactly the
@@ -1235,12 +1235,12 @@ selftest() {
     say "      Why a Space can read 0 windows while holding one: \`space list\`"
     say "      counts a window under a Space only when the window's computed"
     say "      space_id equals that Space"
-    say "      (src/inspection/spool.rs:176, \`space_rows\`). That space_id is the"
+    say "      (src/inspection/spool.rs \`Projection::space_rows\`). That space_id is the"
     say "      id of the one strip containing the window, or, when no strip"
     say "      contains it, the \`PreviousTiledStrip\` it remembers"
-    say "      (src/inspection/spool.rs:134, \`window_rows\`). A FLOATING window is"
+    say "      (src/inspection/spool.rs \`Projection::window_rows\`). A FLOATING window is"
     say "      removed from its strip as soon as it floats"
-    say "      (src/ecs/triggers.rs:866, \`window_floating_trigger\`, the"
+    say "      (src/ecs/triggers.rs \`window_floating_trigger\`, the"
     say "      \`On<Add, Floating>\` observer, which drops membership before"
     say "      anything below it can return early), so it has no strip and is"
     say "      normally counted under no Space at all. It is the floating flag,"
@@ -1261,7 +1261,7 @@ selftest() {
       say "      Checks 1 and 2 default to a hidden *user* Space only, and they"
       say "      CANNOT use a fullscreen Space at all: \`Admission::window_space\`"
       say "      refuses one before it looks at visibility"
-      say "      (src/commands/admission.rs:669-671), so a window on the"
+      say "      (src/commands/admission.rs \`Admission::window_space\`), so a window on the"
       say "      FULLSCREEN Space listed above would be rejected for a reason"
       say "      that has nothing to do with what these two checks ask. Naming"
       say "      it does not help -- they will stop at the target stage with"
