@@ -1861,7 +1861,22 @@ fn test_config_defaults() {
     assert_eq!(config.border_color(), Color::WHITE);
     assert_eq!(config.border_opacity(), 1.0);
     assert_eq!(config.border_width(), 2.0);
-    assert_eq!(config.border_radius(), BorderRadiusOption::Auto);
+    // The configured default is `auto`. What it resolves to is the macOS major
+    // version's business: macOS 26 keeps `Auto` for the overlay to resolve
+    // against the window's detected radius, and every other version resolves it
+    // here to the same constant. Assert the value both branches land on, and
+    // record which branch this machine took.
+    match config.border_radius() {
+        BorderRadiusOption::Auto => assert_eq!(macos_major_version(), 26),
+        BorderRadiusOption::Value(value) => {
+            assert_ne!(macos_major_version(), 26);
+            assert_eq!(value, BorderRadiusOption::AUTO_FALLBACK_RADIUS);
+        }
+    }
+    assert_eq!(
+        config.border_radius().resolved_radius(None),
+        BorderRadiusOption::AUTO_FALLBACK_RADIUS
+    );
     assert_eq!(config.menubar_height(), None);
 }
 
