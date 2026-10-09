@@ -28,7 +28,7 @@ use crate::position::PositionMode;
 use crate::{
     manager::ProcessApi,
     platform::{Modifiers, macos_major_version},
-    util::parse_hex_color,
+    util::Color,
 };
 #[cfg(feature = "lua")]
 use crate::{
@@ -366,8 +366,8 @@ impl Config {
         dim.opacity.unwrap_or(0.0).clamp(0.0, 1.0)
     }
 
-    pub fn dim_inactive_color(&self) -> (f64, f64, f64) {
-        self.inactive_dim().color.unwrap_or((0.0, 0.0, 0.0))
+    pub fn dim_inactive_color(&self) -> Color {
+        self.inactive_dim().color.unwrap_or(Color::BLACK)
     }
 
     pub fn border_active_window(&self) -> bool {
@@ -382,7 +382,7 @@ impl Config {
             .unwrap_or(false)
     }
 
-    pub fn border_color(&self) -> (f64, f64, f64) {
+    pub fn border_color(&self) -> Color {
         let config = self.inner();
         config
             .decorations
@@ -391,7 +391,7 @@ impl Config {
             .and_then(|active| active.border.as_ref())
             .and_then(|border| border.color.as_deref())
             .or(config.options.border_color.as_deref())
-            .map_or((1.0, 1.0, 1.0), configured_rgb)
+            .map_or(Color::WHITE, configured_rgb)
     }
 
     pub fn border_opacity(&self) -> f64 {
@@ -564,19 +564,13 @@ impl Config {
     }
 }
 
-/// Resolves a configured color string to the RGB triple the window frame uses.
+/// Resolves a configured color string to the RGB [`Color`] the window frame uses.
 ///
 /// A malformed string falls back to white, preserving the window-frame
 /// contract. The shared parser reports `None` so this call site owns that
 /// decision; eight-digit colors contribute only their RGB channels here.
-fn configured_rgb(hex: &str) -> (f64, f64, f64) {
-    parse_hex_color(hex).map_or((1.0, 1.0, 1.0), |(r, g, b, _)| {
-        (
-            f64::from(r) / 255.0,
-            f64::from(g) / 255.0,
-            f64::from(b) / 255.0,
-        )
-    })
+fn configured_rgb(hex: &str) -> Color {
+    Color::parse_hex(hex).map_or(Color::WHITE, |c| Color::rgb(c.r, c.g, c.b))
 }
 
 /// Inactive-window dim settings after resolving the shared precedence chain
@@ -587,9 +581,9 @@ fn configured_rgb(hex: &str) -> (f64, f64, f64) {
 /// `decorations.inactive.dim.*` -> `options.dim_inactive_*` chain. Resolving it
 /// in one place keeps the three accessors from drifting apart.
 struct InactiveDim {
-    /// The resolved dim color, already parsed to RGB. `Some` means color
+    /// The resolved dim color, already parsed to RGB [`Color`]. `Some` means color
     /// dimming is configured, so the ratio-based dimming is not in use.
-    color: Option<(f64, f64, f64)>,
+    color: Option<Color>,
     /// Day-mode dim opacity.
     opacity: Option<f32>,
     /// Night-mode dim opacity, falling back to [`Self::opacity`].
@@ -1789,7 +1783,7 @@ fn configured_border_color_reads_rgb_and_rgba_hex() {
         .into();
     assert_eq!(
         rgb.border_color(),
-        (
+        Color::rgb(
             f64::from(0x89) / 255.0,
             f64::from(0xb4) / 255.0,
             f64::from(0xfa) / 255.0
@@ -1816,7 +1810,7 @@ fn configured_border_color_reads_rgb_and_rgba_hex() {
         vec![],
     )
         .into();
-    assert_eq!(malformed.border_color(), (1.0, 1.0, 1.0));
+    assert_eq!(malformed.border_color(), Color::WHITE);
 }
 
 #[test]
@@ -1852,8 +1846,8 @@ fn configured_colors_handle_non_ascii_input_without_panicking() {
             vec![],
         )
             .into();
-        assert_eq!(config.border_color(), (1.0, 1.0, 1.0), "{color:?}");
-        assert_eq!(config.dim_inactive_color(), (1.0, 1.0, 1.0), "{color:?}");
+        assert_eq!(config.border_color(), Color::WHITE, "{color:?}");
+        assert_eq!(config.dim_inactive_color(), Color::WHITE, "{color:?}");
     }
 }
 
@@ -1862,9 +1856,9 @@ fn configured_colors_handle_non_ascii_input_without_panicking() {
 fn test_config_defaults() {
     let config = Config::default();
     assert_eq!(config.dim_inactive_opacity(), 0.0);
-    assert_eq!(config.dim_inactive_color(), (0.0, 0.0, 0.0));
+    assert_eq!(config.dim_inactive_color(), Color::BLACK);
     assert!(!config.border_active_window());
-    assert_eq!(config.border_color(), (1.0, 1.0, 1.0));
+    assert_eq!(config.border_color(), Color::WHITE);
     assert_eq!(config.border_opacity(), 1.0);
     assert_eq!(config.border_width(), 2.0);
     assert_eq!(config.border_radius(), BorderRadiusOption::Auto);
@@ -1909,7 +1903,7 @@ fn dim_accessors_share_one_precedence_chain() {
     assert_eq!(legacy.window_dim_ratio(false), Some(0.4));
     assert_eq!(legacy.window_dim_ratio(true), Some(0.4));
     assert_eq!(legacy.dim_inactive_opacity(), 0.0);
-    assert_eq!(legacy.dim_inactive_color(), (0.0, 0.0, 0.0));
+    assert_eq!(legacy.dim_inactive_color(), Color::BLACK);
 
     // Configuring a color switches to color dimming: ratio reports nothing
     // while opacity and color report the configured value.
@@ -1922,7 +1916,7 @@ fn dim_accessors_share_one_precedence_chain() {
     assert_eq!(legacy_color.dim_inactive_opacity(), 0.4);
     assert_eq!(
         legacy_color.dim_inactive_color(),
-        (16.0 / 255.0, 32.0 / 255.0, 48.0 / 255.0)
+        Color::rgb(16.0 / 255.0, 32.0 / 255.0, 48.0 / 255.0)
     );
 
     // Decorations take precedence over the legacy options on the same chain.
@@ -1937,7 +1931,7 @@ fn dim_accessors_share_one_precedence_chain() {
     assert_eq!(decorated.dim_inactive_opacity(), 0.6);
     assert_eq!(
         decorated.dim_inactive_color(),
-        (64.0 / 255.0, 80.0 / 255.0, 96.0 / 255.0)
+        Color::rgb(64.0 / 255.0, 80.0 / 255.0, 96.0 / 255.0)
     );
 
     // Without a color, night opacity takes precedence over day opacity.

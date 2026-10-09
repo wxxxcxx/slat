@@ -23,6 +23,22 @@ mod util {
     pub fn screen_display_id(_: &NSScreen) -> Option<u32> {
         None
     }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Color {
+        pub r: f64,
+        pub g: f64,
+        pub b: f64,
+        pub a: f64,
+    }
+
+    impl Color {
+        pub const BLACK: Self = Self::rgb(0.0, 0.0, 0.0);
+
+        pub const fn rgb(r: f64, g: f64, b: f64) -> Self {
+            Self { r, g, b, a: 1.0 }
+        }
+    }
 }
 
 mod overlay {
@@ -83,10 +99,10 @@ mod overlay {
                 let mut state = DecorationDrawState {
                     style: DecorationStyle {
                         dim_opacity,
-                        dim_color: (0.0, 0.0, 0.0),
+                        dim_color: crate::util::Color::BLACK,
                         cutout_radius: 12.0,
                         border: Some(BorderParams {
-                            color: (0.3, 0.6, 1.0),
+                            color: crate::util::Color::rgb(0.3, 0.6, 1.0),
                             opacity: 1.0,
                             width: 4.0,
                             radius: 12.0,
@@ -171,10 +187,10 @@ mod overlay {
             let mut state = DecorationDrawState {
                 style: DecorationStyle {
                     dim_opacity,
-                    dim_color: (0.1, 0.2, 0.3),
+                    dim_color: crate::util::Color::rgb(0.1, 0.2, 0.3),
                     cutout_radius: 12.0,
                     border: Some(BorderParams {
-                        color: (0.3, 0.6, 1.0),
+                        color: crate::util::Color::rgb(0.3, 0.6, 1.0),
                         opacity: 0.7,
                         width: 4.0,
                         radius: 12.0,
@@ -191,7 +207,7 @@ mod overlay {
                 state.cutout = (dim_opacity != 0.0).then_some(state.border_rect).flatten();
                 // Also exercise style changes, which invalidate the whole backing.
                 if index == frames.len() - 1 {
-                    state.style.dim_color = (0.3, 0.1, 0.2);
+                    state.style.dim_color = crate::util::Color::rgb(0.3, 0.1, 0.2);
                     state.style.border.as_mut().unwrap().width = 10.0;
                 }
                 draw_damage(

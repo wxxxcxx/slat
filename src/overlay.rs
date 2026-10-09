@@ -20,11 +20,11 @@ use bevy::ecs::entity::Entity;
 
 use crate::manager::{move_owned_window_to_space, owned_window_is_in_space};
 use crate::platform::{WinID, WorkspaceId};
-use crate::util::screen_display_id;
+use crate::util::{Color, screen_display_id};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BorderParams {
-    pub color: (f64, f64, f64),
+    pub color: Color,
     pub opacity: f64,
     pub width: f64,
     pub radius: f64,
@@ -55,7 +55,7 @@ pub struct SpaceOverlayTarget {
 #[derive(Clone, Debug, PartialEq)]
 struct DecorationStyle {
     dim_opacity: f32,
-    dim_color: (f64, f64, f64),
+    dim_color: Color,
     cutout_radius: f64,
     border: Option<BorderParams>,
 }
@@ -365,9 +365,9 @@ impl DecorationView {
                 });
         let ivars = self.ivars();
         ivars.dim_opacity.set(state.style.dim_opacity);
-        ivars.dim_r.set(state.style.dim_color.0);
-        ivars.dim_g.set(state.style.dim_color.1);
-        ivars.dim_b.set(state.style.dim_color.2);
+        ivars.dim_r.set(state.style.dim_color.r);
+        ivars.dim_g.set(state.style.dim_color.g);
+        ivars.dim_b.set(state.style.dim_color.b);
         ivars.cutout_x.set(cx);
         ivars.cutout_y.set(cy);
         ivars.cutout_w.set(cw);
@@ -380,9 +380,9 @@ impl DecorationView {
         ivars.border_h.set(bh);
         ivars.has_border.set(has_border);
         if let Some(border) = &state.style.border {
-            ivars.border_r.set(border.color.0);
-            ivars.border_g.set(border.color.1);
-            ivars.border_b.set(border.color.2);
+            ivars.border_r.set(border.color.r);
+            ivars.border_g.set(border.color.g);
+            ivars.border_b.set(border.color.b);
             ivars.border_opacity.set(border.opacity);
             ivars.border_width.set(border.width);
             ivars.border_radius.set(border.radius);
@@ -720,7 +720,7 @@ mod tests {
         let presented = rect(550.0, 120.0, 240.0, 180.0);
         let style = DecorationStyle {
             dim_opacity: 0.2,
-            dim_color: (0.0, 0.0, 0.0),
+            dim_color: Color::BLACK,
             cutout_radius: 10.0,
             border: Some(border_params()),
         };
@@ -752,7 +752,7 @@ mod tests {
         let screen = rect(0.0, 0.0, 2940.0, 1912.0);
         let style = DecorationStyle {
             dim_opacity: 0.2,
-            dim_color: (0.0, 0.0, 0.0),
+            dim_color: Color::BLACK,
             cutout_radius: 12.0,
             border: Some(border_params()),
         };
@@ -766,7 +766,7 @@ mod tests {
         for dim_opacity in [0.0, 0.2] {
             let style = DecorationStyle {
                 dim_opacity,
-                dim_color: (0.0, 0.0, 0.0),
+                dim_color: Color::BLACK,
                 cutout_radius: 12.0,
                 border: Some(border_params()),
             };
@@ -790,7 +790,7 @@ mod tests {
         let before = DecorationDrawState {
             style: DecorationStyle {
                 dim_opacity: 0.2,
-                dim_color: (0.0, 0.0, 0.0),
+                dim_color: Color::BLACK,
                 cutout_radius: 12.0,
                 border: Some(border_params()),
             },
@@ -812,7 +812,7 @@ mod tests {
         let before = DecorationDrawState {
             style: DecorationStyle {
                 dim_opacity: 0.2,
-                dim_color: (0.0, 0.0, 0.0),
+                dim_color: Color::BLACK,
                 cutout_radius: 12.0,
                 border: Some(border_params()),
             },
@@ -839,7 +839,7 @@ mod tests {
 
     fn border_params() -> BorderParams {
         BorderParams {
-            color: (1.0, 0.5, 0.0),
+            color: Color::rgb(1.0, 0.5, 0.0),
             opacity: 0.9,
             width: 4.0,
             radius: 10.0,
@@ -1220,12 +1220,7 @@ impl OverlayManager {
     /// Fullscreen Spaces must not be present in `targets`. A target without a
     /// focused window remains a fully dimmed prepared surface, so switching to
     /// a Space never has to create or move an overlay during the transition.
-    pub fn update(
-        &mut self,
-        dim_opacity: f32,
-        dim_color: (f64, f64, f64),
-        targets: &[SpaceOverlayTarget],
-    ) {
+    pub fn update(&mut self, dim_opacity: f32, dim_color: Color, targets: &[SpaceOverlayTarget]) {
         let screen_h = primary_screen_height(self.mtm);
         let screens = screen_frames(self.mtm);
         self.sync_decoration_overlays(&screens, screen_h, targets, dim_opacity, dim_color);
@@ -1240,7 +1235,7 @@ impl OverlayManager {
         primary_screen_height: f64,
         targets: &[SpaceOverlayTarget],
         dim_opacity: f32,
-        dim_color: (f64, f64, f64),
+        dim_color: Color,
     ) {
         let desired_spaces = targets
             .iter()

@@ -85,6 +85,81 @@ pub fn parse_hex_color(value: &str) -> Option<(u8, u8, u8, u8)> {
     ))
 }
 
+/// Strongly typed RGBA color normalized to [0.0, 1.0].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Color {
+    pub r: f64,
+    pub g: f64,
+    pub b: f64,
+    pub a: f64,
+}
+
+impl Color {
+    pub const WHITE: Self = Self::rgb(1.0, 1.0, 1.0);
+    pub const BLACK: Self = Self::rgb(0.0, 0.0, 0.0);
+    pub const TRANSPARENT: Self = Self::rgba(0.0, 0.0, 0.0, 0.0);
+
+    #[must_use]
+    pub const fn rgb(r: f64, g: f64, b: f64) -> Self {
+        Self { r, g, b, a: 1.0 }
+    }
+
+    #[must_use]
+    pub const fn rgba(r: f64, g: f64, b: f64, a: f64) -> Self {
+        Self { r, g, b, a }
+    }
+
+    #[must_use]
+    pub fn from_u8(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self {
+            r: f64::from(r) / 255.0,
+            g: f64::from(g) / 255.0,
+            b: f64::from(b) / 255.0,
+            a: f64::from(a) / 255.0,
+        }
+    }
+
+    /// Parses a hex string (`#RRGGBB` or `#RRGGBBAA`) into a [`Color`].
+    #[must_use]
+    pub fn parse_hex(value: &str) -> Option<Self> {
+        parse_hex_color(value).map(|(r, g, b, a)| Self::from_u8(r, g, b, a))
+    }
+
+    #[must_use]
+    pub const fn rgb_tuple(&self) -> (f64, f64, f64) {
+        (self.r, self.g, self.b)
+    }
+
+    #[must_use]
+    pub const fn rgba_array(&self) -> [f64; 4] {
+        [self.r, self.g, self.b, self.a]
+    }
+}
+
+impl From<(f64, f64, f64)> for Color {
+    fn from((r, g, b): (f64, f64, f64)) -> Self {
+        Self::rgb(r, g, b)
+    }
+}
+
+impl From<[f64; 4]> for Color {
+    fn from([r, g, b, a]: [f64; 4]) -> Self {
+        Self::rgba(r, g, b, a)
+    }
+}
+
+impl From<Color> for (f64, f64, f64) {
+    fn from(c: Color) -> Self {
+        c.rgb_tuple()
+    }
+}
+
+impl From<Color> for [f64; 4] {
+    fn from(c: Color) -> Self {
+        c.rgba_array()
+    }
+}
+
 /// Returns `true` if macOS is currently in Dark Mode.
 pub fn is_dark_mode() -> bool {
     autoreleasepool(|_| {
@@ -573,5 +648,41 @@ mod hex_color_tests {
         ] {
             assert_eq!(parse_hex_color(value), None, "{value:?}");
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::float_cmp)]
+mod color_tests {
+    use super::*;
+
+    #[test]
+    fn color_constants_and_constructors() {
+        assert_eq!(Color::WHITE, Color::rgba(1.0, 1.0, 1.0, 1.0));
+        assert_eq!(Color::BLACK, Color::rgba(0.0, 0.0, 0.0, 1.0));
+        assert_eq!(Color::TRANSPARENT, Color::rgba(0.0, 0.0, 0.0, 0.0));
+        assert_eq!(Color::rgb(0.5, 0.25, 0.125).rgb_tuple(), (0.5, 0.25, 0.125));
+        assert_eq!(
+            Color::rgba(0.5, 0.25, 0.125, 0.8).rgba_array(),
+            [0.5, 0.25, 0.125, 0.8]
+        );
+    }
+
+    #[test]
+    fn color_parse_hex() {
+        assert_eq!(Color::parse_hex("#ffffff"), Some(Color::WHITE));
+        assert_eq!(Color::parse_hex("#000000"), Some(Color::BLACK));
+        assert_eq!(Color::parse_hex("broken"), None);
+    }
+
+    #[test]
+    fn color_conversions() {
+        let c = Color::rgba(0.2, 0.4, 0.6, 0.8);
+        let tuple: (f64, f64, f64) = c.into();
+        assert_eq!(tuple, (0.2, 0.4, 0.6));
+        let arr: [f64; 4] = c.into();
+        assert_eq!(arr, [0.2, 0.4, 0.6, 0.8]);
+        assert_eq!(Color::from((0.2, 0.4, 0.6)), Color::rgb(0.2, 0.4, 0.6));
+        assert_eq!(Color::from([0.2, 0.4, 0.6, 0.8]), c);
     }
 }

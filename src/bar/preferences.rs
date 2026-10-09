@@ -1,7 +1,7 @@
 use serde::Deserialize;
 
 use super::layout::BarMetrics;
-use crate::util::parse_hex_color;
+use crate::util::Color;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -186,20 +186,14 @@ impl BarPreferences {
 
     #[must_use]
     pub fn rgba(value: &str, fallback: [f64; 4]) -> [f64; 4] {
-        parse_hex_color(value).map_or(fallback, |(red, green, blue, alpha)| {
-            [
-                f64::from(red) / 255.0,
-                f64::from(green) / 255.0,
-                f64::from(blue) / 255.0,
-                f64::from(alpha) / 255.0,
-            ]
-        })
+        Color::parse_hex(value).map_or(fallback, |color| color.rgba_array())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::parse_hex_color;
 
     #[test]
     fn the_menu_bar_decides_the_height_and_the_content_still_fits() {
@@ -261,14 +255,13 @@ mod tests {
                 vec![],
             )
                 .into();
-            let (red, green, blue) = config.border_color();
+            let border = config.border_color();
             let bar = BarPreferences::rgba(color, [0.0; 4]);
             assert!(
-                (bar[0] - red).abs() < f64::EPSILON
-                    && (bar[1] - green).abs() < f64::EPSILON
-                    && (bar[2] - blue).abs() < f64::EPSILON,
-                "{color:?}: bar {bar:?} disagrees with border {:?}",
-                (red, green, blue)
+                (bar[0] - border.r).abs() < f64::EPSILON
+                    && (bar[1] - border.g).abs() < f64::EPSILON
+                    && (bar[2] - border.b).abs() < f64::EPSILON,
+                "{color:?}: bar {bar:?} disagrees with border {border:?}"
             );
         }
 
@@ -290,7 +283,7 @@ mod tests {
             vec![],
         )
             .into();
-        assert_eq!(config.border_color(), (1.0, 1.0, 1.0));
+        assert_eq!(config.border_color(), Color::WHITE);
     }
 
     #[test]
