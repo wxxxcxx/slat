@@ -1,0 +1,1485 @@
+use std::collections::VecDeque;
+
+use bevy::ecs::entity::EntityHashSet;
+use bevy::ecs::system::RunSystemOnce;
+use bevy::prelude::*;
+
+use crate::config::Config;
+use crate::ecs::layout::*;
+use crate::ecs::window_frame::checked_frame_size;
+use crate::ecs::{
+    Bounds, EnsureVisibleMarker, LayoutPosition, Position, RepositionMarker, ReshuffleAroundMarker,
+    StripOffset,
+};
+use crate::manager::{Origin, Size};
+use spool_shared_types::commands::Placement;
+
+#[test]
+fn no_op_layout_edits_do_not_invalidate_structural_revision() {
+    let (_, mut strip, entities) = setup_world_and_strip();
+    let revision = strip.structure_revision();
+    strip.swap(0, 0);
+    strip.remove(Entity::PLACEHOLDER);
+    strip.move_column_relative(entities[0], entities[1], Placement::Before);
+    strip.append_tab_group(&[entities[0]]);
+    strip.edit_column(0, |column| column.move_to_front(entities[0]));
+    strip.append_strip(&mut LayoutStrip::default());
+    assert_eq!(strip.structure_revision(), revision);
+}
+
+#[test]
+fn regrouping_part_of_a_column_creates_an_independent_identity() {
+    let (_, mut strip, entities) = setup_world_and_strip();
+    strip.stack(entities[1]).unwrap();
+    let original = strip.column_id(entities[0]).unwrap();
+    strip
+        .set_width_intent(original, WidthIntent::Absolute(800.0))
+        .unwrap();
+    strip.insert_tab_group_at(1, &[entities[1]]);
+    assert_eq!(strip.column_id(entities[0]), Some(original));
+    assert_ne!(strip.column_id(entities[1]), Some(original));
+    assert_eq!(strip.column_states.len(), strip.len());
+    assert_eq!(
+        strip.column_state(1).unwrap().width,
+        WidthIntent::Absolute(800.0)
+    );
+}
+
+#[test]
+fn column_identity_and_intent_survive_reordering_and_membership_changes() {
+    let mut world = World::new();
+    let a = world.spawn_empty().id();
+    let b = world.spawn_empty().id();
+    let c = world.spawn_empty().id();
+    let mut strip = LayoutStrip::default();
+    strip.append(a);
+    strip.append(b);
+    strip.append(c);
+    let id = strip.column_id(a).unwrap();
+    strip
+        .set_width_intent(id, WidthIntent::Absolute(800.0))
+        .unwrap();
+    strip.swap(0, 2);
+    assert_eq!(strip.column_id(a), Some(id));
+    let revision = strip.column_state(2).unwrap().intent_revision;
+    assert!(
+        !strip
+            .set_width_intent(id, WidthIntent::Absolute(800.0))
+            .unwrap()
+    );
+    assert_eq!(strip.column_state(2).unwrap().intent_revision, revision);
+    strip.convert_to_tabs(a, b).unwrap();
+    assert_eq!(strip.column_id(b), Some(id));
+    strip.remove(a);
+    assert_eq!(strip.column_id(b), Some(id));
+    assert_eq!(
+        strip
+            .column_state(strip.index_of(b).unwrap())
+            .unwrap()
+            .width,
+        WidthIntent::Absolute(800.0)
+    );
+}
+
+#[test]
+fn split_columns_copy_raw_width_without_sharing_identity_or_constraints() {
+    let mut world = World::new();
+    let a = world.spawn_empty().id();
+    let b = world.spawn_empty().id();
+    let mut strip = LayoutStrip::default();
+    strip.append(a);
+    strip.append(b);
+    strip.stack(b).unwrap();
+    let id = strip.column_id(a).unwrap();
+    strip
+        .set_width_intent(id, WidthIntent::Absolute(800.0))
+        .unwrap();
+    strip
+        .set_column_constraints(
+            id,
+            vec![WidthConstraint::Interval {
+                min: 1000.0,
+                max: 1200.0,
+            }],
+        )
+        .unwrap();
+    let extracted = strip.take_windows_preserving_layout(&std::collections::HashSet::from([b]));
+    assert_ne!(strip.column_id(a), Some(id));
+    assert_ne!(extracted.column_id(b), Some(id));
+    assert_ne!(strip.column_id(a), extracted.column_id(b));
+    assert_eq!(
+        strip.column_state(0).unwrap().width,
+        WidthIntent::Absolute(800.0)
+    );
+    assert_eq!(
+        extracted.column_state(0).unwrap().width,
+        WidthIntent::Absolute(800.0)
+    );
+    assert_eq!(extracted.effective_column_width(0).unwrap().slot, 800);
+    assert!(
+        strip
+            .set_width_intent(id, WidthIntent::Absolute(900.0))
+            .is_err()
+    );
+}
+
+#[test]
+fn layout_uses_one_effective_width_and_never_derives_intent_from_frames() {
+    let mut world = World::new();
+    let a = world.spawn_empty().id();
+    let b = world.spawn_empty().id();
+    let mut strip = LayoutStrip::default();
+    strip.append(a);
+    strip.append(b);
+    strip.set_width_context(Some(1600), WidthIntent::Absolute(800.0));
+    let id = strip.column_id(a).unwrap();
+    strip
+        .set_column_constraints(
+            id,
+            vec![WidthConstraint::Interval {
+                min: 1000.0,
+                max: 1200.0,
+            }],
+        )
+        .unwrap();
+    let output = strip
+        .relative_positions(600, &|_| Some(IRect::new(0, 0, 350, 400)))
+        .collect::<Vec<_>>();
+    assert_eq!(output[0].1.width(), 1000);
+    assert_eq!(output[1].1.min.x, 1000);
+    assert_eq!(output[1].1.width(), 800);
+    assert_eq!(
+        strip.column_state(0).unwrap().width,
+        WidthIntent::InheritConfig
+    );
+    assert_eq!(strip.column_state(0).unwrap().intent_revision, 0);
+    strip
+        .set_column_constraints(id, vec![WidthConstraint::Unsupported])
+        .unwrap();
+    assert_eq!(
+        strip
+            .relative_positions(600, &|_| Some(IRect::new(0, 0, 350, 400)))
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn width_edit_without_viewport_is_accepted_and_full_width_restores_original_mode() {
+    let mut world = World::new();
+    let a = world.spawn_empty().id();
+    let mut strip = LayoutStrip::default();
+    strip.append(a);
+    let id = strip.column_id(a).unwrap();
+    strip
+        .set_width_intent(id, WidthIntent::ViewportRatio(0.4))
+        .unwrap();
+    assert_eq!(
+        strip.effective_column_width(0),
+        Err(WidthProjectionBlocked::UnknownViewport)
+    );
+    strip.toggle_full_width(id).unwrap();
+    strip.toggle_full_width(id).unwrap();
+    assert_eq!(
+        strip.column_state(0).unwrap().width,
+        WidthIntent::ViewportRatio(0.4)
+    );
+    strip.set_width_context(Some(2000), WidthIntent::Absolute(900.0));
+    assert_eq!(strip.effective_column_width(0).unwrap().slot, 800);
+}
+
+#[test]
+fn projection_filters_invalid_frames_without_changing_membership() {
+    let (_, mut strip, entities) = setup_world_and_strip();
+    strip.stack(entities[1]).unwrap();
+    for invalid in [
+        IRect::new(0, 0, 0, 400),
+        IRect {
+            min: Origin::new(100, 0),
+            max: Origin::new(0, 400),
+        },
+        IRect::new(i32::MIN, 0, i32::MAX, 400),
+    ] {
+        let frame = |entity| {
+            Some(if entity == entities[0] {
+                invalid
+            } else {
+                IRect::new(0, 0, 400, 300)
+            })
+        };
+        let projected = strip
+            .fixture_relative_positions(600, &frame)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            projected,
+            vec![
+                (entities[1], IRect::new(0, 0, 400, 600)),
+                (entities[2], IRect::new(400, 0, 800, 600)),
+            ]
+        );
+        assert_eq!(strip.all_windows(), entities);
+        for height in [0, -1, i32::MIN] {
+            assert_eq!(strip.fixture_relative_positions(height, &frame).count(), 0);
+        }
+    }
+}
+
+#[test]
+fn projected_frames_preserve_padding_swipe_and_stacked_height_rules() {
+    let config: Config = (
+        crate::config::MainOptions {
+            padding_left: Some(3),
+            padding_right: Some(7),
+            sliver_width: Some(16),
+            sliver_height: Some(0.5),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+    for swiping in [false, true] {
+        for stacked in [false, true] {
+            let context = StripWindowContext {
+                strip_position: Origin::new(-1024, 20),
+                swiping,
+                stacked,
+            };
+            for (x, expected_x) in [
+                (-1000, -1403),
+                (i32::MIN, -1403),
+                (2000, -17),
+                (i32::MAX, -17),
+            ] {
+                let frame = projected_window_frame(
+                    Origin::new(x, 0),
+                    Size::new(400, 748),
+                    context,
+                    IRect::new(-1024, 20, 0, 768),
+                    8,
+                    &config,
+                )
+                .unwrap();
+                assert_eq!(
+                    frame.min,
+                    Origin::new(expected_x, if swiping || stacked { 20 } else { 207 })
+                );
+                assert_eq!(frame.size(), Size::new(400, 748));
+            }
+        }
+    }
+}
+
+#[test]
+fn projected_frames_reject_unrepresentable_final_endpoints() {
+    let context = StripWindowContext {
+        strip_position: Origin::ZERO,
+        swiping: true,
+        stacked: false,
+    };
+    let config = Config::default();
+    for (origin, size, viewport) in [
+        (
+            Origin::new(0, i32::MAX - 100),
+            Size::new(400, 200),
+            IRect::new(0, 20, 1024, 768),
+        ),
+        (
+            Origin::new(i32::MAX, 20),
+            Size::new(400, 200),
+            IRect::new(i32::MAX - 1024, 20, i32::MAX, 768),
+        ),
+        (
+            Origin::ZERO,
+            Size::new(0, 200),
+            IRect::new(0, 20, 1024, 768),
+        ),
+    ] {
+        assert!(projected_window_frame(origin, size, context, viewport, 0, &config).is_none());
+    }
+    assert_eq!(
+        projected_window_frame(
+            Origin::ZERO,
+            Size::new(i32::MAX, 200),
+            context,
+            IRect::new(0, 20, 1024, 768),
+            0,
+            &config
+        ),
+        Some(IRect::new(0, 0, i32::MAX, 200))
+    );
+}
+
+#[test]
+fn ensure_visible_continues_after_noop_invalid_or_incomplete_requests() {
+    use crate::tests::{TestHarness, find_window_entity};
+    for first_x in [Some(0), Some(i32::MIN), None] {
+        let mut harness = TestHarness::new().with_windows(2);
+        harness.pump_frames(5);
+        let first = find_window_entity(0, harness.world());
+        let second = find_window_entity(1, harness.world());
+        let world = harness.world();
+        let system = world.register_system(ensure_visible_in_strip);
+        world.run_system(system).unwrap();
+        world.entity_mut(first).insert((
+            EnsureVisibleMarker,
+            LayoutPosition(Origin::new(first_x.unwrap_or(0), 0)),
+        ));
+        if first_x.is_none() {
+            world.entity_mut(first).remove::<Bounds>();
+        }
+        world
+            .entity_mut(second)
+            .insert((EnsureVisibleMarker, LayoutPosition(Origin::new(2000, 0))));
+        let strip_entity = world
+            .query_filtered::<Entity, With<LayoutStrip>>()
+            .single(world)
+            .unwrap();
+        world.run_system(system).unwrap();
+        assert_eq!(
+            world.get::<RepositionMarker>(strip_entity).unwrap().0.x,
+            -1376
+        );
+        assert!(world.get::<EnsureVisibleMarker>(first).is_none());
+        assert!(world.get::<EnsureVisibleMarker>(second).is_none());
+    }
+}
+
+#[test]
+fn ensure_visible_handles_a_wide_global_candidate_with_a_representable_target() {
+    use crate::tests::{TestHarness, find_window_entity};
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.pump_frames(5);
+    let entity = find_window_entity(0, harness.world());
+    let world = harness.world();
+    let system = world.register_system(ensure_visible_in_strip);
+    world.run_system(system).unwrap();
+    let strip_entity = world
+        .query_filtered::<Entity, With<LayoutStrip>>()
+        .single(world)
+        .unwrap();
+    world
+        .entity_mut(strip_entity)
+        .insert(Position(Origin::new(1000, 20)));
+    world.entity_mut(entity).insert((
+        EnsureVisibleMarker,
+        LayoutPosition(Origin::new(i32::MAX - 400, 0)),
+    ));
+    world.run_system(system).unwrap();
+    assert_eq!(
+        world.get::<RepositionMarker>(strip_entity).unwrap().0,
+        Origin::new(1024 - i32::MAX, 20)
+    );
+}
+
+#[test]
+fn reshuffle_handles_discarded_y_translation_and_full_range_movement() {
+    use crate::tests::{TestHarness, find_window_entity};
+    for (logical_y, strip_x) in [(i32::MIN, 0), (0, i32::MIN)] {
+        let mut harness = TestHarness::new().with_windows(1);
+        harness.pump_frames(5);
+        let entity = find_window_entity(0, harness.world());
+        let world = harness.world();
+        let system = world.register_system(reshuffle_layout_strip);
+        world.run_system(system).unwrap();
+        let strip_entity = world
+            .query_filtered::<Entity, With<LayoutStrip>>()
+            .single(world)
+            .unwrap();
+        // The reshuffle reads where the strip rests, so the extreme value
+        // under test belongs on the retained offset.
+        world
+            .entity_mut(strip_entity)
+            .insert(StripOffset(Origin::new(strip_x, 20)));
+        world.entity_mut(entity).insert((
+            ReshuffleAroundMarker,
+            LayoutPosition(Origin::new(0, logical_y)),
+        ));
+        world.run_system(system).unwrap();
+        assert!(world.get::<ReshuffleAroundMarker>(entity).is_none());
+        if strip_x == i32::MIN {
+            assert_eq!(
+                world.get::<RepositionMarker>(strip_entity).unwrap().0,
+                Origin::new(0, 20)
+            );
+        }
+    }
+}
+
+#[test]
+fn window_projection_clips_before_narrowing_global_coordinates() {
+    let config: Config = (
+        crate::config::MainOptions {
+            padding_left: Some(0),
+            padding_right: Some(3),
+            sliver_width: Some(16),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+    let viewport = IRect::new(0, 20, 1024, 768);
+    // Swiping and stacked keep the vertical inset out of this assertion;
+    // only the horizontal clip is under test.
+    let context = StripWindowContext {
+        strip_position: Origin::new(1000, 20),
+        swiping: true,
+        stacked: true,
+    };
+    let size = Size::new(crate::tests::TEST_WINDOW_WIDTH, 748);
+    let frame = projected_window_frame(
+        Origin::new(i32::MAX - 400, 0),
+        size,
+        context,
+        viewport,
+        0,
+        &config,
+    )
+    .expect("a global origin past the right edge still projects a representable sliver");
+    assert_eq!(frame.min.x, 1024 - 16 + 3);
+    assert_eq!(frame.width(), size.x);
+    assert!(checked_frame_size(frame).is_some());
+}
+
+#[test]
+fn a_viewport_change_translates_the_retained_offset_into_the_new_space() {
+    use crate::tests::TestHarness;
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.pump_frames(5);
+    let world = harness.world();
+    let strip_entity = world
+        .query_filtered::<Entity, With<LayoutStrip>>()
+        .single(world)
+        .unwrap();
+    world.entity_mut(strip_entity).insert((
+        LayoutViewport(IRect::new(i32::MIN, 20, i32::MIN + 1024, 768)),
+        Position(Origin::new(i32::MIN + 100, 20)),
+        StripOffset(Origin::new(i32::MIN + 100, 20)),
+    ));
+    world.run_system_once(display_viewport_changed).unwrap();
+    // An origin move is the same decision in new coordinates: the offset and
+    // its presentation follow the viewport, and the strip is then left
+    // changed for the structural path to re-derive against the new size.
+    assert_eq!(
+        world.get::<StripOffset>(strip_entity).unwrap().0,
+        Origin::new(100, 20)
+    );
+    assert_eq!(
+        world.get::<Position>(strip_entity).unwrap().0,
+        Origin::new(100, 20)
+    );
+    assert_eq!(
+        world.get::<LayoutViewport>(strip_entity).unwrap().0,
+        IRect::new(0, 20, 1024, 768)
+    );
+}
+
+#[test]
+fn projection_preserves_available_stack_items_when_any_sibling_is_missing() {
+    for missing in 0..3 {
+        let (mut world, mut strip, entities) = setup_world_and_strip();
+        strip.stack(entities[1]).unwrap();
+        strip.stack(entities[2]).unwrap();
+        let last = world.spawn_empty().id();
+        strip.append(last);
+        let before = strip.all_windows();
+        let frame = |entity| (entity != entities[missing]).then(|| IRect::new(0, 0, 400, 300));
+        let projected = strip
+            .fixture_relative_positions(600, &frame)
+            .collect::<Vec<_>>();
+        let expected = before
+            .iter()
+            .copied()
+            .filter(|entity| *entity != entities[missing])
+            .collect::<Vec<_>>();
+        assert_eq!(
+            projected
+                .iter()
+                .map(|(entity, _)| *entity)
+                .collect::<Vec<_>>(),
+            expected,
+            "missing={missing}"
+        );
+        assert_eq!(projected[0].1, IRect::new(0, 0, 400, 300));
+        assert_eq!(projected[1].1, IRect::new(0, 300, 400, 600));
+        assert_eq!(projected[2].1, IRect::new(400, 0, 800, 600));
+        assert_eq!(strip.all_windows(), before);
+        let restored = strip
+            .fixture_relative_positions(600, &|_| Some(IRect::new(0, 0, 400, 200)))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            restored
+                .iter()
+                .map(|(entity, _)| *entity)
+                .collect::<Vec<_>>(),
+            before
+        );
+    }
+}
+
+#[test]
+fn projection_keeps_available_native_tabs_without_publishing_missing_members() {
+    for missing in 0..2 {
+        let (_, mut strip, entities) = setup_world_and_strip();
+        strip.columns = VecDeque::from([Column::Stack(vec![
+            StackItem::Tabs(vec![entities[0], entities[1]]),
+            StackItem::Single(entities[2]),
+        ])]);
+        let frame = |entity| (entity != entities[missing]).then(|| IRect::new(0, 0, 400, 300));
+        let projected = strip
+            .fixture_relative_positions(600, &frame)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            projected,
+            vec![
+                (entities[1 - missing], IRect::new(0, 0, 400, 300)),
+                (entities[2], IRect::new(0, 300, 400, 600)),
+            ]
+        );
+        assert_eq!(strip.all_windows(), entities);
+    }
+}
+
+#[test]
+fn projection_uses_the_same_master_width_for_frames_and_column_offsets() {
+    let (_, mut strip, entities) = setup_world_and_strip();
+    strip.stack(entities[1]).unwrap();
+    let frame = |entity| {
+        Some(IRect::new(
+            0,
+            0,
+            if entity == entities[1] { 700 } else { 300 },
+            300,
+        ))
+    };
+    let projected = strip
+        .fixture_relative_positions(600, &frame)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        projected,
+        vec![
+            (entities[0], IRect::new(0, 0, 300, 300)),
+            (entities[1], IRect::new(0, 300, 300, 600)),
+            (entities[2], IRect::new(300, 0, 600, 600)),
+        ]
+    );
+}
+
+#[test]
+fn clamped_origins_and_endpoints_remain_representable_at_coordinate_limits() {
+    for base in [i32::MIN, -2048, 0, i32::MAX - 1024] {
+        let viewport = IRect::new(base, base, base + 1024, base + 768);
+        for size in [1, 300, 2048, i32::MAX].map(Size::splat) {
+            for origin in [i32::MIN, -999_999, -2048, 0, i32::MAX].map(Origin::splat) {
+                let actual = clamp_origin_to_viewport(origin, size, viewport);
+                assert!(crate::ecs::window_frame::checked_window_frame(actual, size).is_some());
+                assert_eq!(clamp_origin_to_viewport(actual, size, viewport), actual);
+                for (value, near, far, size) in [
+                    (actual.x, viewport.min.x, viewport.max.x, size.x),
+                    (actual.y, viewport.min.y, viewport.max.y, size.y),
+                ] {
+                    let near = i64::from(near);
+                    let far = i64::from(far) - i64::from(size);
+                    assert!((near.min(far)..=near.max(far)).contains(&i64::from(value)));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn centered_origin_preserves_existing_rounding_for_odd_sizes_and_negative_positions() {
+    let viewport = IRect::new(-1024, -1024, 1024, 1024);
+    for origin in [-101, -100, 0, 99, 100].map(Origin::splat) {
+        for width in [99, 100, 101] {
+            let frame = IRect::from_corners(origin, origin + Size::splat(width));
+            for size in [200, 201].map(Size::splat) {
+                assert_eq!(
+                    centered_origin_in_viewport(frame, size, viewport),
+                    clamp_origin_to_viewport(
+                        IRect::from_center_size(frame.center(), size).min,
+                        size,
+                        viewport
+                    )
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn clamp_origin_supports_oversized_windows() {
+    let viewport = IRect::new(0, 20, 1024, 768);
+    let size = Size::new(2048, 748);
+
+    assert_eq!(
+        clamp_origin_to_viewport(Origin::new(300, 20), size, viewport),
+        Origin::new(0, 20)
+    );
+    assert_eq!(
+        clamp_origin_to_viewport(Origin::new(-1600, 20), size, viewport),
+        Origin::new(-1024, 20)
+    );
+    assert_eq!(
+        clamp_origin_to_viewport(Origin::new(-600, 20), size, viewport),
+        Origin::new(-600, 20)
+    );
+}
+
+#[test]
+fn clamp_origin_keeps_regular_windows_inside_viewport() {
+    let viewport = IRect::new(0, 20, 1024, 768);
+    let size = Size::new(400, 300);
+
+    assert_eq!(
+        clamp_origin_to_viewport(Origin::new(-100, 900), size, viewport),
+        Origin::new(0, 468)
+    );
+}
+
+fn setup_world_and_strip() -> (World, LayoutStrip, Vec<Entity>) {
+    let mut world = World::new();
+    let entities = world.spawn_batch(vec![(), (), ()]).collect::<Vec<Entity>>();
+
+    let mut strip = LayoutStrip::default();
+    strip.append(entities[0]);
+    strip.append(entities[1]);
+    strip.append(entities[2]);
+
+    (world, strip, entities)
+}
+
+#[test]
+fn column_width_budget_checks_explicit_intents_without_observed_frames() {
+    let (_, mut strip, entities) = setup_world_and_strip();
+    strip.set_width_context(None, WidthIntent::Absolute(400.0));
+    let id = strip.column_id(entities[0]).unwrap();
+    strip
+        .set_width_intent(id, WidthIntent::Absolute(f64::from(i32::MAX - 800)))
+        .unwrap();
+    assert!(strip.width_budget_is_valid());
+    strip
+        .set_width_intent(id, WidthIntent::Absolute(f64::from(i32::MAX - 799)))
+        .unwrap();
+    assert!(!strip.width_budget_is_valid());
+    strip
+        .set_width_intent(id, WidthIntent::ViewportRatio(0.5))
+        .unwrap();
+    assert!(
+        strip.width_budget_is_valid(),
+        "unknown viewport blocks projection, not valid intent admission"
+    );
+}
+
+#[test]
+fn overflowing_column_offsets_publish_no_partial_layout_projection() {
+    let (_, strip, entities) = setup_world_and_strip();
+    let frame = |entity| {
+        Some(IRect::new(
+            0,
+            0,
+            if entity == entities[0] {
+                i32::MAX - 1
+            } else {
+                1
+            },
+            500,
+        ))
+    };
+    assert!(
+        strip
+            .column_positions(&frame)
+            .collect::<Vec<_>>()
+            .is_empty()
+    );
+    assert!(
+        strip
+            .fixture_relative_positions(500, &frame)
+            .collect::<Vec<_>>()
+            .is_empty()
+    );
+}
+
+#[test]
+fn maximum_representable_column_offsets_preserve_every_window() {
+    let (_, strip, entities) = setup_world_and_strip();
+    let frame = |entity| {
+        Some(IRect::new(
+            0,
+            0,
+            if entity == entities[0] {
+                i32::MAX - 800
+            } else {
+                400
+            },
+            500,
+        ))
+    };
+    let projected = strip
+        .fixture_relative_positions(500, &frame)
+        .collect::<Vec<_>>();
+    assert_eq!(projected.len(), 3);
+    assert_eq!(projected[0].1.min.x, 0);
+    assert_eq!(projected[1].1.min.x, i32::MAX - 800);
+    assert_eq!(projected[2].1.max.x, i32::MAX);
+    assert!(
+        projected
+            .iter()
+            .all(|(_, frame)| frame.width() > 0 && frame.height() == 500)
+    );
+}
+
+#[test]
+fn strip_has_changed_window_matches_nested_entities() {
+    let (mut world, mut strip, entities) = setup_world_and_strip();
+    strip.stack(entities[1]).unwrap();
+    strip.convert_to_tabs(entities[0], entities[1]).unwrap();
+
+    let mut changed = EntityHashSet::default();
+    changed.insert(entities[1]);
+
+    assert!(strip_has_changed_window(&strip, &changed));
+
+    changed.clear();
+    changed.insert(world.spawn_empty().id());
+
+    assert!(!strip_has_changed_window(&strip, &changed));
+}
+
+#[test]
+fn test_window_pane_index_of() {
+    let (_world, strip, entities) = setup_world_and_strip();
+    assert_eq!(strip.index_of(entities[0]).unwrap(), 0);
+    assert_eq!(strip.index_of(entities[1]).unwrap(), 1);
+    assert_eq!(strip.index_of(entities[2]).unwrap(), 2);
+}
+
+#[test]
+fn test_window_pane_swap() {
+    let (_world, mut strip, entities) = setup_world_and_strip();
+    strip.swap(0, 2);
+    assert_eq!(strip.index_of(entities[2]).unwrap(), 0);
+    assert_eq!(strip.index_of(entities[0]).unwrap(), 2);
+}
+
+#[test]
+fn test_window_pane_stack_and_unstack() {
+    let (_world, mut strip, entities) = setup_world_and_strip();
+
+    // Stack [1] onto [0]
+    strip.stack(entities[1]).unwrap();
+    assert_eq!(strip.len(), 2);
+    assert_eq!(strip.index_of(entities[0]).unwrap(), 0);
+    assert_eq!(strip.index_of(entities[1]).unwrap(), 0); // Both in the same panel
+
+    // Check internal structure
+    match strip.get(0).unwrap() {
+        Column::Stack(stack) => {
+            assert_eq!(stack.len(), 2);
+            assert_eq!(stack[0], StackItem::Single(entities[0]));
+            assert_eq!(stack[1], StackItem::Single(entities[1]));
+        }
+        Column::Single(_) | Column::Tabs(_) => {
+            panic!("Expected a stack")
+        }
+    }
+
+    // Unstack [0]
+    strip.unstack(entities[0]).unwrap();
+    assert_eq!(strip.len(), 3);
+    assert_eq!(strip.index_of(entities[1]).unwrap(), 0);
+    assert_eq!(strip.index_of(entities[0]).unwrap(), 1);
+    assert_eq!(strip.index_of(entities[2]).unwrap(), 2);
+}
+
+#[test]
+fn test_layout_positioning() {
+    let mut world = World::new();
+    let entities = world
+        .spawn_batch(vec![(), (), (), ()])
+        .collect::<Vec<Entity>>();
+    let sizes = [
+        IRect::new(0, 0, 300, 300),
+        IRect::new(0, 0, 300, 300),
+        IRect::new(0, 0, 300, 300),
+        IRect::new(0, 0, 300, 300),
+    ];
+
+    let mut strip = LayoutStrip::default();
+    strip.append(entities[0]);
+    strip.append(entities[1]);
+    strip.append(entities[2]);
+    strip.append(entities[3]);
+
+    _ = strip.stack(entities[2]);
+    let get_window_frame = |_| Some(sizes[0]);
+    let out = strip
+        .fixture_relative_positions(500, &get_window_frame)
+        .collect::<Vec<_>>();
+
+    let xpos = out.iter().map(|(_, frame)| frame.min.x).collect::<Vec<_>>();
+    assert_eq!(xpos, vec![0, 300, 300, 600]);
+
+    let height = out
+        .iter()
+        .map(|(_, frame)| frame.height())
+        .collect::<Vec<_>>();
+    assert_eq!(height, vec![500, 250, 250, 500]);
+}
+
+/// Every single-column window must fill the full viewport height.
+#[test]
+fn test_layout_singles_get_full_viewport_height() {
+    let mut world = World::new();
+    let entities = world.spawn_batch(vec![(), (), ()]).collect::<Vec<Entity>>();
+
+    let mut strip = LayoutStrip::default();
+    for &e in &entities {
+        strip.append(e);
+    }
+
+    let get_window_frame = |_| Some(IRect::new(0, 0, 300, 400));
+    let out: Vec<_> = strip
+        .fixture_relative_positions(800, &get_window_frame)
+        .collect();
+
+    assert_eq!(out.len(), 3);
+    for (_, f) in &out {
+        assert_eq!(f.height(), 800, "single window should fill viewport height");
+        assert_eq!(f.min.y, 0);
+    }
+    // x positions: 0, 300, 600
+    let xs: Vec<_> = out.iter().map(|(_, f)| f.min.x).collect();
+    assert_eq!(xs, vec![0, 300, 600]);
+}
+
+/// Stacked windows share the viewport height; all use the top window's width.
+#[test]
+fn test_layout_stack_shares_height_and_width() {
+    let mut world = World::new();
+    let entities = world
+        .spawn_batch(vec![(), (), (), ()])
+        .collect::<Vec<Entity>>();
+
+    let mut strip = LayoutStrip::default();
+    for &e in &entities {
+        strip.append(e);
+    }
+    // Stack e1, e2 onto e0: [Stack(e0, e1, e2), Single(e3)]
+    strip.stack(entities[1]).unwrap();
+    strip.stack(entities[2]).unwrap();
+
+    // Give the master (e0) a distinct width so we can verify children
+    // adopt it. Here e0 is 500px while its stacked children are 300px;
+    // children must widen to the master's 500, not keep their own width.
+    let get_window_frame = |e: Entity| {
+        if e == entities[0] {
+            Some(IRect::new(0, 0, 500, 200))
+        } else if e == entities[1] || e == entities[2] {
+            Some(IRect::new(0, 0, 300, 200))
+        } else {
+            Some(IRect::new(0, 0, 400, 500))
+        }
+    };
+
+    let out: Vec<_> = strip
+        .fixture_relative_positions(600, &get_window_frame)
+        .collect();
+    assert_eq!(out.len(), 4);
+
+    // Every window in the stacked column must adopt the master's width.
+    for e in [entities[0], entities[1], entities[2]] {
+        let frame = out.iter().find(|(entity, _)| *entity == e).unwrap().1;
+        assert_eq!(
+            frame.width(),
+            500,
+            "stacked window must share the master's (top) width"
+        );
+    }
+
+    // Stacked heights should sum to viewport height.
+    let stack_heights: i32 = out
+        .iter()
+        .filter(|(e, _)| *e != entities[3])
+        .map(|(_, f)| f.height())
+        .sum();
+    assert_eq!(stack_heights, 600, "stack heights must sum to viewport");
+
+    // Stacked y positions should be contiguous from 0.
+    let stack_frames: Vec<_> = out
+        .iter()
+        .filter(|(e, _)| *e != entities[3])
+        .map(|(_, f)| *f)
+        .collect();
+    assert_eq!(stack_frames[0].min.y, 0);
+    assert_eq!(stack_frames[0].max.y, stack_frames[1].min.y);
+    assert_eq!(stack_frames[1].max.y, stack_frames[2].min.y);
+    assert_eq!(stack_frames[2].max.y, 600);
+
+    // e3 (single) gets full viewport height.
+    let e3_frame = out.iter().find(|(e, _)| *e == entities[3]).unwrap().1;
+    assert_eq!(e3_frame.height(), 600);
+}
+
+#[test]
+fn test_tabs_in_stack() {
+    let mut world = World::new();
+    let e1 = world.spawn_empty().id();
+    let e2 = world.spawn_empty().id();
+    let e3 = world.spawn_empty().id();
+    let e4 = world.spawn_empty().id();
+
+    let mut strip = LayoutStrip::default();
+    strip.append(e1);
+    strip.append(e2);
+    strip.append(e3);
+
+    // [Single(e1), Single(e2), Single(e3)]
+    strip.stack(e2).unwrap();
+    // [Stack([Single(e1), Single(e2)]), Single(e3)]
+
+    // Convert e1 (in stack) to tabs with e4
+    strip.convert_to_tabs(e1, e4).unwrap();
+    // [Stack([Tabs([e1, e4]), Single(e2)]), Single(e3)]
+
+    assert_eq!(strip.len(), 2);
+    match strip.get(0).unwrap() {
+        Column::Stack(items) => {
+            assert_eq!(items.len(), 2);
+            match &items[0] {
+                StackItem::Tabs(tabs) => assert_eq!(tabs, &vec![e4, e1]),
+                StackItem::Single(_) => panic!("Expected Tabs in stack"),
+            }
+        }
+        _ => panic!("Expected Stack"),
+    }
+
+    // relative_positions should yield e1, e4 (same frame) and e2
+    let get_window_frame = |_| Some(IRect::new(0, 0, 100, 100));
+    let out: Vec<_> = strip
+        .fixture_relative_positions(400, &get_window_frame)
+        .collect();
+
+    // We expect e1, e4, e2 from the first column, and e3 from the second.
+    assert_eq!(out.len(), 4);
+
+    let e1_frame = out.iter().find(|(e, _)| *e == e1).unwrap().1;
+    let e4_frame = out.iter().find(|(e, _)| *e == e4).unwrap().1;
+    let e2_frame = out.iter().find(|(e, _)| *e == e2).unwrap().1;
+
+    assert_eq!(e1_frame, e4_frame);
+    assert_eq!(e1_frame.max.y, e2_frame.min.y);
+}
+
+/// Unstacking a window from a stack gives it its own column with full height.
+#[test]
+fn test_layout_unstack_gives_full_height() {
+    let mut world = World::new();
+    let entities = world.spawn_batch(vec![(), (), ()]).collect::<Vec<Entity>>();
+
+    let mut strip = LayoutStrip::default();
+    for &e in &entities {
+        strip.append(e);
+    }
+    // [Stack(e0, e1), Single(e2)]
+    strip.stack(entities[1]).unwrap();
+
+    let get_window_frame = |_| Some(IRect::new(0, 0, 300, 250));
+
+    // Before unstack: e0 and e1 share 500px height.
+    let out: Vec<_> = strip
+        .fixture_relative_positions(500, &get_window_frame)
+        .collect();
+    let e1_height = out
+        .iter()
+        .find(|(e, _)| *e == entities[1])
+        .unwrap()
+        .1
+        .height();
+    assert!(e1_height < 500, "stacked e1 should not have full height");
+
+    // Unstack e1: [Single(e0), Single(e1), Single(e2)]
+    strip.unstack(entities[1]).unwrap();
+    assert_eq!(strip.len(), 3);
+
+    let out: Vec<_> = strip
+        .fixture_relative_positions(500, &get_window_frame)
+        .collect();
+    for (_, f) in &out {
+        assert_eq!(
+            f.height(),
+            500,
+            "after unstack every single column gets full viewport height"
+        );
+    }
+}
+
+/// Re-stacking after unstack restores shared height distribution.
+#[test]
+fn test_layout_restack_restores_shared_heights() {
+    let mut world = World::new();
+    let entities = world.spawn_batch(vec![(), ()]).collect::<Vec<Entity>>();
+
+    let mut strip = LayoutStrip::default();
+    strip.append(entities[0]);
+    strip.append(entities[1]);
+
+    let get_window_frame = |_| Some(IRect::new(0, 0, 300, 250));
+
+    // Stack: [Stack(e0, e1)]
+    strip.stack(entities[1]).unwrap();
+    let out: Vec<_> = strip
+        .fixture_relative_positions(500, &get_window_frame)
+        .collect();
+    let heights: Vec<_> = out.iter().map(|(_, f)| f.height()).collect();
+    assert_eq!(heights.iter().sum::<i32>(), 500);
+    assert_eq!(heights.len(), 2);
+
+    // Unstack: [Single(e0), Single(e1)]
+    strip.unstack(entities[1]).unwrap();
+    let out: Vec<_> = strip
+        .fixture_relative_positions(500, &get_window_frame)
+        .collect();
+    for (_, f) in &out {
+        assert_eq!(f.height(), 500);
+    }
+
+    // Re-stack: [Stack(e0, e1)] — e1 stacks onto left neighbor e0
+    strip.stack(entities[1]).unwrap();
+    let out: Vec<_> = strip
+        .fixture_relative_positions(500, &get_window_frame)
+        .collect();
+    let heights: Vec<_> = out.iter().map(|(_, f)| f.height()).collect();
+    assert_eq!(heights.iter().sum::<i32>(), 500);
+    assert_eq!(heights.len(), 2);
+}
+
+/// When window frames include padding (logical frame is wider than the visual
+/// window), columns must be placed edge-to-edge using the full logical width.
+/// This ensures the visual gap between windows equals the sum of their padding.
+#[test]
+fn test_column_positions_with_padded_frames() {
+    let mut world = World::new();
+    let entities = world.spawn_batch(vec![(), (), ()]).collect::<Vec<Entity>>();
+
+    let mut strip = LayoutStrip::default();
+    for &e in &entities {
+        strip.append(e);
+    }
+
+    // Simulate windows with padding=8: logical width = OS_width + 2*8.
+    // Window 0: OS width 284, logical width 300
+    // Window 1: OS width 384, logical width 400
+    // Window 2: OS width 484, logical width 500
+    let padded_frames = [
+        IRect::new(0, 0, 300, 600), // logical frame with padding included
+        IRect::new(0, 0, 400, 600),
+        IRect::new(0, 0, 500, 600),
+    ];
+
+    let get_window_frame = |e: Entity| {
+        if e == entities[0] {
+            Some(padded_frames[0])
+        } else if e == entities[1] {
+            Some(padded_frames[1])
+        } else {
+            Some(padded_frames[2])
+        }
+    };
+
+    let out: Vec<_> = strip
+        .fixture_relative_positions(600, &get_window_frame)
+        .collect();
+    assert_eq!(out.len(), 3);
+
+    // Columns must be edge-to-edge: each column starts where the previous ends.
+    let xs: Vec<_> = out.iter().map(|(_, f)| f.min.x).collect();
+    assert_eq!(
+        xs,
+        vec![0, 300, 700],
+        "columns must be edge-to-edge using logical widths"
+    );
+
+    // Right edge of each window must equal left edge of the next.
+    for i in 0..out.len() - 1 {
+        assert_eq!(
+            out[i].1.max.x,
+            out[i + 1].1.min.x,
+            "window {} right edge must equal window {} left edge",
+            i,
+            i + 1
+        );
+    }
+}
+
+/// Frames with no padding (padding=0) should still produce edge-to-edge layout.
+#[test]
+fn test_column_positions_no_padding() {
+    let mut world = World::new();
+    let entities = world.spawn_batch(vec![(), (), ()]).collect::<Vec<Entity>>();
+
+    let mut strip = LayoutStrip::default();
+    for &e in &entities {
+        strip.append(e);
+    }
+
+    let get_window_frame = |_| Some(IRect::new(0, 0, 300, 600));
+
+    let out: Vec<_> = strip
+        .fixture_relative_positions(600, &get_window_frame)
+        .collect();
+    let xs: Vec<_> = out.iter().map(|(_, f)| f.min.x).collect();
+    assert_eq!(xs, vec![0, 300, 600]);
+
+    // No gaps or overlaps.
+    for i in 0..out.len() - 1 {
+        assert_eq!(out[i].1.max.x, out[i + 1].1.min.x);
+    }
+}
+
+#[test]
+fn test_convert_to_tabs() {
+    let mut world = World::new();
+    let e1 = world.spawn_empty().id();
+    let e2 = world.spawn_empty().id();
+    let e3 = world.spawn_empty().id();
+
+    let mut strip = LayoutStrip::default();
+    strip.append(e1);
+    strip.append(e3);
+
+    // Convert e1 to a tab group with follower e2
+    strip.convert_to_tabs(e1, e2).unwrap();
+
+    assert_eq!(strip.len(), 2);
+    match strip.get(0).unwrap() {
+        Column::Tabs(tabs) => {
+            assert_eq!(tabs, vec![e2, e1]);
+        }
+        _ => panic!("Expected Tabs column"),
+    }
+
+    // Add another tab e4
+    let e4 = world.spawn_empty().id();
+    strip.convert_to_tabs(e1, e4).unwrap();
+    assert_eq!(strip.len(), 2);
+    match strip.get(0).unwrap() {
+        Column::Tabs(tabs) => {
+            assert_eq!(tabs, vec![e4, e2, e1]);
+        }
+        _ => panic!("Expected Tabs column"),
+    }
+}
+
+#[test]
+fn test_remove_from_tabs() {
+    let mut world = World::new();
+    let e1 = world.spawn_empty().id();
+    let e2 = world.spawn_empty().id();
+    let e3 = world.spawn_empty().id();
+
+    let mut strip = LayoutStrip::default();
+    strip.append(e1);
+    strip.convert_to_tabs(e1, e2).unwrap();
+    strip.convert_to_tabs(e1, e3).unwrap();
+
+    assert_eq!(strip.len(), 1);
+
+    // Remove e2 (follower)
+    strip.remove(e2);
+    assert_eq!(strip.len(), 1);
+    match strip.get(0).unwrap() {
+        Column::Tabs(tabs) => assert_eq!(tabs, vec![e3, e1]),
+        _ => panic!(),
+    }
+
+    // Remove e1 (leader)
+    strip.remove(e1);
+    assert_eq!(strip.len(), 1);
+    // Should convert back to Single since only e3 remains
+    match strip.get(0).unwrap() {
+        Column::Single(id) => assert_eq!(id, e3),
+        _ => panic!("Expected Single column after removing all but one tab"),
+    }
+}
+
+#[test]
+fn test_tab_group_returns_all_siblings() {
+    let mut world = World::new();
+    let e1 = world.spawn_empty().id();
+    let e2 = world.spawn_empty().id();
+    let e3 = world.spawn_empty().id();
+
+    let mut strip = LayoutStrip::default();
+    strip.append(e1);
+    strip.convert_to_tabs(e1, e2).unwrap();
+    strip.append(e3);
+
+    assert_eq!(strip.tab_group(e1), Some(vec![e2, e1]));
+    assert_eq!(strip.tab_group(e2), Some(vec![e2, e1]));
+    assert_eq!(strip.tab_group(e3), None);
+}
+
+#[test]
+fn test_append_tab_group_merges_existing_members_without_duplicate_columns() {
+    let mut world = World::new();
+    let e1 = world.spawn_empty().id();
+    let e2 = world.spawn_empty().id();
+    let e3 = world.spawn_empty().id();
+
+    let mut strip = LayoutStrip::default();
+    strip.append(e2);
+    strip.append(e3);
+
+    strip.append_tab_group(&[e1, e2]);
+
+    assert_eq!(strip.len(), 2);
+    match strip.get(0).unwrap() {
+        Column::Tabs(tabs) => assert_eq!(tabs, vec![e1, e2]),
+        _ => panic!("Expected merged Tabs column"),
+    }
+    assert_eq!(strip.index_of(e1).unwrap(), 0);
+    assert_eq!(strip.index_of(e2).unwrap(), 0);
+    assert_eq!(strip.index_of(e3).unwrap(), 1);
+    assert_eq!(strip.all_windows(), vec![e1, e2, e3]);
+}
+
+#[test]
+fn test_tab_relative_positions_use_stable_slot_representative() {
+    let mut world = World::new();
+    let e1 = world.spawn_empty().id();
+    let e2 = world.spawn_empty().id();
+
+    let mut strip = LayoutStrip::default();
+    strip.append(e1);
+    strip.convert_to_tabs(e1, e2).unwrap();
+    strip
+        .get_column_mut(0)
+        .expect("tab column")
+        .move_to_front(e2);
+
+    let get_window_frame = |entity| {
+        if entity == e1 {
+            Some(IRect::new(0, 0, 300, 600))
+        } else {
+            Some(IRect::new(900, 0, 1200, 400))
+        }
+    };
+
+    let out = strip
+        .fixture_relative_positions(600, &get_window_frame)
+        .collect::<Vec<_>>();
+
+    assert_eq!(out.len(), 2);
+    assert!(
+        out.iter()
+            .all(|(_, frame)| *frame == IRect::new(0, 0, 300, 600))
+    );
+}
+
+#[test]
+fn test_overlapping_frame_strategy_simulation() {
+    let mut world = World::new();
+    let e1 = world.spawn_empty().id();
+    let e2 = world.spawn_empty().id();
+
+    let mut strip = LayoutStrip::default();
+    strip.append(e1);
+
+    // Simulate detection logic from spawn_window_trigger
+    let leader_match = Some(e1); // Mocked match from frame comparison
+
+    if let Some(leader) = leader_match {
+        strip.convert_to_tabs(leader, e2).unwrap();
+    } else {
+        strip.append(e2);
+    }
+
+    assert_eq!(strip.len(), 1);
+    match strip.get(0).unwrap() {
+        Column::Tabs(tabs) => assert_eq!(tabs, vec![e2, e1]),
+        _ => panic!(),
+    }
+}
+
+// Mirrors the real `detect_tabbed_windows` flow: spawn_window_trigger
+// appends the new window to the strip first, and only then does the
+// tab detector merge it into the leader's column. Before the fix, the
+// follower was left in both columns, and right_neighbour from the
+// duplicated entity would self-loop because index_of returned the Tabs
+// column index, while the column at the next index was the orphaned
+// Single(follower).
+#[test]
+fn test_convert_to_tabs_removes_pre_existing_follower_column() {
+    let mut world = World::new();
+    let leader = world.spawn_empty().id();
+    let follower = world.spawn_empty().id();
+
+    let mut strip = LayoutStrip::default();
+    strip.append(leader);
+    strip.append(follower);
+
+    strip.convert_to_tabs(leader, follower).unwrap();
+
+    assert_eq!(
+        strip.len(),
+        1,
+        "follower must not remain in its own column after being tabbed onto leader",
+    );
+    match strip.get(0).unwrap() {
+        Column::Tabs(tabs) => assert_eq!(tabs, vec![follower, leader]),
+        other => panic!("expected Tabs column, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_convert_to_tabs_no_self_loop_on_neighbour() {
+    let mut world = World::new();
+    let a = world.spawn_empty().id();
+    let leader = world.spawn_empty().id();
+    let follower = world.spawn_empty().id();
+    let b = world.spawn_empty().id();
+
+    let mut strip = LayoutStrip::default();
+    strip.append(a);
+    strip.append(leader);
+    strip.append(follower);
+    strip.append(b);
+
+    strip.convert_to_tabs(leader, follower).unwrap();
+
+    // Both leader-as-focus and follower-as-focus must navigate to `b`
+    // east, not back onto themselves.
+    assert_eq!(strip.right_neighbour(leader, None), Some(b));
+    assert_eq!(strip.right_neighbour(follower, None), Some(b));
+    assert_eq!(strip.left_neighbour(leader, None), Some(a));
+    assert_eq!(strip.left_neighbour(follower, None), Some(a));
+}
+
+#[test]
+fn test_convert_to_tabs_handles_follower_left_of_leader() {
+    let mut world = World::new();
+    let follower = world.spawn_empty().id();
+    let leader = world.spawn_empty().id();
+    let b = world.spawn_empty().id();
+
+    let mut strip = LayoutStrip::default();
+    strip.append(follower);
+    strip.append(leader);
+    strip.append(b);
+
+    strip.convert_to_tabs(leader, follower).unwrap();
+
+    assert_eq!(strip.len(), 2);
+    match strip.get(0).unwrap() {
+        Column::Tabs(tabs) => assert_eq!(tabs, vec![follower, leader]),
+        other => panic!("expected Tabs column, got {other:?}"),
+    }
+    assert_eq!(strip.right_neighbour(leader, None), Some(b));
+    assert_eq!(strip.right_neighbour(follower, None), Some(b));
+}
+
+#[test]
+fn move_column_relative_moves_the_whole_stack() {
+    let mut world = World::new();
+    let a = world.spawn_empty().id();
+    let b = world.spawn_empty().id();
+    let c = world.spawn_empty().id();
+    let d = world.spawn_empty().id();
+
+    let mut strip = LayoutStrip::default();
+    strip.append(a);
+    strip.append(b);
+    strip.append(c);
+    strip.append(d);
+    strip.stack(c).expect("stack c onto b");
+
+    assert!(strip.move_column_relative(c, d, Placement::After));
+    assert_eq!(strip.all_windows(), vec![a, d, b, c]);
+    match strip.get(2).expect("moved column") {
+        Column::Stack(items) => {
+            assert_eq!(items.len(), 2);
+            assert!(items[0].contains(b));
+            assert!(items[1].contains(c));
+        }
+        other => panic!("expected preserved stack, got {other:?}"),
+    }
+}
+
+#[test]
+fn append_column_preserves_tabs() {
+    let mut world = World::new();
+    let a = world.spawn_empty().id();
+    let b = world.spawn_empty().id();
+    let c = world.spawn_empty().id();
+
+    let mut source = LayoutStrip::default();
+    source.append(a);
+    source.convert_to_tabs(a, b).expect("tabs");
+    let tabs = source.column_containing(a).expect("tab column");
+
+    let mut target = LayoutStrip::default();
+    target.append(c);
+    target.append_column(tabs);
+    assert_eq!(target.all_windows(), vec![c, b, a]);
+    assert!(matches!(target.get(1), Ok(Column::Tabs(_))));
+}
+
+// AC-1: the one resolver's truth table.
+#[test]
+fn tab_representative_prefers_focus_then_memory() {
+    let mut world = World::new();
+    let a = world.spawn_empty().id();
+    let b = world.spawn_empty().id();
+    let c = world.spawn_empty().id();
+    let tabs = [a, b];
+    assert_eq!(tab_representative(&tabs, None), Some(a));
+    assert_eq!(tab_representative(&tabs, Some(a)), Some(a));
+    assert_eq!(tab_representative(&tabs, Some(b)), Some(b));
+    assert_eq!(tab_representative(&tabs, Some(c)), Some(a));
+    assert_eq!(tab_representative(&[], Some(a)), None);
+}
+
+// AC-3 (pure truth table): the write gate asks the same representative.
+#[test]
+fn inactive_tab_follows_the_representative() {
+    let mut world = World::new();
+    let a = world.spawn_empty().id();
+    let b = world.spawn_empty().id();
+    let c = world.spawn_empty().id();
+
+    let mut strip = LayoutStrip::default();
+    strip.append_tab_group(&[a, b]);
+    assert!(strip.is_inactive_tab(a, Some(b)));
+    assert!(!strip.is_inactive_tab(b, Some(b)));
+
+    let mut single = LayoutStrip::default();
+    single.append(c);
+    assert!(!single.is_inactive_tab(c, None));
+}
+
+// AC-12: a Stack keeps its column identity on the first item while the
+// item-level readers bias inside the addressed item.
+#[test]
+fn stack_column_representative_only_biases_the_first_item() {
+    let mut world = World::new();
+    let a = world.spawn_empty().id();
+    let b = world.spawn_empty().id();
+    let c = world.spawn_empty().id();
+    let d = world.spawn_empty().id();
+
+    let mut strip = LayoutStrip::default();
+    strip.append_column(Column::Stack(vec![
+        StackItem::Tabs(vec![a, b]),
+        StackItem::Tabs(vec![c, d]),
+    ]));
+    let column = strip.get(0).unwrap();
+    // Column identity does not drift with focus in a later item.
+    assert_eq!(column.representative(Some(d)), Some(a));
+    // Focus inside the first item biases within it.
+    assert_eq!(column.representative(Some(b)), Some(b));
+    assert_eq!(column.representative(Some(d)), Some(a));
+    // Item-level bias.
+    assert_eq!(StackItem::Tabs(vec![c, d]).representative(Some(d)), Some(d));
+    assert_eq!(column.representative_at_or_last(1, Some(d)), Some(d));
+    assert_eq!(column.representative_at_or_last(1, None), Some(c));
+}

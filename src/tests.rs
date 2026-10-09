@@ -3,6 +3,7 @@ mod active_workspace_owner;
 mod column_intent;
 mod command_admission;
 mod command_dispatch;
+mod command_execution;
 mod cross_display_focus;
 mod display;
 mod display_commands;
@@ -16,6 +17,7 @@ mod independent_windows;
 mod interaction;
 #[cfg(feature = "lua")]
 mod layout_ops;
+mod layout_strip;
 mod mocks;
 mod native_focus;
 mod native_move;
