@@ -8,7 +8,7 @@
 
 ### 退出/重启导致窗口逐次缩窄
 
-- **文档状态：已于 2026-09-25 修复并验收通过。** 9 月 19 日真机记录在优雅退出/重启后平铺窗口缩窄约 `2×padding` 的缺陷，已由提交 `f466e9a`（整个恢复决策改在原生空间进行，只在 `WindowApi` 边界换算一次）彻底修复并附带回归测试（`exit_preserves_native_frame_with_nonzero_padding`、`exit_reports_the_native_startup_frame_in_the_padded_space`），验收见 [Refactor acceptance, 2026-09-25](refactor-acceptance-2026-09-25.md) 与 [运行期状态地图](../wayfinding/runtime-state/map.md)。
+- **文档状态：已修复并验收通过（`f466e9a` 于 2026-09-27 入库，验收记录为 2026-09-25）。** 9 月 19 日真机记录在优雅退出/重启后平铺窗口缩窄约 `2×padding` 的缺陷，已由提交 `f466e9a`（整个恢复决策改在原生空间进行，只在 `WindowApi` 边界换算一次）彻底修复并附带回归测试（`exit_preserves_native_frame_with_nonzero_padding`、`exit_reports_the_native_startup_frame_in_the_padded_space`），验收见 [Refactor acceptance, 2026-09-25](refactor-acceptance-2026-09-25.md) 与 [运行期状态地图](../wayfinding/runtime-state/map.md)。
 - 来源：[runtime-state 05](../wayfinding/runtime-state/issues/05-exit-restore-padding-space.md)、[9 月 19 日真机记录](window-management-live-test-2026-09-19.md)、[9 月 25 日重构验收](refactor-acceptance-2026-09-25.md)。
 
 ## 2. 已确定方向，仍有实现或设计工作
