@@ -63,7 +63,18 @@ type StripPlacements<'w, 's> = Query<
 type DisplayViewports<'w, 's> = Query<'w, 's, (&'static Display, Option<&'static DockPosition>)>;
 
 #[derive(Component)]
-pub(crate) struct LayoutViewport(pub(crate) IRect);
+pub(crate) struct LayoutViewport(IRect);
+
+impl LayoutViewport {
+    pub(crate) fn new(rect: IRect) -> Self {
+        Self(rect)
+    }
+    /// Test-only: production reads the viewport through the strip query.
+    #[cfg(test)]
+    pub(crate) fn rect(&self) -> IRect {
+        self.0
+    }
+}
 
 type LayoutViewports<'w, 's> = Query<
     'w,
@@ -356,7 +367,9 @@ pub(crate) fn display_viewport_changed(
             if position.0 != origin {
                 position.0 = origin;
             }
-            commands.entity(entity).insert(LayoutViewport(viewport));
+            commands
+                .entity(entity)
+                .insert(LayoutViewport::new(viewport));
         }
         strip.set_changed();
     }
@@ -573,8 +586,8 @@ impl Iterator for ColumnWindowIter<'_> {
 #[derive(Clone, Component, Debug, Default)]
 pub struct LayoutStrip {
     id: WorkspaceId,
-    pub(crate) columns: VecDeque<Column>,
-    pub(crate) column_states: VecDeque<ColumnState>,
+    columns: VecDeque<Column>,
+    column_states: VecDeque<ColumnState>,
     structure_revision: u64,
     viewport_width: Option<i32>,
     viewport_height: Option<i32>,
@@ -2245,6 +2258,10 @@ impl LayoutStrip {
     /// Historical layout fixtures supplied widths as frames. Translate
     /// those inputs to explicit intent so these tests continue testing
     /// positioning/height behavior without retaining a production writer.
+    ///
+    /// This must stay in this module: it needs `sync_height_items`, which is
+    /// `pub(super)` in `src/ecs/height_intent.rs` and therefore invisible to
+    /// `crate::tests`. It is `#[cfg(test)]`, so no release build carries it.
     pub(crate) fn fixture_relative_positions<W>(
         &self,
         height: i32,

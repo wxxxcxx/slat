@@ -1,5 +1,3 @@
-use std::collections::VecDeque;
-
 use bevy::ecs::entity::EntityHashSet;
 use bevy::ecs::system::RunSystemOnce;
 use bevy::prelude::*;
@@ -38,7 +36,7 @@ fn regrouping_part_of_a_column_creates_an_independent_identity() {
     strip.insert_tab_group_at(1, &[entities[1]]);
     assert_eq!(strip.column_id(entities[0]), Some(original));
     assert_ne!(strip.column_id(entities[1]), Some(original));
-    assert_eq!(strip.column_states.len(), strip.len());
+    assert_eq!(strip.column_states().count(), strip.len());
     assert_eq!(
         strip.column_state(1).unwrap().width,
         WidthIntent::Absolute(800.0)
@@ -451,7 +449,7 @@ fn a_viewport_change_translates_the_retained_offset_into_the_new_space() {
         .single(world)
         .unwrap();
     world.entity_mut(strip_entity).insert((
-        LayoutViewport(IRect::new(i32::MIN, 20, i32::MIN + 1024, 768)),
+        LayoutViewport::new(IRect::new(i32::MIN, 20, i32::MIN + 1024, 768)),
         Position(Origin::new(i32::MIN + 100, 20)),
         StripOffset(Origin::new(i32::MIN + 100, 20)),
     ));
@@ -468,7 +466,7 @@ fn a_viewport_change_translates_the_retained_offset_into_the_new_space() {
         Origin::new(100, 20)
     );
     assert_eq!(
-        world.get::<LayoutViewport>(strip_entity).unwrap().0,
+        world.get::<LayoutViewport>(strip_entity).unwrap().rect(),
         IRect::new(0, 20, 1024, 768)
     );
 }
@@ -520,10 +518,19 @@ fn projection_preserves_available_stack_items_when_any_sibling_is_missing() {
 fn projection_keeps_available_native_tabs_without_publishing_missing_members() {
     for missing in 0..2 {
         let (_, mut strip, entities) = setup_world_and_strip();
-        strip.columns = VecDeque::from([Column::Stack(vec![
-            StackItem::Tabs(vec![entities[0], entities[1]]),
-            StackItem::Single(entities[2]),
-        ])]);
+        // The shape this test needs is a stack whose first item is a native
+        // tab pair. Build it through the public API rather than writing the
+        // columns, and pin it so a change in that API shows up here instead of
+        // silently testing a different strip.
+        strip.insert_tab_group_at(0, &[entities[0], entities[1]]);
+        strip.stack(entities[2]).unwrap();
+        assert_eq!(
+            strip.columns().next(),
+            Some(&Column::Stack(vec![
+                StackItem::Tabs(vec![entities[0], entities[1]]),
+                StackItem::Single(entities[2]),
+            ]))
+        );
         let frame = |entity| (entity != entities[missing]).then(|| IRect::new(0, 0, 400, 300));
         let projected = strip
             .fixture_relative_positions(600, &frame)
