@@ -8,10 +8,8 @@
 
 ### 退出/重启导致窗口逐次缩窄
 
-- **文档状态：未修。** 9 月 19 日真机记录在优雅退出/重启后平铺窗口缩窄约 `2×padding`（常见 8px）；有一次零漂移，不能说必然每次发生。
-- 剩余工作：验证启动快照与退出写回的坐标空间；解释列宽同步变化；重复计数；补旧实现失败的退出/重启回归，再真机验证。
-- 未找到后续关闭该票的报告。全屏还原成功不能代替 daemon 退出恢复验收。
-- 来源：[runtime-state 05](../wayfinding/runtime-state/issues/05-exit-restore-padding-space.md)、[9 月 19 日真机记录](window-management-live-test-2026-09-19.md)。
+- **文档状态：已于 2026-09-25 修复并验收通过。** 9 月 19 日真机记录在优雅退出/重启后平铺窗口缩窄约 `2×padding` 的缺陷，已由提交 `f466e9a`（整个恢复决策改在原生空间进行，只在 `WindowApi` 边界换算一次）彻底修复并附带回归测试（`exit_preserves_native_frame_with_nonzero_padding`、`exit_reports_the_native_startup_frame_in_the_padded_space`），验收见 [Refactor acceptance, 2026-09-25](refactor-acceptance-2026-09-25.md) 与 [运行期状态地图](../wayfinding/runtime-state/map.md)。
+- 来源：[runtime-state 05](../wayfinding/runtime-state/issues/05-exit-restore-padding-space.md)、[9 月 19 日真机记录](window-management-live-test-2026-09-19.md)、[9 月 25 日重构验收](refactor-acceptance-2026-09-25.md)。
 
 ## 2. 已确定方向，仍有实现或设计工作
 

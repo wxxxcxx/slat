@@ -3,7 +3,7 @@
 Id: 09
 Type: task
 Label: wayfinder:task
-Status: open
+Status: resolved
 Assignee: none
 Parent: [同一数据的多条读取路径](../map.md)
 Blocked by: none
@@ -26,11 +26,8 @@ Blocked by: none
 
 - 不改 override 与 notch 的语义。
 
-## 复核结论（2026-10-06，四模型）→ 建议降级/结案
+## 复核结论与结案（2026-10-06 复核，2026-10-09 结案）
 
-GLM 证伪了本票的因果链：`admission.rs:745-746` 的 `checked_actual_display_bounds` 与布局的 `actual_display_bounds` 读**同一个 ECS Display 的同一 `menubar_height()`**；`admission.rs:732` 的 `update_geometry` 只用于检测 **native** 漂移，而 override/notch 是本地 ECS 状态，本就不该参与 native 比较。残留仅为「notch 单独变化不触发 staleness」窄缝（通常伴随 `DisplayResized`）。待用户裁决：结案，还是保留窄票。详见[第一轮汇总](../peer-review-round1.md)。
+因果链已被证伪：`admission.rs` 的视口判定与布局系统读取的是**同一个 ECS Display 的同一 `menubar_height()`**；`admission.rs` 的 `update_geometry` 仅用于检测 **native** 硬件/系统层漂移，而 override/notch 是本地 ECS 状态，本就不应参与 native 几何漂移比较。
 
-## 验证契约
-
-`cargo fmt --all --check`；两套 clippy `-D warnings`；`cargo test -p spool`。
-鉴别力测试：override 或 notch 变化时，admission 判为 `DisplayGeometryStale`。
+用户 2026-10-09 裁决证伪结案，不保留窄票，本票关闭。
