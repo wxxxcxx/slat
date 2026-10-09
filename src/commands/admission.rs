@@ -15,7 +15,7 @@ use crate::ecs::{ActiveWorkspaceMarker, DockPosition};
 use crate::manager::{Display, Window, WindowManager};
 use crate::platform::{WinID, WorkspaceId};
 
-pub(super) fn execute(world: &mut World, action: Action) -> crate::errors::Result<()> {
+pub(crate) fn execute(world: &mut World, action: Action) -> crate::errors::Result<()> {
     execute_action(world, action)
 }
 
@@ -665,7 +665,7 @@ impl Admission<'_, '_> {
         let space = self
             .topology
             .observe_window_space(&self.manager, window_id)
-            .ok_or(Rejection::SpaceNotVisible)?;
+            .ok_or(Rejection::TopologyUnresolved)?;
         if self.topology.is_fullscreen(space) {
             return Err(Rejection::FullscreenSpace);
         }

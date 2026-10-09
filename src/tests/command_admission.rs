@@ -97,6 +97,10 @@ fn visible_space(In(window_id): In<i32>, mut admission: Admission) -> Result<u64
     admission.visible_space(window_id)
 }
 
+fn window_space(In(window_id): In<i32>, mut admission: Admission) -> Result<u64, Rejection> {
+    admission.window_space(window_id)
+}
+
 #[test]
 fn missing_window_is_not_found() {
     let mut harness = harness();
@@ -217,6 +221,19 @@ fn unresolvable_window_space_is_not_visible() {
         .run_system_once_with(visible_space, 0)
         .unwrap();
     assert_eq!(result, Err(Rejection::SpaceNotVisible));
+}
+
+#[test]
+fn unresolvable_window_space_is_topology_unresolved() {
+    let mut harness = harness();
+    harness
+        .mock_state
+        .script_present_display_topology_queries(TEST_DISPLAY_ID, [Err(())]);
+    let result = harness
+        .world()
+        .run_system_once_with(window_space, 0)
+        .unwrap();
+    assert_eq!(result, Err(Rejection::TopologyUnresolved));
 }
 
 #[test]
