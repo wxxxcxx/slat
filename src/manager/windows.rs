@@ -1,8 +1,9 @@
 use accessibility_sys::{
-    AXUIElementCreateApplication, AXUIElementIsAttributeSettable, AXUIElementRef, AXValueCreate,
-    AXValueGetValue, kAXCloseButtonAttribute, kAXErrorAttributeUnsupported, kAXErrorNoValue,
-    kAXMinimizeButtonAttribute, kAXParentAttribute, kAXPositionAttribute, kAXRaiseAction,
-    kAXSizeAttribute, kAXValueTypeCGPoint, kAXValueTypeCGSize,
+    AXUIElementCreateApplication, AXUIElementGetPid, AXUIElementIsAttributeSettable,
+    AXUIElementRef, AXValueCreate, AXValueGetValue, kAXCloseButtonAttribute,
+    kAXErrorAttributeUnsupported, kAXErrorNoValue, kAXMinimizeButtonAttribute, kAXParentAttribute,
+    kAXPositionAttribute, kAXRaiseAction, kAXSizeAttribute, kAXValueTypeCGPoint,
+    kAXValueTypeCGSize,
 };
 use bevy::ecs::component::Component;
 use bevy::math::IRect;
@@ -384,7 +385,7 @@ pub struct WindowOS {
     frame: IRect,
     padding: WindowPadding,
     border_radius: OnceLock<Option<f64>>,
-    pid: OnceLock<Result<Pid>>,
+    pid: OnceLock<Pid>,
     /// The application this window belongs to, for the census label. The window's
     /// own element has no bundle id, and the caller already knows it.
     app_bundle: Option<String>,
@@ -573,7 +574,7 @@ impl WindowOS {
     pub(in crate::manager) fn census_context(&self) -> super::ax_census::Context<'_> {
         super::ax_census::Context {
             window: Some(self.id),
-            pid: self.pid.get().and_then(|pid| pid.as_ref().ok().copied()),
+            pid: self.pid.get().copied(),
             bundle_id: self.app_bundle.as_deref(),
         }
     }
@@ -585,7 +586,7 @@ impl WindowOS {
         // Only a caller that knows the owning application seeds the pid; the
         // lazy element read stays the fallback for everyone else.
         if let Some(pid) = pid {
-            let _ = self.pid.set(Ok(pid));
+            let _ = self.pid.set(pid);
         }
         self.app_bundle = bundle_id.map(str::to_owned);
     }
@@ -1520,19 +1521,38 @@ impl WindowApi for WindowOS {
     }
 
     fn pid(&self) -> Result<Pid> {
-        self.pid
-            .get_or_init(|| {
-                let pid: Pid = unsafe {
-                    NonNull::new_unchecked(self.ax_element.as_ptr::<Pid>())
-                        .byte_add(0x10)
-                        .read()
-                };
-                (pid != 0).then_some(pid).ok_or(Error::InvalidInput(format!(
-                    "can not get pid from {:?}.",
-                    self.ax_element
-                )))
-            })
-            .clone()
+        if let Some(pid) = self.pid.get().copied() {
+            return Ok(pid);
+        }
+
+        let mut last_err = None;
+        for _ in 0..2 {
+            let mut pid: Pid = 0;
+            let res = unsafe { AXUIElementGetPid(self.ax_element.as_ptr(), &raw mut pid) }
+                .to_result(function_name!());
+
+            match res {
+                Ok(()) if pid != 0 => {
+                    let _ = self.pid.set(pid);
+                    return Ok(pid);
+                }
+                Ok(()) => {
+                    last_err = Some(Error::InvalidInput(format!(
+                        "can not get valid pid from {:?}.",
+                        self.ax_element
+                    )));
+                }
+                Err(err) => {
+                    let code = err.macos_code();
+                    last_err = Some(err);
+                    if code != Some(accessibility_sys::kAXErrorCannotComplete) {
+                        break;
+                    }
+                }
+            }
+        }
+
+        Err(last_err.unwrap_or_else(|| Error::InvalidInput("unknown pid failure".into())))
     }
 
     fn set_padding(&mut self, padding: WindowPadding) {
