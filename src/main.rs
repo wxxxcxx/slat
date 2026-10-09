@@ -4,11 +4,12 @@
 )]
 
 #[cfg(feature = "lua")]
-use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, TryRecvError};
-
-#[cfg(feature = "lua")]
 use clap::Args;
+#[cfg(feature = "lua")]
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use tracing::{error, warn};
 use tracing_subscriber::{EnvFilter, fmt, prelude::*};
@@ -126,6 +127,7 @@ fn run() -> Result<u8> {
 
     match invocation {
         cli::Invocation::Service(cli::ServiceCommand::Run) => {
+            let started = std::time::Instant::now();
             let (sender, receiver) = EventSender::new();
             let sender_c = sender.clone();
             // The worker's startup handshake polls the phase, so a Ctrl-C that
@@ -134,9 +136,16 @@ fn run() -> Result<u8> {
             // This mirrors the IPC stop path, which also sets `Stopping`
             // before queueing the exit, so both stopping paths agree.
             let lifecycle = lifecycle::Lifecycle::starting();
+            let run_id = lifecycle.run_id().clone();
+            lifecycle::run_starting(&run_id, VERSION_STRING);
             let stopping_on_signal = lifecycle.clone();
+            // Whether the stop came from a terminal interrupt or from a request
+            // the daemon answered, so the exit summary can say which.
+            let interrupted = Arc::new(AtomicBool::new(false));
+            let interrupted_on_signal = interrupted.clone();
             // bevy's `TerminalCtrlCHandlerPlugin` was not fast enough. maybe because of its use of `Relaxed` atomic variable?
             ctrlc::set_handler(move || {
+                interrupted_on_signal.store(true, Ordering::Release);
                 stopping_on_signal.set(lifecycle::Phase::Stopping);
                 let _ = sender_c.send(events::Event::Exit); // just drop the err. we are exiting anyway.
             })
@@ -144,11 +153,13 @@ fn run() -> Result<u8> {
             let _command_reader =
                 RequestReader::with_lifecycle(sender.clone(), lifecycle.clone()).start()?;
             if lifecycle.phase() == lifecycle::Phase::Stopping {
+                conclude(&run_id, "stop_requested", started);
                 return Ok(0);
             }
             if !check_ax_privilege() {
                 lifecycle.set(lifecycle::Phase::WaitingForPermission);
                 if !wait_for_accessibility(sender.clone(), &receiver) {
+                    conclude(&run_id, "accessibility_denied", started);
                     return Ok(0);
                 }
             }
@@ -156,18 +167,26 @@ fn run() -> Result<u8> {
                 Ok(mut app) => {
                     app.insert_resource(lifecycle.clone());
                     lifecycle.set(lifecycle::Phase::Running);
+                    lifecycle::run_ready(&run_id, started.elapsed().as_millis());
                     if lifecycle.phase() != lifecycle::Phase::Stopping {
                         app.run();
                     }
                     lifecycle.set(lifecycle::Phase::Stopping);
                 }
                 Err(err) => {
+                    lifecycle::run_setup_failed(&run_id, &err);
                     error!(
                         "Error launching Spool: {err}.\nStopping the service for now. You can restart it again with 'spool service restart'."
                     );
                     service()?.stop()?;
                 }
             }
+            let reason = if interrupted.load(Ordering::Acquire) {
+                "interrupt"
+            } else {
+                "stop_requested"
+            };
+            conclude(&run_id, reason, started);
         }
         cli::Invocation::Help(help) => print!("{help}"),
         cli::Invocation::Service(command) => match command {
@@ -195,10 +214,10 @@ fn run() -> Result<u8> {
         } => return client::checked_action(action, timeout_ms, json),
         cli::Invocation::Read { request, json } => {
             let report = if request.source == spool_shared_types::inspection::Source::Native {
-                let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let cancelled = Arc::new(AtomicBool::new(false));
                 let signal = cancelled.clone();
                 ctrlc::set_handler(move || {
-                    signal.store(true, std::sync::atomic::Ordering::Release);
+                    signal.store(true, Ordering::Release);
                 })
                 .map_err(|error| errors::Error::Generic(error.to_string()))?;
                 inspection::native::collect(request, &cancelled)
@@ -220,6 +239,16 @@ fn run() -> Result<u8> {
         }
     }
     Ok(0)
+}
+
+/// Closes a run with its two exit records.
+///
+/// They are emitted together on purpose: a run left with a stopping intent and
+/// no ending cannot be told apart from one still going, and `run_stopped` is
+/// the last record either way.
+fn conclude(run_id: &lifecycle::RunId, reason: &'static str, started: std::time::Instant) {
+    lifecycle::run_stopping(run_id, reason);
+    lifecycle::run_stopped(run_id, reason, started.elapsed().as_millis());
 }
 
 fn wait_for_accessibility(sender: EventSender, receiver: &Receiver<Event>) -> bool {
