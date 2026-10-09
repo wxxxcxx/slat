@@ -1,4 +1,4 @@
-use std::{any::TypeId, fmt::Display};
+use std::fmt::Display;
 use tracing::debug;
 
 /// A type alias for `std::result::Result` with a custom `Error` type.
@@ -99,14 +99,46 @@ impl Display for Error {
     }
 }
 
-impl<T: std::error::Error + Display + 'static> From<T> for Error {
-    fn from(err: T) -> Self {
-        if TypeId::of::<T>() == TypeId::of::<std::io::Error>() {
-            Error::IO(format!("{err}"))
-        } else if TypeId::of::<T>() == TypeId::of::<notify::Error>() {
-            Error::ConfigurationWatcher(format!("{err}"))
-        } else {
-            Error::Generic(format!("{err}"))
-        }
+impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(err: std::io::Error) -> Self {
+        Error::IO(err.to_string())
+    }
+}
+
+impl From<notify::Error> for Error {
+    fn from(err: notify::Error) -> Self {
+        Error::ConfigurationWatcher(err.to_string())
+    }
+}
+
+impl From<spool_local_ipc::Error> for Error {
+    fn from(err: spool_local_ipc::Error) -> Self {
+        Error::Generic(err.to_string())
+    }
+}
+
+impl From<serde_json::Error> for Error {
+    fn from(err: serde_json::Error) -> Self {
+        Error::Generic(err.to_string())
+    }
+}
+
+impl From<std::num::TryFromIntError> for Error {
+    fn from(err: std::num::TryFromIntError) -> Self {
+        Error::Generic(err.to_string())
+    }
+}
+
+impl From<std::array::TryFromSliceError> for Error {
+    fn from(err: std::array::TryFromSliceError) -> Self {
+        Error::Generic(err.to_string())
+    }
+}
+
+impl<T: Send + Sync + 'static> From<std::sync::mpsc::SendError<T>> for Error {
+    fn from(err: std::sync::mpsc::SendError<T>) -> Self {
+        Error::Generic(err.to_string())
     }
 }
