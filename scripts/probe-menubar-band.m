@@ -25,6 +25,16 @@
  * max(SLS, Cocoa top inset, Notch); `drawn` is that band clamped to [18, 64] by
  * `BarPreferences::for_menu_height`. `split` means the two disagree, which the
  * Bar warns about once — an unexpected `split` is an AC-11 failure.
+ *
+ * The one cross-check that is not a daemon input: the menu-bar window the
+ * WindowServer actually draws on each display (CGWindowList, layer 24). It is
+ * printed beside the Cocoa inset because `visibleFrame` is per-process state,
+ * and a command-line tool without an NSApplication can read a value that
+ * predates a change — on 2026-10-09 this probe reported *no* reservation on an
+ * external display that was drawing a 30pt menu bar, while the daemon in the
+ * same second read the 31pt that menu bar reserves. When the window is taller
+ * than the visibleFrame inset, the probe says so and composes from the window
+ * instead, so an AC-11 reading cannot be recorded against a stale input.
  */
 
 #import <AppKit/AppKit.h>
@@ -52,6 +62,46 @@ static double drawn_band(double band) {
     return band;
 }
 
+/// The height of the menu-bar window the WindowServer draws with its top edge
+/// on `display`, or -1 when this display draws none.
+///
+/// The bar sits at the display's top edge in Quartz coordinates, so a window
+/// whose origin lies inside `CGDisplayBounds` belongs to that display. Both the
+/// window bounds and `CGDisplayBounds` are Quartz, so no coordinate flip is
+/// involved — unlike the AppKit frame, which is measured from the main
+/// display's bottom.
+static double menubar_window_height(CGDirectDisplayID display) {
+    CGRect frame = CGDisplayBounds(display);
+    CFArrayRef list =
+        CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
+    NSArray *windows = CFBridgingRelease(list);
+    double tallest = -1.0;
+    for (NSDictionary *window in windows) {
+        NSNumber *layer = window[(id)kCGWindowLayer];
+        NSString *name = window[(id)kCGWindowName] ?: @"";
+        NSString *owner = window[(id)kCGWindowOwnerName] ?: @"";
+        if (layer.integerValue != 24 || ![name containsString:@"Menubar"] ||
+            ![owner containsString:@"Window Server"]) {
+            continue;
+        }
+        CGRect bounds;
+        if (!CGRectMakeWithDictionaryRepresentation(
+                (CFDictionaryRef)window[(id)kCGWindowBounds], &bounds)) {
+            continue;
+        }
+        if (bounds.origin.x < frame.origin.x - 0.5 ||
+            bounds.origin.x >= frame.origin.x + frame.size.width - 0.5) {
+            continue;
+        }
+        if (bounds.origin.y < frame.origin.y - 0.5 ||
+            bounds.origin.y >= frame.origin.y + frame.size.height - 0.5) {
+            continue;
+        }
+        if (bounds.size.height > tallest) tallest = bounds.size.height;
+    }
+    return tallest;
+}
+
 int main(void) {
     @autoreleasepool {
         void *sky = dlopen(
@@ -68,7 +118,6 @@ int main(void) {
 
         NSScreen *main_screen = [NSScreen mainScreen];
         NSArray<NSScreen *> *screens = [NSScreen screens];
-        printf("active displays: %lu\n", (unsigned long)screens.count);
 
         for (NSScreen *screen in screens) {
             NSNumber *number =
@@ -76,7 +125,7 @@ int main(void) {
             CGDirectDisplayID display_id = number.unsignedIntValue;
             NSRect frame = screen.frame;
             NSRect visible = screen.visibleFrame;
-            double top_inset =
+            double cocoa_top_inset =
                 (frame.origin.y + frame.size.height) -
                 (visible.origin.y + visible.size.height);
             double safe_top = screen.safeAreaInsets.top;
@@ -84,6 +133,18 @@ int main(void) {
             uint32_t sls = 0;
             CGError error = (CGError)-1;
             if (menubar_height) error = menubar_height(display_id, &sls);
+
+            double window_height = menubar_window_height(display_id);
+            // The bar window excludes the separator line below it, so a
+            // reservation is one point taller than the window: 33 bar -> 34
+            // inset on the built-in, 30 -> 31 on the external display.
+            double window_inset = window_height >= 0.0 ? window_height + 1.0 : 0.0;
+            double top_inset =
+                window_inset > cocoa_top_inset ? window_inset : cocoa_top_inset;
+            const char *visible_verdict = "consistent";
+            if (window_height >= 0.0 && cocoa_top_inset < window_height - 0.5) {
+                visible_verdict = "STALE: under-reports the reservation";
+            }
 
             double band = composed_band((double)sls, top_inset, safe_top);
             double drawn = drawn_band(band);
@@ -99,7 +160,14 @@ int main(void) {
             printf("  cocoa visibleFrame = {%.1f, %.1f, %.1f, %.1f}\n",
                    visible.origin.x, visible.origin.y,
                    visible.size.width, visible.size.height);
-            printf("  top_inset  (frame-visible)      = %.1f pt\n", top_inset);
+            printf("  top_inset  (frame-visible)      = %.1f pt (%s)\n",
+                   cocoa_top_inset, visible_verdict);
+            if (window_height >= 0.0) {
+                printf("  menu-bar window (WindowServer)  = %.1f pt\n",
+                       window_height);
+            } else {
+                printf("  menu-bar window (WindowServer)  = none on this display\n");
+            }
             printf("  safe_top   (safeAreaInsets.top) = %.1f pt\n", safe_top);
             if (menubar_height) {
                 printf("  sls        (menubar height)     = %u pt  (CGError=%d)\n",
