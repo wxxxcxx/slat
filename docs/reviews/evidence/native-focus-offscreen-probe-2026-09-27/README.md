@@ -79,7 +79,7 @@ that owns one, preferring a shown Space.
 **A fullscreen Space is never usable by checks 1–2, even by name.** They are not
 merely skipped by the automatic pick: `Admission::window_space` refuses a
 fullscreen Space before it consults visibility
-(`src/commands/admission.rs:665-667`), so a window there cannot answer what those
+(`src/commands/admission.rs:669-671`), so a window there cannot answer what those
 two checks ask, and naming it only produces `NOT COVERED`. Checks 3–4 do accept
 one, because their focus round trips do not go through `window_space`.
 
@@ -183,7 +183,7 @@ not what the window server does with it.
 
   1. the frame commit is suspended by native fullscreen (`systems.rs:1867-1874`);
   2. admission refuses the Space before it looks at visibility
-     (`src/commands/admission.rs:665-667`).
+     (`src/commands/admission.rs:669-671`).
 
   **A FAIL under either is not evidence about the admission predicate.**
 - **AX settability is printed as a third independent obstacle.** On this
@@ -193,7 +193,7 @@ not what the window server does with it.
   does not move is explained without reference to Spool at all.
 - **A fullscreen Space cannot answer this check, and is refused as a target.**
   `Admission::window_space` rejects a fullscreen Space outright
-  (`src/commands/admission.rs:665-667`, `Rejection::FullscreenSpace` → code
+  (`src/commands/admission.rs:669-671`, `Rejection::FullscreenSpace` → code
   `fullscreen_space`) **before it consults visibility**. So a window on one is
   structurally ineligible: a rejection there is not evidence about whether a
   hidden Space is writable. The script therefore stops with `NOT COVERED` at the
@@ -494,7 +494,7 @@ script no longer behaves as described. Line numbers are the pre-fix ones.
 | D11 | `window_space()` | Returned `layout.space_id` verbatim, but that field is **tagged**: a recorded Space is a number, an unrecorded one is an object such as `{"status":"not_recorded"}` (`crates/shared_types/src/state.rs`). The object is non-empty text, so `[ -z "$space" ]` did not catch it and the multi-line blob would be treated as a Space id — every comparison against it silently false. Found while fixing D8/D9 and confirmed against the live CLI. |
 | D12 | `check_1`, floating precondition | **Would have changed the operator's desktop into the opposite of what the check needs.** It told the operator to run `spool window toggle floating --window <id>` unconditionally. `toggle` is a **switch, not a setter** (`crates/shared_types/src/argv.rs:215`, `["toggle", "floating"]`; there is no `floating on/off` form — confirmed against `spool window --help`). The operator's window 86422 is already floating (`state.floating: true`, and it is the only floating window on the machine), so following the instruction would have made it **tiled**, which is exactly the state check 1 must not test. |
 | D13 | `check_1`, `check_2` confound | Neither check surfaced `state.blockers`. Window 86422 has `state.blockers.commit_suspended: true`. While frame commits are suspended, a geometry write is not applied even though admission was granted and the command returned `accepted` — so the check can FAIL for a reason that has nothing to do with the admission predicate, and the record would attribute it to the wrong cause. |
-| D14 | `check_1`, `check_2` admission handling | **The worst class: an unrelated cause read as the conclusion under test.** Both checks treated any `status == "rejected"` as `FAIL`, "so the widened predicate did not admit it". But `check_admitted` discarded the receipt's `code` (`crates/shared_types/src/wire.rs:72-77`). The operator's only floating window lives on Space 16, `kind: fullscreen`, and `Admission::window_space` refuses a fullscreen Space outright (`src/commands/admission.rs:665-667`, `Rejection::FullscreenSpace` → `"fullscreen_space"`) before it ever consults visibility. So the command returns `rejected`/`fullscreen_space`, and the check reported **FAIL: the widened predicate did not admit it** — a statement about the predicate, manufactured from a rejection that had nothing to do with it. The correct reading is `NOT COVERED` with the target named as the problem. |
+| D14 | `check_1`, `check_2` admission handling | **The worst class: an unrelated cause read as the conclusion under test.** Both checks treated any `status == "rejected"` as `FAIL`, "so the widened predicate did not admit it". But `check_admitted` discarded the receipt's `code` (`crates/shared_types/src/wire.rs:72-77`). The operator's only floating window lives on Space 16, `kind: fullscreen`, and `Admission::window_space` refuses a fullscreen Space outright (`src/commands/admission.rs:669-671`, `Rejection::FullscreenSpace` → `"fullscreen_space"`) before it ever consults visibility. So the command returns `rejected`/`fullscreen_space`, and the check reported **FAIL: the widened predicate did not admit it** — a statement about the predicate, manufactured from a rejection that had nothing to do with it. The correct reading is `NOT COVERED` with the target named as the problem. |
 | D15 | `check_3` (mode), selftest WARN | `check_3` called `resolve_target` with no argument, i.e. `hidden` mode, while `check_4` called `resolve_target any`. **The selftest's WARN text claimed both were unaffected by an empty hidden Space** ("Checks 3-4 are unaffected: they accept a shown Space and will pick one of those by default"). That was false for `check_3`: on this desktop `hidden_space_candidates` yields only Space 3, which owns no tracked window (`space inspect 3` → `windows: []`), so `check_3` ended at `NOT COVERED` **permanently** — on the very desktop it was written for, and for the check that exercises the `requested_in_space` narrowing this work is about. The mode was simply wrong: nothing in the predicate depends on Space visibility. |
 
 Consequences for a run, and their fixes:
@@ -581,7 +581,7 @@ What *was* verified — read-only, or against a fake CLI, and no desktop change:
     `>>> NOT COVERED: admission rejected this edit for a reason unrelated to the
     predicate under test: the target is on a fullscreen Space ...`. With a
     non-fullscreen Space named (so the up-front guard passes) the code is still
-    read: `rejected:space_not_visible` → `FAIL` with the code printed, and a
+    read: e.g. `rejected:topology_unresolved` → `FAIL` with the code printed, and a
     receipt carrying no code → the raw reply plus `NOT COVERED`.
   - **The fullscreen target guard.** With `SPOOL_TARGET_SPACE=16` the script now
     stops before the command at all: `>>> NOT COVERED: Space id 16 is a

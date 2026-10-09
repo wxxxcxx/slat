@@ -391,3 +391,16 @@ onto another display keeps its membership display until its layout membership
 changes.
 
 _Avoid_: Screen attribution, geometric display
+
+## Colour
+
+A window decoration's colour as four channels — red, green, blue and alpha —
+each normalized to [0, 1]. `util::Color` is the one representation: the border
+and dim parameters, the inactive-dim settings and the Bar's preferences all
+speak it, and a configured hex string becomes one through `Color::parse_hex`.
+The parse reports failure rather than guessing, so which fallback applies is the
+caller's statement: malformed hex is white on the border path and black for
+inactive dim. An eight-digit hex carries an alpha that the border path does not
+read, because a window border has no transparency.
+
+_Avoid_: colour tuple, RGB triple, (f64, f64, f64)

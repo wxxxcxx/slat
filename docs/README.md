@@ -59,6 +59,7 @@
 
 ## Reviews
 
+- [代码改进轮次 2026-10-09](reviews/improvement-backlog-2026-10-09.md) — 六项改进的实施与入库记录：`pid` 私有偏移、错误体系、准入拒绝码、测试抽离、`util::Color`，加上由此发现的日期矛盾与 `pub(crate)` 过宽；逐项带提交号与验证结果，并更正原追踪清单中与代码不符的四处表述。
 - [同一数据的多种读取路径（代码一致性审查）](reviews/code-read-path-inconsistency-2026-10-06.md) — 18 处「同一事实多条读取路径」：可用视口两份实现、`Display::bounds()` 坐标系混用、`Windows` 四个 frame 访问器、选中 Tab 双写、活动工作区五写入者、配置回退与解析各自重复。全部定位到行号并分级。
 - [全屏往返列宽保留 / Bar 概览隐藏：实现与验收](reviews/fullscreen-width-and-bar-overview-acceptance-2026-10-01.md) — 两项独立修复：列宽随窗口跨全屏往返保留（显式意图压过 config 规则），概览期间隐藏 Bar 以消除假承诺按钮。各有判别测试与真机验收。
 - [焦点激活一次尝试政策：问题分析与处置决定](reviews/focus-policy-2026-09-26.md) — 六条已核实缺陷（含门卫日志缺失、Unconfirmed 永不终结）；处置为修终态分类与抑制作用域，不放宽门卫。
