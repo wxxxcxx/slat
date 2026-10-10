@@ -237,13 +237,15 @@ history, and it is the *unfixed* probe's reading of the same machine.
 
 - A flush-to-flush seam reading at `padding.top = 0`. The identity
   (`window top == band bottom + padding.top`, exactly, on both displays) is
-  measured, so the seam has no overlap; the literal "no gap" wording needs that
-  setting changed, which the user's layout config did not get for this run.
+  measured, so the seam has no overlap. The user chose on 2026-10-09 to accept
+  that rather than change the layout config, so this reading was never taken.
 - The visual judgement itself: the numbers are recorded, not a human's eyes.
 - What SLS returns on a display whose menu bar is auto-hidden rather than absent.
 
 ### Status of ticket 08
 
-The reading the ticket asked for is recorded. Whether the two padding-related
-deviations above satisfy the seam and inspect criteria as written is the user's
-call, so 08 stays `open` until that is answered.
+Closed 2026-10-09. The user accepted the two padding-related readings above —
+checks 2, 3 and 6 as `band + padding` — rather than having the layout config
+changed to padding 0, so the reading stands as recorded here. The precedent for
+the next ticket: read the identity, name the configured padding, and do not
+change the user's desktop to satisfy a criterion's wording.

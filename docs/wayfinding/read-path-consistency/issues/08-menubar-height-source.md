@@ -3,7 +3,7 @@
 Id: 08
 Type: task
 Label: wayfinder:task
-Status: open
+Status: resolved
 Assignee: none
 Parent: [同一数据的多条读取路径](../map.md)
 Blocked by: none
@@ -58,6 +58,22 @@ Blocked by: none
 
 ### 遗留（非阻断；结案前提）
 
-- **AC-11 真机**（结案前提，(a) 必需）：刘海屏 + 外接屏 Bar 下沿与贴顶平铺窗口上沿无缝无重叠（分裂屏除外）；自动隐藏勾选/取消热重载恢复并记录 SLS 读数；`inspect` 与 warn 无意外分裂且条数不随秒增长；**记录 SLS 在非菜单栏拥有屏的返回值**。未记录前票保持 `open`。读数工具与记录表：[`scripts/probe-menubar-band.m`](../../../../scripts/probe-menubar-band.m) + [AC-11 实录](../../../reviews/evidence/menubar-band-ac11-2026-10-08/README.md)。
+- ~~**AC-11 真机**（结案前提，(a) 必需）~~：2026-10-09 已记录，七项判据全过。关键读数：**非菜单栏拥有屏的 SLS 返回 30**（不是 0）；WindowServer 在**两块屏都画菜单栏窗口**（内置 33pt、外接 30pt），预留比窗口高 1pt，合成带 34/31；`drawn == band`、151 秒内 0 条 split warn；缝为 `带底 + padding.top` 且无重叠；自动隐藏开关后布局回到逐帧一致的先前帧。读数工具与记录表：[`scripts/probe-menubar-band.m`](../../../../scripts/probe-menubar-band.m) + [AC-11 实录](../../../reviews/evidence/menubar-band-ac11-2026-10-08/README.md)。
 - AC-3/AC-12 的 Bar 腿为组合覆盖（mock 屏无顶边差），由 AC-8 通道 + 直通测试链式覆盖。
 - `locate_dock` 的带输入随 `top_inset` 变化（(a) 的预期连带，真机留意）。
+
+## Resolution
+
+2026-10-09 真机结案。唯一来源与唯一组合规则（`Display::menubar_height()` 经
+`menu_band_points`）在外接屏 + 内置刘海屏上给出与 Bar 绘制值一致的带（34 / 31），
+非菜单栏拥有屏的 SLS 读数为 30 已记录，(a) 的 Cocoa 顶边差并入得到确认：外接屏
+的可见预留（31）高于其 SLS（30），合成带取前者，与 WindowServer 实际绘制的菜单栏
+窗口（30pt + 1pt 分隔线）一致。
+
+判据 2/3/6 按"带 + padding"接受：用户配置 `padding = 4`，实测缝隙恰为 4pt、
+无重叠（`窗顶 = 带底 + padding.top`，两块屏精确成立）。用户 2026-10-09 选择接受该
+读数而非把 padding 临时置 0 再测，故本票据此结案。
+
+读数同时暴露并修好了 AC-11 探针自身的缺陷：`NSScreen.visibleFrame` 是每进程状态，
+命令行探针读到的外接屏预留是过期值（0），与 daemon 同秒读到的 31 矛盾。探针现增补
+WindowServer 菜单栏窗口核对，`scripts/probe-menubar-band.m`。
