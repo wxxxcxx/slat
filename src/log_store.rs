@@ -13,6 +13,7 @@
 //! surfaced rather than blocking or panicking, because a log that stops the
 //! window manager is worse than a log with holes in it.
 
+use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -334,6 +335,83 @@ pub(crate) fn state_directory() -> io::Result<PathBuf> {
 /// A writer that hands the sink's `MakeWriter` implementation the bytes of each
 /// event, one line at a time.
 ///
+/// The record format the sink stores: `tracing`'s JSON with the schema version as
+/// a first-class field.
+///
+/// `tracing`'s own JSON formatter has no hook for a static field, so a version
+/// cannot ride along inside it — the alternative was splicing one onto the head
+/// of each line, which is a transformation invisible to the reader and easy to
+/// break. Formatting here instead keeps the schema where a reader looks for it,
+/// and reuses `JsonVisitor` for the fields so their encoding is exactly the one
+/// `tracing` produces.
+pub(crate) struct SchemaJson {
+    timer: tracing_subscriber::fmt::time::SystemTime,
+}
+
+impl SchemaJson {
+    pub(crate) fn new() -> Self {
+        Self {
+            timer: tracing_subscriber::fmt::time::SystemTime,
+        }
+    }
+}
+
+impl<S, N> tracing_subscriber::fmt::FormatEvent<S, N> for SchemaJson
+where
+    S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+    N: for<'a> tracing_subscriber::fmt::FormatFields<'a> + 'static,
+{
+    fn format_event(
+        &self,
+        _ctx: &tracing_subscriber::fmt::FmtContext<'_, S, N>,
+        mut writer: tracing_subscriber::fmt::format::Writer<'_>,
+        event: &tracing::Event<'_>,
+    ) -> fmt::Result {
+        use tracing_subscriber::field::VisitOutput as _;
+        use tracing_subscriber::fmt::time::FormatTime as _;
+
+        let meta = event.metadata();
+
+        // The fields are written into their own buffer, because the object that
+        // holds them has to be a value inside this record rather than a sibling
+        // of its keys.
+        let mut fields = String::new();
+        let mut visitor =
+            tracing_subscriber::fmt::format::JsonVisitor::new(&mut fields as &mut dyn fmt::Write);
+        event.record(&mut visitor);
+        visitor.finish()?;
+
+        let mut timestamp = String::new();
+        self.timer
+            .format_time(&mut tracing_subscriber::fmt::format::Writer::new(
+                &mut timestamp,
+            ))?;
+
+        // Hand-written rather than serialized: the record is small, its keys are
+        // fixed, and writing it directly keeps the schema first in the object
+        // where a reader greps for it.
+        write!(
+            writer,
+            "{{\"schema\":{schema},\"timestamp\":\"{timestamp}\",\"level\":\"{level}\",\
+             \"fields\":{fields},\"target\":\"{target}\"",
+            schema = RECORD_SCHEMA,
+            timestamp = timestamp.replace('\\', "\\\\").replace('"', "\\\""),
+            level = meta.level().as_str(),
+            fields = fields,
+            target = meta.target(),
+        )?;
+        if let Some(file) = meta.file() {
+            write!(
+                writer,
+                ",\"filename\":\"{}\",\"line_number\":{}",
+                file.replace('\\', "\\\\").replace('"', "\\\""),
+                meta.line().unwrap_or(0)
+            )?;
+        }
+        writeln!(writer, "}}")
+    }
+}
+
 /// A writer that takes the bytes of one event, then queues the line when the
 /// formatter is done with it.
 ///
@@ -353,12 +431,10 @@ impl LineBuffer {
             sink,
         }
     }
-    /// Ends the current line, stamps the schema, and queues it.
+    /// Ends the current line and queues it.
     ///
-    /// The sink's layer emits `tracing`'s JSON, one object per line. The formatter
-    /// offers no hook for a static field, so the schema is spliced at the head of
-    /// the object: a line that is not an object is left alone, and a reader that
-    /// finds no schema says so instead of guessing.
+    /// The formatter writes the schema itself, so a line arrives complete and
+    /// this adds nothing to it.
     fn commit(&mut self) {
         if self.pending.is_empty() {
             return;
@@ -366,12 +442,7 @@ impl LineBuffer {
         if self.pending.last() != Some(&b'\n') {
             self.pending.push(b'\n');
         }
-        let mut line = std::mem::take(&mut self.pending);
-        if line.first() == Some(&b'{') {
-            let mut stamped = format!("{{\"schema\":{RECORD_SCHEMA},").into_bytes();
-            stamped.extend_from_slice(&line[1..]);
-            line = stamped;
-        }
+        let line = std::mem::take(&mut self.pending);
         self.sink.write_line(line);
     }
 }

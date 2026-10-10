@@ -305,8 +305,10 @@ INFO; reserve sampled detail for TRACE. Logging must not change retry budgets.
    as a separate fallback; integrate reader discovery without masking old logs.
    Test rotation, disk-full, slow storage, shutdown flush, and reader backpressure.
 4. **Structured retrieval:** done. The sink stores a versioned record format —
-   `tracing`'s JSON with a `schema` field spliced at the head, because the
-   formatter offers no hook for a static field — and `spool service logs` takes
+   `tracing`'s JSON with the `schema` version as a first-class field, written by
+   `SchemaJson` rather than spliced onto the head of each line, because the
+   formatter had no hook for a static field and a splice is a transformation the
+   reader cannot see — and `spool service logs` takes
    `--since`, `--until`, `--level`, `--run` and `--json` against it.
 
    `--since`/`--until` accept RFC 3339 with an offset or a date for midnight UTC,
