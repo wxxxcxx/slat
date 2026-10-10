@@ -215,10 +215,26 @@ because the alternative is stalling the AppKit event loop that draws the Bar;
 what it could not do is surfaced when the sink is dropped, on the console layer
 that is independent of it, so a sink that failed still leaves a trace.
 
-**Still outstanding in stage 3:** the reader (`spool service logs`) does not
-discover the sink yet — it still reads the launchd capture paths — and the
-launchd plist still captures stdout and stderr, which now duplicates the sink.
-Stage 4 (structured retrieval) is below.
+**Stage 3, part 2 (the reader).** `spool service logs` reads the sink first and
+the launchd capture second, dropping a path both sources name, so a foreground
+run and a launchd run are read from one place and a shared file is not printed
+twice.
+
+**Measured, not assumed.** The sink holds 669,257 bytes from foreground runs, and
+the launchd capture files hold 0 bytes of daemon stderr and 396 bytes of CLI
+`--help` output — because no daemon has run under launchd on this machine.
+`service install` refuses to replace an existing registration
+(`migration_required`), so the launchd path could not be exercised; that guard is
+what stands between this measurement and the last open question.
+
+**Still outstanding in stage 3:** the launchd plist still captures stdout and
+stderr, and the console layer still writes to stderr, so a daemon that *does* run
+under launchd will have its records in both the sink and the capture file. The
+reader already tolerates that (it lists both, and a path named twice is read
+once), but the duplication is real and unverified. Removing it means either not
+writing the console layer under launchd, or pointing `StandardErrorPath` at the
+sink; both trade against keeping a trace when the sink itself fails, which the
+plan asks for. Stage 4 (structured retrieval) is below.
 
 > The test suite is currently flaky in parallel: `cargo test -p spool`
 > occasionally aborts with a SkyLight ObjC teardown race. See

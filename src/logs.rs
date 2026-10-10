@@ -26,24 +26,48 @@ fn parse_tail(value: &str) -> Result<String, String> {
 }
 
 pub fn run(service: &Service, args: &LogArgs) -> io::Result<()> {
-    let mut paths = service.log_paths()?;
+    // The sink is where the daemon writes, so it comes first: a foreground run
+    // and a launchd run are read from the same place. The launchd capture is
+    // still consulted, because it also holds what the daemon wrote before the
+    // sink existed and anything it printed to stderr outside the log records.
+    let mut paths = crate::log_store::state_directory()
+        .ok()
+        .map(|directory| existing_log_paths(sink_files(&directory)))
+        .transpose()?
+        .unwrap_or_default();
+    paths.extend(existing_log_paths(service.log_paths()?)?);
+    deduplicate(&mut paths);
     if paths.is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "the installed launch agent does not capture stdout or stderr",
-        ));
+        return Err(io::Error::new(io::ErrorKind::NotFound, no_logs_message()));
     }
     if !args.follow {
-        paths = existing_log_paths(paths)?;
+        paths.retain(|path| path.exists());
     }
     if paths.is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "no captured service logs found; foreground launches only log to their terminal",
-        ));
+        return Err(io::Error::new(io::ErrorKind::NotFound, no_logs_message()));
     }
     // exec preserves tail's exit status and signal handling without an orphaned follower.
     Err(tail_command(&paths, args).exec())
+}
+
+/// Every file the sink may hold, oldest rotation first.
+fn sink_files(directory: &std::path::Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for index in (1..crate::log_store::RETAINED_FILES).rev() {
+        files.push(directory.join(format!("spool.{index}.log")));
+    }
+    files.push(directory.join("spool.log"));
+    files
+}
+
+fn no_logs_message() -> &'static str {
+    "no log sink and no captured service output found; the daemon has not run yet, or its log directory is not readable"
+}
+
+/// Keeps the first of each path, so a file the two sources share is read once.
+fn deduplicate(paths: &mut Vec<PathBuf>) {
+    let mut seen = std::collections::HashSet::new();
+    paths.retain(|path| seen.insert(path.clone()));
 }
 
 fn existing_log_paths(paths: Vec<PathBuf>) -> io::Result<Vec<PathBuf>> {
@@ -205,5 +229,61 @@ mod tests {
         assert_eq!(next(), "rotated");
         drop(child);
         reader.join().unwrap();
+    }
+
+    /// The sink's rotations are listed oldest first and the live file last, so a
+    /// reader that tails all of them sees history in order.
+    #[test]
+    fn the_sink_files_are_listed_oldest_first() {
+        let directory = std::path::Path::new("/var/log/spool");
+        let files = super::sink_files(directory);
+        assert_eq!(
+            files
+                .last()
+                .map(|path| path.file_name().unwrap().to_str().unwrap()),
+            Some("spool.log"),
+            "the live file comes last"
+        );
+        assert_eq!(
+            files
+                .first()
+                .map(|path| path.file_name().unwrap().to_str().unwrap()),
+            Some("spool.4.log"),
+            "the oldest rotation comes first"
+        );
+        assert_eq!(files.len(), crate::log_store::RETAINED_FILES);
+    }
+
+    /// A file the two sources both name must be read once: `tail` given the same
+    /// path twice prints its contents twice, which would double every line a
+    /// launchd-captured stderr and the sink both hold.
+    #[test]
+    fn a_path_both_sources_name_is_read_once() {
+        let shared = std::path::PathBuf::from("/var/log/shared.log");
+        let mut paths = vec![
+            shared.clone(),
+            std::path::PathBuf::from("/var/log/other.log"),
+        ];
+        paths.push(shared.clone());
+        super::deduplicate(&mut paths);
+        assert_eq!(
+            paths,
+            vec![
+                shared.clone(),
+                std::path::PathBuf::from("/var/log/other.log")
+            ],
+            "the shared path survives once, in its first position"
+        );
+    }
+
+    /// Neither source is a hard error on its own: what matters is that something
+    /// was found, and the message says both places were looked at.
+    #[test]
+    fn the_message_names_both_places_a_log_could_be() {
+        let message = super::no_logs_message();
+        assert!(
+            message.contains("log sink") && message.contains("captured service output"),
+            "{message}"
+        );
     }
 }
