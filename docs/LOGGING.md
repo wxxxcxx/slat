@@ -198,7 +198,27 @@ a success clears the streak.
   activation that fails to submit keeps its readback and retries within the
   request's own budget, so the streak spans requests.
 
-**Stage 2 is complete.** Stages 3 and 4 below are the remaining plan.
+**Stage 2 is complete.**
+
+**Stage 3, part 1 (the sink itself).** The daemon now writes every record to a
+private per-user sink alongside its console, so a foreground run and a launchd
+run alike can be read from one place: `$XDG_STATE_HOME/spool/log` (default
+`~/.local/state/spool/log`), directory `0700` and files `0600` because the lines
+name processes and window ids. The cap is 10 MiB per file across five files, and
+the total footprint is that by construction rather than by hope — a rotation
+discards the oldest file.
+
+The writer is a thread of its own reached through a bounded queue, and
+`LineBuffer` commits a line when the formatter drops it, which is the only hook
+for "this line is finished". A full queue counts and drops rather than blocking,
+because the alternative is stalling the AppKit event loop that draws the Bar;
+what it could not do is surfaced when the sink is dropped, on the console layer
+that is independent of it, so a sink that failed still leaves a trace.
+
+**Still outstanding in stage 3:** the reader (`spool service logs`) does not
+discover the sink yet — it still reads the launchd capture paths — and the
+launchd plist still captures stdout and stderr, which now duplicates the sink.
+Stage 4 (structured retrieval) is below.
 
 > The test suite is currently flaky in parallel: `cargo test -p spool`
 > occasionally aborts with a SkyLight ObjC teardown race. See

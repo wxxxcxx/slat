@@ -27,6 +27,7 @@ mod errors;
 mod events;
 mod inspection;
 mod lifecycle;
+mod log_store;
 mod logs;
 #[cfg(feature = "lua")]
 mod lua;
@@ -109,7 +110,7 @@ fn run() -> Result<u8> {
         return Ok(0);
     }
     let invocation = cli::parse_from(std::env::args_os()).unwrap_or_else(|error| error.exit());
-    tracing_subscriber::registry()
+    let subscriber = tracing_subscriber::registry()
         .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
         .with(
             fmt::layer()
@@ -120,8 +121,61 @@ fn run() -> Result<u8> {
                 .with_thread_ids(false)
                 .with_writer(std::io::stderr)
                 .compact(),
-        )
-        .init();
+        );
+    // The private sink is a second writer for the same records, so a foreground
+    // run still shows its console and a launchd run still has one place to look.
+    // A sink that cannot be opened is not a reason to stop the daemon: the
+    // console layer above is still in place.
+    let sink = log_store::state_directory().and_then(|directory| {
+        log_store::LogStore::open(directory).map(|store| {
+            let store = std::sync::Arc::new(store);
+            // The error type is named: inside this closure `?` has no context to
+            // infer it from, and `Error` already converts from `io::Error`.
+            let writer: std::io::Result<log_store::LogStoreWriter> = store.spawn_writer();
+            let writer = writer.map_err(crate::errors::Error::from)?;
+            let line_sink = std::sync::Arc::new(writer);
+            Ok::<_, crate::errors::Error>((store, line_sink))
+        })
+    });
+    match sink {
+        Ok(Ok((store, line_sink))) => {
+            subscriber
+                .with(
+                    fmt::layer()
+                        .with_level(true)
+                        .with_line_number(true)
+                        .with_file(true)
+                        .with_target(true)
+                        .with_thread_ids(false)
+                        // A fresh buffer per event, sharing the sink: the
+                        // formatter finishes each event by dropping its writer,
+                        // which is when the line is queued.
+                        .with_writer(move || log_store::LineBuffer::new(line_sink.clone()))
+                        .compact(),
+                )
+                .init();
+            // The sink's counters are readable while the daemon runs, so a queue
+            // that filled or a disk that refused is visible in the log itself.
+            let overflow = store.overflow();
+            tracing::info!(
+                directory = %store.directory().display(),
+                max_file_bytes = log_store::MAX_FILE_BYTES,
+                retained_files = log_store::RETAINED_FILES,
+                retained = store.retained_files().len(),
+                dropped = overflow.dropped,
+                write_errors = overflow.write_errors,
+                "log sink active"
+            );
+        }
+        Ok(Err(error)) => {
+            subscriber.init();
+            warn!(%error, "log sink unavailable; logging to the console only");
+        }
+        Err(error) => {
+            subscriber.init();
+            warn!(%error, "log sink directory unavailable; logging to the console only");
+        }
+    }
 
     let service = || service::Service::try_new(service::ID);
 
