@@ -182,8 +182,23 @@ announces again instead of looking like a continuation.
   so a fail → recover → fail sequence reads as one window in trouble rather than
   unrelated one-offs; one window recovering does not clear another's streak.
 
-**Still outstanding.** Stage 2's native-move and focus chains, then stages 3 and
-4 below.
+**Stage 2, chains 3 and 4 (native moves, focus).** Both follow the same shape
+as the first two: a transition that cannot be started and an activation that
+cannot be submitted each announce their first of a streak and then every tenth,
+so a user repeating a refused chord is the case that does not flood the log, and
+a success clears the streak.
+
+- Native moves: counted per (window, target Space) in `SpaceTransitionFailures`,
+  because a refused transition is retried by the *next command*, so the streak
+  spans requests rather than living inside one. It lives beside
+  `NativeSpaceTransactions` rather than inside it: it is a logging device, and
+  borrowing it must not contend with the transaction borrow the reconciliation
+  loop holds.
+- Focus: counted per window in `ActivationSubmissionFailures`, because an
+  activation that fails to submit keeps its readback and retries within the
+  request's own budget, so the streak spans requests.
+
+**Stage 2 is complete.** Stages 3 and 4 below are the remaining plan.
 
 > The test suite is currently flaky in parallel: `cargo test -p spool`
 > occasionally aborts with a SkyLight ObjC teardown race. See

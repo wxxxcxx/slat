@@ -1038,14 +1038,63 @@ pub(crate) struct ActivationEffects<'w, 's> {
     transactions: Res<'w, super::native_space::NativeSpaceTransactions>,
 }
 
+/// Failed focus activations, per window.
+///
+/// An activation that fails to submit keeps its readback, and the coordinator
+/// retries within the request's own budget, so the record is not per attempt —
+/// but a window whose activation keeps failing across *requests* is the case a
+/// reader most needs, and the one where a line per request helps least. The
+/// count says how long that has been going on.
+#[derive(Default, Resource)]
+pub(crate) struct ActivationSubmissionFailures(HashMap<WinID, u32>);
+
+impl ActivationSubmissionFailures {
+    fn fail(&mut self, window_id: WinID) -> u32 {
+        let streak = self.0.entry(window_id).or_insert(0);
+        *streak = streak.saturating_add(1);
+        *streak
+    }
+
+    fn recover(&mut self, window_id: WinID) {
+        self.0.remove(&window_id);
+    }
+}
+
+/// Announces a failed activation submission, first of a streak and then every
+/// tenth.
+fn announce_activation_failure(
+    run_id: &str,
+    window_id: WinID,
+    attempt: u32,
+    error: &crate::errors::Error,
+) {
+    if attempt != 1 && !attempt.is_multiple_of(10) {
+        return;
+    }
+    warn!(
+        %error,
+        run_id,
+        window_id,
+        attempt,
+        "activation submission failed; only readback remains"
+    );
+}
+
 pub(crate) fn reconcile_activation(
     mut focus: ResMut<FocusCoordinator>,
     mut effects: ActivationEffects,
+    lifecycle: Option<Res<crate::lifecycle::Lifecycle>>,
+    mut activation_failures: ResMut<ActivationSubmissionFailures>,
     time: Res<Time>,
 ) {
     let Some(request) = focus.requested.filter(|request| request.pending()) else {
         return;
     };
+    // The lifecycle is inserted once the app is built; a request during startup
+    // has none, and the record says so rather than borrowing an empty id.
+    let run_id = lifecycle
+        .as_ref()
+        .map_or("unattributed", |lifecycle| lifecycle.run_id().as_str());
     let Some((window, _, parent)) = effects.windows.get_parent_any(request.entity) else {
         focus.observe(FocusSignal::Invalidated {
             entity: request.entity,
@@ -1166,10 +1215,14 @@ pub(crate) fn reconcile_activation(
     } else {
         window.focus_with_raise(psn)
     };
-    if let Err(error) = result {
-        warn!(window_id = request.window_id, %error, "activation submission failed; only readback remains");
-        if let Some(current) = &mut focus.requested {
-            current.submission_failed = true;
+    match result {
+        Ok(()) => activation_failures.recover(request.window_id),
+        Err(error) => {
+            let attempt = activation_failures.fail(request.window_id);
+            announce_activation_failure(run_id, request.window_id, attempt, &error);
+            if let Some(current) = &mut focus.requested {
+                current.submission_failed = true;
+            }
         }
     }
 }
@@ -1231,6 +1284,11 @@ pub(super) fn stray_focus_observer(
 mod tests {
     use super::*;
     use bevy::ecs::world::World;
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+
+    /// One captured record: its stable name, then its fields.
+    type Record = (String, BTreeMap<String, String>);
 
     #[test]
     fn unresolved_observation_preserves_the_activation_request() {
@@ -1533,5 +1591,96 @@ mod tests {
                 "{outcome:?} is a terminal diagnostic record, not an awaited focus"
             );
         }
+    }
+
+    #[derive(Clone, Default)]
+    struct Records(Arc<Mutex<Vec<Record>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Records {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct Fields(BTreeMap<String, String>);
+            impl tracing::field::Visit for Fields {
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    self.0.insert(field.name().to_owned(), format!("{value:?}"));
+                }
+                fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                    self.0.insert(field.name().to_owned(), value.to_owned());
+                }
+            }
+            let mut fields = Fields(BTreeMap::new());
+            event.record(&mut fields);
+            self.0
+                .lock()
+                .unwrap()
+                .push((event.metadata().name().to_owned(), fields.0));
+        }
+    }
+
+    /// A window whose activation keeps failing across requests is the case a
+    /// reader most needs, and the one where a line per request helps least: the
+    /// first announces and every tenth renews it, with the run and window named.
+    #[test]
+    fn a_repeated_activation_failure_announces_first_and_every_tenth() {
+        use tracing_subscriber::prelude::*;
+
+        let mut failures = ActivationSubmissionFailures::default();
+        let error =
+            crate::errors::Error::macos("activation", accessibility_sys::kAXErrorCannotComplete);
+        let records = Records::default();
+        tracing::subscriber::with_default(
+            tracing_subscriber::registry().with(records.clone()),
+            || {
+                for _ in 0..25 {
+                    let attempt = failures.fail(7);
+                    announce_activation_failure("run-under-test", 7, attempt, &error);
+                }
+            },
+        );
+
+        let captured = records.0.lock().unwrap();
+        let attempts = captured
+            .iter()
+            .filter_map(|(_, fields)| fields.get("attempt").cloned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            attempts,
+            ["1".to_string(), "10".to_string(), "20".to_string()],
+            "the first failure announces and every tenth renews it"
+        );
+        for (record, fields) in &*captured {
+            assert_eq!(
+                fields.get("run_id").map(String::as_str),
+                Some("run-under-test"),
+                "{record} names the run it belongs to"
+            );
+            assert_eq!(
+                fields.get("window_id").map(String::as_str),
+                Some("7"),
+                "{record} names the window"
+            );
+        }
+    }
+
+    /// An activation that lands ends the streak, so the next failure announces
+    /// as a first failure rather than a continuation.
+    #[test]
+    fn a_submitted_activation_clears_the_streak() {
+        let mut failures = ActivationSubmissionFailures::default();
+        assert_eq!(failures.fail(7), 1);
+        assert_eq!(failures.fail(7), 2);
+        failures.recover(7);
+        assert_eq!(
+            failures.fail(7),
+            1,
+            "after a submitted activation the next failure is a first failure"
+        );
     }
 }
