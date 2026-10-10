@@ -26,6 +26,16 @@ pub struct RequestReaderGuard {
 }
 
 impl RequestReader {
+    /// The run every record from this reader belongs to.
+    ///
+    /// The reader is a thread of its own: nothing above it supplies a run, and a
+    /// failure that does not name one cannot be grouped with the rest of that
+    /// run's log. It is the same identity the lifecycle records carry, so a
+    /// daemon's IPC failures sit beside its startup and exit summaries.
+    fn run_id(&self) -> &str {
+        self.lifecycle.run_id().as_str()
+    }
+
     /// Creates a reader that dispatches received requests through `events`.
     #[must_use]
     #[cfg(test)]
@@ -66,7 +76,9 @@ impl RequestReader {
                         Err(spool_local_ipc::Error::PeerGone) => break,
                         // A malformed or unauthorized client is isolated to its
                         // connection; it must not stop the daemon listener.
-                        Err(error) => warn!(%error, "reading IPC request"),
+                        Err(error) => {
+                            warn!(%error, run_id = self.run_id(), "reading IPC request");
+                        }
                     }
                 }
             })?;
@@ -138,6 +150,7 @@ impl RequestReader {
                 self.events.clone(),
                 reply,
                 "resource inspection",
+                self.run_id(),
                 move |respond_to| Event::Inspect {
                     request,
                     respond_to,
@@ -150,6 +163,7 @@ impl RequestReader {
                     self.events.clone(),
                     reply,
                     "command admission",
+                    self.run_id(),
                     move |respond_to| Event::CheckedActionRequested {
                         request,
                         respond_to,
@@ -165,18 +179,25 @@ impl RequestReader {
                 );
             }
             Request::Dispatch(action) => {
-                acknowledge(dispatch(&self.events, action), acknowledgement, "action");
+                acknowledge(
+                    dispatch(&self.events, self.run_id(), action),
+                    acknowledgement,
+                    "action",
+                    self.run_id(),
+                );
             }
             Request::WindowSetApply(ops) => {
                 acknowledge(
                     send(
                         &self.events,
+                        self.run_id(),
                         Event::ActionRequested {
                             action: crate::commands::Action::Layout(ops),
                         },
                     ),
                     acknowledgement,
                     "window set apply",
+                    self.run_id(),
                 );
             }
             Request::Query(kind) => {
@@ -184,6 +205,7 @@ impl RequestReader {
                     self.events.clone(),
                     reply,
                     "state query",
+                    self.run_id(),
                     move |respond_to| Event::StateQuery { kind, respond_to },
                 );
             }
@@ -192,6 +214,7 @@ impl RequestReader {
                     self.events.clone(),
                     reply,
                     "window set query",
+                    self.run_id(),
                     |respond_to| Event::WindowSetQuery { respond_to },
                 );
             }
@@ -200,6 +223,7 @@ impl RequestReader {
                     self.events.clone(),
                     reply,
                     "script state request",
+                    self.run_id(),
                     move |respond_to| Event::ScriptState {
                         request,
                         respond_to,
@@ -215,32 +239,37 @@ impl RequestReader {
                     }
                     _ = send(
                         &self.events,
+                        self.run_id(),
                         Event::StateSubscribe {
                             subscriber: Arc::new(subscriber),
                             raw,
                         },
                     );
                 } else {
-                    warn!("subscribe request did not use subscription mode");
+                    warn!(
+                        run_id = self.run_id(),
+                        "subscribe request did not use subscription mode"
+                    );
                 }
             }
         }
     }
 }
 
-fn send(events: &EventSender, event: Event) -> std::result::Result<(), String> {
+fn send(events: &EventSender, run_id: &str, event: Event) -> std::result::Result<(), String> {
     events.send(event).map_err(|error| {
-        error!(%error, "sending IPC event");
+        error!(%error, run_id, "sending IPC event");
         error.to_string()
     })
 }
 
 fn dispatch(
     events: &EventSender,
+    run_id: &str,
     action: crate::commands::Action,
 ) -> std::result::Result<(), String> {
     events.dispatch(action).map_err(|error| {
-        error!(%error, "dispatching IPC action");
+        error!(%error, run_id, "dispatching IPC action");
         error.to_string()
     })
 }
@@ -249,9 +278,10 @@ fn acknowledge(
     result: std::result::Result<(), String>,
     acknowledgement: Option<spool_local_ipc::Acknowledgement>,
     what: &'static str,
+    run_id: &str,
 ) {
     let Some(acknowledgement) = acknowledgement else {
-        warn!("{what} did not use send mode");
+        warn!(run_id, "{what} did not use send mode");
         return;
     };
     let sent = match result {
@@ -259,7 +289,7 @@ fn acknowledge(
         Err(message) => acknowledgement.rejected(message),
     };
     if let Err(error) = sent {
-        warn!(%error, "acknowledging {what}");
+        warn!(%error, run_id, "acknowledging {what}");
     }
 }
 
@@ -269,42 +299,49 @@ fn answer(
     events: EventSender,
     reply: Option<IpcReply>,
     what: &'static str,
+    run_id: &str,
     request: impl FnOnce(Reply) -> Event + Send + 'static,
 ) {
-    answer_then(events, reply, what, request, |_| {});
+    answer_then(events, reply, what, run_id, request, |_| {});
 }
 
 fn answer_then(
     events: EventSender,
     reply: Option<IpcReply>,
     what: &'static str,
+    run_id: &str,
     request: impl FnOnce(Reply) -> Event + Send + 'static,
     after_reply: impl FnOnce(&spool_shared_types::wire::Response) + Send + 'static,
 ) {
     let Some(reply) = reply else {
-        warn!("{what} did not use call mode");
+        warn!(run_id, "{what} did not use call mode");
         return;
     };
 
     let (tx, rx) = async_channel::bounded(1);
     if events
         .send(request(tx))
-        .inspect_err(|error| error!(%error, "sending {what}"))
+        .inspect_err(|error| error!(%error, run_id, "sending {what}"))
         .is_err()
     {
         return;
     }
 
+    // The reply is completed off the listener, so the run travels with the task
+    // rather than staying in this frame.
+    let run_id = run_id.to_owned();
     IoTaskPool::get_or_init(TaskPool::default)
         .spawn(async move {
             match rx.recv().await {
                 Ok(response) => {
                     if let Err(error) = reply.send(&response) {
-                        warn!(%error, "answering {what}");
+                        warn!(%error, run_id = run_id.as_str(), "answering {what}");
                     }
                     after_reply(&response);
                 }
-                Err(error) => error!(%error, "waiting for {what} response"),
+                Err(error) => {
+                    error!(%error, run_id = run_id.as_str(), "waiting for {what} response");
+                }
             }
         })
         .detach();
@@ -312,12 +349,14 @@ fn answer_then(
 
 #[cfg(test)]
 mod tests {
-    use super::{RequestReader, RequestReaderGuard};
+    use super::{RequestReader, RequestReaderGuard, acknowledge, answer_then};
     use crate::events::{Event, EventSender};
     use spool_local_ipc::Client;
     use spool_shared_types::commands::Action;
     use spool_shared_types::state::{StateEvent, StateQueryKind};
     use spool_shared_types::wire::{QueryPayload, Request, Response};
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
     use std::thread;
 
     #[test]
@@ -372,6 +411,91 @@ mod tests {
             Ok(Event::Exit)
         ));
         assert_eq!(lifecycle.phase(), Phase::Stopping);
+    }
+
+    /// One captured record: its stable name, then its fields.
+    type Record = (String, BTreeMap<String, String>);
+
+    /// The reader's own failure records, captured the way a reader of the log
+    /// would see them.
+    #[derive(Clone, Default)]
+    struct Records(Arc<Mutex<Vec<Record>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Records {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct Fields(BTreeMap<String, String>);
+            impl tracing::field::Visit for Fields {
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    self.0.insert(field.name().to_owned(), format!("{value:?}"));
+                }
+                fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                    self.0.insert(field.name().to_owned(), value.to_owned());
+                }
+            }
+            let mut fields = Fields(BTreeMap::new());
+            event.record(&mut fields);
+            self.0
+                .lock()
+                .unwrap()
+                .push((event.metadata().name().to_owned(), fields.0));
+        }
+    }
+
+    /// The two protocol-mismatch records are emitted on the calling thread, so
+    /// the real emitters can be driven directly: a request that never reached
+    /// its handler would otherwise read as a daemon that ignored it, and it has
+    /// to say which run saw it.
+    #[test]
+    fn a_reader_failure_record_names_the_run_it_belongs_to() {
+        use tracing_subscriber::prelude::*;
+
+        let (events, _receiver) = EventSender::new();
+        let reader = RequestReader::new(events);
+        let expected = reader.lifecycle.run_id().clone();
+        let records = Records::default();
+        tracing::subscriber::with_default(
+            tracing_subscriber::registry().with(records.clone()),
+            || {
+                acknowledge(Ok(()), None, "action", reader.run_id());
+                answer_then(
+                    reader.events.clone(),
+                    None,
+                    "state query",
+                    reader.run_id(),
+                    |_| unreachable!("a call-mode request never reaches the world"),
+                    |_| {},
+                );
+            },
+        );
+
+        let captured = records.0.lock().unwrap();
+        let messages = captured
+            .iter()
+            .map(|(_, fields)| fields.get("message").cloned().unwrap_or_default())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            messages,
+            [
+                "action did not use send mode",
+                "state query did not use call mode"
+            ],
+            "both mismatches are still reported"
+        );
+        for (record, fields) in &*captured {
+            assert_eq!(
+                fields.get("run_id").map(String::as_str),
+                Some(expected.as_str()),
+                "{record} must name the run it belongs to"
+            );
+        }
     }
 
     fn service(test: &str) -> String {
