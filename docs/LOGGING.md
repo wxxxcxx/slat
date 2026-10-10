@@ -169,15 +169,21 @@ reader emits — ten of them, including the reply path completed off the listene
 — carries the run, so a request that never reached its handler no longer reads
 as a daemon that ignored it.
 
-**Stage 2, chain 1 (topology).** An unreadable display inventory announces its
-first failure and then rides a counter on every tenth, with `run_id`,
-`generation` and `failures`, so a daemon that cannot see its displays — the case
-a reader most needs the log for — is also the one that does not flood it.
-Recovery clears the counter, so a flapping inventory announces again on its next
-failure instead of looking like a continuation.
+**Stage 2, chains 1 and 2 (topology, frame retries).** Both follow the same
+shape: a failure announces its first of a streak and then rides a counter on
+every tenth, so the case a reader most needs the log for is also the one that
+does not flood it, and recovery clears the counter so a flapping failure
+announces again instead of looking like a continuation.
 
-**Still outstanding.** Stage 2's native-move, frame-retry and focus chains, then
-stages 3 and 4 below.
+- Topology: an unreadable display inventory, with `run_id`, `generation` and
+  `failures`. `is_complete()` still refuses to call a failed read complete.
+- Frame retries: a failed frame write, with `run_id`, `window_id` and `attempt`.
+  The streak is per window and survives the suspension that stops the attempts,
+  so a fail → recover → fail sequence reads as one window in trouble rather than
+  unrelated one-offs; one window recovering does not clear another's streak.
+
+**Still outstanding.** Stage 2's native-move and focus chains, then stages 3 and
+4 below.
 
 > The test suite is currently flaky in parallel: `cargo test -p spool`
 > occasionally aborts with a SkyLight ObjC teardown race. See

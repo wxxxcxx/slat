@@ -5,6 +5,7 @@ use bevy::ecs::hierarchy::{ChildOf, Children};
 use bevy::ecs::lifecycle::RemovedComponents;
 use bevy::ecs::message::{MessageReader, MessageWriter};
 use bevy::ecs::query::{Added, Changed, Has, Or, With, Without};
+use bevy::ecs::resource::Resource;
 use bevy::ecs::system::{
     Commands, Local, NonSend, NonSendMut, Populated, Query, Res, ResMut, Single, SystemParam,
 };
@@ -1730,8 +1731,53 @@ pub(super) struct WindowFrameCommitCtx<'w, 's> {
     sync: ResMut<'w, WindowStateSync>,
     mission_control: Option<Res<'w, MissionControlActive>>,
     initializing: Option<Res<'w, Initializing>>,
+    lifecycle: Option<Res<'w, crate::lifecycle::Lifecycle>>,
+    frame_failures: ResMut<'w, FrameFailureStreaks>,
     time: Res<'w, Time>,
     commands: Commands<'w, 's>,
+}
+
+/// Per-window frame-write failures, counted so a flapping window does not print
+/// a record per attempt.
+///
+/// A failed write suspends the commit, which stops the attempts; this count
+/// exists for the sequence across suspensions, where one window fails, recovers
+/// through reconciliation, and fails again. Without it that sequence reads as
+/// unrelated one-off failures instead of one window in trouble.
+#[derive(Resource, Default)]
+pub(super) struct FrameFailureStreaks(HashMap<Entity, u32>);
+
+impl FrameFailureStreaks {
+    /// Records one failure and returns which failure of the streak it is.
+    fn fail(&mut self, entity: Entity) -> u32 {
+        let streak = self.0.entry(entity).or_insert(0);
+        *streak = streak.saturating_add(1);
+        *streak
+    }
+
+    /// Clears the streak: a write that landed ends it, so the next failure
+    /// announces as a first failure rather than a continuation.
+    fn recover(&mut self, entity: Entity) {
+        self.0.remove(&entity);
+    }
+}
+
+/// Announces a failed frame write, first of a streak and then every tenth.
+///
+/// `attempt` says which failure of this window's current streak it is, so a
+/// reader can tell "it failed once" from "it has failed forty times since the
+/// last success" — the difference between a blip and a window Spool cannot
+/// place.
+fn announce_frame_failure(
+    run_id: &str,
+    window_id: WinID,
+    attempt: u32,
+    error: &crate::errors::Error,
+) {
+    if attempt != 1 && !attempt.is_multiple_of(10) {
+        return;
+    }
+    warn!(%error, run_id, window_id, attempt, "unable to commit window frame");
 }
 
 fn suspend_failed_frame_commit(
@@ -1809,6 +1855,8 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
         mut sync,
         mission_control,
         initializing,
+        lifecycle,
+        mut frame_failures,
         time,
         mut commands,
     } = ctx;
@@ -1820,6 +1868,11 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
     // charged, and a suspension can never be read as a failed realization.
     let postponed =
         mission_control.as_ref().is_some_and(|overview| overview.0) || initializing.is_some();
+    // The lifecycle is inserted once the app is built, so a commit during
+    // startup has none; the record says so rather than borrowing an empty id.
+    let run_id = lifecycle
+        .as_ref()
+        .map_or("unattributed", |lifecycle| lifecycle.run_id().as_str());
     for (
         entity,
         mut window,
@@ -2174,19 +2227,144 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                 } else if let Ok(mut entity_commands) = commands.get_entity(entity) {
                     entity_commands.try_insert(ObservedWindowFrame(frame));
                 }
+                frame_failures.recover(entity);
             }
             Err(error) => {
                 if let Some(started) = diagnostic_started {
                     debug!(target: "spool::focus_diagnostics", window_id = window.id(),
                         write_us = started.elapsed().as_micros(), %error, "frame_commit_failed");
                 }
-                warn!(window_id = window.id(), %error, "unable to commit window frame");
+                let attempt = frame_failures.fail(entity);
+                announce_frame_failure(run_id, window.id(), attempt, &error);
                 if coordinated {
                     sync.finish_frame_attempt(entity, desired.0, false);
                 }
                 suspend_failed_frame_commit(entity, &mut window, desired.0, &error, &mut commands);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod frame_failure_chain_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+
+    /// One captured record: its stable name, then its fields.
+    type Record = (String, BTreeMap<String, String>);
+
+    #[derive(Clone, Default)]
+    struct Records(Arc<Mutex<Vec<Record>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Records {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct Fields(BTreeMap<String, String>);
+            impl tracing::field::Visit for Fields {
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    self.0.insert(field.name().to_owned(), format!("{value:?}"));
+                }
+                fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                    self.0.insert(field.name().to_owned(), value.to_owned());
+                }
+            }
+            let mut fields = Fields(BTreeMap::new());
+            event.record(&mut fields);
+            self.0
+                .lock()
+                .unwrap()
+                .push((event.metadata().name().to_owned(), fields.0));
+        }
+    }
+
+    /// A window whose frame write keeps failing suspends the commit, which
+    /// stops the attempts; the streak exists for the sequence across
+    /// suspensions, so it must count the failures and still announce only the
+    /// first and every tenth — one window in trouble is not a reason to flood
+    /// the log it is being diagnosed from.
+    #[test]
+    fn a_frame_write_failure_streak_announces_first_and_every_tenth() {
+        use tracing_subscriber::prelude::*;
+
+        let mut streaks = FrameFailureStreaks::default();
+        let entity = Entity::from_raw_u32(1).unwrap();
+        let error =
+            crate::errors::Error::macos("frame commit", accessibility_sys::kAXErrorCannotComplete);
+        let records = Records::default();
+        tracing::subscriber::with_default(
+            tracing_subscriber::registry().with(records.clone()),
+            || {
+                for _ in 0..25 {
+                    let attempt = streaks.fail(entity);
+                    announce_frame_failure("run-under-test", 7, attempt, &error);
+                }
+            },
+        );
+
+        let captured = records.0.lock().unwrap();
+        let attempts = captured
+            .iter()
+            .filter_map(|(_, fields)| fields.get("attempt").cloned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            attempts,
+            ["1".to_string(), "10".to_string(), "20".to_string()],
+            "the first failure announces and every tenth renews it"
+        );
+        for (record, fields) in &*captured {
+            assert_eq!(
+                fields.get("run_id").map(String::as_str),
+                Some("run-under-test"),
+                "{record} names the run it belongs to"
+            );
+            assert_eq!(
+                fields.get("window_id").map(String::as_str),
+                Some("7"),
+                "{record} names the window it is about"
+            );
+        }
+    }
+
+    /// A write that landed ends the streak, so the next failure is announced as
+    /// a first failure rather than read as a continuation of the last one.
+    #[test]
+    fn a_write_that_lands_clears_the_streak() {
+        let mut streaks = FrameFailureStreaks::default();
+        let entity = Entity::from_raw_u32(2).unwrap();
+        assert_eq!(streaks.fail(entity), 1);
+        assert_eq!(streaks.fail(entity), 2);
+        streaks.recover(entity);
+        assert_eq!(
+            streaks.fail(entity),
+            1,
+            "after a landed write the next failure is a first failure"
+        );
+    }
+
+    /// Two windows fail independently: one recovering must not clear the
+    /// other's streak, or a window in trouble would look like a blip.
+    #[test]
+    fn one_window_recovering_keeps_the_other_window_streak() {
+        let mut streaks = FrameFailureStreaks::default();
+        let failing = Entity::from_raw_u32(3).unwrap();
+        let recovered = Entity::from_raw_u32(4).unwrap();
+        assert_eq!(streaks.fail(failing), 1);
+        assert_eq!(streaks.fail(recovered), 1);
+        assert_eq!(streaks.fail(failing), 2);
+        streaks.recover(recovered);
+        assert_eq!(
+            streaks.fail(failing),
+            3,
+            "another window landing does not clear this window's streak"
+        );
     }
 }
 
