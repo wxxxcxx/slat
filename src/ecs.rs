@@ -223,6 +223,7 @@ pub fn register_systems(app: &mut bevy::app::App) {
 
     app.init_resource::<reconcile::WindowStateSync>();
     app.init_resource::<systems::FrameFailureStreaks>();
+    app.init_resource::<native_space::SpaceTransitionFailures>();
     app.init_resource::<alignment::RealizationAlignments>();
     app.init_resource::<window_geometry::WindowGeometrySettling>();
     app.init_resource::<topology::NativeTopology>();

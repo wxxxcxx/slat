@@ -578,10 +578,68 @@ struct PendingFollow {
     warp_pointer: bool,
 }
 
+/// Space transitions that failed to start, per (window, target Space).
+///
+/// A transition that cannot be submitted is refused back to the caller, so the
+/// retry comes from the next command — which means a window whose move macOS
+/// keeps refusing produces one record per attempt, from a user pressing the same
+/// chord. The count lets the record say how long that has been going on instead
+/// of repeating itself.
+///
+/// It lives beside the transactions rather than inside them: it is a logging
+/// device, and borrowing it must not contend with the transaction borrow that
+/// the reconciliation loop holds while it works through them.
+#[derive(Default, Resource)]
+pub(crate) struct SpaceTransitionFailures(HashMap<(WinID, WorkspaceId), u32>);
+
+impl SpaceTransitionFailures {
+    /// Opens an attempt at a (window, Space) transition, returning which failure
+    /// of its streak it would be if it fails.
+    ///
+    /// An attempt that succeeds clears the streak, so the count only ever
+    /// describes consecutive refusals.
+    fn begin(&mut self, window_id: WinID, space_id: WorkspaceId) -> u32 {
+        let streak = self.0.entry((window_id, space_id)).or_insert(0);
+        *streak = streak.saturating_add(1);
+        *streak
+    }
+
+    fn end(&mut self, window_id: WinID, space_id: WorkspaceId) {
+        self.0.remove(&(window_id, space_id));
+    }
+}
+
+/// Announces a Space transition that could not be started, first of a streak
+/// and then every tenth.
+///
+/// `attempt` is which failure of this (window, Space) pair's current streak it
+/// is, so "refused once" is distinguishable from "refused forty times".
+fn announce_transition_failure(
+    run_id: &str,
+    window_id: WinID,
+    space_id: WorkspaceId,
+    attempt: u32,
+    error: &crate::errors::Error,
+) {
+    if attempt != 1 && !attempt.is_multiple_of(10) {
+        return;
+    }
+    warn!(
+        %error,
+        run_id,
+        window_id,
+        space_id,
+        attempt,
+        "unable to start the Space transition"
+    );
+}
+
 impl PendingFollow {
     fn submit(
         member: MoveWindowIdentity,
         target_space_id: WorkspaceId,
+        run_id: &str,
+        attempt: u32,
         manager: &WindowManager,
         config: &Config,
         submitted: Duration,
@@ -602,7 +660,13 @@ impl PendingFollow {
                 warp_pointer: false,
             }),
             Err(error) => {
-                warn!(window_id = member.window_id, space_id = target_space_id, %error, "unable to follow moved window to Space");
+                announce_transition_failure(
+                    run_id,
+                    member.window_id,
+                    target_space_id,
+                    attempt,
+                    &error,
+                );
                 None
             }
         }
@@ -782,6 +846,8 @@ fn focus_window_command(
 
 #[derive(SystemParam)]
 pub(crate) struct NativeSpaceCommandCtx<'w, 's> {
+    lifecycle: Option<Res<'w, crate::lifecycle::Lifecycle>>,
+    transition_failures: ResMut<'w, SpaceTransitionFailures>,
     windows: Windows<'w, 's>,
     spaces: Query<'w, 's, &'static LayoutStrip>,
     previous_strips: Query<'w, 's, &'static PreviousTiledStrip>,
@@ -807,6 +873,8 @@ pub(crate) fn execute_native_space_command(
     ctx: NativeSpaceCommandCtx,
 ) -> crate::errors::Result<()> {
     let NativeSpaceCommandCtx {
+        lifecycle,
+        mut transition_failures,
         windows,
         spaces,
         previous_strips,
@@ -818,6 +886,9 @@ pub(crate) fn execute_native_space_command(
         mut topology,
         mut commands,
     } = ctx;
+    let run_id = lifecycle
+        .as_ref()
+        .map_or("unattributed", |lifecycle| lifecycle.run_id().as_str());
     let (action, snapshot) = match &event {
         Event::ActionRequested { action } => (Cow::Borrowed(action), None),
         Event::LayoutSpaceRequested { op, snapshot } => {
@@ -914,11 +985,19 @@ pub(crate) fn execute_native_space_command(
             entity,
             incarnation: window.incarnation(),
         };
-        if let Some(pending) =
-            PendingFollow::submit(member, *space_id, &window_manager, &config, time.elapsed())
-        {
+        let attempt = transition_failures.begin(*window_id, *space_id);
+        if let Some(pending) = PendingFollow::submit(
+            member,
+            *space_id,
+            run_id,
+            attempt,
+            &window_manager,
+            &config,
+            time.elapsed(),
+        ) {
             // Only an accepted selection supersedes every older focus intent,
             // including follows still attached to unconfirmed moves.
+            transition_failures.end(*window_id, *space_id);
             transactions.cancel_pending_follows();
             transactions.follows.push(pending);
         } else {
@@ -1138,9 +1217,17 @@ pub(crate) fn execute_native_space_command(
         });
     if fully_reconciled {
         if let Some(member) = follow {
-            if let Some(pending) =
-                PendingFollow::submit(member, space_id, &window_manager, &config, time.elapsed())
-            {
+            let attempt = transition_failures.begin(member.window_id, space_id);
+            if let Some(pending) = PendingFollow::submit(
+                member,
+                space_id,
+                run_id,
+                attempt,
+                &window_manager,
+                &config,
+                time.elapsed(),
+            ) {
+                transition_failures.end(member.window_id, space_id);
                 transactions.cancel_pending_follows();
                 transactions.follows.push(pending);
             } else {
@@ -1215,6 +1302,8 @@ pub(crate) fn execute_native_space_command(
 
 #[derive(SystemParam)]
 pub(crate) struct NativeSpaceReconciliationCtx<'w, 's> {
+    lifecycle: Option<Res<'w, crate::lifecycle::Lifecycle>>,
+    transition_failures: ResMut<'w, SpaceTransitionFailures>,
     window_manager: Res<'w, WindowManager>,
     windows: Windows<'w, 's>,
     config: Res<'w, Config>,
@@ -1234,6 +1323,8 @@ pub(crate) fn reconcile_native_space_transactions(ctx: NativeSpaceReconciliation
     const MOVE_TIMEOUT: Duration = Duration::from_secs(2);
     const FOLLOW_TIMEOUT: Duration = Duration::from_secs(5);
     let NativeSpaceReconciliationCtx {
+        lifecycle,
+        mut transition_failures,
         window_manager,
         windows,
         config,
@@ -1247,6 +1338,9 @@ pub(crate) fn reconcile_native_space_transactions(ctx: NativeSpaceReconciliation
         time,
         topology,
     } = ctx;
+    let run_id = lifecycle
+        .as_ref()
+        .map_or("unattributed", |lifecycle| lifecycle.run_id().as_str());
     let mut new_follows = Vec::new();
     let mut completed = Vec::new();
     let mut expired = Vec::new();
@@ -1424,16 +1518,20 @@ pub(crate) fn reconcile_native_space_transactions(ctx: NativeSpaceReconciliation
                     follow.submitted = time.elapsed();
                     new_follows.push(follow);
                 }
-            } else if let Some(member) = pending.follow
-                && let Some(follow) = PendingFollow::submit(
+            } else if let Some(member) = pending.follow {
+                let attempt = transition_failures.begin(member.window_id, pending.target_space_id);
+                if let Some(follow) = PendingFollow::submit(
                     member,
                     pending.target_space_id,
+                    run_id,
+                    attempt,
                     &window_manager,
                     &config,
                     time.elapsed(),
-                )
-            {
-                new_follows.push(follow);
+                ) {
+                    transition_failures.end(member.window_id, pending.target_space_id);
+                    new_follows.push(follow);
+                }
             }
             false
         } else if timed_out {
@@ -1779,6 +1877,136 @@ pub(crate) fn reconcile_native_spaces(ctx: NativeSpaceObservationCtx) {
             visible_space_id = visible_id,
             spaces = ?topology,
             "observed Space topology"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+
+    /// One captured record: its stable name, then its fields.
+    type Record = (String, BTreeMap<String, String>);
+
+    #[derive(Clone, Default)]
+    struct Records(Arc<Mutex<Vec<Record>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Records {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct Fields(BTreeMap<String, String>);
+            impl tracing::field::Visit for Fields {
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    self.0.insert(field.name().to_owned(), format!("{value:?}"));
+                }
+                fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                    self.0.insert(field.name().to_owned(), value.to_owned());
+                }
+            }
+            let mut fields = Fields(BTreeMap::new());
+            event.record(&mut fields);
+            self.0
+                .lock()
+                .unwrap()
+                .push((event.metadata().name().to_owned(), fields.0));
+        }
+    }
+
+    /// A transition macOS keeps refusing is retried by the next command, so
+    /// without a count the same chord would print a record per attempt. The first
+    /// announces and every tenth renews it, and the streak ends the moment one
+    /// lands.
+    #[test]
+    fn a_refused_space_transition_announces_first_and_every_tenth() {
+        use tracing_subscriber::prelude::*;
+
+        let mut failures = SpaceTransitionFailures::default();
+        let error = crate::errors::Error::macos(
+            "space transition",
+            accessibility_sys::kAXErrorCannotComplete,
+        );
+        let records = Records::default();
+        tracing::subscriber::with_default(
+            tracing_subscriber::registry().with(records.clone()),
+            || {
+                for _ in 0..25 {
+                    let attempt = failures.begin(7, 99);
+                    announce_transition_failure("run-under-test", 7, 99, attempt, &error);
+                }
+            },
+        );
+
+        let captured = records.0.lock().unwrap();
+        let attempts = captured
+            .iter()
+            .filter_map(|(_, fields)| fields.get("attempt").cloned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            attempts,
+            ["1".to_string(), "10".to_string(), "20".to_string()],
+            "the first refusal announces and every tenth renews it"
+        );
+        for (record, fields) in &*captured {
+            assert_eq!(
+                fields.get("run_id").map(String::as_str),
+                Some("run-under-test"),
+                "{record} names the run it belongs to"
+            );
+            assert_eq!(
+                fields.get("window_id").map(String::as_str),
+                Some("7"),
+                "{record} names the window"
+            );
+            assert_eq!(
+                fields.get("space_id").map(String::as_str),
+                Some("99"),
+                "{record} names the target Space"
+            );
+        }
+    }
+
+    /// One transition landing ends its streak, so the next refusal announces as a
+    /// first refusal rather than a continuation.
+    #[test]
+    fn a_submitted_transition_clears_its_streak() {
+        let mut failures = SpaceTransitionFailures::default();
+        assert_eq!(failures.begin(7, 99), 1);
+        assert_eq!(failures.begin(7, 99), 2);
+        failures.end(7, 99);
+        assert_eq!(
+            failures.begin(7, 99),
+            1,
+            "after a submitted transition the next refusal is a first refusal"
+        );
+    }
+
+    /// The streak is per (window, Space): one pair succeeding must not clear
+    /// another pair's, or a window in trouble would read as a blip.
+    #[test]
+    fn the_streak_is_per_window_and_space() {
+        let mut failures = SpaceTransitionFailures::default();
+        assert_eq!(failures.begin(7, 99), 1);
+        assert_eq!(failures.begin(7, 100), 1);
+        assert_eq!(failures.begin(7, 99), 2);
+        failures.end(7, 100);
+        assert_eq!(
+            failures.begin(7, 99),
+            3,
+            "another Space succeeding does not clear this window's streak"
+        );
+        assert_eq!(
+            failures.begin(8, 99),
+            1,
+            "another window's transition does not share this window's streak"
         );
     }
 }
