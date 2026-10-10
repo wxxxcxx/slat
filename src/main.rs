@@ -184,7 +184,10 @@ fn run() -> Result<u8> {
                 // finishes each event by dropping its writer, which is when the
                 // line is queued.
                 .with_writer(move || log_store::LineBuffer::new(line_sink.clone()))
-                .compact(),
+                // The sink stores records as JSON with a schema version, so a
+                // reader can filter and re-shape them; the console above keeps the
+                // compact human form.
+                .json(),
         )
         .init();
     // The sink's counters are readable while the daemon runs, so a queue that

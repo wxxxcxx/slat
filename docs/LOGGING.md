@@ -304,9 +304,31 @@ INFO; reserve sampled detail for TRACE. Logging must not change retry budgets.
    disk errors without blocking the AppKit event loop. Preserve panic/crash stderr
    as a separate fallback; integrate reader discovery without masking old logs.
    Test rotation, disk-full, slow storage, shutdown flush, and reader backpressure.
-4. **Structured retrieval:** after storage has a versioned record format, add
-   `--since`, `--until`, `--level`, `--json`, and run selection. Define merged order
-   and `--tail` across retained segments. Test restart boundaries and UTC parsing.
+4. **Structured retrieval:** done. The sink stores a versioned record format —
+   `tracing`'s JSON with a `schema` field spliced at the head, because the
+   formatter offers no hook for a static field — and `spool service logs` takes
+   `--since`, `--until`, `--level`, `--run` and `--json` against it.
+
+   `--since`/`--until` accept RFC 3339 with an offset or a date for midnight UTC,
+   because "what happened on Tuesday" is the common question and its answer
+   should not require spelling a time out. `--level` keeps the severe end, which
+   is `<=` and not the `>=` the name suggests: `tracing::Level` orders by
+   verbosity, so ERROR sorts *below* INFO. Records are ordered by timestamp
+   across the retained segments, and `--tail` bounds that merged stream rather
+   than each file, so the last two records overall are the last two.
+
+   A query reads the sink alone. The launchd capture holds what was never a
+   record, and appending it made every bound a lie: `--tail 2` printed two
+   records and then however many lines the capture happened to hold. The
+   unfiltered path still shows both. Following, and a read that asks for nothing
+   in particular, both stay with `/usr/bin/tail`, so the default output is
+   unchanged by the query existing at all.
+
+   Tested: UTC parsing including an offset that must convert rather than be
+   ignored; merged order across segments; `--tail` bounding the merged stream;
+   run selection across a restart; a truncated last line skipped rather than
+   fatal; an unknown schema refused rather than guessed at; and the level
+   filter's inverted ordering.
 
 Never log access tokens, complete IPC payloads, Lua source, window titles, or
 document URLs by default. DEBUG is not permission to expose credentials. Audit

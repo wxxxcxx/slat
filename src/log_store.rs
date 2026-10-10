@@ -31,6 +31,13 @@ pub(crate) const RETAINED_FILES: usize = 5;
 /// The file name of the live file. Rotations keep the stem and add a number.
 const LIVE_FILE: &str = "spool.log";
 
+/// The version of the record format the sink writes.
+///
+/// A reader that meets a version it does not know must refuse rather than guess:
+/// a silently mis-parsed log is worse than no log. The console layer keeps the
+/// compact human form; only the sink carries this.
+pub(crate) const RECORD_SCHEMA: u32 = 1;
+
 /// How many formatted lines may sit between the tracing layer and the writer
 /// thread. The layer never blocks, so this is the bound on what a burst can
 /// delay; past it the surplus is counted and dropped.
@@ -346,7 +353,12 @@ impl LineBuffer {
             sink,
         }
     }
-    /// Ends the current line and queues it.
+    /// Ends the current line, stamps the schema, and queues it.
+    ///
+    /// The sink's layer emits `tracing`'s JSON, one object per line. The formatter
+    /// offers no hook for a static field, so the schema is spliced at the head of
+    /// the object: a line that is not an object is left alone, and a reader that
+    /// finds no schema says so instead of guessing.
     fn commit(&mut self) {
         if self.pending.is_empty() {
             return;
@@ -354,7 +366,12 @@ impl LineBuffer {
         if self.pending.last() != Some(&b'\n') {
             self.pending.push(b'\n');
         }
-        let line = std::mem::take(&mut self.pending);
+        let mut line = std::mem::take(&mut self.pending);
+        if line.first() == Some(&b'{') {
+            let mut stamped = format!("{{\"schema\":{RECORD_SCHEMA},").into_bytes();
+            stamped.extend_from_slice(&line[1..]);
+            line = stamped;
+        }
         self.sink.write_line(line);
     }
 }
