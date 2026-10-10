@@ -97,6 +97,42 @@ fn main() -> std::process::ExitCode {
         }
     }
 }
+/// Whether the daemon's stderr is a terminal, which is the only case a console
+/// layer has an audience.
+fn terminal_on_stderr() -> bool {
+    unsafe { libc::isatty(libc::STDERR_FILENO) == 1 }
+}
+
+/// Opens the sink and its writer thread, naming the path on failure.
+///
+/// The two failures are kept apart because they say different things: an
+/// unresolvable state directory means the environment is missing `HOME`, while
+/// an unopenable directory means a path that exists cannot be written.
+fn open_sink() -> std::result::Result<
+    (
+        std::sync::Arc<log_store::LogStore>,
+        std::sync::Arc<log_store::LogStoreWriter>,
+    ),
+    String,
+> {
+    let directory = log_store::state_directory()
+        .map_err(|error| format!("the log sink directory could not be resolved: {error}"))?;
+    let store = log_store::LogStore::open(&directory).map_err(|error| {
+        format!(
+            "the log sink at {} could not be opened: {error}",
+            directory.display()
+        )
+    })?;
+    let store = std::sync::Arc::new(store);
+    let writer = store.spawn_writer().map_err(|error| {
+        format!(
+            "the log sink writer for {} could not start: {error}",
+            directory.display()
+        )
+    })?;
+    Ok((store, std::sync::Arc::new(writer)))
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "exhaustive command/source branches share one admission or capture boundary"
@@ -110,9 +146,13 @@ fn run() -> Result<u8> {
         return Ok(0);
     }
     let invocation = cli::parse_from(std::env::args_os()).unwrap_or_else(|error| error.exit());
+    // The console layer is for a human watching a foreground run. Under launchd
+    // there is no terminal, and writing to stderr there only produces a file that
+    // duplicates the sink — so the console appears only when there is one.
+    let console = terminal_on_stderr();
     let subscriber = tracing_subscriber::registry()
         .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
-        .with(
+        .with(console.then(|| {
             fmt::layer()
                 .with_level(true)
                 .with_line_number(true)
@@ -120,62 +160,46 @@ fn run() -> Result<u8> {
                 .with_target(true)
                 .with_thread_ids(false)
                 .with_writer(std::io::stderr)
+                .compact()
+        }));
+
+    // The sink is where the records go; a daemon that cannot write it cannot be
+    // diagnosed, and an undiagnosable window manager is worse than a stopped one.
+    // The panic names the path and the system error, so the trace that lands in
+    // the launchd capture says what to fix. launchd's KeepAlive restarts on a
+    // crash, so this is a loud retry rather than an outage.
+    let (store, line_sink) = match open_sink() {
+        Ok(sink) => sink,
+        Err(message) => panic!("{message}"),
+    };
+    subscriber
+        .with(
+            fmt::layer()
+                .with_level(true)
+                .with_line_number(true)
+                .with_file(true)
+                .with_target(true)
+                .with_thread_ids(false)
+                // A fresh buffer per event, sharing the sink: the formatter
+                // finishes each event by dropping its writer, which is when the
+                // line is queued.
+                .with_writer(move || log_store::LineBuffer::new(line_sink.clone()))
                 .compact(),
-        );
-    // The private sink is a second writer for the same records, so a foreground
-    // run still shows its console and a launchd run still has one place to look.
-    // A sink that cannot be opened is not a reason to stop the daemon: the
-    // console layer above is still in place.
-    let sink = log_store::state_directory().and_then(|directory| {
-        log_store::LogStore::open(directory).map(|store| {
-            let store = std::sync::Arc::new(store);
-            // The error type is named: inside this closure `?` has no context to
-            // infer it from, and `Error` already converts from `io::Error`.
-            let writer: std::io::Result<log_store::LogStoreWriter> = store.spawn_writer();
-            let writer = writer.map_err(crate::errors::Error::from)?;
-            let line_sink = std::sync::Arc::new(writer);
-            Ok::<_, crate::errors::Error>((store, line_sink))
-        })
-    });
-    match sink {
-        Ok(Ok((store, line_sink))) => {
-            subscriber
-                .with(
-                    fmt::layer()
-                        .with_level(true)
-                        .with_line_number(true)
-                        .with_file(true)
-                        .with_target(true)
-                        .with_thread_ids(false)
-                        // A fresh buffer per event, sharing the sink: the
-                        // formatter finishes each event by dropping its writer,
-                        // which is when the line is queued.
-                        .with_writer(move || log_store::LineBuffer::new(line_sink.clone()))
-                        .compact(),
-                )
-                .init();
-            // The sink's counters are readable while the daemon runs, so a queue
-            // that filled or a disk that refused is visible in the log itself.
-            let overflow = store.overflow();
-            tracing::info!(
-                directory = %store.directory().display(),
-                max_file_bytes = log_store::MAX_FILE_BYTES,
-                retained_files = log_store::RETAINED_FILES,
-                retained = store.retained_files().len(),
-                dropped = overflow.dropped,
-                write_errors = overflow.write_errors,
-                "log sink active"
-            );
-        }
-        Ok(Err(error)) => {
-            subscriber.init();
-            warn!(%error, "log sink unavailable; logging to the console only");
-        }
-        Err(error) => {
-            subscriber.init();
-            warn!(%error, "log sink directory unavailable; logging to the console only");
-        }
-    }
+        )
+        .init();
+    // The sink's counters are readable while the daemon runs, so a queue that
+    // filled or a disk that refused is visible in the log itself.
+    let overflow = store.overflow();
+    tracing::info!(
+        directory = %store.directory().display(),
+        console,
+        max_file_bytes = log_store::MAX_FILE_BYTES,
+        retained_files = log_store::RETAINED_FILES,
+        retained = store.retained_files().len(),
+        dropped = overflow.dropped,
+        write_errors = overflow.write_errors,
+        "log sink active"
+    );
 
     let service = || service::Service::try_new(service::ID);
 

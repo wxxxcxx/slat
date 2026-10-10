@@ -227,14 +227,26 @@ the launchd capture files hold 0 bytes of daemon stderr and 396 bytes of CLI
 (`migration_required`), so the launchd path could not be exercised; that guard is
 what stands between this measurement and the last open question.
 
-**Still outstanding in stage 3:** the launchd plist still captures stdout and
-stderr, and the console layer still writes to stderr, so a daemon that *does* run
-under launchd will have its records in both the sink and the capture file. The
-reader already tolerates that (it lists both, and a path named twice is read
-once), but the duplication is real and unverified. Removing it means either not
-writing the console layer under launchd, or pointing `StandardErrorPath` at the
-sink; both trade against keeping a trace when the sink itself fails, which the
-plan asks for. Stage 4 (structured retrieval) is below.
+**Stage 3, part 3 (one destination).** The console layer is written only when
+stderr is a terminal, so a foreground run keeps its console — which is what
+"retaining console output" asks for — while a launchd run, which has no terminal,
+writes records to the sink alone instead of duplicating them into the capture
+file. The startup record carries `console`, so which mode a run is in is
+observable rather than inferred.
+
+A sink that cannot be opened stops the daemon with a panic that names the path
+and the system error, because a window manager that cannot write its log cannot
+be diagnosed, and an undiagnosable window manager is worse than a stopped one.
+launchd's `KeepAlive` restarts on a crash, so this is a loud retry rather than an
+outage, and the trace lands in the capture file that the plan asks to keep.
+This replaces the earlier fallback of logging console-only: that created a third
+destination `spool service logs` did not read, so records silently diverged.
+
+Not done: pointing `StandardErrorPath` at the sink was considered and rejected —
+rotation renames the live file, so the capture fd would keep appending to a
+rotated-away inode and lose exactly the crash output it exists to keep.
+
+Stage 4 (structured retrieval) is below.
 
 > The test suite is currently flaky in parallel: `cargo test -p spool`
 > occasionally aborts with a SkyLight ObjC teardown race. See
