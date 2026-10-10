@@ -941,9 +941,13 @@ pub(crate) fn gather_initial_processes(
         #[cfg(feature = "lua")]
         (Some(lua_config), Some(shared)) => {
             shared.replace_inner_from(lua_config);
+            crate::config::record_revision(&shared, "lua setup", false);
             commands.insert_resource(shared);
         }
-        (None, Some(config)) => commands.insert_resource(config),
+        (None, Some(config)) => {
+            crate::config::record_revision(&config, "startup", false);
+            commands.insert_resource(config);
+        }
         _ => {}
     }
 }

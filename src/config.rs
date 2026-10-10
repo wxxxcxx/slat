@@ -4,6 +4,7 @@ use bevy::ecs::resource::Resource;
 use objc2_core_foundation::{CFData, CFString};
 use regex::Regex;
 use serde::{Deserialize, Deserializer, de};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{collections::HashMap, sync::Arc};
 #[cfg(feature = "lua")]
 use std::{
@@ -136,6 +137,12 @@ pub(crate) fn parse_action(argv: &[&str]) -> Result<Action> {
 #[derive(Clone, Debug, Resource)]
 pub struct Config {
     inner: Arc<ArcSwap<InnerConfig>>,
+    /// Generations this handle has published. The handle is shared by design,
+    /// so one counter names what every reader of it observes: 1 for the first
+    /// configuration installed, and one more per swap. Cloning the handle
+    /// clones the counter, so a reload seen through any clone reports the same
+    /// generation.
+    revision: Arc<AtomicU64>,
 }
 
 impl Config {
@@ -145,6 +152,15 @@ impl Config {
     #[cfg(feature = "lua")]
     pub(crate) fn replace_inner_from(&self, other: &Config) {
         self.inner.store(other.inner.load_full());
+        let _ = self.revision.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Which generation of the configuration this handle is publishing.
+    ///
+    /// A log record can name it, so a line written by a reloaded configuration
+    /// is distinguishable from one written by the configuration it replaced.
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Relaxed)
     }
 
     /// Returns a read guard to the inner `InnerConfig` for read-only access.
@@ -621,6 +637,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             inner: Arc::new(ArcSwap::from_pointee(InnerConfig::default())),
+            revision: Arc::new(AtomicU64::new(1)),
         }
     }
 }
@@ -632,6 +649,7 @@ impl TryFrom<&str> for Config {
     fn try_from(input: &str) -> std::result::Result<Self, Self::Error> {
         Ok(Config {
             inner: Arc::new(ArcSwap::from_pointee(serde_json::from_str(input)?)),
+            revision: Arc::new(AtomicU64::new(1)),
         })
     }
 }
@@ -648,6 +666,7 @@ impl From<(MainOptions, Vec<WindowParams>)> for Config {
                     .collect(),
                 ..Default::default()
             })),
+            revision: Arc::new(AtomicU64::new(1)),
         }
     }
 }
@@ -1240,7 +1259,34 @@ pub(crate) fn config_from_lua(lua: &mlua::Lua, value: mlua::Value) -> mlua::Resu
 
     Ok(Config {
         inner: Arc::new(ArcSwap::from_pointee(inner)),
+        revision: Arc::new(AtomicU64::new(1)),
     })
+}
+
+/// Stable names for a configuration generation record.
+///
+/// Configuration that changes without a record is indistinguishable from
+/// configuration that never loaded, so each generation is named. The names live
+/// beside the counter they name, so a reader filters on a constant rather than
+/// on message text.
+pub(crate) mod name {
+    pub(crate) const LOADED: &str = "spool.config.loaded";
+    pub(crate) const RELOADED: &str = "spool.config.reloaded";
+}
+
+/// Records which generation of the configuration this handle is publishing.
+///
+/// `source` says where the generation came from, so a record from the first
+/// install is distinguishable from a later reload without reading the script.
+/// The revision is the handle's own counter, which every clone of that handle
+/// shares, so any reader that observed the swap reports the same generation.
+pub(crate) fn record_revision(config: &Config, source: &str, reloaded: bool) {
+    let revision = config.revision();
+    if reloaded {
+        info!(name: name::RELOADED, revision, source, "config reloaded");
+    } else {
+        info!(name: name::LOADED, revision, source, "config loaded");
+    }
 }
 
 /// Resolves a keybinding chord string like `"ctrl+alt+h"` into a `(keycode, Modifiers)`
@@ -2074,6 +2120,98 @@ mod lua_setup_tests {
             "legacy configuration left untouched"
         );
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_generation_is_counted_once_and_shared_by_every_handle() {
+        let base = config_from_source("return { options = { sliver_width = 9 } }");
+        let shared = base.clone();
+        assert_eq!(
+            base.revision(),
+            1,
+            "a new handle starts at the first generation"
+        );
+        assert_eq!(
+            shared.revision(),
+            1,
+            "a clone shares the counter, so it cannot observe a different generation"
+        );
+        base.replace_inner_from(&config_from_source("return {}"));
+        assert_eq!(shared.revision(), 2);
+        base.replace_inner_from(&config_from_source(
+            "return { options = { sliver_width = 3 } }",
+        ));
+        assert_eq!(shared.revision(), 3);
+        assert_eq!(
+            shared.sliver_width(),
+            3,
+            "the newest generation is the one every reader observes"
+        );
+    }
+
+    #[test]
+    fn a_generation_record_names_its_revision_and_its_source() {
+        use std::collections::BTreeMap;
+        use std::sync::Mutex;
+        use tracing_subscriber::prelude::*;
+
+        /// One captured record: its stable name, then its fields.
+        type Record = (String, BTreeMap<String, String>);
+
+        #[derive(Clone, Default)]
+        struct Records(Arc<Mutex<Vec<Record>>>);
+        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Records {
+            fn on_event(
+                &self,
+                event: &tracing::Event<'_>,
+                _: tracing_subscriber::layer::Context<'_, S>,
+            ) {
+                struct Fields(BTreeMap<String, String>);
+                impl tracing::field::Visit for Fields {
+                    fn record_debug(
+                        &mut self,
+                        field: &tracing::field::Field,
+                        value: &dyn std::fmt::Debug,
+                    ) {
+                        self.0.insert(field.name().to_owned(), format!("{value:?}"));
+                    }
+                    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                        self.0.insert(field.name().to_owned(), value.to_owned());
+                    }
+                }
+                let mut fields = Fields(BTreeMap::new());
+                event.record(&mut fields);
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((event.metadata().name().to_owned(), fields.0));
+            }
+        }
+
+        let config = config_from_source("return { options = { sliver_width = 9 } }");
+        let records = Records::default();
+        tracing::subscriber::with_default(
+            tracing_subscriber::registry().with(records.clone()),
+            || {
+                super::record_revision(&config, "startup", false);
+                config.replace_inner_from(&config_from_source("return {}"));
+                super::record_revision(&config, "lua reload", true);
+            },
+        );
+
+        let captured = records.0.lock().unwrap();
+        assert_eq!(captured.len(), 2, "one record per generation published");
+        let (loaded_name, loaded) = &captured[0];
+        let (reloaded_name, reloaded) = &captured[1];
+        assert_eq!(loaded_name, super::name::LOADED);
+        assert_eq!(reloaded_name, super::name::RELOADED);
+        assert_eq!(loaded.get("revision").map(String::as_str), Some("1"));
+        assert_eq!(loaded.get("source").map(String::as_str), Some("startup"));
+        assert_eq!(reloaded.get("revision").map(String::as_str), Some("2"));
+        assert_eq!(
+            reloaded.get("source").map(String::as_str),
+            Some("lua reload")
+        );
     }
 
     #[test]

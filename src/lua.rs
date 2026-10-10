@@ -230,6 +230,7 @@ pub fn drain_lua_outbox(
                 // effects a configuration reload does.
                 if let (Some(config), Some(built)) = (config.as_mut(), worker.built_config()) {
                     config.replace_inner_from(&built);
+                    crate::config::record_revision(config, "lua reload", true);
                     config.set_changed();
                     apply_config_side_effects(config, &mut displays, &windows, &applications);
                 }
