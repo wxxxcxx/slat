@@ -138,6 +138,13 @@ pub(crate) enum SpaceClaim {
 pub(crate) struct NativeTopology {
     generation: u64,
     inventory: Option<Result<Vec<DisplayObservation>>>,
+    /// Samples in a row where the display inventory could not be read.
+    ///
+    /// The read is retried on every sample, so a broken inventory would print a
+    /// record per sample — a daemon that cannot see its displays is the case a
+    /// reader most needs the log for, and the one where a flood helps least.
+    /// The count rides the record instead.
+    inventory_failures: u32,
     visible: HashMap<u32, Result<WorkspaceId>>,
     fullscreen: HashSet<WorkspaceId>,
     active_display: Option<u32>,
@@ -397,7 +404,7 @@ impl NativeTopology {
     }
 
     pub(crate) fn refresh_for_command(&mut self, manager: &WindowManager) -> bool {
-        self.sample(manager, false);
+        self.sample(manager, false, None);
         self.is_complete()
     }
 
@@ -409,15 +416,25 @@ impl NativeTopology {
         self.fullscreen.contains(&space_id)
     }
 
-    fn sample(&mut self, manager: &WindowManager, explicit_removal: bool) {
+    fn sample(&mut self, manager: &WindowManager, explicit_removal: bool, run_id: Option<&str>) {
         self.generation = self.generation.wrapping_add(1);
         self.explicit_removal = explicit_removal;
         self.visible.clear();
         self.fullscreen.clear();
         self.active_display = manager.active_display_id().ok();
-        self.inventory = Some(manager.observe_displays().inspect_err(|error| {
-            warn!(%error, "native topology inventory unavailable");
-        }));
+        let observed = manager.observe_displays();
+        if let Err(error) = &observed {
+            self.inventory_failures = self.inventory_failures.saturating_add(1);
+            announce_inventory_failure(
+                error,
+                self.generation,
+                self.inventory_failures,
+                run_id.unwrap_or("unattributed"),
+            );
+        } else {
+            self.inventory_failures = 0;
+        }
+        self.inventory = Some(observed);
         if let Some(Ok(displays)) = &self.inventory {
             for entry in displays {
                 self.visible.insert(
@@ -464,13 +481,15 @@ pub(crate) fn invalidates_topology(event: &Event) -> bool {
 pub(crate) fn gather_initial_topology(
     manager: Res<WindowManager>,
     mut topology: ResMut<NativeTopology>,
+    lifecycle: Option<Res<crate::lifecycle::Lifecycle>>,
 ) {
-    topology.sample(&manager, false);
+    topology.sample(&manager, false, run_id(lifecycle.as_deref()));
 }
 
 pub(crate) fn refresh_topology(
     manager: Res<WindowManager>,
     mut topology: ResMut<NativeTopology>,
+    lifecycle: Option<Res<crate::lifecycle::Lifecycle>>,
     mut events: MessageReader<Event>,
     mut recheck: ResMut<ActiveDisplayRecheck>,
     time: Res<Time>,
@@ -496,20 +515,51 @@ pub(crate) fn refresh_topology(
         return;
     }
     *since_audit = Duration::ZERO;
-    topology.sample(&manager, explicit_removal);
+    topology.sample(&manager, explicit_removal, run_id(lifecycle.as_deref()));
+}
+
+/// Announced when the display inventory could not be read at all.
+///
+/// The first failure of a streak announces; the next nine stay silent and the
+/// count rides each announcement, so a reader sees the sequence
+/// 1, 10, 20 … and knows both that it is still broken and how long it has been.
+/// Recovery resets the count, so a flapping inventory announces again on its
+/// next failure rather than looking like a continuation.
+fn announce_inventory_failure(error: &Error, generation: u64, failures: u32, run_id: &str) {
+    if failures != 1 && !failures.is_multiple_of(10) {
+        return;
+    }
+    warn!(
+        %error,
+        run_id,
+        generation,
+        failures,
+        "native topology inventory unavailable"
+    );
+}
+
+/// The run a topology record belongs to, when the lifecycle is reachable.
+///
+/// Command-time samples run outside the app's resource set in tests, and the
+/// lifecycle is only inserted once the app is built, so the absence is real and
+/// not an oversight: the record says so rather than borrowing an empty id.
+fn run_id(lifecycle: Option<&crate::lifecycle::Lifecycle>) -> Option<&str> {
+    lifecycle.map(|lifecycle| lifecycle.run_id().as_str())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tests::MockState;
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
 
     fn membership_fixture(spaces: Vec<WorkspaceId>) -> (NativeTopology, WindowManager, MockState) {
         let mut state = MockState::new();
         state.add_display(1, IRect::new(0, 0, 1000, 800), spaces);
         let manager = WindowManager(Box::new(state.create_window_manager()));
         let mut topology = NativeTopology::default();
-        topology.sample(&manager, false);
+        topology.sample(&manager, false, None);
         (topology, manager, state)
     }
 
@@ -553,15 +603,137 @@ mod tests {
         assert_eq!(recovered.unique_space(20), Some(1));
     }
 
+    /// One captured record: its stable name, then its fields.
+    type Record = (String, BTreeMap<String, String>);
+
+    #[derive(Clone, Default)]
+    struct Records(Arc<Mutex<Vec<Record>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Records {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct Fields(BTreeMap<String, String>);
+            impl tracing::field::Visit for Fields {
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    self.0.insert(field.name().to_owned(), format!("{value:?}"));
+                }
+                fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                    self.0.insert(field.name().to_owned(), value.to_owned());
+                }
+            }
+            let mut fields = Fields(BTreeMap::new());
+            event.record(&mut fields);
+            self.0
+                .lock()
+                .unwrap()
+                .push((event.metadata().name().to_owned(), fields.0));
+        }
+    }
+
+    /// A display inventory that cannot be read is retried on every sample, so
+    /// the first failure announces and the count rides the later ones: a daemon
+    /// that cannot see its displays is exactly where a per-sample flood helps
+    /// least, and the sequence 1, 10, 20 … says both that it is still broken and
+    /// for how long.
+    #[test]
+    fn an_unreadable_inventory_announces_once_and_then_counts_silently() {
+        use tracing_subscriber::prelude::*;
+
+        let (mut topology, manager, state) = membership_fixture(vec![1]);
+        state.set_display_inventory_available(false);
+        let records = Records::default();
+        tracing::subscriber::with_default(
+            tracing_subscriber::registry().with(records.clone()),
+            || {
+                for _ in 0..12 {
+                    topology.sample(&manager, false, Some("run-under-test"));
+                }
+            },
+        );
+
+        let captured = records.0.lock().unwrap();
+        assert_eq!(
+            captured.len(),
+            2,
+            "the first failure announces, the tenth renews it, the rest are silent"
+        );
+        let streaks = captured
+            .iter()
+            .filter_map(|(_, fields)| fields.get("failures").cloned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            streaks,
+            ["1".to_string(), "10".to_string()],
+            "the first failure announces and the tenth renews it"
+        );
+        for (record, fields) in &*captured {
+            assert_eq!(
+                fields.get("run_id").map(String::as_str),
+                Some("run-under-test"),
+                "{record} names the run it belongs to"
+            );
+            assert!(
+                fields.contains_key("generation"),
+                "{record} names the epoch"
+            );
+        }
+        assert!(
+            !topology.is_complete(),
+            "a failed read stays a failed read rather than degrading to complete"
+        );
+    }
+
+    /// Recovery clears the streak, so a flapping inventory announces again on
+    /// its next failure instead of looking like a continuation of the last one.
+    #[test]
+    fn a_recovered_inventory_announces_again_on_the_next_failure() {
+        use tracing_subscriber::prelude::*;
+
+        let (mut topology, manager, state) = membership_fixture(vec![1]);
+        let records = Records::default();
+        tracing::subscriber::with_default(
+            tracing_subscriber::registry().with(records.clone()),
+            || {
+                state.set_display_inventory_available(false);
+                topology.sample(&manager, false, None);
+                state.set_display_inventory_available(true);
+                topology.sample(&manager, false, None);
+                state.set_display_inventory_available(false);
+                topology.sample(&manager, false, None);
+            },
+        );
+
+        let captured = records.0.lock().unwrap();
+        assert_eq!(
+            captured.len(),
+            2,
+            "one per failure streak, not one per failure"
+        );
+        for fields in captured.iter().map(|(_, fields)| fields) {
+            assert_eq!(fields.get("failures").map(String::as_str), Some("1"));
+            assert_eq!(
+                fields.get("run_id").map(String::as_str),
+                Some("unattributed")
+            );
+        }
+    }
+
     #[test]
     fn membership_scan_waits_for_complete_topology() {
         let (mut topology, manager, state) = membership_fixture(vec![1]);
         state.script_present_display_topology_queries(1, [Err(())]);
-        topology.sample(&manager, false);
+        topology.sample(&manager, false, None);
         state.script_workspace_membership_queries(1, [Ok(vec![10]), Err(())]);
         assert!(topology.observe_memberships(&manager).is_err());
         assert_eq!(manager.windows_in_workspace(1).unwrap(), vec![10]);
-        topology.sample(&manager, false);
+        topology.sample(&manager, false, None);
         state.script_workspace_membership_queries(1, [Ok(vec![10])]);
         assert_eq!(
             topology
@@ -622,7 +794,7 @@ mod tests {
     fn space_memberships_reads_one_space_when_the_scan_fails() {
         let (mut topology, manager, state) = membership_fixture(vec![1, 2]);
         state.script_present_display_topology_queries(1, [Err(())]);
-        topology.sample(&manager, false);
+        topology.sample(&manager, false, None);
 
         state.script_workspace_membership_queries(1, [Ok(vec![10])]);
         state.script_workspace_membership_queries(2, [Err(())]);
@@ -646,7 +818,7 @@ mod tests {
         state.add_display(1, IRect::new(0, 0, 1000, 800), vec![]);
         let manager = WindowManager(Box::new(state.create_window_manager()));
         let mut topology = NativeTopology::default();
-        topology.sample(&manager, false);
+        topology.sample(&manager, false, None);
         assert_eq!(topology.visible_space(1), None);
     }
 }
