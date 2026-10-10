@@ -154,23 +154,36 @@ can retain layout identity while no longer being actionable or shown in the Bar.
 
 ## Log information plan
 
-Implemented so far (stage 1, part 1 and part 2): a `run_id` per daemon run and
-five stable lifecycle records that carry it — `spool.run.starting` (version, pid),
-`spool.run.ready` (startup_ms), `spool.run.stopping` / `spool.run.stopped`
-(reason, uptime_ms) and `spool.run.setup_failed`. The run's exit reason names
-what ended it: `interrupt`, `stop_requested`, `accessibility_denied`,
-`setup_failed`. The ready record is the only one that describes the daemon as
-up, and no IPC acknowledgement may borrow a lifecycle name — an accepted request
-is not a daemon lifecycle event. Configuration generations are counted on the
-shared `Config` handle and recorded as `spool.config.loaded` /
-`spool.config.reloaded` with the revision and its source, so a line written
-under a reloaded configuration is distinguishable from one written under the
-configuration it replaced.
+Implemented so far — all of stage 1, and the first chain of stage 2.
 
-Still outstanding in stage 1: failure context on the daemon's error records.
-Stage 2 (failure chains across topology, native moves, frame retries and focus),
-stage 3 (unified bounded storage and rotation) and stage 4 (structured
-retrieval) are unchanged from the plan below.
+**Stage 1.** A `run_id` per daemon run and five stable lifecycle records that
+carry it: `spool.run.starting` (version, pid), `spool.run.ready` (startup_ms),
+`spool.run.stopping` / `spool.run.stopped` (reason, uptime_ms) and
+`spool.run.setup_failed`. The exit reason names what ended the run:
+`interrupt`, `stop_requested`, `accessibility_denied`, `setup_failed`. The ready
+record is the only one that describes the daemon as up, and no IPC
+acknowledgement may borrow a lifecycle name. Configuration generations are
+counted on the shared `Config` handle and recorded as `spool.config.loaded` /
+`spool.config.reloaded` with the revision and its source. Every record the IPC
+reader emits — ten of them, including the reply path completed off the listener
+— carries the run, so a request that never reached its handler no longer reads
+as a daemon that ignored it.
+
+**Stage 2, chain 1 (topology).** An unreadable display inventory announces its
+first failure and then rides a counter on every tenth, with `run_id`,
+`generation` and `failures`, so a daemon that cannot see its displays — the case
+a reader most needs the log for — is also the one that does not flood it.
+Recovery clears the counter, so a flapping inventory announces again on its next
+failure instead of looking like a continuation.
+
+**Still outstanding.** Stage 2's native-move, frame-retry and focus chains, then
+stages 3 and 4 below.
+
+> The test suite is currently flaky in parallel: `cargo test -p spool`
+> occasionally aborts with a SkyLight ObjC teardown race. See
+> [flaky-parallel-suite-abort-2026-10-10](reviews/flaky-parallel-suite-abort-2026-10-10.md).
+> Until it is fixed, judge test results by the serial run
+> (`cargo test -p spool -- --test-threads=1`).
 
 ### Event contract
 
