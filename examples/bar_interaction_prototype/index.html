@@ -1,0 +1,466 @@
+<!doctype html>
+<!--
+  PROTOTYPE — throwaway. Not production code, no tests, no persistence.
+
+  Question (2026-10-10): Bar 现在常驻菜单栏带,把菜单栏盖住,用一次要先折一次。
+  换掉承载面本身,让菜单栏和 Spool 的条带**同时**可用,有哪几种做法?
+  (v1 的"按需 HUD"被否:承载面还是那条带,只是把常驻改成唤出 —— 换汤不换药。)
+
+  v2 的支点:Config::edge_padding() 已经是四边独立的值,Display::
+  checked_viewport() 用它给平铺布局缩出可用区。也就是说 **Spool 自己就能给
+  条带预留地盘**,不需要 macOS 腾地方 —— 像 Linux 的 waybar/polybar 那样。
+  v1 从来没利用过这个能力,它只想着"借" macOS 腾好的菜单栏带。
+
+  Five variants, switchable with ?variant=, ←/→ to cycle. NO variant touches the
+  menu bar except T, which is today's Bar kept as the baseline.
+    T — 今天(对照):整条带盖住菜单栏,空格折叠/展开
+    R — 右侧竖轨:贴右边缘,从菜单栏带下方开始;Spool 把可用区右边内缩
+    B — 底部横条:贴下边缘;Dock 显示时排在 Dock 那条带的上方
+    P — 发丝轨 + 悬停展开:右边缘 12pt 圆点轨,悬停展开成 260pt 抽屉
+    C — 光标胶囊:什么都不常驻,按住 ⌥ 在光标处弹出
+
+  Keys: ←/→ variant · space 折叠/展开 · n 刘海/普通屏 · d Dock 显示 · g 标注
+        Esc 收起抽屉/菜单/胶囊 · C 方案里按住 ⌥(左 Alt)弹出胶囊
+-->
+<meta charset="utf-8">
+<title>PROTOTYPE — Bar 的交互模型</title>
+<style>
+  :root { --ink:#e8e8ea; --dim:#9a9aa2; --panel:#1b1b1f; --line:#33333a; --accent:#0a84ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:24px 24px 90px; background:#101013; color:var(--ink);
+         font:13px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+  h1 { font-size:15px; font-weight:600; margin:0 0 6px; }
+  p.lede { margin:0 0 4px; color:var(--dim); max-width:96ch; }
+  code { font:11px/1.4 ui-monospace, "SF Mono", Menlo, monospace; color:#c8c8d0; }
+  .layout { display:flex; gap:20px; align-items:flex-start; margin-top:20px; flex-wrap:wrap; }
+  .stage { flex:1 1 720px; min-width:520px; background:var(--panel); border:1px solid var(--line);
+           border-radius:12px; padding:14px; }
+  .stage h3 { margin:0 0 10px; font-size:12px; font-weight:600; color:var(--dim);
+              text-transform:uppercase; letter-spacing:.08em; }
+  .fit { display:flex; justify-content:center; }
+  .screen { position:relative; width:1180px; height:740px; border-radius:10px; overflow:hidden;
+            background:linear-gradient(160deg,#2f4a75 0%,#1d2b45 45%,#121722 100%);
+            box-shadow:inset 0 0 0 1px #2a2a31; transform-origin:top center; }
+  .notes { flex:0 0 300px; background:var(--panel); border:1px solid var(--line); border-radius:12px;
+           padding:14px; font-size:12px; }
+  .notes h3 { margin:0 0 10px; font-size:12px; font-weight:600; color:var(--dim);
+              text-transform:uppercase; letter-spacing:.08em; }
+  .notes h4 { margin:12px 0 6px; font-size:11px; font-weight:600; color:var(--dim); }
+  .notes ul { margin:0; padding-left:16px; } .notes li { margin:3px 0; color:#c4c4cc; }
+  .notes .kbd { font:11px ui-monospace, Menlo, monospace; color:#6b6b76; }
+  .switcher { position:fixed; left:50%; bottom:16px; transform:translateX(-50%); z-index:99;
+              display:flex; align-items:center; gap:6px; background:#1d1d22ee; border:1px solid #3a3a44;
+              border-radius:999px; padding:5px 8px; box-shadow:0 6px 24px rgba(0,0,0,.5); }
+  .switcher button { all:unset; cursor:pointer; padding:3px 9px; border-radius:999px; color:#d8d8e0; }
+  .switcher button:hover { background:#2f2f38; }
+  .switcher .label { min-width:210px; text-align:center; font-weight:600; font-size:12px; }
+  .switcher .hint { opacity:.5; font-size:11px; }
+  #err { position:fixed; left:12px; top:12px; z-index:100; background:#7a1420; color:#fff;
+         padding:8px 12px; border-radius:8px; font:12px ui-monospace, Menlo, monospace; display:none; }
+
+  /* ── the mock macOS desktop ─────────────────────────────────────────────── */
+  .wall { position:absolute; inset:0;
+          background:linear-gradient(160deg,#3a5a8c 0%,#22314e 50%,#121722 100%); }
+  .notch { position:absolute; top:0; left:50%; transform:translateX(-50%); width:200px; height:26px;
+           background:#000; border-radius:0 0 6px 6px; z-index:20; }
+  .sysbar { position:absolute; top:0; left:0; right:0; height:26px; z-index:10;
+            display:flex; align-items:center; justify-content:space-between; padding:0 9px;
+            color:rgba(255,255,255,.88); font-size:11px; font-weight:500;
+            background:rgba(20,22,28,.34); -webkit-backdrop-filter:blur(16px) saturate(1.4);
+            backdrop-filter:blur(16px) saturate(1.4); }
+  .sysbar .grp { display:flex; align-items:center; gap:11px; white-space:nowrap; }
+  .sysbar .apple { font-size:13px; }
+  .sysbar svg { display:block; }
+  .statusitem { display:flex; align-items:center; gap:4px; padding:1px 6px; border-radius:5px;
+                background:rgba(255,255,255,.06); cursor:pointer; }
+  .statusitem:hover { background:rgba(255,255,255,.14); }
+
+  /* tiled windows */
+  .win { position:absolute; border-radius:8px; background:#1a1d24; box-shadow:0 8px 22px rgba(0,0,0,.34),
+         inset 0 0 0 1px #34343d; overflow:hidden; }
+  .win.focused { box-shadow:0 8px 26px rgba(0,0,0,.4), inset 0 0 0 1.5px var(--accent); }
+  .win .tbar { height:22px; display:flex; align-items:center; gap:5px; padding:0 9px;
+               background:#20232b; border-bottom:1px solid #2c2f38; font-size:10px; color:#a9a9b4; }
+  .win .dot { width:7px; height:7px; border-radius:50%; }
+  .win .dot.r { background:#ff5f57; } .win .dot.y { background:#febc2e; } .win .dot.g { background:#28c840; }
+  .win .ttl { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .win .body { position:absolute; inset:22px 0 0; display:grid; place-items:center; }
+  .win .body .line { position:absolute; left:12px; right:12px; height:5px; border-radius:3px;
+                     background:rgba(255,255,255,.07); }
+
+  .ico { display:inline-grid; place-items:center; border-radius:5px; color:#fff;
+         font-weight:600; flex:none; box-shadow:inset 0 0 0 1px rgba(255,255,255,.14); }
+
+  /* the current Bar (T): menu material over the band */
+  .glass { position:absolute; left:0; right:0; top:0; height:26px; z-index:11;
+           background:rgba(8,8,10,.62); -webkit-backdrop-filter:blur(18px) saturate(1.4);
+           backdrop-filter:blur(18px) saturate(1.4); }
+  .band { position:absolute; left:0; right:0; top:0; height:26px; z-index:12;
+          display:flex; align-items:center; justify-content:center; gap:6px; }
+  .pill { display:flex; align-items:center; gap:3px; height:20px; padding:0 6px; border-radius:5px;
+          background:rgba(255,255,255,.08); }
+  .pill.on { background:rgba(10,132,255,.32); box-shadow:inset 0 0 0 1px rgba(10,132,255,.55); }
+  .pill .n { font-size:10px; font-weight:600; color:rgba(255,255,255,.9); margin-right:3px; }
+  .tb { display:grid; place-items:center; width:20px; height:20px; color:rgba(255,255,255,.9); }
+  .handle { position:absolute; left:50%; transform:translateX(-50%); width:64px; height:5px;
+            border-radius:0 0 2.5px 2.5px; background:#0b0b0d; z-index:13; cursor:pointer; }
+
+  /* R — right rail */
+  .rail { position:absolute; top:26px; right:0; bottom:0; width:58px; z-index:14;
+          background:rgba(14,16,22,.5); -webkit-backdrop-filter:blur(18px) saturate(1.4);
+          backdrop-filter:blur(18px) saturate(1.4); border-left:1px solid rgba(255,255,255,.09);
+          display:flex; flex-direction:column; align-items:center; padding:6px 0; gap:6px; }
+  .rail .tools { display:flex; gap:4px; padding-bottom:6px; border-bottom:1px solid rgba(255,255,255,.09);
+                 width:44px; justify-content:center; }
+  .rail .space { flex:1; width:100%; display:flex; flex-direction:column; align-items:center;
+                 justify-content:center; gap:4px; cursor:pointer; position:relative; }
+  .rail .space.on { background:rgba(10,132,255,.16); }
+  .rail .space + .space { border-top:1px solid rgba(255,255,255,.06); }
+  .rail .num { position:absolute; top:5px; left:6px; font-size:10px; font-weight:700;
+               color:rgba(255,255,255,.62); }
+  .rail .space.on .num { color:#fff; }
+  .rail .cells { display:grid; grid-template-columns:repeat(2,18px); gap:3px; }
+  .rail .empty { width:26px; height:26px; border-radius:6px; border:1px dashed rgba(255,255,255,.22); }
+  .ico.foc { box-shadow:0 0 0 2px var(--accent); }
+  .ico .badge { position:absolute; }
+
+  /* B — bottom strip */
+  .strip { position:absolute; left:0; right:0; bottom:0; height:44px; z-index:14;
+           background:rgba(14,16,22,.5); -webkit-backdrop-filter:blur(18px) saturate(1.4);
+           backdrop-filter:blur(18px) saturate(1.4); border-top:1px solid rgba(255,255,255,.09);
+           display:flex; align-items:center; justify-content:center; gap:6px; }
+  .strip.below { bottom:auto; }
+  .dock { position:absolute; left:50%; transform:translateX(-50%); bottom:4px; height:38px;
+          border-radius:12px; background:rgba(30,32,40,.66); -webkit-backdrop-filter:blur(18px);
+          backdrop-filter:blur(18px); box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);
+          display:flex; align-items:center; gap:6px; padding:0 8px; z-index:14; }
+  .dock .sep { width:1px; height:24px; background:rgba(255,255,255,.16); }
+
+  /* P — hairline + drawer */
+  .hairwrap { position:absolute; top:26px; right:0; bottom:0; z-index:15; }
+  .hair { position:absolute; top:0; right:0; bottom:0; width:12px;
+          background:rgba(14,16,22,.42); -webkit-backdrop-filter:blur(12px);
+          backdrop-filter:blur(12px); display:flex; flex-direction:column; align-items:center;
+          justify-content:center; gap:5px; cursor:pointer; }
+  .hair .dot { width:7px; height:7px; border-radius:50%; background:rgba(255,255,255,.28); }
+  .hair .dot.on { background:var(--accent); box-shadow:0 0 6px rgba(10,132,255,.9); }
+  .drawer { position:absolute; top:0; right:12px; bottom:0; width:260px;
+            background:rgba(14,16,22,.56); -webkit-backdrop-filter:blur(20px) saturate(1.4);
+            backdrop-filter:blur(20px) saturate(1.4); box-shadow:-14px 0 30px rgba(0,0,0,.34),
+            inset 1px 0 0 rgba(255,255,255,.09);
+            transform:translateX(calc(100% + 12px)); transition:transform .18s cubic-bezier(.2,.7,.3,1);
+            padding:8px; display:flex; flex-direction:column; gap:4px; }
+  .hairwrap.open .drawer { transform:translateX(0); }
+  .drawer .row { display:flex; align-items:center; gap:8px; padding:7px 8px; border-radius:8px;
+                 cursor:pointer; flex:1; }
+  .drawer .row:hover { background:rgba(255,255,255,.07); }
+  .drawer .row.on { background:rgba(10,132,255,.2); }
+  .drawer .row .num { width:16px; font-size:11px; font-weight:700; color:rgba(255,255,255,.7); }
+  .drawer .row .cells { display:flex; gap:3px; }
+  .drawer .row .meta { margin-left:auto; font-size:10px; color:rgba(255,255,255,.42); }
+
+  /* C — cursor capsule */
+  .capsule { position:absolute; z-index:16; display:flex; align-items:center; gap:5px;
+             background:rgba(18,20,26,.72); -webkit-backdrop-filter:blur(18px) saturate(1.4);
+             backdrop-filter:blur(18px) saturate(1.4); border-radius:999px; padding:5px 7px;
+             box-shadow:0 10px 30px rgba(0,0,0,.4), inset 0 0 0 1px rgba(255,255,255,.12); }
+  .capsule .sep { width:1px; height:20px; background:rgba(255,255,255,.14); }
+  .chip { display:flex; align-items:center; gap:4px; padding:3px 7px; border-radius:999px;
+          cursor:pointer; font-size:11px; }
+  .chip:hover { background:rgba(255,255,255,.1); }
+  .chip.on { background:rgba(10,132,255,.3); }
+  .chip .n { font-weight:700; }
+
+  .ann { position:absolute; z-index:30; font:10px ui-monospace, Menlo, monospace; color:#fff;
+         background:rgba(0,0,0,.62); border-radius:4px; padding:2px 5px; pointer-events:none; }
+  .box { position:absolute; z-index:29; pointer-events:none; border:1px dashed currentColor; }
+  .box.red { color:#ff6b6b; } .box.cyan { color:#37d6e8; } .box.yellow { color:#ffd23f; }
+</style>
+
+<h1>PROTOTYPE — Bar 的交互模型(不占菜单栏)</h1>
+<p class="lede">
+  五个方案,左右键切换。<b>没有一个碰菜单栏</b>:除了 T 是今天的样子(对照)。
+  关键区别不是"什么时候出现",而是<b>条带待在哪、以及谁给它让路</b>。
+  v2 的支点:<code>Config::edge_padding()</code> 已经能给平铺布局缩出可用区,
+  所以 Spool 可以<b>自己给条带预留地盘</b>,窗口布局绕开它 —— 像 Linux 的 waybar 那样。
+</p>
+
+<div class="layout">
+  <div class="stage">
+    <h3 id="stageTitle">模拟屏</h3>
+    <div class="fit"><div class="screen" id="screen"></div></div>
+    <p class="lede" style="margin-top:10px" id="stageHint"></p>
+  </div>
+  <div class="notes">
+    <h3 id="notesTitle">要判断的问题</h3>
+    <div id="notesBody"></div>
+  </div>
+</div>
+
+<div class="switcher">
+  <button id="prev">‹</button>
+  <div class="label" id="switchLabel"></div>
+  <button id="next">›</button>
+  <div class="hint">←/→ 切换 · space 折叠 · n 刘海 · d Dock · g 标注 · esc 收起</div>
+</div>
+<div id="err"></div>
+
+<script>
+const SW = 1180, SH = 740, MENU = 26, RAIL_W = 58, STRIP_H = 44, HAIR_W = 12;
+addEventListener('error', e => { const b = document.getElementById('err');
+  b.textContent = 'ERROR: ' + e.message; b.style.display = 'block'; });
+
+const APP = { Ghostty:['#4a4f5a','G'], Safari:['#2f7bf6','S'], 'VS Code':['#2f7fd4','V'],
+              Figma:['#a259ff','F'], Music:['#e33d5a',''], Finder:['#1fa8ff','F'] };
+const SPACES = [
+  { n:1, wins:[{app:'Ghostty',title:'~/spool — cargo test'},{app:'Ghostty',title:'~/spool — tail log'},
+               {app:'Safari',title:'Bevy ECS'}], float:[{app:'Music',title:'Floating Points'}],
+    focus:2, tiles:[[0,1],[2]] },
+  { n:2, wins:[{app:'VS Code',title:'layout.rs'},{app:'Figma',title:'HUD 草稿'}], float:[], focus:-1 },
+  { n:3, wins:[{app:'Finder',title:'Downloads'}], float:[], focus:-1, full:true },
+  { n:4, wins:[], float:[], focus:-1 },
+];
+const S = { v:'T', notched:false, dock:false, guides:true, t:{collapsed:false},
+            r:{sel:1}, b:{sel:1}, p:{open:false, sel:1}, c:{open:false, x:560, y:360} };
+
+const VARIANTS = [
+  { key:'T', name:'今天 · 常驻菜单栏带' },
+  { key:'R', name:'右侧竖轨 · Spool 自己预留' },
+  { key:'B', name:'底部横条 · Dock 感知' },
+  { key:'P', name:'发丝轨 + 悬停展开' },
+  { key:'C', name:'光标胶囊 · 零常驻' },
+];
+
+function ico(app, size, cls, extra) { const a = APP[app] || ['#555','?'];
+  return `<span class="ico ${cls||''}" style="width:${size}px;height:${size}px;background:${a[0]};font-size:${Math.round(size*.5)}px;${extra||''}">${a[1]}</span>`; }
+
+function sysbarHTML() {
+  return `<div class="grp"><span class="apple"></span><b>Finder</b><span>文件</span><span>编辑</span>
+    <span>显示</span><span>前往</span><span>窗口</span><span>帮助</span></div>
+    <div class="grp">
+      ${S.v === 'C' ? '' : `<span class="statusitem" data-act="status">${ico('Ghostty',13)}<span style="font-size:10px">Spaces</span></span>`}
+      <svg width="14" height="11" viewBox="0 0 14 11" fill="none" stroke="rgba(255,255,255,.9)" stroke-width="1.3">
+        <path d="M1 3.6a8 8 0 0 1 12 0"/><path d="M3.4 6.2a4.6 4.6 0 0 1 7.2 0"/><circle cx="7" cy="9" r=".9" fill="rgba(255,255,255,.9)" stroke="none"/></svg>
+      <svg width="20" height="11" viewBox="0 0 20 11"><rect x=".6" y=".6" width="16" height="9.8" rx="2.6" fill="none" stroke="rgba(255,255,255,.8)"/>
+        <rect x="2.2" y="2.2" width="11" height="6.6" rx="1.4" fill="rgba(255,255,255,.85)"/><rect x="17.8" y="3.8" width="1.6" height="3.4" rx=".8" fill="rgba(255,255,255,.6)"/></svg>
+      <svg width="13" height="11" viewBox="0 0 13 11" fill="rgba(255,255,255,.85)"><rect x="0" y="3" width="3" height="5" rx="1"/><rect x="5" y="1" width="3" height="7" rx="1"/><rect x="10" y="0" width="3" height="8" rx="1"/></svg>
+      <span style="font-size:10.5px">周三 14:02</span>
+    </div>`;
+}
+
+function viewport() {
+  if (S.v === 'R') return { x:8, y:MENU + 6, w:SW - 16 - RAIL_W, h:SH - MENU - 14 };
+  if (S.v === 'B') { const d = S.dock ? 38 : 0, b = d + STRIP_H;
+    return { x:8, y:MENU + 6, w:SW - 16, h:SH - MENU - b - 14 }; }
+  if (S.v === 'P') return { x:8, y:MENU + 6, w:SW - 16 - HAIR_W, h:SH - MENU - 14 };
+  return { x:8, y:MENU + 6, w:SW - 16, h:SH - MENU - 14 };
+}
+
+function windowsHTML() {
+  const vp = viewport(), sp = SPACES[0], gap = 12;
+  const colW = (vp.w - gap * 2) / 3, h = vp.h;
+  const rects = [
+    { x:vp.x, y:vp.y, w:colW, h:(h - gap) / 2 }, { x:vp.x, y:vp.y + (h + gap) / 2, w:colW, h:(h - gap) / 2 },
+    { x:vp.x + colW + gap, y:vp.y, w:colW, h:h },
+    { x:vp.x + (colW + gap) * 2, y:vp.y, w:colW, h:h },
+  ];
+  const wins = [sp.wins[0], sp.wins[1], sp.wins[2], sp.float[0]];
+  return wins.map((w, i) => {
+    const r = rects[i], foc = i === sp.focus;
+    return `<div class="win ${foc ? 'focused' : ''}" style="left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px">
+      <div class="tbar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
+        <span class="ttl">${w.title}</span></div>
+      <div class="body">${ico(w.app, 34)}<div class="line" style="top:16px"></div>
+        <div class="line" style="top:28px;right:40%"></div></div></div>`;
+  }).join('');
+}
+
+function spaceCells(sp, size) {
+  if (!sp.wins.length) return `<span class="empty"></span>`;
+  return `<span class="cells">${sp.wins.map((w, i) =>
+    ico(w.app, size, (sp.focus === i ? 'foc' : ''), 'position:relative')).join('')}</span>`;
+}
+
+function railHTML() {
+  const tools = `<div class="tools"><span class="tb">
+    <svg width="14" height="12" viewBox="0 0 14 12" fill="none" stroke="rgba(255,255,255,.9)" stroke-width="1.2">
+      <rect x=".6" y=".6" width="6" height="5" rx="1"/><rect x="7.4" y="6.4" width="6" height="5" rx="1"/></svg></span>
+    <span class="tb">
+    <svg width="13" height="12" viewBox="0 0 13 12" fill="none" stroke="rgba(255,255,255,.9)" stroke-width="1.2">
+      <rect x=".6" y=".6" width="11.8" height="10.8" rx="1.4"/><path d="M.6 8.4h11.8"/></svg></span></div>`;
+  const rows = SPACES.map(sp => `<div class="space ${S.r.sel === sp.n ? 'on' : ''}" data-act="space" data-n="${sp.n}">
+      <span class="num">${sp.n}</span>${spaceCells(sp, 17)}${sp.full ? '<span style="font-size:9px;color:rgba(255,255,255,.4)">全屏</span>' : ''}</div>`).join('');
+  return `<div class="rail">${tools}${rows}</div>`;
+}
+
+function stripHTML() {
+  const below = S.dock ? 'below' : '', bottom = S.dock ? 38 : 0;
+  const groups = SPACES.map(sp => `<span class="pill ${S.b.sel === sp.n ? 'on' : ''}" data-act="space" data-n="${sp.n}">
+      <span class="n">${sp.n}</span>${sp.wins.length ? sp.wins.map((w, i) => ico(w.app, 13, sp.focus === i ? 'foc' : '')).join('') : ''}</span>`).join('');
+  return `<div class="strip ${below}" style="bottom:${bottom}px">
+      <span class="tb"><svg width="13" height="11" viewBox="0 0 14 12" fill="none" stroke="rgba(255,255,255,.9)" stroke-width="1.2"><rect x=".6" y=".6" width="6" height="5" rx="1"/><rect x="7.4" y="6.4" width="6" height="5" rx="1"/></svg></span>
+      <span class="tb"><svg width="13" height="11" viewBox="0 0 13 12" fill="none" stroke="rgba(255,255,255,.9)" stroke-width="1.2"><rect x=".6" y=".6" width="11.8" height="10.8" rx="1.4"/><path d="M.6 8.4h11.8"/></svg></span>
+      <span style="width:1px;height:20px;background:rgba(255,255,255,.14)"></span>${groups}</div>`;
+}
+
+function dockHTML() {
+  if (!S.dock) return '';
+  return `<div class="dock">${['Finder','Safari','Figma','Music','VS Code'].map(a => ico(a, 28)).join('')}
+    <span class="sep"></span>${['Ghostty'].map(a => ico(a, 28)).join('')}</div>`;
+}
+
+function drawerHTML() {
+  return `<div class="hairwrap ${S.p.open ? 'open' : ''}" data-act="hover">
+    <div class="hair">${SPACES.map(sp => `<span class="dot ${S.p.sel === sp.n ? 'on' : ''}"></span>`).join('')}</div>
+    <div class="drawer">${SPACES.map(sp => `<div class="row ${S.p.sel === sp.n ? 'on' : ''}" data-act="space" data-n="${sp.n}">
+        <span class="num">${sp.n}</span>${spaceCells(sp, 15)}
+        <span class="meta">${sp.wins.length ? sp.wins.length + ' 窗' : (sp.full ? '全屏' : '空')}</span></div>`).join('')}</div></div>`;
+}
+
+function capsuleHTML() {
+  if (!S.c.open) return '';
+  const sp = SPACES.find(s => s.n === S.p.sel);
+  const chips = SPACES.map(s => `<span class="chip ${s.n === sp.n ? 'on' : ''}" data-act="space" data-n="${s.n}"><span class="n">${s.n}</span>${s.wins.length ? ico(s.wins[0].app, 12) : ''}</span>`).join('');
+  const wins = sp.wins.concat(sp.float).map(w => `<span class="chip" data-act="win">${ico(w.app, 13)}${w.title}</span>`).join('');
+  return `<div class="capsule" style="left:${S.c.x}px;top:${S.c.y}px">${chips}<span class="sep"></span>${wins}</div>`;
+}
+
+function bandHTML() {
+  if (S.t.collapsed) return `<div class="handle" data-act="toggle" style="top:0"></div>`;
+  const groups = SPACES.map(sp => `<span class="pill ${S.r.sel === sp.n ? 'on' : ''}" data-act="space" data-n="${sp.n}">
+      <span class="n">${sp.n}</span>${sp.wins.length ? sp.wins.map((w, i) => ico(w.app, 12, sp.focus === i ? 'foc' : '')).join('') : ''}</span>`).join('');
+  const gap = S.notched ? 112 : 0;
+  return `<div class="glass"></div>
+    <div class="band" style="gap:${gap}px"><div style="display:flex;align-items:center;gap:6px">
+      <span class="tb"><svg width="13" height="11" viewBox="0 0 14 12" fill="none" stroke="rgba(255,255,255,.9)" stroke-width="1.2"><rect x=".6" y=".6" width="6" height="5" rx="1"/><rect x="7.4" y="6.4" width="6" height="5" rx="1"/></svg></span>
+      <span class="tb"><svg width="13" height="11" viewBox="0 0 13 12" fill="none" stroke="rgba(255,255,255,.9)" stroke-width="1.2"><rect x=".6" y=".6" width="11.8" height="10.8" rx="1.4"/><path d="M.6 8.4h11.8"/></svg></span>
+      ${groups}</div></div>
+    <div class="handle" data-act="toggle" style="top:26px"></div>`;
+}
+
+function annHTML() {
+  if (!S.guides) return '';
+  const A = (cls, x, y, w, h, label) =>
+    `<div class="box ${cls}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"></div>
+     <div class="ann" style="left:${x + 6}px;top:${y + h - 16}px">${label}</div>`;
+  if (S.v === 'T') return A('red', 0, 0, SW, MENU, '菜单栏被盖住 —— 每次用都要先折');
+  if (S.v === 'R') return A('cyan', SW - RAIL_W, MENU, RAIL_W, SH - MENU, 'Spool 自己预留 · 窗口布局绕开');
+  if (S.v === 'B') { const b = (S.dock ? 38 : 0) + STRIP_H;
+    return A('cyan', 0, SH - b, SW, STRIP_H, 'Spool 自己预留 · 窗口布局绕开'); }
+  if (S.v === 'P') return S.p.open
+    ? A('cyan', SW - 12 - 260, MENU, 260, SH - MENU, '展开盖住窗口区,不碰菜单栏')
+    : A('yellow', SW - HAIR_W, MENU, HAIR_W, SH - MENU, '12pt 发丝轨 · 常驻成本几乎为零');
+  if (S.v === 'C') return `<div class="ann" style="left:${SW / 2 - 92}px;top:${SH - 26}px">常驻占地 0 · 按住 ⌥ 在光标处弹出</div>`;
+  return '';
+}
+
+function layersHTML() {
+  if (S.v === 'T') return bandHTML();
+  if (S.v === 'R') return railHTML();
+  if (S.v === 'B') return stripHTML() + dockHTML();
+  if (S.v === 'P') return drawerHTML();
+  return capsuleHTML();
+}
+
+const NOTES = {
+  T: ['菜单栏完全不可用,必须先折 —— 现在的痛点。',
+      '把手悬在屏幕中央,折起来要点一次,展开再点一次。'],
+  R: ['竖轨从菜单栏带<b>下方</b>开始,所以右上角的状态项和菜单栏完全不受影响。',
+      '窗口可用区被内缩了一条宽度 —— 这是 Spool 自己预留的,不是 macOS 给的。',
+      '一行一个 Space,图标可以画满;但要拿一条宽度去换。'],
+  B: ['横排的 Space 阅读模型不变,但位置换到了下边缘。',
+      '按 <span class="kbd">d</span> 显示 Dock:条带排在 Dock 那条带的<b>上方</b>,不去抢 Dock 两侧的空白。',
+      '要拿一条高度去换;Dock 显示时这条高度还要再加一层。'],
+  P: ['常驻只有一条 12pt 的圆点轨 —— 有几个 Space、在哪个,一眼可见,成本几乎为零。',
+      '指针移上它就横向展开成 260pt 抽屉,盖住的是窗口区,不是菜单栏。',
+      '移开就收回。这是把 macOS 的 Dock 自动隐藏反过来用。',
+      '代价:细节只在悬停时有。'],
+  C: ['屏幕上什么都不常驻 —— 菜单栏天然自由。',
+      '按住 <span class="kbd">⌥</span> 在光标处弹出胶囊,松开即散(或点空白处)。',
+      '代价:没有任何常驻信息,可发现性最低。',
+      'PopClip 就是这个交互的 macOS 先例。'],
+};
+
+function primary() {
+  if (S.v === 'T') S.t.collapsed = !S.t.collapsed;
+  else if (S.v === 'P') S.p.open = !S.p.open;
+  else if (S.v === 'C') S.c.open = !S.c.open;
+}
+function esc() { S.p.open = false; S.c.open = false; }
+
+function paint() {
+  const v = VARIANTS.find(v => v.key === S.v);
+  const screen = document.getElementById('screen');
+  screen.innerHTML = `<div class="wall"></div>${windowsHTML()}<div class="sysbar">${sysbarHTML()}</div>`
+    + (S.notched ? '<div class="notch"></div>' : '') + layersHTML() + annHTML();
+  document.getElementById('stageTitle').textContent = `${v.key} · ${v.name}`;
+  document.getElementById('notesTitle').textContent = '要判断的问题';
+  document.getElementById('notesBody').innerHTML = `<ul>${NOTES[v.key].map(t => `<li>${t}</li>`).join('')}</ul>
+    <h4>已知取舍</h4><ul><li>菜单栏在 T 之外的四个方案里都完全可用。</li>
+    <li>R / B 的预留是 Spool 自己做的,不依赖 macOS 让地盘。</li></ul>`;
+  document.getElementById('stageHint').textContent =
+    `当前 Space ${S.p.sel} · 常驻占用:${S.v === 'T' ? '整条菜单栏带' : S.v === 'C' ? '0' : S.v === 'P' ? '12pt 发丝轨' : S.v === 'R' ? RAIL_W + 'pt 竖轨' : STRIP_H + 'pt 横条'}`;
+  document.getElementById('switchLabel').textContent = `${v.key} — ${v.name}`;
+  fit();
+}
+
+function fit() {
+  const el = document.getElementById('screen'), wrap = el.parentElement;
+  const k = Math.min(wrap.clientWidth / SW, 1.15);
+  el.style.transform = `scale(${k})`;
+  el.style.marginBottom = `${-(SH * (1 - k))}px`;
+  el.style.marginRight = `${-(SW * (1 - k))}px`;
+}
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  const act = el.dataset.act;
+  if (act === 'space') { S.p.sel = +el.dataset.n; S.r.sel = +el.dataset.n; S.b.sel = +el.dataset.n; }
+  else if (act === 'toggle') primary();
+  else if (act === 'status') { S.v = 'P'; S.p.open = true; }
+  else if (act === 'win') { /* focused window */ }
+  paint();
+});
+document.addEventListener('mousemove', e => {
+  if (S.v !== 'C') return;
+  const r = document.getElementById('screen').getBoundingClientRect();
+  const k = r.width / SW;
+  S.c.x = Math.max(0, Math.min(SW - 420, (e.clientX - r.left) / k));
+  S.c.y = Math.max(0, Math.min(SH - 60, (e.clientY - r.top) / k - 20));
+  const cap = document.querySelector('.capsule'); if (cap) { cap.style.left = S.c.x + 'px'; cap.style.top = S.c.y + 'px'; }
+});
+document.addEventListener('mouseover', e => {
+  if (S.v !== 'P') return;
+  if (e.target.closest('[data-act="hover"]')) { if (!S.p.open) { S.p.open = true; paint(); } }
+});
+document.addEventListener('mouseout', e => {
+  if (S.v !== 'P' || !S.p.open) return;
+  if (!e.relatedTarget || !e.relatedTarget.closest('[data-act="hover"]')) { S.p.open = false; paint(); }
+});
+addEventListener('keydown', e => {
+  if (e.code === 'AltLeft' && S.v === 'C') { S.c.open = true; paint(); e.preventDefault(); return; }
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+    const i = VARIANTS.findIndex(v => v.key === S.v);
+    S.v = VARIANTS[(i + (e.key === 'ArrowRight' ? 1 : VARIANTS.length - 1)) % VARIANTS.length].key;
+    paint(); e.preventDefault(); return;
+  }
+  if (e.key === ' ') { primary(); paint(); e.preventDefault(); }
+  else if (e.key === 'n') { S.notched = !S.notched; paint(); }
+  else if (e.key === 'd') { S.dock = !S.dock; paint(); }
+  else if (e.key === 'g') { S.guides = !S.guides; paint(); }
+  else if (e.key === 'Escape') { esc(); paint(); }
+  else if (S.v === 'C' && e.key === 'AltRight') { S.c.open = true; paint(); }
+});
+addEventListener('keyup', e => {
+  if ((e.code === 'AltLeft' || e.key === 'AltRight') && S.v === 'C') { S.c.open = false; paint(); }
+});
+document.getElementById('prev').onclick = () => {
+  const i = VARIANTS.findIndex(v => v.key === S.v);
+  S.v = VARIANTS[(i + VARIANTS.length - 1) % VARIANTS.length].key; paint(); };
+document.getElementById('next').onclick = () => {
+  const i = VARIANTS.findIndex(v => v.key === S.v);
+  S.v = VARIANTS[(i + 1) % VARIANTS.length].key; paint(); };
+addEventListener('resize', fit);
+paint();
+</script>
