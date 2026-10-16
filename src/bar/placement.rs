@@ -1,10 +1,13 @@
-//! Where the Bar lives: the menu-bar band, and the handle that outlives it.
+//! Where the Bar lives: a floating panel over the menu bar, and the sliver
+//! that outlives it.
 //!
-//! The Bar used to be a free-floating panel whose width and inset came from
-//! configuration. It now takes over the menu bar exactly, so placement is one
-//! rect plus the notch the content has to work around. The panel window is that
-//! band plus the handle's overhang below it — the one part of the Bar that stays
-//! on screen once the band has slid away.
+//! The Bar is a content-sized pill centred over the menu bar: it never takes
+//! over the menu-bar band, so the menus on either side stay usable. The panel
+//! window is exactly the pill — the window frame never moves, only what is
+//! drawn inside it does, which is what keeps the blur behind the Bar from
+//! being recomputed every frame. Collapsing slides the pill up out of the
+//! screen, leaving a 2pt sliver behind; the pointer gets a taller hit zone
+//! than the eye sees, Dock-autohide style.
 
 use super::layout::{BarSurfaceGeometry, Rect};
 use super::preferences::NotchSide;
@@ -36,32 +39,49 @@ pub fn band_height(
     })
 }
 
-/// The Bar's panel: the full width of its display, the menu-bar height, flush
-/// with the screen top. No inset, no rounding — it *is* the menu bar band.
+/// How much chrome sits on each side of the content: the pill is the content
+/// plus this padding a side, so the centred group the layout computes never
+/// touches the pill's rounded edge.
+pub const PILL_SIDE_PADDING: f64 = 4.0;
+
+/// The collapsed Bar's visible remainder: a sliver of the pill left on screen.
+pub const SLIVER_HEIGHT: f64 = 2.0;
+
+/// The collapsed Bar's hit zone: taller than the sliver the eye sees, so the
+/// pointer can find 2pt without pixel hunting. It reaches down into the menu
+/// bar, which is the Dock-autohide trade-off this panel copies: while the Bar
+/// is collapsed, the menu bar's central strip answers to the Bar first.
+pub const SLIVER_HIT_HEIGHT: f64 = 10.0;
+
+/// The Bar's panel: the content width plus chrome, centred on its display and
+/// flush with the screen top, at the menu-bar height. Clamped into the screen
+/// when the content is wider than the display — the layout squeezes (and the
+/// lanes scroll) rather than the pill leaving the screen.
 #[must_use]
-pub fn panel_rect(screen: Rect, menu_height: f64) -> Rect {
+pub fn panel_rect(screen: Rect, content_width: f64, menu_height: f64) -> Rect {
     let height = menu_height.clamp(1.0, screen.height.max(1.0));
+    let width = (content_width + PILL_SIDE_PADDING * 2.0).clamp(1.0, screen.width.max(1.0));
+    let centred = screen.x + (screen.width - width) / 2.0;
+    let x = centred.clamp(screen.x, (screen.x + screen.width - width).max(screen.x));
     Rect {
-        x: screen.x,
+        x,
         y: screen.y + screen.height - height,
-        width: screen.width.max(1.0),
+        width,
         height,
     }
 }
 
 impl BarSurfaceGeometry {
-    /// The gap the Bar's content must keep clear: the Notch, plus how far the
-    /// Bar Handle reaches past it on each side.
+    /// The gap the Bar's content must keep clear: the Notch, plus a margin on
+    /// each side.
     ///
-    /// The collapsed Bar is a collar around the Notch, and that collar is drawn
-    /// in the band — so a Space lane hugging the physical Notch would sit under
-    /// it, with its label and icons showing through the collar's ears and its
-    /// clicks going to the handle instead of the Space. The lanes hug this gap
-    /// instead, and the content is clipped to it.
+    /// The notch is a hole in the hardware, so a Space lane hugging it would
+    /// draw icons on pixels that do not exist. The lanes hug this gap instead,
+    /// and the content is clipped to it.
     #[must_use]
-    pub fn keep_out(&self, handle_height: f64) -> Option<Rect> {
+    pub fn keep_out(&self, margin: f64) -> Option<Rect> {
         let notch = self.notch?;
-        let margin = handle_height.clamp(0.0, self.width / 2.0);
+        let margin = margin.clamp(0.0, self.width / 2.0);
         let left = (notch.x - margin).max(0.0);
         let right = (notch.x + notch.width + margin).min(self.width);
         Some(Rect {
@@ -91,72 +111,6 @@ pub fn surface(panel: Rect, gap: Option<Rect>, bias: NotchSide) -> BarSurfaceGeo
     }
 }
 
-/// The Bar Handle's own geometry, resolved from the user's preferences.
-///
-/// One description, because the handle *is* its height: on a notched display the
-/// same number is how far the collar reaches past the notch on every side, and
-/// on any display it is what the panel window hangs below the band by.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HandleMetrics {
-    /// How wide the handle is on a display without a notch. A notched display
-    /// gets a collar the width of the notch plus [`HandleMetrics::height`] a
-    /// side instead, because the middle of the menu-bar band there is the camera
-    /// housing: a tab centred inside it would be on pixels that do not exist.
-    pub width: f64,
-    /// How far the handle hangs below the Bar's bottom edge.
-    pub height: f64,
-    /// The handle's bottom corners. Its top edge never rounds: it is glued to
-    /// the Bar above it.
-    pub radius: f64,
-}
-
-impl HandleMetrics {
-    /// The shape the Bar ships with: the width a plain display gets, and the
-    /// height and corner the user's preferences default to.
-    pub const DEFAULT: Self = Self {
-        width: 64.0,
-        height: 5.0,
-        radius: 2.5,
-    };
-    /// The narrowest and widest handle a preference may ask for, and the
-    /// matching bounds for its corners: below 4pt it is a hairline the pointer
-    /// cannot reliably hit, above 24pt it is thicker than most menu bars, and a
-    /// corner radius past the handle's own height has nothing left to round.
-    pub const HEIGHT_RANGE: (f64, f64) = (4.0, 24.0);
-    /// How much the handle grows under the pointer, as a fraction of its own
-    /// size: an eighth wider, a third taller. Proportional, so a handle the user
-    /// makes slimmer or taller keeps the feel the default was tuned for.
-    ///
-    /// The width half only applies to the plain tab, whose width *is* its own
-    /// size. A collar's width is mostly the Notch, so scaling it would slide the
-    /// ears sideways over the neighbouring Spaces; it thickens by the height's
-    /// share instead, which always fits inside the gap the lanes keep clear.
-    pub const HOVER_GROWTH: (f64, f64) = (0.125, 0.30);
-
-    /// Resolves a preference into geometry, clamping everything the renderer
-    /// cannot draw sensibly. Finite values are already guaranteed by
-    /// [`super::preferences::BarPreferences::validate`].
-    #[must_use]
-    pub fn resolve(height: f64, radius: f64) -> Self {
-        let height = height.clamp(Self::HEIGHT_RANGE.0, Self::HEIGHT_RANGE.1);
-        Self {
-            width: Self::DEFAULT.width,
-            height,
-            radius: radius.clamp(0.0, height),
-        }
-    }
-
-    /// The extra width and height the pointer reveals. Split evenly about the
-    /// handle's centre so it never shifts sideways.
-    #[must_use]
-    pub fn hover_growth(self) -> (f64, f64) {
-        (
-            self.width * Self::HOVER_GROWTH.0,
-            self.height * Self::HOVER_GROWTH.1,
-        )
-    }
-}
-
 /// The menu-bar band at `progress` (1 = expanded), in panel-local coordinates.
 ///
 /// Collapsing slides the band up out of the screen by its own height, so the
@@ -173,97 +127,33 @@ pub fn band_rect(panel: (f64, f64), progress: f64) -> Rect {
     }
 }
 
-/// The collapsed Bar, in panel-local coordinates: the same space as
-/// [`BarSurfaceGeometry::notch`], with the origin at the panel's top-left corner and
-/// `y` growing downwards, because a `BarView` is flipped.
-///
-/// A display with a notch gets a collar hugging it — the notch plus the handle's
-/// height on each side and below it — which does not move: the notch is a hole in
-/// the hardware, so the Bar has to stay around it while the band leaves through
-/// the screen's top edge. A display without one gets a small tab that rides up
-/// with the band and comes to rest flush with the screen top.
+/// The collapsed Bar's visible remainder, in panel-local coordinates: the
+/// pill's full width, [`SLIVER_HEIGHT`] tall, glued to the panel top — the
+/// screen's top edge. It does not move: the pill slides up out of the screen
+/// behind it, the way the old band left through the screen edge, and the sliver
+/// is the one chrome the collapse path keeps drawing once the pill is gone.
 #[must_use]
-pub fn handle_rect(
-    panel: (f64, f64),
-    notch: Option<Rect>,
-    progress: f64,
-    handle: HandleMetrics,
-) -> Rect {
-    let (width, height) = (panel.0.max(1.0), panel.1.max(1.0));
-    match notch {
-        None => {
-            let tab = handle.width.min(width);
-            Rect {
-                x: (width - tab) / 2.0,
-                // Expanded it hangs below the band; collapsed it has ridden up
-                // with the band, which moves it by the band's own height.
-                y: progress.clamp(0.0, 1.0) * height,
-                width: tab,
-                height: handle.height,
-            }
-        }
-        Some(notch) => {
-            let collar = (notch.width + handle.height * 2.0).clamp(1.0, width);
-            let centre = notch.x + notch.width / 2.0;
-            Rect {
-                x: (centre - collar / 2.0).clamp(0.0, (width - collar).max(0.0)),
-                y: 0.0,
-                width: collar,
-                height: height + handle.height,
-            }
-        }
+pub fn sliver_rect(panel_width: f64) -> Rect {
+    Rect {
+        x: 0.0,
+        y: 0.0,
+        width: panel_width.max(1.0),
+        height: SLIVER_HEIGHT,
     }
 }
 
-/// The handle's grown rect: the same top edge, the same centre, and the growth
-/// [`HandleMetrics::hover_growth`] asks for.
-///
-/// `notched` picks the collar's growth: it thickens by the height's share on
-/// each side rather than by a share of its own (mostly-Notch) width.
-///
-/// It grows *away* from the edge it is glued to — the Bar's bottom edge while
-/// expanded, the screen's top edge once collapsed — because that join has to
-/// stay exactly where it is for the handle to read as part of the Bar. On a
-/// notched display the same growth thickens the collar's ears and its chin.
+/// The collapsed Bar's hit zone, in panel-local coordinates: the same top edge
+/// and full width as [`sliver_rect`], but [`SLIVER_HIT_HEIGHT`] tall. The drawn
+/// chrome and the hover target come from the one description each, so they
+/// cannot drift apart — and the hit zone contains the drawn sliver, so a
+/// pointer on the visible 2pt is always inside the zone that expands the Bar.
 #[must_use]
-pub fn grown_handle_rect(resting: Rect, handle: HandleMetrics, notched: bool) -> Rect {
-    let (scaled_width, grow_height) = handle.hover_growth();
-    let grow_width = if notched {
-        grow_height * 2.0
-    } else {
-        scaled_width
-    };
+pub fn sliver_hit_rect(panel_width: f64) -> Rect {
     Rect {
-        x: resting.x - grow_width / 2.0,
-        y: resting.y,
-        width: resting.width + grow_width,
-        height: resting.height + grow_height,
-    }
-}
-
-/// How far below the menu-bar band the panel window reaches: the handle at rest,
-/// plus the room it grows into under the pointer.
-///
-/// The headroom matters: a view clips its drawing, so a window that only just
-/// held the resting handle would slice the rounded bottom off the moment the
-/// handle grew, leaving it square-cornered.
-#[must_use]
-pub fn window_overhang(handle: HandleMetrics) -> f64 {
-    handle.height + handle.hover_growth().1
-}
-
-/// The window the Bar is drawn in: the menu-bar band plus [`window_overhang`]
-/// below it.
-///
-/// The window frame never moves — only what is drawn inside it does — which is
-/// what keeps the blur behind the Bar from being recomputed every frame.
-#[must_use]
-pub fn window_rect(panel: Rect, handle: HandleMetrics) -> Rect {
-    let overhang = window_overhang(handle);
-    Rect {
-        y: panel.y - overhang,
-        height: panel.height + overhang,
-        ..panel
+        x: 0.0,
+        y: 0.0,
+        width: panel_width.max(1.0),
+        height: SLIVER_HIT_HEIGHT,
     }
 }
 
@@ -294,12 +184,15 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_is_exactly_the_menu_bar_band() {
+    fn the_panel_is_a_centred_pill_sized_by_its_content() {
         for menu_height in [22.0, 24.0, 34.0, 37.0] {
-            let frame = panel_rect(screen(), menu_height);
-            assert!((frame.x - 0.0).abs() < f64::EPSILON, "flush with the left");
-            assert!((frame.width - 1470.0).abs() < f64::EPSILON, "full width");
+            let frame = panel_rect(screen(), 400.0, menu_height);
+            assert!((frame.width - (400.0 + PILL_SIDE_PADDING * 2.0)).abs() < f64::EPSILON);
             assert!((frame.height - menu_height).abs() < f64::EPSILON);
+            assert!(
+                (frame.x + frame.width / 2.0 - 735.0).abs() < f64::EPSILON,
+                "centred on the display"
+            );
             assert!(
                 (frame.y + frame.height - 956.0).abs() < f64::EPSILON,
                 "flush with the screen top"
@@ -308,7 +201,14 @@ mod tests {
     }
 
     #[test]
-    fn an_offset_display_keeps_its_own_band() {
+    fn an_oversized_pill_clamps_into_its_screen() {
+        let frame = panel_rect(screen(), 5000.0, 24.0);
+        assert!((frame.width - 1470.0).abs() < f64::EPSILON);
+        assert!((frame.x - 0.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn an_offset_display_centres_on_itself() {
         // A second display above and to the right of the primary one.
         let other = Rect {
             x: 1470.0,
@@ -316,17 +216,50 @@ mod tests {
             width: 1920.0,
             height: 1080.0,
         };
-        let frame = panel_rect(other, 24.0);
-        assert!((frame.x - 1470.0).abs() < f64::EPSILON);
-        assert!((frame.width - 1920.0).abs() < f64::EPSILON);
-        assert!((frame.y - 1256.0).abs() < f64::EPSILON);
+        let frame = panel_rect(other, 400.0, 24.0);
+        assert!((frame.width - (400.0 + PILL_SIDE_PADDING * 2.0)).abs() < f64::EPSILON);
+        assert!(
+            (frame.x + frame.width / 2.0 - (1470.0 + 960.0)).abs() < f64::EPSILON,
+            "centred on its own display, not the primary one"
+        );
         assert!((frame.y + frame.height - 1280.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn the_sliver_is_the_pills_full_width_and_two_points_tall() {
+        let sliver = sliver_rect(408.0);
+        assert!((sliver.width - 408.0).abs() < f64::EPSILON);
+        assert!((sliver.height - SLIVER_HEIGHT).abs() < f64::EPSILON);
+        assert!(
+            (sliver.y - 0.0).abs() < f64::EPSILON,
+            "glued to the screen top"
+        );
+    }
+
+    #[test]
+    fn the_hit_zone_contains_the_drawn_sliver() {
+        // The pointer gets more to aim at than the eye sees, and the drawn
+        // sliver is inside the zone — a pointer on the visible 2pt is always a
+        // pointer that expands the Bar.
+        let hit = sliver_hit_rect(408.0);
+        let drawn = sliver_rect(408.0);
+        assert!(hit.height > drawn.height);
+        assert!((hit.height - SLIVER_HIT_HEIGHT).abs() < f64::EPSILON);
+        assert!(hit.contains(drawn.x + 1.0, drawn.y + 1.0));
+        assert!(hit.contains(drawn.x + drawn.width - 1.0, drawn.y + 1.0));
+        assert!(
+            hit.contains(drawn.x + drawn.width / 2.0, SLIVER_HIT_HEIGHT - 0.5),
+            "the zone reaches down into the menu bar"
+        );
+        assert!(!hit.contains(drawn.x + drawn.width / 2.0, SLIVER_HIT_HEIGHT + 0.5));
     }
 
     #[test]
     fn the_notch_is_reported_in_panel_local_coordinates() {
         let screen = screen();
-        let panel = panel_rect(screen, 34.0);
+        let panel = panel_rect(screen, 400.0, 34.0);
+        // The pill is centred, so the notch gap arrives in screen coordinates
+        // and leaves in pill-local ones.
         let left = Rect {
             x: 0.0,
             y: 922.0,
@@ -339,9 +272,12 @@ mod tests {
         assert!((gap.width - 179.0).abs() < f64::EPSILON);
 
         let layout_surface = surface(panel, Some(gap), NotchSide::Balanced);
-        assert!((layout_surface.width - 1470.0).abs() < f64::EPSILON);
+        assert!((layout_surface.width - panel.width).abs() < f64::EPSILON);
         let notch = layout_surface.notch.expect("the notch survives");
-        assert!((notch.x - 646.0).abs() < f64::EPSILON, "panel x is 0 here");
+        assert!(
+            (notch.x - (646.0 - panel.x)).abs() < f64::EPSILON,
+            "shifted by the centred pill's screen x"
+        );
         assert!((notch.height - 34.0).abs() < f64::EPSILON);
 
         // An offset panel shifts the notch with it.
@@ -366,251 +302,11 @@ mod tests {
         let overlapping = Rect { x: 400.0, ..left };
         assert!(notch_gap(left, overlapping, menu_height).is_none());
         let zero = surface(
-            panel_rect(screen(), menu_height),
+            panel_rect(screen(), 400.0, menu_height),
             Some(Rect::default()),
             NotchSide::Balanced,
         );
         assert!(zero.notch.is_none(), "a zero-width gap is not a notch");
-    }
-
-    /// The notch of a 1470pt display, sized to the mock menu bar.
-    fn gap() -> Rect {
-        Rect {
-            x: 646.0,
-            y: 0.0,
-            width: 179.0,
-            height: 34.0,
-        }
-    }
-
-    #[test]
-    fn a_collapsed_notched_bar_is_a_collar_around_the_notch() {
-        let panel = (1470.0, 34.0);
-        let gap = gap();
-        let handle = HandleMetrics::DEFAULT;
-        for progress in [0.0, 0.5, 1.0] {
-            let rect = handle_rect(panel, Some(gap), progress, handle);
-            assert!((rect.width - (179.0 + handle.height * 2.0)).abs() < f64::EPSILON);
-            assert!(
-                (rect.height - (34.0 + handle.height)).abs() < f64::EPSILON,
-                "the collar reaches below the band, where the chin shows"
-            );
-            assert!(
-                (rect.x + rect.width / 2.0 - (gap.x + gap.width / 2.0)).abs() < f64::EPSILON,
-                "centred on the notch"
-            );
-            assert!(
-                (rect.y - 0.0).abs() < f64::EPSILON,
-                "pinned: the notch is a hole in the hardware"
-            );
-        }
-        // A notch near the edge still keeps the collar on its display.
-        let edge_gap = Rect {
-            x: 1430.0,
-            width: 40.0,
-            ..gap
-        };
-        let rect = handle_rect(panel, Some(edge_gap), 0.0, handle);
-        assert!(rect.x >= 0.0 && rect.x + rect.width <= 1470.0);
-    }
-
-    #[test]
-    fn a_plain_handle_hangs_below_the_band_and_rides_up_to_the_screen_top() {
-        let panel = (1470.0, 24.0);
-        let handle = HandleMetrics::DEFAULT;
-        let expanded = handle_rect(panel, None, 1.0, handle);
-        assert!((expanded.width - handle.width).abs() < f64::EPSILON);
-        assert!((expanded.height - handle.height).abs() < f64::EPSILON);
-        assert!(
-            (expanded.x + expanded.width / 2.0 - 735.0).abs() < f64::EPSILON,
-            "centred on the display"
-        );
-        assert!(
-            (expanded.y - 24.0).abs() < f64::EPSILON,
-            "glued to the band's bottom edge"
-        );
-
-        let collapsed = handle_rect(panel, None, 0.0, handle);
-        assert!(
-            (collapsed.y - 0.0).abs() < f64::EPSILON,
-            "flush with the top"
-        );
-        assert_eq!(
-            (collapsed.width, collapsed.height, collapsed.x),
-            (expanded.width, expanded.height, expanded.x),
-            "the handle keeps its size: only its progress changes"
-        );
-
-        // Halfway through the slide it is halfway up the band.
-        let mid = handle_rect(panel, None, 0.5, handle);
-        assert!((mid.y - 12.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn the_band_leaves_through_the_top_edge() {
-        let panel = (1470.0, 24.0);
-        let expanded = band_rect(panel, 1.0);
-        assert!((expanded.y - 0.0).abs() < f64::EPSILON);
-        assert!((expanded.height - 24.0).abs() < f64::EPSILON);
-
-        let collapsed = band_rect(panel, 0.0);
-        assert!(
-            (collapsed.y + collapsed.height - 0.0).abs() < f64::EPSILON,
-            "fully collapsed, the band's bottom edge is the screen's top edge"
-        );
-    }
-
-    #[test]
-    fn the_window_is_the_band_plus_the_handles_overhang() {
-        let panel = panel_rect(screen(), 24.0);
-        let overhang = window_overhang(HandleMetrics::DEFAULT);
-        let window = window_rect(panel, HandleMetrics::DEFAULT);
-        assert!((window.x - panel.x).abs() < f64::EPSILON);
-        assert!((window.width - panel.width).abs() < f64::EPSILON);
-        assert!(
-            (window.y - (panel.y - overhang)).abs() < f64::EPSILON,
-            "it hangs below the band, so the handle has room outside it"
-        );
-        assert!((window.height - (panel.height + overhang)).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn the_window_has_room_for_the_handle_to_grow() {
-        // A view clips its own drawing, so the window must hold the handle at
-        // its grown size, not just its resting one: otherwise hovering slices
-        // the rounded bottom off and the handle goes square-cornered.
-        let panel = (1470.0, 24.0);
-        let handle = HandleMetrics::DEFAULT;
-        let overhang = window_overhang(handle);
-        assert!(
-            overhang > handle.height,
-            "the window carries headroom for the hover growth"
-        );
-        // In panel-local coordinates the window ends where the band ends plus
-        // the overhang: the handle's `y` is measured from the band's top edge.
-        let window_bottom = panel.1 + overhang;
-        let grown = grown_handle_rect(handle_rect(panel, None, 1.0, handle), handle, false);
-        assert!(
-            grown.y + grown.height <= window_bottom + f64::EPSILON,
-            "the grown tab fits: {} > {window_bottom}",
-            grown.y + grown.height
-        );
-
-        let collar_panel = (1470.0, 34.0);
-        let grown_collar = grown_handle_rect(
-            handle_rect(collar_panel, Some(gap()), 0.0, handle),
-            handle,
-            true,
-        );
-        assert!(
-            grown_collar.y + grown_collar.height <= collar_panel.1 + overhang + f64::EPSILON,
-            "the grown collar fits too"
-        );
-    }
-
-    #[test]
-    fn a_hovered_handle_grows_away_from_the_edge_it_is_glued_to() {
-        let handle = HandleMetrics::DEFAULT;
-        let resting = handle_rect((1470.0, 24.0), None, 1.0, handle);
-        let grown = grown_handle_rect(resting, handle, false);
-        assert!(
-            (grown.y - resting.y).abs() < f64::EPSILON,
-            "the glued top edge does not move: no seam, and no lift off the Bar"
-        );
-        assert!(
-            (grown.x + grown.width / 2.0 - (resting.x + resting.width / 2.0)).abs() < f64::EPSILON,
-            "it grows about its own centre"
-        );
-        let (grow_width, grow_height) = handle.hover_growth();
-        assert!((grown.width - resting.width - grow_width).abs() < f64::EPSILON);
-        assert!((grown.height - resting.height - grow_height).abs() < f64::EPSILON);
-        assert!(
-            (grow_width - 8.0).abs() < f64::EPSILON && (grow_height - 1.5).abs() < f64::EPSILON,
-            "the growth is proportional: a slimmer handle grows less"
-        );
-        // Growing must not break the hit test: the resting shape is inside it.
-        assert!(grown.x <= resting.x);
-        assert!(grown.y + grown.height >= resting.y + resting.height);
-
-        // The collar thickens rather than scaling: its own width is mostly the
-        // Notch, so a share of it would slide the ears over the neighbouring
-        // Spaces. Growth per side is the height's share, which the gap the lanes
-        // keep clear (the handle's height) always contains.
-        let collar = handle_rect((1470.0, 34.0), Some(gap()), 0.0, handle);
-        let grown_collar = grown_handle_rect(collar, handle, true);
-        assert!((grown_collar.y - collar.y).abs() < f64::EPSILON);
-        assert!((collar.x - grown_collar.x - grow_height).abs() < f64::EPSILON);
-        assert!(
-            (grown_collar.x + grown_collar.width - (collar.x + collar.width) - grow_height).abs()
-                < f64::EPSILON
-        );
-        assert!((grown_collar.height - collar.height - grow_height).abs() < f64::EPSILON);
-        assert!(
-            grow_height < handle.height,
-            "the grown ears stay inside the gap the lanes keep clear"
-        );
-    }
-
-    #[test]
-    fn the_handle_reaches_past_the_notch_on_every_visible_side() {
-        // The notch is a hole in the hardware, so the only black the eye can
-        // see around a collapsed notched Bar is the collar outside it. It has
-        // to clear the notch on the two sides and below, and it does so by the
-        // handle's own height.
-        let gap = gap();
-        let handle = HandleMetrics::DEFAULT;
-        let collar = handle_rect((1470.0, 34.0), Some(gap), 0.0, handle);
-        assert!(collar.x <= gap.x - handle.height + f64::EPSILON);
-        assert!(collar.x + collar.width >= gap.x + gap.width + handle.height - f64::EPSILON);
-        assert!(collar.y + collar.height >= gap.y + gap.height + handle.height - f64::EPSILON);
-    }
-
-    #[test]
-    fn a_preference_is_clamped_to_a_shape_the_renderer_can_draw() {
-        // The width has no key, so it is always the default.
-        assert!(
-            (HandleMetrics::resolve(10.0, 5.0).width - HandleMetrics::DEFAULT.width).abs()
-                < f64::EPSILON
-        );
-        // Height: below the pointer's business, above most menu bars.
-        assert!(
-            (HandleMetrics::resolve(0.5, 5.0).height - HandleMetrics::HEIGHT_RANGE.0).abs()
-                < f64::EPSILON
-        );
-        assert!(
-            (HandleMetrics::resolve(200.0, 5.0).height - HandleMetrics::HEIGHT_RANGE.1).abs()
-                < f64::EPSILON
-        );
-        // The corner can consume the whole handle, and no more: a radius past
-        // the height has nothing left to round.
-        assert!((HandleMetrics::resolve(10.0, 40.0).radius - 10.0).abs() < f64::EPSILON);
-        assert!((HandleMetrics::resolve(10.0, -3.0).radius - 0.0).abs() < f64::EPSILON);
-        // The shipped default: half the height it used to be, and the corner
-        // with it, so the handle keeps the rounded-rectangle silhouette.
-        let default = HandleMetrics::DEFAULT;
-        assert!((default.height - 5.0).abs() < f64::EPSILON);
-        assert!((default.radius - default.height / 2.0).abs() < f64::EPSILON);
-        assert_eq!(
-            HandleMetrics::resolve(default.height, default.radius),
-            default
-        );
-    }
-
-    #[test]
-    fn the_collar_and_the_window_follow_the_configured_height() {
-        // One knob for the handle's thickness: on a notched display that
-        // thickness is the ears and the chin, and it is always what the panel
-        // window hangs below the band by.
-        for height in [4.0, 10.0, 24.0] {
-            let handle = HandleMetrics::resolve(height, height / 2.0);
-            let collar = handle_rect((1470.0, 34.0), Some(gap()), 0.0, handle);
-            assert!((collar.width - (179.0 + height * 2.0)).abs() < f64::EPSILON);
-            assert!((collar.height - (34.0 + height)).abs() < f64::EPSILON);
-            let tab = handle_rect((1470.0, 24.0), None, 1.0, handle);
-            assert!((tab.height - height).abs() < f64::EPSILON);
-            let (_, grow_height) = handle.hover_growth();
-            assert!((window_overhang(handle) - (height + grow_height)).abs() < f64::EPSILON);
-        }
     }
 
     #[test]

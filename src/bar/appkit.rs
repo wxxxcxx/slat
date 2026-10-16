@@ -359,12 +359,12 @@ impl BarView {
             frame.band,
             frame.handle,
             preferences.corner_radius.clamp(0.0, 20.0),
-            preferences.handle_metrics().radius,
+            preferences.corner_radius.clamp(0.0, 20.0),
         );
         let progress = frame.chrome_progress;
         clear(bounds);
 
-        // One shape: the band slides up out of the screen and the handle stays
+        // One shape: the pill slides up out of the screen and the sliver stays
         // behind. Nothing here moves the window, so the blur behind it is only
         // ever sampled at the panel's fixed size.
         //
@@ -374,7 +374,7 @@ impl BarView {
         // right or the last thing on screen would be see-through. This fills
         // black in proportion to how much of the Bar has gone, then lays the
         // configured colour over it — which is also what makes the collapsed
-        // handle solid black once the Bar is out of the way.
+        // sliver solid black once the Bar is out of the way.
         let [red, green, blue, alpha] =
             BarPreferences::rgba(&preferences.background_color, [0.08, 0.08, 0.09, 0.88]);
         color(0.0, 0.0, 0.0, 1.0 - progress).setFill();
@@ -408,10 +408,9 @@ impl BarView {
             NSGraphicsContext::restoreGraphicsState_class();
         }
 
-        // The handle is always drawn — it is part of the chrome path, and the
-        // Bar's only control — so there is nothing to reveal on hover here. What
-        // the pointer changes is how far it has grown, which is already in the
-        // path this frame was drawn from.
+        // The sliver is always drawn — it is part of the chrome path — so
+        // there is nothing to reveal on hover here. Touching it expands the
+        // pill, which is already the frame this draw is part of.
     }
 
     /// The Bar's content, drawn in the band's own coordinates and clipped to it
@@ -660,22 +659,22 @@ impl Drop for DragGhost {
     }
 }
 
-/// The Bar's own outline, in viewport coordinates: the band, sliding up out of
-/// the screen as the Bar collapses, plus the handle that stays behind.
+/// The Bar's own outline, in viewport coordinates: the pill, sliding up out of
+/// the screen as the Bar collapses, plus the sliver that stays behind.
 ///
 /// The two are separate subpaths of one path, so the fill unions them. The
-/// handle's top edge is square because it is glued to the Bar above it (or to
-/// the screen's top edge once the band has gone); only its bottom corners
-/// round, and the band's own bottom corners follow the configured radius.
+/// sliver's top edge is square because it is glued to the screen's top edge;
+/// only its bottom corners round, and the pill's own bottom corners follow the
+/// configured radius.
 fn chrome_path(
     band: Rect,
-    handle: Rect,
+    sliver: Rect,
     band_corner: f64,
-    handle_radius: f64,
+    sliver_radius: f64,
 ) -> Retained<NSBezierPath> {
     let path = NSBezierPath::bezierPath();
     append_rounded_bottom(&path, band, band_corner);
-    append_rounded_bottom(&path, handle, handle_radius);
+    append_rounded_bottom(&path, sliver, sliver_radius);
     path
 }
 
@@ -771,13 +770,12 @@ fn sublayer_rect(parent: &CALayer, height: f64, rect: Rect) -> NSRect {
 struct PanelRecord {
     window: Retained<NSPanel>,
     view: Retained<BarView>,
-    /// The mask that shapes the blur into the chrome: the band sliding out,
-    /// plus the handle that stays. The blur itself is a subview of the panel's
+    /// The mask that shapes the blur into the chrome: the pill sliding out,
+    /// plus the sliver that stays. The blur itself is a subview of the panel's
     /// container, which owns it, and keeps the panel's geometry — re-blurring a
     /// moving window every frame is what used to stutter.
     mask: Retained<CAShapeLayer>,
-    /// The panel window: the menu-bar band plus the handle's overhang, and only
-    /// ever that.
+    /// The panel window: exactly the pill, and only ever that.
     frame: Rect,
     shadow: bool,
     /// Whether the system overview has ordered this panel out.
@@ -804,7 +802,7 @@ impl PanelRecord {
             frame.band,
             frame.handle,
             frame.preferences.corner_radius.clamp(0.0, 20.0),
-            frame.preferences.handle_metrics().radius,
+            frame.preferences.corner_radius.clamp(0.0, 20.0),
         );
         let cg_path = path.CGPath();
         self.mask.setPath(Some(&cg_path));
@@ -812,8 +810,8 @@ impl PanelRecord {
     }
 
     /// The menu bar underneath is only ours to block where the Bar is actually
-    /// drawn. While collapsed the panel still covers the band, so it lets
-    /// clicks through everywhere except the handle.
+    /// drawn. While collapsed the panel still covers the pill, so it lets
+    /// clicks through everywhere except the sliver.
     fn set_interactive(&self, interactive: bool) {
         if self.window.ignoresMouseEvents() == interactive {
             self.window.setIgnoresMouseEvents(!interactive);
@@ -1035,7 +1033,7 @@ impl BarManager {
     /// Whether the pointer is on some Bar panel's own chrome.
     ///
     /// [`BarSurface::set_interactive`] gives a panel mouse events exactly while
-    /// the pointer is on the Bar's band or handle — the same test `AppKit`
+    /// the pointer is on the Bar's pill or sliver — the same test `AppKit`
     /// applies before it hands the click to the Bar rather than to the window
     /// underneath. The global event tap sees the click either way, so this is
     /// how the focus path tells a Bar click from a desktop click.
@@ -1171,7 +1169,7 @@ fn mask_chrome(backdrop: &NSVisualEffectView, size: NSSize) -> Retained<CAShapeL
     if let Some(layer) = backdrop.layer() {
         unsafe { layer.setMask(Some(&mask)) };
     } else {
-        warn!("Bar backdrop is not layer backed; the blur will cover the handle's overhang");
+        warn!("Bar backdrop is not layer backed; the blur will cover the whole panel");
     }
     mask
 }
@@ -1472,7 +1470,7 @@ mod tests {
     #[test]
     fn the_bar_shares_the_one_curve_that_never_passes_its_target() {
         // The Bar leaves through the screen's top edge, so a curve that
-        // overshoots would push the handle past the edge it is resting on: the
+        // overshoots would push the chrome past the edge it is resting on: the
         // content's ease-out is the only curve in the Bar.
         assert!((motion::ease_out(0.0) - 0.0).abs() < f64::EPSILON);
         assert!((motion::ease_out(1.0) - 1.0).abs() < f64::EPSILON);
@@ -1486,67 +1484,38 @@ mod tests {
     }
 
     #[test]
-    fn the_chrome_path_is_the_band_with_a_square_topped_handle_below_it() {
+    fn the_chrome_path_is_the_pill_with_a_sliver_at_the_top() {
+        use super::super::placement::{sliver_hit_rect, sliver_rect};
         let band = Rect {
             x: 0.0,
             y: 0.0,
-            width: 1470.0,
+            width: 408.0,
             height: 24.0,
         };
-        let handle = Rect {
-            x: 703.0,
-            y: 24.0,
-            width: 64.0,
-            height: 10.0,
-        };
-        let path = chrome_path(
-            band,
-            handle,
-            0.0,
-            super::super::placement::HandleMetrics::DEFAULT.radius,
-        );
-        assert!(path.containsPoint(NSPoint::new(0.5, 0.5)), "the band fills");
+        let sliver = sliver_rect(band.width);
+        let path = chrome_path(band, sliver, 0.0, 0.0);
+        assert!(path.containsPoint(NSPoint::new(0.5, 0.5)), "the pill fills");
         assert!(
-            path.containsPoint(NSPoint::new(735.0, 33.5)),
-            "the handle fills"
+            path.containsPoint(NSPoint::new(204.0, 23.5)),
+            "the pill fills to its bottom edge"
         );
         assert!(
-            path.containsPoint(NSPoint::new(704.5, 24.5)),
-            "the handle's top corners are square: it is glued to the Bar"
-        );
-        assert!(
-            !path.containsPoint(NSPoint::new(703.5, 33.5)),
-            "its bottom-left corner rounds"
-        );
-        assert!(
-            !path.containsPoint(NSPoint::new(766.5, 33.5)),
-            "its bottom-right corner rounds"
-        );
-        assert!(
-            !path.containsPoint(NSPoint::new(400.0, 30.0)),
-            "nothing is drawn beside the handle, below the band"
+            !path.containsPoint(NSPoint::new(408.5, 12.0)),
+            "nothing is drawn beside the pill"
         );
 
-        // Collapsed, the band is off the top edge and the handle is all that is
-        // left of the Bar.
-        let collapsed = chrome_path(
-            Rect { y: -24.0, ..band },
-            Rect { y: 0.0, ..handle },
-            0.0,
-            super::super::placement::HandleMetrics::DEFAULT.radius,
-        );
-        assert!(collapsed.containsPoint(NSPoint::new(735.0, 5.0)));
-        assert!(!collapsed.containsPoint(NSPoint::new(400.0, 5.0)));
-        assert!(!collapsed.containsPoint(NSPoint::new(735.0, 29.0)));
+        // Collapsed, the pill is off the top edge and the sliver is all that
+        // is left of the Bar.
+        let collapsed = chrome_path(Rect { y: -24.0, ..band }, sliver, 0.0, 0.0);
+        assert!(collapsed.containsPoint(NSPoint::new(204.0, 1.0)));
+        assert!(!collapsed.containsPoint(NSPoint::new(204.0, 5.0)));
+        assert!(!collapsed.containsPoint(NSPoint::new(204.0, 23.0)));
+        // The hit zone is taller than the drawn sliver.
+        let hit = sliver_hit_rect(band.width);
+        assert!(hit.height > sliver.height);
 
-        // The band's own bottom corners follow the configured radius, so a
-        // user's `corner_radius` still rounds the Bar itself.
-        let rounded = chrome_path(
-            band,
-            handle,
-            10.0,
-            super::super::placement::HandleMetrics::DEFAULT.radius,
-        );
+        // The pill's own bottom corners follow the configured radius.
+        let rounded = chrome_path(band, sliver, 9.0, 9.0);
         assert!(!rounded.containsPoint(NSPoint::new(0.5, band.height - 0.5)));
         assert!(rounded.containsPoint(NSPoint::new(0.5, 0.5)));
     }

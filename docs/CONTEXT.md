@@ -241,10 +241,10 @@ The graceful-exit restoration of eligible launch geometry, constrained to a curr
 _Avoid_: Exit centering
 
 **Bar**:
-Spool's own replacement for a display's menu bar: the panel that occupies that
-display's menu-bar band and presents its Spaces, their windows, and the fixed
-overview controls. It covers the system menu bar while expanded, so collapsing
-it is how the menu bar is handed back.
+Spool's floating panel over a display's menu bar: a content-sized pill that
+presents its Spaces, their windows, and the fixed overview controls. It covers
+the menu bar's centre while expanded, so collapsing it is how the menu bar is
+handed back.
 _Avoid_: Status bar, toolbar, taskbar
 
 **Menu-Bar Band**:
@@ -257,18 +257,11 @@ draws it within its own `[18, 64]` envelope, so a band outside the envelope is a
 recorded split between the two representations, not two sources.
 _Avoid_: menu bar height, usable top
 
-**Bar Handle**:
-The small tab at the centre of a display's Bar that collapses and expands it in
-one click, and the only part of the Bar still on screen once the Bar has
-collapsed. It is always visible, hanging below the Bar while expanded and
-resting at the screen's top edge once the Bar has gone.
+**Bar Sliver**:
+The pill's full width in 2pt of glass at the screen's top edge: the only part
+of the Bar still on screen once the pill has slid away. Touching it brings the
+pill straight back. Its hit zone is 10pt tall, reaching down into the menu bar.
 _Avoid_: Handbar, grabber, chevron, pull tab
-
-**Notch Collar**:
-The Bar Handle's form on a display with a Notch: a frame clearing the Notch on
-every side the display actually shows, so a collapsed Bar reads as a slightly
-larger Notch rather than as a tab hidden behind the camera housing.
-_Avoid_: Notch capsule, notch spacer
 
 **Notch**:
 The camera housing that interrupts the top edge of a built-in display. Spool
@@ -281,7 +274,7 @@ not the display)
 
 **Notch Lane**:
 One of the two runs of Spaces either side of the Notch on a notched display.
-Both lanes hug the Notch, keeping clear of the Bar Handle's collar, so the
+Both lanes hug the Notch plus one horizontal padding a side, so the
 leftover space falls at the display's outer ends, and nothing is ever split
 across it.
 _Avoid_: Notch spacer, cutout lane

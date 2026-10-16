@@ -73,9 +73,6 @@ pub struct BarMetrics {
     pub horizontal_padding: f64,
     pub label_width: f64,
     pub collapsed_width: f64,
-    /// How far the Bar Handle reaches past the Notch on each side. The lanes
-    /// keep this clear, because that is where the collapsed collar is drawn.
-    pub handle_height: f64,
     /// Whether Spaces macOS is not showing are drawn as a compact deck instead
     /// of showing their columns. See [`BarPreferences::collapse_inactive_spaces`].
     ///
@@ -94,7 +91,6 @@ impl Default for BarMetrics {
             horizontal_padding: 6.0,
             label_width: 24.0,
             collapsed_width: 38.0,
-            handle_height: super::placement::HandleMetrics::DEFAULT.height,
             collapse_inactive_spaces: false,
         }
     }
@@ -199,14 +195,14 @@ mod notch_tests {
     }
 
     #[test]
-    fn the_keep_out_gap_is_the_notch_plus_the_handles_reach() {
+    fn the_keep_out_gap_is_the_notch_plus_lane_padding() {
         let surface = surface();
         let notch = surface.notch.expect("a notched surface");
         let gap = surface
-            .keep_out(BarMetrics::default().handle_height)
+            .keep_out(BarMetrics::default().horizontal_padding)
             .expect("a notched surface keeps a gap");
-        assert!((gap.x - (notch.x - 5.0)).abs() < f64::EPSILON);
-        assert!((gap.width - (notch.width + 10.0)).abs() < f64::EPSILON);
+        assert!((gap.x - (notch.x - 6.0)).abs() < f64::EPSILON);
+        assert!((gap.width - (notch.width + 12.0)).abs() < f64::EPSILON);
         assert!((gap.height - notch.height).abs() < f64::EPSILON);
         // A wider handle keeps more clear, and a notch against the edge cannot
         // push the gap off the panel.
@@ -293,24 +289,84 @@ mod notch_tests {
             "the right group starts against the gap"
         );
 
-        // The gap is the Notch plus the handle's reach past it, so nothing sits
-        // under the collar the collapsed Bar draws there.
+        // The gap is the Notch plus lane padding, so no lane draws on pixels
+        // that do not exist.
         let notch = surface().notch.expect("a notched surface");
         assert!(
-            (split.gap.x - (notch.x - metrics.handle_height)).abs() < f64::EPSILON
+            (split.gap.x - (notch.x - metrics.horizontal_padding)).abs() < f64::EPSILON
                 && (split.gap.x + split.gap.width
-                    - (notch.x + notch.width + metrics.handle_height))
+                    - (notch.x + notch.width + metrics.horizontal_padding))
                     .abs()
                     < f64::EPSILON
         );
         assert!(
-            notch.x - left_group >= metrics.handle_height - 0.001,
-            "the left lane keeps the collar's reach clear"
+            notch.x - left_group >= metrics.horizontal_padding - 0.001,
+            "the left lane keeps the notch's padding clear"
         );
         assert!(
-            right_group - (notch.x + notch.width) >= metrics.handle_height - 0.001,
+            right_group - (notch.x + notch.width) >= metrics.horizontal_padding - 0.001,
             "and so does the right lane"
         );
+    }
+
+    #[test]
+    fn the_pill_wraps_the_unsqueezed_group() {
+        let display = tests::display();
+        let metrics = BarMetrics::default();
+        let (total, left) = BarLayout::pill_content(&display, &metrics, NotchSide::Balanced, 0.0);
+        // Matches the group a full-width resolve centres: same accounting,
+        // zero slack assumed.
+        let plain = BarLayout::resolve_with_metrics(
+            &display,
+            5000.0,
+            &mut HashMap::new(),
+            metrics,
+            BarAlign::Center,
+        );
+        assert!((total - plain.content_width).abs() < 0.001);
+        assert!((left - total).abs() < f64::EPSILON, "no notch, no split");
+    }
+
+    #[test]
+    fn the_pill_grows_by_the_gap_and_reports_the_left_lane() {
+        let display = tests::display();
+        let metrics = BarMetrics::default();
+        let gap_width = 160.0 + metrics.horizontal_padding * 2.0;
+        let (total, left) =
+            BarLayout::pill_content(&display, &metrics, NotchSide::Balanced, gap_width);
+        let (plain, _) = BarLayout::pill_content(&display, &metrics, NotchSide::Balanced, 0.0);
+        // The split double-counts the horizontal padding (one lane each) and
+        // drops the gap-spanning item gap: with the test display's three
+        // Spaces the delta over the plain group is exactly that.
+        let boundary = BarLayout::split_boundary(display.spaces.len(), NotchSide::Balanced);
+        let gaps = |spaces: usize| count(spaces.saturating_sub(1)) * metrics.item_gap;
+        let expected = plain
+            + gap_width
+            + metrics.horizontal_padding * 2.0
+            + gaps(boundary)
+            + gaps(display.spaces.len() - boundary)
+            - gaps(display.spaces.len());
+        assert!(
+            (total - expected).abs() < 0.001,
+            "total={total} expected={expected}"
+        );
+        assert!(total > plain);
+        // The lanes fit exactly where the pill balances them: the left group
+        // ends one margin plus the pill's side padding before the gap.
+        assert!(boundary > 0 && boundary < display.spaces.len());
+        assert!(left > metrics.toolbar_width);
+        let right = total - gap_width - left;
+        assert!(right > 0.0);
+    }
+
+    #[test]
+    fn split_boundary_pins_with_notch_side() {
+        assert_eq!(BarLayout::split_boundary(4, NotchSide::Left), 4);
+        assert_eq!(BarLayout::split_boundary(4, NotchSide::Right), 0);
+        assert_eq!(BarLayout::split_boundary(0, NotchSide::Balanced), 0);
+        // The toolbar counts as one item on the left.
+        assert_eq!(BarLayout::split_boundary(4, NotchSide::Balanced), 2);
+        assert_eq!(BarLayout::split_boundary(3, NotchSide::Balanced), 1);
     }
 
     #[test]
@@ -548,15 +604,68 @@ impl BarLayout {
             .map_or(0.0, SpaceSpan::max_scroll)
     }
 
+    /// Where the lanes cut the Spaces: the fixed toolbar counts as one item
+    /// on the left, so the cut only moves when the Space count does.
+    /// `notch_side` can pin every Space to one side.
+    pub fn split_boundary(space_count: usize, bias: NotchSide) -> usize {
+        match bias {
+            NotchSide::Balanced => space_count.saturating_sub(space_count.div_ceil(2)),
+            NotchSide::Left => space_count,
+            NotchSide::Right => 0,
+        }
+    }
+
+    /// The pill's content width from natural extents: the unsqueezed group,
+    /// plus the keep-out gap when the hardware has a notch.
+    ///
+    /// Returns the total and the left lane's share. Sitting the pill where the
+    /// left lane fits exactly balances both lanes, so neither squeezes: the
+    /// left group ends one lane margin plus the pill's side padding before the
+    /// gap, and the pill's width leaves the same padding on the right.
+    pub fn pill_content(
+        display: &BarDisplay,
+        metrics: &BarMetrics,
+        bias: NotchSide,
+        gap_width: f64,
+    ) -> (f64, f64) {
+        // What each lane resolves when nothing squeezes: the full content for
+        // its active Space, the minimum for the rest. Sizing the pill from
+        // these — rather than from every Space's full content — is what keeps
+        // the pill's side padding exact instead of landing the surplus in one
+        // lane.
+        let boundary = Self::split_boundary(display.spaces.len(), bias);
+        let left_spaces = &display.spaces[..boundary.min(display.spaces.len())];
+        let right_spaces = &display.spaces[boundary.min(display.spaces.len())..];
+        let gaps = |spaces: usize| count(spaces.saturating_sub(1)) * metrics.item_gap;
+        if gap_width <= 0.0 {
+            let widths = ample_widths(&display.spaces, metrics);
+            let total = metrics.toolbar_width
+                + metrics.horizontal_padding * 2.0
+                + widths.iter().sum::<f64>()
+                + gaps(widths.len());
+            return (total, total);
+        }
+        let left_widths = ample_widths(left_spaces, metrics);
+        let right_widths = ample_widths(right_spaces, metrics);
+        let left = metrics.toolbar_width
+            + metrics.horizontal_padding * 2.0
+            + left_widths.iter().sum::<f64>()
+            + gaps(left_widths.len());
+        let right = metrics.horizontal_padding * 2.0
+            + right_widths.iter().sum::<f64>()
+            + gaps(right_widths.len());
+        (left + gap_width + right, left)
+    }
+
     pub fn resolve_surface(
         display: &BarDisplay,
         surface: BarSurfaceGeometry,
         space_scroll: &mut HashMap<u64, f64>,
         metrics: BarMetrics,
     ) -> Self {
-        // The lanes keep clear of the handle's collar, not just the notch: see
+        // The lanes keep clear of the notch plus a margin: see
         // `BarSurfaceGeometry::keep_out`.
-        let Some(gap) = surface.keep_out(metrics.handle_height) else {
+        let Some(gap) = surface.keep_out(metrics.horizontal_padding) else {
             return Self::resolve_with_metrics(
                 display,
                 surface.width,
@@ -569,14 +678,7 @@ impl BarLayout {
         // cut only moves when the Space count does: the first
         // ceil((spaces + 1) / 2) items go left, the rest right. `notch_side`
         // can override that by keeping every Space on one side.
-        let boundary = match surface.bias {
-            NotchSide::Balanced => display
-                .spaces
-                .len()
-                .saturating_sub(display.spaces.len().div_ceil(2)),
-            NotchSide::Left => display.spaces.len(),
-            NotchSide::Right => 0,
-        };
+        let boundary = Self::split_boundary(display.spaces.len(), surface.bias);
         let mut left = display.clone();
         let right_spaces = left.spaces.split_off(boundary);
         let right = BarDisplay {
@@ -806,6 +908,29 @@ pub fn space_at(layout: &BarLayout, point: (f64, f64)) -> Option<u64> {
 /// which is what makes an expanded Space wide without pushing its neighbours
 /// out of the Bar. When even the minimums do not fit, every Space keeps an
 /// equal share and scrolls inside it: a Space is never dropped to make room.
+/// One lane's widths when nothing squeezes: the full content for the lane's
+/// active Space, the minimum for the rest. This is [`allocate_space_widths`]
+/// with room to spare, factored out so the pill wraps exactly what the lanes
+/// will draw.
+fn ample_widths(spaces: &[BarSpace], metrics: &BarMetrics) -> Vec<f64> {
+    let active = spaces
+        .iter()
+        .position(|space| space.focused)
+        .or_else(|| spaces.iter().position(|space| space.visible))
+        .unwrap_or(0);
+    spaces
+        .iter()
+        .enumerate()
+        .map(|(index, space)| {
+            if index == active || spaces.is_empty() {
+                space_width(space, metrics)
+            } else {
+                space_min_width(space, metrics)
+            }
+        })
+        .collect()
+}
+
 fn allocate_space_widths(
     spaces: &[BarSpace],
     contents: &[f64],

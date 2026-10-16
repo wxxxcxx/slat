@@ -26,7 +26,8 @@ spool.setup {
     background_color = "#00000000",
     border_color = "#FFFFFF29",
     border_width = 0,
-    corner_radius = 0,
+    corner_radius = 9, -- the pill's bottom corners (its top edge is glued to
+                       -- the screen top and never rounds).
     show_shadow = false,
     selection_color = "#0A84FFFF",
     active_workspace_color = "#0A84FF33",
@@ -39,9 +40,12 @@ spool.setup {
     foreground_color = "auto", -- System label color, or an RGB/RGBA hex color.
     show_mission_control = true,
     show_desktop = true,
-    handle_height = 5, -- pt the handle hangs below the Bar (4-24); also the
-                       -- collapsed collar's reach past a notch.
-    handle_radius = 2.5, -- handle's bottom corners (0 to handle_height).
+    auto_hide = true, -- slide the pill up out of the screen when the pointer
+                      -- leaves it, leaving only the 2pt sliver; false keeps
+                      -- the pill up until the toggle puts it away.
+    reveal_on_focus_change = true, -- bring the pill back on every Space
+                      -- switch and window-focus change, and put it away
+                      -- again after a few idle seconds. Needs auto_hide.
     collapse_inactive_spaces = false, -- false keeps Spaces you are not on at the
                                       -- width their columns need (one icon per
                                       -- window); true shrinks them into a compact

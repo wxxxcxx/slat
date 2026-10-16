@@ -15,41 +15,41 @@ in that Space; an empty history leaves no selection. Temporary AX unavailability
 does not erase the retained choice. These indications do not request native
 focus or assert that several windows receive keyboard input simultaneously.
 
-The Bar *is* the menu bar band on each display: exactly as wide and as tall as
-the menu bar, flush with the screen top, with no inset and no rounding. It draws
-its content on a menu-material blur backdrop, so it looks like the menu bar it
-covers, and it deliberately covers the system menu bar while expanded.
+The Bar is a floating pill centred over the menu bar on each display: as tall
+as the menu bar, flush with the screen top, and exactly as wide as its content
+plus 4pt of chrome a side. It never takes over the menu-bar band, so the Apple
+menu, application menus and status items on either side stay usable. It draws
+its content on a menu-material blur backdrop, so the pill reads as a piece of
+the menu bar it floats over.
 The fixed Mission Control / Show Desktop buttons and the Spaces are one group,
-and the group gathers toward the middle: a display without a notch
-centres it, and a notched display puts it either side of the notch with both
-halves hugging it, so the leftover whitespace falls at the outer ends and need
-not be equal. What they hug is the notch plus the handle's reach past it
-(`BarSurface::keep_out`): the collapsed Bar draws a collar there, so a lane that
-kept clear of the notch alone would put its label and icons under the collar and
-its clicks would go to the handle instead of the Space. On a notched display the group is split by count, with the fixed
+and the pill wraps that group: a display without a notch centres the whole
+group in the pill, and a notched display puts it either side of the notch with
+both halves hugging it. What they hug is the notch plus one horizontal padding
+a side (`BarSurface::keep_out`): the notch is a hole in the hardware, so a lane
+that kept clear of the notch alone would draw icons on pixels that do not
+exist. On a notched display the group is split by count, with the fixed
 buttons counting as one item, so the notch takes the first `ceil((n + 1) / 2)`
 items on its left and the rest on its right; `notch_side = "left"` or
-`"right"` keeps every Space on one side instead. Spaces remain in native order
+`"right"` keeps every Space on one side instead. The pill sits where both lanes
+fit without squeezing (a few points off the screen's exact centre when the
+toolbar side is heavier); a pill too wide for its display stays centred and its
+lanes scroll instead. Spaces remain in native order
 and none is ever split across the notch. Creation, deletion or native
 reordering recomputes the split; window counts and focus never do. Clipped
 content has no hit or drop targets.
 This is still a nonactivating panel, not an
 `NSStatusItem`: macOS does not reserve horizontal space for it among application
-menus and status items, which is why the Bar takes that space instead.
+menus and status items, which is why the Bar floats over the band's centre
+instead of taking space in it.
 
-One **Bar Handle** sits at the display's centre, and it is the Bar's only control
-of its own: a small tab whose square top edge is glued to the Bar's bottom edge,
-so while expanded it hangs `bar.handle_height` below the band, over the desktop
-below. It is 64pt wide and 5pt tall with 2.5pt bottom corners by default on a
-display without a notch; on a notched display it is the Notch's width plus the
-handle's height a side, and the same below it,
-because the middle of the band there is the camera housing and a tab centred
-inside it would be drawn on pixels that do not exist. It is filled like the Bar
+One **sliver** is all that stays on screen once the pill has left: the pill's
+full width, 2pt tall, glued to the screen's top edge. It is filled like the Bar
 itself — menu-material glass plus `background_color`, with `border_color` and
 `border_width` around it — and as the Bar leaves, black ramps in on the same
-formula the Bar's own shape uses, so the resting handle is opaque black and the
-Notch's ears merge with the Notch. Hovering grows it by a few points and never
-changes its colour (see below).
+formula the Bar's own shape uses, so the resting sliver is opaque black. It does
+not move, grow, or change colour on hover (see below): touching it — anywhere
+along its full width, including the invisible stretch in front of the camera
+housing — brings the pill straight back.
 
 The panel is `Stationary` to the window server: Mission Control, Exposé and Show
 Desktop must not move or scale it. Without that flag the window server scales the
@@ -59,13 +59,9 @@ guide makes the choice exclusive: the `Transient` flag the Bar used to set means
 "float in Spaces and be hidden in Exposé", which is exactly the wrong half, and
 `CanJoinAllSpaces` already asks for the other half.
 
-The panel window is therefore the menu-bar band **plus** that handle's overhang:
-the handle at rest and 30% of its height more for the room it grows into when
-hovered — 5pt and 1.5pt at the default height, so 6.5pt taller than the menu bar
-on every display, even while expanded. That
-headroom is not optional — the view clips its own drawing, so a window sized to
-the resting handle alone would slice the rounded bottom off the moment the handle
-grew. Its frame never moves.
+The panel window is therefore exactly the pill: content width plus chrome,
+menu-bar height, and nothing else — there is no handle overhang below it any
+more. Its frame never moves; only what is drawn inside it slides.
 
 - Every native Space on the display is listed in its current macOS order.
 - Each Space is clickable over its full height, including the blank padding
@@ -108,27 +104,22 @@ grew. Its frame never moves.
   one-based numeric Space ordinal. The old `[workspace_labels]` name mapping
   is no longer supported; existing entries are ignored rather than producing
   a mixture of letters and numbers.
-- Expansion, icon movement, the collapse, the handle's hover growth and focus
+- Expansion, icon movement, the collapse and focus
   transitions all share one 240ms ease-out policy in `src/bar/motion.rs`
   (`motion::DURATION` and `motion::ease_out`). Nothing in the Bar overshoots: the Bar leaves through the
-  screen's top edge, so a curve that passed its target would push the handle past
+  screen's top edge, so a curve that passed its target would push the chrome past
   the edge it is coming to rest on. Interrupted transitions begin at the last
   presented frame, and repeated snapshots do not restart motion. Content is
-  clipped to its Space and to the band it rides on, so it leaves with the Bar.
-- The Bar Handle answers the pointer by growing, never by changing colour: it
-  gains `HandleMetrics::HOVER_GROWTH` — an eighth of its own width and a third of
-  its own height, so 8pt and 1.5pt at the shipped 64x5pt shape — over the same
-  240ms ease-out as every other transition, centred on itself and growing *away*
-  from the edge it is glued to — the Bar's bottom edge while expanded, the
-  screen's top edge once collapsed — so the join never opens and the handle never
-  lifts off the Bar. A notched display's collar takes the height's share only, on
-  each side: its width is mostly the Notch, so scaling that would slide its ears
-  over the neighbouring Spaces, while a thickness always stays inside the gap the
-  lanes keep clear. The grown rect contains the resting one, so a pointer that
-  is inside the small shape is still inside the large one: growing can never drop
-  the pointer out of hover and flip the handle back and forth every frame. It is
-  a frame-loop transition, not a repeating pulse, so it costs nothing once it has
-  settled.
+  clipped to its Space and to the pill it rides on, so it leaves with the Bar.
+- The sliver answers the pointer by expanding the pill, never by changing
+  colour or shape: the drawn chrome is 2pt tall but the hit zone is 10pt
+  (`SLIVER_HEIGHT` / `SLIVER_HIT_HEIGHT` in `src/bar/placement.rs`), reaching
+  down into the menu bar Dock-autohide style. The hit zone contains the drawn
+  sliver, so a pointer on the visible 2pt is always a pointer that expands the
+  Bar — hovering can never drop the pointer out of hover and flip the Bar back
+  and forth every frame. While collapsed the menu bar's central strip answers to
+  the Bar first; that is the autohide trade-off, and `auto_hide = false` is the
+  way out of it.
 - The toolbar button under the pointer keeps the other hover language: a
   repeating 1.8s ease-in-out wash of translucent white over the button's own
   shape, between 0.07 and 0.17 layer opacity. It is a Core Animation layer rather
@@ -146,12 +137,12 @@ alternatives it was picked over. `examples/bar_polish_prototype` and
 and `prototype/bar-collapse` branches) explored the capsule and tab shapes this
 design replaced; their settings no longer map onto any constant.
 
-The shape the prototype settled on lives in `src/bar/placement.rs`: a
-`HandleMetrics` resolved from `bar.handle_height` (default 5pt, clamped 4-24pt;
-also how far the collar reaches past the Notch and how much taller than the band
-the panel is) and `bar.handle_radius` (default 2.5pt, clamped to the handle's own
-height). The width is not configurable: 64pt is the width the prototype picked,
-and a notched display derives its collar from the Notch instead.
+The shape the prototype settled on lives in `src/bar/placement.rs`: a pill
+sized by `BarLayout::pill_content` (the unsqueezed group — full content for the
+active Space, minimums for the rest — plus the notch keep-out gap when the
+hardware has one) with `PILL_SIDE_PADDING` (4pt) of chrome a side, and a static
+2pt sliver with a 10pt hit zone. Neither width is configurable: both follow the
+content, and a notched display balances the lanes around the Notch instead.
 - Every Space keeps a slot: the strip never scrolls, and no Space is dropped to
   make room. The focused Space takes whatever the others leave, up to its own
   content width; the rest keep the width what they show needs — a collapsed Space
@@ -243,53 +234,59 @@ from the keyboard.
 
 ## Collapse
 
-The Bar covers the system menu bar while expanded, so collapsing is how the
-menu bar is handed back. The **Bar Handle** is the Bar's only collapse control,
-in both directions and in one click: it hangs below the band while expanded, so
-there is nothing to reveal first and no chevron to hunt for at the display's
-edges. Collapsing is runtime-only presentation state: it is never written to
-disk and every Bar starts expanded.
+The Bar floats over the system menu bar's centre while expanded, so collapsing
+is how that centre is handed back. Collapsing is runtime-only presentation
+state: it is never written to disk, and with the shipped `auto_hide = true`
+every Bar starts collapsed — the sliver is the resting state, not the pill.
 
-- Collapsing slides the whole Bar — band, content and glass — up out of the
-  screen through the display's top edge, over the shared 240ms ease-out. The
-  handle is what stays behind.
-- On a display **without a notch** the handle rides up with the band and comes
-  to rest flush with the screen's top edge: 64pt wide, `bar.handle_height` tall
-  (5pt by default), square where it was glued to the Bar and rounded at the
-  bottom corners by `bar.handle_radius`. It hangs the same distance below the
-  menu bar before the collapse and 0pt after, and it is the same size throughout:
-  the shape never grows on hover or at rest.
-- On a **notched** display the handle is a collar around the Notch — the Notch's
-  width plus the handle's height a side, and the same below it — and it does not
-  move at all. The
-  middle of the band there is the camera housing, so the pixels a centred tab
-  would occupy do not exist; the collar's two ears and its chin, outside the
-  housing, are what is left on screen, and the collapsed Bar reads as a slightly
-  larger Notch.
-- The handle's fill follows the Bar's: menu-material glass plus the configured
+- Collapsing slides the whole pill — content and glass — up out of the screen
+  through the display's top edge, over the shared 240ms ease-out. The 2pt
+  sliver is what stays behind: the pill's full width at the screen's top edge,
+  on every display, notch or not.
+- Touching the sliver brings the pill straight back with no reveal click, and
+  the 10pt hit zone means the pointer does not have to hunt pixels. With
+  autohide on, leaving the pill puts it away again — on the true
+  hover-true-to-false edge, so expanding via the hotkey with the pointer
+  elsewhere does not collapse on the very next frame. With `auto_hide = false`
+  the pill stays up until the toggle puts it away.
+- With `reveal_on_focus_change = true` (the default, and only with autohide
+  on), every Space switch and window-focus change brings the pill back on the
+  display it happened on, and an idle pill puts itself away again after 3
+  seconds. Snapshot diffing catches every cause, including native switches no
+  Spool command ever saw; hovering, pressing, or toggling in between hands the
+  pill back to pointer and hotkey ownership. Set it `false` and focus changes
+  stay silent.
+- The sliver's fill follows the Bar's: menu-material glass plus the configured
   `background_color`, with the configured border around it. The Bar's own
   configured background colour defaults to fully transparent, because expanded
   its look *is* the blur behind it; as the Bar leaves, opaque black ramps in
   where that blur has gone and the configured colour is laid over it, so the
-  resting handle is solid black — which is also what merges the Notch's ears
-  with the Notch.
-- The **window never moves**. The panel is the menu-bar band plus the handle's
-  window overhang (`placement::window_overhang`) for its whole life, and only what
-  is drawn inside it slides:
+  resting sliver is solid black.
+- The **window never moves**. The panel is exactly the pill for its whole life,
+  and only what is drawn inside it slides:
   that is what keeps the transition smooth, because moving and resizing a
   blurred window every frame makes the window server re-blur it every frame. The
   blur is masked to the moving chrome rather than faded, so the glass leaves with
   the Bar instead of lingering over the desktop below it. An interrupted slide
   restarts from the frame on screen.
-- The panel is ours only where the pointer is on the Bar's own chrome — the band
-  while it is there, the handle either way — and ignores mouse events everywhere
+- The panel is ours only where the pointer is on the Bar's own chrome — the pill
+  while it is there, the sliver's hit zone while collapsed — and ignores mouse events everywhere
   else. So the Apple menu, application menus and status items under a collapsed
-  Bar keep working, and so does the strip beside the handle: pointing at it
-  hands the click to whatever is underneath before it can be swallowed.
+  Bar keep working: pointing at them
+  hands the click to whatever is underneath before it can be swallowed. The one
+  exception is the hit zone's lower 8pt, which reaches into the menu bar and
+  answers to the Bar first while collapsed.
 - Everything the Bar does not cover while collapsed is the normal macOS menu
   bar, so the Apple menu, application menus and status items work as usual.
 - `spool.action.bar.toggle_collapse` acts on the display that owns the active
-  Space, leaving other displays alone.
+  Space, leaving other displays alone. It is the same command the CLI
+  (`spool bar toggle-collapse`), scripts, and `spool.bind` reach: there is no
+  shipped default chord — bind your own, e.g. `spool.bind("alt+shift+space",
+  spool.action.bar.toggle_collapse)`.
+
+The biggest known risk is the sliver's discoverability — 2pt of glass on a
+light menu bar is easy to miss. If it proves unfindable in practice, the way out
+is a reveal aid (never a return to the full band): see ADR 0018.
 
 ## Window Identity
 
@@ -346,7 +343,7 @@ spool.setup {
     background_color = "#00000000",
     border_color = "#FFFFFF29",
     border_width = 0,
-    corner_radius = 0,
+    corner_radius = 9,
     show_shadow = false,
     selection_color = "#0A84FFFF",
     active_workspace_color = "#0A84FF33",
@@ -359,9 +356,8 @@ spool.setup {
     foreground_color = "auto", -- System label color, or an RGB/RGBA hex color.
     show_mission_control = true,
     show_desktop = true,
-    handle_height = 5, -- pt the handle hangs below the Bar (4-24); also the
-                       -- collapsed collar's reach past a notch.
-    handle_radius = 2.5, -- handle's bottom corners (0 to handle_height).
+    auto_hide = true, -- slide the pill away when the pointer leaves it.
+    reveal_on_focus_change = true, -- show the pill on Space/window switches.
     collapse_inactive_spaces = false, -- false keeps Spaces you are not on at the
                                       -- width their columns need (one icon per
                                       -- window); true shrinks them into a compact
@@ -386,27 +382,25 @@ separate Bar config file or file polling in the renderer.
 | `workspace_corner_radius` | `4` | Space-background corner radius (0-8pt). |
 | `show_mission_control` | `true` | Show the Mission Control button. |
 | `show_desktop` | `true` | Show the Show Desktop button. Hidden buttons release their width. |
-| `handle_height` | `5` | Point size the Bar Handle hangs below the Bar (4-24pt). On a notched display it is also how far the collapsed collar reaches past the Notch, and it always sets how much taller than the band the panel window is. |
-| `handle_radius` | `2.5` | The handle's bottom corners, 0 to `handle_height`. Above half the height the sides vanish and the bottom reads as a pill. Its top edge never rounds. |
+| `auto_hide` | `true` | Slide the pill up out of the screen when the pointer leaves it, leaving the 2pt sliver. `false` keeps the pill up until the toggle puts it away. |
+| `reveal_on_focus_change` | `true` | Bring the pill back on every Space switch and window-focus change, and put an idle pill away again after 3 seconds. Needs `auto_hide`; hovering, pressing, or toggling takes over. |
+| `corner_radius` | `9` | The pill's (and sliver's) bottom corners. The top edge is glued to the screen top and never rounds. |
 | `collapse_inactive_spaces` | `false` | `true` shrinks the Spaces macOS is not showing into a compact deck of up to four icons each. `false` draws every Space's columns, each at the width it needs, so no icon of an inactive Space is traded away for a narrower slot and a window in any of them can be clicked or dragged. |
 
-The Bar is the menu bar band: it is exactly as wide and as tall as the menu bar
-on each display, so the band's own geometry is not configurable. The band's
+The Bar is a content-sized pill: its width follows what it shows, so the pill's
+own geometry is not configurable. The pill's
 height is one authoritative value per display, resolved by the ECS from the
 system menubar reading, the Cocoa `frame − visibleFrame` top inset, the
 safe-area top (the Notch), and the configured override; the Bar reads that value
 by display id and only falls back to its own native observation when the ECS
-has no display for it. `[18, 64]` is the Bar's *drawing* envelope, not the band:
-the layout uses the exact value, and a band outside the envelope is drawn at the
-envelope's edge and logged as a split. The handle is
-the one exception: `bar.handle_height` (4-24pt, default 5) and
-`bar.handle_radius` (0 to the handle's height, default 2.5) are the only Bar
-geometry keys there are — the width stays 64pt, and a notched display's collar
-follows from the Notch. `bar.corner_radius` still rounds the band's own bottom
-corners, and `bar.height` is still the retired band key: it is ignored, not the
-handle. `embed_in_menu_bar`, `height`,
-`top_offset`, `max_width` and `screen_padding` are retired; an `init.lua` that
-still sets them keeps loading and the keys are ignored.
+has no display for it. `[18, 64]` is the Bar's *drawing* envelope, not the pill:
+the layout uses the exact value, and a value outside the envelope is drawn at the
+envelope's edge and logged as a split. `bar.corner_radius` rounds the pill's own
+bottom corners. `bar.height` is still the retired band key and `bar.handle_height`
+/ `bar.handle_radius` are the retired handle keys: all are ignored, not
+rejected. `embed_in_menu_bar`,
+`top_offset`, `max_width` and `screen_padding` are retired the same way; an `init.lua` that
+still sets any of them keeps loading and the keys are ignored.
 
 Existing spacing, background/border, shadow, selection color, focus ring and
 label-visibility settings remain available. All lengths use logical points, not
@@ -414,7 +408,9 @@ physical Retina pixels. Non-finite numeric values reject the reload.
 
 ## Validation Boundary
 
-Pure tests cover top-edge placement for 22/24/37pt menu bars, display offsets,
+Pure tests cover top-edge placement for 22/24/37pt menu bars, content-sized
+pill centring and screen clamping, sliver geometry and its taller hit zone,
+autohide expand/collapse edges, lane balancing around the notch, display offsets,
 notch bounds, explicit-height clamping, icon centering, toolbar width reclamation,
 and atomic clip changes when controls or display height change. They also cover fixed-height stack geometry, focus promotion, numeric labels,
 deck paint order and exposed regions, label-width removal,

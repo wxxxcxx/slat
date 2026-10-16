@@ -43,12 +43,17 @@ pub struct BarPreferences {
     pub workspace_corner_radius: f64,
     pub show_mission_control: bool,
     pub show_desktop: bool,
-    /// How far the Bar Handle hangs below the Bar. Also how far the collapsed
-    /// collar reaches past a notch, and how much taller than the band the panel
-    /// window is.
-    pub handle_height: f64,
-    /// The Bar Handle's bottom corners. Its top edge never rounds.
-    pub handle_radius: f64,
+    /// Slide the pill up out of the screen whenever the pointer leaves it,
+    /// leaving only the 2pt sliver behind — the macOS Dock's autohide, but for
+    /// a panel floating over the menu bar. Off means the pill stays up until
+    /// the toggle (hotkey, or the sliver) puts it away. On by default: the
+    /// Bar's resting state is the sliver, not the pill.
+    pub auto_hide: bool,
+    /// Bring the pill back on every Space switch and window-focus change, and
+    /// put it away again after a few idle seconds. Only takes effect with
+    /// `auto_hide` on (with it off the pill is already up). On by default:
+    /// switching Spaces is exactly when the Bar is worth a glance.
+    pub reveal_on_focus_change: bool,
     /// Collapse the Spaces macOS is not showing into a compact deck. Off by
     /// default: every Space shows what it holds.
     pub collapse_inactive_spaces: bool,
@@ -67,7 +72,7 @@ impl Default for BarPreferences {
             background_color: "#00000000".to_owned(),
             border_color: "#FFFFFF29".to_owned(),
             border_width: 0.0,
-            corner_radius: 0.0,
+            corner_radius: 9.0,
             show_shadow: false,
             selection_color: "#0A84FFFF".to_owned(),
             active_workspace_color: "#0A84FF33".to_owned(),
@@ -80,8 +85,8 @@ impl Default for BarPreferences {
             workspace_corner_radius: 4.0,
             show_mission_control: true,
             show_desktop: true,
-            handle_height: super::placement::HandleMetrics::DEFAULT.height,
-            handle_radius: super::placement::HandleMetrics::DEFAULT.radius,
+            auto_hide: true,
+            reveal_on_focus_change: true,
             collapse_inactive_spaces: false,
         }
     }
@@ -101,8 +106,6 @@ impl BarPreferences {
             ("focus_ring_width", self.focus_ring_width),
             ("label_font_size", self.label_font_size),
             ("workspace_corner_radius", self.workspace_corner_radius),
-            ("handle_height", self.handle_height),
-            ("handle_radius", self.handle_radius),
         ] {
             if !value.is_finite() {
                 return Err(format!("bar.{name} must be finite"));
@@ -119,13 +122,6 @@ impl BarPreferences {
             height: menu_height.clamp(18.0, 64.0),
             ..self.clone()
         }
-    }
-
-    /// The Bar Handle's geometry, as the renderer needs it: the user's two
-    /// numbers, clamped to what can actually be drawn.
-    #[must_use]
-    pub fn handle_metrics(&self) -> super::placement::HandleMetrics {
-        super::placement::HandleMetrics::resolve(self.handle_height, self.handle_radius)
     }
 
     pub fn toolbar_width(&self) -> f64 {
@@ -161,7 +157,6 @@ impl BarPreferences {
             },
             collapsed_width: 38.0,
             toolbar_width: self.toolbar_width(),
-            handle_height: self.handle_metrics().height,
             collapse_inactive_spaces: self.collapse_inactive_spaces,
         }
     }

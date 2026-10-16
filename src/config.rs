@@ -2242,8 +2242,6 @@ mod lua_setup_tests {
         for source in [
             "return { bar = { corner_radius = 0/0 } }",
             "return { bar = { icon_size = math.huge } }",
-            "return { bar = { handle_height = math.huge } }",
-            "return { bar = { handle_radius = 0/0 } }",
         ] {
             let value = lua.load(source).eval().unwrap();
             assert!(config_from_lua(&lua, value).is_err());
@@ -2325,7 +2323,7 @@ mod lua_setup_tests {
             icon_size = 20, label_font_size = 13, foreground_color = "#112233FF",
             inactive_workspace_color = "#00000010", workspace_corner_radius = 6,
             show_mission_control = false, show_desktop = true,
-            handle_height = 12, handle_radius = 6,
+            auto_hide = false, reveal_on_focus_change = false, corner_radius = 6,
         } }"##,
         );
         let preferences = config.bar_preferences();
@@ -2334,22 +2332,31 @@ mod lua_setup_tests {
         assert_eq!(preferences.foreground_color, "#112233FF");
         assert_eq!(preferences.inactive_workspace_color, "#00000010");
         assert!((preferences.toolbar_width() - 38.0).abs() < f64::EPSILON);
-        // The handle is the one piece of Bar geometry with keys of its own.
-        assert!((preferences.handle_height - 12.0).abs() < f64::EPSILON);
-        assert!((preferences.handle_radius - 6.0).abs() < f64::EPSILON);
-        let handle = preferences.handle_metrics();
-        assert!((handle.height - 12.0).abs() < f64::EPSILON);
-        assert!((handle.radius - 6.0).abs() < f64::EPSILON);
+        assert!(!preferences.auto_hide, "autohide is a plain bool switch");
+        assert!(
+            !preferences.reveal_on_focus_change,
+            "focus reveal is a plain bool switch too"
+        );
+        assert!((preferences.corner_radius - 6.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn bar_autohide_defaults_to_on() {
+        // The F panel's resting state is the sliver, not the pill.
+        let config = config_from_source("return { bar = { } }");
+        assert!(config.bar_preferences().auto_hide);
+        assert!(config.bar_preferences().reveal_on_focus_change);
     }
 
     #[test]
     fn retired_bar_geometry_keys_are_ignored_rather_than_rejected() {
-        // The Bar now takes over the menu bar, so these keys have no meaning.
-        // An existing init.lua that still sets them must keep loading.
+        // The Bar is a floating pill now, so these keys have no meaning. An
+        // existing init.lua that still sets them must keep loading.
         let config = config_from_source(
             r"return { bar = {
             embed_in_menu_bar = false, height = 40, top_offset = 8,
             max_width = 900, screen_padding = 20, show_workspace_labels = false,
+            handle_height = 12, handle_radius = 6,
         } }",
         );
         let preferences = config.bar_preferences();

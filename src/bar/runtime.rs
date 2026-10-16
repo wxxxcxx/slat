@@ -16,11 +16,16 @@ use super::drag::{BarDrag, DRAG_RELEASE_GRACE, DropTarget};
 use super::layout::{
     BarLayout, BarMetrics, BarSurfaceGeometry, ItemKind, Rect, space_at, window_at,
 };
-use super::model::{BarDisplay, BarSnapshot};
+use super::model::{BarDisplay, BarSnapshot, BarSpace};
 use super::motion::{BarMotion, EasedProgress, Presentation, VisualItem};
 use super::placement;
 use super::preferences::BarPreferences;
 use super::toolbar::{self, ToolbarButton};
+
+/// How long a focus-triggered reveal keeps the pill up without the pointer
+/// visiting it: long enough to read the Space at a glance, short enough that
+/// the menu bar's centre is handed back on its own.
+const REVEAL_HOLD: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Which interactions this Bar's capabilities allow.
 #[derive(Clone, Copy, Debug)]
@@ -203,16 +208,24 @@ pub(crate) struct ViewState {
     release_observed_at: Option<Instant>,
     floating_order: HashMap<u64, Vec<i32>>,
     preferences: BarPreferences,
-    /// Runtime-only collapse state: every Bar starts expanded and nothing
-    /// persists this.
+    /// Runtime-only collapse state: with autohide on, every Bar starts
+    /// collapsed (the sliver is the resting state); otherwise expanded.
+    /// Nothing persists this.
     collapsed: bool,
-    /// Whether the pointer is on the Bar at all: its band while expanded, its
-    /// handle either way. This is what makes the panel interactive, so the menu
-    /// bar underneath keeps everything the Bar is not drawing.
+    /// The last focus the Bar saw on this display: the focused Space and the
+    /// focused window. A change past the first sighting brings the pill back
+    /// when `reveal_on_focus_change` is on. `None` until the first update, so
+    /// startup never counts as a focus change.
+    last_focus: Option<(Option<u64>, Option<i32>)>,
+    /// When the current focus-triggered reveal began. Set only while the pill
+    /// is up because of a reveal — any manual collapse/expand, press, or hover
+    /// expansion hands ownership back and clears it.
+    revealed_at: Option<Instant>,
+    /// Whether the pointer is on the Bar at all: the pill while expanded, the
+    /// sliver's hit zone while collapsed. This is what makes the panel
+    /// interactive, so the menu bar underneath keeps everything the Bar is not
+    /// drawing.
     hovered: bool,
-    /// Whether the pointer is on the handle, which is the one control that
-    /// breathes.
-    handle_hovered: bool,
     /// Which toolbar button the pointer is over, if any.
     hover_button: Option<Action>,
     /// Whether a system overview is showing. The overview takes the band for
@@ -223,8 +236,6 @@ pub(crate) struct ViewState {
     chrome_dirty: bool,
     /// Eased motion of the Bar between expanded and collapsed.
     chrome: EasedProgress,
-    /// How far the handle has grown under the pointer. 0 is its resting size.
-    handle_grow: EasedProgress,
 }
 
 impl ViewState {
@@ -252,15 +263,33 @@ impl ViewState {
             release_observed_at: None,
             floating_order: HashMap::new(),
             preferences: prepared.preferences.clone(),
-            collapsed: false,
+            collapsed: prepared.preferences.auto_hide,
+            last_focus: None,
+            revealed_at: None,
             hovered: false,
-            handle_hovered: false,
             hover_button: None,
             overview_active: false,
             chrome_dirty: false,
-            chrome: EasedProgress::new(true, now),
-            handle_grow: EasedProgress::new(false, now),
+            chrome: EasedProgress::new(!prepared.preferences.auto_hide, now),
         }
+    }
+
+    /// What the Bar watches for reveals: the focused Space and the focused
+    /// window on one display. Window identity is the native target id — good
+    /// enough for change detection, never used as presentation identity.
+    fn focus_signature(display: &BarDisplay) -> (Option<u64>, Option<i32>) {
+        let space = display
+            .spaces
+            .iter()
+            .find(|space| space.focused)
+            .map(|space| space.id);
+        let window = display
+            .spaces
+            .iter()
+            .flat_map(BarSpace::windows)
+            .find(|window| window.focused)
+            .map(|window| window.id);
+        (space, window)
     }
 
     pub(crate) fn reconcile(
@@ -269,6 +298,22 @@ impl ViewState {
         prepared: &Prepared,
         capabilities: BarCapabilities,
     ) {
+        let focus = Self::focus_signature(&display);
+        let focus_changed = self
+            .last_focus
+            .replace(focus)
+            .is_some_and(|previous| previous != focus);
+        // A Space switch or a window-focus change brings the pill back — past
+        // the first sighting, so startup never counts. Snapshot diffing catches
+        // every cause, including native switches no Spool command ever saw.
+        if focus_changed
+            && prepared.preferences.reveal_on_focus_change
+            && prepared.preferences.auto_hide
+            && !self.hovered
+        {
+            self.revealed_at = Some(Instant::now());
+            self.set_collapsed(false, Instant::now());
+        }
         self.display = display;
         self.can_focus_spaces = capabilities.focus_spaces;
         self.can_move_windows = capabilities.move_windows;
@@ -302,10 +347,7 @@ impl ViewState {
     }
 
     pub(crate) fn is_animating(&self) -> bool {
-        self.motion.is_active()
-            || self.chrome.is_active()
-            || self.handle_grow.is_active()
-            || self.drag_active()
+        self.motion.is_active() || self.chrome.is_active() || self.drag_active()
     }
 
     pub(crate) fn drag_active(&self) -> bool {
@@ -328,7 +370,34 @@ impl ViewState {
         self.pointer = Some(pointer);
         let frame = self.panel_frame;
         let local = (pointer.0 - frame.x, frame.y + frame.height - pointer.1);
+        let was_hovered = self.hovered;
         self.update_hover(local, now);
+        // Dock-autohide: leaving the pill puts it away, but only on the true
+        // edge — expanding via the hotkey with the pointer elsewhere must not
+        // collapse on the very next frame.
+        if was_hovered && !self.hovered && self.preferences.auto_hide && !self.collapsed {
+            self.revealed_at = None;
+            self.set_collapsed(true, now);
+        }
+    }
+
+    /// Puts a focus-triggered reveal away after its idle hold: no pointer on
+    /// the pill, no new focus change refreshing it, hold elapsed. Hover keeps
+    /// it up instead (leaving then collapses on the hover edge), and turning
+    /// autohide off mid-reveal hands the pill to the manual regime.
+    pub(crate) fn poll_reveal(&mut self, now: Instant) {
+        let Some(revealed) = self.revealed_at else {
+            return;
+        };
+        if self.collapsed
+            || self.hovered
+            || !self.preferences.auto_hide
+            || now.saturating_duration_since(revealed) < REVEAL_HOLD
+        {
+            return;
+        }
+        self.revealed_at = None;
+        self.set_collapsed(true, now);
     }
 
     pub(crate) fn drag_release_expired(&mut self, mouse_down: bool, now: Instant) -> bool {
@@ -342,7 +411,7 @@ impl ViewState {
         now.saturating_duration_since(*released) >= DRAG_RELEASE_GRACE
     }
 
-    /// The whole menu-bar band, in viewport coordinates.
+    /// The whole pill, in viewport coordinates.
     pub(crate) fn panel_rect(&self) -> Rect {
         Rect {
             x: 0.0,
@@ -352,8 +421,9 @@ impl ViewState {
         }
     }
 
-    /// The band at the current progress: what is left of the Bar's own rect on
-    /// screen. It slides up out of the panel as the Bar collapses.
+    /// The pill at the current progress: what is left of the Bar's own rect on
+    /// screen. It slides up out of the panel as the Bar collapses, leaving only
+    /// the sliver the collapse path keeps drawing.
     fn band_rect(&self) -> Rect {
         super::placement::band_rect(
             (self.surface.width, self.layout.height),
@@ -361,36 +431,16 @@ impl ViewState {
         )
     }
 
-    /// The Bar Handle at the current progress, in viewport coordinates,
-    /// including however far it has grown under the pointer.
-    ///
-    /// The one description the drawn shape and the hit target both come from, so
-    /// they cannot drift apart. The grown rect contains the resting one and
-    /// keeps its glued top edge, so a pointer that is inside the small shape is
-    /// still inside the large one: growth can never drop the pointer out of
-    /// hover and flip the handle back and forth every frame.
-    fn handle_rect(&self) -> Rect {
-        let handle = self.preferences.handle_metrics();
-        let resting = super::placement::handle_rect(
-            (self.surface.width, self.layout.height),
-            self.surface.notch,
-            self.chrome.progress(),
-            handle,
-        );
-        let grown =
-            super::placement::grown_handle_rect(resting, handle, self.surface.notch.is_some());
-        let growth = self.handle_grow.progress();
-        Rect {
-            x: super::motion::lerp(resting.x, grown.x, growth),
-            y: super::motion::lerp(resting.y, grown.y, growth),
-            width: super::motion::lerp(resting.width, grown.width, growth),
-            height: super::motion::lerp(resting.height, grown.height, growth),
-        }
+    /// The collapsed Bar's visible remainder, in viewport coordinates. It does
+    /// not move with the collapse: the pill slides out from behind it.
+    fn sliver_rect(&self) -> Rect {
+        super::placement::sliver_rect(self.surface.width)
     }
 
-    /// Whether a point grabs the handle, which toggles the Bar both ways.
-    fn handle_at(&self, point: (f64, f64)) -> bool {
-        self.handle_rect().contains(point.0, point.1)
+    /// Whether a point is on the sliver's hit zone, which is taller than the
+    /// sliver the eye sees. Touching it brings the pill back.
+    fn sliver_hit_at(&self, point: (f64, f64)) -> bool {
+        super::placement::sliver_hit_rect(self.surface.width).contains(point.0, point.1)
     }
 
     fn set_collapsed(&mut self, collapsed: bool, now: Instant) {
@@ -409,15 +459,15 @@ impl ViewState {
     pub(crate) fn press_at(&mut self, point: (f64, f64)) -> Option<Action> {
         self.pressed = None;
         self.release_observed_at = None;
-        if self.handle_at(point) {
-            // The handle is always visible — it hangs below the band while
-            // expanded — so one click toggles, with no reveal first.
-            self.set_collapsed(!self.collapsed, Instant::now());
-            return None;
-        }
+        // Any press is interaction: the reveal's idle hold ends here.
+        self.revealed_at = None;
         if self.collapsed {
-            // The rest of the band belongs to the menu bar underneath while the
-            // Bar is collapsed, so nothing else here is live.
+            // The pill is gone; the sliver is the only live chrome. Touching
+            // it brings the pill back, and everything else here belongs to the
+            // menu bar underneath.
+            if self.sliver_hit_at(point) {
+                self.set_collapsed(false, Instant::now());
+            }
             return None;
         }
         let hit_layout = self.motion.presented.interaction_layout(&self.layout);
@@ -513,18 +563,33 @@ impl ViewState {
     }
 
     pub(crate) fn toggle_collapse(&mut self, now: Instant) {
+        // Manual either way: the hotkey owns the pill now, not the reveal.
+        self.revealed_at = None;
         self.set_collapsed(!self.collapsed, now);
     }
 
-    /// Recomputes hover from a pointer already in viewport coordinates and
-    /// retargets the handle's growth.
+    /// Recomputes hover from a pointer already in viewport coordinates.
+    ///
+    /// Touching the sliver brings the pill back at once, so the Bar needs no
+    /// reveal click; leaving the pill is observed by [`Self::update_pointer`],
+    /// which is the only place that may put it away.
     pub(crate) fn update_hover(&mut self, point: (f64, f64), now: Instant) {
-        let handle = self.handle_rect();
+        if self.collapsed {
+            let hovered = self.sliver_hit_at(point);
+            if hovered {
+                // Hover owns the pill now; leaving puts it away on the edge.
+                self.revealed_at = None;
+                self.set_collapsed(false, now);
+            }
+            if hovered != self.hovered {
+                self.hovered = hovered;
+                self.chrome_dirty = true;
+            }
+            return;
+        }
         let band = self.panel_rect();
-        let handle_hovered = handle.contains(point.0, point.1);
-        let band_hovered = !self.collapsed && band.contains(point.0, point.1);
-        let hovered = handle_hovered || band_hovered;
-        let hover_button = if band_hovered {
+        let hovered = band.contains(point.0, point.1);
+        let hover_button = if hovered {
             let controls = toolbar::configured_buttons(
                 self.layout.height,
                 self.preferences.show_mission_control,
@@ -548,16 +613,11 @@ impl ViewState {
         } else {
             None
         };
-        if hovered != self.hovered
-            || handle_hovered != self.handle_hovered
-            || hover_button != self.hover_button
-        {
+        if hovered != self.hovered || hover_button != self.hover_button {
             self.hovered = hovered;
-            self.handle_hovered = handle_hovered;
             self.hover_button = hover_button;
             self.chrome_dirty = true;
         }
-        self.handle_grow.set_target(handle_hovered, now);
     }
 
     /// Advances the pause-free parts: motion, the dirty panel, and every eased
@@ -566,7 +626,6 @@ impl ViewState {
         let mut changed = self.motion.advance(now);
         changed |= self.take_chrome_dirty();
         changed |= self.chrome.advance(now);
-        changed |= self.handle_grow.advance(now);
         changed
     }
 
@@ -575,7 +634,7 @@ impl ViewState {
             presentation: self.motion.presented.clone(),
             preferences: self.preferences.clone(),
             band: self.band_rect(),
-            handle: self.handle_rect(),
+            handle: self.sliver_rect(),
             chrome_progress: self.chrome.progress(),
             drag: self
                 .pressed
@@ -694,20 +753,43 @@ impl Prepared {
         // exact, the drawn band is clamped, and everything below derives from
         // the clamped value.
         let preferences = base.for_menu_height(band);
-        let panel = placement::panel_rect(geometry.frame, preferences.height);
-        let gap = placement::notch_gap(
+        let metrics = super::layout::display_metrics(display, &preferences, geometry.label_width);
+        // The pill wraps its content: the unsqueezed group, plus the keep-out
+        // gap when the hardware has a notch. The notch sits at the screen's
+        // top centre and the pill centres on the screen, so a centred pill
+        // always straddles it — there is no miss case to fall back from.
+        let margin = metrics.horizontal_padding;
+        let hardware_gap = placement::notch_gap(
             geometry.notch_left,
             geometry.notch_right,
             preferences.height,
         );
-        let surface = placement::surface(panel, gap, preferences.notch_side);
-        let panel_frame = placement::window_rect(panel, preferences.handle_metrics());
-        let metrics = super::layout::display_metrics(display, &preferences, geometry.label_width);
+        let gap_width = hardware_gap.map_or(0.0, |gap| gap.width + margin * 2.0);
+        let (content, left) =
+            BarLayout::pill_content(display, &metrics, preferences.notch_side, gap_width);
+        let mut pill = placement::panel_rect(geometry.frame, content, preferences.height);
+        if hardware_gap.is_some() && pill.width < geometry.frame.width {
+            // Balance the lanes: sit where the left lane fits exactly, so
+            // neither lane squeezes. A pill clamped to the screen stays
+            // centred and scrolls instead.
+            if let Some(gap) = hardware_gap {
+                let balanced = gap.x - margin - left - placement::PILL_SIDE_PADDING;
+                pill.x = balanced.clamp(
+                    geometry.frame.x,
+                    (geometry.frame.x + geometry.frame.width - pill.width).max(geometry.frame.x),
+                );
+            }
+        }
+        // A pill that somehow misses the notch gets a single lane: the gap is
+        // only real where it overlaps the pill.
+        let overlap =
+            hardware_gap.filter(|gap| gap.x < pill.x + pill.width && gap.x + gap.width > pill.x);
+        let surface = placement::surface(pill, overlap, preferences.notch_side);
         Self {
             surface,
             metrics,
             preferences,
-            panel_frame,
+            panel_frame: pill,
             screen_frame: geometry.frame,
         }
     }
@@ -822,6 +904,7 @@ impl Bar {
                 continue;
             };
             state.update_pointer(poll.pointer, now);
+            state.poll_reveal(now);
             if state.drag_active() && state.drag_release_expired(poll.mouse_button_down, now) {
                 state.cancel_drag();
             }
@@ -1007,6 +1090,7 @@ mod tests {
         // No AppKit font calls: this exercises the real event-state path offscreen.
         let preferences = BarPreferences {
             show_workspace_labels: false,
+            auto_hide: false,
             ..BarPreferences::default()
         };
         let surface = BarSurfaceGeometry {
@@ -1531,91 +1615,384 @@ mod tests {
     }
 
     #[test]
-    fn collapsing_slides_the_band_out_and_leaves_the_handle_behind() {
+    fn collapsing_slides_the_pill_out_and_leaves_the_sliver_behind() {
+        use super::super::placement::{SLIVER_HEIGHT, sliver_hit_rect};
         let (mut state, _) = drag_state();
-        let band = state.panel_rect();
-        assert_eq!(state.band_rect(), band, "expanded, the band is the band");
-        let expanded_handle = state.handle_rect();
-        assert!(
-            (expanded_handle.y - band.height).abs() < f64::EPSILON,
-            "the handle is glued to the band's bottom edge, below it"
-        );
-        assert!(
-            expanded_handle.y + expanded_handle.height
-                <= band.height
-                    + super::super::placement::window_overhang(state.preferences.handle_metrics(),)
-                    + f64::EPSILON,
-            "the panel window has room for it"
-        );
+        let pill = state.panel_rect();
+        assert_eq!(state.band_rect(), pill, "expanded, the pill is the pill");
+        // The sliver does not move with the collapse: the pill slides out
+        // from behind it.
+        let sliver = state.sliver_rect();
+        assert!((sliver.width - pill.width).abs() < f64::EPSILON);
+        assert!((sliver.height - SLIVER_HEIGHT).abs() < f64::EPSILON);
+        assert!(sliver.y.abs() < f64::EPSILON, "glued to the screen top");
 
         state.set_collapsed(true, Instant::now());
         state
             .chrome
             .advance(Instant::now() + Duration::from_secs(1));
-        let collapsed_band = state.band_rect();
+        let collapsed_pill = state.band_rect();
         assert!(
-            (collapsed_band.y + collapsed_band.height).abs() < f64::EPSILON,
-            "the band has left through the screen's top edge"
+            (collapsed_pill.y + collapsed_pill.height).abs() < f64::EPSILON,
+            "the pill has left through the screen's top edge"
         );
-        let collapsed_handle = state.handle_rect();
+        assert_eq!(state.sliver_rect(), sliver, "the sliver stays where it was");
         assert!(
-            collapsed_handle.y.abs() < f64::EPSILON,
-            "the handle comes to rest flush with the screen top"
+            sliver_hit_rect(pill.width).height > sliver.height,
+            "the pointer gets more to aim at than the eye sees"
         );
-        assert!((collapsed_handle.width - expanded_handle.width).abs() < f64::EPSILON);
-        assert!((collapsed_handle.height - expanded_handle.height).abs() < f64::EPSILON);
     }
 
     #[test]
-    fn the_drawn_shape_and_the_hit_target_are_one_geometry() {
+    fn the_drawn_sliver_sits_inside_its_hit_zone() {
         let (state, _) = drag_state();
-        let handle = state.handle_rect();
-        assert!(state.handle_at((
-            handle.x + handle.width / 2.0,
-            handle.y + handle.height / 2.0
+        let sliver = state.sliver_rect();
+        // The drawn 2pt is inside the taller hit zone everywhere along it.
+        assert!(state.sliver_hit_at((sliver.x + 1.0, sliver.y + 1.0)));
+        assert!(state.sliver_hit_at((
+            sliver.x + sliver.width - 1.0,
+            sliver.y + sliver.height - 0.5
         )));
-        assert!(!state.handle_at((handle.x - 1.0, handle.y + 1.0)));
-        assert!(!state.handle_at((
-            handle.x + handle.width / 2.0,
-            handle.y + handle.height + 1.0
+        assert!(state.sliver_hit_at((
+            sliver.x + sliver.width / 2.0,
+            super::super::placement::SLIVER_HIT_HEIGHT - 0.5
+        )));
+        assert!(!state.sliver_hit_at((sliver.x - 1.0, sliver.y + 1.0)));
+        assert!(!state.sliver_hit_at((
+            sliver.x + sliver.width / 2.0,
+            super::super::placement::SLIVER_HIT_HEIGHT + 0.5
         )));
     }
 
     #[test]
-    fn the_handle_toggles_collapse_and_the_rest_of_the_band_does_not() {
+    fn the_sliver_expands_and_nothing_else_is_live_while_collapsed() {
         let (mut state, _) = drag_state();
-        let band = state.panel_rect();
-        assert!(!state.collapsed, "every Bar starts expanded");
-        // The band is not a collapse target: its clicks belong to Spaces and
-        // windows, exactly as they did before.
+        let pill = state.panel_rect();
+        assert!(!state.collapsed, "this harness starts expanded");
+        // The pill is not a collapse target: its clicks belong to Spaces and
+        // windows, and nothing puts it away by mouse but leaving it.
         state.press_at((2.0, 2.0));
-        assert!(!state.collapsed, "the band does not collapse the Bar");
+        assert!(!state.collapsed, "the pill does not collapse the Bar");
 
-        // The handle does, in one click, with no reveal first.
-        let handle = state.handle_rect();
-        assert!(
-            state
-                .press_at((handle.x + handle.width / 2.0, handle.y + 1.0))
-                .is_none()
-        );
-        assert!(state.collapsed, "the handle collapses the Bar");
+        state.set_collapsed(true, Instant::now());
         assert!(state.take_chrome_dirty(), "the panel must be rewritten");
-
-        // Collapsed, only the handle is live: the rest of the band stays the
-        // menu bar's.
         state
             .chrome
             .advance(Instant::now() + Duration::from_secs(1));
-        let collapsed = state.handle_rect();
-        assert!(collapsed.y.abs() < f64::EPSILON);
-        assert!(state.press_at((band.width - 4.0, 2.0)).is_none());
-        assert!(state.collapsed, "the far end of the band is the menu bar's");
-        assert!(
-            state
-                .press_at((collapsed.x + 2.0, collapsed.y + 2.0))
-                .is_none()
+        // Collapsed, only the sliver is live: the rest of the pill stays the
+        // menu bar's. Below the hit zone but inside the pill, nothing answers.
+        let below_sliver = super::super::placement::SLIVER_HIT_HEIGHT + 4.0;
+        assert!(state.press_at((pill.width - 4.0, below_sliver)).is_none());
+        assert!(state.collapsed, "the rest of the pill is the menu bar's");
+        let sliver = state.sliver_rect();
+        assert!(state.press_at((sliver.x + 2.0, sliver.y + 1.0)).is_none());
+        assert!(!state.collapsed, "the sliver expands the Bar again");
+    }
+
+    /// A Bar with autohide and focus-reveal on, driven through reconcile like
+    /// the update path does. Starts on the sliver with focus already sighted.
+    fn revealing_state() -> ViewState {
+        let display = crate::bar::layout::tests::display();
+        let preferences = BarPreferences {
+            show_workspace_labels: false,
+            ..BarPreferences::default()
+        };
+        assert!(preferences.auto_hide);
+        assert!(preferences.reveal_on_focus_change);
+        let surface = BarSurfaceGeometry {
+            width: 1200.0,
+            notch: None,
+            bias: NotchSide::Balanced,
+        };
+        let mut state = ViewState::new(
+            display.clone(),
+            &Prepared {
+                surface,
+                metrics: preferences.metrics(),
+                preferences,
+                panel_frame: Rect {
+                    x: 0.0,
+                    y: 100.0,
+                    width: 1200.0,
+                    height: 600.0,
+                },
+                screen_frame: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1200.0,
+                    height: 800.0,
+                },
+            },
         );
-        assert!(!state.collapsed, "the handle expands the Bar again");
+        state.can_focus_spaces = true;
+        state.can_move_windows = true;
+        let prepared = Prepared {
+            surface: state.surface,
+            metrics: state.metrics,
+            preferences: state.preferences.clone(),
+            panel_frame: state.panel_frame,
+            screen_frame: state.screen_frame,
+        };
+        state.reconcile(
+            display,
+            &prepared,
+            BarCapabilities {
+                focus_spaces: true,
+                move_windows: true,
+                overview_active: false,
+            },
+        );
+        assert!(state.collapsed, "the first sighting never reveals");
+        assert!(state.last_focus.is_some());
+        state
+    }
+
+    fn refocus(state: &ViewState, space_id: u64, window_id: i32) -> BarDisplay {
+        let mut display = state.display.clone();
+        for space in &mut display.spaces {
+            space.focused = space.id == space_id;
+            for column in &mut space.columns {
+                for window in &mut column.windows {
+                    window.focused = window.id == window_id;
+                }
+            }
+            for window in &mut space.floating {
+                window.focused = window.id == window_id;
+            }
+        }
+        display
+    }
+
+    fn reconcile_focus(state: &mut ViewState, display: BarDisplay) {
+        let prepared = Prepared {
+            surface: state.surface,
+            metrics: state.metrics,
+            preferences: state.preferences.clone(),
+            panel_frame: state.panel_frame,
+            screen_frame: state.screen_frame,
+        };
+        state.reconcile(
+            display,
+            &prepared,
+            BarCapabilities {
+                focus_spaces: true,
+                move_windows: true,
+                overview_active: false,
+            },
+        );
+    }
+
+    #[test]
+    fn a_space_switch_brings_the_pill_back() {
+        let mut state = revealing_state();
+        let display = refocus(&state, 10, 1);
+        reconcile_focus(&mut state, display);
+        assert!(!state.collapsed, "switching Spaces reveals");
+        assert!(state.revealed_at.is_some(), "the idle hold starts here");
+    }
+
+    #[test]
+    fn a_window_focus_change_brings_the_pill_back() {
+        let mut state = revealing_state();
+        // Same Space, another window: still a focus change worth a glance.
+        let display = refocus(&state, 11, 2);
+        reconcile_focus(&mut state, display);
+        assert!(!state.collapsed, "switching windows reveals");
+    }
+
+    #[test]
+    fn an_unchanged_snapshot_does_not_reveal() {
+        let mut state = revealing_state();
+        let display = state.display.clone();
+        reconcile_focus(&mut state, display);
+        assert!(state.collapsed, "no change, no reveal");
+        assert!(state.revealed_at.is_none());
+    }
+
+    #[test]
+    fn no_reveal_when_the_option_is_off() {
+        let mut state = revealing_state();
+        state.preferences.reveal_on_focus_change = false;
+        let display = refocus(&state, 10, 1);
+        reconcile_focus(&mut state, display);
+        assert!(state.collapsed, "the switch stays an option");
+        assert!(state.revealed_at.is_none());
+    }
+
+    #[test]
+    fn no_reveal_without_autohide() {
+        let mut state = revealing_state();
+        state.preferences.auto_hide = false;
+        state.set_collapsed(false, Instant::now());
+        let display = refocus(&state, 10, 1);
+        reconcile_focus(&mut state, display);
+        assert!(!state.collapsed);
+        assert!(
+            state.revealed_at.is_none(),
+            "the pill is already up; nothing to time"
+        );
+    }
+
+    #[test]
+    fn an_idle_reveal_puts_itself_away() {
+        let mut state = revealing_state();
+        let display = refocus(&state, 10, 1);
+        reconcile_focus(&mut state, display);
+        assert!(!state.collapsed);
+        let revealed = state.revealed_at.expect("a reveal started");
+        state.poll_reveal(revealed + REVEAL_HOLD / 2);
+        assert!(!state.collapsed, "the hold has not elapsed yet");
+        state.poll_reveal(revealed + REVEAL_HOLD);
+        assert!(state.collapsed, "idle past the hold collapses");
+        assert!(state.revealed_at.is_none(), "the timer spent itself");
+    }
+
+    #[test]
+    fn hover_holds_a_reveal_open() {
+        use std::time::Duration;
+        let mut state = revealing_state();
+        let display = refocus(&state, 10, 1);
+        reconcile_focus(&mut state, display);
+        let revealed = state.revealed_at.expect("a reveal started");
+        state.hovered = true;
+        state.poll_reveal(revealed + REVEAL_HOLD + Duration::from_secs(1));
+        assert!(!state.collapsed, "the pointer is on the pill");
+    }
+
+    #[test]
+    fn a_new_focus_change_refreshes_the_hold() {
+        let mut state = revealing_state();
+        let first = refocus(&state, 10, 1);
+        reconcile_focus(&mut state, first);
+        let revealed = state.revealed_at.expect("a reveal started");
+        // A second change before the hold ends starts the hold over.
+        let second = refocus(&state, 11, 2);
+        reconcile_focus(&mut state, second);
+        let refreshed = state.revealed_at.expect("still revealed");
+        assert!(!state.collapsed);
+        state.poll_reveal(revealed + REVEAL_HOLD);
+        assert!(
+            !state.collapsed,
+            "the first deadline died with the first reveal"
+        );
+        state.poll_reveal(refreshed + REVEAL_HOLD);
+        assert!(state.collapsed, "the refreshed hold elapsed idle");
+    }
+
+    #[test]
+    fn manual_paths_cancel_the_hold() {
+        use std::time::Duration;
+        let mut state = revealing_state();
+        let display = refocus(&state, 10, 1);
+        reconcile_focus(&mut state, display);
+        let revealed = state.revealed_at.expect("a reveal started");
+        // The hotkey owns the pill now: collapsing by hand is not refreshed
+        // into another reveal, and expanding by hand is not timed.
+        state.toggle_collapse(Instant::now());
+        assert!(state.collapsed);
+        assert!(state.revealed_at.is_none());
+        state.toggle_collapse(Instant::now());
+        assert!(!state.collapsed);
+        state.poll_reveal(revealed + REVEAL_HOLD + Duration::from_secs(1));
+        assert!(!state.collapsed, "a manual expansion has no deadline");
+
+        // A press is interaction too.
+        let display = refocus(&state, 10, 2);
+        reconcile_focus(&mut state, display);
+        assert!(state.revealed_at.is_some());
+        state.press_at((4.0, 4.0));
+        assert!(state.revealed_at.is_none());
+    }
+
+    #[test]
+    fn hovering_the_sliver_expands_and_leaving_puts_it_away() {
+        use super::super::placement::SLIVER_HIT_HEIGHT;
+        let (mut state, _) = drag_state();
+        state.preferences.auto_hide = true;
+        state.set_collapsed(true, Instant::now());
+        let now = Instant::now();
+        let middle = state.panel_rect().width / 2.0;
+        // Touching the sliver brings the pill back at once: no reveal click.
+        state.update_hover((middle, SLIVER_HIT_HEIGHT - 1.0), now);
+        assert!(!state.collapsed, "hover expands");
+        assert!(state.hovered, "the pointer is on the pill");
+        // The harness panel frame is a stand-in: map viewport points back to
+        // the global pointer the adapter would have read.
+        let frame = state.panel_frame;
+        let global = |point: (f64, f64)| (frame.x + point.0, frame.y + frame.height - point.1);
+        let pill_height = state.panel_rect().height;
+        // Still on the pill: nothing happens.
+        state.update_pointer(global((middle, pill_height - 1.0)), now);
+        assert!(!state.collapsed);
+        // Leaving the pill puts it away — but only on the true edge, so a
+        // hotkey expansion with the pointer elsewhere does not collapse on
+        // the very next frame.
+        state.update_pointer(global((middle, pill_height + 50.0)), now);
+        assert!(state.collapsed, "leaving collapses when autohide is on");
+        assert!(!state.hovered);
+
+        // The edge is what matters: expanding with the pointer already
+        // elsewhere stays expanded until the pointer visits and leaves.
+        state.set_collapsed(false, now);
+        state.update_pointer(global((middle, pill_height + 50.0)), now);
+        assert!(!state.collapsed, "no visit, no collapse");
+        state.update_pointer(global((middle, pill_height - 1.0)), now);
+        assert!(!state.collapsed);
+        state.update_pointer(global((middle, pill_height + 50.0)), now);
+        assert!(state.collapsed, "visited and left: collapse");
+    }
+
+    #[test]
+    fn leaving_does_not_collapse_when_autohide_is_off() {
+        let (mut state, _) = drag_state();
+        assert!(!state.preferences.auto_hide);
+        let now = Instant::now();
+        let frame = state.panel_frame;
+        let middle = state.panel_rect().width / 2.0;
+        let pill_height = state.panel_rect().height;
+        let global = |point: (f64, f64)| (frame.x + point.0, frame.y + frame.height - point.1);
+        state.update_pointer(global((middle, pill_height - 1.0)), now);
+        assert!(state.hovered);
+        state.update_pointer(global((middle, pill_height + 50.0)), now);
+        assert!(!state.collapsed, "only the hotkey puts it away");
+    }
+
+    #[test]
+    fn autohide_starts_collapsed_and_manual_starts_expanded() {
+        let (hiding, _) = drag_state();
+        assert!(!hiding.collapsed, "this harness opts out of autohide");
+        let display = crate::bar::layout::tests::display();
+        let preferences = BarPreferences::default();
+        assert!(preferences.auto_hide, "autohide is the shipped default");
+        let hiding = ViewState::new(
+            display,
+            &Prepared {
+                surface: BarSurfaceGeometry {
+                    width: 1200.0,
+                    notch: None,
+                    bias: NotchSide::Balanced,
+                },
+                metrics: preferences.metrics(),
+                preferences,
+                panel_frame: Rect {
+                    x: 0.0,
+                    y: 100.0,
+                    width: 1200.0,
+                    height: 600.0,
+                },
+                screen_frame: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1200.0,
+                    height: 800.0,
+                },
+            },
+        );
+        assert!(hiding.collapsed, "autohide starts on the sliver");
+        assert!(
+            (hiding.chrome.progress() - 0.0).abs() < f64::EPSILON,
+            "already gone on the first frame"
+        );
     }
 
     #[test]
@@ -1682,72 +2059,60 @@ mod tests {
     }
 
     #[test]
-    fn no_space_sits_under_the_notch_collar_even_when_it_grows() {
+    fn no_space_sits_inside_the_notch_gap() {
         let (mut state, _) = drag_state();
-        let band = state.panel_rect();
+        let pill = state.panel_rect();
         state.surface.notch = Some(Rect {
             x: 500.0,
             y: 0.0,
             width: 180.0,
-            height: band.height,
+            height: pill.height,
         });
-        // Taller than the horizontal padding: a lane that only kept clear of the
-        // Notch itself would now show through the collar's ears.
-        state.preferences.handle_height = 12.0;
         reload_metrics(&mut state);
         state.relayout();
         assert!(!state.layout.spans.is_empty(), "there are Spaces to place");
 
-        for grown in [false, true] {
-            state.handle_grow = EasedProgress::new(grown, Instant::now());
-            let collar = state.handle_rect();
+        let gap = state
+            .surface
+            .keep_out(state.metrics.horizontal_padding)
+            .expect("a notched surface keeps a gap");
+        for span in &state.layout.spans {
+            let left_of_it = span.rect.x + span.rect.width <= gap.x + f64::EPSILON;
+            let right_of_it = span.rect.x >= gap.x + gap.width - f64::EPSILON;
             assert!(
-                collar.width >= 180.0 + state.preferences.handle_height * 2.0 - f64::EPSILON,
-                "the collar reaches past the notch: {collar:?}"
+                left_of_it || right_of_it,
+                "Space {} ({:?}) sits inside the gap {gap:?}",
+                span.space_id,
+                span.rect
             );
-            for span in &state.layout.spans {
-                let left_of_it = span.rect.x + span.rect.width <= collar.x + f64::EPSILON;
-                let right_of_it = span.rect.x >= collar.x + collar.width - f64::EPSILON;
-                assert!(
-                    left_of_it || right_of_it,
-                    "grown={grown}: Space {} ({:?}) sits under the collar {collar:?}",
-                    span.space_id,
-                    span.rect
-                );
-            }
         }
     }
 
     #[test]
-    fn a_collapsed_collar_is_one_target_across_the_notch() {
+    fn the_collapsed_sliver_is_one_target_across_the_notch() {
         let (mut state, _) = drag_state();
-        let band = state.panel_rect();
+        let pill = state.panel_rect();
         state.surface.notch = Some(Rect {
             x: 500.0,
             y: 0.0,
             width: 180.0,
-            height: band.height,
+            height: pill.height,
         });
-        let handle = state.preferences.handle_metrics();
         state.set_collapsed(true, Instant::now());
-        let collar = state.handle_rect();
+        let sliver = state.sliver_rect();
         assert!(
-            (collar.width - (180.0 + handle.height * 2.0)).abs() < f64::EPSILON,
-            "the collar clears the notch"
+            (sliver.width - pill.width).abs() < f64::EPSILON,
+            "the sliver is the pill's full width, notch or not"
         );
-        assert!(
-            (collar.height - (band.height + handle.height)).abs() < f64::EPSILON,
-            "and reaches below the band, where its chin shows"
-        );
-        // The middle of the collar sits behind the camera housing, so it is
-        // invisible — but it is still one target, because the ears and the chin
-        // belong to the same control.
+        // The middle of the sliver sits in front of the camera housing, where
+        // there are no pixels to see it — but it is still one target, because
+        // the visible ends and the invisible middle expand the same pill.
         assert!(
             state
-                .press_at((collar.x + collar.width / 2.0, band.height + 2.0))
+                .press_at((sliver.x + sliver.width / 2.0, sliver.y + 1.0))
                 .is_none()
         );
-        assert!(!state.collapsed, "the collar expands the Bar");
+        assert!(!state.collapsed, "the sliver expands the Bar");
     }
 
     #[test]
@@ -1939,6 +2304,15 @@ mod tests {
         display
     }
 
+    /// Preferences with the pill up: interaction tests drive presses, drags
+    /// and hover on the expanded Bar, which autohide would start collapsed.
+    fn expanded() -> BarPreferences {
+        BarPreferences {
+            auto_hide: false,
+            ..BarPreferences::default()
+        }
+    }
+
     fn recording(displays: &[BarDisplay]) -> RecordingSurface {
         let mut surface = RecordingSurface::default();
         for display in displays {
@@ -2035,7 +2409,7 @@ mod tests {
         let displays = vec![crate::bar::layout::tests::display(), second_display()];
         let mut bar = Bar::default();
         let mut surface = recording(&displays);
-        bar.update(snapshot(displays), BarPreferences::default(), &mut surface);
+        bar.update(snapshot(displays), expanded(), &mut surface);
         let frame = window_frame(&surface, 2);
         let render = presented(&surface, 2);
         let space = render.presentation.space_rect(20).unwrap();
@@ -2058,7 +2432,7 @@ mod tests {
         let displays = vec![crate::bar::layout::tests::display()];
         let mut bar = Bar::default();
         let mut surface = recording(&displays);
-        bar.update(snapshot(displays), BarPreferences::default(), &mut surface);
+        bar.update(snapshot(displays), expanded(), &mut surface);
         let frame = window_frame(&surface, 1);
         let render = presented(&surface, 1);
         let point = icon_point(&render, 1);
@@ -2112,7 +2486,7 @@ mod tests {
         let displays = vec![crate::bar::layout::tests::display()];
         let mut bar = Bar::default();
         let mut surface = recording(&displays);
-        bar.update(snapshot(displays), BarPreferences::default(), &mut surface);
+        bar.update(snapshot(displays), expanded(), &mut surface);
         let (display_id, buttons, hidden) = surface.toolbars.last().unwrap();
         assert_eq!(*display_id, 1);
         assert_eq!(buttons, &vec![Action::MissionControl, Action::ShowDesktop]);
@@ -2124,7 +2498,7 @@ mod tests {
         let displays = vec![crate::bar::layout::tests::display()];
         let mut bar = Bar::default();
         let mut surface = recording(&displays);
-        bar.update(snapshot(displays), BarPreferences::default(), &mut surface);
+        bar.update(snapshot(displays), expanded(), &mut surface);
         let frame = window_frame(&surface, 1);
         let render = presented(&surface, 1);
         let band = render.band;
@@ -2139,7 +2513,7 @@ mod tests {
         let displays = vec![crate::bar::layout::tests::display()];
         let mut bar = Bar::default();
         let mut surface = recording(&displays);
-        bar.update(snapshot(displays), BarPreferences::default(), &mut surface);
+        bar.update(snapshot(displays), expanded(), &mut surface);
         let frame = window_frame(&surface, 1);
         let render = presented(&surface, 1);
         let origin = render.presentation.toolbar_origin;
@@ -2223,7 +2597,7 @@ mod tests {
         let displays = vec![crate::bar::layout::tests::display()];
         let mut bar = Bar::default();
         let mut surface = recording(&displays);
-        bar.update(snapshot(displays), BarPreferences::default(), &mut surface);
+        bar.update(snapshot(displays), expanded(), &mut surface);
         let frame = window_frame(&surface, 1);
         let render = presented(&surface, 1);
         let start = icon_point(&render, 1);
@@ -2315,11 +2689,7 @@ mod tests {
         let displays = vec![crate::bar::layout::tests::display()];
         let mut bar = Bar::default();
         let mut surface = recording(&displays);
-        bar.update(
-            snapshot(displays.clone()),
-            BarPreferences::default(),
-            &mut surface,
-        );
+        bar.update(snapshot(displays.clone()), expanded(), &mut surface);
         let frame = window_frame(&surface, 1);
         let render = presented(&surface, 1);
         let point = icon_point(&render, 1);
@@ -2336,7 +2706,7 @@ mod tests {
 
         let mut suspended = displays.clone();
         suspended[0].spaces[1].columns[0].windows[0].native_operable = false;
-        bar.update(snapshot(suspended), BarPreferences::default(), &mut surface);
+        bar.update(snapshot(suspended), expanded(), &mut surface);
         assert!(
             bar.displays.get(&1).unwrap().pressed.is_none(),
             "the gesture ends when its window stops being a native target"
@@ -2359,15 +2729,11 @@ mod tests {
         let displays = vec![crate::bar::layout::tests::display()];
         let mut bar = Bar::default();
         let mut surface = recording(&displays);
-        bar.update(
-            snapshot(displays.clone()),
-            BarPreferences::default(),
-            &mut surface,
-        );
+        bar.update(snapshot(displays.clone()), expanded(), &mut surface);
 
         let mut rebound = displays.clone();
         rebound[0].spaces[1].columns[0].windows[0].id = 22;
-        bar.update(snapshot(rebound), BarPreferences::default(), &mut surface);
+        bar.update(snapshot(rebound), expanded(), &mut surface);
         let frame = window_frame(&surface, 1);
         let render = presented(&surface, 1);
         let point = icon_point(&render, 22);
