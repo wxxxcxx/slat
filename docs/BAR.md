@@ -160,9 +160,20 @@ content, and a notched display balances the lanes around the Notch instead.
 
 ## Interaction
 
+- Hovering a window icon pads it with a translucent white wash; holding the
+  hover 300ms names it in a tooltip (`App — window title`) hung below the
+  pill. Hovering a Space lane names the lane instead (`Space N — click to
+  switch`); lanes never wash. Passing over stays silent: the hold restarts on
+  every target change, and dragging, collapsing, or the overview takes the
+  tooltip away.
+- A held press shrinks the window icon to 86% around its centre until the
+  release, the drag, or the cancellation takes it away; an active drag replaces
+  the shrink with its preview. Space lanes do not shrink: their switch is the
+  feedback.
 - Two fixed icon buttons lead the group and open Mission Control and toggle Show
   Desktop. Native buttons provide hover tooltips and click feedback without
-  taking keyboard focus. The Space strip scrolls and clips independently to
+  taking keyboard focus. Their hover wash breathes while the pointer is on
+  them, and their momentary press-in is the native button's own. The Space strip scrolls and clips independently to
   their right; neither button is a window-drag target, and both move with the
   group they lead. They also work in observe-only Space mode.
 - Both buttons dispatch the shared `Action::MissionControl` / `Action::ShowDesktop`

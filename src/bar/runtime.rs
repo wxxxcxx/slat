@@ -16,7 +16,7 @@ use super::drag::{BarDrag, DRAG_RELEASE_GRACE, DropTarget};
 use super::layout::{
     BarLayout, BarMetrics, BarSurfaceGeometry, ItemKind, Rect, space_at, window_at,
 };
-use super::model::{BarDisplay, BarSnapshot, BarSpace};
+use super::model::{BarDisplay, BarSnapshot, BarSpace, PresentationKey};
 use super::motion::{BarMotion, EasedProgress, Presentation, VisualItem};
 use super::placement;
 use super::preferences::BarPreferences;
@@ -26,6 +26,27 @@ use super::toolbar::{self, ToolbarButton};
 /// visiting it: long enough to read the Space at a glance, short enough that
 /// the menu bar's centre is handed back on its own.
 const REVEAL_HOLD: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How long a hover must hold still before its tooltip appears: long enough
+/// to skip over on the way past, short enough to feel alive.
+const TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// What the pointer can rest on in the strip: a window icon or a Space lane.
+/// Toolbar buttons track separately (`hover_button`): they are native buttons
+/// with their own highlight and tooltip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum HoverItem {
+    Window(PresentationKey),
+    Space(u64),
+}
+
+/// A tooltip the view should draw: its text and the viewport rect it names,
+/// centred underneath.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct TooltipPayload {
+    pub text: String,
+    pub anchor: Rect,
+}
 
 /// Which interactions this Bar's capabilities allow.
 #[derive(Clone, Copy, Debug)]
@@ -101,6 +122,17 @@ impl BarInput {
     }
 }
 
+/// Which strip item a point names: a window icon first, else the Space lane
+/// it sits on. Drop slots never hover: they only exist mid-drag.
+fn hover_item_at(layout: &BarLayout, point: (f64, f64)) -> Option<HoverItem> {
+    if let Some(item) = window_at(layout, point)
+        && let ItemKind::Window { key, .. } = item.kind
+    {
+        return Some(HoverItem::Window(key));
+    }
+    space_at(layout, point).map(HoverItem::Space)
+}
+
 /// What the Bar decided, on its way back out to the action bus.
 #[derive(Debug, Default)]
 pub(crate) struct BarOutcome {
@@ -123,6 +155,12 @@ pub(crate) struct RenderFrame {
     pub handle: Rect,
     pub chrome_progress: f64,
     pub drag: Option<BarDrag>,
+    /// The wash behind the hovered icon, in presented coordinates.
+    pub hover_wash: Option<Rect>,
+    /// The pressed icon, drawn shrunk, in presented coordinates.
+    pub press_shrink: Option<Rect>,
+    /// The tooltip naming the hovered item and the rect it hangs under.
+    pub tooltip: Option<TooltipPayload>,
 }
 
 /// The seam. The pure [`Bar`] never reaches past this interface. It is
@@ -228,6 +266,17 @@ pub(crate) struct ViewState {
     hovered: bool,
     /// Which toolbar button the pointer is over, if any.
     hover_button: Option<Action>,
+    /// Which strip item the pointer is over: a window icon or a Space lane.
+    /// Icons get a wash, both get a tooltip; lanes never shrink.
+    hover_item: Option<HoverItem>,
+    /// When the current hover item took over. A tooltip appears only once the
+    /// same item has held this long, so passing over stays silent.
+    hover_since: Option<Instant>,
+    /// The tooltip the view should draw right now, decided by `poll_tooltip`.
+    tooltip: Option<TooltipPayload>,
+    /// The window icon under a held press, drawn shrunk until the release,
+    /// the drag, or the cancellation takes it away.
+    press_item: Option<HoverItem>,
     /// Whether a system overview is showing. The overview takes the band for
     /// its own Spaces strip, so this Bar hides rather than drawing on it.
     overview_active: bool,
@@ -267,6 +316,10 @@ impl ViewState {
             last_focus: None,
             revealed_at: None,
             hovered: false,
+            hover_item: None,
+            hover_since: None,
+            tooltip: None,
+            press_item: None,
             hover_button: None,
             overview_active: false,
             chrome_dirty: false,
@@ -461,6 +514,7 @@ impl ViewState {
         self.release_observed_at = None;
         // Any press is interaction: the reveal's idle hold ends here.
         self.revealed_at = None;
+        self.press_item = None;
         if self.collapsed {
             // The pill is gone; the sliver is the only live chrome. Touching
             // it brings the pill back, and everything else here belongs to the
@@ -473,10 +527,16 @@ impl ViewState {
         let hit_layout = self.motion.presented.interaction_layout(&self.layout);
         if let Some(item) = window_at(&hit_layout, point)
             && let ItemKind::Window {
-                space_id, operable, ..
+                key,
+                space_id,
+                operable,
+                ..
             } = item.kind
             && self.space_shows_windows(space_id)
         {
+            // The icon answers the press by shrinking until the release, the
+            // drag, or the cancellation takes it away.
+            self.press_item = Some(HoverItem::Window(key));
             // A retained icon whose native binding is unresolved is painted but
             // not a target: there is no id to command, and the last one it had
             // belongs to a surface that is gone.
@@ -525,6 +585,7 @@ impl ViewState {
 
     pub(crate) fn release_drag(&mut self, point: (f64, f64), inside_view: bool) -> Option<Action> {
         self.drag_to(point, inside_view);
+        self.press_item = None;
         let pressed = self.pressed.take()?;
         let allowed = pressed.is_valid(&self.display)
             && (!pressed.active || self.can_move_windows && pressed.target_valid(&self.display));
@@ -559,6 +620,7 @@ impl ViewState {
 
     pub(crate) fn cancel_drag(&mut self) {
         self.pressed = None;
+        self.press_item = None;
         self.relayout();
     }
 
@@ -585,10 +647,24 @@ impl ViewState {
                 self.hovered = hovered;
                 self.chrome_dirty = true;
             }
+            self.hover_item = None;
+            self.hover_since = None;
+            self.tooltip = None;
+            self.press_item = None;
             return;
         }
         let band = self.panel_rect();
         let hovered = band.contains(point.0, point.1);
+        let hit_layout = self.motion.presented.interaction_layout(&self.layout);
+        let hover_item = if hovered {
+            hover_item_at(&hit_layout, point)
+        } else {
+            None
+        };
+        if hover_item != self.hover_item {
+            self.hover_item = hover_item;
+            self.hover_since = hover_item.map(|_| now);
+        }
         let hover_button = if hovered {
             let controls = toolbar::configured_buttons(
                 self.layout.height,
@@ -613,11 +689,108 @@ impl ViewState {
         } else {
             None
         };
-        if hovered != self.hovered || hover_button != self.hover_button {
+        if hovered != self.hovered
+            || hover_button != self.hover_button
+            || hover_item != self.hover_item
+        {
             self.hovered = hovered;
             self.hover_button = hover_button;
             self.chrome_dirty = true;
         }
+    }
+
+    /// Decides the tooltip for this frame: held hover past the delay, and
+    /// nothing else going on. Returns whether the frame's tooltip changed.
+    pub(crate) fn poll_tooltip(&mut self, now: Instant) -> bool {
+        let held = self
+            .hover_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= TOOLTIP_DELAY);
+        let want = if self.collapsed
+            || self.overview_active
+            || !self.hovered
+            || self.drag_active()
+            || !held
+        {
+            None
+        } else {
+            self.hover_item.and_then(|item| self.tooltip_for(item))
+        };
+        if want == self.tooltip {
+            false
+        } else {
+            self.tooltip = want;
+            true
+        }
+    }
+
+    /// The tooltip naming one hovered item: its text and the viewport rect it
+    /// hangs under. Resolved from the presented layout, so it tracks the icons
+    /// mid-animation rather than their resting slots.
+    fn tooltip_for(&self, item: HoverItem) -> Option<TooltipPayload> {
+        match item {
+            HoverItem::Window(key) => {
+                self.motion
+                    .presented
+                    .items
+                    .iter()
+                    .find_map(|visual| match &visual.item.kind {
+                        ItemKind::Window {
+                            key: candidate,
+                            app_name,
+                            title,
+                            ..
+                        } if *candidate == key => Some(TooltipPayload {
+                            text: format!("{app_name} \u{2014} {title}"),
+                            anchor: visual.item.rect,
+                        }),
+                        _ => None,
+                    })
+            }
+            HoverItem::Space(space_id) => {
+                self.motion
+                    .presented
+                    .items
+                    .iter()
+                    .find_map(|visual| match &visual.item.kind {
+                        ItemKind::Space {
+                            space_id: candidate,
+                            ordinal,
+                            ..
+                        } if *candidate == space_id => Some(TooltipPayload {
+                            text: format!("Space {} \u{2014} click to switch", ordinal + 1),
+                            anchor: visual.item.space_background_rect(),
+                        }),
+                        _ => None,
+                    })
+            }
+        }
+    }
+
+    /// The wash behind one hovered icon, in the presented layout's coordinates.
+    /// Space lanes get no wash — the prototype settled that — only a tooltip.
+    fn wash_rect(&self, item: HoverItem) -> Option<Rect> {
+        let HoverItem::Window(key) = item else {
+            return None;
+        };
+        self.motion.presented.items.iter().find_map(|visual| {
+            matches!(&visual.item.kind, ItemKind::Window { key: candidate, .. } if *candidate == key)
+                .then(|| visual.item.rect.inset(-2.0))
+        })
+    }
+
+    /// The icon rect a held press shrinks, in the presented layout's
+    /// coordinates. Lanes never shrink: their switch is the feedback.
+    fn shrink_rect(&self) -> Option<Rect> {
+        let HoverItem::Window(key) = self.press_item? else {
+            return None;
+        };
+        if self.drag_active() {
+            return None;
+        }
+        self.motion.presented.items.iter().find_map(|visual| {
+            matches!(&visual.item.kind, ItemKind::Window { key: candidate, .. } if *candidate == key)
+                .then_some(visual.item.rect)
+        })
     }
 
     /// Advances the pause-free parts: motion, the dirty panel, and every eased
@@ -630,6 +803,7 @@ impl ViewState {
     }
 
     pub(crate) fn render_frame(&self) -> RenderFrame {
+        let wash = self.hover_item.and_then(|item| self.wash_rect(item));
         RenderFrame {
             presentation: self.motion.presented.clone(),
             preferences: self.preferences.clone(),
@@ -640,6 +814,9 @@ impl ViewState {
                 .pressed
                 .clone()
                 .filter(|drag| drag.active && self.can_move_windows),
+            hover_wash: wash,
+            press_shrink: self.shrink_rect(),
+            tooltip: self.tooltip.clone(),
         }
     }
 
@@ -905,10 +1082,11 @@ impl Bar {
             };
             state.update_pointer(poll.pointer, now);
             state.poll_reveal(now);
+            let tooltip_changed = state.poll_tooltip(now);
             if state.drag_active() && state.drag_release_expired(poll.mouse_button_down, now) {
                 state.cancel_drag();
             }
-            let changed = state.advance(now);
+            let changed = state.advance(now) || tooltip_changed;
             state.publish(display_id, surface);
             if changed {
                 surface.present(display_id, &state.render_frame());
@@ -1902,6 +2080,155 @@ mod tests {
         assert!(state.revealed_at.is_some());
         state.press_at((4.0, 4.0));
         assert!(state.revealed_at.is_none());
+    }
+
+    fn icon_centre(state: &ViewState, window_id: i32) -> (f64, f64) {
+        let visual = state
+            .motion
+            .presented
+            .items
+            .iter()
+            .find(|visual| {
+                matches!(
+                    visual.item.kind,
+                    ItemKind::Window { window_id: id, .. } if id == window_id
+                )
+            })
+            .expect("the icon is drawn");
+        let rect = visual.item.rect;
+        (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0)
+    }
+
+    #[test]
+    fn hovering_an_icon_washes_it_and_holding_names_it() {
+        use std::time::Duration;
+        let (mut state, _) = drag_state();
+        let now = Instant::now();
+        let point = icon_centre(&state, 1);
+        state.update_hover(point, now);
+        assert!(state.hovered);
+        assert!(
+            matches!(state.hover_item, Some(HoverItem::Window(_))),
+            "the icon is the hover target"
+        );
+        let icon_rect = state
+            .motion
+            .presented
+            .items
+            .iter()
+            .find_map(|visual| {
+                matches!(visual.item.kind, ItemKind::Window { window_id: 1, .. })
+                    .then_some(visual.item.rect)
+            })
+            .expect("the icon is drawn");
+        let frame = state.render_frame();
+        let wash = frame.hover_wash.expect("icons get a wash");
+        assert!(
+            wash.x <= icon_rect.x && wash.width >= icon_rect.width,
+            "the wash pads the icon: {wash:?}"
+        );
+        assert!(frame.tooltip.is_none(), "too early for the tooltip");
+        assert!(!state.poll_tooltip(now + Duration::from_millis(299)));
+        assert!(state.tooltip.is_none());
+        assert!(state.poll_tooltip(now + Duration::from_millis(300)));
+        let tooltip = state.tooltip.clone().expect("held hover names it");
+        assert_eq!(tooltip.text, "App 1 \u{2014} Window 1");
+        assert_eq!(tooltip.anchor, icon_rect);
+        assert_eq!(state.render_frame().tooltip, Some(tooltip));
+    }
+
+    #[test]
+    fn moving_between_icons_restarts_the_tooltip_hold() {
+        use std::time::Duration;
+        let (mut state, _) = drag_state();
+        let start = Instant::now();
+        state.update_hover(icon_centre(&state, 1), start);
+        state.update_hover(icon_centre(&state, 3), start + Duration::from_millis(290));
+        // The second icon has only held 10ms: silence, not the first icon's name.
+        assert!(!state.poll_tooltip(start + Duration::from_millis(300)));
+        assert!(state.tooltip.is_none());
+        assert!(state.poll_tooltip(start + Duration::from_millis(590)));
+        assert_eq!(
+            state.tooltip.as_ref().map(|tip| tip.text.as_str()),
+            Some("App 3 \u{2014} Window 3")
+        );
+    }
+
+    #[test]
+    fn hovering_a_lane_names_the_space_but_washes_nothing() {
+        use std::time::Duration;
+        let (mut state, _) = drag_state();
+        // Blank padding inside the lane: a Space hit, not a window hit.
+        let lane = state
+            .motion
+            .presented
+            .items
+            .iter()
+            .find_map(|visual| match &visual.item.kind {
+                ItemKind::Space { space_id: 12, .. } => Some(visual.item.rect),
+                _ => None,
+            })
+            .expect("space 12 is drawn");
+        let now = Instant::now();
+        state.update_hover((lane.x + 1.0, lane.y + 1.0), now);
+        assert_eq!(state.hover_item, Some(HoverItem::Space(12)));
+        assert!(
+            state.render_frame().hover_wash.is_none(),
+            "lanes never wash, icons do"
+        );
+        assert!(state.poll_tooltip(now + Duration::from_millis(300)));
+        assert_eq!(
+            state.tooltip.as_ref().map(|tip| tip.text.as_str()),
+            Some("Space 3 \u{2014} click to switch")
+        );
+    }
+
+    #[test]
+    fn a_held_press_shrinks_the_icon_until_release_or_drag() {
+        let (mut state, _) = drag_state();
+        let point = icon_centre(&state, 1);
+        state.press_at(point);
+        let shrink = state.render_frame().press_shrink.expect("press shrinks");
+        let icon = state
+            .motion
+            .presented
+            .items
+            .iter()
+            .find(|visual| matches!(visual.item.kind, ItemKind::Window { window_id: 1, .. }))
+            .unwrap();
+        assert_eq!(shrink, icon.item.rect);
+        // The drag taking over ends the shrink: the preview is the feedback now.
+        state.drag_to((point.0 + 8.0, point.1 + 8.0), true);
+        assert!(state.pressed.as_ref().is_some_and(|drag| drag.active));
+        assert!(
+            state.render_frame().press_shrink.is_none(),
+            "an active drag replaces the shrink"
+        );
+        state.release_drag(point, true);
+        assert!(
+            state.render_frame().press_shrink.is_none(),
+            "release takes it away"
+        );
+    }
+
+    #[test]
+    fn collapse_clears_hover_tooltip_and_press() {
+        use std::time::Duration;
+        let (mut state, point) = drag_state();
+        let now = Instant::now();
+        state.update_hover(icon_centre(&state, 1), now);
+        state.press_at(point);
+        state.poll_tooltip(now + Duration::from_millis(300));
+        assert!(state.tooltip.is_some());
+        state.set_collapsed(true, now);
+        state.update_hover((0.0, 200.0), now);
+        assert!(state.hover_item.is_none());
+        assert!(state.tooltip.is_none());
+        assert!(state.press_item.is_none());
+        let frame = state.render_frame();
+        assert!(frame.hover_wash.is_none());
+        assert!(frame.press_shrink.is_none());
+        assert!(frame.tooltip.is_none());
     }
 
     #[test]

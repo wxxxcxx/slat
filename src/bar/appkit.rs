@@ -12,8 +12,9 @@ use objc2_app_kit::{
     NSBezierPath, NSButton, NSButtonType, NSColor, NSCompositingOperation, NSEvent, NSFont,
     NSGraphicsContext, NSImage, NSImageScaling, NSImageSymbolConfiguration, NSLineBreakMode,
     NSMainMenuWindowLevel, NSMutableParagraphStyle, NSPanel, NSRunningApplication, NSScreen,
-    NSStatusBar, NSTextAlignment, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
-    NSVisualEffectState, NSVisualEffectView, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSStatusBar, NSTextAlignment, NSTextField, NSView, NSVisualEffectBlendingMode,
+    NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindowCollectionBehavior,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSArray, NSAttributedString, NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString,
@@ -34,6 +35,7 @@ use super::motion::VisualItem;
 use super::preferences::BarPreferences;
 use super::runtime::{
     Bar, BarInput, BarOutcome, BarPoll, BarScreenGeometry, BarSurface, DragPreview, RenderFrame,
+    TooltipPayload,
 };
 use super::toolbar;
 
@@ -434,6 +436,14 @@ impl BarView {
         {
             Self::draw_space(frame, visual, presentation.viewport(visual.space_id()));
         }
+        // The hover wash sits under the icons but above the lane backgrounds:
+        // the same translucent white the prototype picked, on the icon's own
+        // presented rect grown by a couple of points.
+        if let Some(wash) = frame.hover_wash {
+            NSGraphicsContext::saveGraphicsState_class();
+            rounded_fill(ns_rect(wash), 6.0, color(1.0, 1.0, 1.0, 0.14));
+            NSGraphicsContext::restoreGraphicsState_class();
+        }
         // Keep the moving fill below icons and its indicator above opaque decks.
         for pass in 0..3 {
             for visual in &presentation.items {
@@ -457,7 +467,16 @@ impl BarView {
                 )
                 .addClip();
                 match visual.item.kind {
-                    ItemKind::Window { .. } => self.draw_window(frame, visual),
+                    ItemKind::Window { .. } => {
+                        if frame
+                            .press_shrink
+                            .is_some_and(|shrink| shrink == visual.item.rect)
+                        {
+                            self.draw_window_shrunk(frame, visual);
+                        } else {
+                            self.draw_window(frame, visual);
+                        }
+                    }
                     ItemKind::Label { ordinal, .. } => {
                         draw_label(ordinal, visual, &frame.preferences);
                     }
@@ -512,6 +531,19 @@ impl BarView {
             return;
         };
         draw_window_visual(visual, self.icon(bundle_id).as_deref());
+    }
+
+    /// A held press answers by shrinking the icon to 86% around its centre —
+    /// the prototype's pick — for exactly as long as the press is held.
+    fn draw_window_shrunk(&self, frame: &RenderFrame, visual: &VisualItem) {
+        const SHRINK: f64 = 0.86;
+        let rect = visual.item.rect;
+        NSGraphicsContext::saveGraphicsState_class();
+        translate(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+        scale(SHRINK, SHRINK);
+        translate(-(rect.x + rect.width / 2.0), -(rect.y + rect.height / 2.0));
+        self.draw_window(frame, visual);
+        NSGraphicsContext::restoreGraphicsState_class();
     }
 
     fn show_drag_preview(&self, preview: &DragPreview) {
@@ -836,16 +868,109 @@ impl PanelRecord {
     }
 }
 
+/// A tooltip naming the hovered strip item, hanging below the pill.
+///
+/// One panel for the whole surface: only one hover exists at a time. It never
+/// takes mouse events, so it cannot steal clicks or read as chrome to the
+/// focus path. Toolbar buttons keep their native tooltips; this is the strip's.
+struct TooltipState {
+    window: Retained<NSPanel>,
+    label: Retained<NSTextField>,
+    shown: Option<(String, Rect)>,
+}
+
+impl TooltipState {
+    fn new(mtm: MainThreadMarker) -> Self {
+        let window: Retained<NSPanel> = unsafe {
+            msg_send![
+                NSPanel::alloc(mtm),
+                initWithContentRect: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(10.0, 10.0)),
+                styleMask: NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
+                backing: NSBackingStoreType::Buffered,
+                defer: false
+            ]
+        };
+        window.setOpaque(false);
+        window.setBackgroundColor(Some(&NSColor::clearColor()));
+        window.setHasShadow(false);
+        window.setHidesOnDeactivate(false);
+        window.setAcceptsMouseMovedEvents(false);
+        window.setLevel(NSMainMenuWindowLevel + 2);
+        window.setCollectionBehavior(bar_collection_behavior());
+        window.setIgnoresMouseEvents(true);
+        unsafe { window.setReleasedWhenClosed(true) };
+        let label = NSTextField::labelWithString(&NSString::from_str(""), mtm);
+        label.setFont(Some(&NSFont::systemFontOfSize(12.0)));
+        label.setTextColor(Some(&NSColor::whiteColor()));
+        label.setAlignment(NSTextAlignment::Center);
+        label.setDrawsBackground(true);
+        label.setBackgroundColor(Some(&color(0.0, 0.0, 0.0, 0.78)));
+        label.setWantsLayer(true);
+        if let Some(layer) = label.layer() {
+            layer.setCornerRadius(6.0);
+        }
+        window.setContentView(Some(&label));
+        Self {
+            window,
+            label,
+            shown: None,
+        }
+    }
+
+    /// Reconciles the panel to one frame: same text and anchor is a no-op, so
+    /// a steady hover never re-fronts anything.
+    fn sync(&mut self, panel_frame: Rect, tooltip: Option<&TooltipPayload>) {
+        let Some(payload) = tooltip else {
+            self.hide();
+            return;
+        };
+        if self
+            .shown
+            .as_ref()
+            .is_some_and(|(text, anchor)| text == &payload.text && *anchor == payload.anchor)
+        {
+            return;
+        }
+        let measured = attributed_text(&payload.text, 12.0, NSColor::whiteColor()).size();
+        let size = NSSize::new(measured.width + 16.0, measured.height + 10.0);
+        // Viewport y grows down from the panel top; the window server's grows
+        // up from the screen bottom. The tooltip hangs 6pt below the pill.
+        let centre = panel_frame.x + payload.anchor.x + payload.anchor.width / 2.0;
+        let top =
+            panel_frame.y + panel_frame.height - (payload.anchor.y + payload.anchor.height + 6.0);
+        let frame = NSRect::new(
+            NSPoint::new(centre - size.width / 2.0, top - size.height),
+            size,
+        );
+        self.label
+            .setFrame(NSRect::new(NSPoint::new(0.0, 0.0), size));
+        self.label
+            .setStringValue(&NSString::from_str(&payload.text));
+        self.window.setFrame_display(frame, false);
+        self.window.orderFrontRegardless();
+        self.shown = Some((payload.text.clone(), payload.anchor));
+    }
+
+    fn hide(&mut self) {
+        if self.shown.is_some() {
+            self.shown = None;
+            self.window.orderOut(None);
+        }
+    }
+}
+
 /// The production adapter: it owns every native handle and turns the port's
 /// idempotent effects into `AppKit` calls.
 struct AppKitSurface {
     mtm: MainThreadMarker,
     panels: HashMap<u32, PanelRecord>,
+    tooltip: TooltipState,
 }
 
 impl AppKitSurface {
     fn new(mtm: MainThreadMarker) -> Self {
         Self {
+            tooltip: TooltipState::new(mtm),
             mtm,
             panels: HashMap::new(),
         }
@@ -927,9 +1052,15 @@ impl BarSurface for AppKitSurface {
     }
 
     fn present(&mut self, display_id: u32, frame: &RenderFrame) {
-        if let Some(record) = self.panels.get(&display_id) {
+        let panel_frame = self.panels.get(&display_id).map(|record| {
             record.view.set_render(frame.clone());
             record.present(frame);
+            record.frame
+        });
+        if let Some(panel_frame) = panel_frame {
+            self.tooltip.sync(panel_frame, frame.tooltip.as_ref());
+        } else {
+            self.tooltip.hide();
         }
     }
 
@@ -961,6 +1092,9 @@ impl BarSurface for AppKitSurface {
         // land on Mission Control's strip through it.
         for record in self.panels.values_mut() {
             record.set_hidden(hidden);
+        }
+        if hidden {
+            self.tooltip.hide();
         }
     }
 
@@ -1205,6 +1339,13 @@ fn screens_by_id(mtm: MainThreadMarker) -> HashMap<u32, Retained<NSScreen>> {
 fn translate(dx: f64, dy: f64) {
     if let Some(context) = objc2_app_kit::NSGraphicsContext::currentContext() {
         objc2_core_graphics::CGContext::translate_ctm(Some(&context.CGContext()), dx, dy);
+    }
+}
+
+/// Scales drawing around the translated origin, in viewport coordinates.
+fn scale(sx: f64, sy: f64) {
+    if let Some(context) = objc2_app_kit::NSGraphicsContext::currentContext() {
+        objc2_core_graphics::CGContext::scale_ctm(Some(&context.CGContext()), sx, sy);
     }
 }
 
