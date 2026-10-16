@@ -661,7 +661,10 @@ impl ViewState {
         } else {
             None
         };
-        if hover_item != self.hover_item {
+        // Read before writing: the assignment below would make the later
+        // comparison always equal and the hover would never mark itself dirty.
+        let item_changed = hover_item != self.hover_item;
+        if item_changed {
             self.hover_item = hover_item;
             self.hover_since = hover_item.map(|_| now);
         }
@@ -689,10 +692,7 @@ impl ViewState {
         } else {
             None
         };
-        if hovered != self.hovered
-            || hover_button != self.hover_button
-            || hover_item != self.hover_item
-        {
+        if hovered != self.hovered || hover_button != self.hover_button || item_changed {
             self.hovered = hovered;
             self.hover_button = hover_button;
             self.chrome_dirty = true;
@@ -2135,6 +2135,22 @@ mod tests {
         assert_eq!(tooltip.text, "App 1 \u{2014} Window 1");
         assert_eq!(tooltip.anchor, icon_rect);
         assert_eq!(state.render_frame().tooltip, Some(tooltip));
+    }
+
+    #[test]
+    fn a_hover_change_marks_the_frame_dirty_on_its_own() {
+        // Regression: the item comparison used to read the already-assigned
+        // field, so a hover never presented until the tooltip flipped 300ms
+        // later and wash and tooltip arrived together.
+        let (mut state, _) = drag_state();
+        let now = Instant::now();
+        state.update_hover(icon_centre(&state, 1), now);
+        assert!(state.advance(now), "landing on an icon presents at once");
+        assert!(!state.advance(now), "a steady hover presents nothing new");
+        state.update_hover(icon_centre(&state, 3), now);
+        assert!(state.advance(now), "moving icons presents at once");
+        state.update_hover((state.panel_rect().width + 50.0, 200.0), now);
+        assert!(state.advance(now), "leaving presents at once");
     }
 
     #[test]
