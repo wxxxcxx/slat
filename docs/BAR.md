@@ -112,14 +112,12 @@ more. Its frame never moves; only what is drawn inside it slides.
   presented frame, and repeated snapshots do not restart motion. Content is
   clipped to its Space and to the pill it rides on, so it leaves with the Bar.
 - The sliver answers the pointer by expanding the pill, never by changing
-  colour or shape: the drawn chrome is 2pt tall but the hit zone is 10pt
-  (`SLIVER_HEIGHT` / `SLIVER_HIT_HEIGHT` in `src/bar/placement.rs`), reaching
-  down into the menu bar Dock-autohide style. The hit zone contains the drawn
-  sliver, so a pointer on the visible 2pt is always a pointer that expands the
-  Bar — hovering can never drop the pointer out of hover and flip the Bar back
-  and forth every frame. While collapsed the menu bar's central strip answers to
-  the Bar first; that is the autohide trade-off, and `auto_hide = false` is the
-  way out of it.
+  colour or shape: the drawn chrome is 2pt tall and so is the invisible catch
+  strip (`SLIVER_HEIGHT` / `strip_hit_rect` in `src/bar/placement.rs`), which
+  spans the display's full width. Visible and hittable coincide on purpose: the
+  thinnest strip that never leaves a visible pixel unresponsive, so hovering
+  can never drop the pointer out of hover and flip the Bar back and forth every
+  frame. Outside the pill the strip draws nothing at all.
 - The toolbar button under the pointer keeps the other hover language: a
   repeating 1.8s ease-in-out wash of translucent white over the button's own
   shape, between 0.07 and 0.17 layer opacity. It is a Core Animation layer rather
@@ -254,12 +252,16 @@ every Bar starts collapsed — the sliver is the resting state, not the pill.
   through the display's top edge, over the shared 240ms ease-out. The 2pt
   sliver is what stays behind: the pill's full width at the screen's top edge,
   on every display, notch or not.
-- Touching the sliver brings the pill straight back with no reveal click, and
-  the 10pt hit zone means the pointer does not have to hunt pixels. With
-  autohide on, leaving the pill puts it away again — on the true
-  hover-true-to-false edge, so expanding via the hotkey with the pointer
-  elsewhere does not collapse on the very next frame. With `auto_hide = false`
-  the pill stays up until the toggle puts it away.
+- Slamming the pointer anywhere along the top edge brings the pill straight
+  back with no reveal click: the invisible catch strip spans the display's
+  full width, exactly sliver-tall, while only the pill-width sliver segment is
+  ever drawn — outside the pill the strip stays completely transparent and
+  every click still belongs to the menu bar. With autohide on, leaving puts it
+  away again — past engagement and off the strip, so a strip-summoned pill
+  does not flap shut while the pointer works the edge, a visited pill survives
+  a return to the edge, and a hotkey expansion with the pointer elsewhere waits
+  for a visit first. With `auto_hide = false` the pill stays up until the
+  toggle puts it away.
 - With `reveal_on_focus_change = true` (the default, and only with autohide
   on), every Space switch and window-focus change brings the pill back on the
   display it happened on, and an idle pill puts itself away again after 3

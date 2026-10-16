@@ -259,6 +259,15 @@ pub(crate) struct ViewState {
     /// is up because of a reveal — any manual collapse/expand, press, or hover
     /// expansion hands ownership back and clears it.
     revealed_at: Option<Instant>,
+    /// Whether the pointer has been on the pill since it expanded. Leaving
+    /// collapses only past this edge, so a strip-summoned pill does not flap
+    /// shut while the pointer is still up on the top edge outside the pill.
+    pill_visited: bool,
+    /// Whether this expansion came from the invisible top-edge strip rather
+    /// than the pill, the sliver, the hotkey, or a reveal. A strip-summoned
+    /// pill dies when the pointer abandons the strip; every other expansion
+    /// waits for a pill visit first.
+    strip_summoned: bool,
     /// Whether the pointer is on the Bar at all: the pill while expanded, the
     /// sliver's hit zone while collapsed. This is what makes the panel
     /// interactive, so the menu bar underneath keeps everything the Bar is not
@@ -315,6 +324,8 @@ impl ViewState {
             collapsed: prepared.preferences.auto_hide,
             last_focus: None,
             revealed_at: None,
+            pill_visited: false,
+            strip_summoned: false,
             hovered: false,
             hover_item: None,
             hover_since: None,
@@ -423,14 +434,19 @@ impl ViewState {
         self.pointer = Some(pointer);
         let frame = self.panel_frame;
         let local = (pointer.0 - frame.x, frame.y + frame.height - pointer.1);
-        let was_hovered = self.hovered;
         self.update_hover(local, now);
-        // Dock-autohide: leaving the pill puts it away, but only on the true
-        // edge — expanding via the hotkey with the pointer elsewhere must not
-        // collapse on the very next frame.
-        if was_hovered && !self.hovered && self.preferences.auto_hide && !self.collapsed {
-            self.revealed_at = None;
-            self.set_collapsed(true, now);
+        // Leaving puts the pill away, but only past engagement and off the
+        // strip: a pill the strip summoned with the pointer still up on the
+        // top edge must not flap shut on the very next frame, a visited pill
+        // survives a return to the edge, and a hotkey expansion with the
+        // pointer elsewhere waits for a visit first — all three just stay.
+        if !self.collapsed && self.preferences.auto_hide && !self.hovered {
+            let in_strip = self.in_strip(local);
+            if !in_strip && (self.pill_visited || self.strip_summoned) {
+                self.revealed_at = None;
+                self.strip_summoned = false;
+                self.set_collapsed(true, now);
+            }
         }
     }
 
@@ -490,10 +506,12 @@ impl ViewState {
         super::placement::sliver_rect(self.surface.width)
     }
 
-    /// Whether a point is on the sliver's hit zone, which is taller than the
-    /// sliver the eye sees. Touching it brings the pill back.
-    fn sliver_hit_at(&self, point: (f64, f64)) -> bool {
-        super::placement::sliver_hit_rect(self.surface.width).contains(point.0, point.1)
+    /// Whether a viewport point is on the invisible catch strip: the
+    /// display's full top edge, sliver-tall. Panel-local coordinates carry
+    /// negative x outside the pill, which is exactly the slam zone.
+    fn in_strip(&self, point: (f64, f64)) -> bool {
+        super::placement::strip_hit_rect(self.panel_frame, self.screen_frame)
+            .contains(point.0, point.1)
     }
 
     fn set_collapsed(&mut self, collapsed: bool, now: Instant) {
@@ -501,6 +519,13 @@ impl ViewState {
             return;
         }
         self.collapsed = collapsed;
+        if collapsed {
+            self.strip_summoned = false;
+        } else {
+            // Fresh engagement tracking for every expansion: a visit while up
+            // is what later authorises the leave-collapse.
+            self.pill_visited = false;
+        }
         self.chrome.set_target(!collapsed, now);
         self.chrome_dirty = true;
     }
@@ -516,10 +541,10 @@ impl ViewState {
         self.revealed_at = None;
         self.press_item = None;
         if self.collapsed {
-            // The pill is gone; the sliver is the only live chrome. Touching
-            // it brings the pill back, and everything else here belongs to the
-            // menu bar underneath.
-            if self.sliver_hit_at(point) {
+            // The pill is gone; the top-edge strip is the only live chrome.
+            // Touching it brings the pill back, and everything else here
+            // belongs to the menu bar underneath.
+            if self.in_strip(point) {
                 self.set_collapsed(false, Instant::now());
             }
             return None;
@@ -637,11 +662,13 @@ impl ViewState {
     /// which is the only place that may put it away.
     pub(crate) fn update_hover(&mut self, point: (f64, f64), now: Instant) {
         if self.collapsed {
-            let hovered = self.sliver_hit_at(point);
+            let hovered = self.in_strip(point);
             if hovered {
-                // Hover owns the pill now; leaving puts it away on the edge.
+                // Anywhere along the top edge summons the pill; the strip owns
+                // it until the pointer visits the pill or abandons the strip.
                 self.revealed_at = None;
                 self.set_collapsed(false, now);
+                self.strip_summoned = true;
             }
             if hovered != self.hovered {
                 self.hovered = hovered;
@@ -655,6 +682,11 @@ impl ViewState {
         }
         let band = self.panel_rect();
         let hovered = band.contains(point.0, point.1);
+        if hovered {
+            // On the pill: the pointer owns it now, however it got here.
+            self.pill_visited = true;
+            self.strip_summoned = false;
+        }
         let hit_layout = self.motion.presented.interaction_layout(&self.layout);
         let hover_item = if hovered {
             hover_item_at(&hit_layout, point)
@@ -1794,7 +1826,7 @@ mod tests {
 
     #[test]
     fn collapsing_slides_the_pill_out_and_leaves_the_sliver_behind() {
-        use super::super::placement::{SLIVER_HEIGHT, sliver_hit_rect};
+        use super::super::placement::SLIVER_HEIGHT;
         let (mut state, _) = drag_state();
         let pill = state.panel_rect();
         assert_eq!(state.band_rect(), pill, "expanded, the pill is the pill");
@@ -1815,31 +1847,16 @@ mod tests {
             "the pill has left through the screen's top edge"
         );
         assert_eq!(state.sliver_rect(), sliver, "the sliver stays where it was");
-        assert!(
-            sliver_hit_rect(pill.width).height > sliver.height,
-            "the pointer gets more to aim at than the eye sees"
-        );
     }
 
     #[test]
-    fn the_drawn_sliver_sits_inside_its_hit_zone() {
+    fn the_drawn_sliver_sits_inside_the_strip() {
         let (state, _) = drag_state();
         let sliver = state.sliver_rect();
-        // The drawn 2pt is inside the taller hit zone everywhere along it.
-        assert!(state.sliver_hit_at((sliver.x + 1.0, sliver.y + 1.0)));
-        assert!(state.sliver_hit_at((
-            sliver.x + sliver.width - 1.0,
-            sliver.y + sliver.height - 0.5
-        )));
-        assert!(state.sliver_hit_at((
-            sliver.x + sliver.width / 2.0,
-            super::super::placement::SLIVER_HIT_HEIGHT - 0.5
-        )));
-        assert!(!state.sliver_hit_at((sliver.x - 1.0, sliver.y + 1.0)));
-        assert!(!state.sliver_hit_at((
-            sliver.x + sliver.width / 2.0,
-            super::super::placement::SLIVER_HIT_HEIGHT + 0.5
-        )));
+        // Visible and hittable coincide vertically; the strip runs wider.
+        assert!(state.in_strip((sliver.x + 1.0, sliver.y + 1.0)));
+        assert!(state.in_strip((sliver.x + sliver.width - 1.0, sliver.y + 1.0)));
+        assert!(!state.in_strip((sliver.x + 1.0, sliver.y + sliver.height + 0.5)));
     }
 
     #[test]
@@ -1857,9 +1874,9 @@ mod tests {
         state
             .chrome
             .advance(Instant::now() + Duration::from_secs(1));
-        // Collapsed, only the sliver is live: the rest of the pill stays the
-        // menu bar's. Below the hit zone but inside the pill, nothing answers.
-        let below_sliver = super::super::placement::SLIVER_HIT_HEIGHT + 4.0;
+        // Collapsed, only the strip is live: the rest of the pill stays the
+        // menu bar's. Below the strip but inside the pill, nothing answers.
+        let below_sliver = super::super::placement::SLIVER_HEIGHT + 4.0;
         assert!(state.press_at((pill.width - 4.0, below_sliver)).is_none());
         assert!(state.collapsed, "the rest of the pill is the menu bar's");
         let sliver = state.sliver_rect();
@@ -2247,16 +2264,118 @@ mod tests {
         assert!(frame.tooltip.is_none());
     }
 
+    /// A Bar whose pill is narrower than its screen, so "on the top edge
+    /// but outside the pill" exists. Starts collapsed with autohide on.
+    fn strip_state() -> ViewState {
+        let display = crate::bar::layout::tests::display();
+        let preferences = BarPreferences {
+            show_workspace_labels: false,
+            ..BarPreferences::default()
+        };
+        assert!(preferences.auto_hide);
+        let surface = BarSurfaceGeometry {
+            width: 400.0,
+            notch: None,
+            bias: NotchSide::Balanced,
+        };
+        let state = ViewState::new(
+            display,
+            &Prepared {
+                surface,
+                metrics: preferences.metrics(),
+                preferences,
+                panel_frame: Rect {
+                    x: 400.0,
+                    y: 100.0,
+                    width: 400.0,
+                    height: 600.0,
+                },
+                screen_frame: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1200.0,
+                    height: 800.0,
+                },
+            },
+        );
+        assert!(state.collapsed, "autohide starts on the strip");
+        state
+    }
+
+    /// Viewport points back to the global pointer the adapter would read.
+    fn strip_global(state: &ViewState, point: (f64, f64)) -> (f64, f64) {
+        let frame = state.panel_frame;
+        (frame.x + point.0, frame.y + frame.height - point.1)
+    }
+
+    #[test]
+    fn a_top_edge_slam_outside_the_pill_summons_it() {
+        let mut state = strip_state();
+        let now = Instant::now();
+        // Local x is panel-relative: the screen starts 400pt left of the
+        // pill, so -350 is on the top edge far outside it.
+        state.update_hover((-350.0, 1.0), now);
+        assert!(!state.collapsed, "the full-width strip expands");
+        assert!(state.hovered);
+        assert!(state.strip_summoned);
+        assert!(!state.pill_visited, "nothing visited yet");
+    }
+
+    #[test]
+    fn a_summoned_pill_waits_on_the_strip_but_dies_off_it() {
+        let mut state = strip_state();
+        let now = Instant::now();
+        state.update_hover((-350.0, 1.0), now);
+        assert!(!state.collapsed);
+        // Still up on the top edge outside the pill: no flap.
+        state.update_pointer(strip_global(&state, (-300.0, 1.0)), now);
+        assert!(!state.collapsed, "stays while the pointer works the edge");
+        assert!(!state.hovered, "outside the pill, but in the strip");
+        // Abandoning the strip without ever visiting puts it away.
+        state.update_pointer(strip_global(&state, (-300.0, 200.0)), now);
+        assert!(state.collapsed, "summoned and abandoned collapses");
+    }
+
+    #[test]
+    fn visiting_transfers_ownership_from_the_strip() {
+        let mut state = strip_state();
+        let now = Instant::now();
+        state.update_hover((-350.0, 1.0), now);
+        let pill_middle = state.panel_rect().width / 2.0;
+        let pill_height = state.panel_rect().height;
+        state.update_pointer(strip_global(&state, (pill_middle, pill_height - 1.0)), now);
+        assert!(!state.collapsed);
+        assert!(state.pill_visited);
+        assert!(!state.strip_summoned);
+        // Back up to the edge outside the pill: visited, so it stays —
+        // leaving the pill entirely is what puts it away.
+        state.update_pointer(strip_global(&state, (-300.0, 1.0)), now);
+        assert!(!state.collapsed, "a visited pill survives the edge");
+        state.update_pointer(strip_global(&state, (pill_middle, pill_height + 50.0)), now);
+        assert!(state.collapsed, "leaving the pill collapses");
+    }
+
+    #[test]
+    fn a_hotkey_expansion_without_a_visit_stays_put() {
+        let mut state = strip_state();
+        let now = Instant::now();
+        state.toggle_collapse(now);
+        assert!(!state.collapsed);
+        assert!(!state.strip_summoned, "the hotkey owns it, not the strip");
+        // Pointer far from everything: no visit, no collapse.
+        state.update_pointer(strip_global(&state, (-300.0, 200.0)), now);
+        assert!(!state.collapsed, "manual expansions wait for a visit");
+    }
+
     #[test]
     fn hovering_the_sliver_expands_and_leaving_puts_it_away() {
-        use super::super::placement::SLIVER_HIT_HEIGHT;
         let (mut state, _) = drag_state();
         state.preferences.auto_hide = true;
         state.set_collapsed(true, Instant::now());
         let now = Instant::now();
         let middle = state.panel_rect().width / 2.0;
         // Touching the sliver brings the pill back at once: no reveal click.
-        state.update_hover((middle, SLIVER_HIT_HEIGHT - 1.0), now);
+        state.update_hover((middle, 1.0), now);
         assert!(!state.collapsed, "hover expands");
         assert!(state.hovered, "the pointer is on the pill");
         // The harness panel frame is a stand-in: map viewport points back to
@@ -2982,6 +3101,10 @@ mod tests {
             BarPreferences::default(),
             &mut surface,
         );
+        // Start expanded: a press past the 2pt strip cannot reach a collapsed
+        // Bar at all (its window is transparent there), so driving the icon
+        // path first needs the pill up.
+        bar.toggle_collapse(Instant::now(), &mut surface);
         let frame = window_frame(&surface, 1);
         let render = presented(&surface, 1);
         let point = icon_point(&render, 1);

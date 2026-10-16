@@ -47,12 +47,6 @@ pub const PILL_SIDE_PADDING: f64 = 4.0;
 /// The collapsed Bar's visible remainder: a sliver of the pill left on screen.
 pub const SLIVER_HEIGHT: f64 = 2.0;
 
-/// The collapsed Bar's hit zone: taller than the sliver the eye sees, so the
-/// pointer can find 2pt without pixel hunting. It reaches down into the menu
-/// bar, which is the Dock-autohide trade-off this panel copies: while the Bar
-/// is collapsed, the menu bar's central strip answers to the Bar first.
-pub const SLIVER_HIT_HEIGHT: f64 = 10.0;
-
 /// The Bar's panel: the content width plus chrome, centred on its display and
 /// flush with the screen top, at the menu-bar height. Clamped into the screen
 /// when the content is wider than the display — the layout squeezes (and the
@@ -142,18 +136,20 @@ pub fn sliver_rect(panel_width: f64) -> Rect {
     }
 }
 
-/// The collapsed Bar's hit zone, in panel-local coordinates: the same top edge
-/// and full width as [`sliver_rect`], but [`SLIVER_HIT_HEIGHT`] tall. The drawn
-/// chrome and the hover target come from the one description each, so they
-/// cannot drift apart — and the hit zone contains the drawn sliver, so a
-/// pointer on the visible 2pt is always inside the zone that expands the Bar.
+/// The invisible catch strip, in panel-local coordinates: the display's full
+/// width, exactly [`SLIVER_HEIGHT`] tall, at the screen's top edge. A pointer
+/// slammed anywhere along the top edge expands the pill, while only the
+/// pill-width sliver segment is ever drawn — outside the pill the strip stays
+/// completely transparent and every click still belongs to the menu bar.
+/// Visible and hittable coincide on purpose: the thinnest strip that never
+/// leaves a visible pixel unresponsive.
 #[must_use]
-pub fn sliver_hit_rect(panel_width: f64) -> Rect {
+pub fn strip_hit_rect(panel: Rect, screen: Rect) -> Rect {
     Rect {
-        x: 0.0,
+        x: screen.x - panel.x,
         y: 0.0,
-        width: panel_width.max(1.0),
-        height: SLIVER_HIT_HEIGHT,
+        width: screen.width.max(1.0),
+        height: SLIVER_HEIGHT,
     }
 }
 
@@ -237,21 +233,27 @@ mod tests {
     }
 
     #[test]
-    fn the_hit_zone_contains_the_drawn_sliver() {
-        // The pointer gets more to aim at than the eye sees, and the drawn
-        // sliver is inside the zone — a pointer on the visible 2pt is always a
-        // pointer that expands the Bar.
-        let hit = sliver_hit_rect(408.0);
-        let drawn = sliver_rect(408.0);
-        assert!(hit.height > drawn.height);
-        assert!((hit.height - SLIVER_HIT_HEIGHT).abs() < f64::EPSILON);
-        assert!(hit.contains(drawn.x + 1.0, drawn.y + 1.0));
-        assert!(hit.contains(drawn.x + drawn.width - 1.0, drawn.y + 1.0));
+    fn the_strip_spans_the_display_but_the_sliver_does_not() {
+        // A centred 408pt pill on a 1470pt screen: the catch strip covers the
+        // whole top edge in panel-local coordinates, while the drawn sliver
+        // stays the pill's width.
+        let screen = screen();
+        let panel = panel_rect(screen, 400.0, 24.0);
+        let strip = strip_hit_rect(panel, screen);
+        assert!((strip.width - 1470.0).abs() < f64::EPSILON);
         assert!(
-            hit.contains(drawn.x + drawn.width / 2.0, SLIVER_HIT_HEIGHT - 0.5),
-            "the zone reaches down into the menu bar"
+            (strip.height - SLIVER_HEIGHT).abs() < f64::EPSILON,
+            "as thin as the visible sliver, no thicker"
         );
-        assert!(!hit.contains(drawn.x + drawn.width / 2.0, SLIVER_HIT_HEIGHT + 0.5));
+        assert!(strip.x < 0.0, "the strip reaches left past the pill");
+        assert!(strip.x + strip.width > panel.width);
+        let sliver = sliver_rect(panel.width);
+        assert!(sliver.width < strip.width);
+        assert!(strip.contains(sliver.x + sliver.width / 2.0, 1.0));
+        // A slam to the top-left corner — far outside the pill — still lands
+        // in the strip, and one point below it is already the menu bar's.
+        assert!(strip.contains(strip.x + 1.0, 1.0));
+        assert!(!strip.contains(strip.x + 1.0, SLIVER_HEIGHT + 0.5));
     }
 
     #[test]

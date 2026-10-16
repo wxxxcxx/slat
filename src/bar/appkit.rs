@@ -1626,7 +1626,7 @@ mod tests {
 
     #[test]
     fn the_chrome_path_is_the_pill_with_a_sliver_at_the_top() {
-        use super::super::placement::{sliver_hit_rect, sliver_rect};
+        use super::super::placement::sliver_rect;
         let band = Rect {
             x: 0.0,
             y: 0.0,
@@ -1651,9 +1651,6 @@ mod tests {
         assert!(collapsed.containsPoint(NSPoint::new(204.0, 1.0)));
         assert!(!collapsed.containsPoint(NSPoint::new(204.0, 5.0)));
         assert!(!collapsed.containsPoint(NSPoint::new(204.0, 23.0)));
-        // The hit zone is taller than the drawn sliver.
-        let hit = sliver_hit_rect(band.width);
-        assert!(hit.height > sliver.height);
 
         // The pill's own bottom corners follow the configured radius.
         let rounded = chrome_path(band, sliver, 9.0, 9.0);

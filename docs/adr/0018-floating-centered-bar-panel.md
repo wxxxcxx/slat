@@ -33,8 +33,10 @@ autohide on by default.**
   the lanes split around the notch exactly as before, and the pill sits where
   both lanes fit without squeezing.
 - Collapsing slides the whole pill up out of the screen, leaving a 2pt sliver
-  of the pill's full width. The pointer's hit zone is 10pt tall, reaching down
-  into the menu bar.
+  of the pill's full width. The invisible catch strip spans the display's full
+  top edge at exactly sliver height: slamming anywhere along the top expands,
+  while only the pill-width segment is ever drawn and everything outside it
+  stays transparent to clicks.
 - Touching the sliver expands immediately; leaving the pill collapses again,
   but only on the true hover edge and only with `bar.auto_hide = true`. The
   toggle (`spool.action.bar.toggle_collapse`, CLI `spool bar toggle-collapse`)
