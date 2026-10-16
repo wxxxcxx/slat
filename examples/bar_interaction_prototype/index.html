@@ -11,13 +11,15 @@
   条带预留地盘**,不需要 macOS 腾地方 —— 像 Linux 的 waybar/polybar 那样。
   v1 从来没利用过这个能力,它只想着"借" macOS 腾好的菜单栏带。
 
-  Five variants, switchable with ?variant=, ←/→ to cycle. NO variant touches the
+  Six variants, switchable with ?variant=, ←/→ to cycle. NO variant takes the whole
+  menu-bar band except T, which is today's Bar kept as the baseline.
   menu bar except T, which is today's Bar kept as the baseline.
     T — 今天(对照):整条带盖住菜单栏,空格折叠/展开
     R — 右侧竖轨:贴右边缘,从菜单栏带下方开始;Spool 把可用区右边内缩
     B — 底部横条:贴下边缘;Dock 显示时排在 Dock 那条带的上方
     P — 发丝轨 + 悬停展开:右边缘 12pt 圆点轨,悬停展开成 260pt 抽屉
     C — 光标胶囊:什么都不常驻,按住 ⌥ 在光标处弹出
+    F — 悬浮居中面板:宽度按内容来,盖在菜单栏上面;自动收起只留 2px 边,像 Dock 那样
 
   Keys: ←/→ variant · space 折叠/展开 · n 刘海/普通屏 · d Dock 显示 · g 标注
         Esc 收起抽屉/菜单/胶囊 · C 方案里按住 ⌥(左 Alt)弹出胶囊
@@ -171,6 +173,16 @@
   .chip.on { background:rgba(10,132,255,.3); }
   .chip .n { font-weight:700; }
 
+  /* F — floating centered panel over the menu bar */
+  .fpill { position:absolute; top:0; left:50%; transform:translateX(-50%); height:26px; z-index:12;
+           display:flex; align-items:center; padding:0 10px;
+           background:rgba(8,8,10,.62); -webkit-backdrop-filter:blur(18px) saturate(1.4);
+           backdrop-filter:blur(18px) saturate(1.4); border-radius:0 0 9px 9px;
+           box-shadow:0 4px 16px rgba(0,0,0,.34); }
+  .sliverhit { position:absolute; top:0; left:50%; transform:translateX(-50%); height:10px;
+               z-index:12; cursor:pointer; }
+  .sliver { position:absolute; top:0; left:0; right:0; height:2px; border-radius:0 0 2px 2px;
+            background:rgba(255,255,255,.55); box-shadow:0 0 6px rgba(10,132,255,.8); }
   .ann { position:absolute; z-index:30; font:10px ui-monospace, Menlo, monospace; color:#fff;
          background:rgba(0,0,0,.62); border-radius:4px; padding:2px 5px; pointer-events:none; }
   .box { position:absolute; z-index:29; pointer-events:none; border:1px dashed currentColor; }
@@ -179,7 +191,7 @@
 
 <h1>PROTOTYPE — Bar 的交互模型(不占菜单栏)</h1>
 <p class="lede">
-  五个方案,左右键切换。<b>没有一个碰菜单栏</b>:除了 T 是今天的样子(对照)。
+  六个方案,左右键切换。<b>思路是换掉承载面</b>:除了 T 是今天的样子(对照),其余都不再整条占用菜单栏带。
   关键区别不是"什么时候出现",而是<b>条带待在哪、以及谁给它让路</b>。
   v2 的支点:<code>Config::edge_padding()</code> 已经能给平铺布局缩出可用区,
   所以 Spool 可以<b>自己给条带预留地盘</b>,窗口布局绕开它 —— 像 Linux 的 waybar 那样。
@@ -201,7 +213,7 @@
   <button id="prev">‹</button>
   <div class="label" id="switchLabel"></div>
   <button id="next">›</button>
-  <div class="hint">←/→ 切换 · space 折叠 · n 刘海 · d Dock · g 标注 · esc 收起</div>
+  <div class="hint">←/→ 切换 · space 显示/收起 · n 刘海 · d Dock · g 标注 · a 自动收起 · esc 收起</div>
 </div>
 <div id="err"></div>
 
@@ -221,7 +233,8 @@ const SPACES = [
   { n:4, wins:[], float:[], focus:-1 },
 ];
 const S = { v:'T', notched:false, dock:false, guides:true, t:{collapsed:false},
-            r:{sel:1}, b:{sel:1}, p:{open:false, sel:1}, c:{open:false, x:560, y:360} };
+            r:{sel:1}, b:{sel:1}, p:{open:false, sel:1}, c:{open:false, x:560, y:360},
+            f:{collapsed:false, auto:true, w:420} };
 
 const VARIANTS = [
   { key:'T', name:'今天 · 常驻菜单栏带' },
@@ -229,6 +242,7 @@ const VARIANTS = [
   { key:'B', name:'底部横条 · Dock 感知' },
   { key:'P', name:'发丝轨 + 悬停展开' },
   { key:'C', name:'光标胶囊 · 零常驻' },
+  { key:'F', name:'悬浮居中面板 · 像 Dock 那样收起' },
 ];
 
 function ico(app, size, cls, extra) { const a = APP[app] || ['#555','?'];
@@ -337,6 +351,15 @@ function bandHTML() {
       ${groups}</div></div>
     <div class="handle" data-act="toggle" style="top:26px"></div>`;
 }
+function panelFHTML() {
+  const tools = `<span class="tb"><svg width="13" height="11" viewBox="0 0 14 12" fill="none" stroke="rgba(255,255,255,.9)" stroke-width="1.2"><rect x=".6" y=".6" width="6" height="5" rx="1"/><rect x="7.4" y="6.4" width="6" height="5" rx="1"/></svg></span><span class="tb"><svg width="13" height="11" viewBox="0 0 13 12" fill="none" stroke="rgba(255,255,255,.9)" stroke-width="1.2"><rect x=".6" y=".6" width="11.8" height="10.8" rx="1.4"/><path d="M.6 8.4h11.8"/></svg></span>`;
+  const items = SPACES.map(sp => `<span class="pill ${S.r.sel === sp.n ? 'on' : ''}" data-act="space" data-n="${sp.n}"><span class="n">${sp.n}</span>${sp.wins.length ? sp.wins.map((w, i) => ico(w.app, 12, sp.focus === i ? 'foc' : '')).join('') : ''}</span>`);
+  if (S.f.collapsed) return `<div class="sliverhit" data-act="sliver" style="width:${S.f.w}px"><div class="sliver"></div></div>`;
+  const inner = S.notched
+    ? tools + items.slice(0, 2).join('') + '<span style="flex:none;width:208px"></span>' + items.slice(2).join('')
+    : tools + items.join('');
+  return `<div class="fpill" data-act="fpanel"><div style="display:flex;align-items:center;gap:6px">${inner}</div></div>`;
+}
 
 function annHTML() {
   if (!S.guides) return '';
@@ -350,6 +373,9 @@ function annHTML() {
   if (S.v === 'P') return S.p.open
     ? A('cyan', SW - 12 - 260, MENU, 260, SH - MENU, '展开盖住窗口区,不碰菜单栏')
     : A('yellow', SW - HAIR_W, MENU, HAIR_W, SH - MENU, '12pt 发丝轨 · 常驻成本几乎为零');
+  if (S.v === 'F') return S.f.collapsed
+    ? A('yellow', SW / 2 - S.f.w / 2, 0, S.f.w, 2, '收起后只留 2px 边 · 移上去展开')
+    : `<div class="box red" style="left:${SW / 2 - S.f.w / 2}px;top:0;width:${S.f.w}px;height:${MENU}px"></div><div class="ann" style="left:${SW / 2 - S.f.w / 2 + 6}px;top:10px">展开时盖住菜单栏中央(内容宽度,暂时)</div>`;
   if (S.v === 'C') return `<div class="ann" style="left:${SW / 2 - 92}px;top:${SH - 26}px">常驻占地 0 · 按住 ⌥ 在光标处弹出</div>`;
   return '';
 }
@@ -359,6 +385,7 @@ function layersHTML() {
   if (S.v === 'R') return railHTML();
   if (S.v === 'B') return stripHTML() + dockHTML();
   if (S.v === 'P') return drawerHTML();
+  if (S.v === 'F') return panelFHTML();
   return capsuleHTML();
 }
 
@@ -379,27 +406,35 @@ const NOTES = {
       '按住 <span class="kbd">⌥</span> 在光标处弹出胶囊,松开即散(或点空白处)。',
       '代价:没有任何常驻信息,可发现性最低。',
       'PopClip 就是这个交互的 macOS 先例。'],
+  F: ['宽度按内容来,高度和菜单栏一致,悬浮盖住菜单栏<b>中央内容宽度</b>的一块,居中。',
+      '刘海屏按 <span class="kbd">n</span> 看:内容在刘海左右分两半,和现在一样避让。',
+      '按 <span class="kbd">a</span> 开/关自动收起。收起时整块向上滑出,只留 2px 边在屏幕内。',
+      '鼠标移到 2px 线上就展开;移出面板就收回。<span class="kbd">空格</span>也能显示/收起。',
+      '和 v1 的区别:v1 整条带来去,菜单栏中央照样被挡;这里常驻只有 2px。'],
 };
 
 function primary() {
   if (S.v === 'T') S.t.collapsed = !S.t.collapsed;
   else if (S.v === 'P') S.p.open = !S.p.open;
   else if (S.v === 'C') S.c.open = !S.c.open;
+  else if (S.v === 'F') S.f.collapsed = !S.f.collapsed;
 }
-function esc() { S.p.open = false; S.c.open = false; }
+function esc() { S.p.open = false; S.c.open = false; S.f.collapsed = true; }
 
 function paint() {
   const v = VARIANTS.find(v => v.key === S.v);
   const screen = document.getElementById('screen');
   screen.innerHTML = `<div class="wall"></div>${windowsHTML()}<div class="sysbar">${sysbarHTML()}</div>`
     + (S.notched ? '<div class="notch"></div>' : '') + layersHTML() + annHTML();
+  const fp = screen.querySelector('.fpill');
+  if (fp && fp.offsetWidth > 0) S.f.w = fp.offsetWidth;
   document.getElementById('stageTitle').textContent = `${v.key} · ${v.name}`;
   document.getElementById('notesTitle').textContent = '要判断的问题';
   document.getElementById('notesBody').innerHTML = `<ul>${NOTES[v.key].map(t => `<li>${t}</li>`).join('')}</ul>
-    <h4>已知取舍</h4><ul><li>菜单栏在 T 之外的四个方案里都完全可用。</li>
+    <h4>已知取舍</h4><ul><li>R / B / P / C 里菜单栏完全可用;F 展开时只盖住中央内容宽度的一块,收起后只剩 2px。</li>
     <li>R / B 的预留是 Spool 自己做的,不依赖 macOS 让地盘。</li></ul>`;
   document.getElementById('stageHint').textContent =
-    `当前 Space ${S.p.sel} · 常驻占用:${S.v === 'T' ? '整条菜单栏带' : S.v === 'C' ? '0' : S.v === 'P' ? '12pt 发丝轨' : S.v === 'R' ? RAIL_W + 'pt 竖轨' : STRIP_H + 'pt 横条'}`;
+    `当前 Space ${S.p.sel} · 常驻占用:${S.v === 'F' ? (S.f.collapsed ? '2px 边' : '内容宽度') : S.v === 'T' ? '整条菜单栏带' : S.v === 'C' ? '0' : S.v === 'P' ? '12pt 发丝轨' : S.v === 'R' ? RAIL_W + 'pt 竖轨' : STRIP_H + 'pt 横条'}${S.v === 'F' ? (S.f.auto ? ' · 自动收起开' : ' · 自动收起关') : ''}`;
   document.getElementById('switchLabel').textContent = `${v.key} — ${v.name}`;
   fit();
 }
@@ -418,6 +453,7 @@ document.addEventListener('click', e => {
   if (act === 'space') { S.p.sel = +el.dataset.n; S.r.sel = +el.dataset.n; S.b.sel = +el.dataset.n; }
   else if (act === 'toggle') primary();
   else if (act === 'status') { S.v = 'P'; S.p.open = true; }
+  else if (act === 'sliver') S.f.collapsed = false;
   else if (act === 'win') { /* focused window */ }
   paint();
 });
@@ -430,10 +466,12 @@ document.addEventListener('mousemove', e => {
   const cap = document.querySelector('.capsule'); if (cap) { cap.style.left = S.c.x + 'px'; cap.style.top = S.c.y + 'px'; }
 });
 document.addEventListener('mouseover', e => {
+  if (S.v === 'F') { if (S.f.collapsed && e.target.closest('[data-act="sliver"]')) { S.f.collapsed = false; paint(); } return; }
   if (S.v !== 'P') return;
   if (e.target.closest('[data-act="hover"]')) { if (!S.p.open) { S.p.open = true; paint(); } }
 });
 document.addEventListener('mouseout', e => {
+  if (S.v === 'F') { if (!S.f.collapsed && S.f.auto && (!e.relatedTarget || !e.relatedTarget.closest('[data-act="fpanel"]'))) { S.f.collapsed = true; paint(); } return; }
   if (S.v !== 'P' || !S.p.open) return;
   if (!e.relatedTarget || !e.relatedTarget.closest('[data-act="hover"]')) { S.p.open = false; paint(); }
 });
@@ -449,6 +487,7 @@ addEventListener('keydown', e => {
   else if (e.key === 'n') { S.notched = !S.notched; paint(); }
   else if (e.key === 'd') { S.dock = !S.dock; paint(); }
   else if (e.key === 'g') { S.guides = !S.guides; paint(); }
+  else if (e.key === 'a') { S.f.auto = !S.f.auto; paint(); }
   else if (e.key === 'Escape') { esc(); paint(); }
   else if (S.v === 'C' && e.key === 'AltRight') { S.c.open = true; paint(); }
 });

@@ -5,7 +5,7 @@
 #   ./run.sh P               P(发丝轨 + 悬停展开)
 #   ./run.sh R notched       2nd arg: notched|plain
 #
-# Params: variant=T|R|B|P|C · screen=notched|plain · dock=1 · guides=0
+# Params: variant=T|R|B|P|C|F · screen=notched|plain · dock=1 · guides=0
 # Keys:   ←/→ variant · space 折叠/展开 · n 刘海/普通 · d Dock · g 标注 · esc 收起
 #         C 方案:按住 ⌥(左 Alt)在光标处弹出胶囊
 set -euo pipefail
