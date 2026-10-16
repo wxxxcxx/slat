@@ -62,6 +62,7 @@ use crate::overlay::{FlashMessageManager, OverlayManager};
 use crate::platform::{Modifiers, Pid, PlatformCallbacks, WinID, WorkspaceId};
 
 pub(crate) mod alignment;
+pub(crate) mod attention;
 pub(crate) mod defaults;
 pub(crate) mod diff;
 pub mod display;
@@ -229,6 +230,8 @@ pub fn register_systems(app: &mut bevy::app::App) {
     app.init_resource::<window_geometry::WindowGeometrySettling>();
     app.init_resource::<topology::NativeTopology>();
     app.init_resource::<layout_snapshot::LayoutSession>();
+    app.init_resource::<attention::AttentionTracker>();
+    app.init_resource::<attention::AttentionInbox>();
     app.init_resource::<defaults::DefaultRetries>();
     app.init_resource::<native_space::SpaceControl>();
 
@@ -347,8 +350,10 @@ pub fn register_systems(app: &mut bevy::app::App) {
             )
                 .chain(),
             (
+                attention::emit_attention_transitions,
                 crate::bar::update_bar.run_if(bar_dirty),
                 crate::bar::apply_bar_requests,
+                crate::bar::drain_attention_inbox,
                 crate::bar::animate_bar,
             )
                 .chain(),

@@ -1150,6 +1150,15 @@ impl BarManager {
         self.dispatch(outcome);
     }
 
+    /// Feeds drained attention transitions into the Bar's settle gates.
+    pub fn push_attention(
+        &mut self,
+        transitions: Vec<crate::ecs::attention::AttentionTransition>,
+        now: Instant,
+    ) {
+        self.bar.ingest_attention(transitions, now);
+    }
+
     /// Collapses or expands the Bar on the display the user is working on.
     ///
     /// Runtime-only: nothing persists this and every Bar starts expanded.

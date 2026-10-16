@@ -256,17 +256,22 @@ every Bar starts collapsed — the sliver is the resting state, not the pill.
   back with no reveal click: the invisible catch strip spans the display's
   full width, exactly sliver-tall, while only the pill-width sliver segment is
   ever drawn — outside the pill the strip stays completely transparent and
-  every click still belongs to the menu bar. With autohide on, leaving puts it
-  away again — past engagement and off the strip, so a strip-summoned pill
-  does not flap shut while the pointer works the edge, a visited pill survives
-  a return to the edge, and a hotkey expansion with the pointer elsewhere waits
-  for a visit first. With `auto_hide = false` the pill stays up until the
-  toggle puts it away.
+  every click still belongs to the menu bar.
+- Hiding runs on one countdown everything shares: every expansion arms it for
+  3 seconds, the pointer being on the pill suspends it, leaving re-arms it,
+  and parking on the top edge holds it. A summoned pill with the pointer
+  elsewhere therefore still puts itself away instead of waiting for a visit
+  that may never come; the hotkey hides at once instead. With `auto_hide =
+  false` the pill stays up until the toggle puts it away.
 - With `reveal_on_focus_change = true` (the default, and only with autohide
-  on), every Space switch and window-focus change brings the pill back on the
-  display it happened on, and an idle pill puts itself away again after 3
-  seconds. Snapshot diffing catches every cause, including native switches no
-  Spool command ever saw; hovering, pressing, or toggling in between hands the
+  on), every settled Space switch and window-focus change brings the pill back
+  on the display it happened on, and shares the one hide countdown below.
+  Attention arrives as `AttentionTransition` events (old state and new state,
+  per display) published raw by the core — flicker included — and each display
+  holds newcomers in a settle gate past menu-click flaps: a round trip back to
+  the baseline clears silently, and only a switch still standing after 350ms
+  reveals. Snapshot-free by construction, so native switches no Spool command
+  ever saw still reveal; hovering, pressing, or toggling in between hands the
   pill back to pointer and hotkey ownership. Set it `false` and focus changes
   stay silent.
 - The sliver's fill follows the Bar's: menu-material glass plus the configured

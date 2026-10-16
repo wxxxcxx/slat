@@ -70,6 +70,22 @@ impl BarRequests {
     }
 }
 
+/// Drains settled attention transitions into the Bar, feeding each display's
+/// settle gate. Runs unconditionally — unlike the dirty-gated snapshot update
+/// — so a transition can never expire unread before the Bar sees it.
+pub(crate) fn drain_attention_inbox(
+    bar: Option<NonSendMut<BarManager>>,
+    mut inbox: ResMut<crate::ecs::attention::AttentionInbox>,
+) {
+    let transitions = inbox.drain();
+    if transitions.is_empty() {
+        return;
+    }
+    if let Some(mut bar) = bar {
+        bar.push_attention(transitions, std::time::Instant::now());
+    }
+}
+
 /// Applies queued Bar requests on the frame they arrive, so a keybinding does
 /// not wait for the Bar's own refresh cadence.
 pub(crate) fn apply_bar_requests(

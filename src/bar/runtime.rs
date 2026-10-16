@@ -16,16 +16,24 @@ use super::drag::{BarDrag, DRAG_RELEASE_GRACE, DropTarget};
 use super::layout::{
     BarLayout, BarMetrics, BarSurfaceGeometry, ItemKind, Rect, space_at, window_at,
 };
-use super::model::{BarDisplay, BarSnapshot, BarSpace, PresentationKey};
+use super::model::{BarDisplay, BarSnapshot, PresentationKey};
 use super::motion::{BarMotion, EasedProgress, Presentation, VisualItem};
 use super::placement;
 use super::preferences::BarPreferences;
 use super::toolbar::{self, ToolbarButton};
+use crate::ecs::attention::{Attention, AttentionTransition, SettleGate};
 
-/// How long a focus-triggered reveal keeps the pill up without the pointer
-/// visiting it: long enough to read the Space at a glance, short enough that
-/// the menu bar's centre is handed back on its own.
-const REVEAL_HOLD: std::time::Duration = std::time::Duration::from_secs(3);
+/// The one auto-hide countdown everything shares: summon the pill by any
+/// means (strip, sliver, hotkey, reveal) and it puts itself away this long
+/// after the pointer last left it — long enough to travel across the screen
+/// to the bar, short enough that the menu bar's centre is handed back on its
+/// own. The pointer being on the pill suspends it; the hotkey hides at once.
+const HIDE_DELAY: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How long a newcomer must hold still in the settle gate before it counts as
+/// a real switch: menu clicks flap away and back faster than this. Bar policy,
+/// not core truth — the core publishes every flap raw.
+const ATTENTION_SETTLE: std::time::Duration = std::time::Duration::from_millis(350);
 
 /// How long a hover must hold still before its tooltip appears: long enough
 /// to skip over on the way past, short enough to feel alive.
@@ -250,24 +258,14 @@ pub(crate) struct ViewState {
     /// collapsed (the sliver is the resting state); otherwise expanded.
     /// Nothing persists this.
     collapsed: bool,
-    /// The last focus the Bar saw on this display: the focused Space and the
-    /// focused window. A change past the first sighting brings the pill back
-    /// when `reveal_on_focus_change` is on. `None` until the first update, so
-    /// startup never counts as a focus change.
-    last_focus: Option<(Option<u64>, Option<i32>)>,
-    /// When the current focus-triggered reveal began. Set only while the pill
-    /// is up because of a reveal — any manual collapse/expand, press, or hover
-    /// expansion hands ownership back and clears it.
-    revealed_at: Option<Instant>,
-    /// Whether the pointer has been on the pill since it expanded. Leaving
-    /// collapses only past this edge, so a strip-summoned pill does not flap
-    /// shut while the pointer is still up on the top edge outside the pill.
-    pill_visited: bool,
-    /// Whether this expansion came from the invisible top-edge strip rather
-    /// than the pill, the sliver, the hotkey, or a reveal. A strip-summoned
-    /// pill dies when the pointer abandons the strip; every other expansion
-    /// waits for a pill visit first.
-    strip_summoned: bool,
+    /// When the pill puts itself away if the pointer stays off it. Armed on
+    /// every expansion, suspended while the pointer is on the pill, re-armed
+    /// on leaving, spent by collapsing. The hotkey hides at once instead.
+    hide_at: Option<Instant>,
+    /// This display's settle gate for attention transitions: newcomers hold
+    /// past menu-click flicker, round trips clear silently, and a settled
+    /// newcomer expands the pill through `poll_attention`.
+    attention_gate: SettleGate<Attention>,
     /// Whether the pointer is on the Bar at all: the pill while expanded, the
     /// sliver's hit zone while collapsed. This is what makes the panel
     /// interactive, so the menu bar underneath keeps everything the Bar is not
@@ -322,10 +320,8 @@ impl ViewState {
             floating_order: HashMap::new(),
             preferences: prepared.preferences.clone(),
             collapsed: prepared.preferences.auto_hide,
-            last_focus: None,
-            revealed_at: None,
-            pill_visited: false,
-            strip_summoned: false,
+            hide_at: None,
+            attention_gate: SettleGate::new(ATTENTION_SETTLE),
             hovered: false,
             hover_item: None,
             hover_since: None,
@@ -338,46 +334,15 @@ impl ViewState {
         }
     }
 
-    /// What the Bar watches for reveals: the focused Space and the focused
-    /// window on one display. Window identity is the native target id — good
-    /// enough for change detection, never used as presentation identity.
-    fn focus_signature(display: &BarDisplay) -> (Option<u64>, Option<i32>) {
-        let space = display
-            .spaces
-            .iter()
-            .find(|space| space.focused)
-            .map(|space| space.id);
-        let window = display
-            .spaces
-            .iter()
-            .flat_map(BarSpace::windows)
-            .find(|window| window.focused)
-            .map(|window| window.id);
-        (space, window)
-    }
-
     pub(crate) fn reconcile(
         &mut self,
         display: BarDisplay,
         prepared: &Prepared,
         capabilities: BarCapabilities,
     ) {
-        let focus = Self::focus_signature(&display);
-        let focus_changed = self
-            .last_focus
-            .replace(focus)
-            .is_some_and(|previous| previous != focus);
-        // A Space switch or a window-focus change brings the pill back — past
-        // the first sighting, so startup never counts. Snapshot diffing catches
-        // every cause, including native switches no Spool command ever saw.
-        if focus_changed
-            && prepared.preferences.reveal_on_focus_change
-            && prepared.preferences.auto_hide
-            && !self.hovered
-        {
-            self.revealed_at = Some(Instant::now());
-            self.set_collapsed(false, Instant::now());
-        }
+        // Attention arrives as events now (`drain_attention_inbox` feeds the
+        // settle gate); reconcile only refreshes geometry and capabilities.
+        // Detection used to live here as a snapshot diff — see ADR 0019.
         self.display = display;
         self.can_focus_spaces = capabilities.focus_spaces;
         self.can_move_windows = capabilities.move_windows;
@@ -434,38 +399,53 @@ impl ViewState {
         self.pointer = Some(pointer);
         let frame = self.panel_frame;
         let local = (pointer.0 - frame.x, frame.y + frame.height - pointer.1);
+        let was_hovered = self.hovered;
         self.update_hover(local, now);
-        // Leaving puts the pill away, but only past engagement and off the
-        // strip: a pill the strip summoned with the pointer still up on the
-        // top edge must not flap shut on the very next frame, a visited pill
-        // survives a return to the edge, and a hotkey expansion with the
-        // pointer elsewhere waits for a visit first — all three just stay.
-        if !self.collapsed && self.preferences.auto_hide && !self.hovered {
-            let in_strip = self.in_strip(local);
-            if !in_strip && (self.pill_visited || self.strip_summoned) {
-                self.revealed_at = None;
-                self.strip_summoned = false;
-                self.set_collapsed(true, now);
-            }
+        // Leaving the pill re-arms the one countdown — but only on the true
+        // edge, so hovering past without stopping does not keep postponing it.
+        // collapse itself stays in `poll_hide`, which also demands the pointer
+        // off the strip and the deadline past.
+        if !self.collapsed && self.preferences.auto_hide && was_hovered && !self.hovered {
+            self.hide_at = Some(now + HIDE_DELAY);
         }
     }
 
-    /// Puts a focus-triggered reveal away after its idle hold: no pointer on
-    /// the pill, no new focus change refreshing it, hold elapsed. Hover keeps
-    /// it up instead (leaving then collapses on the hover edge), and turning
-    /// autohide off mid-reveal hands the pill to the manual regime.
-    pub(crate) fn poll_reveal(&mut self, now: Instant) {
-        let Some(revealed) = self.revealed_at else {
-            return;
-        };
-        if self.collapsed
-            || self.hovered
+    /// Fires a settled attention transition: the gate holds newcomers past
+    /// menu-click flicker and round trips clear silently, so only a real
+    /// switch still standing at the deadline expands the pill — which then
+    /// shares the one hide countdown. Respects the reveal switch and autohide
+    /// here too, so flipping either mid-pending cannot sneak an expansion in.
+    pub(crate) fn poll_attention(&mut self, now: Instant) {
+        if self.overview_active
+            || !self.preferences.reveal_on_focus_change
             || !self.preferences.auto_hide
-            || now.saturating_duration_since(revealed) < REVEAL_HOLD
         {
             return;
         }
-        self.revealed_at = None;
+        if self.attention_gate.poll(now).is_some() {
+            self.set_collapsed(false, now);
+        }
+    }
+
+    /// Spends the hide countdown: expanded, autohide on, pointer off the pill
+    /// and off the strip, deadline past. Parking on the top edge still counts
+    /// as engaged with the bar.
+    pub(crate) fn poll_hide(&mut self, now: Instant) {
+        let Some(deadline) = self.hide_at else {
+            return;
+        };
+        if self.collapsed || !self.preferences.auto_hide || self.hovered {
+            return;
+        }
+        if now < deadline {
+            return;
+        }
+        if let Some(pointer) = self.pointer {
+            let frame = self.panel_frame;
+            if self.in_strip((pointer.0 - frame.x, frame.y + frame.height - pointer.1)) {
+                return;
+            }
+        }
         self.set_collapsed(true, now);
     }
 
@@ -519,13 +499,13 @@ impl ViewState {
             return;
         }
         self.collapsed = collapsed;
-        if collapsed {
-            self.strip_summoned = false;
+        // The one countdown: arming on every expansion covers strip, sliver,
+        // hotkey, and reveal alike; collapsing spends it.
+        self.hide_at = if collapsed {
+            None
         } else {
-            // Fresh engagement tracking for every expansion: a visit while up
-            // is what later authorises the leave-collapse.
-            self.pill_visited = false;
-        }
+            Some(now + HIDE_DELAY)
+        };
         self.chrome.set_target(!collapsed, now);
         self.chrome_dirty = true;
     }
@@ -537,8 +517,8 @@ impl ViewState {
     pub(crate) fn press_at(&mut self, point: (f64, f64)) -> Option<Action> {
         self.pressed = None;
         self.release_observed_at = None;
-        // Any press is interaction: the reveal's idle hold ends here.
-        self.revealed_at = None;
+        // Any press is interaction: a pending reveal stands down.
+        self.attention_gate.cancel();
         self.press_item = None;
         if self.collapsed {
             // The pill is gone; the top-edge strip is the only live chrome.
@@ -650,8 +630,9 @@ impl ViewState {
     }
 
     pub(crate) fn toggle_collapse(&mut self, now: Instant) {
-        // Manual either way: the hotkey owns the pill now, not the reveal.
-        self.revealed_at = None;
+        // Manual either way: the hotkey owns the pill now, not any pending
+        // reveal. Expanding still arms the countdown; hiding spends it.
+        self.attention_gate.cancel();
         self.set_collapsed(!self.collapsed, now);
     }
 
@@ -664,11 +645,10 @@ impl ViewState {
         if self.collapsed {
             let hovered = self.in_strip(point);
             if hovered {
-                // Anywhere along the top edge summons the pill; the strip owns
-                // it until the pointer visits the pill or abandons the strip.
-                self.revealed_at = None;
+                // Anywhere along the top edge summons the pill, arming the one
+                // countdown; parking on the edge holds it in `poll_hide`.
+                self.attention_gate.cancel();
                 self.set_collapsed(false, now);
-                self.strip_summoned = true;
             }
             if hovered != self.hovered {
                 self.hovered = hovered;
@@ -683,9 +663,9 @@ impl ViewState {
         let band = self.panel_rect();
         let hovered = band.contains(point.0, point.1);
         if hovered {
-            // On the pill: the pointer owns it now, however it got here.
-            self.pill_visited = true;
-            self.strip_summoned = false;
+            // On the pill the pointer owns it: suspend the countdown, which
+            // leaving re-arms.
+            self.hide_at = None;
         }
         let hit_layout = self.motion.presented.interaction_layout(&self.layout);
         let hover_item = if hovered {
@@ -1017,6 +997,19 @@ pub(crate) struct Bar {
 }
 
 impl Bar {
+    /// Feeds drained attention transitions into each display's settle gate.
+    /// Unknown displays (vanished between emission and drain) are ignored.
+    /// Feeding is unconditional — firing stays gated on the reveal switch and
+    /// autohide in `poll_attention`, so flipping either mid-pending cannot
+    /// sneak an expansion in.
+    pub(crate) fn ingest_attention(&mut self, transitions: Vec<AttentionTransition>, now: Instant) {
+        for transition in transitions {
+            if let Some(state) = self.displays.get_mut(&transition.display) {
+                state.attention_gate.push(transition.new, now);
+            }
+        }
+    }
+
     pub(crate) fn update(
         &mut self,
         snapshot: BarSnapshot,
@@ -1113,7 +1106,8 @@ impl Bar {
                 continue;
             };
             state.update_pointer(poll.pointer, now);
-            state.poll_reveal(now);
+            state.poll_attention(now);
+            state.poll_hide(now);
             let tooltip_changed = state.poll_tooltip(now);
             if state.drag_active() && state.drag_release_expired(poll.mouse_button_down, now) {
                 state.cancel_drag();
@@ -1886,6 +1880,8 @@ mod tests {
 
     /// A Bar with autohide and focus-reveal on, driven through reconcile like
     /// the update path does. Starts on the sliver with focus already sighted.
+    /// A Bar with autohide and focus-reveal on, collapsed and idle. Attention
+    /// arrives as events now, so the harness feeds the gate directly.
     fn revealing_state() -> ViewState {
         let display = crate::bar::layout::tests::display();
         let preferences = BarPreferences {
@@ -1900,7 +1896,7 @@ mod tests {
             bias: NotchSide::Balanced,
         };
         let mut state = ViewState::new(
-            display.clone(),
+            display,
             &Prepared {
                 surface,
                 metrics: preferences.metrics(),
@@ -1921,182 +1917,160 @@ mod tests {
         );
         state.can_focus_spaces = true;
         state.can_move_windows = true;
-        let prepared = Prepared {
-            surface: state.surface,
-            metrics: state.metrics,
-            preferences: state.preferences.clone(),
-            panel_frame: state.panel_frame,
-            screen_frame: state.screen_frame,
-        };
-        state.reconcile(
-            display,
-            &prepared,
-            BarCapabilities {
-                focus_spaces: true,
-                move_windows: true,
-                overview_active: false,
-            },
-        );
-        assert!(state.collapsed, "the first sighting never reveals");
-        assert!(state.last_focus.is_some());
+        assert!(state.collapsed, "autohide starts on the strip");
         state
     }
 
-    fn refocus(state: &ViewState, space_id: u64, window_id: i32) -> BarDisplay {
-        let mut display = state.display.clone();
-        for space in &mut display.spaces {
-            space.focused = space.id == space_id;
-            for column in &mut space.columns {
-                for window in &mut column.windows {
-                    window.focused = window.id == window_id;
-                }
-            }
-            for window in &mut space.floating {
-                window.focused = window.id == window_id;
-            }
+    fn attention(space: u64) -> Attention {
+        Attention {
+            space: Some(space),
+            window: None,
         }
-        display
-    }
-
-    fn reconcile_focus(state: &mut ViewState, display: BarDisplay) {
-        let prepared = Prepared {
-            surface: state.surface,
-            metrics: state.metrics,
-            preferences: state.preferences.clone(),
-            panel_frame: state.panel_frame,
-            screen_frame: state.screen_frame,
-        };
-        state.reconcile(
-            display,
-            &prepared,
-            BarCapabilities {
-                focus_spaces: true,
-                move_windows: true,
-                overview_active: false,
-            },
-        );
     }
 
     #[test]
-    fn a_space_switch_brings_the_pill_back() {
+    fn a_settled_switch_expands_past_the_delay() {
+        use std::time::Duration;
         let mut state = revealing_state();
-        let display = refocus(&state, 10, 1);
-        reconcile_focus(&mut state, display);
-        assert!(!state.collapsed, "switching Spaces reveals");
-        assert!(state.revealed_at.is_some(), "the idle hold starts here");
+        let now = Instant::now();
+        // The emitter seeds its baseline silently, so the first event the gate
+        // ever sees is a real change.
+        state.attention_gate.push(attention(10), now);
+        state.poll_attention(now + Duration::from_millis(349));
+        assert!(state.collapsed, "still settling");
+        state.poll_attention(now + Duration::from_millis(350));
+        assert!(!state.collapsed, "a settled switch reveals");
     }
 
     #[test]
-    fn a_window_focus_change_brings_the_pill_back() {
+    fn a_flap_back_cancels_without_expanding() {
+        use std::time::Duration;
         let mut state = revealing_state();
-        // Same Space, another window: still a focus change worth a glance.
-        let display = refocus(&state, 11, 2);
-        reconcile_focus(&mut state, display);
-        assert!(!state.collapsed, "switching windows reveals");
+        let now = Instant::now();
+        // Settle a baseline first, the way one real switch would.
+        state.attention_gate.push(attention(11), now);
+        state.poll_attention(now + Duration::from_millis(400));
+        assert!(!state.collapsed);
+        state.set_collapsed(true, now + Duration::from_millis(400));
+        state.hide_at = None;
+        // A menu-click flap: away and back before the delay.
+        state
+            .attention_gate
+            .push(attention(10), now + Duration::from_millis(500));
+        state
+            .attention_gate
+            .push(attention(11), now + Duration::from_millis(600));
+        state.poll_attention(now + Duration::from_secs(1));
+        assert!(state.collapsed, "a round trip reveals nothing");
+        // Settled back on the baseline: a later real change still fires.
+        state
+            .attention_gate
+            .push(attention(12), now + Duration::from_millis(1100));
+        state.poll_attention(now + Duration::from_millis(1450));
+        assert!(!state.collapsed, "a settled switch reveals");
     }
 
     #[test]
-    fn an_unchanged_snapshot_does_not_reveal() {
+    fn unchanged_feeds_silently() {
+        use std::time::Duration;
         let mut state = revealing_state();
-        let display = state.display.clone();
-        reconcile_focus(&mut state, display);
-        assert!(state.collapsed, "no change, no reveal");
-        assert!(state.revealed_at.is_none());
+        let now = Instant::now();
+        state.attention_gate.push(attention(11), now);
+        state.poll_attention(now + Duration::from_millis(400));
+        assert!(!state.collapsed, "the first real change reveals");
+        state.set_collapsed(true, now + Duration::from_millis(400));
+        state.hide_at = None;
+        state
+            .attention_gate
+            .push(attention(11), now + Duration::from_millis(500));
+        state.poll_attention(now + Duration::from_millis(900));
+        assert!(state.collapsed, "feeding the same state reveals nothing");
     }
 
     #[test]
     fn no_reveal_when_the_option_is_off() {
+        use std::time::Duration;
         let mut state = revealing_state();
         state.preferences.reveal_on_focus_change = false;
-        let display = refocus(&state, 10, 1);
-        reconcile_focus(&mut state, display);
+        let now = Instant::now();
+        state.attention_gate.push(attention(10), now);
+        state.poll_attention(now + Duration::from_millis(900));
         assert!(state.collapsed, "the switch stays an option");
-        assert!(state.revealed_at.is_none());
     }
 
     #[test]
     fn no_reveal_without_autohide() {
+        use std::time::Duration;
         let mut state = revealing_state();
         state.preferences.auto_hide = false;
         state.set_collapsed(false, Instant::now());
-        let display = refocus(&state, 10, 1);
-        reconcile_focus(&mut state, display);
+        let now = Instant::now();
+        state.attention_gate.push(attention(10), now);
+        state.poll_attention(now + Duration::from_millis(900));
         assert!(!state.collapsed);
-        assert!(
-            state.revealed_at.is_none(),
-            "the pill is already up; nothing to time"
-        );
+        let deadline = state.hide_at.expect("expansion arms regardless");
+        state.poll_hide(deadline + Duration::from_secs(1));
+        assert!(!state.collapsed, "autohide off is the manual regime");
     }
 
     #[test]
-    fn an_idle_reveal_puts_itself_away() {
-        let mut state = revealing_state();
-        let display = refocus(&state, 10, 1);
-        reconcile_focus(&mut state, display);
-        assert!(!state.collapsed);
-        let revealed = state.revealed_at.expect("a reveal started");
-        state.poll_reveal(revealed + REVEAL_HOLD / 2);
-        assert!(!state.collapsed, "the hold has not elapsed yet");
-        state.poll_reveal(revealed + REVEAL_HOLD);
-        assert!(state.collapsed, "idle past the hold collapses");
-        assert!(state.revealed_at.is_none(), "the timer spent itself");
-    }
-
-    #[test]
-    fn hover_holds_a_reveal_open() {
+    fn an_idle_summon_puts_itself_away() {
         use std::time::Duration;
         let mut state = revealing_state();
-        let display = refocus(&state, 10, 1);
-        reconcile_focus(&mut state, display);
-        let revealed = state.revealed_at.expect("a reveal started");
+        let now = Instant::now();
+        state.attention_gate.push(attention(10), now);
+        state.poll_attention(now + Duration::from_millis(350));
+        assert!(!state.collapsed);
+        let deadline = state.hide_at.expect("expansion arms the countdown");
+        state.poll_hide(now + HIDE_DELAY / 2);
+        assert!(!state.collapsed, "the countdown has not elapsed yet");
+        state.poll_hide(deadline);
+        assert!(state.collapsed, "idle past the countdown collapses");
+        assert!(state.hide_at.is_none(), "the countdown spent itself");
+    }
+
+    #[test]
+    fn hover_suspends_the_countdown() {
+        use std::time::Duration;
+        let mut state = revealing_state();
+        let now = Instant::now();
+        state.attention_gate.push(attention(10), now);
+        state.poll_attention(now + Duration::from_millis(350));
+        let deadline = state.hide_at.expect("expansion arms the countdown");
         state.hovered = true;
-        state.poll_reveal(revealed + REVEAL_HOLD + Duration::from_secs(1));
+        state.poll_hide(deadline + Duration::from_secs(1));
         assert!(!state.collapsed, "the pointer is on the pill");
     }
 
     #[test]
-    fn a_new_focus_change_refreshes_the_hold() {
-        let mut state = revealing_state();
-        let first = refocus(&state, 10, 1);
-        reconcile_focus(&mut state, first);
-        let revealed = state.revealed_at.expect("a reveal started");
-        // A second change before the hold ends starts the hold over.
-        let second = refocus(&state, 11, 2);
-        reconcile_focus(&mut state, second);
-        let refreshed = state.revealed_at.expect("still revealed");
-        assert!(!state.collapsed);
-        state.poll_reveal(revealed + REVEAL_HOLD);
-        assert!(
-            !state.collapsed,
-            "the first deadline died with the first reveal"
-        );
-        state.poll_reveal(refreshed + REVEAL_HOLD);
-        assert!(state.collapsed, "the refreshed hold elapsed idle");
-    }
-
-    #[test]
-    fn manual_paths_cancel_the_hold() {
+    fn manual_paths_clear_pending_and_countdown() {
         use std::time::Duration;
         let mut state = revealing_state();
-        let display = refocus(&state, 10, 1);
-        reconcile_focus(&mut state, display);
-        let revealed = state.revealed_at.expect("a reveal started");
-        // The hotkey owns the pill now: collapsing by hand is not refreshed
-        // into another reveal, and expanding by hand is not timed.
-        state.toggle_collapse(Instant::now());
+        let now = Instant::now();
+        state.attention_gate.push(attention(10), now);
+        state.poll_attention(now + Duration::from_millis(350));
+        assert!(!state.collapsed, "the settled switch reveals first");
+        // The hotkey owns the pill now: collapsing by hand stands the gate
+        // down, and expanding by hand re-arms only the countdown.
+        state.toggle_collapse(now);
         assert!(state.collapsed);
-        assert!(state.revealed_at.is_none());
-        state.toggle_collapse(Instant::now());
+        assert!(state.hide_at.is_none(), "manual hide spends the countdown");
+        state.poll_attention(now + Duration::from_millis(900));
+        assert!(state.collapsed, "a cancelled gate stays silent");
+        state.toggle_collapse(now);
         assert!(!state.collapsed);
-        state.poll_reveal(revealed + REVEAL_HOLD + Duration::from_secs(1));
-        assert!(!state.collapsed, "a manual expansion has no deadline");
+        let deadline = state.hide_at.expect("manual expansion is timed too");
+        // Pointer parked far away: the countdown still puts it away.
+        state.update_pointer(strip_global(&state, (-300.0, 200.0)), now);
+        state.poll_hide(deadline);
+        assert!(state.collapsed, "idle past the countdown collapses");
 
-        // A press is interaction too.
-        let display = refocus(&state, 10, 2);
-        reconcile_focus(&mut state, display);
-        assert!(state.revealed_at.is_some());
+        // A press is interaction too: pending while collapsed, pressed outside
+        // the strip, still collapsed past the deadline proves the stand-down.
+        state.attention_gate.push(attention(12), now);
         state.press_at((4.0, 4.0));
-        assert!(state.revealed_at.is_none());
+        state.poll_attention(now + Duration::from_millis(900));
+        assert!(state.collapsed, "the press stood the gate down");
     }
 
     fn icon_centre(state: &ViewState, window_id: i32) -> (f64, f64) {
@@ -2317,8 +2291,7 @@ mod tests {
         state.update_hover((-350.0, 1.0), now);
         assert!(!state.collapsed, "the full-width strip expands");
         assert!(state.hovered);
-        assert!(state.strip_summoned);
-        assert!(!state.pill_visited, "nothing visited yet");
+        assert!(state.hide_at.is_some(), "summoning arms the one countdown");
     }
 
     #[test]
@@ -2331,13 +2304,18 @@ mod tests {
         state.update_pointer(strip_global(&state, (-300.0, 1.0)), now);
         assert!(!state.collapsed, "stays while the pointer works the edge");
         assert!(!state.hovered, "outside the pill, but in the strip");
-        // Abandoning the strip without ever visiting puts it away.
+        // Abandoning the strip: the countdown, not the edge, puts it away.
         state.update_pointer(strip_global(&state, (-300.0, 200.0)), now);
-        assert!(state.collapsed, "summoned and abandoned collapses");
+        assert!(!state.collapsed, "leaving re-arms instead of collapsing");
+        let deadline = state.hide_at.expect("leaving re-arms");
+        state.poll_hide(now + HIDE_DELAY / 2);
+        assert!(!state.collapsed);
+        state.poll_hide(deadline);
+        assert!(state.collapsed, "idle past the countdown collapses");
     }
 
     #[test]
-    fn visiting_transfers_ownership_from_the_strip() {
+    fn visiting_suspends_the_countdown_until_leaving() {
         let mut state = strip_state();
         let now = Instant::now();
         state.update_hover((-350.0, 1.0), now);
@@ -2345,26 +2323,34 @@ mod tests {
         let pill_height = state.panel_rect().height;
         state.update_pointer(strip_global(&state, (pill_middle, pill_height - 1.0)), now);
         assert!(!state.collapsed);
-        assert!(state.pill_visited);
-        assert!(!state.strip_summoned);
-        // Back up to the edge outside the pill: visited, so it stays —
-        // leaving the pill entirely is what puts it away.
+        assert!(
+            state.hide_at.is_none(),
+            "the pointer owns the pill: countdown suspended"
+        );
+        // Back up to the edge outside the pill: it stays, off the strip the
+        // countdown decides.
         state.update_pointer(strip_global(&state, (-300.0, 1.0)), now);
         assert!(!state.collapsed, "a visited pill survives the edge");
         state.update_pointer(strip_global(&state, (pill_middle, pill_height + 50.0)), now);
-        assert!(state.collapsed, "leaving the pill collapses");
+        assert!(!state.collapsed, "leaving re-arms instead of collapsing");
+        let deadline = state.hide_at.expect("leaving re-arms");
+        state.poll_hide(deadline);
+        assert!(state.collapsed, "idle past the countdown collapses");
     }
 
     #[test]
-    fn a_hotkey_expansion_without_a_visit_stays_put() {
+    fn a_hotkey_expansion_hides_without_a_visit() {
         let mut state = strip_state();
         let now = Instant::now();
         state.toggle_collapse(now);
         assert!(!state.collapsed);
-        assert!(!state.strip_summoned, "the hotkey owns it, not the strip");
-        // Pointer far from everything: no visit, no collapse.
+        // Pointer far from everything and never visiting: the unified
+        // countdown still puts it away, unlike the old wait-for-a-visit rule.
         state.update_pointer(strip_global(&state, (-300.0, 200.0)), now);
-        assert!(!state.collapsed, "manual expansions wait for a visit");
+        assert!(!state.collapsed, "the countdown has not elapsed yet");
+        let deadline = state.hide_at.expect("manual expansion is timed");
+        state.poll_hide(deadline);
+        assert!(state.collapsed, "idle past the countdown collapses");
     }
 
     #[test]
@@ -2386,22 +2372,23 @@ mod tests {
         // Still on the pill: nothing happens.
         state.update_pointer(global((middle, pill_height - 1.0)), now);
         assert!(!state.collapsed);
-        // Leaving the pill puts it away — but only on the true edge, so a
-        // hotkey expansion with the pointer elsewhere does not collapse on
-        // the very next frame.
+        // Leaving the pill re-arms the one countdown instead of collapsing:
+        // the countdown, not the edge, puts it away.
         state.update_pointer(global((middle, pill_height + 50.0)), now);
-        assert!(state.collapsed, "leaving collapses when autohide is on");
+        assert!(!state.collapsed, "leaving re-arms instead of collapsing");
         assert!(!state.hovered);
+        let deadline = state.hide_at.expect("leaving re-arms");
+        state.poll_hide(deadline);
+        assert!(state.collapsed, "idle past the countdown collapses");
 
-        // The edge is what matters: expanding with the pointer already
-        // elsewhere stays expanded until the pointer visits and leaves.
+        // A hotkey expansion with the pointer already elsewhere also waits
+        // out the countdown rather than collapsing at once.
         state.set_collapsed(false, now);
         state.update_pointer(global((middle, pill_height + 50.0)), now);
-        assert!(!state.collapsed, "no visit, no collapse");
-        state.update_pointer(global((middle, pill_height - 1.0)), now);
         assert!(!state.collapsed);
-        state.update_pointer(global((middle, pill_height + 50.0)), now);
-        assert!(state.collapsed, "visited and left: collapse");
+        let deadline = state.hide_at.expect("expansion arms the countdown");
+        state.poll_hide(deadline);
+        assert!(state.collapsed, "idle past the countdown collapses");
     }
 
     #[test]
