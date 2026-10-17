@@ -1319,20 +1319,22 @@ fn mask_chrome(backdrop: &NSVisualEffectView, size: NSSize) -> Retained<CAShapeL
 
 /// What the Bar's panel is to the window server.
 ///
-/// `Stationary` is the one that matters: it means "unaffected by Exposé", and
-/// without it the window server scales the panel to a point the moment Mission
-/// Control or Show Desktop runs, so the Bar disappears for as long as the mode
-/// is up. It is measurably that — the panel's `WindowServer` bounds collapse to
-/// 1x1 — not the Bar hiding itself.
+/// `Transient` is the one that matters: it means "float in Spaces and be hidden
+/// in Exposé", so Mission Control, App Exposé and Show Desktop take the panel
+/// away for as long as the mode is up and bring it back on exit — no event
+/// detection needed. It is measurably that: without `Stationary` the panel's
+/// `WindowServer` bounds collapse to 1x1 the moment an overview runs.
 ///
-/// `Transient` is the alternative and is what the Bar used to set. Apple's
-/// guide is explicit that they are mutually exclusive: `Transient` "causes the
-/// window to float in Spaces and be hidden in Exposé", which is exactly the
-/// wrong half of it here. Dropping it costs nothing, because the Spaces half is
-/// already asked for by `CanJoinAllSpaces`.
+/// Apple's guide is explicit that `Transient` and `Stationary` are mutually
+/// exclusive, so this is a choice, not a combination. `Transient` is also the
+/// default for any window above `NSNormalWindowLevel`, and the panel sits two
+/// levels above the main menu — keeping `Stationary` was overriding the level
+/// default. The Spaces half still comes from `CanJoinAllSpaces`, and
+/// `FullScreenAuxiliary` / `IgnoresCycle` are untouched. See ADR 0020, which
+/// supersedes ADR 0018's `Stationary` call.
 fn bar_collection_behavior() -> NSWindowCollectionBehavior {
     NSWindowCollectionBehavior::CanJoinAllSpaces
-        | NSWindowCollectionBehavior::Stationary
+        | NSWindowCollectionBehavior::Transient
         | NSWindowCollectionBehavior::FullScreenAuxiliary
         | NSWindowCollectionBehavior::IgnoresCycle
 }
@@ -1668,15 +1670,15 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_is_stationary_so_expose_cannot_take_the_bar_away() {
+    fn the_panel_is_transient_so_expose_hides_the_bar() {
         let behavior = bar_collection_behavior();
         assert!(
-            behavior.contains(NSWindowCollectionBehavior::Stationary),
-            "Mission Control and Show Desktop must not move or scale the Bar"
+            behavior.contains(NSWindowCollectionBehavior::Transient),
+            "Mission Control, App Expose and Show Desktop must take the Bar away"
         );
         assert!(
-            !behavior.contains(NSWindowCollectionBehavior::Transient),
-            "Transient means hidden in Expose — the two are mutually exclusive"
+            !behavior.contains(NSWindowCollectionBehavior::Stationary),
+            "Stationary pins the Bar in place during overviews — the two are mutually exclusive"
         );
         assert!(
             !behavior.contains(NSWindowCollectionBehavior::Managed),
