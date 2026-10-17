@@ -46,6 +46,7 @@
 - [Window tiling policy: yabai, AeroSpace and Rift](research/window-tiling-policy.md)
 - [Window identity in peer tools: yabai, Rift and PaperWM.spoon](research/window-identity-yabai-rift-paper-2026-09-18.md)
 - [Window identity: number reuse, NSWindow.windowNumber and CFHash(AXUIElement)](research/window-identity-2026-09-16.md)
+- [Transient input jitter: status and cure direction](research/transient-input-jitter-2026-10-17.md)（开放问题）
 - [Bar click to window switch latency](research/bar-click-focus-latency-2026-09-12.md)
 - [Native tabs as one layout window](research/native-tab-platform-observation-2026-09-11.md)
 - [macOS window capability matrix](research/macos-window-capability-matrix.md)
