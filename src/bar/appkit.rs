@@ -802,6 +802,12 @@ fn sublayer_rect(parent: &CALayer, height: f64, rect: Rect) -> NSRect {
 struct PanelRecord {
     window: Retained<NSPanel>,
     view: Retained<BarView>,
+    /// The menu-material blur behind the content. A sibling of the content
+    /// view, not its parent (see `make_bar_panel`), and resized explicitly
+    /// next to it: only the content view carries an autoresizing mask, so the
+    /// backdrop would otherwise keep the panel's birth size while the pill
+    /// grows around it.
+    backdrop: Retained<NSVisualEffectView>,
     /// The mask that shapes the blur into the chrome: the pill sliding out,
     /// plus the sliver that stays. The blur itself is a subview of the panel's
     /// container, which owns it, and keeps the panel's geometry — re-blurring a
@@ -828,7 +834,7 @@ impl PanelRecord {
         }
         // The blur is masked to the moving chrome rather than faded: what the
         // eye should read is the Bar leaving, not the Bar dissolving. The mask
-        // keeps the panel's size for the panel's whole life, so only its path
+        // is resized with the panel in `ensure_panel`, so here only its path
         // changes as the chrome slides.
         let path = chrome_path(
             frame.band,
@@ -1017,8 +1023,19 @@ impl BarSurface for AppKitSurface {
 
     fn ensure_panel(&mut self, display_id: u32, preferences: &BarPreferences, frame: Rect) {
         if let Some(record) = self.panels.get_mut(&display_id) {
+            let size = NSSize::new(frame.width, frame.height);
+            let record_size = NSSize::new(record.frame.width, record.frame.height);
             record.frame = frame;
             record.window.setFrame_display(ns_rect(frame), false);
+            if size != record_size {
+                // The pill is sized by its content, so it outgrows its birth
+                // size as windows come and go. The window follows every update
+                // above, but nothing else does on its own: the backdrop has no
+                // autoresizing mask and the mask layer's bounds are written
+                // once at creation. A grown pill with birth-sized layers reads
+                // as background cut off on the right, rounded corner and all.
+                size_chrome(&record.view, &record.backdrop, &record.mask, size);
+            }
             if record.shadow != preferences.show_shadow {
                 record.window.setHasShadow(preferences.show_shadow);
                 record.shadow = preferences.show_shadow;
@@ -1029,7 +1046,7 @@ impl BarSurface for AppKitSurface {
             return;
         }
         let view = BarView::new(self.mtm, display_id, NSSize::new(frame.width, frame.height));
-        let (window, mask) = make_bar_panel(self.mtm, &view);
+        let (window, mask, backdrop) = make_bar_panel(self.mtm, &view);
         window.setHasShadow(preferences.show_shadow);
         window.orderFrontRegardless();
         self.panels.insert(
@@ -1037,6 +1054,7 @@ impl BarSurface for AppKitSurface {
             PanelRecord {
                 window,
                 view,
+                backdrop,
                 mask,
                 frame,
                 shadow: preferences.show_shadow,
@@ -1268,7 +1286,11 @@ fn make_bar_window(mtm: MainThreadMarker, view: &NSView) -> Retained<NSPanel> {
 fn make_bar_panel(
     mtm: MainThreadMarker,
     view: &NSView,
-) -> (Retained<NSPanel>, Retained<CAShapeLayer>) {
+) -> (
+    Retained<NSPanel>,
+    Retained<CAShapeLayer>,
+    Retained<NSVisualEffectView>,
+) {
     let size = view.frame().size;
     let container: Retained<NSView> = unsafe {
         msg_send![
@@ -1284,7 +1306,25 @@ fn make_bar_panel(
     container.addSubview(&backdrop);
     container.addSubview(view);
     let mask = mask_chrome(&backdrop, size);
-    (make_bar_window(mtm, &container), mask)
+    (make_bar_window(mtm, &container), mask, backdrop)
+}
+
+/// Brings every drawn layer to the panel's current size: the content view, the
+/// blur behind it, and the mask bounds (plus the mask's y-flip translation,
+/// which is height-dependent). Runs on resize only — see `ensure_panel` — and
+/// at creation through `mask_chrome`.
+fn size_chrome(view: &NSView, backdrop: &NSVisualEffectView, mask: &CAShapeLayer, size: NSSize) {
+    view.setFrameSize(size);
+    backdrop.setFrameSize(size);
+    mask.setBounds(NSRect::new(NSPoint::new(0.0, 0.0), size));
+    mask.setAffineTransform(objc2_core_foundation::CGAffineTransform {
+        a: 1.0,
+        b: 0.0,
+        c: 0.0,
+        d: -1.0,
+        tx: 0.0,
+        ty: size.height,
+    });
 }
 
 /// Clips the blur to the chrome shape, so the glass leaves with the Bar and the
