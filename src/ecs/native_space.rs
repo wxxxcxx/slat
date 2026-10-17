@@ -673,6 +673,77 @@ impl PendingFollow {
     }
 }
 
+/// Scrolls a cross-Space follow target into its strip's view early, while the
+/// native slide is still running.
+///
+/// This mirrors `autocenter_window_on_focus` minus the visibility gate: the
+/// target window is definitionally invisible mid-slide, which is exactly why
+/// waiting for focus confirmation serializes a second animation behind the
+/// first. Everything downstream of the offset write (render, spring, AX
+/// commit) already accepts hidden Spaces, so by arrival the window is placed
+/// and the focus-time scroll is a no-op. A follow that never confirms leaves
+/// only a scroll offset behind, which the next focus change re-derives.
+#[allow(clippy::too_many_arguments)]
+fn prescroll_follow_target(
+    entity: Entity,
+    space_id: WorkspaceId,
+    strips: &Query<(Entity, &LayoutStrip, &crate::ecs::StripOffset, &ChildOf)>,
+    displays: &Query<(&Display, Option<&crate::ecs::DockPosition>)>,
+    windows: &Windows,
+    participants: &super::params::LayoutParticipants,
+    global_state: &super::params::GlobalState,
+    config: &Config,
+    topology: &NativeTopology,
+    commands: &mut Commands,
+) {
+    if global_state.skip_reshuffle() || global_state.initializing() {
+        return;
+    }
+    if !windows
+        .get_tracked(entity)
+        .is_some_and(|(_, _, state)| state.is_tiled())
+    {
+        return;
+    }
+    let Some((strip_entity, strip, strip_offset, _)) = strips
+        .iter()
+        .find(|(_, strip, _, _)| strip.contains(entity) && strip.id() == space_id)
+    else {
+        return;
+    };
+    let focused = windows.focused().map(|(_, focused)| focused);
+    if strip.is_inactive_tab(entity, focused) {
+        return;
+    }
+    let Some(display_id) = topology.attached_display_for_space(space_id) else {
+        return;
+    };
+    let Some((display, dock)) = displays
+        .iter()
+        .find(|(display, _)| display.id() == display_id)
+    else {
+        return;
+    };
+    let viewport = display.viewport(dock, config);
+    if crate::ecs::window_frame::checked_frame_size(viewport).is_none() {
+        return;
+    }
+    super::scroll::scroll_into_view(
+        super::scroll::ScrollTarget {
+            entity: strip_entity,
+            strip,
+            mode: config.position_mode(),
+            viewport,
+            current: strip_offset.0,
+        },
+        entity,
+        strip_offset.0.y,
+        windows,
+        participants,
+        commands,
+    );
+}
+
 #[derive(Default, Resource)]
 pub(crate) struct NativeSpaceTransactions {
     moves: Vec<PendingMove>,
@@ -682,6 +753,18 @@ pub(crate) struct NativeSpaceTransactions {
 impl NativeSpaceTransactions {
     pub(super) fn focus_transition_pending(&self) -> bool {
         !self.moves.is_empty() || !self.follows.is_empty()
+    }
+
+    /// Whether a cross-Space follow is still steering `space_id`.
+    ///
+    /// The focus-time autocenter reads this live: while a follow owns the
+    /// Space, an intermediate observed focus (macOS lights one window as the
+    /// Space arrives, the follow's target lands ~50ms later) must not scroll
+    /// the strip, or the strip moves twice and every member visibly twitches.
+    pub(crate) fn has_pending_follow_for(&self, space_id: WorkspaceId) -> bool {
+        self.follows
+            .iter()
+            .any(|pending| pending.target_space_id == space_id)
     }
 
     pub(super) fn cancel_pending_follows(&mut self) {
@@ -850,6 +933,19 @@ pub(crate) struct NativeSpaceCommandCtx<'w, 's> {
     transition_failures: ResMut<'w, SpaceTransitionFailures>,
     windows: Windows<'w, 's>,
     spaces: Query<'w, 's, &'static LayoutStrip>,
+    strips: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static LayoutStrip,
+            &'static crate::ecs::StripOffset,
+            &'static ChildOf,
+        ),
+    >,
+    displays: Query<'w, 's, (&'static Display, Option<&'static crate::ecs::DockPosition>)>,
+    participants: super::params::LayoutParticipants<'w, 's>,
+    global_state: super::params::GlobalState<'w>,
     previous_strips: Query<'w, 's, &'static PreviousTiledStrip>,
     config: Res<'w, Config>,
     window_manager: Res<'w, WindowManager>,
@@ -885,6 +981,10 @@ pub(crate) fn execute_native_space_command(
         session,
         mut topology,
         mut commands,
+        strips,
+        displays,
+        participants,
+        global_state,
     } = ctx;
     let run_id = lifecycle
         .as_ref()
@@ -1000,6 +1100,23 @@ pub(crate) fn execute_native_space_command(
             transition_failures.end(*window_id, *space_id);
             transactions.cancel_pending_follows();
             transactions.follows.push(pending);
+            // The Space slide takes ~0.7s and the target window is invisible
+            // until it lands, so the focus-time scroll would serialize behind
+            // it. Scroll now instead: strip offsets, the render, the spring
+            // and the AX writes all tolerate a hidden Space, so the window can
+            // travel while macOS slides.
+            prescroll_follow_target(
+                entity,
+                *space_id,
+                &strips,
+                &displays,
+                &windows,
+                &participants,
+                &global_state,
+                &config,
+                &topology,
+                &mut commands,
+            );
         } else {
             warn!(
                 window_id,
@@ -1986,6 +2103,36 @@ mod tests {
             failures.begin(7, 99),
             1,
             "after a submitted transition the next refusal is a first refusal"
+        );
+    }
+
+    /// While a follow owns a Space, the focus-time autocenter defers to it: an
+    /// intermediate observed focus would otherwise scroll the strip a first time
+    /// and the follow target a second, twitching every member of the strip.
+    #[test]
+    fn a_pending_follow_owns_its_space_for_autocenter() {
+        let mut transactions = NativeSpaceTransactions::default();
+        assert!(!transactions.has_pending_follow_for(400));
+        transactions.follows.push(PendingFollow {
+            member: MoveWindowIdentity {
+                window_id: 7,
+                entity: Entity::from_bits(123),
+                incarnation: 9,
+            },
+            target_space_id: 400,
+            submitted: Duration::default(),
+            visible_display: None,
+            warp_pointer: false,
+        });
+        assert!(transactions.has_pending_follow_for(400));
+        assert!(
+            !transactions.has_pending_follow_for(1),
+            "a follow for one Space must not gag another Space's autocenter"
+        );
+        transactions.cancel_pending_follows();
+        assert!(
+            !transactions.has_pending_follow_for(400),
+            "a finished follow releases the Space"
         );
     }
 

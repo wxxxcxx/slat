@@ -165,6 +165,7 @@ pub struct WindowCtx<'w, 's> {
     pub windows: Windows<'w, 's>,
     pub config: Res<'w, Config>,
     pub commands: Commands<'w, 's>,
+    pub follows: Res<'w, super::native_space::NativeSpaceTransactions>,
 }
 
 /// A window's layout inputs, declarative frame projections, width ratio, and

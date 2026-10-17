@@ -807,6 +807,15 @@ fn autocenter_window_on_focus(
     else {
         return;
     };
+    // A cross-Space follow owns this Space until its target confirms: scrolling
+    // for the arrival flicker of an intermediate focus would move the strip a
+    // first time, and the target's own scroll a second time. The prescroll at
+    // submit already placed the strip, so skipping here only drops a redundant
+    // move; the target's focus event still scrolls (as a no-op) when it lands.
+    if ctx.follows.has_pending_follow_for(strip.id()) {
+        trace!(?entity, space_id = ?strip.id(), "autocenter deferred to pending follow");
+        return;
+    }
     let viewport = active_display.viewport(&ctx.config);
     crate::ecs::scroll::scroll_into_view(
         super::scroll::ScrollTarget {
