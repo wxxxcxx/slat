@@ -14,7 +14,6 @@ use crate::util::MacResult;
 
 unsafe extern "C" {
     pub fn SLSMainConnectionID() -> ConnID;
-    pub fn SLSSpaceGetType(cid: ConnID, sid: WorkspaceId) -> libc::c_int;
     pub fn SLSRegisterConnectionNotifyProc(
         cid: ConnID,
         callback: extern "C-unwind" fn(u32, *mut c_void, usize, *mut c_void, ConnID),
@@ -97,6 +96,7 @@ static NOTIFY_CONTEXTS: LazyLock<CallbackRegistry<NotifyHandler>> =
 pub(super) struct NotifyHandler {
     events: EventSender,
     conn: ConnID,
+    space_type: Arc<dyn Fn(ConnID, WorkspaceId) -> i32 + Send + Sync>,
 }
 
 pub(super) type PinnedNotifyHandler = NotifyRegistration;
@@ -129,12 +129,29 @@ impl NotifyHandler {
         Self {
             events,
             conn: unsafe { SLSMainConnectionID() },
+            space_type: Arc::new(super::sky_light::space_type),
         }
     }
 
     #[cfg(test)]
     fn for_test(events: EventSender) -> Self {
-        Self { events, conn: 0 }
+        Self {
+            events,
+            conn: 0,
+            space_type: Arc::new(|_, _| 1),
+        }
+    }
+
+    #[cfg(test)]
+    fn for_test_with_space_type(
+        events: EventSender,
+        space_type: impl Fn(ConnID, WorkspaceId) -> i32 + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            events,
+            conn: 0,
+            space_type: Arc::new(space_type),
+        }
     }
 
     pub(super) fn start(self) -> Result<PinnedNotifyHandler> {
@@ -235,7 +252,7 @@ impl NotifyHandler {
                     if matches!(event, KnownCGSEvent::SpaceDestroyed) {
                         _ = self.events.send(Event::SpaceDestroyed { space_id });
                     } else {
-                        let space_type = unsafe { SLSSpaceGetType(self.conn, space_id) };
+                        let space_type = (self.space_type)(self.conn, space_id);
                         if space_type == 0 && matches!(event, KnownCGSEvent::SpaceCreated) {
                             _ = self.events.send(Event::SpaceCreated { space_id });
                         } else {
@@ -668,6 +685,25 @@ mod tests {
                 incarnation: None,
             })
         ));
+    }
+
+    #[test]
+    fn space_created_is_published_only_for_the_ordinary_native_space_type() {
+        for (space_type, expected) in [(0, true), (4, false)] {
+            let (events, receiver) = EventSender::new();
+            let handler = NotifyHandler::for_test_with_space_type(events, move |_, _| space_type);
+            let mut payload = 7_u64.to_ne_bytes();
+            handler.notify_handler(
+                KnownCGSEvent::SpaceCreated as u32,
+                payload.as_mut_ptr().cast(),
+                payload.len(),
+                0,
+            );
+
+            let published = std::iter::from_fn(|| receiver.try_recv().ok())
+                .any(|event| matches!(event, Event::SpaceCreated { space_id: 7 }));
+            assert_eq!(published, expected);
+        }
     }
 
     /// Feeds one `join`/`leave` half the way the `WindowServer` delivers it:

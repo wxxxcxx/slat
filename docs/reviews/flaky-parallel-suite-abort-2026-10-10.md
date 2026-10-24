@@ -1,7 +1,7 @@
 # 并行测试套件偶发 SIGABRT（既有 flaky）
 
 日期：2026-10-10
-状态：open（未修）
+状态：fixed（2026-10-24）
 发现于：日志阶段 2 第一条链（拓扑）提交 `76936c7` 的验证过程
 
 ## 现象
@@ -16,6 +16,46 @@ over-released, or is in the process of deallocation.
 ```
 
 随后 `error: test failed ... (signal: 6, SIGABRT)`。整个测试进程 abort，没有失败测试名。
+
+## Resolution — 2026-10-24
+
+后续 crash report finally identified the triggering thread, not just the aborting
+process. The faulting test was
+`platform::notify::tests::a_space_change_still_reports_every_half_it_moves`, and
+the active stack was:
+
+```text
+objc_storeWeak
+SLSWMBridgeDelegate()
+SLSWindowManagementClientOperationsEnabled
+SLSSpaceGetType
+spool::platform::notify::NotifyHandler::notify_handler
+```
+
+This invalidated the earlier "no specific test" conclusion. `NotifyHandler::for_test`
+used connection `0`, but the Space-current callback still called the real
+`SLSSpaceGetType`. Multiple notify tests running in parallel could therefore
+race the first lazy initialization of `SLSWindowManagementFallbackBridge`, whose
+delegate installation creates an Objective-C weak reference and aborts if the
+target is concurrently deallocating. The same production API was also reachable
+from both notify callbacks and manager fullscreen queries without a shared gate.
+
+The fix has two parts:
+
+1. `platform::sky_light::space_type` is now the only binding/call site for
+   `SLSSpaceGetType`, serialized by one process-wide mutex.
+2. `NotifyHandler` accepts an injected space-type query. Production uses the
+   serialized wrapper; every notify unit test supplies a fake query and never
+   enters real SkyLight or the manager stub.
+
+Verification on the same macOS host:
+
+- `platform::notify::tests::` with `--test-threads=16`: 30/30 runs passed;
+- `cargo test -p spool`: 8/8 full runs passed, 1552 passed / 2 ignored each;
+- `cargo test --workspace`: 3/3 runs passed.
+
+Raw crash-thread extraction and the stress summary are in
+[evidence/flaky-parallel-suite-abort-2026-10-24/](evidence/flaky-parallel-suite-abort-2026-10-24/).
 
 ## 实测比率（样本很小，只作参考）
 
@@ -49,7 +89,7 @@ over-released, or is in the process of deallocation.
 `AGENTS.md` 声称"套件自带隔离（每测试独立 Bevy App 与 mock WindowManager、pid+nonce
 临时文件、临时 IPC socket），可并行"，这一条在这条路径上不成立。
 
-## 下一步
+## 下一步（historical, 2026-10-10）
 
 1. 找出哪个测试真的加载了**真实 SkyLight** 而不是 mock：`src/manager/skylight.rs` 的
    加载点是唯一能创建该对象的路径。同时核对
@@ -65,4 +105,6 @@ over-released, or is in the process of deallocation.
 标准门禁 `cargo test -p spool` 从"几乎不崩"变成"偶发崩"。根因是既有的，但阶段 2 的
 改动（多 2 个测试 + `sample()` 在失败路径上多做的事）把命中率从 0/6 提到约 1/4。
 
-在修好之前，判断测试结果应以**串行全量**为准：`cargo test -p spool -- --test-threads=1`。
+The 2026-10-24 resolution above supersedes the temporary recommendation to use a
+serial full suite. Parallel execution is again the normal gate; serial execution
+remains only a debugging tool for order-dependent flakes.

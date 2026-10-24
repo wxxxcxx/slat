@@ -1,0 +1,105 @@
+{
+  "timestamp": null,
+  "osVersion": {
+    "train": "macOS 27.0.1",
+    "build": "26A434",
+    "releaseType": "User"
+  },
+  "faultingThread": 22,
+  "triggeredThread": {
+    "id": 13021320,
+    "name": "platform::notify::tests::a_space_change_still_reports_every_hal",
+    "frames": [
+      {
+        "symbol": "__abort_with_payload",
+        "sourceFile": null,
+        "sourceLine": null,
+        "symbolLocation": 8
+      },
+      {
+        "symbol": "abort_with_payload_wrapper_internal",
+        "sourceFile": null,
+        "sourceLine": null,
+        "symbolLocation": 104
+      },
+      {
+        "symbol": "abort_with_reason",
+        "sourceFile": null,
+        "sourceLine": null,
+        "symbolLocation": 32
+      },
+      {
+        "symbol": "_objc_fatalv(unsigned long long, unsigned long long, char const*, char*)",
+        "sourceFile": null,
+        "sourceLine": null,
+        "symbolLocation": 128
+      },
+      {
+        "symbol": "_objc_fatal(char const*, ...)",
+        "sourceFile": null,
+        "sourceLine": null,
+        "symbolLocation": 44
+      },
+      {
+        "symbol": "weak_register_no_lock",
+        "sourceFile": null,
+        "sourceLine": null,
+        "symbolLocation": 396
+      },
+      {
+        "symbol": "objc_storeWeak",
+        "sourceFile": null,
+        "sourceLine": null,
+        "symbolLocation": 468
+      },
+      {
+        "symbol": "SLSWMBridgeDelegate()",
+        "sourceFile": null,
+        "sourceLine": null,
+        "symbolLocation": 100
+      },
+      {
+        "symbol": "SLSWindowManagementClientOperationsEnabled",
+        "sourceFile": null,
+        "sourceLine": null,
+        "symbolLocation": 48
+      },
+      {
+        "symbol": "SLSSpaceGetType",
+        "sourceFile": null,
+        "sourceLine": null,
+        "symbolLocation": 32
+      },
+      {
+        "symbol": "spool::platform::notify::NotifyHandler::notify_handler::h6f2f4e06bd5d0796",
+        "sourceFile": "notify.rs",
+        "sourceLine": 238,
+        "symbolLocation": 6060
+      },
+      {
+        "symbol": "spool::platform::notify::tests::send_space_change::hc31ab490159f894c",
+        "sourceFile": "notify.rs",
+        "sourceLine": 695,
+        "symbolLocation": 100
+      },
+      {
+        "symbol": "spool::platform::notify::tests::a_space_change_still_reports_every_half_it_moves::h1f2f0bd186077f37",
+        "sourceFile": "notify.rs",
+        "sourceLine": 774,
+        "symbolLocation": 156
+      },
+      {
+        "symbol": "spool::platform::notify::tests::a_space_change_still_reports_every_half_it_moves::_$u7b$$u7b$closure$u7d$$u7d$::hc589832518aa49b7",
+        "sourceFile": "notify.rs",
+        "sourceLine": 770,
+        "symbolLocation": 24
+      },
+      {
+        "symbol": "core::ops::function::FnOnce::call_once::hd096fd4f65e2cfd6",
+        "sourceFile": "function.rs",
+        "sourceLine": 250,
+        "symbolLocation": 20
+      }
+    ]
+  }
+}

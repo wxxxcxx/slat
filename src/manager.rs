@@ -49,9 +49,9 @@ use skylight::{
     SLSCopyWindowsWithOptionsAndTags, SLSFindWindowAndOwner, SLSGetConnectionIDForPSN,
     SLSGetCurrentCursorLocation, SLSGetDisplayMenubarHeight, SLSGetSpaceManagementMode,
     SLSMainConnectionID, SLSManagedDisplayGetCurrentSpace, SLSRequestNotificationsForWindows,
-    SLSSpaceGetType, SLSWindowIteratorAdvance, SLSWindowIteratorGetAttributes,
-    SLSWindowIteratorGetConstraints, SLSWindowIteratorGetParentID, SLSWindowIteratorGetTags,
-    SLSWindowIteratorGetWindowID, SLSWindowQueryResultCopyWindows, SLSWindowQueryWindows,
+    SLSWindowIteratorAdvance, SLSWindowIteratorGetAttributes, SLSWindowIteratorGetConstraints,
+    SLSWindowIteratorGetParentID, SLSWindowIteratorGetTags, SLSWindowIteratorGetWindowID,
+    SLSWindowQueryResultCopyWindows, SLSWindowQueryWindows,
 };
 pub use windows::{Window, WindowApi, WindowOS, ax_window_id};
 
@@ -806,7 +806,7 @@ impl WindowManagerApi for WindowManagerOS {
     }
 
     fn workspace_is_fullscreen(&self, space_id: WorkspaceId) -> bool {
-        unsafe { SLSSpaceGetType(self.main_cid, space_id) == 4 }
+        crate::platform::sky_light::space_type(self.main_cid, space_id) == 4
     }
 
     /// Centers the mouse cursor on the window if it's not already within the window's bounds.
