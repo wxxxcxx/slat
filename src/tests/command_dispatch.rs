@@ -60,7 +60,10 @@ fn explicit_keyboard_focus_clears_column_scrolling_and_reveals_immediately() {
     };
     let mut harness = TestHarness::new();
     for id in 0..3 {
-        harness = harness.with_window(id, |window| window.native_size_range = Some(floor));
+        harness = harness.with_window(id, |window| {
+            window.native_size_range =
+                Some(crate::manager::WindowSizeRangeObservation::Bounded(floor));
+        });
     }
     harness = harness.with_focused_window(0);
     harness.pump_frames(20);

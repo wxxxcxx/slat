@@ -1194,7 +1194,10 @@ mod tests {
         };
         let mut harness = TestHarness::new();
         for id in 0..count {
-            harness = harness.with_window(id, |window| window.native_size_range = Some(floor));
+            harness = harness.with_window(id, |window| {
+                window.native_size_range =
+                    Some(crate::manager::WindowSizeRangeObservation::Bounded(floor));
+            });
         }
         harness = harness.with_focused_window(0);
         harness.pump_frames(20);

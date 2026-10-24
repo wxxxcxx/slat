@@ -72,10 +72,13 @@ they never rewrite `custom_content_height`. Ordered-out items retain their raw
 weights, Balanced retains common-height solving, Equalize clears the custom
 total, and split/unstack copies it so the extent is not lost.
 
-The P2 alignment path in `src/ecs/reconcile.rs` / `src/ecs/alignment.rs` still
-solves aligned weights against the viewport. It did not block this feasible
-P1 case because the corrected projection realized B's target; it remains a
-separate follow-up for genuinely unrealizable constrained outcomes.
+The former P2 alignment gap in `src/ecs/reconcile.rs` /
+`src/ecs/alignment.rs` is fixed. Readback alignment now solves against the
+eligibility-filtered projected content extent and its participating cohort,
+including when native ceilings make that extent shorter than the viewport.
+Regressions cover projected content both above and below the viewport, plus an
+ordered-out sibling whose raw weight and native floor stay excluded from the
+conversion. No alignment follow-up remains for this constrained case.
 
 ## Verification
 
