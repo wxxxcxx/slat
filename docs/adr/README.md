@@ -1,0 +1,30 @@
+# Architecture Decision Records
+
+ADRs are normative for the decision they record. An accepted ADR is not edited
+to mean something new; later work supersedes, narrows, or amends it through a
+new ADR. Current implementation status may still be tracked in the linked
+wayfinding map.
+
+| ADR | Decision | Status |
+| --- | --- | --- |
+| [0001](0001-declarative-window-frame-pipeline.md) | Declarative window frame pipeline | Accepted |
+| [0002](0002-window-admission-and-layout-policy.md) | Separate admission, capability, and preferences | Accepted |
+| [0003](0003-bar-collapse-leaves-through-the-screen-edge.md) | Bar collapses through the screen edge behind a handle | Accepted |
+| [0004](0004-independent-native-observation.md) | Native observation preserves source evidence | Accepted |
+| [0005](0005-resource-oriented-cli.md) | Resource-oriented CLI with explicit read sources | Accepted |
+| [0006](0006-declarative-state-driven-window-management.md) | Declarative, state-driven window management | Accepted direction |
+| [0007](0007-explicit-intent-ownership-and-realization.md) | Explicit intent ownership and bounded realization | Accepted |
+| [0008](0008-bar-surface-seam.md) | Bar decisions are separated from AppKit effects | Accepted |
+| [0009](0009-command-admission.md) | One command admission boundary | Accepted |
+| [0010](0010-runtime-state-rebuilt-from-rules.md) | Retained state is runtime-only; rules rebuild it | Accepted |
+| [0011](0011-realization-outcomes-and-alignment.md) | Realization outcomes align to the display | Accepted |
+| [0012](0012-identity-source-fallback-keeps-the-entity.md) | Identity source fallback keeps the entity | Superseded by 0013 |
+| [0013](0013-space-handover-only-native-identity.md) | Space handover is the only continuity evidence | Accepted |
+| [0014](0014-position-mode-and-strip-offset-state.md) | Position mode and strip offset are state | Superseded in part by 0017 |
+| [0015](0015-floating-geometry-belongs-to-the-platform.md) | Spool does not own floating geometry | Accepted |
+| [0016](0016-native-fullscreen-is-a-window-fact.md) | Native fullscreen is a window fact | Accepted |
+| [0017](0017-the-strip-is-a-scrollable-surface.md) | The strip is a scrollable surface | Proposed |
+| [0018](0018-floating-centered-bar-panel.md) | Bar is a floating centred panel | Accepted; Stationary call superseded by 0020 |
+| [0019](0019-attention-transition-events.md) | Attention transitions are raw events | Accepted |
+| [0020](0020-bar-hides-in-overviews-via-transient.md) | Bar hides in overviews via Transient | Accepted |
+| [0021](0021-no-window-borders-or-inactive-dimming.md) | Window borders and inactive dimming are removed | Accepted |

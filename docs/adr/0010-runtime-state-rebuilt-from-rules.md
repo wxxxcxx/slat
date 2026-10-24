@@ -42,7 +42,7 @@ it from rules and current native observation:
 | Which window a Space focuses | — | the window macOS currently focuses | the first eligible window |
 | Column order | ~~`index`~~ | discovery order | discovery order |
 
-> **2026-10-04 更正**：`index` 规则与「插到聚焦列之后」的锚点一并不再存在——所有进入布局的窗口（新开的，以及取消浮动／恢复最小化／退出全屏）一律排到所属 Space 的最后一列，全仓库只有一个入口。表内其余各行不变。见 [WINDOW_POLICY.md](../../WINDOW_POLICY.md)。
+> **2026-10-04 更正**：`index` 规则与「插到聚焦列之后」的锚点一并不再存在——所有进入布局的窗口（新开的，以及取消浮动／恢复最小化／退出全屏）一律排到所属 Space 的最后一列，全仓库只有一个入口。表内其余各行不变。见 [WINDOW_POLICY.md](../WINDOW_POLICY.md)。
 
 **Cross-session preference is expressed as rules, and the rule vocabulary grows
 one ticket at a time.** Where no rule expresses something, it is not preserved,
