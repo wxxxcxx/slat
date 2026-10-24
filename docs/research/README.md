@@ -18,6 +18,9 @@ docs and ADRs.
 
 - [Window exclusion policy: DockDoor and AltTab](window-exclusion-policy.md)
 - [Window tiling policy: yabai, AeroSpace, and Rift](window-tiling-policy.md)
+- [TrellisWM comparison: standard windows, size constraints, and hidden degradation](trellis-wm-layout-and-visibility-2026-10-24.md)
+- [TrellisWM eight-question evidence report](trelliswm-eight-questions-2026-10-24.md)
+- [TrellisWM P0 size-semantics corrections](trelliswm-p0-corrections-2026-10-24.md)
 - [Window admission rule synthesis](window-admission-rule-set-2026-09-18.md)
 - [macOS window capability matrix](macos-window-capability-matrix.md)
 - [macOS window control backends](macos-window-control-backends.md)
