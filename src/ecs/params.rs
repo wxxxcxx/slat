@@ -13,10 +13,10 @@ use super::{ActiveDisplayMarker, FocusFollowsMouse, SkipReshuffle};
 use crate::{
     config::Config,
     ecs::{
-        ActiveWorkspaceMarker, Bounds, DesiredWindowFrame, DockPosition, FlashMessage, Floating,
-        FocusedMarker, FullWidthMarker, Initializing, LayoutPosition, NativeFullscreen,
-        ObservedWindowFrame, Position, PresentedWindowFrame, RepositionMarker, ResizeMarker,
-        Scrolling, WindowFrameMotion, WindowVisibility, layout::LayoutStrip,
+        ActiveWorkspaceMarker, Bounds, ColumnScrolling, DesiredWindowFrame, DockPosition,
+        FlashMessage, Floating, FocusedMarker, FullWidthMarker, Initializing, LayoutPosition,
+        NativeFullscreen, ObservedWindowFrame, Position, PresentedWindowFrame, RepositionMarker,
+        ResizeMarker, Scrolling, WindowFrameMotion, WindowVisibility, layout::LayoutStrip,
         reconcile::WindowUnavailable,
     },
     manager::{Display, Origin, Size, Window},
@@ -130,6 +130,7 @@ pub struct FrameActivity<'w, 's> {
     resizing: Query<'w, 's, (), With<ResizeMarker>>,
     window_motion: Query<'w, 's, (), With<WindowFrameMotion>>,
     scrolling: Query<'w, 's, (), With<Scrolling>>,
+    column_scrolling: Query<'w, 's, (), With<ColumnScrolling>>,
     flash_messages: Query<'w, 's, (), With<FlashMessage>>,
     bar_manager: Option<NonSend<'w, crate::bar::BarManager>>,
 }
@@ -143,11 +144,43 @@ impl FrameActivity<'_, '_> {
             || !self.resizing.is_empty()
             || !self.window_motion.is_empty()
             || !self.scrolling.is_empty()
+            || !self.column_scrolling.is_empty()
             || !self.flash_messages.is_empty()
             || self
                 .bar_manager
                 .as_ref()
                 .is_some_and(|manager| manager.is_animating())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::SystemState;
+    use bevy::prelude::World;
+    use std::time::Duration;
+
+    use super::{ColumnScrolling, FrameActivity};
+
+    #[test]
+    fn active_column_gesture_keeps_the_frame_pump_active() {
+        let mut world = World::new();
+        let strip = world
+            .spawn(ColumnScrolling {
+                last_event: Duration::ZERO,
+            })
+            .id();
+        let mut activity = SystemState::<FrameActivity>::new(&mut world);
+
+        assert!(
+            activity.get(&world).unwrap().mid_frame(),
+            "a live column gesture must keep timeout processing on schedule"
+        );
+
+        world.despawn(strip);
+        assert!(
+            !activity.get(&world).unwrap().mid_frame(),
+            "ending the gesture must not force continuous frame activity"
+        );
     }
 }
 

@@ -20,8 +20,8 @@ use crate::ecs::reconcile::WindowUnavailable;
 use crate::ecs::window_frame::InteractiveWindowFrame;
 use crate::ecs::workspace::WindowSpaceReassignmentPending;
 use crate::ecs::{
-    ActiveWorkspaceMarker, Bounds, ColumnScrolling, DockPosition, MissionControlActive,
-    ObservedWindowFrame, Position, Scrolling, SpawnCommandsExt,
+    ActiveWorkspaceMarker, Bounds, DockPosition, MissionControlActive, ObservedWindowFrame,
+    Position, Scrolling, SpawnCommandsExt,
 };
 use bevy::ecs::schedule::common_conditions::on_message;
 
@@ -75,7 +75,7 @@ impl Plugin for MouseEventsPlugin {
 fn hotzone_click_trigger(
     mut messages: MessageReader<InputEvent>,
     displays: Query<(Entity, &Display)>,
-    strips: Query<(Entity, &LayoutStrip, &ChildOf, Has<ActiveWorkspaceMarker>)>,
+    strips: Query<(&LayoutStrip, &ChildOf, Has<ActiveWorkspaceMarker>)>,
     windows: Windows,
     focus: Res<FocusCoordinator>,
     mut commands: Commands,
@@ -91,9 +91,9 @@ fn hotzone_click_trigger(
         else {
             continue;
         };
-        let Some((strip_entity, strip, _, _)) = strips
+        let Some((strip, _, _)) = strips
             .iter()
-            .find(|(_, _, parent, active)| *active && parent.parent() == display_entity)
+            .find(|(_, parent, active)| *active && parent.parent() == display_entity)
         else {
             continue;
         };
@@ -117,11 +117,8 @@ fn hotzone_click_trigger(
             }
         };
         if let Some(target) = target {
-            // A hotzone is an input adapter over the standard focus/reveal path.
-            // End manual column ownership first so that reveal is not suppressed.
-            if let Ok(mut strip_commands) = commands.get_entity(strip_entity) {
-                strip_commands.try_remove::<ColumnScrolling>();
-            }
+            // A hotzone is an input adapter over the standard explicit focus
+            // path, which owns ending manual column-scroll ownership.
             commands.focus_entity(target, true);
         }
     }
@@ -299,7 +296,6 @@ struct MouseDownCtx<'w, 's> {
     windows: Windows<'w, 's>,
     active_workspace:
         Query<'w, 's, (Entity, Option<&'static Scrolling>), With<ActiveWorkspaceMarker>>,
-    strips: Query<'w, 's, (Entity, &'static LayoutStrip)>,
     window_manager: Res<'w, WindowManager>,
     mouse_held: Query<'w, 's, Entity, With<MouseHeldMarker>>,
     focus: ResMut<'w, FocusCoordinator>,
@@ -345,8 +341,8 @@ fn mouse_down_trigger(mut messages: MessageReader<InputEvent>, mut ctx: MouseDow
             candidate: Some(window_id),
         });
 
-        // Stop any ongoing scroll. An explicit click also ends manual ownership
-        // of the clicked window's column, so focus/reveal can run immediately.
+        // Stop any ongoing scroll. The click then enters the standard explicit
+        // focus path, which also ends manual column-scroll ownership.
         for (entity, scroll) in &ctx.active_workspace {
             if scroll.is_some()
                 && let Ok(mut entity_commands) = ctx.commands.get_entity(entity)
@@ -354,11 +350,7 @@ fn mouse_down_trigger(mut messages: MessageReader<InputEvent>, mut ctx: MouseDow
                 entity_commands.try_remove::<Scrolling>();
             }
         }
-        if let Some((strip_entity, _)) = ctx.strips.iter().find(|(_, strip)| strip.contains(entity))
-            && let Ok(mut strip_commands) = ctx.commands.get_entity(strip_entity)
-        {
-            strip_commands.try_remove::<ColumnScrolling>();
-        }
+        ctx.commands.focus_entity(entity, false);
 
         // Clean up any stale marker from a previous click.
         for held in &ctx.mouse_held {

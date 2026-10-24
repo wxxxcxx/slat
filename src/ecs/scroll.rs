@@ -541,7 +541,9 @@ fn scroll_strip(
         });
     }
     if let Some(target) = focus_target {
-        commands.focus_entity(target, true);
+        // Scroll inheritance is derived from the gesture, not a new explicit
+        // focus intent. Keep manual column ownership until the gesture settles.
+        commands.restore_focus_entity(target, true);
     }
     if !vertical_handled {
         horizontal_delta += vertical_delta;
@@ -1330,5 +1332,61 @@ mod tests {
             "timeout must finish exposing the partially visible focused item"
         );
         assert_eq!(expected, 0, "the smallest visible offset exposes item zero");
+    }
+
+    #[test]
+    fn column_timeout_reveals_the_latest_requested_focus() {
+        let (mut harness, entities, strip_entity) = stacked_floor_harness(3);
+        harness
+            .world()
+            .get_mut::<LayoutStrip>(strip_entity)
+            .unwrap()
+            .set_scroll_offset_y(0, 0)
+            .unwrap();
+        harness
+            .world()
+            .entity_mut(strip_entity)
+            .insert(ColumnScrolling {
+                last_event: Duration::ZERO,
+            });
+
+        {
+            let mut focus = harness.world().resource_mut::<FocusCoordinator>();
+            focus.request(entities[1]);
+            focus.request(entities[2]);
+        }
+        let expected = {
+            let strip = harness.world().get::<LayoutStrip>(strip_entity).unwrap();
+            strip
+                .column_scroll_target(entities[2], strip.height_viewport(), &|_| true, false)
+                .expect("the requested item's target is derivable")
+                .expect("the requested item must be fully revealed")
+        };
+
+        harness
+            .world()
+            .run_system_once(column_scrolling_timeout)
+            .expect("the timeout system runs");
+
+        assert!(
+            harness
+                .world()
+                .get::<ColumnScrolling>(strip_entity)
+                .is_none(),
+            "timeout must release the expired gesture"
+        );
+        assert!(
+            harness.world().get::<FocusedMarker>(entities[0]).is_some(),
+            "the request is in flight, so it must not forge a confirmed focus marker"
+        );
+        assert_eq!(
+            harness
+                .world()
+                .get::<LayoutStrip>(strip_entity)
+                .unwrap()
+                .scroll_offset_y(0),
+            Some(expected),
+            "timeout must reveal the newest request rather than the older confirmed marker"
+        );
     }
 }
