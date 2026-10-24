@@ -1,7 +1,8 @@
 use bevy::app::{App, Plugin, Update};
 use bevy::ecs::entity::Entity;
+use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::message::MessageReader;
-use bevy::ecs::query::{With, Without};
+use bevy::ecs::query::{Has, With, Without};
 use bevy::ecs::schedule::IntoScheduleConfigs as _;
 use bevy::ecs::system::{Commands, Local, NonSend, Query, Res, ResMut, SystemParam};
 use bevy::math::IRect;
@@ -24,7 +25,7 @@ use crate::ecs::{
 };
 use bevy::ecs::schedule::common_conditions::on_message;
 
-use crate::events::{Event, InputEvent};
+use crate::events::{Event, HotzoneEdge, InputEvent};
 use crate::manager::{Display, Origin, Window, WindowManager, origin_from};
 use crate::platform::WinID;
 use crate::util::round_px;
@@ -54,6 +55,7 @@ impl Plugin for MouseEventsPlugin {
                     mouse_moved_trigger,
                     mouse_resize_trigger,
                     mouse_down_trigger,
+                    hotzone_click_trigger,
                 )
                     .run_if(mission_control_inactive),
                 mouse_up_trigger.after(super::window_geometry::observe_external_window_geometry),
@@ -61,6 +63,56 @@ impl Plugin for MouseEventsPlugin {
             )
                 .run_if(on_message::<InputEvent>),
         );
+    }
+}
+
+fn hotzone_click_trigger(
+    mut messages: MessageReader<InputEvent>,
+    displays: Query<(Entity, &Display)>,
+    strips: Query<(&LayoutStrip, &ChildOf, Has<ActiveWorkspaceMarker>)>,
+    windows: Windows,
+    focus: Res<FocusCoordinator>,
+    mut commands: Commands,
+) {
+    for InputEvent(event) in messages.read() {
+        let Event::HotzoneClick { point, edge } = event else {
+            continue;
+        };
+        let pointer = origin_from(*point);
+        let Some((display_entity, _display)) = displays
+            .iter()
+            .find(|(_, display)| display.screen_area().contains(pointer))
+        else {
+            continue;
+        };
+        let Some((strip, _, _)) = strips
+            .iter()
+            .find(|(_, parent, active)| *active && parent.parent() == display_entity)
+        else {
+            continue;
+        };
+        let focused = focus
+            .snapshot()
+            .confirmed_entity()
+            .filter(|entity| strip.contains(*entity))
+            .or_else(|| windows.focused().map(|(_, entity)| entity));
+        let target = match edge {
+            HotzoneEdge::Left => focused
+                .and_then(|entity| strip.left_neighbour(entity, Some(entity)))
+                .or_else(|| strip.first().ok()?.representative(focused)),
+            HotzoneEdge::Right => focused
+                .and_then(|entity| strip.right_neighbour(entity, Some(entity)))
+                .or_else(|| strip.last().ok()?.representative(focused)),
+            HotzoneEdge::Top => {
+                focused.and_then(|entity| strip.vertical_neighbour(entity, true, Some(entity)))
+            }
+            HotzoneEdge::Bottom => {
+                focused.and_then(|entity| strip.vertical_neighbour(entity, false, Some(entity)))
+            }
+        };
+        if let Some(target) = target {
+            commands.focus_entity(target, true);
+        }
     }
 }
 
@@ -665,5 +717,46 @@ mod tests {
             Some(&dock),
             &config
         ));
+    }
+
+    #[test]
+    fn hotzone_click_focuses_the_next_column_then_the_next_stack_item() {
+        use crate::tests::{TestHarness, find_window_entity};
+        use objc2_core_foundation::CGPoint;
+
+        let mut harness = TestHarness::new().with_windows(2).with_focused_window(0);
+        harness.pump_frames(20);
+        harness.mock_state.take_focus_requests();
+        harness
+            .world()
+            .write_message(InputEvent(Event::HotzoneClick {
+                point: CGPoint::new(1020.0, 400.0),
+                edge: HotzoneEdge::Right,
+            }));
+        harness.pump_frames(10);
+        assert!(harness.mock_state.take_focus_requests().contains(&1));
+
+        let first = find_window_entity(0, harness.world());
+        let second = find_window_entity(1, harness.world());
+        {
+            let world = harness.world();
+            let mut strips = world.query::<&mut LayoutStrip>();
+            let mut strip = strips
+                .iter_mut(world)
+                .find(|strip| strip.contains(first))
+                .unwrap();
+            strip.stack(second).unwrap();
+        }
+        harness.mock_state.focus_window(0);
+        harness.pump_frames(15);
+        harness.mock_state.take_focus_requests();
+        harness
+            .world()
+            .write_message(InputEvent(Event::HotzoneClick {
+                point: CGPoint::new(500.0, 765.0),
+                edge: HotzoneEdge::Bottom,
+            }));
+        harness.pump_frames(10);
+        assert!(harness.mock_state.take_focus_requests().contains(&1));
     }
 }

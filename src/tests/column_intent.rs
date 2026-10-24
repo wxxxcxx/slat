@@ -94,6 +94,88 @@ fn startup_new_column_preserves_initial_window_width() {
 }
 
 #[test]
+fn native_minimum_expands_the_effective_column_without_rewriting_intent() {
+    let mut harness = TestHarness::new().with_window(0, |window| {
+        window.native_size_range = Some(crate::manager::WindowSizeRange {
+            min: crate::manager::Size::new(700, 0),
+            max: crate::manager::Size::new(i32::MAX, i32::MAX),
+        });
+    });
+    harness.pump_frames(30);
+
+    let world = harness.world();
+    let mut strips = world.query::<&LayoutStrip>();
+    let strip = strips
+        .iter(world)
+        .find(|strip| strip.id() == TEST_WORKSPACE_ID)
+        .unwrap();
+    let state = strip.column_state(0).unwrap();
+    assert_eq!(state.width, WidthIntent::Absolute(400.0));
+    let effective = strip.effective_column_width(0).unwrap();
+    assert_eq!(effective.slot, 700);
+    assert!(effective.constrained);
+    assert_eq!(
+        harness.mock_state.actual_window_frame(0).unwrap().width(),
+        700
+    );
+}
+
+#[test]
+fn native_maximum_narrows_the_effective_column_without_rewriting_intent() {
+    let mut harness = TestHarness::new().with_window(0, |window| {
+        window.native_size_range = Some(crate::manager::WindowSizeRange {
+            min: crate::manager::Size::ZERO,
+            max: crate::manager::Size::new(300, i32::MAX),
+        });
+    });
+    harness.pump_frames(30);
+
+    let world = harness.world();
+    let mut strips = world.query::<&LayoutStrip>();
+    let strip = strips
+        .iter(world)
+        .find(|strip| strip.id() == TEST_WORKSPACE_ID)
+        .unwrap();
+    let state = strip.column_state(0).unwrap();
+    assert_eq!(state.width, WidthIntent::Absolute(400.0));
+    let effective = strip.effective_column_width(0).unwrap();
+    assert_eq!(effective.slot, 300);
+    assert!(effective.constrained);
+    assert_eq!(
+        harness.mock_state.actual_window_frame(0).unwrap().width(),
+        300
+    );
+}
+
+#[test]
+fn native_size_constraints_refresh_after_the_window_declaration_changes() {
+    let mut harness = TestHarness::new().with_window(0, |window| {
+        window.native_size_range = Some(crate::manager::WindowSizeRange {
+            min: crate::manager::Size::new(700, 0),
+            max: crate::manager::Size::new(i32::MAX, i32::MAX),
+        });
+    });
+    harness.pump_frames(30);
+    assert_eq!(
+        harness.mock_state.actual_window_frame(0).unwrap().width(),
+        700
+    );
+
+    harness.mock_state.update_window(0, |window| {
+        window.native_size_range = Some(crate::manager::WindowSizeRange {
+            min: crate::manager::Size::new(900, 0),
+            max: crate::manager::Size::new(i32::MAX, i32::MAX),
+        });
+    });
+    harness.pump_frames(160);
+
+    assert_eq!(
+        harness.mock_state.actual_window_frame(0).unwrap().width(),
+        900
+    );
+}
+
+#[test]
 fn late_new_column_preserves_its_own_width_across_config_reload() {
     let mut harness = TestHarness::new().with_windows(1);
     harness.pump_frames(20);

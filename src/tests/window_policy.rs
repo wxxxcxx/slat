@@ -96,13 +96,20 @@ fn window_policy_fallback_identity_survives_missing_admission_candidate() {
 }
 
 #[test]
-fn window_policy_does_not_infer_float_from_dialog_purpose() {
-    let mut harness = TestHarness::new().with_window(1, |window| {
-        window.title = "Settings".into();
-        window.subrole = "AXDialog".into();
-    });
-    harness.pump_frames(20);
-    assert_tiled(&mut harness, 1);
+fn window_policy_nonstandard_subroles_float_without_geometry_writes() {
+    for subrole in ["AXFloatingWindow", "AXDialog", "AXSystemDialog"] {
+        let mut harness = TestHarness::new().with_window(1, |window| {
+            window.title = "Settings".into();
+            window.subrole = subrole.into();
+        });
+        harness.pump_frames(20);
+        assert_outside_layout(&mut harness, 1);
+        assert_eq!(
+            harness.mock_state.frame_write_attempts(1),
+            0,
+            "automatic float for {subrole} must not write geometry"
+        );
+    }
 }
 
 #[test]

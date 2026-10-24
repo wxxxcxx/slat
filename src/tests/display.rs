@@ -387,6 +387,260 @@ fn same_display_origin_changes_rebase_frames_without_losing_strip_offset() {
     }
 }
 
+struct StackedDisplays {
+    harness: TestHarness,
+    main_strip: Entity,
+    ext_strip: Entity,
+}
+
+fn stacked_displays(ext_bounds: IRect, ext_frame: IRect) -> StackedDisplays {
+    let mut harness = TestHarness::new()
+        .with_display(EXT_DISPLAY_ID, ext_bounds, vec![EXT_WORKSPACE_ID])
+        .with_windows(4)
+        .with_workspace_window(10, EXT_WORKSPACE_ID, |window| window.frame = ext_frame)
+        .with_workspace_window(11, EXT_WORKSPACE_ID, |window| window.frame = ext_frame)
+        .with_workspace_window(12, EXT_WORKSPACE_ID, |window| window.frame = ext_frame)
+        .with_workspace_window(13, EXT_WORKSPACE_ID, |window| window.frame = ext_frame)
+        .with_workspace_window(14, EXT_WORKSPACE_ID, |window| window.frame = ext_frame)
+        .with_workspace_window(15, EXT_WORKSPACE_ID, |window| window.frame = ext_frame);
+    harness.pump_frames(30);
+
+    let main_entities = (0..4)
+        .map(|id| find_window_entity(id, harness.world()))
+        .collect::<Vec<_>>();
+    let ext_entities = (10..16)
+        .map(|id| find_window_entity(id, harness.world()))
+        .collect::<Vec<_>>();
+    let (main_strip, ext_strip) = {
+        let world = harness.world();
+        let mut strips = world.query::<(Entity, &LayoutStrip)>();
+        let rows = strips.iter(world).collect::<Vec<_>>();
+        (
+            rows.iter()
+                .find(|(_, strip)| strip.id() == TEST_WORKSPACE_ID)
+                .unwrap()
+                .0,
+            rows.iter()
+                .find(|(_, strip)| strip.id() == EXT_WORKSPACE_ID)
+                .unwrap()
+                .0,
+        )
+    };
+    for entity in &main_entities[1..] {
+        harness
+            .world()
+            .get_mut::<LayoutStrip>(main_strip)
+            .unwrap()
+            .stack(*entity)
+            .unwrap();
+    }
+    for entity in &ext_entities[1..] {
+        harness
+            .world()
+            .get_mut::<LayoutStrip>(ext_strip)
+            .unwrap()
+            .stack(*entity)
+            .unwrap();
+    }
+    harness.pump_frames(30);
+    StackedDisplays {
+        harness,
+        main_strip,
+        ext_strip,
+    }
+}
+
+fn column_offset(harness: &mut TestHarness, strip: Entity) -> Option<i32> {
+    harness
+        .world()
+        .get::<LayoutStrip>(strip)
+        .unwrap()
+        .scroll_offset_y(0)
+}
+
+fn column_scroll_range(harness: &mut TestHarness, strip: Entity) -> i32 {
+    let strip = harness.world().get::<LayoutStrip>(strip).unwrap();
+    let viewport = strip.height_viewport().unwrap();
+    strip
+        .effective_stack_heights(0, Some(viewport))
+        .unwrap()
+        .content_height
+        - viewport
+}
+
+/// Vertical offsets belong to one column in one Space on one display. A main
+/// display resize clamps only its own overflowing columns; the differently
+/// sized display keeps its independent offset. The display origin is negative
+/// and non-adjacent on purpose, so neither result can come from shared screen
+/// coordinates.
+#[test]
+fn multi_display_column_offsets_stay_local_across_resize() {
+    let StackedDisplays {
+        mut harness,
+        main_strip,
+        ext_strip,
+        ..
+    } = stacked_displays(
+        IRect::new(-1600, -200, 0, 900),
+        IRect::new(-1500, 20, -1100, 800),
+    );
+    let (main_viewport, ext_viewport) = {
+        let world = harness.world();
+        (
+            world
+                .get::<LayoutStrip>(main_strip)
+                .unwrap()
+                .height_viewport()
+                .unwrap(),
+            world
+                .get::<LayoutStrip>(ext_strip)
+                .unwrap()
+                .height_viewport()
+                .unwrap(),
+        )
+    };
+    assert!(
+        main_viewport < ext_viewport,
+        "precondition: the displays have different usable heights"
+    );
+
+    harness.mock_state.focus_window(3);
+    harness.pump_frames(30);
+    let main_offset = column_scroll_range(&mut harness, main_strip);
+    let ext_offset = 41;
+    harness
+        .world()
+        .get_mut::<LayoutStrip>(main_strip)
+        .unwrap()
+        .set_scroll_offset_y(0, main_offset)
+        .unwrap();
+    harness
+        .world()
+        .get_mut::<LayoutStrip>(ext_strip)
+        .unwrap()
+        .set_scroll_offset_y(0, ext_offset)
+        .unwrap();
+    harness.pump_frames(5);
+    assert_eq!(column_offset(&mut harness, main_strip), Some(main_offset));
+    assert_eq!(column_offset(&mut harness, ext_strip), Some(ext_offset));
+
+    let moved_bounds = IRect::new(-100, -100, 924, 668);
+    harness
+        .mock_state
+        .add_display(TEST_DISPLAY_ID, moved_bounds, vec![TEST_WORKSPACE_ID]);
+    harness.world().write_message(Event::DisplayMoved {
+        display_id: TEST_DISPLAY_ID,
+    });
+    harness.pump_frames(30);
+    assert_eq!(
+        column_offset(&mut harness, main_strip),
+        Some(main_offset),
+        "moving a display must preserve its column's viewport-relative offset"
+    );
+    assert_eq!(
+        column_offset(&mut harness, ext_strip),
+        Some(ext_offset),
+        "moving one display must not change another display's column"
+    );
+
+    // Making the main display tall enough for its 4 x 200pt content removes
+    // only that column's overflow. The external strip and its offset are not a
+    // source or destination for the clamp.
+    harness.mock_state.add_display(
+        TEST_DISPLAY_ID,
+        IRect::new(0, 0, TEST_DISPLAY_WIDTH, 1000),
+        vec![TEST_WORKSPACE_ID],
+    );
+    harness.world().write_message(Event::DisplayResized {
+        display_id: TEST_DISPLAY_ID,
+    });
+    harness.pump_frames(30);
+    assert_eq!(
+        column_offset(&mut harness, main_strip),
+        Some(0),
+        "the resized display must clamp its own now-fitting column"
+    );
+    assert_eq!(
+        column_offset(&mut harness, ext_strip),
+        Some(ext_offset),
+        "a resize on another display must not change this column"
+    );
+}
+
+/// Parking and layout state are retained per Space when its display vanishes.
+/// The remaining display's offset is untouched, and reconnecting restores the
+/// same strip identity and window order rather than treating another display as
+/// the source of this Space's layout.
+#[test]
+fn display_disconnect_retains_vertical_offset_and_identity_per_space() {
+    let StackedDisplays {
+        mut harness,
+        main_strip,
+        ext_strip,
+    } = stacked_displays(
+        IRect::new(1024, 0, 2944, 900),
+        IRect::new(1124, 20, 1524, 900),
+    );
+    harness.mock_state.focus_window(3);
+    harness.pump_frames(30);
+    let main_offset = column_scroll_range(&mut harness, main_strip);
+    let ext_offset = 29;
+    harness
+        .world()
+        .get_mut::<LayoutStrip>(main_strip)
+        .unwrap()
+        .set_scroll_offset_y(0, main_offset)
+        .unwrap();
+    harness
+        .world()
+        .get_mut::<LayoutStrip>(ext_strip)
+        .unwrap()
+        .set_scroll_offset_y(0, ext_offset)
+        .unwrap();
+    let ext_windows = harness
+        .world()
+        .get::<LayoutStrip>(ext_strip)
+        .unwrap()
+        .all_windows();
+
+    harness.mock_state.remove_display(EXT_DISPLAY_ID);
+    harness.world().write_message(Event::DisplayRemoved {
+        display_id: EXT_DISPLAY_ID,
+    });
+    harness.pump_frames(30);
+    let retained = harness
+        .world()
+        .get::<LayoutStrip>(ext_strip)
+        .expect("external strip remains retained while detached");
+    assert_eq!(retained.all_windows(), ext_windows);
+    assert_eq!(retained.scroll_offset_y(0), Some(ext_offset));
+    assert_eq!(
+        column_offset(&mut harness, main_strip),
+        Some(main_offset),
+        "detaching one display must not touch another Space's column"
+    );
+
+    harness.mock_state.add_display(
+        EXT_DISPLAY_ID,
+        IRect::new(1024, 0, 2944, 900),
+        vec![EXT_WORKSPACE_ID],
+    );
+    harness.world().write_message(Event::DisplayAdded {
+        display_id: EXT_DISPLAY_ID,
+    });
+    harness.pump_frames(30);
+    let reattached = harness
+        .world()
+        .get::<LayoutStrip>(ext_strip)
+        .expect("the same strip is reattached");
+    assert_eq!(reattached.all_windows(), ext_windows);
+    assert_eq!(
+        reattached.scroll_offset_y(0),
+        Some(ext_offset),
+        "a valid viewport-relative offset must survive display detach and reattach"
+    );
+}
+
 fn discover_bottom_dock(displays: Query<Entity, Added<Display>>, mut commands: Commands) {
     for entity in &displays {
         commands.entity(entity).insert(DockPosition::Bottom(80));

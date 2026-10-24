@@ -30,10 +30,10 @@ use crate::ecs::workspace::{PendingSpaceDestruction, WindowSpaceReassignmentPend
 use crate::ecs::{
     ActiveWorkspaceMarker, Bounds, DesiredWindowFrame, DockPosition, FullscreenDefaultsDeferred,
     FullscreenReturn, InitialWindowMarker, Initializing, LayoutPosition, NativeFullscreen,
-    ObservedWindowFrame, Position, PresentedWindowFrame, RepositionMarker, ResizeMarker,
-    RetilePending, Scrolling, SendMessageTrigger, SpawnCommandsExt, VerifyWindowPosition,
-    WindowDefaultsApplied, WindowDefaultsPending, WindowFrameMotion, WindowOwnershipChanged,
-    WindowProperties,
+    NativeWindowSizeRange, ObservedWindowFrame, Position, PresentedWindowFrame, RepositionMarker,
+    ResizeMarker, RetilePending, Scrolling, SendMessageTrigger, SpawnCommandsExt,
+    VerifyWindowPosition, WindowDefaultsApplied, WindowDefaultsPending, WindowFrameMotion,
+    WindowOwnershipChanged, WindowProperties,
 };
 use crate::events::{DestroySource, Event, FocusObservation, FocusSource};
 use crate::manager::{
@@ -1528,6 +1528,22 @@ fn log_spawned_window(window: &Window) {
     debug!("created {window_id} title: {title} role: {role} subrole: {subrole} element: {element}",);
 }
 
+fn observe_native_size_range(
+    manager: &WindowManager,
+    window_id: WinID,
+) -> Option<NativeWindowSizeRange> {
+    match manager.window_size_ranges(&[window_id]) {
+        Ok(mut ranges) => ranges
+            .remove(&window_id)
+            .flatten()
+            .map(NativeWindowSizeRange),
+        Err(error) => {
+            debug!(window_id, %error, "unable to read native size constraints");
+            None
+        }
+    }
+}
+
 /// Handles the event when a new window is created. It adds the window to the manager and sets focus.
 ///
 /// # Arguments
@@ -1584,7 +1600,10 @@ pub(super) fn spawn_window_trigger(mut trigger: On<SpawnWindowTrigger>, mut ctx:
         let properties = WindowProperties::new(&app, &window, &ctx.config);
         // Native capability and current rules govern initial placement.
         let starts_floating = properties.pending
-            || window.layout_decision(properties.spawn_preference(&window)) != LayoutDecision::Tile;
+            || window.layout_decision(
+                properties.spawn_preference(&window),
+                properties.standard_window(),
+            ) != LayoutDecision::Tile;
 
         log_spawned_window(&window);
 
@@ -1629,6 +1648,9 @@ pub(super) fn spawn_window_trigger(mut trigger: On<SpawnWindowTrigger>, mut ctx:
             WindowDefaultsPending,
         ));
         super::window_frame::seed_observed_window_frame(&mut entity_commands, frame);
+        if let Some(range) = observe_native_size_range(&ctx.window_manager, window_id) {
+            entity_commands.insert(range);
+        }
         if starts_floating {
             entity_commands.insert(Floating);
         }

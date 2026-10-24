@@ -3,6 +3,7 @@ use std::{ffi::c_void, ptr::NonNull};
 use accessibility_sys::AXUIElementRef;
 use objc2_core_foundation::{
     CFArray, CFDictionary, CFMutableData, CFNumber, CFString, CFType, CFUUID, CGPoint, CGRect,
+    CGSize,
 };
 use objc2_core_graphics::{CGDirectDisplayID, CGError};
 
@@ -385,6 +386,23 @@ unsafe extern "C" {
     /// # Original signature
     /// extern `uint64_t` SLSWindowIteratorGetAttributes(CFTypeRef iterator);
     pub fn SLSWindowIteratorGetAttributes(iterator: *const CFType) -> i64;
+
+    /// Reads the application-declared minimum, maximum and last-published size
+    /// for the current iterator record.
+    ///
+    /// The function has no return value. All-zero output means the window has no
+    /// declared constraint package, not that the call failed. A maximum axis of
+    /// 100000 is `WindowServer`'s "unbounded" sentinel.
+    ///
+    /// # Original signature
+    /// extern void SLSWindowIteratorGetConstraints(CFTypeRef iterator,
+    ///     `CGSize` *min, `CGSize` *max, `CGSize` *current);
+    pub fn SLSWindowIteratorGetConstraints(
+        iterator: *const CFType,
+        min: &mut CGSize,
+        max: &mut CGSize,
+        current: &mut CGSize,
+    );
 
     /// Retrieves the frontmost process's `ProcessSerialNumber`.
     ///

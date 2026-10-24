@@ -12,7 +12,7 @@ use crate::manager::app::MockApplicationApi;
 use crate::manager::padding::{native_frame, native_origin, padded_frame};
 use crate::manager::{
     Application, Display, DisplayObservation, MockProcessApi, MockWindowApi, MockWindowManagerApi,
-    Origin, Size, Window, WindowPadding, origin_from, origin_to,
+    Origin, Size, Window, WindowPadding, WindowSizeRange, origin_from, origin_to,
 };
 use crate::platform::{Modifiers, Pid, ProcessSerialNumber, WinID, WorkspaceId};
 
@@ -57,6 +57,7 @@ pub(crate) struct MockWindowData {
     /// `None` is unknown chrome, which the layout decision treats as "decide by
     /// capability". Tests that model a borderless overlay set `Some(false)`.
     pub(crate) system_chrome: Option<bool>,
+    pub(crate) native_size_range: Option<WindowSizeRange>,
     /// Whether the window server counts this surface as one of a Space's
     /// windows. Tests that model a system panel (Spotlight, Control Center) set
     /// this to `false`: such a surface is in no Space list at all.
@@ -88,6 +89,7 @@ impl Default for MockWindowData {
             child_role: false,
             default_floating: false,
             system_chrome: Some(true),
+            native_size_range: None,
             window_server_window: true,
         }
     }
@@ -1141,6 +1143,10 @@ impl MockState {
         self.inner.force_read().cursor_position
     }
 
+    pub fn set_cursor_position(&self, position: IVec2) {
+        self.inner.force_write().cursor_position = position;
+    }
+
     /// How many graceful stops this platform was asked for, resetting the count.
     pub fn take_quit_requests(&self) -> usize {
         std::mem::take(&mut self.inner.force_write().quit_requests)
@@ -1831,8 +1837,26 @@ impl MockState {
             });
     }
 
+    fn mock_window_size_ranges(&self, wm: &mut MockWindowManagerApi) {
+        let s = self.clone();
+        wm.expect_window_size_ranges().returning(move |ids| {
+            let inner = s.inner.force_read();
+            Ok(ids
+                .iter()
+                .filter_map(|id| {
+                    inner
+                        .windows
+                        .get(id)
+                        .map(|window| (*id, window.native_size_range))
+                })
+                .collect())
+        });
+    }
+
     pub fn create_window_manager(&self) -> MockWindowManagerApi {
         let mut wm = MockWindowManagerApi::new();
+
+        self.mock_window_size_ranges(&mut wm);
 
         let s = self.clone();
         wm.expect_new_application()

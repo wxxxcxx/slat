@@ -239,18 +239,24 @@ impl Window {
         Window(window)
     }
 
-    /// `floating` is the *stated* preference: `Some(false)` is a user asking for
-    /// tiling, and only a statement that exists can override the chrome-less
-    /// preference. A stated float short-circuits before the capability reads.
-    pub(crate) fn layout_decision(&self, floating: Option<bool>) -> LayoutDecision {
+    /// `floating` is the placement preference: `Some(false)` is a request for
+    /// tiling, and only a statement that exists can override the automatic
+    /// standard/chrome-less preferences. A stated float short-circuits before
+    /// the capability reads.
+    pub(crate) fn layout_decision(
+        &self,
+        floating: Option<bool>,
+        standard: Option<bool>,
+    ) -> LayoutDecision {
         if floating == Some(true) {
-            return window_policy::placement(None, None, None, floating);
+            return window_policy::placement(None, None, None, floating, standard);
         }
         window_policy::placement(
             self.is_movable().ok(),
             self.is_resizable().ok(),
             self.system_chrome(),
             floating,
+            standard,
         )
     }
 

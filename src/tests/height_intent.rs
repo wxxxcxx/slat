@@ -1,5 +1,6 @@
 use super::*;
 use crate::commands::{Action, Operation, ResizeAxis, ResizeDirection};
+use crate::config::Config;
 use crate::ecs::layout::LayoutStrip;
 use crate::events::Event;
 use bevy::prelude::*;
@@ -19,6 +20,31 @@ fn stack(harness: &mut TestHarness, id: i32) {
             operation: Operation::ToggleStack,
         },
     );
+}
+
+#[test]
+fn stack_balance_default_is_configurable_per_new_column() {
+    for (balanced, expected) in [
+        (true, crate::ecs::layout::HeightPolicy::Balanced),
+        (false, crate::ecs::layout::HeightPolicy::Custom),
+    ] {
+        let config: Config = (
+            crate::config::MainOptions {
+                stack_balance_on_enter: Some(balanced),
+                ..Default::default()
+            },
+            vec![],
+        )
+            .into();
+        let mut harness = TestHarness::new().with_config(config).with_windows(1);
+        harness.pump_frames(10);
+        let strip = harness
+            .world()
+            .query::<&LayoutStrip>()
+            .single(harness.world())
+            .unwrap();
+        assert_eq!(strip.column_state(0).unwrap().height_policy, expected);
+    }
 }
 fn owner(harness: &mut TestHarness, id: i32) -> (Entity, Entity) {
     let window = find_window_entity(id, harness.world());
@@ -74,7 +100,22 @@ fn background_stack_and_last_item_height_realize_only_latest_intent() {
     }
     let strip = harness.world().get::<LayoutStrip>(owner).unwrap();
     let heights = strip.effective_stack_heights(0, Some(viewport)).unwrap();
-    assert!((heights[1].requested - initial - 2.0 * step).abs() < 0.01);
+    assert_eq!(
+        strip.column_state(0).unwrap().height_policy,
+        crate::ecs::layout::HeightPolicy::Custom
+    );
+    assert!(
+        (heights[1].requested - initial - 2.0 * step).abs() < 0.01,
+        "initial={initial}, final={:?}, content={}, weights={:?}",
+        heights[1],
+        heights.content_height,
+        strip
+            .column_height_items(0)
+            .unwrap()
+            .iter()
+            .map(|item| item.weight)
+            .collect::<Vec<_>>(),
+    );
     let expected = heights[1].slot;
     let latest = strip.height_state(window).unwrap().clone();
     harness.pump_frames(40);
@@ -103,12 +144,9 @@ fn background_stack_and_last_item_height_realize_only_latest_intent() {
 }
 
 #[test]
-fn infeasible_stack_blocks_old_frames_without_deleting_members() {
+fn overflowing_balanced_stack_projects_a_scrollable_content_height() {
     let mut harness = TestHarness::new().with_windows(4);
     harness.pump_frames(15);
-    let writes = (0..4)
-        .map(|id| harness.mock_state.frame_write_attempts(id))
-        .collect::<Vec<_>>();
     harness.mock_state.take_focus_requests();
     for id in 1..4 {
         stack(&mut harness, id);
@@ -117,15 +155,112 @@ fn infeasible_stack_blocks_old_frames_without_deleting_members() {
     let strip = harness.world().get::<LayoutStrip>(owner).unwrap();
     assert_eq!(strip.len(), 1);
     assert_eq!(strip.all_windows().len(), 4);
-    assert!(strip.height_projection_is_blocked());
-    harness.pump_frames(20);
+    let viewport = strip.height_viewport().unwrap();
+    let projection = strip.effective_stack_heights(0, Some(viewport)).unwrap();
+    assert_eq!(projection.content_height, 800);
+    assert!(projection.content_height > viewport);
     assert_eq!(
-        (0..4)
-            .map(|id| harness.mock_state.frame_write_attempts(id))
+        projection
+            .iter()
+            .map(|height| height.slot)
             .collect::<Vec<_>>(),
-        writes
+        [200, 200, 200, 200]
+    );
+    harness.pump_frames(20);
+    assert!(harness.mock_state.take_focus_requests().is_empty());
+}
+
+#[test]
+fn focus_already_on_the_last_item_is_revealed_after_stacking() {
+    let mut harness = TestHarness::new().with_windows(4).with_focused_window(3);
+    harness.pump_frames(20);
+    harness.mock_state.take_focus_requests();
+
+    for id in 1..4 {
+        stack(&mut harness, id);
+    }
+    harness.pump_frames(30);
+
+    let (owner, focused) = owner(&mut harness, 3);
+    let strip = harness.world().get::<LayoutStrip>(owner).unwrap();
+    let viewport = strip.height_viewport().unwrap();
+    let projection = strip.effective_stack_heights(0, Some(viewport)).unwrap();
+    assert_eq!(projection.content_height, 800);
+    assert_eq!(
+        strip.scroll_offset_y(0),
+        Some(projection.content_height - viewport),
+        "the focused last item must be scrolled into the column after the structure changes"
+    );
+    assert!(
+        harness
+            .world()
+            .get::<crate::ecs::FocusedMarker>(focused)
+            .is_some(),
+        "revealing the committed focus must not require a synthetic focus request"
     );
     assert!(harness.mock_state.take_focus_requests().is_empty());
+}
+
+#[test]
+fn native_height_floor_expands_balanced_content_and_reveals_the_focused_item() {
+    let floor = crate::manager::WindowSizeRange {
+        min: crate::manager::Size::new(300, 700),
+        max: crate::manager::Size::new(i32::MAX, i32::MAX),
+    };
+    let mut harness = TestHarness::new()
+        .with_window(0, |window| window.native_size_range = Some(floor))
+        .with_window(1, |window| window.native_size_range = Some(floor));
+    harness.pump_frames(15);
+    stack(&mut harness, 1);
+    harness.mock_state.focus_window(1);
+    harness.pump_frames(30);
+
+    let (owner, _) = owner(&mut harness, 1);
+    let strip = harness.world().get::<LayoutStrip>(owner).unwrap();
+    let viewport = strip.height_viewport().unwrap();
+    let projection = strip.effective_stack_heights(0, Some(viewport)).unwrap();
+    assert_eq!(
+        projection
+            .iter()
+            .map(|height| height.slot)
+            .collect::<Vec<_>>(),
+        [700, 700]
+    );
+    assert_eq!(projection.content_height, 1400);
+    assert_eq!(strip.scroll_offset_y(0), Some(1400 - viewport));
+    assert_eq!(
+        harness.mock_state.actual_window_frame(1).unwrap().height(),
+        700
+    );
+}
+
+#[test]
+fn native_height_ceiling_leaves_slack_instead_of_expanding_past_the_maximum() {
+    let ceiling = crate::manager::WindowSizeRange {
+        min: crate::manager::Size::new(100, 100),
+        max: crate::manager::Size::new(i32::MAX, 300),
+    };
+    let mut harness = TestHarness::new()
+        .with_window(0, |window| window.native_size_range = Some(ceiling))
+        .with_window(1, |window| window.native_size_range = Some(ceiling));
+    harness.pump_frames(15);
+    stack(&mut harness, 1);
+    harness.pump_frames(30);
+
+    let (owner, _) = owner(&mut harness, 1);
+    let strip = harness.world().get::<LayoutStrip>(owner).unwrap();
+    let viewport = strip.height_viewport().unwrap();
+    let projection = strip.effective_stack_heights(0, Some(viewport)).unwrap();
+    assert_eq!(
+        projection
+            .iter()
+            .map(|height| height.slot)
+            .collect::<Vec<_>>(),
+        [300, 300]
+    );
+    assert_eq!(projection.content_height, 600);
+    assert!(projection.content_height < viewport);
+    assert_eq!(strip.scroll_offset_y(0), Some(0));
 }
 
 #[test]
@@ -155,6 +290,10 @@ fn equalize_without_viewport_changes_only_raw_height_intent() {
             .unwrap()
             .iter()
             .all(|item| item.weight.to_bits() == 1.0_f64.to_bits())
+    );
+    assert_eq!(
+        strip.column_state(0).unwrap().height_policy,
+        crate::ecs::layout::HeightPolicy::Balanced
     );
     assert_eq!(harness.mock_state.frame_write_attempts(1), writes);
 }
@@ -374,7 +513,7 @@ fn external_top_edge_adoption_donates_from_the_previous_participant() {
         .unwrap()
         .effective_stack_heights_for(0, Some(viewport), &|entity| !ordered_out.contains(&entity))
         .unwrap()
-        .into_iter()
+        .iter()
         .map(|(_, height)| height.slot)
         .collect::<Vec<_>>();
     let strip = harness.world().get::<LayoutStrip>(owner).unwrap();

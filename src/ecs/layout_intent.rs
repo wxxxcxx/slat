@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::errors::{Error, Result};
 
+use super::height::HeightPolicy;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ColumnId(pub u64);
 
@@ -53,6 +55,13 @@ pub struct ColumnState {
     pub(crate) configured_width: Option<WidthIntent>,
     pub(crate) config_source: Option<bevy::ecs::entity::Entity>,
     pub(crate) width_initialized: bool,
+    pub(crate) height_policy: HeightPolicy,
+    pub(crate) height_policy_initialized: bool,
+    pub(crate) scroll_offset_y: i32,
+    /// Trusted constraints observed from the native window backend.
+    pub(crate) native_constraints: Vec<WidthConstraint>,
+    /// Constraints supplied through the existing explicit seam. Kept separate
+    /// so a disappearing native observation never erases another source.
     pub(crate) constraints: Vec<WidthConstraint>,
 }
 
@@ -68,6 +77,10 @@ impl Default for ColumnState {
             configured_width: None,
             config_source: None,
             width_initialized: false,
+            height_policy: HeightPolicy::Balanced,
+            height_policy_initialized: false,
+            scroll_offset_y: 0,
+            native_constraints: Vec::new(),
             constraints: Vec::new(),
         }
     }
@@ -85,6 +98,10 @@ impl ColumnState {
             configured_width: self.configured_width,
             config_source: None,
             width_initialized: true,
+            height_policy: self.height_policy,
+            height_policy_initialized: true,
+            scroll_offset_y: 0,
+            native_constraints: Vec::new(),
             constraints: Vec::new(),
         }
     }
@@ -126,13 +143,15 @@ pub struct EffectiveColumnWidth {
     reason = "native-to-slot conversion seam for trusted capability adapters"
 )]
 pub fn native_width_constraint(min: f64, max: f64, padding: f64) -> WidthConstraint {
-    if !padding.is_finite() || padding < 0.0 {
+    if !min.is_finite() || !max.is_finite() || !padding.is_finite() || padding < 0.0 {
         return WidthConstraint::Unsupported;
     }
-    WidthConstraint::Interval {
-        min: min + 2.0 * padding,
-        max: max + 2.0 * padding,
+    let min = (min + 2.0 * padding).max(1.0);
+    let max = max + 2.0 * padding;
+    if max < min {
+        return WidthConstraint::Unsupported;
     }
+    WidthConstraint::Interval { min, max }
 }
 
 #[allow(
@@ -215,6 +234,13 @@ mod tests {
                 .unwrap()
                 .slot,
             800
+        );
+        assert_eq!(
+            native_width_constraint(0.0, f64::from(i32::MAX), 8.0),
+            WidthConstraint::Interval {
+                min: 16.0,
+                max: f64::from(i32::MAX) + 16.0,
+            }
         );
     }
     #[test]

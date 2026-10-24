@@ -1619,15 +1619,23 @@ fn top_edge_resize_defers_stacked_neighbour_height_until_settle() {
 
     harness.pump_frames(3);
 
-    assert_eq!(
-        harness
-            .mock_state
-            .actual_window_frame(0)
-            .expect("settled upper frame")
-            .height(),
+    let upper_after = harness
+        .mock_state
+        .actual_window_frame(0)
+        .expect("settled upper frame")
+        .height();
+    assert!(
+        upper_after.abs_diff(upper_before.height() - 50) <= 1,
+        "height rounding may move one point between adjacent items: {upper_after} vs {}",
         upper_before.height() - 50
     );
-    assert_eq!(harness.mock_state.actual_window_frame(1), Some(observed));
+    assert!(
+        harness
+            .mock_state
+            .actual_window_frame(1)
+            .is_some_and(|actual| crate::ecs::reconcile::frames_equivalent(actual, observed)),
+        "the dragged lower edge may differ by one rounding point"
+    );
 }
 
 #[test]

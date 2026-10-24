@@ -1,12 +1,15 @@
 #[path = "height_intent.rs"]
 mod height;
-pub use height::{StackItemId, StackItemState};
+#[cfg(test)]
+pub use height::HeightPolicy;
+pub use height::{ColumnHeightProjection, StackItemId, StackItemState};
 
 #[path = "layout_intent.rs"]
 mod intent;
+use height::{HeightConstraint, native_height_constraint};
 pub use intent::{
     ColumnId, ColumnState, EffectiveColumnWidth, WidthConstraint, WidthIntent,
-    WidthProjectionBlocked, project_column_width,
+    WidthProjectionBlocked, native_width_constraint, project_column_width,
 };
 
 use bevy::app::{App, Plugin, Update};
@@ -14,27 +17,29 @@ use bevy::ecs::change_detection::{DetectChanges, DetectChangesMut, Ref};
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::{Entity, EntityHashMap, EntityHashSet};
 use bevy::ecs::hierarchy::ChildOf;
-use bevy::ecs::query::{Changed, Or, With, Without};
+use bevy::ecs::query::{Added, Changed, Or, With, Without};
 use bevy::ecs::schedule::IntoScheduleConfigs as _;
 use bevy::ecs::schedule::common_conditions::{not, resource_exists};
-use bevy::ecs::system::{Commands, Local, ParamSet, Populated, Query, Res};
+use bevy::ecs::system::{Commands, Local, ParamSet, Populated, Query, Res, Single};
 use bevy::math::IRect;
+use bevy::time::{Time, Timer, TimerMode};
 use spool_shared_types::commands::Placement;
 use std::collections::VecDeque;
 use stdext::function_name;
-use tracing::{Level, instrument, trace};
+use tracing::{Level, debug, instrument, trace, warn};
 
 use crate::config::Config;
 use crate::ecs::params::Windows;
 use crate::ecs::window_frame::{checked_frame_size, checked_window_frame};
 use crate::ecs::workspace::{PendingSpaceDestruction, WindowSpaceReassignmentPending};
 use crate::ecs::{
-    ActiveWorkspaceMarker, Bounds, DesiredWindowFrame, DockPosition, EnsureVisibleMarker,
-    Initializing, LayoutPosition, Position, PresentedWindowFrame, ReshuffleAroundMarker, Scrolling,
-    SpawnCommandsExt, StripOffset, WindowFrameMotion,
+    ActiveWorkspaceMarker, Bounds, ColumnScrolling, DesiredWindowFrame, DockPosition,
+    EnsureVisibleMarker, Initializing, LayoutPosition, NativeWindowSizeRange, Position,
+    PresentedWindowFrame, ReshuffleAroundMarker, Scrolling, SpawnCommandsExt, StripOffset,
+    WindowFrameMotion,
 };
 use crate::errors::{Error, Result};
-use crate::manager::{Display, Origin, Size, Window};
+use crate::manager::{Display, Origin, Size, Window, WindowManager};
 use crate::platform::WorkspaceId;
 use crate::util::round_px;
 
@@ -54,6 +59,7 @@ type StripPlacements<'w, 's> = Query<
         &'static StripOffset,
         &'static ChildOf,
         Option<Ref<'static, ActiveWorkspaceMarker>>,
+        Option<&'static ColumnScrolling>,
     ),
     Without<PendingSpaceDestruction>,
 >;
@@ -163,6 +169,7 @@ type ChangedLayoutStrips<'w, 's> = Populated<
         &'static LayoutStrip,
         &'static ChildOf,
         &'static StripOffset,
+        Option<&'static ColumnScrolling>,
     ),
     (Changed<LayoutStrip>, Without<PendingSpaceDestruction>),
 >;
@@ -212,6 +219,24 @@ type StableWorkspacePlacements<'w, 's> = Query<
         &'static ChildOf,
     ),
     (With<LayoutStrip>, Without<PendingSpaceDestruction>),
+>;
+
+type MutableColumnStrips<'w, 's> = Query<
+    'w,
+    's,
+    (&'static mut LayoutStrip, &'static ChildOf),
+    (Without<Window>, Without<PendingSpaceDestruction>),
+>;
+
+type RevealColumnStrips<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut LayoutStrip,
+        &'static ChildOf,
+        Option<&'static ColumnScrolling>,
+    ),
+    (Without<Window>, Without<PendingSpaceDestruction>),
 >;
 
 /// Clamp a window origin to the range where it still touches both viewport
@@ -268,6 +293,12 @@ impl Plugin for LayoutEventsPlugin {
                 (
                     super::window_frame::apply_window_frame_requests,
                     super::tiled_visibility::release_detached,
+                    refresh_native_window_size_ranges,
+                    sync_window_width_constraints,
+                    sync_stack_height_constraints,
+                    initialize_stack_height_policies,
+                    clamp_column_scroll_offsets,
+                    ensure_focused_column_visible,
                     display_viewport_changed,
                     super::triggers::refresh_column_width_defaults,
                     layout_sizes_changed,
@@ -287,6 +318,265 @@ impl Plugin for LayoutEventsPlugin {
                     .run_if(not(resource_exists::<Initializing>)),
             ),
         );
+    }
+}
+
+const NATIVE_SIZE_REFRESH_INTERVAL: f32 = 2.0;
+
+/// Refreshes `WindowServer`'s declared outer-frame limits without making a native
+/// read on every layout tick. A failed read keeps the previous observation.
+fn refresh_native_window_size_ranges(
+    time: Res<Time>,
+    manager: Res<WindowManager>,
+    windows: Query<(Entity, &Window, Option<&NativeWindowSizeRange>)>,
+    mut timer: Local<Option<Timer>>,
+    mut commands: Commands,
+) {
+    let timer = timer.get_or_insert_with(|| {
+        Timer::from_seconds(NATIVE_SIZE_REFRESH_INTERVAL, TimerMode::Repeating)
+    });
+    timer.tick(time.delta());
+    if !timer.just_finished() {
+        return;
+    }
+
+    let window_ids = windows
+        .iter()
+        .map(|(_, window, _)| window.id())
+        .collect::<Vec<_>>();
+    let ranges = match manager.window_size_ranges(&window_ids) {
+        Ok(ranges) => ranges,
+        Err(error) => {
+            debug!(%error, "unable to refresh native size constraints");
+            return;
+        }
+    };
+    for (entity, window, previous) in &windows {
+        let window_id = window.id();
+        match ranges.get(&window_id) {
+            Some(Some(range)) if previous != Some(&NativeWindowSizeRange(*range)) => {
+                commands
+                    .entity(entity)
+                    .insert(NativeWindowSizeRange(*range));
+            }
+            Some(None) if previous.is_some() => {
+                commands.entity(entity).remove::<NativeWindowSizeRange>();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Projects each column's native outer-frame limits into the strip's slot
+/// coordinates. The original width intent is never edited; only the effective
+/// width is constrained.
+fn sync_window_width_constraints(
+    windows: Query<(&Window, &NativeWindowSizeRange)>,
+    mut strips: Query<&mut LayoutStrip, Without<Window>>,
+) {
+    for mut strip in &mut strips {
+        let columns = strip
+            .columns()
+            .enumerate()
+            .filter_map(|(index, column)| {
+                Some((
+                    strip.column_state(index)?.id,
+                    column.window_iter().collect::<Vec<_>>(),
+                ))
+            })
+            .collect::<Vec<_>>();
+        let mut changed = false;
+        for (column_id, members) in columns {
+            let constraints = members
+                .into_iter()
+                .filter_map(|entity| {
+                    let (window, range) = windows.get(entity).ok()?;
+                    Some(native_width_constraint(
+                        f64::from(range.0.min.x),
+                        f64::from(range.0.max.x),
+                        f64::from(window.padding().horizontal),
+                    ))
+                })
+                .collect::<Vec<_>>();
+            match strip
+                .bypass_change_detection()
+                .set_native_column_constraints(column_id, constraints)
+            {
+                Ok(true) => changed = true,
+                Ok(false) => {}
+                Err(error) => {
+                    warn!(?error, "unable to update native width constraints");
+                }
+            }
+        }
+        if changed {
+            strip.set_changed();
+        }
+    }
+}
+
+/// Combines each stack item's member constraints into one padded height interval.
+/// A group must satisfy every member, so floors take the maximum and ceilings the
+/// minimum. An impossible combination is retained for the projector to report.
+fn sync_stack_height_constraints(
+    windows: Query<(&Window, &NativeWindowSizeRange)>,
+    mut strips: Query<&mut LayoutStrip, Without<Window>>,
+) {
+    for mut strip in &mut strips {
+        let items = strip
+            .columns()
+            .enumerate()
+            .flat_map(|(index, _)| {
+                strip
+                    .column_height_items(index)
+                    .into_iter()
+                    .flatten()
+                    .map(|item| (item.id, item.members.clone()))
+            })
+            .collect::<Vec<_>>();
+        let mut changed = false;
+        for (item_id, members) in items {
+            let mut combined: Option<HeightConstraint> = None;
+            for entity in members {
+                let Ok((window, range)) = windows.get(entity) else {
+                    continue;
+                };
+                let Some(constraint) = native_height_constraint(
+                    range.0.min.y,
+                    range.0.max.y,
+                    window.padding().vertical,
+                ) else {
+                    continue;
+                };
+                combined = Some(match combined {
+                    Some(current) => HeightConstraint {
+                        min: current.min.max(constraint.min),
+                        max: current.max.min(constraint.max),
+                    },
+                    None => constraint,
+                });
+            }
+            match strip
+                .bypass_change_detection()
+                .set_native_height_constraint(item_id, combined)
+            {
+                Ok(true) => changed = true,
+                Ok(false) => {}
+                Err(error) => warn!(?error, "unable to update native height constraints"),
+            }
+        }
+        if changed {
+            strip.set_changed();
+        }
+    }
+}
+
+fn initialize_stack_height_policies(
+    config: Res<Config>,
+    mut strips: Query<&mut LayoutStrip, (Without<Window>, Without<PendingSpaceDestruction>)>,
+) {
+    let balanced = config.stack_balance_on_enter();
+    for mut strip in &mut strips {
+        let mut changed = false;
+        for index in 0..strip.len() {
+            match strip
+                .bypass_change_detection()
+                .initialize_height_policy(index, balanced)
+            {
+                Ok(value) => changed |= value,
+                Err(error) => warn!(?error, "unable to initialize stack height policy"),
+            }
+        }
+        if changed {
+            strip.set_changed();
+        }
+    }
+}
+
+fn ensure_focused_column_visible(
+    focused: Single<Entity, Added<crate::ecs::FocusedMarker>>,
+    mut strips: RevealColumnStrips,
+    displays: Query<(&Display, Option<&DockPosition>)>,
+    windows: Windows,
+    config: Res<Config>,
+) {
+    let entity = *focused;
+    if windows.get(entity).is_none() {
+        return;
+    }
+    let Some((mut strip, parent, column_scrolling)) = strips
+        .iter_mut()
+        .find(|(strip, _, _)| strip.contains(entity))
+    else {
+        return;
+    };
+    if column_scrolling.is_some() {
+        return;
+    }
+    let Ok((display, dock)) = displays.get(parent.parent()) else {
+        return;
+    };
+    let viewport_height = display.viewport(dock, &config).height();
+    let center = config.position_mode() == crate::position::PositionMode::Center;
+    let target = strip.column_scroll_target(
+        entity,
+        Some(viewport_height),
+        &|candidate| windows.get(candidate).is_some(),
+        center,
+    );
+    let offset = match target {
+        Ok(Some(offset)) => offset,
+        Ok(None) => return,
+        Err(error) => {
+            debug!(%error, "unable to derive focused column scroll offset");
+            return;
+        }
+    };
+    let Ok(index) = strip.index_of(entity) else {
+        return;
+    };
+    match strip
+        .bypass_change_detection()
+        .set_scroll_offset_y(index, offset)
+    {
+        Ok(true) => strip.set_changed(),
+        Ok(false) => {}
+        Err(error) => debug!(%error, "unable to store column scroll offset"),
+    }
+}
+
+fn clamp_column_scroll_offsets(
+    mut strips: MutableColumnStrips,
+    displays: Query<(&Display, Option<&DockPosition>)>,
+    windows: Windows,
+    config: Res<Config>,
+) {
+    for (mut strip, parent) in &mut strips {
+        let Ok((display, dock)) = displays.get(parent.parent()) else {
+            continue;
+        };
+        let viewport = display.viewport(dock, &config).height();
+        let mut changed = false;
+        for index in 0..strip.len() {
+            let target = strip.clamped_scroll_offset(index, Some(viewport), &|candidate| {
+                windows.get(candidate).is_some()
+            });
+            match target {
+                Ok(Some(offset)) => match strip
+                    .bypass_change_detection()
+                    .set_scroll_offset_y(index, offset)
+                {
+                    Ok(true) => changed = true,
+                    Ok(false) => {}
+                    Err(error) => debug!(%error, "unable to clamp column scroll offset"),
+                },
+                Ok(None) => {}
+                Err(error) => debug!(%error, "unable to derive clamped column scroll offset"),
+            }
+        }
+        if changed {
+            strip.set_changed();
+        }
     }
 }
 
@@ -683,10 +973,7 @@ impl LayoutStrip {
     }
 
     /// Replace only trusted current constraints; this never edits intent revision.
-    #[allow(
-        dead_code,
-        reason = "trusted capability input seam, deliberately not inferred from failed writes"
-    )]
+    #[cfg(test)]
     pub fn set_column_constraints(
         &mut self,
         id: ColumnId,
@@ -701,6 +988,26 @@ impl LayoutStrip {
             return Ok(false);
         }
         state.constraints = constraints;
+        Ok(true)
+    }
+
+    /// Replaces the native capability constraints for one column. This is
+    /// deliberately separate from [`Self::set_column_constraints`]: a failed or
+    /// withdrawn native observation clears only what the native path supplied.
+    pub(crate) fn set_native_column_constraints(
+        &mut self,
+        id: ColumnId,
+        constraints: Vec<WidthConstraint>,
+    ) -> Result<bool> {
+        let state = self
+            .column_states
+            .iter_mut()
+            .find(|state| state.id == id)
+            .ok_or_else(|| Error::NotFound("column identity no longer exists".into()))?;
+        if state.native_constraints == constraints {
+            return Ok(false);
+        }
+        state.native_constraints = constraints;
         Ok(true)
     }
 
@@ -766,7 +1073,11 @@ impl LayoutStrip {
             width,
             state.configured_width.unwrap_or(self.inherited_width),
             self.viewport_width,
-            state.constraints.iter().copied(),
+            state
+                .constraints
+                .iter()
+                .chain(state.native_constraints.iter())
+                .copied(),
         )
     }
 
@@ -817,7 +1128,11 @@ impl LayoutStrip {
             state.width,
             state.configured_width.unwrap_or(self.inherited_width),
             viewport,
-            state.constraints.iter().copied(),
+            state
+                .constraints
+                .iter()
+                .chain(state.native_constraints.iter())
+                .copied(),
         )
     }
 
@@ -1282,6 +1597,27 @@ impl LayoutStrip {
             .and_then(|col| col.representative_at_or_last(stack_pos, focused))
     }
 
+    /// Previous/next independent item inside one stack column. Native tabs stay
+    /// one item and use their remembered representative.
+    pub fn vertical_neighbour(
+        &self,
+        entity: Entity,
+        previous: bool,
+        focused: Option<Entity>,
+    ) -> Option<Entity> {
+        let index = self.index_of(entity).ok()?;
+        let Column::Stack(items) = self.columns.get(index)? else {
+            return None;
+        };
+        let position = items.iter().position(|item| item.contains(entity))?;
+        let target = if previous {
+            position.checked_sub(1)
+        } else {
+            position.checked_add(1).filter(|next| *next < items.len())
+        }?;
+        items[target].representative(focused)
+    }
+
     /// Stacks the containing column onto the column to its left, keeping native
     /// tab entries intact. Leftmost and native fullscreen endpoints are unchanged.
     ///
@@ -1557,9 +1893,17 @@ impl LayoutStrip {
                     .effective_stack_heights_for(index, Some(layout_strip_height), &eligible)
                     .ok()?;
                 let items = self.column_height_items(index)?;
-                let mut next_y = 0;
+                let max_scroll = heights
+                    .content_height
+                    .saturating_sub(layout_strip_height)
+                    .max(0);
+                let scroll = self
+                    .scroll_offset_y(index)
+                    .unwrap_or(0)
+                    .clamp(0, max_scroll);
+                let mut next_y = -scroll;
                 let mut frames = Vec::new();
-                for (id, height) in heights {
+                for &(id, height) in heights.iter() {
                     let item = items.iter().find(|item| item.id == id)?;
                     let frame = checked_window_frame(
                         Origin::new(position, next_y),
@@ -1759,7 +2103,7 @@ fn layout_strip_changed(
 
     let changed = changed_strips
         .into_iter()
-        .filter_map(|(_, layout_strip, child_of, _)| {
+        .filter_map(|(_, layout_strip, child_of, _, _)| {
             displays
                 .get(child_of.parent())
                 .map(|(display, dock)| {
@@ -1807,7 +2151,7 @@ fn scroll_strip_after_layout_change(
 ) {
     let focused = placement.windows.focused().map(|(_, entity)| entity);
     let mode = config.position_mode();
-    for (strip_entity, strip, child_of, strip_offset) in changed_strips {
+    for (strip_entity, strip, child_of, strip_offset, column_scrolling) in changed_strips {
         let Ok((display, dock)) = displays.get(child_of.parent()) else {
             continue;
         };
@@ -1850,6 +2194,20 @@ fn scroll_strip_after_layout_change(
             &placement.participants,
             &mut commands,
         );
+        if column_scrolling.is_none() {
+            crate::ecs::scroll::scroll_column_into_view(
+                strip_entity,
+                strip,
+                entity,
+                viewport.height(),
+                mode,
+                &|candidate| {
+                    placement.participants.contains(candidate)
+                        && placement.windows.target_frame(candidate).is_some()
+                },
+                &mut commands,
+            );
+        }
     }
 }
 
@@ -1866,7 +2224,7 @@ pub(crate) fn reshuffle_layout_strip(
         if let Ok(mut cmd) = commands.get_entity(entity) {
             cmd.try_remove::<ReshuffleAroundMarker>();
         }
-        let Some((strip, strip_entity, strip_offset, child, active_marker)) =
+        let Some((strip, strip_entity, strip_offset, child, active_marker, column_scrolling)) =
             strips.into_iter().find(|strip| strip.0.contains(entity))
         else {
             return;
@@ -1911,6 +2269,20 @@ pub(crate) fn reshuffle_layout_strip(
             &placement.participants,
             &mut commands,
         );
+        if column_scrolling.is_none() {
+            crate::ecs::scroll::scroll_column_into_view(
+                strip_entity,
+                strip,
+                entity,
+                display_bounds.height(),
+                config.position_mode(),
+                &|candidate| {
+                    placement.participants.contains(candidate)
+                        && placement.windows.target_frame(candidate).is_some()
+                },
+                &mut commands,
+            );
+        }
     });
 }
 
@@ -1933,7 +2305,7 @@ pub(crate) fn ensure_visible_in_strip(
         if let Ok(mut cmd) = commands.get_entity(entity) {
             cmd.try_remove::<EnsureVisibleMarker>();
         }
-        let Some((_, strip_entity, strip_position, child, active_marker)) =
+        let Some((_, strip_entity, strip_position, child, active_marker, _)) =
             strips.into_iter().find(|s| s.0.contains(entity))
         else {
             continue;
@@ -2022,10 +2394,18 @@ pub(crate) fn projected_window_frame(
     }
     let (_, pad_right, _, pad_left) = config.edge_padding();
     let sliver_width = i64::from(config.sliver_width());
+    let sliver_height = sliver_width;
     let h_pad = i64::from(horizontal_padding);
     let width = i64::from(size.x);
+    let height = i64::from(size.y);
     let mut x = i64::from(layout_origin.x) + i64::from(context.strip_position.x);
     let mut y = i64::from(layout_origin.y) + i64::from(context.strip_position.y);
+    if y < i64::from(i32::MIN)
+        || y.checked_add(height)
+            .is_none_or(|end| end > i64::from(i32::MAX))
+    {
+        return None;
+    }
     // Off-screen logical offsets can exceed i32 while their visible sliver is
     // representable. Apply the projection before narrowing the coordinates.
     let mut offscreen = false;
@@ -2035,6 +2415,14 @@ pub(crate) fn projected_window_frame(
     } else if x >= i64::from(viewport.max.x) - h_pad {
         x = i64::from(viewport.max.x) - sliver_width + i64::from(pad_right) - h_pad;
         offscreen = true;
+    }
+    // Vertical column scrolling uses the same edge-presence rule: an item that
+    // is entirely above or below the viewport keeps a small sliver so
+    // WindowServer does not relocate a fully off-screen native window.
+    if y + height <= i64::from(viewport.min.y) {
+        y = i64::from(viewport.min.y) - height + sliver_height;
+    } else if y >= i64::from(viewport.max.y) {
+        y = i64::from(viewport.max.y) - sliver_height;
     }
     // Keep stacked proportions and full-height swipe behavior unchanged.
     if !context.swiping && offscreen && !context.stacked {

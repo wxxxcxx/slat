@@ -177,7 +177,7 @@ impl TryFrom<&Event> for LuaEvent {
                 delta: *delta,
                 fingers: *fingers,
             },
-            Event::Scroll { delta } => LuaEvent::Scroll { delta: *delta },
+            Event::Scroll { delta, .. } => LuaEvent::Scroll { delta: *delta },
             Event::TouchpadDown => LuaEvent::TouchpadDown,
             Event::TouchpadUp => LuaEvent::TouchpadUp,
 
@@ -246,6 +246,7 @@ impl TryFrom<&Event> for LuaEvent {
             | Event::LayoutSpaceRequested { .. }
             | Event::StateQuery { .. }
             | Event::WindowSetQuery { .. }
+            | Event::HotzoneClick { .. }
             | Event::StateSubscribe { .. }
             | Event::ScriptState { .. }
             | Event::FocusRevalidationRequested { .. }

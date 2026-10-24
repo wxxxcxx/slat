@@ -50,8 +50,8 @@ use skylight::{
     SLSGetCurrentCursorLocation, SLSGetDisplayMenubarHeight, SLSGetSpaceManagementMode,
     SLSMainConnectionID, SLSManagedDisplayGetCurrentSpace, SLSRequestNotificationsForWindows,
     SLSSpaceGetType, SLSWindowIteratorAdvance, SLSWindowIteratorGetAttributes,
-    SLSWindowIteratorGetParentID, SLSWindowIteratorGetTags, SLSWindowIteratorGetWindowID,
-    SLSWindowQueryResultCopyWindows, SLSWindowQueryWindows,
+    SLSWindowIteratorGetConstraints, SLSWindowIteratorGetParentID, SLSWindowIteratorGetTags,
+    SLSWindowIteratorGetWindowID, SLSWindowQueryResultCopyWindows, SLSWindowQueryWindows,
 };
 pub use windows::{Window, WindowApi, WindowOS, ax_window_id};
 
@@ -73,6 +73,17 @@ mod windows;
 
 pub type Origin = IVec2;
 pub type Size = IVec2;
+
+/// Native outer-frame size limits for one window.
+///
+/// A zero minimum means no lower bound was declared. [`i32::MAX`] on an axis
+/// means the platform used its "no upper bound" sentinel. The values remain
+/// outer-frame coordinates; the layout adapter applies Spool padding once.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WindowSizeRange {
+    pub min: Size,
+    pub max: Size,
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[allow(
@@ -439,6 +450,16 @@ pub trait WindowManagerApi: Send + Sync {
     /// may compare ranks of presented windows but must not treat an invisible
     /// window as frontmost. `None` means the list is unavailable.
     fn window_order_in_session(&self) -> Option<Vec<(WinID, Pid)>>;
+
+    /// Reads the owning applications' declared outer-frame size limits from
+    /// `WindowServer` in one query. A present `None` is a successful read with
+    /// no usable declaration for that window; a missing key means the native
+    /// record was absent. `Err` means the platform could not answer and callers
+    /// must keep previous observations instead of inventing constraints.
+    fn window_size_ranges(
+        &self,
+        window_ids: &[WinID],
+    ) -> Result<HashMap<WinID, Option<WindowSizeRange>>>;
 
     /// Refreshes the per-window `WindowServer` notification subscription.
     ///
@@ -961,6 +982,49 @@ impl WindowManagerApi for WindowManagerOS {
         )
     }
 
+    fn window_size_ranges(
+        &self,
+        window_ids: &[WinID],
+    ) -> Result<HashMap<WinID, Option<WindowSizeRange>>> {
+        if window_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let count = isize::try_from(window_ids.len()).map_err(|_| {
+            Error::InvalidInput("too many windows for a WindowServer size query".into())
+        })?;
+        let windows = create_array(window_ids, CFNumberType::SInt32Type)?;
+        let query = unsafe {
+            CFRetained::from_raw(SLSWindowQueryWindows(
+                self.main_cid,
+                &raw const *windows,
+                count,
+            ))
+        };
+        let iterator =
+            unsafe { CFRetained::from_raw(SLSWindowQueryResultCopyWindows(query.deref().into())) };
+        let requested = window_ids.iter().copied().collect::<HashSet<_>>();
+        let mut ranges = HashMap::with_capacity(window_ids.len());
+        while unsafe { SLSWindowIteratorAdvance(&raw const *iterator) } {
+            let window_id = unsafe { SLSWindowIteratorGetWindowID(&raw const *iterator) };
+            if !requested.contains(&window_id) {
+                continue;
+            }
+            let mut min = CGSize::default();
+            let mut max = CGSize::default();
+            let mut current = CGSize::default();
+            unsafe {
+                SLSWindowIteratorGetConstraints(
+                    &raw const *iterator,
+                    &mut min,
+                    &mut max,
+                    &mut current,
+                );
+            }
+            ranges.insert(window_id, size_range_from_native(min, max));
+        }
+        Ok(ranges)
+    }
+
     fn request_window_notifications(&self, window_ids: &[WinID]) -> Result<()> {
         if crate::platform::macos_major_version() < 15 {
             return Ok(());
@@ -979,6 +1043,44 @@ impl WindowManagerApi for WindowManagerOS {
         }
         .to_result(function_name!())
     }
+}
+
+/// Converts the `WindowServer` package into Spool's outer-frame range.
+///
+/// The API has no error channel. All-zero values and non-finite records provide
+/// no usable declaration, while 100000 on a maximum axis is its unbounded
+/// sentinel. Rejecting an unusable package as `None` keeps it distinct from a
+/// read failure, which is returned by the caller as `Err`.
+fn size_range_from_native(min: CGSize, max: CGSize) -> Option<WindowSizeRange> {
+    fn lower(value: f64) -> Option<i32> {
+        (value.is_finite() && value > 0.0).then(|| round_px(value).max(0))
+    }
+
+    fn upper(value: f64) -> Option<i32> {
+        (value.is_finite() && value > 0.0 && value < 100_000.0).then(|| round_px(value).max(0))
+    }
+
+    let min_width = lower(min.width);
+    let min_height = lower(min.height);
+    let max_width = upper(max.width);
+    let max_height = upper(max.height);
+    if min_width.is_none() && min_height.is_none() && max_width.is_none() && max_height.is_none() {
+        return None;
+    }
+    if min_width.zip(max_width).is_some_and(|(min, max)| min > max)
+        || min_height
+            .zip(max_height)
+            .is_some_and(|(min, max)| min > max)
+    {
+        return None;
+    }
+    Some(WindowSizeRange {
+        min: Size::new(min_width.unwrap_or(0), min_height.unwrap_or(0)),
+        max: Size::new(
+            max_width.unwrap_or(i32::MAX),
+            max_height.unwrap_or(i32::MAX),
+        ),
+    })
 }
 
 fn window_owners_matching(options: CGWindowListOption) -> Option<HashMap<WinID, Pid>> {
@@ -1545,5 +1647,50 @@ mod ax_timeout_tests {
     #[test]
     fn ax_timeout_initialization_accepts_a_successful_setter() {
         assert!(initialize_ax_timeout_with(|| Ok(()), |(), _| 0).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod window_size_range_tests {
+    use super::{Size, WindowSizeRange, size_range_from_native};
+    use objc2_core_foundation::CGSize;
+
+    #[test]
+    fn native_constraint_sentinels_are_mapped_without_inventing_bounds() {
+        assert_eq!(
+            size_range_from_native(CGSize::new(400.0, 300.0), CGSize::new(100_000.0, 100_000.0)),
+            Some(WindowSizeRange {
+                min: Size::new(400, 300),
+                max: Size::new(i32::MAX, i32::MAX),
+            })
+        );
+        assert_eq!(
+            size_range_from_native(CGSize::new(0.0, 0.0), CGSize::new(800.0, 600.0)),
+            Some(WindowSizeRange {
+                min: Size::ZERO,
+                max: Size::new(800, 600),
+            })
+        );
+        assert_eq!(size_range_from_native(CGSize::ZERO, CGSize::ZERO), None);
+    }
+
+    #[test]
+    fn invalid_axes_are_omitted_and_conflicting_ranges_are_not_adopted() {
+        for (min, max) in [
+            (CGSize::new(f64::NAN, 100.0), CGSize::new(800.0, 600.0)),
+            (CGSize::new(-10.0, 100.0), CGSize::new(800.0, 600.0)),
+        ] {
+            assert_eq!(
+                size_range_from_native(min, max),
+                Some(WindowSizeRange {
+                    min: Size::new(0, 100),
+                    max: Size::new(800, 600),
+                })
+            );
+        }
+        assert_eq!(
+            size_range_from_native(CGSize::new(900.0, 100.0), CGSize::new(800.0, 600.0)),
+            None
+        );
     }
 }

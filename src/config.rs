@@ -373,6 +373,10 @@ impl Config {
         self.options().menubar_height.map(i32::from)
     }
 
+    pub fn hotzone_width(&self) -> i32 {
+        i32::from(self.options().hotzone_width.unwrap_or(6))
+    }
+
     pub fn swipe_sensitivity(&self) -> f64 {
         let config = self.inner();
         config
@@ -417,6 +421,10 @@ impl Config {
 
     pub fn window_resize_cycle(&self) -> bool {
         self.options().window_resize_cycle.unwrap_or(true)
+    }
+
+    pub fn stack_balance_on_enter(&self) -> bool {
+        self.options().stack_balance_on_enter.unwrap_or(true)
     }
 
     pub fn floating_window_move_step(&self) -> i32 {
@@ -569,6 +577,9 @@ pub struct MainOptions {
     /// Width of off-screen window slivers in pixels.
     /// Default: 5 pixels.
     pub sliver_width: Option<u16>,
+    /// Width of screen-edge hotzones in pixels. Zero disables them.
+    /// Default: 6 pixels.
+    pub hotzone_width: Option<u16>,
     /// Legacy top-level padding (deprecated; use `[padding]`).
     pub padding_top: Option<u16>,
     pub padding_bottom: Option<u16>,
@@ -604,6 +615,10 @@ pub struct MainOptions {
     /// Use the native Mission Control animation when switching Spaces.
     /// Default: true.
     pub space_switch_animation: Option<bool>,
+
+    /// Whether a stack starts in equal-height mode when an item enters it.
+    /// Default: true. A manual height edit switches that column to custom mode.
+    pub stack_balance_on_enter: Option<bool>,
 }
 
 impl Default for MainOptions {
@@ -618,6 +633,7 @@ impl Default for MainOptions {
             position_mode: None,
             sliver_height: None,
             sliver_width: None,
+            hotzone_width: None,
             padding_top: None,
             padding_bottom: None,
             padding_left: None,
@@ -634,6 +650,7 @@ impl Default for MainOptions {
             experimental_space_control: None,
             space_switch_animation: None,
             automatic_reconcile: None,
+            stack_balance_on_enter: None,
         }
     }
 }

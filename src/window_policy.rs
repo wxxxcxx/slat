@@ -8,7 +8,8 @@
 //!   element's identity and by window evidence. Its pure base rule (`admission`)
 //!   sits beside it and is not part of the crate-facing surface.
 //! - [`layout`]: for a managed window, tile or float? Driven by a placement
-//!   preference and by the application's AX capabilities.
+//!   preference, the standard subrole used for automatic tiling eligibility,
+//!   and the application's AX capabilities.
 //!
 //! They meet at exactly one point, and it is data rather than a shared code
 //! path: `Admission::Track` carries the `InitialPlacement` the window starts

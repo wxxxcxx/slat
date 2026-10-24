@@ -56,7 +56,7 @@ use crate::lua;
 use crate::manager::discovery::WindowDiscovery;
 use crate::manager::{
     Application, Display, Origin, ProcessApi, Size, Window, WindowManager, WindowManagerApi,
-    WindowManagerOS,
+    WindowManagerOS, WindowSizeRange,
 };
 use crate::overlay::FlashMessageManager;
 use crate::platform::{Modifiers, Pid, PlatformCallbacks, WinID, WorkspaceId};
@@ -450,6 +450,13 @@ pub struct Scrolling {
     pub last_event: Duration,
 }
 
+/// A manual vertical column scroll is in progress. Automatic vertical reveal
+/// yields ownership of the column offset until this marker times out.
+#[derive(Component, Debug)]
+pub struct ColumnScrolling {
+    pub last_event: Duration,
+}
+
 #[derive(Component, Clone, Debug, Default, Deref, DerefMut)]
 pub struct LayoutPosition(pub Origin);
 
@@ -462,6 +469,14 @@ pub struct Position(pub Origin);
 /// It is neither animation progress nor confirmed macOS geometry.
 #[derive(Component, Clone, Debug, Deref, DerefMut)]
 pub struct Bounds(pub Size);
+
+/// Last WindowServer-observed outer-frame size limits for this window.
+///
+/// This is a native observation, not layout intent. The width projection reads
+/// it through `WidthConstraint`; a missing component means no usable constraint
+/// was observed, not that the window is unconstrained.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NativeWindowSizeRange(pub WindowSizeRange);
 
 /// Where a Space's strip rests, in global coordinates: the one value every
 /// movement edits, and the only state a scroll keeps.
@@ -988,6 +1003,7 @@ struct WindowProperties {
     params: Vec<WindowParams>,
     pending: bool,
     default_floating: bool,
+    standard_window: Option<bool>,
 }
 
 impl WindowProperties {
@@ -996,6 +1012,9 @@ impl WindowProperties {
         let title = window.title().ok();
         let role = window.role().ok();
         let subrole = window.subrole().ok();
+        let standard_window = subrole
+            .as_deref()
+            .map(|subrole| subrole == "AXStandardWindow");
         let matched = config.match_window_rules(
             title.as_deref(),
             Some(&bundle_id),
@@ -1006,6 +1025,7 @@ impl WindowProperties {
             params: matched.params,
             pending: matched.pending,
             default_floating: window.default_floating(),
+            standard_window,
         }
     }
 
@@ -1013,8 +1033,12 @@ impl WindowProperties {
         if self.pending {
             crate::window_policy::LayoutDecision::Defer
         } else {
-            window.layout_decision(self.placement_preference())
+            window.layout_decision(self.placement_preference(), self.standard_window)
         }
+    }
+
+    pub(crate) fn standard_window(&self) -> Option<bool> {
+        self.standard_window
     }
 
     /// What the spawn path may act on itself: the admission default, unless a
