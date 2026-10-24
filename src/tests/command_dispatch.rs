@@ -1,8 +1,12 @@
 use bevy::prelude::*;
+use bevy::time::TimeUpdateStrategy;
+use std::time::Duration;
 
 use super::*;
 use crate::commands::{Action, Direction, Operation};
-use crate::ecs::{Floating, FocusedMarker, FullWidthMarker, RepositionMarker, ResizeMarker};
+use crate::ecs::{
+    ColumnScrolling, Floating, FocusedMarker, FullWidthMarker, RepositionMarker, ResizeMarker,
+};
 use crate::events::Event;
 
 fn harness() -> TestHarness {
@@ -46,6 +50,90 @@ fn command_batch_consumes_every_directional_focus_before_os_confirmation() {
     assert_eq!(harness.mock_state.take_focus_requests(), vec![1, 2, 3]);
     harness.world().run_schedule(PreUpdate);
     assert!(harness.mock_state.take_focus_requests().is_empty());
+}
+
+#[test]
+fn explicit_keyboard_focus_clears_column_scrolling_and_reveals_immediately() {
+    let floor = crate::manager::WindowSizeRange {
+        min: crate::manager::Size::new(300, 700),
+        max: crate::manager::Size::new(i32::MAX, i32::MAX),
+    };
+    let mut harness = TestHarness::new();
+    for id in 0..3 {
+        harness = harness.with_window(id, |window| window.native_size_range = Some(floor));
+    }
+    harness = harness.with_focused_window(0);
+    harness.pump_frames(20);
+    let entities = (0..3)
+        .map(|id| find_window_entity(id, harness.world()))
+        .collect::<Vec<_>>();
+    let strip_entity = {
+        let world = harness.world();
+        let mut strips = world.query::<(Entity, &mut crate::ecs::layout::LayoutStrip)>();
+        let (entity, mut strip) = strips
+            .iter_mut(world)
+            .find(|(_, strip)| strip.contains(entities[0]))
+            .expect("window 0 belongs to a strip");
+        strip.stack(entities[1]).unwrap();
+        strip.stack(entities[2]).unwrap();
+        entity
+    };
+    harness.mock_state.focus_window(0);
+    harness.pump_frames(20);
+    harness
+        .world()
+        .get_mut::<crate::ecs::layout::LayoutStrip>(strip_entity)
+        .unwrap()
+        .set_scroll_offset_y(0, 0)
+        .unwrap();
+    // Keep the gesture alive across the multi-frame mock focus confirmation so
+    // a zero offset can only come from reveal not running, never from timeout.
+    harness
+        .world()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(1)));
+    let last_event = harness.world().resource::<Time>().elapsed();
+    harness
+        .world()
+        .entity_mut(strip_entity)
+        .insert(ColumnScrolling { last_event });
+    let expected = {
+        let strip = harness
+            .world()
+            .get::<crate::ecs::layout::LayoutStrip>(strip_entity)
+            .unwrap();
+        strip
+            .column_scroll_target(entities[2], strip.height_viewport(), &|_| true, false)
+            .expect("the keyboard target's offset is derivable")
+            .expect("the keyboard target is outside the initial viewport")
+    };
+
+    // Two South presses are one keyboard command batch. The second starts from
+    // the first requested item and therefore reaches the last stacked item.
+    dispatch(
+        &mut harness,
+        [
+            Action::Window(Operation::Focus(Direction::South)),
+            Action::Window(Operation::Focus(Direction::South)),
+        ],
+    );
+    harness.pump_frames(5);
+
+    assert!(
+        harness
+            .world()
+            .get::<ColumnScrolling>(strip_entity)
+            .is_none(),
+        "an explicit keyboard focus must end manual column scrolling before reveal"
+    );
+    assert_eq!(
+        harness
+            .world()
+            .get::<crate::ecs::layout::LayoutStrip>(strip_entity)
+            .unwrap()
+            .scroll_offset_y(0),
+        Some(expected),
+        "the target column must reveal immediately rather than waiting for the gesture timeout"
+    );
 }
 
 #[test]

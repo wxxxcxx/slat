@@ -515,7 +515,7 @@ impl FocusCoordinator {
     }
 
     #[cfg(test)]
-    fn request(&mut self, entity: Entity) -> u64 {
+    pub(super) fn request(&mut self, entity: Entity) -> u64 {
         self.admit(FocusRequest {
             entity,
             window_id: 0,
@@ -889,7 +889,7 @@ fn mouse_follows_focus(
 #[derive(SystemParam)]
 struct FocusAdmission<'w, 's> {
     windows: Windows<'w, 's>,
-    workspaces: Query<'w, 's, &'static LayoutStrip>,
+    workspaces: Query<'w, 's, (Entity, &'static LayoutStrip)>,
     apps: Query<'w, 's, &'static Application>,
     manager: Res<'w, WindowManager>,
     topology: ResMut<'w, super::topology::NativeTopology>,
@@ -923,13 +923,9 @@ fn focus_window_trigger(
     let Ok(app) = apps.get(parent) else {
         return;
     };
+    let containing_strip = workspaces.iter().find(|(_, strip)| strip.contains(entity));
     let workspace = native_space
-        .or_else(|| {
-            workspaces
-                .iter()
-                .find(|strip| strip.contains(entity))
-                .map(LayoutStrip::id)
-        })
+        .or_else(|| containing_strip.map(|(_, strip)| strip.id()))
         .or_else(|| topology.observe_visible_window_space(&manager, window.id()));
     let Some(workspace) = workspace else {
         return;
@@ -959,6 +955,15 @@ fn focus_window_trigger(
     }
     if kind == FocusRequestKind::Explicit {
         transactions.cancel_pending_follows();
+        // Explicit focus is a new user/programmatic intent, not an extension of
+        // the manual vertical gesture. Release the target strip's ownership
+        // before the resulting FocusedMarker can run reveal. Automatic focus
+        // (including scroll inheritance) deliberately leaves it untouched.
+        if let Some((strip_entity, _)) = containing_strip
+            && let Ok(mut strip) = commands.get_entity(strip_entity)
+        {
+            strip.try_remove::<super::ColumnScrolling>();
+        }
     }
     focus.admit(FocusRequest {
         entity,
