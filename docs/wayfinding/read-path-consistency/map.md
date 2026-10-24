@@ -50,7 +50,7 @@ Status: open
 ## Not yet specified
 
 - D2 的延伸 → 已立 [20 号票](issues/20-display-rectangle-type.md)（显示器矩形类型统一）。
-- 低位项合并（D5/C4/C5）→ 已由 [16](issues/16-screen-id-mapping.md)/[17](issues/17-dim-accessors.md)/[18](issues/18-border-radius-auto.md) 逐项完成，不再合并。
+- 低位项合并（D5/C4/C5）→ 已由 [16](issues/16-screen-id-mapping.md)/[17](issues/17-dim-accessors.md)/[18](issues/18-border-radius-auto.md) 逐项完成，不再合并；17/18 对应的 dim 与 border 功能已于 2026-10-24 整体移除。
 
 ## Filed follow-ups (19+)
 

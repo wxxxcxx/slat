@@ -26,7 +26,6 @@ use tracing::{Level, debug, instrument, trace, warn};
 use super::skylight::{
     _AXUIElementGetWindow, _SLPSSetFrontProcessWithOptions, AXUIElementPerformAction,
     AXUIElementSetAttributeValue, SLPSPostEventRecordTo, SLSGetWindowBounds, SLSMainConnectionID,
-    SLSWindowIteratorAdvance,
 };
 use crate::config::Config;
 use crate::errors::{Error, Result};
@@ -206,7 +205,6 @@ pub trait WindowApi: Send + Sync {
     /// Recorded while the candidate was admitted, so the layout decision does
     /// not pay for a second AX read. `None` is unknown, not "no chrome".
     fn system_chrome(&self) -> Option<bool>;
-    fn is_full_screen(&self) -> bool;
     /// Requests a new origin and returns the frame read back from AX.
     fn reposition(&mut self, origin: Origin) -> Result<IRect>;
     /// Resizes a frame whose origin is intended to stay fixed. The common
@@ -231,7 +229,6 @@ pub trait WindowApi: Send + Sync {
     fn set_padding(&mut self, padding: WindowPadding);
     /// The padding this window's geometry is reported in.
     fn padding(&self) -> WindowPadding;
-    fn border_radius(&self) -> Option<f64>;
 }
 
 #[derive(Component, Deref, DerefMut)]
@@ -384,7 +381,6 @@ pub struct WindowOS {
     ax_element: CFRetained<AXUIWrapper>,
     frame: IRect,
     padding: WindowPadding,
-    border_radius: OnceLock<Option<f64>>,
     pid: OnceLock<Pid>,
     /// The application this window belongs to, for the census label. The window's
     /// own element has no bundle id, and the caller already knows it.
@@ -668,7 +664,6 @@ impl WindowOS {
             ax_element: element.clone(),
             frame: IRect::default(),
             padding: WindowPadding::NONE,
-            border_radius: OnceLock::new(),
             pid: OnceLock::new(),
             app_bundle: None,
             app_reference: OnceLock::new(),
@@ -1322,10 +1317,6 @@ impl WindowApi for WindowOS {
         self.ax_element.minimized().is_ok_and(|minimized| minimized)
     }
 
-    fn is_full_screen(&self) -> bool {
-        self.try_is_full_screen().unwrap_or(false)
-    }
-
     fn try_is_full_screen(&self) -> Result<bool> {
         super::ax_census::ax_read(
             &self.census_context(),
@@ -1561,38 +1552,6 @@ impl WindowApi for WindowOS {
 
     fn padding(&self) -> WindowPadding {
         self.padding
-    }
-
-    // Based on:
-    // - https://github.com/y3owk1n/rift/blob/cca067145f0282b532e848bb63d26a38c61f3c14/src/sys/window_server.rs#L175
-    // - https://github.com/FelixKratz/JankyBorders/blob/a56a76a8a6ed77325f03655b23fcf525144d120b/src/windows.c#L67
-    #[allow(clippy::cast_precision_loss)]
-    fn border_radius(&self) -> Option<f64> {
-        *self.border_radius.get_or_init(|| {
-            let iterator = super::window_iterator_for_id(self.id)?;
-            if !unsafe { SLSWindowIteratorAdvance(&raw const *iterator) } {
-                return None;
-            }
-
-            let radii_ref = unsafe {
-                // Load the function dynamicaly, because it exists only on macOS 26.x
-                let s = c"SLSWindowIteratorGetCornerRadii";
-                let p = libc::dlsym(libc::RTLD_DEFAULT, s.as_ptr());
-                if p.is_null() {
-                    return None;
-                }
-                let f: unsafe extern "C" fn(*const CFType) -> *mut CFArray<CFNumber> =
-                    std::mem::transmute(p);
-                f(&raw const *iterator)
-            };
-            let radii: CFRetained<CFArray<CFNumber>> =
-                unsafe { CFRetained::from_raw(NonNull::new(radii_ref)?) };
-            if radii.is_empty() {
-                return None;
-            }
-            // Get first corner radius (usually all corners are the same)
-            radii.get(0)?.as_i64().map(|v| v as f64)
-        })
     }
 }
 

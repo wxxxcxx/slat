@@ -17,27 +17,22 @@ use std::{
     sync::LazyLock,
 };
 use stdext::function_name;
+use tracing::info;
 #[cfg(feature = "lua")]
-use tracing::{error, info, warn};
+use tracing::{error, warn};
 
-use self::decorations::BorderRadiusOption;
 use self::swipe::SwipeGestureDirection;
 #[cfg(test)]
 use crate::commands::{Action, Operation, ResizeAxis, ResizeDirection};
 use crate::errors::{Error, Result};
 use crate::position::PositionMode;
-use crate::{
-    manager::ProcessApi,
-    platform::{Modifiers, macos_major_version},
-    util::Color,
-};
+use crate::{manager::ProcessApi, platform::Modifiers};
 #[cfg(feature = "lua")]
 use crate::{
     platform::{CFStringRef, OSStatus},
     util::{AXUIWrapper, MacResult},
 };
 
-pub mod decorations;
 pub mod padding;
 pub mod swipe;
 #[cfg(feature = "lua")]
@@ -188,8 +183,8 @@ impl Config {
     // Envelope decay rate (per second). One number describes one thing across
     // both animation models: how long motion takes to settle.
     //
-    // - First-order consumers (`animate_entities`, `animate_resize_entities`,
-    //   `animate_decorations`) use it directly as the ease-out rate:
+    // - First-order consumers (`animate_entities`, `animate_resize_entities`)
+    //   use it directly as the ease-out rate:
     //   `x(t) - target = (x₀ - target)·e^(-rate·t)`.
     // - Window frames are a critically damped second-order spring with damping
     //   ratio one. Its envelope also decays as `e^(-ω·t)`, so ω = this rate:
@@ -374,87 +369,6 @@ impl Config {
             .is_none_or(|vertical| vertical)
     }
 
-    pub fn dim_inactive_opacity(&self) -> f32 {
-        let dim = self.inactive_dim();
-        if dim.color.is_none() {
-            return 0.0;
-        }
-        dim.opacity.unwrap_or(0.0).clamp(0.0, 1.0)
-    }
-
-    pub fn dim_inactive_color(&self) -> Color {
-        self.inactive_dim().color.unwrap_or(Color::BLACK)
-    }
-
-    pub fn border_active_window(&self) -> bool {
-        let config = self.inner();
-        config
-            .decorations
-            .as_ref()
-            .and_then(|decorations| decorations.active.as_ref())
-            .and_then(|active| active.border.as_ref())
-            .and_then(|border| border.enabled)
-            .or(config.options.border_active_window)
-            .unwrap_or(false)
-    }
-
-    pub fn border_color(&self) -> Color {
-        let config = self.inner();
-        config
-            .decorations
-            .as_ref()
-            .and_then(|decorations| decorations.active.as_ref())
-            .and_then(|active| active.border.as_ref())
-            .and_then(|border| border.color.as_deref())
-            .or(config.options.border_color.as_deref())
-            .map_or(Color::WHITE, configured_rgb)
-    }
-
-    pub fn border_opacity(&self) -> f64 {
-        let config = self.inner();
-        config
-            .decorations
-            .as_ref()
-            .and_then(|decorations| decorations.active.as_ref())
-            .and_then(|active| active.border.as_ref())
-            .and_then(|border| border.opacity)
-            .or(config.options.border_opacity)
-            .unwrap_or(1.0)
-            .clamp(0.0, 1.0)
-    }
-
-    pub fn border_width(&self) -> f64 {
-        let config = self.inner();
-        config
-            .decorations
-            .as_ref()
-            .and_then(|decorations| decorations.active.as_ref())
-            .and_then(|active| active.border.as_ref())
-            .and_then(|border| border.width)
-            .or(config.options.border_width)
-            .unwrap_or(2.0)
-            .max(0.0)
-    }
-
-    pub fn border_radius(&self) -> BorderRadiusOption {
-        let config = self.inner();
-        match config
-            .decorations
-            .as_ref()
-            .and_then(|decorations| decorations.active.as_ref())
-            .and_then(|active| active.border.as_ref())
-            .and_then(|border| border.radius.clone())
-            .or(config.options.border_radius.clone())
-            .unwrap_or(BorderRadiusOption::Auto)
-        {
-            BorderRadiusOption::Auto if macos_major_version() == 26 => BorderRadiusOption::Auto,
-            BorderRadiusOption::Value(value) => BorderRadiusOption::Value(value.max(0.0)),
-            BorderRadiusOption::Auto => {
-                BorderRadiusOption::Value(BorderRadiusOption::AUTO_FALLBACK_RADIUS)
-            }
-        }
-    }
-
     pub fn menubar_height(&self) -> Option<i32> {
         self.options().menubar_height.map(i32::from)
     }
@@ -493,19 +407,6 @@ impl Config {
             .and_then(|swipe| swipe.scroll.as_ref())
             .and_then(|scroll| scroll.modifier)
             .unwrap_or(Modifiers::ALT)
-    }
-
-    pub fn window_dim_ratio(&self, is_dark: bool) -> Option<f32> {
-        let dim = self.inactive_dim();
-        if dim.color.is_some() {
-            // This is not our dimming - it's the color one.
-            return None;
-        }
-        if is_dark {
-            dim.opacity_night
-        } else {
-            dim.opacity
-        }
     }
 
     /// Returns where a user-initiated focus change places the focused window.
@@ -580,58 +481,6 @@ impl Config {
     }
 }
 
-/// Resolves a configured color string to the RGB [`Color`] the window frame uses.
-///
-/// A malformed string falls back to white, preserving the window-frame
-/// contract. The shared parser reports `None` so this call site owns that
-/// decision; eight-digit colors contribute only their RGB channels here.
-fn configured_rgb(hex: &str) -> Color {
-    Color::parse_hex(hex).map_or(Color::WHITE, |c| Color::rgb(c.r, c.g, c.b))
-}
-
-/// Inactive-window dim settings after resolving the shared precedence chain
-/// once.
-///
-/// [`Config::dim_inactive_opacity`], [`Config::dim_inactive_color`] and
-/// [`Config::window_dim_ratio`] all read the same
-/// `decorations.inactive.dim.*` -> `options.dim_inactive_*` chain. Resolving it
-/// in one place keeps the three accessors from drifting apart.
-struct InactiveDim {
-    /// The resolved dim color, already parsed to RGB [`Color`]. `Some` means color
-    /// dimming is configured, so the ratio-based dimming is not in use.
-    color: Option<Color>,
-    /// Day-mode dim opacity.
-    opacity: Option<f32>,
-    /// Night-mode dim opacity, falling back to [`Self::opacity`].
-    opacity_night: Option<f32>,
-}
-
-impl Config {
-    /// Resolves the inactive-window dim precedence chain once for the three
-    /// public dim accessors.
-    fn inactive_dim(&self) -> InactiveDim {
-        let config = self.inner();
-        let dim = config
-            .decorations
-            .as_ref()
-            .and_then(|decorations| decorations.inactive.as_ref())
-            .and_then(|inactive| inactive.dim.as_ref());
-        let color = dim
-            .and_then(|dim| dim.color.as_deref())
-            .or(config.options.dim_inactive_color.as_deref())
-            .map(configured_rgb);
-        let opacity = dim
-            .and_then(|dim| dim.opacity)
-            .or(config.options.dim_inactive_windows);
-        let opacity_night = dim.and_then(|dim| dim.opacity_night).or(opacity);
-        InactiveDim {
-            color,
-            opacity,
-            opacity_night,
-        }
-    }
-}
-
 impl Default for Config {
     /// Returns a default `Config` instance with an empty `InnerConfig`.
     fn default() -> Self {
@@ -681,7 +530,6 @@ struct InnerConfig {
     #[serde(default)]
     bar: crate::bar::BarPreferences,
     windows: Option<HashMap<String, WindowParams>>,
-    decorations: Option<decorations::DecorationsOptions>,
     swipe: Option<swipe::SwipeOptions>,
     padding: Option<padding::PaddingOptions>,
 }
@@ -726,19 +574,6 @@ pub struct MainOptions {
     pub padding_bottom: Option<u16>,
     pub padding_left: Option<u16>,
     pub padding_right: Option<u16>,
-    /// Legacy top-level dim options (deprecated; use `[decorations.inactive.dim]`).
-    pub dim_inactive_windows: Option<f32>,
-    pub dim_inactive_color: Option<String>,
-    /// Legacy top-level border options (deprecated; use `[decorations.active.border]`).
-    pub border_active_window: Option<bool>,
-    pub border_color: Option<String>,
-    pub border_opacity: Option<f64>,
-    pub border_width: Option<f64>,
-    #[serde(
-        default,
-        deserialize_with = "decorations::deserialize_border_radius_option"
-    )]
-    pub border_radius: Option<BorderRadiusOption>,
     /// Legacy top-level swipe options (deprecated; use `[swipe]`).
     pub swipe_gesture_fingers: Option<usize>,
     pub swipe_gesture_direction: Option<SwipeGestureDirection>,
@@ -787,13 +622,6 @@ impl Default for MainOptions {
             padding_bottom: None,
             padding_left: None,
             padding_right: None,
-            dim_inactive_windows: None,
-            dim_inactive_color: None,
-            border_active_window: None,
-            border_color: None,
-            border_opacity: None,
-            border_width: None,
-            border_radius: None,
             swipe_gesture_fingers: None,
             swipe_gesture_direction: None,
             swipe_sensitivity: None,
@@ -859,8 +687,6 @@ pub struct WindowParams {
     /// Grid placement for floating windows: "cols:rows:x:y:w:h".
     /// Divides the display into a grid and positions the window at the given cell/span.
     pub grid: Option<String>,
-    /// Per-window override for the active window border corner radius.
-    pub border_radius: Option<f64>,
     /// Keyboard shortcuts that should be passed through to this app instead of
     /// being intercepted by spool. Uses the same plus-separated format as
     /// `spool.bind` (e.g. `"ctrl+alt+h"`).
@@ -888,7 +714,6 @@ impl WindowParams {
             dont_focus: None,
             width: None,
             grid: None,
-            border_radius: None,
             bindings_passthrough: Vec::new(),
             parsed_passthrough: Vec::new(),
         }
@@ -1784,7 +1609,6 @@ fn test_grid_ratios() {
         dont_focus: None,
         width: None,
         grid: grid.map(Into::into),
-        border_radius: None,
         bindings_passthrough: vec![],
         parsed_passthrough: vec![],
     };
@@ -1818,48 +1642,6 @@ fn test_grid_ratios() {
 }
 
 #[test]
-fn configured_border_color_reads_rgb_and_rgba_hex() {
-    let rgb: Config = (
-        MainOptions {
-            border_color: Some("#89b4fa".to_string()),
-            ..Default::default()
-        },
-        vec![],
-    )
-        .into();
-    assert_eq!(
-        rgb.border_color(),
-        Color::rgb(
-            f64::from(0x89) / 255.0,
-            f64::from(0xb4) / 255.0,
-            f64::from(0xfa) / 255.0
-        )
-    );
-
-    // An eight-digit value contributes its RGB channels; the frame ignores alpha.
-    let rgba: Config = (
-        MainOptions {
-            border_color: Some("#89b4fa80".to_string()),
-            ..Default::default()
-        },
-        vec![],
-    )
-        .into();
-    assert_eq!(rgba.border_color(), rgb.border_color());
-
-    // A malformed value falls back to white, never a per-channel guess.
-    let malformed: Config = (
-        MainOptions {
-            border_color: Some("GG0000".to_string()),
-            ..Default::default()
-        },
-        vec![],
-    )
-        .into();
-    assert_eq!(malformed.border_color(), Color::WHITE);
-}
-
-#[test]
 fn grid_rejects_invalid_fields_and_non_finite_ratios() {
     for grid in [
         "2:bad:2:1:1:1:1",
@@ -1876,134 +1658,10 @@ fn grid_rejects_invalid_fields_and_non_finite_ratios() {
 }
 
 #[test]
-fn configured_colors_handle_non_ascii_input_without_panicking() {
-    for color in [
-        "\u{4e2d}\u{6587}",
-        "#\u{4e2d}\u{6587}",
-        "\u{1f4a1}ab",
-        "a\u{e9}bcd",
-    ] {
-        let config: Config = (
-            MainOptions {
-                border_color: Some(color.to_string()),
-                dim_inactive_color: Some(color.to_string()),
-                ..Default::default()
-            },
-            vec![],
-        )
-            .into();
-        assert_eq!(config.border_color(), Color::WHITE, "{color:?}");
-        assert_eq!(config.dim_inactive_color(), Color::WHITE, "{color:?}");
-    }
-}
-
-#[test]
 #[allow(clippy::float_cmp)]
 fn test_config_defaults() {
     let config = Config::default();
-    assert_eq!(config.dim_inactive_opacity(), 0.0);
-    assert_eq!(config.dim_inactive_color(), Color::BLACK);
-    assert!(!config.border_active_window());
-    assert_eq!(config.border_color(), Color::WHITE);
-    assert_eq!(config.border_opacity(), 1.0);
-    assert_eq!(config.border_width(), 2.0);
-    // The configured default is `auto`. What it resolves to is the macOS major
-    // version's business: macOS 26 keeps `Auto` for the overlay to resolve
-    // against the window's detected radius, and every other version resolves it
-    // here to the same constant. Assert the value both branches land on, and
-    // record which branch this machine took.
-    match config.border_radius() {
-        BorderRadiusOption::Auto => assert_eq!(macos_major_version(), 26),
-        BorderRadiusOption::Value(value) => {
-            assert_ne!(macos_major_version(), 26);
-            assert_eq!(value, BorderRadiusOption::AUTO_FALLBACK_RADIUS);
-        }
-    }
-    assert_eq!(
-        config.border_radius().resolved_radius(None),
-        BorderRadiusOption::AUTO_FALLBACK_RADIUS
-    );
     assert_eq!(config.menubar_height(), None);
-}
-
-#[test]
-#[allow(clippy::float_cmp)]
-fn auto_border_radius_reads_one_fallback_on_every_macos() {
-    // The fallback is named once; both the configuration branch below and the
-    // overlay resolver (`resolved_radius`) read it.
-    assert_eq!(BorderRadiusOption::AUTO_FALLBACK_RADIUS, 10.0);
-
-    let config = Config::try_from(r#"{"options": {"border_radius": "auto"}}"#).unwrap();
-    match config.border_radius() {
-        // macOS 26 keeps `Auto` for the overlay path to resolve against the
-        // window's detected radius, falling back to the same constant.
-        BorderRadiusOption::Auto => {
-            assert_eq!(macos_major_version(), 26);
-            assert_eq!(
-                config.border_radius().resolved_radius(/* detected */ None),
-                BorderRadiusOption::AUTO_FALLBACK_RADIUS
-            );
-        }
-        // Older macOS resolves `Auto` here, to the same constant.
-        BorderRadiusOption::Value(value) => {
-            assert_ne!(macos_major_version(), 26);
-            assert_eq!(value, BorderRadiusOption::AUTO_FALLBACK_RADIUS);
-        }
-    }
-}
-
-#[test]
-#[allow(
-    clippy::float_cmp,
-    reason = "dim values are exact configured constants"
-)]
-fn dim_accessors_share_one_precedence_chain() {
-    // Legacy options only: ratio dimming is active, no color.
-    let legacy = Config::try_from(r#"{"options": {"dim_inactive_windows": 0.4}}"#)
-        .expect("valid dim configuration");
-    assert_eq!(legacy.window_dim_ratio(false), Some(0.4));
-    assert_eq!(legacy.window_dim_ratio(true), Some(0.4));
-    assert_eq!(legacy.dim_inactive_opacity(), 0.0);
-    assert_eq!(legacy.dim_inactive_color(), Color::BLACK);
-
-    // Configuring a color switches to color dimming: ratio reports nothing
-    // while opacity and color report the configured value.
-    let legacy_color = Config::try_from(
-        r##"{"options": {"dim_inactive_windows": 0.4, "dim_inactive_color": "#102030"}}"##,
-    )
-    .expect("valid dim configuration");
-    assert_eq!(legacy_color.window_dim_ratio(false), None);
-    assert_eq!(legacy_color.window_dim_ratio(true), None);
-    assert_eq!(legacy_color.dim_inactive_opacity(), 0.4);
-    assert_eq!(
-        legacy_color.dim_inactive_color(),
-        Color::rgb(16.0 / 255.0, 32.0 / 255.0, 48.0 / 255.0)
-    );
-
-    // Decorations take precedence over the legacy options on the same chain.
-    let decorated = Config::try_from(
-        r##"{"options": {"dim_inactive_windows": 0.4, "dim_inactive_color": "#102030"},
-            "decorations": {"inactive": {"dim": {
-                "color": "#405060", "opacity": 0.6, "opacity_night": 0.8
-            }}}}"##,
-    )
-    .expect("valid dim configuration");
-    assert_eq!(decorated.window_dim_ratio(false), None);
-    assert_eq!(decorated.dim_inactive_opacity(), 0.6);
-    assert_eq!(
-        decorated.dim_inactive_color(),
-        Color::rgb(64.0 / 255.0, 80.0 / 255.0, 96.0 / 255.0)
-    );
-
-    // Without a color, night opacity takes precedence over day opacity.
-    let night = Config::try_from(
-        r#"{"decorations": {"inactive": {"dim": {
-            "opacity": 0.3, "opacity_night": 0.7
-        }}}}"#,
-    )
-    .expect("valid dim configuration");
-    assert_eq!(night.window_dim_ratio(false), Some(0.3));
-    assert_eq!(night.window_dim_ratio(true), Some(0.7));
 }
 
 #[test]
@@ -2258,20 +1916,8 @@ mod lua_setup_tests {
             "options = { swipe_deceleration = NUMBER }",
             "options = { animation_speed = NUMBER }",
             "options = { sliver_height = NUMBER }",
-            "options = { dim_inactive_windows = NUMBER }",
-            "options = { border_opacity = NUMBER }",
-            "options = { border_width = NUMBER }",
-            "options = { border_radius = NUMBER }",
             "options = { preset_column_widths = { 0.5, NUMBER, 2.0 } }",
-            "decorations = { active = { border = { opacity = NUMBER } } }",
-            "decorations = { active = { border = { width = NUMBER } } }",
-            "decorations = { active = { border = { radius = NUMBER } } }",
-            "decorations = { inactive = { dim = { opacity = NUMBER } } }",
-            "decorations = { inactive = { dim = { opacity_night = NUMBER } } }",
-            "decorations = { inactive = { border = { radius = NUMBER } } }",
-            "decorations = { active = { dim = { opacity = NUMBER } } }",
             "windows = { example = { width = NUMBER } }",
-            "windows = { example = { border_radius = NUMBER } }",
         ] {
             for number in ["0/0", "math.huge", "-math.huge"] {
                 let source = format!("return {{ {} }}", field.replace("NUMBER", number));
@@ -2291,21 +1937,18 @@ mod lua_setup_tests {
     )]
     fn finite_settings_keep_existing_clamps_and_oversized_widths() {
         let config = config_from_source(
-            r#"return {
+            r"return {
                 options = {
                     animation_speed = -1,
                     sliver_height = 0,
-                    border_width = -1,
-                    border_radius = "auto",
                     preset_column_widths = { 0.5, 1, 2 },
                 },
                 swipe = { sensitivity = -1, deceleration = 100 },
                 windows = { example = { width = 2.0 } },
-            }"#,
+            }",
         );
         assert_eq!(config.animation_speed(), 0.0);
         assert_eq!(config.sliver_height(), 0.1);
-        assert_eq!(config.border_width(), 0.0);
         assert_eq!(config.swipe_sensitivity(), 0.1);
         assert_eq!(config.swipe_deceleration(), 10.0);
         assert_eq!(config.preset_column_widths(), vec![0.5, 1.0, 2.0]);

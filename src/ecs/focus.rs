@@ -2,7 +2,7 @@ use bevy::app::{App, Plugin, PostUpdate};
 use bevy::ecs::change_detection::{DetectChanges as _, DetectChangesMut as _};
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
-use bevy::ecs::lifecycle::{Add, Remove};
+use bevy::ecs::lifecycle::Add;
 use bevy::ecs::observer::On;
 use bevy::ecs::query::{Added, Has, With, Without};
 use bevy::ecs::resource::Resource;
@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use tracing::{Level, debug, instrument, trace, warn};
 
-use super::{FocusedMarker, SystemTheme};
+use super::FocusedMarker;
 use crate::config::Config;
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::{ActiveDisplay, GlobalState, LayoutParticipants, WindowCtx, Windows};
@@ -649,9 +649,7 @@ impl Plugin for FocusEventsPlugin {
             )
                 .chain(),
         );
-        app.add_observer(dim_remove_window_trigger)
-            .add_observer(dim_window_trigger)
-            .add_observer(maintain_focus_singleton)
+        app.add_observer(maintain_focus_singleton)
             .add_observer(stray_focus_observer)
             .add_observer(focus_window_trigger)
             .add_observer(raise_window_trigger);
@@ -885,57 +883,6 @@ fn mouse_follows_focus(
             debug!("centering on {} {origin}", window.id());
             window_manager.warp_mouse(origin);
         }
-    }
-}
-
-fn dim_window_trigger(
-    trigger: On<Add, FocusedMarker>,
-    windows: Windows,
-    window_manager: Res<WindowManager>,
-    config: Res<Config>,
-    theme: Option<Res<SystemTheme>>,
-) {
-    let Some(window) = windows.get(trigger.event().entity) else {
-        return;
-    };
-
-    let dark = theme.is_some_and(|theme| theme.is_dark);
-    if config.window_dim_ratio(dark).is_some() {
-        window_manager.dim_windows(&[window.id()], 0.0);
-    }
-}
-
-fn dim_remove_window_trigger(
-    trigger: On<Remove, FocusedMarker>,
-    windows: Windows,
-    active_display: ActiveDisplay,
-    window_manager: Res<WindowManager>,
-    config: Res<Config>,
-    theme: Option<Res<SystemTheme>>,
-) {
-    let Some((window, _, state)) = windows.get_tracked(trigger.event().entity) else {
-        return;
-    };
-    if !state.is_visible() {
-        return;
-    }
-
-    let active_strip = active_display.active_strip();
-    let same_space = if state.is_floating() {
-        window_manager
-            .windows_in_workspace(active_strip.id())
-            .is_ok_and(|ids| ids.contains(&window.id()))
-    } else {
-        active_strip.contains(trigger.event().entity)
-    };
-    if !same_space {
-        // Do not dim the window losing focus on another display or Space.
-        return;
-    }
-
-    let dark = theme.is_some_and(|theme| theme.is_dark);
-    if let Some(dim_ratio) = config.window_dim_ratio(dark) {
-        window_manager.dim_windows(&[window.id()], dim_ratio);
     }
 }
 

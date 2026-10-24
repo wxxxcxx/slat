@@ -238,50 +238,6 @@ mod tests {
     }
 
     #[test]
-    fn bar_and_window_border_agree_on_shared_hex_colors() {
-        use crate::config::{Config, MainOptions};
-
-        for color in ["#89b4fa", "89b4fa", "  #FF8000  ", "#89b4faff", "#89b4fa80"] {
-            let config: Config = (
-                MainOptions {
-                    border_color: Some(color.to_string()),
-                    ..Default::default()
-                },
-                vec![],
-            )
-                .into();
-            let border = config.border_color();
-            let bar = BarPreferences::rgba(color, [0.0; 4]);
-            assert!(
-                (bar[0] - border.r).abs() < f64::EPSILON
-                    && (bar[1] - border.g).abs() < f64::EPSILON
-                    && (bar[2] - border.b).abs() < f64::EPSILON,
-                "{color:?}: bar {bar:?} disagrees with border {border:?}"
-            );
-        }
-
-        // Invalid input: each call site keeps its own contract. The Bar uses
-        // its fallback; the window border falls back to white.
-        let fallback = [0.25; 4];
-        let bar = BarPreferences::rgba("broken", fallback);
-        assert!(
-            bar.iter()
-                .zip(fallback.iter())
-                .all(|(actual, expected)| (actual - expected).abs() < f64::EPSILON),
-            "the Bar must keep its fallback for invalid input"
-        );
-        let config: Config = (
-            MainOptions {
-                border_color: Some("broken".to_string()),
-                ..Default::default()
-            },
-            vec![],
-        )
-            .into();
-        assert_eq!(config.border_color(), Color::WHITE);
-    }
-
-    #[test]
     fn workspace_labels_are_one_based_numeric_identifiers() {
         assert_eq!(BarPreferences::workspace_label(0), "1");
         assert_eq!(BarPreferences::workspace_label(9), "10");

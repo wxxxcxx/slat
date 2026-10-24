@@ -58,7 +58,7 @@ use crate::manager::{
     Application, Display, Origin, ProcessApi, Size, Window, WindowManager, WindowManagerApi,
     WindowManagerOS,
 };
-use crate::overlay::{FlashMessageManager, OverlayManager};
+use crate::overlay::FlashMessageManager;
 use crate::platform::{Modifiers, Pid, PlatformCallbacks, WinID, WorkspaceId};
 
 pub(crate) mod alignment;
@@ -100,49 +100,6 @@ pub use window_frame::{
 // menubar/passthrough side effects after a successful Lua reload.
 #[cfg(feature = "lua")]
 pub(crate) use triggers::apply_config_side_effects;
-
-#[allow(clippy::too_many_arguments)]
-fn overlay_dirty(
-    strip_changed: Query<(), (With<ActiveWorkspaceMarker>, Changed<LayoutStrip>)>,
-    focus_gained: Query<(), Added<FocusedMarker>>,
-    workspace_changed: Query<(), Added<ActiveWorkspaceMarker>>,
-    native_space_changed: ChangedNativeSpaces,
-    focused_moved: Query<(), (With<FocusedMarker>, Changed<Position>)>,
-    focused_resized: Query<(), (With<FocusedMarker>, Changed<Bounds>)>,
-    // The selected Space's decoration follows the focused window's confirmed
-    // frame, which can change while the marker and its layout do not.
-    observed_moved: Query<(), Changed<ObservedWindowFrame>>,
-    // A retained border is decided, not observed: withdrawing the observation
-    // removes an `ObservedWindowFrame` and adding it back reports `Changed`, but
-    // the *end* of a hold changes neither. Without this term a bounded border
-    // would keep being drawn until some unrelated change happened to arrive.
-    hold_decided: Query<(), Changed<reconcile::WindowUnavailable>>,
-    config: Option<Res<Config>>,
-    focus: Option<Res<focus::FocusCoordinator>>,
-    mission_control: Option<Res<MissionControlActive>>,
-    mut focus_lost: RemovedComponents<FocusedMarker>,
-    mut workspace_lost: RemovedComponents<ActiveWorkspaceMarker>,
-    mut observed_lost: RemovedComponents<ObservedWindowFrame>,
-    mut native_space_removed: RemovedComponents<native_space::NativeSpace>,
-    mut window_removed: RemovedComponents<Window>,
-) -> bool {
-    !strip_changed.is_empty()
-        || !focus_gained.is_empty()
-        || !workspace_changed.is_empty()
-        || !native_space_changed.is_empty()
-        || !focused_moved.is_empty()
-        || !focused_resized.is_empty()
-        || !observed_moved.is_empty()
-        || !hold_decided.is_empty()
-        || config.is_some_and(|config| config.is_changed())
-        || focus.is_some_and(|focus| focus.is_changed())
-        || mission_control.is_some_and(|state| state.is_changed())
-        || focus_lost.read().next().is_some()
-        || workspace_lost.read().next().is_some()
-        || observed_lost.read().next().is_some()
-        || native_space_removed.read().next().is_some()
-        || window_removed.read().next().is_some()
-}
 
 type BarGained = Or<(
     Added<native_space::VisibleNativeSpaceMarker>,
@@ -300,7 +257,6 @@ pub fn register_systems(app: &mut bevy::app::App) {
                 window_geometry::settle_external_window_geometry.run_if(not_swiping),
             )
                 .chain(),
-            systems::cleanup_on_exit,
             reconcile::reconcile_windows
                 .after(window_geometry::settle_external_window_geometry)
                 // Audit the confirmed focus, not an older application between
@@ -341,14 +297,7 @@ pub fn register_systems(app: &mut bevy::app::App) {
                 .before(systems::commit_window_frame)
                 .run_if(not(resource_exists::<Initializing>))
                 .run_if(not(resource_exists::<exit_restore::ExitInProgress>)),
-            (
-                systems::update_overlays
-                    .after(systems::commit_window_frame)
-                    .run_if(overlay_dirty.or_eager(on_timer(Duration::from_secs(1)))),
-                systems::animate_decoration_overlay,
-                systems::update_flash_messages,
-            )
-                .chain(),
+            systems::update_flash_messages,
             (
                 attention::emit_attention_transitions,
                 crate::bar::update_bar.run_if(bar_dirty),
@@ -380,7 +329,6 @@ pub fn register_triggers(app: &mut bevy::app::App) {
                 .before(triggers::window_focused_trigger),
             triggers::window_destroyed_trigger,
             triggers::invalidate_window_title,
-            triggers::theme_change_trigger,
             triggers::window_resize_verifier,
         ),
     );
@@ -532,7 +480,7 @@ pub struct StripOffset(pub Origin);
 ///
 /// During animation or when an application constrains a write this may differ
 /// from both the desired and presented projections. Consumers that must follow
-/// the real surface, such as the focus border, use this projection instead of
+/// the real surface, such as hit testing, use this projection instead of
 /// optimistic layout state or `WindowOS`'s write-through cache.
 #[derive(Component, Clone, Copy, Debug, Deref, DerefMut, PartialEq, Eq)]
 pub struct ObservedWindowFrame(pub bevy::math::IRect);
@@ -701,11 +649,6 @@ impl VerifyWindowPosition {
 
 #[derive(Deref, DerefMut, Resource)]
 pub struct LowPowerMode(pub bool);
-
-#[derive(Resource)]
-pub struct SystemTheme {
-    pub is_dark: bool,
-}
 
 /// Resource to control whether window reshuffling should be skipped.
 #[derive(Resource)]
@@ -946,9 +889,6 @@ pub fn setup_bevy_app(
         .insert_resource(Time::<Virtual>::from_max_delta(Duration::from_secs(10)))
         .insert_resource(WindowManager(window_manager))
         .insert_resource(SkipReshuffle(false))
-        .insert_resource(SystemTheme {
-            is_dark: crate::util::is_dark_mode(),
-        })
         .insert_resource(MissionControlActive(false))
         .insert_resource(FocusFollowsMouse(None))
         .insert_resource(Initializing)
@@ -975,12 +915,10 @@ pub fn setup_bevy_app(
     let mut platform_callbacks = PlatformCallbacks::new(sender);
     platform_callbacks.setup_handlers()?;
     let mtm = platform_callbacks.main_thread_marker;
-    let overlay_manager = OverlayManager::new(mtm);
     let flash_message_manager = FlashMessageManager::new(mtm);
     let bar_manager = BarManager::new(mtm, bar_events);
     app.insert_non_send(platform_callbacks)
         .insert_non_send(WindowDiscovery::new(mtm))
-        .insert_non_send(overlay_manager)
         .insert_non_send(flash_message_manager)
         .insert_non_send(bar_manager)
         .insert_non_send(receiver);
@@ -1114,10 +1052,6 @@ impl WindowProperties {
             .unwrap_or(false)
     }
 
-    pub fn border_radius(&self) -> Option<f64> {
-        self.params.iter().find_map(|p| p.border_radius)
-    }
-
     pub fn grid_ratios(&self) -> Option<(f64, f64, f64, f64)> {
         self.params.iter().find_map(WindowParams::grid_ratios)
     }
@@ -1154,61 +1088,6 @@ mod main_thread_tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
-
-    #[test]
-    fn overlay_refreshes_moving_navigation_target_while_focus_is_unresolved() {
-        use bevy::ecs::change_detection::DetectChangesMut as _;
-        use bevy::ecs::system::{Local, ResMut};
-        use bevy::math::IRect;
-
-        #[derive(Resource, Default)]
-        struct ProjectedFrame {
-            frame: Option<IRect>,
-            updates: usize,
-        }
-
-        let mut app = BevyApp::new();
-        app.init_resource::<ProjectedFrame>();
-        // Finder's observed readbacks from the VS Code -> Finder trace.
-        let frames = [1070, 1034, 1020].map(|x| IRect::new(x, 34, x + 896, 990));
-        let window = app
-            .world_mut()
-            .spawn((ObservedWindowFrame(frames[0]), FocusedMarker))
-            .id();
-        app.add_systems(
-            PostUpdate,
-            (
-                move |mut windows: Query<&mut ObservedWindowFrame>, mut tick: Local<usize>| {
-                    windows
-                        .get_mut(window)
-                        .unwrap()
-                        .set_if_neq(ObservedWindowFrame(frames[(*tick).min(2)]));
-                    *tick += 1;
-                },
-                (move |windows: Query<&ObservedWindowFrame>,
-                       mut projected: ResMut<ProjectedFrame>| {
-                    projected.frame = Some(windows.get(window).unwrap().0);
-                    projected.updates += 1;
-                })
-                .run_if(overlay_dirty),
-            )
-                .chain(),
-        );
-        app.update();
-        app.world_mut().entity_mut(window).remove::<FocusedMarker>();
-        // Drain the removal invalidation. Subsequent readbacks must still
-        // reach the overlay without a new focus event or the one-second audit.
-        app.update();
-        app.update();
-        assert_eq!(
-            app.world().resource::<ProjectedFrame>().frame,
-            Some(frames[2]),
-            "overlay kept an intermediate Finder frame after the final readback"
-        );
-        let updates = app.world().resource::<ProjectedFrame>().updates;
-        app.update();
-        assert_eq!(app.world().resource::<ProjectedFrame>().updates, updates);
-    }
 
     #[test]
     fn timeouts_preserve_duration_boundaries_without_float_round_trips() {

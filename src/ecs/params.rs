@@ -20,7 +20,6 @@ use crate::{
         reconcile::WindowUnavailable,
     },
     manager::{Display, Origin, Size, Window},
-    overlay::OverlayManager,
     platform::{WinID, WindowIncarnation},
 };
 
@@ -132,7 +131,6 @@ pub struct FrameActivity<'w, 's> {
     window_motion: Query<'w, 's, (), With<WindowFrameMotion>>,
     scrolling: Query<'w, 's, (), With<Scrolling>>,
     flash_messages: Query<'w, 's, (), With<FlashMessage>>,
-    overlay_manager: Option<NonSend<'w, OverlayManager>>,
     bar_manager: Option<NonSend<'w, crate::bar::BarManager>>,
 }
 
@@ -146,10 +144,6 @@ impl FrameActivity<'_, '_> {
             || !self.window_motion.is_empty()
             || !self.scrolling.is_empty()
             || !self.flash_messages.is_empty()
-            || self
-                .overlay_manager
-                .as_ref()
-                .is_some_and(|manager| manager.decorations_are_animating())
             || self
                 .bar_manager
                 .as_ref()
@@ -408,13 +402,6 @@ impl Windows<'_, '_> {
 
     pub fn is_available(&self, entity: Entity) -> bool {
         self.available.contains(entity)
-    }
-
-    /// Whether a detached tiled slot is parked. Suspended windows leave the
-    /// availability projection, so presentation checks this separately when it
-    /// evaluates a held window's own visibility.
-    pub(crate) fn is_parked(&self, entity: Entity) -> bool {
-        self.parked.contains(entity)
     }
 
     pub fn find_parent_matching(

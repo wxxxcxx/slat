@@ -203,12 +203,8 @@ Requests do not prove native z-order and never substitute for focus confirmation
 A temporarily inaccessible identity may keep its layout structure for recovery without occupying a tile or Bar icon. Lifecycle reconciliation excludes that presentation slot when a complete AX inventory omits the identity and its uniquely known, visible user Space no longer presents it. Unknown queries, inactive Spaces, and native transitions do not establish that absence. Bar and tiling consume the same exclusion state; renewed AX availability restores the original slot.
 
 **Bounded Presentation Hold**:
-The single lifecycle decision that a window whose departure is unresolved is still a presentation subject. It reuses the existing 100 ms native intake window (`handover::ADMISSION_GRACE`), measured once from the first observed departure and never renewed: a later observation that finally sees the surface gone ends the hold rather than extending it, and the only extension is a paired Space handover bound to that same window's incarnation. Layout, Bar and overlay border all consume this one decision instead of classifying absence separately; native operations stay prohibited for the whole hold. A confirmed absence, a genuine close, or a native Space that is itself fullscreen still removes the projection as before.
+The single lifecycle decision that a window whose departure is unresolved is still a presentation subject. It reuses the existing 100 ms native intake window (`handover::ADMISSION_GRACE`), measured once from the first observed departure and never renewed: a later observation that finally sees the surface gone ends the hold rather than extending it, and the only extension is a paired Space handover bound to that same window's incarnation. Layout and Bar consume this one decision instead of classifying absence separately; native operations stay prohibited for the whole hold. A confirmed absence, a genuine close, or a native Space that is itself fullscreen still removes the projection as before.
 _Avoid_: pending window, grace period, debounce
-
-**Retained Presentation Frame**:
-The last window geometry that was actually confirmed by macOS, kept only so an unresolved departure can still be decorated. It is never republished as an Observed Window Frame, never invented, and is discarded as soon as the window resumes or is confirmed gone. A hold backed only by a still-reported native surface keeps its slot and Bar icon, but its border is bounded like every other hold: a live handle explains a retained icon, not an indefinitely drawn border.
-_Avoid_: cached frame, stale frame, last known frame
 
 **Desired Window Frame**:
 The final window geometry implied by the current Layout State — or, for a floating window, by its retained geometry intent — replaced by an observation only when a policy adopts one. It is unaffected by animation progress or an unsuccessful macOS write. A command that queues geometry writes only its input state; the queued frame is not a Desired Window Frame until the derivation publishes it, so reading this value never returns a frame the window has merely been asked to move to.
@@ -219,7 +215,7 @@ The window geometry Spool is currently asking macOS to display. It converges tow
 _Avoid_: Current frame, actual frame
 
 **Observed Window Frame**:
-The latest window geometry successfully read back from macOS. It is the physical projection used by borders, queries, and drift detection.
+The latest window geometry successfully read back from macOS. It is the physical projection used by hit testing, queries, and drift detection.
 _Avoid_: Cached frame, expected frame
 
 **Window Frame Reconciliation**:
@@ -387,13 +383,10 @@ _Avoid_: Screen attribution, geometric display
 
 ## Colour
 
-A window decoration's colour as four channels — red, green, blue and alpha —
-each normalized to [0, 1]. `util::Color` is the one representation: the border
-and dim parameters, the inactive-dim settings and the Bar's preferences all
-speak it, and a configured hex string becomes one through `Color::parse_hex`.
-The parse reports failure rather than guessing, so which fallback applies is the
-caller's statement: malformed hex is white on the border path and black for
-inactive dim. An eight-digit hex carries an alpha that the border path does not
-read, because a window border has no transparency.
+A colour as four channels — red, green, blue and alpha — each normalized to
+[0, 1]. `util::Color` is the shared representation for configured colours such
+as the Bar's preferences, and `Color::parse_hex` parses the configuration hex
+strings. The parse reports failure rather than guessing; each caller owns its
+fallback.
 
 _Avoid_: colour tuple, RGB triple, (f64, f64, f64)

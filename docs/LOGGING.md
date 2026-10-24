@@ -47,33 +47,14 @@ Limitations:
 
 ## Diagnostic workflow
 
-### Focus border tracing
+### Focus activation tracing
 
 For a targeted capture, start the daemon with
 `RUST_LOG=info,spool::focus_diagnostics=debug`. This must be applied to the
-daemon process, not to `spool service logs`. The category records focus generations,
-window/entity IDs, changed frame readbacks, overlay targets and rendered
-presentations. It does not include window titles or document contents.
-Per-frame records can be verbose; enable this category only during diagnosis.
-
-For focus-animation stalls, compare consecutive `overlay_draw` timestamps while
-`animating: true`, not idle redraw intervals. `focused_window_query` reports
-`query_us`; `tiled_stacking_completed` reports the entire raise batch's `raise_us`.
-Both `frame_commit` and `frame_commit_failed` report `write_us`, so a failed AX
-request is not omitted from timing analysis. These stages do not cover all main
-thread work or WindowServer composition, and verbose terminal output may affect
-timing. Decorations use a per-transition monotonic clock, independent of the ECS
-frame delta; a newly selected target does not inherit time before its creation.
-
-```sh
-spool service logs --tail 2000 | rg 'spool::focus_diagnostics'
-```
-
-Compare `frame_commit` readback with the subsequent `overlay_draw` target,
-allowing for configured window padding and CG/AppKit coordinate conversion.
-The animated `presented` rectangle may lag intentionally; the target must not
-remain on an older readback. Include periods with no `FocusedMarker`: overlays
-can still use the requested or last navigation window while AX focus resolves.
+daemon process, not to `spool service logs`. The category records focus
+generations, window/entity IDs, changed frame readbacks, and activation
+outcomes. It does not include window titles or document contents. Per-frame
+records can be verbose; enable this category only during diagnosis.
 
 ### Cross-display focus
 
@@ -121,9 +102,7 @@ it is in the default selection too). A live wait shows `activation` present with
 
 `blocked_since_ms` is a diagnosis stamp only — it is when the current wait
 began, and nothing expires on it. `attempted` is the part worth checking: a wait
-must not have spent the request's one attempt. The same snapshot is printed in
-the `overlay_targets` record on `spool::focus_diagnostics` when the daemon runs
-with that filter, which is how a wait can be watched frame by frame.
+must not have spent the request's one attempt.
 
 The `spool::focus_diagnostics` filter already in the command enables the record
 above; the announcement itself is on `spool::ecs::workspace`, which that filter

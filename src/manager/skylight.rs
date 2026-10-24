@@ -1,4 +1,4 @@
-use std::{ffi::c_void, os::raw::c_float, ptr::NonNull};
+use std::{ffi::c_void, ptr::NonNull};
 
 use accessibility_sys::AXUIElementRef;
 use objc2_core_foundation::{
@@ -43,13 +43,6 @@ unsafe extern "C" {
     /// # Original signature
     /// extern int SLSMainConnectionID(void);
     pub fn SLSMainConnectionID() -> ConnID;
-
-    /// Moves windows owned by the caller to one managed Space.
-    ///
-    /// Spool uses this only for its own transparent overlay windows. Moving
-    /// foreign application windows still goes through the capability-gated
-    /// native Space command path.
-    pub fn SLSMoveWindowsToManagedSpace(cid: ConnID, windows: *const CFArray, space_id: u64);
 
     /// Requests per-window `WindowServer` notifications for the supplied IDs.
     /// On macOS 15 and newer this enables the `WindowClosed` notification.
@@ -570,12 +563,4 @@ unsafe extern "C" {
     /// # Original signature
     /// extern `AXUIElementRef` _AXUIElementCreateWithRemoteToken(CFDataRef data);
     pub fn _AXUIElementCreateWithRemoteToken(data: &CFMutableData) -> AXUIElementRef;
-
-    // The SLS version of the brightness function
-    pub fn SLSSetWindowListBrightness(
-        cid: ConnID,
-        window_list: *const WinID,
-        brightness_levels: *const c_float,
-        count: isize,
-    ) -> CGError;
 }

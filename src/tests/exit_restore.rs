@@ -2,17 +2,9 @@ use bevy::prelude::*;
 
 use crate::ecs::native_space::{NativeSpace, SpaceKind};
 use crate::ecs::{ActiveDisplayMarker, SpawnWindowTrigger};
-use crate::manager::{Display, Window, WindowManager};
+use crate::manager::{Display, Window};
 
 use super::*;
-
-fn allow_exit_cleanup(harness: &mut TestHarness) {
-    let mut window_manager = harness.mock_state.create_window_manager();
-    window_manager.expect_dim_windows().return_const(());
-    harness
-        .world()
-        .insert_resource(WindowManager(Box::new(window_manager)));
-}
 
 fn refresh_window_frame(harness: &mut TestHarness, window_id: i32) {
     let entity = find_window_entity(window_id, harness.world());
@@ -32,7 +24,6 @@ fn set_current_frame(harness: &mut TestHarness, window_id: i32, frame: IRect) {
 }
 
 fn exit_spool(harness: &mut TestHarness) {
-    allow_exit_cleanup(harness);
     harness.world().write_message(AppExit::Success);
     harness.app.update();
 }

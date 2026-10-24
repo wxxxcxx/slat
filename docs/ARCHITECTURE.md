@@ -97,7 +97,7 @@ Bevy is typically used for games, so Spool implements a custom bridge to interac
    If macOS leaves a requested size constrained, Spool still places the window
    at the final desired origin before suspending that animation. The observed
    size remains authoritative, so the frame stays diagnosably unrealized.
-5. **Observe:** synchronous AX readback and external notifications update `ObservedWindowFrame`. Borders and public queries use this confirmed projection.
+5. **Observe:** synchronous AX readback and external notifications update `ObservedWindowFrame`. Public queries and hit testing use this confirmed projection.
 6. **Reconcile:** `reconcile::reconcile_windows` periodically compares desired and observed frames, retries boundedly, and also repairs missed lifecycle notifications from complete AX and WindowServer inventories.
 
 The flow is intentionally one-way. An ordinary macOS readback never mutates tiled Layout State. User- or application-driven geometry is first collected as a `Geometry Gesture`; only the settled final frame becomes a single Layout State action. A floating window is the exception in policy and in ownership: it has no tiling neighbours to disturb, a settled observation is adopted immediately, and Spool retains no frame for it at all (see below) — the platform owns where it ends up.
@@ -308,28 +308,19 @@ objects stay on their owning threads.
 | `src/client_script.rs` | Isolated, on-demand Lua client execution; injects the socket-backed `spool` module without entering the daemon runtime. |
 | `src/reader.rs` | The daemon adapter: turns authenticated local IPC requests into events. |
 | `crates/local_ipc` | The deep IPC module: singleton lock, Unix socket lifecycle, peer authentication, bounded framing, deadlines, replies, and subscriptions. |
-| `src/overlay.rs` | Logic for drawing active window borders and inactive window dimming. |
+| `src/overlay.rs` | Native AppKit surfaces for transient on-screen Flash messages. |
 | `src/bar/` | The native AppKit Bar: one content-sized pill per display floating over the menu bar, drawn on a menu-material blur backdrop. `runtime.rs` owns the pure Bar decisions (per-display interaction state and the update/animate/collapse coordination) behind the `BarSurface` port; `appkit.rs` is the production `AppKitSurface` adapter for panels, gestures and drawing; `layout.rs` owns the Space strip and its per-Space slots, and `placement.rs` the pill rect, the notch and the sliver's geometry. |
 | `src/bar/preferences.rs` | Bar preferences parsed from `spool.setup{ bar = … }`; the band's height is resolved from the display's authoritative menu-bar band, never from configuration. |
 
 ### Bar presentation
 
-Only the **selected** (active) Space presents. The Bar's window icons and the
-Space's window decoration both follow that Space's live focus state —
-`FocusCoordinator::snapshot`, taking the activation still in flight for the Space
-and otherwise the confirmed focus — so a background Space shows neither a border
-nor an icon-selected state. The Bar gates this on the Space's own active flag;
-the decoration is handed only the active Space's surface. No remembered per-Space
+Only the **selected** (active) Space presents. The Bar's window icons follow
+that Space's live focus state — `FocusCoordinator::snapshot`, taking the
+activation still in flight for the Space and otherwise the confirmed focus — so
+a background Space shows no icon-selected state. No remembered per-Space
 selection survives; the retained history feeds only Space-activation restore and
 toggle-back history. See the
 [Space focus presentation specification](wayfinding/declarative-state/issues/22-space-focus-presentation.md).
-
-A Space's *decoration* is further conditioned on a window holding confirmed focus
-(`Windows::focused()`). With nothing focused, the selected Space's border and dim
-cutout withdraw and its decoration renders as a whole-screen dim with no border;
-the one exception is a window inside its bounded departure hold, whose absence is
-unresolved rather than a confirmed "nothing focused". The Bar's icon highlight is
-not conditioned this way.
 
 The Bar is not an `NSStatusItem`: macOS reserves no horizontal space for it, so
 it takes the menu bar's own rect instead — full display width, the menu bar's
@@ -405,21 +396,18 @@ retained identity still occupies a tile and icon.
 A window whose departure is unresolved is a single lifecycle decision, not one
 per consumer. `reconcile::resolve_presentation_holds` reuses the native intake's
 100 ms window (`handover::ADMISSION_GRACE`), measured once from the first
-observed departure and never renewed, and publishes both answers the consumers
-need: whether the identity still occupies a projection slot, and whether its
-last confirmed border may still be drawn. The Bar, the tiling projection and the
-overlay border read that decision instead of classifying absence on their own.
-Only a paired Space handover — bound to that window's own incarnation — extends
-the hold; a pending intake of a successor's ID deliberately does not. Native
-operations stay prohibited for the whole hold, and a confirmed close, an expiry
-or a fullscreen native Space still removes the projection as before.
+observed departure and never renewed, and publishes whether the identity still
+occupies a projection slot. The Bar and the tiling projection read that decision
+instead of classifying absence on their own. Only a paired Space handover —
+bound to that window's own incarnation — extends the hold; a pending intake of a
+successor's ID deliberately does not. Native operations stay prohibited for the
+whole hold, and a confirmed close, an expiry or a fullscreen native Space still
+removes the projection as before.
 
 Presentation identity is deliberately separate from the native handle. The Bar
-and the border key on the full tracked entity, so a handover that only replaces
-a native target cannot read as a new window: the icon and the border stay where
-they are and the carried native metadata follows the current handle. Overlay
-ordering targets the overlay's own surface and is therefore keyed on that stable
-identity too, never on the decorated window's handle.
+keys on the full tracked entity, so a handover that only replaces a native target
+cannot read as a new window: the icon stays where it is and the carried native
+metadata follows the current handle.
 
 `WorkspaceSet.active` is per-display native visibility, not the global
 `ActiveWorkspaceMarker`. `DisplaySet.active` identifies the globally active
@@ -760,7 +748,7 @@ the shared visible-Space predicate also gates follow completion.
 - **Split ownership:** ECS is the source of truth for tiling inside a Space. macOS is the source of truth for Space topology, visibility, and window membership; private operations must be reconciled from OS state before ECS converges.
 - **Single-direction geometry:** Layout State writes Desired; animation writes Presented; the macOS bridge writes Observed. No projection writes backward into an earlier layer.
 - **Single normal commit input:** Normal window geometry writes consume only `PresentedWindowFrame`. Fullscreen transitions, Space reassignment, and graceful exit explicitly suspend or supersede this writer.
-- **Confirmed surfaces:** Borders, hit-testing heuristics, tab detection, and public frame queries use observed geometry when it exists.
+- **Confirmed surfaces:** Hit-testing heuristics, tab detection, and public frame queries use observed geometry when it exists.
 - **Gesture coalescing:** Intermediate external move/resize notifications update observation only. Tiled Layout State changes once after the gesture quiet period, so neighbouring windows reflow once.
 - **Pure Layout:** Layout math (in `layout.rs`) should remain as pure as possible, operating on coordinates and ratios rather than directly calling OS APIs.
 - **Reactive Power Saving:** Systems should use Bevy's reactive scheduling to avoid CPU usage when no windows are moving or events are occurring.
@@ -793,7 +781,7 @@ graph TD
     F -->|Animate or snap| G[PresentedWindowFrame]
     G -->|commit_window_frame| A
     A -->|AX readback| O[ObservedWindowFrame]
-    O -->|Border / query / drift comparison| Q[Consumers]
+    O -->|Query / hit testing / drift comparison| Q[Consumers]
     O -. settled external geometry .-> E
     H[CommandReader] -->|Unix Socket| C
 ```
@@ -878,7 +866,7 @@ Two reads stay deliberately outside that rule:
   same reason: the column is addressed by the command target, but the member
   revealed is the confirmed one.
 - **Per-Space presentation (requested-or-confirmed *in the Space*).** The Bar's
-  per-Space highlight and the Space overlay resolve a Space's live focus as
+  per-Space highlight resolves a Space's live focus as
   `requested_in_space(space) ∨ confirmed_entity()`. That is the Space's own
   presentation, scoped to that Space — not a command target, and not the global
   requested-first read.
@@ -892,7 +880,6 @@ question is what macOS has confirmed, not what the user asked for:
 | Column representative / selected Tab | `Windows::focused()` | an unconfirmed request must not advance the selection |
 | `reveal_focused_window` (scroll into view) | `Windows::focused()` | presentation follows what is on screen, not an in-flight request |
 | Bar per-Space highlight | `requested_in_space ∨ confirmed` | the Space's live focus, scoped per Space |
-| Space overlay / decoration target | `requested_in_space ∨ confirmed` | the displayed Space's live focus and the surface it draws |
 | Stacking reorder gate | `requested_in_space`, then `Windows::focused()` | z-order is held while the Space has an awaited request; the raise follows confirmed focus |
 | `transfer.rs` membership gate | `confirmed_entity()` | "is the focus inside the group being transferred?", not a representative read |
 | `project_confirmed_focus` | coordinator confirmed | it writes the marker from the truth the coordinator holds |
@@ -900,13 +887,3 @@ question is what macOS has confirmed, not what the user asked for:
 `reconcile.rs`'s frontmost-focus audit also reads requested-first
 (`requested_entity().or_else(confirmed_entity())`), but it is a reconciliation
 heuristic over native state, not a command target, and it is unchanged.
-
-### Decoration Space binding
-
-Each Space decoration stays transparent while it is ordered and bound. Forward
-native membership must confirm only its intended Space before alpha is restored;
-a void move submission is not success. Existing surfaces are audited at one-second
-intervals and revalidated after reordering. Unknown or mismatched membership hides
-the surface and limits rebinding to once per second. See the
-[Space overlay binding investigation](reviews/space-overlay-binding-2026-09-13.md)
-for the observed two-overlays-in-one-Space failure and native validation limits.

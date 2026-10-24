@@ -33,7 +33,6 @@ use tracing::{Level, debug, instrument, trace, warn};
 use crate::config::Config;
 use crate::errors::{Error, Result};
 use crate::events::{Event, EventSender};
-use crate::manager::skylight::SLSSetWindowListBrightness;
 use crate::platform::{ConnID, Pid, ProcessSerialNumber, WinID, WorkspaceId};
 #[cfg(feature = "lua")]
 use crate::util::symlink_target;
@@ -49,10 +48,10 @@ use skylight::{
     SLSCopyActiveMenuBarDisplayIdentifier, SLSCopyAssociatedWindows, SLSCopyManagedDisplaySpaces,
     SLSCopyWindowsWithOptionsAndTags, SLSFindWindowAndOwner, SLSGetConnectionIDForPSN,
     SLSGetCurrentCursorLocation, SLSGetDisplayMenubarHeight, SLSGetSpaceManagementMode,
-    SLSMainConnectionID, SLSManagedDisplayGetCurrentSpace, SLSMoveWindowsToManagedSpace,
-    SLSRequestNotificationsForWindows, SLSSpaceGetType, SLSWindowIteratorAdvance,
-    SLSWindowIteratorGetAttributes, SLSWindowIteratorGetParentID, SLSWindowIteratorGetTags,
-    SLSWindowIteratorGetWindowID, SLSWindowQueryResultCopyWindows, SLSWindowQueryWindows,
+    SLSMainConnectionID, SLSManagedDisplayGetCurrentSpace, SLSRequestNotificationsForWindows,
+    SLSSpaceGetType, SLSWindowIteratorAdvance, SLSWindowIteratorGetAttributes,
+    SLSWindowIteratorGetParentID, SLSWindowIteratorGetTags, SLSWindowIteratorGetWindowID,
+    SLSWindowQueryResultCopyWindows, SLSWindowQueryWindows,
 };
 pub use windows::{Window, WindowApi, WindowOS, ax_window_id};
 
@@ -74,25 +73,6 @@ mod windows;
 
 pub type Origin = IVec2;
 pub type Size = IVec2;
-
-/// Assigns one Spool-owned `AppKit` window to exactly one native Space.
-///
-/// This private `SkyLight` operation is permitted for windows owned by the
-/// calling process and does not require Dock injection or disabling SIP.
-pub(crate) fn move_owned_window_to_space(window_id: WinID, space_id: WorkspaceId) -> Result<()> {
-    let windows = create_array(&[window_id], CFNumberType::SInt32Type)?;
-    unsafe {
-        SLSMoveWindowsToManagedSpace(SLSMainConnectionID(), &raw const *windows, space_id);
-    }
-    Ok(())
-}
-
-/// Exact forward membership; a void move call is never completion evidence.
-pub(crate) fn owned_window_is_in_space(window_id: WinID, space_id: WorkspaceId) -> Result<bool> {
-    let id = u64::try_from(window_id)?;
-    let spaces = inspection::window_spaces(id).map_err(Error::Generic)?;
-    Ok(!spaces.is_empty() && spaces.iter().all(|space| *space == space_id))
-}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[allow(
@@ -445,17 +425,6 @@ pub trait WindowManagerApi: Send + Sync {
     /// Returns the current cursor position in absolute CG coordinates,
     /// or `None` if the position cannot be determined.
     fn cursor_position(&self) -> Option<CGPoint>;
-
-    /// Sets a brightness level per window: `0.0` normal, `1.0` bright,
-    /// `-1.0` dark.
-    ///
-    /// # Contract
-    ///
-    /// Best effort with no error channel. A request that the platform rejects,
-    /// or one whose length cannot be represented for the platform call, is
-    /// dropped with at most a debug log; callers cannot tell a dimmed window
-    /// from an ignored request.
-    fn dim_windows(&self, windows: &[WinID], level: f32);
 
     /// Returns every `WindowServer` window in the current GUI session with
     /// its owning process, including off-screen and minimized windows.
@@ -977,20 +946,6 @@ impl WindowManagerApi for WindowManagerOS {
         Ok(watcher)
     }
 
-    /// level: 0.0 = normal, 1.0 = bright, -1.0 = dark
-    fn dim_windows(&self, windows: &[WinID], level: f32) {
-        let Ok(count) = isize::try_from(windows.len()) else {
-            return;
-        };
-        let levels = vec![level; windows.len()];
-
-        _ = unsafe {
-            SLSSetWindowListBrightness(self.main_cid, windows.as_ptr(), levels.as_ptr(), count)
-        }
-        .to_result(function_name!())
-        .inspect_err(|err| debug!("{err}"));
-    }
-
     fn window_owners_in_session(&self) -> Option<HashMap<WinID, Pid>> {
         window_owners_matching(
             CGWindowListOption::OptionAll | CGWindowListOption::ExcludeDesktopElements,
@@ -1230,13 +1185,6 @@ fn window_iterator_for_connection(
     Ok(Some(unsafe {
         CFRetained::from_raw(SLSWindowQueryResultCopyWindows(query.deref().into()))
     }))
-}
-
-pub fn window_iterator_for_id(window_id: WinID) -> Option<CFRetained<CFType>> {
-    let cid = unsafe { SLSMainConnectionID() };
-    let windows = create_array(&[window_id], CFNumberType::SInt32Type).ok()?;
-    let query = unsafe { CFRetained::from_raw(SLSWindowQueryWindows(cid, &raw const *windows, 1)) };
-    Some(unsafe { CFRetained::from_raw(SLSWindowQueryResultCopyWindows(query.deref().into())) })
 }
 
 /// Determines if a window is valid based on its parent ID, attributes, and tags.

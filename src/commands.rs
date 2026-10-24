@@ -677,7 +677,7 @@ fn command_move_focus(
         // focus confirmation cannot leave the requested window off-screen.
         // `ensure_visible` is idempotent and only moves the strip by the
         // missing amount; the confirmed-focus path remains responsible for
-        // border/dim state and any configured auto-centering.
+        // any configured auto-centering.
         commands.ensure_visible(entity);
         return Ok(());
     }

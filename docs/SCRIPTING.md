@@ -70,7 +70,7 @@ spool.bind("alt+j", spool.action.window.focus_east)
 
 ## 2. Configuration from Lua (`spool.setup`)
 
-`spool.setup{...}` declares the whole configuration: `options`, `bar`, `padding`, `swipe`, `decorations`, and `windows`. Merge all sections into one call; a later call replaces the earlier table.
+`spool.setup{...}` declares the whole configuration: `options`, `bar`, `padding`, `swipe`, and `windows`. Merge all sections into one call; a later call replaces the earlier table.
 
 ```lua
 spool.setup {
@@ -82,9 +82,6 @@ spool.setup {
   bar = { show_workspace_labels = true, height = 0 },
   padding = { top = 10, bottom = 10, left = 8, right = 8 },
   swipe = { sensitivity = 0.4, scroll = { modifier = "alt" } },
-  decorations = {
-    active = { border = { enabled = true, color = "#89b4fa", width = 2.0 } },
-  },
   windows = {
     -- keys are just rule names; `title` is a required regex
     term = { title = "kitty", floating = true, bindings_passthrough = { "ctrl+alt+h" } },
@@ -115,7 +112,7 @@ height, and passthrough rules. Failed reloads preserve the last working runtime
 and configuration. Missing sections use defaults; no TOML fallback exists.
 
 **Notes:**
-- Float-valued options (`animation_speed`, border `width`/`opacity`, window `width`, …) should be written with a decimal point (`12.0`, not `12`).
+- Float-valued options (`animation_speed`, `swipe.sensitivity`, window `width`, …) should be written with a decimal point (`12.0`, not `12`).
 - A successful reload that removes a previous `spool.setup` call restores built-in defaults. Removing only `bar` restores default Bar styling.
 - With Nix modules, set `services.spool.config` to this `init.lua` (Lua source or a path). See [`docs/NIX.md`](NIX.md).
 

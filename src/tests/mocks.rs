@@ -51,7 +51,6 @@ pub(crate) struct MockWindowData {
     pub(crate) resizable: bool,
     pub(crate) movable: bool,
     pub(crate) capabilities_available: bool,
-    pub(crate) border_radius: Option<f64>,
     pub(crate) padding: WindowPadding,
     pub(crate) child_role: bool,
     pub(crate) default_floating: bool,
@@ -85,7 +84,6 @@ impl Default for MockWindowData {
             resizable: true,
             movable: true,
             capabilities_available: true,
-            border_radius: None,
             padding: WindowPadding::NONE,
             child_role: false,
             default_floating: false,
@@ -1434,15 +1432,6 @@ impl MockState {
         });
 
         let s = self.clone();
-        mw.expect_is_full_screen().returning(move || {
-            s.inner
-                .force_read()
-                .windows
-                .get(&id)
-                .is_some_and(|w| w.is_full_screen)
-        });
-
-        let s = self.clone();
         mw.expect_try_is_full_screen().returning(move || {
             let mut inner = s.inner.force_write();
             if let Some(remaining) = inner.full_screen_query_failures.get_mut(&id)
@@ -1456,15 +1445,6 @@ impl MockState {
                 .get(&id)
                 .map(|window| window.is_full_screen)
                 .ok_or(Error::InvalidWindow)
-        });
-
-        let s = self.clone();
-        mw.expect_border_radius().returning(move || {
-            s.inner
-                .force_read()
-                .windows
-                .get(&id)
-                .and_then(|w| w.border_radius)
         });
 
         // Fill in remaining defaults

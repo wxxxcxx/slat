@@ -119,12 +119,7 @@ fn an_unavailable_window_keeps_the_marker_but_is_not_a_focus_read() {
     harness
         .world()
         .entity_mut(focused)
-        .insert(WindowUnavailable::suspended(
-            None,
-            false,
-            None,
-            Duration::ZERO,
-        ));
+        .insert(WindowUnavailable::suspended(None, false, Duration::ZERO));
     assert!(
         harness.world().get::<FocusedMarker>(focused).is_some(),
         "the marker may sit on an unavailable window"

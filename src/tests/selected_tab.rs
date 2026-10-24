@@ -555,12 +555,7 @@ fn unavailable_focus_falls_back_to_memory_and_does_not_rewrite_the_store() {
     harness
         .world()
         .entity_mut(b)
-        .insert(WindowUnavailable::suspended(
-            None,
-            false,
-            None,
-            Duration::ZERO,
-        ));
+        .insert(WindowUnavailable::suspended(None, false, Duration::ZERO));
     harness.pump_frames(1);
 
     assert_eq!(
@@ -608,12 +603,7 @@ fn unavailable_focus_falls_back_to_memory_and_does_not_rewrite_the_store() {
     harness
         .world()
         .entity_mut(b)
-        .insert(WindowUnavailable::suspended(
-            None,
-            false,
-            None,
-            Duration::ZERO,
-        ));
+        .insert(WindowUnavailable::suspended(None, false, Duration::ZERO));
     harness.pump_frames(1);
     let answers = harness
         .world()
@@ -666,12 +656,7 @@ fn the_two_focus_readers_agree_in_every_state() {
     harness
         .world()
         .entity_mut(a)
-        .insert(WindowUnavailable::suspended(
-            None,
-            false,
-            None,
-            Duration::ZERO,
-        ));
+        .insert(WindowUnavailable::suspended(None, false, Duration::ZERO));
     let (windows, confirmed) = both_reads(&mut harness);
     assert_eq!(windows, None);
     assert_eq!(confirmed, None);

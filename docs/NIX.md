@@ -99,7 +99,7 @@ services.spool = {
 
 To make extra Lua modules available to `init.lua` (e.g. to call SketchyBar's
 Lua bridge directly from a `spool.on` handler, see
-[`docs/CONFIGURATION.md`](CONFIGURATION.md#8-lua-scripting)):
+[`docs/CONFIGURATION.md`](CONFIGURATION.md#6-lua-scripting)):
 
 ```nix
 services.spool.extraLuaPackages = luaPs: [ (luaPs.callPackage ./sbarlua.nix { }) ];

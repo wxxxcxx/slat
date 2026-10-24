@@ -122,27 +122,7 @@ When `fingers_count` is omitted or set below 3, Spool does not intercept native 
 
 ---
 
-## 4. Decorations (`decorations`)
-
-Visual styling for workspaces, active and inactive windows.
-
-### `decorations.inactive.dim` (Native macOS Dimming)
-
-Spool supports native macOS window dimming. To use this mode, **only** set `opacity` (and optionally `opacity_night`). Do not set a `color`.
-
-| Option | Type | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `opacity` | Float (-1.0 to 1.0) | `0.0` | Dimming intensity. `-1.0` is fully black, `1.0` is fully white. |
-| `opacity_night` | Float (-1.0 to 1.0) | *opacity* | Dimming intensity used when macOS is in Dark Mode. |
-
-**Example:**
-```lua
-spool.setup { decorations = { inactive = { dim = { opacity = -0.15, opacity_night = -0.25 } } } }
-```
-
----
-
-## 5. Keybindings (`spool.bind`)
+## 4. Keybindings (`spool.bind`)
 
 Use `spool.bind(chord, spool.action.window.focus_west)` to map a chord to an action. The first argument can also be an array of chord strings.
 
@@ -192,7 +172,7 @@ A second invocation restores the windows
 parked by this action; columns, stacks and tab order remain in the layout.
 Floating windows, other Spaces, and windows already hidden or minimized are
 excluded. Windows opened afterward remain visible. Parked tiles are excluded
-from navigation and border/dim overlays. Closing or changing a parked window's
+from navigation and focus presentation. Closing or changing a parked window's
 layout ownership releases its parking state.
 
 The equivalent CLI action is `spool space layout toggle tiled-visibility`.
@@ -241,7 +221,7 @@ These commands do not require experimental native Space control.
 
 ---
 
-## 6. Window Rules (`windows`)
+## 5. Window Rules (`windows`)
 
 Define initial window behavior using optional AND-combined matchers. Rules sort
 by descending `priority`, then ascending name. Each field uses the first explicit
@@ -337,56 +317,11 @@ shows, so retained state and the screen agree. See
 
 ---
 
-## 7. Experimental Features
-
-> [!WARNING]
-> These features rely on undocumented macOS window-server APIs and have known issues. For example, overlay windows (like YouTube Picture-in-Picture) may be partially shaded, and layer ordering can behave unexpectedly. Both features are **disabled by default**. 
->
-> Disabling **System Integrity Protection (SIP)** is **not required**, but without it Spool has limited control over window layering, which is the root cause of most visual edge-cases. Enable these only if you are comfortable with occasional glitches.
-
-### Inactive Window Overlay Dimming
-Another dimming option that draws a translucent overlay on every inactive window to visually emphasize the focused one. 
-
-**Activation:** This mode is enabled by setting **both** `opacity` and `color` under `decorations.inactive.dim`. In this mode, `opacity` ranges from `0.0` to `1.0`.
-
-| Option | Type | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `opacity` | Float (0.0 to 1.0) | `0.0` | Opacity of the dim overlay. `0.0` is transparent, `1.0` is opaque. |
-| `color` | String (Hex) | `"#000000"` | Hex color for the dim overlay (default: black). |
-
-**Example:**
-```lua
-spool.setup { decorations = { inactive = { dim = { opacity = 0.3, color = "#000000" } } } }
-```
-
-### Active Window Border
-Draws a colored border around the currently focused window.
-
-| Option | Type | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `enabled` | Boolean | `false` | Enable the active window border. |
-| `color` | String (Hex) | `"#FFFFFF"` | Hex color for the active window border. |
-| `opacity` | Float (0.0–1.0) | `1.0` | Opacity of the active window border. |
-| `width` | Float (px) | `2.0` | Width of the border in pixels. |
-| `radius` | Number/String | `"auto"` | Corner radius in pixels or `"auto"` to match system. |
-
-**Example:**
-```lua
-spool.setup { decorations = { active = { border = {
-  enabled = true,
-  color = "#89b4fa",
-  width = 2.0,
-  radius = 12.0,
-} } } }
-```
-
-> **Tip:** You can override the `border_radius` for specific applications in the `windows` section. See [Window Rules](#6-window-rules).
-
-## 8. Lua Scripting
+## 6. Lua Scripting
 
 The same `init.lua` can register callbacks and run actions alongside its static configuration.
 
-All options, padding, gesture settings, and window rules documented in sections 1–7 above are available under identical names via `spool.setup{...}`. Keybindings are declared separately with `spool.bind` so they can refer directly to action functions.
+All options, padding, gesture settings, and window rules documented in sections 1–5 above are available under identical names via `spool.setup{...}`. Keybindings are declared separately with `spool.bind` so they can refer directly to action functions.
 
 In addition to static configuration, Lua scripting allows:
 - **Event Hooks (`spool.on`)**: React to window creation (`window_spawned`), focus changes, or space switches with optional filter specs or regex matchers.
@@ -397,7 +332,7 @@ In addition to static configuration, Lua scripting allows:
 
 For complete documentation, event specifications, API reference, and examples, see the **[Lua Scripting Guide](SCRIPTING.md)**.
 
-## 9. Bar (`bar`)
+## 7. Bar (`bar`)
 
 Bar styling is part of `spool.setup`, not a separate file. See [Bar Configuration](BAR.md#configuration)
 for all defaults and [config/default.lua](../config/default.lua) for the generated startup script.

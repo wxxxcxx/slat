@@ -505,7 +505,6 @@ fn replace_target(world: &mut World, source: Endpoint, candidate: Window) {
         .insert(ObservedWindowFrame(frame))
         .remove::<(
             WindowUnavailable,
-            super::reconcile::ConfirmedPresentation,
             RepositionMarker,
             ResizeMarker,
             WindowFrameMotion,

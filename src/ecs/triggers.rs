@@ -12,12 +12,11 @@ use bevy::time::Time;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
-use tracing::{Level, debug, error, info, instrument, trace, warn};
+use tracing::{Level, debug, error, instrument, trace, warn};
 
 use super::{
     ActiveDisplayMarker, BProcess, Floating, FreshMarker, MissionControlActive, PreviousTiledStrip,
-    RetileWindow, RetryFrontSwitch, SpawnWindowTrigger, StrayFocusEvent, SystemTheme, Timeout,
-    WindowVisibility,
+    RetileWindow, RetryFrontSwitch, SpawnWindowTrigger, StrayFocusEvent, Timeout, WindowVisibility,
 };
 use crate::config::Config;
 use crate::ecs::focus::{FocusCoordinator, FocusSignal};
@@ -300,47 +299,6 @@ pub(super) fn front_switched_trigger(
                 generation,
                 Duration::from_secs(FRONT_SWITCH_RETRY_SEC),
             ));
-        }
-    }
-}
-
-pub(super) fn theme_change_trigger(
-    mut messages: MessageReader<Event>,
-    windows: Windows,
-    window_manager: Res<WindowManager>,
-    config: Res<Config>,
-    mut theme: Option<ResMut<SystemTheme>>,
-) {
-    for event in messages.read() {
-        let Event::ThemeChanged = event else {
-            continue;
-        };
-
-        let Some(ref mut theme) = theme else {
-            continue;
-        };
-
-        let is_dark = crate::util::is_dark_mode();
-        if theme.is_dark == is_dark {
-            continue;
-        }
-        theme.is_dark = is_dark;
-        info!("System theme changed: dark_mode={is_dark}");
-
-        let Some(dim_ratio) = config.window_dim_ratio(is_dark) else {
-            continue;
-        };
-
-        // Re-apply dimming to all windows that are NOT focused.
-        let focused_id = windows.focused().map(|(window, _)| window.id());
-        let windows_to_dim: Vec<WinID> = windows
-            .iter()
-            .filter(|(window, _)| Some(window.id()) != focused_id)
-            .map(|(window, _)| window.id())
-            .collect();
-
-        if !windows_to_dim.is_empty() {
-            window_manager.dim_windows(&windows_to_dim, dim_ratio);
         }
     }
 }

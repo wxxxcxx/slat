@@ -3,10 +3,12 @@
 Id: 17
 Type: task
 Label: wayfinder:task
-Status: resolved
+Status: superseded（2026-10-24：inactive dim 功能已移除）
 Assignee: none
 Parent: [同一数据的多条读取路径](../map.md)
 Blocked by: none
+
+> 2026-10-24：窗口 border 与 dim 已从配置和运行时移除；本票保留为当时访问器收敛的历史记录。
 
 ## Question
 

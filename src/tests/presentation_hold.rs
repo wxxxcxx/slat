@@ -1,11 +1,10 @@
 //! Presentation continuity across an unresolved native departure.
 //!
-//! These drive the shared lifecycle decision that the layout projection, the
-//! Bar and the overlay border all consume: an unresolved departure keeps its
-//! slot, icon and last confirmed border for the existing bounded intake
-//! window, while native operations stay prohibited. Only a paired Space
-//! handover rebinds; expiry, a true close and a fullscreen Space all remove
-//! the projection.
+//! These drive the shared lifecycle decision that the layout projection and
+//! the Bar consume: an unresolved departure keeps its slot and icon for the
+//! existing bounded intake window, while native operations stay prohibited.
+//! Only a paired Space handover rebinds; expiry, a true close and a fullscreen
+//! Space all remove the projection.
 
 use std::time::Duration;
 
@@ -57,9 +56,9 @@ fn is_native_target(harness: &mut TestHarness, id: i32) -> bool {
 
 /// The outgoing surface is gone from the space's presentation list while its
 /// process still reports the window. Until the paired edge arrives — measured
-/// at 28 ms on Finder — the entity keeps its slot, its icon and its border.
+/// at 28 ms on Finder — the entity keeps its slot and identity.
 #[test]
-fn withdrawal_before_the_paired_edge_keeps_slot_border_and_identity() {
+fn withdrawal_before_the_paired_edge_keeps_slot_and_identity() {
     let mut harness = TestHarness::new().with_windows(1).with_focused_window(0);
     harness.pump_frames(30);
     fast_frames(&mut harness);
@@ -73,10 +72,6 @@ fn withdrawal_before_the_paired_edge_keeps_slot_border_and_identity() {
     assert!(
         !held.excludes_from_layout_projection(),
         "an unresolved departure must not be projected as removed"
-    );
-    assert!(
-        held.retained_presentation().is_some(),
-        "the last confirmed frame is what the border is held at"
     );
     assert!(in_layout(&mut harness, original), "the slot is retained");
     assert!(
@@ -148,11 +143,6 @@ fn an_unresolved_departure_expires_into_a_confirmed_absence() {
             .is_some_and(WindowUnavailable::excludes_from_layout_projection),
         "an expired hold is a confirmed absence"
     );
-    assert!(
-        unavailable(&mut harness, original)
-            .is_some_and(|held| held.retained_presentation().is_none()),
-        "a confirmed absence offers no frame to draw a border at"
-    );
 }
 
 /// The bound is measured from the first departure. A later observation that
@@ -184,38 +174,6 @@ fn a_later_absence_observation_does_not_renew_the_hold() {
     );
 }
 
-/// A window the window server still reports keeps its slot, but its border is
-/// still bounded: live surface evidence is not a reason to decorate
-/// indefinitely at a frame no current native surface describes.
-#[test]
-fn a_live_handle_keeps_the_slot_but_not_an_unbounded_border() {
-    let mut harness = TestHarness::new().with_windows(1).with_focused_window(0);
-    harness.pump_frames(30);
-    fast_frames(&mut harness);
-    let entity = find_window_entity(0, harness.world());
-    harness.mock_state.os_withdraw_window(0);
-    reconcile(&mut harness);
-    harness.pump_frames(2);
-
-    let held = unavailable(&mut harness, entity).expect("the withdrawal is unresolved");
-    assert!(
-        !held.excludes_from_layout_projection(),
-        "a reported surface keeps the slot"
-    );
-    assert!(
-        held.retained_presentation().is_some(),
-        "the border is drawn while the hold is fresh"
-    );
-
-    // Past the bound, with the surface still reported and no handover.
-    harness.pump_frames(12);
-    let held = unavailable(&mut harness, entity).expect("still tracked");
-    assert!(
-        held.retained_presentation().is_none(),
-        "the border must not outlive the bounded hold"
-    );
-}
-
 /// A paired handover that owns this entity's own incarnation extends the hold;
 /// the successor's ID alone never does.
 #[test]
@@ -238,14 +196,14 @@ fn only_the_departing_windows_own_edge_extends_the_hold() {
     harness.pump_frames(12);
 
     assert!(
-        unavailable(&mut harness, entity).is_none_or(|held| held.retained_presentation().is_none()),
-        "an unrelated edge cannot extend an entity's border hold"
+        unavailable(&mut harness, entity)
+            .is_none_or(WindowUnavailable::excludes_from_layout_projection),
+        "an unrelated edge cannot extend the presentation hold"
     );
 }
 
 /// A minimized window is not a pending departure: it stays tracked, and a
-/// suspension of it is never classified as a confirmed absence. Its own
-/// visibility state is what withdraws the border target.
+/// suspension of it is never classified as a confirmed absence.
 #[test]
 fn minimized_window_is_not_a_confirmed_absence() {
     let mut harness = TestHarness::new().with_windows(1).with_focused_window(0);
@@ -261,41 +219,12 @@ fn minimized_window_is_not_a_confirmed_absence() {
     );
     assert!(
         harness.world().get::<WindowVisibility>(entity).is_some(),
-        "the minimized state is what excludes the border target"
+        "the minimized state remains visible to consumers"
     );
     if let Some(held) = unavailable(&mut harness, entity) {
         assert!(
             !held.excludes_from_layout_projection(),
             "minimizing must not be classified as a confirmed absence"
-        );
-    }
-}
-
-/// A retained border must draw a frame the window was actually confirmed at,
-/// never a synthesized one. Where the observation is withdrawn without a
-/// suspension, nothing is invented either.
-#[test]
-fn a_hold_draws_only_a_frame_the_window_was_confirmed_at() {
-    let mut harness = TestHarness::new().with_windows(1).with_focused_window(0);
-    harness.pump_frames(30);
-    fast_frames(&mut harness);
-    let entity = find_window_entity(0, harness.world());
-    let before = harness
-        .world()
-        .get::<ObservedWindowFrame>(entity)
-        .expect("the harness starts with a confirmed observation")
-        .0;
-    harness.mock_state.update_window(0, |window| {
-        window.role_error = Some(accessibility_sys::kAXErrorInvalidUIElement);
-    });
-    harness.mock_state.os_withdraw_window(0);
-    harness.pump_frames(3);
-
-    if let Some(held) = unavailable(&mut harness, entity) {
-        assert_eq!(
-            held.retained_presentation(),
-            Some(before),
-            "a retained border draws the last confirmed frame, never an invented one"
         );
     }
 }
@@ -353,7 +282,7 @@ fn an_explicit_retirement_reuses_the_suspension_clock() {
 }
 
 /// The same explicit AX-destroy stimulus arriving after the hold already
-/// expired is an ordinary removal: it must not resurrect a slot or a border.
+/// expired is an ordinary removal: it must not resurrect a slot.
 #[test]
 fn an_explicit_retirement_after_expiry_stays_absent() {
     let mut harness = TestHarness::new().with_windows(1).with_focused_window(0);
@@ -386,8 +315,8 @@ fn an_explicit_retirement_after_expiry_stays_absent() {
     assert!(
         harness.world().get::<Window>(entity).is_none()
             || unavailable(&mut harness, entity)
-                .is_some_and(|held| held.retained_presentation().is_none()),
-        "a late retirement cannot restore a border over a confirmed absence"
+                .is_some_and(WindowUnavailable::excludes_from_layout_projection),
+        "a late retirement cannot restore a slot over a confirmed absence"
     );
 }
 
@@ -442,10 +371,10 @@ fn a_held_window_issues_no_native_command() {
     );
 }
 
-/// The overlay's change gate watches `WindowUnavailable`. Neither a hold that
-/// is still running nor an absence it has already decided may re-mark that
-/// component: doing so would make the overlay re-render on every frame for a
-/// window that is not changing.
+/// Consumers watch `WindowUnavailable`. Neither a hold that is still running
+/// nor an absence it has already decided may re-mark that component: doing so
+/// would make every consumer react on every frame for a window that is not
+/// changing.
 ///
 /// The observation is made by a registered system that takes `Ref<..>`, so it
 /// reports Bevy's own change ticks across real frames instead of a one-off read.

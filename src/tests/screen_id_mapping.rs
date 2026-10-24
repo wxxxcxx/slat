@@ -1,10 +1,9 @@
 //! Ticket 16: `NSScreen` ⇄ `CGDirectDisplayID` has one mapping.
 //!
 //! Reading the screen's device-description screen-number key and converting it
-//! to `u32` used to be copied in four places (`util::read_screen_property`, the
-//! Bar's `screens_by_id`, the overlay's `screen_frames` and inspection's
-//! display inventory). It now lives only in `util::screen_display_id`, and all
-//! four call it.
+//! to `u32` used to be copied in several places (`util::read_screen_property`,
+//! the Bar's `screens_by_id`, and inspection's display inventory). It now lives
+//! only in `util::screen_display_id`, and every remaining call site uses it.
 //!
 //! A behavioural test would need a real `NSScreen`, whose every accessor needs
 //! a `MainThreadMarker` the off-main-thread test harness cannot obtain, so the
@@ -16,7 +15,6 @@ use std::path::{Path, PathBuf};
 
 const UTIL: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/util.rs"));
 const BAR_APPKIT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/bar/appkit.rs"));
-const OVERLAY: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/overlay.rs"));
 const TOPOLOGY: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/src/platform/inspection/topology.rs"
@@ -70,7 +68,6 @@ fn every_screen_mapping_site_calls_the_shared_function() {
     for (name, source) in [
         ("util.rs", UTIL),
         ("bar/appkit.rs", BAR_APPKIT),
-        ("overlay.rs", OVERLAY),
         ("platform/inspection/topology.rs", TOPOLOGY),
     ] {
         assert_eq!(

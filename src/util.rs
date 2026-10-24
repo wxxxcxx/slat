@@ -3,14 +3,14 @@ use accessibility_sys::{
     kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXWindowsAttribute,
 };
 use core::ptr::NonNull;
-use objc2::rc::{Retained, autoreleasepool};
+use objc2::rc::Retained;
 use objc2_app_kit::NSScreen;
 use objc2_core_foundation::{
     CFArray, CFBoolean, CFNumber, CFNumberType, CFRetained, CFRunLoop, CFRunLoopMode,
     CFRunLoopSource, CFString, CFType, Type, kCFTypeArrayCallBacks,
 };
 use objc2_core_graphics::{CGDirectDisplayID, CGError};
-use objc2_foundation::{NSNumber, NSString, NSUserDefaults, ns_string};
+use objc2_foundation::{NSNumber, NSString, ns_string};
 use std::{
     ffi::{CStr, OsStr, c_int, c_void},
     os::unix::ffi::OsStrExt,
@@ -158,16 +158,6 @@ impl From<Color> for [f64; 4] {
     fn from(c: Color) -> Self {
         c.rgba_array()
     }
-}
-
-/// Returns `true` if macOS is currently in Dark Mode.
-pub fn is_dark_mode() -> bool {
-    autoreleasepool(|_| {
-        let defaults = NSUserDefaults::standardUserDefaults();
-        let style = defaults.stringForKey(ns_string!("AppleInterfaceStyle"));
-        // For dark themes, this will contain Some("Dark");
-        style.is_some()
-    })
 }
 
 #[derive(Debug)]

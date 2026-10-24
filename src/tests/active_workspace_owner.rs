@@ -635,12 +635,7 @@ fn active_focus_projection_is_none_for_an_unavailable_focused_window() {
     harness
         .world()
         .entity_mut(entity)
-        .insert(WindowUnavailable::suspended(
-            None,
-            false,
-            None,
-            Duration::ZERO,
-        ));
+        .insert(WindowUnavailable::suspended(None, false, Duration::ZERO));
     harness.pump_frames(1);
     let state = extract(&mut harness);
     assert_eq!(state.active.space_id, Some(TEST_WORKSPACE_ID));
