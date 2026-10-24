@@ -132,6 +132,10 @@ fn height_projection_error(reason: HeightProjectionBlocked) -> Error {
 
 /// The edited item must leave at least one point for every sibling; the
 /// redistribution total itself is content height, not the viewport.
+fn stack_height_policy_floor(count: i32) -> i32 {
+    if count == 1 { 1 } else { 200 }
+}
+
 fn validate_adopted_points(points: f64, content_height: i32) -> Result<()> {
     let total = f64::from(content_height);
     if !points.is_finite() || points <= 0.0 || points >= total {
@@ -177,16 +181,28 @@ pub(crate) fn normalized_weights(weights: &[f64]) -> Result<Vec<f64>> {
 
 /// The 200-point minimum is layout policy, not a discovered native constraint.
 /// Single-item columns do not impose that stack minimum.
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::float_cmp,
-    reason = "validated bounded allocations are rounded to exact integer slot coordinates"
-)]
+#[cfg(test)]
 pub fn project_stack_heights(
     weights: &[f64],
     viewport: Option<i32>,
     constraints: &[Option<HeightConstraint>],
     policy: HeightPolicy,
+) -> std::result::Result<StackProjection, HeightProjectionBlocked> {
+    project_stack_heights_with_custom_content(weights, viewport, constraints, policy, None)
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::float_cmp,
+    clippy::too_many_lines,
+    reason = "validated bounded allocations are rounded to exact integer slot coordinates"
+)]
+fn project_stack_heights_with_custom_content(
+    weights: &[f64],
+    viewport: Option<i32>,
+    constraints: &[Option<HeightConstraint>],
+    policy: HeightPolicy,
+    custom_content_height: Option<i32>,
 ) -> std::result::Result<StackProjection, HeightProjectionBlocked> {
     use HeightProjectionBlocked as Blocked;
     let height = viewport
@@ -209,7 +225,7 @@ pub fn project_stack_heights(
         return Err(Blocked::InvalidConstraint);
     }
     let count = i32::try_from(weights.len()).map_err(|_| Blocked::Unrepresentable)?;
-    let policy_floor = if count == 1 { 1 } else { 200 };
+    let policy_floor = stack_height_policy_floor(count);
     let mut floors = Vec::with_capacity(weights.len());
     let mut ceilings = Vec::with_capacity(weights.len());
     for constraint in constraints {
@@ -253,10 +269,13 @@ pub fn project_stack_heights(
             }
         }
         HeightPolicy::Custom => {
-            let total = floors.iter().try_fold(0_i32, |sum, floor| {
+            let floor_total = floors.iter().try_fold(0_i32, |sum, floor| {
                 sum.checked_add(*floor).ok_or(Blocked::Unrepresentable)
             })?;
-            (height.max(total), BalanceQuality::Custom, None)
+            let content_total = custom_content_height
+                .filter(|height| *height > 0)
+                .unwrap_or(height);
+            (content_total.max(floor_total), BalanceQuality::Custom, None)
         }
     };
 
@@ -531,10 +550,39 @@ impl super::LayoutStrip {
         self.bump_height_revision(index)
     }
 
-    pub fn set_height_policy_for(&mut self, entity: Entity, policy: HeightPolicy) -> Result<bool> {
+    /// Apply a height policy using only the cohort that currently participates
+    /// in projection. A transition into Custom adopts the pre-edit content
+    /// extent; an existing Custom total is authored state and is never rebuilt
+    /// from transient native observations.
+    fn set_height_policy_for_cohort(
+        &mut self,
+        entity: Entity,
+        policy: HeightPolicy,
+        viewport_height: Option<i32>,
+        eligible: &impl Fn(Entity) -> bool,
+    ) -> Result<bool> {
         let index = self.index_of(entity)?;
+        let current_policy = self.column_states[index].height_policy;
+        let needs_content_height = policy == HeightPolicy::Custom
+            && (current_policy != HeightPolicy::Custom
+                || self.column_states[index].custom_content_height.is_none());
+        let current_content_height = needs_content_height
+            .then(|| {
+                self.effective_stack_heights_for(index, viewport_height, eligible)
+                    .ok()
+                    .map(|projection| projection.content_height)
+            })
+            .flatten();
         let state = &mut self.column_states[index];
         state.height_policy_initialized = true;
+        match policy {
+            HeightPolicy::Custom => {
+                if let Some(content_height) = current_content_height {
+                    state.custom_content_height = Some(content_height);
+                }
+            }
+            HeightPolicy::Balanced => state.custom_content_height = None,
+        }
         if state.height_policy == policy {
             return Ok(false);
         }
@@ -552,7 +600,8 @@ impl super::LayoutStrip {
             .iter()
             .position(|state| state.height_items.iter().any(|item| item.id == item_id))
             .ok_or_else(|| Error::NotFound("stack item identity no longer exists".into()))?;
-        let item = self.column_states[index]
+        let state = &mut self.column_states[index];
+        let item = state
             .height_items
             .iter_mut()
             .find(|item| item.id == item_id)
@@ -685,7 +734,7 @@ impl super::LayoutStrip {
         let items = self
             .column_height_items(index)
             .ok_or(HeightProjectionBlocked::InvalidIntent)?;
-        project_stack_heights(
+        project_stack_heights_with_custom_content(
             &items.iter().map(|item| item.weight).collect::<Vec<_>>(),
             viewport,
             &items
@@ -693,6 +742,9 @@ impl super::LayoutStrip {
                 .map(|item| item.native_height_constraint)
                 .collect::<Vec<_>>(),
             self.column_states[index].height_policy,
+            (items.len() > 1)
+                .then_some(self.column_states[index].custom_content_height)
+                .flatten(),
         )
     }
 
@@ -708,7 +760,7 @@ impl super::LayoutStrip {
             .iter()
             .filter(|item| item.members.iter().any(|entity| eligible(*entity)))
             .collect::<Vec<_>>();
-        let projection = project_stack_heights(
+        let projection = project_stack_heights_with_custom_content(
             &items.iter().map(|item| item.weight).collect::<Vec<_>>(),
             viewport,
             &items
@@ -716,6 +768,9 @@ impl super::LayoutStrip {
                 .map(|item| item.native_height_constraint)
                 .collect::<Vec<_>>(),
             self.column_states[index].height_policy,
+            (items.len() > 1)
+                .then_some(self.column_states[index].custom_content_height)
+                .flatten(),
         )?;
         Ok(ColumnHeightProjection {
             heights: items
@@ -750,7 +805,10 @@ impl super::LayoutStrip {
             .ok_or_else(|| Error::NotFound("stack item identity no longer exists".into()))?;
         weights[position] = weight;
         let changed = self.replace_height_weights(index, &weights)?;
-        self.set_height_policy_for(entity, HeightPolicy::Custom)?;
+        let viewport_height = self.viewport_height;
+        self.set_height_policy_for_cohort(entity, HeightPolicy::Custom, viewport_height, &|_| {
+            true
+        })?;
         Ok(changed)
     }
 
@@ -760,7 +818,8 @@ impl super::LayoutStrip {
             index,
             &vec![1.0; self.column_states[index].height_items.len()],
         )?;
-        let policy_changed = self.set_height_policy_for(entity, HeightPolicy::Balanced)?;
+        let policy_changed =
+            self.set_height_policy_for_cohort(entity, HeightPolicy::Balanced, None, &|_| true)?;
         Ok(changed || policy_changed)
     }
 
@@ -917,7 +976,12 @@ impl super::LayoutStrip {
             .collect::<Vec<_>>();
         let changed =
             self.replace_eligible_points(index, position, points, content_height, &yielded)?;
-        let policy_changed = self.set_height_policy_for(entity, HeightPolicy::Custom)?;
+        let policy_changed = self.set_height_policy_for_cohort(
+            entity,
+            HeightPolicy::Custom,
+            viewport_height,
+            eligible,
+        )?;
         Ok(changed || policy_changed)
     }
 
@@ -952,7 +1016,12 @@ impl super::LayoutStrip {
             .collect::<Vec<_>>();
         let changed =
             self.replace_eligible_points(index, position, points, content_height, &yielded)?;
-        let policy_changed = self.set_height_policy_for(entity, HeightPolicy::Custom)?;
+        let policy_changed = self.set_height_policy_for_cohort(
+            entity,
+            HeightPolicy::Custom,
+            viewport_height,
+            eligible,
+        )?;
         Ok(changed || policy_changed)
     }
 
@@ -987,7 +1056,12 @@ impl super::LayoutStrip {
         let donor = vec![positions[ordinal - 1]];
         let changed =
             self.replace_eligible_points(index, position, points, content_height, &donor)?;
-        let policy_changed = self.set_height_policy_for(entity, HeightPolicy::Custom)?;
+        let policy_changed = self.set_height_policy_for_cohort(
+            entity,
+            HeightPolicy::Custom,
+            viewport_height,
+            eligible,
+        )?;
         Ok(changed || policy_changed)
     }
 
@@ -1185,6 +1259,32 @@ mod tests {
     }
 
     #[test]
+    fn custom_content_total_is_capped_by_effective_item_ceilings() {
+        let projection = project_stack_heights_with_custom_content(
+            &[1.0, 1.0],
+            Some(914),
+            &[
+                Some(HeightConstraint {
+                    min: 240,
+                    max: 1_000,
+                }),
+                Some(HeightConstraint { min: 200, max: 500 }),
+            ],
+            HeightPolicy::Custom,
+            Some(1_680),
+        )
+        .unwrap();
+        assert_eq!(projection.content_height, 1_500);
+        assert_eq!(
+            projection
+                .iter()
+                .map(|height| height.slot)
+                .collect::<Vec<_>>(),
+            [1_000, 500]
+        );
+    }
+
+    #[test]
     fn impossible_common_height_falls_back_to_constrained_balance() {
         let projection = project_stack_heights(
             &[1.0, 1.0],
@@ -1264,7 +1364,7 @@ mod tests {
         strip.append(new);
         strip.stack(new).unwrap();
         let last = strip.effective_stack_heights(0, Some(1200)).unwrap()[2];
-        assert!((last.requested - 400.0).abs() < 0.000_001);
+        assert!((last.requested - 1000.0 / 3.0).abs() < 0.000_001);
     }
 
     #[test]
@@ -1365,37 +1465,287 @@ mod tests {
     }
 
     #[test]
-    fn external_adoption_uses_content_height_when_it_exceeds_the_viewport() {
+    fn external_adoption_preserves_constrained_content_height_and_realizes_target() {
         let (mut strip, entities) = stacked(2);
+        strip.set_height_context(Some(914));
         let viewport = strip.height_viewport();
         let item_ids = entities
             .iter()
             .map(|entity| strip.height_state(*entity).unwrap().id)
             .collect::<Vec<_>>();
-        for id in item_ids {
+        for (id, min) in item_ids.into_iter().zip([240, 840]) {
             strip
-                .set_native_height_constraint(
-                    id,
-                    Some(HeightConstraint {
-                        min: 600,
-                        max: i32::MAX,
-                    }),
-                )
+                .set_native_height_constraint(id, Some(HeightConstraint { min, max: i32::MAX }))
                 .unwrap();
         }
-        let projection = strip.effective_stack_heights(0, viewport).unwrap();
-        assert_eq!(projection.content_height, 1200);
+        let before = strip.effective_stack_heights(0, viewport).unwrap();
+        assert_eq!(before.content_height, 1680);
+        assert_eq!(
+            before.iter().map(|height| height.slot).collect::<Vec<_>>(),
+            [840, 840]
+        );
 
-        let before = strip.height_context(entities[1]).unwrap();
+        // This is the feasible live top-edge target: the item grows above the
+        // 914-point viewport while its donor remains well above its 240 floor.
         assert!(
             strip
-                .adopt_height_for(entities[1], 1100.0, viewport, &|_| true)
+                .adopt_height_from_previous_for(entities[1], 922.0, viewport, &|_| true)
                 .unwrap()
         );
-        assert_ne!(strip.height_context(entities[1]).unwrap(), before);
+        let after = strip.effective_stack_heights(0, viewport).unwrap();
+        assert_eq!(
+            strip.column_state(0).unwrap().height_policy,
+            HeightPolicy::Custom
+        );
+        assert_eq!(
+            strip.column_state(0).unwrap().custom_content_height,
+            Some(1680)
+        );
+        assert_eq!(after.content_height, 1680);
+        assert_eq!(after.iter().map(|height| height.slot).sum::<i32>(), 1680);
         assert!(
-            strip.height_state(entities[1]).unwrap().weight > 1.0,
-            "the accepted target must update raw shares even though native floors reshape the final slots"
+            after[1].slot.abs_diff(922) <= 1,
+            "integer remainder assignment may move one point across the boundary: {after:?}"
+        );
+        assert!(
+            (after[0].requested - 758.0).abs() < 0.000_001
+                && (after[1].requested - 922.0).abs() < 0.000_001,
+            "the adopted boundary must survive the viewport being smaller than the content: {after:?}"
+        );
+
+        assert!(strip.equalize_heights(entities[1]).unwrap());
+        let equalized = strip.effective_stack_heights(0, viewport).unwrap();
+        assert_eq!(
+            strip.column_state(0).unwrap().height_policy,
+            HeightPolicy::Balanced
+        );
+        assert_eq!(strip.column_state(0).unwrap().custom_content_height, None);
+        assert_eq!(equalized.content_height, 1680);
+        assert_eq!(
+            equalized
+                .iter()
+                .map(|height| height.slot)
+                .collect::<Vec<_>>(),
+            [840, 840]
+        );
+
+        // A second Balanced -> Custom round starts from the balanced content
+        // extent rather than the viewport.
+        assert!(
+            strip
+                .adopt_height_from_previous_for(entities[1], 900.0, viewport, &|_| true)
+                .unwrap()
+        );
+        let second = strip.effective_stack_heights(0, viewport).unwrap();
+        assert_eq!(second.content_height, 1680);
+        assert_eq!(second.iter().map(|height| height.slot).sum::<i32>(), 1680);
+        assert!(second[1].slot.abs_diff(900) <= 1);
+    }
+
+    #[test]
+    fn balanced_to_custom_uses_explicit_viewport_and_participating_cohort() {
+        let (mut strip, entities) = stacked(3);
+        // Stored context can be stale. The participating cohort needs 2000
+        // points at the stored context but only 1680 at the incoming viewport.
+        let stored_viewport = Some(2_000);
+        let explicit_viewport = Some(914);
+        strip.set_height_context(stored_viewport);
+        let ids = entities
+            .iter()
+            .map(|entity| strip.height_state(*entity).unwrap().id)
+            .collect::<Vec<_>>();
+        for (id, min) in ids.iter().copied().zip([240, 2_000, 840]) {
+            strip
+                .set_native_height_constraint(id, Some(HeightConstraint { min, max: i32::MAX }))
+                .unwrap();
+        }
+        let participating = [entities[0], entities[2]]
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>();
+        let eligible = |entity: Entity| participating.contains(&entity);
+        let stored_projection = strip
+            .effective_stack_heights_for(0, stored_viewport, &eligible)
+            .unwrap();
+        let explicit_projection = strip
+            .effective_stack_heights_for(0, explicit_viewport, &eligible)
+            .unwrap();
+        assert_eq!(stored_projection.content_height, 2_000);
+        assert_eq!(explicit_projection.content_height, 1_680);
+
+        assert!(
+            strip
+                .adopt_height_for(entities[2], 922.0, explicit_viewport, &eligible)
+                .unwrap()
+        );
+        let adopted = strip
+            .effective_stack_heights_for(0, explicit_viewport, &eligible)
+            .unwrap();
+        assert_eq!(
+            strip.column_state(0).unwrap().height_policy,
+            HeightPolicy::Custom
+        );
+        assert_eq!(
+            strip.column_state(0).unwrap().custom_content_height,
+            Some(1680),
+            "the excluded middle item must not contribute a 2000-point floor"
+        );
+        assert_eq!(adopted.content_height, 1680);
+        let adopted_slots = adopted
+            .iter()
+            .map(|(_, height)| height.slot)
+            .collect::<Vec<_>>();
+        assert!((adopted[0].1.requested - 758.0).abs() < 0.000_001);
+        assert!((adopted[1].1.requested - 922.0).abs() < 0.000_001);
+        assert!(adopted_slots[0].abs_diff(758) <= 1, "{adopted_slots:?}");
+        assert!(adopted_slots[1].abs_diff(922) <= 1, "{adopted_slots:?}");
+        assert_eq!(strip.height_state(entities[1]).unwrap().weight, 1.0);
+
+        assert!(strip.equalize_heights(entities[2]).unwrap());
+        assert!(
+            strip
+                .resize_height_for(entities[2], 82.0, explicit_viewport, &eligible)
+                .unwrap()
+        );
+        let resized = strip
+            .effective_stack_heights_for(0, explicit_viewport, &eligible)
+            .unwrap();
+        assert_eq!(
+            strip.column_state(0).unwrap().custom_content_height,
+            Some(1680)
+        );
+        assert_eq!(resized.content_height, 1680);
+        let resized_slots = resized
+            .iter()
+            .map(|(_, height)| height.slot)
+            .collect::<Vec<_>>();
+        assert!((resized[0].1.requested - 758.0).abs() < 0.000_001);
+        assert!((resized[1].1.requested - 922.0).abs() < 0.000_001);
+        assert!(resized_slots[0].abs_diff(758) <= 1, "{resized_slots:?}");
+        assert!(resized_slots[1].abs_diff(922) <= 1, "{resized_slots:?}");
+    }
+
+    #[test]
+    fn custom_content_height_survives_unstack_and_restack() {
+        let (mut strip, entities) = stacked(2);
+        strip.set_height_context(Some(914));
+        let ids = entities
+            .iter()
+            .map(|entity| strip.height_state(*entity).unwrap().id)
+            .collect::<Vec<_>>();
+        for (id, min) in ids.into_iter().zip([240, 840]) {
+            strip
+                .set_native_height_constraint(id, Some(HeightConstraint { min, max: i32::MAX }))
+                .unwrap();
+        }
+        strip
+            .adopt_height_from_previous_for(entities[1], 922.0, Some(914), &|_| true)
+            .unwrap();
+        assert_eq!(
+            strip.column_state(0).unwrap().custom_content_height,
+            Some(1680)
+        );
+
+        strip.unstack(entities[1]).unwrap();
+        assert_eq!(strip.len(), 2);
+        assert!(
+            strip
+                .column_states()
+                .all(|state| state.custom_content_height == Some(1680)),
+            "both split columns retain the Custom content extent"
+        );
+
+        strip.stack(entities[1]).unwrap();
+        assert_eq!(
+            strip.column_state(0).unwrap().custom_content_height,
+            Some(1680)
+        );
+    }
+
+    #[test]
+    fn eligible_native_floors_raise_then_drop_without_rewriting_custom_content() {
+        let (mut strip, entities) = stacked(3);
+        strip.set_height_context(Some(914));
+        let ids = entities
+            .iter()
+            .map(|entity| strip.height_state(*entity).unwrap().id)
+            .collect::<Vec<_>>();
+        for (id, min) in ids.iter().copied().zip([240, 2_000, 840]) {
+            strip
+                .set_native_height_constraint(id, Some(HeightConstraint { min, max: i32::MAX }))
+                .unwrap();
+        }
+        let participating = [entities[0], entities[2]]
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>();
+        let eligible = |entity: Entity| participating.contains(&entity);
+        strip
+            .adopt_height_for(entities[2], 922.0, Some(914), &eligible)
+            .unwrap();
+        assert_eq!(
+            strip.column_state(0).unwrap().custom_content_height,
+            Some(1680)
+        );
+        let weights_before = strip
+            .column_height_items(0)
+            .unwrap()
+            .iter()
+            .map(|item| item.weight)
+            .collect::<Vec<_>>();
+
+        strip
+            .set_native_height_constraint(
+                ids[0],
+                Some(HeightConstraint {
+                    min: 900,
+                    max: i32::MAX,
+                }),
+            )
+            .unwrap();
+        let raised = strip
+            .effective_stack_heights_for(0, Some(914), &eligible)
+            .unwrap();
+        assert_eq!(
+            strip.column_state(0).unwrap().custom_content_height,
+            Some(1680),
+            "an excluded native floor must not rewrite the authored total"
+        );
+        assert_eq!(raised.content_height, 1740);
+        assert_eq!(
+            raised.iter().map(|(_, height)| height.slot).sum::<i32>(),
+            1740
+        );
+
+        strip
+            .set_native_height_constraint(
+                ids[0],
+                Some(HeightConstraint {
+                    min: 240,
+                    max: i32::MAX,
+                }),
+            )
+            .unwrap();
+        let dropped = strip
+            .effective_stack_heights_for(0, Some(914), &eligible)
+            .unwrap();
+        assert_eq!(
+            strip.column_state(0).unwrap().custom_content_height,
+            Some(1680)
+        );
+        assert_eq!(dropped.content_height, 1680);
+        let dropped_slots = dropped
+            .iter()
+            .map(|(_, height)| height.slot)
+            .collect::<Vec<_>>();
+        assert!(dropped_slots[0].abs_diff(758) <= 1, "{dropped_slots:?}");
+        assert!(dropped_slots[1].abs_diff(922) <= 1, "{dropped_slots:?}");
+        assert_eq!(
+            strip
+                .column_height_items(0)
+                .unwrap()
+                .iter()
+                .map(|item| item.weight)
+                .collect::<Vec<_>>(),
+            weights_before
         );
     }
 
@@ -1448,13 +1798,13 @@ mod tests {
         assert_eq!(only[0].1.height(), 100);
         assert_eq!(strip.height_state(entities[0]).unwrap().weight, 2.0);
         let constrained = strip.effective_stack_heights(0, Some(599)).unwrap();
-        assert_eq!(constrained.content_height, 600);
+        assert_eq!(constrained.content_height, 1000);
         assert_eq!(
             constrained
                 .iter()
                 .map(|height| height.slot)
                 .collect::<Vec<_>>(),
-            [200, 200, 200]
+            [500, 250, 250]
         );
     }
 

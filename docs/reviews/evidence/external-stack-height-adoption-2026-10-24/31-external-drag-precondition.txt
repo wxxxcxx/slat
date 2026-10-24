@@ -1,0 +1,1 @@
+before_observed x=938 y=112 w=528 h=840

@@ -1,0 +1,37 @@
+Current-build live rerun attempt
+Date: 2026-10-25 (Asia/Shanghai; service log timestamps are UTC 2026-10-24)
+
+Build/run:
+  cargo build -p spool
+  ./target/debug/spool service run
+  service PID 59281, started 2026-10-24T16:07:50.923302Z
+  Spool 0.4.4 (LuaJIT), one 1470 x 956 display, viewport height 914
+
+Probe:
+  Reused probe.m and Info.plist from this evidence directory.
+  Probe app PID 59349; WindowServer ids A=28550, B=28551.
+  AppKit state repeatedly declared A contentMinSize=(400,200) and
+  B contentMinSize=(400,800).
+
+Blocked acceptance condition:
+  WindowServer size-range inventory returned no usable declaration for either
+  probe. The layout JSON therefore showed native_height_constraint=null for both
+  probe items, while retaining the explicit AppKit declarations in probe state.
+  Without observed padded floors 240/840, Balanced content remained the 914-point
+  viewport rather than the required 1680 points, so the above-viewport top-edge
+  scenario could not be reproduced on the current build.
+
+Actions taken after the failed setup:
+  Unstacked B, restored its original position to the right of A, terminated the
+  probe process, stopped Spool cleanly, and compared the logical layout data
+  before/after. The comparison was empty.
+
+Evidence:
+  100-live-attempt-layout-before.json: user layout before probes.
+  101-live-attempt-probe-windows.json: probe windows inventoried.
+  102-live-attempt-balanced-no-native-floor.json: probes stacked, no native ranges.
+  103-live-attempt-layout-restored.json: user layout after cleanup.
+  104-live-attempt-windows-after-cleanup.json: only the original user windows remain.
+
+Final process check:
+  no matching `target/debug/spool service run` or `SpoolHeightProbe` process.

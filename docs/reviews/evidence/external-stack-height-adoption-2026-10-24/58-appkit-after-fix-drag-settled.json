@@ -1,0 +1,14 @@
+{
+  "a_content_max" : "{900, 2000}",
+  "b_window" : 28509,
+  "a_content_rect" : "{{0, 0}, {520, 744}}",
+  "a_window" : 28508,
+  "phase" : "running",
+  "a_frame" : "{{8, 146}, {520, 776}}",
+  "b_content_min" : "{400, 800}",
+  "a_content_min" : "{400, 200}",
+  "pid" : 46263,
+  "b_frame" : "{{8, 3}, {520, 915}}",
+  "b_content_max" : "{900, 1200}",
+  "b_content_rect" : "{{0, 0}, {520, 883}}"
+}

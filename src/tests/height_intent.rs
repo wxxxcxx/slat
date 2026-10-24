@@ -235,6 +235,95 @@ fn native_height_floor_expands_balanced_content_and_reveals_the_focused_item() {
 }
 
 #[test]
+fn external_top_edge_resize_realizes_above_viewport_with_constrained_content() {
+    let first_floor = crate::manager::WindowSizeRange {
+        min: crate::manager::Size::new(300, 240),
+        max: crate::manager::Size::new(i32::MAX, i32::MAX),
+    };
+    let second_floor = crate::manager::WindowSizeRange {
+        min: crate::manager::Size::new(300, 840),
+        max: crate::manager::Size::new(i32::MAX, i32::MAX),
+    };
+    let config: Config = (
+        crate::config::MainOptions {
+            animation_speed: Some(10_000.0),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+    let mut harness = TestHarness::new()
+        .with_config(config)
+        .with_window(0, |window| window.native_size_range = Some(first_floor))
+        .with_window(1, |window| window.native_size_range = Some(second_floor));
+    harness.pump_frames(15);
+    stack(&mut harness, 1);
+    harness.pump_frames(30);
+
+    let (owner, lower) = owner(&mut harness, 1);
+    let (viewport, content_before, lower_before) = {
+        let strip = harness.world().get::<LayoutStrip>(owner).expect("strip");
+        let projection = strip
+            .effective_stack_heights(0, strip.height_viewport())
+            .expect("balanced projection");
+        (
+            strip.height_viewport().expect("viewport"),
+            projection.content_height,
+            harness
+                .mock_state
+                .actual_window_frame(1)
+                .expect("lower frame"),
+        )
+    };
+    assert_eq!(content_before, 1680);
+    assert!(922 > viewport);
+
+    let incarnation = harness
+        .world()
+        .get::<crate::manager::Window>(lower)
+        .expect("lower window")
+        .incarnation();
+    let holder = harness
+        .world()
+        .spawn(crate::ecs::MouseHeldMarker(lower))
+        .id();
+    let observed = IRect::from_corners(lower_before.min - IVec2::new(0, 82), lower_before.max);
+    harness.mock_state.os_set_window_frame_silently(1, observed);
+    harness
+        .world()
+        .write_message(crate::events::Event::WindowResized {
+            window_id: 1,
+            incarnation,
+        });
+    harness.pump_frames(5);
+    harness.world().entity_mut(holder).despawn();
+    harness.pump_frames(20);
+
+    let strip = harness.world().get::<LayoutStrip>(owner).expect("strip");
+    let projection = strip
+        .effective_stack_heights(0, strip.height_viewport())
+        .expect("custom projection");
+    assert_eq!(
+        strip.column_state(0).unwrap().height_policy,
+        crate::ecs::layout::HeightPolicy::Custom
+    );
+    assert_eq!(projection.content_height, 1680);
+    assert_eq!(
+        projection.iter().map(|height| height.slot).sum::<i32>(),
+        1680
+    );
+    assert!(projection[1].slot.abs_diff(922) <= 1);
+    assert_eq!(
+        harness.mock_state.actual_window_frame(0).unwrap().height(),
+        projection[0].slot
+    );
+    assert_eq!(
+        harness.mock_state.actual_window_frame(1).unwrap().height(),
+        projection[1].slot
+    );
+}
+
+#[test]
 fn native_height_ceiling_leaves_slack_instead_of_expanding_past_the_maximum() {
     let ceiling = crate::manager::WindowSizeRange {
         min: crate::manager::Size::new(100, 100),
@@ -516,6 +605,7 @@ fn external_top_edge_adoption_donates_from_the_previous_participant() {
         .iter()
         .map(|(_, height)| height.slot)
         .collect::<Vec<_>>();
+    assert_eq!(projection, [200, viewport - 200]);
     let strip = harness.world().get::<LayoutStrip>(owner).unwrap();
     // The participating donor is the first retained item; the ordered-out
     // middle item must not move even though it sits directly above the target.

@@ -57,6 +57,10 @@ pub struct ColumnState {
     pub(crate) width_initialized: bool,
     pub(crate) height_policy: HeightPolicy,
     pub(crate) height_policy_initialized: bool,
+    /// Authored content extent established from the participating cohort when
+    /// the current Custom policy began. Native floors can raise the projected
+    /// extent but never rewrite this value; Equalize clears it while Balanced.
+    pub(crate) custom_content_height: Option<i32>,
     pub(crate) scroll_offset_y: i32,
     /// Trusted constraints observed from the native window backend.
     pub(crate) native_constraints: Vec<WidthConstraint>,
@@ -79,6 +83,7 @@ impl Default for ColumnState {
             width_initialized: false,
             height_policy: HeightPolicy::Balanced,
             height_policy_initialized: false,
+            custom_content_height: None,
             scroll_offset_y: 0,
             native_constraints: Vec::new(),
             constraints: Vec::new(),
@@ -100,6 +105,7 @@ impl ColumnState {
             width_initialized: true,
             height_policy: self.height_policy,
             height_policy_initialized: true,
+            custom_content_height: self.custom_content_height,
             scroll_offset_y: 0,
             native_constraints: Vec::new(),
             constraints: Vec::new(),

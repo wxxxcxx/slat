@@ -1,0 +1,3 @@
+old_pid=41042
+old_binary_mtime=2026-10-24T23:42:14+0800
+ 5651496 /Users/W/.local/state/spool/log/spool.log

@@ -1,0 +1,2 @@
+  PID STARTED                      ELAPSED
+52515 Sat Oct 24 23:43:18 2026       01:47 ./target/debug/spool service run
