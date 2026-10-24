@@ -654,16 +654,56 @@ pub(super) fn swiping_timeout(
 
 #[instrument(level = Level::TRACE, skip_all)]
 pub(super) fn column_scrolling_timeout(
-    strips: Populated<(Entity, &mut ColumnScrolling), With<LayoutStrip>>,
+    strips: Populated<(Entity, &mut ColumnScrolling, &LayoutStrip)>,
+    placement: LayoutPlacement,
+    focus: Res<FocusCoordinator>,
+    config: Res<Config>,
     time: Res<Time>,
     mut commands: Commands,
 ) {
     const COLUMN_GESTURE_HOLD: Duration = Duration::from_millis(250);
-    for (entity, scrolling) in strips {
-        if time.elapsed().abs_diff(scrolling.last_event) > COLUMN_GESTURE_HOLD
-            && let Ok(mut entity_commands) = commands.get_entity(entity)
-        {
+    for (entity, scrolling, strip) in strips {
+        if time.elapsed().abs_diff(scrolling.last_event) <= COLUMN_GESTURE_HOLD {
+            continue;
+        }
+        if let Ok(mut entity_commands) = commands.get_entity(entity) {
             entity_commands.try_remove::<ColumnScrolling>();
+        }
+        // Focus inheritance during the gesture can have changed the focused
+        // item while reveal was suppressed. Prefer an in-flight inherited
+        // request over an older confirmed marker, so a slow native activation
+        // cannot make timeout pull the old item back into view.
+        let snapshot = focus.snapshot();
+        let focused = snapshot
+            .requested_entity()
+            .filter(|focused| strip.contains(*focused))
+            .or_else(|| {
+                snapshot
+                    .confirmed_entity()
+                    .filter(|focused| strip.contains(*focused))
+            })
+            .or_else(|| {
+                placement
+                    .windows
+                    .focused()
+                    .map(|(_, focused)| focused)
+                    .filter(|focused| strip.contains(*focused))
+            });
+        if let Some(focused) = focused
+            && let Some(viewport_height) = strip.height_viewport()
+        {
+            scroll_column_into_view(
+                entity,
+                strip,
+                focused,
+                viewport_height,
+                config.position_mode(),
+                &|candidate| {
+                    placement.participants.contains(candidate)
+                        && placement.windows.target_frame(candidate).is_some()
+                },
+                &mut commands,
+            );
         }
     }
 }
@@ -672,7 +712,7 @@ pub(super) fn column_scrolling_timeout(
 mod tests {
     use super::*;
     use crate::config::{MainOptions, WindowParams};
-    use crate::ecs::{Bounds, DesiredWindowFrame};
+    use crate::ecs::{Bounds, DesiredWindowFrame, FocusedMarker};
     use crate::tests::{TEST_WORKSPACE_ID, TestHarness, find_window_entity};
     use bevy::ecs::system::RunSystemOnce as _;
     use bevy::prelude::Query;
@@ -947,7 +987,7 @@ mod tests {
     }
 
     #[test]
-    fn vertical_wheel_scrolls_an_overflowing_column_and_survives_idle_frames() {
+    fn horizontal_and_vertical_wheel_inputs_do_not_cross_axes() {
         let mut harness = TestHarness::new().with_windows(4);
         harness.pump_frames(15);
         let entities = (0..4)
@@ -1006,20 +1046,25 @@ mod tests {
             "a consumed vertical gesture must not move the horizontal strip"
         );
 
-        harness.pump_frames(10);
+        let y_before_horizontal = offset;
+        harness.world().write_message(InputEvent(Event::Scroll {
+            delta: 5.0,
+            axis: crate::events::ScrollAxis::Horizontal,
+        }));
+        harness.pump_frames(1);
         assert_eq!(
             harness
                 .world()
                 .get::<LayoutStrip>(strip_entity)
                 .unwrap()
                 .scroll_offset_y(0),
-            Some(offset),
-            "idle frames must not snap a manually scrolled column back to focus"
+            Some(y_before_horizontal),
+            "horizontal strip input must not move the manual column offset"
         );
     }
 
     #[test]
-    fn vertical_scroll_moves_focus_to_the_next_visible_item_in_scroll_direction() {
+    fn vertical_scroll_inherits_focus_and_timeout_reveals_it() {
         let config: Config = (
             MainOptions {
                 position_mode: Some(PositionMode::Center),
@@ -1065,15 +1110,25 @@ mod tests {
             .single(harness.world())
             .unwrap();
         let viewport = strip.height_viewport().unwrap();
-        let max_scroll = strip
-            .effective_stack_heights(0, Some(viewport))
+        let projection = strip.effective_stack_heights(0, Some(viewport)).unwrap();
+        let max_scroll = projection.content_height - viewport;
+        let target_index = strip
+            .columns()
+            .next()
             .unwrap()
-            .content_height
-            - viewport;
+            .position_of(entities[2])
+            .unwrap();
+        let item_top = projection
+            .iter()
+            .take(target_index)
+            .map(|height| height.slot)
+            .sum::<i32>();
+        let item_height = projection[target_index].slot;
+        let expected = (item_top - (viewport - item_height) / 2).clamp(0, max_scroll);
         assert_eq!(
             strip.scroll_offset_y(0),
-            Some(max_scroll),
-            "center mode must not reclaim the offset while the focus was inherited from scrolling"
+            Some(expected),
+            "timeout must reveal the inherited focus rather than reclaim the old maximum offset"
         );
     }
 
@@ -1129,5 +1184,151 @@ mod tests {
             focus_requests.contains(&3),
             "scrolling up past item 5 must focus the nearest visible item, got {focus_requests:?}"
         );
+    }
+    fn stacked_floor_harness(count: i32) -> (TestHarness, Vec<Entity>, Entity) {
+        let floor = crate::manager::WindowSizeRange {
+            min: crate::manager::Size::new(300, 700),
+            max: crate::manager::Size::new(i32::MAX, i32::MAX),
+        };
+        let mut harness = TestHarness::new();
+        for id in 0..count {
+            harness = harness.with_window(id, |window| window.native_size_range = Some(floor));
+        }
+        harness = harness.with_focused_window(0);
+        harness.pump_frames(20);
+        let entities = (0..count)
+            .map(|id| find_window_entity(id, harness.world()))
+            .collect::<Vec<_>>();
+        let strip_entity = {
+            let world = harness.world();
+            let mut strips = world.query::<(Entity, &mut LayoutStrip)>();
+            let (entity, mut strip) = strips
+                .iter_mut(world)
+                .find(|(_, strip)| strip.contains(entities[0]))
+                .expect("the stacked column's strip");
+            for entity in &entities[1..] {
+                strip.stack(*entity).expect("stack the next item");
+            }
+            entity
+        };
+        harness.pump_frames(30);
+        (harness, entities, strip_entity)
+    }
+
+    #[test]
+    fn column_timeout_reveals_inherited_focus_not_the_item_scrolled_away() {
+        let (mut harness, entities, strip_entity) = stacked_floor_harness(3);
+        let first_frame = harness
+            .mock_state
+            .actual_window_frame(0)
+            .expect("the initial focused frame");
+        harness.mock_state.set_cursor_position(first_frame.center());
+        harness.mock_state.take_focus_requests();
+
+        harness.world().write_message(InputEvent(Event::Scroll {
+            delta: -100.0,
+            axis: crate::events::ScrollAxis::Vertical,
+        }));
+        harness.pump_frames(2);
+        assert!(
+            harness.world().get::<FocusedMarker>(entities[1]).is_some(),
+            "scrolling the first item fully out must inherit focus to the next visible item"
+        );
+        assert!(
+            harness
+                .world()
+                .get::<ColumnScrolling>(strip_entity)
+                .is_some(),
+            "precondition: the gesture still owns the column"
+        );
+
+        // Force expiry without changing the current focus. The timeout must
+        // reveal that inherited focus, not re-read the item that left view.
+        harness
+            .world()
+            .entity_mut(strip_entity)
+            .insert(ColumnScrolling {
+                last_event: Duration::ZERO,
+            });
+        let expected = {
+            let strip = harness.world().get::<LayoutStrip>(strip_entity).unwrap();
+            strip
+                .column_scroll_target(entities[1], strip.height_viewport(), &|_| true, false)
+                .expect("the column target is derivable")
+                .expect("the inherited item is partially visible but not fully exposed")
+        };
+        harness
+            .world()
+            .run_system_once(column_scrolling_timeout)
+            .expect("the timeout system runs");
+
+        assert!(
+            harness
+                .world()
+                .get::<ColumnScrolling>(strip_entity)
+                .is_none(),
+            "the expired marker must be removed"
+        );
+        assert!(
+            harness.world().get::<FocusedMarker>(entities[1]).is_some(),
+            "timeout must preserve the inherited focus"
+        );
+        assert_eq!(
+            harness
+                .world()
+                .get::<LayoutStrip>(strip_entity)
+                .unwrap()
+                .scroll_offset_y(0),
+            Some(expected),
+            "timeout reveal must use the inherited item's offset, not reset to the old item"
+        );
+        assert_ne!(
+            expected, 0,
+            "resetting to the first item would violate inherited-focus continuity"
+        );
+    }
+
+    #[test]
+    fn column_timeout_reveals_a_partially_visible_focus_without_inheritance() {
+        let (mut harness, entities, strip_entity) = stacked_floor_harness(3);
+        harness
+            .world()
+            .get_mut::<LayoutStrip>(strip_entity)
+            .unwrap()
+            .set_scroll_offset_y(0, 300)
+            .unwrap();
+        harness
+            .world()
+            .entity_mut(strip_entity)
+            .insert(ColumnScrolling {
+                last_event: Duration::ZERO,
+            });
+        let expected = {
+            let strip = harness.world().get::<LayoutStrip>(strip_entity).unwrap();
+            strip
+                .column_scroll_target(entities[0], strip.height_viewport(), &|_| true, false)
+                .expect("the column target is derivable")
+                .expect("the partially visible item must be fully revealed")
+        };
+
+        harness
+            .world()
+            .run_system_once(column_scrolling_timeout)
+            .expect("the timeout system runs");
+
+        assert!(
+            harness.world().get::<FocusedMarker>(entities[0]).is_some(),
+            "a partially visible item keeps focus through timeout"
+        );
+        assert_eq!(
+            harness
+                .world()
+                .get::<LayoutStrip>(strip_entity)
+                .unwrap()
+                .scroll_offset_y(0),
+            Some(expected),
+            "timeout must finish exposing the partially visible focused item"
+        );
+        assert_eq!(expected, 0, "the smallest visible offset exposes item zero");
     }
 }
