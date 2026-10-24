@@ -201,6 +201,8 @@ struct MockStateInner {
     applied_vertical_padding: HashMap<WinID, i32>,
     notification_request_failures: u32,
     notification_request_attempts: u32,
+    window_size_range_read_attempts: u32,
+    window_size_range_failures: u32,
     next_window_incarnation: crate::platform::WindowIncarnation,
 }
 
@@ -305,6 +307,8 @@ impl MockState {
                 applied_vertical_padding: HashMap::new(),
                 notification_request_failures: 0,
                 notification_request_attempts: 0,
+                window_size_range_read_attempts: 0,
+                window_size_range_failures: 0,
                 next_window_incarnation: 0,
             })),
         }
@@ -861,6 +865,15 @@ impl MockState {
             .force_write()
             .frame_update_failures
             .insert(id, attempts);
+    }
+
+    /// Makes the next `attempts` `WindowServer` size-range reads fail.
+    pub fn fail_window_size_range_reads(&self, attempts: u32) {
+        self.inner.force_write().window_size_range_failures = attempts;
+    }
+
+    pub fn window_size_range_read_attempts(&self) -> u32 {
+        self.inner.force_read().window_size_range_read_attempts
     }
 
     pub fn frame_write_attempts(&self, id: WinID) -> u32 {
@@ -1840,7 +1853,14 @@ impl MockState {
     fn mock_window_size_ranges(&self, wm: &mut MockWindowManagerApi) {
         let s = self.clone();
         wm.expect_window_size_ranges().returning(move |ids| {
-            let inner = s.inner.force_read();
+            let mut inner = s.inner.force_write();
+            inner.window_size_range_read_attempts += 1;
+            if inner.window_size_range_failures > 0 {
+                inner.window_size_range_failures -= 1;
+                return Err(Error::Generic(
+                    "mock WindowServer size-range read failure".to_string(),
+                ));
+            }
             Ok(ids
                 .iter()
                 .filter_map(|id| {

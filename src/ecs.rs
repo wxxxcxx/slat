@@ -470,13 +470,18 @@ pub struct Position(pub Origin);
 #[derive(Component, Clone, Debug, Deref, DerefMut)]
 pub struct Bounds(pub Size);
 
-/// Last WindowServer-observed outer-frame size limits for this window.
+/// The latest `WindowServer` answer about this window's outer-frame size limits.
 ///
-/// This is a native observation, not layout intent. The width projection reads
-/// it through `WidthConstraint`; a missing component means no usable constraint
-/// was observed, not that the window is unconstrained.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct NativeWindowSizeRange(pub WindowSizeRange);
+/// This is a native observation, not layout intent. `Unknown` means no answer
+/// has been accepted yet and must block projections that would otherwise assume
+/// an unbounded window; `KnownUnbounded` is the platform's successful `None`.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum NativeWindowSizeRange {
+    #[default]
+    Unknown,
+    KnownUnbounded,
+    Known(WindowSizeRange),
+}
 
 /// Where a Space's strip rests, in global coordinates: the one value every
 /// movement edits, and the only state a scroll keeps.
