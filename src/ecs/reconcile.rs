@@ -1295,6 +1295,7 @@ impl ReconcileState<'_, '_> {
                     .then_some(row.0)
             })
             .collect::<HashSet<_>>();
+        let height_eligible = |member: Entity| height_participants.contains(&member);
         let native_fullscreen_windows = self.fullscreen.iter().collect::<HashSet<_>>();
         // Notifications only invalidate the projection. Read the AX frame for
         // explicit signals and for every live window on the heartbeat.
@@ -1382,9 +1383,7 @@ impl ReconcileState<'_, '_> {
             let owning_strip = self.workspaces.iter().find(|strip| strip.contains(entity));
             let projection_blocked = owning_strip.as_ref().is_some_and(|strip| {
                 strip.projection_is_blocked()
-                    || strip.height_projection_is_blocked_for(&|member| {
-                        height_participants.contains(&member)
-                    })
+                    || strip.height_projection_is_blocked_for(&height_eligible)
             });
             if !floating
                 && !projection_blocked
@@ -1447,6 +1446,7 @@ impl ReconcileState<'_, '_> {
                         sync.elapsed(),
                         sync.unrealized_edit(entity),
                         sync.unrealized_height_edit(entity),
+                        &height_eligible,
                     );
                     if let Ok(mut entity_commands) = commands.get_entity(entity) {
                         entity_commands.try_remove::<super::alignment::FrameWriteRefused>();
@@ -1480,6 +1480,7 @@ impl ReconcileState<'_, '_> {
                             sync.elapsed(),
                             sync.unrealized_edit(entity),
                             sync.unrealized_height_edit(entity),
+                            &height_eligible,
                         );
                     }
                 } else if postponed {
@@ -1872,12 +1873,15 @@ fn align_unrealized_fields(
     now: Duration,
     width: bool,
     height: bool,
+    eligible: &impl Fn(Entity) -> bool,
 ) {
     if width {
         align_column_width(workspaces, alignments, entity, observed, reason, now);
     }
     if height {
-        align_stack_item_height(workspaces, alignments, entity, observed, reason, now);
+        align_stack_item_height(
+            workspaces, alignments, entity, observed, reason, now, eligible,
+        );
     }
 }
 
@@ -1886,8 +1890,8 @@ fn align_unrealized_fields(
 ///
 /// Only the failing item's weight moves: the other items keep their weights, and
 /// therefore their share, so the display's split is reproduced rather than
-/// re-derived. `None` from the conversion means the displayed height cannot be
-/// expressed against this viewport, and the round is left as it is.
+/// re-derived. The conversion total is the current eligibility cohort's
+/// projected content height, which may exceed or fall short of the viewport.
 fn align_stack_item_height(
     workspaces: &mut Query<&mut LayoutStrip, Without<Window>>,
     alignments: &mut super::alignment::RealizationAlignments,
@@ -1895,6 +1899,7 @@ fn align_stack_item_height(
     observed: IRect,
     reason: super::alignment::AlignmentReason,
     now: Duration,
+    eligible: &impl Fn(Entity) -> bool,
 ) {
     use super::alignment::{AlignedField, AlignmentRecord, aligned_item_weight};
     for mut strip in workspaces.iter_mut() {
@@ -1904,26 +1909,38 @@ fn align_stack_item_height(
         let Some(items) = strip.column_height_items(index).map(<[_]>::to_vec) else {
             return;
         };
-        // A single item fills the viewport: there is no split to align.
-        if items.len() < 2 {
+        let cohort = items
+            .iter()
+            .filter(|item| item.members.iter().any(|member| eligible(*member)))
+            .collect::<Vec<_>>();
+        // A single participating item owns the whole content extent: there is no
+        // split to align.
+        if cohort.len() < 2 {
             return;
         }
-        let Some(item) = items.iter().find(|item| item.members.contains(&entity)) else {
+        let Some(item) = cohort.iter().find(|item| item.members.contains(&entity)) else {
             return;
         };
-        let others = items
+        let others = cohort
             .iter()
             .filter(|other| other.id != item.id)
             .map(|other| other.weight)
             .sum::<f64>();
-        let Some(viewport) = strip.height_viewport() else {
+        let Some(content_height) = strip
+            .effective_stack_heights_for(index, strip.height_viewport(), eligible)
+            .ok()
+            .map(|projection| projection.content_height)
+        else {
             return;
         };
-        let Some(adopted) = aligned_item_weight(others, observed.height(), viewport) else {
+        let Some(adopted) = aligned_item_weight(others, observed.height(), content_height) else {
             return;
         };
         let prior = item.weight;
-        if strip.set_height_weight(entity, adopted).unwrap_or(false) {
+        if strip
+            .set_height_weight_for_alignment(entity, adopted)
+            .unwrap_or(false)
+        {
             alignments.record(
                 entity,
                 AlignmentRecord {
