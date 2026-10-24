@@ -1,6 +1,6 @@
 # 窗口准入与平铺规则
 
-决策日期：2026-09-06。本次重构的行为契约，不代表已部署或完成真实桌面验收。
+决策日期：2026-09-06。更新日期：2026-10-24。本次重构的行为契约，不代表已部署或完成真实桌面验收。
 
 ## 路线
 
@@ -8,10 +8,11 @@
 
 - 参考 AltTab/DockDoor 的“发现、身份、视图过滤分离”，不照搬切换器的最终显示列表。
 - 参考 yabai 等项目区分 tracked 与 tiled；当前 strip 需要移动和双轴缩放，不采用“大固定窗口也平铺”的尺寸阈值。
+- 自动平铺资格默认只给 `AXStandardWindow`。`AXFloatingWindow`、`AXDialog` 和 `AXSystemDialog` 仍可被跟踪为 Floating；显式 `floating=false` 规则可以请求把它们纳入 strip，但仍须通过移动/缩放能力判断。
 - **窗口用途不是核心分类依据。** “设置页、工具窗通常浮动”属于可编辑用户规则；可写的设置窗不因名称或用途被核心禁止平铺。
 - 结构事实与能力限制不能通过偏好覆盖。菜单不是独立窗口；`floating=false` 不会让不可写的 AX 属性变得可写。
 
-研究依据见[准入比较](research/window-exclusion-policy.md)和[平铺比较](research/window-tiling-policy.md)。研究保留重构前快照，当前实现以本文为准。
+研究依据见[准入比较](research/window-exclusion-policy.md)、[平铺比较](research/window-tiling-policy.md)和 [TrellisWM 对照](research/trellis-wm-layout-and-visibility-2026-10-24.md)。研究保留重构前快照，当前实现以本文为准。
 
 ## 独立决策
 
@@ -19,7 +20,7 @@
 | --- | --- | --- |
 | 应用是否可能有窗口 | Regular、Accessory；明确 bundle 的 `track=true` 可扩大进程观察范围 | Accessory 不等于默认 float |
 | 是否跟踪具体窗口 | 有效 AX 窗口 ID、role/subrole、已知父关系、准入规则 | 无截图、不能 resize、不可见不等于应忽略 |
-| 默认布局意图 | 既有恢复语义、用户规则；兜底准入默认 float，其余无偏好时尝试 tile | Settings 标题不是核心用途分类 |
+| 默认布局意图 | 既有恢复语义、用户规则；标准窗口无偏好时尝试 tile，非标准窗口默认 float | Settings 标题不是核心用途分类 |
 | 此刻能否执行 | backend 能力，加已有可用性、全屏、可见性和 Space 迁移保护 | AX 报错不等于永久不支持 |
 
 Floating Window 仍是 Tracked Window，参与现有查询和聚焦流程，不占 strip 栏位。窗口身份与导航视图应否显示它仍是两个问题。
@@ -32,7 +33,7 @@ Floating Window 仍是 Tracked Window，参与现有查询和聚焦流程，不�
 
 1. AX 必须给出有效窗口 ID。物理 surface 本身不自动产生可控制窗口。
 2. `track=false` 排除匹配窗口。`track=true` 可放行非标准 subrole、以及 role 与窗口不符的元素，但不能放行已知非窗口角色（菜单、菜单项、sheet、drawer、按钮、滚动区）或已确认附属于另一个窗口的条目。
-3. 默认接收 `AXStandardWindow`、`AXFloatingWindow`、`AXDialog`、`AXSystemDialog` 四个 subrole，**并且**要求窗口样证据：关闭或最小化按钮至少存在一个，或 AXPosition 与 AXSize 都明确可写（无边框但可移动可缩放的窗口）。独立 dialog 不再仅因 subrole 被排除，也不因此在核心里默认 float。
+3. 默认接收 `AXStandardWindow`、`AXFloatingWindow`、`AXDialog`、`AXSystemDialog` 四个 subrole，**并且**要求窗口样证据：关闭或最小化按钮至少存在一个，或 AXPosition 与 AXSize 都明确可写（无边框但可移动可缩放的窗口）。四个 subrole 的差别在自动平铺资格：只有 `AXStandardWindow` 无显式偏好时默认进入 strip；其余保持 Tracked/Floating，显式 `floating=false` 仍可请求纳入。
 3.1. **subrole 单独不构成窗口**（2026-09-17）。macOS 自己的面板也会回答这四个 subrole 之一：控制中心的面板（`com.apple.controlcenter`，CG 层 22，656×967）就是如此，它没有关闭/最小化按钮、也不可移动不可缩放，却被旧判定直接 `Track` 并当成一个浮动窗口管理。现在窗口样证据对**所有** subrole 路径生效：明确缺失 → 排除；读取失败 → 暂缓（失败不等于没有）。显式 `track=true` 仍然单独决定。标题**不作为**证据——控制中心的面板本身就有标题。
 4. 已确认 AXParent role 为 `AXWindow`、`AXSheet`、`AXDrawer` 时，不另建独立跟踪项。父属性不可用不等于已证明是子窗口：以 AX 窗口列表为基础，不把缺失父属性作为全局否决条件。
 5. role/subrole 读取失败与实际返回非标准值不同。元数据或必要规则匹配尚未确定时暂缓准入；应用 inventory 保留原始身份供核对，不把它当作窗口销毁。**单个元素的 role 读不到不再使整个应用 inventory 失败**（2026-09-17）：读不到是未知，未知由策略分层处理，不是对应用的否定。
@@ -43,7 +44,7 @@ Floating Window 仍是 Tracked Window，参与现有查询和聚焦流程，不�
 
 条目 7 与前面几条的差别很重要：1–6 是准入**证据**（有则可能纳入），7 是**否决**（窗口服务器说不是窗口就一定不纳入）。两者的实现位置也不同：证据在策略模块（`src/window_policy/`），否决在漏斗（`src/ecs/triggers.rs` 的 `collect_spawn_candidates`，那里才有 `WindowManager` 与 Space 列表）。因此下列情况仍需要用户规则（已知偏差）：**无边框且不可移动/不可缩放的窗口**——它在窗口服务器列表里，但 AX 侧没有任何正面证据，策略层就把它排除了。
 
-上述契约在代码里的判定路径分两套流程，见下面两张图（mermaid 源码就地维护；改动本节契约或下面的判定顺序时，同一次改动里同步改图）：**是否纳入管理**（候选来源、规则 / role / subrole / 窗口样证据、漏斗）与**平铺还是浮动**（规则 `floating`、能力可写性、落位）。
+上述契约在代码里的判定路径分两套流程，见下面两张图（mermaid 源码就地维护；改动本节契约或下面的判定顺序时，同一次改动里同步改图）：**是否纳入管理**（候选来源、规则 / role / subrole / 窗口样证据、漏斗）与**平铺还是浮动**（规则 `floating`、标准窗口资格、能力可写性、落位）。
 
 ```mermaid
 flowchart TD
@@ -69,7 +70,7 @@ flowchart TD
     SYS -->|"是"| REJ2
     SYS -->|"否"| SRV{"窗口服务器把它当窗口吗 ?<br/>在该 Space 的呈现列表或窗口列表里<br/>（未覆盖 / 读不到 / 全屏 → 不否决）"}
     SRV -->|"不是"| REJ2["不纳入管理<br/>窗口服务器未把它算作窗口"]
-    SRV -->|"是"| OK["准入通过：Track，或非标准 subrole 的浮动偏好"]
+    SRV -->|"是"| OK["准入通过：Track<br/>自动平铺资格见下一张图"]
 
     OK --> F{"漏斗：CG 会话有同 id 且 pid 一致 ∧ 属于该应用<br/>∧ 已发布或已呈现 ∧ incarnation 唯一 ∧ 尚未跟踪"}
     F -->|"不过"| DEF2["本轮不纳入<br/>下一轮重新判定"]
@@ -98,7 +99,9 @@ AX 列表和私有 WindowServer 列表提供互补发现证据。后者为空或
 
 | 输入 | 无显式 float 时的结果 |
 | --- | --- |
-| AXPosition、AXSize 均明确 settable | 可以尝试 tile |
+| subrole 不是 `AXStandardWindow` | float，原因 `NotStandard`；仍保留跟踪 |
+| subrole 读取失败 | defer，保留身份并有界重试 |
+| AXStandardWindow，AXPosition、AXSize 均明确 settable | 可以尝试 tile |
 | AXPosition 明确不可写 | float，原因 `NotMovable` |
 | AXSize 明确不可写 | float，原因 `NotResizable`，不区分大小窗口 |
 | 没有明确不支持，但至少一个能力读取失败 | defer，保留身份并有界重试 |
@@ -108,11 +111,44 @@ settable 不保证任意尺寸可达。明确返回 attribute unsupported 也归
 
 初始未知状态复用 `WindowDefaultsPending`：暂以 Floating 投影留在 strip 外，快速尝试后冷却重试，不把未知结果提交成永久默认浮动。手动 tile 时未知则保留 `RetilePending`，五秒后重试；再次切换会取消待完成的请求。明确不支持时拒绝本次 tile，保持 float，用户可在应用状态改变后重试。
 
-创建、默认布局、重新平铺使用同一能力函数。浮动切换命令不再直接插入 strip，取消最小化等既有重新平铺入口也经过检查。手动 tile 可覆盖默认浮动偏好，不能绕过物理能力。
+自动布局资格与物理能力分成两步：只有标准窗口在没有显式偏好时自动进入 strip；非标准窗口仍可跟踪为 Floating。显式 `floating=false` 或手动 tile 可覆盖自动浮动偏好，但必须通过物理能力检查，不能绕过不可移动/不可缩放限制。
+
+**原生尺寸约束单独观察**（2026-10-24）。Spool 在窗口准入时读取 WindowServer 的
+outer-frame min/max，并每 2 秒批量刷新一次。声明约束不改写 authored intent：
+
+- 列的 `WidthIntent` 仍保持原值；native floor 抬高有效列宽，ceiling 收窄有效列宽；
+- stack item 的 height intent/weight 仍保持原值；native floor 抬高有效高度，ceiling
+  压低有效高度；
+- 无约束包、读取失败或约束变化不会覆盖用户意图；读取失败保留上一次可用观察；
+- 同一 stack item 的多个成员合并约束时，floor 取最大值、ceiling 取最小值；无法同时
+  满足时投影 blocked，不提交旧目标。
+
+**列是纵向可滚动内容面**（[ADR 0022](adr/0022-columns-are-vertically-scrollable-content-surfaces.md)）。
+stack 的有效高度之和是 column content height，可以大于或小于 viewport。`Balanced`
+是新列默认策略：在共同可行区间内尽量等高，必要时扩大 content height 并滚动；无法
+等高时使用 bounded allocation 并标记 constrained。手动高度调整切到 `Custom`，保留
+raw shares；`space layout equalize` 回到 `Balanced`。普通新窗口仍作为新列加入，不
+重排已有列。`stack_balance_on_enter=false` 让新列从 Custom 开始。
+
+每列保留独立纵向 offset，焦点变化和会把焦点 item 移出列视口的结构变化都做
+scroll-into-view；水平 `StripOffset` 仍是整个 strip 的唯一横向 offset。显式 reveal
+同一批命令里同时校正横向 strip 与焦点列：`Center` 在纵轴也居中，其余 mode 都退化为
+最小可见移动，已经完整可见时不写 offset。声明 max 允许内容短于 viewport，此时不
+为了填满而越过 ceiling。Display 短暂断开时有效 offset 保留；重新接入后只按新
+viewport clamp，不无条件归零。
+
+手动纵向滚动拥有该次 gesture 期间的 offset。焦点 item 完全离开目标 viewport 时，
+焦点转给滚动方向上最近的可见 item；仍有部分可见时不转移。`ColumnScrolling` 在
+gesture 期间抑制自动 reveal，避免焦点变化把手动滚动拉回。点击热区只能触发标准
+focus/reveal action，不直接修改布局状态或 native identity。屏幕左右边缘切换列，
+上下边缘切换当前 column 的 stack item；输入层吞掉对应的 down/up/drag，宽度由
+`hotzone_width` 控制，`0` 禁用。
+
+写后读回继续负责验证目标是否真正实现。声明约束不能替代回读，也不能把一次失败反推成永久限制。
 
 浮动 `grid` 需要完整几何操作：能力未知时等待，明确受限时不执行 grid，保留当前 frame。固定窗口也不执行浮动切换时的装饰性缩放。
 
-**无边框窗口默认浮动**（2026-09-18）。没有系统 chrome（既无关闭也无最小化按钮）的窗口起始就不占列——它是覆盖层或悬浮面板，把它放进一列会产生那种 63 像素高的"歌词条被平铺"的结果。`floating` 的三态在这里起作用：**不写** = 无边框则浮动；`floating = false` = 用户明确要求平铺，能力允许时照做（手动 `tile` 请求走的是能力判断，不受这条偏好否决）；`floating = true` 自然是浮动。读取失败（chrome 未知）不触发这条偏好，仍由能力决定。
+**无边框标准窗口默认浮动**（2026-09-18）。通过 subrole 门槛后，没有系统 chrome（既无关闭也无最小化按钮）的窗口起始就不占列——它是覆盖层或悬浮面板，把它放进一列会产生那种 63 像素高的"歌词条被平铺"的结果。`floating` 的三态在这里起作用：**不写** = 无边框则浮动；`floating = false` = 用户明确要求平铺，能力允许时照做（手动 `tile` 请求走的是能力判断，不受这条偏好否决）；`floating = true` 自然是浮动。读取失败（chrome 未知）不触发这条偏好，仍由能力决定。
 
 上面那张准入图之后的第二套流程：
 
@@ -122,15 +158,20 @@ flowchart TD
     P0 -->|"未读全"| DEF["先按浮动占位<br/>挂 RetilePending，稍后重试"]
     P0 -->|是| P1{"floating：命中的规则写明了就用它，<br/>否则用准入给的默认偏好"}
     P1 -->|"true"| FR["Float Rule<br/>规则要求浮动"]
-    P1 -->|"false"| C0{"有系统 chrome 吗 ?<br/>（读不到 → 不适用，继续看能力）"}
+    P1 -->|"false（显式要求平铺）"| P2
+    P1 -->|"未写明"| SN{"subrole 是 AXStandardWindow 吗 ?"}
+    SN -->|"否"| FNS["Float NotStandard<br/>仍跟踪，但不自动入列"]
+    SN -->|"读不到"| DEF
+    SN -->|"是"| C0{"有系统 chrome 吗 ?<br/>（读不到 → 不适用，继续看能力）"}
     C0 -->|"没有，且没人明确要求平铺"| FN0["Float NoChrome<br/>无边框窗口不占列"]
-    C0 -->|"有 / 读不到 / 规则要求平铺"| P2{"读能力：movable = AXPosition 可写，<br/>resizable = AXSize 可写"}
+    C0 -->|"有 / 读不到"| P2{"读能力：movable = AXPosition 可写，<br/>resizable = AXSize 可写"}
     P2 -->|"读不到"| DEF
     P2 -->|"movable 为假"| FN["Float NotMovable<br/>动不了"]
     P2 -->|"resizable 为假"| FZ["Float NotResizable<br/>缩放不了"]
     P2 -->|"两者都为真"| TI["Tile 平铺<br/>进入 LayoutStrip 列 / 栈"]
 
     FR --> AP["落位：插入或移除 Floating 组件，<br/>并在所属 LayoutStrip 中入列 / 出列"]
+    FNS --> AP
     FN0 --> AP
     FN --> AP
     FZ --> AP

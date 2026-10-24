@@ -234,7 +234,7 @@ removed in this breaking migration. See [the CLI contract](docs/CLI_IMPLEMENTATI
 | `window grow height` / `window shrink height` | Resize a tiled stack member or floating window vertically |
 | `window maximize`          | Toggle tiled full-width or floating maximize/restore |
 | `window toggle floating`   | Toggle between tiled and floating state          |
-| `space layout equalize`          | Distribute equal heights in the focused stack    |
+| `space layout equalize`          | Return the focused stack to balanced heights, subject to native minimum/maximum constraints |
 | `space layout balance`           | Make all columns match the focused window width  |
 | `window toggle stack`      | Stack the focused tiled window, or unstack it when already stacked |
 | `window move-to-display next --follow`       | Move the focused window to the next display      |

@@ -5,6 +5,12 @@ spool.setup {
     -- skip those sweeps; frame/focus heartbeats, structural changes (Space,
     -- display, wake), scoped notifications and explicit reconcile still run.
     -- automatic_reconcile = true,
+    -- New stacks start balanced. A manual height edit switches that column to
+    -- custom; Space Layout Equalize returns it to balanced.
+    -- stack_balance_on_enter = true,
+    -- Clickable screen-edge hotzones switch between columns on left/right and
+    -- stack items on top/bottom. Set 0 to disable.
+    -- hotzone_width = 6,
   },
   -- Editable preferences, not built-in window classification. Higher priority
   -- wins per field; equal priorities use rule-name order. Omit a matcher to

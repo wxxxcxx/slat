@@ -64,6 +64,26 @@ independently moved. New native window discovery does not create these groups.
 **Window Visibility**:
 Whether a tracked window is visible, minimized, or hidden. Visibility is independent of whether the window is tiled or floating.
 
+**Stack Height Policy**:
+A column-level policy for independent stack items. `Balanced` derives a common
+height where native floor and ceiling constraints permit it; `Custom` preserves
+authored height shares. A manual height edit selects `Custom`, and equalize
+returns the column to `Balanced`.
+_Avoid_: fixed height, equalized window
+
+**Column Content Height**:
+The sum of a column stack's effective item heights. It may be shorter or taller
+than the display viewport; the latter creates vertical scroll range.
+
+**Column Scroll Offset**:
+Per-column presentation state selecting the visible vertical part of its content.
+It is independent of the strip's one horizontal `StripOffset`.
+
+**Focus Follows Column Scroll**:
+The rule that a manually scrolled column transfers focus to the nearest visible
+stack item in the scroll direction once the focused item is completely outside
+the viewport. Partial visibility keeps focus.
+
 **Native Fullscreen**:
 A window-level fact: macOS has taken the window into a fullscreen Space. The window has left every Layout Strip, and the platform owns its Space and geometry. Distinct from a Native Space whose kind is fullscreen: the fact names the window, never a strip's shape. Returning is one transition back through ordinary admission, and the column width it returns with is the width of the frame macOS restored.
 _Avoid_: fullscreen strip, temporary Space, NativeFullscreenMarker

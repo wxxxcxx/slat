@@ -333,11 +333,13 @@ keeping an existing native tab group together. Missing, floating, self, and
 same-column targets do not rearrange the strip. `ws:unstack(id)` splits a stack
 item next to its source column without changing native Space membership.
 
-Moving or regrouping an item preserves its stack item identity and its raw height
-share. A genuine split gives each new item an independent identity that copies the
-original share, and `ws:unstack(id)` does the same. Stack item identities and shares
-are retained intent: they are not derived from any observed frame, and an item that is
-temporarily unavailable or ordered out keeps them for a later reappearance.
+Moving or regrouping an item preserves its stack item identity and raw height share
+in a custom-height column. A genuine split gives each new item an independent
+identity that copies the original share, and `ws:unstack(id)` does the same. In a
+balanced column, membership changes instead re-solve the common height. Stack item
+identities and raw shares remain retained intent: they are not derived from any
+observed frame, and an item that is temporarily unavailable or ordered out keeps
+them for a later reappearance.
 
 `ws:swap(a, b)` exchanges named entries within the same native Space, including
 entries in one stack. Unrelated stacked siblings stay in place. During replay,

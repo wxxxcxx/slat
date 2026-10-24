@@ -42,8 +42,10 @@ General behavior settings for the window manager.
 | `position_mode` | String | `"visible"` | Where the focused window sits on its display, applied on any observed focus change, and the source of the strip's scroll range. One of `"center"`, `"left"`, `"right"`, `"visible"`, `"packed"`. `center`, `left` and `right` are **Fixed**: the focused window is placed at that screen side even when it is already visible. `visible` moves the strip only when the focused window is not fully on screen. `packed` is the strictest: it uses the core scroll range and nothing more, so the content always covers the viewport and at least one window stays on screen, with no scroll allowance. The other modes add a scroll allowance that lets one window sit flush against a display edge (`center` adds half of it). |
 | `sliver_height` | Float (0.1–1.0) | `1.0` | Vertical ratio of off-screen windows kept visible to prevent macOS from relocating them. |
 | `sliver_width` | Integer (px) | `5` | Horizontal width of off-screen windows kept visible. |
+| `hotzone_width` | Integer (px) | `6` | Width of clickable screen-edge hotzones. Left/right edges focus the previous/next column; top/bottom edges focus the previous/next stack item. Set `0` to disable. |
 | `menubar_height` | Integer (points) | *Auto* | Manually override the detected macOS menubar height. The override joins the display's one authoritative menu-bar band, so it also moves the Bar panel, not just the layout. |
 | `window_resize_cycle` | Boolean | `true` | If disabled, tiled width grow/shrink stops at the largest/smallest preset instead of cycling back. |
+| `stack_balance_on_enter` | Boolean | `true` | New stack columns start in balanced mode and try to give every item the same height within native minimum/maximum constraints. A manual height edit switches that column to custom shares; `space layout equalize` returns it to balanced. Disable to start new columns with custom shares. |
 | `floating_window_move_step` | Integer (px) | `20` | Distance a floating window moves for each directional `window move` action. |
 | `floating_window_resize_step` | Integer (px) | `40` | Width or height change applied to a floating window for each grow/shrink action. |
 | `mouse_resize_modifier` | String | *None* | If enabled allows window resizing using mouse movement. For example `cmd + shift` will allow resizing of the window when holding those keys. Proximity of the pointer to left or right window edge determines which side will be adjusted. |
@@ -118,7 +120,7 @@ When `fingers_count` is omitted or set below 3, Spool does not intercept native 
 ### `swipe.scroll`
 | Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `modifier` | String | `"alt"` | Modifier key(s) required to slide windows with the scroll wheel: `"alt"`, `"rcmd"`, `"ralt+cmd"`, `"lctrl+lalt+cmd"`, etc. |
+| `modifier` | String | `"alt"` | Modifier key(s) required to scroll with the wheel: `"alt"`, `"rcmd"`, `"ralt+cmd"`, `"lctrl+lalt+cmd"`, etc. A vertical wheel over a column with vertical overflow scrolls that column; otherwise it keeps the previous horizontal strip behavior. |
 
 ---
 
@@ -148,11 +150,12 @@ spool.bind("alt+equal", spool.action.window.grow_width)
 spool.bind("alt+s", spool.action.window.toggle_stack)
 spool.bind("alt+r", spool.action.window.reveal)
 
-`reveal` scrolls the strip so the focused window is visible: the way back after you
-have scrolled the focused window out of view by hand. It takes an optional position
-mode, and without one it uses the configured `position_mode`. An explicit mode needs
-a handler, because the bare name is the function itself and would be called at
-binding time:
+`reveal` scrolls both the strip and the focused window's column so that window is
+visible: the way back after you have scrolled it out of view by hand. It takes an
+optional position mode, and without one it uses the configured `position_mode`.
+`center` centers on both axes; the other modes perform the smallest vertical move
+needed to expose the window. An explicit mode needs a handler, because the bare name
+is the function itself and would be called at binding time:
 
 ```lua
 spool.bind("alt+shift+r", function() spool.action.window.reveal("center") end)
@@ -297,6 +300,7 @@ three sources, in order:
 | Floating or tiled | `floating` | - | admission default |
 | Column width | `width` (a ratio) | the admitted window's width, adopted once | config default ratio |
 | Stack height shares | - | observed heights | equal |
+| Stack height policy | `stack_balance_on_enter` | - | balanced for a new column |
 | Floating position | `grid` | the window's own position at launch | placed in the viewport |
 | Which Space a window is in | - | native membership | the visible Space |
 | Which window a Space focuses | - | the window macOS focuses | the first eligible window |
