@@ -3,8 +3,7 @@ version: 1.0.0
 description: APM project for spool
 author: W
 dependencies:
-  apm:
-  - wxxxcxx/agent-package
+  apm: []
   mcp: []
 includes: auto
 scripts: {}
