@@ -472,9 +472,11 @@ pub struct Bounds(pub Size);
 
 /// The latest `WindowServer` answer about this window's outer-frame size limits.
 ///
-/// This is a native observation, not layout intent. `Unknown` means no answer
-/// has been accepted yet and must block projections that would otherwise assume
-/// an unbounded window; `KnownUnbounded` is the platform's successful `None`.
+/// This is a native observation, not layout intent. `Unknown` means no usable
+/// answer has been accepted yet and must block projections that would otherwise
+/// assume an unbounded window; `KnownUnbounded` is a valid native declaration
+/// with no bounds. Missing, malformed, or failed reads never become
+/// `KnownUnbounded`.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum NativeWindowSizeRange {
     #[default]

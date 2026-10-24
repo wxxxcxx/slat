@@ -208,8 +208,14 @@ fn native_height_floor_expands_balanced_content_and_reveals_the_focused_item() {
         max: crate::manager::Size::new(i32::MAX, i32::MAX),
     };
     let mut harness = TestHarness::new()
-        .with_window(0, |window| window.native_size_range = Some(floor))
-        .with_window(1, |window| window.native_size_range = Some(floor));
+        .with_window(0, |window| {
+            window.native_size_range =
+                Some(crate::manager::WindowSizeRangeObservation::Bounded(floor));
+        })
+        .with_window(1, |window| {
+            window.native_size_range =
+                Some(crate::manager::WindowSizeRangeObservation::Bounded(floor));
+        });
     harness.pump_frames(15);
     stack(&mut harness, 1);
     harness.mock_state.focus_window(1);
@@ -254,8 +260,16 @@ fn external_top_edge_resize_realizes_above_viewport_with_constrained_content() {
         .into();
     let mut harness = TestHarness::new()
         .with_config(config)
-        .with_window(0, |window| window.native_size_range = Some(first_floor))
-        .with_window(1, |window| window.native_size_range = Some(second_floor));
+        .with_window(0, |window| {
+            window.native_size_range = Some(crate::manager::WindowSizeRangeObservation::Bounded(
+                first_floor,
+            ));
+        })
+        .with_window(1, |window| {
+            window.native_size_range = Some(crate::manager::WindowSizeRangeObservation::Bounded(
+                second_floor,
+            ));
+        });
     harness.pump_frames(15);
     stack(&mut harness, 1);
     harness.pump_frames(30);
@@ -330,8 +344,14 @@ fn native_height_ceiling_leaves_slack_instead_of_expanding_past_the_maximum() {
         max: crate::manager::Size::new(i32::MAX, 300),
     };
     let mut harness = TestHarness::new()
-        .with_window(0, |window| window.native_size_range = Some(ceiling))
-        .with_window(1, |window| window.native_size_range = Some(ceiling));
+        .with_window(0, |window| {
+            window.native_size_range =
+                Some(crate::manager::WindowSizeRangeObservation::Bounded(ceiling));
+        })
+        .with_window(1, |window| {
+            window.native_size_range =
+                Some(crate::manager::WindowSizeRangeObservation::Bounded(ceiling));
+        });
     harness.pump_frames(15);
     stack(&mut harness, 1);
     harness.pump_frames(30);

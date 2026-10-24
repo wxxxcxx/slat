@@ -85,6 +85,22 @@ pub struct WindowSizeRange {
     pub max: Size,
 }
 
+/// The result of one `WindowServer` size-range record read for a window.
+///
+/// A missing map entry or an `Err` from [`WindowManagerApi::window_size_ranges`]
+/// is not represented here: those mean the native record was absent or the query
+/// failed, not that the platform declared an unusable record. Callers must keep
+/// their previous accepted observation for both cases.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WindowSizeRangeObservation {
+    /// A usable declaration. An unbounded axis uses `i32::MAX`.
+    Bounded(WindowSizeRange),
+    /// A usable record that declares no lower or upper bounds on either axis.
+    Unbounded,
+    /// A present but malformed record, including all-zero or conflicting axes.
+    Unusable,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[allow(
     clippy::struct_excessive_bools,
@@ -452,14 +468,15 @@ pub trait WindowManagerApi: Send + Sync {
     fn window_order_in_session(&self) -> Option<Vec<(WinID, Pid)>>;
 
     /// Reads the owning applications' declared outer-frame size limits from
-    /// `WindowServer` in one query. A present `None` is a successful read with
-    /// no usable declaration for that window; a missing key means the native
-    /// record was absent. `Err` means the platform could not answer and callers
-    /// must keep previous observations instead of inventing constraints.
+    /// `WindowServer` in one query. A present [`WindowSizeRangeObservation`]
+    /// distinguishes a usable declaration, a valid unbounded declaration, and
+    /// a malformed record. A missing key means the native record was absent.
+    /// `Err` means the platform could not answer. Callers must keep previous
+    /// accepted observations for both missing records and errors.
     fn window_size_ranges(
         &self,
         window_ids: &[WinID],
-    ) -> Result<HashMap<WinID, Option<WindowSizeRange>>>;
+    ) -> Result<HashMap<WinID, WindowSizeRangeObservation>>;
 
     /// Refreshes the per-window `WindowServer` notification subscription.
     ///
@@ -985,7 +1002,7 @@ impl WindowManagerApi for WindowManagerOS {
     fn window_size_ranges(
         &self,
         window_ids: &[WinID],
-    ) -> Result<HashMap<WinID, Option<WindowSizeRange>>> {
+    ) -> Result<HashMap<WinID, WindowSizeRangeObservation>> {
         if window_ids.is_empty() {
             return Ok(HashMap::new());
         }
@@ -1047,39 +1064,48 @@ impl WindowManagerApi for WindowManagerOS {
 
 /// Converts the `WindowServer` package into Spool's outer-frame range.
 ///
-/// The API has no error channel. All-zero values and non-finite records provide
-/// no usable declaration, while 100000 on a maximum axis is its unbounded
-/// sentinel. Rejecting an unusable package as `None` keeps it distinct from a
-/// read failure, which is returned by the caller as `Err`.
-fn size_range_from_native(min: CGSize, max: CGSize) -> Option<WindowSizeRange> {
-    fn lower(value: f64) -> Option<i32> {
-        (value.is_finite() && value > 0.0).then(|| round_px(value).max(0))
-    }
+/// The API has no error channel, so every present record must be classified
+/// conservatively. A finite, non-negative minimum and a positive maximum are
+/// required on both axes; 100000 on a maximum axis is the unbounded sentinel.
+/// All-zero and conflicting records are [`WindowSizeRangeObservation::Unusable`],
+/// never an unbounded declaration. A record with zero minima and sentinel maxima
+/// on both axes is the valid no-constraint declaration.
+fn size_range_from_native(min: CGSize, max: CGSize) -> WindowSizeRangeObservation {
+    const UNBOUNDED: f64 = 100_000.0;
 
-    fn upper(value: f64) -> Option<i32> {
-        (value.is_finite() && value > 0.0 && value < 100_000.0).then(|| round_px(value).max(0))
-    }
-
-    let min_width = lower(min.width);
-    let min_height = lower(min.height);
-    let max_width = upper(max.width);
-    let max_height = upper(max.height);
-    if min_width.is_none() && min_height.is_none() && max_width.is_none() && max_height.is_none() {
-        return None;
-    }
-    if min_width.zip(max_width).is_some_and(|(min, max)| min > max)
-        || min_height
-            .zip(max_height)
-            .is_some_and(|(min, max)| min > max)
+    let values = [min.width, min.height, max.width, max.height];
+    if !values.iter().all(|value| value.is_finite())
+        || min.width < 0.0
+        || min.height < 0.0
+        || max.width <= 0.0
+        || max.height <= 0.0
+        || max.width > UNBOUNDED
+        || max.height > UNBOUNDED
     {
-        return None;
+        return WindowSizeRangeObservation::Unusable;
     }
-    Some(WindowSizeRange {
-        min: Size::new(min_width.unwrap_or(0), min_height.unwrap_or(0)),
-        max: Size::new(
-            max_width.unwrap_or(i32::MAX),
-            max_height.unwrap_or(i32::MAX),
-        ),
+
+    let min_width = round_px(min.width).max(0);
+    let min_height = round_px(min.height).max(0);
+    let max_width = if max.width == UNBOUNDED {
+        i32::MAX
+    } else {
+        round_px(max.width).max(0)
+    };
+    let max_height = if max.height == UNBOUNDED {
+        i32::MAX
+    } else {
+        round_px(max.height).max(0)
+    };
+    if min_width > max_width || min_height > max_height {
+        return WindowSizeRangeObservation::Unusable;
+    }
+    if min_width == 0 && min_height == 0 && max_width == i32::MAX && max_height == i32::MAX {
+        return WindowSizeRangeObservation::Unbounded;
+    }
+    WindowSizeRangeObservation::Bounded(WindowSizeRange {
+        min: Size::new(min_width, min_height),
+        max: Size::new(max_width, max_height),
     })
 }
 
@@ -1652,45 +1678,47 @@ mod ax_timeout_tests {
 
 #[cfg(test)]
 mod window_size_range_tests {
-    use super::{Size, WindowSizeRange, size_range_from_native};
+    use super::{Size, WindowSizeRange, WindowSizeRangeObservation, size_range_from_native};
     use objc2_core_foundation::CGSize;
 
     #[test]
     fn native_constraint_sentinels_are_mapped_without_inventing_bounds() {
         assert_eq!(
             size_range_from_native(CGSize::new(400.0, 300.0), CGSize::new(100_000.0, 100_000.0)),
-            Some(WindowSizeRange {
+            WindowSizeRangeObservation::Bounded(WindowSizeRange {
                 min: Size::new(400, 300),
                 max: Size::new(i32::MAX, i32::MAX),
             })
         );
         assert_eq!(
             size_range_from_native(CGSize::new(0.0, 0.0), CGSize::new(800.0, 600.0)),
-            Some(WindowSizeRange {
+            WindowSizeRangeObservation::Bounded(WindowSizeRange {
                 min: Size::ZERO,
                 max: Size::new(800, 600),
             })
         );
-        assert_eq!(size_range_from_native(CGSize::ZERO, CGSize::ZERO), None);
+        assert_eq!(
+            size_range_from_native(CGSize::ZERO, CGSize::new(100_000.0, 100_000.0)),
+            WindowSizeRangeObservation::Unbounded
+        );
     }
 
     #[test]
-    fn invalid_axes_are_omitted_and_conflicting_ranges_are_not_adopted() {
+    fn malformed_and_conflicting_records_are_unusable() {
         for (min, max) in [
+            (CGSize::ZERO, CGSize::ZERO),
             (CGSize::new(f64::NAN, 100.0), CGSize::new(800.0, 600.0)),
             (CGSize::new(-10.0, 100.0), CGSize::new(800.0, 600.0)),
+            (CGSize::new(0.0, 100.0), CGSize::new(800.0, 0.0)),
         ] {
             assert_eq!(
                 size_range_from_native(min, max),
-                Some(WindowSizeRange {
-                    min: Size::new(0, 100),
-                    max: Size::new(800, 600),
-                })
+                WindowSizeRangeObservation::Unusable
             );
         }
         assert_eq!(
             size_range_from_native(CGSize::new(900.0, 100.0), CGSize::new(800.0, 600.0)),
-            None
+            WindowSizeRangeObservation::Unusable
         );
     }
 }

@@ -38,6 +38,7 @@ use crate::ecs::{
 use crate::events::{DestroySource, Event, FocusObservation, FocusSource};
 use crate::manager::{
     Application, Display, Origin, Process, Size, Window, WindowManager, WindowPadding,
+    WindowSizeRangeObservation,
 };
 use crate::platform::{WinID, WindowIncarnation, WorkspaceId};
 use crate::util::round_px;
@@ -1531,9 +1532,15 @@ fn log_spawned_window(window: &Window) {
 fn observe_native_size_range(manager: &WindowManager, window_id: WinID) -> NativeWindowSizeRange {
     match manager.window_size_ranges(&[window_id]) {
         Ok(mut ranges) => match ranges.remove(&window_id) {
-            Some(Some(range)) => NativeWindowSizeRange::Known(range),
-            Some(None) => NativeWindowSizeRange::KnownUnbounded,
-            None => NativeWindowSizeRange::Unknown,
+            Some(WindowSizeRangeObservation::Bounded(range)) => NativeWindowSizeRange::Known(range),
+            Some(WindowSizeRangeObservation::Unbounded) => NativeWindowSizeRange::KnownUnbounded,
+            Some(WindowSizeRangeObservation::Unusable) | None => {
+                debug!(
+                    window_id,
+                    "native size constraints are not usable yet; keeping them unknown"
+                );
+                NativeWindowSizeRange::Unknown
+            }
         },
         Err(error) => {
             debug!(window_id, %error, "unable to read native size constraints");

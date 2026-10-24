@@ -39,7 +39,7 @@ use crate::ecs::{
     WindowFrameMotion,
 };
 use crate::errors::{Error, Result};
-use crate::manager::{Display, Origin, Size, Window, WindowManager};
+use crate::manager::{Display, Origin, Size, Window, WindowManager, WindowSizeRangeObservation};
 use crate::platform::WorkspaceId;
 use crate::util::round_px;
 
@@ -358,8 +358,13 @@ fn refresh_native_window_size_ranges(
             continue;
         };
         let next = match observation {
-            Some(range) => NativeWindowSizeRange::Known(*range),
-            None => NativeWindowSizeRange::KnownUnbounded,
+            WindowSizeRangeObservation::Bounded(range) => NativeWindowSizeRange::Known(*range),
+            WindowSizeRangeObservation::Unbounded => NativeWindowSizeRange::KnownUnbounded,
+            WindowSizeRangeObservation::Unusable => {
+                // A malformed record cannot revoke a previously accepted native
+                // declaration. Keep it and retry on the next refresh.
+                continue;
+            }
         };
         if previous.set_if_neq(next) {
             debug!(window_id, ?next, "updated native window size range");
