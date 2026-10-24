@@ -1085,19 +1085,25 @@ fn size_range_from_native(min: CGSize, max: CGSize) -> WindowSizeRangeObservatio
         return WindowSizeRangeObservation::Unusable;
     }
 
-    let min_width = round_px(min.width).max(0);
-    let min_height = round_px(min.height).max(0);
+    let min_width = round_px(min.width);
+    let min_height = round_px(min.height);
     let max_width = if max.width == UNBOUNDED {
         i32::MAX
     } else {
-        round_px(max.width).max(0)
+        round_px(max.width)
     };
     let max_height = if max.height == UNBOUNDED {
         i32::MAX
     } else {
-        round_px(max.height).max(0)
+        round_px(max.height)
     };
-    if min_width > max_width || min_height > max_height {
+    if min_width < 0
+        || min_height < 0
+        || max_width <= 0
+        || max_height <= 0
+        || min_width > max_width
+        || min_height > max_height
+    {
         return WindowSizeRangeObservation::Unusable;
     }
     if min_width == 0 && min_height == 0 && max_width == i32::MAX && max_height == i32::MAX {
@@ -1719,6 +1725,25 @@ mod window_size_range_tests {
         assert_eq!(
             size_range_from_native(CGSize::new(900.0, 100.0), CGSize::new(800.0, 600.0)),
             WindowSizeRangeObservation::Unusable
+        );
+    }
+
+    #[test]
+    fn subpixel_maxima_that_round_to_zero_are_unusable() {
+        assert_eq!(
+            size_range_from_native(CGSize::ZERO, CGSize::new(0.499, 0.499)),
+            WindowSizeRangeObservation::Unusable
+        );
+        assert_eq!(
+            size_range_from_native(CGSize::ZERO, CGSize::new(0.499, 1.0)),
+            WindowSizeRangeObservation::Unusable
+        );
+        assert_eq!(
+            size_range_from_native(CGSize::ZERO, CGSize::new(0.5, 0.5)),
+            WindowSizeRangeObservation::Bounded(WindowSizeRange {
+                min: Size::ZERO,
+                max: Size::new(1, 1),
+            })
         );
     }
 }
