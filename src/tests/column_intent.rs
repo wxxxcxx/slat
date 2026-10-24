@@ -96,10 +96,12 @@ fn startup_new_column_preserves_initial_window_width() {
 #[test]
 fn native_minimum_expands_the_effective_column_without_rewriting_intent() {
     let mut harness = TestHarness::new().with_window(0, |window| {
-        window.native_size_range = Some(crate::manager::WindowSizeRange {
-            min: crate::manager::Size::new(700, 0),
-            max: crate::manager::Size::new(i32::MAX, i32::MAX),
-        });
+        window.native_size_range = Some(crate::manager::WindowSizeRangeObservation::Bounded(
+            crate::manager::WindowSizeRange {
+                min: crate::manager::Size::new(700, 0),
+                max: crate::manager::Size::new(i32::MAX, i32::MAX),
+            },
+        ));
     });
     harness.pump_frames(30);
 
@@ -123,10 +125,12 @@ fn native_minimum_expands_the_effective_column_without_rewriting_intent() {
 #[test]
 fn native_maximum_narrows_the_effective_column_without_rewriting_intent() {
     let mut harness = TestHarness::new().with_window(0, |window| {
-        window.native_size_range = Some(crate::manager::WindowSizeRange {
-            min: crate::manager::Size::ZERO,
-            max: crate::manager::Size::new(300, i32::MAX),
-        });
+        window.native_size_range = Some(crate::manager::WindowSizeRangeObservation::Bounded(
+            crate::manager::WindowSizeRange {
+                min: crate::manager::Size::ZERO,
+                max: crate::manager::Size::new(300, i32::MAX),
+            },
+        ));
     });
     harness.pump_frames(30);
 
@@ -150,10 +154,12 @@ fn native_maximum_narrows_the_effective_column_without_rewriting_intent() {
 #[test]
 fn native_size_constraints_refresh_after_the_window_declaration_changes() {
     let mut harness = TestHarness::new().with_window(0, |window| {
-        window.native_size_range = Some(crate::manager::WindowSizeRange {
-            min: crate::manager::Size::new(700, 0),
-            max: crate::manager::Size::new(i32::MAX, i32::MAX),
-        });
+        window.native_size_range = Some(crate::manager::WindowSizeRangeObservation::Bounded(
+            crate::manager::WindowSizeRange {
+                min: crate::manager::Size::new(700, 0),
+                max: crate::manager::Size::new(i32::MAX, i32::MAX),
+            },
+        ));
     });
     harness.pump_frames(30);
     assert_eq!(
@@ -162,10 +168,12 @@ fn native_size_constraints_refresh_after_the_window_declaration_changes() {
     );
 
     harness.mock_state.update_window(0, |window| {
-        window.native_size_range = Some(crate::manager::WindowSizeRange {
-            min: crate::manager::Size::new(900, 0),
-            max: crate::manager::Size::new(i32::MAX, i32::MAX),
-        });
+        window.native_size_range = Some(crate::manager::WindowSizeRangeObservation::Bounded(
+            crate::manager::WindowSizeRange {
+                min: crate::manager::Size::new(900, 0),
+                max: crate::manager::Size::new(i32::MAX, i32::MAX),
+            },
+        ));
     });
     harness.pump_frames(160);
 

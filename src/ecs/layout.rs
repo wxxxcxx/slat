@@ -39,7 +39,7 @@ use crate::ecs::{
     WindowFrameMotion,
 };
 use crate::errors::{Error, Result};
-use crate::manager::{Display, Origin, Size, Window, WindowManager};
+use crate::manager::{Display, Origin, Size, Window, WindowManager, WindowSizeRangeObservation};
 use crate::platform::WorkspaceId;
 use crate::util::round_px;
 
@@ -328,9 +328,8 @@ const NATIVE_SIZE_REFRESH_INTERVAL: f32 = 2.0;
 fn refresh_native_window_size_ranges(
     time: Res<Time>,
     manager: Res<WindowManager>,
-    windows: Query<(Entity, &Window, Option<&NativeWindowSizeRange>)>,
+    mut windows: Query<(Entity, &Window, &mut NativeWindowSizeRange)>,
     mut timer: Local<Option<Timer>>,
-    mut commands: Commands,
 ) {
     let timer = timer.get_or_insert_with(|| {
         Timer::from_seconds(NATIVE_SIZE_REFRESH_INTERVAL, TimerMode::Repeating)
@@ -351,18 +350,24 @@ fn refresh_native_window_size_ranges(
             return;
         }
     };
-    for (entity, window, previous) in &windows {
+    for (_, window, mut previous) in &mut windows {
         let window_id = window.id();
-        match ranges.get(&window_id) {
-            Some(Some(range)) if previous != Some(&NativeWindowSizeRange(*range)) => {
-                commands
-                    .entity(entity)
-                    .insert(NativeWindowSizeRange(*range));
+        let Some(observation) = ranges.get(&window_id) else {
+            // A missing native record is not an answer. Keep a prior known
+            // state; an initial miss remains Unknown and is retried by the timer.
+            continue;
+        };
+        let next = match observation {
+            WindowSizeRangeObservation::Bounded(range) => NativeWindowSizeRange::Known(*range),
+            WindowSizeRangeObservation::Unbounded => NativeWindowSizeRange::KnownUnbounded,
+            WindowSizeRangeObservation::Unusable => {
+                // A malformed record cannot revoke a previously accepted native
+                // declaration. Keep it and retry on the next refresh.
+                continue;
             }
-            Some(None) if previous.is_some() => {
-                commands.entity(entity).remove::<NativeWindowSizeRange>();
-            }
-            _ => {}
+        };
+        if previous.set_if_neq(next) {
+            debug!(window_id, ?next, "updated native window size range");
         }
     }
 }
@@ -371,7 +376,7 @@ fn refresh_native_window_size_ranges(
 /// coordinates. The original width intent is never edited; only the effective
 /// width is constrained.
 fn sync_window_width_constraints(
-    windows: Query<(&Window, &NativeWindowSizeRange)>,
+    windows: Query<(&Window, Option<&NativeWindowSizeRange>)>,
     mut strips: Query<&mut LayoutStrip, Without<Window>>,
 ) {
     for mut strip in &mut strips {
@@ -390,12 +395,20 @@ fn sync_window_width_constraints(
             let constraints = members
                 .into_iter()
                 .filter_map(|entity| {
-                    let (window, range) = windows.get(entity).ok()?;
-                    Some(native_width_constraint(
-                        f64::from(range.0.min.x),
-                        f64::from(range.0.max.x),
-                        f64::from(window.padding().horizontal),
-                    ))
+                    let Ok((window, range)) = windows.get(entity) else {
+                        return Some(WidthConstraint::Unsupported);
+                    };
+                    match range {
+                        Some(NativeWindowSizeRange::Known(range)) => Some(native_width_constraint(
+                            f64::from(range.min.x),
+                            f64::from(range.max.x),
+                            f64::from(window.padding().horizontal),
+                        )),
+                        Some(NativeWindowSizeRange::KnownUnbounded) => None,
+                        Some(NativeWindowSizeRange::Unknown) | None => {
+                            Some(WidthConstraint::Unsupported)
+                        }
+                    }
                 })
                 .collect::<Vec<_>>();
             match strip
@@ -419,7 +432,7 @@ fn sync_window_width_constraints(
 /// A group must satisfy every member, so floors take the maximum and ceilings the
 /// minimum. An impossible combination is retained for the projector to report.
 fn sync_stack_height_constraints(
-    windows: Query<(&Window, &NativeWindowSizeRange)>,
+    windows: Query<(&Window, Option<&NativeWindowSizeRange>)>,
     mut strips: Query<&mut LayoutStrip, Without<Window>>,
 ) {
     for mut strip in &mut strips {
@@ -441,11 +454,15 @@ fn sync_stack_height_constraints(
                 let Ok((window, range)) = windows.get(entity) else {
                     continue;
                 };
-                let Some(constraint) = native_height_constraint(
-                    range.0.min.y,
-                    range.0.max.y,
-                    window.padding().vertical,
-                ) else {
+                let Some(NativeWindowSizeRange::Known(range)) = range else {
+                    // Width projection treats an unknown range as Unsupported,
+                    // blocking the whole native geometry transaction. No valid
+                    // frame can be published from this height projection alone.
+                    continue;
+                };
+                let Some(constraint) =
+                    native_height_constraint(range.min.y, range.max.y, window.padding().vertical)
+                else {
                     continue;
                 };
                 combined = Some(match combined {

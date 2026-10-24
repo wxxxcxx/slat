@@ -12,7 +12,7 @@ use crate::manager::app::MockApplicationApi;
 use crate::manager::padding::{native_frame, native_origin, padded_frame};
 use crate::manager::{
     Application, Display, DisplayObservation, MockProcessApi, MockWindowApi, MockWindowManagerApi,
-    Origin, Size, Window, WindowPadding, WindowSizeRange, origin_from, origin_to,
+    Origin, Size, Window, WindowPadding, WindowSizeRangeObservation, origin_from, origin_to,
 };
 use crate::platform::{Modifiers, Pid, ProcessSerialNumber, WinID, WorkspaceId};
 
@@ -57,7 +57,9 @@ pub(crate) struct MockWindowData {
     /// `None` is unknown chrome, which the layout decision treats as "decide by
     /// capability". Tests that model a borderless overlay set `Some(false)`.
     pub(crate) system_chrome: Option<bool>,
-    pub(crate) native_size_range: Option<WindowSizeRange>,
+    /// Outer `None` models a missing native record. Inner observations include
+    /// a valid unbounded declaration and an explicitly malformed record.
+    pub(crate) native_size_range: Option<WindowSizeRangeObservation>,
     /// Whether the window server counts this surface as one of a Space's
     /// windows. Tests that model a system panel (Spotlight, Control Center) set
     /// this to `false`: such a surface is in no Space list at all.
@@ -89,7 +91,7 @@ impl Default for MockWindowData {
             child_role: false,
             default_floating: false,
             system_chrome: Some(true),
-            native_size_range: None,
+            native_size_range: Some(WindowSizeRangeObservation::Unbounded),
             window_server_window: true,
         }
     }
@@ -201,6 +203,8 @@ struct MockStateInner {
     applied_vertical_padding: HashMap<WinID, i32>,
     notification_request_failures: u32,
     notification_request_attempts: u32,
+    window_size_range_read_attempts: u32,
+    window_size_range_failures: u32,
     next_window_incarnation: crate::platform::WindowIncarnation,
 }
 
@@ -305,6 +309,8 @@ impl MockState {
                 applied_vertical_padding: HashMap::new(),
                 notification_request_failures: 0,
                 notification_request_attempts: 0,
+                window_size_range_read_attempts: 0,
+                window_size_range_failures: 0,
                 next_window_incarnation: 0,
             })),
         }
@@ -861,6 +867,15 @@ impl MockState {
             .force_write()
             .frame_update_failures
             .insert(id, attempts);
+    }
+
+    /// Makes the next `attempts` `WindowServer` size-range reads fail.
+    pub fn fail_window_size_range_reads(&self, attempts: u32) {
+        self.inner.force_write().window_size_range_failures = attempts;
+    }
+
+    pub fn window_size_range_read_attempts(&self) -> u32 {
+        self.inner.force_read().window_size_range_read_attempts
     }
 
     pub fn frame_write_attempts(&self, id: WinID) -> u32 {
@@ -1840,14 +1855,21 @@ impl MockState {
     fn mock_window_size_ranges(&self, wm: &mut MockWindowManagerApi) {
         let s = self.clone();
         wm.expect_window_size_ranges().returning(move |ids| {
-            let inner = s.inner.force_read();
+            let mut inner = s.inner.force_write();
+            inner.window_size_range_read_attempts += 1;
+            if inner.window_size_range_failures > 0 {
+                inner.window_size_range_failures -= 1;
+                return Err(Error::Generic(
+                    "mock WindowServer size-range read failure".to_string(),
+                ));
+            }
             Ok(ids
                 .iter()
                 .filter_map(|id| {
                     inner
                         .windows
                         .get(id)
-                        .map(|window| (*id, window.native_size_range))
+                        .and_then(|window| window.native_size_range.map(|range| (*id, range)))
                 })
                 .collect())
         });

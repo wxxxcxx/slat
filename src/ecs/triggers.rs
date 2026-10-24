@@ -38,6 +38,7 @@ use crate::ecs::{
 use crate::events::{DestroySource, Event, FocusObservation, FocusSource};
 use crate::manager::{
     Application, Display, Origin, Process, Size, Window, WindowManager, WindowPadding,
+    WindowSizeRangeObservation,
 };
 use crate::platform::{WinID, WindowIncarnation, WorkspaceId};
 use crate::util::round_px;
@@ -1528,18 +1529,22 @@ fn log_spawned_window(window: &Window) {
     debug!("created {window_id} title: {title} role: {role} subrole: {subrole} element: {element}",);
 }
 
-fn observe_native_size_range(
-    manager: &WindowManager,
-    window_id: WinID,
-) -> Option<NativeWindowSizeRange> {
+fn observe_native_size_range(manager: &WindowManager, window_id: WinID) -> NativeWindowSizeRange {
     match manager.window_size_ranges(&[window_id]) {
-        Ok(mut ranges) => ranges
-            .remove(&window_id)
-            .flatten()
-            .map(NativeWindowSizeRange),
+        Ok(mut ranges) => match ranges.remove(&window_id) {
+            Some(WindowSizeRangeObservation::Bounded(range)) => NativeWindowSizeRange::Known(range),
+            Some(WindowSizeRangeObservation::Unbounded) => NativeWindowSizeRange::KnownUnbounded,
+            Some(WindowSizeRangeObservation::Unusable) | None => {
+                debug!(
+                    window_id,
+                    "native size constraints are not usable yet; keeping them unknown"
+                );
+                NativeWindowSizeRange::Unknown
+            }
+        },
         Err(error) => {
             debug!(window_id, %error, "unable to read native size constraints");
-            None
+            NativeWindowSizeRange::Unknown
         }
     }
 }
@@ -1648,9 +1653,7 @@ pub(super) fn spawn_window_trigger(mut trigger: On<SpawnWindowTrigger>, mut ctx:
             WindowDefaultsPending,
         ));
         super::window_frame::seed_observed_window_frame(&mut entity_commands, frame);
-        if let Some(range) = observe_native_size_range(&ctx.window_manager, window_id) {
-            entity_commands.insert(range);
-        }
+        entity_commands.insert(observe_native_size_range(&ctx.window_manager, window_id));
         if starts_floating {
             entity_commands.insert(Floating);
         }
