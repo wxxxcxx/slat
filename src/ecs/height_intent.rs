@@ -790,7 +790,27 @@ impl super::LayoutStrip {
         })
     }
 
+    /// Test seam for a user-authored height weight. Selecting `Custom` is part
+    /// of the edit's meaning; readback alignment uses the policy-preserving
+    /// method below instead.
+    #[cfg(test)]
     pub fn set_height_weight(&mut self, entity: Entity, weight: f64) -> Result<bool> {
+        let changed = self.set_height_weight_for_alignment(entity, weight)?;
+        let viewport_height = self.viewport_height;
+        self.set_height_policy_for_cohort(entity, HeightPolicy::Custom, viewport_height, &|_| {
+            true
+        })?;
+        Ok(changed)
+    }
+
+    /// Correct a stack item's authored weight to match a failed round's stable
+    /// display without changing the column's height policy. This is alignment,
+    /// not a user edit, so it must not select `Custom`.
+    pub(crate) fn set_height_weight_for_alignment(
+        &mut self,
+        entity: Entity,
+        weight: f64,
+    ) -> Result<bool> {
         validate_weight(weight)?;
         let index = self.index_of(entity)?;
         let mut weights = self.column_states[index]
@@ -804,12 +824,7 @@ impl super::LayoutStrip {
             .position(|item| item.members.contains(&entity))
             .ok_or_else(|| Error::NotFound("stack item identity no longer exists".into()))?;
         weights[position] = weight;
-        let changed = self.replace_height_weights(index, &weights)?;
-        let viewport_height = self.viewport_height;
-        self.set_height_policy_for_cohort(entity, HeightPolicy::Custom, viewport_height, &|_| {
-            true
-        })?;
-        Ok(changed)
+        self.replace_height_weights(index, &weights)
     }
 
     pub fn equalize_heights(&mut self, entity: Entity) -> Result<bool> {
@@ -1540,6 +1555,48 @@ mod tests {
         assert_eq!(second.content_height, 1680);
         assert_eq!(second.iter().map(|height| height.slot).sum::<i32>(), 1680);
         assert!(second[1].slot.abs_diff(900) <= 1);
+    }
+
+    #[test]
+    fn alignment_weight_edits_preserve_balanced_and_custom_policy() {
+        let (mut strip, entities) = stacked(2);
+        assert_eq!(
+            strip.column_state(0).unwrap().height_policy,
+            HeightPolicy::Balanced
+        );
+
+        assert!(
+            strip
+                .set_height_weight_for_alignment(entities[1], 3.0)
+                .unwrap()
+        );
+        assert_eq!(
+            strip.column_state(0).unwrap().height_policy,
+            HeightPolicy::Balanced,
+            "readback alignment is not a user edit and must not select Custom"
+        );
+        assert_eq!(strip.height_state(entities[1]).unwrap().weight, 3.0);
+
+        strip.set_height_weight(entities[0], 3.0).unwrap();
+        let custom_content_height = strip.column_state(0).unwrap().custom_content_height;
+        assert_eq!(
+            strip.column_state(0).unwrap().height_policy,
+            HeightPolicy::Custom
+        );
+        assert!(
+            strip
+                .set_height_weight_for_alignment(entities[1], 2.0)
+                .unwrap()
+        );
+        assert_eq!(
+            strip.column_state(0).unwrap().height_policy,
+            HeightPolicy::Custom
+        );
+        assert_eq!(
+            strip.column_state(0).unwrap().custom_content_height,
+            custom_content_height,
+            "alignment corrects the displayed split without rewriting the authored content total"
+        );
     }
 
     #[test]

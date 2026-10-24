@@ -762,3 +762,222 @@ fn a_constrained_height_edit_aligns_to_what_the_window_shows() {
         "one alignment is recorded, with both values"
     );
 }
+
+/// A failed height edit is aligned against the projected content extent, which
+/// may be taller than the viewport. Treating the viewport as the total would
+/// manufacture a much larger weight and make the authored split disagree with
+/// the displayed one.
+#[test]
+fn constrained_height_alignment_uses_projected_content_above_the_viewport() {
+    let first_floor = crate::manager::WindowSizeRange {
+        min: crate::manager::Size::new(300, 240),
+        max: crate::manager::Size::new(i32::MAX, i32::MAX),
+    };
+    let second_floor = crate::manager::WindowSizeRange {
+        min: crate::manager::Size::new(300, 840),
+        max: crate::manager::Size::new(i32::MAX, i32::MAX),
+    };
+    let config: Config = (
+        crate::config::MainOptions {
+            animation_speed: Some(10_000.0),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+    let mut harness = TestHarness::new()
+        .with_config(config)
+        .with_window(0, |window| window.native_size_range = Some(first_floor))
+        .with_window(1, |window| window.native_size_range = Some(second_floor));
+    harness.pump_frames(15);
+    stack(&mut harness, 1);
+    harness.pump_frames(30);
+
+    let (owner, lower) = owner(&mut harness, 1);
+    let observed_height = harness
+        .mock_state
+        .actual_window_frame(1)
+        .expect("lower frame")
+        .height();
+    let (viewport, content_height, observed_height, upper_weight, prior_weight) = {
+        let strip = harness.world().get::<LayoutStrip>(owner).expect("strip");
+        let projection = strip
+            .effective_stack_heights(0, strip.height_viewport())
+            .expect("balanced projection");
+        let lower_state = strip.height_state(lower).expect("lower item");
+        let upper = strip
+            .column_height_items(0)
+            .expect("height items")
+            .iter()
+            .find(|item| item.id != lower_state.id)
+            .expect("upper item");
+        (
+            strip.height_viewport().expect("viewport"),
+            projection.content_height,
+            observed_height,
+            upper.weight,
+            lower_state.weight,
+        )
+    };
+    assert_eq!(content_height, 1680);
+    assert!(content_height > viewport);
+    assert!(observed_height.abs_diff(840) <= 1, "{observed_height}");
+
+    harness.mock_state.constrain_frame_writes(0, true);
+    harness.mock_state.constrain_frame_writes(1, true);
+    harness
+        .world()
+        .get_mut::<LayoutStrip>(owner)
+        .expect("strip")
+        .set_height_weight(lower, prior_weight * 4.0)
+        .expect("failed height edit");
+    harness.pump_frames(60);
+
+    let strip = harness.world().get::<LayoutStrip>(owner).expect("strip");
+    let projection = strip
+        .effective_stack_heights_for(0, Some(viewport), &|_| true)
+        .expect("aligned projection");
+    let lower_state = strip.height_state(lower).expect("lower item");
+    let derived = projection
+        .iter()
+        .find(|(id, _)| *id == lower_state.id)
+        .map(|(_, height)| height.slot)
+        .expect("lower projection");
+    let expected_weight =
+        upper_weight * f64::from(observed_height) / f64::from(content_height - observed_height);
+    assert!(
+        (lower_state.weight - expected_weight).abs() < 0.001,
+        "aligned weight {} should use content total {content_height}, expected {expected_weight}",
+        lower_state.weight
+    );
+    assert!(
+        derived.abs_diff(observed_height) <= 1,
+        "aligned projection {derived} should reproduce observed {observed_height}"
+    );
+    assert_eq!(projection.content_height, content_height);
+    assert_eq!(
+        strip.column_state(0).unwrap().height_policy,
+        crate::ecs::layout::HeightPolicy::Custom
+    );
+    assert_eq!(
+        strip.column_state(0).unwrap().custom_content_height,
+        Some(content_height)
+    );
+}
+
+/// Alignment only consults the cohort that currently projects. An ordered-out
+/// sibling keeps both its raw weight and its native floor out of the conversion.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one regression covers cohort filtering, content total, and policy preservation"
+)]
+fn constrained_height_alignment_uses_only_the_eligible_cohort() {
+    let floors = [
+        crate::manager::WindowSizeRange {
+            min: crate::manager::Size::new(300, 240),
+            max: crate::manager::Size::new(i32::MAX, i32::MAX),
+        },
+        crate::manager::WindowSizeRange {
+            min: crate::manager::Size::new(300, 2000),
+            max: crate::manager::Size::new(i32::MAX, i32::MAX),
+        },
+        crate::manager::WindowSizeRange {
+            min: crate::manager::Size::new(300, 840),
+            max: crate::manager::Size::new(i32::MAX, i32::MAX),
+        },
+    ];
+    let config: Config = (
+        crate::config::MainOptions {
+            animation_speed: Some(10_000.0),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+    let mut harness = TestHarness::new().with_config(config);
+    for (id, floor) in (0..3).zip(floors) {
+        harness = harness.with_window(id, |window| window.native_size_range = Some(floor));
+    }
+    harness.pump_frames(30);
+    stack(&mut harness, 1);
+    stack(&mut harness, 2);
+    harness.pump_frames(40);
+    let (owner, lower) = owner(&mut harness, 2);
+    let middle = find_window_entity(1, harness.world());
+
+    harness.mock_state.update_window(1, |window| {
+        window.published = false;
+        window.ordered_out = true;
+        window.visible = false;
+    });
+    harness.pump_frames(40);
+    let ordered_out = ordered_out_entities(&mut harness);
+    assert!(ordered_out.contains(&middle));
+    let eligible = |entity: Entity| !ordered_out.contains(&entity);
+    let observed_height = harness
+        .mock_state
+        .actual_window_frame(2)
+        .expect("lower frame")
+        .height();
+    let (viewport, content_height, observed_height, excluded_before) = {
+        let strip = harness.world().get::<LayoutStrip>(owner).expect("strip");
+        let projection = strip
+            .effective_stack_heights_for(0, strip.height_viewport(), &eligible)
+            .expect("eligible projection");
+        (
+            strip.height_viewport().expect("viewport"),
+            projection.content_height,
+            observed_height,
+            strip.height_state(middle).expect("middle item").weight,
+        )
+    };
+    assert_eq!(content_height, 1680);
+    assert!(content_height > viewport);
+    assert!(observed_height.abs_diff(840) <= 1, "{observed_height}");
+
+    harness.mock_state.constrain_frame_writes(0, true);
+    harness.mock_state.constrain_frame_writes(2, true);
+    harness
+        .world()
+        .get_mut::<LayoutStrip>(owner)
+        .expect("strip")
+        .resize_height_for(lower, 200.0, Some(viewport), &eligible)
+        .expect("failed height edit");
+    harness.pump_frames(60);
+
+    let strip = harness.world().get::<LayoutStrip>(owner).expect("strip");
+    let projection = strip
+        .effective_stack_heights_for(0, Some(viewport), &eligible)
+        .expect("aligned projection");
+    let lower_state = strip.height_state(lower).expect("lower item");
+    let upper_weight = strip
+        .column_height_items(0)
+        .expect("height items")
+        .iter()
+        .find(|item| {
+            item.id != lower_state.id && item.members.iter().any(|member| eligible(*member))
+        })
+        .expect("upper item")
+        .weight;
+    let expected_weight =
+        upper_weight * f64::from(observed_height) / f64::from(content_height - observed_height);
+    assert!(
+        (lower_state.weight - expected_weight).abs() < 0.001,
+        "aligned weight {} should exclude the ordered-out cohort, expected {expected_weight}",
+        lower_state.weight
+    );
+    assert_eq!(
+        strip.height_state(middle).unwrap().weight.to_bits(),
+        excluded_before.to_bits()
+    );
+    assert_eq!(projection.content_height, content_height);
+    assert_eq!(
+        strip.column_state(0).unwrap().height_policy,
+        crate::ecs::layout::HeightPolicy::Custom
+    );
+    assert_eq!(
+        strip.column_state(0).unwrap().custom_content_height,
+        Some(content_height)
+    );
+}

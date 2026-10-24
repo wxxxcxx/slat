@@ -139,21 +139,23 @@ pub(crate) fn aligned_width_intent(
 /// The weight that makes one stack item's derived height match what the display
 /// shows, keeping every other item's weight — and therefore its share — as it is.
 ///
-/// The projection distributes `viewport * weight / sum(weights)`, so solving for
-/// the one weight gives `w = S * h / (V - h)` for the other items' weight sum
-/// `S`. `None` means the displayed height cannot be expressed this way: nothing
-/// to divide, an unrepresentable height, or no room left for the other items.
+/// The projection distributes `content * weight / sum(weights)`, so solving for
+/// the one weight gives `w = S * h / (C - h)` for the other items' weight sum
+/// `S`. `C` is the projected content height, not the viewport: a scrollable
+/// column may be taller or shorter than the display. `None` means the displayed
+/// height cannot be expressed this way: nothing to divide, an unrepresentable
+/// height, or no room left for the other items.
 pub(crate) fn aligned_item_weight(
     others_weight: f64,
     observed_height: i32,
-    viewport_height: i32,
+    content_height: i32,
 ) -> Option<f64> {
     let observed = f64::from(observed_height);
-    let viewport = f64::from(viewport_height);
-    if others_weight <= 0.0 || observed <= 0.0 || viewport <= observed {
+    let content = f64::from(content_height);
+    if others_weight <= 0.0 || observed <= 0.0 || content <= observed {
         return None;
     }
-    let weight = others_weight * observed / (viewport - observed);
+    let weight = others_weight * observed / (content - observed);
     (weight.is_finite() && weight > 0.0).then_some(weight)
 }
 
@@ -237,6 +239,18 @@ mod tests {
         assert!((weight - 3.0).abs() < f64::EPSILON);
         let projected = 800.0 * weight / (weight + 1.0);
         assert!((projected - 600.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn an_item_weight_uses_projected_content_below_the_viewport() {
+        // The split total is the 600-point projected content, not a larger
+        // viewport with slack below the windows. Two equal shares therefore
+        // remain weight 1.0 rather than shrinking toward 0.6.
+        let weight = aligned_item_weight(1.0, 300, 600).expect("a representable height");
+        assert!((weight - 1.0).abs() < f64::EPSILON);
+        let projected = 600.0 * weight / (weight + 1.0);
+        assert!((projected - 300.0).abs() < f64::EPSILON);
+        assert_ne!(aligned_item_weight(1.0, 300, 1000), Some(weight));
     }
 
     #[test]
