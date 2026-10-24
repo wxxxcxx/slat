@@ -74,7 +74,9 @@ rather than squeezing a window or declaring the whole column invalid.
 A user height edit or explicit opt-out changes the column to `Custom`. Custom
 preserves authored height shares across structural changes. `Equalize` returns the
 column to `Balanced`. Native observations never change the policy or authored
-shares.
+shares. External resize adoption redistributes against content height rather than
+the viewport, so an item remains editable even when native floors have already
+made the column taller than the display.
 
 ## Maximum constraints
 

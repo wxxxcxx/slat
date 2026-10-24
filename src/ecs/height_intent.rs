@@ -130,6 +130,18 @@ fn height_projection_error(reason: HeightProjectionBlocked) -> Error {
     Error::InvalidInput(format!("stack height projection blocked: {reason:?}"))
 }
 
+/// The edited item must leave at least one point for every sibling; the
+/// redistribution total itself is content height, not the viewport.
+fn validate_adopted_points(points: f64, content_height: i32) -> Result<()> {
+    let total = f64::from(content_height);
+    if !points.is_finite() || points <= 0.0 || points >= total {
+        return Err(Error::InvalidInput(
+            "stack item height must be inside the column content".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Convert a native outer-frame height interval into padded stack points.
 pub(crate) fn native_height_constraint(
     min: i32,
@@ -842,20 +854,6 @@ impl super::LayoutStrip {
         self.replace_height_weights(index, &next)
     }
 
-    /// Reject heights outside the viewport before any weight arithmetic runs.
-    fn viewport_fraction(points: f64, viewport_height: Option<i32>) -> Result<(f64, i32)> {
-        let viewport = viewport_height
-            .filter(|height| *height > 0)
-            .ok_or_else(|| Error::InvalidInput("stack height viewport is unknown".into()))?;
-        let fraction = points / f64::from(viewport);
-        if !fraction.is_finite() || fraction <= 0.0 || fraction >= 1.0 {
-            return Err(Error::InvalidInput(
-                "stack item height must be inside the viewport".into(),
-            ));
-        }
-        Ok((fraction, viewport))
-    }
-
     /// Adjust raw shares, never the rounded/constrained or observed frame.
     pub fn resize_height(
         &mut self,
@@ -924,7 +922,8 @@ impl super::LayoutStrip {
     }
 
     /// Accept an evidenced user height by editing this item and sibling shares
-    /// restricted to the cohort that currently participates in projection.
+    /// restricted to the cohort that currently participates in projection. The
+    /// redistribution total is content height, which may exceed the viewport.
     /// Excluded siblings keep their exact raw weight, and the participating
     /// cohort keeps its exact total weight units, so a later reappearance
     /// resumes its intended share.
@@ -935,19 +934,24 @@ impl super::LayoutStrip {
         viewport_height: Option<i32>,
         eligible: &impl Fn(Entity) -> bool,
     ) -> Result<bool> {
-        let (_, viewport) = Self::viewport_fraction(points, viewport_height)?;
         let index = self.index_of(entity)?;
         let positions = self.eligible_positions(index, eligible);
         let position = self.height_position(index, entity)?;
         if !positions.contains(&position) || positions.len() < 2 {
             return Ok(false);
         }
+        let content_height = self
+            .effective_stack_heights_for(index, viewport_height, eligible)
+            .map_err(height_projection_error)?
+            .content_height;
+        validate_adopted_points(points, content_height)?;
         let yielded = positions
             .iter()
             .copied()
             .filter(|candidate| *candidate != position)
             .collect::<Vec<_>>();
-        let changed = self.replace_eligible_points(index, position, points, viewport, &yielded)?;
+        let changed =
+            self.replace_eligible_points(index, position, points, content_height, &yielded)?;
         let policy_changed = self.set_height_policy_for(entity, HeightPolicy::Custom)?;
         Ok(changed || policy_changed)
     }
@@ -963,7 +967,6 @@ impl super::LayoutStrip {
         viewport_height: Option<i32>,
         eligible: &impl Fn(Entity) -> bool,
     ) -> Result<bool> {
-        let (_, viewport) = Self::viewport_fraction(points, viewport_height)?;
         let index = self.index_of(entity)?;
         let positions = self.eligible_positions(index, eligible);
         let position = self.height_position(index, entity)?;
@@ -976,8 +979,14 @@ impl super::LayoutStrip {
         if ordinal == 0 {
             return Ok(false);
         }
+        let content_height = self
+            .effective_stack_heights_for(index, viewport_height, eligible)
+            .map_err(height_projection_error)?
+            .content_height;
+        validate_adopted_points(points, content_height)?;
         let donor = vec![positions[ordinal - 1]];
-        let changed = self.replace_eligible_points(index, position, points, viewport, &donor)?;
+        let changed =
+            self.replace_eligible_points(index, position, points, content_height, &donor)?;
         let policy_changed = self.set_height_policy_for(entity, HeightPolicy::Custom)?;
         Ok(changed || policy_changed)
     }
@@ -1352,6 +1361,41 @@ mod tests {
             !strip
                 .adopt_height_for(entities[1], 400.0, viewport, &eligible)
                 .unwrap()
+        );
+    }
+
+    #[test]
+    fn external_adoption_uses_content_height_when_it_exceeds_the_viewport() {
+        let (mut strip, entities) = stacked(2);
+        let viewport = strip.height_viewport();
+        let item_ids = entities
+            .iter()
+            .map(|entity| strip.height_state(*entity).unwrap().id)
+            .collect::<Vec<_>>();
+        for id in item_ids {
+            strip
+                .set_native_height_constraint(
+                    id,
+                    Some(HeightConstraint {
+                        min: 600,
+                        max: i32::MAX,
+                    }),
+                )
+                .unwrap();
+        }
+        let projection = strip.effective_stack_heights(0, viewport).unwrap();
+        assert_eq!(projection.content_height, 1200);
+
+        let before = strip.height_context(entities[1]).unwrap();
+        assert!(
+            strip
+                .adopt_height_for(entities[1], 1100.0, viewport, &|_| true)
+                .unwrap()
+        );
+        assert_ne!(strip.height_context(entities[1]).unwrap(), before);
+        assert!(
+            strip.height_state(entities[1]).unwrap().weight > 1.0,
+            "the accepted target must update raw shares even though native floors reshape the final slots"
         );
     }
 
