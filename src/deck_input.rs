@@ -2,9 +2,10 @@
 //!
 //! This module converts raw vertical input into at most one discrete Deck step,
 //! plans a column-local selection over eligible participants, and packages that
-//! selection as a presentation-only [`TargetRequest`]. It has no ECS, native,
-//! render, or runtime effect dependency: callers own every normalizer instance
-//! and hand the resulting request to the pure presentation state machine.
+//! selection as an opaque, presentation-only [`DeckTargetRequest`]. It has no
+//! ECS, native, render, or runtime effect dependency: callers own every
+//! normalizer instance and apply the resulting request to the pure presentation
+//! state machine.
 //!
 //! It intentionally produces no raise, focus, or frame-write effect. A focus
 //! handoff is only an explicit bit on the produced request; the existing
@@ -21,8 +22,9 @@ use std::error::Error;
 use std::fmt;
 
 use crate::presentation::{
-    ColumnSelection, PresentationCandidate, SelectionReason, StackItemId, TargetAuthority,
-    TargetDerivation, TargetRequest,
+    ColumnPresentation, ColumnSelection, PresentationCandidate, PresentationEffect,
+    SelectionReason, StackItemId, TargetAuthority, TargetDerivation, TargetRequest,
+    TransitionRejection,
 };
 
 /// A vertical edge that can originate a Deck step.
@@ -152,11 +154,14 @@ pub enum NormalizedVerticalInput {
 
 /// A caller-owned per-column normalizer for wheel and touchpad input.
 ///
-/// The retained signed remainder uses the configured direction after mapping.
-/// Each call can emit at most one step. A finite delta larger than the threshold
-/// therefore retains the rest for later calls instead of skipping items. A
-/// vertical hotzone step clears the remainder. Horizontal hotzones are
-/// unhandled and leave it untouched.
+/// The retained signed remainder uses the configured scroll direction after
+/// mapping. A mapped delta whose sign opposes the retained remainder first
+/// clears the old remainder, so a direction reversal never combines unrelated
+/// motion. Each call can emit at most one step. A finite delta larger than the
+/// threshold retains only a remainder that is strictly below the threshold;
+/// an unrepresentable or still-large remainder is discarded rather than
+/// leaking an implicit subsequent step. A vertical hotzone step clears the
+/// remainder. Horizontal hotzones are unhandled and leave it untouched.
 #[derive(Clone, Copy, Debug)]
 pub struct VerticalInputNormalizer {
     config: VerticalInputConfig,
@@ -181,9 +186,12 @@ impl VerticalInputNormalizer {
 
     /// Normalizes one raw sample.
     ///
+    /// A mapped delta in the opposite direction first clears the old remainder.
     /// Non-finite deltas and finite additions that overflow the accumulator are
     /// discarded, reset the remainder to zero, and return
-    /// [`NormalizedVerticalInput::DiscardedNonFinite`].
+    /// [`NormalizedVerticalInput::DiscardedNonFinite`]. A zero delta can never
+    /// emit a step by itself, and every retained remainder is strictly below the
+    /// configured threshold.
     pub fn normalize(&mut self, input: RawVerticalInput) -> NormalizedVerticalInput {
         match input {
             RawVerticalInput::Hotzone(VerticalHotzone::Top) => {
@@ -206,23 +214,41 @@ impl VerticalInputNormalizer {
                     ScrollDirection::Natural => delta,
                     ScrollDirection::Reversed => -delta,
                 };
+                if signed_delta == 0.0 {
+                    return NormalizedVerticalInput::Accumulating;
+                }
+                let direction_changed = (self.accumulator > 0.0 && signed_delta < 0.0)
+                    || (self.accumulator < 0.0 && signed_delta > 0.0);
+                if direction_changed {
+                    self.accumulator = 0.0;
+                }
                 let next = self.accumulator + signed_delta;
                 if !next.is_finite() {
                     self.accumulator = 0.0;
                     return NormalizedVerticalInput::DiscardedNonFinite;
                 }
-                self.accumulator = next;
-                if self.accumulator >= self.config.threshold {
-                    self.accumulator -= self.config.threshold;
+                if next >= self.config.threshold {
+                    let remainder = next - self.config.threshold;
+                    self.accumulator = bounded_remainder(remainder, self.config.threshold);
                     NormalizedVerticalInput::Step(StepDirection::Next)
-                } else if self.accumulator <= -self.config.threshold {
-                    self.accumulator += self.config.threshold;
+                } else if next <= -self.config.threshold {
+                    let remainder = next + self.config.threshold;
+                    self.accumulator = bounded_remainder(remainder, self.config.threshold);
                     NormalizedVerticalInput::Step(StepDirection::Previous)
                 } else {
+                    self.accumulator = next;
                     NormalizedVerticalInput::Accumulating
                 }
             }
         }
+    }
+}
+
+fn bounded_remainder(remainder: f64, threshold: f64) -> f64 {
+    if remainder.is_finite() && remainder.abs() < threshold {
+        remainder
+    } else {
+        0.0
     }
 }
 
@@ -299,9 +325,10 @@ impl DeckSelectionPlan {
     /// Combines this planned selection with an already-derived candidate.
     ///
     /// The candidate's active item must match the plan. Its derivation is
-    /// replaced with [`TargetDerivation::DeckProjection`], and the resulting
-    /// authority is always [`TargetAuthority::PresentationOnly`]. When
-    /// `request_focus` is true, the candidate must also expose a focus target.
+    /// replaced with [`TargetDerivation::DeckProjection`], and the result is an
+    /// opaque [`DeckTargetRequest`] whose authority is always
+    /// [`TargetAuthority::PresentationOnly`]. When `request_focus` is true, the
+    /// candidate must also expose a focus target.
     ///
     /// # Errors
     ///
@@ -312,7 +339,7 @@ impl DeckSelectionPlan {
     pub fn into_target_request(
         self,
         mut candidate: PresentationCandidate,
-    ) -> Result<TargetRequest, DeckTargetRequestError> {
+    ) -> Result<DeckTargetRequest, DeckTargetRequestError> {
         if candidate.active.item != self.selection.item {
             return Err(DeckTargetRequestError::CandidateActiveMismatch {
                 selected: self.selection.item,
@@ -323,12 +350,56 @@ impl DeckSelectionPlan {
             return Err(DeckTargetRequestError::MissingFocusTarget);
         }
         candidate.derivation = TargetDerivation::DeckProjection;
-        Ok(TargetRequest {
+        Ok(DeckTargetRequest {
             selection: self.selection,
             candidate,
             request_focus: self.request_focus,
-            authority: TargetAuthority::PresentationOnly,
         })
+    }
+}
+
+/// A validated, opaque request from Deck selection into presentation.
+///
+/// Construction is restricted to [`DeckSelectionPlan::into_target_request`].
+/// Its fields are private so callers cannot replace the fixed
+/// [`TargetAuthority::PresentationOnly`] authority or
+/// [`TargetDerivation::DeckProjection`] derivation. Apply it with
+/// [`Self::apply_to`]; the authored [`TargetRequest`] ingress remains available
+/// only to genuinely authored callers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeckTargetRequest {
+    selection: ColumnSelection,
+    candidate: PresentationCandidate,
+    request_focus: bool,
+}
+
+impl DeckTargetRequest {
+    /// Applies this Deck request to one column presentation at `now`.
+    ///
+    /// The presentation state machine receives a fresh, internal target request
+    /// with presentation-only authority and Deck projection derivation. No
+    /// caller-owned authority or derivation crosses this ingress.
+    ///
+    /// # Errors
+    ///
+    /// Returns the state machine's typed rejection when the column is blocked,
+    /// has an active target transaction, is in overview, or cannot accept the
+    /// target.
+    pub fn apply_to(
+        self,
+        presentation: &mut ColumnPresentation,
+        now: std::time::Duration,
+    ) -> Result<PresentationEffect, TransitionRejection> {
+        presentation.begin_target(self.into_target_request(), now)
+    }
+
+    fn into_target_request(self) -> TargetRequest {
+        TargetRequest {
+            selection: self.selection,
+            candidate: self.candidate,
+            request_focus: self.request_focus,
+            authority: TargetAuthority::PresentationOnly,
+        }
     }
 }
 
@@ -607,22 +678,34 @@ mod tests {
         candidate_with_members(item, request_focus, 1)
     }
 
-    fn target_request(plan: DeckSelectionPlan) -> TargetRequest {
-        plan.into_target_request(candidate_for(
+    fn target_request_with_members(
+        plan: DeckSelectionPlan,
+        member_count: u32,
+    ) -> DeckTargetRequest {
+        plan.into_target_request(candidate_with_members(
             plan.selection.item.expect("planned selection has an item"),
             plan.request_focus,
+            member_count,
         ))
         .expect("mock candidate matches the planned selection")
     }
 
+    fn target_request(plan: DeckSelectionPlan) -> DeckTargetRequest {
+        target_request_with_members(plan, 1)
+    }
+
+    fn authored_ingress(request: DeckTargetRequest) -> TargetRequest {
+        request.into_target_request()
+    }
+
     fn begin_and_reach_applying(
         machine: &mut ColumnPresentation,
-        request: TargetRequest,
+        request: DeckTargetRequest,
         start: Duration,
     ) -> (crate::presentation::PresentationGeneration, Vec<FrameWrite>) {
         assert_eq!(
-            machine
-                .begin_target(request, start)
+            request
+                .apply_to(machine, start)
                 .expect("valid deck target starts"),
             PresentationEffect::None
         );
@@ -688,7 +771,7 @@ mod tests {
 
     fn settle_target(
         machine: &mut ColumnPresentation,
-        request: TargetRequest,
+        request: DeckTargetRequest,
         start: Duration,
     ) -> (
         crate::presentation::PresentationGeneration,
@@ -764,20 +847,28 @@ mod tests {
         assert!((normalizer.accumulator() - 0.2).abs() < 1.0e-12);
 
         assert_eq!(
-            normalizer.normalize(RawVerticalInput::ScrollDelta(-0.4)),
+            normalizer.normalize(RawVerticalInput::ScrollDelta(-0.3)),
             NormalizedVerticalInput::Accumulating
         );
-        assert!((normalizer.accumulator() + 0.2).abs() < 1.0e-12);
+        assert!(
+            (normalizer.accumulator() + 0.3).abs() < 1.0e-12,
+            "a direction reversal must clear the prior +0.2 remainder"
+        );
+        assert_eq!(
+            normalizer.normalize(RawVerticalInput::ScrollDelta(-0.8)),
+            NormalizedVerticalInput::Step(StepDirection::Previous)
+        );
+        assert!((normalizer.accumulator() + 0.1).abs() < 1.0e-12);
         assert_eq!(
             normalizer.normalize(RawVerticalInput::ScrollDelta(100.0)),
             NormalizedVerticalInput::Step(StepDirection::Next)
         );
-        assert!((normalizer.accumulator() - 98.8).abs() < 1.0e-12);
+        assert!(normalizer.accumulator().abs() < f64::EPSILON);
         assert_eq!(
             normalizer.normalize(RawVerticalInput::ScrollDelta(0.0)),
-            NormalizedVerticalInput::Step(StepDirection::Next)
+            NormalizedVerticalInput::Accumulating
         );
-        assert!((normalizer.accumulator() - 97.8).abs() < 1.0e-12);
+        assert!(normalizer.accumulator().abs() < f64::EPSILON);
     }
 
     #[test]
@@ -1046,14 +1137,22 @@ mod tests {
             SelectionBoundary::Clamp,
         )));
         let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-        let request = target_request(plan);
+        let request = target_request_with_members(plan, 2);
         let (generation, writes) = begin_and_reach_applying(&mut machine, request, Duration::ZERO);
+        assert_eq!(writes.len(), 2, "both native members need frame writes");
+        assert_eq!(writes[0].target, target_for_member(ITEM_2, 0));
+        assert_eq!(writes[1].target, target_for_member(ITEM_2, 1));
 
         acknowledge_frames(&mut machine, generation, &writes, at(250));
+        assert_eq!(
+            readback(&mut machine, generation, &writes[0], at(500)),
+            PresentationEffect::None,
+            "member 0 alone must not submit focus"
+        );
         let PresentationEffect::FocusSubmission(focus_request) =
-            readback(&mut machine, generation, &writes[0], at(500))
+            readback(&mut machine, generation, &writes[1], at(500))
         else {
-            panic!("the target must request focus exactly once");
+            panic!("member 1 stability must complete the frame set and submit focus exactly once");
         };
         assert_eq!(
             focus_request,
@@ -1106,7 +1205,7 @@ mod tests {
             machine.focused_active(),
         );
         assert_eq!(
-            machine.begin_target(target_request(second), at(10_000)),
+            target_request(second).apply_to(machine, at(10_000)),
             Err(TransitionRejection::TransactionActive)
         );
         assert_eq!(
@@ -1146,8 +1245,8 @@ mod tests {
         )));
         let mut applying = ColumnPresentation::new(COLUMN, PresentationBudget::default());
         assert_eq!(
-            applying
-                .begin_target(target_request(first), Duration::ZERO)
+            target_request(first)
+                .apply_to(&mut applying, Duration::ZERO)
                 .expect("valid deck target starts"),
             PresentationEffect::None
         );
@@ -1203,7 +1302,7 @@ mod tests {
         );
 
         assert_eq!(
-            machine.begin_target(target_request(second), at(1_000)),
+            target_request(second).apply_to(&mut machine, at(1_000)),
             Err(TransitionRejection::TransactionActive)
         );
         assert_eq!(
@@ -1253,12 +1352,17 @@ mod tests {
         assert_eq!(effect, PresentationEffect::Settled);
 
         assert_eq!(
-            machine
-                .begin_target(target_request(second), at(1_000))
+            target_request(second)
+                .apply_to(&mut machine, at(1_000))
                 .expect("settled transaction accepts the next step"),
             PresentationEffect::None
         );
         let generation = machine.generation();
+        assert_eq!(
+            machine.issue_frame_writes(at(1_249)),
+            Err(TransitionRejection::NotApplying),
+            "the quiet window must elapse before frame writes can issue"
+        );
         assert_eq!(
             machine
                 .timeout(generation, at(1_249))
@@ -1278,6 +1382,14 @@ mod tests {
                 .expect("quiet-window boundary is accepted"),
             PresentationEffect::ReadyToApply
         );
+        let writes = machine
+            .issue_frame_writes(at(1_250))
+            .expect("the 250 ms boundary permits frame writes");
+        assert!(!writes.is_empty());
+        assert!(matches!(
+            machine.transaction,
+            TransactionPhase::AwaitingFrame { .. }
+        ));
     }
 
     fn assert_focus_failure_retained_state(
@@ -1285,7 +1397,7 @@ mod tests {
         generation: crate::presentation::PresentationGeneration,
         expected_stable_native: &StableNativePresentation,
         expected_focus: Option<crate::presentation::FocusedActive>,
-        request: TargetRequest,
+        request: DeckTargetRequest,
     ) {
         assert_eq!(machine.generation(), generation);
         assert_eq!(machine.selection.item, Some(ITEM_2));
@@ -1313,14 +1425,14 @@ mod tests {
             "failure must not retry automatically"
         );
         assert_eq!(
-            machine.begin_target(request.clone(), at(60_000)),
+            request.clone().apply_to(machine, at(60_000)),
             Err(TransitionRejection::Blocked(
                 BlockedCause::PresentationUnconfirmed
             ))
         );
         assert_eq!(
             machine
-                .retry_explicit(request, at(60_000))
+                .retry_explicit(authored_ingress(request), at(60_000))
                 .expect("only an explicit retry resumes the blocked transaction"),
             PresentationEffect::None
         );
@@ -1335,7 +1447,7 @@ mod tests {
         Vec<FrameWrite>,
         Option<crate::presentation::FocusedActive>,
         StableNativePresentation,
-        TargetRequest,
+        DeckTargetRequest,
     ) {
         let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
         let initial_plan = planned(plan_deck_selection(selection_input(
@@ -1441,47 +1553,55 @@ mod tests {
     }
 
     #[test]
-    fn m_confirmed_focus_updates_planning_selection_but_starts_no_target() {
-        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-        let generation = machine.generation();
-        let settlement = machine.settlement.clone();
-        let transaction = machine.transaction.clone();
-
-        machine
-            .confirm_focus_visit(ConfirmedFocusVisit {
-                column: COLUMN,
-                item: ITEM_2,
-                confirmed_focus: CONFIRMED_FOCUS,
-            })
-            .expect("confirmed focus visit is accepted");
-        assert_eq!(machine.generation(), generation);
-        assert_eq!(machine.settlement, settlement);
-        assert_eq!(machine.selection.item, Some(ITEM_2));
-        assert_eq!(
-            machine.selection.reason,
-            SelectionReason::ConfirmedFocusVisit
-        );
-        assert!(matches!(
-            machine.transaction,
-            TransactionPhase::Selecting { selection, .. }
-                if selection.item == Some(ITEM_2)
-        ));
-        assert_eq!(
-            machine
-                .timeout(generation, at(60_000))
-                .expect("observation-only generation accepts a timeout"),
-            PresentationEffect::None
-        );
-        assert_eq!(
-            machine.transaction,
-            transaction_with_selection(&transaction, ITEM_2)
-        );
-
+    fn m_confirmed_focus_in_settled_state_updates_planning_without_starting_a_target() {
         let participants = [
             participant(ITEM_1, true),
             participant(ITEM_2, true),
             participant(ITEM_3, true),
         ];
+        let initial = planned(plan_deck_selection(selection_input(
+            &participants,
+            Some(ITEM_1),
+            StepDirection::Next,
+            false,
+            SelectionBoundary::Clamp,
+        )));
+        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
+        let (generation, _, effect) =
+            settle_target(&mut machine, target_request(initial), Duration::ZERO);
+        assert_eq!(effect, PresentationEffect::Settled);
+        let transaction = machine.transaction.clone();
+        let settlement = machine.settlement.clone();
+        let stable_native = machine.stable_native().clone();
+        let candidate = machine
+            .retained_candidate()
+            .cloned()
+            .expect("settled target retains its candidate");
+        assert!(matches!(
+            transaction,
+            TransactionPhase::Settled { generation: settled } if settled == generation
+        ));
+        assert_eq!(machine.frame_attempt_count(), 0);
+
+        machine
+            .confirm_focus_visit(ConfirmedFocusVisit {
+                column: COLUMN,
+                item: ITEM_1,
+                confirmed_focus: CONFIRMED_FOCUS,
+            })
+            .expect("confirmed focus visit is accepted");
+        assert_eq!(machine.generation(), generation);
+        assert_eq!(machine.selection.item, Some(ITEM_1));
+        assert_eq!(
+            machine.selection.reason,
+            SelectionReason::ConfirmedFocusVisit
+        );
+        assert_eq!(machine.transaction, transaction);
+        assert_eq!(machine.settlement, settlement);
+        assert_eq!(machine.stable_native(), &stable_native);
+        assert_eq!(machine.retained_candidate(), Some(&candidate));
+        assert_eq!(machine.frame_attempt_count(), 0);
+
         let next = planned(plan_deck_selection(selection_input(
             &participants,
             machine.selection.item,
@@ -1489,25 +1609,15 @@ mod tests {
             false,
             SelectionBoundary::Clamp,
         )));
-        assert_eq!(next.selection.item, Some(ITEM_3));
+        assert_eq!(next.selection.item, Some(ITEM_2));
         assert_eq!(next.selection.reason, SelectionReason::DeckStep);
-        assert_eq!(machine.generation(), generation);
-    }
-
-    fn transaction_with_selection(
-        transaction: &TransactionPhase,
-        item: StackItemId,
-    ) -> TransactionPhase {
-        match transaction {
-            TransactionPhase::Selecting { generation, .. } => TransactionPhase::Selecting {
-                generation: *generation,
-                selection: ColumnSelection {
-                    item: Some(item),
-                    reason: SelectionReason::ConfirmedFocusVisit,
-                },
-            },
-            other => other.clone(),
-        }
+        assert_eq!(
+            target_request(next).apply_to(&mut machine, at(1_000)),
+            Ok(PresentationEffect::None),
+            "the next target continues from the confirmed-focus selection"
+        );
+        assert_eq!(machine.selection.item, Some(ITEM_2));
+        assert!(machine.generation() > generation);
     }
 
     #[test]
@@ -1529,18 +1639,26 @@ mod tests {
             TargetDerivation::DeckProjection
         );
 
-        let request = target_request(plan);
-        assert!(matches!(
-            request.authority,
-            TargetAuthority::PresentationOnly
-        ));
-        assert_eq!(
-            request.candidate.derivation,
-            TargetDerivation::DeckProjection
-        );
-
+        let candidate = candidate_for(ITEM_2, false);
+        assert_eq!(candidate.derivation, TargetDerivation::AuthoredProjection);
+        let request = plan
+            .into_target_request(candidate)
+            .expect("the candidate matches the planned selection");
         let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-        let (_, writes) = begin_and_reach_applying(&mut machine, request, Duration::ZERO);
+        assert_eq!(
+            request.apply_to(&mut machine, Duration::ZERO),
+            Ok(PresentationEffect::None)
+        );
+        let generation = machine.generation();
+        assert_eq!(
+            machine
+                .timeout(generation, at(250))
+                .expect("the quiet window advances"),
+            PresentationEffect::ReadyToApply
+        );
+        let writes = machine
+            .issue_frame_writes(at(250))
+            .expect("the opaque ingress issues only presentation work");
         let write = &writes[0];
         assert_eq!(write.derivation, TargetDerivation::DeckProjection);
         assert_eq!(
@@ -1557,5 +1675,130 @@ mod tests {
                 .is_none()
         );
         assert!(write.intent_authority().height_weight_alignment().is_none());
+    }
+
+    #[test]
+    fn o_selecting_quiet_window_rejects_second_deck_step_atomically() {
+        let participants = [
+            participant(ITEM_1, true),
+            participant(ITEM_2, true),
+            participant(ITEM_3, true),
+        ];
+        let first = planned(plan_deck_selection(selection_input(
+            &participants,
+            Some(ITEM_1),
+            StepDirection::Next,
+            false,
+            SelectionBoundary::Clamp,
+        )));
+        let second = planned(plan_deck_selection(selection_input(
+            &participants,
+            Some(ITEM_2),
+            StepDirection::Next,
+            false,
+            SelectionBoundary::Clamp,
+        )));
+        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
+        assert_eq!(
+            target_request(first).apply_to(&mut machine, Duration::ZERO),
+            Ok(PresentationEffect::None)
+        );
+        let generation = machine.generation();
+        let selection = machine.selection;
+        let summary = machine.summary;
+        let active = machine.active;
+        let settlement = machine.settlement.clone();
+        let transaction = machine.transaction.clone();
+        let candidate = machine.retained_candidate().cloned();
+        let frame_attempts = machine.frame_attempt_count();
+        let stable_native = machine.stable_native().clone();
+        assert!(matches!(
+            transaction,
+            TransactionPhase::Selecting { selection, .. }
+                if selection.item == Some(ITEM_2)
+        ));
+
+        assert_eq!(
+            target_request(second).apply_to(&mut machine, at(100)),
+            Err(TransitionRejection::TransactionActive)
+        );
+        assert_eq!(machine.generation(), generation);
+        assert_eq!(machine.selection, selection);
+        assert_eq!(machine.summary, summary);
+        assert_eq!(machine.active, active);
+        assert_eq!(machine.settlement, settlement);
+        assert_eq!(machine.transaction, transaction);
+        assert_eq!(machine.retained_candidate().cloned(), candidate);
+        assert_eq!(machine.frame_attempt_count(), frame_attempts);
+        assert_eq!(machine.stable_native(), &stable_native);
+
+        assert_eq!(
+            machine
+                .timeout(generation, at(249))
+                .expect("the first target's quiet window is still active"),
+            PresentationEffect::None
+        );
+        assert_eq!(
+            machine
+                .timeout(generation, at(250))
+                .expect("the first target completes its quiet window"),
+            PresentationEffect::ReadyToApply
+        );
+        let writes = machine
+            .issue_frame_writes(at(250))
+            .expect("the retained first target issues its frame write");
+        assert_eq!(writes.len(), 1);
+        assert_eq!(writes[0].target, target_for(ITEM_2));
+    }
+
+    #[test]
+    fn p_extreme_finite_scroll_discards_unbounded_remainder_and_zero_never_steps() {
+        let config = VerticalInputConfig::new(1.0, ScrollDirection::Natural)
+            .expect("finite positive threshold");
+
+        let mut normalizer = VerticalInputNormalizer::new(config);
+        for extreme in [1.0e308, f64::MAX, f64::MAX] {
+            assert_eq!(
+                normalizer.normalize(RawVerticalInput::ScrollDelta(extreme)),
+                NormalizedVerticalInput::Step(StepDirection::Next)
+            );
+            assert!(normalizer.accumulator().is_finite());
+            assert!(normalizer.accumulator().abs() < config.threshold());
+            assert_eq!(
+                normalizer.normalize(RawVerticalInput::ScrollDelta(0.0)),
+                NormalizedVerticalInput::Accumulating
+            );
+            assert!(normalizer.accumulator().is_finite());
+            assert!(normalizer.accumulator().abs() < config.threshold());
+        }
+
+        let max_config = VerticalInputConfig::new(f64::MAX, ScrollDirection::Natural)
+            .expect("the maximum finite threshold is valid");
+        let mut overflow = VerticalInputNormalizer::new(max_config);
+        assert_eq!(
+            overflow.normalize(RawVerticalInput::ScrollDelta(f64::MAX / 2.0)),
+            NormalizedVerticalInput::Accumulating
+        );
+        assert_eq!(
+            overflow.normalize(RawVerticalInput::ScrollDelta(f64::MAX)),
+            NormalizedVerticalInput::DiscardedNonFinite
+        );
+        assert!(overflow.accumulator().abs() < f64::EPSILON);
+        assert_eq!(
+            overflow.normalize(RawVerticalInput::ScrollDelta(0.0)),
+            NormalizedVerticalInput::Accumulating
+        );
+
+        let mut at_max_threshold = VerticalInputNormalizer::new(max_config);
+        assert_eq!(
+            at_max_threshold.normalize(RawVerticalInput::ScrollDelta(f64::MAX)),
+            NormalizedVerticalInput::Step(StepDirection::Next)
+        );
+        assert!(at_max_threshold.accumulator().is_finite());
+        assert!(at_max_threshold.accumulator().abs() < max_config.threshold());
+        assert_eq!(
+            at_max_threshold.normalize(RawVerticalInput::ScrollDelta(0.0)),
+            NormalizedVerticalInput::Accumulating
+        );
     }
 }
