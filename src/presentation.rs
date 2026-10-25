@@ -36,6 +36,17 @@ pub struct WindowKey(pub u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WindowIncarnation(pub u64);
 
+/// Full native member identity used to correlate frame work and readbacks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NativeMemberKey {
+    /// Native window key.
+    pub window: WindowKey,
+    /// Native window incarnation.
+    pub incarnation: WindowIncarnation,
+    /// Native Space.
+    pub native_space: NativeSpace,
+}
+
 /// Identity of one native Space.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NativeSpace(pub u64);
@@ -128,6 +139,18 @@ pub struct PresentationTarget {
     pub frame: SlotRect,
 }
 
+impl PresentationTarget {
+    /// Returns the stable native identity of this member.
+    #[must_use]
+    pub const fn member_key(self) -> NativeMemberKey {
+        NativeMemberKey {
+            window: self.window,
+            incarnation: self.incarnation,
+            native_space: self.native_space,
+        }
+    }
+}
+
 /// A frame observation returned by a native readback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameObservation {
@@ -157,9 +180,17 @@ impl FrameObservation {
     /// incarnation.
     #[must_use]
     pub fn has_target_identity(self, target: PresentationTarget) -> bool {
-        self.window == target.window
-            && self.incarnation == target.incarnation
-            && self.native_space == target.native_space
+        self.member_key() == target.member_key()
+    }
+
+    /// Returns the stable native identity of this observation.
+    #[must_use]
+    pub const fn member_key(self) -> NativeMemberKey {
+        NativeMemberKey {
+            window: self.window,
+            incarnation: self.incarnation,
+            native_space: self.native_space,
+        }
     }
 }
 
@@ -311,6 +342,31 @@ pub struct FocusedActive {
     pub confirmed_focus: WindowKey,
 }
 
+/// A fresh ownership-confirmed focus observation from the native ingress.
+///
+/// This is deliberately distinct from a focus-request readback. It updates the
+/// global observation and the containing column's pure selection, but cannot
+/// complete a focus transaction or invent a presentation target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConfirmedFocusVisit {
+    /// The containing column.
+    pub column: ColumnId,
+    /// The focused stack item.
+    pub item: StackItemId,
+    /// The observed native focus.
+    pub confirmed_focus: WindowKey,
+}
+
+impl From<ConfirmedFocusVisit> for FocusedActive {
+    fn from(visit: ConfirmedFocusVisit) -> Self {
+        Self {
+            column: visit.column,
+            item: visit.item,
+            confirmed_focus: visit.confirmed_focus,
+        }
+    }
+}
+
 /// One confirmed native focus observation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FocusResult {
@@ -336,7 +392,7 @@ pub enum FocusResult {
     Missing,
 }
 
-/// A focus transaction that still needs one native submission.
+/// A focus request that still needs one native submission.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FocusRequest {
     /// Current presentation generation.
@@ -353,6 +409,40 @@ pub struct FocusRequest {
     pub native_submissions: u32,
 }
 
+/// Native acknowledgement that the emitted focus request was actually submitted.
+///
+/// The focus readback deadline is measured from the virtual time at which this
+/// acknowledgement is consumed, never from when [`PresentationEffect::FocusSubmission`]
+/// was emitted. A caller that is waiting for eligibility simply leaves the
+/// request unacknowledged; that delay does not consume the focus budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FocusSubmissionAck {
+    /// Transaction generation.
+    pub generation: PresentationGeneration,
+    /// Expected column.
+    pub column: ColumnId,
+    /// Expected item.
+    pub item: StackItemId,
+    /// Expected native surface.
+    pub surface: WindowKey,
+    /// Expected native surface incarnation.
+    pub incarnation: WindowIncarnation,
+}
+
+impl FocusSubmissionAck {
+    /// Builds an acknowledgement for a request returned by this state machine.
+    #[must_use]
+    pub const fn for_request(request: FocusRequest) -> Self {
+        Self {
+            generation: request.generation,
+            column: request.column,
+            item: request.item,
+            surface: request.surface,
+            incarnation: request.incarnation,
+        }
+    }
+}
+
 /// Why a stable presentation is not complete.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PendingCause {
@@ -362,7 +452,7 @@ pub enum PendingCause {
     SettleWindow,
     /// The current generation owns bounded frame work.
     FrameInFlight,
-    /// The current generation owns one submitted focus handoff.
+    /// The current generation owns a focus handoff, submitted or awaiting ack.
     FocusInFlight,
     /// Overview is active and has suspended presentation effects.
     OverviewActive,
@@ -377,7 +467,7 @@ pub enum BlockedCause {
     UnsupportedConstraint,
     /// Checked projection or frame conversion failed.
     Unrepresentable,
-    /// A native target or focus submission was definitively refused.
+    /// A native write or focus submission was definitively refused.
     PresentationRefused,
     /// The bounded frame/focus budget ended without confirming presentation.
     PresentationUnconfirmed,
@@ -392,7 +482,7 @@ pub struct StablePresentation {
     pub summary: ColumnPresentationSummary,
     /// Stable local active presentation.
     pub active: ActivePresentation,
-    /// Native frames observed for that stable presentation.
+    /// Native frames observed for every member of that stable presentation.
     pub frames: Vec<FrameObservation>,
 }
 
@@ -432,15 +522,21 @@ pub enum PresentationSettlement {
 /// Why a transaction ended without settling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransactionFailure {
-    /// No target could be derived.
+    /// A known native constraint interval was inverted.
+    ConstraintConflict,
+    /// A required constraint shape was unsupported or coupled.
+    UnsupportedConstraint,
+    /// Checked projection or frame conversion failed.
+    Unrepresentable,
+    /// No eligible target could be derived.
     TargetUnavailable,
-    /// A native target or focus submission was refused.
+    /// A native write or focus submission was refused.
     PresentationRefused,
     /// The bounded budget ended without confirmation.
     PresentationUnconfirmed,
     /// A newer generation replaced this transaction.
     Superseded(InvalidationCause),
-    /// Overview deferred effects.
+    /// Overview or Space policy deferred this transaction.
     Deferred,
     /// The transaction was explicitly cancelled.
     Cancelled,
@@ -463,16 +559,14 @@ pub enum TransactionPhase {
         /// Authority retained by every write and retry in this generation.
         authority: IntentAuthority,
     },
-    /// Native frame writes are in progress.
+    /// Native frame writes are in progress, with one latest attempt per member.
     AwaitingFrame {
         /// Transaction generation.
         generation: PresentationGeneration,
-        /// Current write generation per window.
-        writes: BTreeMap<WindowKey, WriteGeneration>,
-        /// Native frame attempts issued.
-        attempts: u32,
+        /// Current write generation per native member window.
+        writes: BTreeMap<NativeMemberKey, WriteGeneration>,
     },
-    /// Frames are stable and the one permitted focus submission is pending.
+    /// Every member frame is stable and focus is awaiting submission or readback.
     AwaitingFocus {
         /// Transaction generation.
         generation: PresentationGeneration,
@@ -480,6 +574,10 @@ pub enum TransactionPhase {
         expected_item: StackItemId,
         /// Expected native surface.
         expected_surface: WindowKey,
+        /// Expected native surface incarnation.
+        expected_incarnation: WindowIncarnation,
+        /// Whether the actual native submission has been acknowledged.
+        submitted: bool,
     },
     /// Transaction completed.
     Settled {
@@ -512,7 +610,7 @@ pub enum InvalidationCause {
     OverviewEnded,
 }
 
-/// A native frame attempt outcome.
+/// A native frame attempt outcome for one member window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameWriteResult {
     /// The target accepted the write.
@@ -521,7 +619,7 @@ pub enum FrameWriteResult {
     Refused,
 }
 
-/// One native frame readback result.
+/// One native frame readback result for one member window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameReadbackResult {
     /// An observed frame was returned.
@@ -530,6 +628,19 @@ pub enum FrameReadbackResult {
     Missing,
     /// The target refused or could not perform the readback.
     Refused,
+}
+
+/// A target derivation failure reported by the pure projection ingress.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetResolutionFailure {
+    /// A known native constraint interval is inverted.
+    ConstraintConflict,
+    /// A required constraint shape is unsupported or coupled.
+    UnsupportedConstraint,
+    /// Checked projection or frame conversion failed.
+    Unrepresentable,
+    /// No eligible target exists for the current selection.
+    TargetUnavailable,
 }
 
 /// Why an explicit transaction was cancelled.
@@ -546,23 +657,32 @@ pub enum CancelReason {
 /// Pure inputs accepted by the column transaction state machine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PresentationEvent {
-    /// A native frame write was acknowledged or refused.
+    /// A native frame write for one member was acknowledged or refused.
     FrameWrite {
         /// Generation of the write.
         generation: PresentationGeneration,
+        /// Native member identity.
+        member: NativeMemberKey,
         /// Exact write generation.
         write: WriteGeneration,
         /// Native outcome.
         result: FrameWriteResult,
     },
-    /// A frame readback probe completed.
+    /// A frame readback probe for one member completed.
     FrameReadback {
         /// Generation of the write.
         generation: PresentationGeneration,
+        /// Native member identity.
+        member: NativeMemberKey,
         /// Exact write generation.
         write: WriteGeneration,
         /// Native readback outcome.
         result: FrameReadbackResult,
+    },
+    /// The native coordinator acknowledged the actual focus submission.
+    FocusSubmitted {
+        /// Identity of the submitted request.
+        ack: FocusSubmissionAck,
     },
     /// A focus readback probe completed.
     FocusReadback {
@@ -599,7 +719,7 @@ pub enum TransitionRejection {
     ExplicitRetryRequired,
     /// A current write/focus transaction rejects a second target.
     TransactionActive,
-    /// Overview suspends new effects.
+    /// Overview suspends new targets and native effects.
     OverviewActive,
     /// The event names an older generation.
     StaleGeneration {
@@ -608,9 +728,9 @@ pub enum TransitionRejection {
         /// Event generation.
         received: PresentationGeneration,
     },
-    /// The event names an old write attempt.
+    /// The event names an old member write attempt.
     StaleWrite {
-        /// Current write attempt.
+        /// Current member write attempt.
         expected: u32,
         /// Event attempt.
         received: u32,
@@ -619,12 +739,23 @@ pub enum TransitionRejection {
     NotApplying,
     /// The event is not valid in the current transaction phase.
     WrongPhase,
+    /// A focus readback arrived before the submission acknowledgement.
+    FocusNotSubmitted,
     /// The frame attempt has not reached its next readback probe.
     ReadbackTooEarly,
     /// All allowed probes for this attempt were consumed.
     ProbeBudgetExhausted,
-    /// A readback arrived before the write was acknowledged.
+    /// A readback arrived before one member write was acknowledged.
     WriteNotApplied,
+    /// The candidate has no members, duplicate windows, or an invalid focus member.
+    InvalidTarget,
+    /// The observation belongs to a different column.
+    WrongColumn {
+        /// This column.
+        expected: ColumnId,
+        /// Observation column.
+        received: ColumnId,
+    },
     /// The generation counter could not advance.
     GenerationExhausted,
 }
@@ -635,10 +766,10 @@ pub enum TransitionRejection {
 pub enum PresentationEffect {
     /// No external effect. State may still have changed.
     None,
-    /// The quiet window elapsed and a frame write may now be issued.
+    /// The quiet window elapsed and all member writes may now be issued.
     ReadyToApply,
-    /// One bounded frame retry may be issued for the same generation.
-    FrameRetry(FrameWrite),
+    /// One bounded frame retry for each still-unstable member.
+    FrameRetry(Vec<FrameWrite>),
     /// Exactly one native focus submission is permitted for this generation.
     FocusSubmission(FocusRequest),
     /// Native confirmed focus now defines the global focused-active item.
@@ -647,6 +778,10 @@ pub enum PresentationEffect {
     Settled,
     /// Presentation is blocked and all new effects are frozen.
     Blocked(BlockedCause),
+    /// A target could not be derived, but the column remains recoverable pending.
+    Failed(TransactionFailure),
+    /// A member remained at a stable wrong frame through its final checkpoint.
+    FinalMismatch(FinalMismatch),
     /// The old generation was cancelled and its completions are now stale.
     GenerationInvalidated {
         /// Replaced generation.
@@ -658,18 +793,40 @@ pub enum PresentationEffect {
     Cancelled,
 }
 
+/// The authority-bearing result of a stable wrong frame at the final probe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FinalMismatch {
+    /// Generation whose write produced the mismatch.
+    pub generation: PresentationGeneration,
+    /// Exact failed member write.
+    pub write: WriteGeneration,
+    /// Failed native member.
+    pub target: PresentationTarget,
+    /// Last observed frame.
+    pub observation: FrameObservation,
+    authority: IntentAuthority,
+}
+
+impl FinalMismatch {
+    /// Returns the authority inherited from the write that produced this result.
+    #[must_use]
+    pub const fn intent_authority(&self) -> &IntentAuthority {
+        &self.authority
+    }
+}
+
 /// The five bounded timeout inputs from ADR 0023.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PresentationBudget {
     /// Required quiet interval before applying a derived target.
     pub settle_quiet: Duration,
-    /// Maximum native frame attempts in one generation.
+    /// Maximum native frame attempts for each member in one generation.
     pub frame_native_attempts: u32,
     /// Frame readback probes relative to each attempt's write.
     pub frame_readback_offsets: [Duration; 3],
     /// Maximum native focus submissions in one generation.
     pub focus_native_submissions: u32,
-    /// Focus readback probes relative to the submitted focus request.
+    /// Focus readback probes relative to the acknowledged submission.
     pub focus_readback_offsets: [Duration; 3],
     /// Required stability interval between two conflicting focus samples.
     pub focus_conflict_stability: Duration,
@@ -705,8 +862,19 @@ pub enum FieldBinding {
     HeightPolicy,
     /// Authored stack-item height weight.
     HeightWeight,
-    /// Authored stack membership.
+    /// Authored membership.
     Membership,
+}
+
+impl FieldBinding {
+    const fn bit(self) -> u8 {
+        match self {
+            Self::Width => 1 << 0,
+            Self::HeightPolicy => 1 << 1,
+            Self::HeightWeight => 1 << 2,
+            Self::Membership => 1 << 3,
+        }
+    }
 }
 
 /// A non-empty set of authored field bindings.
@@ -719,14 +887,13 @@ impl FieldBindings {
     pub fn new(fields: &[FieldBinding]) -> Option<Self> {
         let mut bits = 0_u8;
         for field in fields {
-            bits |= match field {
-                FieldBinding::Width => 1 << 0,
-                FieldBinding::HeightPolicy => 1 << 1,
-                FieldBinding::HeightWeight => 1 << 2,
-                FieldBinding::Membership => 1 << 3,
-            };
+            bits |= field.bit();
         }
         (bits != 0).then_some(Self(bits))
+    }
+
+    const fn from_field(field: FieldBinding) -> Self {
+        Self(field.bit())
     }
 
     const fn contains_width(self) -> bool {
@@ -756,6 +923,102 @@ impl AuthoredIntent {
     #[must_use]
     pub fn new(edit: EditId, fields: &[FieldBinding]) -> Option<Self> {
         FieldBindings::new(fields).map(|fields| Self { edit, fields })
+    }
+}
+
+/// A stable external field observation eligible for authored adoption.
+///
+/// This ingress cannot be produced by [`FrameReadbackResult`]: it requires the
+/// external observation's edit/field/value identity and its quiet timestamp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExternalFieldObservation {
+    /// New authored revision established by the external observation.
+    pub edit: EditId,
+    /// Observed authored field.
+    pub field: FieldBinding,
+    /// Concrete observed value.
+    pub value: i64,
+    /// Presentation generation in which the observation was made.
+    pub generation: PresentationGeneration,
+    /// Start of the required stable observation interval.
+    pub stable_since: Duration,
+}
+
+impl ExternalFieldObservation {
+    /// Builds an external observation fact.
+    #[must_use]
+    pub const fn new(
+        edit: EditId,
+        field: FieldBinding,
+        value: i64,
+        generation: PresentationGeneration,
+        stable_since: Duration,
+    ) -> Self {
+        Self {
+            edit,
+            field,
+            value,
+            generation,
+            stable_since,
+        }
+    }
+}
+
+/// Why an external observation could not establish an authored revision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdoptionRejection {
+    /// The observation predates the current presentation generation.
+    StaleGeneration {
+        /// Current generation.
+        expected: PresentationGeneration,
+        /// Observation generation.
+        received: PresentationGeneration,
+    },
+    /// The external observation has not remained quiet for the settle interval.
+    NotStable {
+        /// Required quiet interval.
+        required: Duration,
+        /// Observed quiet interval.
+        observed: Duration,
+    },
+    /// Membership is layout-owned and has no external frame adoption path.
+    UnsupportedField(FieldBinding),
+}
+
+/// A new authored revision created only through external observation adoption.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AuthoredAdoption {
+    revision: EditId,
+    field: FieldBinding,
+    value: i64,
+}
+
+impl AuthoredAdoption {
+    /// Returns the new authored revision identity.
+    #[must_use]
+    pub const fn revision(self) -> EditId {
+        self.revision
+    }
+
+    /// Returns the adopted field.
+    #[must_use]
+    pub const fn field(self) -> FieldBinding {
+        self.field
+    }
+
+    /// Returns the concrete adopted value.
+    #[must_use]
+    pub const fn value(self) -> i64 {
+        self.value
+    }
+
+    /// Builds the authored authority established by this adoption.
+    #[must_use]
+    pub const fn intent(self) -> AuthoredIntent {
+        AuthoredIntent {
+            edit: self.revision,
+            fields: FieldBindings::from_field(self.field),
+        }
     }
 }
 
@@ -828,7 +1091,12 @@ pub struct AlignmentWrite {
 }
 
 /// Typestate gate for column-width alignment.
+///
+/// Fields are private and external construction is disabled. The only public
+/// producer is [`IntentAuthority::Authored`]; a presentation-only authority
+/// returns `None`.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct ColumnWidthAlignment<'a> {
     edit: EditId,
     _authority: &'a IntentAuthority,
@@ -836,6 +1104,7 @@ pub struct ColumnWidthAlignment<'a> {
 
 /// Typestate gate for stack-item height alignment.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct StackItemHeightAlignment<'a> {
     edit: EditId,
     _authority: &'a IntentAuthority,
@@ -843,6 +1112,7 @@ pub struct StackItemHeightAlignment<'a> {
 
 /// Typestate gate for height-weight alignment.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct HeightWeightAlignment<'a> {
     edit: EditId,
     _authority: &'a IntentAuthority,
@@ -931,12 +1201,12 @@ pub fn set_height_weight_for_alignment(
     }
 }
 
-/// A generation-bound native frame write.
+/// A generation-bound native frame write for one native member.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrameWrite {
     /// Presentation generation.
     pub presentation_generation: PresentationGeneration,
-    /// Exact write and attempt identity.
+    /// Exact write and attempt identity for this member.
     pub write_generation: WriteGeneration,
     /// Authority inherited from the target.
     authority: IntentAuthority,
@@ -944,7 +1214,7 @@ pub struct FrameWrite {
     pub derivation: TargetDerivation,
     /// `AxisFit` decisions retained without changing authority.
     pub projection_chain: Vec<AxisFitStep>,
-    /// Exact expected native target.
+    /// Exact expected native member target.
     pub target: PresentationTarget,
 }
 
@@ -955,7 +1225,7 @@ impl FrameWrite {
         &self.authority
     }
 
-    /// Retries the same generation and authority with exactly the next attempt.
+    /// Retries this member with exactly the next attempt.
     #[must_use]
     pub fn retry(&self, attempt: u32) -> Option<Self> {
         (attempt == self.write_generation.attempt.checked_add(1)?).then(|| Self {
@@ -972,18 +1242,22 @@ impl FrameWrite {
     }
 }
 
-/// The derived values and target associated with one selection.
+/// The derived values and native member set associated with one selection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PresentationCandidate {
     /// Column-wide facts.
     pub summary: ColumnPresentationSummary,
     /// Local active item and completeness.
     pub active: ActivePresentation,
-    /// Native target for the candidate.
-    pub target: PresentationTarget,
+    /// Every native member whose frame must settle for this stack item.
+    pub members: Vec<PresentationTarget>,
+    /// Eligible member that should receive the optional focus submission.
+    ///
+    /// When present this must exactly match one entry in `members`.
+    pub focus_target: Option<PresentationTarget>,
     /// Target derivation.
     pub derivation: TargetDerivation,
-    /// `AxisFit` decisions retained by the resulting write.
+    /// `AxisFit` decisions retained by the resulting writes.
     pub projection_chain: Vec<AxisFitStep>,
 }
 
@@ -992,7 +1266,7 @@ pub struct PresentationCandidate {
 pub struct TargetRequest {
     /// Independent local selection.
     pub selection: ColumnSelection,
-    /// Derived summary, active, and target.
+    /// Derived summary, active, and native members.
     pub candidate: PresentationCandidate,
     /// Whether this transaction explicitly requests a focus handoff.
     pub request_focus: bool,
@@ -1001,11 +1275,13 @@ pub struct TargetRequest {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct FrameAttempt {
+struct FrameMemberAttempt {
+    target: PresentationTarget,
     write: WriteGeneration,
     started_at: Duration,
     applied: bool,
     next_probe: usize,
+    stable_observation: Option<FrameObservation>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1026,9 +1302,10 @@ struct FocusAttempt {
 
 /// One column's pure presentation state.
 ///
-/// The settlement and transaction are independent values. In particular,
+/// Settlement and transaction are independent values. In particular,
 /// `Pending(FrameInFlight)` can coexist with `AwaitingFrame` so the transaction
-/// may perform its own retry/readback work, and never appears as a phase.
+/// may perform its own per-member retry/readback work, and never appears as a
+/// phase.
 #[derive(Clone, Debug)]
 pub struct ColumnPresentation {
     /// Column identity.
@@ -1050,13 +1327,14 @@ pub struct ColumnPresentation {
     requested_focus: bool,
     authority: Option<IntentAuthority>,
     quiet_since: Option<Duration>,
-    frame_attempt: Option<FrameAttempt>,
+    frame_attempts: BTreeMap<NativeMemberKey, FrameMemberAttempt>,
     focus_attempt: Option<FocusAttempt>,
     stable: Option<StablePresentation>,
     stable_native: StableNativePresentation,
-    last_frame_observation: Option<FrameObservation>,
+    last_frame_observations: BTreeMap<NativeMemberKey, FrameObservation>,
     last_focused_active: Option<FocusedActive>,
     failed_focus_expectation: Option<FocusExpectation>,
+    overview_active: bool,
 }
 
 impl ColumnPresentation {
@@ -1087,13 +1365,14 @@ impl ColumnPresentation {
             requested_focus: false,
             authority: None,
             quiet_since: None,
-            frame_attempt: None,
+            frame_attempts: BTreeMap::new(),
             focus_attempt: None,
             stable: None,
             stable_native: StableNativePresentation::default(),
-            last_frame_observation: None,
+            last_frame_observations: BTreeMap::new(),
             last_focused_active: None,
             failed_focus_expectation: None,
+            overview_active: false,
         }
     }
 
@@ -1109,11 +1388,17 @@ impl ColumnPresentation {
         &self.budget
     }
 
-    /// Returns the latest observed frame, including observations that arrived
-    /// after a block or a generation replacement.
+    /// Returns the latest observation for every member window, including
+    /// observations that arrived after a block or generation replacement.
     #[must_use]
-    pub const fn last_frame_observation(&self) -> Option<FrameObservation> {
-        self.last_frame_observation
+    pub const fn last_frame_observations(&self) -> &BTreeMap<NativeMemberKey, FrameObservation> {
+        &self.last_frame_observations
+    }
+
+    /// Returns the latest observation by ordered member window.
+    #[must_use]
+    pub fn last_frame_observation(&self) -> Option<FrameObservation> {
+        self.last_frame_observations.values().next_back().copied()
     }
 
     /// Returns the last trusted stable native frames.
@@ -1128,32 +1413,36 @@ impl ColumnPresentation {
         self.last_focused_active
     }
 
+    /// Returns whether the independent overview latch is active.
+    #[must_use]
+    pub const fn overview_active(&self) -> bool {
+        self.overview_active
+    }
+
     /// Begins a new target generation.
     ///
-    /// A blocked column rejects this entry point. It must receive either an
-    /// explicit retry after `PresentationUnconfirmed` or an invalidation that
-    /// establishes a valid new generation first.
+    /// Overview is an independent latch: while it is active no Pending reason,
+    /// generation replacement, or native-evidence event can admit a target.
     ///
     /// # Errors
     ///
-    /// Returns [`TransitionRejection::Blocked`] while effects are frozen,
+    /// Returns [`TransitionRejection::OverviewActive`] while overview is active,
+    /// [`TransitionRejection::Blocked`] while hard effects are frozen,
     /// [`TransitionRejection::TransactionActive`] while a write or focus
-    /// transaction owns the column, or [`TransitionRejection::GenerationExhausted`]
-    /// if the monotonic generation cannot advance.
+    /// transaction owns the column, [`TransitionRejection::InvalidTarget`] for
+    /// an empty/duplicate member set, or
+    /// [`TransitionRejection::GenerationExhausted`] if the monotonic generation
+    /// cannot advance.
     pub fn begin_target(
         &mut self,
         request: TargetRequest,
         now: Duration,
     ) -> Result<PresentationEffect, TransitionRejection> {
+        if self.overview_active {
+            return Err(TransitionRejection::OverviewActive);
+        }
         if let PresentationSettlement::Blocked { reason, .. } = self.settlement {
             return Err(TransitionRejection::Blocked(reason));
-        }
-        if let PresentationSettlement::Pending {
-            reason: PendingCause::OverviewActive,
-            ..
-        } = self.settlement
-        {
-            return Err(TransitionRejection::OverviewActive);
         }
         if matches!(
             self.transaction,
@@ -1179,6 +1468,9 @@ impl ColumnPresentation {
         request: TargetRequest,
         now: Duration,
     ) -> Result<PresentationEffect, TransitionRejection> {
+        if self.overview_active {
+            return Err(TransitionRejection::OverviewActive);
+        }
         if !matches!(
             self.settlement,
             PresentationSettlement::Blocked {
@@ -1191,11 +1483,131 @@ impl ColumnPresentation {
         self.start_target(request, now)
     }
 
+    /// Converts a known target-resolution outcome into a controlled public
+    /// blocked or failed ingress.
+    ///
+    /// Constraint and representation failures hard-block the generation. A
+    /// missing target ends the transaction as `Failed(TargetUnavailable)` while
+    /// settlement remains recoverable Pending.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransitionRejection::OverviewActive`] while effects are gated;
+    /// the overview latch is never cleared by a target failure.
+    pub fn report_target_failure(
+        &mut self,
+        failure: TargetResolutionFailure,
+    ) -> Result<PresentationEffect, TransitionRejection> {
+        if self.overview_active {
+            return Err(TransitionRejection::OverviewActive);
+        }
+        let (transaction_reason, blocked_reason) = match failure {
+            TargetResolutionFailure::ConstraintConflict => (
+                TransactionFailure::ConstraintConflict,
+                BlockedCause::ConstraintConflict,
+            ),
+            TargetResolutionFailure::UnsupportedConstraint => (
+                TransactionFailure::UnsupportedConstraint,
+                BlockedCause::UnsupportedConstraint,
+            ),
+            TargetResolutionFailure::Unrepresentable => (
+                TransactionFailure::Unrepresentable,
+                BlockedCause::Unrepresentable,
+            ),
+            TargetResolutionFailure::TargetUnavailable => {
+                let generation = self.generation;
+                self.transaction = TransactionPhase::Failed {
+                    generation,
+                    reason: TransactionFailure::TargetUnavailable,
+                };
+                self.settlement = PresentationSettlement::Pending {
+                    stable: self.stable.clone(),
+                    reason: PendingCause::NativeEvidenceUnknown,
+                };
+                self.candidate = None;
+                self.authority = None;
+                self.quiet_since = None;
+                self.frame_attempts.clear();
+                self.focus_attempt = None;
+                self.failed_focus_expectation = None;
+                return Ok(PresentationEffect::Failed(
+                    TransactionFailure::TargetUnavailable,
+                ));
+            }
+        };
+        Ok(self.fail(transaction_reason, blocked_reason))
+    }
+
+    /// Establishes a new authored revision only through the stable external
+    /// observation ingress.
+    ///
+    /// Frame readback values cannot be passed here: adoption requires an
+    /// explicit external edit/field/value and stable observation interval.
+    ///
+    /// # Errors
+    ///
+    /// Returns an adoption rejection for stale observations, insufficient quiet
+    /// time, or a field that has no external adoption path.
+    pub fn adopt_external_observation(
+        &self,
+        observation: ExternalFieldObservation,
+        now: Duration,
+    ) -> Result<AuthoredAdoption, AdoptionRejection> {
+        if observation.generation != self.generation {
+            return Err(AdoptionRejection::StaleGeneration {
+                expected: self.generation,
+                received: observation.generation,
+            });
+        }
+        if observation.field == FieldBinding::Membership {
+            return Err(AdoptionRejection::UnsupportedField(observation.field));
+        }
+        let observed = now.saturating_sub(observation.stable_since);
+        if observed < self.budget.settle_quiet {
+            return Err(AdoptionRejection::NotStable {
+                required: self.budget.settle_quiet,
+                observed,
+            });
+        }
+        Ok(AuthoredAdoption {
+            revision: observation.edit,
+            field: observation.field,
+            value: observation.value,
+        })
+    }
+
+    /// Applies a fresh confirmed native focus visit as an ordinary observation.
+    ///
+    /// This method updates only [`FocusedActive`] and the pure
+    /// [`ColumnSelection`]. It never creates/changes a target, transaction, or
+    /// settlement; in particular `Pending(NativeEvidenceUnknown)` stays pending.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransitionRejection::WrongColumn`] when the visit belongs to a
+    /// different column.
+    pub fn confirm_focus_visit(
+        &mut self,
+        visit: ConfirmedFocusVisit,
+    ) -> Result<PresentationEffect, TransitionRejection> {
+        if visit.column != self.column {
+            return Err(TransitionRejection::WrongColumn {
+                expected: self.column,
+                received: visit.column,
+            });
+        }
+        self.apply_confirmed_focus_visit(visit);
+        Ok(PresentationEffect::FocusedActive(visit.into()))
+    }
+
     fn start_target(
         &mut self,
         request: TargetRequest,
         now: Duration,
     ) -> Result<PresentationEffect, TransitionRejection> {
+        if validated_members(&request.candidate).is_none() {
+            return Err(TransitionRejection::InvalidTarget);
+        }
         let next = self
             .generation
             .checked_next()
@@ -1226,15 +1638,14 @@ impl ColumnPresentation {
             reason: PendingCause::SettleWindow,
         };
         self.quiet_since = Some(now);
-        self.frame_attempt = None;
+        self.frame_attempts.clear();
         self.focus_attempt = None;
         self.failed_focus_expectation = None;
         Ok(PresentationEffect::None)
     }
 
     /// Marks native evidence unknown and starts a fresh generation with no
-    /// executable target. This models the hard Pending state: no write is
-    /// possible until new evidence creates a valid target generation.
+    /// executable target. Overview remains latched if it was active.
     ///
     /// # Errors
     ///
@@ -1251,7 +1662,7 @@ impl ColumnPresentation {
         self.candidate = None;
         self.authority = None;
         self.quiet_since = None;
-        self.frame_attempt = None;
+        self.frame_attempts.clear();
         self.focus_attempt = None;
         self.failed_focus_expectation = None;
         self.transaction = TransactionPhase::Selecting {
@@ -1260,67 +1671,71 @@ impl ColumnPresentation {
         };
         self.settlement = PresentationSettlement::Pending {
             stable: self.stable.clone(),
-            reason: PendingCause::NativeEvidenceUnknown,
+            reason: self.pending_evidence_cause(),
         };
         Ok(PresentationEffect::GenerationInvalidated { previous, current })
     }
 
-    /// Issues the first frame write for an `Applying` target.
-    ///
-    /// `now` starts the current attempt's bounded readback clock.
+    /// Issues the first frame write for every native member of an `Applying`
+    /// target. `now` starts each member's independent bounded readback clock.
     ///
     /// # Errors
     ///
     /// Returns [`TransitionRejection::NotApplying`] unless the quiet window has
-    /// elapsed and the transaction is in `Applying`.
-    pub fn issue_frame_write(&mut self, now: Duration) -> Result<FrameWrite, TransitionRejection> {
-        let TransactionPhase::Applying {
-            generation,
-            authority,
-        } = self.transaction
-        else {
+    /// elapsed, [`TransitionRejection::InvalidTarget`] if no valid member set is
+    /// retained, or [`TransitionRejection::Blocked`] if the frame budget cannot
+    /// issue even one attempt.
+    pub fn issue_frame_writes(
+        &mut self,
+        now: Duration,
+    ) -> Result<Vec<FrameWrite>, TransitionRejection> {
+        let TransactionPhase::Applying { generation, .. } = self.transaction else {
             return Err(TransitionRejection::NotApplying);
         };
         let candidate = self
             .candidate
             .as_ref()
             .ok_or(TransitionRejection::NotApplying)?;
-        let write_generation = WriteGeneration {
-            presentation_generation: generation,
-            attempt: 1,
-        };
-        let write = FrameWrite {
-            presentation_generation: generation,
-            write_generation,
-            authority,
-            derivation: candidate.derivation,
-            projection_chain: candidate.projection_chain.clone(),
-            target: candidate.target,
-        };
-        let mut writes = BTreeMap::new();
-        writes.insert(candidate.target.window, write_generation);
-        self.transaction = TransactionPhase::AwaitingFrame {
-            generation,
-            writes,
-            attempts: 1,
-        };
+        let members = validated_members(candidate).ok_or(TransitionRejection::InvalidTarget)?;
+        if self.budget.frame_native_attempts == 0 {
+            let reason = BlockedCause::PresentationUnconfirmed;
+            self.fail(TransactionFailure::PresentationUnconfirmed, reason);
+            return Err(TransitionRejection::Blocked(reason));
+        }
+
+        let mut writes = Vec::with_capacity(members.len());
+        for target in members.into_values() {
+            let write_generation = WriteGeneration {
+                presentation_generation: generation,
+                attempt: 1,
+            };
+            let write = self.frame_write(target, write_generation)?;
+            self.frame_attempts.insert(
+                target.member_key(),
+                FrameMemberAttempt {
+                    target,
+                    write: write_generation,
+                    started_at: now,
+                    applied: false,
+                    next_probe: 0,
+                    stable_observation: None,
+                },
+            );
+            writes.push(write);
+        }
+        self.sync_frame_transaction(generation);
         self.settlement = PresentationSettlement::Pending {
             stable: self.stable.clone(),
             reason: PendingCause::FrameInFlight,
         };
-        self.frame_attempt = Some(FrameAttempt {
-            write: write_generation,
-            started_at: now,
-            applied: false,
-            next_probe: 0,
-        });
-        Ok(write)
+        Ok(writes)
     }
 
     /// Advances the virtual clock or delivers a bounded timeout.
     ///
-    /// The same event advances the initial 250 ms quiet window, frame attempts,
-    /// and the submitted focus timeout. It never uses wall-clock time.
+    /// Timeout while an emitted focus request awaits its `FocusSubmitted` ack is
+    /// an eligibility delay, not budget consumption. It returns `None` and
+    /// leaves `Pending(FocusInFlight)` unchanged.
     ///
     /// # Errors
     ///
@@ -1332,6 +1747,9 @@ impl ColumnPresentation {
         now: Duration,
     ) -> Result<PresentationEffect, TransitionRejection> {
         self.ensure_generation(generation)?;
+        if self.overview_active {
+            return Ok(PresentationEffect::None);
+        }
         match self.transaction {
             TransactionPhase::Selecting { .. } => Ok(self.advance_quiet_window(now)),
             TransactionPhase::AwaitingFrame { .. } => self.timeout_frame(now),
@@ -1370,61 +1788,82 @@ impl ColumnPresentation {
     }
 
     fn timeout_frame(&mut self, now: Duration) -> Result<PresentationEffect, TransitionRejection> {
-        let Some(attempt) = self.frame_attempt else {
+        let TransactionPhase::AwaitingFrame { generation, .. } = self.transaction else {
             return Err(TransitionRejection::WrongPhase);
         };
+        let pending: Vec<NativeMemberKey> = self
+            .frame_attempts
+            .iter()
+            .filter_map(|(member, attempt)| attempt.stable_observation.is_none().then_some(*member))
+            .collect();
+        if pending.is_empty() {
+            return self.publish_stable_frames();
+        }
         let final_offset = *self
             .budget
             .frame_readback_offsets
             .last()
             .ok_or(TransitionRejection::WrongPhase)?;
-        if now.saturating_sub(attempt.started_at) < final_offset {
+        if pending.iter().any(|member| {
+            self.frame_attempts
+                .get(member)
+                .is_some_and(|attempt| now.saturating_sub(attempt.started_at) < final_offset)
+        }) {
             return Ok(PresentationEffect::None);
         }
-
-        let TransactionPhase::AwaitingFrame {
-            generation,
-            attempts,
-            ..
-        } = self.transaction
-        else {
-            return Err(TransitionRejection::WrongPhase);
-        };
-        if attempts < self.budget.frame_native_attempts {
-            let next_attempt = attempts
-                .checked_add(1)
-                .ok_or(TransitionRejection::GenerationExhausted)?;
-            let mut retry = self
-                .current_frame_write()?
-                .retry(next_attempt)
-                .ok_or(TransitionRejection::GenerationExhausted)?;
-            retry.write_generation.presentation_generation = generation;
-            let write_generation = retry.write_generation;
-            let mut next_writes = BTreeMap::new();
-            next_writes.insert(retry.target.window, write_generation);
-            self.transaction = TransactionPhase::AwaitingFrame {
-                generation,
-                writes: next_writes,
-                attempts: next_attempt,
-            };
-            self.frame_attempt = Some(FrameAttempt {
-                write: write_generation,
-                started_at: now,
-                applied: false,
-                next_probe: 0,
-            });
-            return Ok(PresentationEffect::FrameRetry(retry));
+        if pending.iter().any(|member| {
+            self.frame_attempts
+                .get(member)
+                .is_some_and(|attempt| attempt.write.attempt >= self.budget.frame_native_attempts)
+        }) {
+            return Ok(self.fail(
+                TransactionFailure::PresentationUnconfirmed,
+                BlockedCause::PresentationUnconfirmed,
+            ));
         }
 
-        Ok(self.fail(
-            TransactionFailure::PresentationUnconfirmed,
-            BlockedCause::PresentationUnconfirmed,
-        ))
+        let mut retries = Vec::with_capacity(pending.len());
+        for member in pending {
+            let current = self
+                .frame_attempts
+                .get(&member)
+                .copied()
+                .ok_or(TransitionRejection::WrongPhase)?;
+            let next_attempt = current
+                .write
+                .attempt
+                .checked_add(1)
+                .ok_or(TransitionRejection::GenerationExhausted)?;
+            let write_generation = WriteGeneration {
+                presentation_generation: generation,
+                attempt: next_attempt,
+            };
+            let retry = self.frame_write(current.target, write_generation)?;
+            self.frame_attempts.insert(
+                member,
+                FrameMemberAttempt {
+                    target: current.target,
+                    write: write_generation,
+                    started_at: now,
+                    applied: false,
+                    next_probe: 0,
+                    stable_observation: None,
+                },
+            );
+            retries.push(retry);
+        }
+        self.sync_frame_transaction(generation);
+        Ok(PresentationEffect::FrameRetry(retries))
     }
 
     fn timeout_focus(&mut self, now: Duration) -> Result<PresentationEffect, TransitionRejection> {
-        let Some(attempt) = self.focus_attempt else {
+        let TransactionPhase::AwaitingFocus { .. } = self.transaction else {
             return Err(TransitionRejection::WrongPhase);
+        };
+        let Some(attempt) = self.focus_attempt else {
+            // Waiting for eligibility: no native submission has happened and no
+            // focus budget or deadline has started.
+            return Ok(PresentationEffect::None);
         };
         let final_offset = *self
             .budget
@@ -1434,8 +1873,7 @@ impl ColumnPresentation {
         if now.saturating_sub(attempt.submitted_at) < final_offset {
             return Ok(PresentationEffect::None);
         }
-        let expectation = attempt.expectation;
-        self.failed_focus_expectation = Some(expectation);
+        self.failed_focus_expectation = Some(attempt.expectation);
         Ok(self.fail(
             TransactionFailure::PresentationUnconfirmed,
             BlockedCause::PresentationUnconfirmed,
@@ -1459,14 +1897,17 @@ impl ColumnPresentation {
         match event {
             PresentationEvent::FrameWrite {
                 generation,
+                member,
                 write,
                 result,
-            } => self.handle_frame_write(generation, write, result),
+            } => self.handle_frame_write(generation, member, write, result),
             PresentationEvent::FrameReadback {
                 generation,
+                member,
                 write,
                 result,
-            } => self.handle_frame_readback(generation, write, result, now),
+            } => self.handle_frame_readback(generation, member, write, result, now),
+            PresentationEvent::FocusSubmitted { ack } => self.handle_focus_submitted(ack, now),
             PresentationEvent::FocusReadback { generation, result } => {
                 self.handle_focus_readback(generation, result, now)
             }
@@ -1479,16 +1920,24 @@ impl ColumnPresentation {
     fn handle_frame_write(
         &mut self,
         generation: PresentationGeneration,
+        member: NativeMemberKey,
         write: WriteGeneration,
         result: FrameWriteResult,
     ) -> Result<PresentationEffect, TransitionRejection> {
         self.ensure_generation(generation)?;
+        if self.overview_active {
+            return Err(TransitionRejection::OverviewActive);
+        }
         if let PresentationSettlement::Blocked { reason, .. } = self.settlement {
             return Err(TransitionRejection::Blocked(reason));
         }
-        let Some(attempt) = self.frame_attempt.as_mut() else {
+        if !matches!(self.transaction, TransactionPhase::AwaitingFrame { .. }) {
             return Err(TransitionRejection::WrongPhase);
-        };
+        }
+        let attempt = self
+            .frame_attempts
+            .get_mut(&member)
+            .ok_or(TransitionRejection::WrongPhase)?;
         if attempt.write != write {
             return Err(TransitionRejection::StaleWrite {
                 expected: attempt.write.attempt,
@@ -1510,50 +1959,87 @@ impl ColumnPresentation {
     fn handle_frame_readback(
         &mut self,
         generation: PresentationGeneration,
+        member: NativeMemberKey,
         write: WriteGeneration,
         result: FrameReadbackResult,
         now: Duration,
     ) -> Result<PresentationEffect, TransitionRejection> {
-        if let FrameReadbackResult::Observed(observation) = result {
-            self.last_frame_observation = Some(observation);
+        let observed = match result {
+            FrameReadbackResult::Observed(observation) => Some(observation),
+            FrameReadbackResult::Missing | FrameReadbackResult::Refused => None,
+        };
+        if let Some(observation) = observed {
+            self.last_frame_observations
+                .insert(observation.member_key(), observation);
         }
         self.ensure_generation(generation)?;
+        if self.overview_active {
+            return Err(TransitionRejection::OverviewActive);
+        }
         if let PresentationSettlement::Blocked { reason, .. } = self.settlement {
             return Err(TransitionRejection::Blocked(reason));
         }
-        let Some(attempt) = self.frame_attempt.as_mut() else {
+        if !matches!(self.transaction, TransactionPhase::AwaitingFrame { .. }) {
             return Err(TransitionRejection::WrongPhase);
-        };
-        if attempt.write != write {
-            return Err(TransitionRejection::StaleWrite {
-                expected: attempt.write.attempt,
-                received: write.attempt,
-            });
         }
-        if !attempt.applied {
-            return Err(TransitionRejection::WriteNotApplied);
-        }
-        consume_probe(
-            now.saturating_sub(attempt.started_at),
-            &self.budget.frame_readback_offsets,
-            &mut attempt.next_probe,
-        )?;
 
-        match result {
-            FrameReadbackResult::Observed(observation) => {
-                let target = self
-                    .candidate
-                    .as_ref()
-                    .ok_or(TransitionRejection::WrongPhase)?
-                    .target;
-                if !observation.has_target_identity(target)
-                    || !observation.frame.matches_with_tolerance(target.frame)
-                {
-                    return Ok(PresentationEffect::None);
-                }
-                self.publish_stable_frame(observation, now)
+        let (target, matched, final_frame_mismatch) = {
+            let attempt = self
+                .frame_attempts
+                .get_mut(&member)
+                .ok_or(TransitionRejection::WrongPhase)?;
+            if attempt.write != write {
+                return Err(TransitionRejection::StaleWrite {
+                    expected: attempt.write.attempt,
+                    received: write.attempt,
+                });
             }
-            FrameReadbackResult::Missing => Ok(PresentationEffect::None),
+            if !attempt.applied {
+                return Err(TransitionRejection::WriteNotApplied);
+            }
+            let probe = consume_probe(
+                now.saturating_sub(attempt.started_at),
+                &self.budget.frame_readback_offsets,
+                &mut attempt.next_probe,
+            )?;
+            let final_probe = probe + 1 == self.budget.frame_readback_offsets.len();
+            let identity_matches =
+                observed.is_some_and(|observation| observation.has_target_identity(attempt.target));
+            let frame_matches = observed.is_some_and(|observation| {
+                observation
+                    .frame
+                    .matches_with_tolerance(attempt.target.frame)
+            });
+            let matched = identity_matches && frame_matches;
+            if matched {
+                attempt.stable_observation = observed;
+            }
+            (
+                attempt.target,
+                matched,
+                final_probe && identity_matches && !frame_matches,
+            )
+        };
+        match result {
+            FrameReadbackResult::Observed(observation) if matched => {
+                self.record_trusted_frame(observation);
+                if self
+                    .frame_attempts
+                    .values()
+                    .all(|attempt| attempt.stable_observation.is_some())
+                {
+                    self.publish_stable_frames()
+                } else {
+                    Ok(PresentationEffect::None)
+                }
+            }
+            FrameReadbackResult::Observed(observation) if final_frame_mismatch => {
+                let mismatch = self.final_mismatch(write, target, observation)?;
+                Ok(self.fail_final_mismatch(mismatch))
+            }
+            FrameReadbackResult::Observed(_) | FrameReadbackResult::Missing => {
+                Ok(PresentationEffect::None)
+            }
             FrameReadbackResult::Refused => Ok(self.fail(
                 TransactionFailure::PresentationRefused,
                 BlockedCause::PresentationRefused,
@@ -1561,62 +2047,64 @@ impl ColumnPresentation {
         }
     }
 
-    fn publish_stable_frame(
+    fn handle_focus_submitted(
         &mut self,
-        observation: FrameObservation,
+        ack: FocusSubmissionAck,
         now: Duration,
     ) -> Result<PresentationEffect, TransitionRejection> {
-        let candidate = self
-            .candidate
-            .as_ref()
-            .ok_or(TransitionRejection::WrongPhase)?;
-        let generation = self.generation;
-        let stable = StablePresentation {
-            generation,
-            summary: candidate.summary,
-            active: candidate.active,
-            frames: vec![observation],
-        };
-        self.stable_native.frames.clone_from(&stable.frames);
-
-        if self.requested_focus {
-            let target = candidate.target;
-            let expectation = FocusExpectation {
-                column: self.column,
-                item: self.selection.item.ok_or(TransitionRejection::WrongPhase)?,
-                surface: target.window,
-                incarnation: target.incarnation,
-            };
-            self.transaction = TransactionPhase::AwaitingFocus {
-                generation,
-                expected_item: expectation.item,
-                expected_surface: expectation.surface,
-            };
-            self.settlement = PresentationSettlement::Pending {
-                stable: self.stable.clone(),
-                reason: PendingCause::FocusInFlight,
-            };
-            self.focus_attempt = Some(FocusAttempt {
-                expectation,
-                submitted_at: now,
-                next_probe: 0,
-                first_conflict_at: None,
-            });
-            self.stable = Some(stable);
-            return Ok(PresentationEffect::FocusSubmission(FocusRequest {
-                generation,
-                column: expectation.column,
-                item: expectation.item,
-                surface: expectation.surface,
-                incarnation: expectation.incarnation,
-                native_submissions: self.budget.focus_native_submissions.min(1),
-            }));
+        self.ensure_generation(ack.generation)?;
+        if self.overview_active {
+            return Err(TransitionRejection::OverviewActive);
         }
-
-        self.stable = Some(stable.clone());
-        self.transaction = TransactionPhase::Settled { generation };
-        self.settlement = PresentationSettlement::Settled { generation, stable };
-        Ok(PresentationEffect::Settled)
+        if let PresentationSettlement::Blocked { reason, .. } = self.settlement {
+            return Err(TransitionRejection::Blocked(reason));
+        }
+        let TransactionPhase::AwaitingFocus {
+            generation,
+            expected_item,
+            expected_surface,
+            expected_incarnation,
+            submitted,
+        } = self.transaction
+        else {
+            return Err(TransitionRejection::WrongPhase);
+        };
+        if submitted {
+            return Err(TransitionRejection::WrongPhase);
+        }
+        let expected = FocusExpectation {
+            column: self.column,
+            item: expected_item,
+            surface: expected_surface,
+            incarnation: expected_incarnation,
+        };
+        if ack.column != expected.column
+            || ack.item != expected.item
+            || ack.surface != expected.surface
+            || ack.incarnation != expected.incarnation
+        {
+            return Err(TransitionRejection::WrongPhase);
+        }
+        if self.budget.focus_native_submissions == 0 {
+            return Ok(self.fail(
+                TransactionFailure::PresentationUnconfirmed,
+                BlockedCause::PresentationUnconfirmed,
+            ));
+        }
+        self.focus_attempt = Some(FocusAttempt {
+            expectation: expected,
+            submitted_at: now,
+            next_probe: 0,
+            first_conflict_at: None,
+        });
+        self.transaction = TransactionPhase::AwaitingFocus {
+            generation,
+            expected_item,
+            expected_surface,
+            expected_incarnation,
+            submitted: true,
+        };
+        Ok(PresentationEffect::None)
     }
 
     fn handle_focus_readback(
@@ -1640,6 +2128,9 @@ impl ColumnPresentation {
         }
 
         self.ensure_generation(generation)?;
+        if self.overview_active {
+            return Err(TransitionRejection::OverviewActive);
+        }
         if let PresentationSettlement::Blocked { reason, .. } = self.settlement {
             return Err(TransitionRejection::Blocked(reason));
         }
@@ -1647,7 +2138,7 @@ impl ColumnPresentation {
             return Err(TransitionRejection::WrongPhase);
         };
         let Some(attempt) = self.focus_attempt.as_mut() else {
-            return Err(TransitionRejection::WrongPhase);
+            return Err(TransitionRejection::FocusNotSubmitted);
         };
         consume_probe(
             now.saturating_sub(attempt.submitted_at),
@@ -1662,6 +2153,7 @@ impl ColumnPresentation {
                 let stable = self.stable.clone().ok_or(TransitionRejection::WrongPhase)?;
                 self.transaction = TransactionPhase::Settled { generation };
                 self.settlement = PresentationSettlement::Settled { generation, stable };
+                self.focus_attempt = None;
                 Ok(PresentationEffect::FocusedActive(
                     self.last_focused_active
                         .ok_or(TransitionRejection::WrongPhase)?,
@@ -1682,6 +2174,20 @@ impl ColumnPresentation {
         }
     }
 
+    fn apply_confirmed_focus_visit(&mut self, visit: ConfirmedFocusVisit) {
+        self.last_focused_active = Some(visit.into());
+        self.selection = ColumnSelection {
+            item: Some(visit.item),
+            reason: SelectionReason::ConfirmedFocusVisit,
+        };
+        if let TransactionPhase::Selecting { generation, .. } = self.transaction {
+            self.transaction = TransactionPhase::Selecting {
+                generation,
+                selection: self.selection,
+            };
+        }
+    }
+
     fn observe_focus_result(&mut self, result: FocusResult) {
         if let FocusResult::Matching {
             column,
@@ -1691,7 +2197,7 @@ impl ColumnPresentation {
         } = result
             && column == self.column
         {
-            self.last_focused_active = Some(FocusedActive {
+            self.apply_confirmed_focus_visit(ConfirmedFocusVisit {
                 column,
                 item,
                 confirmed_focus,
@@ -1707,15 +2213,10 @@ impl ColumnPresentation {
         let current = previous
             .checked_next()
             .ok_or(TransitionRejection::GenerationExhausted)?;
-        let candidate = self
-            .candidate
-            .as_ref()
-            .ok_or(TransitionRejection::WrongPhase)?;
+        let stable = self.stable.clone().ok_or(TransitionRejection::WrongPhase)?;
         let stable = StablePresentation {
             generation: current,
-            summary: candidate.summary,
-            active: candidate.active,
-            frames: self.stable_native.frames.clone(),
+            ..stable
         };
         self.generation = current;
         self.stable = Some(stable.clone());
@@ -1728,6 +2229,7 @@ impl ColumnPresentation {
         };
         self.failed_focus_expectation = None;
         self.focus_attempt = None;
+        self.frame_attempts.clear();
         self.observe_focus_result(result);
         Ok(PresentationEffect::FocusedActive(
             self.last_focused_active
@@ -1741,6 +2243,9 @@ impl ColumnPresentation {
         reason: CancelReason,
     ) -> Result<PresentationEffect, TransitionRejection> {
         self.ensure_generation(generation)?;
+        if self.overview_active {
+            return Err(TransitionRejection::OverviewActive);
+        }
         if let PresentationSettlement::Blocked { reason, .. } = self.settlement {
             return Err(TransitionRejection::Blocked(reason));
         }
@@ -1754,13 +2259,9 @@ impl ColumnPresentation {
         };
         self.settlement = PresentationSettlement::Pending {
             stable: self.stable.clone(),
-            reason: if reason == CancelReason::Deferred {
-                PendingCause::OverviewActive
-            } else {
-                PendingCause::NativeEvidenceUnknown
-            },
+            reason: PendingCause::NativeEvidenceUnknown,
         };
-        self.frame_attempt = None;
+        self.frame_attempts.clear();
         self.focus_attempt = None;
         self.quiet_since = None;
         Ok(PresentationEffect::Cancelled)
@@ -1774,30 +2275,110 @@ impl ColumnPresentation {
         let current = previous
             .checked_next()
             .ok_or(TransitionRejection::GenerationExhausted)?;
-        let pending_cause = match cause {
-            InvalidationCause::OverviewStarted => PendingCause::OverviewActive,
+        match cause {
+            InvalidationCause::OverviewStarted => self.overview_active = true,
+            InvalidationCause::OverviewEnded => self.overview_active = false,
             InvalidationCause::Viewport
             | InvalidationCause::Constraint
             | InvalidationCause::Participant
-            | InvalidationCause::Incarnation
-            | InvalidationCause::OverviewEnded => PendingCause::NativeEvidenceUnknown,
-        };
+            | InvalidationCause::Incarnation => {}
+        }
         self.generation = current;
         self.candidate = None;
         self.authority = None;
+        self.requested_focus = false;
         self.quiet_since = None;
-        self.frame_attempt = None;
+        self.frame_attempts.clear();
         self.focus_attempt = None;
         self.failed_focus_expectation = None;
-        self.transaction = TransactionPhase::Selecting {
-            generation: current,
-            selection: self.selection,
+        self.transaction = if self.overview_active {
+            TransactionPhase::Failed {
+                generation: current,
+                reason: if cause == InvalidationCause::OverviewStarted {
+                    TransactionFailure::Deferred
+                } else {
+                    TransactionFailure::Superseded(cause)
+                },
+            }
+        } else {
+            TransactionPhase::Selecting {
+                generation: current,
+                selection: self.selection,
+            }
         };
         self.settlement = PresentationSettlement::Pending {
             stable: self.stable.clone(),
-            reason: pending_cause,
+            reason: self.pending_evidence_cause(),
         };
         Ok(PresentationEffect::GenerationInvalidated { previous, current })
+    }
+
+    fn publish_stable_frames(&mut self) -> Result<PresentationEffect, TransitionRejection> {
+        let candidate = self
+            .candidate
+            .as_ref()
+            .ok_or(TransitionRejection::WrongPhase)?;
+        let generation = self.generation;
+        let frames: Vec<FrameObservation> = self
+            .frame_attempts
+            .values()
+            .filter_map(|attempt| attempt.stable_observation)
+            .collect();
+        let expected_members = candidate.members.len();
+        if frames.len() != expected_members {
+            return Err(TransitionRejection::WrongPhase);
+        }
+        let stable = StablePresentation {
+            generation,
+            summary: candidate.summary,
+            active: candidate.active,
+            frames,
+        };
+        self.stable_native.frames.clone_from(&stable.frames);
+        self.stable = Some(stable.clone());
+        self.frame_attempts.clear();
+
+        if self.requested_focus {
+            let focus_target = candidate
+                .focus_target
+                .ok_or(TransitionRejection::InvalidTarget)?;
+            if self.budget.focus_native_submissions == 0 {
+                return Ok(self.fail(
+                    TransactionFailure::PresentationUnconfirmed,
+                    BlockedCause::PresentationUnconfirmed,
+                ));
+            }
+            let expectation = FocusExpectation {
+                column: self.column,
+                item: self.selection.item.ok_or(TransitionRejection::WrongPhase)?,
+                surface: focus_target.window,
+                incarnation: focus_target.incarnation,
+            };
+            self.transaction = TransactionPhase::AwaitingFocus {
+                generation,
+                expected_item: expectation.item,
+                expected_surface: expectation.surface,
+                expected_incarnation: expectation.incarnation,
+                submitted: false,
+            };
+            self.settlement = PresentationSettlement::Pending {
+                stable: self.stable.clone(),
+                reason: PendingCause::FocusInFlight,
+            };
+            self.focus_attempt = None;
+            return Ok(PresentationEffect::FocusSubmission(FocusRequest {
+                generation,
+                column: expectation.column,
+                item: expectation.item,
+                surface: expectation.surface,
+                incarnation: expectation.incarnation,
+                native_submissions: 1,
+            }));
+        }
+
+        self.transaction = TransactionPhase::Settled { generation };
+        self.settlement = PresentationSettlement::Settled { generation, stable };
+        Ok(PresentationEffect::Settled)
     }
 
     fn fail(
@@ -1814,26 +2395,85 @@ impl ColumnPresentation {
             stable_native: self.stable_native.clone(),
             reason: blocked_reason,
         };
-        self.frame_attempt = None;
+        self.frame_attempts.clear();
         self.focus_attempt = None;
         PresentationEffect::Blocked(blocked_reason)
     }
 
-    fn current_frame_write(&self) -> Result<FrameWrite, TransitionRejection> {
+    fn fail_final_mismatch(&mut self, mismatch: FinalMismatch) -> PresentationEffect {
+        self.fail(
+            TransactionFailure::PresentationUnconfirmed,
+            BlockedCause::PresentationUnconfirmed,
+        );
+        PresentationEffect::FinalMismatch(mismatch)
+    }
+
+    fn final_mismatch(
+        &self,
+        write: WriteGeneration,
+        target: PresentationTarget,
+        observation: FrameObservation,
+    ) -> Result<FinalMismatch, TransitionRejection> {
+        Ok(FinalMismatch {
+            generation: self.generation,
+            write,
+            target,
+            observation,
+            authority: self.authority.ok_or(TransitionRejection::WrongPhase)?,
+        })
+    }
+
+    fn frame_write(
+        &self,
+        target: PresentationTarget,
+        write_generation: WriteGeneration,
+    ) -> Result<FrameWrite, TransitionRejection> {
         let candidate = self
             .candidate
             .as_ref()
             .ok_or(TransitionRejection::WrongPhase)?;
         let authority = self.authority.ok_or(TransitionRejection::WrongPhase)?;
-        let attempt = self.frame_attempt.ok_or(TransitionRejection::WrongPhase)?;
         Ok(FrameWrite {
             presentation_generation: self.generation,
-            write_generation: attempt.write,
+            write_generation,
             authority,
             derivation: candidate.derivation,
             projection_chain: candidate.projection_chain.clone(),
-            target: candidate.target,
+            target,
         })
+    }
+
+    fn sync_frame_transaction(&mut self, generation: PresentationGeneration) {
+        let writes = self
+            .frame_attempts
+            .iter()
+            .map(|(member, attempt)| (*member, attempt.write))
+            .collect();
+        self.transaction = TransactionPhase::AwaitingFrame { generation, writes };
+    }
+
+    fn record_trusted_frame(&mut self, observation: FrameObservation) {
+        if let Some(existing) = self
+            .stable_native
+            .frames
+            .iter_mut()
+            .find(|frame| frame.member_key() == observation.member_key())
+        {
+            *existing = observation;
+        } else {
+            self.stable_native.frames.push(observation);
+            self.stable_native
+                .frames
+                .sort_by_key(|frame| frame.member_key());
+        }
+    }
+
+    fn pending_evidence_cause(&self) -> PendingCause {
+        if self.overview_active {
+            PendingCause::OverviewActive
+        } else {
+            PendingCause::NativeEvidenceUnknown
+        }
     }
 
     fn ensure_generation(
@@ -1849,6 +2489,30 @@ impl ColumnPresentation {
             })
         }
     }
+}
+
+fn validated_members(
+    candidate: &PresentationCandidate,
+) -> Option<BTreeMap<NativeMemberKey, PresentationTarget>> {
+    if candidate.members.is_empty() {
+        return None;
+    }
+    let mut members: BTreeMap<NativeMemberKey, PresentationTarget> = BTreeMap::new();
+    for target in &candidate.members {
+        if members
+            .values()
+            .any(|existing| existing.window == target.window)
+        {
+            return None;
+        }
+        members.insert(target.member_key(), *target);
+    }
+    if let Some(focus_target) = candidate.focus_target
+        && members.get(&focus_target.member_key()) != Some(&focus_target)
+    {
+        return None;
+    }
+    Some(members)
 }
 
 fn focus_matches(expectation: FocusExpectation, result: FocusResult) -> bool {
@@ -1871,15 +2535,16 @@ fn consume_probe(
     elapsed: Duration,
     offsets: &[Duration; 3],
     next_probe: &mut usize,
-) -> Result<(), TransitionRejection> {
+) -> Result<usize, TransitionRejection> {
     let Some(offset) = offsets.get(*next_probe) else {
         return Err(TransitionRejection::ProbeBudgetExhausted);
     };
     if elapsed < *offset {
         return Err(TransitionRejection::ReadbackTooEarly);
     }
+    let consumed = *next_probe;
     *next_probe += 1;
-    Ok(())
+    Ok(consumed)
 }
 
 #[cfg(test)]
@@ -1892,45 +2557,40 @@ mod tests {
     const ITEM: StackItemId = StackItemId(10);
     const OTHER_ITEM: StackItemId = StackItemId(11);
 
-    struct VirtualClock {
-        now: Duration,
+    const fn at(milliseconds: u64) -> Duration {
+        Duration::from_millis(milliseconds)
     }
 
-    impl VirtualClock {
-        const fn new() -> Self {
-            Self {
-                now: Duration::ZERO,
-            }
-        }
-
-        const fn at(milliseconds: u64) -> Duration {
-            Duration::from_millis(milliseconds)
-        }
-
-        fn advance(&mut self, milliseconds: u64) -> Duration {
-            self.now += Duration::from_millis(milliseconds);
-            self.now
-        }
-    }
-
-    fn target_for(item: StackItemId) -> PresentationTarget {
+    fn target_for(item: StackItemId, member: u32) -> PresentationTarget {
         PresentationTarget {
-            window: WindowKey(1_000 + item.0),
-            incarnation: WindowIncarnation(20 + item.0),
+            window: WindowKey(1_000 + item.0 * 10 + u64::from(member)),
+            incarnation: WindowIncarnation(20 + item.0 * 10 + u64::from(member)),
             native_space: NativeSpace(3),
             frame: SlotRect {
-                origin: SlotPoint { x: 10, y: 20 },
+                origin: SlotPoint {
+                    x: 10 + i64::from(member),
+                    y: 20,
+                },
                 width: 800,
                 height: 600,
             },
         }
     }
 
-    fn candidate_for(item: StackItemId, derivation: TargetDerivation) -> PresentationCandidate {
+    fn candidate_for(
+        item: StackItemId,
+        member_count: u32,
+        request_focus: bool,
+        derivation: TargetDerivation,
+    ) -> PresentationCandidate {
+        let members: Vec<_> = (0..member_count)
+            .map(|member| target_for(item, member))
+            .collect();
         PresentationCandidate {
             summary: ColumnPresentationSummary::default(),
             active: ActivePresentation::from_item_fits(item, AxisFit::Fill, AxisFit::Fill),
-            target: target_for(item),
+            focus_target: request_focus.then(|| members[0]),
+            members,
             derivation,
             projection_chain: Vec::new(),
         }
@@ -1938,556 +2598,342 @@ mod tests {
 
     fn request_for(
         item: StackItemId,
+        member_count: u32,
         request_focus: bool,
         authority: TargetAuthority,
         derivation: TargetDerivation,
     ) -> TargetRequest {
         TargetRequest {
             selection: ColumnSelection::deck_step(item),
-            candidate: candidate_for(item, derivation),
+            candidate: candidate_for(item, member_count, request_focus, derivation),
             request_focus,
             authority,
         }
     }
 
-    fn presentation_request(item: StackItemId, request_focus: bool) -> TargetRequest {
+    fn presentation_request(
+        item: StackItemId,
+        member_count: u32,
+        request_focus: bool,
+    ) -> TargetRequest {
         request_for(
             item,
+            member_count,
             request_focus,
             TargetAuthority::PresentationOnly,
             TargetDerivation::DeckProjection,
         )
     }
 
-    fn complete_frame_until_focus_or_settled(
+    fn begin_and_issue(
         machine: &mut ColumnPresentation,
-        item: StackItemId,
-        request_focus: bool,
-    ) -> FrameWrite {
-        machine
-            .begin_target(presentation_request(item, request_focus), Duration::ZERO)
-            .expect("target starts");
+        request: TargetRequest,
+    ) -> (PresentationGeneration, Vec<FrameWrite>) {
+        assert_eq!(
+            machine
+                .begin_target(request, Duration::ZERO)
+                .expect("target starts"),
+            PresentationEffect::None
+        );
         let generation = machine.generation();
         assert_eq!(
             machine
-                .timeout(generation, VirtualClock::at(250))
+                .timeout(generation, at(250))
                 .expect("quiet window advances"),
             PresentationEffect::ReadyToApply
         );
-        let write = machine
-            .issue_frame_write(VirtualClock::at(250))
-            .expect("applying permits one write");
+        let writes = machine
+            .issue_frame_writes(at(250))
+            .expect("applying issues one write per member");
+        (generation, writes)
+    }
+
+    fn acknowledge_frames(
+        machine: &mut ColumnPresentation,
+        generation: PresentationGeneration,
+        writes: &[FrameWrite],
+        now: Duration,
+    ) {
+        for write in writes {
+            assert_eq!(
+                machine
+                    .handle(
+                        PresentationEvent::FrameWrite {
+                            generation,
+                            member: write.target.member_key(),
+                            write: write.write_generation,
+                            result: FrameWriteResult::Applied,
+                        },
+                        now,
+                    )
+                    .expect("member write applies"),
+                PresentationEffect::None
+            );
+        }
+    }
+
+    fn readback(
+        machine: &mut ColumnPresentation,
+        generation: PresentationGeneration,
+        write: &FrameWrite,
+        result: FrameReadbackResult,
+        now: Duration,
+    ) -> PresentationEffect {
         machine
-            .handle(
-                PresentationEvent::FrameWrite {
-                    generation,
-                    write: write.write_generation,
-                    result: FrameWriteResult::Applied,
-                },
-                VirtualClock::at(250),
-            )
-            .expect("write applies");
-        let effect = machine
             .handle(
                 PresentationEvent::FrameReadback {
                     generation,
+                    member: write.target.member_key(),
                     write: write.write_generation,
-                    result: FrameReadbackResult::Observed(FrameObservation::from_target(
-                        write.target,
-                    )),
+                    result,
                 },
-                VirtualClock::at(500),
+                now,
             )
-            .expect("stable frame readback");
-        if request_focus {
-            let PresentationEffect::FocusSubmission(request) = effect else {
-                panic!("stable frames must request the one permitted focus submission");
-            };
-            assert_eq!(request.native_submissions, 1);
-        } else {
-            assert_eq!(effect, PresentationEffect::Settled);
-        }
-        write
+            .expect("member readback is accepted")
     }
 
-    fn matching_focus(generation: PresentationGeneration, item: StackItemId) -> PresentationEvent {
-        let target = target_for(item);
-        PresentationEvent::FocusReadback {
-            generation,
-            result: FocusResult::Matching {
-                column: COLUMN,
-                item,
-                surface: target.window,
-                incarnation: target.incarnation,
-                confirmed_focus: target.window,
+    fn matching(write: &FrameWrite) -> FrameReadbackResult {
+        FrameReadbackResult::Observed(FrameObservation::from_target(write.target))
+    }
+
+    fn mismatching(write: &FrameWrite) -> FrameReadbackResult {
+        FrameReadbackResult::Observed(FrameObservation {
+            frame: SlotRect {
+                origin: SlotPoint { x: 90, y: 80 },
+                width: 900,
+                height: 700,
             },
+            ..FrameObservation::from_target(write.target)
+        })
+    }
+
+    fn settle_frames(
+        machine: &mut ColumnPresentation,
+        item: StackItemId,
+        member_count: u32,
+        request_focus: bool,
+    ) -> (PresentationGeneration, Vec<FrameWrite>, PresentationEffect) {
+        let (generation, writes) = begin_and_issue(
+            machine,
+            presentation_request(item, member_count, request_focus),
+        );
+        acknowledge_frames(machine, generation, &writes, at(250));
+        let mut final_effect = PresentationEffect::None;
+        for write in &writes {
+            final_effect = readback(machine, generation, write, matching(write), at(500));
+        }
+        (generation, writes, final_effect)
+    }
+
+    fn focus_result(write: &FrameWrite, item: StackItemId) -> FocusResult {
+        FocusResult::Matching {
+            column: COLUMN,
+            item,
+            surface: write.target.window,
+            incarnation: write.target.incarnation,
+            confirmed_focus: write.target.window,
         }
     }
 
     #[test]
     fn non_focus_column_settles_without_changing_global_focus() {
         let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-        let global_focused = Some(FocusedActive {
-            column: OTHER_COLUMN,
-            item: OTHER_ITEM,
-            confirmed_focus: WindowKey(9_999),
-        });
+        let (generation, _, effect) = settle_frames(&mut machine, ITEM, 1, false);
 
-        complete_frame_until_focus_or_settled(&mut machine, ITEM, false);
-
-        assert_eq!(machine.selection, ColumnSelection::deck_step(ITEM));
+        assert_eq!(effect, PresentationEffect::Settled);
+        assert_eq!(machine.focused_active(), None);
+        assert_eq!(machine.selection.reason, SelectionReason::DeckStep);
         assert!(matches!(
             machine.transaction,
-            TransactionPhase::Settled { .. }
+            TransactionPhase::Settled {
+                generation: settled
+            } if settled == generation
         ));
         assert!(matches!(
             machine.settlement,
-            PresentationSettlement::Settled { .. }
-        ));
-        assert_eq!(
-            global_focused,
-            Some(FocusedActive {
-                column: OTHER_COLUMN,
-                item: OTHER_ITEM,
-                confirmed_focus: WindowKey(9_999),
-            })
-        );
-        assert_eq!(machine.focused_active(), None);
-    }
-
-    #[test]
-    fn awaiting_focus_column_does_not_block_another_columns_settlement() {
-        let mut foreground = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-        let mut background = ColumnPresentation::new(OTHER_COLUMN, PresentationBudget::default());
-
-        complete_frame_until_focus_or_settled(&mut foreground, ITEM, true);
-        complete_frame_until_focus_or_settled(&mut background, OTHER_ITEM, false);
-
-        assert!(matches!(
-            foreground.transaction,
-            TransactionPhase::AwaitingFocus { .. }
-        ));
-        assert!(matches!(
-            foreground.settlement,
-            PresentationSettlement::Pending {
-                reason: PendingCause::FocusInFlight,
+            PresentationSettlement::Settled {
+                generation: settled,
                 ..
-            }
+            } if settled == generation
         ));
-        assert!(matches!(
-            background.transaction,
-            TransactionPhase::Settled { .. }
-        ));
-        assert!(matches!(
-            background.settlement,
-            PresentationSettlement::Settled { .. }
-        ));
-        assert_eq!(foreground.focused_active(), None);
     }
 
     #[test]
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the matrix row deliberately proves both Pending variants and their bounded work"
-    )]
-    fn pending_frame_and_focus_allow_only_their_generations_bounded_work() {
-        let mut frame_machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-        frame_machine
-            .begin_target(presentation_request(ITEM, false), Duration::ZERO)
-            .expect("target starts");
-        let generation = frame_machine.generation();
-        frame_machine
-            .timeout(generation, VirtualClock::at(250))
-            .expect("quiet window advances");
-        let first = frame_machine
-            .issue_frame_write(VirtualClock::at(250))
-            .expect("first attempt issues");
-        frame_machine
-            .handle(
-                PresentationEvent::FrameWrite {
-                    generation,
-                    write: first.write_generation,
-                    result: FrameWriteResult::Applied,
-                },
-                VirtualClock::at(250),
-            )
-            .expect("first attempt applies");
-
+    fn pending_settled_and_blocked_are_orthogonal() {
+        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
+        let (generation, writes) =
+            begin_and_issue(&mut machine, presentation_request(ITEM, 1, false));
         assert!(matches!(
-            frame_machine.settlement,
+            machine.settlement,
             PresentationSettlement::Pending {
                 reason: PendingCause::FrameInFlight,
                 ..
             }
         ));
         assert!(matches!(
-            frame_machine.transaction,
+            machine.transaction,
             TransactionPhase::AwaitingFrame { .. }
         ));
-        assert!(!matches!(
-            frame_machine.transaction,
-            TransactionPhase::Failed { .. }
-        ));
+
+        acknowledge_frames(&mut machine, generation, &writes, at(250));
         assert_eq!(
-            frame_machine.issue_frame_write(VirtualClock::at(250)),
-            Err(TransitionRejection::NotApplying)
+            readback(
+                &mut machine,
+                generation,
+                &writes[0],
+                matching(&writes[0]),
+                at(500)
+            ),
+            PresentationEffect::Settled
         );
 
-        let retry = frame_machine
-            .timeout(generation, VirtualClock::at(5_250))
-            .expect("same-generation retry is bounded work");
-        let PresentationEffect::FrameRetry(retry) = retry else {
-            panic!("expected a frame retry");
-        };
-        assert_eq!(retry.presentation_generation, generation);
-        assert_eq!(retry.write_generation.attempt, 2);
-        assert_eq!(retry.intent_authority(), first.intent_authority());
-        frame_machine
-            .handle(
-                PresentationEvent::FrameWrite {
-                    generation,
-                    write: retry.write_generation,
-                    result: FrameWriteResult::Applied,
-                },
-                VirtualClock::at(5_250),
-            )
-            .expect("retry applies");
-        frame_machine
-            .handle(
-                PresentationEvent::FrameReadback {
-                    generation,
-                    write: retry.write_generation,
-                    result: FrameReadbackResult::Observed(FrameObservation::from_target(
-                        retry.target,
-                    )),
-                },
-                VirtualClock::at(5_500),
-            )
-            .expect("retry readback settles");
+        let (blocked_generation, blocked_writes) =
+            begin_and_issue(&mut machine, presentation_request(OTHER_ITEM, 1, false));
+        assert_eq!(
+            machine
+                .handle(
+                    PresentationEvent::FrameWrite {
+                        generation: blocked_generation,
+                        member: blocked_writes[0].target.member_key(),
+                        write: blocked_writes[0].write_generation,
+                        result: FrameWriteResult::Refused,
+                    },
+                    at(250),
+                )
+                .expect("refusal is accepted"),
+            PresentationEffect::Blocked(BlockedCause::PresentationRefused)
+        );
         assert!(matches!(
-            frame_machine.transaction,
-            TransactionPhase::Settled {
-                generation: settled
-            } if settled == generation
-        ));
-
-        let mut focus_machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-        complete_frame_until_focus_or_settled(&mut focus_machine, ITEM, true);
-        let focus_generation = focus_machine.generation();
-        assert!(matches!(
-            focus_machine.settlement,
-            PresentationSettlement::Pending {
-                reason: PendingCause::FocusInFlight,
-                ..
-            }
-        ));
-        assert!(matches!(
-            focus_machine.transaction,
-            TransactionPhase::AwaitingFocus { .. }
-        ));
-        focus_machine
-            .handle(
-                matching_focus(focus_generation, ITEM),
-                VirtualClock::at(750),
-            )
-            .expect("matching focus completes the same generation");
-        assert!(matches!(
-            focus_machine.transaction,
-            TransactionPhase::Settled {
-                generation: settled
-            } if settled == focus_generation
-        ));
-    }
-
-    #[test]
-    fn blocked_refuses_writes_and_late_readback_only_updates_observation() {
-        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-        machine
-            .begin_target(presentation_request(ITEM, false), Duration::ZERO)
-            .expect("target starts");
-        let generation = machine.generation();
-        machine
-            .timeout(generation, VirtualClock::at(250))
-            .expect("quiet window advances");
-        let write = machine
-            .issue_frame_write(VirtualClock::at(250))
-            .expect("write issues");
-        machine
-            .handle(
-                PresentationEvent::FrameWrite {
-                    generation,
-                    write: write.write_generation,
-                    result: FrameWriteResult::Refused,
-                },
-                VirtualClock::at(250),
-            )
-            .expect("definitive refusal blocks");
-
-        let blocked_settlement = machine.settlement.clone();
-        let blocked_transaction = machine.transaction.clone();
-        let stable_native = machine.stable_native().clone();
-        assert!(matches!(
-            blocked_settlement,
+            machine.settlement,
             PresentationSettlement::Blocked {
                 reason: BlockedCause::PresentationRefused,
                 ..
             }
         ));
-        assert_eq!(
-            machine.issue_frame_write(VirtualClock::at(250)),
-            Err(TransitionRejection::NotApplying)
-        );
-        assert_eq!(
-            machine.begin_target(
-                presentation_request(OTHER_ITEM, false),
-                VirtualClock::at(250)
-            ),
-            Err(TransitionRejection::Blocked(
-                BlockedCause::PresentationRefused
-            ))
-        );
-
-        let late_observation = FrameObservation {
-            frame: SlotRect {
-                origin: SlotPoint { x: 40, y: 50 },
-                width: 900,
-                height: 700,
-            },
-            ..FrameObservation::from_target(write.target)
-        };
-        assert_eq!(
-            machine.handle(
-                PresentationEvent::FrameReadback {
-                    generation,
-                    write: write.write_generation,
-                    result: FrameReadbackResult::Observed(late_observation),
-                },
-                VirtualClock::at(500),
-            ),
-            Err(TransitionRejection::Blocked(
-                BlockedCause::PresentationRefused
-            ))
-        );
-        assert_eq!(machine.last_frame_observation(), Some(late_observation));
-        assert_eq!(machine.settlement, blocked_settlement);
-        assert_eq!(machine.transaction, blocked_transaction);
-        assert_eq!(machine.stable_native(), &stable_native);
-    }
-
-    #[test]
-    fn every_presentation_input_invalidates_the_generation() {
-        let causes = [
-            InvalidationCause::Viewport,
-            InvalidationCause::Constraint,
-            InvalidationCause::Participant,
-            InvalidationCause::Incarnation,
-            InvalidationCause::OverviewStarted,
-            InvalidationCause::OverviewEnded,
-        ];
-        for cause in causes {
-            let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-            let previous = machine.generation();
-            let effect = machine
-                .handle(
-                    PresentationEvent::ReplaceGeneration { cause },
-                    VirtualClock::at(1_000),
-                )
-                .expect("input invalidation starts a new generation");
-            assert_eq!(
-                effect,
-                PresentationEffect::GenerationInvalidated {
-                    previous,
-                    current: machine.generation()
-                }
-            );
-            assert_eq!(machine.generation().get(), previous.get() + 1);
-            assert!(matches!(
-                machine.transaction,
-                TransactionPhase::Selecting {
-                    generation: current,
-                    ..
-                } if current == machine.generation()
-            ));
-            let expected_pending = if cause == InvalidationCause::OverviewStarted {
-                PendingCause::OverviewActive
-            } else {
-                PendingCause::NativeEvidenceUnknown
-            };
-            assert!(matches!(
-                machine.settlement,
-                PresentationSettlement::Pending { reason, .. } if reason == expected_pending
-            ));
-        }
-    }
-
-    #[test]
-    fn generation_invalidation_rejects_late_completion() {
-        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-        let old_write = complete_frame_until_focus_or_settled(&mut machine, ITEM, true);
-        let old_generation = machine.generation();
-
-        machine
-            .handle(
-                PresentationEvent::ReplaceGeneration {
-                    cause: InvalidationCause::Viewport,
-                },
-                VirtualClock::at(600),
-            )
-            .expect("viewport invalidation");
-        let pending_settlement = machine.settlement.clone();
-        let selecting_transaction = machine.transaction.clone();
-
-        assert_eq!(
-            machine.handle(matching_focus(old_generation, ITEM), VirtualClock::at(750),),
-            Err(TransitionRejection::StaleGeneration {
-                expected: machine.generation(),
-                received: old_generation,
-            })
-        );
-        assert_eq!(machine.settlement, pending_settlement);
-        assert_eq!(machine.transaction, selecting_transaction);
-        assert!(matches!(
-            machine.settlement,
-            PresentationSettlement::Pending {
-                reason: PendingCause::NativeEvidenceUnknown,
-                ..
-            }
-        ));
-
-        assert_eq!(
-            machine.handle(
-                PresentationEvent::FrameReadback {
-                    generation: old_generation,
-                    write: old_write.write_generation,
-                    result: FrameReadbackResult::Observed(FrameObservation::from_target(
-                        old_write.target,
-                    )),
-                },
-                VirtualClock::at(750),
-            ),
-            Err(TransitionRejection::StaleGeneration {
-                expected: machine.generation(),
-                received: old_generation,
-            })
-        );
-        assert!(matches!(
-            machine.transaction,
-            TransactionPhase::Selecting { .. }
-        ));
-    }
-
-    #[test]
-    fn overview_rejects_new_targets_until_it_ends() {
-        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-        machine
-            .handle(
-                PresentationEvent::ReplaceGeneration {
-                    cause: InvalidationCause::OverviewStarted,
-                },
-                VirtualClock::at(500),
-            )
-            .expect("overview invalidates");
-        assert_eq!(
-            machine.begin_target(presentation_request(ITEM, false), VirtualClock::at(500)),
-            Err(TransitionRejection::OverviewActive)
-        );
-        machine
-            .handle(
-                PresentationEvent::ReplaceGeneration {
-                    cause: InvalidationCause::OverviewEnded,
-                },
-                VirtualClock::at(1_000),
-            )
-            .expect("overview end invalidates again");
-        assert!(matches!(
-            machine.settlement,
-            PresentationSettlement::Pending {
-                reason: PendingCause::NativeEvidenceUnknown,
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the full three-attempt budget and explicit-retry gate are one behavioral contract"
-    )]
-    fn frame_budget_exhausts_after_three_attempts_and_requires_explicit_retry() {
-        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-        machine
-            .begin_target(presentation_request(ITEM, false), Duration::ZERO)
-            .expect("target starts");
-        let old_generation = machine.generation();
-        machine
-            .timeout(old_generation, VirtualClock::at(250))
-            .expect("quiet window");
-        let first = machine
-            .issue_frame_write(VirtualClock::at(250))
-            .expect("first attempt");
-        machine
-            .handle(
-                PresentationEvent::FrameWrite {
-                    generation: old_generation,
-                    write: first.write_generation,
-                    result: FrameWriteResult::Applied,
-                },
-                VirtualClock::at(250),
-            )
-            .expect("first write applies");
-
-        let retry_two = machine
-            .timeout(old_generation, VirtualClock::at(5_250))
-            .expect("second attempt");
-        let PresentationEffect::FrameRetry(retry_two) = retry_two else {
-            panic!("expected attempt two");
-        };
-        assert_eq!(retry_two.write_generation.attempt, 2);
-        machine
-            .handle(
-                PresentationEvent::FrameWrite {
-                    generation: old_generation,
-                    write: retry_two.write_generation,
-                    result: FrameWriteResult::Applied,
-                },
-                VirtualClock::at(5_250),
-            )
-            .expect("attempt two applies");
-
-        let retry_three = machine
-            .timeout(old_generation, VirtualClock::at(10_250))
-            .expect("third attempt");
-        let PresentationEffect::FrameRetry(retry_three) = retry_three else {
-            panic!("expected attempt three");
-        };
-        assert_eq!(retry_three.write_generation.attempt, 3);
-        machine
-            .handle(
-                PresentationEvent::FrameWrite {
-                    generation: old_generation,
-                    write: retry_three.write_generation,
-                    result: FrameWriteResult::Applied,
-                },
-                VirtualClock::at(10_250),
-            )
-            .expect("attempt three applies");
-
-        assert_eq!(
-            machine
-                .timeout(old_generation, VirtualClock::at(15_250))
-                .expect("budget exhaustion blocks"),
-            PresentationEffect::Blocked(BlockedCause::PresentationUnconfirmed)
-        );
         assert!(matches!(
             machine.transaction,
             TransactionPhase::Failed {
-                generation: failed,
-                reason: TransactionFailure::PresentationUnconfirmed,
-            } if failed == old_generation
+                reason: TransactionFailure::PresentationRefused,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn focus_deadline_starts_only_after_submission_ack() {
+        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
+        let (generation, writes, effect) = settle_frames(&mut machine, ITEM, 1, true);
+        let PresentationEffect::FocusSubmission(request) = effect else {
+            panic!("stable frames must request a focus submission");
+        };
+        assert!(matches!(
+            machine.transaction,
+            TransactionPhase::AwaitingFocus {
+                submitted: false,
+                ..
+            }
+        ));
+
+        assert_eq!(
+            machine
+                .timeout(generation, at(100_000))
+                .expect("eligibility delay is not a timeout"),
+            PresentationEffect::None
+        );
+        assert!(matches!(
+            machine.settlement,
+            PresentationSettlement::Pending {
+                reason: PendingCause::FocusInFlight,
+                ..
+            }
         ));
         assert_eq!(
-            machine.timeout(old_generation, VirtualClock::at(20_000)),
-            Ok(PresentationEffect::None)
+            machine.handle(
+                PresentationEvent::FocusReadback {
+                    generation,
+                    result: focus_result(&writes[0], ITEM),
+                },
+                at(100_000),
+            ),
+            Err(TransitionRejection::FocusNotSubmitted)
+        );
+
+        machine
+            .handle(
+                PresentationEvent::FocusSubmitted {
+                    ack: FocusSubmissionAck::for_request(request),
+                },
+                at(100_000),
+            )
+            .expect("submission ack starts the deadline");
+        assert!(matches!(
+            machine.transaction,
+            TransactionPhase::AwaitingFocus {
+                submitted: true,
+                ..
+            }
+        ));
+        assert_eq!(
+            machine
+                .timeout(generation, at(104_999))
+                .expect("deadline is relative to ack"),
+            PresentationEffect::None
+        );
+        assert_eq!(
+            machine
+                .timeout(generation, at(105_000))
+                .expect("ack-relative deadline exhausts"),
+            PresentationEffect::Blocked(BlockedCause::PresentationUnconfirmed)
+        );
+    }
+
+    #[test]
+    fn focus_budget_requires_fresh_stable_conflict_evidence() {
+        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
+        let (generation, _writes, effect) = settle_frames(&mut machine, ITEM, 1, true);
+        let PresentationEffect::FocusSubmission(request) = effect else {
+            panic!("focus submission expected");
+        };
+        machine
+            .handle(
+                PresentationEvent::FocusSubmitted {
+                    ack: FocusSubmissionAck::for_request(request),
+                },
+                at(500),
+            )
+            .expect("focus submission ack");
+
+        let conflict = PresentationEvent::FocusReadback {
+            generation,
+            result: FocusResult::Conflicting {
+                confirmed_focus: WindowKey(9_999),
+            },
+        };
+        assert_eq!(
+            machine
+                .handle(conflict, at(750))
+                .expect("first fresh conflict is not enough"),
+            PresentationEffect::None
+        );
+        assert_eq!(
+            machine
+                .handle(conflict, at(1_500))
+                .expect("second stable conflict exhausts the focus budget"),
+            PresentationEffect::Blocked(BlockedCause::PresentationUnconfirmed)
+        );
+    }
+
+    #[test]
+    fn zero_focus_submission_budget_blocks_before_starting_a_deadline() {
+        let budget = PresentationBudget {
+            focus_native_submissions: 0,
+            ..PresentationBudget::default()
+        };
+        let mut machine = ColumnPresentation::new(COLUMN, budget);
+        let (_, _, effect) = settle_frames(&mut machine, ITEM, 1, true);
+        assert_eq!(
+            effect,
+            PresentationEffect::Blocked(BlockedCause::PresentationUnconfirmed)
         );
         assert!(matches!(
             machine.settlement,
@@ -2496,13 +2942,189 @@ mod tests {
                 ..
             }
         ));
+        assert!(matches!(
+            machine.transaction,
+            TransactionPhase::Failed {
+                reason: TransactionFailure::PresentationUnconfirmed,
+                ..
+            }
+        ));
+    }
 
-        let new_request = presentation_request(ITEM, false);
+    #[test]
+    fn frame_budget_exhausts_after_three_member_attempts_and_requires_explicit_retry() {
+        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
+        let (generation, first) =
+            begin_and_issue(&mut machine, presentation_request(ITEM, 1, false));
+        acknowledge_frames(&mut machine, generation, &first, at(250));
+
+        let retry_two = machine
+            .timeout(generation, at(5_250))
+            .expect("second attempt");
+        let PresentationEffect::FrameRetry(retry_two) = retry_two else {
+            panic!("second attempt expected");
+        };
+        assert_eq!(retry_two[0].write_generation.attempt, 2);
+        acknowledge_frames(&mut machine, generation, &retry_two, at(5_250));
+
+        let retry_three = machine
+            .timeout(generation, at(10_250))
+            .expect("third attempt");
+        let PresentationEffect::FrameRetry(retry_three) = retry_three else {
+            panic!("third attempt expected");
+        };
+        assert_eq!(retry_three[0].write_generation.attempt, 3);
+        acknowledge_frames(&mut machine, generation, &retry_three, at(10_250));
+
+        assert_eq!(
+            machine
+                .timeout(generation, at(15_250))
+                .expect("final attempt exhausts"),
+            PresentationEffect::Blocked(BlockedCause::PresentationUnconfirmed)
+        );
+        assert!(matches!(
+            machine.transaction,
+            TransactionPhase::Failed {
+                reason: TransactionFailure::PresentationUnconfirmed,
+                ..
+            }
+        ));
+        assert_eq!(
+            machine.retry_explicit(presentation_request(ITEM, 1, false), at(15_251)),
+            Ok(PresentationEffect::None)
+        );
+    }
+
+    #[test]
+    fn target_failure_ingress_maps_each_known_reason() {
+        let blocked_cases = [
+            (
+                TargetResolutionFailure::ConstraintConflict,
+                BlockedCause::ConstraintConflict,
+                TransactionFailure::ConstraintConflict,
+            ),
+            (
+                TargetResolutionFailure::UnsupportedConstraint,
+                BlockedCause::UnsupportedConstraint,
+                TransactionFailure::UnsupportedConstraint,
+            ),
+            (
+                TargetResolutionFailure::Unrepresentable,
+                BlockedCause::Unrepresentable,
+                TransactionFailure::Unrepresentable,
+            ),
+        ];
+        for (failure, expected, expected_transaction) in blocked_cases {
+            let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
+            assert_eq!(
+                machine
+                    .report_target_failure(failure)
+                    .expect("known failure ingress"),
+                PresentationEffect::Blocked(expected)
+            );
+            assert!(matches!(
+                machine.settlement,
+                PresentationSettlement::Blocked { reason, .. } if reason == expected
+            ));
+            assert!(matches!(
+                machine.transaction,
+                TransactionPhase::Failed { reason, .. }
+                    if reason == expected_transaction
+            ));
+        }
+
+        let mut unavailable = ColumnPresentation::new(COLUMN, PresentationBudget::default());
+        assert_eq!(
+            unavailable
+                .report_target_failure(TargetResolutionFailure::TargetUnavailable)
+                .expect("target unavailable ingress"),
+            PresentationEffect::Failed(TransactionFailure::TargetUnavailable)
+        );
+        assert!(matches!(
+            unavailable.settlement,
+            PresentationSettlement::Pending {
+                reason: PendingCause::NativeEvidenceUnknown,
+                ..
+            }
+        ));
+        assert!(matches!(
+            unavailable.transaction,
+            TransactionPhase::Failed {
+                reason: TransactionFailure::TargetUnavailable,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn overview_latch_survives_every_generation_invalidation() {
+        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
         machine
-            .retry_explicit(new_request, VirtualClock::at(20_000))
-            .expect("explicit retry opens a new generation");
-        let new_generation = machine.generation();
-        assert!(new_generation > old_generation);
+            .handle(
+                PresentationEvent::ReplaceGeneration {
+                    cause: InvalidationCause::OverviewStarted,
+                },
+                at(500),
+            )
+            .expect("overview starts");
+        assert!(machine.overview_active());
+        for cause in [
+            InvalidationCause::Viewport,
+            InvalidationCause::Constraint,
+            InvalidationCause::Participant,
+            InvalidationCause::Incarnation,
+        ] {
+            machine
+                .handle(PresentationEvent::ReplaceGeneration { cause }, at(600))
+                .expect("invalidation while overview is active");
+            assert!(machine.overview_active());
+            assert!(matches!(
+                machine.settlement,
+                PresentationSettlement::Pending {
+                    reason: PendingCause::OverviewActive,
+                    ..
+                }
+            ));
+            assert_eq!(
+                machine.begin_target(presentation_request(ITEM, 1, false), at(600)),
+                Err(TransitionRejection::OverviewActive)
+            );
+        }
+        machine
+            .mark_native_evidence_unknown()
+            .expect("evidence unknown while overview");
+        assert!(machine.overview_active());
+        assert!(matches!(
+            machine.settlement,
+            PresentationSettlement::Pending {
+                reason: PendingCause::OverviewActive,
+                ..
+            }
+        ));
+        assert_eq!(
+            machine.report_target_failure(TargetResolutionFailure::ConstraintConflict),
+            Err(TransitionRejection::OverviewActive)
+        );
+
+        machine
+            .handle(
+                PresentationEvent::ReplaceGeneration {
+                    cause: InvalidationCause::OverviewEnded,
+                },
+                at(1_000),
+            )
+            .expect("overview ends");
+        assert!(!machine.overview_active());
+        assert!(matches!(
+            machine.settlement,
+            PresentationSettlement::Pending {
+                reason: PendingCause::NativeEvidenceUnknown,
+                ..
+            }
+        ));
+        machine
+            .begin_target(presentation_request(ITEM, 1, false), at(1_000))
+            .expect("overview end admits a new target");
         assert!(matches!(
             machine.settlement,
             PresentationSettlement::Pending {
@@ -2510,31 +3132,174 @@ mod tests {
                 ..
             }
         ));
-        machine
-            .timeout(new_generation, VirtualClock::at(20_250))
-            .expect("new generation settles quietly");
-        let new_write = machine
-            .issue_frame_write(VirtualClock::at(20_250))
-            .expect("new target writes");
-        assert_eq!(
-            new_write.intent_authority(),
-            &IntentAuthority::PresentationOnly {
-                presentation_generation: new_generation
-            }
-        );
     }
 
     #[test]
-    fn focus_budget_exhaustion_blocks_and_matching_late_focus_closes_without_write() {
+    fn generation_invalidation_rejects_late_frame_completion() {
         let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-        let frame_write = complete_frame_until_focus_or_settled(&mut machine, ITEM, true);
-        let old_generation = machine.generation();
+        let (generation, writes) =
+            begin_and_issue(&mut machine, presentation_request(ITEM, 1, false));
+        acknowledge_frames(&mut machine, generation, &writes, at(250));
+        machine
+            .handle(
+                PresentationEvent::ReplaceGeneration {
+                    cause: InvalidationCause::Viewport,
+                },
+                at(500),
+            )
+            .expect("viewport invalidates");
+        let current = machine.generation();
+        let settlement = machine.settlement.clone();
+        let transaction = machine.transaction.clone();
+        let late = FrameObservation::from_target(writes[0].target);
         assert_eq!(
-            machine
-                .timeout(old_generation, VirtualClock::at(5_500))
-                .expect("focus budget exhaustion"),
-            PresentationEffect::Blocked(BlockedCause::PresentationUnconfirmed)
+            machine.handle(
+                PresentationEvent::FrameReadback {
+                    generation,
+                    member: writes[0].target.member_key(),
+                    write: writes[0].write_generation,
+                    result: FrameReadbackResult::Observed(late),
+                },
+                at(500),
+            ),
+            Err(TransitionRejection::StaleGeneration {
+                expected: current,
+                received: generation,
+            })
         );
+        assert_eq!(
+            machine.last_frame_observations().get(&late.member_key()),
+            Some(&late)
+        );
+        assert_eq!(machine.settlement, settlement);
+        assert_eq!(machine.transaction, transaction);
+        assert_ne!(generation, current);
+        assert!(matches!(
+            machine.transaction,
+            TransactionPhase::Selecting {
+                generation: selecting,
+                ..
+            } if selecting == current
+        ));
+    }
+
+    #[test]
+    fn multi_member_partial_success_retries_only_unstable_members() {
+        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
+        let (generation, writes) =
+            begin_and_issue(&mut machine, presentation_request(ITEM, 2, false));
+        assert_eq!(writes.len(), 2);
+        acknowledge_frames(&mut machine, generation, &writes, at(250));
+        assert_eq!(
+            readback(
+                &mut machine,
+                generation,
+                &writes[0],
+                matching(&writes[0]),
+                at(500)
+            ),
+            PresentationEffect::None
+        );
+        assert_eq!(
+            readback(
+                &mut machine,
+                generation,
+                &writes[1],
+                mismatching(&writes[1]),
+                at(500),
+            ),
+            PresentationEffect::None
+        );
+
+        let retries = machine
+            .timeout(generation, at(5_250))
+            .expect("unstable member retries");
+        let PresentationEffect::FrameRetry(retries) = retries else {
+            panic!("partial retry expected");
+        };
+        assert_eq!(retries.len(), 1);
+        assert_eq!(retries[0].target, writes[1].target);
+        assert_eq!(retries[0].write_generation.attempt, 2);
+
+        acknowledge_frames(&mut machine, generation, &retries, at(5_250));
+        assert_eq!(
+            readback(
+                &mut machine,
+                generation,
+                &retries[0],
+                matching(&retries[0]),
+                at(5_500)
+            ),
+            PresentationEffect::Settled
+        );
+        let PresentationSettlement::Settled { stable, .. } = &machine.settlement else {
+            panic!("all member frames should settle");
+        };
+        assert_eq!(stable.frames.len(), 2);
+        assert_eq!(machine.stable_native().frames.len(), 2);
+    }
+
+    #[test]
+    fn multi_member_final_mismatch_blocks_deterministically() {
+        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
+        let (generation, writes) =
+            begin_and_issue(&mut machine, presentation_request(ITEM, 2, false));
+        acknowledge_frames(&mut machine, generation, &writes, at(250));
+        assert_eq!(
+            readback(
+                &mut machine,
+                generation,
+                &writes[0],
+                matching(&writes[0]),
+                at(500)
+            ),
+            PresentationEffect::None
+        );
+        assert_eq!(
+            readback(
+                &mut machine,
+                generation,
+                &writes[1],
+                mismatching(&writes[1]),
+                at(500),
+            ),
+            PresentationEffect::None
+        );
+        assert_eq!(
+            readback(
+                &mut machine,
+                generation,
+                &writes[1],
+                mismatching(&writes[1]),
+                at(1_250),
+            ),
+            PresentationEffect::None
+        );
+        let effect = readback(
+            &mut machine,
+            generation,
+            &writes[1],
+            mismatching(&writes[1]),
+            at(5_250),
+        );
+        let PresentationEffect::FinalMismatch(mismatch) = effect else {
+            panic!("final mismatch should be explicit");
+        };
+        assert_eq!(mismatch.target, writes[1].target);
+        assert_eq!(mismatch.write, writes[1].write_generation);
+        assert!(
+            mismatch
+                .intent_authority()
+                .column_width_alignment()
+                .is_none()
+        );
+        assert!(matches!(
+            machine.settlement,
+            PresentationSettlement::Blocked {
+                reason: BlockedCause::PresentationUnconfirmed,
+                ..
+            }
+        ));
         assert!(matches!(
             machine.transaction,
             TransactionPhase::Failed {
@@ -2542,195 +3307,228 @@ mod tests {
                 ..
             }
         ));
-        assert_eq!(
-            machine.settlement,
-            PresentationSettlement::Blocked {
-                stable_native: machine.stable_native().clone(),
-                reason: BlockedCause::PresentationUnconfirmed,
-            }
-        );
+        assert_eq!(machine.stable_native().frames.len(), 1);
+    }
 
-        let effect = machine
-            .handle(
-                matching_focus(old_generation, ITEM),
-                VirtualClock::at(5_501),
-            )
-            .expect("late matching focus is an observation-only generation");
-        assert!(matches!(effect, PresentationEffect::FocusedActive(_)));
-        assert_eq!(machine.generation().get(), old_generation.get() + 1);
-        assert!(matches!(
-            machine.transaction,
-            TransactionPhase::Settled { .. }
-        ));
-        assert!(matches!(
-            machine.settlement,
-            PresentationSettlement::Settled { .. }
-        ));
+    #[test]
+    fn confirmed_focus_visit_updates_selection_without_starting_a_target() {
+        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
+        let generation = machine.generation();
+        let settlement = machine.settlement.clone();
+        let visit = ConfirmedFocusVisit {
+            column: COLUMN,
+            item: ITEM,
+            confirmed_focus: WindowKey(7_777),
+        };
         assert_eq!(
-            machine.focused_active(),
-            Some(FocusedActive {
+            machine
+                .confirm_focus_visit(visit)
+                .expect("confirmed focus ingress"),
+            PresentationEffect::FocusedActive(FocusedActive {
                 column: COLUMN,
                 item: ITEM,
-                confirmed_focus: frame_write.target.window,
+                confirmed_focus: WindowKey(7_777),
+            })
+        );
+        assert_eq!(machine.generation(), generation);
+        assert_eq!(machine.settlement, settlement);
+        assert_eq!(machine.selection.item, Some(ITEM));
+        assert_eq!(
+            machine.selection.reason,
+            SelectionReason::ConfirmedFocusVisit
+        );
+        assert_eq!(machine.active, ActivePresentation::empty());
+        assert!(matches!(
+            machine.transaction,
+            TransactionPhase::Selecting { selection, .. }
+                if selection.item == Some(ITEM)
+        ));
+        assert_eq!(
+            machine.confirm_focus_visit(ConfirmedFocusVisit {
+                column: OTHER_COLUMN,
+                ..visit
+            }),
+            Err(TransitionRejection::WrongColumn {
+                expected: COLUMN,
+                received: OTHER_COLUMN,
             })
         );
     }
 
     #[test]
-    fn explicit_retry_is_rejected_for_other_block_reasons() {
+    fn late_matching_focus_closes_unconfirmed_generation_without_rewrite() {
         let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-        machine
-            .begin_target(presentation_request(ITEM, false), Duration::ZERO)
-            .expect("target starts");
-        let generation = machine.generation();
-        machine
-            .timeout(generation, VirtualClock::at(250))
-            .expect("quiet window");
-        let write = machine
-            .issue_frame_write(VirtualClock::at(250))
-            .expect("write issues");
+        let (generation, writes, effect) = settle_frames(&mut machine, ITEM, 1, true);
+        let PresentationEffect::FocusSubmission(request) = effect else {
+            panic!("focus submission expected");
+        };
         machine
             .handle(
-                PresentationEvent::FrameWrite {
-                    generation,
-                    write: write.write_generation,
-                    result: FrameWriteResult::Refused,
+                PresentationEvent::FocusSubmitted {
+                    ack: FocusSubmissionAck::for_request(request),
                 },
-                VirtualClock::at(250),
+                at(500),
             )
-            .expect("refusal blocks");
-
+            .expect("focus submission ack");
         assert_eq!(
-            machine.retry_explicit(presentation_request(ITEM, false), VirtualClock::at(500)),
-            Err(TransitionRejection::ExplicitRetryRequired)
+            machine
+                .timeout(generation, at(5_500))
+                .expect("focus deadline exhausts"),
+            PresentationEffect::Blocked(BlockedCause::PresentationUnconfirmed)
         );
-    }
-
-    #[test]
-    fn pending_is_a_settlement_not_a_transaction_phase() {
-        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-        machine
-            .begin_target(presentation_request(ITEM, false), Duration::ZERO)
-            .expect("target starts");
-        let generation = machine.generation();
-        machine
-            .timeout(generation, VirtualClock::at(250))
-            .expect("quiet window");
-        machine
-            .issue_frame_write(VirtualClock::at(250))
-            .expect("write issues");
-
+        let old_generation = machine.generation();
+        assert_eq!(
+            machine
+                .handle(
+                    PresentationEvent::FocusReadback {
+                        generation,
+                        result: focus_result(&writes[0], ITEM),
+                    },
+                    at(6_000),
+                )
+                .expect("late matching focus is an observation"),
+            PresentationEffect::FocusedActive(FocusedActive {
+                column: COLUMN,
+                item: ITEM,
+                confirmed_focus: writes[0].target.window,
+            })
+        );
+        assert_eq!(machine.generation().get(), old_generation.get() + 1);
         assert!(matches!(
             machine.settlement,
-            PresentationSettlement::Pending {
-                reason: PendingCause::FrameInFlight,
+            PresentationSettlement::Settled {
+                generation: settled,
                 ..
-            }
+            } if settled == machine.generation()
         ));
-        assert!(matches!(
-            machine.transaction,
-            TransactionPhase::AwaitingFrame { .. }
-        ));
-    }
-
-    #[test]
-    fn summary_and_active_oversized_facts_are_separate() {
-        let summary = summarize_column(true, &[AxisFit::Fill, AxisFit::Oversized, AxisFit::Slack]);
         assert_eq!(
-            summary,
-            ColumnPresentationSummary {
-                has_oversized_horizontal: true,
-                has_oversized_vertical: true,
-            }
-        );
-
-        let complete_active =
-            ActivePresentation::from_item_fits(ITEM, AxisFit::Fill, AxisFit::Fill);
-        assert_eq!(complete_active.completeness, ActiveCompleteness::Complete);
-
-        let own_incomplete =
-            ActivePresentation::from_item_fits(ITEM, AxisFit::Fill, AxisFit::Oversized);
-        assert_eq!(
-            own_incomplete.completeness,
-            ActiveCompleteness::Incomplete {
-                axes: OversizedAxes {
-                    horizontal: false,
-                    vertical: true,
-                }
-            }
+            machine.selection.reason,
+            SelectionReason::ConfirmedFocusVisit
         );
     }
 
     #[test]
-    fn default_budget_matches_the_adr_probes() {
-        let budget = PresentationBudget::default();
-        assert_eq!(budget.settle_quiet, Duration::from_millis(250));
-        assert_eq!(budget.frame_native_attempts, 3);
+    fn external_adoption_is_stable_and_generation_bound() {
+        let machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
+        let generation = machine.generation();
+        let observation =
+            ExternalFieldObservation::new(EditId(77), FieldBinding::Width, 720, generation, at(0));
+        let adoption = machine
+            .adopt_external_observation(observation, at(250))
+            .expect("stable external observation adopts");
+        assert_eq!(adoption.revision(), EditId(77));
+        assert_eq!(adoption.field(), FieldBinding::Width);
+        assert_eq!(adoption.value(), 720);
         assert_eq!(
-            budget.frame_readback_offsets,
-            [
-                Duration::from_millis(250),
-                Duration::from_secs(1),
-                Duration::from_secs(5),
-            ]
+            adoption.intent(),
+            AuthoredIntent::new(EditId(77), &[FieldBinding::Width]).expect("non-empty intent")
         );
-        assert_eq!(budget.focus_native_submissions, 1);
+
         assert_eq!(
-            budget.focus_readback_offsets,
-            [
-                Duration::from_millis(250),
-                Duration::from_secs(1),
-                Duration::from_secs(5),
-            ]
+            machine.adopt_external_observation(observation, at(249)),
+            Err(AdoptionRejection::NotStable {
+                required: at(250),
+                observed: at(249),
+            })
         );
-        assert_eq!(budget.focus_conflict_stability, Duration::from_millis(250));
+        assert_eq!(
+            machine.adopt_external_observation(
+                ExternalFieldObservation::new(
+                    EditId(78),
+                    FieldBinding::Membership,
+                    1,
+                    generation,
+                    at(0),
+                ),
+                at(500),
+            ),
+            Err(AdoptionRejection::UnsupportedField(
+                FieldBinding::Membership
+            ))
+        );
+
+        let mut changed = machine;
+        changed
+            .handle(
+                PresentationEvent::ReplaceGeneration {
+                    cause: InvalidationCause::Viewport,
+                },
+                at(500),
+            )
+            .expect("viewport invalidates");
+        assert_eq!(
+            changed.adopt_external_observation(observation, at(500)),
+            Err(AdoptionRejection::StaleGeneration {
+                expected: changed.generation(),
+                received: generation,
+            })
+        );
     }
 
     #[test]
-    fn authored_authority_survives_axis_fit_and_keeps_alignment_gate() {
-        let AxisProjectionOutcome::Classified(classification) =
-            project_axis(800, 700, MergedAxisEvidence::Known { min: 500, max: 900 })
-        else {
-            panic!("expected a classified authored projection");
-        };
+    fn readback_retry_and_final_mismatch_preserve_authored_authority() {
         let authored = AuthoredIntent::new(EditId(77), &[FieldBinding::Width])
             .expect("non-empty authored fields");
-        let mut request = request_for(
-            ITEM,
-            false,
-            TargetAuthority::Authored(authored),
-            TargetDerivation::AuthoredProjection,
-        );
-        request.candidate.projection_chain = vec![AxisFitStep {
-            available: classification.available,
-            requested: classification.requested,
-            effective: classification.effective,
-            fit: classification.fit,
-        }];
         let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-        machine
-            .begin_target(request, Duration::ZERO)
-            .expect("authored target starts");
-        let generation = machine.generation();
-        machine
-            .timeout(generation, VirtualClock::at(250))
-            .expect("quiet window");
-        let write = machine
-            .issue_frame_write(VirtualClock::at(250))
-            .expect("authored write");
-
-        assert_eq!(write.projection_chain[0].fit, AxisFit::Fill);
+        let (generation, writes) = begin_and_issue(
+            &mut machine,
+            request_for(
+                ITEM,
+                1,
+                false,
+                TargetAuthority::Authored(authored),
+                TargetDerivation::AuthoredProjection,
+            ),
+        );
         assert_eq!(
-            write.intent_authority(),
+            writes[0].intent_authority(),
             &IntentAuthority::Authored {
                 edit: EditId(77),
-                fields: FieldBindings::new(&[FieldBinding::Width]).expect("width field"),
+                fields: authored.fields,
             }
         );
-        let gate = write
+        let manual_retry = writes[0].retry(2).expect("same-generation retry");
+        assert_eq!(
+            manual_retry.intent_authority(),
+            writes[0].intent_authority()
+        );
+        acknowledge_frames(&mut machine, generation, &writes, at(250));
+
+        assert_eq!(
+            readback(
+                &mut machine,
+                generation,
+                &writes[0],
+                mismatching(&writes[0]),
+                at(500),
+            ),
+            PresentationEffect::None
+        );
+        assert_eq!(
+            readback(
+                &mut machine,
+                generation,
+                &writes[0],
+                mismatching(&writes[0]),
+                at(1_250),
+            ),
+            PresentationEffect::None
+        );
+        let effect = readback(
+            &mut machine,
+            generation,
+            &writes[0],
+            mismatching(&writes[0]),
+            at(5_250),
+        );
+        let PresentationEffect::FinalMismatch(mismatch) = effect else {
+            panic!("final mismatch expected");
+        };
+        assert_eq!(mismatch.intent_authority(), writes[0].intent_authority());
+        let gate = mismatch
             .intent_authority()
             .column_width_alignment()
-            .expect("authored width authority remains alignable");
+            .expect("authored failure retains the field gate");
         assert_eq!(
             align_column_width(gate, 720),
             AlignmentWrite {
@@ -2742,70 +3540,129 @@ mod tests {
     }
 
     #[test]
-    fn presentation_only_authority_has_no_authored_alignment_gate() {
-        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-        machine
-            .begin_target(presentation_request(ITEM, false), Duration::ZERO)
-            .expect("Deck target starts");
-        let generation = machine.generation();
-        machine
-            .timeout(generation, VirtualClock::at(250))
-            .expect("quiet window");
-        let write = machine
-            .issue_frame_write(VirtualClock::at(250))
-            .expect("Deck write");
+    fn presentation_only_cannot_construct_an_alignment_gate() {
+        let presentation_only = IntentAuthority::PresentationOnly {
+            presentation_generation: PresentationGeneration::INITIAL,
+        };
+        assert!(presentation_only.column_width_alignment().is_none());
+        assert!(presentation_only.stack_item_height_alignment().is_none());
+        assert!(presentation_only.height_weight_alignment().is_none());
 
-        assert_eq!(write.derivation, TargetDerivation::DeckProjection);
-        assert_eq!(
-            write.intent_authority(),
-            &IntentAuthority::PresentationOnly {
-                presentation_generation: generation
-            }
-        );
-        assert!(write.intent_authority().column_width_alignment().is_none());
-        assert!(
-            write
-                .intent_authority()
-                .stack_item_height_alignment()
-                .is_none()
-        );
-        assert!(write.intent_authority().height_weight_alignment().is_none());
+        let authors = [
+            FieldBinding::HeightPolicy,
+            FieldBinding::HeightWeight,
+            FieldBinding::Membership,
+        ];
+        for field in authors {
+            let intent = AuthoredIntent::new(EditId(1), &[field]).expect("field binding");
+            let authority = IntentAuthority::Authored {
+                edit: intent.edit,
+                fields: intent.fields,
+            };
+            assert_eq!(
+                authority.column_width_alignment().is_none(),
+                field != FieldBinding::Width
+            );
+        }
     }
 
     #[test]
-    fn cancel_ends_the_transaction_without_starting_a_target() {
+    fn final_identity_mismatch_never_offers_alignment_authority() {
+        let authored = AuthoredIntent::new(EditId(77), &[FieldBinding::Width])
+            .expect("non-empty authored fields");
         let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-        complete_frame_until_focus_or_settled(&mut machine, ITEM, true);
-        let generation = machine.generation();
-        assert_eq!(
-            machine
-                .handle(
-                    PresentationEvent::Cancel {
-                        generation,
-                        reason: CancelReason::User,
-                    },
-                    VirtualClock::at(600),
-                )
-                .expect("cancel is accepted"),
-            PresentationEffect::Cancelled
+        let (generation, writes) = begin_and_issue(
+            &mut machine,
+            request_for(
+                ITEM,
+                1,
+                false,
+                TargetAuthority::Authored(authored),
+                TargetDerivation::AuthoredProjection,
+            ),
         );
-        assert!(matches!(
-            machine.transaction,
-            TransactionPhase::Failed {
-                reason: TransactionFailure::Cancelled,
-                ..
-            }
-        ));
-        assert!(matches!(
+        acknowledge_frames(&mut machine, generation, &writes, at(250));
+        let wrong_surface = FrameObservation {
+            incarnation: WindowIncarnation(writes[0].target.incarnation.0 + 1),
+            ..FrameObservation::from_target(writes[0].target)
+        };
+        for now in [at(500), at(1_250), at(5_250)] {
+            assert_eq!(
+                readback(
+                    &mut machine,
+                    generation,
+                    &writes[0],
+                    FrameReadbackResult::Observed(wrong_surface),
+                    now,
+                ),
+                PresentationEffect::None
+            );
+        }
+        assert!(!matches!(
             machine.settlement,
-            PresentationSettlement::Pending {
-                reason: PendingCause::NativeEvidenceUnknown,
-                ..
-            }
+            PresentationSettlement::Blocked { .. }
         ));
+        let retry = machine
+            .timeout(generation, at(5_250))
+            .expect("identity mismatch remains retryable");
+        let PresentationEffect::FrameRetry(retry) = retry else {
+            panic!("a wrong incarnation must not become a final alignment mismatch");
+        };
+        assert_eq!(retry[0].write_generation.attempt, 2);
+        assert_eq!(retry[0].target, writes[0].target);
+    }
+
+    #[test]
+    fn invalid_multi_member_candidate_does_not_advance_generation() {
+        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
+        let generation = machine.generation();
+        let mut request = presentation_request(ITEM, 1, false);
+        request.candidate.members.clear();
         assert_eq!(
-            machine.issue_frame_write(VirtualClock::at(600)),
-            Err(TransitionRejection::NotApplying)
+            machine.begin_target(request, Duration::ZERO),
+            Err(TransitionRejection::InvalidTarget)
+        );
+        assert_eq!(machine.generation(), generation);
+
+        let mut duplicate = presentation_request(ITEM, 2, false);
+        duplicate.candidate.members[1] = duplicate.candidate.members[0];
+        assert_eq!(
+            machine.begin_target(duplicate, Duration::ZERO),
+            Err(TransitionRejection::InvalidTarget)
+        );
+        assert_eq!(machine.generation(), generation);
+    }
+
+    #[test]
+    fn authored_axis_fit_projection_keeps_alignment_gate() {
+        let AxisProjectionOutcome::Classified(classification) =
+            project_axis(800, 700, MergedAxisEvidence::Known { min: 500, max: 900 })
+        else {
+            panic!("expected a classified authored projection");
+        };
+        let authored = AuthoredIntent::new(EditId(77), &[FieldBinding::Width])
+            .expect("non-empty authored fields");
+        let mut request = request_for(
+            ITEM,
+            1,
+            false,
+            TargetAuthority::Authored(authored),
+            TargetDerivation::AuthoredProjection,
+        );
+        request.candidate.projection_chain = vec![AxisFitStep {
+            available: classification.available,
+            requested: classification.requested,
+            effective: classification.effective,
+            fit: classification.fit,
+        }];
+        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
+        let (_, writes) = begin_and_issue(&mut machine, request);
+        assert_eq!(writes[0].projection_chain[0].fit, AxisFit::Fill);
+        assert!(
+            writes[0]
+                .intent_authority()
+                .column_width_alignment()
+                .is_some()
         );
     }
 }
