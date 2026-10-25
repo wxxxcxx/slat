@@ -1,6 +1,6 @@
 # 以整屏资格判定窗口浮动，并用离散命令驱动 Deck
 
-Status: Accepted design（产品已确认），2026-10-25。本文记录已确认的运行时规则，但**尚未实现，也尚未完成真机验收**。它收窄并部分取代 [ADR 0023](0023-axis-fit-and-stack-deck-presentation.md) 中的 Deck-Oversized、oversized 入 Deck、列宽回退、Deck 对齐和输入默认值；ADR 0023 的 AxisFit、Unknown/Conflict/Slack、PresentationOnly、合法内容溢出的 Deck-Fill、focus transaction 与“先 frame 后 focus”继续有效。
+Status: Accepted design（产品已确认），2026-10-25。本文记录已确认的运行时规则，但**尚未实现，也尚未完成真机验收**。它收窄并部分取代 [ADR 0023](0023-axis-fit-and-stack-deck-presentation.md) 中的 Deck-Oversized、oversized 入 Deck、列宽回退、Deck 对齐和输入默认值，具体包括 §5 的旧 width merge/列槽扩宽/strip-offset fallback，以及 §8 的“阈值首版不暴露给用户”。ADR 0023 的 AxisFit、Unknown/Conflict/Slack、PresentationOnly、合法内容溢出的 Deck-Fill、focus transaction 与“先 frame 后 focus”继续有效。
 
 ## Context
 
@@ -17,7 +17,7 @@ ADR 0023 把“窗口相对当前槽位放不下”和“窗口放不进整块�
 - `src/tiling_core.rs:20-27` 定义整块可用 Display viewport；`:29-87` 定义 merged evidence、tiling eligibility、sticky floating reason 和 tiling state；`:154-242` 实现资格判定和生命周期；`:261-358` 实现列宽与单轴居中。
 - `src/axis_fit.rs:20-73` 区分 `Unknown`、`KnownUnbounded` 与 `Known { min, max }`，`:177-263` 合并成员 evidence 并执行 checked 换算。
 - `src/deck.rs:26-33` 当前纯 presentation 只有 `Stack` 与 `DeckFill`；`:162-226` 从可信数值派生几何；`:228-273` 拒绝 TooLarge item；`:297-410` 实现严格大于 viewport 才 Deck、Deck item 请求 viewport，并分别水平/垂直居中。
-- `src/deck_input.rs:30-118` 定义单列阈值配置并拒绝非有限或非正阈值；`:155-253` 每次调用最多产生一个 step；`:488-574` 规划无 wrap 的 previous/next selection。
+- `src/deck_input.rs:30-118` 定义单列阈值配置并拒绝非有限或非正阈值；`:155-253` 每次调用最多产生一个 step；`:488-574` 的 selection planner 是可选择 `Clamp`/`Wrap` 的纯边界 API。产品 runtime 必须固定传 `Clamp`，`Wrap` 只能作为非产品纯 API 测试能力；配置层不得暴露 wrap 选项。
 - `src/main.rs:18,26-27,42,44` 只把这些纯模块编入 crate；当前没有 ECS snapshot、AppKit frame/readback、FocusCoordinator、配置绑定或 Bar UI 接入。因此本文中的 API 名称、状态迁移落点和 UI 暴露均为 proposed design，不是 current fact。
 
 ## Decision
@@ -51,12 +51,12 @@ tiling 判定的 available region 是窗口所属 Display 的整个可用 viewpo
 
 对每个 `StackItem`：
 
-1. 调用方先把该 item 的所有当前 native member/tab 按轴合并为一个 `MergedAxisEvidence`。合并和 padding 只做一次且全程 checked，当前纯辅助见 `src/axis_fit.rs:177-263`。
-2. 任一成员的 merged native `min` 大于 viewport 对应轴，整个 item 就是 TooLarge；不能因为另一个成员可容纳而放行。
-3. 已知任一轴 min > viewport 时，即使另一个轴 Unknown，也可确定 TooLarge；但报告只标记已知超大的轴。
-4. 没有已知超大、但任一轴 Unknown 时是 `ConstraintsUnknown`/pending；不得把 Unknown 猜成 unbounded。
-5. 任一轴 `min > max` 时是 `ConstraintConflict`，优先于 TooLarge/Unknown 的猜测。
-6. 当前纯分类的实现与上述优先级一致：`src/tiling_core.rs:154-193` 先判 Conflict/Unrepresentable，再判已知 TooLarge，最后判 Unknown。
+1. 调用方先对每个当前 native member/tab 做 checked padding 换算，并在可能返回 Unknown 的跨成员 merge 之前逐 member、逐轴检查已知 `min > viewport`。任一 member 已确认超过 viewport 时，整个 item 直接 TooLarge；同轴 sibling 仍为 Unknown 也必须保留这条已知证据，不能把它吞成 Pending。
+2. 上述前置扫描必须在局部 `min > max`/Unrepresentable 判定之后执行，保持 Conflict/Unrepresentable 的优先级；通过后才合并剩余证据。任一成员可容纳不能放行一个已确认超大的 sibling。
+3. 已知任一轴 TooLarge 时，即使另一轴 Unknown，也可确定 TooLarge；报告只标记已知超大的轴。另一轴 Unknown 不改变已确认 TooLarge 的结论。
+4. 没有已知超大、但任一轴 Unknown 时才是 `ConstraintsUnknown`/pending；不得把 Unknown 猜成 unbounded。
+5. 只有没有成员局部 Conflict/Unrepresentable 和已知超大证据时，才使用跨成员 merge 分类正常范围与 Unknown。
+6. **当前代码缺口：** 现有 `merge_axis_evidence`/`merge_axis_observations` 遇到任一 Unknown 会先返回 Unknown（`src/axis_fit.rs:205-216`, `:268-275`），因此同轴 known-too-large + sibling Unknown 目前会被吞成 Pending；`classify_tiling_eligibility` 的已知 TooLarge 优先级本身正确（`src/tiling_core.rs:154-193`），但输入前必须补上述逐 member short-circuit。该修复属于 Slice A 的后续代码任务，本文不声称它已实现。
 
 TooLarge item 不进入任何列、Stack 或 Deck，不扩宽列来承接它，不创建横向滚动或裁切假 frame，也不以 screenshot、minimize、order-out、隐藏 parking 等方式伪装可见。原列只含当前获准 tiling 的 items；该窗口由平台和用户作为浮动窗口管理。浮动原因必须可供诊断和未来 Bar/UI 使用：`TooLargeForViewport { horizontal, vertical }`、`ConstraintConflict`、`ConstraintsUnknown`，并与其他既有浮动原因保持区分。
 
@@ -149,10 +149,10 @@ DeckNext
 - 连续滚动达到命令阈值的规则必须可配置：全局默认 threshold + per-binding override（override 替换该 binding 的默认值）；threshold 必须是有限且严格大于 0 的数值。当前 `VerticalInputConfig::new` 已有“非有限/非正拒绝”的纯校验（`src/deck_input.rs:72-108`），但全局/绑定覆盖层尚不存在。
 - 每达到阈值最多发出一个 previous/next 命令，并保留低于安全余量的 remainder；不能让一次大 delta 跨过多个 item。安全余量必须小于 threshold，超出部分不得隐式生成后续命令。
 - 方向反转清空累计；移动到另一列、切换 Deck 目标或松开触发快捷键都清空累计。快捷键松开之后，惯性滚动不得继续触发命令。
-- transaction active、Mission Control/Exposé、当前列不是 Deck、没有 eligible item、或到达首尾时均为 no-op，不排队等待稍后执行。边界默认 no wrap；显式 future binding 若支持 wrap 必须另行记录，不能从当前 clamp 行为推断。
+- transaction active、Mission Control/Exposé、当前列不是 Deck、没有 eligible item、或到达首尾时均为 no-op，不排队等待稍后执行。最终产品规则是绝对 no wrap，首尾都固定 `Clamp`；配置绑定和产品 runtime 不暴露 wrap。纯 selection planner 的 `Wrap` 仅用于非产品 API 测试，不是未来配置项，也不能从当前 `Clamp` 行为推断产品会支持 wrap。
 - Deck 输入不写 Stack offset、`HeightPolicy`、weights、membership 或 authored width/height。
 
-当前纯 normalizer 每次调用最多一个 step、方向反转清空 remainder、垂直 hotzone 清空 remainder（`src/deck_input.rs:155-253`）；selection planner 跳过 ineligible、边界 clamp 并返回诊断 no-op（`:488-574`）。它还不是配置绑定的 command graph。
+当前纯 normalizer 每次调用最多一个 step、方向反转清空 remainder、垂直 hotzone 清空 remainder（`src/deck_input.rs:155-253`）；selection planner 支持 `Clamp`/`Wrap` 两种纯边界，产品路径必须传 `Clamp`，并在边界返回诊断 no-op（`:488-574`）。但配置层必须拒绝/不提供 wrap，当前也还没有配置绑定的 command graph。
 
 ### 8. 稳定、快速确认与失败保持
 
@@ -182,6 +182,8 @@ constraint settle 仍为 250 ms。选择窗口或切 Deck item 后，先等待�
 ADR 0024 明确收窄或取代 ADR 0023 的以下内容：
 
 - `Deck-Oversized` 模式及“oversized item 仍进入 Deck、从顶部锚定”；
+- ADR 0023 §5“横向回退不是第二种布局”中的旧 width aggregation/merge、把有效列槽扩宽到 item min、再用 `StripOffset` 查看 oversized item 的 fallback（原 `:196-201`）；
+- ADR 0023 §8 中“Deck 进入/退出阈值属于内部边界，首版不暴露给用户”（原 `:375-380`）；Deck command threshold 改为可配置的全局默认 + per-binding override；
 - “单列/Stack 可超过 100% 并通过横向 scroll 查看超大 item”的一般回退；
 - “所有 Deck item 共享同一个 top-left”；
 - 未配置修饰键的垂直 roll 自动切换 Deck；
@@ -193,7 +195,7 @@ ADR 0023 继续有效：AxisFit 的 Fill/Slack/Oversized/Conflict 分类、Unkno
 
 以下是设计落点，不是已实现事实；所有 AppKit/CoreGraphics effect 仍必须经主线程 `WindowApi`/existing manager seam，纯规则先测。
 
-1. **Tiling eligibility/floating ingestion（pure + ECS adapter）。** 把每个 item 的成员 evidence 合并后调用现有 `classify_tiling_eligibility` 与 `observe_tiling_state`；新增 `FloatingReason::{TooLargeForViewport, ConstraintConflict, ConstraintsUnknown}` 的 runtime diagnostic mapping，并验证 TooLarge 不创建列/Stack membership。验收：单轴超大+另一轴 Unknown、multi-member 任一超大、Unknown/Unbounded/Conflict、sticky floating、Tiled unknown 保持、焦点不抢、移除 membership 后无 ghost slot、explicit retile 成功即新列、失败保留实际窗口。
+1. **Tiling eligibility/floating ingestion（pure + ECS adapter）。** 在合并证据前新增逐 member、逐轴的 confirmed `min > viewport` short-circuit（保留 known-overflow 轴，即使 sibling 同轴 Unknown），再对剩余证据调用现有 merge/`classify_tiling_eligibility` 与 `observe_tiling_state`；新增 `FloatingReason::{TooLargeForViewport, ConstraintConflict, ConstraintsUnknown}` 的 runtime diagnostic mapping，并验证 TooLarge 不创建列/Stack membership。测试矩阵必须覆盖：同轴 known-too-large + sibling Unknown → TooLarge；另一轴 Unknown 不改变已知 TooLarge；没有已知超大时才 Pending；Unknown/Unbounded/Conflict；sticky floating、Tiled unknown 保持、焦点不抢、移除 membership 后无 ghost slot、explicit retile 成功即新列、失败保留实际窗口。
 2. **Column width 与 Stack Flex。** 只从当前 eligible items 解析 lower/upper；清除 hidden old intent；实现 actual clamp、全宽 upper、max-width 居中、Flex remaining-space redistribution 与底部 Slack。验收：压到 600 后不回到 900；全宽 600<viewport 900；Unknown/Conflict/Unrepresentable 不产生猜测 target；Stack/Deck 共用列宽；所有 item 到 max 后仍从上到下排列。
 3. **Deck geometry 与 presentation authority。** 仅在所有 item 各自 fit 且 content height 严格大于 viewport 时进入 `DeckFill`；所有 item 请求 viewport/max，width/height 独立居中；保留 StackItem authored state。验收：content==viewport 仍 Stack；TooLarge 被排除而不是进 Deck；max Slack 不越过；无 screenshot/minimize/order-out；Deck failure 的 frame/readback 不进入 alignment/adoption。
 4. **命令绑定与输入生命周期。** 以 `DeckPrevious`/`DeckNext` 为唯一切换命令；配置层提供全局 + per-binding threshold 覆盖并校验 finite>0；运行时绑定 pointer/focus column target、方向反转、列移动、快捷键 release、惯性隔离和 no-op 不排队。验收：未绑定普通滚动不切 Deck；一次阈值最多一命令；hotzone top/bottom 调用同一命令；pointer-target 成功后置前/聚焦；Mission Control/transaction active/边界 no-op；active Display 以外零 Deck effect。

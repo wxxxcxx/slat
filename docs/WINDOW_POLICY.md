@@ -149,82 +149,33 @@ focus/reveal action，不直接修改布局状态或 native identity。屏幕左
 
 写后读回继续负责验证目标是否真正实现。声明约束不能替代回读，也不能把一次失败反推成永久限制。
 
-**统一轴适配与 Deck presentation 回退**（[ADR 0023](adr/0023-axis-fit-and-stack-deck-presentation.md)，设计；尚未实现或真机验收）。
-宽高共用同一个纯 `AxisFit`：`native min > available` 才是 `Oversized`，
-`native max < available` 是 `Slack`，`min > max` 是 `Conflict`；写后读回失败属于
-realization failure，不能反标 `Oversized`。宽度使用包含左右 padding 的列槽宽，
-高度使用 column/Deck viewport 高度。padding 从 native 到 slot 只换算一次；请求、
-available、合并约束和 effective 都先按中点远离零舍入到 `i64` 点，再以 checked
-arithmetic 比较和提交。只有原生观察缺失、malformed 或不可用才是 `Unknown`；
-negative padding、非法尺寸、溢出或最终 frame 转换失败是 `Unrepresentable` 并进入
-`PresentationBlocked`，绝不使用 `saturating_add` 静默钳边界。`KnownUnbounded` 是独立
-variant，不是 `i64::MAX`。同一 stack item 的多个 native tab/window 按轴合并；任一
-成员观察不可用使该轴未知，冲突不会被降级为 unknown 或 oversized。
+**整屏资格、sticky floating 与 Deck 命令**（[ADR 0024](adr/0024-tiling-eligibility-floating-and-deck-commands.md)，设计；尚未实现或真机验收）。
 
-`ColumnPresentationSummary { has_oversized_horizontal, has_oversized_vertical }`
-记录列级事实；`ColumnSelection { item, reason }` 与
-`ActivePresentation { item, complete | incomplete }` 只记录每列自己的 remembered
-selection 和该 item 自身是否完整。列里一个 inactive item oversized 会让 summary 的
-vertical 为真，但不会把 selection item 标成 incomplete；active 是否超界只看它自己的
-effective frame。全局 `FocusedActive` 是 confirmed native focus 的独立投影：非焦点列
-可以不抢 focus 地完成本地 selection 与 `Settled`，全局 focus 只决定哪个列是
-focused-active、是否需要 reveal/raise/follow，绝不是所有列发布 active 的前置条件。
-列在稳定后派生 `Stack`、`Deck-Fill` 或 `Deck-Oversized`。stack 内容排得下时保持
-`Stack`；内容因有效高度超出 viewport 且每个 item 都能单独放下时使用 `Deck-Fill`；
-任一 item 的 merged native min height 超过 viewport 时使用 `Deck-Oversized`，其 frame
-锚定顶部并明确显示不完整，不伪造 sliver 或 parking。
+平铺资格使用窗口所属 Display 的完整可用 viewport（扣除菜单栏和 Dock），不是当前列槽、列高或 Stack 内容区。宽高共用同一个纯 `AxisFit`：`native min > available` 才是 `Oversized`，`native max < available` 是 `Slack`，`min > max` 是 `Conflict`；写后读回失败属于 realization failure，不能反标 `Oversized`。padding 从 native 到 slot 只换算一次；请求、available、合并约束和 effective 都先按中点远离零舍入到 `i64` 点，再以 checked arithmetic 比较和提交。只有原生观察缺失、malformed 或不可用才是 `Unknown`；negative padding、非法尺寸、溢出或最终 frame 转换失败是 `Unrepresentable` 并进入 `PresentationBlocked`，绝不使用 `saturating_add` 静默钳边界。`KnownUnbounded` 是独立 variant，不是 `i64::MAX`。
 
-Deck 的滚轮和上下热区只切换 eligible stack item：向下/下热区是下一个，向上/上热区
-是上一个；一个 notch 或一个 scroll-step 最多切换一项，首尾不 wrap，按住不自动重复。
-navigation 跳过 unavailable、minimized、hidden、fullscreen、floating 和没有 presenting
-surface 的 ordered-out item；native tab 是 item 内部的控制目标，不是新的候选。inactive
-Deck item 仍可切换。Deck 输入只写本地 selection，并显式携带是否请求 focus handoff；
-背景列的普通滚轮不抢全局 focus。Deck 输入不写 `Column Scroll Offset`、layout、weights
-或 native tab。
+同一 stack item 的多个 native tab/window 按当前 surface/incarnation 分轴合并约束：floor 取最大值、ceiling 取最小值。最终规则是逐 member、逐轴先检查已 checked 的 `min > viewport`；任一 member 已确认超大时整项 TooLarge，即使同轴 sibling 仍是 `Unknown`，报告只标记已知超大的轴。局部 `Conflict`/`Unrepresentable` 仍优先；没有已知超大、但任一轴 `Unknown` 时才 pending，不能把未知成员当作无界。**当前代码缺口：** 现有 `merge_axis_evidence` 遇任一 `Unknown` 会先返回 Unknown，因而会吞掉同轴 known-too-large 的 sibling 证据；Slice A 必须先加上述 pre-merge short-circuit，不能把现状当成规则已实现。
 
-每列的稳定呈现状态与事务阶段正交：`Settled | Pending | Blocked` 描述最后呈现是否
-完整，`Selecting → Applying → AwaitingFrame → AwaitingFocus(optional) →
-Settled/Failed` 描述当前 generation 怎样执行。`Pending` 不是禁止一切写入：在
-`AwaitingFrame` 中它允许该 generation 的 bounded retry/readback，在 `AwaitingFocus`
-中允许 focus observation；但 `Pending` 不启动新 target。只有 `Blocked` 统一冻结新的
-frame、raise、focus 和 retry，并保留最后稳定的 native frames。每次 write 绑定
-`PresentationGeneration` 与该 window 的 attempt；viewport、constraint、participant、
-incarnation、selection 或 overview 变化会结束旧 generation，late readback/focus 不能
-完成新 generation。健康条件连续 250 ms 后才提交。
+资格是 sticky 生命周期，不是每次证据变化都自动重排。新窗口没有可信尺寸时临时浮动并处于 `PendingSize`，首次 Eligible 后自动 Tiled；首次确认 TooLarge/Conflict 后 sticky floating。已 Tiled 窗口暂时 Unknown 时保持 Tiled 和最后 confirmed state，暂停依赖未知证据的新 effect；确认 TooLarge/Conflict 后移除 Stack membership 并转浮动，原列正常 reflow，不留 ghost slot。若焦点窗口被迫浮动，焦点继续留在实际窗口，selection fallback 不抢。浮动后恢复 Eligible 只进入 `FloatingFitRecovered`，语义是“可平铺但仍浮动”；只有用户 explicit retile 才尝试，成功默认作为新列，失败保留原因和实际窗口。
 
-未知原生证据进入 `Pending`；已知 Conflict、unsupported 或 `Unrepresentable`、明确拒绝
-及 bounded confirmation 耗尽进入 `Blocked`。frame 使用最多 3 个 native attempt，
-readback offsets 为 250 ms、1 s、5 s。focus 每次 generation 只提交 1 次，readback
-offsets 同为 250 ms、1 s、5 s；没有 timer-driven 的第二次 AXRaise。5 s 后未确认成为
-`PresentationUnconfirmed` 并进入 `Blocked`；只有显式重试/新 selection、新 authored
-edit 或 participant/surface/incarnation/viewport/constraint generation 变化才可再试。
-晚到的 matching confirmed focus 仍可直接确认，不要求重写 native focus。
-Mission Control/Exposé active 时不提交模式、selection、Deck frame write 或 raise/focus，
-overview 结束后从新 generation 的 250 ms 稳定点开始。
+列在稳定后只派生 `Stack` 或 `Deck`（当前纯 geometry 名称为 `DeckFill`）。stack 内容 `<= viewport` 时保持 `Stack`；只有所有 item 都能单独 fit 且 stack content height 严格 `> viewport` 时才进入 Deck。没有 `Deck-Oversized`：TooLarge item 在进入列/Stack/Deck 前直接浮动，不扩宽列承接，不创建横向滚动或裁切假 frame，也不以 screenshot、minimize、order-out、隐藏 parking 伪装。Deck item 请求 viewport height，受 native max 限制时取 max；width/height 各自小于可用区域时居中、等于时铺满。普通 Stack 采用从上到下 Flex，max 后剩余空间重分配，全组到 max 后空白留底部。
 
-写入权限必须与 target 派生分开。`IntentAuthority::Authored` 携带 owning edit/field；
-由该 edit 发起的 write 即使经过 AxisFit/constraint projection 也仍保持 `Authored`，
-readback/retry 继续携带同一 authority；最后一轮失败判定仍可按 ADR 0011 调用对应字段的
-alignment。`IntentAuthority::PresentationOnly` 只属于由 Deck 自动重排、selection、raise 或
-constraint refresh 发起的写入；这些写入的 readback/retry 继承 `PresentationOnly`，永远不得
-调用 width/height intent adoption、`align_column_width`、`align_stack_item_height`、
-`set_height_weight_for_alignment`、weight normalization 或 external adoption helper。
-真实 external resize/adopt 只能从稳定 observation ingress 建立新的 authored revision；
-Spool 自己的 write readback 不能伪造 external edit。Deck 不改变 `LayoutStrip`、stack
-membership、native tabs、Balanced/Custom 或原始 weights；重新排得下时恢复 `Stack`。
+Deck 只暴露离散 `DeckPrevious`/`DeckNext` 命令。command target 可以是当前焦点列，也可以是 pointer 命中的 Deck 列；原始 roll、hotzone、修饰键和“点击还是进入”属于配置绑定层，不是 Deck 内建规则。未绑定普通滚动不切 Deck、不抢焦点。全局默认 threshold + per-binding override 可配置且必须 finite `> 0`；达到阈值最多发一个命令，安全余量低于 threshold，一次大 delta 不跨多个 item。方向反转、移动列、切换 pointer target 或松开触发快捷键都清空累计，释放后的惯性不得继续触发。最终产品规则绝对 no wrap，首尾固定 `Clamp`；纯 planner 的 `Wrap` 仅用于非产品 API 测试，配置层不得暴露。pointer-target Deck 命令成功后该列置前并取得焦点；当前焦点列命令保留该列焦点。transaction active、Mission Control/Exposé、非 Deck、无 eligible 或边界都 no-op，不排队。
 
-横向 min width 超过当前列槽宽时先扩宽有效列并由 `StripOffset` 滚动；只有单个
-有效列宽超过整个 strip viewport 才是 Horizontal Oversized。max 始终是上限，
-不能为了填满而越过。首版 Deck 保留 inactive 窗口在 selection item 后面；`AXRaise`
-成功后仍需 native focus observation 才能确认 focused-active，失败则保留旧 selection、
-旧 active 与 confirmed focus，不按几何猜身份。透明窗口、Mission Control/Exposé、AX
-枚举、命中测试与 z-order 仍须真机验证。
+每列的稳定呈现状态与事务阶段正交：`Settled | Pending | Blocked` 描述最后呈现是否完整，`Selecting → Applying → AwaitingFrame → AwaitingFocus(optional) → Settled/Failed` 描述当前 generation 怎样执行。`Pending` 允许该 generation 的 bounded retry/readback 或 focus observation，但不启动新 target；只有 `Blocked` 统一冻结新的 frame、raise、focus 和 retry，并保留最后稳定的 native frames。每次 write 绑定 `PresentationGeneration`；viewport、constraint、participant、incarnation、selection 或 overview 变化会结束旧 generation，late readback/focus 不能完成新 generation。健康条件连续 250 ms 后才提交。
+
+frame 写完后，同一 generation 的**第一次** probe-indexed sample 只要所有相关 member 位置都匹配，就发布 quick stable；若有 focus handoff，此时允许一次 raise/focus，不能等待 1 s/最终 checkpoint。后续 1 s/最终 checkpoint 只在后台验证已发布 generation；失败不隐藏、不突然回滚、不自动重试，保留最后可用 frame 与 confirmed focus，并进入诊断 Blocked/Failed，等待用户操作或新 generation。focus submission 仍以 `FocusCoordinator` 的 confirmed observation 为成功证据：每次 generation 至多提交一次，250 ms/1 s/5 s focus probes 之后未确认才进入 `PresentationUnconfirmed`；late matching confirmation 仍可直接确认。当前 pure presentation first-match 已满足快速发布部分，probe-indexed runtime API 与 background final verification 仍是 planned。
+
+`ColumnSelection` 和每列 `Settled` 是列本地状态，可在没有全局 focus 时完成；`FocusedActive` 只由 confirmed native focus 决定。`IntentAuthority::Authored` 携带 owning edit/field，readback/retry 继续继承；`PresentationOnly` 只属于 Deck 自动重排、selection、raise 或 constraint refresh，永远不得调用 width/height intent adoption、`align_column_width`、`align_stack_item_height`、`set_height_weight_for_alignment`、weight normalization 或 external adoption helper。真实 external resize/adopt 只能从稳定 observation ingress 建立新的 authored revision；Spool 自己的 write readback 不能伪造 external edit。Deck 不改变 `LayoutStrip`、stack membership、native tabs、Balanced/Custom 或原始 weights。
+
+列宽只由当前获准 tiling 的 items 决定，没有隐藏旧 width intent：`lower = max(item merged min)`；所有 item 都有有限 max 时 `upper = max(item merged max)`，任一 `KnownUnbounded` 时 pre-cap upper 为 viewport；最后 `upper = min(upper, viewport width)`（100% cap），`actual = clamp(current_actual, lower, upper)`，full-width 命令设 `actual = upper`。例如 current 被压到 600 后，约束放宽也不能自动恢复旧 900；item max 小于列 actual 时保持 max 并在列内水平居中。`Unknown`/`Conflict`/`Unrepresentable` 不产生猜测宽度。旧 width merge → 扩宽有效列 → 用 `StripOffset` 查看 oversized item 的 fallback 已由 ADR 0024 §5 supersede，不再作为 TooLarge 的承接路径。
+
+透明窗口、Mission Control/Exposé、AX 枚举、命中测试与 z-order、多 Display Deck routing 仍须真机验证；本文不把上述设计写成已部署行为。
 
 浮动 `grid` 需要完整几何操作：能力未知时等待，明确受限时不执行 grid，保留当前 frame。固定窗口也不执行浮动切换时的装饰性缩放。
 
 **无边框标准窗口默认浮动**（2026-09-18）。通过 subrole 门槛后，没有系统 chrome（既无关闭也无最小化按钮）的窗口起始就不占列——它是覆盖层或悬浮面板，把它放进一列会产生那种 63 像素高的"歌词条被平铺"的结果。`floating` 的三态在这里起作用：**不写** = 无边框则浮动；`floating = false` = 用户明确要求平铺，能力允许时照做（手动 `tile` 请求走的是能力判断，不受这条偏好否决）；`floating = true` 自然是浮动。读取失败（chrome 未知）不触发这条偏好，仍由能力决定。
 
-上面那张准入图之后的第二套流程：
+平铺与浮动生命周期（准入图保持原有策略；本图只细化准入后的规则/能力/尺寸判定）：
 
 ```mermaid
 flowchart TD
@@ -242,15 +193,40 @@ flowchart TD
     P2 -->|"读不到"| DEF
     P2 -->|"movable 为假"| FN["Float NotMovable<br/>动不了"]
     P2 -->|"resizable 为假"| FZ["Float NotResizable<br/>缩放不了"]
-    P2 -->|"两者都为真"| TI["Tile 平铺<br/>进入 LayoutStrip 列 / 栈<br/>稳定后按 ADR 0023 派生 Stack / Deck"]
+    P2 -->|"两者都为真"| E0{"任一 member 局部 Conflict 或 Unrepresentable ?"}
+    E0 -->|"Conflict"| EC["Float ConstraintConflict<br/>sticky"]
+    E0 -->|"Unrepresentable"| EU["Blocked<br/>保留最后稳定布局"]
+    E0 -->|"否"| E1{"任一 member 已确认 min > viewport 吗 ?<br/>即使 sibling 同轴 Unknown"}
+    E1 -->|"是"| FT["Float TooLargeForViewport<br/>sticky；只标记已知超大轴<br/>不入列 / Stack / Deck"]
+    E1 -->|"否"| E2{"任一轴仍 Unknown 吗 ?"}
+    E2 -->|"是"| FP["Float PendingSize / ConstraintsUnknown<br/>临时浮动，等待可信证据"]
+    E2 -->|"否（Eligible）"| TI["Tile 平铺<br/>进入 LayoutStrip 列 / Stack<br/>稳定后只派生 Stack / Deck（合法内容溢出）"]
 
     FR --> AP["落位：插入或移除 Floating 组件，<br/>并在所属 LayoutStrip 中入列 / 出列"]
     FNS --> AP
     FN0 --> AP
     FN --> AP
     FZ --> AP
+    EC --> AP
+    EU --> AP
+    FT --> AP
+    FP --> AP
     TI --> AP
-    AP --> TRG[/"再次判定的时机：默认值事务、配置或规则变化、<br/>命令 SetFloating、取消浮动 / 可见性 / Space 变化（RetileWindow）"/]
+
+    AP --> TRG[/"再次判定：默认值事务、配置/规则变化、SetFloating、<br/>取消浮动、可见性、Space 变化或 explicit retile"/]
+    TRG --> L0{"本次判定与当前状态"}
+    L0 -->|"Unknown（原 Tiled）"| LK["保持 Tiled 与最后 confirmed state<br/>暂停依赖未知证据的新 effect"]
+    L0 -->|"TooLarge / Conflict（原 Tiled）"| FL["移除 Stack membership<br/>sticky Float；reflow 无 ghost slot<br/>焦点留在实际窗口"]
+    L0 -->|"Eligible（原 PendingSize）"| TI
+    L0 -->|"Eligible（原 TooLarge / Conflict 浮动）"| REC["FloatingFitRecovered<br/>可平铺但仍浮动"]
+    REC -->|"explicit retile 成功：新列"| TI
+    REC -->|"失败"| REC
+    LK --> TRG
+
+    style EU fill:#f8d7da,stroke:#842029
+    style FT fill:#fff3cd,stroke:#664d03
+    style EC fill:#fff3cd,stroke:#664d03
+    style FP fill:#e2e3e5,stroke:#41464b
 ```
 
 ## 控制目标身份（2026-09-15）

@@ -4,7 +4,7 @@
 
 ## 0. 结论与边界
 
-1. **先判 tiling 资格，再派生列。** 使用窗口所属 Display 的完整可用 viewport：任一 merged native min 超过任一轴即 TooLarge，整项浮动并排除出列/Stack/Deck；没有已知超大但另一轴 Unknown 时 pending，不能猜 unbounded。生命周期、sticky floating、explicit retile 和 `FloatingReason` 见 [ADR 0024](../adr/0024-tiling-eligibility-floating-and-deck-commands.md) 与 `src/tiling_core.rs:20-258`。
+1. **先判 tiling 资格，再派生列。** 使用窗口所属 Display 的完整可用 viewport：逐 member 检查任一 native min 超过对应轴即 TooLarge，整项浮动并排除出列/Stack/Deck；即使同轴 sibling 或另一轴 Unknown 也不能吞掉已知超大。没有已知超大但任一轴 Unknown 时才 pending，不能猜 unbounded。生命周期、sticky floating、explicit retile 和 `FloatingReason` 见 [ADR 0024](../adr/0024-tiling-eligibility-floating-and-deck-commands.md) 与 `src/tiling_core.rs:20-258`；pre-merge short-circuit 仍是 planned。
 2. **保留现有 authored layout 路径。** `LayoutStrip` 仍拥有每个 Native Space 的列、StackItem、宽度/高度 intent；Deck 只读它，不修改宽度、高度策略、权重、成员关系或 Native Space 成员关系。ADR 0023/0024 明确 Deck/raise/focus 是 `PresentationOnly`，且不能进入 alignment/adoption（`docs/adr/0023-axis-fit-and-stack-deck-presentation.md:205-247`, `:481-488`）。
 3. **新增每 Space 的 presentation 所有者。** 每个持有 `LayoutStrip` 的实体同时持有 `DeckPresentationSet`；其中按 `ColumnId` 保存一个 `ColumnPresentation` 及其证据 witness。状态天然绑定 `WorkspaceId`/Native Space 和该 strip 的父 Display，不放进全局单例，也不跨 Display/Space 共享。witness 必须包含全局 `StripOffset` 的 `(origin, revision)`；`StripOffset` 必须移进独立私有实现模块，字段不能暴露给 `layout.rs`/`window_geometry.rs` 等 sibling module，不得实现 `Copy`/`Clone`，也不得提供可整体替换组件的公开 conversion/setter；只能由模块内的 spawn constructor 初始化，并由原地原子 `set_origin` 一起更新 origin/revision。所有 `Commands::{insert,try_insert,remove,take,replace}`、world/toolkit clone/reparent 路径都必须排除该组件，需要复制时只能复制只读 `StripOffsetWitness`。首版选择“offset revision 改变 → 整条 strip 的所有列 generation 失效并重新投影”，不做未经验证的纯平移 fast path。
 4. **先纯计算、后 native effect。** 第一阶段只生成只读 `DeckSnapshot`、更新诊断和 Bar 标记；不写 `DesiredWindowFrame`、`PresentedWindowFrame`、`StripOffset`、`FocusCoordinator`，不调用 raise/focus/set-frame。只有 `DeckRuntimeMode::Enabled` 且 effect gate 为 Ready 时才创建 target transaction。
@@ -235,7 +235,7 @@ offset 批处理顺序必须固定且可重放：一个 strip reducer 先按 col
 
 对每个 Display/Space：
 
-1. 先用 `Display::checked_viewport` 的完整 usable viewport 做 item 资格判定，不能使用当前列宽/高或 `stack_content_height` 代替。每个 item 先合并全部 native member/tab 的每轴 evidence；merged min 超过对应 viewport 轴即 TooLarge，直接建立 `FloatingTooLarge` 并排除出列/Stack/Deck。
+1. 先用 `Display::checked_viewport` 的完整 usable viewport 做 item 资格判定，不能使用当前列宽/高或 `stack_content_height` 代替。每个 item 先逐 native member/tab、逐轴检查已 checked 的 `min > viewport`；任一 member 命中即 TooLarge，直接建立 `FloatingTooLarge` 并排除出列/Stack/Deck，即使同轴 sibling Unknown。这个 short-circuit 必须先于会返回 Unknown 的跨成员 merge；当前代码尚未实现，见 §4.2。
 2. 新窗口没有可信 size 时只处于 `PendingSize`/临时浮动；Unknown 与 KnownUnbounded 严格区分。已知一轴 TooLarge 时即使另一轴 Unknown 仍可定 TooLarge；无已知超大但任一轴 Unknown 时不猜 unbounded。`min > max` 是 Conflict，不是 TooLarge。
 3. 对每个列，只收集当前 `TilingEligible` 的 items。宽区间使用 `lower=max(item min)`，有限 max 全存在时 `upper=max(item max)`，任一 `KnownUnbounded` 时把 pre-cap upper 设为 viewport width，最后 `upper=min(upper, viewport_width)`；`actual=clamp(current_actual, lower, upper)`。没有隐藏旧 width intent，宽度受限到 600 后约束放宽也不自动恢复 900。Unknown/Conflict/Unrepresentable 不产生猜测宽度。
 4. 构造 `ColumnGeometryInput` 时，`ColumnViewport.strip_width` 是完整可用 viewport width，`slot_width`/height 是该列当前可用范围；items 保持 Stack 顺序；active item 是本列 remembered selection。然后调用唯一 `derive_column_geometry`（`src/deck.rs:162-226`）。
@@ -256,8 +256,8 @@ offset 批处理顺序必须固定且可重放：一个 strip reducer 先按 col
 3. 目标进入 `ColumnPresentation::begin_target`；若列只有 selection 变化，仍建立 `PresentationOnly` 新 generation。250 ms quiet 后产生 `ReadyToApply`，`issue_frame_writes` 生成每个 member 的 `FrameWrite`（`src/presentation.rs:1696-1748`）。
 4. Deck 专用 executor 只消费 `FrameWrite`，不消费 layout renderer 的普通 target。每个 write 附一个 `DeckWriteTicket`，校验 strip、column、item、`NativeMemberKey`、incarnation、当前 NativeSpace、同一快照取得的 `StripOffsetWitness`、`DisplayViewportWitness.revision/input`、`is_presenting()`、当前 availability、没有 reassign/fullscreen/visibility 冲突。当前 viewport 不是 `Known` 或 revision 不同，ticket 直接 stale；不得重新调用 fallback `Display::viewport` 补帧。
 5. 写 frame 成功后，只报告 `FrameWriteResult::Applied`；AX 暂时错误报告新的 `Uncertain`；只有 definitive AX refusal 报告 `Refused`。`WindowApi::set_frame` 的返回值不是 stable success evidence；后续 250 ms/1 s/5 s readback 仍必须执行（ADR 0023 `:425-433`, `:437-458`）。具体稳定语义见 §6.3。
-6. 所有 member 的同一 generation 的**最终 checkpoint matching sample** 都满足 target 后才能发布 `StablePresentation`。若任一 member identity 不再匹配，或 ticket 的 `StripOffsetWitness`/viewport revision 已过期，旧 ticket/readback 只能是 observation，不能完成新 generation（`src/presentation.rs:1976-2064`, `:2333-2402`）。
-7. 当 `stable` 已发布且 `request_focus=true`，才产生 `FocusSubmission`；`DeckEffectExecutor` 先签发绑定 generation/member 的 `DeckRaisePermit`，再以 private typed ingress 发 `FocusWindow { raise: Deck(permit), ... }`。ordinary `focus_entity` 不能携带该 authority，也不能被 Deck executor 用来绕过 gate；只有 `FocusCoordinator` 的 confirmed focus 精确匹配 item/surface/incarnation 时，pure transaction 才进入 Settled（`src/ecs/focus.rs:684-734`, `:899-989`, `:1044-1189`）。
+6. 同一 generation 下，**第一次**所有相关 member 都匹配 target 的 probe-indexed sample 即可发布 quick `StablePresentation` 并允许一次 focus/raise；1 s/最终 checkpoint 不是快速发布和 focus 的前置条件，而是在后台继续验证已发布 generation。最终 checkpoint 失败不隐藏、不突然回滚、不自动重试，保留最后可用 frame 与 confirmed focus。若任一 member identity 不再匹配，或 ticket 的 `StripOffsetWitness`/viewport revision 已过期，旧 ticket/readback 只能是 observation，不能完成新 generation（`src/presentation.rs:1976-2064`, `:2333-2402`）。现有 pure first-match 代码已满足快速发布部分；probe-indexed runtime API 与 final background verification 仍是 planned。
+7. 当 quick `stable` 已发布且 `request_focus=true`，才产生一次 `FocusSubmission`；`DeckEffectExecutor` 先签发绑定 generation/member 的 `DeckRaisePermit`，再以 private typed ingress 发 `FocusWindow { raise: Deck(permit), ... }`。ordinary `focus_entity` 不能携带该 authority，也不能被 Deck executor 用来绕过 gate；只有 `FocusCoordinator` 的 confirmed focus 精确匹配 item/surface/incarnation 时，pure transaction 才进入 Settled（`src/ecs/focus.rs:684-734`, `:899-989`, `:1044-1189`）。
 8. 没有 focus handoff 时 frame 稳定即可 Settled；保持全局 focus 不变。显式 handoff failure 保持最后 stable native frame 和 `FocusCoordinator` 的 confirmed focus，不写猜测 frame、不调用 adoption/alignment。
 
 ### 3.4 与普通 frame pipeline 的互斥和显式退出
@@ -305,8 +305,9 @@ NativeSizeEvidence {
    - 该轴 max 是平台 unbounded sentinel → `KnownUnbounded`；
    - 否则 `bounded_from_points(min,max)`；非 finite/越界 → `Unusable`，最终映射 Unknown，不当作 unbounded。
 4. 用该 member 自己的 padding 调用 `convert_native_axis_observation`；负 padding 或 checked overflow → `Unrepresentable`。
-5. 同一 StackItem 的所有 constraint members 调 `merge_axis_evidence`：任一 Unknown/Unusable => Unknown；所有 unbounded => KnownUnbounded；有 bounded 则 `min=max(mins,1)`, `max=min(maxes)`；不饱和。
-6. 资格合格后，把各 item 的 merged width evidence 交给 `resolve_column_width`；不要把 Unknown 合并成 unbounded，也不要从 observed frame 反推列宽。item height evidence 留在 `DeckItemInput.vertical_evidence`。
+5. **Planned short-circuit：** 在调用会因任一 Unknown 直接返回 Unknown 的跨成员 merge 之前，逐 member、逐轴检查已 checked 的 `min > Display viewport`。任一 member 已确认超大时直接保留该已知 TooLarge 轴，即使同轴 sibling Unknown；局部 Conflict/Unrepresentable 先判定，局部超大后再 merge 剩余证据。当前 `merge_axis_evidence` 还没有这项 API，不能把现状当成满足最终规则。
+6. 对其余证据调 `merge_axis_evidence`：任一 Unknown/Unusable => Unknown；所有 unbounded => KnownUnbounded；有 bounded 则 `min=max(mins,1)`, `max=min(maxes)`；不饱和。
+7. 资格合格后，把各 item 的 merged width evidence 交给 `resolve_column_width`；不要把 Unknown 合并成 unbounded，也不要从 observed frame 反推列宽。item height evidence 留在 `DeckItemInput.vertical_evidence`。
 
 注意现有 `sync_stack_height_constraints` 的 `saturating_add` 和 `None` 语义（`src/ecs/layout.rs:431-489`; `src/ecs/height_intent.rs:149-162`）只能继续服务当前 Stack/authored path，不能被 Deck 约束采纳器复用。
 
@@ -315,7 +316,7 @@ NativeSizeEvidence {
 | 输入事实 | 映射 |
 | --- | --- |
 | 新窗口没有可信 size；或没有已知超大但至少一轴 Unknown | `PendingSize`/临时浮动 + `FloatingReason::ConstraintsUnknown`；不创建 tiled membership、不产生 frame |
-| 任一 merged member 的 min > Display viewport 对应轴，另一轴可 Unknown | `FloatingTooLarge { horizontal, vertical }`；已知超大轴即可证明，直接浮动并排除出列/Stack/Deck |
+| 任一 member 的 checked min > Display viewport 对应轴，即使同轴 sibling Unknown 或另一轴 Unknown | 最终规则为 `FloatingTooLarge { horizontal, vertical }`；已知超大轴即可证明，直接浮动并排除出列/Stack/Deck。当前 merge 会先把 known+Unknown 合成 Unknown，因此必须由 Slice A 的 pre-merge short-circuit 实现；现状仍是代码缺口 |
 | 已 Tiled 后证据暂时 Unknown | 保持 Tiled 与最后 confirmed state；暂停依赖未知证据的新 effect，不自动踢出 |
 | 已 Tiled 后确认 TooLarge/Conflict | 移除 Stack membership、转浮动并 reflow；原焦点窗口继续持有焦点，fallback 不抢 |
 | TooLarge 后恢复 Eligible | `FloatingFitRecovered`；“可平铺但仍浮动”，只有 explicit retile 才尝试，成功默认作为新列 |
@@ -345,11 +346,11 @@ NativeSizeEvidence {
 
 `scroll_strip` 仍是同一 frame 内唯一读取 `InputEvent::Scroll/Swipe/TouchpadDown` 的系统（`src/ecs/scroll.rs:305-341`, `:472-623`）。不要新增第二个 `MessageReader`。把输入适配拆成两层：
 
-1. **配置/绑定层**把原始 roll、hotzone 或其他用户输入映射到离散 `DeckPrevious`/`DeckNext` 命令。修饰键+滚动只是 suggested default binding，不是 Deck 内建规则；未配置绑定时普通滚动不切换 Deck、不抢焦点。全局默认 threshold 与 per-binding override（override 替换该 binding 的默认值）都必须是 finite 且 `> 0`，现有 `VerticalInputConfig::new` 只提供单 binding 的校验基础（`src/deck_input.rs:65-118`）。
+1. **配置/绑定层**把原始 roll、hotzone 或其他用户输入映射到离散 `DeckPrevious`/`DeckNext` 命令。修饰键+滚动只是 suggested default binding，不是 Deck 内建规则；未配置绑定时普通滚动不切换 Deck、不抢焦点。全局默认 threshold 与 per-binding override（override 替换该 binding 的默认值）都必须是 finite 且 `> 0`，现有 `VerticalInputConfig::new` 只提供单 binding 的校验基础（`src/deck_input.rs:65-118`）。产品 runtime 固定 no-wrap/`Clamp`；`Wrap` 仅是纯 planner API 的非产品测试能力，配置层不得暴露。
 2. **Deck command 层**按目标列（当前焦点列或 pointer 命中列）执行命令。只有 `Deck` presentation 的 eligible items 参与；Stack mode 继续既有 `scroll_column_under_cursor` 和 `ColumnState.scroll_offset_y`。
 3. 连续滚动累计达到 threshold 时最多发出一个命令，并保留低于安全余量的 remainder；一次大 delta 不得跨过多个 item。方向反转、移动列、切换 pointer target 或松开快捷键都清空累计；释放后的惯性不得继续触发。
 4. normalizer 生命周期绑定 `(display, strip, ColumnId, committed mode, binding)`：进入/离开 Deck、列重建、display reconnect、ActiveDisplay 改变、overview 开始或 transaction Blocked 时清空。不能用全局 accumulator 串列。
-5. 当前列 transaction 不是 Selecting/Settled 时命令被丢弃，不排队；Mission Control、非 Deck、无 eligible、首尾 clamp 同样 no-op。`DeckRuntimeMode::Off` 不安装 command branch；`Diagnostic` 只记录计划，不产生 native effect。
+5. 当前列 transaction 不是 Selecting/Settled 时命令被丢弃，不排队；Mission Control、非 Deck、无 eligible、首尾固定 clamp 同样 no-op。产品路径不得传 `Wrap`；`DeckRuntimeMode::Off` 不安装 command branch，`Diagnostic` 只记录计划，不产生 native effect。
 
 **验收必须覆盖**：未绑定垂直 roll 无 Deck selection/focus；自定义全局/per-binding threshold；finite>0 校验；一阈值最多一命令；方向反转/移动列/快捷键 release 清空；惯性不续命令；pointer-target 成功后置前并取得焦点；transaction active/overview/边界 no-op 不排队；Stack offset 前后不变；非 active Display 零 Deck effect。
 
@@ -359,7 +360,7 @@ NativeSizeEvidence {
 
 - Top → `DeckPrevious`，Bottom → `DeckNext`；
 - Left/Right 继续原 `left_neighbour/right_neighbour` 列导航；
-- 每个 click 最多一个命令；首尾 clamp，不 wrap；transaction active/overview/非 Deck 时 no-op，不排队；
+- 每个 click 最多一个命令；产品固定首尾 clamp/no wrap；transaction active/overview/非 Deck 时 no-op，不排队；
 - 不把 pointer entry 当 click：当前输入只有 `HotzoneClick`（`src/events.rs:273-274`, `src/platform/input.rs:332-345`），首版不承诺 “enter 自动重复”。
 
 ### 5.3 command target 与焦点
@@ -522,10 +523,10 @@ WindowApi::focus_without_raise(...)       // does not raise; keeps existing beha
 
 **目的：** 证明完整 viewport 资格、sticky floating、列宽/Stack Flex/Deck geometry 和 diagnostics 能在真实 ECS snapshot 上稳定派生，但不改变现有布局或 native 行为。
 
-**范围：** `src/ecs/deck_runtime.rs`、`src/ecs/strip_offset.rs`（proposed）、`src/ecs.rs`、`src/presentation.rs`、`src/inspection/spool.rs`、`src/bar/{model,state,runtime}.rs`、相关 tests。纯规则直接复用 `src/tiling_core.rs:20-358`、`src/axis_fit.rs:177-263`、`src/deck.rs:162-410`。
+**范围：** `src/ecs/deck_runtime.rs`、`src/ecs/strip_offset.rs`（proposed）、`src/ecs.rs`、`src/presentation.rs`、`src/inspection/spool.rs`、`src/bar/{model,state,runtime}.rs`、相关 tests。纯规则直接复用 `src/tiling_core.rs:20-358`、`src/axis_fit.rs:177-263`、`src/deck.rs:162-410`；另需新增 per-member confirmed-overflow short-circuit，位于 `merge_axis_evidence` 会产生 Unknown 之前。
 
 **验收：**
-- [ ] 每个 item 先合并全部 native member；任一 merged min > Display viewport 轴即 TooLarge，即使另一轴 Unknown；无已知超大但任一轴 Unknown 只 pending；`min>max` 为 Conflict；Unknown 与 KnownUnbounded 严格区分。
+- [ ] 每个 item 在跨成员 merge 前逐 member 检查；同轴 known-too-large + sibling Unknown → TooLarge；另一轴 Unknown 不改变已知 TooLarge；若无任何已知超大才因 Unknown pending；`min>max` 为 Conflict；Unknown 与 KnownUnbounded 严格区分。当前 merge 尚未满足 known+Unknown 案例，short-circuit 是本 slice 的 planned 代码任务。
 - [ ] 新窗口无 trusted size 不进入 Stack；Eligible 自动 Tiled；TooLarge/Conflict sticky floating；Tiled 后临时 Unknown 仍 Tiled；确认 TooLarge/Conflict 后移除 Stack membership、无 ghost slot，其他窗口正常 reflow。
 - [ ] 焦点窗口被迫浮动后焦点仍在该窗口；selection fallback 不抢 focus。恢复 Eligible 只进入 `FloatingFitRecovered`，explicit retile 成功默认新列，失败保留原因与实际窗口。
 - [ ] 只从 eligible items 计算列宽；lower=max mins；upper=max finite max 或 viewport（任一 KnownUnbounded）后 cap viewport；actual=clamp(current)，旧 900 不因 600 约束放宽而恢复；full width=upper；Unknown/Conflict/Unrepresentable 不产生猜测 target。
@@ -598,7 +599,7 @@ WindowApi::focus_without_raise(...)       // does not raise; keeps existing beha
 
 | 冲突点 | 当前事实 | 决策 |
 | --- | --- | --- |
-| tiling eligibility | 现有纯 `classify_tiling_eligibility`/`observe_tiling_state` 未被 ECS runtime 调用（`src/tiling_core.rs:154-258`; `src/main.rs:44`） | 先做 eligibility/floating adapter；TooLarge item 不进入列/Stack/Deck |
+| tiling eligibility | 现有纯 `classify_tiling_eligibility`/`observe_tiling_state` 未被 ECS runtime 调用（`src/tiling_core.rs:154-258`; `src/main.rs:44`）；现有 merge 遇 sibling Unknown 会丢失同轴 known-overflow | 先做 pre-merge per-member overflow short-circuit 与 eligibility/floating adapter；TooLarge item 不进入列/Stack/Deck |
 | column width | 纯 `resolve_column_width` 已按 current clamp 与 full_width=upper（`src/tiling_core.rs:261-336`） | runtime 只喂 eligible items；删除隐藏旧 width intent，full-width 不无条件 100% |
 | Deck mode | 纯 geometry 只有 Stack/DeckFill；TooLarge 输入是 invalid input（`src/deck.rs:26-33`, `:228-273`） | 保留 Stack/DeckFill；删除 Deck-Oversized，不恢复旧 top-left 规则 |
 | ADR 0022 column scroll | `scroll_strip` 写 Stack offset（`src/ecs/scroll.rs:343-457`, `:512-623`） | Stack 路径保留；Deck command 不写 offset；未绑定滚动不切 Deck |
@@ -606,14 +607,14 @@ WindowApi::focus_without_raise(...)       // does not raise; keeps existing beha
 | ordinary/direct raise | 多条裸 raise 入口与无 permit native API | 所有 ordinary 入口共享 ownership filter；Deck 只接受 executor permit；无 permit 编译失败 |
 | Display viewport | `Display::viewport` 可静默 fallback `safe_area()` | Deck 只消费 checked viewport；Unknown/Unrepresentable 不产生 frame |
 | hotzone/focus | Top/Bottom 是 vertical neighbour + explicit focus | Deck 改为同一 previous/next command；pointer target 成功后置前/焦点，Stack 原路径保留 |
-| quick stable | 纯 presentation first matching 后立即 publish（`src/presentation.rs:2017-2048`, `:2333-2401`） | 保留 quick focus 体验；新增 probe-indexed API 与后台 1 s/final checkpoint，不被 5 s 阻塞 |
+| quick stable | 纯 presentation first matching 后立即 publish（`src/presentation.rs:2017-2048`, `:2333-2401`），已满足快速发布部分 | 保留 first-match quick focus；新增 probe-indexed API 与后台 1 s/final checkpoint；final 失败不隐藏/回滚/自动重试 |
 | authored authority | 普通 commit 可 alignment；Deck 必须 presentation-only | Deck readback/retry/final failure 不 adoption/alignment、不改 membership/weights/height/width intent |
 
 ## 10. 风险、真机门槛与首版不承诺事项
 
 | 风险 | 设计边界 | 证据要求 |
 | --- | --- | --- |
-| strict viewport TooLarge | merged min > 整块 Display viewport 直接浮动；不扩列/不造滚动/不裁切 | 需要 multi-member/native tab 真机 |
+| strict viewport TooLarge | 任一 member 的 checked min > 整块 Display viewport 直接浮动；sibling Unknown 不掩盖；不扩列/不造滚动/不裁切 | short-circuit 尚未实现；需要 multi-member/native tab 真机 |
 | sticky floating / retile | TooLarge 后变大屏不自动回 tiling；FitRecovered 保持浮动，显式 retile 默认新列 | 需要换 Display/Space/viewport 和显式命令真机 |
 | column width / Flex | current actual 唯一目标；full_width=upper；max 后 Slack；不做整组垂直居中 | 需要不同 app native max/min 真机 |
 | Deck display | 每项 viewport/max，width/height 独立居中；透明窗口可能露出其他表面 | 不能承诺只显示一个视觉面；AX/z-order 仍需真机 |
@@ -642,8 +643,8 @@ WindowApi::focus_without_raise(...)       // does not raise; keeps existing beha
 - TooLarge/Conflict/Unknown 的浮动原因和 sticky 生命周期已确定。
 - current actual width 是唯一目标；full-width=upper，max-width 居中；Unknown/Conflict 不猜宽度。
 - Stack 使用从上到下 Flex，Deck 只接合法 content overflow，且 width/height 独立居中、没有 Deck-Oversized。
-- Deck 只暴露 previous/next；raw input 由配置绑定；threshold 可配置，pointer-target 成功后置前/焦点。
-- quick frame confirmation 后立即 focus；final checkpoint 失败保留最后可用画面/focus，不隐藏/回滚/retry。
+- Deck 只暴露 previous/next；raw input 由配置绑定；threshold 可配置，产品固定 no-wrap/`Clamp`，pointer-target 成功后置前/焦点。
+- quick frame confirmation（同 generation 第一次所有相关 member 匹配）后立即允许一次 focus/raise；final checkpoint 在后台继续验证，失败保留最后可用画面/focus，不隐藏/回滚/retry。
 - 首版 Deck 只处理 ActiveDisplay 的 visible active Space。
 
 ### 11.3 仍需未来产品/发布决定（不阻塞本文规则）
