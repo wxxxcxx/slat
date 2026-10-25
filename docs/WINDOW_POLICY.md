@@ -1,6 +1,6 @@
 # 窗口准入与平铺规则
 
-决策日期：2026-09-06。更新日期：2026-10-24。本次重构的行为契约，不代表已部署或完成真实桌面验收。
+决策日期：2026-09-06。更新日期：2026-10-25。本次重构的行为契约，不代表已部署或完成真实桌面验收。
 
 ## 路线
 
@@ -119,9 +119,12 @@ outer-frame min/max，并每 2 秒批量刷新一次。声明约束不改写 aut
 - 列的 `WidthIntent` 仍保持原值；native floor 抬高有效列宽，ceiling 收窄有效列宽；
 - stack item 的 height intent/weight 仍保持原值；native floor 抬高有效高度，ceiling
   压低有效高度；
-- 无约束包、读取失败或约束变化不会覆盖用户意图；读取失败保留上一次可用观察；
-- 同一 stack item 的多个成员合并约束时，floor 取最大值、ceiling 取最小值；无法同时
-  满足时投影 blocked，不提交旧目标。
+- 无约束包、读取失败或约束变化不会覆盖用户意图；同一有效 native surface 上的读取失败
+  保留上一次可用观察，从没有可信观察时保持 `Unknown`；
+- `KnownUnbounded` 是 native 的明确声明，不等同于读取失败、缺失记录或 `Unknown`；
+- 同一 stack item 的多个成员按当前 surface/incarnation 合并约束，floor 取最大值、
+  ceiling 取最小值；未知成员不能被当作无界，合并后 `min > max` 时投影 blocked，不提交
+  旧目标。native surface/incarnation 或 Space handover 改变后，旧约束立即失效并等待新值。
 
 **列是纵向可滚动内容面**（[ADR 0022](adr/0022-columns-are-vertically-scrollable-content-surfaces.md)）。
 stack 的有效高度之和是 column content height，可以大于或小于 viewport。`Balanced`
@@ -146,6 +149,77 @@ focus/reveal action，不直接修改布局状态或 native identity。屏幕左
 
 写后读回继续负责验证目标是否真正实现。声明约束不能替代回读，也不能把一次失败反推成永久限制。
 
+**统一轴适配与 Deck presentation 回退**（[ADR 0023](adr/0023-axis-fit-and-stack-deck-presentation.md)，设计；尚未实现或真机验收）。
+宽高共用同一个纯 `AxisFit`：`native min > available` 才是 `Oversized`，
+`native max < available` 是 `Slack`，`min > max` 是 `Conflict`；写后读回失败属于
+realization failure，不能反标 `Oversized`。宽度使用包含左右 padding 的列槽宽，
+高度使用 column/Deck viewport 高度。padding 从 native 到 slot 只换算一次；请求、
+available、合并约束和 effective 都先按中点远离零舍入到 `i64` 点，再以 checked
+arithmetic 比较和提交。只有原生观察缺失、malformed 或不可用才是 `Unknown`；
+negative padding、非法尺寸、溢出或最终 frame 转换失败是 `Unrepresentable` 并进入
+`PresentationBlocked`，绝不使用 `saturating_add` 静默钳边界。`KnownUnbounded` 是独立
+variant，不是 `i64::MAX`。同一 stack item 的多个 native tab/window 按轴合并；任一
+成员观察不可用使该轴未知，冲突不会被降级为 unknown 或 oversized。
+
+`ColumnPresentationSummary { has_oversized_horizontal, has_oversized_vertical }`
+记录列级事实；`ColumnSelection { item, reason }` 与
+`ActivePresentation { item, complete | incomplete }` 只记录每列自己的 remembered
+selection 和该 item 自身是否完整。列里一个 inactive item oversized 会让 summary 的
+vertical 为真，但不会把 selection item 标成 incomplete；active 是否超界只看它自己的
+effective frame。全局 `FocusedActive` 是 confirmed native focus 的独立投影：非焦点列
+可以不抢 focus 地完成本地 selection 与 `Settled`，全局 focus 只决定哪个列是
+focused-active、是否需要 reveal/raise/follow，绝不是所有列发布 active 的前置条件。
+列在稳定后派生 `Stack`、`Deck-Fill` 或 `Deck-Oversized`。stack 内容排得下时保持
+`Stack`；内容因有效高度超出 viewport 且每个 item 都能单独放下时使用 `Deck-Fill`；
+任一 item 的 merged native min height 超过 viewport 时使用 `Deck-Oversized`，其 frame
+锚定顶部并明确显示不完整，不伪造 sliver 或 parking。
+
+Deck 的滚轮和上下热区只切换 eligible stack item：向下/下热区是下一个，向上/上热区
+是上一个；一个 notch 或一个 scroll-step 最多切换一项，首尾不 wrap，按住不自动重复。
+navigation 跳过 unavailable、minimized、hidden、fullscreen、floating 和没有 presenting
+surface 的 ordered-out item；native tab 是 item 内部的控制目标，不是新的候选。inactive
+Deck item 仍可切换。Deck 输入只写本地 selection，并显式携带是否请求 focus handoff；
+背景列的普通滚轮不抢全局 focus。Deck 输入不写 `Column Scroll Offset`、layout、weights
+或 native tab。
+
+每列的稳定呈现状态与事务阶段正交：`Settled | Pending | Blocked` 描述最后呈现是否
+完整，`Selecting → Applying → AwaitingFrame → AwaitingFocus(optional) →
+Settled/Failed` 描述当前 generation 怎样执行。`Pending` 不是禁止一切写入：在
+`AwaitingFrame` 中它允许该 generation 的 bounded retry/readback，在 `AwaitingFocus`
+中允许 focus observation；但 `Pending` 不启动新 target。只有 `Blocked` 统一冻结新的
+frame、raise、focus 和 retry，并保留最后稳定的 native frames。每次 write 绑定
+`PresentationGeneration` 与该 window 的 attempt；viewport、constraint、participant、
+incarnation、selection 或 overview 变化会结束旧 generation，late readback/focus 不能
+完成新 generation。健康条件连续 250 ms 后才提交。
+
+未知原生证据进入 `Pending`；已知 Conflict、unsupported 或 `Unrepresentable`、明确拒绝
+及 bounded confirmation 耗尽进入 `Blocked`。frame 使用最多 3 个 native attempt，
+readback offsets 为 250 ms、1 s、5 s。focus 每次 generation 只提交 1 次，readback
+offsets 同为 250 ms、1 s、5 s；没有 timer-driven 的第二次 AXRaise。5 s 后未确认成为
+`PresentationUnconfirmed` 并进入 `Blocked`；只有显式重试/新 selection、新 authored
+edit 或 participant/surface/incarnation/viewport/constraint generation 变化才可再试。
+晚到的 matching confirmed focus 仍可直接确认，不要求重写 native focus。
+Mission Control/Exposé active 时不提交模式、selection、Deck frame write 或 raise/focus，
+overview 结束后从新 generation 的 250 ms 稳定点开始。
+
+写入权限必须与 target 派生分开。`IntentAuthority::Authored` 携带 owning edit/field；
+由该 edit 发起的 write 即使经过 AxisFit/constraint projection 也仍保持 `Authored`，
+readback/retry 继续携带同一 authority；最后一轮失败判定仍可按 ADR 0011 调用对应字段的
+alignment。`IntentAuthority::PresentationOnly` 只属于由 Deck 自动重排、selection、raise 或
+constraint refresh 发起的写入；这些写入的 readback/retry 继承 `PresentationOnly`，永远不得
+调用 width/height intent adoption、`align_column_width`、`align_stack_item_height`、
+`set_height_weight_for_alignment`、weight normalization 或 external adoption helper。
+真实 external resize/adopt 只能从稳定 observation ingress 建立新的 authored revision；
+Spool 自己的 write readback 不能伪造 external edit。Deck 不改变 `LayoutStrip`、stack
+membership、native tabs、Balanced/Custom 或原始 weights；重新排得下时恢复 `Stack`。
+
+横向 min width 超过当前列槽宽时先扩宽有效列并由 `StripOffset` 滚动；只有单个
+有效列宽超过整个 strip viewport 才是 Horizontal Oversized。max 始终是上限，
+不能为了填满而越过。首版 Deck 保留 inactive 窗口在 selection item 后面；`AXRaise`
+成功后仍需 native focus observation 才能确认 focused-active，失败则保留旧 selection、
+旧 active 与 confirmed focus，不按几何猜身份。透明窗口、Mission Control/Exposé、AX
+枚举、命中测试与 z-order 仍须真机验证。
+
 浮动 `grid` 需要完整几何操作：能力未知时等待，明确受限时不执行 grid，保留当前 frame。固定窗口也不执行浮动切换时的装饰性缩放。
 
 **无边框标准窗口默认浮动**（2026-09-18）。通过 subrole 门槛后，没有系统 chrome（既无关闭也无最小化按钮）的窗口起始就不占列——它是覆盖层或悬浮面板，把它放进一列会产生那种 63 像素高的"歌词条被平铺"的结果。`floating` 的三态在这里起作用：**不写** = 无边框则浮动；`floating = false` = 用户明确要求平铺，能力允许时照做（手动 `tile` 请求走的是能力判断，不受这条偏好否决）；`floating = true` 自然是浮动。读取失败（chrome 未知）不触发这条偏好，仍由能力决定。
@@ -168,7 +242,7 @@ flowchart TD
     P2 -->|"读不到"| DEF
     P2 -->|"movable 为假"| FN["Float NotMovable<br/>动不了"]
     P2 -->|"resizable 为假"| FZ["Float NotResizable<br/>缩放不了"]
-    P2 -->|"两者都为真"| TI["Tile 平铺<br/>进入 LayoutStrip 列 / 栈"]
+    P2 -->|"两者都为真"| TI["Tile 平铺<br/>进入 LayoutStrip 列 / 栈<br/>稳定后按 ADR 0023 派生 Stack / Deck"]
 
     FR --> AP["落位：插入或移除 Floating 组件，<br/>并在所属 LayoutStrip 中入列 / 出列"]
     FNS --> AP
