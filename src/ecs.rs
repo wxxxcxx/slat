@@ -234,7 +234,8 @@ pub fn register_systems(app: &mut bevy::app::App) {
     app.add_systems(
         Update,
         (
-            deck_runtime::diagnose_active_deck_runtime,
+            deck_runtime::sync_deck_runtime_mode,
+            deck_runtime::diagnose_active_deck_runtime.after(deck_runtime::sync_deck_runtime_mode),
             deck_runtime::maintain_deck_owned.after(deck_runtime::diagnose_active_deck_runtime),
             deck_runtime::request_deck_focus
                 .after(deck_runtime::maintain_deck_owned)

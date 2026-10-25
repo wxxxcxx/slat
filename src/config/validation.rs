@@ -63,3 +63,24 @@ fn finite_fields(path: &str, fields: &[(&str, Option<f64>)]) -> Result<(), Strin
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::DeckRuntimeModeOption;
+
+    #[test]
+    fn every_deck_runtime_mode_is_valid_configuration() {
+        for deck_runtime in [
+            DeckRuntimeModeOption::Off,
+            DeckRuntimeModeOption::Diagnostic,
+            DeckRuntimeModeOption::Enabled,
+        ] {
+            let options = MainOptions {
+                deck_runtime,
+                ..MainOptions::default()
+            };
+            assert!(options.validate().is_ok());
+        }
+    }
+}
