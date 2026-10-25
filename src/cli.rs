@@ -200,6 +200,26 @@ pub(crate) fn command() -> Command {
         .subcommand(control(Command::new("quit")))
         .subcommand(control(Command::new("dump-state")))
         .subcommand(crate::logs::LogArgs::augment_args(Command::new("logs")));
+    let deck = Command::new("deck")
+        .about("Move the remembered selection within a visible Deck column")
+        .subcommand(control(
+            Command::new("next")
+                .about("Select the next item in a Deck column")
+                .arg(
+                    option("target")
+                        .value_parser(["focused", "pointer"])
+                        .default_value("focused"),
+                ),
+        ))
+        .subcommand(control(
+            Command::new("previous")
+                .about("Select the previous item in a Deck column")
+                .arg(
+                    option("target")
+                        .value_parser(["focused", "pointer"])
+                        .default_value("focused"),
+                ),
+        ));
     let root = Command::new("spool")
         .version(crate::VERSION_STRING)
         .about(clap::crate_description!())
@@ -221,7 +241,8 @@ pub(crate) fn command() -> Command {
                 .subcommand(Command::new("uninstall")),
         )
         .subcommand(Command::new("bar").subcommand(control(Command::new("toggle-collapse"))))
-        .subcommand(Command::new("mouse").subcommand(control(Command::new("next-display"))));
+        .subcommand(Command::new("mouse").subcommand(control(Command::new("next-display"))))
+        .subcommand(deck);
     #[cfg(feature = "lua")]
     let root = root.subcommand(
         Command::new("script").subcommand(crate::ScriptCmd::augment_args(Command::new("run"))),
@@ -463,6 +484,45 @@ mod tests {
             )
         );
         assert!(parse_from(["spool", "action", "window", "focus", "42"]).is_err());
+    }
+
+    #[test]
+    fn deck_steps_parse_through_the_cli_and_shared_action_grammar() {
+        use spool_shared_types::commands::{Action, DeckCommandTarget, FocusStep};
+
+        for (args, direction, target) in [
+            (
+                vec!["spool", "deck", "next"],
+                FocusStep::Next,
+                DeckCommandTarget::Focused,
+            ),
+            (
+                vec!["spool", "deck", "previous", "--target", "focused"],
+                FocusStep::Previous,
+                DeckCommandTarget::Focused,
+            ),
+            (
+                vec!["spool", "deck", "next", "--target", "pointer"],
+                FocusStep::Next,
+                DeckCommandTarget::Pointer,
+            ),
+            (
+                vec!["spool", "deck", "previous", "--target=pointer"],
+                FocusStep::Previous,
+                DeckCommandTarget::Pointer,
+            ),
+        ] {
+            let Invocation::Action { action, .. } = parse_from(args).unwrap() else {
+                panic!("deck action")
+            };
+            assert_eq!(action, Action::DeckStep { direction, target });
+        }
+
+        assert!(matches!(
+            parse_from(["spool", "deck"]),
+            Ok(Invocation::Help(_))
+        ));
+        assert!(parse_from(["spool", "deck", "next", "--target", "unknown"]).is_err());
     }
 
     #[test]

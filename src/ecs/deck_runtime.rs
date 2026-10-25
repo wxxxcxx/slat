@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 
-use bevy::ecs::change_detection::{DetectChanges as _, DetectChangesMut};
+use bevy::ecs::change_detection::DetectChangesMut;
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::query::{Has, With, Without};
 use bevy::ecs::resource::Resource;
@@ -1148,6 +1148,7 @@ fn publish_failure(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::change_detection::DetectChanges;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::math::{IRect, IVec2};
     use bevy::prelude::World;

@@ -181,10 +181,12 @@ impl DesktopLayout {
         self.frames.len()
     }
 
+    #[cfg(test)]
     pub(crate) fn deck_columns(&self) -> &[DeckColumnSelection] {
         &self.deck_columns
     }
 
+    #[cfg(test)]
     pub(crate) fn deck_column(&self, column: ColumnId) -> Option<&DeckColumnSelection> {
         self.deck_columns
             .iter()
