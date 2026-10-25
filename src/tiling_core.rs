@@ -15,7 +15,10 @@
     reason = "the pure tiling-core slice is tested before runtime integration"
 )]
 
-use crate::axis_fit::MergedAxisEvidence;
+use crate::axis_fit::{
+    MergedAxisEvidence, NativeAxisConversion, NativeAxisEvidence, NativeAxisObservation,
+    convert_native_axis_observation, merge_axis_evidence,
+};
 
 /// The whole usable screen viewport in integer slot coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +154,20 @@ enum AxisFact {
     Unrepresentable,
 }
 
+struct NativeAxisFacts {
+    state: NativeAxisState,
+    evidence: Vec<NativeAxisEvidence>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NativeAxisState {
+    Usable,
+    TooLarge,
+    Unknown,
+    Conflict,
+    Unrepresentable,
+}
+
 /// Classifies one merged item against the whole usable screen viewport.
 ///
 /// A known oversized axis wins over pending evidence on the other axis. Known
@@ -187,6 +204,67 @@ pub fn classify_tiling_eligibility(
     }
     if matches!(horizontal, AxisFact::Unknown) || matches!(vertical, AxisFact::Unknown) {
         return TilingEligibility::PendingUnknown;
+    }
+
+    TilingEligibility::Eligible
+}
+
+/// Classifies an item directly from every native member observation.
+///
+/// Each axis converts each member once with its own padding, then preserves
+/// member-local conflicts and confirmed overflow while merging only usable
+/// evidence. The result priority is unrepresentable, constraint conflict,
+/// confirmed too-large, pending unknown, then the merged usable evidence.
+#[must_use]
+pub fn classify_native_item_eligibility(
+    viewport: TilingViewport,
+    horizontal_observations: &[NativeAxisObservation],
+    horizontal_padding: i64,
+    vertical_observations: &[NativeAxisObservation],
+    vertical_padding: i64,
+) -> TilingEligibility {
+    if viewport.width <= 0 || viewport.height <= 0 {
+        return TilingEligibility::Unrepresentable;
+    }
+
+    let horizontal =
+        classify_native_axis(horizontal_observations, horizontal_padding, viewport.width);
+    let vertical = classify_native_axis(vertical_observations, vertical_padding, viewport.height);
+
+    if matches!(horizontal.state, NativeAxisState::Unrepresentable)
+        || matches!(vertical.state, NativeAxisState::Unrepresentable)
+    {
+        return TilingEligibility::Unrepresentable;
+    }
+    if matches!(horizontal.state, NativeAxisState::Conflict)
+        || matches!(vertical.state, NativeAxisState::Conflict)
+    {
+        return TilingEligibility::ConstraintConflict;
+    }
+
+    let axes = TooLargeAxes {
+        horizontal: matches!(horizontal.state, NativeAxisState::TooLarge),
+        vertical: matches!(vertical.state, NativeAxisState::TooLarge),
+    };
+    if axes.horizontal || axes.vertical {
+        return TilingEligibility::TooLarge(axes);
+    }
+    if matches!(horizontal.state, NativeAxisState::Unknown)
+        || matches!(vertical.state, NativeAxisState::Unknown)
+    {
+        return TilingEligibility::PendingUnknown;
+    }
+
+    let horizontal = merge_axis_evidence(&horizontal.evidence);
+    let vertical = merge_axis_evidence(&vertical.evidence);
+    if matches!(
+        horizontal,
+        MergedAxisEvidence::Known { min, max } if min > max
+    ) || matches!(
+        vertical,
+        MergedAxisEvidence::Known { min, max } if min > max
+    ) {
+        return TilingEligibility::ConstraintConflict;
     }
 
     TilingEligibility::Eligible
@@ -378,12 +456,71 @@ fn classify_axis(evidence: MergedAxisEvidence, viewport_extent: i64) -> AxisFact
     }
 }
 
+fn classify_native_axis(
+    observations: &[NativeAxisObservation],
+    padding: i64,
+    viewport_extent: i64,
+) -> NativeAxisFacts {
+    let mut facts = NativeAxisFacts {
+        state: NativeAxisState::Usable,
+        evidence: Vec::new(),
+    };
+    if padding < 0 || padding.checked_mul(2).is_none() {
+        facts.state = NativeAxisState::Unrepresentable;
+        return facts;
+    }
+    if observations.is_empty() {
+        facts.state = NativeAxisState::Unknown;
+        return facts;
+    }
+
+    for observation in observations {
+        match convert_native_axis_observation(*observation, padding) {
+            NativeAxisConversion::Unrepresentable => {
+                facts.state = NativeAxisState::Unrepresentable;
+            }
+            NativeAxisConversion::Evidence(NativeAxisEvidence::Unknown) => {
+                if matches!(facts.state, NativeAxisState::Usable) {
+                    facts.state = NativeAxisState::Unknown;
+                }
+            }
+            NativeAxisConversion::Evidence(NativeAxisEvidence::KnownUnbounded) => {
+                if matches!(facts.state, NativeAxisState::Usable) {
+                    facts.evidence.push(NativeAxisEvidence::KnownUnbounded);
+                }
+            }
+            NativeAxisConversion::Evidence(NativeAxisEvidence::Known { min, max }) => {
+                if min > max {
+                    if !matches!(facts.state, NativeAxisState::Unrepresentable) {
+                        facts.state = NativeAxisState::Conflict;
+                    }
+                } else if min > viewport_extent {
+                    if matches!(
+                        facts.state,
+                        NativeAxisState::Usable | NativeAxisState::Unknown
+                    ) {
+                        facts.state = NativeAxisState::TooLarge;
+                    }
+                } else if matches!(facts.state, NativeAxisState::Usable) {
+                    facts.evidence.push(NativeAxisEvidence::Known { min, max });
+                }
+            }
+        }
+    }
+
+    facts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn known(min: i64, max: i64) -> MergedAxisEvidence {
         MergedAxisEvidence::Known { min, max }
+    }
+
+    fn native_known(min: i64, max: i64) -> NativeAxisObservation {
+        NativeAxisObservation::Known { min, max }
     }
 
     fn evidence(
@@ -513,6 +650,251 @@ mod tests {
             TilingEligibility::Eligible,
             "known unbounded evidence is explicitly usable"
         );
+    }
+
+    #[test]
+    fn native_vertical_overflow_wins_over_unknown_horizontal_members() {
+        assert_eq!(
+            classify_native_item_eligibility(
+                viewport_700_by_500(),
+                &[NativeAxisObservation::Unknown],
+                0,
+                &[native_known(600, 700)],
+                0,
+            ),
+            too_large(false, true),
+            "a confirmed vertical overflow must not wait for horizontal evidence"
+        );
+    }
+
+    #[test]
+    fn native_confirmed_overflow_survives_unknown_member_on_same_axis() {
+        assert_eq!(
+            classify_native_item_eligibility(
+                viewport_700_by_500(),
+                &[native_known(800, 900), NativeAxisObservation::Unusable],
+                0,
+                &[native_known(100, 200)],
+                0,
+            ),
+            too_large(true, false),
+            "one confirmed oversized member must not be masked by an unusable sibling"
+        );
+    }
+
+    #[test]
+    fn native_confirmed_overflow_survives_usable_member_on_same_axis() {
+        assert_eq!(
+            classify_native_item_eligibility(
+                viewport_700_by_500(),
+                &[native_known(800, 900), native_known(600, 650)],
+                0,
+                &[native_known(100, 200)],
+                0,
+            ),
+            too_large(true, false),
+            "a usable member must not erase another member's confirmed overflow"
+        );
+    }
+
+    #[test]
+    fn native_constraint_conflict_precedes_confirmed_overflow() {
+        assert_eq!(
+            classify_native_item_eligibility(
+                viewport_700_by_500(),
+                &[native_known(800, 900), native_known(600, 500)],
+                0,
+                &[native_known(100, 200)],
+                0,
+            ),
+            TilingEligibility::ConstraintConflict,
+            "an inverted interval has priority over another member's overflow"
+        );
+    }
+
+    #[test]
+    fn native_padding_is_included_in_overflow_and_only_to_the_axis() {
+        assert_eq!(
+            classify_native_item_eligibility(
+                viewport_700_by_500(),
+                &[native_known(690, 690)],
+                10,
+                &[native_known(100, 200)],
+                0,
+            ),
+            too_large(true, false),
+            "padded width 710 must exceed the horizontal viewport"
+        );
+        assert_eq!(
+            classify_native_item_eligibility(
+                viewport_700_by_500(),
+                &[native_known(690, 690)],
+                0,
+                &[native_known(100, 200)],
+                0,
+            ),
+            TilingEligibility::Eligible,
+            "the unpadded width remains eligible"
+        );
+    }
+
+    #[test]
+    fn native_padding_is_added_exactly_once_and_equality_is_eligible() {
+        assert_eq!(
+            classify_native_item_eligibility(
+                viewport_700_by_500(),
+                &[native_known(680, 680)],
+                10,
+                &[native_known(100, 200)],
+                0,
+            ),
+            TilingEligibility::Eligible,
+            "padding once makes the width exactly equal to the viewport"
+        );
+        assert_eq!(
+            classify_native_item_eligibility(
+                viewport_700_by_500(),
+                &[native_known(681, 681)],
+                10,
+                &[native_known(100, 200)],
+                0,
+            ),
+            too_large(true, false),
+            "padding is not added twice; one point over is still oversized"
+        );
+    }
+
+    #[test]
+    fn native_both_oversized_axes_are_reported_together() {
+        assert_eq!(
+            classify_native_item_eligibility(
+                viewport_700_by_500(),
+                &[native_known(701, 800)],
+                0,
+                &[native_known(501, 600)],
+                0,
+            ),
+            too_large(true, true),
+            "both confirmed oversized axes belong in the result"
+        );
+    }
+
+    #[test]
+    fn native_unknown_without_confirmed_overflow_is_pending() {
+        assert_eq!(
+            classify_native_item_eligibility(
+                viewport_700_by_500(),
+                &[native_known(100, 200)],
+                0,
+                &[NativeAxisObservation::Unknown],
+                0,
+            ),
+            TilingEligibility::PendingUnknown,
+            "unknown evidence is pending when no member confirms overflow"
+        );
+    }
+
+    #[test]
+    fn native_unbounded_evidence_is_usable_but_does_not_mask_unknown() {
+        assert_eq!(
+            classify_native_item_eligibility(
+                viewport_700_by_500(),
+                &[
+                    NativeAxisObservation::KnownUnbounded,
+                    NativeAxisObservation::Unknown,
+                ],
+                0,
+                &[NativeAxisObservation::KnownUnbounded],
+                0,
+            ),
+            TilingEligibility::PendingUnknown,
+            "explicit unbounded evidence does not make an unknown sibling usable"
+        );
+        assert_eq!(
+            classify_native_item_eligibility(
+                viewport_700_by_500(),
+                &[NativeAxisObservation::KnownUnbounded],
+                10,
+                &[NativeAxisObservation::KnownUnbounded],
+                10,
+            ),
+            TilingEligibility::Eligible,
+            "unbounded members require no numeric padding calculation"
+        );
+    }
+
+    #[test]
+    fn native_usable_members_use_existing_intersection_and_report_merge_conflict() {
+        let horizontal = [
+            NativeAxisEvidence::Known { min: 100, max: 600 },
+            NativeAxisEvidence::Known { min: 200, max: 500 },
+        ];
+        assert_eq!(
+            merge_axis_evidence(&horizontal),
+            MergedAxisEvidence::Known { min: 200, max: 500 },
+            "the existing merge uses the maximum floor and minimum ceiling"
+        );
+        assert_eq!(
+            classify_native_item_eligibility(
+                viewport_700_by_500(),
+                &[native_known(100, 600), native_known(200, 500)],
+                0,
+                &[native_known(100, 300), native_known(200, 400)],
+                0,
+            ),
+            TilingEligibility::Eligible,
+            "individually usable members with a non-empty intersection are eligible"
+        );
+        assert_eq!(
+            classify_native_item_eligibility(
+                viewport_700_by_500(),
+                &[native_known(100, 300), native_known(400, 500)],
+                0,
+                &[native_known(100, 300)],
+                0,
+            ),
+            TilingEligibility::ConstraintConflict,
+            "an empty intersection between usable members is a constraint conflict"
+        );
+    }
+
+    #[test]
+    fn native_empty_member_lists_are_pending_unknown() {
+        assert_eq!(
+            classify_native_item_eligibility(viewport_700_by_500(), &[], 0, &[], 0),
+            TilingEligibility::PendingUnknown,
+            "an empty member list has no usable evidence and is not unbounded"
+        );
+    }
+
+    #[test]
+    fn native_unrepresentable_inputs_precede_constraint_conflict() {
+        for (horizontal, horizontal_padding, vertical, vertical_padding) in [
+            (
+                vec![native_known(600, 500)],
+                -1,
+                vec![native_known(100, 200)],
+                0,
+            ),
+            (
+                vec![native_known(600, 500)],
+                0,
+                vec![native_known(i64::MAX, i64::MAX)],
+                1,
+            ),
+        ] {
+            assert_eq!(
+                classify_native_item_eligibility(
+                    viewport_700_by_500(),
+                    &horizontal,
+                    horizontal_padding,
+                    &vertical,
+                    vertical_padding,
+                ),
+                TilingEligibility::Unrepresentable,
+                "unrepresentable conversion must outrank an inverted interval"
+            );
+        }
     }
 
     #[test]
