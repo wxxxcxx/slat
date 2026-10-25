@@ -513,13 +513,10 @@ impl Projection<'_, '_> {
             });
         };
 
-        let related = if let Some(snapshot_strip) = snapshot.strip {
-            snapshot_strip == strip_entity
-        } else {
-            active
-                && snapshot
-                    .display
-                    .is_none_or(|snapshot_display| snapshot_display == display)
+        let related = match (snapshot.strip, snapshot.display) {
+            (Some(snapshot_strip), _) => snapshot_strip == strip_entity,
+            (None, Some(snapshot_display)) => snapshot_display == display,
+            (None, None) => active,
         };
         if !related {
             return Value::Null;
@@ -817,12 +814,20 @@ pub(crate) fn collect(In(request): In<ReadRequest>, state: Projection) -> Report
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::query::Has;
     use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::Entity;
     use spool_shared_types::inspection::{ReadRequest, Resource, Source};
 
     use crate::config::{Config, DeckRuntimeModeOption, MainOptions};
-    use crate::ecs::deck_runtime::{DeckRuntimeDiagnostics, DeckRuntimeMode};
+    use crate::ecs::deck_runtime::{
+        DeckRuntimeDiagnostics, DeckRuntimeMode, DeckRuntimeSnapshot, DeckRuntimeStatus,
+        diagnose_active_deck_runtime,
+    };
     use crate::ecs::layout::LayoutStrip;
+    use crate::ecs::native_space::VisibleNativeSpaceMarker;
+    use crate::ecs::{ActiveDisplayMarker, ActiveWorkspaceMarker, DockPosition};
+    use crate::manager::Display;
     use crate::tests::{
         EXT_DISPLAY_HEIGHT, EXT_DISPLAY_ID, EXT_DISPLAY_WIDTH, EXT_WORKSPACE_ID, TEST_DISPLAY_ID,
         TEST_WORKSPACE_ID, TestHarness,
@@ -851,6 +856,81 @@ mod tests {
             .run_system_once_with(super::collect, presentation_request(space_id))
             .unwrap();
         report.data["presentation"].clone()
+    }
+
+    fn inspection_state(
+        harness: &mut TestHarness,
+    ) -> (Option<DeckRuntimeSnapshot>, Vec<String>, Vec<String>) {
+        let world = harness.world();
+        let snapshot = world.resource::<DeckRuntimeDiagnostics>().snapshot.clone();
+        let strips = {
+            let mut query = world.query::<(
+                Entity,
+                &LayoutStrip,
+                &bevy::ecs::hierarchy::ChildOf,
+                Option<&crate::ecs::native_space::NativeSpace>,
+                Has<VisibleNativeSpaceMarker>,
+                Has<ActiveWorkspaceMarker>,
+            )>();
+            query
+                .iter(world)
+                .map(|(entity, strip, parent, native, visible, active)| {
+                    format!("{entity:?}|{strip:?}|{parent:?}|{native:?}|{visible}|{active}")
+                })
+                .collect::<Vec<_>>()
+        };
+        let displays = {
+            let mut query = world.query::<(
+                Entity,
+                &Display,
+                Option<&DockPosition>,
+                Has<ActiveDisplayMarker>,
+            )>();
+            query
+                .iter(world)
+                .map(|(entity, display, dock, active)| {
+                    format!("{entity:?}|{display:?}|{dock:?}|{active}")
+                })
+                .collect::<Vec<_>>()
+        };
+        (snapshot, strips, displays)
+    }
+
+    fn display_entity(harness: &mut TestHarness, display_id: u32) -> Entity {
+        let world = harness.world();
+        let mut query = world.query::<(Entity, &Display)>();
+        query
+            .iter(world)
+            .find_map(|(entity, display)| (display.id() == display_id).then_some(entity))
+            .expect("fixture display")
+    }
+
+    fn strips_on_display(harness: &mut TestHarness, display: Entity) -> Vec<(Entity, u64)> {
+        let world = harness.world();
+        let mut query = world.query::<(Entity, &LayoutStrip, &bevy::ecs::hierarchy::ChildOf)>();
+        query
+            .iter(world)
+            .filter_map(|(entity, strip, parent)| {
+                (parent.parent() == display).then_some((entity, strip.id()))
+            })
+            .collect()
+    }
+
+    fn remove_active_workspace_markers(harness: &mut TestHarness) {
+        let strips = {
+            let world = harness.world();
+            let mut query = world.query::<(Entity, Has<ActiveWorkspaceMarker>)>();
+            query
+                .iter(world)
+                .filter_map(|(entity, active)| active.then_some(entity))
+                .collect::<Vec<_>>()
+        };
+        for strip in strips {
+            harness
+                .world()
+                .entity_mut(strip)
+                .remove::<ActiveWorkspaceMarker>();
+        }
     }
 
     #[test]
@@ -995,6 +1075,221 @@ mod tests {
             unrelated.is_null(),
             "a layout row outside the active snapshot strip must not borrow its diagnostics"
         );
+    }
+
+    #[test]
+    fn deck_presentation_projects_display_level_failure_to_all_strips_on_display() {
+        for mode in [
+            DeckRuntimeModeOption::Diagnostic,
+            DeckRuntimeModeOption::Enabled,
+        ] {
+            let mut harness = TestHarness::new()
+                .with_windows(1)
+                .with_display(
+                    TEST_DISPLAY_ID,
+                    bevy::math::IRect::new(
+                        0,
+                        0,
+                        crate::tests::TEST_DISPLAY_WIDTH,
+                        crate::tests::TEST_DISPLAY_HEIGHT,
+                    ),
+                    vec![TEST_WORKSPACE_ID, TEST_WORKSPACE_ID + 1],
+                )
+                .with_display(
+                    EXT_DISPLAY_ID,
+                    bevy::math::IRect::new(
+                        EXT_DISPLAY_WIDTH,
+                        0,
+                        EXT_DISPLAY_WIDTH * 2,
+                        EXT_DISPLAY_HEIGHT,
+                    ),
+                    vec![EXT_WORKSPACE_ID],
+                )
+                .with_config(deck_config(mode));
+            harness.pump_frames(20);
+
+            let display = display_entity(&mut harness, TEST_DISPLAY_ID);
+            let other_display = display_entity(&mut harness, EXT_DISPLAY_ID);
+            let mut same_display_strips = strips_on_display(&mut harness, display);
+            same_display_strips.sort_by_key(|(_, space_id)| *space_id);
+            let other_display_strips = strips_on_display(&mut harness, other_display);
+            assert_eq!(same_display_strips.len(), 2);
+            assert_eq!(other_display_strips.len(), 1);
+
+            remove_active_workspace_markers(&mut harness);
+            harness
+                .world()
+                .run_system_once(diagnose_active_deck_runtime)
+                .expect("failure diagnostics must publish");
+            let snapshot = harness
+                .world()
+                .resource::<DeckRuntimeDiagnostics>()
+                .snapshot
+                .clone()
+                .expect("failure snapshot");
+            assert_eq!(snapshot.status, DeckRuntimeStatus::ActiveWorkspaceMissing);
+            assert_eq!(snapshot.display, Some(display));
+            assert_eq!(snapshot.strip, None);
+
+            let expected_mode = match mode {
+                DeckRuntimeModeOption::Diagnostic => "diagnostic",
+                DeckRuntimeModeOption::Enabled => "enabled",
+                DeckRuntimeModeOption::Off => unreachable!(),
+            };
+            let before = inspection_state(&mut harness);
+            for (_, space_id) in &same_display_strips {
+                let presentation = projection_presentation(&mut harness, *space_id);
+                assert_eq!(presentation["mode"], expected_mode);
+                assert_eq!(presentation["status"], "active_workspace_missing");
+                assert_eq!(presentation["display_id"], TEST_DISPLAY_ID);
+                assert!(presentation["strip_id"].is_null());
+                assert_eq!(presentation["columns"], serde_json::json!([]));
+            }
+            let other_presentation =
+                projection_presentation(&mut harness, other_display_strips[0].1);
+            assert!(other_presentation.is_null());
+            assert_eq!(
+                inspection_state(&mut harness),
+                before,
+                "projection must preserve the failure snapshot, strips, and displays"
+            );
+        }
+    }
+
+    #[test]
+    fn deck_presentation_without_snapshot_is_unobserved_only_for_the_active_strip() {
+        let mut harness = TestHarness::new()
+            .with_windows(1)
+            .with_display(
+                TEST_DISPLAY_ID,
+                bevy::math::IRect::new(
+                    0,
+                    0,
+                    crate::tests::TEST_DISPLAY_WIDTH,
+                    crate::tests::TEST_DISPLAY_HEIGHT,
+                ),
+                vec![TEST_WORKSPACE_ID, TEST_WORKSPACE_ID + 1],
+            )
+            .with_config(deck_config(DeckRuntimeModeOption::Diagnostic));
+        harness.pump_frames(20);
+
+        let display = display_entity(&mut harness, TEST_DISPLAY_ID);
+        let mut spaces = strips_on_display(&mut harness, display);
+        spaces.sort_by_key(|(_, space_id)| *space_id);
+        assert_eq!(spaces.len(), 2);
+        let active_space_id = {
+            let world = harness.world();
+            let mut query = world.query::<(Entity, &LayoutStrip, Has<ActiveWorkspaceMarker>)>();
+            query
+                .iter(world)
+                .find_map(|(_, strip, active)| active.then_some(strip.id()))
+                .expect("fixture active strip")
+        };
+        let inactive_space_id = spaces
+            .iter()
+            .find_map(|(_, space_id)| (*space_id != active_space_id).then_some(*space_id))
+            .expect("fixture inactive strip");
+        harness
+            .world()
+            .resource_mut::<DeckRuntimeDiagnostics>()
+            .snapshot = None;
+
+        let before = inspection_state(&mut harness);
+        let active = projection_presentation(&mut harness, active_space_id);
+        assert_eq!(active["mode"], "diagnostic");
+        assert_eq!(active["status"], "unobserved");
+        assert_eq!(active["display_id"], TEST_DISPLAY_ID);
+        assert_eq!(active["strip_id"], active_space_id);
+        assert_eq!(active["columns"], serde_json::json!([]));
+        let inactive = projection_presentation(&mut harness, inactive_space_id);
+        assert!(inactive.is_null());
+        assert_eq!(
+            inspection_state(&mut harness),
+            before,
+            "an unobserved projection must preserve the empty snapshot and retained entities"
+        );
+    }
+
+    #[test]
+    fn deck_presentation_handles_empty_columns_items_and_members_without_panicking() {
+        let mut harness = TestHarness::new()
+            .with_windows(1)
+            .with_config(deck_config(DeckRuntimeModeOption::Diagnostic));
+        harness.pump_frames(20);
+        let baseline = harness
+            .world()
+            .resource::<DeckRuntimeDiagnostics>()
+            .snapshot
+            .clone()
+            .expect("diagnostic snapshot");
+        assert!(!baseline.columns.is_empty());
+        let space_id = {
+            let world = harness.world();
+            let mut query = world.query::<(Entity, &LayoutStrip, Has<ActiveWorkspaceMarker>)>();
+            query
+                .iter(world)
+                .find_map(|(_, strip, active)| active.then_some(strip.id()))
+                .expect("fixture active strip")
+        };
+
+        let mut empty_columns = baseline.clone();
+        empty_columns.columns.clear();
+        harness
+            .world()
+            .resource_mut::<DeckRuntimeDiagnostics>()
+            .snapshot = Some(empty_columns);
+        let before = inspection_state(&mut harness);
+        let presentation = projection_presentation(&mut harness, space_id);
+        assert_eq!(presentation["columns"], serde_json::json!([]));
+        assert_eq!(inspection_state(&mut harness), before);
+
+        let mut empty_items = baseline.clone();
+        for column in &mut empty_items.columns {
+            column.items.clear();
+        }
+        let column_count = empty_items.columns.len();
+        harness
+            .world()
+            .resource_mut::<DeckRuntimeDiagnostics>()
+            .snapshot = Some(empty_items);
+        let before = inspection_state(&mut harness);
+        let presentation = projection_presentation(&mut harness, space_id);
+        let columns = presentation["columns"].as_array().expect("columns array");
+        assert_eq!(columns.len(), column_count);
+        assert!(
+            columns
+                .iter()
+                .all(|column| column["items"] == serde_json::json!([]))
+        );
+        assert_eq!(inspection_state(&mut harness), before);
+
+        let mut empty_members = baseline;
+        let (column_index, item_index) = empty_members
+            .columns
+            .iter()
+            .enumerate()
+            .find_map(|(column_index, column)| {
+                column
+                    .items
+                    .iter()
+                    .position(|item| !item.members.is_empty())
+                    .map(|item_index| (column_index, item_index))
+            })
+            .expect("fixture diagnostic item members");
+        empty_members.columns[column_index].items[item_index]
+            .members
+            .clear();
+        harness
+            .world()
+            .resource_mut::<DeckRuntimeDiagnostics>()
+            .snapshot = Some(empty_members);
+        let before = inspection_state(&mut harness);
+        let presentation = projection_presentation(&mut harness, space_id);
+        assert_eq!(
+            presentation["columns"][column_index]["items"][item_index]["members"],
+            serde_json::json!([])
+        );
+        assert_eq!(inspection_state(&mut harness), before);
     }
 
     #[test]
