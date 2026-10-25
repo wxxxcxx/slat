@@ -427,6 +427,13 @@ impl Config {
         self.options().stack_balance_on_enter.unwrap_or(true)
     }
 
+    /// Returns the global Deck scroll threshold, defaulting to one unit when
+    /// no override is configured. Loaded configuration is validated as finite
+    /// and positive before publication.
+    pub fn deck_scroll_threshold(&self) -> f64 {
+        self.options().deck_scroll_threshold.unwrap_or(1.0)
+    }
+
     pub fn floating_window_move_step(&self) -> i32 {
         self.options()
             .floating_window_move_step
@@ -619,6 +626,10 @@ pub struct MainOptions {
     /// Whether a stack starts in equal-height mode when an item enters it.
     /// Default: true. A manual height edit switches that column to custom mode.
     pub stack_balance_on_enter: Option<bool>,
+
+    /// Default raw scroll delta needed to advance one Deck item. Commands may
+    /// override this per invocation. Default: 1.0.
+    pub deck_scroll_threshold: Option<f64>,
 }
 
 impl Default for MainOptions {
@@ -651,6 +662,7 @@ impl Default for MainOptions {
             space_switch_animation: None,
             automatic_reconcile: None,
             stack_balance_on_enter: None,
+            deck_scroll_threshold: None,
         }
     }
 }
@@ -1679,6 +1691,7 @@ fn grid_rejects_invalid_fields_and_non_finite_ratios() {
 fn test_config_defaults() {
     let config = Config::default();
     assert_eq!(config.menubar_height(), None);
+    assert_eq!(config.deck_scroll_threshold(), 1.0);
 }
 
 #[test]
@@ -1933,6 +1946,7 @@ mod lua_setup_tests {
             "options = { swipe_deceleration = NUMBER }",
             "options = { animation_speed = NUMBER }",
             "options = { sliver_height = NUMBER }",
+            "options = { deck_scroll_threshold = NUMBER }",
             "options = { preset_column_widths = { 0.5, NUMBER, 2.0 } }",
             "windows = { example = { width = NUMBER } }",
         ] {
@@ -1944,6 +1958,28 @@ mod lua_setup_tests {
                     "non-finite configuration was accepted: {source}"
                 );
             }
+        }
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)]
+    fn deck_scroll_threshold_must_be_finite_and_positive() {
+        let config = config_from_source("return { options = { deck_scroll_threshold = 0.75 } }");
+        assert_eq!(config.deck_scroll_threshold(), 0.75);
+
+        let lua = Lua::new();
+        for source in [
+            "return { options = { deck_scroll_threshold = 0 } }",
+            "return { options = { deck_scroll_threshold = -1 } }",
+            "return { options = { deck_scroll_threshold = 0/0 } }",
+            "return { options = { deck_scroll_threshold = math.huge } }",
+        ] {
+            let value = lua.load(source).eval().expect("valid Lua");
+            let error = config_from_lua(&lua, value).expect_err("invalid threshold");
+            assert!(
+                error.to_string().contains("options.deck_scroll_threshold"),
+                "error must name the invalid setting: {error}"
+            );
         }
     }
 

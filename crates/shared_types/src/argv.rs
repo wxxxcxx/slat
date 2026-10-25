@@ -96,7 +96,7 @@ fn options<'a>(
             if options.insert(arg, "").is_some() {
                 return Err(ParseError::new(format!("duplicate {arg}")));
             }
-        } else if arg.starts_with('-') {
+        } else if arg.starts_with('-') && arg.parse::<f64>().is_err() {
             return Err(ParseError::new(format!("unsupported option {arg}")));
         } else {
             positional.push(arg);
@@ -117,18 +117,51 @@ fn move_focus(options: &Options<'_>) -> Result<MoveFocus> {
 }
 
 fn parse_deck_action(tokens: &[&str]) -> Result<Action> {
-    let (args, opts) = options(tokens, &["--target"], &[])?;
-    let direction = match args.as_slice() {
-        ["next"] => FocusStep::Next,
-        ["previous"] => FocusStep::Previous,
-        _ => return Err(ParseError::invalid(tokens)),
-    };
+    let (args, opts) = options(tokens, &["--target", "--threshold"], &[])?;
     let target = opts
         .get("--target")
         .map_or(Ok(DeckCommandTarget::Focused), |value| {
             DeckCommandTarget::parse(value)
         })?;
-    Ok(Action::DeckStep { direction, target })
+    match args.as_slice() {
+        ["next"] if !opts.contains_key("--threshold") => Ok(Action::DeckStep {
+            direction: FocusStep::Next,
+            target,
+        }),
+        ["previous"] if !opts.contains_key("--threshold") => Ok(Action::DeckStep {
+            direction: FocusStep::Previous,
+            target,
+        }),
+        ["scroll", delta] => {
+            let delta = delta
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| {
+                    ParseError::new(format!("scroll delta must be finite: '{delta}'"))
+                })?;
+            let threshold = opts
+                .get("--threshold")
+                .map(|value| {
+                    value
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|threshold| threshold.is_finite() && *threshold > 0.0)
+                        .ok_or_else(|| {
+                            ParseError::new(format!(
+                                "scroll threshold must be finite and greater than zero: '{value}'"
+                            ))
+                        })
+                })
+                .transpose()?;
+            Ok(Action::DeckScroll {
+                delta,
+                target,
+                threshold,
+            })
+        }
+        _ => Err(ParseError::invalid(tokens)),
+    }
 }
 
 fn parse_window_action(tokens: &[&str]) -> Result<Action> {
@@ -467,6 +500,20 @@ impl Action {
                 }
                 tokens
             }
+            Self::DeckScroll {
+                delta,
+                target,
+                threshold,
+            } => {
+                let mut tokens = vec!["deck".into(), "scroll".into(), delta.to_string()];
+                if *target != DeckCommandTarget::Focused {
+                    tokens.extend(["--target".into(), target.token().into()]);
+                }
+                if let Some(threshold) = threshold {
+                    tokens.extend(["--threshold".into(), threshold.to_string()]);
+                }
+                tokens
+            }
         })
     }
 }
@@ -786,6 +833,91 @@ mod tests {
         assert!(parse_action(&["deck", "next", "--target", "unknown"]).is_err());
         assert!(parse_action(&["deck", "sideways"]).is_err());
         assert!(parse_action(&["deck", "next", "extra"]).is_err());
+    }
+
+    #[test]
+    fn deck_scroll_actions_parse_and_round_trip_with_defaults_and_overrides() {
+        for (tokens, canonical, action) in [
+            (
+                vec!["deck", "scroll", "0.6"],
+                vec!["deck", "scroll", "0.6"],
+                Action::DeckScroll {
+                    delta: 0.6,
+                    target: DeckCommandTarget::Focused,
+                    threshold: None,
+                },
+            ),
+            (
+                vec!["deck", "scroll", "-1.25", "--target", "pointer"],
+                vec!["deck", "scroll", "-1.25", "--target", "pointer"],
+                Action::DeckScroll {
+                    delta: -1.25,
+                    target: DeckCommandTarget::Pointer,
+                    threshold: None,
+                },
+            ),
+            (
+                vec![
+                    "deck",
+                    "scroll",
+                    "2",
+                    "--target",
+                    "focused",
+                    "--threshold",
+                    "0.75",
+                ],
+                vec!["deck", "scroll", "2", "--threshold", "0.75"],
+                Action::DeckScroll {
+                    delta: 2.0,
+                    target: DeckCommandTarget::Focused,
+                    threshold: Some(0.75),
+                },
+            ),
+            (
+                vec![
+                    "deck",
+                    "scroll",
+                    "0",
+                    "--threshold",
+                    "2.5",
+                    "--target",
+                    "pointer",
+                ],
+                vec![
+                    "deck",
+                    "scroll",
+                    "0",
+                    "--target",
+                    "pointer",
+                    "--threshold",
+                    "2.5",
+                ],
+                Action::DeckScroll {
+                    delta: 0.0,
+                    target: DeckCommandTarget::Pointer,
+                    threshold: Some(2.5),
+                },
+            ),
+        ] {
+            let parsed = parse_action(&tokens).expect("valid Deck scroll");
+            assert_eq!(parsed, action);
+            assert_eq!(parsed.to_argv().unwrap(), canonical);
+            assert_eq!(parse_action(&canonical).unwrap(), action);
+        }
+
+        for tokens in [
+            &["deck", "scroll"][..],
+            &["deck", "scroll", "NaN"][..],
+            &["deck", "scroll", "inf"][..],
+            &["deck", "scroll", "1", "--threshold", "0"][..],
+            &["deck", "scroll", "1", "--threshold", "-1"][..],
+            &["deck", "scroll", "1", "--threshold", "NaN"][..],
+            &["deck", "scroll", "1", "--threshold", "inf"][..],
+            &["deck", "next", "--threshold", "1"][..],
+            &["deck", "scroll", "1", "--target", "unknown"][..],
+        ] {
+            assert!(parse_action(tokens).is_err(), "{tokens:?}");
+        }
     }
 
     #[test]

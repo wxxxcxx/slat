@@ -219,6 +219,17 @@ pub(crate) fn command() -> Command {
                         .value_parser(["focused", "pointer"])
                         .default_value("focused"),
                 ),
+        ))
+        .subcommand(control(
+            Command::new("scroll")
+                .about("Accumulate a vertical delta and select at most one next item")
+                .arg(positional("delta").allow_hyphen_values(true))
+                .arg(
+                    option("target")
+                        .value_parser(["focused", "pointer"])
+                        .default_value("focused"),
+                )
+                .arg(option("threshold")),
         ));
     let root = Command::new("spool")
         .version(crate::VERSION_STRING)
@@ -523,6 +534,61 @@ mod tests {
             Ok(Invocation::Help(_))
         ));
         assert!(parse_from(["spool", "deck", "next", "--target", "unknown"]).is_err());
+    }
+
+    #[test]
+    fn deck_scroll_parses_through_the_cli_and_shared_action_grammar() {
+        use spool_shared_types::commands::{Action, DeckCommandTarget};
+
+        for (args, action) in [
+            (
+                vec!["spool", "deck", "scroll", "0.6"],
+                Action::DeckScroll {
+                    delta: 0.6,
+                    target: DeckCommandTarget::Focused,
+                    threshold: None,
+                },
+            ),
+            (
+                vec![
+                    "spool",
+                    "deck",
+                    "scroll",
+                    "-1.25",
+                    "--target",
+                    "pointer",
+                    "--threshold",
+                    "0.5",
+                ],
+                Action::DeckScroll {
+                    delta: -1.25,
+                    target: DeckCommandTarget::Pointer,
+                    threshold: Some(0.5),
+                },
+            ),
+            (
+                vec!["spool", "deck", "scroll", "2", "--threshold=2.5"],
+                Action::DeckScroll {
+                    delta: 2.0,
+                    target: DeckCommandTarget::Focused,
+                    threshold: Some(2.5),
+                },
+            ),
+        ] {
+            let Invocation::Action { action: parsed, .. } = parse_from(args).unwrap() else {
+                panic!("deck scroll action")
+            };
+            assert_eq!(parsed, action);
+        }
+
+        for args in [
+            vec!["spool", "deck", "scroll", "NaN"],
+            vec!["spool", "deck", "scroll", "1", "--threshold", "0"],
+            vec!["spool", "deck", "scroll", "1", "--threshold", "inf"],
+            vec!["spool", "deck", "scroll", "1", "--target", "unknown"],
+        ] {
+            assert!(parse_from(args).is_err());
+        }
     }
 
     #[test]

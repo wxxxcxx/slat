@@ -555,6 +555,16 @@ pub enum Action {
         direction: FocusStep,
         target: DeckCommandTarget,
     },
+    /// Feeds one raw vertical scroll delta into the target Deck column.
+    ///
+    /// Deltas are accumulated per column. The explicit threshold overrides the
+    /// configured global default, and at most one item step is emitted per
+    /// command.
+    DeckScroll {
+        delta: f64,
+        target: DeckCommandTarget,
+        threshold: Option<f64>,
+    },
 }
 
 /// Original column slot width, independent of observed window geometry.
