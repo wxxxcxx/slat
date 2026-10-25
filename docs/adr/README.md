@@ -28,4 +28,5 @@ wayfinding map.
 | [0019](0019-attention-transition-events.md) | Attention transitions are raw events | Accepted |
 | [0020](0020-bar-hides-in-overviews-via-transient.md) | Bar hides in overviews via Transient | Accepted |
 | [0021](0021-no-window-borders-or-inactive-dimming.md) | Window borders and inactive dimming are removed | Accepted |
-| [0022](0022-columns-are-vertically-scrollable-content-surfaces.md) | Columns are vertically scrollable content surfaces | Accepted |
+| [0022](0022-columns-are-vertically-scrollable-content-surfaces.md) | Columns are vertically scrollable content surfaces | Accepted; steady-state overflow presentation narrowed by 0023 |
+| [0023](0023-axis-fit-and-stack-deck-presentation.md) | Unified axis fit and Stack/Deck presentation | Accepted design; not implemented |

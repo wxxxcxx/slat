@@ -79,6 +79,40 @@ than the display viewport; the latter creates vertical scroll range.
 Per-column presentation state selecting the visible vertical part of its content.
 It is independent of the strip's one horizontal `StripOffset`.
 
+**Available Extent**:
+The container allowance classified by one axis: for width, the column's padded
+slot width including both horizontal window padding edges; for height, the
+column or Deck viewport height. It is not a window's inner or observed frame.
+
+**Axis Fit**:
+The per-axis classification of a requested size against the available extent and
+a merged native interval: `Fill`, `Slack`, `Oversized`, or `Conflict`.
+`Oversized` requires native minimum greater than available; native maximum less
+than available is `Slack`, and native minimum greater than maximum is `Conflict`.
+_Avoid_: blocked, unsupported, oversized window
+
+**Oversized Axes**:
+The independent horizontal and vertical record of which dimensions are
+`Oversized`. It is never one scalar "oversized" fact.
+_Avoid_: oversized flag
+
+**Column Presentation Mode**:
+The derived `Stack`, `Deck-Fill`, or `Deck-Oversized` arrangement of one column's
+stack items. It changes presentation, not stack membership or layout intent.
+_Avoid_: column kind, layout mode
+
+**Deck**:
+A derived presentation in which a column's items share one viewport region and
+one active item is raised. Deck is not a native tab group, a new stack item, or a
+replacement for the column's stored `Balanced`/`Custom` policy.
+
+**Realization Failure**:
+A native write/readback outcome that ended without confirmed realization under
+the existing outcome rules, such as a refusal, non-submission, or a stable
+mismatch after the grace period. It does not change an `Axis Fit` and never
+proves an axis is `Oversized`.
+_Avoid_: oversized, unsupported constraint
+
 **Focus Follows Column Scroll**:
 The rule that a manually scrolled column transfers focus to the nearest visible
 stack item in the scroll direction once the focused item is completely outside

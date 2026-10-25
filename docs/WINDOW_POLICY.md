@@ -1,6 +1,6 @@
 # 窗口准入与平铺规则
 
-决策日期：2026-09-06。更新日期：2026-10-24。本次重构的行为契约，不代表已部署或完成真实桌面验收。
+决策日期：2026-09-06。更新日期：2026-10-25。本次重构的行为契约，不代表已部署或完成真实桌面验收。
 
 ## 路线
 
@@ -146,6 +146,28 @@ focus/reveal action，不直接修改布局状态或 native identity。屏幕左
 
 写后读回继续负责验证目标是否真正实现。声明约束不能替代回读，也不能把一次失败反推成永久限制。
 
+**统一轴适配与 Deck presentation 回退**（[ADR 0023](adr/0023-axis-fit-and-stack-deck-presentation.md)，设计；尚未实现或真机验收）。
+宽高共用同一个纯 `AxisFit`：`native min > available` 才是 `Oversized`，
+`native max < available` 是 `Slack`，`min > max` 是 `Conflict`；写后读回失败属于
+realization failure，不能反标 `Oversized`。宽度使用包含左右 padding 的列槽宽，
+高度使用 column/Deck viewport 高度。同一 stack item 的多个 native tab/window 按
+轴合并 `min = max(member min)`、`max = min(member max)`，`OversizedAxes` 分开记录
+horizontal/vertical。
+
+列在稳定后派生 `Stack`、`Deck-Fill` 或 `Deck-Oversized`。stack 内容排得下时保持
+`Stack`；内容因有效高度超出 viewport 且每个 item 都能单独放下时使用 `Deck-Fill`；
+单个 item 的 native min height 超过 viewport 才是 `Deck-Oversized`，其 active frame
+锚定顶部并明确显示不完整，不伪造 sliver 或 parking。Deck 不改变 `LayoutStrip`、
+stack membership、native tabs、Balanced/Custom 或原始 weights；重新排得下时恢复
+`Stack`。模式只在 gesture/layout settle 后按滞回切换，不能在每个滚轮 tick 切换。
+focused item 必须是 Deck active；显式 focus/reveal 先切 active 再 raise。
+
+横向 min width 超过当前列槽宽时先扩宽有效列并由 `StripOffset` 滚动；只有单个
+有效列宽超过整个 strip viewport 才是 Horizontal Oversized。max 始终是上限，
+不能为了填满而越过。首版 Deck 保留 inactive 窗口在 active 后面并只改
+raise/focus，不引入截图缩略图、minimize 或 order-out fallback；透明窗口、
+Mission Control/Exposé、AX 枚举、命中测试与 z-order 仍须真机验证。
+
 浮动 `grid` 需要完整几何操作：能力未知时等待，明确受限时不执行 grid，保留当前 frame。固定窗口也不执行浮动切换时的装饰性缩放。
 
 **无边框标准窗口默认浮动**（2026-09-18）。通过 subrole 门槛后，没有系统 chrome（既无关闭也无最小化按钮）的窗口起始就不占列——它是覆盖层或悬浮面板，把它放进一列会产生那种 63 像素高的"歌词条被平铺"的结果。`floating` 的三态在这里起作用：**不写** = 无边框则浮动；`floating = false` = 用户明确要求平铺，能力允许时照做（手动 `tile` 请求走的是能力判断，不受这条偏好否决）；`floating = true` 自然是浮动。读取失败（chrome 未知）不触发这条偏好，仍由能力决定。
@@ -168,7 +190,7 @@ flowchart TD
     P2 -->|"读不到"| DEF
     P2 -->|"movable 为假"| FN["Float NotMovable<br/>动不了"]
     P2 -->|"resizable 为假"| FZ["Float NotResizable<br/>缩放不了"]
-    P2 -->|"两者都为真"| TI["Tile 平铺<br/>进入 LayoutStrip 列 / 栈"]
+    P2 -->|"两者都为真"| TI["Tile 平铺<br/>进入 LayoutStrip 列 / 栈<br/>稳定后按 ADR 0023 派生 Stack / Deck"]
 
     FR --> AP["落位：插入或移除 Floating 组件，<br/>并在所属 LayoutStrip 中入列 / 出列"]
     FNS --> AP
