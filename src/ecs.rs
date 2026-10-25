@@ -184,6 +184,8 @@ pub fn register_systems(app: &mut bevy::app::App) {
     app.init_resource::<deck_runtime::DeckRuntimeMode>();
     app.init_resource::<deck_runtime::DeckRuntimeDiagnostics>();
     app.init_resource::<deck_runtime::DeckSelectionState>();
+    app.init_resource::<deck_runtime::DeckPresentationState>();
+    app.init_resource::<deck_runtime::DeckRaiseState>();
     app.init_resource::<reconcile::WindowStateSync>();
     app.init_resource::<systems::FrameFailureStreaks>();
     app.init_resource::<native_space::SpaceTransitionFailures>();
@@ -232,6 +234,10 @@ pub fn register_systems(app: &mut bevy::app::App) {
         Update,
         (
             deck_runtime::diagnose_active_deck_runtime,
+            deck_runtime::maintain_deck_owned.after(deck_runtime::diagnose_active_deck_runtime),
+            deck_runtime::request_deck_focus
+                .after(deck_runtime::maintain_deck_owned)
+                .after(crate::ecs::layout::position_layout_windows),
             (
                 defaults::refresh_default_retries.after(native_space::reconcile_native_spaces),
                 triggers::apply_window_defaults,
@@ -861,6 +867,7 @@ impl SpawnCommandsExt for Commands<'_, '_> {
                 kind: focus::FocusRequestKind::Explicit,
                 allow_native_activation: false,
                 native_space: None,
+                deck_raise: None,
             });
         }
     }
@@ -873,6 +880,7 @@ impl SpawnCommandsExt for Commands<'_, '_> {
                 kind: focus::FocusRequestKind::Automatic,
                 allow_native_activation: false,
                 native_space: None,
+                deck_raise: None,
             });
         }
     }

@@ -1,9 +1,10 @@
 //! Runtime diagnostics and the first deck membership policy slice.
 //!
-//! Observation always remains separate from native geometry. `Enabled` may
-//! remove a confirmed-ineligible stack item from the active strip and mark all
-//! of its members floating, but it never moves, resizes, raises, or focuses a
-//! window and never builds a frame target.
+//! Observation remains separate from native geometry. `Enabled` may remove a
+//! confirmed-ineligible stack item from the active strip and mark all of its
+//! members floating. A successful `DeckStep` is the one path that may request
+//! native focus for the selected representative; ownership markers filter every
+//! ordinary raise plan around that explicit grant.
 
 #![allow(
     dead_code,
@@ -13,6 +14,7 @@
 use std::collections::HashMap;
 
 use bevy::ecs::change_detection::DetectChangesMut;
+use bevy::ecs::component::Component;
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::query::{Has, With, Without};
 use bevy::ecs::resource::Resource;
@@ -30,8 +32,9 @@ use crate::deck_input::{
     DeckParticipant, DeckSelectionInput, DeckSelectionOutcome, SelectionBoundary, StepDirection,
     plan_deck_selection,
 };
+use crate::ecs::focus::{FocusRequestKind, FocusWindow};
 use crate::ecs::layout::{
-    ColumnId, LayoutStrip, StackItemId, StackItemState, WidthIntent, WidthProjectionBlocked,
+    Column, ColumnId, LayoutStrip, StackItemId, StackItemState, WidthIntent, WidthProjectionBlocked,
 };
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
 use crate::ecs::params::Windows;
@@ -43,6 +46,7 @@ use crate::ecs::{
     TilingIneligibleDiagnostic, TilingIneligibleFloat, WindowVisibility,
 };
 use crate::manager::{Display, Window, WindowManager, WindowPadding, origin_from};
+use crate::platform::WindowIncarnation;
 use crate::presentation::{ColumnSelection, SelectionReason, StackItemId as SelectionItemId};
 use crate::tiling_core::{
     ColumnWidth, ColumnWidthOutcome, FloatingReason, NativeAxisMemberObservation,
@@ -57,6 +61,157 @@ pub(crate) enum DeckRuntimeMode {
     Off,
     Diagnostic,
     Enabled,
+}
+
+/// A window currently owned by an Enabled, visible `DeckFill` column.
+///
+/// The marker is the queryable ownership fact used by every raise path. It is
+/// deliberately separate from layout membership: ordinary Stack windows remain
+/// `LayoutStrip` members but never carry this marker.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DeckOwned {
+    pub(crate) strip: Entity,
+    pub(crate) column: ColumnId,
+    pub(crate) item: StackItemId,
+    pub(crate) presentation_generation: u64,
+}
+
+#[derive(Resource, Debug, Default)]
+pub(crate) struct DeckPresentationState {
+    generation: u64,
+    selection_revision: u64,
+    effects_allowed: bool,
+}
+
+impl DeckPresentationState {
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    fn bump(&mut self) -> u64 {
+        self.generation = self.generation.wrapping_add(1).max(1);
+        self.generation
+    }
+
+    #[cfg(test)]
+    pub(crate) fn invalidate_for_test(&mut self) -> u64 {
+        self.bump()
+    }
+
+    fn observe_inputs(&mut self, selection_revision: u64, effects_allowed: bool) -> bool {
+        let changed = self.selection_revision != selection_revision
+            || self.effects_allowed != effects_allowed;
+        self.selection_revision = selection_revision;
+        self.effects_allowed = effects_allowed;
+        changed
+    }
+}
+
+/// The one explicit Deck focus/raise grant currently in flight.
+///
+/// `generation` is the presentation/permit generation. The remaining identity
+/// fields make the grant stale as soon as selection, ownership, or the native
+/// window incarnation changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DeckRaisePermit {
+    pub(crate) target: Entity,
+    pub(crate) owned: DeckOwned,
+    pub(crate) incarnation: WindowIncarnation,
+    pub(crate) selection_revision: u64,
+    pub(crate) generation: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeckRaisePhase {
+    Issued,
+    Registered,
+    Submitted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DeckRaiseRecord {
+    permit: DeckRaisePermit,
+    phase: DeckRaisePhase,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DeckFocusRequest {
+    pub(crate) target: Entity,
+    pub(crate) owned: DeckOwned,
+    pub(crate) incarnation: WindowIncarnation,
+    pub(crate) selection_revision: u64,
+}
+
+#[derive(Resource, Debug, Default)]
+pub(crate) struct DeckRaiseState {
+    permit: Option<DeckRaiseRecord>,
+    pending: Option<DeckFocusRequest>,
+    generation: u64,
+}
+
+impl DeckRaiseState {
+    pub(crate) fn permit(&self) -> Option<DeckRaisePermit> {
+        self.permit.map(|record| record.permit)
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.permit = None;
+        self.pending = None;
+    }
+
+    fn queue(&mut self, request: DeckFocusRequest) {
+        self.permit = None;
+        self.pending = Some(request);
+    }
+
+    fn take_pending(&mut self) -> Option<DeckFocusRequest> {
+        self.pending.take()
+    }
+
+    fn issue(&mut self, request: DeckFocusRequest) -> DeckRaisePermit {
+        self.generation = self.generation.wrapping_add(1).max(1);
+        let permit = DeckRaisePermit {
+            target: request.target,
+            owned: request.owned,
+            incarnation: request.incarnation,
+            selection_revision: request.selection_revision,
+            generation: self.generation,
+        };
+        self.permit = Some(DeckRaiseRecord {
+            permit,
+            phase: DeckRaisePhase::Issued,
+        });
+        self.pending = None;
+        permit
+    }
+
+    pub(crate) fn register(&mut self, permit: DeckRaisePermit) -> bool {
+        let Some(record) = &mut self.permit else {
+            return false;
+        };
+        if record.permit != permit || record.phase != DeckRaisePhase::Issued {
+            return false;
+        }
+        record.phase = DeckRaisePhase::Registered;
+        true
+    }
+
+    pub(crate) fn can_submit(&self, permit: DeckRaisePermit) -> bool {
+        self.permit.is_some_and(|record| {
+            record.permit == permit && record.phase == DeckRaisePhase::Registered
+        })
+    }
+
+    pub(crate) fn consume_for_submission(&mut self, permit: DeckRaisePermit) -> bool {
+        let Some(record) = &mut self.permit else {
+            return false;
+        };
+        if record.permit != permit || record.phase != DeckRaisePhase::Registered {
+            return false;
+        }
+        record.phase = DeckRaisePhase::Submitted;
+        true
+    }
 }
 
 /// Per-strip remembered Deck selection. The map survives a column leaving Deck
@@ -219,7 +374,8 @@ type DeckCommandWindows<'w, 's> = Query<
     ),
 >;
 
-/// Executes one discrete Deck selection step without any native focus or raise.
+/// Executes one discrete Deck selection step, then queues the single native
+/// focus/raise request for the selected item's representative.
 #[allow(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -240,7 +396,9 @@ pub(crate) fn command_deck_step(
     window_manager: Res<WindowManager>,
     mission_control: Option<Res<MissionControlActive>>,
     initializing: Option<Res<Initializing>>,
+    deck_owned: Query<&DeckOwned>,
     mut selection: ResMut<DeckSelectionState>,
+    mut raise: ResMut<DeckRaiseState>,
 ) {
     if *mode != DeckRuntimeMode::Enabled
         || mission_control.as_deref().is_some_and(|active| active.0)
@@ -358,13 +516,44 @@ pub(crate) fn command_deck_step(
             let Some(item) = plan.selection.item else {
                 return;
             };
-            let changed = selection.bypass_change_detection().set(
-                strip_entity,
-                column_id,
-                StackItemId(item.0),
-            );
+            let item = StackItemId(item.0);
+            let changed = selection
+                .bypass_change_detection()
+                .set(strip_entity, column_id, item);
             if changed {
                 selection.set_changed();
+                let Some((target, ownership)) = deck_item_representative(
+                    strip_entity,
+                    strip,
+                    column_index,
+                    item,
+                    focused,
+                    column_id,
+                ) else {
+                    raise.clear();
+                    return;
+                };
+                let Ok((_, window, _, _, _, _, _, _)) = command_windows.get(target) else {
+                    raise.clear();
+                    return;
+                };
+                if let Ok(owned) = deck_owned.get(target)
+                    && owned.strip == ownership.0
+                    && owned.column == ownership.1
+                    && owned.item == ownership.2
+                {
+                    raise.queue(DeckFocusRequest {
+                        target,
+                        owned: *owned,
+                        incarnation: window.incarnation(),
+                        selection_revision: selection.revision(),
+                    });
+                } else {
+                    // Ownership is refreshed at the start of the next Update. A
+                    // command that raced that projection is safer to drop than
+                    // to mint a grant from layout membership alone.
+                    raise.clear();
+                }
             }
         }
         DeckSelectionOutcome::NoOp(_) => {}
@@ -372,6 +561,238 @@ pub(crate) fn command_deck_step(
             tracing::warn!(%error, ?strip_entity, ?column_id, "invalid Deck selection participants");
         }
     }
+}
+
+/// Refreshes the queryable ownership projection for the one active, visible
+/// Enabled `DeckFill` strip. Off, Diagnostic, invisible, and invalid contexts
+/// clear every marker.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the projection joins independent display, strip, native-window, runtime, and command state"
+)]
+pub(crate) fn maintain_deck_owned(
+    mode: Res<DeckRuntimeMode>,
+    config: Option<Res<Config>>,
+    displays: Query<(Entity, &Display, Option<&DockPosition>), With<ActiveDisplayMarker>>,
+    strips: Query<
+        (
+            Entity,
+            &LayoutStrip,
+            &ChildOf,
+            Has<VisibleNativeSpaceMarker>,
+        ),
+        With<ActiveWorkspaceMarker>,
+    >,
+    command_windows: DeckCommandWindows,
+    mission_control: Option<Res<MissionControlActive>>,
+    initializing: Option<Res<Initializing>>,
+    owned_windows: Query<(Entity, Option<&DeckOwned>), With<Window>>,
+    mut presentation: ResMut<DeckPresentationState>,
+    selection: Res<DeckSelectionState>,
+    mut raise: ResMut<DeckRaiseState>,
+    mut commands: Commands,
+) {
+    let mut desired = HashMap::new();
+    let effects_allowed = *mode == DeckRuntimeMode::Enabled
+        && !mission_control.as_deref().is_some_and(|active| active.0)
+        && initializing.is_none();
+    if effects_allowed
+        && let Some(config) = config.as_deref()
+        && let Ok((display_entity, display, dock)) = displays.single()
+        && let Ok((strip_entity, strip, parent, visible)) = strips.single()
+        && parent.parent() == display_entity
+        && visible
+        && let Some(viewport) = display.checked_viewport(dock, config)
+    {
+        let viewport = TilingViewport {
+            width: i64::from(viewport.width()),
+            height: i64::from(viewport.height()),
+        };
+        for index in 0..strip.columns().count() {
+            let Some(Column::Stack(_)) = strip.columns().nth(index) else {
+                continue;
+            };
+            let Some((column, _)) = deck_participants(strip, index, viewport, &command_windows)
+            else {
+                continue;
+            };
+            let Some(items) = strip.column_height_items(index) else {
+                continue;
+            };
+            for item in items {
+                let ownership = (strip_entity, column, item.id);
+                for &member in &item.members {
+                    desired.insert(member, ownership);
+                }
+            }
+        }
+    }
+
+    let ownership_changed = owned_windows.iter().any(|(entity, current)| {
+        let current = current.map(|owned| (owned.strip, owned.column, owned.item));
+        current != desired.get(&entity).copied()
+    }) || desired
+        .keys()
+        .any(|entity| owned_windows.get(*entity).is_err());
+    let presentation_inputs_changed =
+        presentation.observe_inputs(selection.revision(), effects_allowed);
+    let generation = if ownership_changed || presentation_inputs_changed {
+        presentation.bump()
+    } else {
+        presentation.generation()
+    };
+    for (entity, current) in &owned_windows {
+        let next = desired.get(&entity).copied();
+        if current.is_none() && next.is_none() {
+            continue;
+        }
+        if current.is_some_and(|owned| {
+            Some((owned.strip, owned.column, owned.item)) == next
+                && owned.presentation_generation == generation
+        }) {
+            continue;
+        }
+        let Ok(mut entity_commands) = commands.get_entity(entity) else {
+            continue;
+        };
+        match next {
+            Some((strip, column, item)) => {
+                entity_commands.insert(DeckOwned {
+                    strip,
+                    column,
+                    item,
+                    presentation_generation: generation,
+                });
+            }
+            None => {
+                entity_commands.remove::<DeckOwned>();
+            }
+        }
+    }
+
+    let permit_invalid = !effects_allowed
+        || raise.permit().is_some_and(|permit| {
+            desired.get(&permit.target)
+                != Some(&(permit.owned.strip, permit.owned.column, permit.owned.item))
+                || permit.owned.presentation_generation != presentation.generation()
+                || permit.selection_revision != selection.revision()
+        });
+    if permit_invalid {
+        raise.clear();
+    }
+}
+
+/// Requests the native focus/raise only after selection has been committed and
+/// Render has consumed it. The permit is installed before the observer runs so
+/// the Deck-aware raise filter admits exactly this target.
+pub(crate) fn request_deck_focus(
+    mode: Res<DeckRuntimeMode>,
+    selection: Res<DeckSelectionState>,
+    presentation: Res<DeckPresentationState>,
+    command_windows: DeckCommandWindows,
+    owned_windows: Query<&DeckOwned>,
+    mut raise: ResMut<DeckRaiseState>,
+    mut commands: Commands,
+) {
+    let Some(mut request) = raise.take_pending() else {
+        return;
+    };
+    let current_owned = owned_windows.get(request.target).ok().copied();
+    if let Some(current) = current_owned
+        && current.strip == request.owned.strip
+        && current.column == request.owned.column
+        && current.item == request.owned.item
+    {
+        // Selection advances before the ownership projection refreshes its
+        // generation. Adopt the refreshed marker only after confirming the same
+        // ownership identity, so the permit binds to the exact generation it is
+        // authorized against.
+        request.owned = current;
+    }
+    let valid = *mode == DeckRuntimeMode::Enabled
+        && request.selection_revision == selection.revision()
+        && request.owned.presentation_generation == presentation.generation()
+        && current_owned == Some(request.owned)
+        && command_windows
+            .get(request.target)
+            .is_ok_and(|(_, window, _, _, _, _, _, _)| window.incarnation() == request.incarnation);
+    if !valid {
+        raise.clear();
+        return;
+    }
+    let permit = raise.issue(request);
+    commands.trigger(FocusWindow {
+        entity: request.target,
+        raise: true,
+        kind: FocusRequestKind::Explicit,
+        allow_native_activation: false,
+        native_space: None,
+        deck_raise: Some(permit),
+    });
+}
+
+/// Consumes a confirmed Deck grant and drops it when its request is replaced,
+/// exhausted, invalidated, or its ownership/incarnation no longer matches.
+pub(crate) fn maintain_deck_raise_permit(
+    focus: Res<crate::ecs::focus::FocusCoordinator>,
+    selection: Res<DeckSelectionState>,
+    presentation: Res<DeckPresentationState>,
+    owned_windows: Query<&DeckOwned>,
+    windows: Query<&Window>,
+    mut raise: ResMut<DeckRaiseState>,
+) {
+    let Some(permit) = raise.permit() else {
+        return;
+    };
+    let snapshot = focus.snapshot();
+    if snapshot.confirmed_entity() == Some(permit.target)
+        || snapshot.requested_entity() != Some(permit.target)
+        || snapshot.requested_submission_failed()
+        || snapshot.requested_outcome().is_some_and(|outcome| {
+            matches!(
+                outcome,
+                crate::ecs::focus::ActivationOutcome::Exhausted
+                    | crate::ecs::focus::ActivationOutcome::Confirmed
+                    | crate::ecs::focus::ActivationOutcome::Yielded
+                    | crate::ecs::focus::ActivationOutcome::Invalidated
+            )
+        })
+    {
+        raise.clear();
+        return;
+    }
+    let valid = selection.revision() == permit.selection_revision
+        && permit.owned.presentation_generation == presentation.generation()
+        && owned_windows
+            .get(permit.target)
+            .is_ok_and(|owned| *owned == permit.owned)
+        && windows
+            .get(permit.target)
+            .is_ok_and(|window| window.incarnation() == permit.incarnation);
+    if !valid {
+        raise.clear();
+    }
+}
+
+fn deck_item_representative(
+    strip_entity: Entity,
+    strip: &LayoutStrip,
+    column_index: usize,
+    item_id: StackItemId,
+    focused: Option<Entity>,
+    column: ColumnId,
+) -> Option<(Entity, (Entity, ColumnId, StackItemId))> {
+    let item_index = strip
+        .column_height_items(column_index)?
+        .iter()
+        .position(|item| item.id == item_id)?;
+    let stack_item = match strip.columns().nth(column_index)? {
+        Column::Stack(items) => items.get(item_index)?,
+        Column::Single(_) | Column::Tabs(_) => return None,
+    };
+    let item_focus = focused.filter(|entity| stack_item.contains(*entity));
+    let target = stack_item.representative(item_focus)?;
+    Some((target, (strip_entity, column, item_id)))
 }
 
 const fn selection_item(item: StackItemId) -> SelectionItemId {
@@ -1211,6 +1632,8 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(DeckRuntimeDiagnostics::default());
         world.insert_resource(DeckSelectionState::default());
+        world.insert_resource(DeckPresentationState::default());
+        world.insert_resource(DeckRaiseState::default());
         world.insert_resource(mode);
         world.insert_resource(Config::default());
 

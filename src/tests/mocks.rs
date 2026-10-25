@@ -141,6 +141,8 @@ struct MockStateInner {
     /// modelling the lag real apps show right after a window closes.
     stale_window_ids: HashMap<WinID, Pid>,
     stale_window_incarnations: HashMap<WinID, crate::platform::WindowIncarnation>,
+    /// Test-only incarnation changes made after a `Window` was created.
+    window_incarnation_overrides: HashMap<WinID, crate::platform::WindowIncarnation>,
     /// Windows missing from both inventories whose cached AX handles still
     /// answer attribute queries, as some applications do after closing.
     stale_ax_handles: HashSet<WinID>,
@@ -158,6 +160,8 @@ struct MockStateInner {
     /// platform carried them out. Never drained, so a test can assert "exactly
     /// one write" without depending on when a `take_*` happened to run.
     focus_write_attempts: usize,
+    focus_with_raise_attempts: usize,
+    focus_without_raise_attempts: usize,
     fail_focus_requests: bool,
     raise_requests: Vec<WinID>,
     window_server_inventory_available: bool,
@@ -265,6 +269,7 @@ impl MockState {
                 event_queue: VecDeque::new(),
                 stale_window_ids: HashMap::new(),
                 stale_window_incarnations: HashMap::new(),
+                window_incarnation_overrides: HashMap::new(),
                 stale_ax_handles: HashSet::new(),
                 withdrawn_surfaces: HashMap::new(),
                 native_space_control: false,
@@ -273,6 +278,8 @@ impl MockState {
                 associated_windows: HashMap::new(),
                 focus_requests: Vec::new(),
                 focus_write_attempts: 0,
+                focus_with_raise_attempts: 0,
+                focus_without_raise_attempts: 0,
                 fail_focus_requests: false,
                 raise_requests: Vec::new(),
                 window_server_inventory_available: true,
@@ -430,6 +437,17 @@ impl MockState {
         self.create_window(id)
     }
 
+    pub(crate) fn replace_window_incarnation_for_test(
+        &self,
+        id: WinID,
+        incarnation: crate::platform::WindowIncarnation,
+    ) {
+        self.inner
+            .force_write()
+            .window_incarnation_overrides
+            .insert(id, incarnation);
+    }
+
     pub fn focus_window(&self, id: WinID) {
         let mut inner = self.inner.force_write();
         if let Some(win) = inner.windows.get(&id) {
@@ -456,6 +474,10 @@ impl MockState {
         self.inner.force_read().focus_write_attempts
     }
 
+    pub(crate) fn focus_with_raise_attempts(&self) -> usize {
+        self.inner.force_read().focus_with_raise_attempts
+    }
+
     pub(crate) fn take_raise_requests(&self) -> Vec<WinID> {
         std::mem::take(&mut self.inner.force_write().raise_requests)
     }
@@ -464,10 +486,15 @@ impl MockState {
         self.inner.force_write().fail_focus_requests = fail;
     }
 
-    fn request_focus(&self, id: WinID) -> crate::errors::Result<()> {
+    fn request_focus(&self, id: WinID, with_raise: bool) -> crate::errors::Result<()> {
         let mut inner = self.inner.force_write();
         inner.focus_requests.push(id);
         inner.focus_write_attempts += 1;
+        if with_raise {
+            inner.focus_with_raise_attempts += 1;
+        } else {
+            inner.focus_without_raise_attempts += 1;
+        }
         if inner.fail_focus_requests {
             return Err(crate::errors::Error::Generic(
                 "mock focus submission failure".into(),
@@ -1210,7 +1237,15 @@ impl MockState {
                 .get(&id)
                 .is_some_and(|window| window.default_floating)
         });
-        mw.expect_incarnation().return_const(incarnation);
+        let s = self.clone();
+        mw.expect_incarnation().returning(move || {
+            s.inner
+                .force_read()
+                .window_incarnation_overrides
+                .get(&id)
+                .copied()
+                .unwrap_or(incarnation)
+        });
         let s = self.clone();
         mw.expect_is_presenting().returning(move || {
             s.inner
@@ -1347,7 +1382,7 @@ impl MockState {
 
         let s = self.clone();
         mw.expect_focus_with_raise()
-            .returning(move |_psn| s.request_focus(id));
+            .returning(move |_psn| s.request_focus(id, true));
 
         let s = self.clone();
         mw.expect_title().returning(move || {
@@ -1476,7 +1511,7 @@ impl MockState {
         });
         let s = self.clone();
         mw.expect_focus_without_raise()
-            .returning(move |_psn, _focused_window, _focused_psn| s.request_focus(id));
+            .returning(move |_psn, _focused_window, _focused_psn| s.request_focus(id, false));
         let s = self.clone();
         mw.expect_set_padding().returning(move |padding| {
             let mut inner = s.inner.force_write();
