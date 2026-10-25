@@ -23,6 +23,7 @@ mod client;
 mod client_script;
 mod commands;
 mod config;
+mod deck;
 mod ecs;
 mod errors;
 mod events;
