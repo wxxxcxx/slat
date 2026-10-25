@@ -31,6 +31,8 @@ pub enum NativeAxisObservation {
     Unusable,
     /// Native explicitly reports no bound on this axis.
     KnownUnbounded,
+    /// Native declares a finite lower bound but no upper bound.
+    KnownMinUnboundedMax { min: i64 },
     /// A usable native outer-frame range, before padding is converted to slots.
     Known { min: i64, max: i64 },
 }
@@ -57,6 +59,8 @@ pub enum NativeAxisEvidence {
     Unknown,
     /// The member explicitly has no native bound on this axis.
     KnownUnbounded,
+    /// The member has a finite padded lower bound and no upper bound.
+    KnownMinUnboundedMax { min: i64 },
     /// The member's usable native bound in padded slot coordinates.
     Known { min: i64, max: i64 },
 }
@@ -68,6 +72,8 @@ pub enum MergedAxisEvidence {
     Unknown,
     /// Every member explicitly declares this axis unbounded.
     KnownUnbounded,
+    /// The merged lower bound is finite while the upper bound is unbounded.
+    KnownMinUnboundedMax { min: i64 },
     /// The intersection of all bounded member constraints and the slot floor.
     Known { min: i64, max: i64 },
 }
@@ -208,6 +214,9 @@ pub fn merge_native_axis_observations(
                 observation,
                 NativeAxisObservation::Unknown | NativeAxisObservation::Unusable
             ) || matches!(
+            observation,
+                NativeAxisObservation::KnownMinUnboundedMax { min } if *min < 0
+            ) || matches!(
                 observation,
                 NativeAxisObservation::Known { min, max } if *min < 0 || *max < 0
             )
@@ -216,7 +225,8 @@ pub fn merge_native_axis_observations(
         return MergedAxisEvidenceOutcome::Evidence(MergedAxisEvidence::Unknown);
     }
 
-    let mut saw_bounded = false;
+    let mut saw_finite_evidence = false;
+    let mut saw_finite_maximum = false;
     let mut floor = MIN_SLOT_EXTENT;
     let mut ceiling = i64::MAX;
 
@@ -226,6 +236,16 @@ pub fn merge_native_axis_observations(
                 return MergedAxisEvidenceOutcome::Evidence(MergedAxisEvidence::Unknown);
             }
             NativeAxisObservation::KnownUnbounded => {}
+            NativeAxisObservation::KnownMinUnboundedMax { min } => {
+                let Some(padded_min) = min
+                    .checked_add(padding_points)
+                    .map(|extent| extent.max(MIN_SLOT_EXTENT))
+                else {
+                    return MergedAxisEvidenceOutcome::Unrepresentable;
+                };
+                saw_finite_evidence = true;
+                floor = floor.max(padded_min);
+            }
             NativeAxisObservation::Known { min, max } => {
                 let Some(padded_min) = min
                     .checked_add(padding_points)
@@ -239,18 +259,21 @@ pub fn merge_native_axis_observations(
                 else {
                     return MergedAxisEvidenceOutcome::Unrepresentable;
                 };
-                saw_bounded = true;
+                saw_finite_evidence = true;
+                saw_finite_maximum = true;
                 floor = floor.max(padded_min);
                 ceiling = ceiling.min(padded_max);
             }
         }
     }
 
-    let evidence = if saw_bounded {
+    let evidence = if saw_finite_maximum {
         MergedAxisEvidence::Known {
             min: floor,
             max: ceiling,
         }
+    } else if saw_finite_evidence {
+        MergedAxisEvidence::KnownMinUnboundedMax { min: floor }
     } else {
         MergedAxisEvidence::KnownUnbounded
     };
@@ -274,23 +297,34 @@ pub fn merge_axis_evidence(evidence: &[NativeAxisEvidence]) -> MergedAxisEvidenc
         return MergedAxisEvidence::Unknown;
     }
 
-    let mut saw_bounded = false;
+    let mut saw_finite_evidence = false;
+    let mut saw_finite_maximum = false;
     let mut floor = MIN_SLOT_EXTENT;
     let mut ceiling = i64::MAX;
 
     for member in evidence {
-        if let NativeAxisEvidence::Known { min, max } = *member {
-            saw_bounded = true;
-            floor = floor.max(min.max(MIN_SLOT_EXTENT));
-            ceiling = ceiling.min(max);
+        match *member {
+            NativeAxisEvidence::Unknown | NativeAxisEvidence::KnownUnbounded => {}
+            NativeAxisEvidence::KnownMinUnboundedMax { min } => {
+                saw_finite_evidence = true;
+                floor = floor.max(min.max(MIN_SLOT_EXTENT));
+            }
+            NativeAxisEvidence::Known { min, max } => {
+                saw_finite_evidence = true;
+                saw_finite_maximum = true;
+                floor = floor.max(min.max(MIN_SLOT_EXTENT));
+                ceiling = ceiling.min(max);
+            }
         }
     }
 
-    if saw_bounded {
+    if saw_finite_maximum {
         MergedAxisEvidence::Known {
             min: floor,
             max: ceiling,
         }
+    } else if saw_finite_evidence {
+        MergedAxisEvidence::KnownMinUnboundedMax { min: floor }
     } else {
         MergedAxisEvidence::KnownUnbounded
     }
@@ -318,6 +352,13 @@ pub fn project_axis(
             AxisFit::Fill,
             Some(requested.clamp(MIN_SLOT_EXTENT, available)),
         ),
+        MergedAxisEvidence::KnownMinUnboundedMax { min } => {
+            if min > available {
+                (AxisFit::Oversized, Some(requested.max(min)))
+            } else {
+                (AxisFit::Fill, Some(requested.clamp(min, i64::MAX)))
+            }
+        }
         MergedAxisEvidence::Known { min, max } => {
             if min > max {
                 (AxisFit::Conflict, None)
@@ -380,6 +421,13 @@ fn convert_observation_with_padding(
             Some(NativeAxisEvidence::Unknown)
         }
         NativeAxisObservation::KnownUnbounded => Some(NativeAxisEvidence::KnownUnbounded),
+        NativeAxisObservation::KnownMinUnboundedMax { min } if min < 0 => {
+            Some(NativeAxisEvidence::Unknown)
+        }
+        NativeAxisObservation::KnownMinUnboundedMax { min } => {
+            let min = min.checked_add(padding_points)?.max(MIN_SLOT_EXTENT);
+            Some(NativeAxisEvidence::KnownMinUnboundedMax { min })
+        }
         NativeAxisObservation::Known { min, max } if min < 0 || max < 0 => {
             Some(NativeAxisEvidence::Unknown)
         }
@@ -791,6 +839,53 @@ mod tests {
         let classification = known_expect(project_axis(1_000, 750, evidence));
         assert_eq!(classification.fit, AxisFit::Conflict);
         assert_eq!(classification.effective, None);
+    }
+
+    #[test]
+    fn finite_min_unbounded_max_preserves_the_floor_through_padding_and_merge() {
+        let observation = NativeAxisObservation::KnownMinUnboundedMax { min: 700 };
+        assert_eq!(
+            convert_native_axis_observation(observation, 5),
+            NativeAxisConversion::Evidence(NativeAxisEvidence::KnownMinUnboundedMax { min: 710 })
+        );
+        assert_eq!(
+            merge_native_axis_observations(
+                &[observation, NativeAxisObservation::KnownUnbounded,],
+                5,
+            ),
+            MergedAxisEvidenceOutcome::Evidence(MergedAxisEvidence::KnownMinUnboundedMax {
+                min: 710
+            })
+        );
+        assert_eq!(
+            merge_native_axis_observations(
+                &[
+                    observation,
+                    NativeAxisObservation::Known { min: 100, max: 900 },
+                ],
+                5,
+            ),
+            MergedAxisEvidenceOutcome::Evidence(MergedAxisEvidence::Known { min: 710, max: 910 })
+        );
+    }
+
+    #[test]
+    fn finite_min_unbounded_max_projects_its_lower_bound() {
+        let fill = known_expect(project_axis(
+            800,
+            700,
+            MergedAxisEvidence::KnownMinUnboundedMax { min: 600 },
+        ));
+        assert_eq!(fill.fit, AxisFit::Fill);
+        assert_eq!(fill.effective, Some(700));
+
+        let oversized = known_expect(project_axis(
+            700,
+            700,
+            MergedAxisEvidence::KnownMinUnboundedMax { min: 800 },
+        ));
+        assert_eq!(oversized.fit, AxisFit::Oversized);
+        assert_eq!(oversized.effective, Some(800));
     }
 
     #[test]

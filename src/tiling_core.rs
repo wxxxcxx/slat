@@ -377,11 +377,10 @@ pub fn resolve_column_width(
     }) {
         return ColumnWidthOutcome::ConstraintConflict;
     }
-    if items.iter().any(|item| {
-        matches!(
-            item,
-            MergedAxisEvidence::Known { min, max } if *min <= 0 || *max <= 0
-        )
+    if items.iter().any(|item| match *item {
+        MergedAxisEvidence::Known { min, max } => min <= 0 || max <= 0,
+        MergedAxisEvidence::KnownMinUnboundedMax { min } => min <= 0,
+        MergedAxisEvidence::Unknown | MergedAxisEvidence::KnownUnbounded => false,
     }) {
         return ColumnWidthOutcome::Unrepresentable;
     }
@@ -399,6 +398,10 @@ pub fn resolve_column_width(
         match *item {
             MergedAxisEvidence::Unknown => return ColumnWidthOutcome::PendingUnknown,
             MergedAxisEvidence::KnownUnbounded => saw_unbounded = true,
+            MergedAxisEvidence::KnownMinUnboundedMax { min } => {
+                lower = lower.max(min);
+                saw_unbounded = true;
+            }
             MergedAxisEvidence::Known { min, max } => {
                 lower = lower.max(min);
                 content_upper = Some(content_upper.map_or(max, |upper: i64| upper.max(max)));
@@ -453,6 +456,15 @@ fn classify_axis(evidence: MergedAxisEvidence, viewport_extent: i64) -> AxisFact
     match evidence {
         MergedAxisEvidence::Unknown => AxisFact::Unknown,
         MergedAxisEvidence::KnownUnbounded => AxisFact::Usable,
+        MergedAxisEvidence::KnownMinUnboundedMax { min } => {
+            if min <= 0 {
+                AxisFact::Unrepresentable
+            } else if min > viewport_extent {
+                AxisFact::TooLarge
+            } else {
+                AxisFact::Usable
+            }
+        }
         MergedAxisEvidence::Known { min, max } => {
             if min > max {
                 AxisFact::Conflict
@@ -493,6 +505,20 @@ fn classify_native_axis(
             NativeAxisConversion::Evidence(NativeAxisEvidence::KnownUnbounded) => {
                 if matches!(facts.state, NativeAxisState::Usable) {
                     facts.evidence.push(NativeAxisEvidence::KnownUnbounded);
+                }
+            }
+            NativeAxisConversion::Evidence(NativeAxisEvidence::KnownMinUnboundedMax { min }) => {
+                if min > viewport_extent {
+                    if matches!(
+                        facts.state,
+                        NativeAxisState::Usable | NativeAxisState::Unknown
+                    ) {
+                        facts.state = NativeAxisState::TooLarge;
+                    }
+                } else if matches!(facts.state, NativeAxisState::Usable) {
+                    facts
+                        .evidence
+                        .push(NativeAxisEvidence::KnownMinUnboundedMax { min });
                 }
             }
             NativeAxisConversion::Evidence(NativeAxisEvidence::Known { min, max }) => {
@@ -1162,6 +1188,10 @@ mod tests {
         for (items, expected) in [
             (vec![known(100, 600)], 600),
             (vec![MergedAxisEvidence::KnownUnbounded], 900),
+            (
+                vec![MergedAxisEvidence::KnownMinUnboundedMax { min: 100 }],
+                900,
+            ),
             (vec![known(100, 1_200)], 900),
         ] {
             let width = expect_resolved(resolve_column_width(500, 900, &items));
@@ -1170,6 +1200,28 @@ mod tests {
                 "full-width target mismatch for {items:?}"
             );
         }
+    }
+
+    #[test]
+    fn native_finite_min_unbounded_max_keeps_its_floor() {
+        let horizontal = [native_member(
+            NativeAxisObservation::KnownMinUnboundedMax { min: 691 },
+            5,
+        )];
+        let vertical = [native_member(native_known(100, 200), 0)];
+        assert_eq!(
+            classify_native_item_eligibility(viewport_700_by_500(), &horizontal, &vertical),
+            too_large(true, false),
+            "padding raises the retained floor to 701 points"
+        );
+
+        let width = expect_resolved(resolve_column_width(
+            500,
+            900,
+            &[MergedAxisEvidence::KnownMinUnboundedMax { min: 700 }],
+        ));
+        assert_eq!(width.actual, 700);
+        assert_eq!(width.full_width, 900);
     }
 
     #[test]
