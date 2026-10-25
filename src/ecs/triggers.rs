@@ -16,7 +16,8 @@ use tracing::{Level, debug, error, instrument, trace, warn};
 
 use super::{
     ActiveDisplayMarker, BProcess, Floating, FreshMarker, MissionControlActive, PreviousTiledStrip,
-    RetileWindow, RetryFrontSwitch, SpawnWindowTrigger, StrayFocusEvent, Timeout, WindowVisibility,
+    RetileWindow, RetryFrontSwitch, SpawnWindowTrigger, StrayFocusEvent, TilingIneligibleFloat,
+    Timeout, WindowVisibility,
 };
 use crate::config::Config;
 use crate::ecs::focus::{FocusCoordinator, FocusSignal};
@@ -769,6 +770,7 @@ type PendingFloating<'w, 's> = Query<
 #[derive(SystemParam)]
 pub(super) struct FloatingTransactions<'w, 's> {
     pending: PendingFloating<'w, 's>,
+    ineligible: Query<'w, 's, (), With<TilingIneligibleFloat>>,
 }
 
 impl FloatingTransactions<'_, '_> {
@@ -776,6 +778,10 @@ impl FloatingTransactions<'_, '_> {
         // Initial placement and retile own geometry; neither can race a
         // second cosmetic active-display grid or pop-out resize here.
         self.pending.get(entity).is_ok()
+    }
+
+    fn is_policy_floating(&self, entity: Entity) -> bool {
+        self.ineligible.contains(entity)
     }
 }
 
@@ -848,6 +854,14 @@ pub(super) fn window_floating_trigger(
         if strip.contains(entity) {
             strip.remove(entity);
         }
+    }
+
+    // Deck policy already removed the whole item and inserted this marker. The
+    // floating observer must not add a cosmetic pop-out or grid placement on
+    // top of an effect-free membership demotion.
+    if pending_defaults.is_policy_floating(entity) {
+        debug!("Entity {entity} is policy-floating; keeping its current frame.");
+        return;
     }
 
     if pending_defaults.handles_transition(entity) {
@@ -968,6 +982,7 @@ pub(super) fn window_visibility_removed_trigger(
 #[derive(SystemParam)]
 pub(super) struct RetileState<'w, 's> {
     previous_strips: Query<'w, 's, &'static PreviousTiledStrip>,
+    ineligible: Query<'w, 's, (), With<TilingIneligibleFloat>>,
     pending_reassignments: Query<'w, 's, (), With<WindowSpaceReassignmentPending>>,
     pending_defaults: Query<'w, 's, (), With<WindowDefaultsPending>>,
     displays: Query<'w, 's, (&'static Display, Option<&'static DockPosition>)>,
@@ -1043,11 +1058,23 @@ fn prepare_retile(
 ) -> bool {
     let RetileState {
         previous_strips,
+        ineligible,
         pending_reassignments,
         pending_defaults,
         time,
         ..
     } = state;
+    if ineligible.contains(entity) {
+        debug!(
+            ?entity,
+            "refusing retile for sticky deck policy floating reason"
+        );
+        ctx.commands
+            .entity(entity)
+            .remove::<RetilePending>()
+            .insert(Floating);
+        return false;
+    }
     // Initial placement owns insertion. A window returning from visibility or
     // native fullscreen can already have a remembered route while defaults
     // remain deferred; preserve that route and still check capabilities below.
