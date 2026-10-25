@@ -86,6 +86,34 @@ fn focus_diagnostics_are_selectable_only_from_the_source_that_builds_them() {
 }
 
 #[test]
+fn deck_presentation_is_selectable_only_for_spool_space_layout() {
+    let selected = Selection::new(
+        Resource::SpaceLayout,
+        Source::Spool,
+        &["presentation".into()],
+    )
+    .unwrap();
+    assert!(selected.wants("presentation"));
+    assert!(selected.wants("presentation.columns"));
+
+    let defaults = Selection::new(Resource::SpaceLayout, Source::Spool, &[]).unwrap();
+    assert!(
+        !defaults.wants("presentation"),
+        "adding the diagnostic path must not expand the default selection"
+    );
+
+    assert!(
+        Selection::new(
+            Resource::SpaceLayout,
+            Source::Native,
+            &["presentation".into()]
+        )
+        .is_err(),
+        "the native source has no Deck runtime snapshot"
+    );
+}
+
+#[test]
 fn window_state_geometry_leaves_are_selectable_only_from_the_spool_source() {
     // `state.display_id` and `state.on_screen` are retained-state projections:
     // the Spool source builds them, and the native source must keep refusing
