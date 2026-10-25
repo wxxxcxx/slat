@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use bevy::ecs::change_detection::DetectChangesMut;
+use bevy::ecs::change_detection::{DetectChanges, DetectChangesMut};
 use bevy::ecs::component::Component;
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::query::{Has, With, Without};
@@ -27,7 +27,7 @@ use crate::axis_fit::{
     MergedAxisEvidence, NativeAxisConversion, NativeAxisObservation,
     convert_native_axis_observation, merge_axis_evidence,
 };
-use crate::config::Config;
+use crate::config::{Config, DeckRuntimeModeOption};
 use crate::deck::{ColumnPresentationMode, presentation_mode_for_stack_content};
 use crate::deck_input::{
     DeckParticipant, DeckSelectionInput, DeckSelectionOutcome, NormalizedVerticalInput,
@@ -63,6 +63,30 @@ pub(crate) enum DeckRuntimeMode {
     Off,
     Diagnostic,
     Enabled,
+}
+
+impl From<DeckRuntimeModeOption> for DeckRuntimeMode {
+    fn from(mode: DeckRuntimeModeOption) -> Self {
+        match mode {
+            DeckRuntimeModeOption::Off => Self::Off,
+            DeckRuntimeModeOption::Diagnostic => Self::Diagnostic,
+            DeckRuntimeModeOption::Enabled => Self::Enabled,
+        }
+    }
+}
+
+/// Mirrors a changed configuration into the runtime mode without marking the
+/// resource when the effective mode is unchanged. Layout rendering watches this
+/// resource's change tick, so an unchanged mode must stay a no-op.
+pub(crate) fn sync_deck_runtime_mode(config: Res<Config>, mut mode: ResMut<DeckRuntimeMode>) {
+    if !config.is_changed() {
+        return;
+    }
+
+    let configured = DeckRuntimeMode::from(config.deck_runtime_mode());
+    if *mode != configured {
+        *mode = configured;
+    }
 }
 
 /// A window currently owned by an Enabled, visible `DeckFill` column.
@@ -1809,15 +1833,92 @@ fn publish_failure(
 
 #[cfg(test)]
 mod tests {
-    use bevy::ecs::change_detection::DetectChanges;
+    #[cfg(feature = "lua")]
+    use bevy::ecs::change_detection::{DetectChanges, DetectChangesMut};
+    #[cfg(feature = "lua")]
+    use bevy::ecs::schedule::IntoScheduleConfigs;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::math::{IRect, IVec2};
     use bevy::prelude::World;
+    #[cfg(feature = "lua")]
+    use bevy::prelude::{App, Update as AppUpdate};
 
     use super::*;
     use crate::ecs::focus::FocusCoordinator;
     use crate::ecs::layout::{Column, StackItem, WidthIntent};
     use crate::ecs::native_space::VisibleNativeSpaceMarker;
+
+    #[derive(Default, Resource)]
+    struct DeckModeChanged(bool);
+
+    fn observe_deck_mode_change(
+        mode: Res<DeckRuntimeMode>,
+        mut observation: ResMut<DeckModeChanged>,
+    ) {
+        observation.0 = mode.is_changed();
+    }
+
+    #[test]
+    fn config_deck_modes_map_exactly_to_runtime_modes() {
+        for (configured, expected) in [
+            ("off", DeckRuntimeMode::Off),
+            ("diagnostic", DeckRuntimeMode::Diagnostic),
+            ("enabled", DeckRuntimeMode::Enabled),
+        ] {
+            let config = Config::try_from(
+                format!(r#"{{"options": {{"deck_runtime": "{configured}"}}}}"#).as_str(),
+            )
+            .expect("Deck mode should parse");
+            assert_eq!(DeckRuntimeMode::from(config.deck_runtime_mode()), expected);
+        }
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
+    fn config_sync_initializes_mode_and_does_not_rewrite_an_unchanged_mode() {
+        let enabled = Config::try_from(r#"{"options": {"deck_runtime": "enabled"}}"#)
+            .expect("enabled config should parse");
+        let mut app = App::new();
+        app.insert_resource(enabled.clone())
+            .init_resource::<DeckRuntimeMode>()
+            .init_resource::<DeckModeChanged>()
+            .add_systems(
+                AppUpdate,
+                (sync_deck_runtime_mode, observe_deck_mode_change).chain(),
+            );
+
+        app.update();
+        assert_eq!(
+            *app.world().resource::<DeckRuntimeMode>(),
+            DeckRuntimeMode::Enabled
+        );
+        assert!(app.world().resource::<DeckModeChanged>().0);
+
+        let mut config = app.world_mut().resource_mut::<Config>();
+        config.replace_inner_from(
+            &Config::try_from(r#"{"options": {"deck_runtime": "diagnostic"}}"#)
+                .expect("diagnostic config should parse"),
+        );
+        config.set_changed();
+        app.update();
+        assert_eq!(
+            *app.world().resource::<DeckRuntimeMode>(),
+            DeckRuntimeMode::Diagnostic
+        );
+        assert!(app.world().resource::<DeckModeChanged>().0);
+
+        let mut config = app.world_mut().resource_mut::<Config>();
+        config.replace_inner_from(
+            &Config::try_from(r#"{"options": {"deck_runtime": "diagnostic"}}"#)
+                .expect("diagnostic config should parse"),
+        );
+        config.set_changed();
+        app.update();
+        assert!(
+            !app.world().resource::<DeckModeChanged>().0,
+            "an unchanged effective mode must not trigger layout change detection"
+        );
+    }
     use crate::ecs::{
         Bounds, DesiredWindowFrame, FocusedMarker, Position, PresentedWindowFrame, StripOffset,
     };

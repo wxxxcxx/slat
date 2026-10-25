@@ -427,6 +427,14 @@ impl Config {
         self.options().stack_balance_on_enter.unwrap_or(true)
     }
 
+    /// Returns the configured Deck runtime integration mode.
+    ///
+    /// Kept as a configuration-only enum so parsing and validation do not
+    /// depend on the ECS runtime type. The default is [`DeckRuntimeModeOption::Off`].
+    pub fn deck_runtime_mode(&self) -> DeckRuntimeModeOption {
+        self.options().deck_runtime
+    }
+
     /// Returns the global Deck scroll threshold, defaulting to one unit when
     /// no override is configured. Loaded configuration is validated as finite
     /// and positive before publication.
@@ -549,6 +557,21 @@ struct InnerConfig {
     padding: Option<padding::PaddingOptions>,
 }
 
+/// User-configurable Deck runtime integration mode.
+///
+/// This intentionally mirrors, but does not depend on, the ECS runtime mode.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DeckRuntimeModeOption {
+    /// Preserve the legacy window behavior and do not run Deck diagnostics.
+    #[default]
+    Off,
+    /// Produce read-only Deck diagnostics without changing window behavior.
+    Diagnostic,
+    /// Enable Deck layout, floating, presentation, and focus behavior.
+    Enabled,
+}
+
 /// `MainOptions` represents the primary configuration options for the window manager.
 /// These options control various behaviors such as mouse focus, gesture recognition, and window animation.
 #[derive(Deserialize, Clone, Debug)]
@@ -630,6 +653,10 @@ pub struct MainOptions {
     /// Default raw scroll delta needed to advance one Deck item. Commands may
     /// override this per invocation. Default: 1.0.
     pub deck_scroll_threshold: Option<f64>,
+
+    /// Selects the Deck runtime integration mode. Default: `off`.
+    #[serde(default)]
+    pub deck_runtime: DeckRuntimeModeOption,
 }
 
 impl Default for MainOptions {
@@ -663,6 +690,7 @@ impl Default for MainOptions {
             automatic_reconcile: None,
             stack_balance_on_enter: None,
             deck_scroll_threshold: None,
+            deck_runtime: DeckRuntimeModeOption::Off,
         }
     }
 }
@@ -1086,7 +1114,9 @@ pub(crate) fn config_from_lua(lua: &mlua::Lua, value: mlua::Value) -> mlua::Resu
         ));
     }
 
-    let mut inner: InnerConfig = lua.from_value(value)?;
+    let mut inner: InnerConfig = lua
+        .from_value(value)
+        .map_err(|err| mlua::Error::RuntimeError(format!("spool.setup: {err}")))?;
     inner.validate().map_err(mlua::Error::RuntimeError)?;
 
     // Resolve window passthrough chords into keycodes. `parsed_passthrough` is `#[serde(skip)]`, so it starts empty.
@@ -1756,6 +1786,48 @@ mod lua_setup_tests {
         let lua = Lua::new();
         let value: mlua::Value = lua.load(source).eval().expect("lua chunk should evaluate");
         config_from_lua(&lua, value).expect("config_from_lua should succeed")
+    }
+
+    #[test]
+    fn deck_runtime_mode_defaults_off_and_accepts_each_mode() {
+        assert_eq!(
+            Config::default().deck_runtime_mode(),
+            DeckRuntimeModeOption::Off
+        );
+        assert_eq!(
+            config_from_source("return {}").deck_runtime_mode(),
+            DeckRuntimeModeOption::Off
+        );
+
+        for (value, expected) in [
+            ("off", DeckRuntimeModeOption::Off),
+            ("diagnostic", DeckRuntimeModeOption::Diagnostic),
+            ("enabled", DeckRuntimeModeOption::Enabled),
+        ] {
+            let config = config_from_source(&format!(
+                "return {{ options = {{ deck_runtime = \"{value}\" }} }}"
+            ));
+            assert_eq!(config.deck_runtime_mode(), expected);
+        }
+    }
+
+    #[test]
+    fn deck_runtime_mode_rejects_unknown_values() {
+        let lua = Lua::new();
+        let value = lua
+            .load("return { options = { deck_runtime = 'sometimes' } }")
+            .eval()
+            .expect("valid Lua");
+        let error = config_from_lua(&lua, value).expect_err("unknown Deck mode must be rejected");
+        let message = error.to_string();
+        assert!(
+            message.contains("unknown variant `sometimes`"),
+            "error must identify the unknown mode: {message}"
+        );
+        assert!(
+            message.contains("spool.setup") && message.contains("off`, `diagnostic`, `enabled"),
+            "error must identify the configuration source and choices: {message}"
+        );
     }
 
     #[test]

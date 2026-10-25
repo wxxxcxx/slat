@@ -52,6 +52,30 @@ General behavior settings for the window manager.
 | `experimental_space_control` | Boolean | `false` | Enables capability-probed private Space control. The current backend may focus a Space on the active display or move windows to a user Space; create/delete remain unavailable. This never injects into Dock and does not require disabling SIP. |
 | `automatic_reconcile` | Boolean | `true` | Enables full application inventory sweeps on the one-second heartbeat and mouse-up. Disabling skips only these sweeps: frame/focus heartbeats, Space/display changes, wake, Mission Control exit, scoped notifications and explicit `reconcile-windows` requests still reconcile. |
 | `space_switch_animation` | Boolean | `true` | Uses the native Mission Control animation when focusing a Space. Requires macOS's “Move left/right a space” shortcuts to be enabled. When disabled, Spool uses the instant high-velocity gesture path. |
+| `deck_runtime` | String | `"off"` | Deck runtime integration mode: `"off"` for the complete legacy behavior, `"diagnostic"` for read-only diagnostics that never move windows, or `"enabled"` to use Deck layout, floating, Deck, and focus behavior. |
+
+### Deck runtime mode
+
+`deck_runtime` is strict: unknown values reject the whole configuration, just
+like any other invalid setting, and the last working configuration remains
+active after a failed reload. The default is `"off"`; the default will be
+revisited only after real-daemon acceptance.
+
+```lua
+spool.setup {
+    options = {
+        deck_runtime = "diagnostic",
+    },
+}
+```
+
+- `"off"` keeps the complete pre-Deck behavior and does not run Deck diagnostics.
+- `"diagnostic"` publishes read-only Deck diagnostics and does not move windows.
+- `"enabled"` enables Deck layout, floating, Deck, and focus behavior.
+
+Changing this option through a successful configuration reload updates the
+runtime mode and uses the existing Deck mode-change layout path, including
+restoring ordinary full-width layout when leaving `"enabled"`.
 
 Turning off `experimental_space_control` cancels pending follow-up Space/window
 focus, including follows waiting for membership confirmation. It does not undo

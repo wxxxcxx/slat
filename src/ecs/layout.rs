@@ -323,6 +323,7 @@ impl Plugin for LayoutEventsPlugin {
                     super::tiled_visibility::finish_restore,
                 )
                     .chain()
+                    .after(super::deck_runtime::sync_deck_runtime_mode)
                     .after(super::systems::finish_setup)
                     .after(super::display::reconcile_displays)
                     .after(super::native_space::reconcile_native_spaces)
@@ -2035,6 +2036,10 @@ impl LayoutStrip {
 mod tests {
     use super::*;
     use crate::manager::{MockWindowApi, WindowPadding, WindowSizeRange};
+    #[cfg(feature = "lua")]
+    use bevy::ecs::schedule::IntoScheduleConfigs;
+    #[cfg(feature = "lua")]
+    use bevy::ecs::system::ResMut;
     use bevy::prelude::{App, Entity, World};
 
     const DISPLAY_WIDTH: i32 = 1200;
@@ -2042,6 +2047,18 @@ mod tests {
     const VIEWPORT_HEIGHT: i32 = 780;
     const COLUMN_WIDTH: i32 = 900;
     const NARROW_WIDTH: i32 = 600;
+
+    #[cfg(feature = "lua")]
+    #[derive(Default, bevy::ecs::resource::Resource)]
+    struct DesiredFrameWrites(usize);
+
+    #[cfg(feature = "lua")]
+    fn count_desired_frame_writes(
+        changed: Query<(), Changed<DesiredWindowFrame>>,
+        mut writes: ResMut<DesiredFrameWrites>,
+    ) {
+        writes.0 += changed.iter().count();
+    }
 
     fn spawn_window(world: &mut World, max_width: i32) -> Entity {
         spawn_window_with_height(world, max_width, VIEWPORT_HEIGHT)
@@ -2140,6 +2157,25 @@ mod tests {
         app
     }
 
+    #[cfg(feature = "lua")]
+    fn render_config_app(config: Config) -> App {
+        let mut app = App::new();
+        app.insert_resource(config);
+        app.init_resource::<DeckRuntimeMode>();
+        app.init_resource::<DeckSelectionState>();
+        app.init_resource::<DesiredFrameWrites>();
+        app.add_systems(
+            Update,
+            (
+                crate::ecs::deck_runtime::sync_deck_runtime_mode,
+                position_layout_windows,
+                count_desired_frame_writes,
+            )
+                .chain(),
+        );
+        app
+    }
+
     fn desired_frame(world: &mut World, window: Entity) -> IRect {
         world
             .get::<DesiredWindowFrame>(window)
@@ -2228,6 +2264,66 @@ mod tests {
         assert_eq!(
             desired_frame(app.world_mut(), window),
             IRect::new(150, 0, 750, VIEWPORT_HEIGHT)
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "lua")]
+    fn config_hot_reload_drives_deck_mode_relayout_without_same_mode_churn() {
+        let mut app = render_config_app(
+            Config::try_from(r#"{"options": {"deck_runtime": "off"}}"#)
+                .expect("off config should parse"),
+        );
+        let world = app.world_mut();
+        let display = spawn_display(world, true);
+        let window = spawn_window(world, NARROW_WIDTH);
+        spawn_strip(world, display, window, true);
+
+        app.update();
+        assert_eq!(
+            desired_frame(app.world_mut(), window),
+            IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
+        );
+
+        for (deck_runtime, expected) in [
+            ("enabled", IRect::new(150, 0, 750, VIEWPORT_HEIGHT)),
+            ("off", IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)),
+            (
+                "diagnostic",
+                IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT),
+            ),
+            ("enabled", IRect::new(150, 0, 750, VIEWPORT_HEIGHT)),
+        ] {
+            let replacement = Config::try_from(
+                format!(r#"{{"options": {{"deck_runtime": "{deck_runtime}"}}}}"#).as_str(),
+            )
+            .expect("replacement config should parse");
+            let mut config = app.world_mut().resource_mut::<Config>();
+            config.replace_inner_from(&replacement);
+            config.set_changed();
+            app.update();
+            assert_eq!(
+                desired_frame(app.world_mut(), window),
+                expected,
+                "config mode {deck_runtime} should drive the existing relayout path"
+            );
+        }
+
+        let writes_before_same_mode = app.world().resource::<DesiredFrameWrites>().0;
+        let replacement = Config::try_from(r#"{"options": {"deck_runtime": "enabled"}}"#)
+            .expect("same-mode config should parse");
+        let mut config = app.world_mut().resource_mut::<Config>();
+        config.replace_inner_from(&replacement);
+        config.set_changed();
+        app.update();
+        assert!(
+            !app.world().resource_ref::<DeckRuntimeMode>().is_changed(),
+            "same-mode config reload must not mark the runtime mode changed"
+        );
+        assert_eq!(
+            app.world().resource::<DesiredFrameWrites>().0,
+            writes_before_same_mode,
+            "same-mode config reload must not trigger another frame write"
         );
     }
 
