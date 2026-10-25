@@ -41,6 +41,7 @@ mod platform;
 mod position;
 mod presentation;
 mod reader;
+mod tiling_core;
 mod util;
 mod window_policy;
 
