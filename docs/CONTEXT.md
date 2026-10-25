@@ -92,13 +92,17 @@ The per-axis classification of a requested size against the available extent and
 a merged native interval: `Fill`, `Slack`, `Oversized`, or `Conflict`.
 `Oversized` requires native minimum greater than available; native maximum less
 than available is `Slack`, and native minimum greater than maximum is `Conflict`.
+Axis projection uses checked `i64` arithmetic. A checked arithmetic or final
+frame-conversion failure is `Unrepresentable` and blocks that presentation; it is
+not `Unknown` and is never silently saturated.
 _Avoid_: blocked, unsupported, oversized window
 
 **Native Axis Evidence**:
-The per-axis native answer `Unknown`, `KnownUnbounded`, or a known integer
-`min/max` interval. `KnownUnbounded` is a valid explicit declaration; failed or
-missing reads stay `Unknown`. Evidence is valid only for the native surface and
-incarnation that produced it.
+The per-axis native answer `Unknown`, `KnownUnbounded`, or a known `i64`
+`min/max` interval. `KnownUnbounded` is an explicit variant, never an integer
+sentinel. Only a missing, malformed, or unusable observation may produce
+`Unknown`; arithmetic overflow is `Unrepresentable`. Evidence is valid only for
+the native surface and incarnation that produced it.
 
 **Oversized Axes**:
 The independent horizontal and vertical record of which dimensions are
@@ -112,31 +116,61 @@ _Avoid_: column kind, layout mode
 
 **Column Presentation Summary**:
 The column-level facts `has_oversized_horizontal` and `has_oversized_vertical`,
-computed independently of the current active item. An oversized inactive item
-makes the summary true without making the active item incomplete.
+computed independently of the current selection item. An oversized inactive item
+makes the summary true without making the selection item incomplete.
+
+**Column Selection**:
+A column-local remembered stack item chosen by confirmed focus, Deck input, or a
+first-eligible fallback. It can be updated and settled while the column has no
+global focus; it does not claim keyboard focus and does not make another column
+wait.
 
 **Active Presentation**:
-The currently presented Deck item and whether that item's own effective area is
-complete or incomplete in the viewport. Active completeness never describes an
-inactive item and is not inferred from the column summary.
-_Avoid_: active column size
+The selected Deck item for one column and whether that item's own effective area
+is complete or incomplete in the viewport. It is column-local presentation
+state, not proof of global focus. Active completeness never describes an inactive
+item and is not inferred from the column summary.
+_Avoid_: active column size, focused window
+
+**Focused Active**:
+The derived correspondence between the one globally confirmed native focus and a
+column's selected stack item. Only this projection may drive reveal/raise/follow.
+If native focus is outside the strips, untracked, or unresolved, there is no
+Focused Active while each column retains its own remembered selection.
 
 **Presentation Pending**:
-A column-local commit gate used while required evidence is missing, stale, in
-motion, or awaiting a stable point. The last committed presentation may be held
-for display and diagnostics, but it may not generate new frame writes, raises, or
-focus effects.
+A column-local settlement fact for missing or unusable native evidence, a
+settle-window wait, an in-flight frame/focus transaction, or an active overview.
+`Pending` is not a blanket write gate: the current transaction phase still allows
+its bounded write/readback/retry or focus-observation work. It never starts a new
+target generation and never treats missing evidence as unbounded.
 
 **Presentation Blocked**:
-A column-local commit gate used when known evidence conflicts, a constraint or
-presentation write is unsupported, or bounded realization has failed. It preserves
-the last stable native frames and waits for a valid evidence, capability, surface,
-or user-triggered generation change; it never rewrites authored intent.
+A hard column-local effect gate entered for conflicting evidence, unsupported or
+unrepresentable projection, a definitive presentation refusal, or exhausted
+bounded confirmation. It preserves the last stable native frames, freezes new
+frame writes/raises/focus/retries, and waits for a valid evidence, capability,
+surface, or user-triggered generation change. It never rewrites authored intent.
+
+**Presentation Transaction Phase**:
+The independent, generation-bound execution phase of one column presentation:
+`Selecting`, `Applying`, `AwaitingFrame`, optional `AwaitingFocus`, then
+`Settled` or `Failed`. It is separate from whether the column's last presentation
+is Settled, Pending, or Blocked.
+
+**Intent Authority**:
+The provenance that decides whether a frame transaction may touch authored
+layout intent. `Authored` carries the owning edit and its non-empty field-binding set;
+`PresentationOnly` may write derived frames and presentation/focus effects but
+may not call authored writers, external adoption, alignment, or weight
+normalization. Target derivation, including AxisFit, does not change this
+authority.
 
 **Presentation Write**:
-A derived frame, Deck active, raise, or focus effect that realizes presentation
-state. It may update native observations and presentation transactions, but never
-an authored width, height policy, weight, membership, or size intent.
+A derived frame, Deck selection, raise, or focus effect that realizes presentation
+state. It carries `PresentationOnly` authority and may update native observations
+and presentation transactions, but never an authored width, height policy,
+weight, membership, or size intent.
 
 **Deck**:
 A derived presentation in which a column's items share one viewport region and
@@ -233,7 +267,7 @@ The layout outcome derived from the latest Window Management Intent under eviden
 A layout outcome that meets its Effective Layout Target while an applicable constraint prevents full satisfaction of the original Window Management Intent.
 
 **Realization Alignment**:
-The authored-state correction that follows a realization Spool gives up on: retained intent is updated to the value the display actually shows, so state and display agree again. It applies only to a definitively refused realization (the platform answered that this request is invalid, or the target provably ceased to exist) or to one still unrealized after its grace period, and only while that failed round originated from the authored edit that still owns the field. It corrects an authored intent field, never a derived target, and the evidence for the displayed value is the same fresh, stable observation external adoption already requires. Deck, AxisFit, and presentation-derived writes and their retries may not invoke it. Also called alignment; _avoid_ "rollback", which implies restoring the previous authored value.
+The authored-state correction that follows a realization Spool gives up on: retained intent is updated to the value the display actually shows, so state and display agree again. It applies only to a definitively refused realization (the platform answered that this request is invalid, or the target provably ceased to exist) or to one still unrealized after its grace period, and only while that failed round carries `IntentAuthority::Authored` for the edit that still owns the field. Passing through AxisFit or a display constraint does not remove that authority. It corrects an authored intent field, never a derived target, and the evidence for the displayed value is the same fresh, stable observation external adoption already requires. Deck, constraint refresh, presentation-only writes, and their retries may not invoke it. Also called alignment; _avoid_ "rollback", which implies restoring the previous authored value.
 
 **Realization Grace Period**:
 The bounded time an accepted intent may remain unrealized before Spool treats it as unachieved and aligns state to the display. It begins when the realization is submitted and ends at the last readback checkpoint; an observation that is unreadable or still in motion does not end it, because unknown is not a shown value.
