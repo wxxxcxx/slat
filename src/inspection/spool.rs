@@ -1,8 +1,13 @@
 //! Projection of retained ECS state. This module must never fetch native data.
 
+use crate::axis_fit::{MergedAxisEvidence, NativeAxisObservation};
 use crate::config::Config;
+use crate::ecs::deck_runtime::{
+    DeckColumnDiagnostic, DeckColumnWidthStatus, DeckItemDiagnostic, DeckMemberDiagnostic,
+    DeckRuntimeDiagnostics, DeckRuntimeMode, DeckRuntimeSnapshot, DeckRuntimeStatus,
+};
 use crate::ecs::display_attribution::{best_overlapping_display, shows_more_than_sliver};
-use crate::ecs::layout::{Column, LayoutStrip};
+use crate::ecs::layout::{Column, LayoutStrip, WidthProjectionBlocked};
 use crate::ecs::native_space::{
     NativeMoveOwner, NativeSpace, SpaceControl, VisibleNativeSpaceMarker,
 };
@@ -11,10 +16,13 @@ use crate::ecs::tiled_visibility::ParkedTile;
 use crate::ecs::workspace::WindowSpaceReassignmentPending;
 use crate::ecs::{
     ActiveDisplayMarker, ActiveWorkspaceMarker, DesiredWindowFrame, DockPosition, Floating,
-    FocusedMarker, ObservedWindowFrame, PresentedWindowFrame, PreviousTiledStrip,
-    WindowFrameCommitSuspended, WindowFrameMotion, WindowVisibility,
+    FocusedMarker, NativeWindowSizeRange, ObservedWindowFrame, PresentedWindowFrame,
+    PreviousTiledStrip, WindowFrameCommitSuspended, WindowFrameMotion, WindowVisibility,
 };
-use crate::manager::{Application, Display, Window};
+use crate::manager::{Application, Display, Window, WindowPadding, WindowSizeRange};
+use crate::tiling_core::{
+    ColumnWidth, ColumnWidthOutcome, FloatingReason, TilingEligibility, TilingState, TooLargeAxes,
+};
 use bevy::{ecs::system::SystemParam, prelude::*};
 use serde_json::{Value, json};
 use spool_shared_types::inspection::{
@@ -57,6 +65,7 @@ type StripRows<'w, 's> = Query<
     'w,
     's,
     (
+        Entity,
         &'static LayoutStrip,
         &'static ChildOf,
         Option<&'static NativeSpace>,
@@ -87,6 +96,8 @@ pub(crate) struct Projection<'w, 's> {
     focus: Res<'w, crate::ecs::focus::FocusCoordinator>,
     alignments: Res<'w, crate::ecs::alignment::RealizationAlignments>,
     lifecycle: Res<'w, crate::lifecycle::Lifecycle>,
+    deck_mode: Res<'w, DeckRuntimeMode>,
+    deck_diagnostics: Res<'w, DeckRuntimeDiagnostics>,
 }
 
 fn unknown() -> Value {
@@ -106,6 +117,266 @@ fn column_kind(column: &Column) -> &'static str {
         Column::Tabs(_) => "tabs",
         Column::Single(_) => "single",
     }
+}
+
+fn deck_mode_label(mode: DeckRuntimeMode) -> &'static str {
+    match mode {
+        DeckRuntimeMode::Off => "off",
+        DeckRuntimeMode::Diagnostic => "diagnostic",
+        DeckRuntimeMode::Enabled => "enabled",
+    }
+}
+
+fn deck_status(status: DeckRuntimeStatus) -> (&'static str, Value) {
+    match status {
+        DeckRuntimeStatus::Unobserved => ("unobserved", Value::Null),
+        DeckRuntimeStatus::Ready => ("ready", Value::Null),
+        DeckRuntimeStatus::ConfigMissing => ("config_missing", Value::Null),
+        DeckRuntimeStatus::ActiveDisplayMissing => ("active_display_missing", Value::Null),
+        DeckRuntimeStatus::ActiveDisplayNotUnique { count } => {
+            ("active_display_not_unique", json!({"count":count}))
+        }
+        DeckRuntimeStatus::ActiveWorkspaceMissing => ("active_workspace_missing", Value::Null),
+        DeckRuntimeStatus::ActiveWorkspaceNotUnique { count } => {
+            ("active_workspace_not_unique", json!({"count":count}))
+        }
+        DeckRuntimeStatus::ActiveWorkspaceParentMismatch {
+            display,
+            strip,
+            strip_parent,
+        } => (
+            "active_workspace_parent_mismatch",
+            json!({
+                "display_entity":display.to_bits(),
+                "strip_entity":strip.to_bits(),
+                "strip_parent_entity":strip_parent.to_bits(),
+            }),
+        ),
+        DeckRuntimeStatus::ViewportUnrepresentable { display } => (
+            "viewport_unrepresentable",
+            json!({"display_entity":display.to_bits()}),
+        ),
+    }
+}
+
+fn deck_viewport(viewport: Option<crate::ecs::deck_runtime::DeckRuntimeViewport>) -> Value {
+    viewport.map_or(
+        Value::Null,
+        |viewport| json!({"width":viewport.width,"height":viewport.height}),
+    )
+}
+
+fn deck_axes(axes: TooLargeAxes) -> Value {
+    json!({"horizontal":axes.horizontal,"vertical":axes.vertical})
+}
+
+fn deck_tiling_state(state: TilingState) -> Value {
+    match state {
+        TilingState::NewWindow => json!({"kind":"new_window"}),
+        TilingState::PendingSize => json!({"kind":"pending_size"}),
+        TilingState::Tiled => json!({"kind":"tiled"}),
+        TilingState::FloatingTooLarge(axes) => {
+            json!({"kind":"floating_too_large","axes":deck_axes(axes)})
+        }
+        TilingState::FloatingConstraintConflict => {
+            json!({"kind":"floating_constraint_conflict"})
+        }
+        TilingState::FloatingFitRecovered(reason) => {
+            let reason = match reason {
+                FloatingReason::TooLarge(axes) => {
+                    json!({"kind":"too_large","axes":deck_axes(axes)})
+                }
+                FloatingReason::ConstraintConflict => {
+                    json!({"kind":"constraint_conflict"})
+                }
+            };
+            json!({"kind":"floating_fit_recovered","reason":reason})
+        }
+    }
+}
+
+fn deck_eligibility(eligibility: TilingEligibility) -> Value {
+    match eligibility {
+        TilingEligibility::Eligible => json!({"kind":"eligible"}),
+        TilingEligibility::TooLarge(axes) => {
+            json!({"kind":"too_large","axes":deck_axes(axes)})
+        }
+        TilingEligibility::PendingUnknown => json!({"kind":"pending_unknown"}),
+        TilingEligibility::ConstraintConflict => json!({"kind":"constraint_conflict"}),
+        TilingEligibility::Unrepresentable => json!({"kind":"unrepresentable"}),
+    }
+}
+
+fn deck_axis_observation(observation: NativeAxisObservation) -> Value {
+    match observation {
+        NativeAxisObservation::Unknown => json!({"kind":"unknown"}),
+        NativeAxisObservation::Unusable => json!({"kind":"unusable"}),
+        NativeAxisObservation::KnownUnbounded => json!({"kind":"known_unbounded"}),
+        NativeAxisObservation::KnownMinUnboundedMax { min } => {
+            json!({"kind":"known_min_unbounded_max","min":min})
+        }
+        NativeAxisObservation::Known { min, max } => {
+            json!({"kind":"known","min":min,"max":max})
+        }
+    }
+}
+
+fn deck_evidence(evidence: Option<MergedAxisEvidence>) -> Value {
+    evidence.map_or(Value::Null, |evidence| match evidence {
+        MergedAxisEvidence::Unknown => json!({"kind":"unknown"}),
+        MergedAxisEvidence::KnownUnbounded => json!({"kind":"known_unbounded"}),
+        MergedAxisEvidence::KnownMinUnboundedMax { min } => {
+            json!({"kind":"known_min_unbounded_max","min":min})
+        }
+        MergedAxisEvidence::Known { min, max } => {
+            json!({"kind":"known","min":min,"max":max})
+        }
+    })
+}
+
+fn deck_native_range(range: Option<NativeWindowSizeRange>) -> Value {
+    let Some(range) = range else {
+        return Value::Null;
+    };
+    match range {
+        NativeWindowSizeRange::Unknown => json!({"kind":"unknown"}),
+        NativeWindowSizeRange::KnownUnbounded => json!({"kind":"known_unbounded"}),
+        NativeWindowSizeRange::Known(WindowSizeRange { min, max }) => json!({
+            "kind":"known",
+            "min":{"width":min.x,"height":min.y},
+            "max":{"width":max.x,"height":max.y},
+        }),
+    }
+}
+
+fn deck_padding(padding: Option<WindowPadding>) -> Value {
+    padding.map_or(
+        Value::Null,
+        |padding| json!({"horizontal":padding.horizontal,"vertical":padding.vertical}),
+    )
+}
+
+fn deck_column_width(width: ColumnWidth) -> Value {
+    json!({
+        "actual":width.actual,
+        "full_width":width.full_width,
+        "lower":width.lower,
+        "upper":width.upper,
+    })
+}
+
+fn deck_width_outcome(outcome: ColumnWidthOutcome) -> Value {
+    match outcome {
+        ColumnWidthOutcome::Resolved(width) => {
+            json!({"kind":"resolved","width":deck_column_width(width)})
+        }
+        ColumnWidthOutcome::PendingUnknown => json!({"kind":"pending_unknown"}),
+        ColumnWidthOutcome::ConstraintConflict => json!({"kind":"constraint_conflict"}),
+        ColumnWidthOutcome::Unrepresentable => json!({"kind":"unrepresentable"}),
+    }
+}
+
+fn deck_width_blocked(reason: WidthProjectionBlocked) -> Value {
+    let kind = match reason {
+        WidthProjectionBlocked::UnknownViewport => "unknown_viewport",
+        WidthProjectionBlocked::UnknownConfiguration => "unknown_configuration",
+        WidthProjectionBlocked::InvalidIntent => "invalid_intent",
+        WidthProjectionBlocked::InvalidConstraint => "invalid_constraint",
+        WidthProjectionBlocked::UnsupportedConstraint => "unsupported_constraint",
+        WidthProjectionBlocked::ConflictingConstraints => "conflicting_constraints",
+        WidthProjectionBlocked::Unrepresentable => "unrepresentable",
+    };
+    json!({"kind":kind})
+}
+
+fn deck_width_status(status: &DeckColumnWidthStatus) -> Value {
+    match status {
+        DeckColumnWidthStatus::Resolved {
+            current_width,
+            width,
+        } => json!({
+            "kind":"resolved",
+            "current_width":current_width,
+            "width":deck_column_width(*width),
+        }),
+        DeckColumnWidthStatus::MissingHeightState => json!({"kind":"missing_height_state"}),
+        DeckColumnWidthStatus::NotDiagnosticTiled { item_ids } => json!({
+            "kind":"not_diagnostic_tiled",
+            "item_ids":item_ids.iter().map(|id|id.0).collect::<Vec<_>>(),
+        }),
+        DeckColumnWidthStatus::CurrentWidthUnavailable { reason } => json!({
+            "kind":"current_width_unavailable",
+            "reason":deck_width_blocked(*reason),
+        }),
+        DeckColumnWidthStatus::PendingEvidence { item_ids } => json!({
+            "kind":"pending_evidence",
+            "item_ids":item_ids.iter().map(|id|id.0).collect::<Vec<_>>(),
+        }),
+        DeckColumnWidthStatus::EvidenceUnrepresentable { item_ids } => json!({
+            "kind":"evidence_unrepresentable",
+            "item_ids":item_ids.iter().map(|id|id.0).collect::<Vec<_>>(),
+        }),
+        DeckColumnWidthStatus::ResolutionFailed(outcome) => json!({
+            "kind":"resolution_failed",
+            "outcome":deck_width_outcome(*outcome),
+        }),
+    }
+}
+
+fn deck_member(member: &DeckMemberDiagnostic) -> Value {
+    json!({
+        "entity":member.entity.to_bits(),
+        "window_found":member.window_found,
+        "padding":deck_padding(member.padding),
+        "native_range":deck_native_range(member.native_range),
+        "horizontal":deck_axis_observation(member.horizontal),
+        "vertical":deck_axis_observation(member.vertical),
+    })
+}
+
+fn deck_item(item: &DeckItemDiagnostic) -> Value {
+    json!({
+        "id":item.item.0,
+        "prior_state":deck_tiling_state(item.prior_state),
+        "sticky_state":deck_tiling_state(item.sticky_state),
+        "eligibility":deck_eligibility(item.eligibility),
+        "too_large_axes":item.too_large_axes.map(deck_axes),
+        "evidence_pending":item.evidence_pending,
+        "horizontal_evidence":deck_evidence(item.horizontal_evidence),
+        "vertical_evidence":deck_evidence(item.vertical_evidence),
+        "members":item.members.iter().map(deck_member).collect::<Vec<_>>(),
+    })
+}
+
+fn deck_column(column: &DeckColumnDiagnostic) -> Value {
+    json!({
+        "index":column.index,
+        "eligibility_ok":column.eligibility_ok,
+        "pending_items":column.pending_items.iter().map(|id|id.0).collect::<Vec<_>>(),
+        "blocked_items":column.blocked_items.iter().map(|id|id.0).collect::<Vec<_>>(),
+        "floating_items":column.floating_items.iter().map(|id|id.0).collect::<Vec<_>>(),
+        "current_width":column.current_width,
+        "width_status":deck_width_status(&column.width_status),
+        "items":column.items.iter().map(deck_item).collect::<Vec<_>>(),
+    })
+}
+
+fn deck_snapshot_presentation(
+    mode: DeckRuntimeMode,
+    snapshot: &DeckRuntimeSnapshot,
+    display_id: Option<u32>,
+    strip_id: Option<u64>,
+) -> Value {
+    let (status, status_detail) = deck_status(snapshot.status);
+    json!({
+        "mode":deck_mode_label(mode),
+        "status":status,
+        "status_detail":status_detail,
+        "display_id":display_id,
+        "strip_id":strip_id,
+        "viewport":deck_viewport(snapshot.viewport),
+        "columns":snapshot.columns.iter().map(deck_column).collect::<Vec<_>>(),
+    })
 }
 
 struct Budget {
@@ -138,12 +409,12 @@ impl Projection<'_, '_> {
             let app = self.apps.get(parent.parent()).ok().map(|(_, app)| app);
             let geometry = self.geometry.get(entity).ok();
             let observed = geometry.and_then(|row| row.2).map(|frame| frame.0);
-            let owners = self.strips.iter().filter(|(strip, _, _, _, _)| strip.contains(entity)).collect::<Vec<_>>();
-            let space_id = if owners.len() == 1 { Some(owners[0].0.id()) } else if owners.is_empty() { previous.map(|previous| previous.workspace_id) } else { None };
-            let column = (owners.len() == 1).then(|| owners[0].0.index_of(entity).ok()).flatten().map(|index| index + 1);
-            let display_id = space_id.and_then(|space| self.strips.iter().find(|(strip, _, _, _, _)| strip.id() == space))
-                .and_then(|(_, parent, _, _, _)| self.displays.get(parent.parent()).ok()).map(|(_, display, _, _)| display.id());
-            let space_visible = space_id.and_then(|id| self.strips.iter().find(|(strip, _, _, _, _)| strip.id() == id).map(|row| row.3));
+            let owners = self.strips.iter().filter(|(_, strip, _, _, _, _)| strip.contains(entity)).collect::<Vec<_>>();
+            let space_id = if owners.len() == 1 { Some(owners[0].1.id()) } else if owners.is_empty() { previous.map(|previous| previous.workspace_id) } else { None };
+            let column = (owners.len() == 1).then(|| owners[0].1.index_of(entity).ok()).flatten().map(|index| index + 1);
+            let display_id = space_id.and_then(|space| self.strips.iter().find(|(_, strip, _, _, _, _)| strip.id() == space))
+                .and_then(|(_, _, parent, _, _, _)| self.displays.get(parent.parent()).ok()).map(|(_, display, _, _)| display.id());
+            let space_visible = space_id.and_then(|id| self.strips.iter().find(|(_, strip, _, _, _, _)| strip.id() == id).map(|row| row.4));
             // Geometric attribution from the observed frame alone: the same
             // computation backs both the numeric leaf and the on-screen gate.
             let attribution = observed
@@ -180,15 +451,15 @@ impl Projection<'_, '_> {
 
     fn display_rows(&self, budget: &Budget) -> Vec<Value> {
         self.displays.iter().take_while(|_| budget.admit()).map(|(entity, display, dock, active)| {
-            let spaces = self.strips.iter().filter(|(_, parent, _, _, _)| parent.parent()==entity).collect::<Vec<_>>();
+            let spaces = self.strips.iter().filter(|(_, _, parent, _, _, _)| parent.parent()==entity).collect::<Vec<_>>();
             json!({"identity":{"id":display.id(),"name":unknown(),"uuid":unknown(),"main":unknown()},
                 "geometry":{"bounds":frame(display.screen_area()),"usable_frame":recorded(display.checked_viewport(dock,&self.config).map(frame)),"scale":unknown()},
-                "spaces":{"ids":spaces.iter().map(|row|row.0.id()).collect::<Vec<_>>(),"visible_id":spaces.iter().find(|row|row.3).map(|row|row.0.id())},"state":{"active":active}})
+                "spaces":{"ids":spaces.iter().map(|row|row.1.id()).collect::<Vec<_>>(),"visible_id":spaces.iter().find(|row|row.4).map(|row|row.1.id())},"state":{"active":active}})
         }).collect()
     }
 
     fn space_rows(&self, windows: &[Value], budget: &Budget) -> Vec<Value> {
-        self.strips.iter().take_while(|_| budget.admit()).map(|(strip,parent,native,visible,active)| {
+        self.strips.iter().take_while(|_| budget.admit()).map(|(_,strip,parent,native,visible,active)| {
             let display = self.displays.get(parent.parent()).ok().map(|row|row.1.id());
             // For a Space row, `visible` is whether that native Space is observed
             // visible on its display — the same meaning as the state document's
@@ -206,12 +477,70 @@ impl Projection<'_, '_> {
         }).collect()
     }
 
+    fn deck_presentation(
+        &self,
+        strip_entity: Entity,
+        strip_id: u64,
+        display: Entity,
+        active: bool,
+    ) -> Value {
+        let mode = *self.deck_mode;
+        let display_id = self.displays.get(display).ok().map(|row| row.1.id());
+        if mode == DeckRuntimeMode::Off {
+            return json!({
+                "mode":"off",
+                "status":"off",
+                "status_detail":Value::Null,
+                "display_id":display_id,
+                "strip_id":strip_id,
+                "viewport":Value::Null,
+                "columns":[],
+            });
+        }
+
+        let Some(snapshot) = self.deck_diagnostics.snapshot.as_ref() else {
+            if !active {
+                return Value::Null;
+            }
+            return json!({
+                "mode":deck_mode_label(mode),
+                "status":"unobserved",
+                "status_detail":Value::Null,
+                "display_id":display_id,
+                "strip_id":strip_id,
+                "viewport":Value::Null,
+                "columns":[],
+            });
+        };
+
+        let related = match (snapshot.strip, snapshot.display) {
+            (Some(snapshot_strip), _) => snapshot_strip == strip_entity,
+            (None, Some(snapshot_display)) => snapshot_display == display,
+            (None, None) => active,
+        };
+        if !related {
+            return Value::Null;
+        }
+
+        let snapshot_display_id = snapshot
+            .display
+            .and_then(|entity| self.displays.get(entity).ok())
+            .map(|row| row.1.id());
+        let snapshot_strip_id = snapshot
+            .strip
+            .and_then(|entity| self.strips.get(entity).ok())
+            .map(|row| row.1.id());
+        deck_snapshot_presentation(mode, snapshot, snapshot_display_id, snapshot_strip_id)
+    }
+
     fn layout_rows(&self, budget: &Budget) -> Vec<Value> {
-        self.strips.iter().take_while(|_| budget.admit()).map(|(strip,parent,_,visible,active)| {
+        self.strips.iter().take_while(|_| budget.admit()).map(|(strip_entity,strip,parent,_,visible,active)| {
             // `state.visible` repeats the Space row's meaning: whether this Space
             // is observed visible, not a window's presence or geometry.
             json!({"identity":{"id":strip.id(),"space_id":strip.id(),"display_id":recorded(self.displays.get(parent.parent()).ok().map(|row|row.1.id()))},
-                "state":{"visible":visible,"active":active},"columns":strip.columns().enumerate().map(|(index,column)| {
+                "state":{"visible":visible,"active":active},
+                "presentation":self.deck_presentation(strip_entity, strip.id(), parent.parent(), active),
+                "columns":strip.columns().enumerate().map(|(index,column)| {
                     let state = strip.column_state(index);
                     let viewport = self.displays.get(parent.parent()).ok().and_then(|row|row.1.checked_viewport(row.2,&self.config)).map(|bounds|bounds.height());
                     let projection = strip.effective_stack_heights_for(index,viewport,&|entity|self.windows.get(entity).is_ok_and(|row|!row.6));
@@ -377,7 +706,7 @@ pub(crate) fn collect(In(request): In<ReadRequest>, state: Projection) -> Report
         Resource::App => state.app_rows(&windows, &capture_budget),
         Resource::SpaceLayout => state.layout_rows(&capture_budget),
         Resource::Session => vec![
-            json!({"identity":{},"focus":state.focus.activation_diagnostics(),"active":{"display_id":state.displays.iter().find(|row|row.3).map(|row|row.1.id()),"space_id":state.strips.iter().find(|row|row.4).map(|row|row.0.id()),"window_id":state.windows.iter().find(|row|row.4).map(|row|row.1.id())},"displays":state.display_rows(&capture_budget).iter().map(|row|summary(Resource::Display,row)).collect::<Vec<_>>(),"spaces":state.space_rows(&windows, &capture_budget).iter().map(|row|summary(Resource::Space,row)).collect::<Vec<_>>(),"windows":windows.iter().map(window_summary).collect::<Vec<_>>(),"apps":state.app_rows(&windows, &capture_budget).iter().map(|row|summary(Resource::App,row)).collect::<Vec<_>>(),"capabilities":{"space_control":{"move_windows":state.space_control.capabilities().move_windows,"focus":state.space_control.capabilities().focus,"create":state.space_control.capabilities().create,"delete":state.space_control.capabilities().delete}}}),
+            json!({"identity":{},"focus":state.focus.activation_diagnostics(),"active":{"display_id":state.displays.iter().find(|row|row.3).map(|row|row.1.id()),"space_id":state.strips.iter().find(|row|row.5).map(|row|row.1.id()),"window_id":state.windows.iter().find(|row|row.4).map(|row|row.1.id())},"displays":state.display_rows(&capture_budget).iter().map(|row|summary(Resource::Display,row)).collect::<Vec<_>>(),"spaces":state.space_rows(&windows, &capture_budget).iter().map(|row|summary(Resource::Space,row)).collect::<Vec<_>>(),"windows":windows.iter().map(window_summary).collect::<Vec<_>>(),"apps":state.app_rows(&windows, &capture_budget).iter().map(|row|summary(Resource::App,row)).collect::<Vec<_>>(),"capabilities":{"space_control":{"move_windows":state.space_control.capabilities().move_windows,"focus":state.space_control.capabilities().focus,"create":state.space_control.capabilities().create,"delete":state.space_control.capabilities().delete}}}),
         ],
     };
     rows.sort_by_key(|row| row["identity"]["id"].as_u64().unwrap_or_default());
@@ -485,8 +814,483 @@ pub(crate) fn collect(In(request): In<ReadRequest>, state: Projection) -> Report
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::query::Has;
     use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::Entity;
     use spool_shared_types::inspection::{ReadRequest, Resource, Source};
+
+    use crate::config::{Config, DeckRuntimeModeOption, MainOptions};
+    use crate::ecs::deck_runtime::{
+        DeckRuntimeDiagnostics, DeckRuntimeMode, DeckRuntimeSnapshot, DeckRuntimeStatus,
+        diagnose_active_deck_runtime,
+    };
+    use crate::ecs::layout::LayoutStrip;
+    use crate::ecs::native_space::VisibleNativeSpaceMarker;
+    use crate::ecs::{ActiveDisplayMarker, ActiveWorkspaceMarker, DockPosition};
+    use crate::manager::Display;
+    use crate::tests::{
+        EXT_DISPLAY_HEIGHT, EXT_DISPLAY_ID, EXT_DISPLAY_WIDTH, EXT_WORKSPACE_ID, TEST_DISPLAY_ID,
+        TEST_WORKSPACE_ID, TestHarness,
+    };
+
+    fn deck_config(mode: DeckRuntimeModeOption) -> Config {
+        (
+            MainOptions {
+                deck_runtime: mode,
+                ..Default::default()
+            },
+            vec![],
+        )
+            .into()
+    }
+
+    fn presentation_request(space_id: u64) -> ReadRequest {
+        let mut request = ReadRequest::detail(Resource::SpaceLayout, Source::Spool, Some(space_id));
+        request.show = vec!["presentation".into()];
+        request
+    }
+
+    fn projection_presentation(harness: &mut TestHarness, space_id: u64) -> serde_json::Value {
+        let report = harness
+            .world()
+            .run_system_once_with(super::collect, presentation_request(space_id))
+            .unwrap();
+        report.data["presentation"].clone()
+    }
+
+    fn inspection_state(
+        harness: &mut TestHarness,
+    ) -> (Option<DeckRuntimeSnapshot>, Vec<String>, Vec<String>) {
+        let world = harness.world();
+        let snapshot = world.resource::<DeckRuntimeDiagnostics>().snapshot.clone();
+        let strips = {
+            let mut query = world.query::<(
+                Entity,
+                &LayoutStrip,
+                &bevy::ecs::hierarchy::ChildOf,
+                Option<&crate::ecs::native_space::NativeSpace>,
+                Has<VisibleNativeSpaceMarker>,
+                Has<ActiveWorkspaceMarker>,
+            )>();
+            query
+                .iter(world)
+                .map(|(entity, strip, parent, native, visible, active)| {
+                    format!("{entity:?}|{strip:?}|{parent:?}|{native:?}|{visible}|{active}")
+                })
+                .collect::<Vec<_>>()
+        };
+        let displays = {
+            let mut query = world.query::<(
+                Entity,
+                &Display,
+                Option<&DockPosition>,
+                Has<ActiveDisplayMarker>,
+            )>();
+            query
+                .iter(world)
+                .map(|(entity, display, dock, active)| {
+                    format!("{entity:?}|{display:?}|{dock:?}|{active}")
+                })
+                .collect::<Vec<_>>()
+        };
+        (snapshot, strips, displays)
+    }
+
+    fn display_entity(harness: &mut TestHarness, display_id: u32) -> Entity {
+        let world = harness.world();
+        let mut query = world.query::<(Entity, &Display)>();
+        query
+            .iter(world)
+            .find_map(|(entity, display)| (display.id() == display_id).then_some(entity))
+            .expect("fixture display")
+    }
+
+    fn strips_on_display(harness: &mut TestHarness, display: Entity) -> Vec<(Entity, u64)> {
+        let world = harness.world();
+        let mut query = world.query::<(Entity, &LayoutStrip, &bevy::ecs::hierarchy::ChildOf)>();
+        query
+            .iter(world)
+            .filter_map(|(entity, strip, parent)| {
+                (parent.parent() == display).then_some((entity, strip.id()))
+            })
+            .collect()
+    }
+
+    fn remove_active_workspace_markers(harness: &mut TestHarness) {
+        let strips = {
+            let world = harness.world();
+            let mut query = world.query::<(Entity, Has<ActiveWorkspaceMarker>)>();
+            query
+                .iter(world)
+                .filter_map(|(entity, active)| active.then_some(entity))
+                .collect::<Vec<_>>()
+        };
+        for strip in strips {
+            harness
+                .world()
+                .entity_mut(strip)
+                .remove::<ActiveWorkspaceMarker>();
+        }
+    }
+
+    #[test]
+    fn deck_presentation_off_ignores_a_retained_diagnostic_snapshot() {
+        let mut harness = TestHarness::new()
+            .with_windows(1)
+            .with_config(deck_config(DeckRuntimeModeOption::Diagnostic));
+        harness.pump_frames(20);
+        let snapshot = harness
+            .world()
+            .resource::<DeckRuntimeDiagnostics>()
+            .snapshot
+            .clone()
+            .expect("diagnostic mode publishes a snapshot");
+        *harness.world().resource_mut::<DeckRuntimeMode>() = DeckRuntimeMode::Off;
+        let presentation = projection_presentation(&mut harness, TEST_WORKSPACE_ID);
+        assert_eq!(presentation["mode"], "off");
+        assert_eq!(presentation["status"], "off");
+        assert_eq!(presentation["display_id"], TEST_DISPLAY_ID);
+        assert_eq!(presentation["strip_id"], TEST_WORKSPACE_ID);
+        assert!(presentation["viewport"].is_null());
+        assert_eq!(presentation["columns"], serde_json::json!([]));
+        assert!(
+            snapshot.viewport.is_some(),
+            "the fixture must retain snapshot data that Off could have leaked"
+        );
+        assert_eq!(
+            harness
+                .world()
+                .resource::<DeckRuntimeDiagnostics>()
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.viewport),
+            snapshot.viewport,
+            "inspection must not clear or rewrite the diagnostic resource"
+        );
+    }
+
+    #[test]
+    fn deck_presentation_projects_a_diagnostic_snapshot_without_mutation() {
+        let mut harness = TestHarness::new()
+            .with_windows(1)
+            .with_config(deck_config(DeckRuntimeModeOption::Diagnostic));
+        harness.pump_frames(20);
+        let before_snapshot = harness
+            .world()
+            .resource::<DeckRuntimeDiagnostics>()
+            .snapshot
+            .clone()
+            .expect("diagnostic snapshot");
+        let before_mode = *harness.world().resource::<DeckRuntimeMode>();
+        let before_strip = {
+            let world = harness.world();
+            let strip = world.query::<&LayoutStrip>().single(world).unwrap();
+            format!("{strip:?}")
+        };
+        let native_reads = (
+            harness.mock_state.display_observation_count(),
+            harness.mock_state.workspace_membership_query_count(),
+        );
+
+        let presentation = projection_presentation(&mut harness, TEST_WORKSPACE_ID);
+
+        assert_eq!(presentation["mode"], "diagnostic");
+        assert_eq!(presentation["status"], "ready");
+        assert_eq!(presentation["display_id"], TEST_DISPLAY_ID);
+        assert_eq!(presentation["strip_id"], TEST_WORKSPACE_ID);
+        assert!(presentation["viewport"]["width"].as_i64().is_some());
+        assert!(presentation["viewport"]["height"].as_i64().is_some());
+        let column = &presentation["columns"][0];
+        assert_eq!(column["index"], 0);
+        assert!(column["eligibility_ok"].is_boolean());
+        assert!(column["pending_items"].is_array());
+        assert!(column["blocked_items"].is_array());
+        assert!(column["floating_items"].is_array());
+        assert!(column["current_width"].is_number());
+        assert!(column["width_status"]["kind"].is_string());
+        let item = &column["items"][0];
+        assert!(item["id"].is_number());
+        assert!(item["prior_state"]["kind"].is_string());
+        assert!(item["sticky_state"]["kind"].is_string());
+        assert!(item["eligibility"]["kind"].is_string());
+        assert!(item["too_large_axes"].is_null() || item["too_large_axes"].is_object());
+        assert!(item["evidence_pending"].is_boolean());
+        assert!(item["horizontal_evidence"].is_null() || item["horizontal_evidence"].is_object());
+        assert!(item["vertical_evidence"].is_null() || item["vertical_evidence"].is_object());
+        let member = &item["members"][0];
+        assert!(member["entity"].is_number());
+        assert_eq!(member["window_found"], true);
+        assert!(member["padding"].is_object());
+        assert!(member["native_range"]["kind"].is_string());
+        assert!(member["horizontal"]["kind"].is_string());
+        assert!(member["vertical"]["kind"].is_string());
+
+        assert_eq!(
+            harness
+                .world()
+                .resource::<DeckRuntimeDiagnostics>()
+                .snapshot
+                .clone(),
+            Some(before_snapshot),
+            "read-only projection must preserve the diagnostic snapshot"
+        );
+        assert_eq!(*harness.world().resource::<DeckRuntimeMode>(), before_mode);
+        let after_strip = {
+            let world = harness.world();
+            let strip = world.query::<&LayoutStrip>().single(world).unwrap();
+            format!("{strip:?}")
+        };
+        assert_eq!(after_strip, before_strip, "layout state must be unchanged");
+        assert_eq!(
+            (
+                harness.mock_state.display_observation_count(),
+                harness.mock_state.workspace_membership_query_count()
+            ),
+            native_reads,
+            "projection must not perform native observation"
+        );
+    }
+
+    #[test]
+    fn deck_presentation_is_null_for_a_strip_other_than_the_snapshot_strip() {
+        let mut harness = TestHarness::new()
+            .with_windows(1)
+            .with_display(
+                EXT_DISPLAY_ID,
+                bevy::math::IRect::new(
+                    EXT_DISPLAY_WIDTH,
+                    0,
+                    EXT_DISPLAY_WIDTH * 2,
+                    EXT_DISPLAY_HEIGHT,
+                ),
+                vec![EXT_WORKSPACE_ID],
+            )
+            .with_config(deck_config(DeckRuntimeModeOption::Diagnostic));
+        harness.pump_frames(20);
+
+        let active = projection_presentation(&mut harness, TEST_WORKSPACE_ID);
+        assert!(active.is_object(), "the snapshot strip is related");
+        let unrelated = projection_presentation(&mut harness, EXT_WORKSPACE_ID);
+        assert!(
+            unrelated.is_null(),
+            "a layout row outside the active snapshot strip must not borrow its diagnostics"
+        );
+    }
+
+    #[test]
+    fn deck_presentation_projects_display_level_failure_to_all_strips_on_display() {
+        for mode in [
+            DeckRuntimeModeOption::Diagnostic,
+            DeckRuntimeModeOption::Enabled,
+        ] {
+            let mut harness = TestHarness::new()
+                .with_windows(1)
+                .with_display(
+                    TEST_DISPLAY_ID,
+                    bevy::math::IRect::new(
+                        0,
+                        0,
+                        crate::tests::TEST_DISPLAY_WIDTH,
+                        crate::tests::TEST_DISPLAY_HEIGHT,
+                    ),
+                    vec![TEST_WORKSPACE_ID, TEST_WORKSPACE_ID + 1],
+                )
+                .with_display(
+                    EXT_DISPLAY_ID,
+                    bevy::math::IRect::new(
+                        EXT_DISPLAY_WIDTH,
+                        0,
+                        EXT_DISPLAY_WIDTH * 2,
+                        EXT_DISPLAY_HEIGHT,
+                    ),
+                    vec![EXT_WORKSPACE_ID],
+                )
+                .with_config(deck_config(mode));
+            harness.pump_frames(20);
+
+            let display = display_entity(&mut harness, TEST_DISPLAY_ID);
+            let other_display = display_entity(&mut harness, EXT_DISPLAY_ID);
+            let mut same_display_strips = strips_on_display(&mut harness, display);
+            same_display_strips.sort_by_key(|(_, space_id)| *space_id);
+            let other_display_strips = strips_on_display(&mut harness, other_display);
+            assert_eq!(same_display_strips.len(), 2);
+            assert_eq!(other_display_strips.len(), 1);
+
+            remove_active_workspace_markers(&mut harness);
+            harness
+                .world()
+                .run_system_once(diagnose_active_deck_runtime)
+                .expect("failure diagnostics must publish");
+            let snapshot = harness
+                .world()
+                .resource::<DeckRuntimeDiagnostics>()
+                .snapshot
+                .clone()
+                .expect("failure snapshot");
+            assert_eq!(snapshot.status, DeckRuntimeStatus::ActiveWorkspaceMissing);
+            assert_eq!(snapshot.display, Some(display));
+            assert_eq!(snapshot.strip, None);
+
+            let expected_mode = match mode {
+                DeckRuntimeModeOption::Diagnostic => "diagnostic",
+                DeckRuntimeModeOption::Enabled => "enabled",
+                DeckRuntimeModeOption::Off => unreachable!(),
+            };
+            let before = inspection_state(&mut harness);
+            for (_, space_id) in &same_display_strips {
+                let presentation = projection_presentation(&mut harness, *space_id);
+                assert_eq!(presentation["mode"], expected_mode);
+                assert_eq!(presentation["status"], "active_workspace_missing");
+                assert_eq!(presentation["display_id"], TEST_DISPLAY_ID);
+                assert!(presentation["strip_id"].is_null());
+                assert_eq!(presentation["columns"], serde_json::json!([]));
+            }
+            let other_presentation =
+                projection_presentation(&mut harness, other_display_strips[0].1);
+            assert!(other_presentation.is_null());
+            assert_eq!(
+                inspection_state(&mut harness),
+                before,
+                "projection must preserve the failure snapshot, strips, and displays"
+            );
+        }
+    }
+
+    #[test]
+    fn deck_presentation_without_snapshot_is_unobserved_only_for_the_active_strip() {
+        let mut harness = TestHarness::new()
+            .with_windows(1)
+            .with_display(
+                TEST_DISPLAY_ID,
+                bevy::math::IRect::new(
+                    0,
+                    0,
+                    crate::tests::TEST_DISPLAY_WIDTH,
+                    crate::tests::TEST_DISPLAY_HEIGHT,
+                ),
+                vec![TEST_WORKSPACE_ID, TEST_WORKSPACE_ID + 1],
+            )
+            .with_config(deck_config(DeckRuntimeModeOption::Diagnostic));
+        harness.pump_frames(20);
+
+        let display = display_entity(&mut harness, TEST_DISPLAY_ID);
+        let mut spaces = strips_on_display(&mut harness, display);
+        spaces.sort_by_key(|(_, space_id)| *space_id);
+        assert_eq!(spaces.len(), 2);
+        let active_space_id = {
+            let world = harness.world();
+            let mut query = world.query::<(Entity, &LayoutStrip, Has<ActiveWorkspaceMarker>)>();
+            query
+                .iter(world)
+                .find_map(|(_, strip, active)| active.then_some(strip.id()))
+                .expect("fixture active strip")
+        };
+        let inactive_space_id = spaces
+            .iter()
+            .find_map(|(_, space_id)| (*space_id != active_space_id).then_some(*space_id))
+            .expect("fixture inactive strip");
+        harness
+            .world()
+            .resource_mut::<DeckRuntimeDiagnostics>()
+            .snapshot = None;
+
+        let before = inspection_state(&mut harness);
+        let active = projection_presentation(&mut harness, active_space_id);
+        assert_eq!(active["mode"], "diagnostic");
+        assert_eq!(active["status"], "unobserved");
+        assert_eq!(active["display_id"], TEST_DISPLAY_ID);
+        assert_eq!(active["strip_id"], active_space_id);
+        assert_eq!(active["columns"], serde_json::json!([]));
+        let inactive = projection_presentation(&mut harness, inactive_space_id);
+        assert!(inactive.is_null());
+        assert_eq!(
+            inspection_state(&mut harness),
+            before,
+            "an unobserved projection must preserve the empty snapshot and retained entities"
+        );
+    }
+
+    #[test]
+    fn deck_presentation_handles_empty_columns_items_and_members_without_panicking() {
+        let mut harness = TestHarness::new()
+            .with_windows(1)
+            .with_config(deck_config(DeckRuntimeModeOption::Diagnostic));
+        harness.pump_frames(20);
+        let baseline = harness
+            .world()
+            .resource::<DeckRuntimeDiagnostics>()
+            .snapshot
+            .clone()
+            .expect("diagnostic snapshot");
+        assert!(!baseline.columns.is_empty());
+        let space_id = {
+            let world = harness.world();
+            let mut query = world.query::<(Entity, &LayoutStrip, Has<ActiveWorkspaceMarker>)>();
+            query
+                .iter(world)
+                .find_map(|(_, strip, active)| active.then_some(strip.id()))
+                .expect("fixture active strip")
+        };
+
+        let mut empty_columns = baseline.clone();
+        empty_columns.columns.clear();
+        harness
+            .world()
+            .resource_mut::<DeckRuntimeDiagnostics>()
+            .snapshot = Some(empty_columns);
+        let before = inspection_state(&mut harness);
+        let presentation = projection_presentation(&mut harness, space_id);
+        assert_eq!(presentation["columns"], serde_json::json!([]));
+        assert_eq!(inspection_state(&mut harness), before);
+
+        let mut empty_items = baseline.clone();
+        for column in &mut empty_items.columns {
+            column.items.clear();
+        }
+        let column_count = empty_items.columns.len();
+        harness
+            .world()
+            .resource_mut::<DeckRuntimeDiagnostics>()
+            .snapshot = Some(empty_items);
+        let before = inspection_state(&mut harness);
+        let presentation = projection_presentation(&mut harness, space_id);
+        let columns = presentation["columns"].as_array().expect("columns array");
+        assert_eq!(columns.len(), column_count);
+        assert!(
+            columns
+                .iter()
+                .all(|column| column["items"] == serde_json::json!([]))
+        );
+        assert_eq!(inspection_state(&mut harness), before);
+
+        let mut empty_members = baseline;
+        let (column_index, item_index) = empty_members
+            .columns
+            .iter()
+            .enumerate()
+            .find_map(|(column_index, column)| {
+                column
+                    .items
+                    .iter()
+                    .position(|item| !item.members.is_empty())
+                    .map(|item_index| (column_index, item_index))
+            })
+            .expect("fixture diagnostic item members");
+        empty_members.columns[column_index].items[item_index]
+            .members
+            .clear();
+        harness
+            .world()
+            .resource_mut::<DeckRuntimeDiagnostics>()
+            .snapshot = Some(empty_members);
+        let before = inspection_state(&mut harness);
+        let presentation = projection_presentation(&mut harness, space_id);
+        assert_eq!(
+            presentation["columns"][column_index]["items"][item_index]["members"],
+            serde_json::json!([])
+        );
+        assert_eq!(inspection_state(&mut harness), before);
+    }
 
     #[test]
     fn window_detail_reports_the_last_membership_attempt() {
