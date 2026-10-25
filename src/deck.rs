@@ -32,6 +32,20 @@ pub enum ColumnPresentationMode {
     DeckFill,
 }
 
+/// The single stack-versus-Deck boundary rule: content exactly equal to the
+/// viewport remains Stack; only strict overflow selects `DeckFill`.
+#[must_use]
+pub(crate) fn presentation_mode_for_stack_content(
+    stack_content_height: i64,
+    viewport_height: i64,
+) -> ColumnPresentationMode {
+    if stack_content_height <= viewport_height {
+        ColumnPresentationMode::Stack
+    } else {
+        ColumnPresentationMode::DeckFill
+    }
+}
+
 /// One stack item's trusted geometry inputs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeckItemInput {
@@ -314,11 +328,10 @@ fn select_mode(
             BlockedCause::Unrepresentable,
         ));
     };
-    if stack_content_height <= input.viewport.height {
-        Ok(ColumnPresentationMode::Stack)
-    } else {
-        Ok(ColumnPresentationMode::DeckFill)
-    }
+    Ok(presentation_mode_for_stack_content(
+        stack_content_height,
+        input.viewport.height,
+    ))
 }
 
 fn project_item_geometries(
