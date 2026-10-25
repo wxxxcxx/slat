@@ -5,11 +5,12 @@
 ## 0. 结论与边界
 
 1. **保留现有 authored layout 路径。** `LayoutStrip` 仍拥有每个 Native Space 的列、StackItem、宽度/高度 intent；Deck 只读它，不修改宽度、高度策略、权重、成员关系或 Native Space 成员关系。ADR 0023 已明确 Deck/raise/focus 是 `PresentationOnly`，且不能进入 alignment/adoption（`docs/adr/0023-axis-fit-and-stack-deck-presentation.md:205-247`, `:481-488`）。
-2. **新增每 Space 的 presentation 所有者。** 每个持有 `LayoutStrip` 的实体同时持有 `DeckPresentationSet`；其中按 `ColumnId` 保存一个 `ColumnPresentation` 及其证据 witness。状态天然绑定 `WorkspaceId`/Native Space 和该 strip 的父 Display，不放进全局单例，也不跨 Display/Space 共享。
+2. **新增每 Space 的 presentation 所有者。** 每个持有 `LayoutStrip` 的实体同时持有 `DeckPresentationSet`；其中按 `ColumnId` 保存一个 `ColumnPresentation` 及其证据 witness。状态天然绑定 `WorkspaceId`/Native Space 和该 strip 的父 Display，不放进全局单例，也不跨 Display/Space 共享。witness 必须包含全局 `StripOffset` 的 `(origin, revision)`；首版选择“offset revision 改变 → 整条 strip 的所有列 generation 失效并重新投影”，不做未经验证的纯平移 fast path。
 3. **先纯计算、后 native effect。** 第一阶段只生成只读 `DeckSnapshot`、更新诊断和 Bar 标记；不写 `DesiredWindowFrame`、`PresentedWindowFrame`、`StripOffset`、`FocusCoordinator`，不调用 raise/focus/set-frame。只有 `DeckRuntimeMode::Enabled` 且 effect gate 为 Ready 时才创建 target transaction。
 4. **Deck 不沿用普通 authored frame commit 的失败解释。** 普通 `DesiredWindowFrame -> PresentedWindowFrame -> commit_window_frame` 最终会把 frame round 绑定到 layout intent（`src/ecs/systems.rs:1379-1455`, `src/ecs/reconcile.rs:347-419`），失败可进入 alignment。Deck frame write 必须走 `PresentationOnly` 专用提交器；类型闸门之外还要在调度和调用图上隔离，否则一个运行时分支就足以误触 alignment。
-5. **复用，而不是复制，既有 FocusCoordinator。** Deck 在所有相关 member frame 稳定后，才通过现有 explicit focus trigger 请求一次 raise/focus；只从 `FocusCoordinator` 的 confirmed/untracked/unknown 与 activation outcome 收束 transaction。不得直接调用 `WindowApi::focus_with_raise`。
+5. **复用，而不是复制，既有 FocusCoordinator；但 Deck 效果必须只有一个所有者。** Deck 在所有相关 member frame 稳定后，才由 `DeckEffectExecutor` 通过现有 explicit focus trigger 请求一次 raise/focus；只从 `FocusCoordinator` 的 confirmed/untracked/unknown 与 activation outcome 收束 transaction。不得直接调用 `WindowApi::focus_with_raise`。Deck handoff 期间，普通 autocentering 与 tiled stacking 对 Deck item 的副作用必须显式 gate；Deck executor 拥有该列的 frame、raise/focus 与 z-order intent。
 6. **首版不承诺只显示一个视觉表面。** 透明窗口、AX 可访问性、z-order、Mission Control 和命中测试仍是真机风险；首版只用普通 geometry + raise/focus，不引入 screenshot、minimize、window order-out、跨表面身份匹配或几何身份推断（`docs/adr/0023-axis-fit-and-stack-deck-presentation.md:466-479`）。
+7. **首版的 Deck input 是 single-active-display 功能，不是多 Display 路由。** 当前 `ActiveDisplay`/`ActiveStrip` 是 `Single`（`src/ecs/params.rs:81-93`; `src/ecs/scroll.rs:31-43`, `:472-526`），不能从代码上推出多 Display 已可路由。第一版只在 pointer 明确命中 `ActiveDisplayMarker` 所拥有、且带 `ActiveWorkspaceMarker` 的 strip 上启用 Deck input/effect；非 active Display 不产生 Deck selection、normalizer、frame、raise 或 focus。多 Display Deck 需要另立 slice 和 API，不在本次接入中暗示完成。
 
 ## 1. 当前代码事实与接入缺口
 
@@ -25,6 +26,7 @@
 | Deck geometry | `derive_column_geometry` 从信任的 slot 值派生 Stack/Deck-Fill/Deck-Oversized、active completeness 与 projection chain（`src/deck.rs:155-216`） | 唯一 Deck 几何派生入口 |
 | Presentation | `ColumnPresentation` 已建模 selection、settlement、transaction、generation、frame/focus budget、late completion 与 PresentationOnly 闸门（`src/presentation.rs:1303-1360`, `:1696-1804`, `:1900-2330`） | 每列状态机；不要新写第二套状态机 |
 | Deck input | `VerticalInputNormalizer`、`DeckSelectionPlan`、`DeckTargetRequest` 已实现（`src/deck_input.rs:155-245`, `:488-574`） | wheel/hotzone 归一化、selection 过滤、request_focus 位 |
+| Display input routing | `ActiveDisplay` 和 `ActiveStrip` 都依赖 `Single<... With<ActiveDisplayMarker/ActiveWorkspaceMarker>>`（`src/ecs/params.rs:81-93`; `src/ecs/scroll.rs:31-43`） | 只能作为 single-active-display 输入边界；首版 Deck 不从 active strip 猜测其他 Display 的事件归属 |
 | Focus | `FocusCoordinator` 已拥有 requested/confirmed/activation version、单次 native submission 和 250 ms/1 s/5 s readback（`src/ecs/focus.rs:321-370`, `:1044-1189`; `src/ecs/focus/activation.rs:9-135`） | Deck focus handoff 的唯一 native focus owner |
 | Frame API | `WindowApi::{is_presenting,set_frame,update_frame}` 与 `ObservedWindowFrame` 已存在（`src/manager/windows.rs:162-231`, `:1388-1448`; `src/ecs.rs:501-508`） | Deck 精确 set-frame、AX readback、物理 frame 观察 |
 | Mission Control | `MissionControlActive` 已是 Resource（`src/ecs.rs:689-691`）；scroll/hotzone 已在该状态关闭（`src/ecs/scroll.rs:45-61`, `src/ecs/mouse.rs:42-65`） | effect gate 的 overview 输入 |
@@ -46,6 +48,10 @@
 8. **ID 域形状不一致。** ECS `ColumnId` 是 `u64`（`src/ecs/layout_intent.rs:9-19`），纯 presentation 的 `ColumnId` 是 `u32`（`src/presentation.rs:23-25`）；`WindowKey` 是 `u64`（`src/presentation.rs:31-33`），native `WinID` 是 `i32`（`src/platform.rs:46-47`）。接入前应把纯模型的 ID 形状对齐原生域，或在唯一 adapter 中做 checked conversion；禁止截断或 sign-extension。
 9. **FocusCoordinator 没有结构化 ack 给 Deck 用。** 目前只可从 JSON diagnostics 读到 `attempted/outcome`（`src/ecs/focus/activation.rs:59-82`），不适合作为状态机输入。需要 crate-private typed snapshot，而不是解析 JSON。
 10. **Bar 当前不显示 presentation 状态。** `BarColumn` 只有 kind/selected/windows（`src/bar/model.rs:79-103`），`BarStateParams::project_windows` 从条带与 focus 重建（`src/bar/state.rs:82-150`）。诊断阶段可增加内部字段，但不能用它改变布局决策。
+11. **`StripOffset` 没有 revision，Deck frame 会漏掉全局横向位置。** 当前 `StripOffset` 只有 `Origin`，`set_strip_offset` 是唯一约定写入点（`src/ecs.rs:488-499`, `:790-795`），但 `render` 会把该 offset 加到每个窗口的投影上（`src/ecs/render.rs:179-219`）。Deck 不能只把局部 slot rect 放进 witness；否则 offset 改变后旧的 Settled frame 永远停在旧全局 x。首版接入必须新增并观察 `StripOffsetRevision`，见 §2.2/§3.2/§6.3。
+12. **多 Display 输入当前没有可执行归属。** scroll 直接取 `ActiveDisplay` 与 active strip，hotzone 虽按 point 找 Display，但最终仍只处理 active workspace（`src/ecs/scroll.rs:472-526`; `src/ecs/mouse.rs:75-123`）。在 per-Display router 存在前，Deck 只能按 §5.0 做明确限制，不能声称现有 `Single` 路径支持多 Display。
+13. **lease 退出不会自动唤醒普通 Present/Commit。** `present_window_frames` 只处理 `With<WindowFrameMotion>`（`src/ecs/present.rs:144-157`），而普通 commit 由 `Changed<PresentedWindowFrame>` 或 marker 触发（`src/ecs/systems.rs:110-116`）。移除 `DeckWindowLease` 本身不满足这两个条件，必须显式插入 `DeckExitReconcile` 并唤醒 normal motion/commit；同时 `observe_external_window_geometry` 必须先更新 `ObservedWindowFrame`，只阻断 authored adoption/alignment/普通覆盖（`src/ecs/window_geometry.rs:215-283`）。
+14. **纯 presentation 的 stable 判定早于本文的 readback 语义。** 当前匹配样例会立即写入 `stable_observation`，全部 member 有值就 `publish_stable_frames`（`src/presentation.rs:2017-2048`），并不要求最终 5 s checkpoint。运行时必须选择并实现 §6.3 的统一策略；旧文档的“250 ms/1 s/5 s 都匹配才 stable”与现有实现不一致。
 
 ## 2. 目标架构：一个布局层，一个 presentation 层，一个 focus 层
 
@@ -72,11 +78,12 @@ flowchart LR
 | 状态 | 所有者 | 生命周期 |
 | --- | --- | --- |
 | authored layout/intent | strip 实体上的 `LayoutStrip` / `ColumnState` / `StackItemState` | 既有规则；Deck 只读 |
+| 全局 strip 位置 | strip 实体上的 `StripOffset` 与配套 `StripOffsetRevision` | 既有 offset writer 拥有 origin；revision 与 origin 同一次原子写入更新，Deck 只读并纳入 witness/ticket |
 | 每个 Space 的 Deck 状态 | strip 实体上的 `DeckPresentationSet` | 与 strip 同生共死；detach 后保留，reparent/display 变化只失效 generation |
 | 每列状态机 | `DeckPresentationSet.columns[ColumnId].presentation: ColumnPresentation` | 列存在期间保留 selection memory；列删除/split 后由新 `ColumnId` 建新项 |
 | 每列已发布几何/滞回 | 同一 binding 的 `committed: Option<DeckCommittedGeometry>` | 只由稳定点更新；不写回 layout |
 | wheel remainder | 同一 binding 的 `normalizer: Option<VerticalInputNormalizer>` | 只服务当前 Deck 模式；离开 Deck/列丢失/display reconnect 时清空 |
-| generation witness | 同一 binding 的 `witness` | 保存 viewport、display、structure、participant、incarnation、constraint revision；不等则失效 |
+| generation witness | 同一 binding 的 `witness` | 保存 viewport、display、structure、participant、incarnation、constraint revision 与 `StripOffsetWitness`；不等则失效 |
 | Deck 写入票据 | 每个受控 window 上的 `DeckWindowLease` / `DeckWriteTicket` | 与当前 column/generation 绑定；Blocked 时保留 lease 以冻结新效果，不写回退 frame |
 | 全局 confirmed focus | 现有 `FocusCoordinator` Resource | 不复制；Deck 只读 snapshot |
 | Mission Control / display topology | 现有 `MissionControlActive` / `NativeTopology` Resource | effect eligibility 输入，不成为列状态 |
@@ -99,14 +106,21 @@ DeckColumnRuntime {
   witness: ColumnWitness,
   committed: Option<DeckCommittedGeometry>,
   normalizer: Option<VerticalInputNormalizer>,
+  focus_ownership: Option<DeckFocusOwnership>,
 }
 
 ColumnWitness {
   strip_entity, display_id, viewport: IRect, topology_generation,
   structure_revision, width_intent_revision, height_revision,
   participant_set_hash, mode_input_hash,
+  strip_offset: StripOffsetWitness,
   members: Vec<MemberWitness>,         // entity + WindowKey + incarnation + NativeSpace + StackItemId
   constraints: Vec<ItemConstraintWitness>,
+}
+
+StripOffsetWitness {
+  origin: Origin,                      // global x/y used by every target in this witness
+  revision: u64,                       // bumped iff origin changes in set_strip_offset
 }
 ```
 
@@ -123,6 +137,10 @@ ColumnWitness {
 - 本列 Deck selection/DeckStep，或显式 focus handoff target 改变。
 - Mission Control/Exposé 开始或结束、Space 切换、session 从初始化/退出状态变化。
 
+唯一例外是 `StripOffsetRevision`：它属于整条 strip，改变时会同时使该 strip 上**所有** Deck 列的 generation 失效。revision 只在 origin 实际变化时递增；重复写入相同 origin 不得制造无意义 invalidation。`ColumnWitness.strip_offset` 同时保存构造 target 时的 origin 与 revision；readback ticket 也携带该 revision。首版明确采用“失效并重新投影”，不采用纯平移 fast path。若未来要做 fast path，只能保留同一 generation/authority，重写该 strip 所有受影响 member，并重新走完整 readback；不能只移动 active item 或静默保留旧 frame。
+
+offset 批处理顺序必须固定且可重放：一个 strip reducer 先按 column ordinal、再按 `ColumnId` 排序所有受影响列；先对所有列发 `ReplaceGeneration(StripOffsetChanged)` 并取消旧 ticket/focus completion，再统一记录新 `StripOffsetWitness`；等完整 250 ms 后按同一顺序建立候选和发写。每个旧 generation 的最后 stable native frame 只保留为诊断/最后已知物理状态，不能发布成新 target 的 `StablePresentation`；同一 window 若因错误列归属出现两次，整批进入 invariant error 而不是任选一列。
+
 只重置“稳定计时”，不使当前 frame transaction 失效的输入：同 generation 的 write/retry、`ObservedWindowFrame` 的短暂 motion/抖动、focus submission 的进度、以及**其他列**的 focus 改变。其他列 focus 只更新全局 `FocusedActive`，不能重置本列 250 ms（ADR 0023 `:328-329`, `:363-369`）。
 
 `Witness` 的变化必须由一个 reducer 在一次批处理里合并。若当前 transaction 在 `Applying/AwaitingFrame/AwaitingFocus`，先发 `PresentationEvent::ReplaceGeneration(cause)`；下一稳定点再 `begin_target`。如果只是 constraint unknown，按 §1.3 的新 pending-state API 原地停在 Pending，不递增 generation。
@@ -133,7 +151,7 @@ ColumnWitness {
 
 每帧的 Deck snapshot builder 读取以下 ECS/native 输入，但不修改布局：
 
-1. strip：`Entity + LayoutStrip + NativeSpace + ChildOf(Display) + StripOffset + VisibleNativeSpaceMarker/ActiveWorkspaceMarker`。`NativeSpace.id` 与 `strip.id()` 必须相等；不相等时本 Space 只进入诊断错误，不生成 target。见 `src/ecs/native_space.rs:36-59`, `src/ecs/layout.rs:893-925`。
+1. strip：`Entity + LayoutStrip + NativeSpace + ChildOf(Display) + StripOffset + StripOffsetRevision + VisibleNativeSpaceMarker/ActiveWorkspaceMarker`。`NativeSpace.id` 与 `strip.id()` 必须相等；不相等时本 Space 只进入诊断错误，不生成 target。`StripOffsetRevision` 必须由与 `set_strip_offset` 同一原子写入路径维护。见 `src/ecs.rs:488-499`, `:790-795`; `src/ecs/native_space.rs:36-59`, `src/ecs/layout.rs:893-925`。
 2. Display：使用 `Display::viewport(dock, config)`，而不是成员 frame 推断；viewport 不可表示时记 Unknown/Unrepresentable（见 `src/ecs/layout.rs:603-681`; `src/manager/display.rs:197`）。
 3. column：`LayoutStrip::columns()`、`column_state(index)`、`column_height_items(index)`。Slot x/width来自 `column_positions`，不能从 window frame 反推（`src/ecs/layout.rs:1943-1978`）。
 4. participants：按 ADR 0023 的三组独立集合构造，不能用一个 `visible windows` 列表代替（`docs/adr/0023-axis-fit-and-stack-deck-presentation.md:384-401`）：
@@ -157,7 +175,7 @@ ColumnWitness {
    - `Pending(NativeEvidenceUnknown)` → `PresentationSettlement::Pending(NativeEvidenceUnknown)`；不产生 frame/focus。
    - `Blocked(ConstraintConflict)` / `Blocked(UnsupportedConstraint)` / `Blocked(Unrepresentable)` → 保留最后 stable native frame，冻结本列新效果。
    - `InvalidInput` → 视为实现不变量错误：`error!` + 诊断，不把它伪装成用户布局冲突，也不提交 frame；保存 last stable，停止本列新效果直到 witness 变化。
-5. 纯 geometry 的 frames 是**局部 padded slot rectangles**。发给 WindowApi 前只加 strip 的全局原点：`x = StripOffset.x + rect.x`，`y = StripOffset.y + rect.y`。`WindowApi` 自己通过 `native_frame/native_size` 反向去掉 padding（`src/manager/padding.rs:44-76`; `src/manager/windows.rs:976-1005`），绝不能在这里再减一次。
+5. 纯 geometry 的 frames 是**局部 padded slot rectangles**。发给 WindowApi 前必须使用同一 `ColumnWitness.strip_offset` 同时计算 `x = offset.origin.x + rect.x`、`y = offset.origin.y + rect.y`；不得在生成候选后重新读取实时 `StripOffset`，否则同一 generation 的 member 可能使用不同全局原点。`WindowApi` 自己通过 `native_frame/native_size` 反向去掉 padding（`src/manager/padding.rs:44-76`; `src/manager/windows.rs:976-1005`），绝不能在这里再减一次。每个 target/ticket 记录该 witness 的 revision；与当前 revision 不等时不得写。
 
 Deck 模式的 width 仍是普通列槽宽：如果 merged min 大于当前槽，先扩大有效槽并依赖横向 `StripOffset`；只有单列有效宽超过整条 viewport 才是 summary Horizontal Oversized。纵向每个可适配 item 请求完整 viewport；max 形成 Slack；oversized item 从顶部锚定；所有 item 共用 top-left origin（ADR 0023 `:194-203`, `:184-192`）。
 
@@ -166,23 +184,24 @@ Deck 模式的 width 仍是普通列槽宽：如果 merged min 大于当前槽�
 1. `ColumnSelection` 由本列 remembered selection、confirmed focus visit、DeckStep 或 fallback 更新；非焦点列的 DeckStep 可以单独走到 Settled，不等待全局 focus（ADR 0023 `:460-464`）。
 2. 将纯 snapshot 转成 `PresentationCandidate`。本方案建议 candidate 的 frame `members` 覆盖**该列所有 Deck item 的当前可呈现 surfaces**，而 `focus_target` 只指向 active item 的代表 surface。原因：Deck 要让所有 stack item 共享 viewport origin，不能让 inactive item 留在旧 stack 坐标；native tab 的 inactive member 仍参与 constraint merge，但不作为独立 frame write，只有当前 presenting surface 可写（`src/manager/windows.rs:162-179`, `:1243-1245`）。这一点需要协调者确认，见 §11。
 3. 目标进入 `ColumnPresentation::begin_target`；若列只有 selection 变化，仍建立 `PresentationOnly` 新 generation。250 ms quiet 后产生 `ReadyToApply`，`issue_frame_writes` 生成每个 member 的 `FrameWrite`（`src/presentation.rs:1696-1748`）。
-4. Deck 专用 executor 只消费 `FrameWrite`，不消费 layout renderer 的普通 target。每个 write 附一个 `DeckWriteTicket`，校验 strip、column、item、`NativeMemberKey`、incarnation、当前 NativeSpace、`is_presenting()`、当前 availability、没有 reassign/fullscreen/visibility 冲突。
-5. 写 frame 成功后，只报告 `FrameWriteResult::Applied`；AX 暂时错误报告新的 `Uncertain`；只有 definitive AX refusal 报告 `Refused`。`WindowApi::set_frame` 的返回值不是 stable success evidence；后续 250 ms/1 s/5 s readback 仍必须执行（ADR 0023 `:425-433`, `:437-458`）。
-6. 所有 member 的同一 generation readback 都匹配 target 后才能发布 `StablePresentation`。若任一 member identity 不再匹配，旧 ticket/readback 只能是 observation，不能完成新 generation（`src/presentation.rs:1976-2064`, `:2333-2402`）。
+4. Deck 专用 executor 只消费 `FrameWrite`，不消费 layout renderer 的普通 target。每个 write 附一个 `DeckWriteTicket`，校验 strip、column、item、`NativeMemberKey`、incarnation、当前 NativeSpace、`StripOffsetRevision`、`is_presenting()`、当前 availability、没有 reassign/fullscreen/visibility 冲突。
+5. 写 frame 成功后，只报告 `FrameWriteResult::Applied`；AX 暂时错误报告新的 `Uncertain`；只有 definitive AX refusal 报告 `Refused`。`WindowApi::set_frame` 的返回值不是 stable success evidence；后续 250 ms/1 s/5 s readback 仍必须执行（ADR 0023 `:425-433`, `:437-458`）。具体稳定语义见 §6.3。
+6. 所有 member 的同一 generation 的**最终 checkpoint matching sample** 都满足 target 后才能发布 `StablePresentation`。若任一 member identity 不再匹配，或 ticket 的 `StripOffsetRevision` 已过期，旧 ticket/readback 只能是 observation，不能完成新 generation（`src/presentation.rs:1976-2064`, `:2333-2402`）。
 7. 当 `stable` 已发布且 `request_focus=true`，才产生 `FocusSubmission`；executor 调用现有 `SpawnCommandsExt::focus_entity(entity, true)` / `FocusWindow`，而不是 `focus_with_raise`。只有 `FocusCoordinator` 的 confirmed focus 精确匹配 item/surface/incarnation 时，pure transaction 才进入 Settled（`src/ecs/focus.rs:684-734`, `:899-989`, `:1044-1189`）。
 8. 没有 focus handoff 时 frame 稳定即可 Settled；保持全局 focus 不变。显式 handoff failure 保持最后 stable native frame 和 `FocusCoordinator` 的 confirmed focus，不写猜测 frame、不调用 adoption/alignment。
 
-### 3.4 与普通 frame pipeline 的互斥
+### 3.4 与普通 frame pipeline 的互斥和显式退出
 
-这是落地时最容易出错的一条。
+这是落地时最容易出错的一条；lease 不是“把普通 observation 一起关掉”的开关。
 
-- `DesiredWindowFrame` 继续表示**authored layout 目标**（`src/ecs/window_frame.rs:17-23`; `docs/ARCHITECTURE.md:91-103`）。
-- Deck transaction 不修改 `DesiredWindowFrame`；它把 `FrameWrite.target` 写成 `PresentedWindowFrame` 的 Deck effect 目标，并安装 `DeckWindowLease`/`DeckWriteTicket`。
-- 普通 `present_window_frames`、`commit_window_frame`、`window_geometry::observe_external_window_geometry` 对带 `DeckWindowLease` 的 window skip。普通 Render 仍可更新 `DesiredWindowFrame`/`Position`，以便退出 Deck 后立即回到 authored layout；但不得用 spring 覆盖 Deck `PresentedWindowFrame`。
-- Deck executor 是唯一同时调用 `WindowApi::set_frame/update_frame` 的 Deck 路径。普通 `commit_window_frame` 仍是 authored path 的唯一 writer。
-- 退出 Deck 时移除 lease，令所属 strip/window 重新参与既有 Render/ensure-visible；在移除前按 §7 决定 Stack offset。
+- `DesiredWindowFrame` 继续表示**authored layout 目标**（`src/ecs/window_frame.rs:17-23`; `docs/ARCHITECTURE.md:91-103`）。Deck transaction 不修改它；`DeckWriteTicket` 绑定 `PresentationOnly { presentation_generation }` 的 target。
+- 带 `DeckWindowLease` 的 window：普通 `present_window_frames` 不推进 `PresentedWindowFrame`，普通 `commit_window_frame` 不写 authored frame，Render 仍可更新 `DesiredWindowFrame`/`Position` 作为退出后的目标；不得用 spring 覆盖 Deck target。
+- **不能整体跳过 `observe_external_window_geometry`。** 该函数是 `ObservedWindowFrame` 的唯一外部事实入口；lease 期间仍必须先执行它的 identity lookup 和 `update_frame`，把观察写入 `ObservedWindowFrame`（`src/ecs/window_geometry.rs:215-283`）。在观察写入后，如果 window 仍有 lease，只跳过 floating projection、`WindowGeometrySettling::record`、authored position/bounds/desired/presented 覆盖和 adoption/alignment。这样 Deck readback、用户拖动或应用自身移动都保留真实 observation，但不会改写 authored intent。
+- `DeckWindowLease` 至少记录 `{strip, column, presentation_generation, strip_offset_revision, observation_revision_at_acquire}`。Deck executor 是唯一同时调用 `WindowApi::set_frame/update_frame` 的 Deck 路径；普通 authored commit 仍是普通路径的唯一 writer。任何普通 focus/raise/stacking 也不能把带 lease 的 Deck item 当作 authored overlay。
+- **显式退出唤醒。** 不能只移除 lease 等待“下一帧自动接管”：`present_window_frames` 只查询 `With<WindowFrameMotion>`（`src/ecs/present.rs:144-157`），commit 又由 `Changed<PresentedWindowFrame>`/marker 触发（`src/ecs/systems.rs:110-116`）。退出必须在受控 window 上安装一次性 `DeckExitReconcile { lease_generation, offset_revision, observation_floor }`，然后由 `DeckEffectExecutor` 在同一事务中：取消旧 ticket；把 `PresentedWindowFrame` 从当前可信 `ObservedWindowFrame` 作为 spring 起点（没有 observation 时保留原 Presented 并显式诊断）；插入/更新 `WindowFrameMotion`；让下一次普通 Render/Present/Commit 读取未改写的 `DesiredWindowFrame` 完成收敛。确认普通 path 已消费该唤醒后删除 marker，不能留下永久 spring。
+- **adoption quiet/revision gate。** lease 退出后，Deck 期间最后一批 readback 仍可能晚到。每个受控 window 的 `DeckExitReconcile` 保存 `observation_floor`；只有 lease 结束后新 revision 的 observation，且连续安静达到普通 `WindowGeometrySettling` 规则，才可重新进入 adoption/alignment。旧 Deck readback、lease 期间产生的 observation 和 `<= observation_floor` 的事件都只能作为 `ObservedWindowFrame`/诊断，不能建立 authored edit。退出时还需要重新 clamp Stack offset（§11.1），但不得把旧 Deck target 当作 external edit。
 
-这样保持 ARCHITECTURE 的“normal commit 只消费 Presented”不变量（`docs/ARCHITECTURE.md:749-750`），同时不把 `PresentedWindowFrame` 的多个生产者混在同一个 window 上。
+这样保持 ARCHITECTURE 的“normal commit 只消费 Presented”不变量（`docs/ARCHITECTURE.md:749-750`），同时不把 `PresentedWindowFrame` 的多个生产者混在同一个 window 上，也不丢失 Deck 期间的 native observation。
 
 ## 4. Native 约束采集与 AxisFit 映射
 
@@ -238,22 +257,34 @@ NativeSizeEvidence {
 
 ## 5. 输入接入
 
+### 5.0 首版多 Display 限制（明确不支持）
+
+首版不实现跨 Display 的 Deck input router。当前 `ActiveDisplay` 同时依赖唯一的 `ActiveDisplayMarker` Display 和唯一的 `ActiveWorkspaceMarker` strip（`src/ecs/params.rs:81-93`），`scroll_strip` 又直接使用这组 `Single` 参数决定 viewport、offset 和目标 strip（`src/ecs/scroll.rs:472-526`）。因此现有代码只回答“当前 active display 是什么”，不能回答“某个 pointer/scroll/hotzone 属于哪个 Display 的哪个 Space”；本方案不把这两件事混为一谈。
+
+第一版的强制边界：
+
+1. Deck input 分支先找到包含当前 pointer 的 `Display`。hotzone 自带 point，已有 point→Display→active workspace 模式（`src/ecs/mouse.rs:75-99`）；但 `Scroll/Swipe/TouchpadDown` 事件本身没有 point（`src/events.rs:267-279`），所以新增一个只记录 pointer 的 `DeckInputRouteCache { point, display_entity, topology_revision }`：由 pointer-carrying `MouseMoved/MouseDown/MouseDragged/HotzoneClick` 更新，由 scroll/hotzone 系统只读；它不是第二个垂直 delta reader。cache 缺失、Display topology/`ActiveDisplayMarker` 改变、或 point 无法归属时，本帧丢弃 Deck branch，不能回退到 active strip 猜测。WindowApi/native cursor API 若后续接入，也必须经主线程 wrapper，不能让该 cache 成为第二套 native FFI。
+2. 只有该 Display 带 `ActiveDisplayMarker`，其 active strip 带 `ActiveWorkspaceMarker`，并且两者是父子关系时，才允许 Deck selection/normalizer 更新。point 命中非 active Display、Display 归属不明或 strip 归属不明时，Deck branch 产生“unsupported_multi_display”诊断并消费/丢弃该 DeckStep；不得把 delta 送到另一个 Display 的 strip。
+3. effect gate 也使用同一条件：非 active Display 上不创建/延续 Deck lease，不 set-frame、不 raise、不 focus；`Diagnostic` 可以只读显示 snapshot，但 `Enabled` 的 native effect 为零。
+4. `ActiveDisplayMarker` 改变时，旧 Display 上已有 Deck lease 进入 §3.4 的显式 exit reconcile，旧 generation 失效并取消 readback completion；新 active Display 从自己的 strip 重新等 250 ms，不迁移任何 presentation/normalizer/generation。
+5. `src/ecs/params.rs` 的 `Single` 保持不动，作为首版限制证据；`src/ecs/deck_runtime.rs` 保存 `DeckInputRouteCache`，`src/ecs/scroll.rs` 加 Display/active-strip 归属 gate，`src/ecs/mouse.rs` 更新 point cache 并加同样的 active-display gate，`src/ecs/focus.rs` 的 autocenter/stacking gate 也以 active Display + Deck ownership 为准。真正支持多 Display 需要把 cache 提升为 per-display `DeckInputRoute`/query，并补 scroll/hotzone/focus 的 per-display 测试；列入后续 slice，不在 Slice B 假装完成。
+
 ### 5.1 wheel：一个 reader，按列模式分流
 
 `scroll_strip` 已经是同一 frame 内唯一读取 `InputEvent::Scroll/Swipe/TouchpadDown` 的系统（`src/ecs/scroll.rs:305-341`, `:472-623`）。不要新增第二个 `MessageReader` 来消费同一批垂直 delta。将现有函数改成 `DeckInputRouter`：
 
 1. 保留 `read_gesture_input`、`swipe_sensitivity` 和 `SwipeGestureDirection` 作为唯一归一化来源；得到每帧聚合的 horizontal/vertical delta。
-2. 用现有 `find_window_at_point -> strip.index_of` 找到命中列；若命中不到窗口但 `FocusCoordinator` 有该 strip 的 focused active，可用该列作为有明确归属的 fallback。不能用几何最近邻猜身份。
+2. 先取 `DeckInputRouteCache` 中最近 pointer point（若有 pointer event 则同帧更新），找到 Display 和该 Display 的 active strip；若该 Display 不是 `ActiveDisplayMarker`，按 §5.0 丢弃 Deck branch，不读取另一个 Display 的 `DeckPresentationSet`。在 active Display 内，用现有 `find_window_at_point -> strip.index_of` 找到命中列；若命中不到窗口但 `FocusCoordinator` 有该 strip 的 focused active，可用该列作为有明确归属的 fallback。不能用几何最近邻猜身份。
 3. 查 `DeckPresentationSet` 的 committed/raw mode：
    - Stack：继续现有 `scroll_column_under_cursor`，写 `ColumnState.scroll_offset_y`；
    - Deck-Fill/Deck-Oversized：把 `vertical_delta` 作为 `RawVerticalInput::ScrollDelta` 喂给**该 ColumnId 自己的** `VerticalInputNormalizer`，最多产生一个 `StepDirection`。消费垂直 delta，不写 `scroll_offset_y`，水平 delta 继续走既有 `StripOffset`。
 4. 默认归一化阈值使用 `VerticalInputConfig::new(1.0, direction)`，因为现有 scroll normalizer 的测试基线就是 1.0（`src/deck_input.rs:802-835`）；方向和 `swipe_gesture_direction` 一致。阈值需要在真机校准，但不能让 delta 大小一次跳过多个 item。
-5. normalizer 生命周期绑定 `(strip, ColumnId, committed mode)`：进入/离开 Deck、列重建、display reconnect、overview 开始、transaction Blocked 时清空；方向反转由 normalizer 自身清空 remainder。不能用一个全局 accumulator，否则一列的剩余量会驱动另一列。
+5. normalizer 生命周期绑定 `(display, strip, ColumnId, committed mode)`：进入/离开 Deck、列重建、display reconnect、ActiveDisplay 改变、overview 开始、transaction Blocked 时清空；方向反转由 normalizer 自身清空 remainder。不能用一个全局 accumulator，否则一列的剩余量会驱动另一列或另一个 Display。
 6. 当前列 transaction 不是 Selecting/Settled 时，DeckStep 被消费但不排队；`Blocked` 只允许显式 retry/新 generation，不能让 timer 自动重放（ADR 0023 `:410-413`, `:456-458`）。
 
 ### 5.2 hotzone
 
-`hotzone_click_trigger`（`src/ecs/mouse.rs:69-125`）保持水平导航和 Stack 垂直导航，仅在命中的 focused-active 列处于 Deck 时替换 Top/Bottom：
+`hotzone_click_trigger`（`src/ecs/mouse.rs:69-125`）保持水平导航和 Stack 垂直导航。它已经按 point 找到 Display/active workspace，但还要增加 §5.0 的 `ActiveDisplayMarker` 检查；只有 active Display 上命中的 focused-active 列处于 Deck 时替换 Top/Bottom：
 
 - Top → `RawVerticalInput::Hotzone(Top)`，Bottom → `Bottom`；
 - Left/Right 继续原 `left_neighbour/right_neighbour`；
@@ -276,12 +307,12 @@ NativeSizeEvidence {
 
 ```text
 input / confirmed focus / layout+constraint change
-  -> 新 witness（必要时 invalidate generation）
+  -> 新 witness（含 StripOffset revision；必要时 invalidate generation）
   -> Selecting + 250 ms quiet
   -> Applying (PresentationOnly)
   -> frame write per presentable member
   -> same-generation readback at 250 ms / 1 s / 5 s
-  -> all member frames stable
+  -> all members match at the final scheduled checkpoint (stable)
        | request_focus=false -> Settled (global focus unchanged)
        | request_focus=true  -> exactly one existing FocusWindow submission
   -> confirmed focus matches item/surface/incarnation -> Settled + FocusedActive
@@ -295,22 +326,36 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 - frame 稳定之前绝不 raise/focus；不能先 raise 旧 active 再写目标 frame（ADR 0023 `:425-433`）。
 - `WindowApi::focus_with_raise` 内部先 set front process/key 再 `AXRaise`（`src/manager/windows.rs:1495-1507`）；它不是“focus 成功”的证据，不能把其返回值当作 confirmed focus。
 - focus 阶段的 5 s 从 `FocusCoordinator` 实际 submission ack 起算，不是从 Deck 选择起算。提交前被 Mission Control/不可见/application 不可用阻塞时，Deck 保持 `AwaitingFocus` unsubmitted，不能消耗 submission 预算（`docs/adr/0023-axis-fit-and-stack-deck-presentation.md:437-458`; `src/ecs/focus/activation.rs:86-135`）。
+- 所有 target/ticket 都携带 `StripOffsetRevision`；offset 变化只能走 §2.2 的整 strip invalidation/重投影，旧 generation 的 readback 绝不能完成新 target。
 
 ### 6.2 authority 传播
 
 - 每个 Deck `FrameWrite` 的 authority 固定为 `IntentAuthority::PresentationOnly { presentation_generation }`；retry/readback 只能 `FrameWrite::retry` 继承同一 authority（`src/presentation.rs:1204-1242`）。
 - Deck executor 的 API 不接收 `AuthorizedEdit`/field binding，也不调用 `sync.bind_frame_intent`、`RealizationAlignments.record`、`LayoutStrip::set_width_intent`、`set_height_policy`、`set_height_weight_for_alignment` 或 external adoption。
-- 新增 `DeckWindowLease` 使普通 `window_geometry::observe_external_window_geometry` 跳过 Deck readback 的 echo；否则一个 Deck frame 可能被当作外部 gesture/adoption。退出 Deck 后才恢复普通 observation ingress。
+- 新增 `DeckWindowLease` 只阻断普通 authored adoption/alignment 和普通 frame 覆盖；`window_geometry::observe_external_window_geometry` 仍必须运行并更新 `ObservedWindowFrame`（`src/ecs/window_geometry.rs:215-283`）。Deck 期间的 observation 只记录事实，不能直接形成 authored edit；退出时用 `DeckExitReconcile` 的 `observation_floor` 和 quiet/revision gate 隔离旧 readback，详见 §3.4。
 - 最终 mismatch 即使显示了一个稳定 frame，也只能进入 `FinalMismatch` 诊断并 `Blocked(PresentationUnconfirmed)`；如果 authority 不是 authored，`IntentAuthority` 类型上没有 alignment gate，runtime 也必须没有 fallback 分支。
 - 首次实现测试必须覆盖“Deck write 失败后 authored intent revision/weight 不变，`RealizationAlignments` 无新记录，`adopt_*` 未被调用”。
 
 ### 6.3 readback 与 retry
 
 - Deck executor 使用完整 `set_frame(target)`，因为它要把所有 member 放到同一个 padded frame；不能复用 `write_window_frame` 的“只 move/height-only”优化来把多个点击写成不同目标。`set_frame` 的返回 frame 只作为本次 native call 的 readback/diagnostic，不单独证明稳定。
-- 每次 write 后建立 `DeckWriteTicket { generation, member, write_generation, target, next_probe }`。按 `PresentationBudget::frame_readback_offsets`（250 ms、1 s、5 s）调用 `WindowApi::update_frame`，把 identity 转换回 `FrameObservation` 喂给同一 `ColumnPresentation::handle`；不可提前消费，不可在晚到的旧 generation 上完成新 transaction。
+- 每次 write 后建立 `DeckWriteTicket { generation, member, write_generation, target, strip_offset_revision, next_probe }`。按 `PresentationBudget::frame_readback_offsets`（250 ms、1 s、5 s）调用 `WindowApi::update_frame`，把 identity 转换回带 probe index 的 `FrameObservation` 喂给同一 `ColumnPresentation::handle`；不可提前消费，不可在晚到的旧 generation 或旧 `StripOffsetRevision` 上完成新 transaction。
 - AX 暂时错误：报告 `Uncertain`。状态机必须把 `Uncertain` 视为“本次 native 调用未确认、但允许后续 readback”，而不是 frame success；definitive AX refusal 才报告 `Refused` 并进入 `PresentationRefused`。没有可信 sample 时保持 `AwaitingFrame`，由 state machine 的 bounded retry 决定下一 attempt。
 - 多成员 item 只重试尚未 stable 的 member；任一 member 的 identity changed、NativeSpace changed 或 incarnation changed → 旧 ticket 无效，整个列进入新 generation/Pending 或 Blocked，不使用旧读回“补齐”。
-- 失败时 `StableNativePresentation` 和 `FocusCoordinator.confirmed_entity()` 都必须保留；不要为了回到 Stack 写一帧猜测的 layout target。只有用户显式 retry/新证据生成新 generation，或关闭 Deck 效果并把 lease 移除，才允许普通 pipeline 再次接管。
+- 失败时 `StableNativePresentation` 和 `FocusCoordinator.confirmed_entity()` 都必须保留；不要为了回到 Stack 写一帧猜测的 layout target。只有用户显式 retry/新证据生成新 generation，或关闭 Deck 效果并走 §3.4 的受控 lease exit，才允许普通 pipeline 再次接管。
+- **首版选择的稳定语义是“最终 checkpoint 的首个 matching sample”。** 不是连续 stable interval，也不是首个 matching sample 就发布。`PresentationBudget::frame_readback_offsets` 的三个 checkpoint 都必须被调度；前两个 matching 只记为 `matching_probe` 诊断，不能设置可发布的 `stable_observation`。只有当全部 member 的第三（最终）checkpoint sample 在同一 generation/offset revision 下 identity 与 frame 都匹配时，才一次性发布 `StablePresentation`。最终 checkpoint 的 missing 继续 `AwaitingFrame` 并进入 bounded retry；最终 checkpoint 的稳定 mismatch 才是 `FinalMismatch`。
+- **现有实现不满足上述策略，必须改最小状态机 API。** 现在 `handle_frame_readback` 在任意 probe 匹配时写 `attempt.stable_observation`，全部 member 有值立即 `publish_stable_frames`（`src/presentation.rs:2017-2048`）；这是首个 matching sample 语义。接入要实现 probe-indexed ingress（如 `FrameReadbackSample { probe_index, observed_at, result }`），并只允许 `probe_index == frame_readback_offsets.len()-1 && matched` 设置最终 stable；不得让 elapsed time 跨过未调度的 checkpoint 或把 late sample 冒充 final sample。若产品以后要求连续 interval，则另立 API/ADR，不在本方案里混用两套语义。
+- 测试用虚拟时刻：249 ms 早到拒绝；250 ms matching 只记录、不 Settled；1 s matching 仍不 Settled；5 s 前最后匹配但不发布；5 s 最终 matching 才发布；5 s missing 不发布错误 stable；5 s mismatch 进入 FinalMismatch；5 s 后/旧 generation 的 late observation 只更新 `ObservedWindowFrame`/诊断，不能完成新 target。focus 阶段仍按 ADR 0023 的 250 ms/1 s/5 s 和 250 ms conflict stability，不与 frame 的“最终 checkpoint”混为一套。
+
+### 6.4 Focus side-effect 与 z-order ownership
+
+Deck transaction 期间的普通 focus side effect 不能“确认后再说”或全局关闭；必须按 item/column 精确 gate：
+
+- `DeckEffectExecutor` 是该列 frame write、raise/focus request 和 z-order intent 的唯一所有者。它只在同一 generation 的最终 checkpoint frame 全部 stable、且 `request_focus=true` 时，发一次现有 `FocusWindow` trigger；第一版 `DeckZOrderPlan` 只包含该 handoff 的目标 item/surface，不创建 Deck-wide native order-out，也不在 frame stable 前 raise 旧 active。
+- `autocenter_window_on_focus` 在 `Added<FocusedMarker>` 时会调用 `scroll_into_view` 并改写 `StripOffset`（`src/ecs/focus.rs:773-832`）。若被聚焦 entity 属于有 `DeckFocusOwnership` 的 Deck 列，必须在入口处 return，不能写 Stack offset；该 marker 绑定 `DeckEffectExecutor` 的 generation，并在 confirmed/blocked/exit 后随列生命周期清理。Stack/Settled 或非 Deck 列保留原 autocenter 行为。
+- `reconcile_tiled_stacking`/`raise_strip` 会在 focus 改变后 raise 重叠窗口（`src/ecs/focus/stacking.rs:116-171`, `:204-239`）。当 focused entity 属于有 lease/`DeckFocusOwnership` 的 Deck 列时，普通 stacking 必须跳过；Deck 的 z-order 只由上述 `DeckZOrderPlan` 和一次 focus handoff 表达。不能用普通 `raise_strip` 顺手 raise 其他 Deck item。
+- `FocusCoordinator` 仍是 native focus admission/confirmed/activation 的唯一 coordinator；Deck executor 只拥有“何时、对哪个 Deck generation 发请求”的 intent ownership，不复制其 readback 状态机。Deck handoff 聚焦导致 `project_confirmed_focus`/`FocusedMarker` 更新是允许的；但任何 focus side effect 若会改写 `StripOffset` 或普通 z-order，必须被 per-Column gate 截断。
+- 验收要同时覆盖：Deck handoff 前后 `StripOffset` 的 origin/revision 不变、普通 stacking 不 raise 其他 Deck item、Stack 列 focus 仍 autocenter/stack、非 Deck 列行为不变、`request_focus=false` 时上述计数全为 0。
 
 ## 7. 观测、诊断和 Bar
 
@@ -318,12 +363,12 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 
 `spool space layout inspect --source spool --show presentation`（名称可落在 `Resource::SpaceLayout` 的 valid path）至少输出：
 
-- Space：`space_id`, `display_id`, `visible`, `active`, `viewport`, `topology_generation`, `runtime_mode`, `effect_eligibility`。
-- Column：`column_id`, ordinal/kind, `layout_participants`, `constraint_participants`, `focus_switch_participants`, `mode_raw`, `mode_committed`, `mode_hysteresis`, `summary`, `active`, `selection`, `selection_reason`, `focused_active`。
-- Transaction：`generation`, `settlement`, `reason`, `transaction`, `quiet_since_ms`, `write_attempts`, `next_probe`, `last_stable_native`, `blocked_since_ms`, `authority`（始终 `presentation_only`）。
+- Space：`space_id`, `display_id`, `display_active`, `visible`, `viewport`, `topology_generation`, `strip_offset`, `strip_offset_revision`, `runtime_mode`, `effect_eligibility`, `input_scope`（首版为 `active_display_only`）。
+- Column：`column_id`, ordinal/kind, `layout_participants`, `constraint_participants`, `focus_switch_participants`, `mode_raw`, `mode_committed`, `mode_hysteresis`, `summary`, `active`, `selection`, `selection_reason`, `focused_active`, `focus_owner`（`ordinary`/`deck`）。
+- Transaction：`generation`, `settlement`, `reason`, `transaction`, `quiet_since_ms`, `write_attempts`, `next_probe`, `stable_policy`（`final_checkpoint_match`）, `last_stable_native`, `blocked_since_ms`, `authority`（始终 `presentation_only`）。
 - Evidence：每个 member 的 `window_id`, `incarnation`, `native_space`, `surface_presenting`, `range`（unknown/known_unbounded/known/min/max）, `padding`, `padded_evidence`, `merge_source`;
 - Projection：`axis_fit` 每一步的 `available/requested/effective/fit`，`projection_chain`, `requested_height`, `stack_content_height`, `effective_column_width`, `oversized_axes`。
-- Failure：`unknown`/`conflict`/`unrepresentable`/`invalid_snapshot`、last stable frame、last confirmed focus、以及“未执行 native effect”的原因。
+- Failure：`unknown`/`conflict`/`unrepresentable`/`invalid_snapshot`、`strip_offset_changed`、`unsupported_multi_display`、last stable frame、last confirmed focus、以及“未执行 native effect”的原因。
 
 建议在 `src/inspection/spool.rs:209-227` 的 layout row 中增加 `presentation` 子对象，在 `crates/shared_types/src/inspection.rs:452` 和 :456-507 增加该 selection path。`session` 的 Spool source 可加 `presentation` 摘要，但 Native source不得伪造对应数据（现有 focus 路径的边界是同样原则，`src/inspection/spool.rs:339-404`）。
 
@@ -333,10 +378,13 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 
 - `deck_snapshot_change`：space/column/generation, mode, selection, participant counts, evidence outcome；
 - `deck_generation_invalidated`：cause、old/new generation、witness diff；
+- `deck_strip_offset_changed`：strip/old/new offset/revision、受影响 columns、批处理顺序；
+- `deck_input_route`：point、display、active/owned、strip、column、accepted/unsupported_multi_display；
 - `deck_effect_gate`：ready/deferred, overview/visibility/ownership/initializing reason；
 - `deck_frame_write`：generation/member/write attempt/target/result/elapsed；
 - `deck_frame_readback`：probe offset、target/observed、identity match、result；
 - `deck_focus_submit` / `deck_focus_readback`：existing FocusCoordinator version、outcome、surface/incarnation；
+- `deck_focus_side_effect_gate`：autocenter/stacking suppressed、Deck generation、target item/surface；普通 Stack 列不得出现该 suppression；
 - `deck_blocked`：reason、last stable frame、last confirmed focus、whether any later retry is allowed。
 
 复杂 snapshot/reconcile systems加 `#[instrument(level = Level::DEBUG, skip_all, fields(space_id, display_id, column_id, generation))]`；不要把 full frame 或 pointer 坐标在高频 INFO 里打印。
@@ -360,7 +408,7 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 **可修改文件：**
 
 - 新增 `src/ecs/deck_runtime.rs`（snapshot builder、participant adapter、witness、`DeckPresentationSet`、diagnostic reducer）。
-- `src/ecs.rs`（模块/plugin、调度顺序、`DeckRuntimeMode` resource）。
+- `src/ecs.rs`（模块/plugin、调度顺序、`DeckRuntimeMode` resource；`StripOffsetRevision` 与 `set_strip_offset` 的原子 revision 更新）。
 - `src/presentation.rs`（仅修 ID 域和新增保留 generation 的 pending API；若本 slice 不做状态机可先只加 snapshot 类型）。
 - `src/inspection/spool.rs`、`crates/shared_types/src/inspection.rs`（只读 `presentation` selection）。
 - `src/bar/model.rs`、`src/bar/state.rs`、`src/bar/runtime.rs`（诊断字段/标记；必要时 `appkit.rs` 渲染小标记）。
@@ -369,6 +417,8 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 **checklist：**
 
 - [ ] 每个 strip 只创建一个 `DeckPresentationSet`；Space/Display detach/reconnect 后状态不复制到另一个 strip。
+- [ ] `ColumnWitness` 同时记录 `StripOffset.origin` 与 revision；offset 改变会建立新一代候选，旧 generation/readback ticket 不得完成新 target。
+- [ ] 首版 active-display gate 明确：非 active Display 可诊断但不产生 Deck effect，`input_scope=active_display_only` 可在 inspect 中读到。
 - [ ] `ColumnId`、`StackItemId`、`WindowKey`、`WindowIncarnation`、`NativeSpace` 在 snapshot 中有完整 provenance；无 u64→u32 截断。
 - [ ] 三组 participant 分开生成；native tab 的 inactive member只进 constraint set。
 - [ ] 每个 member 的 padding 只加一次；Unknown/Conflict/Unrepresentable 分别可见。
@@ -379,6 +429,8 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 **测试矩阵：**
 
 - 两列同 Space、两 Display/Space 同 ColumnId 不串状态；
+- `StripOffset` 改变前后 target 全局 x/y 重新计算；所有受影响列按稳定顺序失效，旧 generation 的 stable 不被发布成新 stable；
+- 两个 Display 的 snapshot 不共享 runtime；非 active Display 的 Deck effect eligibility 为 false，active Display 切换触发旧 display 的 exit 状态；
 - 正常 Stack / Deck-Fill / Deck-Oversized / Slack / Horizontal Oversized；
 - 多成员同 item：一个 Unknown 使 item Unknown；两个 bounded merge 为 max(min)/min(max)；一个 unbounded + 一个 bounded 取 bounded；已知 min>max 为 Conflict；
 - unknown range bootstrap、known→unusable 保留 prior、incarnation change 使 prior 失效、late old observation 被丢弃；
@@ -395,7 +447,7 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 
 **可修改文件：**
 
-- `src/ecs/deck_runtime.rs`（selection reducer、normalizer ownership、focus request bit）。
+- `src/ecs/deck_runtime.rs`（selection reducer、normalizer ownership、focus request bit、`DeckInputRouteCache`）。
 - `src/ecs/scroll.rs`（单一 reader 分流；只在 Deck 消费垂直 delta，Stack 保持原路径）。
 - `src/ecs/mouse.rs`（Top/Bottom hotzone 的 Deck 分支；Left/Right/Stack 原路径）。
 - `src/ecs.rs`（system order / marker）。
@@ -409,6 +461,7 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 - [ ] Deck 模式 wheel 最多一步、不按 magnitude skip item、反向清 remainder、水平轴不受影响。
 - [ ] 无 hit/untracked/untracked overview/floating/fullscreen 时，Deck 不猜列；不调用隐含 focus。
 - [ ] 当前 focused-active 列 wheel 生成 `request_focus=true`；背景列 wheel 仅本地 active；explicit hotzone 为 true。
+- [ ] point 所属 Display 不是 `ActiveDisplayMarker`、或无法建立 point→Display→active strip 归属时，Deck step/normalizer 更新为 0，且不借用 active strip；这是首版明确限制，不是多 Display 已支持。
 - [ ] transaction active/Blocked 时输入被丢弃/拒绝，不排队；其他列仍可 Settled。
 - [ ] 本阶段任何路径都不调用 `FocusWindow`、`set_frame`、`reposition`、`resize`，Mock 计数为 0。
 - [ ] 进入 Deck 不写 Stack offset；退出时状态尚未接 native也要保留 selection memory。
@@ -417,6 +470,8 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 
 - 一 notch 一步；一次大 delta 仍一步；阈值 remainder；方向反转；NaN/inf discarded；
 - 两个 Deck 列各自 normalizer 不串；切回 Stack 后 normalizer 清空且 offset writer 恢复；
+- 非 active Display 的 scroll/hotzone 不更新 Deck normalizer/selection、不移动 active Display 的 strip；ActiveDisplay 切换后旧 Display normalizer 清空；
+- 没有 pointer cache、pointer cache 已因 topology/ActiveDisplay 改变失效、或 cache point 落在非 active Display 时，`Scroll/Swipe/TouchpadDown` 的 Deck branch 全部丢弃；不会用 active strip 的 viewport 解释该 delta；
 - Top/Bottom click 在 Deck/Stack 分别走不同路径；Left/Right 不变；
 - 非 focused 列 Step 不抢 focus，focused-active Step 只请求一次 handoff；
 - Mission Control active 下 scroll/hotzone 不更新 Deck target；
@@ -436,7 +491,7 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 - `src/presentation.rs`（`FrameWriteResult::Uncertain`/等价语义；若需要，新增 due-readback 的 typed ingress）。
 - `src/ecs/window_frame.rs`（如果 lease/ticket 需要与 Present/Desired 的 schema 同处；保持普通路径 API 不变）。
 - `src/ecs/systems.rs`、`src/ecs/present.rs`（对 `DeckWindowLease` 的 skip/filter；普通 authored path 不改）。
-- `src/ecs/window_geometry.rs`（Deck-controlled echo 不进入 external settlement/adoption）。
+- `src/ecs/window_geometry.rs`（lease 期间仍更新 `ObservedWindowFrame`；在 observation 之后 gate authored projection/settling/adoption；`DeckExitReconcile` 的 observation revision/quiet barrier）。
 - `src/ecs.rs`（Deck executor 的 PostUpdate/Update ordering）。
 - `src/ecs/layout.rs`（只在需要暴露 raw requested width/height adapter 时添加只读 helper；不得替换现有 realization）。
 - `src/tests/deck_runtime.rs`、`src/tests/window_frame_architecture.rs`、`src/tests/native_range_bootstrap.rs`、`src/tests/column_intent.rs`、`src/tests/height_intent.rs`。
@@ -446,23 +501,27 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 - [ ] 只有 `Enabled` + Ready + visible/owned/current-surface 才调用 set_frame；Off/Diagnostic 全为 0 次。
 - [ ] 所有 frame target 携带 `PresentationOnly`；普通 `sync.bind_frame_intent` 仅对非 Deck window 调用。
 - [ ] 每个 member 只用当前 `WindowKey+incarnation+NativeSpace`；handover/incarnation 变化使 ticket stale。
-- [ ] readback 在 250 ms/1 s/5 s checkpoint 才被接受；早到 sample 不作为稳定。
+- [ ] 每次 write 的 target/ticket 记录 `StripOffsetRevision`；offset revision 改变时所有受影响列取消旧 ticket，重新等待 250 ms 并重算全局 frame。
+- [ ] readback 按 §6.3 的最终 checkpoint 语义：250 ms/1 s matching 只记录，5 s 最终 matching 才发布；早到 sample、missing final 和旧 generation/offset sample 都不发布错误 stable。
 - [ ] 多成员部分成功只 retry 未稳定 member；单成员失败不发布部分 stable。
 - [ ] 最终失败时 authored `WidthIntent`/weight/policy 和 `RealizationAlignments` 不变；最后 stable native frame/confirmed focus保留。
-- [ ] 退出 Deck/关闭 mode 后，普通 Render/commit 能重新取得目标；旧 Deck ticket 不写新 generation。
+- [ ] 退出 Deck/关闭 mode 后，`DeckExitReconcile` 显式唤醒普通 `WindowFrameMotion`/Present/Commit；不依赖“移除 lease 自动接管”。旧 Deck ticket/readback 不写新 generation。
+- [ ] lease 期间 `ObservedWindowFrame` 仍记录外部/Deck readback；authored position/desired/presented、`WindowGeometrySettling` 和 adoption 被阻断；退出 barrier 后的 fresh quiet observation 才恢复 adoption。
 - [ ] 普通 Stack 布局、非 Deck window、floating/fullscreen/transfer 不回归。
 
 **测试矩阵：**
 
-- 单/多 member 全部 Applied 且三次 readback；250 ms 前 early sample 拒绝；1 s/5 s final mismatch；
+- 单/多 member 全部 Applied 且三次 readback；249 ms 前 early sample 拒绝；250 ms/1 s matching 不发布；5 s 最终 matching 发布；5 s missing 不发布；5 s final mismatch 进入 FinalMismatch；
 - AX transient -> Uncertain -> later match；definitive refusal；timeout -> 3 attempts -> Blocked(PresentationUnconfirmed)；
+- offset 改变前后的 frame target 重新计算；旧 offset/generation late readback 不能完成新 target；没有写过的 member 阻止整列发布错误 stable；
+- lease 期间外部 move 只更新 `ObservedWindowFrame` 不 adoption；移除 lease 后 `DeckExitReconcile` 唤醒普通 convergence；旧 Deck readback 在 barrier 后不能被当作 external edit；
 - late readback after new generation -> observation only；旧 incarnation 同 WinID 拒绝；
 - 一个 item oversized/另一个 Fill，member max Slack；横向 oversize + 纵向 Deck 独立；
-- 多 Display 中一个 strip 写失败且另一个 strip Settled；
+- 多 Display 中 active strip 可 Settled，非 active strip 的 Deck write/focus 计数为 0；ActiveDisplay 切换走旧 lease exit、不共享 generation；
 - `PresentationOnly` final mismatch 无 alignment/adoption；authored control case 仍走原 alignment；
 - existing `cargo test -p spool -- window_frame::`、`native_range_bootstrap::`、`column_intent::`、`height_intent::`。
 
-**回滚/开关：** `Enabled` 是唯一开启 write 的 mode；把模式置回 `Diagnostic` 并移除 lease，保留最后 observed frame，普通 authored pipeline 下一帧重新接管。不得通过写回退 geometry 来“修复”失败。
+**回滚/开关：** `Enabled` 是唯一开启 write 的 mode；把模式置回 `Diagnostic` 时走 `DeckExitReconcile` 而不是裸移除 lease：保留最后 observed frame，显式安装 `WindowFrameMotion`/one-shot present，并保留 adoption barrier，待普通 pipeline 收敛后才恢复完整 observation adoption。不得通过写回退 geometry 来“修复”失败。
 
 **验收证据：** Mock request order/attempt/readback logs、`ObservedWindowFrame` 时间序列、authored revision/alignment diff 为零、Stack regression tests。
 
@@ -473,16 +532,18 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 **可修改文件：**
 
 - `src/ecs/deck_runtime.rs`（FocusSubmission -> FocusWindow bridge、ack/outcome reducer）。
-- `src/ecs/focus.rs`（crate-private typed `FocusActivationSnapshot`/accessor；只暴露，不改变既有行为）。
+- `src/ecs/focus.rs`（crate-private typed `FocusActivationSnapshot`/accessor；`autocenter_window_on_focus` 对 `DeckFocusOwnership` 列显式 suppress；只暴露，不改变 Stack 路径）。
 - `src/ecs/focus/activation.rs`（若需要把既有 250 ms/1 s/5 s probes映射为 typed readback event）。
 - `src/ecs.rs`（focus trigger/system order）。
-- `src/ecs/focus/stacking.rs`（只在确认 Deck 不应参与某个现有 z-order 分支时加显式 gate；不要复制 stacking policy）。
+- `src/ecs/focus/stacking.rs`（对 `DeckFocusOwnership`/lease 列跳过普通 `raise_strip`，由 `DeckZOrderPlan` 拥有 Deck z-order；不要复制 stacking policy）。
 - `src/tests/deck_runtime.rs`、`src/tests/native_focus.rs`、`src/tests/focus_read_path.rs`。
 
 **checklist：**
 
 - [ ] `request_focus=false` 永不触发 FocusCoordinator；全局 focus 保持不变。
 - [ ] `request_focus=true` 只有在所有 member stable 后才触发一次；没有第二个 AXRaise/focus retry。
+- [ ] Deck handoff 的 `Added<FocusedMarker>` 不触发 autocenter、不改 `StripOffset`；普通 tiled stacking 不 raise 其他 Deck item，Deck z-order 只来自 `DeckZOrderPlan`。
+- [ ] 非 Deck/Stack/Settled 列仍执行既有 autocenter 与 stacking；gate 是 per-column/entity，不是全局关闭。
 - [ ] 提交前 visibility/application/Space 不可用时保持 AwaitingFocus unsubmitted；Mission Control 也不消耗 submission deadline。
 - [ ] 只有 matching confirmed `WindowKey+incarnation+item` 完成 transaction；`active_requested`/AXRaise 返回值不伪造。
 - [ ] 250 ms 内单次冲突不判失败；稳定竞争、definitive refusal、5 s exhausted 进入 Blocked(PresentationUnconfirmed/Refused)。
@@ -493,6 +554,7 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 
 - focused-active wheel/hotzone -> one focus submission；background wheel -> zero；
 - frame pending时没有 focus request；frame failure时没有 raise；
+- Deck handoff 前后 `StripOffset` origin/revision 不变；mock stacking 不 raise 非目标 Deck item；Stack 列 focus 仍产生既有 autocenter/stack trace；
 - focus coordinator blocked -> no ack/no timeout consumption；overview -> deferred；confirmed other -> stable conflict；exhausted -> Deck blocked；
 - same surface/incarnation match；wrong tab/surface/incarnation no completion；handover only via Space leave/join；
 - another column Settled while this awaits focus；late match after timeout；machine explicit retry only.
@@ -503,7 +565,7 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 
 ### Slice E：真机验收与默认启用
 
-**目的：** 在有真实窗口、透明窗口、Mission Control、z-order 和多 Display 的条件下验证；在此之前保持默认 `Off`。
+**目的：** 在有真实窗口、透明窗口、Mission Control、z-order 和多 Display 的条件下验证首版 active-display-only 边界；在此之前保持默认 `Off`。
 
 **可修改文件：**
 
@@ -518,7 +580,8 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 - [ ] Mission Control/Exposé/Show Desktop 开始/结束：不丢 desired state、不借用旧 readback、结束后 250 ms 重建。
 - [ ] AX 可访问性树、VoiceOver、应用切换器、窗口列表仍可观察到 inactive 窗口；记录为限制而非 bug 掩盖。
 - [ ] 同应用 native tabs：切换 tab 不创建 StackItem、不按矩形/AX anchor 合并表面，handover只由 Space leave/join 接续。
-- [ ] 多 Display + 多 Space，同步输入/滚轮；每个 display 的 strip 独立，不共享 presentation/normalizer/generation。
+- [ ] 多 Display + 多 Space：pointer/scroll/hotzone 只在 active Display 开启 Deck；非 active Display 的 Deck write/focus/raise 为 0；ActiveDisplay 切换触发旧 lease exit，不共享 presentation/normalizer/generation。完整的每 Display Deck 输入留作后续 slice，不能把本项写成已支持。
+- [ ] StripOffset 在普通 horizontal scroll、autocenter、display reconnect 和 Deck handoff 下变化：所有受影响列 250 ms 后重投影；旧 frame/readback 不留下错误 stable，普通 Stack offset 仍按 ADR 0022 clamp。
 - [ ] user-minimized/hidden/fullscreen/floating/order-out；不自动 unminimize/order-in；fullscreen 离开 strip，退出后走普通 admission。
 - [ ] z-order、AXRaise、hit-test、transparent background、max Slack/oversized edge slop。
 - [ ] app 拒绝完全相同 frame、动画中 readback、长期无响应；每次都停在 stable native/confirmed focus，有可读诊断。
@@ -529,24 +592,26 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 - 前后 frame/轨迹、点击命中、AX/cg 观察、失败时的 Blocked 证据；
 - 任何写入只来自 Deck executor 或 authored executor，不能从日志中出现“diagnostic mode + set_frame”。
 
-**回滚/开关：** 保持 `DeckRuntimeMode::Off` 可即时关闭；配置解析失败或版本不支持必须 fail closed 到 Off/Diagnostic，不能猜测启用。默认启用改动单独提交并可 revert。
+**回滚/开关：** 保持 `DeckRuntimeMode::Off` 可即时关闭；配置解析失败或版本不支持必须 fail closed 到 Off/Diagnostic，不能猜测启用。默认启用改动单独提交并可 revert。停止验证进程前记录 PID/日志，保留 `DeckExitReconcile` 的 adoption barrier；不得为了回滚写回旧 geometry 或迁移 launchd。
 
 ## 9. 与现有实现的冲突与保留/替换决策
 
 | 冲突点 | 当前实现 | 决策 |
 | --- | --- | --- |
 | ADR 0022 column scroll | `scroll_strip` 直接写 `ColumnState.scroll_offset_y`，focus 可继承（`src/ecs/scroll.rs:343-457`, `:512-623`） | **保留 Stack 路径**；只在 Deck-Fill/Deck-Oversized 分流到 Deck input。`ColumnState.scroll_offset_y` 不删除，Deck 不写它。退出 Deck 后按新 content/viewport 重新 clamp，不保留 Deck 的“无滚动”。 |
-| ADR 0017 strip offset | `StripOffset` 是全局 strip offset，普通 render 读取它（`src/position.rs:67-117`, `src/ecs/render.rs:179-219`） | **完全保留**。Deck 只移动纵向 presentation，不影响水平 strip offset/position mode。 |
+| ADR 0017 strip offset | `StripOffset` 是全局 strip offset，普通 render 读取它（`src/position.rs:67-117`, `src/ecs/render.rs:179-219`）；当前没有 revision（`src/ecs.rs:488-499`, `:790-795`） | **保留 offset 所有权并新增 revision**。Deck 不写 `StripOffset`/position mode，但每列 witness/ticket 必须绑定 revision；任一 offset 变化使整条 strip 的所有 Deck 列失效、取消旧 readback、250 ms 后重算全局 frame。 |
 | existing hotzone/focus | Top/Bottom 是 `vertical_neighbour` + explicit focus（`src/ecs/mouse.rs:105-123`） | Stack 保留；Deck 替换为 DeckStep。Left/Right 保持列导航。不能因 Deck mode 改变全局 focus policy。 |
-| `DesiredWindowFrame` realization | 普通 pipeline 以 Render→Diff→Present→Commit 写 authored target（`src/ecs/window_frame.rs:17-35`, `src/ecs/systems.rs:1379-1592`） | **普通 authored/Stack/floating/default path 不变**。Deck 作为 `PresentedWindowFrame` 的 effect-only projection + lease，被普通 Present/Commit skip；不把 Deck 当 authored target，不写入 layout intent。 |
+| `DesiredWindowFrame` realization | 普通 pipeline 以 Render→Diff→Present→Commit 写 authored target（`src/ecs/window_frame.rs:17-35`, `src/ecs/systems.rs:1379-1592`） | **普通 authored/Stack/floating/default path 不变**。Deck 作为 `PresentedWindowFrame` 的 effect-only projection + lease，被普通 Present/Commit skip；不把 Deck 当 authored target，不写入 layout intent。`observe_external_window_geometry` 仍运行并更新 `ObservedWindowFrame`，只阻断 adoption/alignment/普通覆盖。 |
 | LayoutStrip mutation-only visible state | 现有 authored edits/commit有 visible/owned 临时限制（`docs/ARCHITECTURE.md:80-111`; `src/ecs/systems.rs:1381-1407`） | **不在 Deck 中扩大写权限**。Deck state 可在不可见 Space 计算/保留，但首版 effect gate 只在当前可见/唯一归属 Space 执行；不可见状态不触发 focus/Space 切换。 |
 | ADR 0006 declarative separation | 当前 realized frame 会通过 `WindowStateSync` 进入 alignment，Mission Control 仍可 postponement（`src/ecs/reconcile.rs:74-95`, `src/ecs/systems.rs:1215-1219`） | Deck 自己的“accepted state”与 native 完成分开：Pending/Blocked 是诊断，可保留 desired selection；Deck write 失败不能改 authored state。普通 authored path 的 ADR 0011 规则不替换，只在 Deck lease 上显式排除。 |
-| existing focus outcome | FocusCoordinator 已有 250 ms/1 s/5 s 和 one-submission（`src/ecs/focus.rs:1044-1189`; `src/ecs/focus/activation.rs:9-135`） | **复用单一 coordinator**；Deck 只加 typed ack/readback，不新造第二套 native focus retry。 |
+| existing focus outcome | FocusCoordinator 已有 250 ms/1 s/5 s 和 one-submission（`src/ecs/focus.rs:1044-1189`; `src/ecs/focus/activation.rs:9-135`）；`autocenter_window_on_focus` 会改 offset（`src/ecs/focus.rs:773-832`），stacking 会 raise（`src/ecs/focus/stacking.rs:116-171`, `:204-239`） | **复用单一 coordinator**；Deck 只加 typed ack/readback，不新造第二套 native focus retry。`DeckEffectExecutor` 拥有 Deck frame/raise/focus/z-order intent；per-Column gate 阻断 Deck handoff 引发的 autocenter/普通 stacking，Stack/非 Deck 列保留原行为。 |
+| multi-Display input | `ActiveDisplay`/`ActiveStrip` 是 `Single`，scroll 直接使用它们；hotzone 只按 point 选 active workspace（`src/ecs/params.rs:81-93`; `src/ecs/scroll.rs:31-43`, `:472-526`; `src/ecs/mouse.rs:75-123`） | **首版明确 active-display-only**：非 active Display 没有 Deck input/effect，point 归属不明时丢弃而非借用 active strip。完整 per-display router 另列后续 slice。 |
+| pure presentation stable | 当前 matching sample 立即记录，全部 member 有值即发布（`src/presentation.rs:2017-2048`） | **首版改为 final-checkpoint matching**：250 ms/1 s 只记录，最终 5 s checkpoint matching 才发布；旧 generation/offset readback 仅 observation。见 §6.3。 |
 
 ### 9.1 不得进入旧路径的入口
 
 - `LayoutStrip::set_width_intent`, `set_height_policy`, `set_height_weight`, `set_scroll_offset_y`、Stack/Unstack/Space membership writers：Deck 完全禁止。
-- `sync.bind_frame_intent`, `WindowStateSync` alignment、`WindowGeometrySettling` adoption：仅普通 authored/native gesture 路径。
+- `sync.bind_frame_intent`, `WindowStateSync` alignment、`WindowGeometrySettling` adoption：仅普通 authored/native gesture 路径；`ObservedWindowFrame` 的事实写入不属于禁止项，lease 期间也必须执行。
 - `FocusCoordinator.requested_entity` 不能作为 confirmed focus；Bar 的“live focus”只用于显示，不完成 Deck transaction。
 - `LayoutStrip::representative`/`vertical_neighbour` 不能用来建立 native identity；它们只选 StackItem/representative。
 - `WindowManager` 的 AX chrome anchor只能作为 write/raise safe guard，不能选 tab/identity（ADR 0013 `:21-23`）。
@@ -560,11 +625,12 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 | AX 可见性/辅助功能 | active 只是 Spool presentation；不假设系统隐藏 inactive | 必须真机；inactive 可能仍在 AX、app switcher、VoiceOver。 |
 | z-order / hit-test | 只在 frame stable 后一次 raise/focus；不把 AXRaise 当成功证据 | 必须真机；透明/oversized 背景可能可点，需记录限制。 |
 | native tabs / handover | 一个 StackItem；constraint 包含 inactive tab，frame只写当前 presenting；只有 Space handover 建立 continuity | 必须真机；不能用 AX anchor/矩形匹配补身份。 |
-| 多显示器/多 Space | 状态按 strip/WorkspaceId/Display 分离；detach 保留但不跨 display 复制 | 必须真机；每个 Display 独立验收。 |
+| 多显示器/多 Space | 状态按 strip/WorkspaceId/Display 分离；首版只对 active Display 执行 Deck input/effect，切换 active Display 时旧 lease 显式 exit；detach 保留但不跨 display 复制 | 必须真机；非 active Display 的 Deck 计数必须为 0。完整 per-display input 是后续能力，不是本 slice 承诺。 |
 | user-minimized / hidden / ordered-out | 不进 focus/switch；不自动 unminimize/order-in；layout membership 保留 | 必须真机；恢复时重新读 constraint/incarnation。 |
 | native fullscreen | 现有 `NativeFullscreen` window fact；离开 strip，平台拥有 frame（ADR 0016） | 必须真机；退出走普通 admission，不混入 Deck。 |
 | max Slack / oversized | AxisFit 分类，不把 Slack/Conflict 当 Oversized；oversized 顶部锚定，不造负坐标 sliver | 必须真机；当前测试环境只证明特定负坐标限制，不能外推所有 macOS。 |
-| app 拒绝同尺寸/动画 readback | bounded readback + stable mismatch；不反写 authored intent | 必须真机；只能标 realization failure。 |
+| app 拒绝同尺寸/动画 readback | bounded readback + §6.3 final-checkpoint stable/mismatch；不反写 authored intent | 必须真机；只能标 realization failure。 |
+| StripOffset 变化 | revision 进入 witness/ticket；整 strip 失效、批处理重投影、旧 readback 隔离 | 必须 Mock + 真机；不能静默留下旧全局 x。 |
 | generation/authority 误用 | typed `PresentationOnly` + lease + tests | 代码审查和 Mock 测试；不能只依赖调用顺序。 |
 | 旧残影/z-order | 不在首版承诺彻底消除 | 真机证据后才能决定是否做更强 native order-out（但不是本 ADR 的首版范围）。 |
 
@@ -576,6 +642,8 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 - **唤醒：** `Enabled` 下每个可见、唯一归属的 Space/column 在 candidate stable 后等待 **250 ms**，不把一次 wheel/focus/motion 当成模式切换开关。
 - **Deck 进入/退出 hysteresis：** 进入：正溢出或任一 Vertical Oversized；退出：无 Vertical Oversized 且 `viewport - content >= max(24 pt, 2% viewport)`（ADR 0023 `:375-380`）。
 - **focus handoff：** active column 的 wheel 默认 true，background column 的 wheel 默认 false，Top/Bottom hotzone/显式 click true；不接受“所有 wheel 都抢 focus”的隐式升级。
+- **Frame stable：** 首版采用 §6.3 的 final-checkpoint matching；250 ms 是 mode settle，不是 frame stable。frame 在第三 checkpoint 确认，focus 的 250 ms/1 s/5 s 与 250 ms conflict window 仍复用现有 coordinator。
+- **输入范围：** 首版只接受 active Display 上有明确归属的 pointer/scroll/hotzone；这里不是多 Display 支持。未来 per-display router 必须单独补 `src/ecs/params.rs`、`scroll.rs`、`mouse.rs`、`focus.rs` 的 query/API 边界和双 Display mock 测试。
 - **offset：** 进入 Deck 时保留 `ColumnState.scroll_offset_y` 原值但不写它；退出 Deck 后，以重新派生 content/viewport 的 `scroll_column_into_view` 或 clamp 结果作为 Stack 起点。display reconnect 仍遵循 ADR 0022 的“保留有效 offset、按新 viewport clamp”，不因 Deck 诊断重建而清零 Stack offset。
 - **失败重试：** 无 timer-driven implicit replay。Blocked(PresentationUnconfirmed) 只有同一 item 的显式再次选择/retry、新 authored edit、participant/surface/incarnation 合法变化，或 viewport/constraint 从不完整恢复可派生时重建 generation。
 - **overview/不可见：** overview 不提交新 mode/frame/raise/focus；不可见 Space 保留期望 selection/geometry 诊断，但第一版不执行 native effect，也不切换 Space。
@@ -595,11 +663,19 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 
 - [ ] `cargo fmt --all --check`
 - [ ] `cargo test -p spool`
-- [ ] `cargo clippy`（项目要求的最终门禁；若与任务指定的最小门禁不同，以 CI/AGENTS 为准）
+- [ ] `cargo clippy -p spool --all-targets -- -D warnings`
 - [ ] `git diff --check`
-- [ ] 仅 `docs/research/deck-runtime-integration-plan.md`（必要时 `docs/README.md`）进入提交
+- [ ] 仅 `docs/research/deck-runtime-integration-2026-10-25.md` 与 `docs/research/README.md` 进入提交；`docs/README.md` 已通过 research 子索引链接，无需扩大总索引
 - [ ] 不启动 daemon、不修改 launchd、不触碰真实窗口；真机验收属于 Slice E，不属于本次文档提交
 - [ ] commit 后 `git status --short` 为空
+
+### 12.1 实现与真机操作的硬约束
+
+- 所有 AppKit/CoreGraphics 调用必须在主线程（`AGENTS.md:30`）；Deck executor/readback 只能通过 `WindowApi`/既有 native manager seam 调度，不能把 `objc2`/AX 调用挪进 worker、Lua thread 或普通 async task。
+- 不得执行 `cargo clean`；它破坏项目依赖的增量缓存（`AGENTS.md:70-75`）。
+- 修改文件不会热替换正在运行的 daemon。若未来获得授权做 Slice E 的 live verification，必须按已建立的 daemon 工作流停止旧进程/服务、重新构建并按 README 的 `spool service stop` → `spool service reinstall` → `spool service start` 更新（`README.md:331-335`）；不得假设保存源码或 `cargo build` 后旧 IPC/daemon 已使用新二进制。
+- **launchd migration/install 未授权。** 若当前机器只能走已验证的 foreground service path，可记录命令/PID/日志后用 `./target/debug/spool service run` 做限定验证；不执行 `launchctl` migration、不 `service install`、不自动 adopt 未知 service ownership。回滚步骤是先停止该 foreground PID，确认没有探测进程/窗口写入，再恢复此前已授权的服务路径；保留 `DeckExitReconcile` 与 adoption barrier，不写回旧 geometry。
+- Mock/CI 验证不得触碰真实窗口；真机证据必须由 Slice E 单独记录，本文继续声明“未实现、未真机验收”。
 
 ## 13. 参考的规范与证据
 
@@ -608,5 +684,5 @@ Mission Control 的权威闸门放在 **Deck transaction scheduler**：overview 
 - [ADR 0006](../adr/0006-declarative-state-driven-window-management.md), [0007](../adr/0007-explicit-intent-ownership-and-realization.md), [0011](../adr/0011-realization-outcomes-and-alignment.md)
 - [ADR 0013](../adr/0013-space-handover-only-native-identity.md), [0016](../adr/0016-native-fullscreen-is-a-window-fact.md), [0017](../adr/0017-the-strip-is-a-scrollable-surface.md), [0022](../adr/0022-columns-are-vertically-scrollable-content-surfaces.md), [0023](../adr/0023-axis-fit-and-stack-deck-presentation.md)
 - `src/axis_fit.rs`, `src/presentation.rs`, `src/deck.rs`, `src/deck_input.rs`
-- `src/ecs/layout.rs`, `src/ecs/height_intent.rs`, `src/ecs/window_frame.rs`, `src/ecs/scroll.rs`, `src/ecs/focus.rs`, `src/ecs/write.rs`, `src/ecs/params.rs`, `src/ecs/systems.rs`, `src/ecs/native_space.rs`, `src/ecs/reconcile.rs`, `src/ecs/tiled_visibility.rs`
+- `src/ecs/layout.rs`, `src/ecs/height_intent.rs`, `src/ecs/window_frame.rs`, `src/ecs/scroll.rs`, `src/ecs/focus.rs`, `src/ecs/focus/stacking.rs`, `src/ecs/present.rs`, `src/ecs/window_geometry.rs`, `src/ecs/write.rs`, `src/ecs/params.rs`, `src/ecs/systems.rs`, `src/ecs/native_space.rs`, `src/ecs/reconcile.rs`, `src/ecs/tiled_visibility.rs`
 - `src/manager/windows.rs`, `src/manager/padding.rs`, `src/position.rs`

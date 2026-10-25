@@ -16,6 +16,7 @@ docs and ADRs.
 
 ## Admission, Layout, and Control
 
+- [Deck runtime integration plan](deck-runtime-integration-2026-10-25.md)
 - [Window exclusion policy: DockDoor and AltTab](window-exclusion-policy.md)
 - [Window tiling policy: yabai, AeroSpace, and Rift](window-tiling-policy.md)
 - [TrellisWM comparison: standard windows, size constraints, and hidden degradation](trellis-wm-layout-and-visibility-2026-10-24.md)
