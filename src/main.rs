@@ -24,6 +24,7 @@ mod client_script;
 mod commands;
 mod config;
 mod deck;
+mod deck_input;
 mod ecs;
 mod errors;
 mod events;

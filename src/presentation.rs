@@ -717,7 +717,7 @@ pub enum TransitionRejection {
     Blocked(BlockedCause),
     /// Only `Blocked(PresentationUnconfirmed)` accepts explicit retry.
     ExplicitRetryRequired,
-    /// A current write/focus transaction rejects a second target.
+    /// A current target, write, or focus transaction rejects a second target.
     TransactionActive,
     /// Overview suspends new targets and native effects.
     OverviewActive,
@@ -1407,6 +1407,18 @@ impl ColumnPresentation {
         &self.stable_native
     }
 
+    /// Returns the retained target candidate for same-crate state assertions.
+    #[cfg(test)]
+    pub(crate) fn retained_candidate(&self) -> Option<&PresentationCandidate> {
+        self.candidate.as_ref()
+    }
+
+    /// Returns the number of retained frame attempts for same-crate tests.
+    #[cfg(test)]
+    pub(crate) fn frame_attempt_count(&self) -> usize {
+        self.frame_attempts.len()
+    }
+
     /// Returns the last confirmed focus projected for this column.
     #[must_use]
     pub const fn focused_active(&self) -> Option<FocusedActive> {
@@ -1428,9 +1440,9 @@ impl ColumnPresentation {
     ///
     /// Returns [`TransitionRejection::OverviewActive`] while overview is active,
     /// [`TransitionRejection::Blocked`] while hard effects are frozen,
-    /// [`TransitionRejection::TransactionActive`] while a write or focus
-    /// transaction owns the column, [`TransitionRejection::InvalidTarget`] for
-    /// an invalid member set, a selection that disagrees with the candidate's
+    /// [`TransitionRejection::TransactionActive`] while a settling target, write,
+    /// or focus transaction owns the column, [`TransitionRejection::InvalidTarget`]
+    /// for an invalid member set, a selection that disagrees with the candidate's
     /// active item, or a requested focus without a focusable active member, or
     /// [`TransitionRejection::GenerationExhausted`] if the monotonic generation
     /// cannot advance.
@@ -1445,12 +1457,16 @@ impl ColumnPresentation {
         if let PresentationSettlement::Blocked { reason, .. } = self.settlement {
             return Err(TransitionRejection::Blocked(reason));
         }
-        if matches!(
-            self.transaction,
-            TransactionPhase::Applying { .. }
-                | TransactionPhase::AwaitingFrame { .. }
-                | TransactionPhase::AwaitingFocus { .. }
-        ) {
+        let target_is_settling = matches!(self.transaction, TransactionPhase::Selecting { .. })
+            && self.candidate.is_some();
+        if target_is_settling
+            || matches!(
+                self.transaction,
+                TransactionPhase::Applying { .. }
+                    | TransactionPhase::AwaitingFrame { .. }
+                    | TransactionPhase::AwaitingFocus { .. }
+            )
+        {
             return Err(TransitionRejection::TransactionActive);
         }
         self.start_target(request, now)
