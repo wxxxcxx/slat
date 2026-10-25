@@ -1,12 +1,13 @@
 #[path = "height_intent.rs"]
 mod height;
+pub(crate) use height::HeightConstraint;
 #[cfg(test)]
 pub use height::HeightPolicy;
 pub use height::{ColumnHeightProjection, StackItemId, StackItemState};
 
 #[path = "layout_intent.rs"]
 mod intent;
-use height::{HeightConstraint, native_height_constraint};
+use height::native_height_constraint;
 pub use intent::{
     ColumnId, ColumnState, EffectiveColumnWidth, WidthConstraint, WidthIntent,
     WidthProjectionBlocked, native_width_constraint, project_column_width,
@@ -36,7 +37,7 @@ use crate::ecs::{
     ActiveDisplayMarker, ActiveWorkspaceMarker, Bounds, ColumnScrolling, DesiredWindowFrame,
     DockPosition, EnsureVisibleMarker, Initializing, LayoutPosition, NativeWindowSizeRange,
     Position, PresentedWindowFrame, ReshuffleAroundMarker, Scrolling, SpawnCommandsExt,
-    StripOffset, WindowFrameMotion,
+    StripOffset, TilingIneligibleFloat, WindowFrameMotion,
 };
 use crate::errors::{Error, Result};
 use crate::manager::{Display, Origin, Size, Window, WindowManager, WindowSizeRangeObservation};
@@ -158,6 +159,7 @@ type ProjectedWindows<'w, 's> = Query<
         Option<&'static NativeWindowSizeRange>,
         Option<&'static mut DesiredWindowFrame>,
         Option<&'static mut PresentedWindowFrame>,
+        Has<TilingIneligibleFloat>,
         Option<&'static super::tiled_visibility::ParkedTile>,
         Option<&'static WindowUnavailable>,
     ),
@@ -2041,6 +2043,10 @@ mod tests {
     const NARROW_WIDTH: i32 = 600;
 
     fn spawn_window(world: &mut World, max_width: i32) -> Entity {
+        spawn_window_with_height(world, max_width, VIEWPORT_HEIGHT)
+    }
+
+    fn spawn_window_with_height(world: &mut World, max_width: i32, max_height: i32) -> Entity {
         let mut mock = MockWindowApi::new();
         mock.expect_padding().return_const(WindowPadding::NONE);
         world
@@ -2051,7 +2057,7 @@ mod tests {
                 LayoutPosition(Origin::new(0, 0)),
                 NativeWindowSizeRange::Known(WindowSizeRange {
                     min: Size::new(100, 100),
-                    max: Size::new(max_width, VIEWPORT_HEIGHT),
+                    max: Size::new(max_width, max_height),
                 }),
                 DesiredWindowFrame(IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)),
                 PresentedWindowFrame(IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)),
@@ -2077,6 +2083,37 @@ mod tests {
         strip.set_width_context(Some(COLUMN_WIDTH), WidthIntent::ViewportRatio(0.5));
         let column = strip
             .column_id(window)
+            .expect("fixture window must have a column");
+        strip
+            .set_width_intent(column, WidthIntent::Absolute(f64::from(COLUMN_WIDTH)))
+            .expect("fixture width intent must be valid");
+        let mut entity = world.spawn((
+            strip,
+            Position(Origin::new(0, 0)),
+            ChildOf(display),
+            VisibleNativeSpaceMarker,
+        ));
+        if active {
+            entity.insert(ActiveWorkspaceMarker);
+        }
+        entity.id()
+    }
+
+    fn spawn_stack_strip(
+        world: &mut World,
+        display: Entity,
+        windows: &[Entity],
+        active: bool,
+    ) -> Entity {
+        let mut strip = LayoutStrip::new(7);
+        strip.append(windows[0]);
+        for window in &windows[1..] {
+            strip.append(*window);
+            strip.stack(*window).unwrap();
+        }
+        strip.set_width_context(Some(COLUMN_WIDTH), WidthIntent::ViewportRatio(0.5));
+        let column = strip
+            .column_id(windows[0])
             .expect("fixture window must have a column");
         strip
             .set_width_intent(column, WidthIntent::Absolute(f64::from(COLUMN_WIDTH)))
@@ -2226,6 +2263,143 @@ mod tests {
                 .is_none(),
             "inactive display must not receive a render-driven frame effect"
         );
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one end-to-end schedule test proves both transition directions and state retention"
+    )]
+    fn deck_and_stack_relayout_on_mode_and_constraint_changes_without_losing_intent() {
+        let mut app = render_app(DeckRuntimeMode::Off);
+        let world = app.world_mut();
+        let display = spawn_display(world, true);
+        let windows = [
+            spawn_window_with_height(world, COLUMN_WIDTH, i32::MAX),
+            spawn_window_with_height(world, COLUMN_WIDTH, i32::MAX),
+            spawn_window_with_height(world, COLUMN_WIDTH, i32::MAX),
+        ];
+        let strip = spawn_stack_strip(world, display, &windows, true);
+        world
+            .entity_mut(windows[1])
+            .insert(crate::ecs::FocusedMarker);
+
+        let item_ids = {
+            let mut strip = world.get_mut::<LayoutStrip>(strip).unwrap();
+            strip.initialize_height_policy(0, false).unwrap();
+            let ids = strip
+                .column_height_items(0)
+                .unwrap()
+                .iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>();
+            for (id, min) in ids.iter().copied().zip([400, 300, 250]) {
+                strip
+                    .set_native_height_constraint(id, Some(HeightConstraint { min, max: i32::MAX }))
+                    .unwrap();
+            }
+            ids
+        };
+        let authored_state = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_height_items(0)
+            .unwrap()
+            .iter()
+            .map(|item| (item.id, item.weight, item.members.clone()))
+            .collect::<Vec<_>>();
+
+        app.update();
+
+        assert_eq!(
+            desired_frame(app.world_mut(), windows[0]),
+            IRect::new(0, 0, COLUMN_WIDTH, 400)
+        );
+        assert_eq!(
+            desired_frame(app.world_mut(), windows[1]),
+            IRect::new(0, 400, COLUMN_WIDTH, 700)
+        );
+        assert_eq!(
+            desired_frame(app.world_mut(), windows[2]),
+            IRect::new(0, 700, COLUMN_WIDTH, 950)
+        );
+
+        set_mode(&mut app, DeckRuntimeMode::Enabled);
+        app.update();
+
+        for window in windows {
+            assert_eq!(
+                desired_frame(app.world_mut(), window),
+                IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
+            );
+        }
+
+        {
+            let mut strip = app.world_mut().get_mut::<LayoutStrip>(strip).unwrap();
+            for (id, min) in item_ids.iter().copied().zip([260, 260, 260]) {
+                strip
+                    .set_native_height_constraint(id, Some(HeightConstraint { min, max: 260 }))
+                    .unwrap();
+            }
+        }
+        for window in windows {
+            app.world_mut()
+                .entity_mut(window)
+                .insert(NativeWindowSizeRange::Known(WindowSizeRange {
+                    min: Size::new(100, 100),
+                    max: Size::new(COLUMN_WIDTH, 260),
+                }));
+        }
+
+        app.update();
+
+        assert_eq!(
+            desired_frame(app.world_mut(), windows[0]),
+            IRect::new(0, 0, COLUMN_WIDTH, 260)
+        );
+        assert_eq!(
+            desired_frame(app.world_mut(), windows[1]),
+            IRect::new(0, 260, COLUMN_WIDTH, 520)
+        );
+        assert_eq!(
+            desired_frame(app.world_mut(), windows[2]),
+            IRect::new(0, 520, COLUMN_WIDTH, 780)
+        );
+
+        {
+            let mut strip = app.world_mut().get_mut::<LayoutStrip>(strip).unwrap();
+            for (id, min) in item_ids.iter().copied().zip([400, 300, 250]) {
+                strip
+                    .set_native_height_constraint(id, Some(HeightConstraint { min, max: i32::MAX }))
+                    .unwrap();
+            }
+        }
+        for window in windows {
+            app.world_mut()
+                .entity_mut(window)
+                .insert(NativeWindowSizeRange::KnownUnbounded);
+        }
+
+        app.update();
+
+        for window in windows {
+            assert_eq!(
+                desired_frame(app.world_mut(), window),
+                IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
+            );
+        }
+        let current = app.world().get::<LayoutStrip>(strip).unwrap();
+        assert_eq!(
+            current.column_state(0).unwrap().height_policy,
+            crate::ecs::layout::HeightPolicy::Custom
+        );
+        let current_state = current
+            .column_height_items(0)
+            .unwrap()
+            .iter()
+            .map(|item| (item.id, item.weight, item.members.clone()))
+            .collect::<Vec<_>>();
+        assert_eq!(current_state, authored_state);
     }
 }
 
@@ -2671,8 +2845,17 @@ fn render_snapshot(
 ) -> EntityHashMap<render::RenderWindow> {
     let mut snapshot = EntityHashMap::default();
     for &entity in members {
-        let Ok((window, position, bounds, native_range, _, _, parked, unavailable)) =
-            windows.get_mut(entity)
+        let Ok((
+            window,
+            position,
+            bounds,
+            native_range,
+            _,
+            _,
+            tiling_ineligible,
+            parked,
+            unavailable,
+        )) = windows.get_mut(entity)
         else {
             continue;
         };
@@ -2683,6 +2866,7 @@ fn render_snapshot(
             continue;
         };
         let horizontal_padding = window.padding().horizontal;
+        let vertical_padding = window.padding().vertical;
         let horizontal_cap = if center_narrow_items {
             native_range.map_or(render::HorizontalCap::Unknown, |range| {
                 render::padded_horizontal_cap(*range, horizontal_padding)
@@ -2690,12 +2874,21 @@ fn render_snapshot(
         } else {
             render::HorizontalCap::Unknown
         };
+        let vertical_cap = if center_narrow_items {
+            native_range.map_or(render::VerticalCap::Unknown, |range| {
+                render::padded_vertical_cap(*range, vertical_padding)
+            })
+        } else {
+            render::VerticalCap::Unknown
+        };
         snapshot.insert(
             entity,
             render::RenderWindow {
                 frame,
                 horizontal_padding,
                 horizontal_cap,
+                vertical_cap,
+                tiling_eligible: !tiling_ineligible,
                 parking: parked.map(|parked| parked.side),
             },
         );
@@ -2712,7 +2905,7 @@ fn presented_frames(
 ) -> render::DesktopLayout {
     let mut current = render::DesktopLayout::new();
     for &entity in members {
-        let Ok((_, position, bounds, _, _, presented, _, unavailable)) = windows.get_mut(entity)
+        let Ok((_, position, bounds, _, _, presented, _, _, unavailable)) = windows.get_mut(entity)
         else {
             continue;
         };
@@ -2747,7 +2940,8 @@ fn apply_frame_changes(
         .map(|change| (change.entity, change))
         .collect::<EntityHashMap<&diff::FrameChange>>();
     for (entity, to) in target.entries() {
-        let Ok((_, mut position, _, _, desired, presented, _, _)) = windows.get_mut(entity) else {
+        let Ok((_, mut position, _, _, desired, presented, _, _, _)) = windows.get_mut(entity)
+        else {
             continue;
         };
         // `Position` stays a compatibility projection of the final target, never

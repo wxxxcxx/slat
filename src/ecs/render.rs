@@ -18,8 +18,11 @@ use bevy::math::IRect;
 use tracing::{Level, instrument, trace};
 
 use crate::config::Config;
+use crate::deck::{ColumnPresentationMode, presentation_mode_for_stack_content};
 use crate::ecs::NativeWindowSizeRange;
-use crate::ecs::layout::{Column, LayoutStrip, StripWindowContext, projected_window_frame};
+use crate::ecs::layout::{
+    Column, ColumnId, LayoutStrip, StackItemId, StripWindowContext, projected_window_frame,
+};
 use crate::ecs::tiled_visibility::ParkingSide;
 use crate::ecs::window_frame::{checked_frame_size, checked_window_frame};
 use crate::manager::{Origin, Size};
@@ -30,6 +33,16 @@ use crate::position::PositionMode;
 /// frame. `Unbounded` explicitly permits the full column width.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum HorizontalCap {
+    #[default]
+    Unknown,
+    Unbounded,
+    Bounded(i32),
+}
+
+/// A member's native vertical maximum, already converted to padded slot
+/// coordinates. It uses the same fail-safe policy as [`HorizontalCap`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum VerticalCap {
     #[default]
     Unknown,
     Unbounded,
@@ -66,6 +79,39 @@ pub(crate) fn padded_horizontal_cap(
     HorizontalCap::Bounded(max)
 }
 
+/// Converts one observed native range into a padded slot-space vertical cap.
+/// Unknown or malformed evidence stays [`VerticalCap::Unknown`], which Deck
+/// treats as the safe full-viewport height.
+pub(crate) fn padded_vertical_cap(
+    range: NativeWindowSizeRange,
+    vertical_padding: i32,
+) -> VerticalCap {
+    let NativeWindowSizeRange::Known(range) = range else {
+        return match range {
+            NativeWindowSizeRange::KnownUnbounded => VerticalCap::Unbounded,
+            NativeWindowSizeRange::Unknown => VerticalCap::Unknown,
+            NativeWindowSizeRange::Known(_) => unreachable!("Known is handled above"),
+        };
+    };
+    if vertical_padding < 0 || range.min.y <= 0 || range.max.y <= 0 || range.max.y < range.min.y {
+        return VerticalCap::Unknown;
+    }
+    if range.max.y == i32::MAX {
+        return VerticalCap::Unbounded;
+    }
+    let Some(padding) = vertical_padding.checked_mul(2) else {
+        return VerticalCap::Unknown;
+    };
+    let Some(max) = range.max.y.checked_add(padding) else {
+        return VerticalCap::Unknown;
+    };
+    if max <= 0 {
+        VerticalCap::Unknown
+    } else {
+        VerticalCap::Bounded(max)
+    }
+}
+
 /// One strip member's geometry as Render sees it, by value.
 ///
 /// The frame is the member's checked current frame (its `Bounds` supply the size
@@ -79,8 +125,22 @@ pub(crate) struct RenderWindow {
     pub horizontal_padding: i32,
     /// The member's padded native maximum, used only by Enabled centering.
     pub horizontal_cap: HorizontalCap,
+    /// The member's padded native maximum, used only by Enabled Deck height.
+    pub vertical_cap: VerticalCap,
+    /// Tiling eligibility has not demoted this member from its current item.
+    pub tiling_eligible: bool,
     /// Parking when the member is a detached tile.
     pub parking: Option<ParkingSide>,
+}
+
+/// The active item and front representative Render selected for one Deck
+/// column. The next raise/focus slice consumes this metadata; Render itself
+/// never raises or focuses a window.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct DeckColumnSelection {
+    pub column: ColumnId,
+    pub active_item: StackItemId,
+    pub front_representative: Entity,
 }
 
 /// A Space's target desktop layout: each member's target rectangle, plus the
@@ -95,6 +155,7 @@ pub(crate) struct RenderWindow {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DesktopLayout {
     frames: EntityHashMap<IRect>,
+    deck_columns: Vec<DeckColumnSelection>,
     version: u64,
     swiping: bool,
     vertical_move_threshold: i32,
@@ -117,6 +178,16 @@ impl DesktopLayout {
 
     pub(crate) fn len(&self) -> usize {
         self.frames.len()
+    }
+
+    pub(crate) fn deck_columns(&self) -> &[DeckColumnSelection] {
+        &self.deck_columns
+    }
+
+    pub(crate) fn deck_column(&self, column: ColumnId) -> Option<&DeckColumnSelection> {
+        self.deck_columns
+            .iter()
+            .find(|selection| selection.column == column)
     }
 
     /// The members in a stable order, so a diff's output does not depend on the
@@ -207,6 +278,145 @@ fn item_horizontal_cap(
     }
 }
 
+fn item_vertical_cap(
+    strip: &LayoutStrip,
+    entity: Entity,
+    windows: &EntityHashMap<RenderWindow>,
+) -> VerticalCap {
+    let Some(members) = strip.item_members(entity) else {
+        return VerticalCap::Unknown;
+    };
+    let mut finite_min = None;
+    let mut saw_unbounded = false;
+    for &member in members {
+        let Some(window) = windows.get(&member) else {
+            return VerticalCap::Unknown;
+        };
+        match window.vertical_cap {
+            VerticalCap::Unbounded => saw_unbounded = true,
+            VerticalCap::Bounded(cap) if cap > 0 => {
+                finite_min = Some(finite_min.map_or(cap, |minimum: i32| minimum.min(cap)));
+            }
+            VerticalCap::Unknown | VerticalCap::Bounded(_) => return VerticalCap::Unknown,
+        }
+    }
+    if saw_unbounded {
+        VerticalCap::Unbounded
+    } else {
+        finite_min.map_or(VerticalCap::Unknown, VerticalCap::Bounded)
+    }
+}
+
+fn deck_item_height(viewport_height: i32, cap: VerticalCap) -> i32 {
+    match cap {
+        VerticalCap::Bounded(cap) if cap > 0 => cap.min(viewport_height),
+        VerticalCap::Unknown | VerticalCap::Unbounded | VerticalCap::Bounded(_) => viewport_height,
+    }
+}
+
+#[derive(Clone, Debug)]
+struct PlannedDeckItem {
+    members: Vec<Entity>,
+}
+
+#[derive(Clone, Debug)]
+struct PlannedDeckColumn {
+    id: ColumnId,
+    active_item: StackItemId,
+    front_representative: Entity,
+    items: Vec<PlannedDeckItem>,
+}
+
+fn item_is_eligible(item_members: &[Entity], windows: &EntityHashMap<RenderWindow>) -> bool {
+    !item_members.is_empty()
+        && item_members.iter().all(|member| {
+            windows
+                .get(member)
+                .is_some_and(|window| window.tiling_eligible)
+        })
+}
+
+/// Plans only Stack columns that overflow their content under Enabled mode.
+/// Existing relative positions still supply column x/width and all ordinary
+/// Stack behavior; Deck only replaces the y/height of these planned columns.
+fn planned_deck_columns(
+    strip: &LayoutStrip,
+    focus: Option<Entity>,
+    viewport_height: i32,
+    windows: &EntityHashMap<RenderWindow>,
+) -> Vec<PlannedDeckColumn> {
+    if viewport_height <= 0 {
+        return Vec::new();
+    }
+    let eligible = |entity: Entity| {
+        windows
+            .get(&entity)
+            .is_some_and(|window| window.tiling_eligible)
+    };
+    let mut plans = Vec::new();
+    for (index, column) in strip.columns().enumerate() {
+        let Column::Stack(stack_items) = column else {
+            continue;
+        };
+        let Some(height_items) = strip.column_height_items(index) else {
+            continue;
+        };
+        if height_items.len() != stack_items.len()
+            || !height_items
+                .iter()
+                .all(|item| item_is_eligible(&item.members, windows))
+        {
+            continue;
+        }
+        let Ok(projection) =
+            strip.effective_stack_heights_for(index, Some(viewport_height), &eligible)
+        else {
+            continue;
+        };
+        if presentation_mode_for_stack_content(
+            i64::from(projection.content_height),
+            i64::from(viewport_height),
+        ) == ColumnPresentationMode::Stack
+        {
+            continue;
+        }
+        let focused_position = focus.and_then(|focused| {
+            height_items
+                .iter()
+                .position(|item| item.members.contains(&focused))
+        });
+        let active_position = focused_position.unwrap_or(0);
+        let Some(active_item) = height_items.get(active_position) else {
+            continue;
+        };
+        let Some(active_stack_item) = stack_items.get(active_position) else {
+            continue;
+        };
+        let item_focus = focused_position.and(focus);
+        let Some(front_representative) = active_stack_item.representative(item_focus) else {
+            continue;
+        };
+        let Some(first_member) = active_item.members.first().copied() else {
+            continue;
+        };
+        let Some(column_id) = strip.column_id(first_member) else {
+            continue;
+        };
+        plans.push(PlannedDeckColumn {
+            id: column_id,
+            active_item: active_item.id,
+            front_representative,
+            items: height_items
+                .iter()
+                .map(|item| PlannedDeckItem {
+                    members: item.members.clone(),
+                })
+                .collect(),
+        });
+    }
+    plans
+}
+
 fn centered_item_frame(
     strip: &LayoutStrip,
     entity: Entity,
@@ -234,6 +444,51 @@ fn centered_item_frame(
     checked_window_frame(Origin::new(x, rect.min.y), Size::new(width, size.y))
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the projection inputs are resolved once by the render stage and shared by all members"
+)]
+fn projected_member_frame(
+    entity: Entity,
+    item_rect: IRect,
+    offset: Origin,
+    swiping: bool,
+    viewport: IRect,
+    stacked: &EntityHashSet,
+    windows: &EntityHashMap<RenderWindow>,
+    config: &Config,
+) -> Option<IRect> {
+    let window = windows.get(&entity)?;
+    let size = checked_frame_size(item_rect)?;
+    // Keep logical positions untouched: parking only replaces the physical
+    // projection, using the same sliver geometry as strip overflow.
+    let mut strip_position = offset;
+    let mut layout_origin = Origin::new(item_rect.min.x, item_rect.min.y);
+    let mut projection_swiping = swiping;
+    if let Some(side) = window.parking {
+        strip_position.x = 0;
+        projection_swiping = false;
+        let x = match side {
+            ParkingSide::Left => viewport.min.x.checked_sub(size.x)?,
+            ParkingSide::Right => viewport.max.x,
+        };
+        layout_origin.x = x;
+    }
+    let context = StripWindowContext {
+        strip_position,
+        swiping: projection_swiping,
+        stacked: stacked.contains(&entity),
+    };
+    projected_window_frame(
+        layout_origin,
+        size,
+        context,
+        viewport,
+        window.horizontal_padding,
+        config,
+    )
+}
+
 /// Derives a Space's target layout from layout state and input state, by value.
 ///
 /// The two geometry functions this composes — [`LayoutStrip::relative_positions`]
@@ -242,6 +497,7 @@ fn centered_item_frame(
 #[instrument(level = Level::TRACE, skip_all, fields(?focus, ?mode, version))]
 #[allow(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "the render inputs are independent by design; grouping them would hide the seam"
 )]
 pub(crate) fn render_desktop_layout(
@@ -279,52 +535,87 @@ pub(crate) fn render_desktop_layout(
 
     let stacked = stacked_members(strip);
     let get_window_frame = |entity: Entity| windows.get(&entity).map(|window| window.frame);
-    for (entity, rect) in strip.relative_positions(viewport_size.y, &get_window_frame) {
+    let relative_positions = strip
+        .relative_positions(viewport_size.y, &get_window_frame)
+        .collect::<Vec<_>>();
+    let deck_plans = if center_narrow_items {
+        planned_deck_columns(strip, focus, viewport_size.y, windows)
+    } else {
+        Vec::new()
+    };
+    let deck_entities = deck_plans
+        .iter()
+        .flat_map(|column| &column.items)
+        .flat_map(|item| item.members.iter().copied())
+        .collect::<EntityHashSet>();
+
+    for (entity, rect) in &relative_positions {
+        if deck_entities.contains(entity) {
+            continue;
+        }
         let Some(item_rect) = (if center_narrow_items {
-            centered_item_frame(strip, entity, rect, windows)
+            centered_item_frame(strip, *entity, *rect, windows)
         } else {
-            Some(rect)
+            Some(*rect)
         }) else {
             continue;
         };
-        let Some(window) = windows.get(&entity) else {
-            continue;
-        };
-        let Some(size) = checked_frame_size(item_rect) else {
-            continue;
-        };
-        // Keep logical positions untouched: parking only replaces the physical
-        // projection, using the same sliver geometry as strip overflow.
-        let mut strip_position = offset;
-        let mut layout_origin = Origin::new(item_rect.min.x, item_rect.min.y);
-        let mut projection_swiping = swiping;
-        if let Some(side) = window.parking {
-            strip_position.x = 0;
-            projection_swiping = false;
-            let Some(x) = (match side {
-                ParkingSide::Left => viewport.min.x.checked_sub(size.x),
-                ParkingSide::Right => Some(viewport.max.x),
-            }) else {
-                continue;
-            };
-            layout_origin.x = x;
-        }
-        let context = StripWindowContext {
-            strip_position,
-            swiping: projection_swiping,
-            stacked: stacked.contains(&entity),
-        };
-        let Some(frame) = projected_window_frame(
-            layout_origin,
-            size,
-            context,
-            viewport,
-            window.horizontal_padding,
-            config,
+        let Some(frame) = projected_member_frame(
+            *entity, item_rect, offset, swiping, viewport, &stacked, windows, config,
         ) else {
             continue;
         };
-        layout.frames.insert(entity, frame);
+        layout.frames.insert(*entity, frame);
+    }
+
+    for column in deck_plans {
+        let Some(column_rect) = column
+            .items
+            .iter()
+            .flat_map(|item| item.members.iter())
+            .find_map(|entity| {
+                relative_positions
+                    .iter()
+                    .find_map(|(candidate, rect)| (candidate == entity).then_some(*rect))
+            })
+        else {
+            continue;
+        };
+        let mut rendered_any = false;
+        for item in &column.items {
+            let Some(entity) = item.members.first().copied() else {
+                continue;
+            };
+            let cap = item_vertical_cap(strip, entity, windows);
+            let height = deck_item_height(viewport_size.y, cap);
+            let Some(remaining) = viewport_size.y.checked_sub(height) else {
+                continue;
+            };
+            let y = remaining / 2;
+            let Some(max_y) = y.checked_add(height) else {
+                continue;
+            };
+            let deck_rect = IRect::new(column_rect.min.x, y, column_rect.max.x, max_y);
+            let Some(item_rect) = centered_item_frame(strip, entity, deck_rect, windows) else {
+                continue;
+            };
+            for member in &item.members {
+                let Some(frame) = projected_member_frame(
+                    *member, item_rect, offset, swiping, viewport, &stacked, windows, config,
+                ) else {
+                    continue;
+                };
+                layout.frames.insert(*member, frame);
+                rendered_any = true;
+            }
+        }
+        if rendered_any {
+            layout.deck_columns.push(DeckColumnSelection {
+                column: column.id,
+                active_item: column.active_item,
+                front_representative: column.front_representative,
+            });
+        }
     }
     layout
 }
@@ -332,7 +623,7 @@ pub(crate) fn render_desktop_layout(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::layout::WidthIntent;
+    use crate::ecs::layout::{HeightConstraint, StackItem, WidthIntent};
     use crate::ecs::window_frame::checked_window_frame;
     use crate::manager::Size;
     use bevy::math::IVec2;
@@ -376,6 +667,8 @@ mod tests {
                         frame: *frame,
                         horizontal_padding: 0,
                         horizontal_cap: *horizontal_cap,
+                        vertical_cap: VerticalCap::Unbounded,
+                        tiling_eligible: true,
                         parking: None,
                     },
                 )
@@ -402,6 +695,85 @@ mod tests {
             &Config::default(),
             0,
         )
+    }
+
+    fn render_with_focus(
+        strip: &LayoutStrip,
+        focus: Option<Entity>,
+        viewport: IRect,
+        windows: &EntityHashMap<RenderWindow>,
+        center_narrow_items: bool,
+    ) -> DesktopLayout {
+        render_desktop_layout(
+            strip,
+            focus,
+            Origin::new(0, 0),
+            PositionMode::Visible,
+            viewport,
+            false,
+            center_narrow_items,
+            windows,
+            &Config::default(),
+            0,
+        )
+    }
+
+    fn stacked_strip(entities: &[Entity]) -> LayoutStrip {
+        let mut strip = LayoutStrip::default();
+        strip.append(entities[0]);
+        for entity in &entities[1..] {
+            strip.append(*entity);
+            strip.stack(*entity).unwrap();
+        }
+        let id = strip.column_id(entities[0]).unwrap();
+        strip
+            .set_width_intent(id, WidthIntent::Absolute(900.0))
+            .unwrap();
+        strip
+    }
+
+    fn set_custom_heights(strip: &mut LayoutStrip, heights: &[(i32, i32)]) {
+        strip.initialize_height_policy(0, false).unwrap();
+        let item_ids = strip
+            .column_height_items(0)
+            .unwrap()
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>();
+        for (item, (min, max)) in item_ids.into_iter().zip(heights.iter().copied()) {
+            strip
+                .set_native_height_constraint(
+                    item,
+                    Some(HeightConstraint {
+                        min,
+                        max: max.max(min),
+                    }),
+                )
+                .unwrap();
+        }
+    }
+
+    fn deck_snapshot(
+        entities: &[Entity],
+        caps: &[(VerticalCap, HorizontalCap)],
+    ) -> EntityHashMap<RenderWindow> {
+        entities
+            .iter()
+            .zip(caps.iter().copied())
+            .map(|(entity, (vertical_cap, horizontal_cap))| {
+                (
+                    *entity,
+                    RenderWindow {
+                        frame: IRect::new(0, 0, 900, 900),
+                        horizontal_padding: 0,
+                        horizontal_cap,
+                        vertical_cap,
+                        tiling_eligible: true,
+                        parking: None,
+                    },
+                )
+            })
+            .collect()
     }
 
     fn single_column(entity: Entity, width: i32) -> LayoutStrip {
@@ -1009,5 +1381,324 @@ mod tests {
             ),
             HorizontalCap::Unknown
         );
+    }
+
+    #[test]
+    fn exact_viewport_content_remains_an_ordinary_stack() {
+        let mut world = World::new();
+        let entities = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
+        let mut strip = stacked_strip(&entities);
+        set_custom_heights(&mut strip, &[(300, 300), (300, 300), (300, 300)]);
+        let windows = deck_snapshot(
+            &entities,
+            &[
+                (VerticalCap::Bounded(300), HorizontalCap::Unbounded),
+                (VerticalCap::Bounded(300), HorizontalCap::Unbounded),
+                (VerticalCap::Bounded(300), HorizontalCap::Unbounded),
+            ],
+        );
+
+        let layout = render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
+
+        assert_eq!(layout.get(entities[0]), Some(IRect::new(0, 0, 900, 300)));
+        assert_eq!(layout.get(entities[1]), Some(IRect::new(0, 300, 900, 600)));
+        assert_eq!(layout.get(entities[2]), Some(IRect::new(0, 600, 900, 900)));
+        assert!(layout.deck_columns().is_empty());
+    }
+
+    #[test]
+    fn overflow_decks_each_item_with_its_own_height_cap() {
+        let mut world = World::new();
+        let entities = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
+        let mut strip = stacked_strip(&entities);
+        set_custom_heights(
+            &mut strip,
+            &[(400, i32::MAX), (300, i32::MAX), (250, i32::MAX)],
+        );
+        let windows = deck_snapshot(
+            &entities,
+            &[
+                (VerticalCap::Bounded(600), HorizontalCap::Unbounded),
+                (VerticalCap::Bounded(300), HorizontalCap::Unbounded),
+                (VerticalCap::Bounded(900), HorizontalCap::Unbounded),
+            ],
+        );
+
+        let layout = render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
+
+        assert_eq!(layout.get(entities[0]), Some(IRect::new(0, 150, 900, 750)));
+        assert_eq!(layout.get(entities[1]), Some(IRect::new(0, 300, 900, 600)));
+        assert_eq!(layout.get(entities[2]), Some(IRect::new(0, 0, 900, 900)));
+        let selection = layout
+            .deck_column(strip.column_id(entities[0]).unwrap())
+            .unwrap();
+        assert_eq!(
+            selection.active_item,
+            strip.column_height_items(0).unwrap()[0].id
+        );
+        assert_eq!(selection.front_representative, entities[0]);
+    }
+
+    #[test]
+    fn unbounded_unknown_and_malformed_vertical_caps_fill_the_viewport() {
+        let mut world = World::new();
+        let entities = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
+        let mut strip = stacked_strip(&entities);
+        set_custom_heights(
+            &mut strip,
+            &[(400, i32::MAX), (300, i32::MAX), (250, i32::MAX)],
+        );
+
+        for cap in [
+            VerticalCap::Unbounded,
+            VerticalCap::Unknown,
+            VerticalCap::Bounded(0),
+            VerticalCap::Bounded(-1),
+        ] {
+            let windows = deck_snapshot(
+                &entities,
+                &[
+                    (cap, HorizontalCap::Unbounded),
+                    (VerticalCap::Unbounded, HorizontalCap::Unbounded),
+                    (VerticalCap::Unbounded, HorizontalCap::Unbounded),
+                ],
+            );
+            let layout =
+                render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
+            assert_eq!(
+                layout.get(entities[0]),
+                Some(IRect::new(0, 0, 900, 900)),
+                "unexpected frame for {cap:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn deck_width_is_independent_from_vertical_centering() {
+        let mut world = World::new();
+        let entities = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
+        let mut strip = stacked_strip(&entities);
+        set_custom_heights(
+            &mut strip,
+            &[(400, i32::MAX), (300, i32::MAX), (250, i32::MAX)],
+        );
+        let windows = deck_snapshot(
+            &entities,
+            &[
+                (VerticalCap::Bounded(600), HorizontalCap::Bounded(600)),
+                (VerticalCap::Unbounded, HorizontalCap::Unbounded),
+                (VerticalCap::Unbounded, HorizontalCap::Unbounded),
+            ],
+        );
+
+        let layout = render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
+
+        assert_eq!(
+            layout.get(entities[0]),
+            Some(IRect::new(150, 150, 750, 750))
+        );
+    }
+
+    #[test]
+    fn disabled_deck_modes_keep_the_scrollable_stack_frames() {
+        let mut world = World::new();
+        let entities = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
+        let mut strip = stacked_strip(&entities);
+        set_custom_heights(
+            &mut strip,
+            &[(400, i32::MAX), (300, i32::MAX), (250, i32::MAX)],
+        );
+        let windows = deck_snapshot(
+            &entities,
+            &[
+                (VerticalCap::Bounded(600), HorizontalCap::Bounded(600)),
+                (VerticalCap::Unbounded, HorizontalCap::Unbounded),
+                (VerticalCap::Unbounded, HorizontalCap::Unbounded),
+            ],
+        );
+
+        let layout = render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, false);
+
+        assert_eq!(layout.get(entities[0]), Some(IRect::new(0, 0, 900, 400)));
+        assert_eq!(layout.get(entities[1]), Some(IRect::new(0, 400, 900, 700)));
+        assert_eq!(layout.get(entities[2]), Some(IRect::new(0, 700, 900, 950)));
+        assert!(layout.deck_columns().is_empty());
+    }
+
+    #[test]
+    fn nested_tabs_share_one_deck_frame_and_one_front_representative() {
+        let mut world = World::new();
+        let first_tab = world.spawn_empty().id();
+        let second_tab = world.spawn_empty().id();
+        let other = world.spawn_empty().id();
+        let entities = [first_tab, second_tab, other];
+        let mut strip = LayoutStrip::default();
+        strip.append_column(Column::Stack(vec![
+            StackItem::Tabs(vec![first_tab, second_tab]),
+            StackItem::Single(other),
+        ]));
+        let id = strip.column_id(first_tab).unwrap();
+        strip
+            .set_width_intent(id, WidthIntent::Absolute(900.0))
+            .unwrap();
+        set_custom_heights(&mut strip, &[(500, i32::MAX), (500, i32::MAX)]);
+        let windows = deck_snapshot(
+            &entities,
+            &[
+                (VerticalCap::Unbounded, HorizontalCap::Unbounded),
+                (VerticalCap::Unbounded, HorizontalCap::Unbounded),
+                (VerticalCap::Unbounded, HorizontalCap::Unbounded),
+            ],
+        );
+
+        let layout = render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
+        assert_eq!(layout.get(first_tab), layout.get(second_tab));
+        assert_eq!(layout.get(first_tab), layout.get(other));
+        let selection = layout.deck_columns()[0];
+        assert_eq!(
+            selection.active_item,
+            strip.column_height_items(0).unwrap()[0].id
+        );
+        assert_eq!(selection.front_representative, first_tab);
+
+        let focused = render_with_focus(
+            &strip,
+            Some(second_tab),
+            IRect::new(0, 0, 1200, 900),
+            &windows,
+            true,
+        );
+        assert_eq!(focused.deck_columns()[0].front_representative, second_tab);
+
+        let focused_other = render_with_focus(
+            &strip,
+            Some(other),
+            IRect::new(0, 0, 1200, 900),
+            &windows,
+            true,
+        );
+        assert_eq!(
+            focused_other.deck_columns()[0].active_item,
+            strip.column_height_items(0).unwrap()[1].id
+        );
+        assert_eq!(focused_other.deck_columns()[0].front_representative, other);
+    }
+
+    #[test]
+    fn native_vertical_caps_are_padded_and_combined_per_item() {
+        use crate::manager::WindowSizeRange;
+
+        assert_eq!(
+            padded_vertical_cap(
+                NativeWindowSizeRange::Known(WindowSizeRange {
+                    min: Size::new(100, 100),
+                    max: Size::new(800, 600),
+                }),
+                10,
+            ),
+            VerticalCap::Bounded(620)
+        );
+        assert_eq!(
+            padded_vertical_cap(NativeWindowSizeRange::KnownUnbounded, 10),
+            VerticalCap::Unbounded
+        );
+        assert_eq!(
+            padded_vertical_cap(NativeWindowSizeRange::Unknown, 10),
+            VerticalCap::Unknown
+        );
+
+        let mut world = World::new();
+        let first = world.spawn_empty().id();
+        let second = world.spawn_empty().id();
+        let third = world.spawn_empty().id();
+        let mut strip = LayoutStrip::default();
+        strip.append_column(Column::Stack(vec![
+            StackItem::Tabs(vec![first, second]),
+            StackItem::Single(third),
+        ]));
+        let id = strip.column_id(first).unwrap();
+        strip
+            .set_width_intent(id, WidthIntent::Absolute(900.0))
+            .unwrap();
+        set_custom_heights(&mut strip, &[(500, i32::MAX), (500, i32::MAX)]);
+        let mut windows = deck_snapshot(
+            &[first, second, third],
+            &[
+                (VerticalCap::Bounded(300), HorizontalCap::Unbounded),
+                (VerticalCap::Bounded(500), HorizontalCap::Unbounded),
+                (VerticalCap::Unbounded, HorizontalCap::Unbounded),
+            ],
+        );
+        let layout = render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
+        assert_eq!(layout.get(first), Some(IRect::new(0, 300, 900, 600)));
+        assert_eq!(layout.get(second), layout.get(first));
+
+        windows.get_mut(&second).unwrap().vertical_cap = VerticalCap::Unbounded;
+        let unbounded =
+            render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
+        assert_eq!(unbounded.get(first), Some(IRect::new(0, 0, 900, 900)));
+        assert_eq!(unbounded.get(second), unbounded.get(first));
+    }
+
+    #[test]
+    fn ineligible_members_do_not_enter_deck_geometry() {
+        let mut world = World::new();
+        let entities = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
+        let mut strip = stacked_strip(&entities);
+        set_custom_heights(
+            &mut strip,
+            &[(400, i32::MAX), (300, i32::MAX), (250, i32::MAX)],
+        );
+        let mut windows = deck_snapshot(
+            &entities,
+            &[
+                (VerticalCap::Unbounded, HorizontalCap::Unbounded),
+                (VerticalCap::Unbounded, HorizontalCap::Unbounded),
+                (VerticalCap::Unbounded, HorizontalCap::Unbounded),
+            ],
+        );
+        windows.get_mut(&entities[1]).unwrap().tiling_eligible = false;
+
+        let layout = render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
+
+        assert!(layout.deck_columns().is_empty());
+        assert_eq!(layout.get(entities[0]), Some(IRect::new(0, 0, 900, 400)));
+        assert_eq!(layout.get(entities[2]), Some(IRect::new(0, 700, 900, 950)));
+    }
+
+    #[test]
+    fn deck_ignores_column_scroll_but_keeps_the_strip_offset() {
+        let mut world = World::new();
+        let entities = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
+        let mut strip = stacked_strip(&entities);
+        set_custom_heights(
+            &mut strip,
+            &[(400, i32::MAX), (300, i32::MAX), (250, i32::MAX)],
+        );
+        strip.set_scroll_offset_y(0, 420).unwrap();
+        let windows = deck_snapshot(
+            &entities,
+            &[
+                (VerticalCap::Unbounded, HorizontalCap::Unbounded),
+                (VerticalCap::Unbounded, HorizontalCap::Unbounded),
+                (VerticalCap::Unbounded, HorizontalCap::Unbounded),
+            ],
+        );
+
+        let layout = render_desktop_layout(
+            &strip,
+            None,
+            Origin::new(40, 0),
+            PositionMode::Visible,
+            IRect::new(0, 0, 1200, 900),
+            false,
+            true,
+            &windows,
+            &Config::default(),
+            0,
+        );
+
+        assert_eq!(layout.get(entities[0]), Some(IRect::new(40, 0, 940, 900)));
+        assert_eq!(strip.scroll_offset_y(0), Some(420));
     }
 }
