@@ -20,6 +20,7 @@ use tracing::{Level, instrument, trace};
 use crate::config::Config;
 use crate::deck::{ColumnPresentationMode, presentation_mode_for_stack_content};
 use crate::ecs::NativeWindowSizeRange;
+use crate::ecs::deck_runtime::DeckSelectionState;
 use crate::ecs::layout::{
     Column, ColumnId, LayoutStrip, StackItemId, StripWindowContext, projected_window_frame,
 };
@@ -180,10 +181,12 @@ impl DesktopLayout {
         self.frames.len()
     }
 
+    #[cfg(test)]
     pub(crate) fn deck_columns(&self) -> &[DeckColumnSelection] {
         &self.deck_columns
     }
 
+    #[cfg(test)]
     pub(crate) fn deck_column(&self, column: ColumnId) -> Option<&DeckColumnSelection> {
         self.deck_columns
             .iter()
@@ -340,8 +343,10 @@ fn item_is_eligible(item_members: &[Entity], windows: &EntityHashMap<RenderWindo
 /// Existing relative positions still supply column x/width and all ordinary
 /// Stack behavior; Deck only replaces the y/height of these planned columns.
 fn planned_deck_columns(
+    strip_entity: Entity,
     strip: &LayoutStrip,
     focus: Option<Entity>,
+    remembered: &DeckSelectionState,
     viewport_height: i32,
     windows: &EntityHashMap<RenderWindow>,
 ) -> Vec<PlannedDeckColumn> {
@@ -380,26 +385,35 @@ fn planned_deck_columns(
         {
             continue;
         }
+        let Some(first_member) = height_items
+            .first()
+            .and_then(|item| item.members.first())
+            .copied()
+        else {
+            continue;
+        };
+        let Some(column_id) = strip.column_id(first_member) else {
+            continue;
+        };
         let focused_position = focus.and_then(|focused| {
             height_items
                 .iter()
                 .position(|item| item.members.contains(&focused))
         });
-        let active_position = focused_position.unwrap_or(0);
+        let remembered_position = remembered.get(strip_entity, column_id).and_then(|item| {
+            height_items
+                .iter()
+                .position(|candidate| candidate.id == item)
+        });
+        let active_position = remembered_position.or(focused_position).unwrap_or(0);
         let Some(active_item) = height_items.get(active_position) else {
             continue;
         };
         let Some(active_stack_item) = stack_items.get(active_position) else {
             continue;
         };
-        let item_focus = focused_position.and(focus);
+        let item_focus = focus.filter(|focused| active_item.members.contains(focused));
         let Some(front_representative) = active_stack_item.representative(item_focus) else {
-            continue;
-        };
-        let Some(first_member) = active_item.members.first().copied() else {
-            continue;
-        };
-        let Some(column_id) = strip.column_id(first_member) else {
             continue;
         };
         plans.push(PlannedDeckColumn {
@@ -501,8 +515,10 @@ fn projected_member_frame(
     reason = "the render inputs are independent by design; grouping them would hide the seam"
 )]
 pub(crate) fn render_desktop_layout(
+    strip_entity: Entity,
     strip: &LayoutStrip,
     focus: Option<Entity>,
+    remembered: &DeckSelectionState,
     offset: Origin,
     mode: PositionMode,
     viewport: IRect,
@@ -539,7 +555,14 @@ pub(crate) fn render_desktop_layout(
         .relative_positions(viewport_size.y, &get_window_frame)
         .collect::<Vec<_>>();
     let deck_plans = if center_narrow_items {
-        planned_deck_columns(strip, focus, viewport_size.y, windows)
+        planned_deck_columns(
+            strip_entity,
+            strip,
+            focus,
+            remembered,
+            viewport_size.y,
+            windows,
+        )
     } else {
         Vec::new()
     };
@@ -684,8 +707,10 @@ mod tests {
         center_narrow_items: bool,
     ) -> DesktopLayout {
         render_desktop_layout(
+            Entity::PLACEHOLDER,
             strip,
             None,
+            &DeckSelectionState::default(),
             offset,
             PositionMode::Visible,
             viewport,
@@ -705,8 +730,10 @@ mod tests {
         center_narrow_items: bool,
     ) -> DesktopLayout {
         render_desktop_layout(
+            Entity::PLACEHOLDER,
             strip,
             focus,
+            &DeckSelectionState::default(),
             Origin::new(0, 0),
             PositionMode::Visible,
             viewport,
@@ -816,8 +843,10 @@ mod tests {
         ]);
         let config = Config::default();
         let layout = render_desktop_layout(
+            Entity::PLACEHOLDER,
             &strip,
             Some(entities[0]),
+            &DeckSelectionState::default(),
             Origin::new(0, 0),
             PositionMode::Visible,
             viewport,
@@ -846,8 +875,10 @@ mod tests {
         ]);
         let config = Config::default();
         let layout = render_desktop_layout(
+            Entity::PLACEHOLDER,
             &strip,
             None,
+            &DeckSelectionState::default(),
             Origin::new(-600, 0),
             PositionMode::Visible,
             viewport,
@@ -876,8 +907,10 @@ mod tests {
         ]);
         let config = Config::default();
         let layout = render_desktop_layout(
+            Entity::PLACEHOLDER,
             &strip,
             None,
+            &DeckSelectionState::default(),
             Origin::new(0, 0),
             PositionMode::Visible,
             viewport,
@@ -903,8 +936,10 @@ mod tests {
         windows.get_mut(&entities[1]).unwrap().parking = Some(ParkingSide::Right);
         let config = Config::default();
         let layout = render_desktop_layout(
+            Entity::PLACEHOLDER,
             &strip,
             None,
+            &DeckSelectionState::default(),
             Origin::new(100, 0),
             PositionMode::Visible,
             viewport,
@@ -933,8 +968,10 @@ mod tests {
         ]);
         let config = Config::default();
         let layout = render_desktop_layout(
+            Entity::PLACEHOLDER,
             &strip,
             None,
+            &DeckSelectionState::default(),
             Origin::new(0, 0),
             PositionMode::Packed,
             viewport,
@@ -959,8 +996,10 @@ mod tests {
         let windows = snapshot(&[(entities[0], IRect::new(0, 0, 512, 768))]);
         let config = Config::default();
         let layout = render_desktop_layout(
+            Entity::PLACEHOLDER,
             &strip,
             None,
+            &DeckSelectionState::default(),
             Origin::new(0, 0),
             PositionMode::Visible,
             viewport,
@@ -1440,6 +1479,92 @@ mod tests {
     }
 
     #[test]
+    fn remembered_deck_selection_beats_focus_and_preserves_front_metadata() {
+        let mut world = World::new();
+        let entities = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
+        let strip_entity = world.spawn_empty().id();
+        let mut strip = stacked_strip(&entities);
+        set_custom_heights(
+            &mut strip,
+            &[(400, i32::MAX), (300, i32::MAX), (250, i32::MAX)],
+        );
+        let item_ids = strip
+            .column_height_items(0)
+            .unwrap()
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>();
+        let column = strip.column_id(entities[0]).unwrap();
+        let mut remembered = DeckSelectionState::default();
+        assert!(remembered.set(strip_entity, column, item_ids[2]));
+        let windows = deck_snapshot(
+            &entities,
+            &[
+                (VerticalCap::Bounded(600), HorizontalCap::Unbounded),
+                (VerticalCap::Bounded(300), HorizontalCap::Unbounded),
+                (VerticalCap::Bounded(900), HorizontalCap::Unbounded),
+            ],
+        );
+
+        let layout = render_desktop_layout(
+            strip_entity,
+            &strip,
+            Some(entities[1]),
+            &remembered,
+            Origin::new(0, 0),
+            PositionMode::Visible,
+            IRect::new(0, 0, 1200, 900),
+            false,
+            true,
+            &windows,
+            &Config::default(),
+            0,
+        );
+        let selection = layout.deck_column(column).unwrap();
+        assert_eq!(selection.active_item, item_ids[2]);
+        assert_eq!(selection.front_representative, entities[2]);
+
+        let ordinary_stack = render_desktop_layout(
+            strip_entity,
+            &strip,
+            Some(entities[1]),
+            &remembered,
+            Origin::new(0, 0),
+            PositionMode::Visible,
+            IRect::new(0, 0, 1200, 900),
+            false,
+            false,
+            &windows,
+            &Config::default(),
+            1,
+        );
+        assert!(
+            ordinary_stack.deck_columns().is_empty(),
+            "remembered selection is not consumed outside an actual DeckFill"
+        );
+
+        let repeated = render_desktop_layout(
+            strip_entity,
+            &strip,
+            Some(entities[1]),
+            &remembered,
+            Origin::new(0, 0),
+            PositionMode::Visible,
+            IRect::new(0, 0, 1200, 900),
+            false,
+            true,
+            &windows,
+            &Config::default(),
+            2,
+        );
+        assert_eq!(
+            repeated.deck_column(column).unwrap().active_item,
+            item_ids[2],
+            "a rerender must not reset remembered selection to first or focus"
+        );
+    }
+
+    #[test]
     fn unbounded_unknown_and_malformed_vertical_caps_fill_the_viewport() {
         let mut world = World::new();
         let entities = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
@@ -1686,8 +1811,10 @@ mod tests {
         );
 
         let layout = render_desktop_layout(
+            Entity::PLACEHOLDER,
             &strip,
             None,
+            &DeckSelectionState::default(),
             Origin::new(40, 0),
             PositionMode::Visible,
             IRect::new(0, 0, 1200, 900),

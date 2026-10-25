@@ -44,7 +44,7 @@ use crate::manager::{Display, Origin, Size, Window, WindowManager, WindowSizeRan
 use crate::platform::WorkspaceId;
 use crate::util::round_px;
 
-use super::deck_runtime::DeckRuntimeMode;
+use super::deck_runtime::{DeckRuntimeMode, DeckSelectionState};
 use super::native_space::VisibleNativeSpaceMarker;
 use super::reconcile::WindowUnavailable;
 use super::{diff, render};
@@ -222,6 +222,7 @@ type StableWorkspacePlacements<'w, 's> = Query<
     'w,
     's,
     (
+        Entity,
         &'static LayoutStrip,
         &'static Position,
         Option<&'static Scrolling>,
@@ -2134,6 +2135,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(Config::default());
         app.insert_resource(mode);
+        app.init_resource::<DeckSelectionState>();
         app.add_systems(Update, position_layout_windows);
         app
     }
@@ -3013,17 +3015,18 @@ fn position_layout_windows(
     mut params: ParamSet<(Windows, ProjectedWindows)>,
     config: Res<Config>,
     deck_mode: Res<DeckRuntimeMode>,
+    deck_selection: Res<DeckSelectionState>,
     mut version: Local<u64>,
     mut commands: Commands,
 ) {
     let repositioned_entities = repositioned.iter().collect::<EntityHashSet>();
-    let mode_changed = deck_mode.is_changed();
-    let mode_target_display = if mode_changed {
+    let deck_projection_changed = deck_mode.is_changed() || deck_selection.is_changed();
+    let deck_target_display = if deck_projection_changed {
         active_displays.single().ok()
     } else {
         None
     };
-    if repositioned_entities.is_empty() && mode_target_display.is_none() {
+    if repositioned_entities.is_empty() && deck_target_display.is_none() {
         return;
     }
     // A `ParamSet`, not two parameters: the focus reader conflicts with the
@@ -3033,15 +3036,17 @@ fn position_layout_windows(
         let focus = params.p0();
         focus.focused().map(|(_, entity)| entity)
     };
-    for (strip, Position(strip_position), scrolling, child_of, active, visible) in &workspaces {
+    for (strip_entity, strip, Position(strip_position), scrolling, child_of, active, visible) in
+        &workspaces
+    {
         // The strip's own position is the offset: a gesture edits it directly,
         // so nothing is added on top here.
         let offset = *strip_position;
         let swiping = scrolling.is_some();
         let members = strip.all_windows();
-        let mode_rerender = mode_target_display
+        let deck_rerender = deck_target_display
             .is_some_and(|display| child_of.parent() == display && active && visible);
-        if !mode_rerender
+        if !deck_rerender
             && !members
                 .iter()
                 .any(|entity| repositioned_entities.contains(entity))
@@ -3062,8 +3067,10 @@ fn position_layout_windows(
         let next_version = version.wrapping_add(1);
         *version = next_version;
         let target = render::render_desktop_layout(
+            strip_entity,
             strip,
             focus,
+            &deck_selection,
             offset,
             config.position_mode(),
             viewport,

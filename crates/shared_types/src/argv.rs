@@ -4,8 +4,8 @@
 //! together here and are checked against each other by round-trip tests.
 
 use crate::commands::{
-    Action, ColumnWidth, Direction, FocusStep, MouseMove, MoveFocus, Operation, PositionMode,
-    ResizeAxis, ResizeDirection, SpaceLayoutOperation,
+    Action, ColumnWidth, DeckCommandTarget, Direction, FocusStep, MouseMove, MoveFocus, Operation,
+    PositionMode, ResizeAxis, ResizeDirection, SpaceLayoutOperation,
 };
 
 /// Why an tokens vector is not an action. Consumers wrap this in their own error
@@ -49,6 +49,7 @@ pub fn parse_action(tokens: &[&str]) -> Result<Action> {
         ["session", "show-desktop"] => Ok(Action::ShowDesktop),
         ["bar", "toggle-collapse"] => Ok(Action::ToggleBarCollapse),
         ["mouse", "next-display"] => Ok(Action::Mouse(MouseMove::ToNextDisplay)),
+        ["deck", rest @ ..] => parse_deck_action(rest),
         ["window", rest @ ..] => parse_window_action(rest),
         ["space", "layout", rest @ ..] => parse_layout_action(rest),
         ["space", "focus", id] => Ok(Action::FocusSpace {
@@ -113,6 +114,21 @@ fn move_focus(options: &Options<'_>) -> Result<MoveFocus> {
         (false, true) => Ok(MoveFocus::Stay),
         _ => Err(ParseError::new("specify exactly one of --follow or --stay")),
     }
+}
+
+fn parse_deck_action(tokens: &[&str]) -> Result<Action> {
+    let (args, opts) = options(tokens, &["--target"], &[])?;
+    let direction = match args.as_slice() {
+        ["next"] => FocusStep::Next,
+        ["previous"] => FocusStep::Previous,
+        _ => return Err(ParseError::invalid(tokens)),
+    };
+    let target = opts
+        .get("--target")
+        .map_or(Ok(DeckCommandTarget::Focused), |value| {
+            DeckCommandTarget::parse(value)
+        })?;
+    Ok(Action::DeckStep { direction, target })
 }
 
 fn parse_window_action(tokens: &[&str]) -> Result<Action> {
@@ -444,6 +460,13 @@ impl Action {
             Self::MissionControl => owned(&["session", "mission-control"]),
             Self::ShowDesktop => owned(&["session", "show-desktop"]),
             Self::ToggleBarCollapse => owned(&["bar", "toggle-collapse"]),
+            Self::DeckStep { direction, target } => {
+                let mut tokens = vec!["deck".into(), direction.token().into()];
+                if *target != DeckCommandTarget::Focused {
+                    tokens.extend(["--target".into(), target.token().into()]);
+                }
+                tokens
+            }
         })
     }
 }
@@ -720,6 +743,49 @@ mod tests {
         assert_eq!(format!("{previous:?}"), "Window(FocusStep(Previous))");
         assert!(parse_action(&["window", "focus", "prev"]).is_err());
         assert!(parse_action(&["window", "focus", "preview"]).is_err());
+    }
+
+    #[test]
+    fn deck_step_actions_parse_and_round_trip_with_both_targets() {
+        for (tokens, canonical, direction, target) in [
+            (
+                vec!["deck", "next"],
+                vec!["deck", "next"],
+                FocusStep::Next,
+                DeckCommandTarget::Focused,
+            ),
+            (
+                vec!["deck", "next", "--target", "pointer"],
+                vec!["deck", "next", "--target", "pointer"],
+                FocusStep::Next,
+                DeckCommandTarget::Pointer,
+            ),
+            (
+                vec!["deck", "previous"],
+                vec!["deck", "previous"],
+                FocusStep::Previous,
+                DeckCommandTarget::Focused,
+            ),
+            (
+                vec!["deck", "previous", "--target", "focused"],
+                vec!["deck", "previous"],
+                FocusStep::Previous,
+                DeckCommandTarget::Focused,
+            ),
+            (
+                vec!["deck", "previous", "--target", "pointer"],
+                vec!["deck", "previous", "--target", "pointer"],
+                FocusStep::Previous,
+                DeckCommandTarget::Pointer,
+            ),
+        ] {
+            let action = parse_action(&tokens).expect("valid Deck step");
+            assert_eq!(action, Action::DeckStep { direction, target });
+            assert_eq!(action.to_argv().unwrap(), canonical);
+        }
+        assert!(parse_action(&["deck", "next", "--target", "unknown"]).is_err());
+        assert!(parse_action(&["deck", "sideways"]).is_err());
+        assert!(parse_action(&["deck", "next", "extra"]).is_err());
     }
 
     #[test]

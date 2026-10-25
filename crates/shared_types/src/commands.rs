@@ -408,6 +408,40 @@ pub enum Operation {
     Reveal { mode: Option<PositionMode> },
 }
 
+/// Which Deck column a discrete previous/next command targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeckCommandTarget {
+    /// The column containing the confirmed focused window.
+    Focused,
+    /// The Deck column under the pointer on the active display.
+    Pointer,
+}
+
+impl DeckCommandTarget {
+    /// Parses the argv spelling of a target.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] if `input` is not `focused` or `pointer`.
+    pub fn parse(input: &str) -> Result<Self, ParseError> {
+        Ok(match input {
+            "focused" => Self::Focused,
+            "pointer" => Self::Pointer,
+            other => return Err(ParseError::new(format!("unhandled deck target '{other}'"))),
+        })
+    }
+
+    /// The argv token this target encodes to.
+    #[must_use]
+    pub const fn token(self) -> &'static str {
+        match self {
+            Self::Focused => "focused",
+            Self::Pointer => "pointer",
+        }
+    }
+}
+
 /// Defines operations that can be performed on the mouse.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -513,6 +547,13 @@ pub enum Action {
     SpaceLayout {
         space_id: Option<u64>,
         operation: SpaceLayoutOperation,
+    },
+    /// Moves the active visible Deck column's local remembered selection.
+    ///
+    /// This is presentation-only: it never focuses, raises, or writes a window.
+    DeckStep {
+        direction: FocusStep,
+        target: DeckCommandTarget,
     },
 }
 

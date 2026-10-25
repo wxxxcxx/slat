@@ -183,6 +183,7 @@ pub fn register_systems(app: &mut bevy::app::App) {
 
     app.init_resource::<deck_runtime::DeckRuntimeMode>();
     app.init_resource::<deck_runtime::DeckRuntimeDiagnostics>();
+    app.init_resource::<deck_runtime::DeckSelectionState>();
     app.init_resource::<reconcile::WindowStateSync>();
     app.init_resource::<systems::FrameFailureStreaks>();
     app.init_resource::<native_space::SpaceTransitionFailures>();
