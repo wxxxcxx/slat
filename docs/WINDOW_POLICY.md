@@ -119,9 +119,12 @@ outer-frame min/max，并每 2 秒批量刷新一次。声明约束不改写 aut
 - 列的 `WidthIntent` 仍保持原值；native floor 抬高有效列宽，ceiling 收窄有效列宽；
 - stack item 的 height intent/weight 仍保持原值；native floor 抬高有效高度，ceiling
   压低有效高度；
-- 无约束包、读取失败或约束变化不会覆盖用户意图；读取失败保留上一次可用观察；
-- 同一 stack item 的多个成员合并约束时，floor 取最大值、ceiling 取最小值；无法同时
-  满足时投影 blocked，不提交旧目标。
+- 无约束包、读取失败或约束变化不会覆盖用户意图；同一有效 native surface 上的读取失败
+  保留上一次可用观察，从没有可信观察时保持 `Unknown`；
+- `KnownUnbounded` 是 native 的明确声明，不等同于读取失败、缺失记录或 `Unknown`；
+- 同一 stack item 的多个成员按当前 surface/incarnation 合并约束，floor 取最大值、
+  ceiling 取最小值；未知成员不能被当作无界，合并后 `min > max` 时投影 blocked，不提交
+  旧目标。native surface/incarnation 或 Space handover 改变后，旧约束立即失效并等待新值。
 
 **列是纵向可滚动内容面**（[ADR 0022](adr/0022-columns-are-vertically-scrollable-content-surfaces.md)）。
 stack 的有效高度之和是 column content height，可以大于或小于 viewport。`Balanced`
@@ -150,23 +153,48 @@ focus/reveal action，不直接修改布局状态或 native identity。屏幕左
 宽高共用同一个纯 `AxisFit`：`native min > available` 才是 `Oversized`，
 `native max < available` 是 `Slack`，`min > max` 是 `Conflict`；写后读回失败属于
 realization failure，不能反标 `Oversized`。宽度使用包含左右 padding 的列槽宽，
-高度使用 column/Deck viewport 高度。同一 stack item 的多个 native tab/window 按
-轴合并 `min = max(member min)`、`max = min(member max)`，`OversizedAxes` 分开记录
-horizontal/vertical。
+高度使用 column/Deck viewport 高度。padding 从 native 到 slot 只换算一次；请求、
+available、合并约束和 effective 都先按中点远离零舍入到整数点，再比较和提交。
+同一 stack item 的多个 native tab/window 按轴合并；任一成员 `Unknown` 使该轴未知，
+显式 `KnownUnbounded` 才表示无 native bound，冲突不会被降级为 unknown 或 oversized。
 
+`ColumnPresentationSummary { has_oversized_horizontal, has_oversized_vertical }`
+记录列级事实，`ActivePresentation { item, complete | incomplete }` 只记录当前 active
+item 自身是否完整。列里一个 inactive item oversized 会让 summary 的 vertical 为真，
+但不会把当前 active 标成 incomplete；active 是否超界只看它自己的 effective frame。
 列在稳定后派生 `Stack`、`Deck-Fill` 或 `Deck-Oversized`。stack 内容排得下时保持
 `Stack`；内容因有效高度超出 viewport 且每个 item 都能单独放下时使用 `Deck-Fill`；
-单个 item 的 native min height 超过 viewport 才是 `Deck-Oversized`，其 active frame
-锚定顶部并明确显示不完整，不伪造 sliver 或 parking。Deck 不改变 `LayoutStrip`、
-stack membership、native tabs、Balanced/Custom 或原始 weights；重新排得下时恢复
-`Stack`。模式只在 gesture/layout settle 后按滞回切换，不能在每个滚轮 tick 切换。
-focused item 必须是 Deck active；显式 focus/reveal 先切 active 再 raise。
+任一 item 的 merged native min height 超过 viewport 时使用 `Deck-Oversized`，其 frame
+锚定顶部并明确显示不完整，不伪造 sliver 或 parking。
+
+Deck 的滚轮和上下热区只切换 eligible stack item：向下/下热区是下一个，向上/上热区
+是上一个；一个 notch 或一个 scroll-step 最多切换一项，首尾不 wrap，按住不自动重复。
+navigation 跳过 unavailable、minimized、hidden、fullscreen、floating 和没有 presenting
+surface 的 ordered-out item；native tab 是 item 内部的控制目标，不是新的候选。inactive
+Deck item 仍可切换。Deck 输入不写 `Column Scroll Offset`、layout、weights 或 native tab。
+
+所有模式/active 提交都绑定 presentation generation。geometry motion、readback/retry、
+raise/focus 事务、gesture、viewport 或 constraint 变化、overview 开始都会把 250 ms
+settle 计时重置；条件连续稳定后才提交。Mission Control/Exposé active 时不提交模式、
+active 切换、Deck frame write 或 raise/focus，overview 结束后从零重新计时。未知约束或
+读回未决进入 `PresentationPending`，已知 Conflict、unsupported 或 bounded realization
+失败进入 `PresentationBlocked`；两者都保持最后确认的 native frame，但停止新的 frame、
+raise 和 focus，尤其不得继续提交已经溢出的旧 Stack。只有当前 surface/incarnation 的完整
+可信证据、稳定 viewport/frame 或约束修复后，才重新派生并提交。
+
+Deck/AxisFit 的派生写入、readback 失败、retry 和 raise/focus 永远不得调用 width/height
+intent adoption、`align_column_width`、`align_stack_item_height` 或
+`set_height_weight_for_alignment`。只有真实 external resize（不是 Spool 写入回读）可按
+ADR 0011/0015 改写 authored intent；ADR 0011 对失败 authored edit 的 alignment 仍是
+独立路径，必须绑定该 edit 的 revision/解析槽宽。Deck 不改变 `LayoutStrip`、stack
+membership、native tabs、Balanced/Custom 或原始 weights；重新排得下时恢复 `Stack`。
 
 横向 min width 超过当前列槽宽时先扩宽有效列并由 `StripOffset` 滚动；只有单个
 有效列宽超过整个 strip viewport 才是 Horizontal Oversized。max 始终是上限，
-不能为了填满而越过。首版 Deck 保留 inactive 窗口在 active 后面并只改
-raise/focus，不引入截图缩略图、minimize 或 order-out fallback；透明窗口、
-Mission Control/Exposé、AX 枚举、命中测试与 z-order 仍须真机验证。
+不能为了填满而越过。首版 Deck 保留 inactive 窗口在 active 后面；`AXRaise` 成功后仍需
+native focus observation 才能确认 active，失败则保留旧 active 与 confirmed focus，不按
+几何猜身份。透明窗口、Mission Control/Exposé、AX 枚举、命中测试与 z-order 仍须真机
+验证。
 
 浮动 `grid` 需要完整几何操作：能力未知时等待，明确受限时不执行 grid，保留当前 frame。固定窗口也不执行浮动切换时的装饰性缩放。
 

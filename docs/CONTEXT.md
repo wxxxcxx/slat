@@ -72,12 +72,15 @@ returns the column to `Balanced`.
 _Avoid_: fixed height, equalized window
 
 **Column Content Height**:
-The sum of a column stack's effective item heights. It may be shorter or taller
-than the display viewport; the latter creates vertical scroll range.
+The sum of the effective heights of a column's presentation-participating stack
+items. In `Stack`, content taller than the viewport creates vertical scroll range.
+After a stable settle ADR 0023 instead derives a `Deck`; Deck does not use the
+column scroll offset to expose overflowing members.
 
 **Column Scroll Offset**:
-Per-column presentation state selecting the visible vertical part of its content.
-It is independent of the strip's one horizontal `StripOffset`.
+Per-column presentation state selecting the visible vertical part of a `Stack`'s
+content. It is independent of the strip's one horizontal `StripOffset` and is not
+used to select a Deck item.
 
 **Available Extent**:
 The container allowance classified by one axis: for width, the column's padded
@@ -91,6 +94,12 @@ a merged native interval: `Fill`, `Slack`, `Oversized`, or `Conflict`.
 than available is `Slack`, and native minimum greater than maximum is `Conflict`.
 _Avoid_: blocked, unsupported, oversized window
 
+**Native Axis Evidence**:
+The per-axis native answer `Unknown`, `KnownUnbounded`, or a known integer
+`min/max` interval. `KnownUnbounded` is a valid explicit declaration; failed or
+missing reads stay `Unknown`. Evidence is valid only for the native surface and
+incarnation that produced it.
+
 **Oversized Axes**:
 The independent horizontal and vertical record of which dimensions are
 `Oversized`. It is never one scalar "oversized" fact.
@@ -100,6 +109,34 @@ _Avoid_: oversized flag
 The derived `Stack`, `Deck-Fill`, or `Deck-Oversized` arrangement of one column's
 stack items. It changes presentation, not stack membership or layout intent.
 _Avoid_: column kind, layout mode
+
+**Column Presentation Summary**:
+The column-level facts `has_oversized_horizontal` and `has_oversized_vertical`,
+computed independently of the current active item. An oversized inactive item
+makes the summary true without making the active item incomplete.
+
+**Active Presentation**:
+The currently presented Deck item and whether that item's own effective area is
+complete or incomplete in the viewport. Active completeness never describes an
+inactive item and is not inferred from the column summary.
+_Avoid_: active column size
+
+**Presentation Pending**:
+A column-local commit gate used while required evidence is missing, stale, in
+motion, or awaiting a stable point. The last committed presentation may be held
+for display and diagnostics, but it may not generate new frame writes, raises, or
+focus effects.
+
+**Presentation Blocked**:
+A column-local commit gate used when known evidence conflicts, a constraint or
+presentation write is unsupported, or bounded realization has failed. It preserves
+the last stable native frames and waits for a valid evidence, capability, surface,
+or user-triggered generation change; it never rewrites authored intent.
+
+**Presentation Write**:
+A derived frame, Deck active, raise, or focus effect that realizes presentation
+state. It may update native observations and presentation transactions, but never
+an authored width, height policy, weight, membership, or size intent.
 
 **Deck**:
 A derived presentation in which a column's items share one viewport region and
@@ -196,7 +233,7 @@ The layout outcome derived from the latest Window Management Intent under eviden
 A layout outcome that meets its Effective Layout Target while an applicable constraint prevents full satisfaction of the original Window Management Intent.
 
 **Realization Alignment**:
-The authored-state correction that follows a realization Spool gives up on: retained intent is updated to the value the display actually shows, so state and display agree again. It applies only to a definitively refused realization (the platform answered that this request is invalid, or the target provably ceased to exist) or to one still unrealized after its grace period. It corrects an authored intent field, never a derived target, and the evidence for the displayed value is the same fresh, stable observation external adoption already requires. Also called alignment; _avoid_ "rollback", which implies restoring the previous authored value.
+The authored-state correction that follows a realization Spool gives up on: retained intent is updated to the value the display actually shows, so state and display agree again. It applies only to a definitively refused realization (the platform answered that this request is invalid, or the target provably ceased to exist) or to one still unrealized after its grace period, and only while that failed round originated from the authored edit that still owns the field. It corrects an authored intent field, never a derived target, and the evidence for the displayed value is the same fresh, stable observation external adoption already requires. Deck, AxisFit, and presentation-derived writes and their retries may not invoke it. Also called alignment; _avoid_ "rollback", which implies restoring the previous authored value.
 
 **Realization Grace Period**:
 The bounded time an accepted intent may remain unrealized before Spool treats it as unachieved and aligns state to the display. It begins when the realization is submitted and ends at the last readback checkpoint; an observation that is unreadable or still in motion does not end it, because unknown is not a shown value.
