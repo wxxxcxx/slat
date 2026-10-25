@@ -1430,7 +1430,8 @@ impl ColumnPresentation {
     /// [`TransitionRejection::Blocked`] while hard effects are frozen,
     /// [`TransitionRejection::TransactionActive`] while a write or focus
     /// transaction owns the column, [`TransitionRejection::InvalidTarget`] for
-    /// an empty/duplicate member set, or
+    /// an invalid member set, a selection that disagrees with the candidate's
+    /// active item, or a requested focus without a focusable active member, or
     /// [`TransitionRejection::GenerationExhausted`] if the monotonic generation
     /// cannot advance.
     pub fn begin_target(
@@ -1605,7 +1606,7 @@ impl ColumnPresentation {
         request: TargetRequest,
         now: Duration,
     ) -> Result<PresentationEffect, TransitionRejection> {
-        if validated_members(&request.candidate).is_none() {
+        if validated_target_request(&request).is_none() {
             return Err(TransitionRejection::InvalidTarget);
         }
         let next = self
@@ -2350,7 +2351,10 @@ impl ColumnPresentation {
             }
             let expectation = FocusExpectation {
                 column: self.column,
-                item: self.selection.item.ok_or(TransitionRejection::WrongPhase)?,
+                item: candidate
+                    .active
+                    .item
+                    .ok_or(TransitionRejection::WrongPhase)?,
                 surface: focus_target.window,
                 incarnation: focus_target.incarnation,
             };
@@ -2489,6 +2493,20 @@ impl ColumnPresentation {
             })
         }
     }
+}
+
+/// Validates every fixed input needed to start a target without mutating state.
+fn validated_target_request(request: &TargetRequest) -> Option<()> {
+    validated_members(&request.candidate)?;
+    if request.selection.item != request.candidate.active.item {
+        return None;
+    }
+    if request.request_focus
+        && (request.candidate.focus_target.is_none() || request.candidate.active.item.is_none())
+    {
+        return None;
+    }
+    Some(())
 }
 
 fn validated_members(
@@ -3610,6 +3628,147 @@ mod tests {
         };
         assert_eq!(retry[0].write_generation.attempt, 2);
         assert_eq!(retry[0].target, writes[0].target);
+    }
+
+    #[test]
+    fn missing_focus_target_is_rejected_before_state_mutation() {
+        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
+        let (_, _, effect) = settle_frames(&mut machine, ITEM, 1, false);
+        assert_eq!(effect, PresentationEffect::Settled);
+        let before = (
+            machine.generation(),
+            machine.selection,
+            machine.summary,
+            machine.active,
+            machine.settlement.clone(),
+            machine.transaction.clone(),
+            machine.candidate.clone(),
+            machine.stable_native().clone(),
+        );
+
+        let mut request = presentation_request(ITEM, 1, true);
+        request.candidate.focus_target = None;
+        assert_eq!(
+            machine.begin_target(request, at(1_000)),
+            Err(TransitionRejection::InvalidTarget)
+        );
+        assert_eq!(
+            (
+                machine.generation(),
+                machine.selection,
+                machine.summary,
+                machine.active,
+                machine.settlement.clone(),
+                machine.transaction.clone(),
+                machine.candidate.clone(),
+                machine.stable_native().clone(),
+            ),
+            before
+        );
+    }
+
+    #[test]
+    fn selection_active_mismatch_is_rejected_before_state_mutation() {
+        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
+        let (_, _, effect) = settle_frames(&mut machine, ITEM, 1, false);
+        assert_eq!(effect, PresentationEffect::Settled);
+        let before = (
+            machine.generation(),
+            machine.selection,
+            machine.summary,
+            machine.active,
+            machine.settlement.clone(),
+            machine.transaction.clone(),
+            machine.candidate.clone(),
+            machine.stable_native().clone(),
+        );
+
+        let mut request = presentation_request(ITEM, 1, false);
+        request.selection = ColumnSelection::deck_step(OTHER_ITEM);
+        assert_eq!(
+            machine.begin_target(request, at(1_000)),
+            Err(TransitionRejection::InvalidTarget)
+        );
+        assert_eq!(
+            (
+                machine.generation(),
+                machine.selection,
+                machine.summary,
+                machine.active,
+                machine.settlement.clone(),
+                machine.transaction.clone(),
+                machine.candidate.clone(),
+                machine.stable_native().clone(),
+            ),
+            before
+        );
+    }
+
+    #[test]
+    fn confirmed_focus_visit_does_not_rewrite_in_flight_focus_expectation() {
+        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
+        let (generation, writes) =
+            begin_and_issue(&mut machine, presentation_request(ITEM, 1, true));
+        acknowledge_frames(&mut machine, generation, &writes, at(250));
+
+        let candidate_before = machine.candidate.clone();
+        let transaction_before = machine.transaction.clone();
+        let visit = ConfirmedFocusVisit {
+            column: COLUMN,
+            item: OTHER_ITEM,
+            confirmed_focus: WindowKey(7_777),
+        };
+        assert_eq!(
+            machine
+                .confirm_focus_visit(visit)
+                .expect("confirmed focus ingress"),
+            PresentationEffect::FocusedActive(visit.into())
+        );
+        assert_eq!(machine.candidate, candidate_before);
+        assert_eq!(machine.transaction, transaction_before);
+        assert_eq!(machine.focused_active(), Some(visit.into()));
+        assert_eq!(machine.selection.item, Some(OTHER_ITEM));
+        assert_eq!(
+            machine.selection.reason,
+            SelectionReason::ConfirmedFocusVisit
+        );
+
+        let effect = readback(
+            &mut machine,
+            generation,
+            &writes[0],
+            matching(&writes[0]),
+            at(500),
+        );
+        let PresentationEffect::FocusSubmission(request) = effect else {
+            panic!("stable original frames must publish the original focus request");
+        };
+        assert_eq!(request.generation, generation);
+        assert_eq!(request.item, ITEM);
+        assert_eq!(request.surface, writes[0].target.window);
+        assert_eq!(request.incarnation, writes[0].target.incarnation);
+        assert_ne!(request.item, OTHER_ITEM);
+        assert_eq!(machine.focused_active(), Some(visit.into()));
+        assert_eq!(machine.selection.item, Some(OTHER_ITEM));
+        assert!(matches!(
+            machine.settlement,
+            PresentationSettlement::Pending {
+                reason: PendingCause::FocusInFlight,
+                ..
+            }
+        ));
+        assert!(matches!(
+            machine.transaction,
+            TransactionPhase::AwaitingFocus {
+                generation: awaiting_generation,
+                expected_item: ITEM,
+                expected_surface,
+                expected_incarnation,
+                submitted: false,
+            } if awaiting_generation == generation
+                && expected_surface == writes[0].target.window
+                && expected_incarnation == writes[0].target.incarnation
+        ));
     }
 
     #[test]
