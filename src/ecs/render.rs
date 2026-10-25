@@ -51,7 +51,7 @@ pub(crate) fn padded_horizontal_cap(
             NativeWindowSizeRange::Known(_) => unreachable!("Known is handled above"),
         };
     };
-    if horizontal_padding < 0 || range.min.x < 0 || range.max.x < 0 || range.max.x < range.min.x {
+    if horizontal_padding < 0 || range.min.x <= 0 || range.max.x <= 0 || range.max.x < range.min.x {
         return HorizontalCap::Unknown;
     }
     if range.max.x == i32::MAX {
@@ -63,7 +63,7 @@ pub(crate) fn padded_horizontal_cap(
     let Some(max) = range.max.x.checked_add(padding) else {
         return HorizontalCap::Unknown;
     };
-    HorizontalCap::Bounded(max.max(1))
+    HorizontalCap::Bounded(max)
 }
 
 /// One strip member's geometry as Render sees it, by value.
@@ -902,7 +902,7 @@ mod tests {
 
         let cap = padded_horizontal_cap(
             NativeWindowSizeRange::Known(WindowSizeRange {
-                min: Size::new(0, 0),
+                min: Size::new(100, 0),
                 max: Size::new(600, 800),
             }),
             10,
@@ -929,9 +929,56 @@ mod tests {
     }
 
     #[test]
+    fn zero_native_range_preserves_the_full_column() {
+        use crate::manager::WindowSizeRange;
+
+        let cap = padded_horizontal_cap(
+            NativeWindowSizeRange::Known(WindowSizeRange {
+                min: Size::new(0, 0),
+                max: Size::new(0, 800),
+            }),
+            10,
+        );
+        assert_eq!(cap, HorizontalCap::Unknown);
+
+        let mut world = World::new();
+        let window = world.spawn_empty().id();
+        let strip = single_column(window, 900);
+        let windows = snapshot_with_caps(&[(window, IRect::new(0, 0, 900, 768), cap)]);
+        let layout = render(
+            &strip,
+            IRect::new(0, 0, 1200, 768),
+            Origin::new(0, 0),
+            &windows,
+            true,
+        );
+        assert_eq!(layout.get(window), Some(IRect::new(0, 0, 900, 768)));
+    }
+
+    #[test]
     fn malformed_or_overflowing_caps_are_unknown() {
         use crate::manager::WindowSizeRange;
 
+        assert_eq!(
+            padded_horizontal_cap(
+                NativeWindowSizeRange::Known(WindowSizeRange {
+                    min: Size::new(-1, 0),
+                    max: Size::new(600, 800),
+                }),
+                10,
+            ),
+            HorizontalCap::Unknown
+        );
+        assert_eq!(
+            padded_horizontal_cap(
+                NativeWindowSizeRange::Known(WindowSizeRange {
+                    min: Size::new(0, 0),
+                    max: Size::new(-1, 800),
+                }),
+                10,
+            ),
+            HorizontalCap::Unknown
+        );
         assert_eq!(
             padded_horizontal_cap(
                 NativeWindowSizeRange::Known(WindowSizeRange {

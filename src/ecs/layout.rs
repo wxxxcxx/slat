@@ -17,7 +17,7 @@ use bevy::ecs::change_detection::{DetectChanges, DetectChangesMut, Ref};
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::{Entity, EntityHashMap, EntityHashSet};
 use bevy::ecs::hierarchy::ChildOf;
-use bevy::ecs::query::{Added, Changed, Or, With, Without};
+use bevy::ecs::query::{Added, Changed, Has, Or, With, Without};
 use bevy::ecs::schedule::IntoScheduleConfigs as _;
 use bevy::ecs::schedule::common_conditions::{not, resource_exists};
 use bevy::ecs::system::{Commands, Local, ParamSet, Populated, Query, Res, Single};
@@ -33,10 +33,10 @@ use crate::ecs::params::Windows;
 use crate::ecs::window_frame::{checked_frame_size, checked_window_frame};
 use crate::ecs::workspace::{PendingSpaceDestruction, WindowSpaceReassignmentPending};
 use crate::ecs::{
-    ActiveWorkspaceMarker, Bounds, ColumnScrolling, DesiredWindowFrame, DockPosition,
-    EnsureVisibleMarker, Initializing, LayoutPosition, NativeWindowSizeRange, Position,
-    PresentedWindowFrame, ReshuffleAroundMarker, Scrolling, SpawnCommandsExt, StripOffset,
-    WindowFrameMotion,
+    ActiveDisplayMarker, ActiveWorkspaceMarker, Bounds, ColumnScrolling, DesiredWindowFrame,
+    DockPosition, EnsureVisibleMarker, Initializing, LayoutPosition, NativeWindowSizeRange,
+    Position, PresentedWindowFrame, ReshuffleAroundMarker, Scrolling, SpawnCommandsExt,
+    StripOffset, WindowFrameMotion,
 };
 use crate::errors::{Error, Result};
 use crate::manager::{Display, Origin, Size, Window, WindowManager, WindowSizeRangeObservation};
@@ -44,6 +44,7 @@ use crate::platform::WorkspaceId;
 use crate::util::round_px;
 
 use super::deck_runtime::DeckRuntimeMode;
+use super::native_space::VisibleNativeSpaceMarker;
 use super::reconcile::WindowUnavailable;
 use super::{diff, render};
 
@@ -129,7 +130,7 @@ type WindowFrames<'w, 's> = Query<
 
 /// Windows whose strip slot changed this tick. Only Spaces with such a member
 /// are re-rendered, so an unchanged Space costs nothing.
-type RepositionedWindows<'w, 's> = Populated<
+type RepositionedWindows<'w, 's> = Query<
     'w,
     's,
     Entity,
@@ -223,6 +224,8 @@ type StableWorkspacePlacements<'w, 's> = Query<
         &'static Position,
         Option<&'static Scrolling>,
         &'static ChildOf,
+        Has<ActiveWorkspaceMarker>,
+        Has<VisibleNativeSpaceMarker>,
     ),
     (With<LayoutStrip>, Without<PendingSpaceDestruction>),
 >;
@@ -2025,6 +2028,207 @@ impl LayoutStrip {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::manager::{MockWindowApi, WindowPadding, WindowSizeRange};
+    use bevy::prelude::{App, Entity, World};
+
+    const DISPLAY_WIDTH: i32 = 1200;
+    const DISPLAY_HEIGHT: i32 = 800;
+    const VIEWPORT_HEIGHT: i32 = 780;
+    const COLUMN_WIDTH: i32 = 900;
+    const NARROW_WIDTH: i32 = 600;
+
+    fn spawn_window(world: &mut World, max_width: i32) -> Entity {
+        let mut mock = MockWindowApi::new();
+        mock.expect_padding().return_const(WindowPadding::NONE);
+        world
+            .spawn((
+                Window::new(Box::new(mock)),
+                Position(Origin::new(0, 0)),
+                Bounds(Size::new(COLUMN_WIDTH, VIEWPORT_HEIGHT)),
+                LayoutPosition(Origin::new(0, 0)),
+                NativeWindowSizeRange::Known(WindowSizeRange {
+                    min: Size::new(100, 100),
+                    max: Size::new(max_width, VIEWPORT_HEIGHT),
+                }),
+                DesiredWindowFrame(IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)),
+                PresentedWindowFrame(IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)),
+            ))
+            .id()
+    }
+
+    fn spawn_display(world: &mut World, active: bool) -> Entity {
+        let mut display = world.spawn(Display::new(
+            1,
+            IRect::new(0, 0, DISPLAY_WIDTH, DISPLAY_HEIGHT),
+            20,
+        ));
+        if active {
+            display.insert(ActiveDisplayMarker);
+        }
+        display.id()
+    }
+
+    fn spawn_strip(world: &mut World, display: Entity, window: Entity, active: bool) -> Entity {
+        let mut strip = LayoutStrip::new(7);
+        strip.append(window);
+        strip.set_width_context(Some(COLUMN_WIDTH), WidthIntent::ViewportRatio(0.5));
+        let column = strip
+            .column_id(window)
+            .expect("fixture window must have a column");
+        strip
+            .set_width_intent(column, WidthIntent::Absolute(f64::from(COLUMN_WIDTH)))
+            .expect("fixture width intent must be valid");
+        let mut entity = world.spawn((
+            strip,
+            Position(Origin::new(0, 0)),
+            ChildOf(display),
+            VisibleNativeSpaceMarker,
+        ));
+        if active {
+            entity.insert(ActiveWorkspaceMarker);
+        }
+        entity.id()
+    }
+
+    fn render_app(mode: DeckRuntimeMode) -> App {
+        let mut app = App::new();
+        app.insert_resource(Config::default());
+        app.insert_resource(mode);
+        app.add_systems(Update, position_layout_windows);
+        app
+    }
+
+    fn desired_frame(world: &mut World, window: Entity) -> IRect {
+        world
+            .get::<DesiredWindowFrame>(window)
+            .expect("rendered window must have a desired frame")
+            .0
+    }
+
+    fn set_mode(app: &mut App, mode: DeckRuntimeMode) {
+        *app.world_mut().resource_mut::<DeckRuntimeMode>() = mode;
+    }
+
+    #[test]
+    fn deck_mode_change_alone_relayouts_centering_and_restores_full_width() {
+        let mut app = render_app(DeckRuntimeMode::Off);
+        let world = app.world_mut();
+        let display = spawn_display(world, true);
+        let window = spawn_window(world, NARROW_WIDTH);
+        let strip = spawn_strip(world, display, window, true);
+
+        app.update();
+
+        assert_eq!(
+            desired_frame(app.world_mut(), window),
+            IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
+        );
+        let width_intent = app
+            .world()
+            .get::<LayoutStrip>(strip)
+            .expect("fixture strip")
+            .column_state(0)
+            .expect("fixture column")
+            .width;
+        let layout_position = app
+            .world()
+            .get::<LayoutPosition>(window)
+            .expect("fixture layout position")
+            .0;
+
+        set_mode(&mut app, DeckRuntimeMode::Enabled);
+        app.update();
+
+        assert_eq!(
+            desired_frame(app.world_mut(), window),
+            IRect::new(150, 0, 750, VIEWPORT_HEIGHT)
+        );
+        assert_eq!(
+            app.world()
+                .get::<LayoutStrip>(strip)
+                .expect("fixture strip")
+                .column_state(0)
+                .expect("fixture column")
+                .width,
+            width_intent
+        );
+        assert_eq!(
+            app.world()
+                .get::<LayoutPosition>(window)
+                .expect("fixture layout position")
+                .0,
+            layout_position
+        );
+
+        set_mode(&mut app, DeckRuntimeMode::Off);
+        app.update();
+        assert_eq!(
+            desired_frame(app.world_mut(), window),
+            IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
+        );
+
+        set_mode(&mut app, DeckRuntimeMode::Enabled);
+        app.update();
+        assert_eq!(
+            desired_frame(app.world_mut(), window),
+            IRect::new(150, 0, 750, VIEWPORT_HEIGHT)
+        );
+
+        set_mode(&mut app, DeckRuntimeMode::Diagnostic);
+        app.update();
+        assert_eq!(
+            desired_frame(app.world_mut(), window),
+            IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
+        );
+
+        set_mode(&mut app, DeckRuntimeMode::Enabled);
+        app.update();
+        assert_eq!(
+            desired_frame(app.world_mut(), window),
+            IRect::new(150, 0, 750, VIEWPORT_HEIGHT)
+        );
+    }
+
+    #[test]
+    fn deck_mode_change_does_not_render_an_inactive_display() {
+        let mut app = render_app(DeckRuntimeMode::Off);
+        let world = app.world_mut();
+        let active_display = spawn_display(world, true);
+        let inactive_display = spawn_display(world, false);
+        let active_window = spawn_window(world, NARROW_WIDTH);
+        let inactive_window = spawn_window(world, NARROW_WIDTH);
+        spawn_strip(world, active_display, active_window, true);
+        spawn_strip(world, inactive_display, inactive_window, false);
+
+        app.update();
+        assert_eq!(
+            desired_frame(app.world_mut(), inactive_window),
+            IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
+        );
+
+        set_mode(&mut app, DeckRuntimeMode::Enabled);
+        app.update();
+
+        assert_eq!(
+            desired_frame(app.world_mut(), active_window),
+            IRect::new(150, 0, 750, VIEWPORT_HEIGHT)
+        );
+        assert_eq!(
+            desired_frame(app.world_mut(), inactive_window),
+            IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
+        );
+        assert!(
+            app.world()
+                .get::<WindowFrameMotion>(inactive_window)
+                .is_none(),
+            "inactive display must not receive a render-driven frame effect"
+        );
+    }
+}
+
 /// Puts a window into its Space's strip — the one place that decides where a
 /// window enters the layout.
 ///
@@ -2611,6 +2815,7 @@ fn position_layout_windows(
     repositioned: RepositionedWindows,
     workspaces: StableWorkspacePlacements,
     displays: DisplayViewports,
+    active_displays: Query<Entity, With<ActiveDisplayMarker>>,
     mut params: ParamSet<(Windows, ProjectedWindows)>,
     config: Res<Config>,
     deck_mode: Res<DeckRuntimeMode>,
@@ -2618,7 +2823,13 @@ fn position_layout_windows(
     mut commands: Commands,
 ) {
     let repositioned_entities = repositioned.iter().collect::<EntityHashSet>();
-    if repositioned_entities.is_empty() {
+    let mode_changed = deck_mode.is_changed();
+    let mode_target_display = if mode_changed {
+        active_displays.single().ok()
+    } else {
+        None
+    };
+    if repositioned_entities.is_empty() && mode_target_display.is_none() {
         return;
     }
     // A `ParamSet`, not two parameters: the focus reader conflicts with the
@@ -2628,15 +2839,18 @@ fn position_layout_windows(
         let focus = params.p0();
         focus.focused().map(|(_, entity)| entity)
     };
-    for (strip, Position(strip_position), scrolling, child_of) in &workspaces {
+    for (strip, Position(strip_position), scrolling, child_of, active, visible) in &workspaces {
         // The strip's own position is the offset: a gesture edits it directly,
         // so nothing is added on top here.
         let offset = *strip_position;
         let swiping = scrolling.is_some();
         let members = strip.all_windows();
-        if !members
-            .iter()
-            .any(|entity| repositioned_entities.contains(entity))
+        let mode_rerender = mode_target_display
+            .is_some_and(|display| child_of.parent() == display && active && visible);
+        if !mode_rerender
+            && !members
+                .iter()
+                .any(|entity| repositioned_entities.contains(entity))
         {
             continue;
         }
