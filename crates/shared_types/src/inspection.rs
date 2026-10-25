@@ -472,7 +472,19 @@ fn valid_path(resource: Resource, source: Source, path: &str) -> bool {
         return true;
     }
     match resource {
-        Resource::SpaceLayout if source == Source::Spool && path == "presentation" => true,
+        Resource::SpaceLayout if source == Source::Spool => matches!(
+            path,
+            "presentation"
+                | "presentation.mode"
+                | "presentation.status"
+                | "presentation.status_detail"
+                | "presentation.display_id"
+                | "presentation.strip_id"
+                | "presentation.viewport"
+                | "presentation.viewport.width"
+                | "presentation.viewport.height"
+                | "presentation.columns"
+        ),
         Resource::Window => matches!(
             path,
             "geometry.desired"

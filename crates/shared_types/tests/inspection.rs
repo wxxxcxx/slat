@@ -87,14 +87,39 @@ fn focus_diagnostics_are_selectable_only_from_the_source_that_builds_them() {
 
 #[test]
 fn deck_presentation_is_selectable_only_for_spool_space_layout() {
-    let selected = Selection::new(
+    let paths = [
+        "presentation",
+        "presentation.mode",
+        "presentation.status",
+        "presentation.status_detail",
+        "presentation.display_id",
+        "presentation.strip_id",
+        "presentation.viewport",
+        "presentation.viewport.width",
+        "presentation.viewport.height",
+        "presentation.columns",
+    ];
+    for path in paths {
+        let selected = Selection::new(Resource::SpaceLayout, Source::Spool, &[path.into()])
+            .unwrap_or_else(|error| panic!("the Spool source must select {path}: {error}"));
+        assert!(selected.paths().eq([path]));
+    }
+
+    let viewport = Selection::new(
         Resource::SpaceLayout,
         Source::Spool,
-        &["presentation".into()],
+        &["presentation.viewport".into()],
     )
     .unwrap();
-    assert!(selected.wants("presentation"));
-    assert!(selected.wants("presentation.columns"));
+    assert!(viewport.wants("presentation.viewport.width"));
+    assert!(viewport.wants("presentation.viewport.height"));
+
+    for path in ["presentation.unknown", "presentation.viewport.origin"] {
+        assert!(
+            Selection::new(Resource::SpaceLayout, Source::Spool, &[path.into()]).is_err(),
+            "the Spool source must refuse nonexistent path {path}"
+        );
+    }
 
     let defaults = Selection::new(Resource::SpaceLayout, Source::Spool, &[]).unwrap();
     assert!(
@@ -102,15 +127,12 @@ fn deck_presentation_is_selectable_only_for_spool_space_layout() {
         "adding the diagnostic path must not expand the default selection"
     );
 
-    assert!(
-        Selection::new(
-            Resource::SpaceLayout,
-            Source::Native,
-            &["presentation".into()]
-        )
-        .is_err(),
-        "the native source has no Deck runtime snapshot"
-    );
+    for path in paths {
+        assert!(
+            Selection::new(Resource::SpaceLayout, Source::Native, &[path.into()]).is_err(),
+            "the native source must refuse {path}"
+        );
+    }
 }
 
 #[test]
