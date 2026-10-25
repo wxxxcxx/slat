@@ -202,11 +202,12 @@ edit 或 participant/surface/incarnation/viewport/constraint generation 变化�
 Mission Control/Exposé active 时不提交模式、selection、Deck frame write 或 raise/focus，
 overview 结束后从新 generation 的 250 ms 稳定点开始。
 
-写入权限必须与 target 派生分开。`IntentAuthority::Authored` 携带 owning edit/field，
-即使 target 经过 AxisFit/constraint projection 也不会降级；只有这类失败轮次可按 ADR
-0011 调用对应字段的 alignment。`IntentAuthority::PresentationOnly` 用于 Deck 自动重排、
-selection、raise、constraint refresh、readback 与 retry，永远不得调用 width/height
-intent adoption、`align_column_width`、`align_stack_item_height`、
+写入权限必须与 target 派生分开。`IntentAuthority::Authored` 携带 owning edit/field；
+由该 edit 发起的 write 即使经过 AxisFit/constraint projection 也仍保持 `Authored`，
+readback/retry 继续携带同一 authority；最后一轮失败判定仍可按 ADR 0011 调用对应字段的
+alignment。`IntentAuthority::PresentationOnly` 只属于由 Deck 自动重排、selection、raise 或
+constraint refresh 发起的写入；这些写入的 readback/retry 继承 `PresentationOnly`，永远不得
+调用 width/height intent adoption、`align_column_width`、`align_stack_item_height`、
 `set_height_weight_for_alignment`、weight normalization 或 external adoption helper。
 真实 external resize/adopt 只能从稳定 observation ingress 建立新的 authored revision；
 Spool 自己的 write readback 不能伪造 external edit。Deck 不改变 `LayoutStrip`、stack
