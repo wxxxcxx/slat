@@ -1,0 +1,94 @@
+PROBE read cid=6289475 self_pid=83505
+CGWINDOWCOUNT(all)=218
+HEADER wid pid app onscreen layer alpha cgBounds | iterBounds level alpha owner | min max cur | slsGetBounds err | spaces
+ROW cg         wid=28669   pid=81723   app=SpoolStackProbe        inOnScreenList=1 cgLayer=0 cgAlpha=1.00 cg=(264.0,34.0 520.0x192.0)
+    iter present=1 bounds=(264.0,34.0 520.0x192.0) frameBounds=(241.0,18.0 566.0x238.0) screenRect=(264.0,34.0 520.0x192.0) lastNonEmpty=(241.0,18.0 566.0x238.0) level=0 alpha=1.000 owner=4992723 pid=81723
+    iterConstraints ret=45680048 iterFlag(+0x30)=0 min=0x0 max=0x0 cur=0x0
+    pkgConstraints  err=0 min=0x0 max=0x0 cur=0x0
+    SLSGetWindowBounds err=0 (264.0,34.0 520.0x192.0) | CGSGetWindowBounds err=0 (264.0,34.0 520.0x192.0)
+    SLSGetWindowLevel err=0 level=0 | SLSGetWindowAlpha err=0 alpha=1.000
+    ownerCid=4992723 (getOwner err=0) pkgConstraintsWithOwnerCid err=268435459 min=nanxnan max=nanxnan cur=nanxnan
+    cornerRadii present=1 count=4 first=16
+    spaces(0x7)=1[1] spaces(0x0)=0[] spaces(0x1)=0[] managedDisplay=non-null bestDisplayForRect=non-null
+ROW cg         wid=28668   pid=81723   app=SpoolStackProbe        inOnScreenList=1 cgLayer=0 cgAlpha=1.00 cg=(264.0,156.0 520.0x192.0)
+    iter present=1 bounds=(264.0,156.0 520.0x192.0) frameBounds=(241.0,140.0 566.0x238.0) screenRect=(264.0,156.0 520.0x192.0) lastNonEmpty=(241.0,140.0 566.0x238.0) level=0 alpha=1.000 owner=4992723 pid=81723
+    iterConstraints ret=45682128 iterFlag(+0x30)=0 min=0x0 max=0x0 cur=0x0
+    pkgConstraints  err=0 min=0x0 max=0x0 cur=0x0
+    SLSGetWindowBounds err=0 (264.0,156.0 520.0x192.0) | CGSGetWindowBounds err=0 (264.0,156.0 520.0x192.0)
+    SLSGetWindowLevel err=0 level=0 | SLSGetWindowAlpha err=0 alpha=1.000
+    ownerCid=4992723 (getOwner err=0) pkgConstraintsWithOwnerCid err=268435459 min=nanxnan max=nanxnan cur=nanxnan
+    cornerRadii present=1 count=4 first=16
+    spaces(0x7)=1[1] spaces(0x0)=0[] spaces(0x1)=0[] managedDisplay=non-null bestDisplayForRect=non-null
+ROW cg         wid=28667   pid=81723   app=SpoolStackProbe        inOnScreenList=1 cgLayer=0 cgAlpha=1.00 cg=(264.0,356.0 520.0x192.0)
+    iter present=1 bounds=(264.0,356.0 520.0x192.0) frameBounds=(241.0,340.0 566.0x238.0) screenRect=(264.0,356.0 520.0x192.0) lastNonEmpty=(241.0,340.0 566.0x238.0) level=0 alpha=1.000 owner=4992723 pid=81723
+    iterConstraints ret=1359642624 iterFlag(+0x30)=0 min=0x0 max=0x0 cur=0x0
+    pkgConstraints  err=0 min=0x0 max=0x0 cur=0x0
+    SLSGetWindowBounds err=0 (264.0,356.0 520.0x192.0) | CGSGetWindowBounds err=0 (264.0,356.0 520.0x192.0)
+    SLSGetWindowLevel err=0 level=0 | SLSGetWindowAlpha err=0 alpha=1.000
+    ownerCid=4992723 (getOwner err=0) pkgConstraintsWithOwnerCid err=268435459 min=nanxnan max=nanxnan cur=nanxnan
+    cornerRadii present=1 count=4 first=16
+    spaces(0x7)=1[1] spaces(0x0)=0[] spaces(0x1)=0[] managedDisplay=non-null bestDisplayForRect=non-null
+ROW cg         wid=28664   pid=81723   app=SpoolStackProbe        inOnScreenList=1 cgLayer=0 cgAlpha=1.00 cg=(264.0,924.0 520.0x192.0)
+    iter present=1 bounds=(264.0,924.0 520.0x192.0) frameBounds=(241.0,908.0 566.0x238.0) screenRect=(264.0,924.0 520.0x192.0) lastNonEmpty=(241.0,908.0 566.0x238.0) level=0 alpha=1.000 owner=4992723 pid=81723
+    iterConstraints ret=1359642624 iterFlag(+0x30)=0 min=0x0 max=0x0 cur=0x0
+    pkgConstraints  err=0 min=0x0 max=0x0 cur=0x0
+    SLSGetWindowBounds err=0 (264.0,924.0 520.0x192.0) | CGSGetWindowBounds err=0 (264.0,924.0 520.0x192.0)
+    SLSGetWindowLevel err=0 level=0 | SLSGetWindowAlpha err=0 alpha=1.000
+    ownerCid=4992723 (getOwner err=0) pkgConstraintsWithOwnerCid err=268435459 min=nanxnan max=nanxnan cur=nanxnan
+    cornerRadii present=1 count=4 first=16
+    spaces(0x7)=1[1] spaces(0x0)=0[] spaces(0x1)=0[] managedDisplay=non-null bestDisplayForRect=non-null
+ROW cg         wid=28663   pid=81723   app=SpoolStackProbe        inOnScreenList=1 cgLayer=0 cgAlpha=1.00 cg=(264.0,924.0 520.0x192.0)
+    iter present=1 bounds=(264.0,924.0 520.0x192.0) frameBounds=(241.0,908.0 566.0x238.0) screenRect=(264.0,924.0 520.0x192.0) lastNonEmpty=(241.0,908.0 566.0x238.0) level=0 alpha=1.000 owner=4992723 pid=81723
+    iterConstraints ret=1359642624 iterFlag(+0x30)=0 min=0x0 max=0x0 cur=0x0
+    pkgConstraints  err=0 min=0x0 max=0x0 cur=0x0
+    SLSGetWindowBounds err=0 (264.0,924.0 520.0x192.0) | CGSGetWindowBounds err=0 (264.0,924.0 520.0x192.0)
+    SLSGetWindowLevel err=0 level=0 | SLSGetWindowAlpha err=0 alpha=1.000
+    ownerCid=4992723 (getOwner err=0) pkgConstraintsWithOwnerCid err=268435459 min=nanxnan max=nanxnan cur=nanxnan
+    cornerRadii present=1 count=4 first=16
+    spaces(0x7)=1[1] spaces(0x0)=0[] spaces(0x1)=0[] managedDisplay=non-null bestDisplayForRect=non-null
+ROW cg         wid=28662   pid=81723   app=SpoolStackProbe        inOnScreenList=1 cgLayer=0 cgAlpha=1.00 cg=(264.0,924.0 520.0x192.0)
+    iter present=1 bounds=(264.0,924.0 520.0x192.0) frameBounds=(241.0,908.0 566.0x238.0) screenRect=(264.0,924.0 520.0x192.0) lastNonEmpty=(241.0,908.0 566.0x238.0) level=0 alpha=1.000 owner=4992723 pid=81723
+    iterConstraints ret=1359642624 iterFlag(+0x30)=0 min=0x0 max=0x0 cur=0x0
+    pkgConstraints  err=0 min=0x0 max=0x0 cur=0x0
+    SLSGetWindowBounds err=0 (264.0,924.0 520.0x192.0) | CGSGetWindowBounds err=0 (264.0,924.0 520.0x192.0)
+    SLSGetWindowLevel err=0 level=0 | SLSGetWindowAlpha err=0 alpha=1.000
+    ownerCid=4992723 (getOwner err=0) pkgConstraintsWithOwnerCid err=268435459 min=nanxnan max=nanxnan cur=nanxnan
+    cornerRadii present=1 count=4 first=16
+    spaces(0x7)=1[1] spaces(0x0)=0[] spaces(0x1)=0[] managedDisplay=non-null bestDisplayForRect=non-null
+ROW cg         wid=28660   pid=81723   app=SpoolStackProbe        inOnScreenList=1 cgLayer=0 cgAlpha=1.00 cg=(264.0,924.0 520.0x192.0)
+    iter present=1 bounds=(264.0,924.0 520.0x192.0) frameBounds=(241.0,908.0 566.0x238.0) screenRect=(264.0,924.0 520.0x192.0) lastNonEmpty=(241.0,908.0 566.0x238.0) level=0 alpha=1.000 owner=4992723 pid=81723
+    iterConstraints ret=1359642624 iterFlag(+0x30)=0 min=0x0 max=0x0 cur=0x0
+    pkgConstraints  err=0 min=0x0 max=0x0 cur=0x0
+    SLSGetWindowBounds err=0 (264.0,924.0 520.0x192.0) | CGSGetWindowBounds err=0 (264.0,924.0 520.0x192.0)
+    SLSGetWindowLevel err=0 level=0 | SLSGetWindowAlpha err=0 alpha=1.000
+    ownerCid=4992723 (getOwner err=0) pkgConstraintsWithOwnerCid err=268435459 min=nanxnan max=nanxnan cur=nanxnan
+    cornerRadii present=1 count=4 first=16
+    spaces(0x7)=1[1] spaces(0x0)=0[] spaces(0x1)=0[] managedDisplay=non-null bestDisplayForRect=non-null
+ROW cg         wid=28665   pid=81723   app=SpoolStackProbe        inOnScreenList=1 cgLayer=0 cgAlpha=1.00 cg=(264.0,756.0 520.0x192.0)
+    iter present=1 bounds=(264.0,756.0 520.0x192.0) frameBounds=(208.0,718.0 632.0x304.0) screenRect=(264.0,756.0 520.0x192.0) lastNonEmpty=(208.0,718.0 632.0x304.0) level=0 alpha=1.000 owner=4992723 pid=81723
+    iterConstraints ret=1359642624 iterFlag(+0x30)=0 min=0x0 max=0x0 cur=0x0
+    pkgConstraints  err=0 min=0x0 max=0x0 cur=0x0
+    SLSGetWindowBounds err=0 (264.0,756.0 520.0x192.0) | CGSGetWindowBounds err=0 (264.0,756.0 520.0x192.0)
+    SLSGetWindowLevel err=0 level=0 | SLSGetWindowAlpha err=0 alpha=1.000
+    ownerCid=4992723 (getOwner err=0) pkgConstraintsWithOwnerCid err=268435459 min=nanxnan max=nanxnan cur=nanxnan
+    cornerRadii present=1 count=4 first=16
+    spaces(0x7)=1[1] spaces(0x0)=0[] spaces(0x1)=0[] managedDisplay=non-null bestDisplayForRect=non-null
+ROW cg         wid=28666   pid=81723   app=SpoolStackProbe        inOnScreenList=1 cgLayer=0 cgAlpha=1.00 cg=(264.0,556.0 520.0x192.0)
+    iter present=1 bounds=(264.0,556.0 520.0x192.0) frameBounds=(241.0,540.0 566.0x238.0) screenRect=(264.0,556.0 520.0x192.0) lastNonEmpty=(241.0,540.0 566.0x238.0) level=0 alpha=1.000 owner=4992723 pid=81723
+    iterConstraints ret=1359642624 iterFlag(+0x30)=0 min=0x0 max=0x0 cur=0x0
+    pkgConstraints  err=0 min=0x0 max=0x0 cur=0x0
+    SLSGetWindowBounds err=0 (264.0,556.0 520.0x192.0) | CGSGetWindowBounds err=0 (264.0,556.0 520.0x192.0)
+    SLSGetWindowLevel err=0 level=0 | SLSGetWindowAlpha err=0 alpha=1.000
+    ownerCid=4992723 (getOwner err=0) pkgConstraintsWithOwnerCid err=268435459 min=nanxnan max=nanxnan cur=nanxnan
+    cornerRadii present=1 count=4 first=16
+    spaces(0x7)=1[1] spaces(0x0)=0[] spaces(0x1)=0[] managedDisplay=non-null bestDisplayForRect=non-null
+ROW cg         wid=28661   pid=81723   app=SpoolStackProbe        inOnScreenList=1 cgLayer=0 cgAlpha=1.00 cg=(264.0,924.0 520.0x192.0)
+    iter present=1 bounds=(264.0,924.0 520.0x192.0) frameBounds=(241.0,908.0 566.0x238.0) screenRect=(264.0,924.0 520.0x192.0) lastNonEmpty=(241.0,908.0 566.0x238.0) level=0 alpha=1.000 owner=4992723 pid=81723
+    iterConstraints ret=1359642624 iterFlag(+0x30)=0 min=0x0 max=0x0 cur=0x0
+    pkgConstraints  err=0 min=0x0 max=0x0 cur=0x0
+    SLSGetWindowBounds err=0 (264.0,924.0 520.0x192.0) | CGSGetWindowBounds err=0 (264.0,924.0 520.0x192.0)
+    SLSGetWindowLevel err=0 level=0 | SLSGetWindowAlpha err=0 alpha=1.000
+    ownerCid=4992723 (getOwner err=0) pkgConstraintsWithOwnerCid err=268435459 min=nanxnan max=nanxnan cur=nanxnan
+    cornerRadii present=1 count=4 first=16
+    spaces(0x7)=1[1] spaces(0x0)=0[] spaces(0x1)=0[] managedDisplay=non-null bestDisplayForRect=non-null
+ROWS=10

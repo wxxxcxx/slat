@@ -48,6 +48,7 @@ directories when an acceptance claim needs its raw measurements.
 ## Fullscreen, Hidden Spaces, and Window Motion
 
 - [Column constraints and vertical scrolling acceptance](column-sizing-and-scrolling-live-acceptance-2026-10-24.md)
+- [Vertical offscreen clamping and parking limits — 2026-10-25](stack-vertical-offscreen-clamping-2026-10-25.md)
 - [External stack-height adoption live acceptance](external-stack-height-adoption-live-acceptance-2026-10-24.md)
 - [Ordinary window placement: order, focus, and motion](window-admission-order-focus-motion-plan-2026-09-20.md)
 - [Fullscreen exit admission plan](fullscreen-exit-admission-plan-2026-09-20.md)
