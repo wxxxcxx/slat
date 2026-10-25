@@ -1,8 +1,9 @@
-//! Read-only runtime diagnostics for deck tiling eligibility.
+//! Runtime diagnostics and the first deck membership policy slice.
 //!
-//! This slice observes the active display and its active strip. It does not
-//! admit, remove, float, move, resize, raise, or focus any window, and it never
-//! builds a frame target. The diagnostic resource is the only state written.
+//! Observation always remains separate from native geometry. `Enabled` may
+//! remove a confirmed-ineligible stack item from the active strip and mark all
+//! of its members floating, but it never moves, resizes, raises, or focuses a
+//! window and never builds a frame target.
 
 #![allow(
     dead_code,
@@ -12,9 +13,9 @@
 use std::collections::HashMap;
 
 use bevy::ecs::hierarchy::ChildOf;
-use bevy::ecs::query::With;
+use bevy::ecs::query::{Has, With};
 use bevy::ecs::resource::Resource;
-use bevy::ecs::system::{Query, Res, ResMut};
+use bevy::ecs::system::{Commands, Query, Res, ResMut};
 use bevy::prelude::Entity;
 
 use crate::axis_fit::{
@@ -23,7 +24,12 @@ use crate::axis_fit::{
 };
 use crate::config::Config;
 use crate::ecs::layout::{LayoutStrip, StackItemId, WidthProjectionBlocked};
-use crate::ecs::{ActiveDisplayMarker, ActiveWorkspaceMarker, DockPosition, NativeWindowSizeRange};
+use crate::ecs::native_space::VisibleNativeSpaceMarker;
+use crate::ecs::{
+    ActiveDisplayMarker, ActiveWorkspaceMarker, DockPosition, Floating, Initializing,
+    MissionControlActive, NativeWindowSizeRange, RetilePending, TilingIneligibleDiagnostic,
+    TilingIneligibleFloat,
+};
 use crate::manager::{Display, Window, WindowPadding};
 use crate::tiling_core::{
     ColumnWidth, ColumnWidthOutcome, FloatingReason, NativeAxisMemberObservation,
@@ -31,12 +37,13 @@ use crate::tiling_core::{
     observe_tiling_state, resolve_column_width,
 };
 
-/// Runtime deck behavior. This slice deliberately has no `Enabled` effect mode.
+/// Runtime deck behavior.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum DeckRuntimeMode {
     #[default]
     Off,
     Diagnostic,
+    Enabled,
 }
 
 /// The latest read-only diagnostic snapshot and the sticky item states used to
@@ -128,6 +135,29 @@ pub(crate) struct DeckColumnDiagnostic {
     pub(crate) width_status: DeckColumnWidthStatus,
 }
 
+type DeckWindows<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Window,
+        Option<&'static NativeWindowSizeRange>,
+        Option<&'static TilingIneligibleFloat>,
+    ),
+>;
+
+type DeckStrips<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut LayoutStrip,
+        &'static ChildOf,
+        Has<VisibleNativeSpaceMarker>,
+    ),
+    With<ActiveWorkspaceMarker>,
+>;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum DeckColumnWidthStatus {
     Resolved {
@@ -150,19 +180,23 @@ pub(crate) enum DeckColumnWidthStatus {
     ResolutionFailed(ColumnWidthOutcome),
 }
 
-/// Observes the active display and active workspace strip without changing
-/// layout or native window state.
+/// Observes the active display and active workspace strip. In `Enabled` mode it
+/// also applies confirmed membership demotions without writing native geometry.
 #[allow(
+    clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "one pass makes the read-only selection and snapshot construction explicit"
+    reason = "one pass keeps selection, diagnosis, and the narrow Enabled effect transaction explicit"
 )]
 pub(crate) fn diagnose_active_deck_runtime(
     mode: Res<DeckRuntimeMode>,
     config: Option<Res<Config>>,
     displays: Query<(Entity, &Display, Option<&DockPosition>), With<ActiveDisplayMarker>>,
-    strips: Query<(Entity, &LayoutStrip, &ChildOf), With<ActiveWorkspaceMarker>>,
-    windows: Query<(&Window, Option<&NativeWindowSizeRange>)>,
+    mut strips: DeckStrips,
+    windows: DeckWindows,
+    mission_control: Option<Res<MissionControlActive>>,
+    initializing: Option<Res<Initializing>>,
     mut diagnostics: ResMut<DeckRuntimeDiagnostics>,
+    mut commands: Commands,
 ) {
     if *mode == DeckRuntimeMode::Off {
         return;
@@ -175,6 +209,7 @@ pub(crate) fn diagnose_active_deck_runtime(
             DeckRuntimeStatus::ActiveDisplayMissing,
             None,
             None,
+            *mode,
         );
         return;
     }
@@ -186,18 +221,23 @@ pub(crate) fn diagnose_active_deck_runtime(
             },
             None,
             None,
+            *mode,
         );
         return;
     }
     let (display_entity, display, dock) = active_displays[0];
 
-    let active_strips = strips.iter().collect::<Vec<_>>();
+    let active_strips = strips
+        .iter()
+        .map(|(entity, _, child_of, visible)| (entity, child_of.parent(), visible))
+        .collect::<Vec<_>>();
     if active_strips.is_empty() {
         publish_failure(
             &mut diagnostics,
             DeckRuntimeStatus::ActiveWorkspaceMissing,
             Some(display_entity),
             None,
+            *mode,
         );
         return;
     }
@@ -209,20 +249,22 @@ pub(crate) fn diagnose_active_deck_runtime(
             },
             Some(display_entity),
             None,
+            *mode,
         );
         return;
     }
-    let (strip_entity, strip, child_of) = active_strips[0];
-    if child_of.parent() != display_entity {
+    let (strip_entity, strip_parent, strip_visible) = active_strips[0];
+    if strip_parent != display_entity {
         publish_failure(
             &mut diagnostics,
             DeckRuntimeStatus::ActiveWorkspaceParentMismatch {
                 display: display_entity,
                 strip: strip_entity,
-                strip_parent: child_of.parent(),
+                strip_parent,
             },
             Some(display_entity),
             Some(strip_entity),
+            *mode,
         );
         return;
     }
@@ -233,6 +275,7 @@ pub(crate) fn diagnose_active_deck_runtime(
             DeckRuntimeStatus::ConfigMissing,
             Some(display_entity),
             Some(strip_entity),
+            *mode,
         );
         return;
     };
@@ -245,6 +288,7 @@ pub(crate) fn diagnose_active_deck_runtime(
             },
             Some(display_entity),
             Some(strip_entity),
+            *mode,
         );
         return;
     };
@@ -257,8 +301,12 @@ pub(crate) fn diagnose_active_deck_runtime(
         height: tiling_viewport.height,
     };
 
+    let strip = strips
+        .get(strip_entity)
+        .expect("selected active strip must still exist")
+        .1;
     let mut columns = Vec::with_capacity(strip.columns().count());
-    for (index, _column) in strip.columns().enumerate() {
+    for index in 0..strip.columns().count() {
         columns.push(diagnose_column(
             strip_entity,
             strip,
@@ -270,13 +318,30 @@ pub(crate) fn diagnose_active_deck_runtime(
     }
 
     diagnostics.snapshot = Some(DeckRuntimeSnapshot {
-        mode: DeckRuntimeMode::Diagnostic,
+        mode: *mode,
         status: DeckRuntimeStatus::Ready,
         display: Some(display_entity),
         strip: Some(strip_entity),
         viewport: Some(runtime_viewport),
         columns,
     });
+
+    let effects_allowed = *mode == DeckRuntimeMode::Enabled
+        && strip_visible
+        && !mission_control.as_deref().is_some_and(|active| active.0)
+        && initializing.is_none();
+    if !effects_allowed {
+        return;
+    }
+
+    demote_ineligible_items(&mut strips, &mut commands, diagnostics.snapshot.as_ref());
+    update_marked_item_diagnostics(
+        strip_entity,
+        tiling_viewport,
+        &windows,
+        &mut diagnostics,
+        &mut commands,
+    );
 }
 
 #[allow(
@@ -289,7 +354,7 @@ fn diagnose_column(
     strip: &LayoutStrip,
     index: usize,
     viewport: TilingViewport,
-    windows: &Query<(&Window, Option<&NativeWindowSizeRange>)>,
+    windows: &DeckWindows,
     diagnostics: &mut DeckRuntimeDiagnostics,
 ) -> DeckColumnDiagnostic {
     let Some(height_items) = strip.column_height_items(index) else {
@@ -321,7 +386,7 @@ fn diagnose_column(
         let mut horizontal_members = Vec::with_capacity(item.members.len());
         let mut vertical_members = Vec::with_capacity(item.members.len());
         for &member_entity in &item.members {
-            let Ok((window, range)) = windows.get(member_entity) else {
+            let Ok((_, window, range, _)) = windows.get(member_entity) else {
                 let unknown = NativeAxisObservation::Unknown;
                 members.push(DeckMemberDiagnostic {
                     entity: member_entity,
@@ -554,14 +619,183 @@ fn is_floating(state: TilingState) -> bool {
     )
 }
 
+fn marker_for_state(
+    strip: Entity,
+    item: StackItemId,
+    state: TilingState,
+) -> Option<TilingIneligibleFloat> {
+    let (reason, diagnostic) = match state {
+        TilingState::FloatingTooLarge(axes) => (
+            FloatingReason::TooLarge(axes),
+            TilingIneligibleDiagnostic::Unfit,
+        ),
+        TilingState::FloatingConstraintConflict => (
+            FloatingReason::ConstraintConflict,
+            TilingIneligibleDiagnostic::Unfit,
+        ),
+        TilingState::FloatingFitRecovered(reason) => {
+            (reason, TilingIneligibleDiagnostic::FitRecovered)
+        }
+        TilingState::NewWindow | TilingState::PendingSize | TilingState::Tiled => return None,
+    };
+    Some(TilingIneligibleFloat {
+        strip,
+        item,
+        reason,
+        axes: match reason {
+            FloatingReason::TooLarge(axes) => Some(axes),
+            FloatingReason::ConstraintConflict => None,
+        },
+        diagnostic,
+    })
+}
+
+fn state_for_marker(marker: TilingIneligibleFloat) -> TilingState {
+    match marker.diagnostic {
+        TilingIneligibleDiagnostic::Unfit => match marker.reason {
+            FloatingReason::TooLarge(axes) => TilingState::FloatingTooLarge(axes),
+            FloatingReason::ConstraintConflict => TilingState::FloatingConstraintConflict,
+        },
+        TilingIneligibleDiagnostic::FitRecovered => {
+            TilingState::FloatingFitRecovered(marker.reason)
+        }
+    }
+}
+
+fn demote_ineligible_items(
+    strips: &mut DeckStrips,
+    commands: &mut Commands,
+    snapshot: Option<&DeckRuntimeSnapshot>,
+) {
+    let Some(snapshot) = snapshot else {
+        return;
+    };
+    let demotions = snapshot
+        .columns
+        .iter()
+        .flat_map(|column| column.items.iter())
+        .filter(|item| is_floating(item.sticky_state))
+        .filter_map(|item| {
+            let marker = marker_for_state(
+                snapshot.strip.expect("ready snapshot has a strip"),
+                item.item,
+                item.sticky_state,
+            )?;
+            Some((
+                marker,
+                item.members
+                    .iter()
+                    .map(|member| member.entity)
+                    .collect::<Vec<_>>(),
+            ))
+        })
+        .collect::<Vec<_>>();
+
+    for (marker, members) in demotions {
+        if let Ok((_, mut strip, _, _)) = strips.get_mut(marker.strip) {
+            for member in &members {
+                strip.remove(*member);
+            }
+        }
+        for member in members {
+            let Ok(mut entity_commands) = commands.get_entity(member) else {
+                continue;
+            };
+            entity_commands.remove::<RetilePending>();
+            entity_commands.insert(marker);
+            entity_commands.insert(Floating);
+        }
+    }
+}
+
+fn update_marked_item_diagnostics(
+    strip_entity: Entity,
+    viewport: TilingViewport,
+    windows: &DeckWindows,
+    diagnostics: &mut DeckRuntimeDiagnostics,
+    commands: &mut Commands,
+) {
+    let mut groups: HashMap<(Entity, StackItemId), Vec<(Entity, TilingIneligibleFloat)>> =
+        HashMap::new();
+    for (entity, _, _, marker) in windows.iter() {
+        let Some(marker) = marker.filter(|marker| marker.strip == strip_entity) else {
+            continue;
+        };
+        groups
+            .entry((marker.strip, marker.item))
+            .or_default()
+            .push((entity, *marker));
+    }
+
+    for ((strip, item), marked) in groups {
+        let members = marked.iter().map(|(entity, _)| *entity).collect::<Vec<_>>();
+        let mut horizontal_members = Vec::with_capacity(members.len());
+        let mut vertical_members = Vec::with_capacity(members.len());
+        for entity in &members {
+            let (horizontal, vertical) = windows.get(*entity).map_or_else(
+                |_| {
+                    (
+                        NativeAxisMemberObservation {
+                            observation: NativeAxisObservation::Unknown,
+                            padding: 0,
+                        },
+                        NativeAxisMemberObservation {
+                            observation: NativeAxisObservation::Unknown,
+                            padding: 0,
+                        },
+                    )
+                },
+                |(_, window, range, _)| {
+                    let padding = window.padding();
+                    (
+                        NativeAxisMemberObservation {
+                            observation: native_axis_observation(range.copied(), true),
+                            padding: i64::from(padding.horizontal),
+                        },
+                        NativeAxisMemberObservation {
+                            observation: native_axis_observation(range.copied(), false),
+                            padding: i64::from(padding.vertical),
+                        },
+                    )
+                },
+            );
+            horizontal_members.push(horizontal);
+            vertical_members.push(vertical);
+        }
+
+        let eligibility =
+            classify_native_item_eligibility(viewport, &horizontal_members, &vertical_members);
+        let previous = diagnostics
+            .item_states
+            .get(&(strip, item))
+            .copied()
+            .unwrap_or_else(|| state_for_marker(marked[0].1));
+        let sticky_state = observe_tiling_state(previous, eligibility);
+        diagnostics.item_states.insert((strip, item), sticky_state);
+        let Some(marker) = marker_for_state(strip, item, sticky_state) else {
+            continue;
+        };
+
+        for (entity, current) in marked {
+            if current == marker {
+                continue;
+            }
+            if let Ok(mut entity_commands) = commands.get_entity(entity) {
+                entity_commands.insert(marker);
+            }
+        }
+    }
+}
+
 fn publish_failure(
     diagnostics: &mut DeckRuntimeDiagnostics,
     status: DeckRuntimeStatus,
     display: Option<Entity>,
     strip: Option<Entity>,
+    mode: DeckRuntimeMode,
 ) {
     diagnostics.snapshot = Some(DeckRuntimeSnapshot {
-        mode: DeckRuntimeMode::Diagnostic,
+        mode,
         status,
         display,
         strip,
@@ -580,8 +814,9 @@ mod tests {
     use super::*;
     use crate::ecs::focus::FocusCoordinator;
     use crate::ecs::layout::{Column, StackItem, WidthIntent};
+    use crate::ecs::native_space::VisibleNativeSpaceMarker;
     use crate::ecs::{
-        Bounds, DesiredWindowFrame, Floating, Position, PresentedWindowFrame, StripOffset,
+        Bounds, DesiredWindowFrame, FocusedMarker, Position, PresentedWindowFrame, StripOffset,
     };
     use crate::manager::{MockWindowApi, Size, WindowSizeRange};
 
@@ -633,6 +868,7 @@ mod tests {
             .spawn((
                 LayoutStrip::new(7),
                 ActiveWorkspaceMarker,
+                VisibleNativeSpaceMarker,
                 ChildOf(display_entity),
             ))
             .id();
@@ -659,6 +895,16 @@ mod tests {
             .get_mut::<LayoutStrip>(strip)
             .expect("fixture strip must exist")
             .append_column(Column::Stack(vec![StackItem::Tabs(windows.to_vec())]));
+        configure_strip(world, strip);
+    }
+
+    fn append_stack_items(world: &mut World, strip: Entity, windows: &[Entity]) {
+        world
+            .get_mut::<LayoutStrip>(strip)
+            .expect("fixture strip must exist")
+            .append_column(Column::Stack(
+                windows.iter().copied().map(StackItem::Single).collect(),
+            ));
         configure_strip(world, strip);
     }
 
@@ -724,6 +970,401 @@ mod tests {
         assert_eq!(strip.columns().cloned().collect::<Vec<_>>(), before_columns);
         assert_eq!(strip.structure_revision(), before_revision);
         assert!(world.get::<Floating>(window).is_none());
+    }
+
+    fn too_large_horizontal() -> NativeWindowSizeRange {
+        known(size(800, 100), size(900, 500))
+    }
+
+    fn assert_window_unchanged(
+        world: &World,
+        window: Entity,
+        desired: &DesiredWindowFrame,
+        presented: &PresentedWindowFrame,
+        position: &Position,
+        bounds: &Bounds,
+    ) {
+        assert_eq!(world.get::<DesiredWindowFrame>(window), Some(desired));
+        assert_eq!(world.get::<PresentedWindowFrame>(window), Some(presented));
+        assert_eq!(
+            world.get::<Position>(window).map(|value| value.0),
+            Some(position.0)
+        );
+        assert_eq!(
+            world.get::<Bounds>(window).map(|value| value.0),
+            Some(bounds.0)
+        );
+    }
+
+    #[test]
+    fn enabled_demotes_confirmed_too_large_without_geometry_focus_or_repeat_effects() {
+        let (mut world, _display, strip) =
+            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        world.insert_resource(FocusCoordinator::default());
+        let desired = DesiredWindowFrame(IRect::new(10, 20, 410, 320));
+        let presented = PresentedWindowFrame(IRect::new(11, 21, 411, 321));
+        let position = Position(IVec2::new(12, 22));
+        let bounds = Bounds(IVec2::new(400, 300));
+        let focus = world.spawn(FocusedMarker).id();
+        let window = spawn_window(
+            &mut world,
+            WindowPadding::NONE,
+            known(size(100, 100), size(500, 500)),
+            true,
+        );
+        world
+            .entity_mut(window)
+            .insert((desired, presented, position.clone(), bounds.clone()));
+        append_single(&mut world, strip, window);
+
+        run_diagnostic(&mut world);
+        assert_eq!(
+            snapshot(&world).columns[0].items[0].sticky_state,
+            TilingState::Tiled
+        );
+        let revision = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .structure_revision();
+
+        world.entity_mut(window).insert(too_large_horizontal());
+        world.clear_trackers();
+        run_diagnostic(&mut world);
+
+        let revision_after = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .structure_revision();
+        assert_eq!(
+            world.get::<LayoutStrip>(strip).unwrap().columns().count(),
+            0
+        );
+        assert!(revision_after > revision);
+        assert!(world.get::<Floating>(window).is_some());
+        let marker = *world
+            .get::<TilingIneligibleFloat>(window)
+            .expect("demotion marker");
+        assert_eq!(marker.strip, strip);
+        assert_eq!(
+            marker.reason,
+            FloatingReason::TooLarge(TooLargeAxes {
+                horizontal: true,
+                vertical: false,
+            })
+        );
+        assert_eq!(
+            marker.axes,
+            Some(TooLargeAxes {
+                horizontal: true,
+                vertical: false
+            })
+        );
+        assert_eq!(marker.diagnostic, TilingIneligibleDiagnostic::Unfit);
+        assert_window_unchanged(&world, window, &desired, &presented, &position, &bounds);
+        assert_eq!(
+            world
+                .query_filtered::<Entity, With<FocusedMarker>>()
+                .iter(&world)
+                .collect::<Vec<_>>(),
+            vec![focus]
+        );
+        assert!(!world.resource_ref::<FocusCoordinator>().is_changed());
+
+        let revision = revision_after;
+        run_diagnostic(&mut world);
+        assert_eq!(
+            world
+                .get::<LayoutStrip>(strip)
+                .unwrap()
+                .structure_revision(),
+            revision,
+            "already-demoted items must not mutate structure again"
+        );
+        assert_eq!(world.get::<TilingIneligibleFloat>(window), Some(&marker));
+        assert_window_unchanged(&world, window, &desired, &presented, &position, &bounds);
+        assert_eq!(
+            world
+                .query_filtered::<Entity, With<FocusedMarker>>()
+                .iter(&world)
+                .collect::<Vec<_>>(),
+            vec![focus]
+        );
+    }
+
+    #[test]
+    fn off_and_diagnostic_never_demote_confirmed_too_large_items() {
+        for mode in [DeckRuntimeMode::Off, DeckRuntimeMode::Diagnostic] {
+            let (mut world, _display, strip) = spawn_fixture(mode, Some(DockPosition::Hidden));
+            let window = spawn_window(
+                &mut world,
+                WindowPadding::NONE,
+                too_large_horizontal(),
+                true,
+            );
+            append_single(&mut world, strip, window);
+            let revision = world
+                .get::<LayoutStrip>(strip)
+                .unwrap()
+                .structure_revision();
+
+            run_diagnostic(&mut world);
+
+            assert!(world.get::<LayoutStrip>(strip).unwrap().contains(window));
+            assert_eq!(
+                world
+                    .get::<LayoutStrip>(strip)
+                    .unwrap()
+                    .structure_revision(),
+                revision
+            );
+            assert!(world.get::<Floating>(window).is_none());
+            assert!(world.get::<TilingIneligibleFloat>(window).is_none());
+            assert_eq!(
+                world
+                    .resource::<DeckRuntimeDiagnostics>()
+                    .snapshot
+                    .is_some(),
+                mode == DeckRuntimeMode::Diagnostic
+            );
+        }
+    }
+
+    #[test]
+    fn tiled_unknown_stays_tiled_and_does_not_demote() {
+        let (mut world, _display, strip) =
+            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let window = spawn_window(
+            &mut world,
+            WindowPadding::NONE,
+            known(size(100, 100), size(500, 500)),
+            true,
+        );
+        append_single(&mut world, strip, window);
+        run_diagnostic(&mut world);
+
+        world
+            .entity_mut(window)
+            .insert(NativeWindowSizeRange::Unknown);
+        run_diagnostic(&mut world);
+
+        assert!(world.get::<LayoutStrip>(strip).unwrap().contains(window));
+        assert!(world.get::<Floating>(window).is_none());
+        assert!(world.get::<TilingIneligibleFloat>(window).is_none());
+        let item = &snapshot(&world).columns[0].items[0];
+        assert_eq!(item.sticky_state, TilingState::Tiled);
+    }
+
+    #[test]
+    fn enabled_demotes_constraint_conflict_without_inventing_too_large_axes() {
+        let (mut world, _display, strip) =
+            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let window = spawn_window(
+            &mut world,
+            WindowPadding::NONE,
+            known(size(500, 100), size(400, 500)),
+            true,
+        );
+        append_single(&mut world, strip, window);
+
+        run_diagnostic(&mut world);
+
+        assert_eq!(
+            world.get::<LayoutStrip>(strip).unwrap().columns().count(),
+            0
+        );
+        assert!(world.get::<Floating>(window).is_some());
+        let marker = world.get::<TilingIneligibleFloat>(window).unwrap();
+        assert_eq!(marker.reason, FloatingReason::ConstraintConflict);
+        assert_eq!(marker.axes, None);
+        assert_eq!(marker.diagnostic, TilingIneligibleDiagnostic::Unfit);
+    }
+
+    #[test]
+    fn one_demoted_sibling_preserves_remaining_item_order_and_height_identity() {
+        let (mut world, _display, strip) =
+            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let too_large = spawn_window(
+            &mut world,
+            WindowPadding::NONE,
+            known(size(100, 100), size(500, 500)),
+            true,
+        );
+        let normal = spawn_window(
+            &mut world,
+            WindowPadding::NONE,
+            known(size(100, 100), size(500, 500)),
+            true,
+        );
+        append_stack_items(&mut world, strip, &[too_large, normal]);
+        run_diagnostic(&mut world);
+        let normal_item = item_id(&world, strip, 0, 1);
+        let normal_weight = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_height_items(0)
+            .unwrap()[1]
+            .weight;
+
+        world.entity_mut(too_large).insert(too_large_horizontal());
+        run_diagnostic(&mut world);
+
+        let strip_after = world.get::<LayoutStrip>(strip).unwrap();
+        assert_eq!(strip_after.all_windows(), vec![normal]);
+        let remaining = strip_after.column_height_items(0).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, normal_item);
+        assert!((remaining[0].weight - normal_weight).abs() < f64::EPSILON);
+        assert!(world.get::<Floating>(too_large).is_some());
+        assert!(world.get::<Floating>(normal).is_none());
+    }
+
+    #[test]
+    fn one_too_large_native_tab_demotes_every_member_of_the_item() {
+        let (mut world, _display, strip) =
+            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let first = spawn_window(
+            &mut world,
+            WindowPadding::NONE,
+            known(size(100, 100), size(500, 500)),
+            true,
+        );
+        let second = spawn_window(
+            &mut world,
+            WindowPadding::NONE,
+            known(size(100, 100), size(500, 500)),
+            true,
+        );
+        append_stack(&mut world, strip, &[first, second]);
+        run_diagnostic(&mut world);
+        world.entity_mut(first).insert(too_large_horizontal());
+
+        run_diagnostic(&mut world);
+
+        assert_eq!(
+            world.get::<LayoutStrip>(strip).unwrap().columns().count(),
+            0
+        );
+        for member in [first, second] {
+            assert!(world.get::<Floating>(member).is_some());
+            assert!(world.get::<TilingIneligibleFloat>(member).is_some());
+        }
+    }
+
+    #[test]
+    fn fit_recovery_updates_marker_but_remains_sticky_floating() {
+        let (mut world, _display, strip) =
+            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let window = spawn_window(
+            &mut world,
+            WindowPadding::NONE,
+            known(size(100, 100), size(500, 500)),
+            true,
+        );
+        append_single(&mut world, strip, window);
+        run_diagnostic(&mut world);
+        world.entity_mut(window).insert(too_large_horizontal());
+        run_diagnostic(&mut world);
+        let demoted_revision = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .structure_revision();
+
+        world
+            .entity_mut(window)
+            .insert(known(size(100, 100), size(500, 500)));
+        run_diagnostic(&mut world);
+
+        let marker = *world.get::<TilingIneligibleFloat>(window).unwrap();
+        assert_eq!(marker.diagnostic, TilingIneligibleDiagnostic::FitRecovered);
+        assert_eq!(
+            marker.reason,
+            FloatingReason::TooLarge(TooLargeAxes {
+                horizontal: true,
+                vertical: false,
+            })
+        );
+        assert!(world.get::<Floating>(window).is_some());
+        assert_eq!(
+            world.get::<LayoutStrip>(strip).unwrap().columns().count(),
+            0
+        );
+        assert_eq!(
+            world
+                .get::<LayoutStrip>(strip)
+                .unwrap()
+                .structure_revision(),
+            demoted_revision
+        );
+
+        run_diagnostic(&mut world);
+        assert_eq!(world.get::<TilingIneligibleFloat>(window), Some(&marker));
+        assert!(world.get::<Floating>(window).is_some());
+    }
+
+    #[test]
+    fn enabled_effects_require_active_visible_strip_and_quiet_runtime() {
+        let modes = ["invisible strip", "mission control", "initializing"];
+        for scenario in modes {
+            let (mut world, _display, strip) =
+                spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            let window = spawn_window(
+                &mut world,
+                WindowPadding::NONE,
+                known(size(100, 100), size(500, 500)),
+                true,
+            );
+            append_single(&mut world, strip, window);
+            run_diagnostic(&mut world);
+            world.entity_mut(window).insert(too_large_horizontal());
+            match scenario {
+                "invisible strip" => {
+                    world.entity_mut(strip).remove::<VisibleNativeSpaceMarker>();
+                }
+                "mission control" => {
+                    world.insert_resource(MissionControlActive(true));
+                }
+                "initializing" => {
+                    world.insert_resource(Initializing);
+                }
+                _ => unreachable!(),
+            }
+
+            run_diagnostic(&mut world);
+
+            assert!(
+                world.get::<LayoutStrip>(strip).unwrap().contains(window),
+                "{scenario} must not demote"
+            );
+            assert!(world.get::<Floating>(window).is_none(), "{scenario}");
+            assert!(
+                world.get::<TilingIneligibleFloat>(window).is_none(),
+                "{scenario}"
+            );
+        }
+    }
+
+    #[test]
+    fn mismatched_active_strip_parent_does_not_demote() {
+        let (mut world, _display, strip) =
+            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let other_display = world.spawn(display()).id();
+        world.entity_mut(strip).insert(ChildOf(other_display));
+        let window = spawn_window(
+            &mut world,
+            WindowPadding::NONE,
+            too_large_horizontal(),
+            true,
+        );
+        append_single(&mut world, strip, window);
+
+        run_diagnostic(&mut world);
+
+        assert!(world.get::<LayoutStrip>(strip).unwrap().contains(window));
+        assert!(world.get::<Floating>(window).is_none());
+        assert!(matches!(
+            snapshot(&world).status,
+            DeckRuntimeStatus::ActiveWorkspaceParentMismatch { .. }
+        ));
     }
 
     #[test]

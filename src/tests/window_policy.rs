@@ -7,13 +7,15 @@ use super::{
 };
 use crate::commands::{Action, Operation};
 use crate::config::Config;
-use crate::ecs::layout::LayoutStrip;
+use crate::ecs::layout::{LayoutStrip, StackItemId};
 use crate::ecs::{
-    BProcess, Floating, FreshMarker, RetilePending, RetileWindow, WindowDefaultsPending,
+    ActiveWorkspaceMarker, BProcess, Floating, FreshMarker, RetilePending, RetileWindow,
+    TilingIneligibleDiagnostic, TilingIneligibleFloat, WindowDefaultsPending,
 };
 use crate::events::Event;
 use crate::manager::Application;
 use crate::platform::WinID;
+use crate::tiling_core::{FloatingReason, TooLargeAxes};
 
 fn assert_outside_layout(harness: &mut TestHarness, id: WinID) -> Entity {
     let world = harness.world();
@@ -36,6 +38,79 @@ fn assert_tiled(harness: &mut TestHarness, id: WinID) {
             .count(),
         1
     );
+}
+
+fn active_strip(world: &mut World) -> Entity {
+    world
+        .query_filtered::<Entity, With<ActiveWorkspaceMarker>>()
+        .single(world)
+        .expect("one active strip")
+}
+
+fn policy_marker(strip: Entity) -> TilingIneligibleFloat {
+    TilingIneligibleFloat {
+        strip,
+        item: StackItemId(999),
+        reason: FloatingReason::TooLarge(TooLargeAxes {
+            horizontal: true,
+            vertical: false,
+        }),
+        axes: Some(TooLargeAxes {
+            horizontal: true,
+            vertical: false,
+        }),
+        diagnostic: TilingIneligibleDiagnostic::Unfit,
+    }
+}
+
+#[test]
+fn policy_floating_suppresses_cosmetic_observer_geometry() {
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.pump_frames(30);
+    let entity = find_window_entity(0, harness.world());
+    let strip = active_strip(harness.world());
+    let writes_before = harness.mock_state.frame_write_attempts(0);
+
+    harness
+        .world()
+        .entity_mut(entity)
+        .insert(policy_marker(strip));
+    harness.world().entity_mut(entity).insert(Floating);
+    harness.pump_frames(5);
+
+    assert_eq!(harness.mock_state.frame_write_attempts(0), writes_before);
+    assert_outside_layout(&mut harness, 0);
+}
+
+#[test]
+fn policy_floating_rejects_retile_without_scheduling_retry() {
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.pump_frames(30);
+    let entity = find_window_entity(0, harness.world());
+    let strip = active_strip(harness.world());
+    harness
+        .world()
+        .entity_mut(entity)
+        .insert(policy_marker(strip));
+    harness.world().entity_mut(entity).insert(Floating);
+    harness.pump_frames(5);
+    assert_outside_layout(&mut harness, 0);
+
+    harness
+        .world()
+        .entity_mut(entity)
+        .insert(RetilePending(std::time::Duration::from_secs(1)));
+    harness.world().trigger(RetileWindow(entity));
+    harness.pump_frames(5);
+
+    assert_outside_layout(&mut harness, 0);
+    assert!(
+        harness
+            .world()
+            .get::<TilingIneligibleFloat>(entity)
+            .is_some()
+    );
+    assert!(harness.world().get::<RetilePending>(entity).is_none());
 }
 
 #[test]

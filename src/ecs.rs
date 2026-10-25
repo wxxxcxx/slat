@@ -48,7 +48,7 @@ type ChangedNativeSpaces<'w, 's> = Query<
 use crate::bar::BarManager;
 use crate::commands::register_commands;
 use crate::config::{Config, WindowParams};
-use crate::ecs::layout::LayoutStrip;
+use crate::ecs::layout::{LayoutStrip, StackItemId};
 use crate::errors::Result;
 use crate::events::{Event, EventSender, FocusObservation, InputEvent};
 #[cfg(feature = "lua")]
@@ -60,6 +60,7 @@ use crate::manager::{
 };
 use crate::overlay::FlashMessageManager;
 use crate::platform::{Modifiers, Pid, PlatformCallbacks, WinID, WorkspaceId};
+use crate::tiling_core::{FloatingReason, TooLargeAxes};
 
 pub(crate) mod alignment;
 pub(crate) mod attention;
@@ -540,6 +541,34 @@ pub struct FullWidthMarker {
 /// Marks a tracked window that does not participate in the tiling layout.
 #[derive(Component, Debug)]
 pub struct Floating;
+
+/// The sticky reason a window was removed from tiling by deck runtime policy.
+///
+/// This is deliberately separate from [`Floating`]: `Floating` is the placement
+/// state, while this marker carries the diagnostic reason and survives fit
+/// recovery until a future explicit retile operation clears it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Component)]
+pub struct TilingIneligibleFloat {
+    /// The active strip that owned the item when it was demoted.
+    pub strip: Entity,
+    /// The stable layout-item identity used by sticky diagnostics.
+    pub item: StackItemId,
+    /// The reason that originally removed this item from tiling.
+    pub reason: FloatingReason,
+    /// The oversized axes when `reason` is [`FloatingReason::TooLarge`].
+    pub axes: Option<TooLargeAxes>,
+    /// Whether the current evidence still blocks tiling or has recovered.
+    pub diagnostic: TilingIneligibleDiagnostic,
+}
+
+/// Current diagnostic phase of a [`TilingIneligibleFloat`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TilingIneligibleDiagnostic {
+    /// Current evidence still confirms that the item cannot be tiled.
+    Unfit,
+    /// Current evidence fits, but the item remains sticky floating.
+    FitRecovered,
+}
 
 /// Visibility state for a tracked window that is not currently visible.
 #[derive(Component, Debug)]
