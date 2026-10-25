@@ -1833,11 +1833,15 @@ fn publish_failure(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "lua")]
     use bevy::ecs::change_detection::{DetectChanges, DetectChangesMut};
+    #[cfg(feature = "lua")]
     use bevy::ecs::schedule::IntoScheduleConfigs;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::math::{IRect, IVec2};
-    use bevy::prelude::{App, Update as AppUpdate, World};
+    use bevy::prelude::World;
+    #[cfg(feature = "lua")]
+    use bevy::prelude::{App, Update as AppUpdate};
 
     use super::*;
     use crate::ecs::focus::FocusCoordinator;
@@ -1869,6 +1873,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "lua")]
     #[test]
     fn config_sync_initializes_mode_and_does_not_rewrite_an_unchanged_mode() {
         let enabled = Config::try_from(r#"{"options": {"deck_runtime": "enabled"}}"#)

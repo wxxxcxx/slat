@@ -2036,7 +2036,9 @@ impl LayoutStrip {
 mod tests {
     use super::*;
     use crate::manager::{MockWindowApi, WindowPadding, WindowSizeRange};
+    #[cfg(feature = "lua")]
     use bevy::ecs::schedule::IntoScheduleConfigs;
+    #[cfg(feature = "lua")]
     use bevy::ecs::system::ResMut;
     use bevy::prelude::{App, Entity, World};
 
@@ -2046,9 +2048,11 @@ mod tests {
     const COLUMN_WIDTH: i32 = 900;
     const NARROW_WIDTH: i32 = 600;
 
+    #[cfg(feature = "lua")]
     #[derive(Default, bevy::ecs::resource::Resource)]
     struct DesiredFrameWrites(usize);
 
+    #[cfg(feature = "lua")]
     fn count_desired_frame_writes(
         changed: Query<(), Changed<DesiredWindowFrame>>,
         mut writes: ResMut<DesiredFrameWrites>,
@@ -2153,6 +2157,7 @@ mod tests {
         app
     }
 
+    #[cfg(feature = "lua")]
     fn render_config_app(config: Config) -> App {
         let mut app = App::new();
         app.insert_resource(config);
