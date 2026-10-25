@@ -29,4 +29,5 @@ wayfinding map.
 | [0020](0020-bar-hides-in-overviews-via-transient.md) | Bar hides in overviews via Transient | Accepted |
 | [0021](0021-no-window-borders-or-inactive-dimming.md) | Window borders and inactive dimming are removed | Accepted |
 | [0022](0022-columns-are-vertically-scrollable-content-surfaces.md) | Columns are vertically scrollable content surfaces | Accepted; steady-state overflow presentation narrowed by 0023 |
-| [0023](0023-axis-fit-and-stack-deck-presentation.md) | Unified axis fit and Stack/Deck presentation | Accepted design; not implemented |
+| [0023](0023-axis-fit-and-stack-deck-presentation.md) | Unified axis fit and Stack/Deck presentation | Accepted design; not implemented; partially narrowed/superseded by 0024 |
+| [0024](0024-tiling-eligibility-floating-and-deck-commands.md) | Whole-viewport tiling eligibility, sticky floating, and command-driven Deck | Accepted design; not implemented |

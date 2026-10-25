@@ -25,6 +25,9 @@ _Avoid_: Managed window
 A tracked window that belongs to a native Space but does not occupy a position in its layout strip. Spool retains no frame for it: the platform owns where it ends up, a command writes a frame once, and an external move is adopted from the observation (ADR 0015).
 _Avoid_: Unmanaged window
 
+**Floating Reason**:
+A sticky diagnosis explaining why a tracked item is floating: native minimum greater than the whole Display viewport on one or both axes, contradictory native constraints, unknown constraints, or another existing non-tiling reason. A too-large or unknown item is not a tiling participant; it is not a column, Stack, Deck, or synthetic frame.
+
 **Independent Window**:
 An application-owned outer frame represented by one ordinary layout entity.
 Native tab count, order, selection and internal layout belong to the application;
@@ -72,10 +75,12 @@ returns the column to `Balanced`.
 _Avoid_: fixed height, equalized window
 
 **Column Content Height**:
-The sum of the effective heights of a column's presentation-participating stack
-items. In `Stack`, content taller than the viewport creates vertical scroll range.
-After a stable settle ADR 0023 instead derives a `Deck`; Deck does not use the
-column scroll offset to expose overflowing members.
+The sum of the effective heights of a column's currently tiling-eligible stack
+items. `Stack` remains the presentation while content height is at most the
+viewport. After a stable settle, legal content height strictly greater than the
+viewport can derive a `Deck`; Deck does not use the column scroll offset to
+expose overflowing members. Too-large items are floating and excluded before
+this calculation.
 
 **Column Scroll Offset**:
 Per-column presentation state selecting the visible vertical part of a `Stack`'s
@@ -110,14 +115,16 @@ The independent horizontal and vertical record of which dimensions are
 _Avoid_: oversized flag
 
 **Column Presentation Mode**:
-The derived `Stack`, `Deck-Fill`, or `Deck-Oversized` arrangement of one column's
-stack items. It changes presentation, not stack membership or layout intent.
+The derived `Stack` or `Deck` arrangement of one column's tiling-eligible stack
+items. It changes presentation, not stack membership or layout intent. There is
+no Deck-Oversized mode: a too-large item floats before column presentation.
 _Avoid_: column kind, layout mode
 
 **Column Presentation Summary**:
-The column-level facts `has_oversized_horizontal` and `has_oversized_vertical`,
-computed independently of the current selection item. An oversized inactive item
-makes the summary true without making the selection item incomplete.
+The column-level diagnostic facts about axis fit and active completeness,
+computed independently of the current selection item. A tiling-ineligible item
+is excluded from presentation and reported through its floating reason; it is
+not a Stack/Deck participant and does not create an oversized Deck mode.
 
 **Column Selection**:
 A column-local remembered stack item chosen by confirmed focus, Deck input, or a
@@ -173,9 +180,12 @@ and presentation transactions, but never an authored width, height policy,
 weight, membership, or size intent.
 
 **Deck**:
-A derived presentation in which a column's items share one viewport region and
-one active item is raised. Deck is not a native tab group, a new stack item, or a
-replacement for the column's stored `Balanced`/`Custom` policy.
+A derived presentation for a column whose items each fit the viewport but whose
+legal Stack content height is strictly greater than the viewport. Every item
+requests viewport height (capped by native max) and is centered independently on
+each axis when smaller; one active item is raised. Deck is not a native tab
+group, a new stack item, or a replacement for authored `HeightPolicy`, weights,
+membership, or stored `Balanced`/`Custom` policy.
 
 **Realization Failure**:
 A native write/readback outcome that ended without confirmed realization under
