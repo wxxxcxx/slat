@@ -158,6 +158,7 @@ fn session_reach(action: &Action) -> SessionReach {
         | Action::MissionControl
         | Action::ShowDesktop
         | Action::DeckStep { .. }
+        | Action::DeckScroll { .. }
         | Action::Lua(_) => SessionReach::HandingOver,
     }
 }
@@ -264,6 +265,14 @@ fn execute_action(world: &mut World, action: Action) -> crate::errors::Result<()
         Action::DeckStep { direction, target } => invoked(world.run_system_cached_with(
             crate::ecs::deck_runtime::command_deck_step,
             (direction, target),
+        )),
+        Action::DeckScroll {
+            delta,
+            target,
+            threshold,
+        } => invoked(world.run_system_cached_with(
+            crate::ecs::deck_runtime::command_deck_scroll,
+            (delta, target, threshold),
         )),
         Action::Mouse(super::MouseMove::ToNextDisplay) => invoked(world.run_system_cached_with(
             super::checked_focus_other_display,

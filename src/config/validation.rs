@@ -33,6 +33,16 @@ impl MainOptions {
                 ("swipe_deceleration", self.swipe_deceleration),
             ],
         )?;
+        if let Some(threshold) = self.deck_scroll_threshold {
+            if !threshold.is_finite() {
+                return Err("spool.setup: options.deck_scroll_threshold must be finite".into());
+            }
+            if threshold <= 0.0 {
+                return Err(
+                    "spool.setup: options.deck_scroll_threshold must be greater than zero".into(),
+                );
+            }
+        }
         for (index, ratio) in self.preset_column_widths.iter().copied().enumerate() {
             if !ratio.is_finite() {
                 return Err(format!(

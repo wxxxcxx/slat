@@ -1236,6 +1236,14 @@ fn deck_step(
     Action::DeckStep { direction, target }
 }
 
+fn deck_scroll(delta: f64) -> Action {
+    Action::DeckScroll {
+        delta,
+        target: spool_shared_types::commands::DeckCommandTarget::Focused,
+        threshold: None,
+    }
+}
+
 fn focus_entity_without_raise(harness: &mut TestHarness, entity: Entity) {
     harness
         .world()
@@ -1339,6 +1347,26 @@ fn dispatched_deck_next_focuses_only_the_new_representative() {
             .trigger(crate::ecs::RaiseWindow { entity, with_strip });
         assert!(harness.mock_state.take_raise_requests().is_empty());
     }
+}
+
+#[test]
+fn dispatched_deck_scroll_accumulates_then_focuses_only_the_new_representative_once() {
+    let (mut harness, strip_entity, _entities, column, items) = deck_fixture();
+    let focus_writes = harness.mock_state.focus_write_attempts();
+
+    dispatch(&mut harness, [deck_scroll(0.6), deck_scroll(0.6)]);
+    harness.pump_frames(3);
+
+    assert_eq!(
+        harness
+            .world()
+            .resource::<crate::ecs::deck_runtime::DeckSelectionState>()
+            .get(strip_entity, column),
+        Some(items[1])
+    );
+    assert_eq!(harness.mock_state.take_focus_requests(), vec![1]);
+    assert_eq!(harness.mock_state.focus_write_attempts() - focus_writes, 1);
+    assert!(harness.mock_state.take_raise_requests().is_empty());
 }
 
 #[test]

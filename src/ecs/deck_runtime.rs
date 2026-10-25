@@ -11,7 +11,7 @@
     reason = "the runtime snapshot is the seam for the next Bar and inspection slices"
 )]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy::ecs::change_detection::DetectChangesMut;
 use bevy::ecs::component::Component;
@@ -19,6 +19,7 @@ use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::query::{Has, With, Without};
 use bevy::ecs::resource::Resource;
 use bevy::ecs::system::{Commands, In, Query, Res, ResMut};
+use bevy::math::IRect;
 use bevy::prelude::Entity;
 use spool_shared_types::commands::{DeckCommandTarget, FocusStep};
 
@@ -29,8 +30,9 @@ use crate::axis_fit::{
 use crate::config::Config;
 use crate::deck::{ColumnPresentationMode, presentation_mode_for_stack_content};
 use crate::deck_input::{
-    DeckParticipant, DeckSelectionInput, DeckSelectionOutcome, SelectionBoundary, StepDirection,
-    plan_deck_selection,
+    DeckParticipant, DeckSelectionInput, DeckSelectionOutcome, NormalizedVerticalInput,
+    RawVerticalInput, ScrollDirection, SelectionBoundary, StepDirection, VerticalInputConfig,
+    VerticalInputNormalizer, plan_deck_selection,
 };
 use crate::ecs::focus::{FocusRequestKind, FocusWindow};
 use crate::ecs::layout::{
@@ -243,6 +245,69 @@ impl DeckSelectionState {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct DeckScrollContext {
+    normalizer: VerticalInputNormalizer,
+    threshold: f64,
+    target: DeckCommandTarget,
+}
+
+/// Per-column vertical scroll accumulation for the user-bound `DeckScroll`
+/// command. Entries only survive while their column remains an active, visible
+/// Enabled `DeckFill`.
+#[derive(Resource, Debug, Default)]
+pub(crate) struct DeckScrollState {
+    contexts: HashMap<(Entity, ColumnId), DeckScrollContext>,
+}
+
+impl DeckScrollState {
+    pub(crate) fn accumulator(&self, strip: Entity, column: ColumnId) -> Option<f64> {
+        self.contexts
+            .get(&(strip, column))
+            .map(|context| context.normalizer.accumulator())
+    }
+
+    fn clear(&mut self) {
+        self.contexts.clear();
+    }
+
+    fn clear_column(&mut self, strip: Entity, column: ColumnId) {
+        self.contexts.remove(&(strip, column));
+    }
+
+    fn retain_columns(&mut self, active: &HashSet<(Entity, ColumnId)>) {
+        self.contexts.retain(|key, _| active.contains(key));
+    }
+
+    fn normalize(
+        &mut self,
+        strip: Entity,
+        column: ColumnId,
+        target: DeckCommandTarget,
+        threshold: f64,
+        delta: f64,
+    ) -> NormalizedVerticalInput {
+        let key = (strip, column);
+        let config = VerticalInputConfig::new(threshold, ScrollDirection::Natural)
+            .expect("Deck scroll threshold is validated before normalization");
+        let context = self.contexts.entry(key).or_insert(DeckScrollContext {
+            normalizer: VerticalInputNormalizer::new(config),
+            threshold,
+            target,
+        });
+        if context.threshold.to_bits() != threshold.to_bits() || context.target != target {
+            *context = DeckScrollContext {
+                normalizer: VerticalInputNormalizer::new(config),
+                threshold,
+                target,
+            };
+        }
+        context
+            .normalizer
+            .normalize(RawVerticalInput::ScrollDelta(delta))
+    }
+}
+
 /// The latest read-only diagnostic snapshot and the sticky item states used to
 /// produce it. `Off` leaves this resource untouched.
 #[derive(Resource, Debug, Default)]
@@ -374,11 +439,183 @@ type DeckCommandWindows<'w, 's> = Query<
     ),
 >;
 
+struct ResolvedDeckColumn {
+    column_index: usize,
+    column_id: ColumnId,
+    participants: Vec<DeckParticipant>,
+    focused_item: Option<StackItemId>,
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "target resolution joins the same command topology as DeckStep"
+)]
+fn resolve_deck_column(
+    strip: &LayoutStrip,
+    strip_offset: Option<&StripOffset>,
+    viewport: &IRect,
+    viewport_size: TilingViewport,
+    focused: Option<Entity>,
+    windows: &Windows,
+    command_windows: &DeckCommandWindows,
+    window_manager: &WindowManager,
+    target: DeckCommandTarget,
+) -> Option<ResolvedDeckColumn> {
+    let column_index = match target {
+        DeckCommandTarget::Focused => focused.and_then(|entity| {
+            (command_window_is_switchable(entity, command_windows) && strip.contains(entity))
+                .then(|| strip.index_of(entity).ok())
+                .flatten()
+        }),
+        DeckCommandTarget::Pointer => {
+            let offset = strip_offset?;
+            let point = window_manager.cursor_position().map(origin_from)?;
+            if !viewport.contains(point) {
+                return None;
+            }
+            let frame = |entity: Entity| {
+                command_window_is_switchable(entity, command_windows)
+                    .then(|| windows.target_frame(entity))
+                    .flatten()
+            };
+            strip
+                .column_positions(&frame)
+                .find_map(|(column, left, width)| {
+                    let min_x = offset.0.x.checked_add(left)?;
+                    let max_x = min_x.checked_add(width)?;
+                    (point.x >= min_x && point.x < max_x)
+                        .then(|| {
+                            strip
+                                .columns()
+                                .position(|candidate| std::ptr::eq(candidate, column))
+                        })
+                        .flatten()
+                })
+        }
+    }?;
+    let focused_item = focused.and_then(|entity| {
+        strip
+            .column_height_items(column_index)?
+            .iter()
+            .find(|item| item.members.contains(&entity))
+            .map(|item| item.id)
+    });
+    let (column_id, participants) =
+        deck_participants(strip, column_index, viewport_size, command_windows)?;
+    Some(ResolvedDeckColumn {
+        column_index,
+        column_id,
+        participants,
+        focused_item,
+    })
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the shared step path updates selection and the one safe focus/raise permit"
+)]
+fn apply_deck_step(
+    strip_entity: Entity,
+    strip: &LayoutStrip,
+    column: &ResolvedDeckColumn,
+    direction: StepDirection,
+    focused: Option<Entity>,
+    command_windows: &DeckCommandWindows,
+    deck_owned: &Query<&DeckOwned>,
+    selection: &mut ResMut<DeckSelectionState>,
+    raise: &mut DeckRaiseState,
+) -> bool {
+    let is_eligible = |item: StackItemId| {
+        column
+            .participants
+            .iter()
+            .any(|participant| participant.item.0 == item.0)
+    };
+    let current = selection
+        .get(strip_entity, column.column_id)
+        .filter(|item| is_eligible(*item))
+        .map(|item| ColumnSelection::remembered(selection_item(item)))
+        .or_else(|| {
+            column
+                .focused_item
+                .filter(|item| is_eligible(*item))
+                .map(|item| ColumnSelection {
+                    item: Some(selection_item(item)),
+                    reason: SelectionReason::ConfirmedFocusVisit,
+                })
+        })
+        .unwrap_or_else(|| ColumnSelection {
+            item: column
+                .participants
+                .first()
+                .map(|participant| participant.item),
+            reason: SelectionReason::FirstEligibleFallback,
+        });
+    match plan_deck_selection(DeckSelectionInput {
+        participants: &column.participants,
+        current,
+        direction,
+        request_focus: false,
+        boundary: SelectionBoundary::Clamp,
+    }) {
+        DeckSelectionOutcome::Planned(plan) => {
+            let Some(item) = plan.selection.item else {
+                return false;
+            };
+            let item = StackItemId(item.0);
+            let changed =
+                selection
+                    .bypass_change_detection()
+                    .set(strip_entity, column.column_id, item);
+            if changed {
+                selection.set_changed();
+                let Some((target, ownership)) = deck_item_representative(
+                    strip_entity,
+                    strip,
+                    column.column_index,
+                    item,
+                    focused,
+                    column.column_id,
+                ) else {
+                    raise.clear();
+                    return true;
+                };
+                let Ok((_, window, _, _, _, _, _, _)) = command_windows.get(target) else {
+                    raise.clear();
+                    return true;
+                };
+                if let Ok(owned) = deck_owned.get(target)
+                    && owned.strip == ownership.0
+                    && owned.column == ownership.1
+                    && owned.item == ownership.2
+                {
+                    raise.queue(DeckFocusRequest {
+                        target,
+                        owned: *owned,
+                        incarnation: window.incarnation(),
+                        selection_revision: selection.revision(),
+                    });
+                } else {
+                    // Ownership is refreshed at the start of the next Update. A
+                    // command that raced that projection is safer to drop than
+                    // to mint a grant from layout membership alone.
+                    raise.clear();
+                }
+            }
+            changed
+        }
+        DeckSelectionOutcome::NoOp(_) => false,
+        DeckSelectionOutcome::InvalidInput(error) => {
+            tracing::warn!(%error, ?strip_entity, ?column.column_id, "invalid Deck selection participants");
+            false
+        }
+    }
+}
+
 /// Executes one discrete Deck selection step, then queues the single native
 /// focus/raise request for the selected item's representative.
 #[allow(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "the command reads independent admission, topology, pointer, and selection inputs"
 )]
 pub(crate) fn command_deck_step(
@@ -426,140 +663,135 @@ pub(crate) fn command_deck_step(
         height: i64::from(viewport.height()),
     };
     let focused = windows.focused().map(|(_, entity)| entity);
-    let column_index = match target {
-        DeckCommandTarget::Focused => focused.and_then(|entity| {
-            (command_window_is_switchable(entity, &command_windows) && strip.contains(entity))
-                .then(|| strip.index_of(entity).ok())
-                .flatten()
-        }),
-        DeckCommandTarget::Pointer => {
-            let Some(offset) = strip_offset else {
-                return;
-            };
-            let Some(point) = window_manager.cursor_position().map(origin_from) else {
-                return;
-            };
-            if !viewport.contains(point) {
-                return;
-            }
-            let frame = |entity: Entity| {
-                command_window_is_switchable(entity, &command_windows)
-                    .then(|| windows.target_frame(entity))
-                    .flatten()
-            };
-            strip
-                .column_positions(&frame)
-                .find_map(|(column, left, width)| {
-                    let min_x = offset.0.x.checked_add(left)?;
-                    let max_x = min_x.checked_add(width)?;
-                    (point.x >= min_x && point.x < max_x)
-                        .then(|| {
-                            strip
-                                .columns()
-                                .position(|candidate| std::ptr::eq(candidate, column))
-                        })
-                        .flatten()
-                })
-        }
-    };
-    let Some(column_index) = column_index else {
+    let Some(column) = resolve_deck_column(
+        strip,
+        strip_offset,
+        &viewport,
+        viewport_size,
+        focused,
+        &windows,
+        &command_windows,
+        &window_manager,
+        target,
+    ) else {
         return;
     };
-    let Some((column_id, participants)) =
-        deck_participants(strip, column_index, viewport_size, &command_windows)
-    else {
-        return;
-    };
-    if participants.is_empty() {
+    if column.participants.is_empty() {
         return;
     }
-    let focused_item = focused.and_then(|entity| {
-        strip
-            .column_height_items(column_index)?
-            .iter()
-            .find(|item| item.members.contains(&entity))
-            .map(|item| item.id)
-    });
-    let is_eligible = |item: StackItemId| {
-        participants
-            .iter()
-            .any(|participant| participant.item.0 == item.0)
-    };
-    let current = selection
-        .get(strip_entity, column_id)
-        .filter(|item| is_eligible(*item))
-        .map(|item| ColumnSelection::remembered(selection_item(item)))
-        .or_else(|| {
-            focused_item
-                .filter(|item| is_eligible(*item))
-                .map(|item| ColumnSelection {
-                    item: Some(selection_item(item)),
-                    reason: SelectionReason::ConfirmedFocusVisit,
-                })
-        })
-        .unwrap_or_else(|| ColumnSelection {
-            item: participants.first().map(|participant| participant.item),
-            reason: SelectionReason::FirstEligibleFallback,
-        });
     let direction = match direction {
         FocusStep::Next => StepDirection::Next,
         FocusStep::Previous => StepDirection::Previous,
     };
-    match plan_deck_selection(DeckSelectionInput {
-        participants: &participants,
-        current,
+    _ = apply_deck_step(
+        strip_entity,
+        strip,
+        &column,
         direction,
-        request_focus: false,
-        boundary: SelectionBoundary::Clamp,
-    }) {
-        DeckSelectionOutcome::Planned(plan) => {
-            let Some(item) = plan.selection.item else {
-                return;
-            };
-            let item = StackItemId(item.0);
-            let changed = selection
-                .bypass_change_detection()
-                .set(strip_entity, column_id, item);
-            if changed {
-                selection.set_changed();
-                let Some((target, ownership)) = deck_item_representative(
-                    strip_entity,
-                    strip,
-                    column_index,
-                    item,
-                    focused,
-                    column_id,
-                ) else {
-                    raise.clear();
-                    return;
-                };
-                let Ok((_, window, _, _, _, _, _, _)) = command_windows.get(target) else {
-                    raise.clear();
-                    return;
-                };
-                if let Ok(owned) = deck_owned.get(target)
-                    && owned.strip == ownership.0
-                    && owned.column == ownership.1
-                    && owned.item == ownership.2
-                {
-                    raise.queue(DeckFocusRequest {
-                        target,
-                        owned: *owned,
-                        incarnation: window.incarnation(),
-                        selection_revision: selection.revision(),
-                    });
-                } else {
-                    // Ownership is refreshed at the start of the next Update. A
-                    // command that raced that projection is safer to drop than
-                    // to mint a grant from layout membership alone.
-                    raise.clear();
-                }
-            }
-        }
-        DeckSelectionOutcome::NoOp(_) => {}
-        DeckSelectionOutcome::InvalidInput(error) => {
-            tracing::warn!(%error, ?strip_entity, ?column_id, "invalid Deck selection participants");
-        }
+        focused,
+        &command_windows,
+        &deck_owned,
+        &mut selection,
+        &mut raise,
+    );
+}
+
+/// Accumulates one user-bound raw scroll sample and applies at most one item
+/// step through the exact same selection and native-grant path as `DeckStep`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the command reads independent admission, topology, pointer, selection, and scroll inputs"
+)]
+pub(crate) fn command_deck_scroll(
+    In((delta, target, threshold)): In<(f64, DeckCommandTarget, Option<f64>)>,
+    mode: Res<DeckRuntimeMode>,
+    config: Option<Res<Config>>,
+    displays: Query<(Entity, &Display, Option<&DockPosition>), With<ActiveDisplayMarker>>,
+    strips: Query<
+        (Entity, &LayoutStrip, Option<&StripOffset>, &ChildOf),
+        With<ActiveWorkspaceMarker>,
+    >,
+    visible_spaces: Query<(), (With<LayoutStrip>, With<VisibleNativeSpaceMarker>)>,
+    windows: Windows,
+    command_windows: DeckCommandWindows,
+    window_manager: Res<WindowManager>,
+    mission_control: Option<Res<MissionControlActive>>,
+    initializing: Option<Res<Initializing>>,
+    deck_owned: Query<&DeckOwned>,
+    mut selection: ResMut<DeckSelectionState>,
+    mut raise: ResMut<DeckRaiseState>,
+    mut scroll: ResMut<DeckScrollState>,
+) {
+    if !delta.is_finite() {
+        return;
+    }
+    if *mode != DeckRuntimeMode::Enabled
+        || mission_control.as_deref().is_some_and(|active| active.0)
+        || initializing.is_some()
+    {
+        scroll.clear();
+        return;
+    }
+    let Some(config) = config.as_deref() else {
+        scroll.clear();
+        return;
+    };
+    let threshold = threshold.unwrap_or_else(|| config.deck_scroll_threshold());
+    if !threshold.is_finite() || threshold <= 0.0 {
+        return;
+    }
+    let Ok((display_entity, display, dock)) = displays.single() else {
+        return;
+    };
+    let Ok((strip_entity, strip, strip_offset, parent)) = strips.single() else {
+        return;
+    };
+    if parent.parent() != display_entity || !visible_spaces.contains(strip_entity) {
+        scroll.clear();
+        return;
+    }
+    let Some(viewport) = display.checked_viewport(dock, config) else {
+        return;
+    };
+    let viewport_size = TilingViewport {
+        width: i64::from(viewport.width()),
+        height: i64::from(viewport.height()),
+    };
+    let focused = windows.focused().map(|(_, entity)| entity);
+    let Some(column) = resolve_deck_column(
+        strip,
+        strip_offset,
+        &viewport,
+        viewport_size,
+        focused,
+        &windows,
+        &command_windows,
+        &window_manager,
+        target,
+    ) else {
+        return;
+    };
+    if column.participants.is_empty() {
+        scroll.clear_column(strip_entity, column.column_id);
+        return;
+    }
+    let normalized = scroll.normalize(strip_entity, column.column_id, target, threshold, delta);
+    let NormalizedVerticalInput::Step(direction) = normalized else {
+        return;
+    };
+    let changed = apply_deck_step(
+        strip_entity,
+        strip,
+        &column,
+        direction,
+        focused,
+        &command_windows,
+        &deck_owned,
+        &mut selection,
+        &mut raise,
+    );
+    if !changed {
+        scroll.clear_column(strip_entity, column.column_id);
     }
 }
 
@@ -589,10 +821,12 @@ pub(crate) fn maintain_deck_owned(
     owned_windows: Query<(Entity, Option<&DeckOwned>), With<Window>>,
     mut presentation: ResMut<DeckPresentationState>,
     selection: Res<DeckSelectionState>,
+    mut scroll: ResMut<DeckScrollState>,
     mut raise: ResMut<DeckRaiseState>,
     mut commands: Commands,
 ) {
     let mut desired = HashMap::new();
+    let mut active_scroll_columns = HashSet::new();
     let effects_allowed = *mode == DeckRuntimeMode::Enabled
         && !mission_control.as_deref().is_some_and(|active| active.0)
         && initializing.is_none();
@@ -619,6 +853,7 @@ pub(crate) fn maintain_deck_owned(
             let Some(items) = strip.column_height_items(index) else {
                 continue;
             };
+            active_scroll_columns.insert((strip_entity, column));
             for item in items {
                 let ownership = (strip_entity, column, item.id);
                 for &member in &item.members {
@@ -626,6 +861,11 @@ pub(crate) fn maintain_deck_owned(
                 }
             }
         }
+    }
+    if effects_allowed {
+        scroll.retain_columns(&active_scroll_columns);
+    } else {
+        scroll.clear();
     }
 
     let ownership_changed = owned_windows.iter().any(|(entity, current)| {
@@ -1632,6 +1872,7 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(DeckRuntimeDiagnostics::default());
         world.insert_resource(DeckSelectionState::default());
+        world.insert_resource(DeckScrollState::default());
         world.insert_resource(DeckPresentationState::default());
         world.insert_resource(DeckRaiseState::default());
         world.insert_resource(mode);
@@ -1813,6 +2054,14 @@ mod tests {
         (direction, target)
     }
 
+    fn scroll(
+        delta: f64,
+        target: DeckCommandTarget,
+        threshold: Option<f64>,
+    ) -> (f64, DeckCommandTarget, Option<f64>) {
+        (delta, target, threshold)
+    }
+
     fn known(min: Size, max: Size) -> NativeWindowSizeRange {
         NativeWindowSizeRange::Known(WindowSizeRange { min, max })
     }
@@ -1910,6 +2159,372 @@ mod tests {
             Some(items[1]),
             "remembered storage outranks the still-focused first item"
         );
+    }
+
+    #[test]
+    fn deck_scroll_accumulates_retains_remainder_and_emits_one_step_per_command() {
+        let (mut world, _display, strip) =
+            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let windows = command_windows(&mut world, 3);
+        append_stack_items(&mut world, strip, &windows);
+        configure_deck_column(&mut world, strip, 0, 3);
+        world.entity_mut(windows[0]).insert(FocusedMarker);
+        command_manager(&mut world, None);
+        let column = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_id(windows[0])
+            .unwrap();
+        let items = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_height_items(0)
+            .unwrap()
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>();
+
+        world
+            .run_system_once_with(
+                command_deck_scroll,
+                scroll(0.6, DeckCommandTarget::Focused, Some(1.0)),
+            )
+            .unwrap();
+        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+        assert!(
+            (world
+                .resource::<DeckScrollState>()
+                .accumulator(strip, column)
+                .unwrap()
+                - 0.6)
+                .abs()
+                < 1.0e-12
+        );
+
+        world
+            .run_system_once_with(
+                command_deck_scroll,
+                scroll(0.6, DeckCommandTarget::Focused, Some(1.0)),
+            )
+            .unwrap();
+        assert_eq!(
+            world.resource::<DeckSelectionState>().get(strip, column),
+            Some(items[1])
+        );
+        assert!(
+            (world
+                .resource::<DeckScrollState>()
+                .accumulator(strip, column)
+                .unwrap()
+                - 0.2)
+                .abs()
+                < 1.0e-12
+        );
+
+        world
+            .run_system_once_with(
+                command_deck_scroll,
+                scroll(100.0, DeckCommandTarget::Focused, Some(1.0)),
+            )
+            .unwrap();
+        assert_eq!(
+            world.resource::<DeckSelectionState>().get(strip, column),
+            Some(items[2]),
+            "one huge delta must not jump more than one item"
+        );
+        assert_eq!(world.resource::<DeckSelectionState>().revision(), 2);
+        assert_eq!(
+            world
+                .resource::<DeckScrollState>()
+                .accumulator(strip, column),
+            Some(0.0)
+        );
+    }
+
+    #[test]
+    fn deck_scroll_reverses_and_threshold_changes_clear_prior_remainder() {
+        let (mut world, _display, strip) =
+            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let windows = command_windows(&mut world, 3);
+        append_stack_items(&mut world, strip, &windows);
+        configure_deck_column(&mut world, strip, 0, 3);
+        world.entity_mut(windows[0]).insert(FocusedMarker);
+        command_manager(&mut world, None);
+        let column = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_id(windows[0])
+            .unwrap();
+
+        world
+            .run_system_once_with(
+                command_deck_scroll,
+                scroll(0.6, DeckCommandTarget::Focused, Some(1.0)),
+            )
+            .unwrap();
+        world
+            .run_system_once_with(
+                command_deck_scroll,
+                scroll(-0.3, DeckCommandTarget::Focused, Some(1.0)),
+            )
+            .unwrap();
+        assert!(
+            (world
+                .resource::<DeckScrollState>()
+                .accumulator(strip, column)
+                .unwrap()
+                + 0.3)
+                .abs()
+                < 1.0e-12
+        );
+
+        world
+            .run_system_once_with(
+                command_deck_scroll,
+                scroll(0.4, DeckCommandTarget::Focused, Some(2.0)),
+            )
+            .unwrap();
+        assert!(
+            (world
+                .resource::<DeckScrollState>()
+                .accumulator(strip, column)
+                .unwrap()
+                - 0.4)
+                .abs()
+                < 1.0e-12,
+            "a threshold change must discard the old accumulator"
+        );
+
+        world
+            .run_system_once_with(
+                command_deck_scroll,
+                scroll(0.5, DeckCommandTarget::Focused, Some(0.5)),
+            )
+            .unwrap();
+        assert_eq!(
+            world.resource::<DeckSelectionState>().revision(),
+            1,
+            "the per-command override must be used"
+        );
+    }
+
+    #[test]
+    fn deck_scroll_keeps_distinct_accumulators_for_distinct_columns() {
+        let (mut world, _display, strip) =
+            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let focused_windows = command_windows(&mut world, 3);
+        let pointer_windows = command_windows(&mut world, 3);
+        append_stack_items(&mut world, strip, &focused_windows);
+        {
+            let mut strip_component = world.get_mut::<LayoutStrip>(strip).unwrap();
+            strip_component.append_column(Column::Stack(
+                pointer_windows
+                    .iter()
+                    .copied()
+                    .map(StackItem::Single)
+                    .collect(),
+            ));
+            configure_strip(&mut world, strip);
+        }
+        configure_deck_column(&mut world, strip, 0, 3);
+        configure_deck_column(&mut world, strip, 1, 3);
+        set_absolute_width(&mut world, strip, 0, DISPLAY_WIDTH / 2);
+        set_absolute_width(&mut world, strip, 1, DISPLAY_WIDTH / 2);
+        world.entity_mut(focused_windows[0]).insert(FocusedMarker);
+        world
+            .entity_mut(strip)
+            .insert(StripOffset(Origin::new(0, MENUBAR_HEIGHT)));
+        command_manager(&mut world, Some(IVec2::new(DISPLAY_WIDTH - 20, 100)));
+        let focused_column = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_id(focused_windows[0])
+            .unwrap();
+        let pointer_column = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_id(pointer_windows[0])
+            .unwrap();
+
+        world
+            .run_system_once_with(
+                command_deck_scroll,
+                scroll(0.6, DeckCommandTarget::Focused, Some(1.0)),
+            )
+            .unwrap();
+        world
+            .run_system_once_with(
+                command_deck_scroll,
+                scroll(0.7, DeckCommandTarget::Pointer, Some(1.0)),
+            )
+            .unwrap();
+
+        let scroll = world.resource::<DeckScrollState>();
+        assert!((scroll.accumulator(strip, focused_column).unwrap() - 0.6).abs() < 1.0e-12);
+        assert!((scroll.accumulator(strip, pointer_column).unwrap() - 0.7).abs() < 1.0e-12);
+        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+    }
+
+    #[test]
+    fn deck_scroll_noops_and_clears_target_state_outside_an_eligible_deck_column() {
+        for mode in [DeckRuntimeMode::Off, DeckRuntimeMode::Diagnostic] {
+            let (mut world, _display, strip) = spawn_fixture(mode, Some(DockPosition::Hidden));
+            let windows = command_windows(&mut world, 3);
+            append_stack_items(&mut world, strip, &windows);
+            configure_deck_column(&mut world, strip, 0, 3);
+            world.entity_mut(windows[0]).insert(FocusedMarker);
+            command_manager(&mut world, None);
+            world
+                .run_system_once_with(
+                    command_deck_scroll,
+                    scroll(1.0, DeckCommandTarget::Focused, Some(1.0)),
+                )
+                .unwrap();
+            assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+        }
+
+        let (mut world, _display, strip) =
+            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let windows = command_windows(&mut world, 3);
+        append_stack_items(&mut world, strip, &windows);
+        configure_deck_column(&mut world, strip, 0, 3);
+        world.entity_mut(windows[0]).insert(FocusedMarker);
+        command_manager(&mut world, None);
+        let column = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_id(windows[0])
+            .unwrap();
+
+        world
+            .run_system_once_with(
+                command_deck_scroll,
+                scroll(0.6, DeckCommandTarget::Focused, Some(1.0)),
+            )
+            .unwrap();
+        *world.resource_mut::<DeckRuntimeMode>() = DeckRuntimeMode::Off;
+        world
+            .run_system_once_with(
+                command_deck_scroll,
+                scroll(1.0, DeckCommandTarget::Focused, Some(1.0)),
+            )
+            .unwrap();
+        assert_eq!(
+            world
+                .resource::<DeckScrollState>()
+                .accumulator(strip, column),
+            None
+        );
+
+        *world.resource_mut::<DeckRuntimeMode>() = DeckRuntimeMode::Enabled;
+        world
+            .run_system_once_with(
+                command_deck_scroll,
+                scroll(0.6, DeckCommandTarget::Focused, Some(1.0)),
+            )
+            .unwrap();
+        world.entity_mut(windows[0]).insert(Floating);
+        world
+            .run_system_once(maintain_deck_owned)
+            .expect("maintain Deck ownership");
+        assert_eq!(
+            world
+                .resource::<DeckScrollState>()
+                .accumulator(strip, column),
+            None
+        );
+
+        world
+            .run_system_once_with(
+                command_deck_scroll,
+                scroll(1.0, DeckCommandTarget::Focused, Some(1.0)),
+            )
+            .unwrap();
+        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+        assert_eq!(world.resource::<DeckRaiseState>().permit(), None);
+    }
+
+    #[test]
+    fn deck_scroll_at_a_boundary_does_not_raise_or_retain_the_consumed_delta() {
+        let (mut world, _display, strip) =
+            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let windows = command_windows(&mut world, 3);
+        append_stack_items(&mut world, strip, &windows);
+        configure_deck_column(&mut world, strip, 0, 3);
+        world.entity_mut(windows[0]).insert(FocusedMarker);
+        command_manager(&mut world, None);
+        let column = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_id(windows[0])
+            .unwrap();
+
+        world
+            .run_system_once_with(
+                command_deck_scroll,
+                scroll(-0.75, DeckCommandTarget::Focused, Some(0.5)),
+            )
+            .unwrap();
+
+        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+        assert_eq!(world.resource::<DeckRaiseState>().permit(), None);
+        assert_eq!(
+            world
+                .resource::<DeckScrollState>()
+                .accumulator(strip, column),
+            None
+        );
+    }
+
+    #[test]
+    fn deck_scroll_noops_in_ordinary_stack_hidden_and_quiet_runtime_states() {
+        let (mut world, _display, strip) =
+            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let windows = command_windows(&mut world, 3);
+        append_stack_items(&mut world, strip, &windows);
+        world.entity_mut(windows[0]).insert(FocusedMarker);
+        command_manager(&mut world, None);
+        world
+            .run_system_once_with(
+                command_deck_scroll,
+                scroll(2.0, DeckCommandTarget::Focused, Some(1.0)),
+            )
+            .unwrap();
+        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+        assert_eq!(world.resource::<DeckRaiseState>().permit(), None);
+
+        configure_deck_column(&mut world, strip, 0, 3);
+        world
+            .entity_mut(windows[0])
+            .insert(WindowVisibility::Hidden);
+        world
+            .run_system_once_with(
+                command_deck_scroll,
+                scroll(2.0, DeckCommandTarget::Focused, Some(1.0)),
+            )
+            .unwrap();
+        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+
+        world.entity_mut(windows[0]).remove::<WindowVisibility>();
+        world.insert_resource(MissionControlActive(true));
+        world
+            .run_system_once_with(
+                command_deck_scroll,
+                scroll(2.0, DeckCommandTarget::Focused, Some(1.0)),
+            )
+            .unwrap();
+        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+
+        world.remove_resource::<MissionControlActive>();
+        world.insert_resource(Initializing);
+        world
+            .run_system_once_with(
+                command_deck_scroll,
+                scroll(2.0, DeckCommandTarget::Focused, Some(1.0)),
+            )
+            .unwrap();
+        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+        assert_eq!(world.resource::<DeckRaiseState>().permit(), None);
     }
 
     #[test]
