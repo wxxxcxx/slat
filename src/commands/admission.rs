@@ -157,6 +157,7 @@ fn session_reach(action: &Action) -> SessionReach {
         | Action::ReconcileWindows
         | Action::MissionControl
         | Action::ShowDesktop
+        | Action::DeckStep { .. }
         | Action::Lua(_) => SessionReach::HandingOver,
     }
 }
@@ -260,6 +261,10 @@ fn execute_action(world: &mut World, action: Action) -> crate::errors::Result<()
         Action::Window(Operation::FocusOtherLayer) => {
             invoked(world.run_system_cached(super::command_focus_other_layer))
         }
+        Action::DeckStep { direction, target } => invoked(world.run_system_cached_with(
+            crate::ecs::deck_runtime::command_deck_step,
+            (direction, target),
+        )),
         Action::Mouse(super::MouseMove::ToNextDisplay) => invoked(world.run_system_cached_with(
             super::checked_focus_other_display,
             (None, DisplayTarget::Next),

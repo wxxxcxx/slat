@@ -1166,3 +1166,92 @@ fn dispatched_quit_reaches_the_manager_once() {
     app.update();
     assert_eq!(*calls.lock().unwrap(), 1);
 }
+
+#[test]
+fn dispatched_deck_step_updates_only_remembered_presentation_selection() {
+    let mut harness = TestHarness::new();
+    for id in 0..3 {
+        harness = harness.with_window(id, |window| {
+            window.native_size_range = Some(crate::manager::WindowSizeRangeObservation::Bounded(
+                crate::manager::WindowSizeRange {
+                    min: crate::manager::Size::new(100, 300),
+                    max: crate::manager::Size::new(400, 1000),
+                },
+            ));
+        });
+    }
+    harness = harness.with_focused_window(0);
+    harness.pump_frames(20);
+    let entities = (0..3)
+        .map(|id| find_window_entity(id, harness.world()))
+        .collect::<Vec<_>>();
+    let strip_entity = {
+        let world = harness.world();
+        let (entity, mut strip) = world
+            .query::<(Entity, &mut crate::ecs::layout::LayoutStrip)>()
+            .iter_mut(world)
+            .find(|(_, strip)| strip.contains(entities[0]))
+            .expect("window 0 belongs to a strip");
+        strip.stack(entities[1]).unwrap();
+        strip.stack(entities[2]).unwrap();
+        entity
+    };
+    *harness
+        .world()
+        .resource_mut::<crate::ecs::deck_runtime::DeckRuntimeMode>() =
+        crate::ecs::deck_runtime::DeckRuntimeMode::Enabled;
+    harness.mock_state.focus_window(0);
+    harness.pump_frames(10);
+    harness.mock_state.take_focus_requests();
+    harness.mock_state.take_raise_requests();
+    let frame_writes_before = (0..3)
+        .map(|id| harness.mock_state.frame_write_attempts(id))
+        .collect::<Vec<_>>();
+    let strip = harness
+        .world()
+        .get::<crate::ecs::layout::LayoutStrip>(strip_entity)
+        .unwrap();
+    let column = strip.column_id(entities[0]).unwrap();
+    let items = strip
+        .column_height_items(0)
+        .unwrap()
+        .iter()
+        .map(|item| item.id)
+        .collect::<Vec<_>>();
+    let membership_before = strip.columns().cloned().collect::<Vec<_>>();
+
+    dispatch(
+        &mut harness,
+        [Action::DeckStep {
+            direction: crate::commands::FocusStep::Next,
+            target: spool_shared_types::commands::DeckCommandTarget::Focused,
+        }],
+    );
+
+    assert_eq!(
+        harness
+            .world()
+            .resource::<crate::ecs::deck_runtime::DeckSelectionState>()
+            .get(strip_entity, column),
+        Some(items[1])
+    );
+    assert!(harness.mock_state.take_focus_requests().is_empty());
+    assert!(harness.mock_state.take_raise_requests().is_empty());
+    assert_eq!(
+        (0..3)
+            .map(|id| harness.mock_state.frame_write_attempts(id))
+            .collect::<Vec<_>>(),
+        frame_writes_before,
+        "selection metadata must not trigger a native frame write"
+    );
+    assert_eq!(
+        harness
+            .world()
+            .get::<crate::ecs::layout::LayoutStrip>(strip_entity)
+            .unwrap()
+            .columns()
+            .cloned()
+            .collect::<Vec<_>>(),
+        membership_before
+    );
+}
