@@ -1167,8 +1167,13 @@ fn dispatched_quit_reaches_the_manager_once() {
     assert_eq!(*calls.lock().unwrap(), 1);
 }
 
-#[test]
-fn dispatched_deck_step_updates_only_remembered_presentation_selection() {
+fn deck_fixture() -> (
+    TestHarness,
+    Entity,
+    Vec<Entity>,
+    crate::ecs::layout::ColumnId,
+    Vec<crate::ecs::layout::StackItemId>,
+) {
     let mut harness = TestHarness::new();
     for id in 0..3 {
         harness = harness.with_window(id, |window| {
@@ -1204,29 +1209,50 @@ fn dispatched_deck_step_updates_only_remembered_presentation_selection() {
     harness.pump_frames(10);
     harness.mock_state.take_focus_requests();
     harness.mock_state.take_raise_requests();
-    let frame_writes_before = (0..3)
-        .map(|id| harness.mock_state.frame_write_attempts(id))
-        .collect::<Vec<_>>();
-    let strip = harness
+    let (column, items) = {
+        let strip = harness
+            .world()
+            .get::<crate::ecs::layout::LayoutStrip>(strip_entity)
+            .unwrap();
+        (
+            strip.column_id(entities[0]).unwrap(),
+            strip
+                .column_height_items(0)
+                .unwrap()
+                .iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+        )
+    };
+    (harness, strip_entity, entities, column, items)
+}
+
+fn deck_step(
+    direction: crate::commands::FocusStep,
+    target: spool_shared_types::commands::DeckCommandTarget,
+) -> Action {
+    Action::DeckStep { direction, target }
+}
+
+#[test]
+fn dispatched_deck_next_focuses_only_the_new_representative() {
+    let (mut harness, strip_entity, entities, column, items) = deck_fixture();
+    let focus_writes = harness.mock_state.focus_write_attempts();
+    let owned = harness
         .world()
-        .get::<crate::ecs::layout::LayoutStrip>(strip_entity)
-        .unwrap();
-    let column = strip.column_id(entities[0]).unwrap();
-    let items = strip
-        .column_height_items(0)
-        .unwrap()
-        .iter()
-        .map(|item| item.id)
+        .query_filtered::<Entity, With<crate::ecs::deck_runtime::DeckOwned>>()
+        .iter(harness.world())
         .collect::<Vec<_>>();
-    let membership_before = strip.columns().cloned().collect::<Vec<_>>();
+    assert_eq!(owned.len(), 3, "all members of all Deck items are owned");
 
     dispatch(
         &mut harness,
-        [Action::DeckStep {
-            direction: crate::commands::FocusStep::Next,
-            target: spool_shared_types::commands::DeckCommandTarget::Focused,
-        }],
+        [deck_step(
+            crate::commands::FocusStep::Next,
+            spool_shared_types::commands::DeckCommandTarget::Focused,
+        )],
     );
+    harness.pump_frames(3);
 
     assert_eq!(
         harness
@@ -1235,23 +1261,347 @@ fn dispatched_deck_step_updates_only_remembered_presentation_selection() {
             .get(strip_entity, column),
         Some(items[1])
     );
+    assert_eq!(harness.mock_state.take_focus_requests(), vec![1]);
+    assert_eq!(harness.mock_state.focus_write_attempts() - focus_writes, 1);
+    assert!(harness.mock_state.take_raise_requests().is_empty());
+    harness.pump_frames(10);
     assert!(harness.mock_state.take_focus_requests().is_empty());
     assert!(harness.mock_state.take_raise_requests().is_empty());
-    assert_eq!(
-        (0..3)
-            .map(|id| harness.mock_state.frame_write_attempts(id))
-            .collect::<Vec<_>>(),
-        frame_writes_before,
-        "selection metadata must not trigger a native frame write"
+    assert_eq!(harness.mock_state.focus_write_attempts() - focus_writes, 1);
+
+    assert!(
+        harness
+            .world()
+            .resource::<crate::ecs::deck_runtime::DeckRaiseState>()
+            .permit()
+            .is_none(),
+        "confirmed focus consumes the Deck grant"
     );
+    for (entity, with_strip) in [
+        (entities[0], true),
+        (entities[1], true),
+        (entities[2], false),
+    ] {
+        harness
+            .world()
+            .trigger(crate::ecs::RaiseWindow { entity, with_strip });
+        assert!(harness.mock_state.take_raise_requests().is_empty());
+    }
+}
+
+#[test]
+fn dispatched_deck_previous_focuses_only_the_new_representative() {
+    let (mut harness, strip_entity, _entities, column, items) = deck_fixture();
+    harness.mock_state.focus_window(2);
+    harness.pump_frames(3);
+    harness.mock_state.take_focus_requests();
+    harness.mock_state.take_raise_requests();
+    let focus_writes = harness.mock_state.focus_write_attempts();
+
+    dispatch(
+        &mut harness,
+        [deck_step(
+            crate::commands::FocusStep::Previous,
+            spool_shared_types::commands::DeckCommandTarget::Focused,
+        )],
+    );
+    harness.pump_frames(3);
+
     assert_eq!(
         harness
             .world()
-            .get::<crate::ecs::layout::LayoutStrip>(strip_entity)
-            .unwrap()
-            .columns()
-            .cloned()
-            .collect::<Vec<_>>(),
-        membership_before
+            .resource::<crate::ecs::deck_runtime::DeckSelectionState>()
+            .get(strip_entity, column),
+        Some(items[1])
     );
+    assert_eq!(harness.mock_state.take_focus_requests(), vec![1]);
+    assert_eq!(harness.mock_state.focus_write_attempts() - focus_writes, 1);
+    assert!(harness.mock_state.take_raise_requests().is_empty());
+}
+
+#[test]
+fn dispatched_deck_new_selection_invalidates_the_old_grant() {
+    let (mut harness, _strip_entity, entities, _column, _items) = deck_fixture();
+    let focus_writes = harness.mock_state.focus_write_attempts();
+    dispatch(
+        &mut harness,
+        [
+            deck_step(
+                crate::commands::FocusStep::Next,
+                spool_shared_types::commands::DeckCommandTarget::Focused,
+            ),
+            deck_step(
+                crate::commands::FocusStep::Next,
+                spool_shared_types::commands::DeckCommandTarget::Focused,
+            ),
+        ],
+    );
+    harness.pump_frames(3);
+
+    assert_eq!(
+        harness.mock_state.take_focus_requests(),
+        vec![2],
+        "only the latest selection may submit a focus request"
+    );
+    assert_eq!(harness.mock_state.focus_write_attempts() - focus_writes, 1);
+    assert!(harness.mock_state.take_raise_requests().is_empty());
+    assert!(
+        harness
+            .world()
+            .resource::<crate::ecs::deck_runtime::DeckRaiseState>()
+            .permit()
+            .is_none()
+    );
+    for entity in [entities[0], entities[1]] {
+        harness.world().trigger(crate::ecs::RaiseWindow {
+            entity,
+            with_strip: false,
+        });
+        assert!(harness.mock_state.take_raise_requests().is_empty());
+    }
+}
+
+#[test]
+fn deck_grant_stales_on_selection_or_ownership_change() {
+    let (mut harness, strip_entity, entities, column, items) = deck_fixture();
+    dispatch(
+        &mut harness,
+        [deck_step(
+            crate::commands::FocusStep::Next,
+            spool_shared_types::commands::DeckCommandTarget::Focused,
+        )],
+    );
+    harness.world().run_schedule(Update);
+    assert!(
+        harness
+            .world()
+            .resource::<crate::ecs::deck_runtime::DeckRaiseState>()
+            .permit()
+            .is_some(),
+        "requested focus leaves the grant active until confirmation"
+    );
+
+    harness
+        .world()
+        .resource_mut::<crate::ecs::deck_runtime::DeckSelectionState>()
+        .set(strip_entity, column, items[2]);
+    harness.world().trigger(crate::ecs::RaiseWindow {
+        entity: entities[1],
+        with_strip: false,
+    });
+    assert!(
+        harness.mock_state.take_raise_requests().is_empty(),
+        "an old selection revision cannot authorize a raise"
+    );
+
+    harness
+        .world()
+        .entity_mut(entities[1])
+        .insert(crate::ecs::Floating);
+    harness.world().run_schedule(Update);
+    assert!(
+        harness
+            .world()
+            .resource::<crate::ecs::deck_runtime::DeckRaiseState>()
+            .permit()
+            .is_none(),
+        "losing Deck ownership revokes the grant"
+    );
+}
+
+#[test]
+fn dispatched_deck_pointer_target_focuses_the_new_representative() {
+    let (mut harness, strip_entity, entities, column, items) = deck_fixture();
+    let frame = harness
+        .world()
+        .get::<crate::ecs::DesiredWindowFrame>(entities[0])
+        .expect("Deck member has a target frame")
+        .0;
+    harness.mock_state.set_cursor_position(IVec2::new(
+        i32::midpoint(frame.min.x, frame.max.x),
+        i32::midpoint(frame.min.y, frame.max.y),
+    ));
+    harness
+        .world()
+        .entity_mut(strip_entity)
+        .insert(crate::ecs::StripOffset(crate::manager::Origin::new(0, 0)));
+    harness.mock_state.take_focus_requests();
+    harness.mock_state.take_raise_requests();
+
+    dispatch(
+        &mut harness,
+        [deck_step(
+            crate::commands::FocusStep::Next,
+            spool_shared_types::commands::DeckCommandTarget::Pointer,
+        )],
+    );
+    harness.pump_frames(3);
+
+    assert_eq!(
+        harness
+            .world()
+            .resource::<crate::ecs::deck_runtime::DeckSelectionState>()
+            .get(strip_entity, column),
+        Some(items[1])
+    );
+    assert_eq!(harness.mock_state.take_focus_requests(), vec![1]);
+    assert!(harness.mock_state.take_raise_requests().is_empty());
+}
+
+#[test]
+fn dispatched_deck_clamp_does_not_focus_or_raise() {
+    let (mut harness, _strip_entity, _entities, _column, _items) = deck_fixture();
+    for _ in 0..2 {
+        dispatch(
+            &mut harness,
+            [deck_step(
+                crate::commands::FocusStep::Next,
+                spool_shared_types::commands::DeckCommandTarget::Focused,
+            )],
+        );
+        harness.pump_frames(2);
+    }
+    harness.mock_state.take_focus_requests();
+    harness.mock_state.take_raise_requests();
+    let focus_writes = harness.mock_state.focus_write_attempts();
+
+    dispatch(
+        &mut harness,
+        [deck_step(
+            crate::commands::FocusStep::Next,
+            spool_shared_types::commands::DeckCommandTarget::Focused,
+        )],
+    );
+    harness.pump_frames(3);
+
+    assert!(harness.mock_state.take_focus_requests().is_empty());
+    assert!(harness.mock_state.take_raise_requests().is_empty());
+    assert_eq!(harness.mock_state.focus_write_attempts(), focus_writes);
+}
+
+#[test]
+fn dispatched_deck_tab_target_focuses_only_its_native_representative() {
+    let (mut harness, strip_entity, entities, column, _) = deck_fixture();
+    {
+        let mut strip = harness
+            .world()
+            .get_mut::<crate::ecs::layout::LayoutStrip>(strip_entity)
+            .unwrap();
+        strip
+            .convert_to_tabs(entities[1], entities[2])
+            .expect("fixture tab group");
+    }
+    harness.mock_state.focus_window(0);
+    harness.pump_frames(10);
+    let (target_item, representative) = {
+        let strip = harness
+            .world()
+            .get::<crate::ecs::layout::LayoutStrip>(strip_entity)
+            .unwrap();
+        let item = strip.column_height_items(0).unwrap()[1].clone();
+        (item.id, item.members[0])
+    };
+    let representative_id = harness
+        .world()
+        .get::<crate::manager::Window>(representative)
+        .expect("representative window")
+        .id();
+    let owned = harness
+        .world()
+        .query_filtered::<Entity, With<crate::ecs::deck_runtime::DeckOwned>>()
+        .iter(harness.world())
+        .collect::<Vec<_>>();
+    assert_eq!(owned.len(), 3, "all native tabs remain Deck-owned");
+    harness.mock_state.take_focus_requests();
+    harness.mock_state.take_raise_requests();
+
+    dispatch(
+        &mut harness,
+        [deck_step(
+            crate::commands::FocusStep::Next,
+            spool_shared_types::commands::DeckCommandTarget::Focused,
+        )],
+    );
+    harness.pump_frames(3);
+
+    assert_eq!(
+        harness
+            .world()
+            .resource::<crate::ecs::deck_runtime::DeckSelectionState>()
+            .get(strip_entity, column),
+        Some(target_item)
+    );
+    assert_eq!(
+        harness.mock_state.take_focus_requests(),
+        vec![representative_id],
+        "only the native tab representative is focused"
+    );
+    assert!(harness.mock_state.take_raise_requests().is_empty());
+}
+
+#[test]
+fn ordinary_focus_on_a_deck_item_never_borrows_a_deck_grant() {
+    let (mut harness, _strip_entity, _entities, _column, _items) = deck_fixture();
+    harness.mock_state.take_focus_requests();
+    harness.mock_state.take_raise_requests();
+
+    dispatch(&mut harness, [Action::FocusWindow { window_id: 1 }]);
+    harness.pump_frames(3);
+
+    assert_eq!(
+        harness.mock_state.take_focus_requests(),
+        vec![1],
+        "ordinary focus may still move focus to the Deck item"
+    );
+    assert!(
+        harness.mock_state.take_raise_requests().is_empty(),
+        "ordinary focus cannot raise a Deck-owned item without a permit"
+    );
+}
+
+#[test]
+fn dispatched_deck_mode_exit_clears_ownership_and_grants() {
+    let (mut harness, _strip_entity, entities, _column, _items) = deck_fixture();
+    for mode in [
+        crate::ecs::deck_runtime::DeckRuntimeMode::Diagnostic,
+        crate::ecs::deck_runtime::DeckRuntimeMode::Off,
+    ] {
+        *harness
+            .world()
+            .resource_mut::<crate::ecs::deck_runtime::DeckRuntimeMode>() = mode;
+        harness.pump_frames(3);
+        let owned = harness
+            .world()
+            .query_filtered::<Entity, With<crate::ecs::deck_runtime::DeckOwned>>()
+            .iter(harness.world())
+            .collect::<Vec<_>>();
+        assert!(owned.is_empty(), "{mode:?} must remove DeckOwned");
+        let revision = harness
+            .world()
+            .resource::<crate::ecs::deck_runtime::DeckSelectionState>()
+            .revision();
+        let focus_writes = harness.mock_state.focus_write_attempts();
+        dispatch(
+            &mut harness,
+            [deck_step(
+                crate::commands::FocusStep::Next,
+                spool_shared_types::commands::DeckCommandTarget::Focused,
+            )],
+        );
+        harness.pump_frames(3);
+        assert_eq!(
+            harness
+                .world()
+                .resource::<crate::ecs::deck_runtime::DeckSelectionState>()
+                .revision(),
+            revision
+        );
+        assert!(harness.mock_state.take_focus_requests().is_empty());
+        assert_eq!(harness.mock_state.focus_write_attempts(), focus_writes);
+        harness.world().trigger(crate::ecs::RaiseWindow {
+            entity: entities[0],
+            with_strip: false,
+        });
+        harness.mock_state.take_raise_requests();
+    }
 }

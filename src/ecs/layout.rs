@@ -3007,7 +3007,7 @@ fn apply_frame_changes(
     clippy::too_many_arguments,
     reason = "the render inputs are independent by design; grouping them would hide the seam"
 )]
-fn position_layout_windows(
+pub(crate) fn position_layout_windows(
     repositioned: RepositionedWindows,
     workspaces: StableWorkspacePlacements,
     displays: DisplayViewports,

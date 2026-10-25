@@ -17,6 +17,7 @@ use tracing::{Level, debug, instrument, trace, warn};
 
 use super::FocusedMarker;
 use crate::config::Config;
+use crate::ecs::deck_runtime::{DeckOwned, DeckRaiseState, DeckSelectionState};
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::{ActiveDisplay, GlobalState, LayoutParticipants, WindowCtx, Windows};
 use crate::ecs::workspace::PendingSpaceDestruction;
@@ -636,12 +637,16 @@ impl Plugin for FocusEventsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FocusCoordinator>();
         app.init_resource::<stacking::TiledStackingState>();
+        app.init_resource::<DeckRaiseState>();
+        app.init_resource::<DeckSelectionState>();
+        app.init_resource::<crate::ecs::deck_runtime::DeckPresentationState>();
         app.add_systems(
             PostUpdate,
             (
                 reconcile_activation,
                 activation::verify_activation,
                 project_confirmed_focus,
+                crate::ecs::deck_runtime::maintain_deck_raise_permit.after(project_confirmed_focus),
                 enforce_focus_singleton,
                 autocenter_window_on_focus.after(super::systems::animate_resize_entities),
                 mouse_follows_focus.after(super::systems::animate_resize_entities),
@@ -899,6 +904,9 @@ struct FocusAdmission<'w, 's> {
 fn focus_window_trigger(
     trigger: On<FocusWindow>,
     admission: FocusAdmission,
+    deck_owned: Query<&DeckOwned>,
+    deck_raise: Res<DeckRaiseState>,
+    deck_selection: Res<DeckSelectionState>,
     mut focus: ResMut<FocusCoordinator>,
     mut commands: Commands,
 ) {
@@ -923,6 +931,18 @@ fn focus_window_trigger(
     let Ok(app) = apps.get(parent) else {
         return;
     };
+    // A Deck window may only raise through the exact grant installed by a
+    // successful DeckStep. Ordinary pointer/focus requests may still focus it,
+    // but must not turn into an unfiltered native raise.
+    let raise = raise
+        && deck_owned.get(entity).map_or(true, |owned| {
+            deck_raise.allows(
+                entity,
+                *owned,
+                window.incarnation(),
+                deck_selection.revision(),
+            )
+        });
     let containing_strip = workspaces.iter().find(|(_, strip)| strip.contains(entity));
     let workspace = native_space
         .or_else(|| containing_strip.map(|(_, strip)| strip.id()))

@@ -3,8 +3,82 @@ use crate::ecs::layout::LayoutStrip;
 use crate::ecs::{Floating, MissionControlActive, RaiseWindow};
 use crate::events::Event;
 use crate::platform::WorkspaceId;
+use bevy::prelude::Entity;
 
 const OTHER_SPACE: WorkspaceId = super::TEST_WORKSPACE_ID + 1;
+
+fn deck_stacking_fixture() -> (TestHarness, Vec<Entity>) {
+    let mut harness = TestHarness::new();
+    for id in 0..3 {
+        harness = harness.with_window(id, |window| {
+            window.native_size_range = Some(crate::manager::WindowSizeRangeObservation::Bounded(
+                crate::manager::WindowSizeRange {
+                    min: crate::manager::Size::new(100, 300),
+                    max: crate::manager::Size::new(400, 1000),
+                },
+            ));
+        });
+    }
+    harness = harness.with_focused_window(0);
+    harness.pump_frames(20);
+    let entities = (0..3)
+        .map(|id| find_window_entity(id, harness.world()))
+        .collect::<Vec<_>>();
+    let strip_entity = {
+        let world = harness.world();
+        let (entity, mut strip) = world
+            .query::<(Entity, &mut LayoutStrip)>()
+            .iter_mut(world)
+            .find(|(_, strip)| strip.contains(entities[0]))
+            .expect("window 0 belongs to a strip");
+        strip.stack(entities[1]).unwrap();
+        strip.stack(entities[2]).unwrap();
+        entity
+    };
+    *harness
+        .world()
+        .resource_mut::<crate::ecs::deck_runtime::DeckRuntimeMode>() =
+        crate::ecs::deck_runtime::DeckRuntimeMode::Enabled;
+    harness.mock_state.focus_window(0);
+    harness.pump_frames(20);
+    assert!(
+        harness
+            .world()
+            .get::<crate::ecs::deck_runtime::DeckOwned>(entities[0])
+            .is_some()
+    );
+    let _ = strip_entity;
+    harness.mock_state.take_focus_requests();
+    harness.mock_state.take_raise_requests();
+    (harness, entities)
+}
+
+#[test]
+fn automatic_deck_stacking_never_raises_owned_items_without_a_grant() {
+    let (mut harness, _entities) = deck_stacking_fixture();
+    harness.mock_state.focus_window(1);
+    harness.pump_frames(20);
+    assert!(
+        harness.mock_state.take_raise_requests().is_empty(),
+        "ordinary confirmed focus must not raise Deck-owned windows"
+    );
+}
+
+#[test]
+fn direct_deck_raise_requires_the_exact_deck_grant() {
+    let (mut harness, entities) = deck_stacking_fixture();
+    for (entity, with_strip) in [
+        (entities[0], true),
+        (entities[1], true),
+        (entities[2], false),
+    ] {
+        harness.world().trigger(RaiseWindow { entity, with_strip });
+        assert!(
+            harness.mock_state.take_raise_requests().is_empty(),
+            "ordinary direct raise must exclude every Deck-owned item"
+        );
+    }
+}
 
 #[test]
 fn native_correct_edge_overlap_does_not_raise_background_finder() {

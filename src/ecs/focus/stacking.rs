@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use tracing::debug;
 
 use super::{FocusCoordinator, ObservedFocus};
+use crate::ecs::deck_runtime::{DeckOwned, DeckRaiseState, DeckSelectionState};
 use crate::ecs::exit_restore::ExitInProgress;
 use crate::ecs::layout::{Column, LayoutStrip, StackItem, tab_representative};
 use crate::ecs::params::{ActiveDisplay, Windows};
@@ -47,6 +48,9 @@ pub(super) struct TiledStacking<'w, 's> {
     fullscreen: Query<'w, 's, (), With<NativeFullscreen>>,
     scrolling: Query<'w, 's, &'static Scrolling>,
     pending_geometry: Query<'w, 's, (), PendingGeometry>,
+    deck_owned: Query<'w, 's, &'static DeckOwned>,
+    deck_raise: Res<'w, DeckRaiseState>,
+    deck_selection: Res<'w, DeckSelectionState>,
 }
 
 impl TiledStacking<'_, '_> {
@@ -63,6 +67,21 @@ impl TiledStacking<'_, '_> {
                 .is_ok_and(|scroll| scroll.is_user_swiping)
     }
 
+    fn deck_raise_allowed(&self, entity: Entity) -> bool {
+        let Ok(owned) = self.deck_owned.get(entity) else {
+            return true;
+        };
+        let Some(window) = self.windows.get(entity) else {
+            return false;
+        };
+        self.deck_raise.allows(
+            entity,
+            *owned,
+            window.incarnation(),
+            self.deck_selection.revision(),
+        )
+    }
+
     fn plan(&self, focus: Entity) -> Option<StackingPlan> {
         if self.paused() {
             return None;
@@ -77,12 +96,16 @@ impl TiledStacking<'_, '_> {
                         .windows
                         .get_tracked(entity)
                         .is_some_and(|(_, _, state)| state.is_tiled() && state.is_visible())
+                    && self.deck_raise_allowed(entity)
             })?,
         })
     }
 
     pub(super) fn raise_one(&self, entity: Entity) {
         if self.initializing.is_some() || self.exiting.is_some() || self.mission_control.0 {
+            return;
+        }
+        if !self.deck_raise_allowed(entity) {
             return;
         }
         if let Some((window, _, state)) = self.windows.get_tracked(entity)
