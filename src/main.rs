@@ -15,6 +15,7 @@ use tracing::{error, warn};
 use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
 mod accessibility_prompt;
+mod axis_fit;
 mod bar;
 mod cli;
 mod client;
