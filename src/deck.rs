@@ -10,6 +10,8 @@
     reason = "the pure Deck geometry slice is tested before runtime integration"
 )]
 
+use std::collections::HashSet;
+
 use crate::axis_fit::project_axis;
 use crate::axis_fit::{AxisClassification, AxisFit, AxisProjectionOutcome, MergedAxisEvidence};
 use crate::presentation::{
@@ -53,7 +55,7 @@ pub struct ColumnGeometryInput {
     pub column_width_evidence: MergedAxisEvidence,
     /// Stack items in their stable presentation order.
     pub items: Vec<DeckItemInput>,
-    /// Explicit local active item. An unmatched ID yields an empty active state.
+    /// Explicit local active item. When present, it must identify one input item.
     pub active_item: Option<StackItemId>,
 }
 
@@ -126,6 +128,17 @@ pub struct ColumnGeometry {
     pub projection_chain: Vec<DeckProjectionStep>,
 }
 
+/// A structural input error that makes column geometry undefined.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GeometryInputError {
+    /// The column contains no stack items.
+    EmptyItems,
+    /// The named stack item identity appears more than once.
+    DuplicateItem(StackItemId),
+    /// The explicitly active item is absent from the input items.
+    MissingActiveItem(StackItemId),
+}
+
 /// The result of pure column geometry derivation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ColumnGeometryOutcome {
@@ -135,14 +148,18 @@ pub enum ColumnGeometryOutcome {
     Pending(PendingCause),
     /// A known constraint or numeric representation prevents geometry.
     Blocked(BlockedCause),
+    /// The input topology cannot define a column presentation.
+    InvalidInput(GeometryInputError),
 }
 
 /// Derives Stack or Deck geometry from trusted numeric inputs.
 ///
 /// Missing evidence returns [`PendingCause::NativeEvidenceUnknown`]. Inverted
 /// constraints return [`BlockedCause::ConstraintConflict`], while invalid
-/// inputs, failed checked arithmetic, or non-representable frames return
-/// [`BlockedCause::Unrepresentable`]. The function has no side effects.
+/// numeric geometry, failed checked arithmetic, or non-representable frames
+/// return [`BlockedCause::Unrepresentable`]. Empty items, duplicate item
+/// identities, and a missing active item return
+/// [`ColumnGeometryOutcome::InvalidInput`]. The function has no side effects.
 #[must_use]
 pub fn derive_column_geometry(input: &ColumnGeometryInput) -> ColumnGeometryOutcome {
     if let Err(failure) = validate_inputs(input) {
@@ -341,6 +358,29 @@ fn build_projection_chain(
 }
 
 fn validate_inputs(input: &ColumnGeometryInput) -> Result<(), ColumnGeometryOutcome> {
+    if input.items.is_empty() {
+        return Err(ColumnGeometryOutcome::InvalidInput(
+            GeometryInputError::EmptyItems,
+        ));
+    }
+
+    let mut seen_items = HashSet::with_capacity(input.items.len());
+    for item in &input.items {
+        if !seen_items.insert(item.id) {
+            return Err(ColumnGeometryOutcome::InvalidInput(
+                GeometryInputError::DuplicateItem(item.id),
+            ));
+        }
+    }
+
+    if let Some(active_item) = input.active_item
+        && !seen_items.contains(&active_item)
+    {
+        return Err(ColumnGeometryOutcome::InvalidInput(
+            GeometryInputError::MissingActiveItem(active_item),
+        ));
+    }
+
     let invalid_viewport = input.viewport.origin.y < 0
         || input.viewport.slot_width <= 0
         || input.viewport.height <= 0
@@ -495,6 +535,215 @@ mod tests {
             ActiveCompleteness::Complete => OversizedAxes::default(),
             ActiveCompleteness::Incomplete { axes } => axes,
         }
+    }
+
+    #[test]
+    fn empty_items_are_invalid_input() {
+        assert_eq!(
+            derive_column_geometry(&input(Vec::new(), None)),
+            ColumnGeometryOutcome::InvalidInput(GeometryInputError::EmptyItems)
+        );
+    }
+
+    #[test]
+    fn duplicate_stack_item_ids_are_invalid_input() {
+        let duplicate_items = input(
+            vec![
+                item(ITEM_A, 100, known(1, 10_000)),
+                item(ITEM_A, 200, known(1, 10_000)),
+            ],
+            Some(ITEM_A),
+        );
+
+        assert_eq!(
+            derive_column_geometry(&duplicate_items),
+            ColumnGeometryOutcome::InvalidInput(GeometryInputError::DuplicateItem(ITEM_A))
+        );
+    }
+
+    #[test]
+    fn active_item_missing_from_items_is_invalid_input() {
+        let missing_active = input(
+            vec![
+                item(ITEM_A, 100, known(1, 10_000)),
+                item(ITEM_B, 100, known(1, 10_000)),
+            ],
+            Some(ITEM_C),
+        );
+
+        assert_eq!(
+            derive_column_geometry(&missing_active),
+            ColumnGeometryOutcome::InvalidInput(GeometryInputError::MissingActiveItem(ITEM_C))
+        );
+    }
+
+    #[test]
+    fn no_active_selection_remains_valid_with_items() {
+        let geometry = derived(&input(vec![item(ITEM_A, 100, known(1, 10_000))], None));
+
+        assert_eq!(geometry.items.len(), 1);
+        assert_eq!(geometry.active, ActivePresentation::empty());
+    }
+
+    #[test]
+    fn column_width_max_below_slot_caps_effective_width_and_summary() {
+        let mut geometry_input = input(vec![item(ITEM_A, 100, known(1, 10_000))], Some(ITEM_A));
+        geometry_input.viewport.slot_width = 600;
+        geometry_input.viewport.strip_width = 500;
+        geometry_input.column_width_evidence = known(1, 450);
+
+        let geometry = derived(&geometry_input);
+        let column_width = geometry
+            .projection_chain
+            .iter()
+            .find(|step| step.stage == ProjectionStage::ColumnWidth)
+            .expect("derived geometry must retain its column-width projection");
+        let horizontal = geometry
+            .projection_chain
+            .iter()
+            .find(|step| step.stage == ProjectionStage::FrameWidth && step.item == Some(ITEM_A))
+            .expect("derived geometry must retain the item's frame-width projection");
+
+        assert_eq!(geometry.effective_column_width, 450);
+        assert_eq!(geometry.items[0].frame.width, 450);
+        assert_eq!(
+            column_width.fit,
+            AxisFitStep {
+                available: 600,
+                requested: 600,
+                effective: Some(450),
+                fit: AxisFit::Slack,
+            }
+        );
+        assert_eq!(
+            horizontal.fit,
+            AxisFitStep {
+                available: 450,
+                requested: 450,
+                effective: Some(450),
+                fit: AxisFit::Fill,
+            }
+        );
+        assert!(!geometry.summary.has_oversized_horizontal);
+        assert_eq!(geometry.active.completeness, ActiveCompleteness::Complete);
+    }
+
+    #[test]
+    fn projection_chain_matches_every_item_projection_and_frame() {
+        let mut geometry_input = input(
+            vec![
+                item(ITEM_A, 250, known(50, 200)),
+                item(ITEM_B, 300, MergedAxisEvidence::KnownUnbounded),
+            ],
+            Some(ITEM_B),
+        );
+        geometry_input.column_width_evidence = MergedAxisEvidence::KnownUnbounded;
+        geometry_input.items[0].horizontal_evidence = known(50, 350);
+        geometry_input.items[1].horizontal_evidence = MergedAxisEvidence::KnownUnbounded;
+
+        let geometry = derived(&geometry_input);
+        assert_eq!(geometry.mode, ColumnPresentationMode::Stack);
+        assert_eq!(
+            geometry.projection_chain.len(),
+            1 + 3 * geometry.items.len()
+        );
+
+        let column_width_steps: Vec<_> = geometry
+            .projection_chain
+            .iter()
+            .filter(|step| step.stage == ProjectionStage::ColumnWidth)
+            .collect();
+        assert_eq!(column_width_steps.len(), 1);
+        let column_width = column_width_steps
+            .first()
+            .expect("one column-width step was asserted");
+        assert_eq!(column_width.item, None);
+        assert_eq!(
+            column_width.fit.effective,
+            Some(geometry.effective_column_width)
+        );
+        assert_eq!(
+            column_width.fit,
+            AxisFitStep {
+                available: geometry_input.viewport.slot_width,
+                requested: geometry_input.viewport.slot_width,
+                effective: Some(geometry.effective_column_width),
+                fit: AxisFit::Fill,
+            }
+        );
+
+        for item in &geometry.items {
+            let item_steps: Vec<_> = geometry
+                .projection_chain
+                .iter()
+                .filter(|step| step.item == Some(item.id))
+                .collect();
+            assert_eq!(item_steps.len(), 3, "item {item:?} must have three stages");
+
+            let stack_height_steps: Vec<_> = item_steps
+                .iter()
+                .copied()
+                .filter(|step| step.stage == ProjectionStage::StackHeight)
+                .collect();
+            assert_eq!(stack_height_steps.len(), 1);
+            let stack_height = stack_height_steps
+                .first()
+                .expect("one stack-height step per item was asserted");
+            assert_eq!(stack_height.fit, item.stack_vertical);
+
+            let frame_width_steps: Vec<_> = item_steps
+                .iter()
+                .copied()
+                .filter(|step| step.stage == ProjectionStage::FrameWidth)
+                .collect();
+            assert_eq!(frame_width_steps.len(), 1);
+            let frame_width = frame_width_steps
+                .first()
+                .expect("one frame-width step per item was asserted");
+            assert_eq!(frame_width.fit, item.horizontal);
+            assert_eq!(frame_width.fit.available, geometry.effective_column_width);
+            assert_eq!(frame_width.fit.effective, Some(item.frame.width));
+
+            let frame_height_steps: Vec<_> = item_steps
+                .iter()
+                .copied()
+                .filter(|step| step.stage == ProjectionStage::FrameHeight)
+                .collect();
+            assert_eq!(frame_height_steps.len(), 1);
+            let frame_height = frame_height_steps
+                .first()
+                .expect("one frame-height step per item was asserted");
+            assert_eq!(frame_height.fit, item.vertical);
+            assert_eq!(frame_height.fit.available, geometry_input.viewport.height);
+            assert_eq!(frame_height.fit.effective, Some(item.frame.height));
+            assert_eq!(item.frame.origin.x, geometry_input.viewport.origin.x);
+        }
+    }
+
+    #[test]
+    fn effective_column_width_overflow_is_unrepresentable_after_slot_validation() {
+        let mut geometry_input = input(vec![item(ITEM_A, 100, known(1, 10_000))], Some(ITEM_A));
+        geometry_input.viewport.origin.x = i64::MAX - 100;
+        geometry_input.viewport.slot_width = 100;
+        geometry_input.column_width_evidence = known(200, 300);
+
+        assert_eq!(
+            geometry_input
+                .viewport
+                .origin
+                .x
+                .checked_add(geometry_input.viewport.slot_width),
+            Some(i64::MAX)
+        );
+        assert_eq!(
+            geometry_input.viewport.origin.x.checked_add(200),
+            None,
+            "the expanded effective column width must overflow"
+        );
+        assert_eq!(
+            derive_column_geometry(&geometry_input),
+            ColumnGeometryOutcome::Blocked(BlockedCause::Unrepresentable)
+        );
     }
 
     #[test]
