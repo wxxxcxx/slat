@@ -1137,6 +1137,19 @@ fn prepare_deck_submission(
     true
 }
 
+/// Test-only barrier between request admission and the first native write.
+///
+/// Production does not insert this resource. Queue-focused regressions use it
+/// to mutate the permit's prerequisites while the real activation request is
+/// waiting, then resume the same submission path instead of fabricating an
+/// event or writing native state directly.
+#[cfg(test)]
+#[derive(Debug, Default, Resource)]
+pub(crate) struct FocusSubmissionGate {
+    pub(crate) hold: bool,
+    pub(crate) held: bool,
+}
+
 /// Failed focus activations, per window.
 ///
 /// An activation that fails to submit keeps its readback, and the coordinator
@@ -1189,6 +1202,7 @@ pub(crate) fn reconcile_activation(
     lifecycle: Option<Res<crate::lifecycle::Lifecycle>>,
     mut activation_failures: ResMut<ActivationSubmissionFailures>,
     time: Res<Time>,
+    #[cfg(test)] mut submission_gate: Option<ResMut<FocusSubmissionGate>>,
 ) {
     let Some(request) = focus.requested.filter(|request| request.pending()) else {
         return;
@@ -1211,6 +1225,13 @@ pub(crate) fn reconcile_activation(
         return;
     }
     if request.submitted.is_some() {
+        return;
+    }
+    #[cfg(test)]
+    if let Some(gate) = submission_gate.as_deref_mut()
+        && gate.hold
+    {
+        gate.held = true;
         return;
     }
     // One visibility vocabulary across qualification and restoration:
