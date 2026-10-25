@@ -32,6 +32,7 @@ use crate::deck_input::{
     DeckParticipant, DeckSelectionInput, DeckSelectionOutcome, SelectionBoundary, StepDirection,
     plan_deck_selection,
 };
+use crate::ecs::focus::{FocusRequestKind, FocusWindow};
 use crate::ecs::layout::{
     Column, ColumnId, LayoutStrip, StackItemId, StackItemState, WidthIntent, WidthProjectionBlocked,
 };
@@ -41,8 +42,8 @@ use crate::ecs::reconcile::WindowUnavailable;
 use crate::ecs::tiled_visibility::ParkedTile;
 use crate::ecs::{
     ActiveDisplayMarker, ActiveWorkspaceMarker, DockPosition, Floating, Initializing,
-    MissionControlActive, NativeFullscreen, NativeWindowSizeRange, RetilePending, SpawnCommandsExt,
-    StripOffset, TilingIneligibleDiagnostic, TilingIneligibleFloat, WindowVisibility,
+    MissionControlActive, NativeFullscreen, NativeWindowSizeRange, RetilePending, StripOffset,
+    TilingIneligibleDiagnostic, TilingIneligibleFloat, WindowVisibility,
 };
 use crate::manager::{Display, Window, WindowManager, WindowPadding, origin_from};
 use crate::platform::WindowIncarnation;
@@ -78,6 +79,8 @@ pub(crate) struct DeckOwned {
 #[derive(Resource, Debug, Default)]
 pub(crate) struct DeckPresentationState {
     generation: u64,
+    selection_revision: u64,
+    effects_allowed: bool,
 }
 
 impl DeckPresentationState {
@@ -88,6 +91,19 @@ impl DeckPresentationState {
     fn bump(&mut self) -> u64 {
         self.generation = self.generation.wrapping_add(1).max(1);
         self.generation
+    }
+
+    #[cfg(test)]
+    pub(crate) fn invalidate_for_test(&mut self) -> u64 {
+        self.bump()
+    }
+
+    fn observe_inputs(&mut self, selection_revision: u64, effects_allowed: bool) -> bool {
+        let changed = self.selection_revision != selection_revision
+            || self.effects_allowed != effects_allowed;
+        self.selection_revision = selection_revision;
+        self.effects_allowed = effects_allowed;
+        changed
     }
 }
 
@@ -106,6 +122,19 @@ pub(crate) struct DeckRaisePermit {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeckRaisePhase {
+    Issued,
+    Registered,
+    Submitted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DeckRaiseRecord {
+    permit: DeckRaisePermit,
+    phase: DeckRaisePhase,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DeckFocusRequest {
     pub(crate) target: Entity,
     pub(crate) owned: DeckOwned,
@@ -115,14 +144,14 @@ pub(crate) struct DeckFocusRequest {
 
 #[derive(Resource, Debug, Default)]
 pub(crate) struct DeckRaiseState {
-    permit: Option<DeckRaisePermit>,
+    permit: Option<DeckRaiseRecord>,
     pending: Option<DeckFocusRequest>,
     generation: u64,
 }
 
 impl DeckRaiseState {
     pub(crate) fn permit(&self) -> Option<DeckRaisePermit> {
-        self.permit
+        self.permit.map(|record| record.permit)
     }
 
     pub(crate) fn clear(&mut self) {
@@ -139,31 +168,49 @@ impl DeckRaiseState {
         self.pending.take()
     }
 
-    fn issue(&mut self, request: DeckFocusRequest) {
+    fn issue(&mut self, request: DeckFocusRequest) -> DeckRaisePermit {
         self.generation = self.generation.wrapping_add(1).max(1);
-        self.permit = Some(DeckRaisePermit {
+        let permit = DeckRaisePermit {
             target: request.target,
             owned: request.owned,
             incarnation: request.incarnation,
             selection_revision: request.selection_revision,
             generation: self.generation,
+        };
+        self.permit = Some(DeckRaiseRecord {
+            permit,
+            phase: DeckRaisePhase::Issued,
         });
         self.pending = None;
+        permit
     }
 
-    pub(crate) fn allows(
-        &self,
-        target: Entity,
-        owned: DeckOwned,
-        incarnation: WindowIncarnation,
-        selection_revision: u64,
-    ) -> bool {
-        self.permit.is_some_and(|permit| {
-            permit.target == target
-                && permit.owned == owned
-                && permit.incarnation == incarnation
-                && permit.selection_revision == selection_revision
+    pub(crate) fn register(&mut self, permit: DeckRaisePermit) -> bool {
+        let Some(record) = &mut self.permit else {
+            return false;
+        };
+        if record.permit != permit || record.phase != DeckRaisePhase::Issued {
+            return false;
+        }
+        record.phase = DeckRaisePhase::Registered;
+        true
+    }
+
+    pub(crate) fn can_submit(&self, permit: DeckRaisePermit) -> bool {
+        self.permit.is_some_and(|record| {
+            record.permit == permit && record.phase == DeckRaisePhase::Registered
         })
+    }
+
+    pub(crate) fn consume_for_submission(&mut self, permit: DeckRaisePermit) -> bool {
+        let Some(record) = &mut self.permit else {
+            return false;
+        };
+        if record.permit != permit || record.phase != DeckRaisePhase::Registered {
+            return false;
+        }
+        record.phase = DeckRaisePhase::Submitted;
+        true
     }
 }
 
@@ -541,6 +588,7 @@ pub(crate) fn maintain_deck_owned(
     initializing: Option<Res<Initializing>>,
     owned_windows: Query<(Entity, Option<&DeckOwned>), With<Window>>,
     mut presentation: ResMut<DeckPresentationState>,
+    selection: Res<DeckSelectionState>,
     mut raise: ResMut<DeckRaiseState>,
     mut commands: Commands,
 ) {
@@ -586,14 +634,22 @@ pub(crate) fn maintain_deck_owned(
     }) || desired
         .keys()
         .any(|entity| owned_windows.get(*entity).is_err());
-    let generation = if ownership_changed {
+    let presentation_inputs_changed =
+        presentation.observe_inputs(selection.revision(), effects_allowed);
+    let generation = if ownership_changed || presentation_inputs_changed {
         presentation.bump()
     } else {
         presentation.generation()
     };
     for (entity, current) in &owned_windows {
         let next = desired.get(&entity).copied();
-        if current.map(|owned| (owned.strip, owned.column, owned.item)) == next {
+        if current.is_none() && next.is_none() {
+            continue;
+        }
+        if current.is_some_and(|owned| {
+            Some((owned.strip, owned.column, owned.item)) == next
+                && owned.presentation_generation == generation
+        }) {
             continue;
         }
         let Ok(mut entity_commands) = commands.get_entity(entity) else {
@@ -619,6 +675,7 @@ pub(crate) fn maintain_deck_owned(
             desired.get(&permit.target)
                 != Some(&(permit.owned.strip, permit.owned.column, permit.owned.item))
                 || permit.owned.presentation_generation != presentation.generation()
+                || permit.selection_revision != selection.revision()
         });
     if permit_invalid {
         raise.clear();
@@ -631,19 +688,31 @@ pub(crate) fn maintain_deck_owned(
 pub(crate) fn request_deck_focus(
     mode: Res<DeckRuntimeMode>,
     selection: Res<DeckSelectionState>,
+    presentation: Res<DeckPresentationState>,
     command_windows: DeckCommandWindows,
     owned_windows: Query<&DeckOwned>,
     mut raise: ResMut<DeckRaiseState>,
     mut commands: Commands,
 ) {
-    let Some(request) = raise.take_pending() else {
+    let Some(mut request) = raise.take_pending() else {
         return;
     };
+    let current_owned = owned_windows.get(request.target).ok().copied();
+    if let Some(current) = current_owned
+        && current.strip == request.owned.strip
+        && current.column == request.owned.column
+        && current.item == request.owned.item
+    {
+        // Selection advances before the ownership projection refreshes its
+        // generation. Adopt the refreshed marker only after confirming the same
+        // ownership identity, so the permit binds to the exact generation it is
+        // authorized against.
+        request.owned = current;
+    }
     let valid = *mode == DeckRuntimeMode::Enabled
         && request.selection_revision == selection.revision()
-        && owned_windows
-            .get(request.target)
-            .is_ok_and(|owned| *owned == request.owned)
+        && request.owned.presentation_generation == presentation.generation()
+        && current_owned == Some(request.owned)
         && command_windows
             .get(request.target)
             .is_ok_and(|(_, window, _, _, _, _, _, _)| window.incarnation() == request.incarnation);
@@ -651,8 +720,15 @@ pub(crate) fn request_deck_focus(
         raise.clear();
         return;
     }
-    raise.issue(request);
-    commands.focus_entity(request.target, true);
+    let permit = raise.issue(request);
+    commands.trigger(FocusWindow {
+        entity: request.target,
+        raise: true,
+        kind: FocusRequestKind::Explicit,
+        allow_native_activation: false,
+        native_space: None,
+        deck_raise: Some(permit),
+    });
 }
 
 /// Consumes a confirmed Deck grant and drops it when its request is replaced,
@@ -660,6 +736,7 @@ pub(crate) fn request_deck_focus(
 pub(crate) fn maintain_deck_raise_permit(
     focus: Res<crate::ecs::focus::FocusCoordinator>,
     selection: Res<DeckSelectionState>,
+    presentation: Res<DeckPresentationState>,
     owned_windows: Query<&DeckOwned>,
     windows: Query<&Window>,
     mut raise: ResMut<DeckRaiseState>,
@@ -668,12 +745,24 @@ pub(crate) fn maintain_deck_raise_permit(
         return;
     };
     let snapshot = focus.snapshot();
-    if snapshot.confirmed_entity() == Some(permit.target) {
+    if snapshot.confirmed_entity() == Some(permit.target)
+        || snapshot.requested_entity() != Some(permit.target)
+        || snapshot.requested_submission_failed()
+        || snapshot.requested_outcome().is_some_and(|outcome| {
+            matches!(
+                outcome,
+                crate::ecs::focus::ActivationOutcome::Exhausted
+                    | crate::ecs::focus::ActivationOutcome::Confirmed
+                    | crate::ecs::focus::ActivationOutcome::Yielded
+                    | crate::ecs::focus::ActivationOutcome::Invalidated
+            )
+        })
+    {
         raise.clear();
         return;
     }
-    let valid = snapshot.requested_entity() == Some(permit.target)
-        && selection.revision() == permit.selection_revision
+    let valid = selection.revision() == permit.selection_revision
+        && permit.owned.presentation_generation == presentation.generation()
         && owned_windows
             .get(permit.target)
             .is_ok_and(|owned| *owned == permit.owned)

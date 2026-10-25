@@ -17,7 +17,9 @@ use tracing::{Level, debug, instrument, trace, warn};
 
 use super::FocusedMarker;
 use crate::config::Config;
-use crate::ecs::deck_runtime::{DeckOwned, DeckRaiseState, DeckSelectionState};
+use crate::ecs::deck_runtime::{
+    DeckOwned, DeckPresentationState, DeckRaisePermit, DeckRaiseState, DeckSelectionState,
+};
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::{ActiveDisplay, GlobalState, LayoutParticipants, WindowCtx, Windows};
 use crate::ecs::workspace::PendingSpaceDestruction;
@@ -26,7 +28,7 @@ use crate::ecs::{
 };
 use crate::events::{Event, FocusObservation};
 use crate::manager::{Application, Display, Window, WindowManager};
-use crate::platform::{Pid, WinID, WindowIncarnation, WorkspaceId};
+use crate::platform::{Pid, ProcessSerialNumber, WinID, WindowIncarnation, WorkspaceId};
 
 pub(crate) mod activation;
 mod stacking;
@@ -96,6 +98,7 @@ pub(super) struct FocusRequest {
     pub version: u64,
     pub kind: FocusRequestKind,
     pub raise: bool,
+    pub deck_focus: Option<DeckFocusPath>,
     pub allow_native_activation: bool,
     pub execution_grant: Option<u64>,
     pub qualification_generation: Option<u64>,
@@ -114,6 +117,12 @@ pub(super) struct FocusRequest {
     pub conflict: Option<(Pid, WinID, WindowIncarnation, Duration)>,
     pub submission_failed: bool,
     pub outcome: ActivationOutcome,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DeckFocusPath {
+    OwnedWithoutPermit,
+    Raise(DeckRaisePermit),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,6 +218,20 @@ impl FocusSnapshot {
         self.requested
             .filter(|request| request.pending())
             .map(|request| request.entity)
+    }
+
+    pub(super) fn requested_outcome(self) -> Option<ActivationOutcome> {
+        self.requested.map(|request| request.outcome)
+    }
+
+    pub(crate) fn requested_submission_failed(self) -> bool {
+        self.requested
+            .is_some_and(|request| request.submission_failed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn requested_blocker(self) -> Option<&'static str> {
+        self.requested.and_then(|request| request.blocker)
     }
 
     /// The awaited request for one Space, if any.
@@ -526,6 +549,7 @@ impl FocusCoordinator {
             version: 0,
             kind: FocusRequestKind::Explicit,
             raise: true,
+            deck_focus: None,
             allow_native_activation: false,
             execution_grant: None,
             qualification_generation: None,
@@ -662,16 +686,17 @@ impl Plugin for FocusEventsPlugin {
 }
 
 #[derive(BevyEvent)]
-pub(super) struct FocusWindow {
+pub(crate) struct FocusWindow {
     pub entity: Entity,
     pub raise: bool,
     pub kind: FocusRequestKind,
     pub allow_native_activation: bool,
     pub native_space: Option<WorkspaceId>,
+    pub deck_raise: Option<DeckRaisePermit>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum FocusRequestKind {
+pub(crate) enum FocusRequestKind {
     Explicit,
     Automatic,
 }
@@ -899,14 +924,19 @@ struct FocusAdmission<'w, 's> {
     manager: Res<'w, WindowManager>,
     topology: ResMut<'w, super::topology::NativeTopology>,
     transactions: ResMut<'w, super::native_space::NativeSpaceTransactions>,
+    deck_owned: Query<'w, 's, &'static DeckOwned>,
+    deck_presentation: Res<'w, DeckPresentationState>,
+    deck_raise: ResMut<'w, DeckRaiseState>,
+    deck_selection: Res<'w, DeckSelectionState>,
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one admission path keeps Deck authorization, workspace resolution, and focus replacement visibly ordered"
+)]
 fn focus_window_trigger(
     trigger: On<FocusWindow>,
     admission: FocusAdmission,
-    deck_owned: Query<&DeckOwned>,
-    deck_raise: Res<DeckRaiseState>,
-    deck_selection: Res<DeckSelectionState>,
     mut focus: ResMut<FocusCoordinator>,
     mut commands: Commands,
 ) {
@@ -917,13 +947,18 @@ fn focus_window_trigger(
         manager,
         mut topology,
         mut transactions,
+        deck_owned,
+        deck_presentation,
+        mut deck_raise,
+        deck_selection,
     } = admission;
     let FocusWindow {
         entity,
-        raise,
+        raise: requested_raise,
         kind,
         allow_native_activation,
         native_space,
+        deck_raise: requested_deck_raise,
     } = *trigger.event();
     let Some((window, _, parent)) = windows.get_parent_any(entity) else {
         return;
@@ -931,18 +966,30 @@ fn focus_window_trigger(
     let Ok(app) = apps.get(parent) else {
         return;
     };
-    // A Deck window may only raise through the exact grant installed by a
-    // successful DeckStep. Ordinary pointer/focus requests may still focus it,
-    // but must not turn into an unfiltered native raise.
-    let raise = raise
-        && deck_owned.get(entity).map_or(true, |owned| {
-            deck_raise.allows(
-                entity,
-                *owned,
-                window.incarnation(),
-                deck_selection.revision(),
-            )
-        });
+    // A Deck window may only raise through the one-shot permit issued to the
+    // activation request. Ordinary focus may still use the safe focus-only
+    // path, but it must never fall through to `focus_with_raise`.
+    let current_owned = deck_owned.get(entity).ok().copied();
+    let deck_raise_authorized = requested_deck_raise.is_some_and(|permit| {
+        requested_raise
+            && current_owned == Some(permit.owned)
+            && permit.incarnation == window.incarnation()
+            && permit.selection_revision == deck_selection.revision()
+            && permit.owned.presentation_generation == deck_presentation.generation()
+            && deck_raise.register(permit)
+    });
+    if requested_deck_raise.is_some() && !deck_raise_authorized {
+        // A stale or replayed token must not create a replacement request. The
+        // passive activation record remains untouched.
+        return;
+    }
+    let deck_owned_request = current_owned.is_some();
+    let raise = if deck_owned_request {
+        deck_raise_authorized
+    } else {
+        requested_raise
+    };
+    let blocked_no_raise_path = deck_owned_request && !deck_raise_authorized && requested_raise;
     let containing_strip = workspaces.iter().find(|(_, strip)| strip.contains(entity));
     let workspace = native_space
         .or_else(|| containing_strip.map(|(_, strip)| strip.id()))
@@ -993,17 +1040,25 @@ fn focus_window_trigger(
         workspace,
         version: 0,
         kind,
+        deck_focus: deck_owned_request.then_some(match requested_deck_raise {
+            Some(permit) => DeckFocusPath::Raise(permit),
+            None => DeckFocusPath::OwnedWithoutPermit,
+        }),
         raise,
         allow_native_activation,
         execution_grant: native_space.map(|_| topology.generation()),
         qualification_generation: None,
-        blocker: None,
+        blocker: blocked_no_raise_path.then_some("no_raise_safe_focus_path"),
         blocked_since: None,
         submitted: None,
         probes: 0,
         conflict: None,
         submission_failed: false,
-        outcome: ActivationOutcome::Accepted,
+        outcome: if blocked_no_raise_path {
+            ActivationOutcome::Blocked
+        } else {
+            ActivationOutcome::Accepted
+        },
     });
     // The same coordinator serves immediate commands and deferred eligibility.
     commands.run_system_cached(reconcile_activation);
@@ -1017,6 +1072,69 @@ pub(crate) struct ActivationEffects<'w, 's> {
     topology: ResMut<'w, super::topology::NativeTopology>,
     mission_control: Res<'w, super::MissionControlActive>,
     transactions: Res<'w, super::native_space::NativeSpaceTransactions>,
+    deck_owned: Query<'w, 's, &'static DeckOwned>,
+    deck_selection: Res<'w, DeckSelectionState>,
+    deck_presentation: Res<'w, DeckPresentationState>,
+    deck_raise: ResMut<'w, DeckRaiseState>,
+}
+
+fn safe_focus_only_context<'a>(
+    effects: &'a ActivationEffects<'_, '_>,
+) -> Option<(&'a Window, ProcessSerialNumber)> {
+    effects
+        .windows
+        .focused()
+        .and_then(|(focused_window, focused_entity)| {
+            let (_, _, focused_parent) = effects.windows.get_parent(focused_entity)?;
+            let focused_app = effects.apps.get(focused_parent).ok()?;
+            Some((focused_window, focused_app.psn()))
+        })
+}
+
+fn prepare_deck_submission(
+    request: FocusRequest,
+    current_deck_owned: Option<DeckOwned>,
+    window_incarnation: WindowIncarnation,
+    deck: (
+        &DeckSelectionState,
+        &DeckPresentationState,
+        &mut DeckRaiseState,
+    ),
+    focus: &mut FocusCoordinator,
+    safe_focus_context: bool,
+    now: Duration,
+) -> bool {
+    let (deck_selection, deck_presentation, deck_raise) = deck;
+    if let Some(DeckFocusPath::Raise(permit)) = request.deck_focus {
+        let valid = current_deck_owned == Some(permit.owned)
+            && permit.incarnation == window_incarnation
+            && permit.selection_revision == deck_selection.revision()
+            && permit.owned.presentation_generation == deck_presentation.generation()
+            && deck_raise.can_submit(permit);
+        if !valid || !deck_raise.consume_for_submission(permit) {
+            deck_raise.clear();
+            if let Some(current) = &mut focus.requested {
+                current.execution_grant = None;
+                current.block("deck_raise_stale", now);
+            }
+            return false;
+        }
+    }
+
+    let deck_owned_target = current_deck_owned.is_some() || request.deck_focus.is_some();
+    if deck_owned_target
+        && request
+            .deck_focus
+            .is_none_or(|path| matches!(path, DeckFocusPath::OwnedWithoutPermit))
+        && (request.raise || !safe_focus_context)
+    {
+        if let Some(current) = &mut focus.requested {
+            current.execution_grant = None;
+            current.block("no_raise_safe_focus_path", now);
+        }
+        return false;
+    }
+    true
 }
 
 /// Failed focus activations, per window.
@@ -1061,6 +1179,10 @@ fn announce_activation_failure(
     );
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "qualification, native membership, Deck authorization, and submission failures form one activation state transition"
+)]
 pub(crate) fn reconcile_activation(
     mut focus: ResMut<FocusCoordinator>,
     mut effects: ActivationEffects,
@@ -1179,6 +1301,29 @@ pub(crate) fn reconcile_activation(
         }
         return;
     };
+    let current_deck_owned = effects.deck_owned.get(request.entity).ok().copied();
+    let safe_focus_context_available =
+        !request.raise && safe_focus_only_context(&effects).is_some();
+    if !prepare_deck_submission(
+        request,
+        current_deck_owned,
+        window.incarnation(),
+        (
+            &effects.deck_selection,
+            &effects.deck_presentation,
+            &mut effects.deck_raise,
+        ),
+        &mut focus,
+        safe_focus_context_available,
+        time.elapsed(),
+    ) {
+        return;
+    }
+    let focused_context = if request.raise {
+        None
+    } else {
+        safe_focus_only_context(&effects)
+    };
     // Reserve before the first native effect, including partial failures.
     if let Some(current) = &mut focus.requested {
         current.submitted = Some(time.elapsed());
@@ -1187,12 +1332,8 @@ pub(crate) fn reconcile_activation(
         current.outcome = ActivationOutcome::Unconfirmed;
     }
     let psn = app.psn();
-    let result = if !request.raise
-        && let Some((focused_window, focused_entity)) = effects.windows.focused()
-        && let Some((_, _, focused_parent)) = effects.windows.get_parent(focused_entity)
-        && let Ok(focused_app) = effects.apps.get(focused_parent)
-    {
-        window.focus_without_raise(psn, focused_window, focused_app.psn())
+    let result = if let Some((focused_window, focused_psn)) = focused_context {
+        window.focus_without_raise(psn, focused_window, focused_psn)
     } else {
         window.focus_with_raise(psn)
     };

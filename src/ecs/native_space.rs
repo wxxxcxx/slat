@@ -923,6 +923,7 @@ fn focus_window_command(
         kind: super::focus::FocusRequestKind::Explicit,
         allow_native_activation: matches!(policy, FocusSpacePolicy::AllowNativeActivation),
         native_space,
+        deck_raise: None,
     });
     Ok(())
 }
@@ -1737,6 +1738,7 @@ pub(crate) fn reconcile_native_space_transactions(ctx: NativeSpaceReconciliation
                 kind: super::focus::FocusRequestKind::Automatic,
                 allow_native_activation: false,
                 native_space: Some(pending.target_space_id),
+                deck_raise: None,
             });
             false
         } else {

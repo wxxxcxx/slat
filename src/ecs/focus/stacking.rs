@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use tracing::debug;
 
 use super::{FocusCoordinator, ObservedFocus};
-use crate::ecs::deck_runtime::{DeckOwned, DeckRaiseState, DeckSelectionState};
+use crate::ecs::deck_runtime::DeckOwned;
 use crate::ecs::exit_restore::ExitInProgress;
 use crate::ecs::layout::{Column, LayoutStrip, StackItem, tab_representative};
 use crate::ecs::params::{ActiveDisplay, Windows};
@@ -49,8 +49,6 @@ pub(super) struct TiledStacking<'w, 's> {
     scrolling: Query<'w, 's, &'static Scrolling>,
     pending_geometry: Query<'w, 's, (), PendingGeometry>,
     deck_owned: Query<'w, 's, &'static DeckOwned>,
-    deck_raise: Res<'w, DeckRaiseState>,
-    deck_selection: Res<'w, DeckSelectionState>,
 }
 
 impl TiledStacking<'_, '_> {
@@ -68,18 +66,7 @@ impl TiledStacking<'_, '_> {
     }
 
     fn deck_raise_allowed(&self, entity: Entity) -> bool {
-        let Ok(owned) = self.deck_owned.get(entity) else {
-            return true;
-        };
-        let Some(window) = self.windows.get(entity) else {
-            return false;
-        };
-        self.deck_raise.allows(
-            entity,
-            *owned,
-            window.incarnation(),
-            self.deck_selection.revision(),
-        )
+        !self.deck_owned.contains(entity)
     }
 
     fn plan(&self, focus: Entity) -> Option<StackingPlan> {

@@ -867,6 +867,7 @@ impl SpawnCommandsExt for Commands<'_, '_> {
                 kind: focus::FocusRequestKind::Explicit,
                 allow_native_activation: false,
                 native_space: None,
+                deck_raise: None,
             });
         }
     }
@@ -879,6 +880,7 @@ impl SpawnCommandsExt for Commands<'_, '_> {
                 kind: focus::FocusRequestKind::Automatic,
                 allow_native_activation: false,
                 native_space: None,
+                deck_raise: None,
             });
         }
     }
