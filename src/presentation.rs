@@ -2753,6 +2753,25 @@ mod tests {
         }
     }
 
+    fn assert_awaiting_frame(machine: &ColumnPresentation) {
+        assert!(matches!(
+            machine.transaction,
+            TransactionPhase::AwaitingFrame { .. }
+        ));
+    }
+
+    fn assert_confirmed_focus_visit_selected(
+        machine: &ColumnPresentation,
+        visit: ConfirmedFocusVisit,
+    ) {
+        assert_eq!(machine.focused_active(), Some(visit.into()));
+        assert_eq!(machine.selection.item, Some(visit.item));
+        assert_eq!(
+            machine.selection.reason,
+            SelectionReason::ConfirmedFocusVisit
+        );
+    }
+
     #[test]
     fn non_focus_column_settles_without_changing_global_focus() {
         let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
@@ -3668,6 +3687,58 @@ mod tests {
     }
 
     #[test]
+    fn invalid_focus_target_identity_is_rejected_before_state_mutation() {
+        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
+        let (_, _, effect) = settle_frames(&mut machine, ITEM, 2, false);
+        assert_eq!(effect, PresentationEffect::Settled);
+        let before = (
+            machine.generation(),
+            machine.selection,
+            machine.summary,
+            machine.active,
+            machine.settlement.clone(),
+            machine.transaction.clone(),
+            machine.candidate.clone(),
+            machine.stable_native().clone(),
+            machine.stable.clone(),
+            machine.last_frame_observations().clone(),
+            machine.focused_active(),
+        );
+
+        let mut request = presentation_request(ITEM, 2, true);
+        let mut wrong_focus_target = request.candidate.members[0];
+        wrong_focus_target.incarnation = WindowIncarnation(wrong_focus_target.incarnation.0 + 1);
+        assert_eq!(
+            wrong_focus_target.window,
+            request.candidate.members[0].window
+        );
+        request.candidate.focus_target = Some(wrong_focus_target);
+        assert_eq!(
+            machine.begin_target(request, at(1_000)),
+            Err(TransitionRejection::InvalidTarget)
+        );
+        assert_eq!(
+            (
+                machine.generation(),
+                machine.selection,
+                machine.summary,
+                machine.active,
+                machine.settlement.clone(),
+                machine.transaction.clone(),
+                machine.candidate.clone(),
+                machine.stable_native().clone(),
+                machine.stable.clone(),
+                machine.last_frame_observations().clone(),
+                machine.focused_active(),
+            ),
+            before
+        );
+        assert_eq!(machine.stable_native().frames.len(), 2);
+        assert!(machine.frame_attempts.is_empty());
+        assert!(machine.focus_attempt.is_none());
+    }
+
+    #[test]
     fn selection_active_mismatch_is_rejected_before_state_mutation() {
         let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
         let (_, _, effect) = settle_frames(&mut machine, ITEM, 1, false);
@@ -3768,6 +3839,107 @@ mod tests {
             } if awaiting_generation == generation
                 && expected_surface == writes[0].target.window
                 && expected_incarnation == writes[0].target.incarnation
+        ));
+    }
+
+    #[test]
+    fn multi_member_confirmed_focus_visit_does_not_rewrite_in_flight_focus_expectation() {
+        let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
+        let request = presentation_request(ITEM, 2, true);
+        let candidate_before = request.candidate.clone();
+        let expected_item = candidate_before
+            .active
+            .item
+            .expect("focus request has an active item");
+        let expected_focus_target = candidate_before
+            .focus_target
+            .expect("focus request has a focus target");
+        let (generation, writes) = begin_and_issue(&mut machine, request);
+        assert_eq!(writes.len(), 2);
+        acknowledge_frames(&mut machine, generation, &writes, at(250));
+
+        assert_eq!(
+            readback(
+                &mut machine,
+                generation,
+                &writes[0],
+                matching(&writes[0]),
+                at(500),
+            ),
+            PresentationEffect::None
+        );
+        assert_awaiting_frame(&machine);
+        assert!(matches!(
+            machine.settlement,
+            PresentationSettlement::Pending {
+                reason: PendingCause::FrameInFlight,
+                ..
+            }
+        ));
+
+        let transaction_before_visit = machine.transaction.clone();
+        let settlement_before_visit = machine.settlement.clone();
+        let stable_native_before_visit = machine.stable_native().clone();
+        let visit = ConfirmedFocusVisit {
+            column: COLUMN,
+            item: OTHER_ITEM,
+            confirmed_focus: WindowKey(7_777),
+        };
+        assert_eq!(
+            machine
+                .confirm_focus_visit(visit)
+                .expect("confirmed focus ingress"),
+            PresentationEffect::FocusedActive(visit.into())
+        );
+        assert_eq!(machine.candidate, Some(candidate_before.clone()));
+        assert_eq!(machine.transaction, transaction_before_visit);
+        assert_eq!(machine.settlement, settlement_before_visit);
+        assert_eq!(machine.stable_native(), &stable_native_before_visit);
+        assert_confirmed_focus_visit_selected(&machine, visit);
+        assert_awaiting_frame(&machine);
+
+        let effect = readback(
+            &mut machine,
+            generation,
+            &writes[1],
+            matching(&writes[1]),
+            at(500),
+        );
+        let PresentationEffect::FocusSubmission(request) = effect else {
+            panic!("stable original frames must publish one original focus request");
+        };
+        assert_eq!(request.generation, generation);
+        assert_eq!(request.column, COLUMN);
+        assert_eq!(request.item, expected_item);
+        assert_eq!(request.surface, expected_focus_target.window);
+        assert_eq!(request.incarnation, expected_focus_target.incarnation);
+        assert_eq!(request.surface, writes[0].target.window);
+        assert_eq!(request.incarnation, writes[0].target.incarnation);
+        assert_ne!(request.item, visit.item);
+        assert_eq!(request.native_submissions, 1);
+        assert_confirmed_focus_visit_selected(&machine, visit);
+        assert_eq!(machine.stable_native().frames.len(), 2);
+        assert!(machine.frame_attempts.is_empty());
+        assert!(machine.focus_attempt.is_none());
+        assert!(matches!(
+            machine.settlement,
+            PresentationSettlement::Pending {
+                reason: PendingCause::FocusInFlight,
+                ..
+            }
+        ));
+        assert!(matches!(
+            machine.transaction,
+            TransactionPhase::AwaitingFocus {
+                generation: awaiting_generation,
+                expected_item: original_item,
+                expected_surface,
+                expected_incarnation,
+                submitted: false,
+            } if awaiting_generation == generation
+                && original_item == expected_item
+                && expected_surface == expected_focus_target.window
+                && expected_incarnation == expected_focus_target.incarnation
         ));
     }
 
