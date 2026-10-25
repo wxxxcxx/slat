@@ -520,6 +520,13 @@ impl super::LayoutStrip {
             .find(|item| item.members.contains(&entity))
     }
 
+    /// The current cohort (stack item) containing `entity`, including dormant
+    /// native tabs. This is the one membership read used by item-wide geometry.
+    pub(crate) fn item_members(&self, entity: Entity) -> Option<&[Entity]> {
+        self.height_state(entity)
+            .map(|item| item.members.as_slice())
+    }
+
     pub fn column_height_items(&self, index: usize) -> Option<&[StackItemState]> {
         Some(&self.column_states.get(index)?.height_items)
     }

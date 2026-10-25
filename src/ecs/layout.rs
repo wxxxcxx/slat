@@ -43,6 +43,7 @@ use crate::manager::{Display, Origin, Size, Window, WindowManager, WindowSizeRan
 use crate::platform::WorkspaceId;
 use crate::util::round_px;
 
+use super::deck_runtime::DeckRuntimeMode;
 use super::reconcile::WindowUnavailable;
 use super::{diff, render};
 
@@ -133,7 +134,11 @@ type RepositionedWindows<'w, 's> = Populated<
     's,
     Entity,
     (
-        Or<(Changed<LayoutPosition>, Changed<Bounds>)>,
+        Or<(
+            Changed<LayoutPosition>,
+            Changed<Bounds>,
+            Changed<NativeWindowSizeRange>,
+        )>,
         With<Window>,
         Without<LayoutStrip>,
         Without<WindowSpaceReassignmentPending>,
@@ -149,6 +154,7 @@ type ProjectedWindows<'w, 's> = Query<
         &'static Window,
         &'static mut Position,
         &'static Bounds,
+        Option<&'static NativeWindowSizeRange>,
         Option<&'static mut DesiredWindowFrame>,
         Option<&'static mut PresentedWindowFrame>,
         Option<&'static super::tiled_visibility::ParkedTile>,
@@ -2457,10 +2463,12 @@ pub(crate) fn projected_window_frame(
 fn render_snapshot(
     windows: &mut ProjectedWindows<'_, '_>,
     members: &[Entity],
+    center_narrow_items: bool,
 ) -> EntityHashMap<render::RenderWindow> {
     let mut snapshot = EntityHashMap::default();
     for &entity in members {
-        let Ok((window, position, bounds, _, _, parked, unavailable)) = windows.get_mut(entity)
+        let Ok((window, position, bounds, native_range, _, _, parked, unavailable)) =
+            windows.get_mut(entity)
         else {
             continue;
         };
@@ -2470,11 +2478,20 @@ fn render_snapshot(
         let Some(frame) = checked_window_frame(position.0, bounds.0) else {
             continue;
         };
+        let horizontal_padding = window.padding().horizontal;
+        let horizontal_cap = if center_narrow_items {
+            native_range.map_or(render::HorizontalCap::Unknown, |range| {
+                render::padded_horizontal_cap(*range, horizontal_padding)
+            })
+        } else {
+            render::HorizontalCap::Unknown
+        };
         snapshot.insert(
             entity,
             render::RenderWindow {
                 frame,
-                horizontal_padding: window.padding().horizontal,
+                horizontal_padding,
+                horizontal_cap,
                 parking: parked.map(|parked| parked.side),
             },
         );
@@ -2491,7 +2508,7 @@ fn presented_frames(
 ) -> render::DesktopLayout {
     let mut current = render::DesktopLayout::new();
     for &entity in members {
-        let Ok((_, position, bounds, _, presented, _, unavailable)) = windows.get_mut(entity)
+        let Ok((_, position, bounds, _, _, presented, _, unavailable)) = windows.get_mut(entity)
         else {
             continue;
         };
@@ -2526,7 +2543,7 @@ fn apply_frame_changes(
         .map(|change| (change.entity, change))
         .collect::<EntityHashMap<&diff::FrameChange>>();
     for (entity, to) in target.entries() {
-        let Ok((_, mut position, _, desired, presented, _, _)) = windows.get_mut(entity) else {
+        let Ok((_, mut position, _, _, desired, presented, _, _)) = windows.get_mut(entity) else {
             continue;
         };
         // `Position` stays a compatibility projection of the final target, never
@@ -2596,6 +2613,7 @@ fn position_layout_windows(
     displays: DisplayViewports,
     mut params: ParamSet<(Windows, ProjectedWindows)>,
     config: Res<Config>,
+    deck_mode: Res<DeckRuntimeMode>,
     mut version: Local<u64>,
     mut commands: Commands,
 ) {
@@ -2630,8 +2648,9 @@ fn position_layout_windows(
             continue;
         }
 
+        let center_narrow_items = *deck_mode == DeckRuntimeMode::Enabled;
         let mut windows = params.p1();
-        let snapshot = render_snapshot(&mut windows, &members);
+        let snapshot = render_snapshot(&mut windows, &members, center_narrow_items);
         let next_version = version.wrapping_add(1);
         *version = next_version;
         let target = render::render_desktop_layout(
@@ -2641,6 +2660,7 @@ fn position_layout_windows(
             config.position_mode(),
             viewport,
             swiping,
+            center_narrow_items,
             &snapshot,
             &config,
             next_version,
