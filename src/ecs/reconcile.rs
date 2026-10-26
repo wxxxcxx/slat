@@ -1382,8 +1382,10 @@ impl ReconcileState<'_, '_> {
             }
             let owning_strip = self.workspaces.iter().find(|strip| strip.contains(entity));
             let projection_blocked = owning_strip.as_ref().is_some_and(|strip| {
-                strip.projection_is_blocked()
-                    || strip.height_projection_is_blocked_for(&height_eligible)
+                strip.index_of(entity).ok().is_none_or(|index| {
+                    strip.effective_column_width(index).is_err()
+                        || strip.height_projection_is_blocked_for_column(index, &height_eligible)
+                })
             });
             if !floating
                 && !projection_blocked

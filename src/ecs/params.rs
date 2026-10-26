@@ -594,9 +594,6 @@ impl LayoutParticipants<'_, '_> {
     pub(crate) fn height_blocked_for_column(&self, strip: &LayoutStrip, index: usize) -> bool {
         strip.height_projection_is_blocked_for_column(index, &|entity| self.contains(entity))
     }
-    pub(crate) fn height_blocked(&self, strip: &LayoutStrip) -> bool {
-        strip.height_projection_is_blocked_for(&|entity| self.contains(entity))
-    }
 }
 
 /// The window queries a strip placement reads: live geometry and the layout

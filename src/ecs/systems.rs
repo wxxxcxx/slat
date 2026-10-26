@@ -1,5 +1,5 @@
 use bevy::app::AppExit;
-use bevy::ecs::change_detection::{DetectChanges, DetectChangesMut};
+use bevy::ecs::change_detection::{DetectChanges, DetectChangesMut, Ref};
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::{ChildOf, Children};
 use bevy::ecs::lifecycle::RemovedComponents;
@@ -31,7 +31,8 @@ use crate::ecs::params::{FrameActivity, Windows};
 use crate::ecs::reconcile::{WindowStateSync, WindowUnavailable};
 use crate::ecs::window_frame::{
     DefaultWindowFrame, DisplayTransferFrame, DisplayTransferReadback, InteractiveWindowFrame,
-    WindowFrameCorrection, WindowFrameProjectionHold,
+    WindowFrameCorrection, WindowFrameProjectionHold, WindowFrameProjectionRevision,
+    WindowFrameReprojectionRequested,
 };
 use crate::ecs::workspace::{PendingSpaceDestruction, WindowSpaceReassignmentPending};
 use crate::ecs::{
@@ -102,7 +103,8 @@ type PendingWindowFrames<'w, 's> = Query<
             Option<&'static WindowFrameCorrection>,
             Option<&'static InteractiveWindowFrame>,
             Has<WindowFrameCommitSuspended>,
-            Has<WindowFrameProjectionHold>,
+            Option<&'static WindowFrameProjectionHold>,
+            Option<Ref<'static, WindowFrameProjectionRevision>>,
             Has<WindowFrameMotion>,
             Has<WindowUnavailable>,
             Has<WindowSpaceReassignmentPending>,
@@ -115,6 +117,8 @@ type PendingWindowFrames<'w, 's> = Query<
         With<DefaultWindowFrame>,
         With<DisplayTransferFrame>,
         With<WindowFrameProjectionHold>,
+        Changed<DesiredWindowFrame>,
+        Changed<WindowFrameProjectionRevision>,
     )>,
 >;
 
@@ -1239,6 +1243,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
             interactive,
             suspended,
             projection_held,
+            projection_revision,
             moving,
             unavailable,
             reassigning,
@@ -1321,18 +1326,42 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                         })
                 })
                 .flatten();
-            projection_recovered = projection_held && projection_state == Some(true);
+            let revision_changed = projection_revision
+                .as_ref()
+                .is_some_and(DetectChanges::is_changed);
+            let projection_revision = projection_revision.map_or(0, |revision| revision.0);
+            projection_recovered = projection_state == Some(true)
+                && projection_held
+                    .is_some_and(|hold| !hold.requires_reprojection_after(projection_revision));
             match projection_state {
                 Some(false) => {
                     // Projection is a read-side precondition, not a native failure.
                     // Keep the desired frame and let the normal commit loop recheck
                     // this hold every frame; recovery resumes even when desired is
                     // unchanged.
+                    if let Some(observed) = observed
+                        && presented.bypass_change_detection().0 != observed.0
+                    {
+                        presented.bypass_change_detection().0 = observed.0;
+                    }
                     sync.finish_frame_attempt(entity, desired.0, false);
+                    let mut entity_commands = commands.entity(entity);
+                    if projection_held.is_none() {
+                        entity_commands
+                            .try_insert(WindowFrameProjectionHold::new(projection_revision));
+                    }
+                    if presented.0 != desired.0 {
+                        entity_commands.try_insert(WindowFrameMotion);
+                    }
+                    continue;
+                }
+                Some(true) if projection_held.is_some() && !projection_recovered => {
+                    // Clearing a blocker is not itself a new layout result. Ask the
+                    // Update pass to re-render this member and wait for its revision
+                    // before admitting the old desired frame.
                     commands
                         .entity(entity)
-                        .remove::<WindowFrameMotion>()
-                        .try_insert(WindowFrameProjectionHold);
+                        .try_insert(WindowFrameReprojectionRequested);
                     continue;
                 }
                 Some(true) | None => {
@@ -1341,7 +1370,12 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                         .try_remove::<WindowFrameProjectionHold>();
                 }
             }
-            if !correcting && (suspended || !presented.is_changed()) && !projection_recovered {
+            if !correcting
+                && !projection_recovered
+                && !revision_changed
+                && !desired.is_changed()
+                && (suspended || !presented.is_changed())
+            {
                 continue;
             }
         } else {

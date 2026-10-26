@@ -502,8 +502,13 @@ fn resolve_deck_column(
                     .then(|| windows.target_frame(entity))
                     .flatten()
             };
+            let observed_frame = |entity: Entity| {
+                command_window_is_switchable(entity, command_windows)
+                    .then(|| windows.observed_frame(entity))
+                    .flatten()
+            };
             strip
-                .column_positions(&frame)
+                .column_positions_with_observed(&frame, &observed_frame)
                 .find_map(|(column, left, width)| {
                     let min_x = offset.0.x.checked_add(left)?;
                     let max_x = min_x.checked_add(width)?;

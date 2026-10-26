@@ -799,13 +799,6 @@ impl super::LayoutStrip {
             .is_err()
     }
 
-    pub fn height_projection_is_blocked_for(&self, eligible: &impl Fn(Entity) -> bool) -> bool {
-        self.columns
-            .iter()
-            .enumerate()
-            .any(|(index, _)| self.height_projection_is_blocked_for_column(index, eligible))
-    }
-
     /// Test seam for a user-authored height weight. Selecting `Custom` is part
     /// of the edit's meaning; readback alignment uses the policy-preserving
     /// method below instead.

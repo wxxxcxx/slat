@@ -122,6 +122,9 @@ pub(crate) fn padded_vertical_cap(
 pub(crate) struct RenderWindow {
     /// The member's current frame, already checked for a positive size.
     pub frame: IRect,
+    /// The last native observation, used only to anchor later columns while
+    /// this member's own width intent is unresolved.
+    pub observed_frame: Option<IRect>,
     /// The horizontal padding this window's geometry is reported in.
     pub horizontal_padding: i32,
     /// The member's padded native maximum, used only by Enabled centering.
@@ -551,8 +554,13 @@ pub(crate) fn render_desktop_layout(
 
     let stacked = stacked_members(strip);
     let get_window_frame = |entity: Entity| windows.get(&entity).map(|window| window.frame);
+    let get_observed_frame = |entity: Entity| {
+        windows
+            .get(&entity)
+            .and_then(|window| window.observed_frame)
+    };
     let relative_positions = strip
-        .relative_positions(viewport_size.y, &get_window_frame)
+        .relative_positions_with_observed(viewport_size.y, &get_window_frame, &get_observed_frame)
         .collect::<Vec<_>>();
     let deck_plans = if center_narrow_items {
         planned_deck_columns(
@@ -688,6 +696,7 @@ mod tests {
                     *entity,
                     RenderWindow {
                         frame: *frame,
+                        observed_frame: Some(*frame),
                         horizontal_padding: 0,
                         horizontal_cap: *horizontal_cap,
                         vertical_cap: VerticalCap::Unbounded,
@@ -792,6 +801,7 @@ mod tests {
                     *entity,
                     RenderWindow {
                         frame: IRect::new(0, 0, 900, 900),
+                        observed_frame: Some(IRect::new(0, 0, 900, 900)),
                         horizontal_padding: 0,
                         horizontal_cap,
                         vertical_cap,

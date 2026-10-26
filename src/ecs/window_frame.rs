@@ -99,7 +99,34 @@ impl WindowFrameCommitSuspended {
 /// resumes as soon as the owning column projects again, even when desired did
 /// not change.
 #[derive(bevy::ecs::component::Component, Clone, Copy, Debug, Default)]
-pub(crate) struct WindowFrameProjectionHold;
+pub(crate) struct WindowFrameProjectionHold {
+    projection_revision: u64,
+}
+
+impl WindowFrameProjectionHold {
+    pub(crate) fn new(projection_revision: u64) -> Self {
+        Self {
+            projection_revision,
+        }
+    }
+
+    pub(crate) fn requires_reprojection_after(self, projection_revision: u64) -> bool {
+        projection_revision <= self.projection_revision
+    }
+}
+
+/// The render revision that last derived this window's target. A projection
+/// hold records the revision at which its column became unresolved; recovery is
+/// admitted only after a newer render has replaced the old target.
+#[derive(bevy::ecs::component::Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct WindowFrameProjectionRevision(pub(crate) u64);
+
+/// Asks the next Update pass to re-render this window even when its authored
+/// layout inputs did not change. This is the explicit recovery edge after a
+/// projection hold; the old desired frame is never promoted by clearing merely
+/// the blocker.
+#[derive(bevy::ecs::component::Component, Clone, Copy, Debug, Default)]
+pub(crate) struct WindowFrameReprojectionRequested;
 
 type WindowFrameRequests<'w, 's> = Query<
     'w,
@@ -381,9 +408,13 @@ mod tests {
         );
     }
     #[test]
-    fn a_new_blocked_intent_cancels_old_animation_and_cannot_confirm_old_target() {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the regression keeps hold, rebase, recovery, and settlement in one causal sequence"
+    )]
+    fn projection_hold_rebases_and_resumes_mid_animation() {
         use crate::ecs::layout::{LayoutStrip, WidthConstraint, WidthIntent};
-        use crate::ecs::reconcile::WindowStateSync;
+
         let config: Config = (
             crate::config::MainOptions {
                 animation_speed: Some(8.0),
@@ -397,7 +428,8 @@ mod tests {
             .with_windows(1);
         harness.pump_frames(15);
         let entity = crate::tests::find_window_entity(0, harness.world());
-        {
+        let original = harness.world().get::<DesiredWindowFrame>(entity).unwrap().0;
+        let column_id = {
             let world = harness.world();
             let mut strips = world.query::<&mut LayoutStrip>();
             let mut strip = strips
@@ -408,11 +440,36 @@ mod tests {
             strip
                 .set_width_intent(id, WidthIntent::Absolute(600.0))
                 .unwrap();
+            id
+        };
+
+        let mut mid = original;
+        for _ in 0..12 {
+            harness.pump_frames(1);
+            let presented = harness
+                .world()
+                .get::<PresentedWindowFrame>(entity)
+                .unwrap()
+                .0;
+            let target = harness.world().get::<DesiredWindowFrame>(entity).unwrap().0;
+            if presented != original && presented != target {
+                mid = presented;
+                break;
+            }
         }
-        harness.pump_frames(1);
-        let old_target = harness.world().get::<DesiredWindowFrame>(entity).unwrap().0;
-        assert!(harness.world().get::<WindowFrameMotion>(entity).is_some());
-        let writes = harness.mock_state.frame_write_attempts(0);
+        assert_ne!(mid, original, "the fixture must catch a mid-flight frame");
+        assert!(
+            harness.world().get::<WindowFrameMotion>(entity).is_some(),
+            "the fixture must interrupt an active animation"
+        );
+        let target = harness.world().get::<DesiredWindowFrame>(entity).unwrap().0;
+        assert_ne!(mid, target);
+
+        harness.mock_state.os_set_window_frame_silently(0, mid);
+        harness
+            .world()
+            .entity_mut(entity)
+            .insert(super::super::ObservedWindowFrame(mid));
         {
             let world = harness.world();
             let mut strips = world.query::<&mut LayoutStrip>();
@@ -420,37 +477,75 @@ mod tests {
                 .iter_mut(world)
                 .find(|strip| strip.contains(entity))
                 .unwrap();
-            let id = strip.column_id(entity).unwrap();
             strip
-                .set_width_intent(id, WidthIntent::Absolute(900.0))
+                .set_column_constraints(column_id, vec![WidthConstraint::Unsupported])
                 .unwrap();
-            strip
-                .set_column_constraints(id, vec![WidthConstraint::Unsupported])
-                .unwrap();
-            assert!(strip.projection_is_blocked());
         }
-        harness.pump_frames(20);
-        assert_eq!(harness.mock_state.frame_write_attempts(0), writes);
-        assert!(harness.world().get::<WindowFrameMotion>(entity).is_none());
-        harness
-            .mock_state
-            .os_set_window_frame_silently(0, old_target);
-        harness.world().entity_mut(entity).insert((
-            super::super::ObservedWindowFrame(old_target),
-            WindowFrameCorrection(old_target),
-        ));
+        let writes = harness.mock_state.frame_write_attempts(0);
         harness.pump_frames(1);
-        let progress = harness
-            .world()
-            .resource::<WindowStateSync>()
-            .frame_progress(entity)
-            .unwrap();
-        assert!(
-            !progress.confirmed,
-            "A readback cannot complete the accepted but blocked B intent"
-        );
-        assert!(!progress.active);
+
         assert_eq!(harness.mock_state.frame_write_attempts(0), writes);
+        assert!(
+            harness
+                .world()
+                .get::<WindowFrameProjectionHold>(entity)
+                .is_some()
+        );
+        assert!(
+            harness.world().get::<WindowFrameMotion>(entity).is_some(),
+            "projection hold must preserve the pending presentation"
+        );
+        assert_eq!(
+            harness
+                .world()
+                .get::<PresentedWindowFrame>(entity)
+                .unwrap()
+                .0,
+            mid,
+            "the held presentation must rebase to the last observed frame"
+        );
+
+        {
+            let world = harness.world();
+            let mut strips = world.query::<&mut LayoutStrip>();
+            let mut strip = strips
+                .iter_mut(world)
+                .find(|strip| strip.contains(entity))
+                .unwrap();
+            strip.set_column_constraints(column_id, Vec::new()).unwrap();
+        }
+        harness.pump_frames(10);
+        assert!(
+            harness.world().get::<WindowFrameMotion>(entity).is_some(),
+            "a recovered transition must be animated from the rebased observed frame"
+        );
+        assert_ne!(
+            harness
+                .world()
+                .get::<PresentedWindowFrame>(entity)
+                .unwrap()
+                .0,
+            mid,
+            "recovery must not leave the window frozen on the held frame"
+        );
+
+        harness.pump_frames(70);
+        let settled = harness.world().get::<DesiredWindowFrame>(entity).unwrap().0;
+        assert_eq!(settled.width(), 600);
+        assert_eq!(harness.mock_state.actual_window_frame(0), Some(settled));
+        assert!(harness.world().get::<WindowFrameMotion>(entity).is_none());
+        assert!(
+            harness
+                .world()
+                .get::<WindowFrameProjectionHold>(entity)
+                .is_none()
+        );
+        assert!(
+            harness
+                .world()
+                .get::<WindowFrameCommitSuspended>(entity)
+                .is_none()
+        );
     }
 
     /// Continuous-retarget control: while the desired frame keeps changing, the
