@@ -36,7 +36,7 @@ use crate::deck_input::{
 };
 use crate::ecs::focus::{FocusRequestKind, FocusWindow};
 use crate::ecs::layout::{
-    Column, ColumnId, LayoutStrip, StackItemId, StackItemState, WidthIntent, WidthProjectionBlocked,
+    Column, ColumnId, LayoutStrip, StackItemId, StackItemState, WidthProjectionBlocked,
 };
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
 use crate::ecs::params::Windows;
@@ -502,8 +502,13 @@ fn resolve_deck_column(
                     .then(|| windows.target_frame(entity))
                     .flatten()
             };
+            let observed_frame = |entity: Entity| {
+                command_window_is_switchable(entity, command_windows)
+                    .then(|| windows.observed_frame(entity))
+                    .flatten()
+            };
             strip
-                .column_positions(&frame)
+                .column_positions_with_observed(&frame, &observed_frame)
                 .find_map(|(column, left, width)| {
                     let min_x = offset.0.x.checked_add(left)?;
                     let max_x = min_x.checked_add(width)?;
@@ -1321,7 +1326,6 @@ pub(crate) fn diagnose_active_deck_runtime(
     let Some(snapshot) = diagnostics.snapshot.as_ref() else {
         return;
     };
-    apply_enabled_column_widths(&mut strips, snapshot);
     demote_ineligible_items(&mut strips, &mut commands, Some(snapshot));
     update_marked_item_diagnostics(
         strip_entity,
@@ -1650,45 +1654,6 @@ fn state_for_marker(marker: TilingIneligibleFloat) -> TilingState {
     }
 }
 
-fn apply_enabled_column_widths(strips: &mut DeckStrips, snapshot: &DeckRuntimeSnapshot) {
-    let Some(strip_entity) = snapshot.strip else {
-        return;
-    };
-    let Ok((_, strip, _, _)) = strips.get(strip_entity) else {
-        return;
-    };
-    let updates = snapshot
-        .columns
-        .iter()
-        .filter_map(|column| {
-            let DeckColumnWidthStatus::Resolved { width, .. } = column.width_status else {
-                return None;
-            };
-            let actual = i32::try_from(width.actual).ok()?;
-            let intent = WidthIntent::Absolute(f64::from(actual));
-            let state = strip.column_state(column.index)?;
-            (state.width != intent).then_some((state.id, intent))
-        })
-        .collect::<Vec<_>>();
-    if updates.is_empty() {
-        return;
-    }
-
-    let Ok((_, mut strip, _, _)) = strips.get_mut(strip_entity) else {
-        return;
-    };
-    for (column_id, intent) in updates {
-        if let Err(error) = strip.set_width_intent(column_id, intent) {
-            tracing::warn!(
-                ?error,
-                ?strip_entity,
-                ?column_id,
-                "failed to apply runtime column width"
-            );
-        }
-    }
-}
-
 fn demote_ineligible_items(
     strips: &mut DeckStrips,
     commands: &mut Commands,
@@ -1845,7 +1810,7 @@ mod tests {
 
     use super::*;
     use crate::ecs::focus::FocusCoordinator;
-    use crate::ecs::layout::{Column, StackItem, WidthIntent};
+    use crate::ecs::layout::{Column, StackItem, WidthConstraint, WidthIntent};
     use crate::ecs::native_space::VisibleNativeSpaceMarker;
 
     #[derive(Default, Resource)]
@@ -3807,7 +3772,7 @@ mod tests {
     }
 
     #[test]
-    fn enabled_clamps_width_to_content_and_does_not_restore_a_larger_old_width() {
+    fn enabled_reports_constrained_width_without_rewriting_authored_intent_or_restore() {
         let (mut world, _display, strip) =
             spawn_fixture_with_width(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
         let window = spawn_window(
@@ -3819,12 +3784,40 @@ mod tests {
         append_single(&mut world, strip, window);
         configure_strip_at_width(&mut world, strip, 900);
         set_absolute_width(&mut world, strip, 0, 900);
+        let column_id = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_state(0)
+            .unwrap()
+            .id;
+        world
+            .get_mut::<LayoutStrip>(strip)
+            .unwrap()
+            .set_column_constraints(
+                column_id,
+                vec![WidthConstraint::Interval {
+                    min: 100.0,
+                    max: 600.0,
+                }],
+            )
+            .unwrap();
+        let intent_revision = column_intent_revision(&world, strip, 0);
 
         run_diagnostic(&mut world);
 
         assert_eq!(
             column_width_intent(&world, strip, 0),
-            WidthIntent::Absolute(600.0)
+            WidthIntent::Absolute(900.0)
+        );
+        assert_eq!(column_intent_revision(&world, strip, 0), intent_revision);
+        assert_eq!(
+            world
+                .get::<LayoutStrip>(strip)
+                .unwrap()
+                .column_state(0)
+                .unwrap()
+                .restore_width,
+            None
         );
         assert_eq!(effective_column_width(&world, strip, 0), 600);
         match snapshot(&world).columns[0].width_status {
@@ -3832,7 +3825,7 @@ mod tests {
                 current_width,
                 width,
             } => {
-                assert_eq!(current_width, 900);
+                assert_eq!(current_width, 600);
                 assert_eq!(width.actual, 600);
                 assert_eq!(width.full_width, 600);
                 assert_eq!(width.upper, 600);
@@ -3843,17 +3836,29 @@ mod tests {
         world
             .entity_mut(window)
             .insert(known(size(100, 100), size(900, 500)));
+        world
+            .get_mut::<LayoutStrip>(strip)
+            .unwrap()
+            .set_column_constraints(
+                column_id,
+                vec![WidthConstraint::Interval {
+                    min: 100.0,
+                    max: 900.0,
+                }],
+            )
+            .unwrap();
         run_diagnostic(&mut world);
 
         assert_eq!(
             column_width_intent(&world, strip, 0),
-            WidthIntent::Absolute(600.0)
+            WidthIntent::Absolute(900.0)
         );
-        assert_eq!(effective_column_width(&world, strip, 0), 600);
+        assert_eq!(column_intent_revision(&world, strip, 0), intent_revision);
+        assert_eq!(effective_column_width(&world, strip, 0), 900);
     }
 
     #[test]
-    fn enabled_raises_width_to_the_merged_lower_bound() {
+    fn enabled_reports_lower_bound_without_rewriting_authored_intent() {
         let (mut world, _display, strip) =
             spawn_fixture_with_width(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
         let window = spawn_window(
@@ -3865,14 +3870,85 @@ mod tests {
         append_single(&mut world, strip, window);
         configure_strip_at_width(&mut world, strip, 900);
         set_absolute_width(&mut world, strip, 0, 400);
+        let column_id = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_state(0)
+            .unwrap()
+            .id;
+        world
+            .get_mut::<LayoutStrip>(strip)
+            .unwrap()
+            .set_column_constraints(
+                column_id,
+                vec![WidthConstraint::Interval {
+                    min: 700.0,
+                    max: 900.0,
+                }],
+            )
+            .unwrap();
 
         run_diagnostic(&mut world);
 
         assert_eq!(
             column_width_intent(&world, strip, 0),
-            WidthIntent::Absolute(700.0)
+            WidthIntent::Absolute(400.0)
         );
         assert_eq!(effective_column_width(&world, strip, 0), 700);
+    }
+
+    #[test]
+    fn enabled_does_not_rewrite_authored_stack_width_intent() {
+        let (mut world, _display, strip) =
+            spawn_fixture_with_width(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
+        let first = spawn_window(
+            &mut world,
+            WindowPadding::NONE,
+            known(size(100, 100), size(600, 500)),
+            true,
+        );
+        let second = spawn_window(
+            &mut world,
+            WindowPadding::NONE,
+            known(size(100, 100), size(600, 500)),
+            true,
+        );
+        append_stack_items(&mut world, strip, &[first, second]);
+        configure_strip_at_width(&mut world, strip, 900);
+        set_absolute_width(&mut world, strip, 0, 900);
+        let column_id = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_state(0)
+            .unwrap()
+            .id;
+        world
+            .get_mut::<LayoutStrip>(strip)
+            .unwrap()
+            .set_column_constraints(
+                column_id,
+                vec![WidthConstraint::Interval {
+                    min: 100.0,
+                    max: 600.0,
+                }],
+            )
+            .unwrap();
+        let revision = column_intent_revision(&world, strip, 0);
+
+        run_diagnostic(&mut world);
+
+        assert_eq!(
+            column_width_intent(&world, strip, 0),
+            WidthIntent::Absolute(900.0)
+        );
+        assert_eq!(column_intent_revision(&world, strip, 0), revision);
+        assert_eq!(effective_column_width(&world, strip, 0), 600);
+        match snapshot(&world).columns[0].width_status {
+            DeckColumnWidthStatus::Resolved { width, .. } => {
+                assert_eq!(width.actual, 600);
+            }
+            ref other => panic!("expected resolved width, got {other:?}"),
+        }
     }
 
     #[test]
@@ -3963,7 +4039,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_evidence_keeps_last_actual_until_usable_evidence_returns() {
+    fn unknown_evidence_preserves_authored_intent_until_usable_evidence_returns() {
         let (mut world, _display, strip) =
             spawn_fixture_with_width(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
         let window = spawn_window(
@@ -3975,10 +4051,11 @@ mod tests {
         append_single(&mut world, strip, window);
         configure_strip_at_width(&mut world, strip, 900);
         set_absolute_width(&mut world, strip, 0, 900);
+        let intent_revision = column_intent_revision(&world, strip, 0);
         run_diagnostic(&mut world);
         assert_eq!(
             column_width_intent(&world, strip, 0),
-            WidthIntent::Absolute(600.0)
+            WidthIntent::Absolute(900.0)
         );
 
         world
@@ -3988,9 +4065,10 @@ mod tests {
 
         assert_eq!(
             column_width_intent(&world, strip, 0),
-            WidthIntent::Absolute(600.0)
+            WidthIntent::Absolute(900.0)
         );
-        assert_eq!(effective_column_width(&world, strip, 0), 600);
+        assert_eq!(column_intent_revision(&world, strip, 0), intent_revision);
+        assert_eq!(effective_column_width(&world, strip, 0), 900);
         assert!(matches!(
             snapshot(&world).columns[0].width_status,
             DeckColumnWidthStatus::PendingEvidence { .. }
@@ -4002,7 +4080,7 @@ mod tests {
         run_diagnostic(&mut world);
         match snapshot(&world).columns[0].width_status {
             DeckColumnWidthStatus::Resolved { width, .. } => {
-                assert_eq!(width.actual, 600);
+                assert_eq!(width.actual, 900);
                 assert_eq!(width.full_width, 900);
             }
             ref other => panic!("expected recovered width, got {other:?}"),
@@ -4010,7 +4088,7 @@ mod tests {
     }
 
     #[test]
-    fn conflict_pauses_width_then_recovery_recomputes_without_restoring_old_intent() {
+    fn conflict_pauses_derived_width_without_rewriting_authored_intent() {
         let (mut world, _display, strip) =
             spawn_fixture_with_width(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
         let survivor = spawn_window(
@@ -4028,10 +4106,11 @@ mod tests {
         append_stack_items(&mut world, strip, &[survivor, conflicted]);
         configure_strip_at_width(&mut world, strip, 900);
         set_absolute_width(&mut world, strip, 0, 900);
+        let intent_revision = column_intent_revision(&world, strip, 0);
         run_diagnostic(&mut world);
         assert_eq!(
             column_width_intent(&world, strip, 0),
-            WidthIntent::Absolute(600.0)
+            WidthIntent::Absolute(900.0)
         );
 
         world
@@ -4041,9 +4120,10 @@ mod tests {
 
         assert_eq!(
             column_width_intent(&world, strip, 0),
-            WidthIntent::Absolute(600.0)
+            WidthIntent::Absolute(900.0)
         );
-        assert_eq!(effective_column_width(&world, strip, 0), 600);
+        assert_eq!(column_intent_revision(&world, strip, 0), intent_revision);
+        assert_eq!(effective_column_width(&world, strip, 0), 900);
         assert!(matches!(
             snapshot(&world).columns[0].width_status,
             DeckColumnWidthStatus::NotDiagnosticTiled { .. }
@@ -4055,7 +4135,7 @@ mod tests {
         run_diagnostic(&mut world);
         assert_eq!(
             column_width_intent(&world, strip, 0),
-            WidthIntent::Absolute(600.0)
+            WidthIntent::Absolute(900.0)
         );
 
         world
@@ -4064,13 +4144,13 @@ mod tests {
         run_diagnostic(&mut world);
         assert_eq!(
             column_width_intent(&world, strip, 0),
-            WidthIntent::Absolute(700.0)
+            WidthIntent::Absolute(900.0)
         );
-        assert_eq!(effective_column_width(&world, strip, 0), 700);
+        assert_eq!(effective_column_width(&world, strip, 0), 900);
     }
 
     #[test]
-    fn enabled_width_effects_require_active_visible_strip_and_quiet_runtime() {
+    fn enabled_presentation_preserves_intent_regardless_of_effect_eligibility() {
         let scenarios = [
             "missing active display",
             "missing active workspace",

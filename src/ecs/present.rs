@@ -21,6 +21,7 @@ use tracing::{Level, instrument, trace};
 
 use super::window_frame::{
     DesiredWindowFrame, PresentedWindowFrame, WindowFrameCommitSuspended, WindowFrameMotion,
+    WindowFrameProjectionHold,
 };
 use super::workspace::WindowSpaceReassignmentPending;
 use crate::config::Config;
@@ -152,6 +153,7 @@ type AnimatedWindowFrames<'w, 's> = Query<
     (
         With<WindowFrameMotion>,
         Without<WindowFrameCommitSuspended>,
+        Without<WindowFrameProjectionHold>,
         Without<WindowSpaceReassignmentPending>,
     ),
 >;

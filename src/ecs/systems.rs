@@ -1,5 +1,5 @@
 use bevy::app::AppExit;
-use bevy::ecs::change_detection::{DetectChanges, DetectChangesMut};
+use bevy::ecs::change_detection::{DetectChanges, DetectChangesMut, Ref};
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::{ChildOf, Children};
 use bevy::ecs::lifecycle::RemovedComponents;
@@ -31,7 +31,8 @@ use crate::ecs::params::{FrameActivity, Windows};
 use crate::ecs::reconcile::{WindowStateSync, WindowUnavailable};
 use crate::ecs::window_frame::{
     DefaultWindowFrame, DisplayTransferFrame, DisplayTransferReadback, InteractiveWindowFrame,
-    WindowFrameCorrection,
+    WindowFrameCorrection, WindowFrameProjectionHold, WindowFrameProjectionRevision,
+    WindowFrameReprojectionRequested,
 };
 use crate::ecs::workspace::{PendingSpaceDestruction, WindowSpaceReassignmentPending};
 use crate::ecs::{
@@ -102,6 +103,9 @@ type PendingWindowFrames<'w, 's> = Query<
             Option<&'static WindowFrameCorrection>,
             Option<&'static InteractiveWindowFrame>,
             Has<WindowFrameCommitSuspended>,
+            Option<&'static WindowFrameProjectionHold>,
+            Has<WindowFrameReprojectionRequested>,
+            Option<Ref<'static, WindowFrameProjectionRevision>>,
             Has<WindowFrameMotion>,
             Has<WindowUnavailable>,
             Has<WindowSpaceReassignmentPending>,
@@ -113,6 +117,10 @@ type PendingWindowFrames<'w, 's> = Query<
         With<InteractiveWindowFrame>,
         With<DefaultWindowFrame>,
         With<DisplayTransferFrame>,
+        With<WindowFrameProjectionHold>,
+        With<WindowFrameReprojectionRequested>,
+        Changed<DesiredWindowFrame>,
+        Changed<WindowFrameProjectionRevision>,
     )>,
 >;
 
@@ -1065,7 +1073,7 @@ mod discovery_lifecycle_tests {
 }
 
 #[derive(SystemParam)]
-pub(super) struct WindowFrameCommitCtx<'w, 's> {
+pub(crate) struct WindowFrameCommitCtx<'w, 's> {
     participants: super::params::LayoutParticipants<'w, 's>,
     windows: PendingWindowFrames<'w, 's>,
     layout_strips:
@@ -1177,12 +1185,18 @@ fn suspend_failed_frame_commit(
 }
 
 #[instrument(level = Level::TRACE, skip_all)]
-pub(super) fn commit_window_frame(ctx: WindowFrameCommitCtx) {
+pub(crate) fn commit_window_frame(ctx: WindowFrameCommitCtx) {
     commit_window_frames(ctx, false);
 }
 
 pub(super) fn commit_default_window_frames(ctx: WindowFrameCommitCtx) {
     commit_window_frames(ctx, true);
+}
+
+fn clear_reprojection_request(commands: &mut Commands, entity: Entity) {
+    if let Ok(mut entity_commands) = commands.get_entity(entity) {
+        entity_commands.try_remove::<WindowFrameReprojectionRequested>();
+    }
 }
 
 #[allow(
@@ -1231,7 +1245,18 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
         (mut position, mut bounds),
         (default_frame, defaults_pending),
         (transfer, transfer_owned, invisible),
-        (floating, correction, interactive, suspended, moving, unavailable, reassigning),
+        (
+            floating,
+            correction,
+            interactive,
+            suspended,
+            projection_held,
+            reprojection_requested,
+            projection_revision,
+            moving,
+            unavailable,
+            reassigning,
+        ),
     ) in &mut windows
     {
         if defaults_phase != default_frame.is_some() {
@@ -1275,6 +1300,121 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                             .is_ok_and(|(display, _)| display.id() == request.display_id)
                 })
         });
+        if default_frame.is_some_and(|request| request.incarnation != window.incarnation()) {
+            continue;
+        }
+        // Current pointer intent supersedes animation and audit correction;
+        // all three still share the same native ownership checks below.
+        let interactive = interactive
+            .filter(|request| transfer.is_none() && request.incarnation == window.incarnation());
+        if floating
+            || unavailable
+            || reassigning
+            || default_frame.is_some()
+            || transfer.is_some()
+            || interactive.is_some()
+        {
+            clear_reprojection_request(&mut commands, entity);
+            commands
+                .entity(entity)
+                .try_remove::<WindowFrameProjectionHold>();
+        }
+        let correcting = default_frame.is_none()
+            && transfer.is_none()
+            && interactive.is_none()
+            && correction.is_some_and(|request| request.0 == desired.0)
+            && !floating
+            && !moving;
+        let projection_recovered;
+        if default_frame.is_none()
+            && transfer.is_none()
+            && interactive.is_none()
+            && !floating
+            && !unavailable
+            && !reassigning
+        {
+            let projection_state = (!invisible)
+                .then(|| {
+                    layout_strips
+                        .iter()
+                        .find(|(strip, child)| {
+                            strip.contains(entity)
+                                && displays.get(child.parent()).is_ok_and(|(display, _)| {
+                                    topology.attached_display_for_space(strip.id())
+                                        == Some(display.id())
+                                })
+                        })
+                        .and_then(|(strip, _)| {
+                            let index = strip.index_of(entity).ok()?;
+                            let width_ready = strip.effective_column_width(index).is_ok();
+                            let height_ready =
+                                !participants.height_blocked_for_column(strip, index);
+                            Some(width_ready && height_ready)
+                        })
+                })
+                .flatten();
+            let revision_changed = projection_revision
+                .as_ref()
+                .is_some_and(DetectChanges::is_changed);
+            let projection_revision = projection_revision.map_or(0, |revision| revision.0);
+            projection_recovered = projection_state == Some(true)
+                && projection_held
+                    .is_some_and(|hold| !hold.requires_reprojection_after(projection_revision));
+            match projection_state {
+                Some(false) => {
+                    // Projection is a read-side precondition, not a native failure.
+                    // Keep the desired frame and let the normal commit loop recheck
+                    // this hold every frame; recovery resumes even when desired is
+                    // unchanged.
+                    if let Some(observed) = observed
+                        && presented.bypass_change_detection().0 != observed.0
+                    {
+                        presented.bypass_change_detection().0 = observed.0;
+                    }
+                    sync.finish_frame_attempt(entity, desired.0, false);
+                    let mut entity_commands = commands.entity(entity);
+                    if projection_held.is_none() {
+                        entity_commands
+                            .try_insert(WindowFrameProjectionHold::new(projection_revision));
+                    }
+                    if !reprojection_requested {
+                        entity_commands.try_insert(WindowFrameReprojectionRequested);
+                    }
+                    if presented.0 != desired.0 {
+                        entity_commands.try_insert(WindowFrameMotion);
+                    }
+                    continue;
+                }
+                Some(true) if projection_held.is_some() && !projection_recovered => {
+                    // Clearing a blocker is not itself a new layout result. Keep the
+                    // recovery request parked until Render publishes a newer target;
+                    // reinserting it every frame would turn a persistent marker into
+                    // an endless stream of one-shot render triggers.
+                    if !reprojection_requested {
+                        commands
+                            .entity(entity)
+                            .try_insert(WindowFrameReprojectionRequested);
+                    }
+                    continue;
+                }
+                Some(true) | None => {
+                    commands
+                        .entity(entity)
+                        .try_remove::<WindowFrameProjectionHold>();
+                    clear_reprojection_request(&mut commands, entity);
+                }
+            }
+            if !correcting
+                && !projection_recovered
+                && !revision_changed
+                && !desired.is_changed()
+                && (suspended || !presented.is_changed())
+            {
+                continue;
+            }
+        } else {
+            projection_recovered = false;
+        }
         // An unresolved native control target is a retention problem, not a
         // per-frame condition: name it when the commit is withheld so a
         // permanently rejected window is diagnosable instead of silently
@@ -1297,6 +1437,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
             || (default_frame.is_none() && defaults_pending)
             || !control_target_current
         {
+            clear_reprojection_request(&mut commands, entity);
             sync.finish_frame_attempt(entity, desired.0, false);
             commands
                 .entity(entity)
@@ -1314,6 +1455,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                 .iter()
                 .any(|(strip, _)| strip.is_inactive_tab(entity, focused))
         {
+            clear_reprojection_request(&mut commands, entity);
             sync.finish_frame_attempt(entity, desired.0, false);
             commands
                 .entity(entity)
@@ -1321,29 +1463,9 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                 .insert(WindowFrameCommitSuspended::new(desired.0));
             continue;
         }
-        if default_frame.is_some_and(|request| request.incarnation != window.incarnation()) {
-            continue;
-        }
-        // Current pointer intent supersedes animation and audit correction;
-        // all three still share the same native ownership checks below.
-        let interactive = interactive
-            .filter(|request| transfer.is_none() && request.incarnation == window.incarnation());
-        let correcting = default_frame.is_none()
-            && transfer.is_none()
-            && interactive.is_none()
-            && correction.is_some_and(|request| request.0 == desired.0)
-            && !floating
-            && !moving;
-        if default_frame.is_none()
-            && transfer.is_none()
-            && interactive.is_none()
-            && !correcting
-            && (suspended || !presented.is_changed())
-        {
-            continue;
-        }
         let native_fullscreen = fullscreen.contains(entity);
         if native_fullscreen || window.try_is_full_screen().unwrap_or(true) {
+            clear_reprojection_request(&mut commands, entity);
             sync.finish_frame_attempt(entity, desired.0, false);
             commands
                 .entity(entity)
@@ -1356,6 +1478,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
             && transfer.is_none()
             && settling.contains(entity)
         {
+            clear_reprojection_request(&mut commands, entity);
             sync.finish_frame_attempt(entity, desired.0, false);
             commands
                 .entity(entity)
@@ -1388,16 +1511,14 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
             // claims is not ownership, so none of them authorizes a write.
             // Ownership says nothing about which Space a display is showing, so
             // the user's Space may stay unseen and unactivated throughout.
-            if invisible
-                || !layout_strips.iter().any(|(strip, child)| {
-                    strip.contains(entity)
-                        && !strip.projection_is_blocked()
-                        && !participants.height_blocked(strip)
-                        && displays.get(child.parent()).is_ok_and(|(display, _)| {
-                            topology.attached_display_for_space(strip.id()) == Some(display.id())
-                        })
-                })
-            {
+            let owned_strip = layout_strips.iter().find(|(strip, child)| {
+                strip.contains(entity)
+                    && displays.get(child.parent()).is_ok_and(|(display, _)| {
+                        topology.attached_display_for_space(strip.id()) == Some(display.id())
+                    })
+            });
+            if invisible || owned_strip.is_none() {
+                clear_reprojection_request(&mut commands, entity);
                 sync.finish_frame_attempt(entity, desired.0, false);
                 commands
                     .entity(entity)
@@ -1405,21 +1526,25 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                     .insert(WindowFrameCommitSuspended::new(desired.0));
                 continue;
             }
-            if let Some((strip, _)) = layout_strips
-                .iter()
-                .find(|(strip, _)| strip.contains(entity))
-                && let Some(state) = strip
-                    .index_of(entity)
-                    .ok()
-                    .and_then(|index| strip.column_state(index))
-            {
+            let Some((strip, _)) = owned_strip else {
+                unreachable!("owned strip was checked above");
+            };
+            let Some(index) = strip.index_of(entity).ok() else {
+                clear_reprojection_request(&mut commands, entity);
+                sync.finish_frame_attempt(entity, desired.0, false);
+                commands
+                    .entity(entity)
+                    .remove::<WindowFrameMotion>()
+                    .insert(WindowFrameCommitSuspended::new(desired.0));
+                continue;
+            };
+            if let Some(state) = strip.column_state(index) {
                 let item_revision = strip
                     .height_state(entity)
                     .map_or(0, |item| item.intent_revision);
                 let resolved_width = strip
-                    .index_of(entity)
+                    .effective_column_width(index)
                     .ok()
-                    .and_then(|index| strip.effective_column_width(index).ok())
                     .map_or(-1, |width| width.slot);
                 sync.bind_frame_intent(
                     entity,
@@ -1484,7 +1609,16 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                             .insert(WindowFrameCommitSuspended::new(desired.0));
                     } else if target == desired.0 {
                         sync.confirm_frame_convergence(entity, frame, desired.0);
+                        if projection_recovered {
+                            commands
+                                .entity(entity)
+                                .try_remove::<WindowFrameCommitSuspended>();
+                        }
                     }
+                } else if projection_recovered && target == desired.0 {
+                    commands
+                        .entity(entity)
+                        .try_remove::<WindowFrameCommitSuspended>();
                 }
                 if let Some(started) = diagnostic_started
                     && observed.as_ref().map(|observed| observed.0) != Some(frame)

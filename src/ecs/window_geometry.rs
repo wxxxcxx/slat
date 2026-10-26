@@ -59,11 +59,9 @@ impl GeometryContext {
         eligible: &impl Fn(Entity) -> bool,
     ) -> Option<Self> {
         let index = strip.index_of(entity).ok()?;
-        if strip.projection_is_blocked() {
-            return None;
-        }
         let state = strip.column_state(index)?;
         let item = strip.height_state(entity)?;
+        let effective_width = strip.effective_column_width(index).ok()?.slot;
         let heights = strip
             .effective_stack_heights_for(index, strip.height_viewport(), eligible)
             .ok()?;
@@ -77,7 +75,7 @@ impl GeometryContext {
             height_participants: heights.iter().map(|(id, _)| *id).collect(),
             effective_height,
             target,
-            effective_width: strip.effective_column_width(index).ok()?.slot,
+            effective_width,
             configuration_tick,
         })
     }
@@ -311,19 +309,15 @@ pub(crate) fn observe_external_window_geometry(
         if !explicit_gesture && !prior_fulfilled && !settling.contains(entity) {
             continue;
         }
-        let Some(context) = layout_strips
-            .iter()
-            .filter(|strip| !participants.height_blocked(strip))
-            .find_map(|strip| {
-                GeometryContext::capture(
-                    entity,
-                    desired.0,
-                    config.last_changed().get(),
-                    strip,
-                    &|member| participants.contains(member),
-                )
-            })
-        else {
+        let Some(context) = layout_strips.iter().find_map(|strip| {
+            GeometryContext::capture(
+                entity,
+                desired.0,
+                config.last_changed().get(),
+                strip,
+                &|member| participants.contains(member),
+            )
+        }) else {
             continue;
         };
         if !explicit_gesture
@@ -485,18 +479,15 @@ pub(crate) fn settle_external_window_geometry(
         let Ok((_, _, _, desired, _, _)) = windows.get(entity) else {
             continue;
         };
-        let current = strips
-            .iter()
-            .filter(|(_, strip, _, _)| !participants.height_blocked(strip))
-            .find_map(|(_, strip, _, _)| {
-                GeometryContext::capture(
-                    entity,
-                    desired.0,
-                    config.last_changed().get(),
-                    strip,
-                    &|member| participants.contains(member),
-                )
-            });
+        let current = strips.iter().find_map(|(_, strip, _, _)| {
+            GeometryContext::capture(
+                entity,
+                desired.0,
+                config.last_changed().get(),
+                strip,
+                &|member| participants.contains(member),
+            )
+        });
         if current.as_ref() != Some(&pending.context) {
             continue;
         }
@@ -795,5 +786,77 @@ mod context_tests {
             strip.height_state(entity).unwrap().weight.to_bits(),
             2.0_f64.to_bits()
         );
+    }
+
+    #[test]
+    fn unsupported_column_does_not_block_valid_neighbor_settling_and_adoption() {
+        let config: Config = (
+            MainOptions {
+                preset_column_widths: vec![
+                    f64::from(crate::tests::TEST_WINDOW_WIDTH)
+                        / f64::from(crate::tests::TEST_DISPLAY_WIDTH),
+                ],
+                ..Default::default()
+            },
+            vec![],
+        )
+            .into();
+        let mut harness = TestHarness::new().with_config(config).with_windows(2);
+        harness.pump_frames(20);
+        let blocked = find_window_entity(0, harness.world());
+        let valid = find_window_entity(1, harness.world());
+        {
+            let world = harness.world();
+            let mut strips = world.query::<&mut LayoutStrip>();
+            let mut strip = strips
+                .iter_mut(world)
+                .find(|strip| strip.contains(valid))
+                .unwrap();
+            let column = strip.column_id(blocked).unwrap();
+            strip
+                .set_column_constraints(
+                    column,
+                    vec![crate::ecs::layout::WidthConstraint::Unsupported],
+                )
+                .unwrap();
+        }
+
+        let initial = harness.world().get::<DesiredWindowFrame>(valid).unwrap().0;
+        let external =
+            IRect::from_corners(initial.min, initial.max + bevy::math::IVec2::new(80, 0));
+        let incarnation = harness.world().get::<Window>(valid).unwrap().incarnation();
+        harness.mock_state.os_set_window_frame_silently(1, external);
+        harness.world().write_message(Event::WindowResized {
+            window_id: 1,
+            incarnation,
+        });
+        harness.pump_frames(1);
+
+        assert!(
+            harness
+                .world()
+                .resource::<WindowGeometrySettling>()
+                .contains(valid),
+            "a blocked neighbouring column must not prevent valid geometry from settling"
+        );
+        harness
+            .world()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(200));
+        harness
+            .world()
+            .run_system_once(settle_external_window_geometry)
+            .unwrap();
+        harness.pump_frames(3);
+
+        assert!(
+            !harness
+                .world()
+                .resource::<WindowGeometrySettling>()
+                .contains(valid)
+        );
+        let adopted = harness.world().get::<DesiredWindowFrame>(valid).unwrap().0;
+        assert_eq!(adopted.width(), external.width());
+        assert_eq!(harness.mock_state.actual_window_frame(1), Some(adopted));
     }
 }

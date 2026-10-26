@@ -591,8 +591,8 @@ impl LayoutParticipants<'_, '_> {
             .get(entity)
             .is_ok_and(|state| state.is_none_or(|state| !state.excludes_from_layout_projection()))
     }
-    pub(crate) fn height_blocked(&self, strip: &LayoutStrip) -> bool {
-        strip.height_projection_is_blocked_for(&|entity| self.contains(entity))
+    pub(crate) fn height_blocked_for_column(&self, strip: &LayoutStrip, index: usize) -> bool {
+        strip.height_projection_is_blocked_for_column(index, &|entity| self.contains(entity))
     }
 }
 

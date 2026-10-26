@@ -17,7 +17,10 @@ use tracing::{debug, warn};
 use crate::config::Config;
 use crate::ecs::focus::{FocusCoordinator, FocusSignal, FocusSnapshot};
 use crate::ecs::layout::LayoutStrip;
-use crate::ecs::window_frame::WindowFrameCorrection;
+use crate::ecs::window_frame::{
+    WindowFrameCorrection, WindowFrameProjectionHold, WindowFrameProjectionRevision,
+    checked_window_frame,
+};
 use crate::ecs::window_geometry::WindowGeometrySettling;
 use crate::ecs::workspace::WindowSpaceReassignmentPending;
 use crate::ecs::{
@@ -837,6 +840,16 @@ impl WindowUnavailable {
         self.phase.epoch()
     }
 
+    #[cfg(test)]
+    pub(crate) fn absent_for_test() -> Self {
+        Self {
+            phase: UnavailablePhase::Absent {
+                observed: Duration::ZERO,
+            },
+            confirmation: Timer::new(Duration::from_millis(250), TimerMode::Once),
+        }
+    }
+
     /// Whether the window is confirmed gone. Only this removes its projection
     /// slot and Bar icon; a provisional hold keeps both.
     pub(crate) fn excludes_from_layout_projection(&self) -> bool {
@@ -863,10 +876,45 @@ type ReconcileWindowData = (
         Has<WindowFrameMotion>,
         Has<WindowSpaceReassignmentPending>,
     ),
+    Option<&'static WindowFrameProjectionHold>,
+    Option<&'static WindowFrameProjectionRevision>,
 );
 
+/// Computes the members whose independent-column projection depends on an
+/// observed width anchor that is no longer available.
+///
+/// Render and reconcile must answer this question from the same layout rule.
+/// The optional excluded entity models the frame read that just failed before
+/// its removal command has been applied.
+fn withheld_projection_members<'a>(
+    strips: impl Iterator<Item = &'a LayoutStrip>,
+    frames: &HashMap<Entity, IRect>,
+    observed_frames: &HashMap<Entity, IRect>,
+    excluded_observation: Option<Entity>,
+) -> HashSet<Entity> {
+    strips
+        .flat_map(|strip| {
+            strip.projection_withheld_members(&|entity| frames.get(&entity).copied(), &|entity| {
+                if Some(entity) == excluded_observation {
+                    None
+                } else {
+                    observed_frames.get(&entity).copied()
+                }
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[derive(Resource, Clone, Copy, Default)]
+pub(crate) enum ReconcileFrameIteration {
+    #[default]
+    Forward,
+    Reverse,
+}
+
 #[derive(SystemParam)]
-pub(super) struct ReconcileState<'w, 's> {
+pub(crate) struct ReconcileState<'w, 's> {
     applications: Query<'w, 's, (Entity, &'static mut Application)>,
     windows: Query<'w, 's, ReconcileWindowData>,
     workspaces: Query<'w, 's, &'static mut LayoutStrip, Without<Window>>,
@@ -881,6 +929,8 @@ pub(super) struct ReconcileState<'w, 's> {
     alignments: ResMut<'w, super::alignment::RealizationAlignments>,
     refusals: Query<'w, 's, &'static super::alignment::FrameWriteRefused>,
     native_moves: Query<'w, 's, (), bevy::ecs::query::With<super::native_space::NativeMoveOwner>>,
+    #[cfg(test)]
+    frame_iteration: Option<Res<'w, ReconcileFrameIteration>>,
 }
 
 impl ReconcileState<'_, '_> {
@@ -1021,6 +1071,8 @@ impl ReconcileState<'_, '_> {
                 _,
                 visibility,
                 (_, _, _, _, reassigned),
+                _,
+                _,
             )) = self.windows.get_mut(entity)
             else {
                 continue;
@@ -1285,6 +1337,25 @@ impl ReconcileState<'_, '_> {
         commands: &mut Commands,
         postponed: bool,
     ) {
+        #[derive(Clone, Copy)]
+        enum FrameRead {
+            Observed(IRect),
+            Failed,
+        }
+
+        #[derive(Clone, Copy)]
+        #[allow(
+            clippy::struct_excessive_bools,
+            reason = "the fields are independent gates over the same precomputed frame decision"
+        )]
+        struct PreparedFrame {
+            frame: IRect,
+            reprojection_pending: bool,
+            projection_blocked: bool,
+            can_adopt_frame: bool,
+            inactive_tab: bool,
+        }
+
         let height_participants = self
             .windows
             .iter()
@@ -1295,25 +1366,69 @@ impl ReconcileState<'_, '_> {
                     .then_some(row.0)
             })
             .collect::<HashSet<_>>();
-        let height_eligible = |member: Entity| height_participants.contains(&member);
-        let native_fullscreen_windows = self.fullscreen.iter().collect::<HashSet<_>>();
-        // Notifications only invalidate the projection. Read the AX frame for
-        // explicit signals and for every live window on the heartbeat.
-        for (
-            entity,
-            mut window,
-            parent,
-            unavailable,
-            mut position,
-            mut bounds,
-            mut desired,
-            mut presented,
-            observed,
-            floating,
-            visibility,
-            (defaults_pending, repositioning, resizing, presenting, space_reassignment_pending),
-        ) in &mut self.windows
-        {
+        let projection_frames = self
+            .windows
+            .iter()
+            .filter_map(|row| {
+                let unavailable = row
+                    .3
+                    .as_ref()
+                    .is_some_and(|state| state.excludes_from_layout_projection());
+                if unavailable || row.9 || row.11.4 {
+                    return None;
+                }
+                checked_window_frame(row.4.0, row.5.0).map(|frame| (row.0, frame))
+            })
+            .collect::<HashMap<_, _>>();
+        let stored_observed_projection_frames = self
+            .windows
+            .iter()
+            .filter_map(|row| row.8.as_ref().map(|observed| (row.0, observed.0)))
+            .collect::<HashMap<_, _>>();
+        let held_projection_members = self
+            .windows
+            .iter()
+            .filter_map(|row| row.12.is_some().then_some(row.0))
+            .collect::<HashSet<_>>();
+        let frame_entities = self.windows.iter().map(|row| row.0).collect::<Vec<_>>();
+        #[cfg(test)]
+        let frame_entities = {
+            let mut entities = frame_entities;
+            if self
+                .frame_iteration
+                .as_ref()
+                .is_some_and(|order| matches!(order.as_ref(), ReconcileFrameIteration::Reverse))
+            {
+                entities.reverse();
+            }
+            entities
+        };
+
+        // Phase one: read every live frame before making any confirmation or
+        // adoption decision. A later read failure must invalidate an upstream
+        // anchor for earlier members in the same tick, regardless of query
+        // iteration order.
+        let mut frame_reads = HashMap::<Entity, FrameRead>::default();
+        for frame_entity in frame_entities.iter().copied() {
+            let Ok((
+                entity,
+                mut window,
+                parent,
+                unavailable,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                (defaults_pending, _, _, _, space_reassignment_pending),
+                _,
+                _,
+            )) = self.windows.get_mut(frame_entity)
+            else {
+                continue;
+            };
             let window_id = window.id();
             if sync.application_ax_retries.contains_key(&parent.parent()) {
                 continue;
@@ -1333,21 +1448,165 @@ impl ReconcileState<'_, '_> {
                 continue;
             }
 
+            let frame = if space_reassignment_pending {
+                window.update_frame().inspect_err(|error| {
+                    warn!(window_id, %error, "unable to observe transitioning window frame");
+                })
+            } else {
+                window.update_frame().inspect_err(|error| {
+                    warn!(window_id, %error, "unable to observe window frame");
+                })
+            };
+            if let Ok(frame) = frame {
+                frame_reads.insert(entity, FrameRead::Observed(frame));
+            } else {
+                remove_observed_frame(entity, commands);
+                frame_reads.insert(entity, FrameRead::Failed);
+            }
+        }
+
+        let mut observed_projection_frames = stored_observed_projection_frames;
+        for (&entity, read) in &frame_reads {
+            match read {
+                FrameRead::Observed(frame) => {
+                    observed_projection_frames.insert(entity, *frame);
+                }
+                FrameRead::Failed => {
+                    observed_projection_frames.remove(&entity);
+                }
+            }
+        }
+        let withheld = withheld_projection_members(
+            self.workspaces.iter(),
+            &projection_frames,
+            &observed_projection_frames,
+            None,
+        );
+        let height_eligible = |member: Entity| height_participants.contains(&member);
+        let native_fullscreen_windows = self.fullscreen.iter().collect::<HashSet<_>>();
+        let focused = self.focused.focused();
+
+        // Phase two: derive every entity's readiness from the unified frame and
+        // anchor snapshot. Hold insertion is deferred, so downstream members see
+        // the same withheld set as the failing upstream, independent of order.
+        let mut prepared = HashMap::<Entity, PreparedFrame>::default();
+        for frame_entity in frame_entities.iter().copied() {
+            let Ok((
+                entity,
+                window,
+                _,
+                unavailable,
+                _,
+                _,
+                _,
+                _,
+                _,
+                floating,
+                visibility,
+                (_, repositioning, resizing, presenting, space_reassignment_pending),
+                projection_hold,
+                projection_revision,
+            )) = self.windows.get_mut(frame_entity)
+            else {
+                continue;
+            };
+            let Some(FrameRead::Observed(frame)) = frame_reads.get(&entity) else {
+                continue;
+            };
+            let unavailable = unavailable.is_some() && !audit.confirmed.contains(&entity);
+            let projection_revision = projection_revision.map_or(0, |revision| revision.0);
+            let upstream_anchor_missing = withheld.contains(&entity);
+            if upstream_anchor_missing
+                && !floating
+                && !unavailable
+                && !space_reassignment_pending
+                && projection_hold.is_none()
+                && !held_projection_members.contains(&entity)
+            {
+                commands
+                    .entity(entity)
+                    .try_insert(WindowFrameProjectionHold::new(projection_revision));
+            }
+            let reprojection_pending = upstream_anchor_missing
+                || projection_hold
+                    .is_some_and(|hold| hold.requires_reprojection_after(projection_revision));
+            let native_fullscreen = native_fullscreen_windows.contains(&entity)
+                || window.try_is_full_screen().unwrap_or(true);
+            let inactive_tab = !floating
+                && self
+                    .workspaces
+                    .iter()
+                    .any(|strip| strip.is_inactive_tab(entity, focused));
+            let owning_strip = self.workspaces.iter().find(|strip| strip.contains(entity));
+            let projection_blocked = upstream_anchor_missing
+                || owning_strip.as_ref().is_some_and(|strip| {
+                    strip.index_of(entity).ok().is_none_or(|index| {
+                        strip.effective_column_width(index).is_err()
+                            || strip
+                                .height_projection_is_blocked_for_column(index, &height_eligible)
+                    })
+                });
+            let can_adopt_frame = !projection_blocked
+                && !reprojection_pending
+                && visibility.is_none()
+                && !repositioning
+                && !resizing
+                && !presenting
+                && !native_fullscreen
+                && !inactive_tab
+                && !self.settling.contains(entity);
+            prepared.insert(
+                entity,
+                PreparedFrame {
+                    frame: *frame,
+                    reprojection_pending,
+                    projection_blocked,
+                    can_adopt_frame,
+                    inactive_tab,
+                },
+            );
+        }
+
+        // Phase three: execute confirmation, alignment, and adoption against
+        // the immutable readiness snapshot above.
+        for (
+            entity,
+            window,
+            _,
+            _,
+            mut position,
+            mut bounds,
+            mut desired,
+            mut presented,
+            observed,
+            floating,
+            _,
+            (_, _, _, _, space_reassignment_pending),
+            _,
+            _,
+        ) in &mut self.windows
+        {
+            let Some(prepared) = prepared.get(&entity).copied() else {
+                continue;
+            };
+            let frame = prepared.frame;
+            let window_id = window.id();
+            let reprojection_pending = prepared.reprojection_pending;
+            let projection_blocked = prepared.projection_blocked;
+            let can_adopt_frame = prepared.can_adopt_frame;
+            let inactive_tab = prepared.inactive_tab;
+
             if space_reassignment_pending {
                 sync.frame_convergence.remove(&entity);
-                let Ok(frame) = window.update_frame().inspect_err(|error| {
-                    warn!(window_id, %error, "unable to observe transitioning window frame");
-                }) else {
-                    remove_observed_frame(entity, commands);
-                    continue;
-                };
-                adopt_floating_frame(
-                    &mut position,
-                    &mut bounds,
-                    &mut desired,
-                    &mut presented,
-                    frame,
-                );
+                if !reprojection_pending {
+                    adopt_floating_frame(
+                        &mut position,
+                        &mut bounds,
+                        &mut desired,
+                        &mut presented,
+                        frame,
+                    );
+                }
                 if let Some(mut observed) = observed {
                     if observed.0 != frame {
                         observed.0 = frame;
@@ -1358,35 +1617,15 @@ impl ReconcileState<'_, '_> {
                 continue;
             }
 
-            let Ok(frame) = window.update_frame().inspect_err(|error| {
-                warn!(window_id, %error, "unable to observe window frame");
-            }) else {
-                remove_observed_frame(entity, commands);
-                continue;
-            };
-
-            let native_fullscreen = native_fullscreen_windows.contains(&entity)
-                || window.try_is_full_screen().unwrap_or(true);
-            // Hoist the focus read out of the `workspaces` closure so the query
-            // borrow stays disjoint from the `&mut self.windows` iteration.
-            let focused = self.focused.focused();
-            let inactive_tab = !floating
-                && self
-                    .workspaces
-                    .iter()
-                    .any(|strip| strip.is_inactive_tab(entity, focused));
             if inactive_tab {
                 commands
                     .entity(entity)
                     .remove::<(WindowFrameCorrection, WindowFrameCommitSuspended)>();
             }
             let owning_strip = self.workspaces.iter().find(|strip| strip.contains(entity));
-            let projection_blocked = owning_strip.as_ref().is_some_and(|strip| {
-                strip.projection_is_blocked()
-                    || strip.height_projection_is_blocked_for(&height_eligible)
-            });
             if !floating
                 && !projection_blocked
+                && !reprojection_pending
                 && let Some(strip) = owning_strip
                 && let Some(state) = strip
                     .index_of(entity)
@@ -1416,14 +1655,6 @@ impl ReconcileState<'_, '_> {
                 );
             }
             let refusal = self.refusals.get(entity).ok().copied();
-            let can_adopt_frame = !projection_blocked
-                && visibility.is_none()
-                && !repositioning
-                && !resizing
-                && !presenting
-                && !native_fullscreen
-                && !inactive_tab
-                && !self.settling.contains(entity);
             if !floating && can_adopt_frame {
                 let target = desired.0;
                 if sync.confirm_frame_convergence(entity, frame, target) {
@@ -1530,7 +1761,7 @@ impl ReconcileState<'_, '_> {
 /// Reconciles the macOS window inventory with ECS. Query failures are
 /// deliberately fail-open: absence is actionable only when both AX and the
 /// full `WindowServer` session inventory succeeded.
-pub(super) fn reconcile_windows(
+pub(crate) fn reconcile_windows(
     mut messages: MessageReader<Event>,
     mut state: ReconcileState,
     window_manager: Res<WindowManager>,

@@ -690,6 +690,92 @@ mod tests {
         );
     }
 
+    #[test]
+    fn column_width_command_on_merged_stack_preserves_new_intent_and_exact_ordinal() {
+        use crate::ecs::layout::WidthConstraint;
+
+        let mut harness = TestHarness::new().with_windows(3);
+        harness.pump_frames(30);
+        let space = active_space(&mut harness);
+        let b = entity(&mut harness, 1);
+        {
+            let world = harness.world();
+            let mut strips = world.query::<&mut LayoutStrip>();
+            let mut strip = strips
+                .iter_mut(world)
+                .find(|strip| strip.id() == space)
+                .expect("active strip");
+            strip.stack(b).unwrap();
+        }
+        set_column_width(&mut harness, space, 1, WidthIntent::Absolute(300.0));
+        let target_id = {
+            let world = harness.world();
+            let mut strips = world.query::<&mut LayoutStrip>();
+            let mut strip = strips
+                .iter_mut(world)
+                .find(|strip| strip.id() == space)
+                .unwrap();
+            let id = strip.column_state(0).unwrap().id;
+            strip
+                .set_column_constraints(
+                    id,
+                    vec![WidthConstraint::Interval {
+                        min: 308.0,
+                        max: 528.0,
+                    }],
+                )
+                .unwrap();
+            id
+        };
+        let before = {
+            let world = harness.world();
+            let strip = world
+                .query::<&LayoutStrip>()
+                .iter(world)
+                .find(|strip| strip.id() == space)
+                .unwrap();
+            (
+                strip.column_state(0).unwrap().intent_revision,
+                strip.column_state(1).unwrap().intent_revision,
+            )
+        };
+
+        let outcome = harness
+            .world()
+            .run_system_cached_with(
+                execute,
+                Action::SpaceLayout {
+                    space_id: None,
+                    operation: SpaceLayoutOperation::SetWidth {
+                        column: 1,
+                        width: ColumnWidth::Points(2000.0),
+                    },
+                },
+            )
+            .unwrap()
+            .unwrap();
+
+        assert!(outcome.is_ok(), "set-width must succeed: {outcome:?}");
+        let world = harness.world();
+        let strip = world
+            .query::<&LayoutStrip>()
+            .iter(world)
+            .find(|strip| strip.id() == space)
+            .unwrap();
+        assert_eq!(
+            strip.column_state(0).unwrap().width,
+            WidthIntent::Absolute(2000.0)
+        );
+        assert_eq!(
+            strip.column_state(1).unwrap().width,
+            WidthIntent::Absolute(300.0)
+        );
+        assert_eq!(strip.column_state(0).unwrap().intent_revision, before.0 + 1);
+        assert_eq!(strip.column_state(1).unwrap().intent_revision, before.1);
+        assert_eq!(strip.column_state(0).unwrap().id, target_id);
+        assert_eq!(strip.effective_column_width(0).unwrap().slot, 528);
+    }
+
     /// AC-5 (discriminating): a request whose target is withdrawn is refused
     /// rather than redirected to the previously confirmed window.
     #[test]

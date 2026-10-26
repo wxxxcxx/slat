@@ -790,11 +790,13 @@ impl super::LayoutStrip {
         })
     }
 
-    pub fn height_projection_is_blocked_for(&self, eligible: &impl Fn(Entity) -> bool) -> bool {
-        self.columns.iter().enumerate().any(|(index, _)| {
-            self.effective_stack_heights_for(index, self.viewport_height, eligible)
-                .is_err()
-        })
+    pub fn height_projection_is_blocked_for_column(
+        &self,
+        index: usize,
+        eligible: &impl Fn(Entity) -> bool,
+    ) -> bool {
+        self.effective_stack_heights_for(index, self.viewport_height, eligible)
+            .is_err()
     }
 
     /// Test seam for a user-authored height weight. Selecting `Custom` is part

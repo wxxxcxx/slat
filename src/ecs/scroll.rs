@@ -85,9 +85,17 @@ pub(super) fn column_slots(
             .then(|| windows.target_frame(entity))
             .flatten()
     };
+    let get_observed_frame = |entity| {
+        participants
+            .contains(entity)
+            .then(|| windows.observed_frame(entity))
+            .flatten()
+    };
     let mut columns = Vec::new();
     let mut focused_index = None;
-    for (column, layout_x, width) in strip.column_positions(&get_window_frame) {
+    for (column, layout_x, width) in
+        strip.column_positions_with_observed(&get_window_frame, &get_observed_frame)
+    {
         if focused.is_some_and(|entity| {
             participants.contains(entity) && column.window_iter().any(|member| member == entity)
         }) {

@@ -122,6 +122,9 @@ pub(crate) fn padded_vertical_cap(
 pub(crate) struct RenderWindow {
     /// The member's current frame, already checked for a positive size.
     pub frame: IRect,
+    /// The last native observation, used only to anchor later columns while
+    /// this member's own width intent is unresolved.
+    pub observed_frame: Option<IRect>,
     /// The horizontal padding this window's geometry is reported in.
     pub horizontal_padding: i32,
     /// The member's padded native maximum, used only by Enabled centering.
@@ -551,8 +554,13 @@ pub(crate) fn render_desktop_layout(
 
     let stacked = stacked_members(strip);
     let get_window_frame = |entity: Entity| windows.get(&entity).map(|window| window.frame);
+    let get_observed_frame = |entity: Entity| {
+        windows
+            .get(&entity)
+            .and_then(|window| window.observed_frame)
+    };
     let relative_positions = strip
-        .relative_positions(viewport_size.y, &get_window_frame)
+        .relative_positions_with_observed(viewport_size.y, &get_window_frame, &get_observed_frame)
         .collect::<Vec<_>>();
     let deck_plans = if center_narrow_items {
         planned_deck_columns(
@@ -646,7 +654,7 @@ pub(crate) fn render_desktop_layout(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::layout::{HeightConstraint, StackItem, WidthIntent};
+    use crate::ecs::layout::{HeightConstraint, StackItem, WidthConstraint, WidthIntent};
     use crate::ecs::window_frame::checked_window_frame;
     use crate::manager::Size;
     use bevy::math::IVec2;
@@ -688,6 +696,7 @@ mod tests {
                     *entity,
                     RenderWindow {
                         frame: *frame,
+                        observed_frame: Some(*frame),
                         horizontal_padding: 0,
                         horizontal_cap: *horizontal_cap,
                         vertical_cap: VerticalCap::Unbounded,
@@ -792,6 +801,7 @@ mod tests {
                     *entity,
                     RenderWindow {
                         frame: IRect::new(0, 0, 900, 900),
+                        observed_frame: Some(IRect::new(0, 0, 900, 900)),
                         horizontal_padding: 0,
                         horizontal_cap,
                         vertical_cap,
@@ -1031,6 +1041,111 @@ mod tests {
             true,
         );
         assert_eq!(layout.get(window), Some(IRect::new(150, 0, 750, 768)));
+    }
+
+    #[test]
+    fn enabled_centers_a_small_member_in_a_shared_stack_column() {
+        let mut world = World::new();
+        let narrow = world.spawn_empty().id();
+        let wide = world.spawn_empty().id();
+        let mut strip = LayoutStrip::default();
+        strip.append(narrow);
+        strip.append(wide);
+        strip.stack(wide).unwrap();
+        let id = strip.column_id(narrow).unwrap();
+        strip
+            .set_width_intent(id, WidthIntent::Absolute(900.0))
+            .unwrap();
+        let windows = snapshot_with_caps(&[
+            (
+                narrow,
+                IRect::new(0, 0, 900, 384),
+                HorizontalCap::Bounded(600),
+            ),
+            (wide, IRect::new(0, 384, 900, 768), HorizontalCap::Unbounded),
+        ]);
+
+        let layout = render(
+            &strip,
+            IRect::new(0, 0, 1200, 768),
+            Origin::new(0, 0),
+            &windows,
+            true,
+        );
+
+        assert_eq!(layout.get(narrow), Some(IRect::new(150, 0, 750, 384)));
+        assert_eq!(layout.get(wide), Some(IRect::new(0, 384, 900, 768)));
+    }
+
+    #[test]
+    fn deckfill_after_an_unsupported_width_column_emits_one_shared_deck_frame() {
+        let mut world = World::new();
+        let bad = world.spawn_empty().id();
+        let tall = world.spawn_batch(vec![(), (), ()]).collect::<Vec<_>>();
+        let mut strip = LayoutStrip::default();
+        strip.append(bad);
+        strip.append(tall[0]);
+        strip.append(tall[1]);
+        strip.stack(tall[1]).unwrap();
+        strip.append(tall[2]);
+        strip.stack(tall[2]).unwrap();
+        for (column, width) in [(0, 320.0), (1, 700.0)] {
+            let id = strip.column_state(column).unwrap().id;
+            strip
+                .set_width_intent(id, WidthIntent::Absolute(width))
+                .unwrap();
+        }
+        let bad_id = strip.column_state(0).unwrap().id;
+        strip
+            .set_column_constraints(bad_id, vec![WidthConstraint::Unsupported])
+            .unwrap();
+        let item_ids = strip
+            .column_height_items(1)
+            .unwrap()
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>();
+        for item_id in item_ids {
+            strip
+                .set_native_height_constraint(
+                    item_id,
+                    Some(HeightConstraint { min: 547, max: 547 }),
+                )
+                .unwrap();
+        }
+
+        let mut snapshot_windows =
+            vec![(bad, IRect::new(0, 0, 320, 914), HorizontalCap::Unbounded)];
+        snapshot_windows.extend(tall.iter().map(|entity| {
+            (
+                *entity,
+                IRect::new(320, 0, 1020, 914),
+                HorizontalCap::Unbounded,
+            )
+        }));
+        let windows = snapshot_with_caps(&snapshot_windows);
+        let mut windows = windows;
+        for entity in &tall {
+            windows.get_mut(entity).unwrap().vertical_cap = VerticalCap::Bounded(547);
+        }
+
+        let layout = render(
+            &strip,
+            IRect::new(0, 0, 1200, 914),
+            Origin::new(0, 0),
+            &windows,
+            true,
+        );
+
+        let frames = tall
+            .iter()
+            .map(|entity| layout.get(*entity).expect("deck frame"))
+            .collect::<Vec<_>>();
+        assert!(frames.windows(2).all(|pair| pair[0] == pair[1]));
+        assert_eq!(frames[0].min.x, 320);
+        assert_eq!(frames[0].width(), 700);
+        assert!(layout.get(bad).is_none());
+        assert_eq!(layout.deck_columns.len(), 1);
     }
 
     #[test]
