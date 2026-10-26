@@ -334,7 +334,7 @@ The current request to activate a particular target in the Desktop Session. It i
 A tracked window's desired Native Space association, distinct from its observed native membership.
 
 **External Adjustment**:
-A stable external change accepted as a new Window Management Intent under the applicable domain policy. Acceptance does not establish whether a person or an application caused the change.
+A stable external change accepted as a new Window Management Intent under the applicable domain policy. Acceptance does not establish whether a person or an application caused the change. A Tiled Window's pure move is not an External Adjustment: it authors no position intent and no size intent (see Transient Tiled Move). An external size change still is one, and stays subject to the width/height adoption gates.
 
 **External Focus Yield**:
 The termination of an activation request after fresh evidence establishes stable conflicting focus under the focus policy. It preserves the unfulfilled request's outcome without treating the other window as successful completion of that request.
@@ -392,6 +392,10 @@ The bounded process that compares Desired and Observed Window Frames and retries
 **Geometry Gesture**:
 A burst of externally initiated window move or resize observations treated as one state change after a quiet period.
 _Avoid_: Resize event
+
+**Transient Tiled Move**:
+A Geometry Gesture that changed only a Tiled Window's origin. It is a temporary displacement, not authored position: the Desired Window Frame and `Position` keep the layout target the strip still owns, the drag becomes a Presented Window Frame so the return starts where the window was let go, and one reprojection request makes Render re-derive that unchanged target so the return animates instead of jumping. A move that also changes size is not transient: it is an External Adjustment through the existing width/height adoption. A Floating Window's move is authored geometry, not a transient displacement.
+_Avoid_: Move adoption, position intent
 
 **Launch Window Snapshot**:
 The pre-Spool geometry and exact identity of a window already present when this Spool process starts. It is session-local and distinct from persisted layout state.

@@ -257,6 +257,15 @@ flowchart TD
     style FP fill:#e2e3e5,stroke:#41464b
 ```
 
+## 外部几何：位移与尺寸编辑（2026-10-26）
+
+平铺窗口的 geometry gesture 分成两类，只有一类属于意图编辑：
+
+- **纯位移（Transient Tiled Move）**：`WindowGeometrySettling` 的稳定样本里宽高都没变，只有原点变了。这是临时位移，不是位置意图：`Position` 与 `DesiredWindowFrame` 保持条带仍然拥有的布局目标，只有 `PresentedWindowFrame` 跟随拖动，让回位动画从用户松手的位置开始。安静期结束时对同一个窗口触发一次 `WindowFrameReprojectionRequested`，Render 按未变的布局重新推导 target，Diff 于是把「当前 presented（拖动位置）→ target」交成一次非 snap 的 motion；同时插入 `WindowFrameMotion` 并清掉拖动期间为同一 target 记录的 `WindowFrameCommitSuspended`，否则那次暂停会让呈现永远停在拖动位置。整段 burst 只回位一次，邻居不参与，条带结构、宽高意图与 `StripOffset` 都不被改写，因此不存在逐帧重排或 `ReprojectionRequested` 自激循环。
+- **尺寸编辑**：样本里宽或高变了，走既有的 width/height adoption，按 retained intent 采纳并让邻居 reflow；移动同时伴随 resize 时也走这条路径，不做回位。
+
+Column Tabs 的 item 同样不采纳纯位移，回位目标是该列的 Tabs viewport frame；非当前 representative（inactive tab）依旧排除。Floating Window 完全不受影响：它的移动就是保留的几何意图。判定「起点帧」时用 `PresentedWindowFrame` 而不是 `Position` + `Bounds`，因为 Column Tabs item 呈现的是列 viewport，而这两个投影仍保存 item 自身尺寸；按后者读会把纯位移误判成 resize。
+
 ## 控制目标身份（2026-09-15）
 
 几何提交按窗口的「原生控制目标」判定，与窗口准入是两个问题。`WindowApi::represented_window_id` 读取窗口自身子元素中的唯一直接 `AXTabGroup`，再解析其 `AXWindow` 归属：

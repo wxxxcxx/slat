@@ -187,6 +187,17 @@ impl WindowStateSync {
         self.window_observers.remove(&entity);
     }
 
+    /// Starts fresh realization accounting for a window whose authored target
+    /// did not change but whose physical frame did.
+    ///
+    /// A round that already `confirmed` (or spent its attempts) describes the
+    /// old physical placement: keeping it would refuse the presentation that
+    /// brings the window back to the target it never stopped owning. The bound
+    /// intent stays, so an unanswered edit is still recognized as new.
+    pub(crate) fn restart_frame_round(&mut self, entity: Entity) {
+        self.frame_convergence.remove(&entity);
+    }
+
     pub(crate) fn retire_window(&mut self, application: Entity, window: &Window) {
         self.retired_window_incarnations
             .insert((application, WindowKey::new(window)));

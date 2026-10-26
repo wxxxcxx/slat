@@ -3709,10 +3709,11 @@ fn reveal_brings_the_focused_window_back_into_view() {
 /// the hidden strip back on screen and making the window unreachable to
 /// commands that only act on the active strip.
 /// A `WindowMoved` notification for a window spool is not currently moving is
-/// the app (or the user) moving it, and the layout must take that new origin on
-/// board.
+/// the app (or the user) moving it. For a tiled window that displacement is
+/// transient: it becomes neither the authored origin nor a new layout target,
+/// and the window returns to the column it still belongs to.
 #[test]
-fn test_foreign_window_move_is_adopted() {
+fn test_foreign_tiled_move_is_transient() {
     let commands = vec![
         Event::MenuOpened { window_id: 0 },
         Event::ActionRequested {
@@ -3726,7 +3727,8 @@ fn test_foreign_window_move_is_adopted() {
     let config: Config = (
         MainOptions {
             // Snappy, so no `RepositionMarker` is still in flight when the
-            // notification below arrives.
+            // notification below arrives, and the return trip finishes inside
+            // the same harness iteration that reports it.
             animation_speed: Some(10000.0),
             ..Default::default()
         },
@@ -3740,13 +3742,26 @@ fn test_foreign_window_move_is_adopted() {
         .on_iteration(0, |_world, state| {
             state.os_move_window(0, Origin::new(77, 88));
         })
-        .on_iteration(2, |world, _state| {
+        .on_iteration(2, |world, state| {
             let entity = find_window_entity(0, world);
+            let desired = world
+                .get::<crate::ecs::DesiredWindowFrame>(entity)
+                .expect("desired frame")
+                .0;
             let position = world.get::<Position>(entity).expect("window position");
             assert_eq!(
+                position.0, desired.min,
+                "`Position` projects the layout target, never the foreign origin"
+            );
+            assert_ne!(
                 position.0,
                 Origin::new(77, 88),
-                "a move spool did not make must be read back into the layout"
+                "a title-bar move may not be adopted as authored position"
+            );
+            assert_eq!(
+                state.actual_window_frame(0),
+                Some(desired),
+                "the tiled window returns to its column without a further command"
             );
         })
         .run(commands);
