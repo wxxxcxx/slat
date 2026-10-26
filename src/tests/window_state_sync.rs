@@ -3903,7 +3903,7 @@ fn space_change_ax_withdrawal_preserves_stack_and_tab_shape() {
             .find(|strip| strip.id() == TEST_WORKSPACE_ID)
             .expect("test workspace layout strip");
         strip
-            .convert_to_tabs(tab_leader, tab_follower)
+            .convert_to_native_tabs(tab_leader, tab_follower)
             .expect("build native-tab fixture");
         strip.stack(stacked).expect("build stack fixture");
     }

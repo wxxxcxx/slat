@@ -67,7 +67,7 @@ fn navigation_projection_preserves_stack_and_tab_structure_without_mutating_layo
     let mut original = LayoutStrip::new(super::TEST_WORKSPACE_ID);
     original.append_column(Column::Stack(vec![
         StackItem::Single(entities[0]),
-        StackItem::Tabs(vec![entities[1], entities[2], entities[3]]),
+        StackItem::NativeTabs(vec![entities[1], entities[2], entities[3]]),
         StackItem::Single(entities[4]),
     ]));
     original.append(entities[5]);

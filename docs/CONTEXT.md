@@ -26,7 +26,7 @@ A tracked window that belongs to a native Space but does not occupy a position i
 _Avoid_: Unmanaged window
 
 **Floating Reason**:
-A sticky diagnosis explaining why a tracked item is floating: native minimum greater than the whole Display viewport on one or both axes, contradictory native constraints, unknown constraints, or another existing non-tiling reason. A too-large or unknown item is not a tiling participant; it is not a column, Stack, Deck, or synthetic frame.
+A sticky diagnosis explaining why a tracked item is floating: native minimum greater than the whole Display viewport on one or both axes, contradictory native constraints, unknown constraints, or another existing non-tiling reason. A too-large or unknown item is not a tiling participant; it is not a column, Stack, Column Tabs, or synthetic frame.
 
 **Independent Window**:
 An application-owned outer frame represented by one ordinary layout entity.
@@ -78,19 +78,19 @@ _Avoid_: fixed height, equalized window
 The sum of the effective heights of a column's currently tiling-eligible stack
 items. `Stack` remains the presentation while content height is at most the
 viewport. After a stable settle, legal content height strictly greater than the
-viewport can derive a `Deck`; Deck does not use the column scroll offset to
-expose overflowing members. Too-large items are floating and excluded before
-this calculation.
+viewport can derive `Column Tabs`; Column Tabs does not use the column scroll
+offset to expose overflowing members. Too-large items are floating and excluded
+before this calculation.
 
 **Column Scroll Offset**:
 Per-column presentation state selecting the visible vertical part of a `Stack`'s
 content. It is independent of the strip's one horizontal `StripOffset` and is not
-used to select a Deck item.
+used to select a Column Tabs item.
 
 **Available Extent**:
 The container allowance classified by one axis: for width, the column's padded
 slot width including both horizontal window padding edges; for height, the
-column or Deck viewport height. It is not a window's inner or observed frame.
+column or Column Tabs window-viewport height. It is not a window's inner or observed frame.
 
 **Axis Fit**:
 The per-axis classification of a requested size against the available extent and
@@ -115,25 +115,28 @@ The independent horizontal and vertical record of which dimensions are
 _Avoid_: oversized flag
 
 **Column Presentation Mode**:
-The derived `Stack` or `Deck` arrangement of one column's tiling-eligible stack
-items. It changes presentation, not stack membership or layout intent. There is
-no Deck-Oversized mode: a too-large item floats before column presentation.
+The derived `Stack` or `Column Tabs` arrangement of one column's
+tiling-eligible stack items. It changes presentation, not stack membership or
+layout intent. There is no Column-Tabs-Oversized mode: a too-large item floats
+before column presentation.
 _Avoid_: column kind, layout mode
 
 **Column Presentation Summary**:
 The column-level diagnostic facts about axis fit and active completeness,
 computed independently of the current selection item. A tiling-ineligible item
 is excluded from presentation and reported through its floating reason; it is
-not a Stack/Deck participant and does not create an oversized Deck mode.
+not a Stack/Column Tabs participant and does not create an oversized Column Tabs
+mode.
 
 **Column Selection**:
-A column-local remembered stack item chosen by confirmed focus, Deck input, or a
-first-eligible fallback. It can be updated and settled while the column has no
+A column-local remembered stack item chosen by confirmed focus, Column Tabs
+input, a Column Tabs bar click, or a first-eligible fallback. It can be updated and settled while the column has no
 global focus; it does not claim keyboard focus and does not make another column
 wait.
 
 **Active Presentation**:
-The selected Deck item for one column and whether that item's own effective area
+The selected Column Tabs item for one column and whether that item's own
+effective area
 is complete or incomplete in the viewport. It is column-local presentation
 state, not proof of global focus. Active completeness never describes an inactive
 item and is not inferred from the column summary.
@@ -174,18 +177,40 @@ normalization. Target derivation, including AxisFit, does not change this
 authority.
 
 **Presentation Write**:
-A derived frame, Deck selection, raise, or focus effect that realizes presentation
+A derived frame, Column Tabs selection, raise, or focus effect that realizes
+presentation
 state. It carries `PresentationOnly` authority and may update native observations
 and presentation transactions, but never an authored width, height policy,
 weight, membership, or size intent.
 
-**Deck**:
+**Column Tabs**:
 A derived presentation for a column whose items each fit the viewport but whose
 legal Stack content height is strictly greater than the viewport. Every item
-requests viewport height (capped by native max) and is centered independently on
-each axis when smaller; one active item is raised. Deck is not a native tab
+requests the column's window-viewport height (capped by native max) and is
+centered independently on each axis when smaller; one active item is raised and
+the other items are presented but not frontmost. Column Tabs is not a native tab
 group, a new stack item, or a replacement for authored `HeightPolicy`, weights,
-membership, or stored `Balanced`/`Custom` policy.
+membership, or stored `Balanced`/`Custom` policy. It was called `Deck` before
+[ADR 0026](adr/0026-column-tabs-vs-native-tabs.md); the code prefix is `Tabs`.
+_Also called_: Column Tabs column, Tabs column
+_Avoid_: Deck (the retired name), Card
+
+**Column Tabs Bar**:
+The Spool-owned chrome beside a Column Tabs column's window viewport: one
+non-activating panel per shown column, exactly as wide as the column, with one
+application icon per stack item. Its height comes out of the column's viewport,
+so it never covers a window. It sits at the column's bottom by default and may be
+configured to the top. Clicking an icon selects that item and focuses and raises
+its representative window. Not to be confused with the Bar (the menu-bar pill),
+which is a different overlay.
+_Avoid_: tab strip, deck bar
+
+**Native Tabs**:
+A macOS/App-owned tab group: several native windows the App itself presents as
+tabs, of which the App shows its own selected member. Spool keeps such a group as
+one stack item (`Column::NativeTabs`, `StackItem::NativeTabs`) and never presents
+it as several Column Tabs items; it contributes exactly one Column Tabs bar icon.
+_Avoid_: tabs (unqualified), boat tabs
 
 **Realization Failure**:
 A native write/readback outcome that ended without confirmed realization under
@@ -277,7 +302,7 @@ The layout outcome derived from the latest Window Management Intent under eviden
 A layout outcome that meets its Effective Layout Target while an applicable constraint prevents full satisfaction of the original Window Management Intent.
 
 **Realization Alignment**:
-The authored-state correction that follows a realization Spool gives up on: retained intent is updated to the value the display actually shows, so state and display agree again. It applies only to a definitively refused realization (the platform answered that this request is invalid, or the target provably ceased to exist) or to one still unrealized after its grace period, and only while that failed round carries `IntentAuthority::Authored` for the edit that still owns the field. Passing through AxisFit or a display constraint does not remove that authority. It corrects an authored intent field, never a derived target, and the evidence for the displayed value is the same fresh, stable observation external adoption already requires. Deck, constraint refresh, presentation-only writes, and their retries may not invoke it. Also called alignment; _avoid_ "rollback", which implies restoring the previous authored value.
+The authored-state correction that follows a realization Spool gives up on: retained intent is updated to the value the display actually shows, so state and display agree again. It applies only to a definitively refused realization (the platform answered that this request is invalid, or the target provably ceased to exist) or to one still unrealized after its grace period, and only while that failed round carries `IntentAuthority::Authored` for the edit that still owns the field. Passing through AxisFit or a display constraint does not remove that authority. It corrects an authored intent field, never a derived target, and the evidence for the displayed value is the same fresh, stable observation external adoption already requires. Column Tabs, constraint refresh, presentation-only writes, and their retries may not invoke it. Also called alignment; _avoid_ "rollback", which implies restoring the previous authored value.
 
 **Realization Grace Period**:
 The bounded time an accepted intent may remain unrealized before Spool treats it as unachieved and aligns state to the display. It begins when the realization is submitted and ends at the last readback checkpoint; an observation that is unreadable or still in motion does not end it, because unknown is not a shown value.

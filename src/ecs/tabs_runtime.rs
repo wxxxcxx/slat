@@ -1,8 +1,8 @@
-//! Runtime diagnostics and the first deck membership policy slice.
+//! Runtime diagnostics and the first tabs membership policy slice.
 //!
 //! Observation remains separate from native geometry. `Enabled` may remove a
 //! confirmed-ineligible stack item from the active strip and mark all of its
-//! members floating. A successful `DeckStep` is the one path that may request
+//! members floating. A successful `TabsStep` is the one path that may request
 //! native focus for the selected representative; ownership markers filter every
 //! ordinary raise plan around that explicit grant.
 
@@ -21,19 +21,19 @@ use bevy::ecs::resource::Resource;
 use bevy::ecs::system::{Commands, In, Query, Res, ResMut};
 use bevy::math::IRect;
 use bevy::prelude::Entity;
-use spool_shared_types::commands::{DeckCommandTarget, FocusStep};
+use spool_shared_types::commands::{FocusStep, TabsCommandTarget};
 
 use crate::axis_fit::{
     MergedAxisEvidence, NativeAxisConversion, NativeAxisObservation,
     convert_native_axis_observation, merge_axis_evidence,
 };
-use crate::config::{Config, DeckRuntimeModeOption};
-use crate::deck::{ColumnPresentationMode, presentation_mode_for_stack_content};
-use crate::deck_input::{
-    DeckParticipant, DeckSelectionInput, DeckSelectionOutcome, NormalizedVerticalInput,
-    RawVerticalInput, ScrollDirection, SelectionBoundary, StepDirection, VerticalInputConfig,
-    VerticalInputNormalizer, plan_deck_selection,
+use crate::column_tabs::{ColumnPresentationMode, presentation_mode_for_stack_content};
+use crate::column_tabs_input::{
+    NormalizedVerticalInput, RawVerticalInput, ScrollDirection, SelectionBoundary, StepDirection,
+    TabsParticipant, TabsSelectionInput, TabsSelectionOutcome, VerticalInputConfig,
+    VerticalInputNormalizer, plan_tabs_selection,
 };
+use crate::config::{Config, TabsRuntimeModeOption};
 use crate::ecs::focus::{FocusRequestKind, FocusWindow};
 use crate::ecs::layout::{
     Column, ColumnId, LayoutStrip, StackItemId, StackItemState, WidthProjectionBlocked,
@@ -56,21 +56,21 @@ use crate::tiling_core::{
     observe_tiling_state, resolve_column_width,
 };
 
-/// Runtime deck behavior.
+/// Runtime tabs behavior.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum DeckRuntimeMode {
+pub(crate) enum TabsRuntimeMode {
     #[default]
     Off,
     Diagnostic,
     Enabled,
 }
 
-impl From<DeckRuntimeModeOption> for DeckRuntimeMode {
-    fn from(mode: DeckRuntimeModeOption) -> Self {
+impl From<TabsRuntimeModeOption> for TabsRuntimeMode {
+    fn from(mode: TabsRuntimeModeOption) -> Self {
         match mode {
-            DeckRuntimeModeOption::Off => Self::Off,
-            DeckRuntimeModeOption::Diagnostic => Self::Diagnostic,
-            DeckRuntimeModeOption::Enabled => Self::Enabled,
+            TabsRuntimeModeOption::Off => Self::Off,
+            TabsRuntimeModeOption::Diagnostic => Self::Diagnostic,
+            TabsRuntimeModeOption::Enabled => Self::Enabled,
         }
     }
 }
@@ -78,24 +78,24 @@ impl From<DeckRuntimeModeOption> for DeckRuntimeMode {
 /// Mirrors a changed configuration into the runtime mode without marking the
 /// resource when the effective mode is unchanged. Layout rendering watches this
 /// resource's change tick, so an unchanged mode must stay a no-op.
-pub(crate) fn sync_deck_runtime_mode(config: Res<Config>, mut mode: ResMut<DeckRuntimeMode>) {
+pub(crate) fn sync_tabs_runtime_mode(config: Res<Config>, mut mode: ResMut<TabsRuntimeMode>) {
     if !config.is_changed() {
         return;
     }
 
-    let configured = DeckRuntimeMode::from(config.deck_runtime_mode());
+    let configured = TabsRuntimeMode::from(config.tabs_runtime_mode());
     if *mode != configured {
         *mode = configured;
     }
 }
 
-/// A window currently owned by an Enabled, visible `DeckFill` column.
+/// A window currently owned by an Enabled, visible `TabsFill` column.
 ///
 /// The marker is the queryable ownership fact used by every raise path. It is
 /// deliberately separate from layout membership: ordinary Stack windows remain
 /// `LayoutStrip` members but never carry this marker.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DeckOwned {
+pub(crate) struct TabsOwned {
     pub(crate) strip: Entity,
     pub(crate) column: ColumnId,
     pub(crate) item: StackItemId,
@@ -103,13 +103,13 @@ pub(crate) struct DeckOwned {
 }
 
 #[derive(Resource, Debug, Default)]
-pub(crate) struct DeckPresentationState {
+pub(crate) struct TabsPresentationState {
     generation: u64,
     selection_revision: u64,
     effects_allowed: bool,
 }
 
-impl DeckPresentationState {
+impl TabsPresentationState {
     pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
@@ -133,51 +133,51 @@ impl DeckPresentationState {
     }
 }
 
-/// The one explicit Deck focus/raise grant currently in flight.
+/// The one explicit Tabs focus/raise grant currently in flight.
 ///
 /// `generation` is the presentation/permit generation. The remaining identity
 /// fields make the grant stale as soon as selection, ownership, or the native
 /// window incarnation changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DeckRaisePermit {
+pub(crate) struct TabsRaisePermit {
     pub(crate) target: Entity,
-    pub(crate) owned: DeckOwned,
+    pub(crate) owned: TabsOwned,
     pub(crate) incarnation: WindowIncarnation,
     pub(crate) selection_revision: u64,
     pub(crate) generation: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DeckRaisePhase {
+enum TabsRaisePhase {
     Issued,
     Registered,
     Submitted,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct DeckRaiseRecord {
-    permit: DeckRaisePermit,
-    phase: DeckRaisePhase,
+struct TabsRaiseRecord {
+    permit: TabsRaisePermit,
+    phase: TabsRaisePhase,
     order_repair_attempted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DeckFocusRequest {
+pub(crate) struct TabsFocusRequest {
     pub(crate) target: Entity,
-    pub(crate) owned: DeckOwned,
+    pub(crate) owned: TabsOwned,
     pub(crate) incarnation: WindowIncarnation,
     pub(crate) selection_revision: u64,
 }
 
 #[derive(Resource, Debug, Default)]
-pub(crate) struct DeckRaiseState {
-    permit: Option<DeckRaiseRecord>,
-    pending: Option<DeckFocusRequest>,
+pub(crate) struct TabsRaiseState {
+    permit: Option<TabsRaiseRecord>,
+    pending: Option<TabsFocusRequest>,
     generation: u64,
 }
 
-impl DeckRaiseState {
-    pub(crate) fn permit(&self) -> Option<DeckRaisePermit> {
+impl TabsRaiseState {
+    pub(crate) fn permit(&self) -> Option<TabsRaisePermit> {
         self.permit.map(|record| record.permit)
     }
 
@@ -186,67 +186,67 @@ impl DeckRaiseState {
         self.pending = None;
     }
 
-    pub(crate) fn queue(&mut self, request: DeckFocusRequest) {
+    pub(crate) fn queue(&mut self, request: TabsFocusRequest) {
         self.permit = None;
         self.pending = Some(request);
     }
 
-    fn take_pending(&mut self) -> Option<DeckFocusRequest> {
+    fn take_pending(&mut self) -> Option<TabsFocusRequest> {
         self.pending.take()
     }
 
-    fn issue(&mut self, request: DeckFocusRequest) -> DeckRaisePermit {
+    fn issue(&mut self, request: TabsFocusRequest) -> TabsRaisePermit {
         self.generation = self.generation.wrapping_add(1).max(1);
-        let permit = DeckRaisePermit {
+        let permit = TabsRaisePermit {
             target: request.target,
             owned: request.owned,
             incarnation: request.incarnation,
             selection_revision: request.selection_revision,
             generation: self.generation,
         };
-        self.permit = Some(DeckRaiseRecord {
+        self.permit = Some(TabsRaiseRecord {
             permit,
-            phase: DeckRaisePhase::Issued,
+            phase: TabsRaisePhase::Issued,
             order_repair_attempted: false,
         });
         self.pending = None;
         permit
     }
 
-    pub(crate) fn register(&mut self, permit: DeckRaisePermit) -> bool {
+    pub(crate) fn register(&mut self, permit: TabsRaisePermit) -> bool {
         let Some(record) = &mut self.permit else {
             return false;
         };
-        if record.permit != permit || record.phase != DeckRaisePhase::Issued {
+        if record.permit != permit || record.phase != TabsRaisePhase::Issued {
             return false;
         }
-        record.phase = DeckRaisePhase::Registered;
+        record.phase = TabsRaisePhase::Registered;
         true
     }
 
-    pub(crate) fn can_submit(&self, permit: DeckRaisePermit) -> bool {
+    pub(crate) fn can_submit(&self, permit: TabsRaisePermit) -> bool {
         self.permit.is_some_and(|record| {
-            record.permit == permit && record.phase == DeckRaisePhase::Registered
+            record.permit == permit && record.phase == TabsRaisePhase::Registered
         })
     }
 
-    pub(crate) fn consume_for_submission(&mut self, permit: DeckRaisePermit) -> bool {
+    pub(crate) fn consume_for_submission(&mut self, permit: TabsRaisePermit) -> bool {
         let Some(record) = &mut self.permit else {
             return false;
         };
-        if record.permit != permit || record.phase != DeckRaisePhase::Registered {
+        if record.permit != permit || record.phase != TabsRaisePhase::Registered {
             return false;
         }
-        record.phase = DeckRaisePhase::Submitted;
+        record.phase = TabsRaisePhase::Submitted;
         true
     }
 
-    fn order_repair_attempted(&self, permit: DeckRaisePermit) -> bool {
+    fn order_repair_attempted(&self, permit: TabsRaisePermit) -> bool {
         self.permit
             .is_some_and(|record| record.permit == permit && record.order_repair_attempted)
     }
 
-    fn mark_order_repair_attempted(&mut self, permit: DeckRaisePermit) -> bool {
+    fn mark_order_repair_attempted(&mut self, permit: TabsRaisePermit) -> bool {
         let Some(record) = &mut self.permit else {
             return false;
         };
@@ -258,15 +258,15 @@ impl DeckRaiseState {
     }
 }
 
-/// Per-strip remembered Deck selection. The map survives a column leaving Deck
-/// mode; Render only consumes an entry while that column is actually `DeckFill`.
+/// Per-strip remembered Tabs selection. The map survives a column leaving Tabs
+/// mode; Render only consumes an entry while that column is actually `TabsFill`.
 #[derive(Resource, Debug, Default)]
-pub(crate) struct DeckSelectionState {
+pub(crate) struct TabsSelectionState {
     selections: HashMap<(Entity, ColumnId), StackItemId>,
     revision: u64,
 }
 
-impl DeckSelectionState {
+impl TabsSelectionState {
     pub(crate) fn get(&self, strip: Entity, column: ColumnId) -> Option<StackItemId> {
         self.selections.get(&(strip, column)).copied()
     }
@@ -307,21 +307,21 @@ impl DeckSelectionState {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct DeckScrollContext {
+struct TabsScrollContext {
     normalizer: VerticalInputNormalizer,
     threshold: f64,
-    target: DeckCommandTarget,
+    target: TabsCommandTarget,
 }
 
-/// Per-column vertical scroll accumulation for the user-bound `DeckScroll`
+/// Per-column vertical scroll accumulation for the user-bound `TabsScroll`
 /// command. Entries only survive while their column remains an active, visible
-/// Enabled `DeckFill`.
+/// Enabled `TabsFill`.
 #[derive(Resource, Debug, Default)]
-pub(crate) struct DeckScrollState {
-    contexts: HashMap<(Entity, ColumnId), DeckScrollContext>,
+pub(crate) struct TabsScrollState {
+    contexts: HashMap<(Entity, ColumnId), TabsScrollContext>,
 }
 
-impl DeckScrollState {
+impl TabsScrollState {
     pub(crate) fn accumulator(&self, strip: Entity, column: ColumnId) -> Option<f64> {
         self.contexts
             .get(&(strip, column))
@@ -344,20 +344,20 @@ impl DeckScrollState {
         &mut self,
         strip: Entity,
         column: ColumnId,
-        target: DeckCommandTarget,
+        target: TabsCommandTarget,
         threshold: f64,
         delta: f64,
     ) -> NormalizedVerticalInput {
         let key = (strip, column);
         let config = VerticalInputConfig::new(threshold, ScrollDirection::Natural)
-            .expect("Deck scroll threshold is validated before normalization");
-        let context = self.contexts.entry(key).or_insert(DeckScrollContext {
+            .expect("Tabs scroll threshold is validated before normalization");
+        let context = self.contexts.entry(key).or_insert(TabsScrollContext {
             normalizer: VerticalInputNormalizer::new(config),
             threshold,
             target,
         });
         if context.threshold.to_bits() != threshold.to_bits() || context.target != target {
-            *context = DeckScrollContext {
+            *context = TabsScrollContext {
                 normalizer: VerticalInputNormalizer::new(config),
                 threshold,
                 target,
@@ -372,12 +372,12 @@ impl DeckScrollState {
 /// The latest read-only diagnostic snapshot and the sticky item states used to
 /// produce it. `Off` leaves this resource untouched.
 #[derive(Resource, Debug, Default)]
-pub(crate) struct DeckRuntimeDiagnostics {
-    pub(crate) snapshot: Option<DeckRuntimeSnapshot>,
+pub(crate) struct TabsRuntimeDiagnostics {
+    pub(crate) snapshot: Option<TabsRuntimeSnapshot>,
     item_states: HashMap<(Entity, StackItemId), TilingState>,
 }
 
-impl DeckRuntimeDiagnostics {
+impl TabsRuntimeDiagnostics {
     pub(crate) fn item_state(&self, strip: Entity, item: StackItemId) -> Option<TilingState> {
         self.item_states.get(&(strip, item)).copied()
     }
@@ -385,7 +385,7 @@ impl DeckRuntimeDiagnostics {
 
 /// Why the most recent diagnostic pass could not produce column diagnostics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DeckRuntimeStatus {
+pub(crate) enum TabsRuntimeStatus {
     Unobserved,
     Ready,
     ConfigMissing,
@@ -408,29 +408,29 @@ pub(crate) enum DeckRuntimeStatus {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DeckRuntimeViewport {
+pub(crate) struct TabsRuntimeViewport {
     pub(crate) width: i64,
     pub(crate) height: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DeckRuntimeSnapshot {
-    pub(crate) mode: DeckRuntimeMode,
-    pub(crate) status: DeckRuntimeStatus,
+pub(crate) struct TabsRuntimeSnapshot {
+    pub(crate) mode: TabsRuntimeMode,
+    pub(crate) status: TabsRuntimeStatus,
     pub(crate) display: Option<Entity>,
     pub(crate) strip: Option<Entity>,
-    pub(crate) viewport: Option<DeckRuntimeViewport>,
-    pub(crate) columns: Vec<DeckColumnDiagnostic>,
+    pub(crate) viewport: Option<TabsRuntimeViewport>,
+    pub(crate) columns: Vec<TabsColumnDiagnostic>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DeckMemberDiagnostic {
+pub(crate) struct TabsMemberDiagnostic {
     pub(crate) entity: Entity,
     pub(crate) window_found: bool,
     pub(crate) window_id: Option<crate::platform::WinID>,
-    pub(crate) visibility: DeckMemberVisibility,
+    pub(crate) visibility: TabsMemberVisibility,
     pub(crate) focus_switch_eligible: bool,
-    pub(crate) effective_deck_participant: bool,
+    pub(crate) effective_tabs_participant: bool,
     pub(crate) padding: Option<WindowPadding>,
     pub(crate) native_range: Option<NativeWindowSizeRange>,
     pub(crate) horizontal: NativeAxisObservation,
@@ -438,7 +438,7 @@ pub(crate) struct DeckMemberDiagnostic {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DeckMemberVisibility {
+pub(crate) enum TabsMemberVisibility {
     Visible,
     Minimized,
     Hidden,
@@ -446,9 +446,9 @@ pub(crate) enum DeckMemberVisibility {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DeckItemDiagnostic {
+pub(crate) struct TabsItemDiagnostic {
     pub(crate) item: StackItemId,
-    pub(crate) members: Vec<DeckMemberDiagnostic>,
+    pub(crate) members: Vec<TabsMemberDiagnostic>,
     pub(crate) prior_state: TilingState,
     pub(crate) sticky_state: TilingState,
     pub(crate) eligibility: TilingEligibility,
@@ -459,18 +459,18 @@ pub(crate) struct DeckItemDiagnostic {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DeckColumnDiagnostic {
+pub(crate) struct TabsColumnDiagnostic {
     pub(crate) index: usize,
-    pub(crate) items: Vec<DeckItemDiagnostic>,
+    pub(crate) items: Vec<TabsItemDiagnostic>,
     pub(crate) eligibility_ok: bool,
     pub(crate) pending_items: Vec<StackItemId>,
     pub(crate) blocked_items: Vec<StackItemId>,
     pub(crate) floating_items: Vec<StackItemId>,
     pub(crate) current_width: Option<i64>,
-    pub(crate) width_status: DeckColumnWidthStatus,
+    pub(crate) width_status: TabsColumnWidthStatus,
 }
 
-type DeckWindows<'w, 's> = Query<
+type TabsWindows<'w, 's> = Query<
     'w,
     's,
     (
@@ -485,7 +485,7 @@ type DeckWindows<'w, 's> = Query<
     ),
 >;
 
-type DeckStrips<'w, 's> = Query<
+type TabsStrips<'w, 's> = Query<
     'w,
     's,
     (
@@ -496,7 +496,7 @@ type DeckStrips<'w, 's> = Query<
     ),
     With<ActiveWorkspaceMarker>,
 >;
-type DeckCommandWindows<'w, 's> = Query<
+pub(crate) type TabsCommandWindows<'w, 's> = Query<
     'w,
     's,
     (
@@ -516,35 +516,35 @@ type DeckCommandWindows<'w, 's> = Query<
     ),
 >;
 
-struct ResolvedDeckColumn {
+struct ResolvedTabsColumn {
     column_index: usize,
     column_id: ColumnId,
-    participants: Vec<DeckParticipant>,
+    participants: Vec<TabsParticipant>,
     focused_item: Option<StackItemId>,
 }
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "target resolution joins the same command topology as DeckStep"
+    reason = "target resolution joins the same command topology as TabsStep"
 )]
-fn resolve_deck_column(
+fn resolve_tabs_column(
     strip: &LayoutStrip,
     strip_offset: Option<&StripOffset>,
     viewport: &IRect,
     viewport_size: TilingViewport,
     focused: Option<Entity>,
     windows: &Windows,
-    command_windows: &DeckCommandWindows,
+    command_windows: &TabsCommandWindows,
     window_manager: &WindowManager,
-    target: DeckCommandTarget,
-) -> Option<ResolvedDeckColumn> {
+    target: TabsCommandTarget,
+) -> Option<ResolvedTabsColumn> {
     let column_index = match target {
-        DeckCommandTarget::Focused => focused.and_then(|entity| {
+        TabsCommandTarget::Focused => focused.and_then(|entity| {
             (command_window_is_switchable(entity, command_windows) && strip.contains(entity))
                 .then(|| strip.index_of(entity).ok())
                 .flatten()
         }),
-        DeckCommandTarget::Pointer => {
+        TabsCommandTarget::Pointer => {
             let offset = strip_offset?;
             let point = window_manager.cursor_position().map(origin_from)?;
             if !viewport.contains(point) {
@@ -583,8 +583,8 @@ fn resolve_deck_column(
             .map(|item| item.id)
     });
     let (column_id, participants) =
-        deck_participants(strip, column_index, viewport_size, command_windows)?;
-    Some(ResolvedDeckColumn {
+        tabs_participants(strip, column_index, viewport_size, command_windows)?;
+    Some(ResolvedTabsColumn {
         column_index,
         column_id,
         participants,
@@ -596,16 +596,16 @@ fn resolve_deck_column(
     clippy::too_many_arguments,
     reason = "the shared step path updates selection and the one safe focus/raise permit"
 )]
-fn apply_deck_step(
+fn apply_tabs_step(
     strip_entity: Entity,
     strip: &LayoutStrip,
-    column: &ResolvedDeckColumn,
+    column: &ResolvedTabsColumn,
     direction: StepDirection,
     focused: Option<Entity>,
-    command_windows: &DeckCommandWindows,
-    deck_owned: &Query<&DeckOwned>,
-    selection: &mut ResMut<DeckSelectionState>,
-    raise: &mut DeckRaiseState,
+    command_windows: &TabsCommandWindows,
+    tabs_owned: &Query<&TabsOwned>,
+    selection: &mut ResMut<TabsSelectionState>,
+    raise: &mut TabsRaiseState,
 ) -> bool {
     let is_eligible = |item: StackItemId| {
         column
@@ -633,14 +633,14 @@ fn apply_deck_step(
                 .map(|participant| participant.item),
             reason: SelectionReason::FirstEligibleFallback,
         });
-    match plan_deck_selection(DeckSelectionInput {
+    match plan_tabs_selection(TabsSelectionInput {
         participants: &column.participants,
         current,
         direction,
         request_focus: false,
         boundary: SelectionBoundary::Clamp,
     }) {
-        DeckSelectionOutcome::Planned(plan) => {
+        TabsSelectionOutcome::Planned(plan) => {
             let Some(item) = plan.selection.item else {
                 return false;
             };
@@ -651,7 +651,7 @@ fn apply_deck_step(
                     .set(strip_entity, column.column_id, item);
             if changed {
                 selection.set_changed();
-                let Some((target, ownership)) = deck_item_representative(
+                let Some((target, ownership)) = tabs_item_representative(
                     strip_entity,
                     strip,
                     column.column_index,
@@ -666,12 +666,12 @@ fn apply_deck_step(
                     raise.clear();
                     return true;
                 };
-                if let Ok(owned) = deck_owned.get(target)
+                if let Ok(owned) = tabs_owned.get(target)
                     && owned.strip == ownership.0
                     && owned.column == ownership.1
                     && owned.item == ownership.2
                 {
-                    raise.queue(DeckFocusRequest {
+                    raise.queue(TabsFocusRequest {
                         target,
                         owned: *owned,
                         incarnation: window.incarnation(),
@@ -686,23 +686,23 @@ fn apply_deck_step(
             }
             changed
         }
-        DeckSelectionOutcome::NoOp(_) => false,
-        DeckSelectionOutcome::InvalidInput(error) => {
-            tracing::warn!(%error, ?strip_entity, ?column.column_id, "invalid Deck selection participants");
+        TabsSelectionOutcome::NoOp(_) => false,
+        TabsSelectionOutcome::InvalidInput(error) => {
+            tracing::warn!(%error, ?strip_entity, ?column.column_id, "invalid Tabs selection participants");
             false
         }
     }
 }
 
-/// Executes one discrete Deck selection step, then queues the single native
+/// Executes one discrete Tabs selection step, then queues the single native
 /// focus/raise request for the selected item's representative.
 #[allow(
     clippy::too_many_arguments,
     reason = "the command reads independent admission, topology, pointer, and selection inputs"
 )]
-pub(crate) fn command_deck_step(
-    In((direction, target)): In<(FocusStep, DeckCommandTarget)>,
-    mode: Res<DeckRuntimeMode>,
+pub(crate) fn command_tabs_step(
+    In((direction, target)): In<(FocusStep, TabsCommandTarget)>,
+    mode: Res<TabsRuntimeMode>,
     config: Option<Res<Config>>,
     displays: Query<(Entity, &Display, Option<&DockPosition>), With<ActiveDisplayMarker>>,
     strips: Query<
@@ -711,15 +711,15 @@ pub(crate) fn command_deck_step(
     >,
     visible_spaces: Query<(), (With<LayoutStrip>, With<VisibleNativeSpaceMarker>)>,
     windows: Windows,
-    command_windows: DeckCommandWindows,
+    command_windows: TabsCommandWindows,
     window_manager: Res<WindowManager>,
     mission_control: Option<Res<MissionControlActive>>,
     initializing: Option<Res<Initializing>>,
-    deck_owned: Query<&DeckOwned>,
-    mut selection: ResMut<DeckSelectionState>,
-    mut raise: ResMut<DeckRaiseState>,
+    tabs_owned: Query<&TabsOwned>,
+    mut selection: ResMut<TabsSelectionState>,
+    mut raise: ResMut<TabsRaiseState>,
 ) {
-    if *mode != DeckRuntimeMode::Enabled
+    if *mode != TabsRuntimeMode::Enabled
         || mission_control.as_deref().is_some_and(|active| active.0)
         || initializing.is_some()
     {
@@ -745,7 +745,7 @@ pub(crate) fn command_deck_step(
         height: i64::from(viewport.height()),
     };
     let focused = windows.focused().map(|(_, entity)| entity);
-    let Some(column) = resolve_deck_column(
+    let Some(column) = resolve_tabs_column(
         strip,
         strip_offset,
         &viewport,
@@ -765,28 +765,165 @@ pub(crate) fn command_deck_step(
         FocusStep::Next => StepDirection::Next,
         FocusStep::Previous => StepDirection::Previous,
     };
-    _ = apply_deck_step(
+    _ = apply_tabs_step(
         strip_entity,
         strip,
         &column,
         direction,
         focused,
         &command_windows,
-        &deck_owned,
+        &tabs_owned,
         &mut selection,
         &mut raise,
     );
 }
 
+/// A Column Tabs click target: what the bar drew, not where the pointer was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TabsSelectTarget {
+    /// The Space whose bar was clicked.
+    pub space_id: u64,
+    /// The column the bar belongs to.
+    pub column_id: u64,
+    /// The stack item whose icon was clicked.
+    pub item_id: u64,
+    /// The strip structure revision the bar was drawn from.
+    pub generation: u64,
+}
+
+/// Selects one Column Tabs item outright and then focuses and raises it.
+///
+/// This is the click path. It resolves the target from current state — the Space
+/// the click named must be the one that display is showing, the column must still
+/// be a participating Column Tabs column, and the item must still be one of its
+/// participants — so a click that arrives after the layout changed is a no-op
+/// instead of naming a window that no longer belongs there. A plain click never
+/// only changes the remembered selection: the same permit-guarded focus/raise
+/// request `TabsStep` uses is queued for the item's representative.
+#[allow(
+    clippy::too_many_arguments,
+    clippy::type_complexity,
+    reason = "the command reads independent admission, topology, and selection inputs"
+)]
+pub(crate) fn command_tabs_select(
+    In(target): In<TabsSelectTarget>,
+    mode: Res<TabsRuntimeMode>,
+    config: Option<Res<Config>>,
+    displays: Query<(Entity, &Display, Option<&DockPosition>)>,
+    strips: Query<
+        (Entity, &LayoutStrip, &ChildOf),
+        (With<VisibleNativeSpaceMarker>, With<ActiveWorkspaceMarker>),
+    >,
+    windows: Windows,
+    command_windows: TabsCommandWindows,
+    mission_control: Option<Res<MissionControlActive>>,
+    initializing: Option<Res<Initializing>>,
+    tabs_owned: Query<&TabsOwned>,
+    mut selection: ResMut<TabsSelectionState>,
+    mut raise: ResMut<TabsRaiseState>,
+) {
+    if *mode != TabsRuntimeMode::Enabled
+        || mission_control.as_deref().is_some_and(|active| active.0)
+        || initializing.is_some()
+    {
+        return;
+    }
+    let Some(config) = config.as_deref() else {
+        return;
+    };
+    // The Space must be its own display's active, visible strip. Resolving it
+    // through the strip's parent (rather than through `ActiveDisplayMarker`) is
+    // what keeps a click on one display's bar from acting on another display's
+    // columns: the click names the Space, and only that Space's own display and
+    // column set can answer it.
+    let Some((strip_entity, strip, parent)) = strips
+        .iter()
+        .find(|(_, strip, _)| strip.id() == target.space_id)
+    else {
+        return;
+    };
+    let Ok((_, display, dock)) = displays.get(parent.parent()) else {
+        return;
+    };
+    if strip.structure_revision() != target.generation {
+        // The bar was drawn from a column set that no longer exists.
+        return;
+    }
+    let Some(index) = strip
+        .column_states()
+        .position(|state| state.id.0 == target.column_id)
+    else {
+        return;
+    };
+    let Some(viewport) = display.checked_viewport(dock, config) else {
+        return;
+    };
+    let viewport_size = TilingViewport {
+        width: i64::from(viewport.width()),
+        height: i64::from(viewport.height()),
+    };
+    let Some((column, participants)) =
+        tabs_participants(strip, index, viewport_size, &command_windows)
+    else {
+        return;
+    };
+    if column.0 != target.column_id {
+        return;
+    }
+    let item = StackItemId(target.item_id);
+    if !participants
+        .iter()
+        .any(|participant| participant.item.0 == target.item_id && participant.eligible)
+    {
+        return;
+    }
+    let focused = windows.focused().map(|(_, entity)| entity);
+    let changed = selection
+        .bypass_change_detection()
+        .set(strip_entity, column, item);
+    if changed {
+        selection.set_changed();
+    }
+    let Some((representative, ownership)) =
+        tabs_item_representative(strip_entity, strip, index, item, focused, column)
+    else {
+        raise.clear();
+        return;
+    };
+    let Ok((_, window, _, _, _, _, _, _)) = command_windows.get(representative) else {
+        raise.clear();
+        return;
+    };
+    if let Ok(owned) = tabs_owned.get(representative)
+        && owned.strip == ownership.0
+        && owned.column == ownership.1
+        && owned.item == ownership.2
+    {
+        // Queue the same permit-guarded focus/raise request a step queues, so a
+        // click always ends in focus and raise, never in selection alone.
+        raise.queue(TabsFocusRequest {
+            target: representative,
+            owned: *owned,
+            incarnation: window.incarnation(),
+            selection_revision: selection.revision(),
+        });
+    } else {
+        // Ownership is refreshed at the start of the next Update. A click that
+        // raced that projection is safer to drop than to mint a grant from layout
+        // membership alone.
+        raise.clear();
+    }
+}
+
 /// Accumulates one user-bound raw scroll sample and applies at most one item
-/// step through the exact same selection and native-grant path as `DeckStep`.
+/// step through the exact same selection and native-grant path as `TabsStep`.
 #[allow(
     clippy::too_many_arguments,
     reason = "the command reads independent admission, topology, pointer, selection, and scroll inputs"
 )]
-pub(crate) fn command_deck_scroll(
-    In((delta, target, threshold)): In<(f64, DeckCommandTarget, Option<f64>)>,
-    mode: Res<DeckRuntimeMode>,
+pub(crate) fn command_tabs_scroll(
+    In((delta, target, threshold)): In<(f64, TabsCommandTarget, Option<f64>)>,
+    mode: Res<TabsRuntimeMode>,
     config: Option<Res<Config>>,
     displays: Query<(Entity, &Display, Option<&DockPosition>), With<ActiveDisplayMarker>>,
     strips: Query<
@@ -795,19 +932,19 @@ pub(crate) fn command_deck_scroll(
     >,
     visible_spaces: Query<(), (With<LayoutStrip>, With<VisibleNativeSpaceMarker>)>,
     windows: Windows,
-    command_windows: DeckCommandWindows,
+    command_windows: TabsCommandWindows,
     window_manager: Res<WindowManager>,
     mission_control: Option<Res<MissionControlActive>>,
     initializing: Option<Res<Initializing>>,
-    deck_owned: Query<&DeckOwned>,
-    mut selection: ResMut<DeckSelectionState>,
-    mut raise: ResMut<DeckRaiseState>,
-    mut scroll: ResMut<DeckScrollState>,
+    tabs_owned: Query<&TabsOwned>,
+    mut selection: ResMut<TabsSelectionState>,
+    mut raise: ResMut<TabsRaiseState>,
+    mut scroll: ResMut<TabsScrollState>,
 ) {
     if !delta.is_finite() {
         return;
     }
-    if *mode != DeckRuntimeMode::Enabled
+    if *mode != TabsRuntimeMode::Enabled
         || mission_control.as_deref().is_some_and(|active| active.0)
         || initializing.is_some()
     {
@@ -818,7 +955,7 @@ pub(crate) fn command_deck_scroll(
         scroll.clear();
         return;
     };
-    let threshold = threshold.unwrap_or_else(|| config.deck_scroll_threshold());
+    let threshold = threshold.unwrap_or_else(|| config.tabs_scroll_threshold());
     if !threshold.is_finite() || threshold <= 0.0 {
         return;
     }
@@ -840,7 +977,7 @@ pub(crate) fn command_deck_scroll(
         height: i64::from(viewport.height()),
     };
     let focused = windows.focused().map(|(_, entity)| entity);
-    let Some(column) = resolve_deck_column(
+    let Some(column) = resolve_tabs_column(
         strip,
         strip_offset,
         &viewport,
@@ -861,14 +998,14 @@ pub(crate) fn command_deck_scroll(
     let NormalizedVerticalInput::Step(direction) = normalized else {
         return;
     };
-    let changed = apply_deck_step(
+    let changed = apply_tabs_step(
         strip_entity,
         strip,
         &column,
         direction,
         focused,
         &command_windows,
-        &deck_owned,
+        &tabs_owned,
         &mut selection,
         &mut raise,
     );
@@ -878,15 +1015,15 @@ pub(crate) fn command_deck_scroll(
 }
 
 /// Refreshes the queryable ownership projection for the one active, visible
-/// Enabled `DeckFill` strip. Off, Diagnostic, invisible, and invalid contexts
+/// Enabled `TabsFill` strip. Off, Diagnostic, invisible, and invalid contexts
 /// clear every marker.
 #[allow(
     clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "the projection joins independent display, strip, native-window, runtime, and command state"
 )]
-pub(crate) fn maintain_deck_owned(
-    mode: Res<DeckRuntimeMode>,
+pub(crate) fn maintain_tabs_owned(
+    mode: Res<TabsRuntimeMode>,
     config: Option<Res<Config>>,
     displays: Query<(Entity, &Display, Option<&DockPosition>), With<ActiveDisplayMarker>>,
     strips: Query<
@@ -898,14 +1035,14 @@ pub(crate) fn maintain_deck_owned(
         ),
         With<ActiveWorkspaceMarker>,
     >,
-    command_windows: DeckCommandWindows,
+    command_windows: TabsCommandWindows,
     mission_control: Option<Res<MissionControlActive>>,
     initializing: Option<Res<Initializing>>,
-    owned_windows: Query<(Entity, Option<&DeckOwned>), With<Window>>,
-    mut presentation: ResMut<DeckPresentationState>,
-    mut selection: ResMut<DeckSelectionState>,
-    mut scroll: ResMut<DeckScrollState>,
-    mut raise: ResMut<DeckRaiseState>,
+    owned_windows: Query<(Entity, Option<&TabsOwned>), With<Window>>,
+    mut presentation: ResMut<TabsPresentationState>,
+    mut selection: ResMut<TabsSelectionState>,
+    mut scroll: ResMut<TabsScrollState>,
+    mut raise: ResMut<TabsRaiseState>,
     mut commands: Commands,
 ) {
     let mut desired = HashMap::new();
@@ -937,7 +1074,7 @@ pub(crate) fn maintain_deck_owned(
             selection.set_changed();
         }
     }
-    let effects_allowed = *mode == DeckRuntimeMode::Enabled
+    let effects_allowed = *mode == TabsRuntimeMode::Enabled
         && !mission_control.as_deref().is_some_and(|active| active.0)
         && initializing.is_none();
     if effects_allowed
@@ -956,7 +1093,7 @@ pub(crate) fn maintain_deck_owned(
             let Some(Column::Stack(_)) = strip.columns().nth(index) else {
                 continue;
             };
-            let Some((column, _)) = deck_participants(strip, index, viewport, &command_windows)
+            let Some((column, _)) = tabs_participants(strip, index, viewport, &command_windows)
             else {
                 continue;
             };
@@ -1007,7 +1144,7 @@ pub(crate) fn maintain_deck_owned(
         };
         match next {
             Some((strip, column, item)) => {
-                entity_commands.insert(DeckOwned {
+                entity_commands.insert(TabsOwned {
                     strip,
                     column,
                     item,
@@ -1015,7 +1152,7 @@ pub(crate) fn maintain_deck_owned(
                 });
             }
             None => {
-                entity_commands.remove::<DeckOwned>();
+                entity_commands.remove::<TabsOwned>();
             }
         }
     }
@@ -1034,14 +1171,14 @@ pub(crate) fn maintain_deck_owned(
 
 /// Requests the native focus/raise only after selection has been committed and
 /// Render has consumed it. The permit is installed before the observer runs so
-/// the Deck-aware raise filter admits exactly this target.
-pub(crate) fn request_deck_focus(
-    mode: Res<DeckRuntimeMode>,
-    selection: Res<DeckSelectionState>,
-    presentation: Res<DeckPresentationState>,
-    command_windows: DeckCommandWindows,
-    owned_windows: Query<&DeckOwned>,
-    mut raise: ResMut<DeckRaiseState>,
+/// the Tabs-aware raise filter admits exactly this target.
+pub(crate) fn request_tabs_focus(
+    mode: Res<TabsRuntimeMode>,
+    selection: Res<TabsSelectionState>,
+    presentation: Res<TabsPresentationState>,
+    command_windows: TabsCommandWindows,
+    owned_windows: Query<&TabsOwned>,
+    mut raise: ResMut<TabsRaiseState>,
     mut commands: Commands,
 ) {
     let Some(mut request) = raise.take_pending() else {
@@ -1059,7 +1196,7 @@ pub(crate) fn request_deck_focus(
         // authorized against.
         request.owned = current;
     }
-    let valid = *mode == DeckRuntimeMode::Enabled
+    let valid = *mode == TabsRuntimeMode::Enabled
         && request.selection_revision == selection.revision()
         && request.owned.presentation_generation == presentation.generation()
         && current_owned == Some(request.owned)
@@ -1077,25 +1214,25 @@ pub(crate) fn request_deck_focus(
         kind: FocusRequestKind::Explicit,
         allow_native_activation: false,
         native_space: None,
-        deck_raise: Some(permit),
+        tabs_raise: Some(permit),
     });
 }
 
-/// Completes a Deck grant only after focus confirmation and a matching native
+/// Completes a Tabs grant only after focus confirmation and a matching native
 /// order. A stale order gets one exact-target `WindowServer` repair; the grant is
 /// then verified again and never repaired more than once.
 #[allow(
     clippy::too_many_lines,
     reason = "permit validation, order evidence, one bounded repair, and terminal cleanup stay in one transaction"
 )]
-pub(crate) fn maintain_deck_raise_permit(
+pub(crate) fn maintain_tabs_raise_permit(
     focus: Res<crate::ecs::focus::FocusCoordinator>,
-    selection: Res<DeckSelectionState>,
-    presentation: Res<DeckPresentationState>,
-    owned_windows: Query<(Entity, &DeckOwned)>,
+    selection: Res<TabsSelectionState>,
+    presentation: Res<TabsPresentationState>,
+    owned_windows: Query<(Entity, &TabsOwned)>,
     windows: Windows,
     window_manager: Res<WindowManager>,
-    mut raise: ResMut<DeckRaiseState>,
+    mut raise: ResMut<TabsRaiseState>,
 ) {
     let Some(permit) = raise.permit() else {
         return;
@@ -1159,13 +1296,13 @@ pub(crate) fn maintain_deck_raise_permit(
     });
     let order_verified = order
         .as_deref()
-        .and_then(|order| deck_order_verified(order, target_id, &overlapping_members));
+        .and_then(|order| tabs_order_verified(order, target_id, &overlapping_members));
     if order_verified == Some(true) {
         tracing::debug!(
             target: "spool::focus_diagnostics",
             window_id = target_id,
             overlapping_members = ?overlapping_members,
-            "deck_raise_order_verified"
+            "tabs_raise_order_verified"
         );
         raise.clear();
         return;
@@ -1176,7 +1313,7 @@ pub(crate) fn maintain_deck_raise_permit(
             window_id = target_id,
             overlapping_members = ?overlapping_members,
             ?order_verified,
-            "deck_raise_order_unverified_after_one_repair"
+            "tabs_raise_order_unverified_after_one_repair"
         );
         raise.clear();
         return;
@@ -1206,14 +1343,14 @@ pub(crate) fn maintain_deck_raise_permit(
         ?before,
         ?after,
         repair_ok = repair.is_ok(),
-        "deck_raise_order_repair"
+        "tabs_raise_order_repair"
     );
     if repair.is_err() {
         raise.clear();
     }
 }
 
-fn deck_order_verified(
+fn tabs_order_verified(
     order: &[(crate::platform::WinID, crate::platform::Pid)],
     target: crate::platform::WinID,
     overlapping_members: &[crate::platform::WinID],
@@ -1229,7 +1366,7 @@ fn deck_order_verified(
     }))
 }
 
-fn deck_item_representative(
+fn tabs_item_representative(
     strip_entity: Entity,
     strip: &LayoutStrip,
     column_index: usize,
@@ -1243,7 +1380,7 @@ fn deck_item_representative(
         .position(|item| item.id == item_id)?;
     let stack_item = match strip.columns().nth(column_index)? {
         Column::Stack(items) => items.get(item_index)?,
-        Column::Single(_) | Column::Tabs(_) => return None,
+        Column::Single(_) | Column::NativeTabs(_) => return None,
     };
     let item_focus = focused.filter(|entity| stack_item.contains(*entity));
     let target = stack_item.representative(item_focus)?;
@@ -1254,7 +1391,7 @@ const fn selection_item(item: StackItemId) -> SelectionItemId {
     SelectionItemId(item.0)
 }
 
-fn command_window_is_switchable(entity: Entity, windows: &DeckCommandWindows) -> bool {
+fn command_window_is_switchable(entity: Entity, windows: &TabsCommandWindows) -> bool {
     windows.get(entity).is_ok_and(
         |(_, _, _, visibility, floating, fullscreen, parked, ineligible)| {
             visibility.is_none() && !floating && !fullscreen && !parked && !ineligible
@@ -1262,18 +1399,18 @@ fn command_window_is_switchable(entity: Entity, windows: &DeckCommandWindows) ->
     )
 }
 
-fn deck_participants(
+pub(crate) fn tabs_participants(
     strip: &LayoutStrip,
     index: usize,
     viewport: TilingViewport,
-    windows: &DeckCommandWindows,
-) -> Option<(ColumnId, Vec<DeckParticipant>)> {
+    windows: &TabsCommandWindows,
+) -> Option<(ColumnId, Vec<TabsParticipant>)> {
     let height_items = strip.column_height_items(index)?;
     let first_member = height_items.first()?.members.first().copied()?;
     let column_id = strip.column_id(first_member)?;
     let item_eligible = height_items
         .iter()
-        .map(|item| (item.id, item_is_deck_participant(item, viewport, windows)))
+        .map(|item| (item.id, item_is_tabs_participant(item, viewport, windows)))
         .collect::<HashMap<_, _>>();
     if item_eligible.values().any(|eligible| !eligible) {
         return None;
@@ -1295,15 +1432,15 @@ fn deck_participants(
     }
     let participants = height_items
         .iter()
-        .map(|item| DeckParticipant::new(selection_item(item.id), true))
+        .map(|item| TabsParticipant::new(selection_item(item.id), true))
         .collect::<Vec<_>>();
     Some((column_id, participants))
 }
 
-fn item_is_deck_participant(
+fn item_is_tabs_participant(
     item: &StackItemState,
     viewport: TilingViewport,
-    windows: &DeckCommandWindows,
+    windows: &TabsCommandWindows,
 ) -> bool {
     if item.members.is_empty() {
         return false;
@@ -1334,7 +1471,7 @@ fn item_is_deck_participant(
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum DeckColumnWidthStatus {
+pub(crate) enum TabsColumnWidthStatus {
     Resolved {
         current_width: i64,
         width: ColumnWidth,
@@ -1362,19 +1499,19 @@ pub(crate) enum DeckColumnWidthStatus {
     clippy::too_many_lines,
     reason = "one pass keeps selection, diagnosis, and the narrow Enabled effect transaction explicit"
 )]
-pub(crate) fn diagnose_active_deck_runtime(
-    mode: Res<DeckRuntimeMode>,
+pub(crate) fn diagnose_active_tabs_runtime(
+    mode: Res<TabsRuntimeMode>,
     config: Option<Res<Config>>,
     displays: Query<(Entity, &Display, Option<&DockPosition>), With<ActiveDisplayMarker>>,
-    mut strips: DeckStrips,
-    windows: DeckWindows,
-    deck_owned: Query<&DeckOwned>,
+    mut strips: TabsStrips,
+    windows: TabsWindows,
+    tabs_owned: Query<&TabsOwned>,
     mission_control: Option<Res<MissionControlActive>>,
     initializing: Option<Res<Initializing>>,
-    mut diagnostics: ResMut<DeckRuntimeDiagnostics>,
+    mut diagnostics: ResMut<TabsRuntimeDiagnostics>,
     mut commands: Commands,
 ) {
-    if *mode == DeckRuntimeMode::Off {
+    if *mode == TabsRuntimeMode::Off {
         return;
     }
 
@@ -1382,7 +1519,7 @@ pub(crate) fn diagnose_active_deck_runtime(
     if active_displays.is_empty() {
         publish_failure(
             &mut diagnostics,
-            DeckRuntimeStatus::ActiveDisplayMissing,
+            TabsRuntimeStatus::ActiveDisplayMissing,
             None,
             None,
             *mode,
@@ -1392,7 +1529,7 @@ pub(crate) fn diagnose_active_deck_runtime(
     if active_displays.len() != 1 {
         publish_failure(
             &mut diagnostics,
-            DeckRuntimeStatus::ActiveDisplayNotUnique {
+            TabsRuntimeStatus::ActiveDisplayNotUnique {
                 count: active_displays.len(),
             },
             None,
@@ -1410,7 +1547,7 @@ pub(crate) fn diagnose_active_deck_runtime(
     if active_strips.is_empty() {
         publish_failure(
             &mut diagnostics,
-            DeckRuntimeStatus::ActiveWorkspaceMissing,
+            TabsRuntimeStatus::ActiveWorkspaceMissing,
             Some(display_entity),
             None,
             *mode,
@@ -1420,7 +1557,7 @@ pub(crate) fn diagnose_active_deck_runtime(
     if active_strips.len() != 1 {
         publish_failure(
             &mut diagnostics,
-            DeckRuntimeStatus::ActiveWorkspaceNotUnique {
+            TabsRuntimeStatus::ActiveWorkspaceNotUnique {
                 count: active_strips.len(),
             },
             Some(display_entity),
@@ -1433,7 +1570,7 @@ pub(crate) fn diagnose_active_deck_runtime(
     if strip_parent != display_entity {
         publish_failure(
             &mut diagnostics,
-            DeckRuntimeStatus::ActiveWorkspaceParentMismatch {
+            TabsRuntimeStatus::ActiveWorkspaceParentMismatch {
                 display: display_entity,
                 strip: strip_entity,
                 strip_parent,
@@ -1448,7 +1585,7 @@ pub(crate) fn diagnose_active_deck_runtime(
     let Some(config) = config.as_deref() else {
         publish_failure(
             &mut diagnostics,
-            DeckRuntimeStatus::ConfigMissing,
+            TabsRuntimeStatus::ConfigMissing,
             Some(display_entity),
             Some(strip_entity),
             *mode,
@@ -1459,7 +1596,7 @@ pub(crate) fn diagnose_active_deck_runtime(
     let Some(viewport) = display.checked_viewport(dock, config) else {
         publish_failure(
             &mut diagnostics,
-            DeckRuntimeStatus::ViewportUnrepresentable {
+            TabsRuntimeStatus::ViewportUnrepresentable {
                 display: display_entity,
             },
             Some(display_entity),
@@ -1472,7 +1609,7 @@ pub(crate) fn diagnose_active_deck_runtime(
         width: i64::from(viewport.width()),
         height: i64::from(viewport.height()),
     };
-    let runtime_viewport = DeckRuntimeViewport {
+    let runtime_viewport = TabsRuntimeViewport {
         width: tiling_viewport.width,
         height: tiling_viewport.height,
     };
@@ -1489,21 +1626,21 @@ pub(crate) fn diagnose_active_deck_runtime(
             index,
             tiling_viewport,
             &windows,
-            &deck_owned,
+            &tabs_owned,
             &mut diagnostics,
         ));
     }
 
-    diagnostics.snapshot = Some(DeckRuntimeSnapshot {
+    diagnostics.snapshot = Some(TabsRuntimeSnapshot {
         mode: *mode,
-        status: DeckRuntimeStatus::Ready,
+        status: TabsRuntimeStatus::Ready,
         display: Some(display_entity),
         strip: Some(strip_entity),
         viewport: Some(runtime_viewport),
         columns,
     });
 
-    let effects_allowed = *mode == DeckRuntimeMode::Enabled
+    let effects_allowed = *mode == TabsRuntimeMode::Enabled
         && strip_visible
         && !mission_control.as_deref().is_some_and(|active| active.0)
         && initializing.is_none();
@@ -1534,12 +1671,12 @@ fn diagnose_column(
     strip: &LayoutStrip,
     index: usize,
     viewport: TilingViewport,
-    windows: &DeckWindows,
-    deck_owned: &Query<&DeckOwned>,
-    diagnostics: &mut DeckRuntimeDiagnostics,
-) -> DeckColumnDiagnostic {
+    windows: &TabsWindows,
+    tabs_owned: &Query<&TabsOwned>,
+    diagnostics: &mut TabsRuntimeDiagnostics,
+) -> TabsColumnDiagnostic {
     let Some(height_items) = strip.column_height_items(index) else {
-        return DeckColumnDiagnostic {
+        return TabsColumnDiagnostic {
             index,
             items: Vec::new(),
             eligibility_ok: false,
@@ -1550,7 +1687,7 @@ fn diagnose_column(
                 .effective_column_width(index)
                 .ok()
                 .map(|width| i64::from(width.slot)),
-            width_status: DeckColumnWidthStatus::MissingHeightState,
+            width_status: TabsColumnWidthStatus::MissingHeightState,
         };
     };
 
@@ -1567,20 +1704,20 @@ fn diagnose_column(
         let mut horizontal_members = Vec::with_capacity(item.members.len());
         let mut vertical_members = Vec::with_capacity(item.members.len());
         for &member_entity in &item.members {
-            let effective_deck_participant = deck_owned
+            let effective_tabs_participant = tabs_owned
                 .get(member_entity)
                 .is_ok_and(|owned| owned.strip == strip_entity && owned.item == item.id);
             let Ok((_, window, range, visibility, floating, fullscreen, parked, ineligible)) =
                 windows.get(member_entity)
             else {
                 let unknown = NativeAxisObservation::Unknown;
-                members.push(DeckMemberDiagnostic {
+                members.push(TabsMemberDiagnostic {
                     entity: member_entity,
                     window_found: false,
                     window_id: None,
-                    visibility: DeckMemberVisibility::Unknown,
+                    visibility: TabsMemberVisibility::Unknown,
                     focus_switch_eligible: false,
-                    effective_deck_participant,
+                    effective_tabs_participant,
                     padding: None,
                     native_range: None,
                     horizontal: unknown,
@@ -1601,21 +1738,21 @@ fn diagnose_column(
             let native_range = range.copied();
             let horizontal = native_axis_observation(native_range, true);
             let vertical = native_axis_observation(native_range, false);
-            members.push(DeckMemberDiagnostic {
+            members.push(TabsMemberDiagnostic {
                 entity: member_entity,
                 window_found: true,
                 window_id: Some(window.id()),
                 visibility: match visibility {
-                    None => DeckMemberVisibility::Visible,
-                    Some(WindowVisibility::Minimized) => DeckMemberVisibility::Minimized,
-                    Some(WindowVisibility::Hidden) => DeckMemberVisibility::Hidden,
+                    None => TabsMemberVisibility::Visible,
+                    Some(WindowVisibility::Minimized) => TabsMemberVisibility::Minimized,
+                    Some(WindowVisibility::Hidden) => TabsMemberVisibility::Hidden,
                 },
                 focus_switch_eligible: visibility.is_none()
                     && !floating
                     && !fullscreen
                     && !parked
                     && ineligible.is_none(),
-                effective_deck_participant,
+                effective_tabs_participant,
                 padding: Some(padding),
                 native_range,
                 horizontal,
@@ -1658,7 +1795,7 @@ fn diagnose_column(
             },
         };
 
-        items.push(DeckItemDiagnostic {
+        items.push(TabsItemDiagnostic {
             item: item.id,
             members,
             prior_state,
@@ -1721,20 +1858,20 @@ fn diagnose_column(
         .collect::<Vec<_>>();
 
     let width_status = if !not_tiled_items.is_empty() {
-        DeckColumnWidthStatus::NotDiagnosticTiled {
+        TabsColumnWidthStatus::NotDiagnosticTiled {
             item_ids: not_tiled_items,
         }
     } else if !pending_evidence_items.is_empty() {
-        DeckColumnWidthStatus::PendingEvidence {
+        TabsColumnWidthStatus::PendingEvidence {
             item_ids: pending_evidence_items,
         }
     } else if !unrepresentable_evidence_items.is_empty() {
-        DeckColumnWidthStatus::EvidenceUnrepresentable {
+        TabsColumnWidthStatus::EvidenceUnrepresentable {
             item_ids: unrepresentable_evidence_items,
         }
     } else {
         match current_width {
-            None => DeckColumnWidthStatus::CurrentWidthUnavailable {
+            None => TabsColumnWidthStatus::CurrentWidthUnavailable {
                 reason: strip
                     .effective_column_width(index)
                     .err()
@@ -1746,17 +1883,17 @@ fn diagnose_column(
                     .filter_map(|item| item.horizontal_evidence)
                     .collect::<Vec<_>>();
                 match resolve_column_width(current_width, viewport.width, &evidence) {
-                    ColumnWidthOutcome::Resolved(width) => DeckColumnWidthStatus::Resolved {
+                    ColumnWidthOutcome::Resolved(width) => TabsColumnWidthStatus::Resolved {
                         current_width,
                         width,
                     },
-                    outcome => DeckColumnWidthStatus::ResolutionFailed(outcome),
+                    outcome => TabsColumnWidthStatus::ResolutionFailed(outcome),
                 }
             }
         }
     };
 
-    DeckColumnDiagnostic {
+    TabsColumnDiagnostic {
         index,
         items,
         eligibility_ok,
@@ -1865,9 +2002,9 @@ fn state_for_marker(marker: TilingIneligibleFloat) -> TilingState {
 }
 
 fn demote_ineligible_items(
-    strips: &mut DeckStrips,
+    strips: &mut TabsStrips,
     commands: &mut Commands,
-    snapshot: Option<&DeckRuntimeSnapshot>,
+    snapshot: Option<&TabsRuntimeSnapshot>,
 ) {
     let Some(snapshot) = snapshot else {
         return;
@@ -1913,8 +2050,8 @@ fn demote_ineligible_items(
 fn update_marked_item_diagnostics(
     strip_entity: Entity,
     viewport: TilingViewport,
-    windows: &DeckWindows,
-    diagnostics: &mut DeckRuntimeDiagnostics,
+    windows: &TabsWindows,
+    diagnostics: &mut TabsRuntimeDiagnostics,
     commands: &mut Commands,
 ) {
     let mut groups: HashMap<(Entity, StackItemId), Vec<(Entity, TilingIneligibleFloat)>> =
@@ -1990,13 +2127,13 @@ fn update_marked_item_diagnostics(
 }
 
 fn publish_failure(
-    diagnostics: &mut DeckRuntimeDiagnostics,
-    status: DeckRuntimeStatus,
+    diagnostics: &mut TabsRuntimeDiagnostics,
+    status: TabsRuntimeStatus,
     display: Option<Entity>,
     strip: Option<Entity>,
-    mode: DeckRuntimeMode,
+    mode: TabsRuntimeMode,
 ) {
-    diagnostics.snapshot = Some(DeckRuntimeSnapshot {
+    diagnostics.snapshot = Some(TabsRuntimeSnapshot {
         mode,
         status,
         display,
@@ -2027,73 +2164,73 @@ mod tests {
     use crate::position::PositionMode;
 
     #[derive(Default, Resource)]
-    struct DeckModeChanged(bool);
+    struct TabsModeChanged(bool);
 
-    fn observe_deck_mode_change(
-        mode: Res<DeckRuntimeMode>,
-        mut observation: ResMut<DeckModeChanged>,
+    fn observe_tabs_mode_change(
+        mode: Res<TabsRuntimeMode>,
+        mut observation: ResMut<TabsModeChanged>,
     ) {
         observation.0 = mode.is_changed();
     }
 
     #[test]
-    fn config_deck_modes_map_exactly_to_runtime_modes() {
+    fn config_tabs_modes_map_exactly_to_runtime_modes() {
         for (configured, expected) in [
-            ("off", DeckRuntimeMode::Off),
-            ("diagnostic", DeckRuntimeMode::Diagnostic),
-            ("enabled", DeckRuntimeMode::Enabled),
+            ("off", TabsRuntimeMode::Off),
+            ("diagnostic", TabsRuntimeMode::Diagnostic),
+            ("enabled", TabsRuntimeMode::Enabled),
         ] {
             let config = Config::try_from(
-                format!(r#"{{"options": {{"deck_runtime": "{configured}"}}}}"#).as_str(),
+                format!(r#"{{"options": {{"tabs_runtime": "{configured}"}}}}"#).as_str(),
             )
-            .expect("Deck mode should parse");
-            assert_eq!(DeckRuntimeMode::from(config.deck_runtime_mode()), expected);
+            .expect("Tabs mode should parse");
+            assert_eq!(TabsRuntimeMode::from(config.tabs_runtime_mode()), expected);
         }
     }
 
     #[cfg(feature = "lua")]
     #[test]
     fn config_sync_initializes_mode_and_does_not_rewrite_an_unchanged_mode() {
-        let enabled = Config::try_from(r#"{"options": {"deck_runtime": "enabled"}}"#)
+        let enabled = Config::try_from(r#"{"options": {"tabs_runtime": "enabled"}}"#)
             .expect("enabled config should parse");
         let mut app = App::new();
         app.insert_resource(enabled.clone())
-            .init_resource::<DeckRuntimeMode>()
-            .init_resource::<DeckModeChanged>()
+            .init_resource::<TabsRuntimeMode>()
+            .init_resource::<TabsModeChanged>()
             .add_systems(
                 AppUpdate,
-                (sync_deck_runtime_mode, observe_deck_mode_change).chain(),
+                (sync_tabs_runtime_mode, observe_tabs_mode_change).chain(),
             );
 
         app.update();
         assert_eq!(
-            *app.world().resource::<DeckRuntimeMode>(),
-            DeckRuntimeMode::Enabled
+            *app.world().resource::<TabsRuntimeMode>(),
+            TabsRuntimeMode::Enabled
         );
-        assert!(app.world().resource::<DeckModeChanged>().0);
+        assert!(app.world().resource::<TabsModeChanged>().0);
 
         let mut config = app.world_mut().resource_mut::<Config>();
         config.replace_inner_from(
-            &Config::try_from(r#"{"options": {"deck_runtime": "diagnostic"}}"#)
+            &Config::try_from(r#"{"options": {"tabs_runtime": "diagnostic"}}"#)
                 .expect("diagnostic config should parse"),
         );
         config.set_changed();
         app.update();
         assert_eq!(
-            *app.world().resource::<DeckRuntimeMode>(),
-            DeckRuntimeMode::Diagnostic
+            *app.world().resource::<TabsRuntimeMode>(),
+            TabsRuntimeMode::Diagnostic
         );
-        assert!(app.world().resource::<DeckModeChanged>().0);
+        assert!(app.world().resource::<TabsModeChanged>().0);
 
         let mut config = app.world_mut().resource_mut::<Config>();
         config.replace_inner_from(
-            &Config::try_from(r#"{"options": {"deck_runtime": "diagnostic"}}"#)
+            &Config::try_from(r#"{"options": {"tabs_runtime": "diagnostic"}}"#)
                 .expect("diagnostic config should parse"),
         );
         config.set_changed();
         app.update();
         assert!(
-            !app.world().resource::<DeckModeChanged>().0,
+            !app.world().resource::<TabsModeChanged>().0,
             "an unchanged effective mode must not trigger layout change detection"
         );
     }
@@ -2129,6 +2266,9 @@ mod tests {
         let mut mock = MockWindowApi::new();
         mock.expect_padding().return_const(padding);
         mock.expect_id().return_const(0);
+        // A click binds its focus/raise grant to the window incarnation, which
+        // every Tabs command path reads.
+        mock.expect_incarnation().return_const(0_u64);
         if strict_no_effects {
             mock.expect_set_frame().times(0);
             mock.expect_reposition().times(0);
@@ -2141,21 +2281,21 @@ mod tests {
         world.spawn((Window::new(Box::new(mock)), range)).id()
     }
 
-    fn spawn_fixture(mode: DeckRuntimeMode, dock: Option<DockPosition>) -> (World, Entity, Entity) {
+    fn spawn_fixture(mode: TabsRuntimeMode, dock: Option<DockPosition>) -> (World, Entity, Entity) {
         spawn_fixture_with_width(mode, dock, DISPLAY_WIDTH)
     }
 
     fn spawn_fixture_with_width(
-        mode: DeckRuntimeMode,
+        mode: TabsRuntimeMode,
         dock: Option<DockPosition>,
         display_width: i32,
     ) -> (World, Entity, Entity) {
         let mut world = World::new();
-        world.insert_resource(DeckRuntimeDiagnostics::default());
-        world.insert_resource(DeckSelectionState::default());
-        world.insert_resource(DeckScrollState::default());
-        world.insert_resource(DeckPresentationState::default());
-        world.insert_resource(DeckRaiseState::default());
+        world.insert_resource(TabsRuntimeDiagnostics::default());
+        world.insert_resource(TabsSelectionState::default());
+        world.insert_resource(TabsScrollState::default());
+        world.insert_resource(TabsPresentationState::default());
+        world.insert_resource(TabsRaiseState::default());
         world.insert_resource(mode);
         world.insert_resource(Config::default());
 
@@ -2240,7 +2380,7 @@ mod tests {
         world
             .get_mut::<LayoutStrip>(strip)
             .expect("fixture strip must exist")
-            .append_column(Column::Stack(vec![StackItem::Tabs(windows.to_vec())]));
+            .append_column(Column::Stack(vec![StackItem::NativeTabs(windows.to_vec())]));
         configure_strip(world, strip);
     }
 
@@ -2256,13 +2396,13 @@ mod tests {
 
     fn run_diagnostic(world: &mut World) {
         world
-            .run_system_once(diagnose_active_deck_runtime)
+            .run_system_once(diagnose_active_tabs_runtime)
             .expect("diagnostic system must run");
     }
 
-    fn snapshot(world: &World) -> DeckRuntimeSnapshot {
+    fn snapshot(world: &World) -> TabsRuntimeSnapshot {
         world
-            .resource::<DeckRuntimeDiagnostics>()
+            .resource::<TabsRuntimeDiagnostics>()
             .snapshot
             .clone()
             .expect("diagnostic snapshot")
@@ -2277,7 +2417,7 @@ mod tests {
             .id
     }
 
-    fn configure_deck_column(world: &mut World, strip: Entity, column: usize, item_count: usize) {
+    fn configure_tabs_column(world: &mut World, strip: Entity, column: usize, item_count: usize) {
         let mut strip = world.get_mut::<LayoutStrip>(strip).unwrap();
         strip.initialize_height_policy(column, false).unwrap();
         let ids = strip
@@ -2322,21 +2462,21 @@ mod tests {
     #[test]
     #[allow(
         clippy::too_many_lines,
-        reason = "one regression keeps the authored minima, stack projection, scroll offset, and Deck target together"
+        reason = "one regression keeps the authored minima, stack projection, scroll offset, and Tabs target together"
     )]
-    fn default_runtime_deck_fills_three_fitting_items_before_stack_scroll() {
+    fn default_runtime_tabs_fills_three_fitting_items_before_stack_scroll() {
         const VIEWPORT_HEIGHT: i32 = 1_041;
         const COLUMN_WIDTH: i32 = 900;
         const SCROLL_OFFSET: i32 = 303;
 
         let config = Config::default();
         assert_eq!(
-            config.deck_runtime_mode(),
-            DeckRuntimeModeOption::Enabled,
-            "the built-in configuration must select the complete Deck runtime"
+            config.tabs_runtime_mode(),
+            TabsRuntimeModeOption::Enabled,
+            "the built-in configuration must select the complete Tabs runtime"
         );
-        let mode = DeckRuntimeMode::from(config.deck_runtime_mode());
-        assert_eq!(mode, DeckRuntimeMode::Enabled);
+        let mode = TabsRuntimeMode::from(config.tabs_runtime_mode());
+        assert_eq!(mode, TabsRuntimeMode::Enabled);
 
         let mut world = World::new();
         let windows = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
@@ -2398,6 +2538,7 @@ mod tests {
                         horizontal_padding: 0,
                         horizontal_cap: HorizontalCap::Unbounded,
                         vertical_cap: VerticalCap::Unbounded,
+                        vertical_min: None,
                         tiling_eligible: true,
                         parking: None,
                     },
@@ -2408,41 +2549,63 @@ mod tests {
             Entity::PLACEHOLDER,
             &strip,
             Some(windows[0]),
-            &DeckSelectionState::default(),
+            &TabsSelectionState::default(),
             Origin::new(0, 0),
             PositionMode::Visible,
             IRect::new(0, 0, 1_200, VIEWPORT_HEIGHT),
             false,
-            mode == DeckRuntimeMode::Enabled,
+            mode == TabsRuntimeMode::Enabled,
             &windows_snapshot,
             &config,
             0,
         );
 
-        assert_eq!(layout.deck_columns().len(), 1);
-        let selection = layout.deck_columns()[0];
+        assert_eq!(layout.tabs_columns().len(), 1);
+        let selection = layout.tabs_columns()[0];
         assert_eq!(
             selection.active_item,
             strip.column_height_items(0).unwrap()[0].id
         );
+        // The 28pt default bar occupies the bottom of the column, so items get
+        // the viewport above it rather than the whole viewport.
+        let content_height = VIEWPORT_HEIGHT - 28;
         let active_frame = layout
             .get(windows[0])
-            .expect("the active Deck item must have a desired frame");
+            .expect("the active Tabs item must have a desired frame");
         assert_eq!(
             active_frame,
-            IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT),
-            "the active item must request and receive the full Deck viewport"
+            IRect::new(0, 0, COLUMN_WIDTH, content_height),
+            "the active item must request and receive the Tabs window viewport"
         );
         assert!(
             layout.entries().all(|(_, frame)| frame.min.y >= 0),
-            "default Deck mode must not publish the old negative-y Stack scroll target"
+            "default Tabs mode must not publish the old negative-y Stack scroll target"
         );
         for window in windows {
             assert_eq!(
                 layout.get(window),
-                Some(IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT))
+                Some(IRect::new(0, 0, COLUMN_WIDTH, content_height))
             );
         }
+        let bars = layout.tabs_bars();
+        assert_eq!(bars.len(), 1);
+        let bar = bars[0];
+        assert_eq!(
+            bar.bar,
+            Some(IRect::new(
+                0,
+                VIEWPORT_HEIGHT - 28,
+                COLUMN_WIDTH,
+                VIEWPORT_HEIGHT
+            )),
+            "the bar sits at the bottom of the column, exactly as wide as it"
+        );
+        assert_eq!(
+            bar.content,
+            IRect::new(0, 0, COLUMN_WIDTH, content_height),
+            "the recorded window viewport is the one the frames were projected against"
+        );
+        assert!(bar.suppressed.is_none());
     }
 
     fn command_manager(world: &mut World, cursor: Option<IVec2>) {
@@ -2457,15 +2620,15 @@ mod tests {
         world.insert_resource(WindowManager(Box::new(manager)));
     }
 
-    fn step(direction: FocusStep, target: DeckCommandTarget) -> (FocusStep, DeckCommandTarget) {
+    fn step(direction: FocusStep, target: TabsCommandTarget) -> (FocusStep, TabsCommandTarget) {
         (direction, target)
     }
 
     fn scroll(
         delta: f64,
-        target: DeckCommandTarget,
+        target: TabsCommandTarget,
         threshold: Option<f64>,
-    ) -> (f64, DeckCommandTarget, Option<f64>) {
+    ) -> (f64, TabsCommandTarget, Option<f64>) {
         (delta, target, threshold)
     }
 
@@ -2478,12 +2641,12 @@ mod tests {
     }
 
     #[test]
-    fn deck_step_uses_focused_item_then_clamps_and_is_idempotent() {
+    fn tabs_step_uses_focused_item_then_clamps_and_is_idempotent() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
-        configure_deck_column(&mut world, strip, 0, 3);
+        configure_tabs_column(&mut world, strip, 0, 3);
         world.entity_mut(windows[0]).insert(FocusedMarker);
         command_manager(&mut world, None);
         let column = world
@@ -2502,79 +2665,79 @@ mod tests {
 
         world
             .run_system_once_with(
-                command_deck_step,
-                step(FocusStep::Next, DeckCommandTarget::Focused),
+                command_tabs_step,
+                step(FocusStep::Next, TabsCommandTarget::Focused),
             )
             .unwrap();
-        let state = world.resource::<DeckSelectionState>();
+        let state = world.resource::<TabsSelectionState>();
         assert_eq!(state.get(strip, column), Some(items[1]));
         assert_eq!(state.revision(), 1);
 
         world
             .run_system_once_with(
-                command_deck_step,
-                step(FocusStep::Next, DeckCommandTarget::Focused),
+                command_tabs_step,
+                step(FocusStep::Next, TabsCommandTarget::Focused),
             )
             .unwrap();
-        let state = world.resource::<DeckSelectionState>();
+        let state = world.resource::<TabsSelectionState>();
         assert_eq!(state.get(strip, column), Some(items[2]));
         assert_eq!(state.revision(), 2);
 
         world
             .run_system_once_with(
-                command_deck_step,
-                step(FocusStep::Next, DeckCommandTarget::Focused),
+                command_tabs_step,
+                step(FocusStep::Next, TabsCommandTarget::Focused),
             )
             .unwrap();
-        let state = world.resource::<DeckSelectionState>();
+        let state = world.resource::<TabsSelectionState>();
         assert_eq!(state.get(strip, column), Some(items[2]));
         assert_eq!(state.revision(), 2, "a clamped edge must not edit or bump");
 
         world
             .run_system_once_with(
-                command_deck_step,
-                step(FocusStep::Previous, DeckCommandTarget::Focused),
+                command_tabs_step,
+                step(FocusStep::Previous, TabsCommandTarget::Focused),
             )
             .unwrap();
-        let state = world.resource::<DeckSelectionState>();
+        let state = world.resource::<TabsSelectionState>();
         assert_eq!(state.get(strip, column), Some(items[1]));
         assert_eq!(state.revision(), 3);
 
         world
             .run_system_once_with(
-                command_deck_step,
-                step(FocusStep::Previous, DeckCommandTarget::Focused),
+                command_tabs_step,
+                step(FocusStep::Previous, TabsCommandTarget::Focused),
             )
             .unwrap();
-        let state = world.resource::<DeckSelectionState>();
+        let state = world.resource::<TabsSelectionState>();
         assert_eq!(state.get(strip, column), Some(items[0]));
         assert_eq!(state.revision(), 4);
 
         assert!(
             world
-                .resource_mut::<DeckSelectionState>()
+                .resource_mut::<TabsSelectionState>()
                 .set(strip, column, items[2])
         );
         world
             .run_system_once_with(
-                command_deck_step,
-                step(FocusStep::Previous, DeckCommandTarget::Focused),
+                command_tabs_step,
+                step(FocusStep::Previous, TabsCommandTarget::Focused),
             )
             .unwrap();
         assert_eq!(
-            world.resource::<DeckSelectionState>().get(strip, column),
+            world.resource::<TabsSelectionState>().get(strip, column),
             Some(items[1]),
             "remembered storage outranks the still-focused first item"
         );
     }
 
     #[test]
-    fn deck_scroll_accumulates_retains_remainder_and_emits_one_step_per_command() {
+    fn tabs_scroll_accumulates_retains_remainder_and_emits_one_step_per_command() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
-        configure_deck_column(&mut world, strip, 0, 3);
+        configure_tabs_column(&mut world, strip, 0, 3);
         world.entity_mut(windows[0]).insert(FocusedMarker);
         command_manager(&mut world, None);
         let column = world
@@ -2593,14 +2756,14 @@ mod tests {
 
         world
             .run_system_once_with(
-                command_deck_scroll,
-                scroll(0.6, DeckCommandTarget::Focused, Some(1.0)),
+                command_tabs_scroll,
+                scroll(0.6, TabsCommandTarget::Focused, Some(1.0)),
             )
             .unwrap();
-        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+        assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
         assert!(
             (world
-                .resource::<DeckScrollState>()
+                .resource::<TabsScrollState>()
                 .accumulator(strip, column)
                 .unwrap()
                 - 0.6)
@@ -2610,17 +2773,17 @@ mod tests {
 
         world
             .run_system_once_with(
-                command_deck_scroll,
-                scroll(0.6, DeckCommandTarget::Focused, Some(1.0)),
+                command_tabs_scroll,
+                scroll(0.6, TabsCommandTarget::Focused, Some(1.0)),
             )
             .unwrap();
         assert_eq!(
-            world.resource::<DeckSelectionState>().get(strip, column),
+            world.resource::<TabsSelectionState>().get(strip, column),
             Some(items[1])
         );
         assert!(
             (world
-                .resource::<DeckScrollState>()
+                .resource::<TabsScrollState>()
                 .accumulator(strip, column)
                 .unwrap()
                 - 0.2)
@@ -2630,31 +2793,31 @@ mod tests {
 
         world
             .run_system_once_with(
-                command_deck_scroll,
-                scroll(100.0, DeckCommandTarget::Focused, Some(1.0)),
+                command_tabs_scroll,
+                scroll(100.0, TabsCommandTarget::Focused, Some(1.0)),
             )
             .unwrap();
         assert_eq!(
-            world.resource::<DeckSelectionState>().get(strip, column),
+            world.resource::<TabsSelectionState>().get(strip, column),
             Some(items[2]),
             "one huge delta must not jump more than one item"
         );
-        assert_eq!(world.resource::<DeckSelectionState>().revision(), 2);
+        assert_eq!(world.resource::<TabsSelectionState>().revision(), 2);
         assert_eq!(
             world
-                .resource::<DeckScrollState>()
+                .resource::<TabsScrollState>()
                 .accumulator(strip, column),
             Some(0.0)
         );
     }
 
     #[test]
-    fn deck_scroll_reverses_and_threshold_changes_clear_prior_remainder() {
+    fn tabs_scroll_reverses_and_threshold_changes_clear_prior_remainder() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
-        configure_deck_column(&mut world, strip, 0, 3);
+        configure_tabs_column(&mut world, strip, 0, 3);
         world.entity_mut(windows[0]).insert(FocusedMarker);
         command_manager(&mut world, None);
         let column = world
@@ -2665,19 +2828,19 @@ mod tests {
 
         world
             .run_system_once_with(
-                command_deck_scroll,
-                scroll(0.6, DeckCommandTarget::Focused, Some(1.0)),
+                command_tabs_scroll,
+                scroll(0.6, TabsCommandTarget::Focused, Some(1.0)),
             )
             .unwrap();
         world
             .run_system_once_with(
-                command_deck_scroll,
-                scroll(-0.3, DeckCommandTarget::Focused, Some(1.0)),
+                command_tabs_scroll,
+                scroll(-0.3, TabsCommandTarget::Focused, Some(1.0)),
             )
             .unwrap();
         assert!(
             (world
-                .resource::<DeckScrollState>()
+                .resource::<TabsScrollState>()
                 .accumulator(strip, column)
                 .unwrap()
                 + 0.3)
@@ -2687,13 +2850,13 @@ mod tests {
 
         world
             .run_system_once_with(
-                command_deck_scroll,
-                scroll(0.4, DeckCommandTarget::Focused, Some(2.0)),
+                command_tabs_scroll,
+                scroll(0.4, TabsCommandTarget::Focused, Some(2.0)),
             )
             .unwrap();
         assert!(
             (world
-                .resource::<DeckScrollState>()
+                .resource::<TabsScrollState>()
                 .accumulator(strip, column)
                 .unwrap()
                 - 0.4)
@@ -2704,21 +2867,21 @@ mod tests {
 
         world
             .run_system_once_with(
-                command_deck_scroll,
-                scroll(0.5, DeckCommandTarget::Focused, Some(0.5)),
+                command_tabs_scroll,
+                scroll(0.5, TabsCommandTarget::Focused, Some(0.5)),
             )
             .unwrap();
         assert_eq!(
-            world.resource::<DeckSelectionState>().revision(),
+            world.resource::<TabsSelectionState>().revision(),
             1,
             "the per-command override must be used"
         );
     }
 
     #[test]
-    fn deck_scroll_keeps_distinct_accumulators_for_distinct_columns() {
+    fn tabs_scroll_keeps_distinct_accumulators_for_distinct_columns() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let focused_windows = command_windows(&mut world, 3);
         let pointer_windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &focused_windows);
@@ -2733,8 +2896,8 @@ mod tests {
             ));
             configure_strip(&mut world, strip);
         }
-        configure_deck_column(&mut world, strip, 0, 3);
-        configure_deck_column(&mut world, strip, 1, 3);
+        configure_tabs_column(&mut world, strip, 0, 3);
+        configure_tabs_column(&mut world, strip, 1, 3);
         set_absolute_width(&mut world, strip, 0, DISPLAY_WIDTH / 2);
         set_absolute_width(&mut world, strip, 1, DISPLAY_WIDTH / 2);
         world.entity_mut(focused_windows[0]).insert(FocusedMarker);
@@ -2755,46 +2918,46 @@ mod tests {
 
         world
             .run_system_once_with(
-                command_deck_scroll,
-                scroll(0.6, DeckCommandTarget::Focused, Some(1.0)),
+                command_tabs_scroll,
+                scroll(0.6, TabsCommandTarget::Focused, Some(1.0)),
             )
             .unwrap();
         world
             .run_system_once_with(
-                command_deck_scroll,
-                scroll(0.7, DeckCommandTarget::Pointer, Some(1.0)),
+                command_tabs_scroll,
+                scroll(0.7, TabsCommandTarget::Pointer, Some(1.0)),
             )
             .unwrap();
 
-        let scroll = world.resource::<DeckScrollState>();
+        let scroll = world.resource::<TabsScrollState>();
         assert!((scroll.accumulator(strip, focused_column).unwrap() - 0.6).abs() < 1.0e-12);
         assert!((scroll.accumulator(strip, pointer_column).unwrap() - 0.7).abs() < 1.0e-12);
-        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+        assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
     }
 
     #[test]
-    fn deck_scroll_noops_and_clears_target_state_outside_an_eligible_deck_column() {
-        for mode in [DeckRuntimeMode::Off, DeckRuntimeMode::Diagnostic] {
+    fn tabs_scroll_noops_and_clears_target_state_outside_an_eligible_tabs_column() {
+        for mode in [TabsRuntimeMode::Off, TabsRuntimeMode::Diagnostic] {
             let (mut world, _display, strip) = spawn_fixture(mode, Some(DockPosition::Hidden));
             let windows = command_windows(&mut world, 3);
             append_stack_items(&mut world, strip, &windows);
-            configure_deck_column(&mut world, strip, 0, 3);
+            configure_tabs_column(&mut world, strip, 0, 3);
             world.entity_mut(windows[0]).insert(FocusedMarker);
             command_manager(&mut world, None);
             world
                 .run_system_once_with(
-                    command_deck_scroll,
-                    scroll(1.0, DeckCommandTarget::Focused, Some(1.0)),
+                    command_tabs_scroll,
+                    scroll(1.0, TabsCommandTarget::Focused, Some(1.0)),
                 )
                 .unwrap();
-            assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+            assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
         }
 
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
-        configure_deck_column(&mut world, strip, 0, 3);
+        configure_tabs_column(&mut world, strip, 0, 3);
         world.entity_mut(windows[0]).insert(FocusedMarker);
         command_manager(&mut world, None);
         let column = world
@@ -2805,59 +2968,59 @@ mod tests {
 
         world
             .run_system_once_with(
-                command_deck_scroll,
-                scroll(0.6, DeckCommandTarget::Focused, Some(1.0)),
+                command_tabs_scroll,
+                scroll(0.6, TabsCommandTarget::Focused, Some(1.0)),
             )
             .unwrap();
-        *world.resource_mut::<DeckRuntimeMode>() = DeckRuntimeMode::Off;
+        *world.resource_mut::<TabsRuntimeMode>() = TabsRuntimeMode::Off;
         world
             .run_system_once_with(
-                command_deck_scroll,
-                scroll(1.0, DeckCommandTarget::Focused, Some(1.0)),
+                command_tabs_scroll,
+                scroll(1.0, TabsCommandTarget::Focused, Some(1.0)),
             )
             .unwrap();
         assert_eq!(
             world
-                .resource::<DeckScrollState>()
+                .resource::<TabsScrollState>()
                 .accumulator(strip, column),
             None
         );
 
-        *world.resource_mut::<DeckRuntimeMode>() = DeckRuntimeMode::Enabled;
+        *world.resource_mut::<TabsRuntimeMode>() = TabsRuntimeMode::Enabled;
         world
             .run_system_once_with(
-                command_deck_scroll,
-                scroll(0.6, DeckCommandTarget::Focused, Some(1.0)),
+                command_tabs_scroll,
+                scroll(0.6, TabsCommandTarget::Focused, Some(1.0)),
             )
             .unwrap();
         world.entity_mut(windows[0]).insert(Floating);
         world
-            .run_system_once(maintain_deck_owned)
-            .expect("maintain Deck ownership");
+            .run_system_once(maintain_tabs_owned)
+            .expect("maintain Tabs ownership");
         assert_eq!(
             world
-                .resource::<DeckScrollState>()
+                .resource::<TabsScrollState>()
                 .accumulator(strip, column),
             None
         );
 
         world
             .run_system_once_with(
-                command_deck_scroll,
-                scroll(1.0, DeckCommandTarget::Focused, Some(1.0)),
+                command_tabs_scroll,
+                scroll(1.0, TabsCommandTarget::Focused, Some(1.0)),
             )
             .unwrap();
-        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
-        assert_eq!(world.resource::<DeckRaiseState>().permit(), None);
+        assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
+        assert_eq!(world.resource::<TabsRaiseState>().permit(), None);
     }
 
     #[test]
-    fn deck_scroll_at_a_boundary_does_not_raise_or_retain_the_consumed_delta() {
+    fn tabs_scroll_at_a_boundary_does_not_raise_or_retain_the_consumed_delta() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
-        configure_deck_column(&mut world, strip, 0, 3);
+        configure_tabs_column(&mut world, strip, 0, 3);
         world.entity_mut(windows[0]).insert(FocusedMarker);
         command_manager(&mut world, None);
         let column = world
@@ -2868,79 +3031,79 @@ mod tests {
 
         world
             .run_system_once_with(
-                command_deck_scroll,
-                scroll(-0.75, DeckCommandTarget::Focused, Some(0.5)),
+                command_tabs_scroll,
+                scroll(-0.75, TabsCommandTarget::Focused, Some(0.5)),
             )
             .unwrap();
 
-        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
-        assert_eq!(world.resource::<DeckRaiseState>().permit(), None);
+        assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
+        assert_eq!(world.resource::<TabsRaiseState>().permit(), None);
         assert_eq!(
             world
-                .resource::<DeckScrollState>()
+                .resource::<TabsScrollState>()
                 .accumulator(strip, column),
             None
         );
     }
 
     #[test]
-    fn deck_scroll_noops_in_ordinary_stack_hidden_and_quiet_runtime_states() {
+    fn tabs_scroll_noops_in_ordinary_stack_hidden_and_quiet_runtime_states() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
         world.entity_mut(windows[0]).insert(FocusedMarker);
         command_manager(&mut world, None);
         world
             .run_system_once_with(
-                command_deck_scroll,
-                scroll(2.0, DeckCommandTarget::Focused, Some(1.0)),
+                command_tabs_scroll,
+                scroll(2.0, TabsCommandTarget::Focused, Some(1.0)),
             )
             .unwrap();
-        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
-        assert_eq!(world.resource::<DeckRaiseState>().permit(), None);
+        assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
+        assert_eq!(world.resource::<TabsRaiseState>().permit(), None);
 
-        configure_deck_column(&mut world, strip, 0, 3);
+        configure_tabs_column(&mut world, strip, 0, 3);
         world
             .entity_mut(windows[0])
             .insert(WindowVisibility::Hidden);
         world
             .run_system_once_with(
-                command_deck_scroll,
-                scroll(2.0, DeckCommandTarget::Focused, Some(1.0)),
+                command_tabs_scroll,
+                scroll(2.0, TabsCommandTarget::Focused, Some(1.0)),
             )
             .unwrap();
-        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+        assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
 
         world.entity_mut(windows[0]).remove::<WindowVisibility>();
         world.insert_resource(MissionControlActive(true));
         world
             .run_system_once_with(
-                command_deck_scroll,
-                scroll(2.0, DeckCommandTarget::Focused, Some(1.0)),
+                command_tabs_scroll,
+                scroll(2.0, TabsCommandTarget::Focused, Some(1.0)),
             )
             .unwrap();
-        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+        assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
 
         world.remove_resource::<MissionControlActive>();
         world.insert_resource(Initializing);
         world
             .run_system_once_with(
-                command_deck_scroll,
-                scroll(2.0, DeckCommandTarget::Focused, Some(1.0)),
+                command_tabs_scroll,
+                scroll(2.0, TabsCommandTarget::Focused, Some(1.0)),
             )
             .unwrap();
-        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
-        assert_eq!(world.resource::<DeckRaiseState>().permit(), None);
+        assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
+        assert_eq!(world.resource::<TabsRaiseState>().permit(), None);
     }
 
     #[test]
-    fn deck_step_ignores_a_stale_remembered_item_and_falls_back_to_focus() {
+    fn tabs_step_ignores_a_stale_remembered_item_and_falls_back_to_focus() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
-        configure_deck_column(&mut world, strip, 0, 3);
+        configure_tabs_column(&mut world, strip, 0, 3);
         world.entity_mut(windows[1]).insert(FocusedMarker);
         command_manager(&mut world, None);
         let column = world
@@ -2957,30 +3120,247 @@ mod tests {
             .map(|item| item.id)
             .collect::<Vec<_>>();
         world
-            .resource_mut::<DeckSelectionState>()
+            .resource_mut::<TabsSelectionState>()
             .set(strip, column, StackItemId(u64::MAX));
 
         world
             .run_system_once_with(
-                command_deck_step,
-                step(FocusStep::Next, DeckCommandTarget::Focused),
+                command_tabs_step,
+                step(FocusStep::Next, TabsCommandTarget::Focused),
             )
             .unwrap();
 
         assert_eq!(
-            world.resource::<DeckSelectionState>().get(strip, column),
+            world.resource::<TabsSelectionState>().get(strip, column),
             Some(items[2]),
             "a stale remembered item must not hide the focused fallback"
         );
     }
 
+    /// A click target naming one item of one column at one generation.
+    fn select_target(
+        space: u64,
+        column: ColumnId,
+        item: StackItemId,
+        generation: u64,
+    ) -> TabsSelectTarget {
+        TabsSelectTarget {
+            space_id: space,
+            column_id: column.0,
+            item_id: item.0,
+            generation,
+        }
+    }
+
+    /// Marks one window as the current owner of an item, which is what a click
+    /// needs before it may mint a focus/raise grant.
+    fn own_item(
+        world: &mut World,
+        window: Entity,
+        strip: Entity,
+        column: ColumnId,
+        item: StackItemId,
+    ) {
+        let generation = world.resource::<TabsPresentationState>().generation();
+        world.entity_mut(window).insert(TabsOwned {
+            strip,
+            column,
+            item,
+            presentation_generation: generation,
+        });
+    }
+
     #[test]
-    fn deck_step_requires_every_item_to_remain_an_eligible_participant() {
+    fn a_bar_click_selects_and_queues_the_raise_for_the_item_it_named() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let windows = command_windows(&mut world, 3);
+        append_stack_items(&mut world, strip, &windows);
+        configure_tabs_column(&mut world, strip, 0, 3);
+        world.entity_mut(windows[0]).insert(FocusedMarker);
+        command_manager(&mut world, None);
+        let column = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_id(windows[0])
+            .unwrap();
+        let items = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_height_items(0)
+            .unwrap()
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>();
+        own_item(&mut world, windows[2], strip, column, items[2]);
+        let generation = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .structure_revision();
+
+        world
+            .run_system_once_with(
+                command_tabs_select,
+                select_target(7, column, items[2], generation),
+            )
+            .unwrap();
+
+        assert_eq!(
+            world.resource::<TabsSelectionState>().get(strip, column),
+            Some(items[2]),
+            "a click selects exactly the item whose icon it hit"
+        );
+        let pending = world
+            .resource_mut::<TabsRaiseState>()
+            .take_pending()
+            .expect("a click must queue the focus/raise for the item it selected");
+        assert_eq!(
+            pending.target, windows[2],
+            "the raise targets the clicked item's representative"
+        );
+
+        // Clicking the item that is already selected still focuses and raises it:
+        // a plain click is never selection-only.
+        world
+            .run_system_once_with(
+                command_tabs_select,
+                select_target(7, column, items[2], generation),
+            )
+            .unwrap();
+        assert!(
+            world
+                .resource_mut::<TabsRaiseState>()
+                .take_pending()
+                .is_some(),
+            "an unchanged selection still queues the raise"
+        );
+    }
+
+    #[test]
+    fn a_bar_click_from_an_older_generation_is_a_no_op() {
+        let (mut world, _display, strip) =
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let windows = command_windows(&mut world, 3);
+        append_stack_items(&mut world, strip, &windows);
+        configure_tabs_column(&mut world, strip, 0, 3);
+        world.entity_mut(windows[0]).insert(FocusedMarker);
+        command_manager(&mut world, None);
+        let column = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_id(windows[0])
+            .unwrap();
+        let items = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_height_items(0)
+            .unwrap()
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>();
+        own_item(&mut world, windows[2], strip, column, items[2]);
+        let generation = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .structure_revision();
+
+        world
+            .run_system_once_with(
+                command_tabs_select,
+                select_target(7, column, items[2], generation.wrapping_sub(1)),
+            )
+            .unwrap();
+
+        assert_eq!(
+            world.resource::<TabsSelectionState>().get(strip, column),
+            None,
+            "an expired click must not change the remembered selection"
+        );
+        assert!(
+            world
+                .resource_mut::<TabsRaiseState>()
+                .take_pending()
+                .is_none(),
+            "an expired click must not queue a focus or raise"
+        );
+    }
+
+    #[test]
+    fn a_bar_click_for_an_item_outside_the_named_column_is_a_no_op() {
+        let (mut world, _display, strip) =
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let windows = command_windows(&mut world, 4);
+        append_stack_items(&mut world, strip, &windows[..2]);
+        // A second column, so a click can name the wrong one.
+        world
+            .get_mut::<LayoutStrip>(strip)
+            .unwrap()
+            .append_column(Column::Stack(vec![StackItem::Single(windows[2])]));
+        configure_strip(&mut world, strip);
+        configure_tabs_column(&mut world, strip, 0, 2);
+        world.entity_mut(windows[0]).insert(FocusedMarker);
+        command_manager(&mut world, None);
+        let first_column = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_id(windows[0])
+            .unwrap();
+        let other_column = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_id(windows[2])
+            .unwrap();
+        let items = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_height_items(0)
+            .unwrap()
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>();
+        own_item(&mut world, windows[1], strip, first_column, items[1]);
+        let generation = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .structure_revision();
+
+        // The bar says "the other column", and that column does not hold this
+        // item, so nothing is selected and no other column is touched.
+        world
+            .run_system_once_with(
+                command_tabs_select,
+                select_target(7, other_column, items[1], generation),
+            )
+            .unwrap();
+
+        assert_eq!(
+            world
+                .resource::<TabsSelectionState>()
+                .get(strip, first_column),
+            None,
+            "a click naming another column must not select this column's item"
+        );
+        assert_eq!(
+            world
+                .resource::<TabsSelectionState>()
+                .get(strip, other_column),
+            None
+        );
+        assert!(
+            world
+                .resource_mut::<TabsRaiseState>()
+                .take_pending()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn tabs_step_requires_every_item_to_remain_an_eligible_participant() {
+        let (mut world, _display, strip) =
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 4);
         append_stack_items(&mut world, strip, &windows);
-        configure_deck_column(&mut world, strip, 0, 4);
+        configure_tabs_column(&mut world, strip, 0, 4);
         world
             .entity_mut(windows[1])
             .insert(WindowVisibility::Hidden);
@@ -2989,22 +3369,22 @@ mod tests {
 
         world
             .run_system_once_with(
-                command_deck_step,
-                step(FocusStep::Next, DeckCommandTarget::Focused),
+                command_tabs_step,
+                step(FocusStep::Next, TabsCommandTarget::Focused),
             )
             .unwrap();
 
         assert_eq!(
-            world.resource::<DeckSelectionState>().revision(),
+            world.resource::<TabsSelectionState>().revision(),
             0,
-            "a column with an ineligible item is no longer an actual DeckFill"
+            "a column with an ineligible item is no longer an actual TabsFill"
         );
     }
 
     #[test]
-    fn deck_step_pointer_targets_the_pointer_column_not_focused_column() {
+    fn tabs_step_pointer_targets_the_pointer_column_not_focused_column() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let focused_windows = command_windows(&mut world, 3);
         let pointer_windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &focused_windows);
@@ -3019,8 +3399,8 @@ mod tests {
             ));
             configure_strip(&mut world, strip);
         }
-        configure_deck_column(&mut world, strip, 0, 3);
-        configure_deck_column(&mut world, strip, 1, 3);
+        configure_tabs_column(&mut world, strip, 0, 3);
+        configure_tabs_column(&mut world, strip, 1, 3);
         set_absolute_width(&mut world, strip, 0, DISPLAY_WIDTH / 2);
         set_absolute_width(&mut world, strip, 1, DISPLAY_WIDTH / 2);
         world.entity_mut(focused_windows[0]).insert(FocusedMarker);
@@ -3044,12 +3424,12 @@ mod tests {
 
         world
             .run_system_once_with(
-                command_deck_step,
-                step(FocusStep::Next, DeckCommandTarget::Pointer),
+                command_tabs_step,
+                step(FocusStep::Next, TabsCommandTarget::Pointer),
             )
             .unwrap();
 
-        let state = world.resource::<DeckSelectionState>();
+        let state = world.resource::<TabsSelectionState>();
         assert_eq!(state.get(strip, column), Some(items[1]));
         assert!(
             state
@@ -3066,69 +3446,69 @@ mod tests {
     }
 
     #[test]
-    fn deck_step_noops_off_non_deck_pointer_outside_and_initializing() {
-        for mode in [DeckRuntimeMode::Off, DeckRuntimeMode::Diagnostic] {
+    fn tabs_step_noops_off_non_tabs_pointer_outside_and_initializing() {
+        for mode in [TabsRuntimeMode::Off, TabsRuntimeMode::Diagnostic] {
             let (mut world, _display, strip) = spawn_fixture(mode, Some(DockPosition::Hidden));
             let windows = command_windows(&mut world, 3);
             append_stack_items(&mut world, strip, &windows);
-            configure_deck_column(&mut world, strip, 0, 3);
+            configure_tabs_column(&mut world, strip, 0, 3);
             world.entity_mut(windows[0]).insert(FocusedMarker);
             command_manager(&mut world, None);
             world
                 .run_system_once_with(
-                    command_deck_step,
-                    step(FocusStep::Next, DeckCommandTarget::Focused),
+                    command_tabs_step,
+                    step(FocusStep::Next, TabsCommandTarget::Focused),
                 )
                 .unwrap();
-            assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+            assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
         }
 
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
         world.entity_mut(windows[0]).insert(FocusedMarker);
         command_manager(&mut world, None);
         world
             .run_system_once_with(
-                command_deck_step,
-                step(FocusStep::Next, DeckCommandTarget::Focused),
+                command_tabs_step,
+                step(FocusStep::Next, TabsCommandTarget::Focused),
             )
             .unwrap();
         assert_eq!(
-            world.resource::<DeckSelectionState>().revision(),
+            world.resource::<TabsSelectionState>().revision(),
             0,
             "ordinary Stack must be a no-op"
         );
 
         world.insert_resource(Initializing);
-        configure_deck_column(&mut world, strip, 0, 3);
+        configure_tabs_column(&mut world, strip, 0, 3);
         world
             .run_system_once_with(
-                command_deck_step,
-                step(FocusStep::Next, DeckCommandTarget::Focused),
+                command_tabs_step,
+                step(FocusStep::Next, TabsCommandTarget::Focused),
             )
             .unwrap();
-        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+        assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
     }
 
     #[test]
-    fn deck_step_noops_in_mission_control_and_for_focus_on_a_non_active_strip() {
+    fn tabs_step_noops_in_mission_control_and_for_focus_on_a_non_active_strip() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
-        configure_deck_column(&mut world, strip, 0, 3);
+        configure_tabs_column(&mut world, strip, 0, 3);
         world.entity_mut(windows[0]).insert(FocusedMarker);
         world.insert_resource(MissionControlActive(true));
         command_manager(&mut world, None);
         world
             .run_system_once_with(
-                command_deck_step,
-                step(FocusStep::Next, DeckCommandTarget::Focused),
+                command_tabs_step,
+                step(FocusStep::Next, TabsCommandTarget::Focused),
             )
             .unwrap();
-        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+        assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
         world.remove_resource::<MissionControlActive>();
 
         let other_display = world.spawn(display()).id();
@@ -3142,28 +3522,28 @@ mod tests {
         let other_windows = command_windows(&mut world, 3);
         world.entity_mut(windows[0]).remove::<FocusedMarker>();
         append_stack_items(&mut world, other_strip, &other_windows);
-        configure_deck_column(&mut world, other_strip, 0, 3);
+        configure_tabs_column(&mut world, other_strip, 0, 3);
         world.entity_mut(other_windows[0]).insert(FocusedMarker);
         world.remove_resource::<WindowManager>();
         command_manager(&mut world, None);
 
         world
             .run_system_once_with(
-                command_deck_step,
-                step(FocusStep::Next, DeckCommandTarget::Focused),
+                command_tabs_step,
+                step(FocusStep::Next, TabsCommandTarget::Focused),
             )
             .unwrap();
 
-        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+        assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
     }
 
     #[test]
-    fn deck_step_pointer_outside_every_column_is_a_noop() {
+    fn tabs_step_pointer_outside_every_column_is_a_noop() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
-        configure_deck_column(&mut world, strip, 0, 3);
+        configure_tabs_column(&mut world, strip, 0, 3);
         set_absolute_width(&mut world, strip, 0, DISPLAY_WIDTH / 2);
         world.entity_mut(windows[0]).insert(FocusedMarker);
         world
@@ -3173,21 +3553,21 @@ mod tests {
 
         world
             .run_system_once_with(
-                command_deck_step,
-                step(FocusStep::Next, DeckCommandTarget::Pointer),
+                command_tabs_step,
+                step(FocusStep::Next, TabsCommandTarget::Pointer),
             )
             .unwrap();
 
-        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+        assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
     }
 
     #[test]
-    fn deck_step_pointer_outside_active_display_is_a_noop() {
+    fn tabs_step_pointer_outside_active_display_is_a_noop() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
-        configure_deck_column(&mut world, strip, 0, 3);
+        configure_tabs_column(&mut world, strip, 0, 3);
         world.entity_mut(windows[0]).insert(FocusedMarker);
         world
             .entity_mut(strip)
@@ -3196,18 +3576,18 @@ mod tests {
 
         world
             .run_system_once_with(
-                command_deck_step,
-                step(FocusStep::Next, DeckCommandTarget::Pointer),
+                command_tabs_step,
+                step(FocusStep::Next, TabsCommandTarget::Pointer),
             )
             .unwrap();
 
-        assert_eq!(world.resource::<DeckSelectionState>().revision(), 0);
+        assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
     }
 
     #[test]
     fn off_has_no_snapshot_and_does_not_read_or_change_window_state() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Off, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Off, Some(DockPosition::Hidden));
         let window = spawn_window(
             &mut world,
             WindowPadding::new(3, 4),
@@ -3228,7 +3608,7 @@ mod tests {
 
         run_diagnostic(&mut world);
 
-        let diagnostics = world.resource::<DeckRuntimeDiagnostics>();
+        let diagnostics = world.resource::<TabsRuntimeDiagnostics>();
         assert!(diagnostics.snapshot.is_none());
         assert_eq!(diagnostics.item_states.len(), 0);
         let strip = world.get::<LayoutStrip>(strip).expect("strip");
@@ -3264,7 +3644,7 @@ mod tests {
     #[test]
     fn enabled_demotes_confirmed_too_large_without_geometry_focus_or_repeat_effects() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         world.insert_resource(FocusCoordinator::default());
         let desired = DesiredWindowFrame(IRect::new(10, 20, 410, 320));
         let presented = PresentedWindowFrame(IRect::new(11, 21, 411, 321));
@@ -3358,7 +3738,7 @@ mod tests {
 
     #[test]
     fn off_and_diagnostic_never_demote_confirmed_too_large_items() {
-        for mode in [DeckRuntimeMode::Off, DeckRuntimeMode::Diagnostic] {
+        for mode in [TabsRuntimeMode::Off, TabsRuntimeMode::Diagnostic] {
             let (mut world, _display, strip) = spawn_fixture(mode, Some(DockPosition::Hidden));
             let window = spawn_window(
                 &mut world,
@@ -3386,10 +3766,10 @@ mod tests {
             assert!(world.get::<TilingIneligibleFloat>(window).is_none());
             assert_eq!(
                 world
-                    .resource::<DeckRuntimeDiagnostics>()
+                    .resource::<TabsRuntimeDiagnostics>()
                     .snapshot
                     .is_some(),
-                mode == DeckRuntimeMode::Diagnostic
+                mode == TabsRuntimeMode::Diagnostic
             );
         }
     }
@@ -3397,7 +3777,7 @@ mod tests {
     #[test]
     fn tiled_unknown_stays_tiled_and_does_not_demote() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -3422,7 +3802,7 @@ mod tests {
     #[test]
     fn enabled_demotes_constraint_conflict_without_inventing_too_large_axes() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -3447,7 +3827,7 @@ mod tests {
     #[test]
     fn one_demoted_sibling_preserves_remaining_item_order_and_height_identity() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let too_large = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -3486,7 +3866,7 @@ mod tests {
     #[test]
     fn one_too_large_native_tab_demotes_every_member_of_the_item() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let first = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -3518,7 +3898,7 @@ mod tests {
     #[test]
     fn fit_recovery_updates_marker_but_remains_sticky_floating() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -3571,7 +3951,7 @@ mod tests {
         let modes = ["invisible strip", "mission control", "initializing"];
         for scenario in modes {
             let (mut world, _display, strip) =
-                spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+                spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
             let window = spawn_window(
                 &mut world,
                 WindowPadding::NONE,
@@ -3611,7 +3991,7 @@ mod tests {
     #[test]
     fn mismatched_active_strip_parent_does_not_demote() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let other_display = world.spawn(display()).id();
         world.entity_mut(strip).insert(ChildOf(other_display));
         let window = spawn_window(
@@ -3628,14 +4008,14 @@ mod tests {
         assert!(world.get::<Floating>(window).is_none());
         assert!(matches!(
             snapshot(&world).status,
-            DeckRuntimeStatus::ActiveWorkspaceParentMismatch { .. }
+            TabsRuntimeStatus::ActiveWorkspaceParentMismatch { .. }
         ));
     }
 
     #[test]
     fn diagnostic_builds_ready_viewport_and_per_item_snapshot() {
         let (mut world, display_entity, strip) =
-            spawn_fixture(DeckRuntimeMode::Diagnostic, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Diagnostic, Some(DockPosition::Hidden));
         let window = spawn_window(
             &mut world,
             WindowPadding::new(7, 9),
@@ -3647,13 +4027,13 @@ mod tests {
         run_diagnostic(&mut world);
 
         let snapshot = snapshot(&world);
-        assert_eq!(snapshot.mode, DeckRuntimeMode::Diagnostic);
-        assert_eq!(snapshot.status, DeckRuntimeStatus::Ready);
+        assert_eq!(snapshot.mode, TabsRuntimeMode::Diagnostic);
+        assert_eq!(snapshot.status, TabsRuntimeStatus::Ready);
         assert_eq!(snapshot.display, Some(display_entity));
         assert_eq!(snapshot.strip, Some(strip));
         assert_eq!(
             snapshot.viewport,
-            Some(DeckRuntimeViewport {
+            Some(TabsRuntimeViewport {
                 width: i64::from(DISPLAY_WIDTH),
                 height: i64::from(VIEWPORT_HEIGHT),
             })
@@ -3673,7 +4053,7 @@ mod tests {
         assert!(item.too_large_axes.is_none());
         assert!(!item.evidence_pending);
         match column.width_status {
-            DeckColumnWidthStatus::Resolved {
+            TabsColumnWidthStatus::Resolved {
                 current_width,
                 width,
             } => {
@@ -3688,7 +4068,7 @@ mod tests {
     #[test]
     fn padded_native_minima_above_viewport_are_too_large_on_both_axes() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Diagnostic, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Diagnostic, Some(DockPosition::Hidden));
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -3726,7 +4106,7 @@ mod tests {
     #[test]
     fn multi_member_overflow_survives_unknown_sibling_and_keeps_each_padding() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Diagnostic, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Diagnostic, Some(DockPosition::Hidden));
         let too_large = spawn_window(
             &mut world,
             WindowPadding::new(5, 0),
@@ -3764,7 +4144,7 @@ mod tests {
     #[test]
     fn finite_min_unbounded_max_keeps_its_floor_for_eligibility() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Diagnostic, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Diagnostic, Some(DockPosition::Hidden));
         let window = spawn_window(
             &mut world,
             WindowPadding::new(5, 0),
@@ -3793,7 +4173,7 @@ mod tests {
     #[test]
     fn sticky_state_tiles_keeps_too_large_and_does_not_auto_retile_after_recovery() {
         let (mut world, _display, strip) =
-            spawn_fixture(DeckRuntimeMode::Diagnostic, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Diagnostic, Some(DockPosition::Hidden));
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -3869,7 +4249,7 @@ mod tests {
         );
         assert!(
             world
-                .resource::<DeckRuntimeDiagnostics>()
+                .resource::<TabsRuntimeDiagnostics>()
                 .item_state(strip, item)
                 .is_some_and(|state| matches!(state, TilingState::FloatingFitRecovered(_)))
         );
@@ -3879,13 +4259,13 @@ mod tests {
     fn missing_and_mismatched_active_entities_publish_status_without_panicking() {
         let mut world = World::new();
         world.insert_resource(Config::default());
-        world.insert_resource(DeckRuntimeMode::Diagnostic);
-        world.insert_resource(DeckRuntimeDiagnostics::default());
+        world.insert_resource(TabsRuntimeMode::Diagnostic);
+        world.insert_resource(TabsRuntimeDiagnostics::default());
 
         run_diagnostic(&mut world);
         assert_eq!(
             snapshot(&world).status,
-            DeckRuntimeStatus::ActiveDisplayMissing
+            TabsRuntimeStatus::ActiveDisplayMissing
         );
 
         let display_entity = world
@@ -3894,7 +4274,7 @@ mod tests {
         run_diagnostic(&mut world);
         assert_eq!(
             snapshot(&world).status,
-            DeckRuntimeStatus::ActiveWorkspaceMissing
+            TabsRuntimeStatus::ActiveWorkspaceMissing
         );
 
         let other_display = world.spawn(display()).id();
@@ -3908,7 +4288,7 @@ mod tests {
         run_diagnostic(&mut world);
         assert_eq!(
             snapshot(&world).status,
-            DeckRuntimeStatus::ActiveWorkspaceParentMismatch {
+            TabsRuntimeStatus::ActiveWorkspaceParentMismatch {
                 display: display_entity,
                 strip,
                 strip_parent: other_display,
@@ -3923,21 +4303,21 @@ mod tests {
         run_diagnostic(&mut world);
         assert_eq!(
             snapshot(&world).status,
-            DeckRuntimeStatus::ActiveWorkspaceNotUnique { count: 2 }
+            TabsRuntimeStatus::ActiveWorkspaceNotUnique { count: 2 }
         );
 
         world.entity_mut(other_display).insert(ActiveDisplayMarker);
         run_diagnostic(&mut world);
         assert_eq!(
             snapshot(&world).status,
-            DeckRuntimeStatus::ActiveDisplayNotUnique { count: 2 }
+            TabsRuntimeStatus::ActiveDisplayNotUnique { count: 2 }
         );
     }
 
     #[test]
     fn unrepresentable_viewport_has_no_columns_and_recovers_on_next_pass() {
         let (mut world, display_entity, strip) =
-            spawn_fixture(DeckRuntimeMode::Diagnostic, Some(DockPosition::Bottom(-1)));
+            spawn_fixture(TabsRuntimeMode::Diagnostic, Some(DockPosition::Bottom(-1)));
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -3954,10 +4334,10 @@ mod tests {
 
         run_diagnostic(&mut world);
         let failed = snapshot(&world);
-        assert_eq!(failed.mode, DeckRuntimeMode::Diagnostic);
+        assert_eq!(failed.mode, TabsRuntimeMode::Diagnostic);
         assert_eq!(
             failed.status,
-            DeckRuntimeStatus::ViewportUnrepresentable {
+            TabsRuntimeStatus::ViewportUnrepresentable {
                 display: display_entity
             }
         );
@@ -3980,7 +4360,7 @@ mod tests {
             .insert(DockPosition::Hidden);
         run_diagnostic(&mut world);
         let recovered = snapshot(&world);
-        assert_eq!(recovered.status, DeckRuntimeStatus::Ready);
+        assert_eq!(recovered.status, TabsRuntimeStatus::Ready);
         assert!(recovered.viewport.is_some());
         assert_eq!(recovered.columns.len(), 1);
     }
@@ -3988,7 +4368,7 @@ mod tests {
     #[test]
     fn diagnostic_writes_only_its_resource_and_preserves_all_layout_and_native_state() {
         let (mut world, display_entity, strip) =
-            spawn_fixture(DeckRuntimeMode::Diagnostic, Some(DockPosition::Hidden));
+            spawn_fixture(TabsRuntimeMode::Diagnostic, Some(DockPosition::Hidden));
         world.insert_resource(FocusCoordinator::default());
 
         let desired = DesiredWindowFrame(IRect::new(10, 20, 410, 320));
@@ -4063,7 +4443,7 @@ mod tests {
 
     #[test]
     fn off_and_diagnostic_preserve_width_intent_restore_and_effective_width() {
-        for mode in [DeckRuntimeMode::Off, DeckRuntimeMode::Diagnostic] {
+        for mode in [TabsRuntimeMode::Off, TabsRuntimeMode::Diagnostic] {
             let (mut world, _display, strip) =
                 spawn_fixture_with_width(mode, Some(DockPosition::Hidden), 900);
             let window = spawn_window(
@@ -4115,7 +4495,7 @@ mod tests {
     #[test]
     fn enabled_reports_constrained_width_without_rewriting_authored_intent_or_restore() {
         let (mut world, _display, strip) =
-            spawn_fixture_with_width(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
+            spawn_fixture_with_width(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -4162,7 +4542,7 @@ mod tests {
         );
         assert_eq!(effective_column_width(&world, strip, 0), 600);
         match snapshot(&world).columns[0].width_status {
-            DeckColumnWidthStatus::Resolved {
+            TabsColumnWidthStatus::Resolved {
                 current_width,
                 width,
             } => {
@@ -4201,7 +4581,7 @@ mod tests {
     #[test]
     fn enabled_reports_lower_bound_without_rewriting_authored_intent() {
         let (mut world, _display, strip) =
-            spawn_fixture_with_width(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
+            spawn_fixture_with_width(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -4241,7 +4621,7 @@ mod tests {
     #[test]
     fn enabled_does_not_rewrite_authored_stack_width_intent() {
         let (mut world, _display, strip) =
-            spawn_fixture_with_width(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
+            spawn_fixture_with_width(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
         let first = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -4285,7 +4665,7 @@ mod tests {
         assert_eq!(column_intent_revision(&world, strip, 0), revision);
         assert_eq!(effective_column_width(&world, strip, 0), 600);
         match snapshot(&world).columns[0].width_status {
-            DeckColumnWidthStatus::Resolved { width, .. } => {
+            TabsColumnWidthStatus::Resolved { width, .. } => {
                 assert_eq!(width.actual, 600);
             }
             ref other => panic!("expected resolved width, got {other:?}"),
@@ -4295,7 +4675,7 @@ mod tests {
     #[test]
     fn enabled_uses_max_of_bounded_item_maxima_and_caps_unbounded_at_viewport() {
         let (mut world, _display, strip) =
-            spawn_fixture_with_width(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
+            spawn_fixture_with_width(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
         let narrow = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -4315,7 +4695,7 @@ mod tests {
         run_diagnostic(&mut world);
 
         match snapshot(&world).columns[0].width_status {
-            DeckColumnWidthStatus::Resolved { width, .. } => {
+            TabsColumnWidthStatus::Resolved { width, .. } => {
                 assert_eq!(width.actual, 900);
                 assert_eq!(width.upper, 900);
                 assert_eq!(width.full_width, 900);
@@ -4329,7 +4709,7 @@ mod tests {
         run_diagnostic(&mut world);
 
         match snapshot(&world).columns[0].width_status {
-            DeckColumnWidthStatus::Resolved { width, .. } => {
+            TabsColumnWidthStatus::Resolved { width, .. } => {
                 assert_eq!(width.actual, 900);
                 assert_eq!(width.upper, 900);
                 assert_eq!(width.full_width, 900);
@@ -4341,7 +4721,7 @@ mod tests {
     #[test]
     fn enabled_exposes_content_aware_full_width_separately_from_actual() {
         let (mut world, _display, strip) =
-            spawn_fixture_with_width(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
+            spawn_fixture_with_width(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -4355,7 +4735,7 @@ mod tests {
         run_diagnostic(&mut world);
 
         match snapshot(&world).columns[0].width_status {
-            DeckColumnWidthStatus::Resolved { width, .. } => {
+            TabsColumnWidthStatus::Resolved { width, .. } => {
                 assert_eq!(width.actual, 400);
                 assert_eq!(width.full_width, 600);
                 assert_eq!(width.upper, 600);
@@ -4370,7 +4750,7 @@ mod tests {
         run_diagnostic(&mut world);
 
         match snapshot(&world).columns[0].width_status {
-            DeckColumnWidthStatus::Resolved { width, .. } => {
+            TabsColumnWidthStatus::Resolved { width, .. } => {
                 assert_eq!(width.actual, 400);
                 assert_eq!(width.full_width, 900);
                 assert_eq!(width.upper, 900);
@@ -4382,7 +4762,7 @@ mod tests {
     #[test]
     fn unknown_evidence_preserves_authored_intent_until_usable_evidence_returns() {
         let (mut world, _display, strip) =
-            spawn_fixture_with_width(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
+            spawn_fixture_with_width(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -4412,7 +4792,7 @@ mod tests {
         assert_eq!(effective_column_width(&world, strip, 0), 900);
         assert!(matches!(
             snapshot(&world).columns[0].width_status,
-            DeckColumnWidthStatus::PendingEvidence { .. }
+            TabsColumnWidthStatus::PendingEvidence { .. }
         ));
 
         world
@@ -4420,7 +4800,7 @@ mod tests {
             .insert(known(size(100, 100), size(900, 500)));
         run_diagnostic(&mut world);
         match snapshot(&world).columns[0].width_status {
-            DeckColumnWidthStatus::Resolved { width, .. } => {
+            TabsColumnWidthStatus::Resolved { width, .. } => {
                 assert_eq!(width.actual, 900);
                 assert_eq!(width.full_width, 900);
             }
@@ -4431,7 +4811,7 @@ mod tests {
     #[test]
     fn conflict_pauses_derived_width_without_rewriting_authored_intent() {
         let (mut world, _display, strip) =
-            spawn_fixture_with_width(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
+            spawn_fixture_with_width(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
         let survivor = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -4467,7 +4847,7 @@ mod tests {
         assert_eq!(effective_column_width(&world, strip, 0), 900);
         assert!(matches!(
             snapshot(&world).columns[0].width_status,
-            DeckColumnWidthStatus::NotDiagnosticTiled { .. }
+            TabsColumnWidthStatus::NotDiagnosticTiled { .. }
         ));
 
         world
@@ -4501,7 +4881,7 @@ mod tests {
         ];
         for scenario in scenarios {
             let (mut world, display, strip) =
-                spawn_fixture_with_width(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
+                spawn_fixture_with_width(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
             let window = spawn_window(
                 &mut world,
                 WindowPadding::NONE,
@@ -4547,7 +4927,7 @@ mod tests {
     #[test]
     fn repeated_enabled_width_resolution_is_idempotent_without_revision_or_component_churn() {
         let (mut world, _display, strip) =
-            spawn_fixture_with_width(DeckRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
+            spawn_fixture_with_width(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,

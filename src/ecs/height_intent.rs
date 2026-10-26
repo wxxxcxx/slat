@@ -1875,7 +1875,7 @@ mod tests {
     }
 
     #[test]
-    fn item_identity_and_weight_follow_stack_unstack_swap_and_tabs() {
+    fn item_identity_and_weight_follow_stack_unstack_swap_and_native_tabs() {
         let (mut strip, entities) = stacked(3);
         strip.set_height_weight(entities[1], 3.0).unwrap();
         let item = strip.height_state(entities[1]).unwrap().clone();
@@ -1890,7 +1890,7 @@ mod tests {
         });
         assert_eq!(strip.height_state(entities[1]).unwrap(), &item);
         let follower = Entity::from_bits(123);
-        strip.convert_to_tabs(entities[1], follower).unwrap();
+        strip.convert_to_native_tabs(entities[1], follower).unwrap();
         let tab_id = strip.height_state(entities[1]).unwrap().id;
         assert_eq!(strip.height_state(follower).unwrap().id, tab_id);
         assert_eq!(tab_id, item.id);
@@ -1902,7 +1902,7 @@ mod tests {
     #[test]
     fn partial_native_cohort_split_gets_independent_item_identities_with_raw_weight() {
         let (mut strip, entities) = stacked(2);
-        strip.edit_column(0, |column| *column = Column::Tabs(entities.clone()));
+        strip.edit_column(0, |column| *column = Column::NativeTabs(entities.clone()));
         strip.set_height_weight(entities[0], 3.0).unwrap();
         let old = strip.height_state(entities[0]).unwrap().id;
         let extracted =
@@ -1923,7 +1923,7 @@ mod tests {
         let id = strip.height_state(entities[0]).unwrap().id;
         strip.edit_column(0, |column| {
             *column = Column::Stack(vec![
-                StackItem::Tabs(vec![entities[0], entities[1]]),
+                StackItem::NativeTabs(vec![entities[0], entities[1]]),
                 StackItem::Single(entities[2]),
             ]);
         });

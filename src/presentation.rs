@@ -201,8 +201,8 @@ pub enum SelectionReason {
     Remembered,
     /// Confirmed native focus visited the item.
     ConfirmedFocusVisit,
-    /// Deck navigation selected the item.
-    DeckStep,
+    /// Tabs navigation selected the item.
+    TabsStep,
     /// The first eligible item replaced an ineligible selection.
     FirstEligibleFallback,
 }
@@ -226,12 +226,12 @@ impl ColumnSelection {
         }
     }
 
-    /// Builds a `DeckStep` selection.
+    /// Builds a `TabsStep` selection.
     #[must_use]
-    pub const fn deck_step(item: StackItemId) -> Self {
+    pub const fn tabs_step(item: StackItemId) -> Self {
         Self {
             item: Some(item),
-            reason: SelectionReason::DeckStep,
+            reason: SelectionReason::TabsStep,
         }
     }
 }
@@ -1057,8 +1057,8 @@ pub enum TargetAuthority {
 pub enum TargetDerivation {
     /// Projection from an authored layout edit.
     AuthoredProjection,
-    /// Deck geometry or active selection.
-    DeckProjection,
+    /// Tabs geometry or active selection.
+    TabsProjection,
     /// A non-authored constraint refresh.
     ConstraintRefresh,
     /// Native raise/focus work.
@@ -2638,7 +2638,7 @@ mod tests {
         derivation: TargetDerivation,
     ) -> TargetRequest {
         TargetRequest {
-            selection: ColumnSelection::deck_step(item),
+            selection: ColumnSelection::tabs_step(item),
             candidate: candidate_for(item, member_count, request_focus, derivation),
             request_focus,
             authority,
@@ -2655,7 +2655,7 @@ mod tests {
             member_count,
             request_focus,
             TargetAuthority::PresentationOnly,
-            TargetDerivation::DeckProjection,
+            TargetDerivation::TabsProjection,
         )
     }
 
@@ -2795,7 +2795,7 @@ mod tests {
 
         assert_eq!(effect, PresentationEffect::Settled);
         assert_eq!(machine.focused_active(), None);
-        assert_eq!(machine.selection.reason, SelectionReason::DeckStep);
+        assert_eq!(machine.selection.reason, SelectionReason::TabsStep);
         assert!(matches!(
             machine.transaction,
             TransactionPhase::Settled {
@@ -3771,7 +3771,7 @@ mod tests {
         );
 
         let mut request = presentation_request(ITEM, 1, false);
-        request.selection = ColumnSelection::deck_step(OTHER_ITEM);
+        request.selection = ColumnSelection::tabs_step(OTHER_ITEM);
         assert_eq!(
             machine.begin_target(request, at(1_000)),
             Err(TransitionRejection::InvalidTarget)

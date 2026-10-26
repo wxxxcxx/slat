@@ -1,8 +1,8 @@
-//! Pure Deck input normalization and raise/focus pre-intent planning.
+//! Pure Tabs input normalization and raise/focus pre-intent planning.
 //!
-//! This module converts raw vertical input into at most one discrete Deck step,
+//! This module converts raw vertical input into at most one discrete Tabs step,
 //! plans a column-local selection over eligible participants, and packages that
-//! selection as an opaque, presentation-only [`DeckTargetRequest`]. It has no
+//! selection as an opaque, presentation-only [`TabsTargetRequest`]. It has no
 //! ECS, native, render, or runtime effect dependency: callers own every
 //! normalizer instance and apply the resulting request to the pure presentation
 //! state machine.
@@ -14,7 +14,7 @@
 
 #![allow(
     dead_code,
-    reason = "the pure Deck input slice is tested before runtime integration"
+    reason = "the pure Tabs input slice is tested before runtime integration"
 )]
 
 use std::collections::HashSet;
@@ -36,7 +36,7 @@ pub enum StepDirection {
     Next,
 }
 
-/// How the sign of a scroll delta maps to a Deck step.
+/// How the sign of a scroll delta maps to a Tabs step.
 ///
 /// A positive delta means downward motion toward the next item under
 /// [`Self::Natural`]. [`Self::Reversed`] reverses only that mapping; it does not
@@ -127,7 +127,7 @@ pub enum RawVerticalInput {
 /// The normalized result of one raw vertical input sample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NormalizedVerticalInput {
-    /// One discrete Deck step.
+    /// One discrete Tabs step.
     Step(StepDirection),
     /// A finite delta was retained below the configured threshold.
     Accumulating,
@@ -223,16 +223,16 @@ fn bounded_remainder(remainder: f64, threshold: f64) -> f64 {
     }
 }
 
-/// One item presented to Deck selection planning in stable column order.
+/// One item presented to Tabs selection planning in stable column order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DeckParticipant {
+pub struct TabsParticipant {
     /// Stable item identity.
     pub item: StackItemId,
-    /// Whether the item currently participates in Deck presentation.
+    /// Whether the item currently participates in Tabs presentation.
     pub eligible: bool,
 }
 
-impl DeckParticipant {
+impl TabsParticipant {
     /// Builds one participant entry.
     #[must_use]
     pub const fn new(item: StackItemId, eligible: bool) -> Self {
@@ -250,11 +250,11 @@ pub enum SelectionBoundary {
     Wrap,
 }
 
-/// All inputs needed for one pure Deck selection plan.
+/// All inputs needed for one pure Tabs selection plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DeckSelectionInput<'a> {
+pub struct TabsSelectionInput<'a> {
     /// Participants in stable column order.
-    pub participants: &'a [DeckParticipant],
+    pub participants: &'a [TabsParticipant],
     /// Current local selection and why it is remembered.
     pub current: ColumnSelection,
     /// Direction requested by normalized input.
@@ -267,7 +267,7 @@ pub struct DeckSelectionInput<'a> {
 
 /// A successfully planned column-local selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DeckSelectionPlan {
+pub struct TabsSelectionPlan {
     /// Planned local selection.
     pub selection: ColumnSelection,
     /// Direction that produced it.
@@ -280,7 +280,7 @@ pub struct DeckSelectionPlan {
     pub eligible_count: usize,
 }
 
-impl DeckSelectionPlan {
+impl TabsSelectionPlan {
     /// Returns the presentation-only authority required for every plan.
     #[must_use]
     pub const fn authority() -> TargetAuthority {
@@ -290,38 +290,38 @@ impl DeckSelectionPlan {
     /// Returns the derivation required for every plan.
     #[must_use]
     pub const fn derivation() -> TargetDerivation {
-        TargetDerivation::DeckProjection
+        TargetDerivation::TabsProjection
     }
 
     /// Combines this planned selection with an already-derived candidate.
     ///
     /// The candidate's active item must match the plan. Its derivation is
-    /// replaced with [`TargetDerivation::DeckProjection`], and the result is an
-    /// opaque [`DeckTargetRequest`] whose authority is always
+    /// replaced with [`TargetDerivation::TabsProjection`], and the result is an
+    /// opaque [`TabsTargetRequest`] whose authority is always
     /// [`TargetAuthority::PresentationOnly`]. When `request_focus` is true, the
     /// candidate must also expose a focus target.
     ///
     /// # Errors
     ///
-    /// Returns [`DeckTargetRequestError::CandidateActiveMismatch`] when the
+    /// Returns [`TabsTargetRequestError::CandidateActiveMismatch`] when the
     /// candidate describes another active item, and
-    /// [`DeckTargetRequestError::MissingFocusTarget`] when an explicit focus
+    /// [`TabsTargetRequestError::MissingFocusTarget`] when an explicit focus
     /// handoff was requested without a focusable member.
     pub fn into_target_request(
         self,
         mut candidate: PresentationCandidate,
-    ) -> Result<DeckTargetRequest, DeckTargetRequestError> {
+    ) -> Result<TabsTargetRequest, TabsTargetRequestError> {
         if candidate.active.item != self.selection.item {
-            return Err(DeckTargetRequestError::CandidateActiveMismatch {
+            return Err(TabsTargetRequestError::CandidateActiveMismatch {
                 selected: self.selection.item,
                 active: candidate.active.item,
             });
         }
         if self.request_focus && candidate.focus_target.is_none() {
-            return Err(DeckTargetRequestError::MissingFocusTarget);
+            return Err(TabsTargetRequestError::MissingFocusTarget);
         }
-        candidate.derivation = TargetDerivation::DeckProjection;
-        Ok(DeckTargetRequest {
+        candidate.derivation = TargetDerivation::TabsProjection;
+        Ok(TabsTargetRequest {
             selection: self.selection,
             candidate,
             request_focus: self.request_focus,
@@ -329,26 +329,26 @@ impl DeckSelectionPlan {
     }
 }
 
-/// A validated, opaque request from Deck selection into presentation.
+/// A validated, opaque request from Tabs selection into presentation.
 ///
-/// Construction is restricted to [`DeckSelectionPlan::into_target_request`].
+/// Construction is restricted to [`TabsSelectionPlan::into_target_request`].
 /// Its fields are private so callers cannot replace the fixed
 /// [`TargetAuthority::PresentationOnly`] authority or
-/// [`TargetDerivation::DeckProjection`] derivation. Apply it with
+/// [`TargetDerivation::TabsProjection`] derivation. Apply it with
 /// [`Self::apply_to`]; the authored [`TargetRequest`] ingress remains available
 /// only to genuinely authored callers.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DeckTargetRequest {
+pub struct TabsTargetRequest {
     selection: ColumnSelection,
     candidate: PresentationCandidate,
     request_focus: bool,
 }
 
-impl DeckTargetRequest {
-    /// Applies this Deck request to one column presentation at `now`.
+impl TabsTargetRequest {
+    /// Applies this Tabs request to one column presentation at `now`.
     ///
     /// The presentation state machine receives a fresh, internal target request
-    /// with presentation-only authority and Deck projection derivation. No
+    /// with presentation-only authority and Tabs projection derivation. No
     /// caller-owned authority or derivation crosses this ingress.
     ///
     /// # Errors
@@ -376,7 +376,7 @@ impl DeckTargetRequest {
 
 /// Why a planned selection could not become a target request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeckTargetRequestError {
+pub enum TabsTargetRequestError {
     /// The candidate's active item differs from the selected item.
     CandidateActiveMismatch {
         /// Planned selection.
@@ -388,7 +388,7 @@ pub enum DeckTargetRequestError {
     MissingFocusTarget,
 }
 
-impl fmt::Display for DeckTargetRequestError {
+impl fmt::Display for TabsTargetRequestError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::CandidateActiveMismatch { selected, active } => write!(
@@ -402,11 +402,11 @@ impl fmt::Display for DeckTargetRequestError {
     }
 }
 
-impl Error for DeckTargetRequestError {}
+impl Error for TabsTargetRequestError {}
 
-/// Why Deck selection produced no new local selection.
+/// Why Tabs selection produced no new local selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeckSelectionNoOpReason {
+pub enum TabsSelectionNoOpReason {
     /// No participant is eligible.
     NoEligibleItems,
     /// The current eligible item is already at the requested clamp edge.
@@ -415,7 +415,7 @@ pub enum DeckSelectionNoOpReason {
 
 /// An intentional no-op that preserves the caller's current selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DeckSelectionNoOp {
+pub struct TabsSelectionNoOp {
     /// Current selection, preserved without pretending a new item was chosen.
     pub current: ColumnSelection,
     /// Requested direction.
@@ -423,55 +423,55 @@ pub struct DeckSelectionNoOp {
     /// Whether a target, if one is later planned, would request focus.
     pub request_focus: bool,
     /// Why no new selection was produced.
-    pub reason: DeckSelectionNoOpReason,
+    pub reason: TabsSelectionNoOpReason,
 }
 
-/// Structural input failures that make Deck selection undefined.
+/// Structural input failures that make Tabs selection undefined.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeckSelectionInputError {
+pub enum TabsSelectionInputError {
     /// A stack item identity appeared more than once.
     DuplicateItem(StackItemId),
 }
 
-impl fmt::Display for DeckSelectionInputError {
+impl fmt::Display for TabsSelectionInputError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::DuplicateItem(item) => {
-                write!(formatter, "duplicate Deck participant item {}", item.0)
+                write!(formatter, "duplicate Tabs participant item {}", item.0)
             }
         }
     }
 }
 
-impl Error for DeckSelectionInputError {}
+impl Error for TabsSelectionInputError {}
 
-/// The pure result of Deck selection planning.
+/// The pure result of Tabs selection planning.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeckSelectionOutcome {
+pub enum TabsSelectionOutcome {
     /// A new local selection was planned.
-    Planned(DeckSelectionPlan),
+    Planned(TabsSelectionPlan),
     /// No new local selection is valid or needed; the current one is preserved.
-    NoOp(DeckSelectionNoOp),
+    NoOp(TabsSelectionNoOp),
     /// The participant list is structurally invalid.
-    InvalidInput(DeckSelectionInputError),
+    InvalidInput(TabsSelectionInputError),
 }
 
-/// Plans one column-local Deck selection over eligible participants.
+/// Plans one column-local Tabs selection over eligible participants.
 ///
 /// Ineligible participants are removed before indexing. A missing or
 /// ineligible current item falls back to the first eligible item for
 /// [`StepDirection::Next`] and the last eligible item for
 /// [`StepDirection::Previous`], with [`SelectionReason::FirstEligibleFallback`].
 /// An eligible current item advances one eligible position and uses
-/// [`SelectionReason::DeckStep`]. Edges follow the explicitly supplied
+/// [`SelectionReason::TabsStep`]. Edges follow the explicitly supplied
 /// [`SelectionBoundary`]. No eligible item or a clamp edge returns a diagnostic
 /// no-op rather than inventing a selection.
 #[must_use]
-pub fn plan_deck_selection(input: DeckSelectionInput<'_>) -> DeckSelectionOutcome {
+pub fn plan_tabs_selection(input: TabsSelectionInput<'_>) -> TabsSelectionOutcome {
     let mut seen = HashSet::with_capacity(input.participants.len());
     for participant in input.participants {
         if !seen.insert(participant.item) {
-            return DeckSelectionOutcome::InvalidInput(DeckSelectionInputError::DuplicateItem(
+            return TabsSelectionOutcome::InvalidInput(TabsSelectionInputError::DuplicateItem(
                 participant.item,
             ));
         }
@@ -483,11 +483,11 @@ pub fn plan_deck_selection(input: DeckSelectionInput<'_>) -> DeckSelectionOutcom
         .filter_map(|participant| participant.eligible.then_some(participant.item))
         .collect();
     if eligible.is_empty() {
-        return DeckSelectionOutcome::NoOp(DeckSelectionNoOp {
+        return TabsSelectionOutcome::NoOp(TabsSelectionNoOp {
             current: input.current,
             direction: input.direction,
             request_focus: input.request_focus,
-            reason: DeckSelectionNoOpReason::NoEligibleItems,
+            reason: TabsSelectionNoOpReason::NoEligibleItems,
         });
     }
 
@@ -501,19 +501,19 @@ pub fn plan_deck_selection(input: DeckSelectionInput<'_>) -> DeckSelectionOutcom
             (StepDirection::Next, SelectionBoundary::Clamp)
                 if current_index + 1 == eligible.len() =>
             {
-                return DeckSelectionOutcome::NoOp(DeckSelectionNoOp {
+                return TabsSelectionOutcome::NoOp(TabsSelectionNoOp {
                     current: input.current,
                     direction: input.direction,
                     request_focus: input.request_focus,
-                    reason: DeckSelectionNoOpReason::ClampEdge,
+                    reason: TabsSelectionNoOpReason::ClampEdge,
                 });
             }
             (StepDirection::Previous, SelectionBoundary::Clamp) if current_index == 0 => {
-                return DeckSelectionOutcome::NoOp(DeckSelectionNoOp {
+                return TabsSelectionOutcome::NoOp(TabsSelectionNoOp {
                     current: input.current,
                     direction: input.direction,
                     request_focus: input.request_focus,
-                    reason: DeckSelectionNoOpReason::ClampEdge,
+                    reason: TabsSelectionNoOpReason::ClampEdge,
                 });
             }
             (StepDirection::Next, SelectionBoundary::Clamp | SelectionBoundary::Wrap) => {
@@ -523,7 +523,7 @@ pub fn plan_deck_selection(input: DeckSelectionInput<'_>) -> DeckSelectionOutcom
                 (current_index + eligible.len() - 1) % eligible.len()
             }
         };
-        (target_index, SelectionReason::DeckStep)
+        (target_index, SelectionReason::TabsStep)
     } else {
         let target_index = match input.direction {
             StepDirection::Next => 0,
@@ -532,7 +532,7 @@ pub fn plan_deck_selection(input: DeckSelectionInput<'_>) -> DeckSelectionOutcom
         (target_index, SelectionReason::FirstEligibleFallback)
     };
 
-    DeckSelectionOutcome::Planned(DeckSelectionPlan {
+    TabsSelectionOutcome::Planned(TabsSelectionPlan {
         selection: ColumnSelection {
             item: eligible.get(target_index).copied(),
             reason,
@@ -569,18 +569,18 @@ mod tests {
         Duration::from_millis(milliseconds)
     }
 
-    fn participant(item: StackItemId, eligible: bool) -> DeckParticipant {
-        DeckParticipant::new(item, eligible)
+    fn participant(item: StackItemId, eligible: bool) -> TabsParticipant {
+        TabsParticipant::new(item, eligible)
     }
 
     fn selection_input(
-        participants: &[DeckParticipant],
+        participants: &[TabsParticipant],
         current: Option<StackItemId>,
         direction: StepDirection,
         request_focus: bool,
         boundary: SelectionBoundary,
-    ) -> DeckSelectionInput<'_> {
-        DeckSelectionInput {
+    ) -> TabsSelectionInput<'_> {
+        TabsSelectionInput {
             participants,
             current: ColumnSelection {
                 item: current,
@@ -592,9 +592,9 @@ mod tests {
         }
     }
 
-    fn planned(outcome: DeckSelectionOutcome) -> DeckSelectionPlan {
+    fn planned(outcome: TabsSelectionOutcome) -> TabsSelectionPlan {
         match outcome {
-            DeckSelectionOutcome::Planned(plan) => plan,
+            TabsSelectionOutcome::Planned(plan) => plan,
             other => panic!("expected planned selection, got {other:?}"),
         }
     }
@@ -650,9 +650,9 @@ mod tests {
     }
 
     fn target_request_with_members(
-        plan: DeckSelectionPlan,
+        plan: TabsSelectionPlan,
         member_count: u32,
-    ) -> DeckTargetRequest {
+    ) -> TabsTargetRequest {
         plan.into_target_request(candidate_with_members(
             plan.selection.item.expect("planned selection has an item"),
             plan.request_focus,
@@ -661,23 +661,23 @@ mod tests {
         .expect("mock candidate matches the planned selection")
     }
 
-    fn target_request(plan: DeckSelectionPlan) -> DeckTargetRequest {
+    fn target_request(plan: TabsSelectionPlan) -> TabsTargetRequest {
         target_request_with_members(plan, 1)
     }
 
-    fn authored_ingress(request: DeckTargetRequest) -> TargetRequest {
+    fn authored_ingress(request: TabsTargetRequest) -> TargetRequest {
         request.into_target_request()
     }
 
     fn begin_and_reach_applying(
         machine: &mut ColumnPresentation,
-        request: DeckTargetRequest,
+        request: TabsTargetRequest,
         start: Duration,
     ) -> (crate::presentation::PresentationGeneration, Vec<FrameWrite>) {
         assert_eq!(
             request
                 .apply_to(machine, start)
-                .expect("valid deck target starts"),
+                .expect("valid tabs target starts"),
             PresentationEffect::None
         );
         let generation = machine.generation();
@@ -742,7 +742,7 @@ mod tests {
 
     fn settle_target(
         machine: &mut ColumnPresentation,
-        request: DeckTargetRequest,
+        request: TabsTargetRequest,
         start: Duration,
     ) -> (
         crate::presentation::PresentationGeneration,
@@ -888,7 +888,7 @@ mod tests {
             participant(StackItemId(13), true),
         ];
 
-        let fallback = planned(plan_deck_selection(selection_input(
+        let fallback = planned(plan_tabs_selection(selection_input(
             &participants,
             None,
             StepDirection::Next,
@@ -901,7 +901,7 @@ mod tests {
             SelectionReason::FirstEligibleFallback
         );
 
-        let ineligible_current = planned(plan_deck_selection(selection_input(
+        let ineligible_current = planned(plan_tabs_selection(selection_input(
             &participants,
             Some(ITEM_3),
             StepDirection::Previous,
@@ -914,7 +914,7 @@ mod tests {
             SelectionReason::FirstEligibleFallback
         );
 
-        let step = planned(plan_deck_selection(selection_input(
+        let step = planned(plan_tabs_selection(selection_input(
             &participants,
             Some(ITEM_2),
             StepDirection::Next,
@@ -922,7 +922,7 @@ mod tests {
             SelectionBoundary::Clamp,
         )));
         assert_eq!(step.selection.item, Some(StackItemId(13)));
-        assert_eq!(step.selection.reason, SelectionReason::DeckStep);
+        assert_eq!(step.selection.reason, SelectionReason::TabsStep);
         assert_eq!(step.eligible_index, 1);
         assert_eq!(step.eligible_count, 2);
     }
@@ -935,7 +935,7 @@ mod tests {
             participant(ITEM_3, true),
         ];
 
-        let clamp_next = plan_deck_selection(selection_input(
+        let clamp_next = plan_tabs_selection(selection_input(
             &participants,
             Some(ITEM_3),
             StepDirection::Next,
@@ -944,14 +944,14 @@ mod tests {
         ));
         assert!(matches!(
             clamp_next,
-            DeckSelectionOutcome::NoOp(DeckSelectionNoOp {
+            TabsSelectionOutcome::NoOp(TabsSelectionNoOp {
                 current,
-                reason: DeckSelectionNoOpReason::ClampEdge,
+                reason: TabsSelectionNoOpReason::ClampEdge,
                 ..
             }) if current.item == Some(ITEM_3)
         ));
 
-        let clamp_previous = plan_deck_selection(selection_input(
+        let clamp_previous = plan_tabs_selection(selection_input(
             &participants,
             Some(ITEM_1),
             StepDirection::Previous,
@@ -960,14 +960,14 @@ mod tests {
         ));
         assert!(matches!(
             clamp_previous,
-            DeckSelectionOutcome::NoOp(DeckSelectionNoOp {
+            TabsSelectionOutcome::NoOp(TabsSelectionNoOp {
                 current,
-                reason: DeckSelectionNoOpReason::ClampEdge,
+                reason: TabsSelectionNoOpReason::ClampEdge,
                 ..
             }) if current.item == Some(ITEM_1)
         ));
 
-        let wrap_next = planned(plan_deck_selection(selection_input(
+        let wrap_next = planned(plan_tabs_selection(selection_input(
             &participants,
             Some(ITEM_3),
             StepDirection::Next,
@@ -975,9 +975,9 @@ mod tests {
             SelectionBoundary::Wrap,
         )));
         assert_eq!(wrap_next.selection.item, Some(ITEM_1));
-        assert_eq!(wrap_next.selection.reason, SelectionReason::DeckStep);
+        assert_eq!(wrap_next.selection.reason, SelectionReason::TabsStep);
 
-        let wrap_previous = planned(plan_deck_selection(selection_input(
+        let wrap_previous = planned(plan_tabs_selection(selection_input(
             &participants,
             Some(ITEM_1),
             StepDirection::Previous,
@@ -985,7 +985,7 @@ mod tests {
             SelectionBoundary::Wrap,
         )));
         assert_eq!(wrap_previous.selection.item, Some(ITEM_3));
-        assert_eq!(wrap_previous.selection.reason, SelectionReason::DeckStep);
+        assert_eq!(wrap_previous.selection.reason, SelectionReason::TabsStep);
     }
 
     #[test]
@@ -996,44 +996,44 @@ mod tests {
             participant(ITEM_2, true),
         ];
         assert_eq!(
-            plan_deck_selection(selection_input(
+            plan_tabs_selection(selection_input(
                 &duplicate,
                 Some(ITEM_1),
                 StepDirection::Next,
                 false,
                 SelectionBoundary::Clamp,
             )),
-            DeckSelectionOutcome::InvalidInput(DeckSelectionInputError::DuplicateItem(ITEM_1))
+            TabsSelectionOutcome::InvalidInput(TabsSelectionInputError::DuplicateItem(ITEM_1))
         );
 
         let empty = [];
         assert!(matches!(
-            plan_deck_selection(selection_input(
+            plan_tabs_selection(selection_input(
                 &empty,
                 Some(ITEM_1),
                 StepDirection::Next,
                 false,
                 SelectionBoundary::Clamp,
             )),
-            DeckSelectionOutcome::NoOp(DeckSelectionNoOp {
+            TabsSelectionOutcome::NoOp(TabsSelectionNoOp {
                 current,
-                reason: DeckSelectionNoOpReason::NoEligibleItems,
+                reason: TabsSelectionNoOpReason::NoEligibleItems,
                 ..
             }) if current.item == Some(ITEM_1)
         ));
 
         let all_ineligible = [participant(ITEM_1, false), participant(ITEM_2, false)];
         assert!(matches!(
-            plan_deck_selection(selection_input(
+            plan_tabs_selection(selection_input(
                 &all_ineligible,
                 None,
                 StepDirection::Next,
                 false,
                 SelectionBoundary::Clamp,
             )),
-            DeckSelectionOutcome::NoOp(DeckSelectionNoOp {
+            TabsSelectionOutcome::NoOp(TabsSelectionNoOp {
                 current,
-                reason: DeckSelectionNoOpReason::NoEligibleItems,
+                reason: TabsSelectionNoOpReason::NoEligibleItems,
                 ..
             }) if current.item.is_none()
         ));
@@ -1042,7 +1042,7 @@ mod tests {
     #[test]
     fn h_background_plan_settles_without_focus_submission_or_global_focus_change() {
         let participants = [participant(ITEM_1, true), participant(ITEM_2, true)];
-        let plan = planned(plan_deck_selection(selection_input(
+        let plan = planned(plan_tabs_selection(selection_input(
             &participants,
             Some(ITEM_1),
             StepDirection::Next,
@@ -1067,7 +1067,7 @@ mod tests {
     #[test]
     fn i_focus_is_submitted_once_only_after_all_frames_stabilize_and_has_no_preack_deadline() {
         let participants = [participant(ITEM_1, true), participant(ITEM_2, true)];
-        let plan = planned(plan_deck_selection(selection_input(
+        let plan = planned(plan_tabs_selection(selection_input(
             &participants,
             Some(ITEM_1),
             StepDirection::Next,
@@ -1132,7 +1132,7 @@ mod tests {
     fn assert_active_transaction_rejection(
         machine: &mut ColumnPresentation,
         generation: crate::presentation::PresentationGeneration,
-        second: DeckSelectionPlan,
+        second: TabsSelectionPlan,
     ) {
         let before = (
             machine.generation(),
@@ -1161,20 +1161,20 @@ mod tests {
     }
 
     #[test]
-    fn j_active_transaction_rejects_second_deck_step_without_queue_or_overwrite() {
+    fn j_active_transaction_rejects_second_tabs_step_without_queue_or_overwrite() {
         let participants = [
             participant(ITEM_1, true),
             participant(ITEM_2, true),
             participant(ITEM_3, true),
         ];
-        let first = planned(plan_deck_selection(selection_input(
+        let first = planned(plan_tabs_selection(selection_input(
             &participants,
             Some(ITEM_1),
             StepDirection::Next,
             false,
             SelectionBoundary::Clamp,
         )));
-        let second = planned(plan_deck_selection(selection_input(
+        let second = planned(plan_tabs_selection(selection_input(
             &participants,
             Some(ITEM_2),
             StepDirection::Next,
@@ -1185,7 +1185,7 @@ mod tests {
         assert_eq!(
             target_request(first)
                 .apply_to(&mut applying, Duration::ZERO)
-                .expect("valid deck target starts"),
+                .expect("valid tabs target starts"),
             PresentationEffect::None
         );
         let applying_generation = applying.generation();
@@ -1202,14 +1202,14 @@ mod tests {
         assert_active_transaction_rejection(&mut applying, applying_generation, second);
 
         let mut awaiting_focus = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-        let focus_plan = plan_deck_selection(selection_input(
+        let focus_plan = plan_tabs_selection(selection_input(
             &participants,
             Some(ITEM_1),
             StepDirection::Next,
             true,
             SelectionBoundary::Clamp,
         ));
-        let DeckSelectionOutcome::Planned(focus_plan) = focus_plan else {
+        let TabsSelectionOutcome::Planned(focus_plan) = focus_plan else {
             panic!("the focus scenario has a planned next item");
         };
         let (focus_generation, _, focus_effect) = settle_target(
@@ -1271,14 +1271,14 @@ mod tests {
             participant(ITEM_2, true),
             participant(ITEM_3, true),
         ];
-        let first = planned(plan_deck_selection(selection_input(
+        let first = planned(plan_tabs_selection(selection_input(
             &participants,
             Some(ITEM_1),
             StepDirection::Next,
             false,
             SelectionBoundary::Clamp,
         )));
-        let second = planned(plan_deck_selection(selection_input(
+        let second = planned(plan_tabs_selection(selection_input(
             &participants,
             Some(ITEM_2),
             StepDirection::Next,
@@ -1335,11 +1335,11 @@ mod tests {
         generation: crate::presentation::PresentationGeneration,
         expected_stable_native: &StableNativePresentation,
         expected_focus: Option<crate::presentation::FocusedActive>,
-        request: DeckTargetRequest,
+        request: TabsTargetRequest,
     ) {
         assert_eq!(machine.generation(), generation);
         assert_eq!(machine.selection.item, Some(ITEM_2));
-        assert_eq!(machine.selection.reason, SelectionReason::DeckStep);
+        assert_eq!(machine.selection.reason, SelectionReason::TabsStep);
         assert_eq!(machine.active.item, Some(ITEM_2));
         assert_eq!(machine.focused_active(), expected_focus);
         assert_eq!(machine.stable_native(), expected_stable_native);
@@ -1385,10 +1385,10 @@ mod tests {
         Vec<FrameWrite>,
         Option<crate::presentation::FocusedActive>,
         StableNativePresentation,
-        DeckTargetRequest,
+        TabsTargetRequest,
     ) {
         let mut machine = ColumnPresentation::new(COLUMN, PresentationBudget::default());
-        let initial_plan = planned(plan_deck_selection(selection_input(
+        let initial_plan = planned(plan_tabs_selection(selection_input(
             &[participant(ITEM_1, true), participant(ITEM_2, true)],
             Some(ITEM_1),
             StepDirection::Next,
@@ -1407,7 +1407,7 @@ mod tests {
             .expect("confirmed focus visit is accepted");
         let confirmed_focus = machine.focused_active();
 
-        let focus_plan = planned(plan_deck_selection(selection_input(
+        let focus_plan = planned(plan_tabs_selection(selection_input(
             &[participant(ITEM_1, true), participant(ITEM_2, true)],
             Some(ITEM_1),
             StepDirection::Next,
@@ -1497,7 +1497,7 @@ mod tests {
             participant(ITEM_2, true),
             participant(ITEM_3, true),
         ];
-        let initial = planned(plan_deck_selection(selection_input(
+        let initial = planned(plan_tabs_selection(selection_input(
             &participants,
             Some(ITEM_1),
             StepDirection::Next,
@@ -1540,7 +1540,7 @@ mod tests {
         assert_eq!(machine.retained_candidate(), Some(&candidate));
         assert_eq!(machine.frame_attempt_count(), 0);
 
-        let next = planned(plan_deck_selection(selection_input(
+        let next = planned(plan_tabs_selection(selection_input(
             &participants,
             machine.selection.item,
             StepDirection::Next,
@@ -1548,7 +1548,7 @@ mod tests {
             SelectionBoundary::Clamp,
         )));
         assert_eq!(next.selection.item, Some(ITEM_2));
-        assert_eq!(next.selection.reason, SelectionReason::DeckStep);
+        assert_eq!(next.selection.reason, SelectionReason::TabsStep);
         assert_eq!(
             target_request(next).apply_to(&mut machine, at(1_000)),
             Ok(PresentationEffect::None),
@@ -1559,9 +1559,9 @@ mod tests {
     }
 
     #[test]
-    fn n_plan_intent_is_presentation_only_deck_projection_without_authored_alignment() {
+    fn n_plan_intent_is_presentation_only_tabs_projection_without_authored_alignment() {
         let participants = [participant(ITEM_1, true), participant(ITEM_2, true)];
-        let plan = planned(plan_deck_selection(selection_input(
+        let plan = planned(plan_tabs_selection(selection_input(
             &participants,
             Some(ITEM_1),
             StepDirection::Next,
@@ -1569,12 +1569,12 @@ mod tests {
             SelectionBoundary::Clamp,
         )));
         assert_eq!(
-            DeckSelectionPlan::authority(),
+            TabsSelectionPlan::authority(),
             TargetAuthority::PresentationOnly
         );
         assert_eq!(
-            DeckSelectionPlan::derivation(),
-            TargetDerivation::DeckProjection
+            TabsSelectionPlan::derivation(),
+            TargetDerivation::TabsProjection
         );
 
         let candidate = candidate_for(ITEM_2, false);
@@ -1598,7 +1598,7 @@ mod tests {
             .issue_frame_writes(at(250))
             .expect("the opaque ingress issues only presentation work");
         let write = &writes[0];
-        assert_eq!(write.derivation, TargetDerivation::DeckProjection);
+        assert_eq!(write.derivation, TargetDerivation::TabsProjection);
         assert_eq!(
             write.intent_authority(),
             &crate::presentation::IntentAuthority::PresentationOnly {
@@ -1616,20 +1616,20 @@ mod tests {
     }
 
     #[test]
-    fn o_selecting_quiet_window_rejects_second_deck_step_atomically() {
+    fn o_selecting_quiet_window_rejects_second_tabs_step_atomically() {
         let participants = [
             participant(ITEM_1, true),
             participant(ITEM_2, true),
             participant(ITEM_3, true),
         ];
-        let first = planned(plan_deck_selection(selection_input(
+        let first = planned(plan_tabs_selection(selection_input(
             &participants,
             Some(ITEM_1),
             StepDirection::Next,
             false,
             SelectionBoundary::Clamp,
         )));
-        let second = planned(plan_deck_selection(selection_input(
+        let second = planned(plan_tabs_selection(selection_input(
             &participants,
             Some(ITEM_2),
             StepDirection::Next,

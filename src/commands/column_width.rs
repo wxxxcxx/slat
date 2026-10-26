@@ -629,7 +629,9 @@ mod tests {
             let world = harness.world();
             let strip = world.query::<&LayoutStrip>().single(world).unwrap();
             assert!(matches!(strip.get(0).unwrap(), Column::Single(id) if id == a));
-            assert!(matches!(strip.get(1).unwrap(), Column::Tabs(tabs) if tabs == vec![c, d]));
+            assert!(
+                matches!(strip.get(1).unwrap(), Column::NativeTabs(tabs) if tabs == vec![c, d])
+            );
         }
 
         request_in_flight(&mut harness, d);

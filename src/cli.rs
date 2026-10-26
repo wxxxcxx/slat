@@ -200,11 +200,11 @@ pub(crate) fn command() -> Command {
         .subcommand(control(Command::new("quit")))
         .subcommand(control(Command::new("dump-state")))
         .subcommand(crate::logs::LogArgs::augment_args(Command::new("logs")));
-    let deck = Command::new("deck")
-        .about("Move the remembered selection within a visible Deck column")
+    let tabs = Command::new("tabs")
+        .about("Move the remembered selection within a visible Tabs column")
         .subcommand(control(
             Command::new("next")
-                .about("Select the next item in a Deck column")
+                .about("Select the next item in a Tabs column")
                 .arg(
                     option("target")
                         .value_parser(["focused", "pointer"])
@@ -213,7 +213,7 @@ pub(crate) fn command() -> Command {
         ))
         .subcommand(control(
             Command::new("previous")
-                .about("Select the previous item in a Deck column")
+                .about("Select the previous item in a Tabs column")
                 .arg(
                     option("target")
                         .value_parser(["focused", "pointer"])
@@ -253,7 +253,7 @@ pub(crate) fn command() -> Command {
         )
         .subcommand(Command::new("bar").subcommand(control(Command::new("toggle-collapse"))))
         .subcommand(Command::new("mouse").subcommand(control(Command::new("next-display"))))
-        .subcommand(deck);
+        .subcommand(tabs);
     #[cfg(feature = "lua")]
     let root = root.subcommand(
         Command::new("script").subcommand(crate::ScriptCmd::augment_args(Command::new("run"))),
@@ -498,61 +498,61 @@ mod tests {
     }
 
     #[test]
-    fn deck_steps_parse_through_the_cli_and_shared_action_grammar() {
-        use spool_shared_types::commands::{Action, DeckCommandTarget, FocusStep};
+    fn tabs_steps_parse_through_the_cli_and_shared_action_grammar() {
+        use spool_shared_types::commands::{Action, FocusStep, TabsCommandTarget};
 
         for (args, direction, target) in [
             (
-                vec!["spool", "deck", "next"],
+                vec!["spool", "tabs", "next"],
                 FocusStep::Next,
-                DeckCommandTarget::Focused,
+                TabsCommandTarget::Focused,
             ),
             (
-                vec!["spool", "deck", "previous", "--target", "focused"],
+                vec!["spool", "tabs", "previous", "--target", "focused"],
                 FocusStep::Previous,
-                DeckCommandTarget::Focused,
+                TabsCommandTarget::Focused,
             ),
             (
-                vec!["spool", "deck", "next", "--target", "pointer"],
+                vec!["spool", "tabs", "next", "--target", "pointer"],
                 FocusStep::Next,
-                DeckCommandTarget::Pointer,
+                TabsCommandTarget::Pointer,
             ),
             (
-                vec!["spool", "deck", "previous", "--target=pointer"],
+                vec!["spool", "tabs", "previous", "--target=pointer"],
                 FocusStep::Previous,
-                DeckCommandTarget::Pointer,
+                TabsCommandTarget::Pointer,
             ),
         ] {
             let Invocation::Action { action, .. } = parse_from(args).unwrap() else {
-                panic!("deck action")
+                panic!("tabs action")
             };
-            assert_eq!(action, Action::DeckStep { direction, target });
+            assert_eq!(action, Action::TabsStep { direction, target });
         }
 
         assert!(matches!(
-            parse_from(["spool", "deck"]),
+            parse_from(["spool", "tabs"]),
             Ok(Invocation::Help(_))
         ));
-        assert!(parse_from(["spool", "deck", "next", "--target", "unknown"]).is_err());
+        assert!(parse_from(["spool", "tabs", "next", "--target", "unknown"]).is_err());
     }
 
     #[test]
-    fn deck_scroll_parses_through_the_cli_and_shared_action_grammar() {
-        use spool_shared_types::commands::{Action, DeckCommandTarget};
+    fn tabs_scroll_parses_through_the_cli_and_shared_action_grammar() {
+        use spool_shared_types::commands::{Action, TabsCommandTarget};
 
         for (args, action) in [
             (
-                vec!["spool", "deck", "scroll", "0.6"],
-                Action::DeckScroll {
+                vec!["spool", "tabs", "scroll", "0.6"],
+                Action::TabsScroll {
                     delta: 0.6,
-                    target: DeckCommandTarget::Focused,
+                    target: TabsCommandTarget::Focused,
                     threshold: None,
                 },
             ),
             (
                 vec![
                     "spool",
-                    "deck",
+                    "tabs",
                     "scroll",
                     "-1.25",
                     "--target",
@@ -560,32 +560,32 @@ mod tests {
                     "--threshold",
                     "0.5",
                 ],
-                Action::DeckScroll {
+                Action::TabsScroll {
                     delta: -1.25,
-                    target: DeckCommandTarget::Pointer,
+                    target: TabsCommandTarget::Pointer,
                     threshold: Some(0.5),
                 },
             ),
             (
-                vec!["spool", "deck", "scroll", "2", "--threshold=2.5"],
-                Action::DeckScroll {
+                vec!["spool", "tabs", "scroll", "2", "--threshold=2.5"],
+                Action::TabsScroll {
                     delta: 2.0,
-                    target: DeckCommandTarget::Focused,
+                    target: TabsCommandTarget::Focused,
                     threshold: Some(2.5),
                 },
             ),
         ] {
             let Invocation::Action { action: parsed, .. } = parse_from(args).unwrap() else {
-                panic!("deck scroll action")
+                panic!("tabs scroll action")
             };
             assert_eq!(parsed, action);
         }
 
         for args in [
-            vec!["spool", "deck", "scroll", "NaN"],
-            vec!["spool", "deck", "scroll", "1", "--threshold", "0"],
-            vec!["spool", "deck", "scroll", "1", "--threshold", "inf"],
-            vec!["spool", "deck", "scroll", "1", "--target", "unknown"],
+            vec!["spool", "tabs", "scroll", "NaN"],
+            vec!["spool", "tabs", "scroll", "1", "--threshold", "0"],
+            vec!["spool", "tabs", "scroll", "1", "--threshold", "inf"],
+            vec!["spool", "tabs", "scroll", "1", "--target", "unknown"],
         ] {
             assert!(parse_from(args).is_err());
         }

@@ -17,17 +17,22 @@ use bevy::ecs::entity::{Entity, EntityHashMap, EntityHashSet};
 use bevy::math::IRect;
 use tracing::{Level, instrument, trace};
 
+use crate::column_tabs::{
+    ColumnPresentationMode, TabsBarPlacement, TabsBarSuppressed, place_tabs_bar,
+    presentation_mode_for_stack_content,
+};
 use crate::config::Config;
-use crate::deck::{ColumnPresentationMode, presentation_mode_for_stack_content};
+use crate::config::column_tabs::TabsBarPosition;
 use crate::ecs::NativeWindowSizeRange;
-use crate::ecs::deck_runtime::DeckSelectionState;
 use crate::ecs::layout::{
     Column, ColumnId, LayoutStrip, StackItemId, StripWindowContext, projected_window_frame,
 };
+use crate::ecs::tabs_runtime::TabsSelectionState;
 use crate::ecs::tiled_visibility::ParkingSide;
 use crate::ecs::window_frame::{checked_frame_size, checked_window_frame};
 use crate::manager::{Origin, Size};
 use crate::position::PositionMode;
+use crate::presentation::{SlotPoint, SlotRect};
 
 /// A member's native horizontal maximum, already converted to padded slot
 /// coordinates. `Unknown` is a fail-safe: it never authorizes shrinking a
@@ -81,7 +86,7 @@ pub(crate) fn padded_horizontal_cap(
 }
 
 /// Converts one observed native range into a padded slot-space vertical cap.
-/// Unknown or malformed evidence stays [`VerticalCap::Unknown`], which Deck
+/// Unknown or malformed evidence stays [`VerticalCap::Unknown`], which Tabs
 /// treats as the safe full-viewport height.
 pub(crate) fn padded_vertical_cap(
     range: NativeWindowSizeRange,
@@ -113,6 +118,24 @@ pub(crate) fn padded_vertical_cap(
     }
 }
 
+/// Converts one observed native range into its padded slot-space vertical
+/// minimum, or `None` when the evidence cannot state one.
+///
+/// This is only used to decide whether a Column Tabs bar leaves enough room for
+/// every item. Unusable evidence answers `None`, which never suppresses a bar.
+pub(crate) fn padded_vertical_min(
+    range: NativeWindowSizeRange,
+    vertical_padding: i32,
+) -> Option<i32> {
+    let NativeWindowSizeRange::Known(range) = range else {
+        return None;
+    };
+    if vertical_padding < 0 || range.min.y <= 0 || range.max.y < range.min.y {
+        return None;
+    }
+    range.min.y.checked_add(vertical_padding.checked_mul(2)?)
+}
+
 /// One strip member's geometry as Render sees it, by value.
 ///
 /// The frame is the member's checked current frame (its `Bounds` supply the size
@@ -129,19 +152,24 @@ pub(crate) struct RenderWindow {
     pub horizontal_padding: i32,
     /// The member's padded native maximum, used only by Enabled centering.
     pub horizontal_cap: HorizontalCap,
-    /// The member's padded native maximum, used only by Enabled Deck height.
+    /// The member's padded native maximum, used only by Enabled Tabs height.
     pub vertical_cap: VerticalCap,
+    /// The member's padded native minimum height, absent when the native range is
+    /// unknown or unusable. Only the Column Tabs bar fallback reads it: a bar
+    /// that would leave less than this height is hidden rather than writing a
+    /// frame macOS refuses.
+    pub vertical_min: Option<i32>,
     /// Tiling eligibility has not demoted this member from its current item.
     pub tiling_eligible: bool,
     /// Parking when the member is a detached tile.
     pub parking: Option<ParkingSide>,
 }
 
-/// The active item and front representative Render selected for one Deck
+/// The active item and front representative Render selected for one Tabs
 /// column. The next raise/focus slice consumes this metadata; Render itself
 /// never raises or focuses a window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct DeckColumnSelection {
+pub(crate) struct TabsColumnSelection {
     pub column: ColumnId,
     pub active_item: StackItemId,
     pub front_representative: Entity,
@@ -156,10 +184,31 @@ pub(crate) struct DeckColumnSelection {
 /// The swiping flag and vertical-move threshold ride along because the Diff
 /// stage owns the snap decision and must stay a two-input function; they are not
 /// part of the window map.
+/// One Column Tabs column's bar and the window viewport it leaves, in global
+/// slot coordinates.
+///
+/// This is geometry evidence, not the overlay itself: the `AppKit` bar is built
+/// from the same [`place_tabs_bar`] inputs in `ecs::tabs_bar`, so a bar can never
+/// disagree with the frames its column was given.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct TabsBarRecord {
+    /// The column the bar belongs to.
+    pub column: ColumnId,
+    /// The bar rectangle, absent when the bar is suppressed for this column.
+    pub bar: Option<IRect>,
+    /// The window viewport this column's items were projected against.
+    pub content: IRect,
+    /// Why the bar is hidden, when it is.
+    pub suppressed: Option<TabsBarSuppressed<StackItemId>>,
+    /// Which side of the column the bar occupies.
+    pub position: TabsBarPosition,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DesktopLayout {
     frames: EntityHashMap<IRect>,
-    deck_columns: Vec<DeckColumnSelection>,
+    tabs_columns: Vec<TabsColumnSelection>,
+    tabs_bars: Vec<TabsBarRecord>,
     version: u64,
     swiping: bool,
     vertical_move_threshold: i32,
@@ -184,14 +233,24 @@ impl DesktopLayout {
         self.frames.len()
     }
 
+    /// Every Column Tabs bar this layout placed, in column order.
+    ///
+    /// Only tests read this: the live bar is planned by `ecs::tabs_bar` from the
+    /// same [`place_tabs_bar`] inputs, so this record is the frame-side evidence
+    /// those inputs produced rather than a second source of layout truth.
     #[cfg(test)]
-    pub(crate) fn deck_columns(&self) -> &[DeckColumnSelection] {
-        &self.deck_columns
+    pub(crate) fn tabs_bars(&self) -> &[TabsBarRecord] {
+        &self.tabs_bars
     }
 
     #[cfg(test)]
-    pub(crate) fn deck_column(&self, column: ColumnId) -> Option<&DeckColumnSelection> {
-        self.deck_columns
+    pub(crate) fn tabs_columns(&self) -> &[TabsColumnSelection] {
+        &self.tabs_columns
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tabs_column(&self, column: ColumnId) -> Option<&TabsColumnSelection> {
+        self.tabs_columns
             .iter()
             .find(|selection| selection.column == column)
     }
@@ -313,7 +372,7 @@ fn item_vertical_cap(
     }
 }
 
-fn deck_item_height(viewport_height: i32, cap: VerticalCap) -> i32 {
+fn tabs_item_height(viewport_height: i32, cap: VerticalCap) -> i32 {
     match cap {
         VerticalCap::Bounded(cap) if cap > 0 => cap.min(viewport_height),
         VerticalCap::Unknown | VerticalCap::Unbounded | VerticalCap::Bounded(_) => viewport_height,
@@ -321,16 +380,19 @@ fn deck_item_height(viewport_height: i32, cap: VerticalCap) -> i32 {
 }
 
 #[derive(Clone, Debug)]
-struct PlannedDeckItem {
+struct PlannedTabsItem {
+    id: StackItemId,
     members: Vec<Entity>,
+    /// The item's padded native minimum height, when the evidence states one.
+    vertical_min: Option<i32>,
 }
 
 #[derive(Clone, Debug)]
-struct PlannedDeckColumn {
+struct PlannedTabsColumn {
     id: ColumnId,
     active_item: StackItemId,
     front_representative: Entity,
-    items: Vec<PlannedDeckItem>,
+    items: Vec<PlannedTabsItem>,
 }
 
 fn item_is_eligible(item_members: &[Entity], windows: &EntityHashMap<RenderWindow>) -> bool {
@@ -344,15 +406,15 @@ fn item_is_eligible(item_members: &[Entity], windows: &EntityHashMap<RenderWindo
 
 /// Plans only Stack columns that overflow their content under Enabled mode.
 /// Existing relative positions still supply column x/width and all ordinary
-/// Stack behavior; Deck only replaces the y/height of these planned columns.
-fn planned_deck_columns(
+/// Stack behavior; Tabs only replaces the y/height of these planned columns.
+fn planned_tabs_columns(
     strip_entity: Entity,
     strip: &LayoutStrip,
     focus: Option<Entity>,
-    remembered: &DeckSelectionState,
+    remembered: &TabsSelectionState,
     viewport_height: i32,
     windows: &EntityHashMap<RenderWindow>,
-) -> Vec<PlannedDeckColumn> {
+) -> Vec<PlannedTabsColumn> {
     if viewport_height <= 0 {
         return Vec::new();
     }
@@ -419,13 +481,21 @@ fn planned_deck_columns(
         let Some(front_representative) = active_stack_item.representative(item_focus) else {
             continue;
         };
-        plans.push(PlannedDeckColumn {
+        plans.push(PlannedTabsColumn {
             id: column_id,
             active_item: active_item.id,
             front_representative,
             items: height_items
                 .iter()
-                .map(|item| PlannedDeckItem {
+                .map(|item| PlannedTabsItem {
+                    id: item.id,
+                    vertical_min: item
+                        .members
+                        .iter()
+                        .filter_map(|member| {
+                            windows.get(member).and_then(|window| window.vertical_min)
+                        })
+                        .max(),
                     members: item.members.clone(),
                 })
                 .collect(),
@@ -521,7 +591,7 @@ pub(crate) fn render_desktop_layout(
     strip_entity: Entity,
     strip: &LayoutStrip,
     focus: Option<Entity>,
-    remembered: &DeckSelectionState,
+    remembered: &TabsSelectionState,
     offset: Origin,
     mode: PositionMode,
     viewport: IRect,
@@ -562,8 +632,8 @@ pub(crate) fn render_desktop_layout(
     let relative_positions = strip
         .relative_positions_with_observed(viewport_size.y, &get_window_frame, &get_observed_frame)
         .collect::<Vec<_>>();
-    let deck_plans = if center_narrow_items {
-        planned_deck_columns(
+    let tabs_plans = if center_narrow_items {
+        planned_tabs_columns(
             strip_entity,
             strip,
             focus,
@@ -574,14 +644,22 @@ pub(crate) fn render_desktop_layout(
     } else {
         Vec::new()
     };
-    let deck_entities = deck_plans
+    let column_tabs = config.column_tabs();
+    let bar_height = column_tabs.bar_height_points();
+    let bar_position = column_tabs.bar_position;
+    let viewport_slot = SlotRect {
+        origin: SlotPoint { x: 0, y: 0 },
+        width: i64::from(viewport_size.x),
+        height: i64::from(viewport_size.y),
+    };
+    let tabs_entities = tabs_plans
         .iter()
         .flat_map(|column| &column.items)
         .flat_map(|item| item.members.iter().copied())
         .collect::<EntityHashSet>();
 
     for (entity, rect) in &relative_positions {
-        if deck_entities.contains(entity) {
+        if tabs_entities.contains(entity) {
             continue;
         }
         let Some(item_rect) = (if center_narrow_items {
@@ -599,7 +677,7 @@ pub(crate) fn render_desktop_layout(
         layout.frames.insert(*entity, frame);
     }
 
-    for column in deck_plans {
+    for column in tabs_plans {
         let Some(column_rect) = column
             .items
             .iter()
@@ -612,22 +690,66 @@ pub(crate) fn render_desktop_layout(
         else {
             continue;
         };
+        // The bar is Spool-owned chrome outside the window viewport: place it
+        // first, then size every item against the height it leaves. A column
+        // whose item cannot fit that height keeps the full-height viewport and
+        // shows no bar, which is reported rather than silently resized.
+        let column_slot = SlotRect {
+            origin: SlotPoint {
+                x: i64::from(column_rect.min.x),
+                y: 0,
+            },
+            width: i64::from(column_rect.width()),
+            height: i64::from(viewport_size.y),
+        };
+        let minimums = column
+            .items
+            .iter()
+            .filter_map(|item| {
+                item.vertical_min
+                    .map(|minimum| (item.id, i64::from(minimum)))
+            })
+            .collect::<Vec<_>>();
+        let placement = place_tabs_bar(
+            column_slot,
+            viewport_slot,
+            i64::from(bar_height),
+            bar_position,
+            minimums.as_slice(),
+        );
+        let (content_top, content_height, bar, suppressed) = match placement {
+            TabsBarPlacement::Placed(slot) => {
+                let Ok(content_top) = i32::try_from(slot.content.origin.y) else {
+                    continue;
+                };
+                let Ok(content_height) = i32::try_from(slot.content.height) else {
+                    continue;
+                };
+                let Some(bar) = offset_slot_rect(slot.bar, offset) else {
+                    continue;
+                };
+                (content_top, content_height, Some(bar), None)
+            }
+            TabsBarPlacement::Suppressed(reason) => (0, viewport_size.y, None, Some(reason)),
+        };
         let mut rendered_any = false;
         for item in &column.items {
             let Some(entity) = item.members.first().copied() else {
                 continue;
             };
             let cap = item_vertical_cap(strip, entity, windows);
-            let height = deck_item_height(viewport_size.y, cap);
-            let Some(remaining) = viewport_size.y.checked_sub(height) else {
+            let height = tabs_item_height(content_height, cap);
+            let Some(remaining) = content_height.checked_sub(height) else {
                 continue;
             };
-            let y = remaining / 2;
+            let Some(y) = content_top.checked_add(remaining / 2) else {
+                continue;
+            };
             let Some(max_y) = y.checked_add(height) else {
                 continue;
             };
-            let deck_rect = IRect::new(column_rect.min.x, y, column_rect.max.x, max_y);
-            let Some(item_rect) = centered_item_frame(strip, entity, deck_rect, windows) else {
+            let tabs_rect = IRect::new(column_rect.min.x, y, column_rect.max.x, max_y);
+            let Some(item_rect) = centered_item_frame(strip, entity, tabs_rect, windows) else {
                 continue;
             };
             for member in &item.members {
@@ -641,7 +763,27 @@ pub(crate) fn render_desktop_layout(
             }
         }
         if rendered_any {
-            layout.deck_columns.push(DeckColumnSelection {
+            let Some(content) = offset_slot_rect(
+                SlotRect {
+                    origin: SlotPoint {
+                        x: i64::from(column_rect.min.x),
+                        y: i64::from(content_top),
+                    },
+                    width: i64::from(column_rect.width()),
+                    height: i64::from(content_height),
+                },
+                offset,
+            ) else {
+                continue;
+            };
+            layout.tabs_bars.push(TabsBarRecord {
+                column: column.id,
+                bar,
+                content,
+                suppressed,
+                position: bar_position,
+            });
+            layout.tabs_columns.push(TabsColumnSelection {
                 column: column.id,
                 active_item: column.active_item,
                 front_representative: column.front_representative,
@@ -649,6 +791,17 @@ pub(crate) fn render_desktop_layout(
         }
     }
     layout
+}
+
+/// Translates a viewport-relative slot rectangle into global coordinates.
+fn offset_slot_rect(rect: SlotRect, offset: Origin) -> Option<IRect> {
+    let min_x = i32::try_from(rect.origin.x).ok()?.checked_add(offset.x)?;
+    let min_y = i32::try_from(rect.origin.y).ok()?.checked_add(offset.y)?;
+    let width = i32::try_from(rect.width).ok()?;
+    let height = i32::try_from(rect.height).ok()?;
+    let max_x = min_x.checked_add(width)?;
+    let max_y = min_y.checked_add(height)?;
+    Some(IRect::new(min_x, min_y, max_x, max_y))
 }
 
 #[cfg(test)]
@@ -700,6 +853,7 @@ mod tests {
                         horizontal_padding: 0,
                         horizontal_cap: *horizontal_cap,
                         vertical_cap: VerticalCap::Unbounded,
+                        vertical_min: None,
                         tiling_eligible: true,
                         parking: None,
                     },
@@ -719,7 +873,7 @@ mod tests {
             Entity::PLACEHOLDER,
             strip,
             None,
-            &DeckSelectionState::default(),
+            &TabsSelectionState::default(),
             offset,
             PositionMode::Visible,
             viewport,
@@ -742,7 +896,7 @@ mod tests {
             Entity::PLACEHOLDER,
             strip,
             focus,
-            &DeckSelectionState::default(),
+            &TabsSelectionState::default(),
             Origin::new(0, 0),
             PositionMode::Visible,
             viewport,
@@ -750,6 +904,29 @@ mod tests {
             center_narrow_items,
             windows,
             &Config::default(),
+            0,
+        )
+    }
+
+    fn render_with_columns_config(
+        strip: &LayoutStrip,
+        viewport: IRect,
+        windows: &EntityHashMap<RenderWindow>,
+        column_tabs: &str,
+    ) -> DesktopLayout {
+        let config = Config::try_from(column_tabs).expect("test configuration");
+        render_desktop_layout(
+            Entity::PLACEHOLDER,
+            strip,
+            None,
+            &TabsSelectionState::default(),
+            Origin::new(0, 0),
+            PositionMode::Visible,
+            viewport,
+            false,
+            true,
+            windows,
+            &config,
             0,
         )
     }
@@ -789,7 +966,7 @@ mod tests {
         }
     }
 
-    fn deck_snapshot(
+    fn tabs_snapshot(
         entities: &[Entity],
         caps: &[(VerticalCap, HorizontalCap)],
     ) -> EntityHashMap<RenderWindow> {
@@ -805,12 +982,27 @@ mod tests {
                         horizontal_padding: 0,
                         horizontal_cap,
                         vertical_cap,
+                        vertical_min: None,
                         tiling_eligible: true,
                         parking: None,
                     },
                 )
             })
             .collect()
+    }
+
+    fn tabs_snapshot_with_minima(
+        entities: &[Entity],
+        caps: &[(VerticalCap, HorizontalCap)],
+        minima: &[Option<i32>],
+    ) -> EntityHashMap<RenderWindow> {
+        let mut snapshot = tabs_snapshot(entities, caps);
+        for (entity, minimum) in entities.iter().zip(minima.iter().copied()) {
+            if let Some(window) = snapshot.get_mut(entity) {
+                window.vertical_min = minimum;
+            }
+        }
+        snapshot
     }
 
     fn single_column(entity: Entity, width: i32) -> LayoutStrip {
@@ -856,7 +1048,7 @@ mod tests {
             Entity::PLACEHOLDER,
             &strip,
             Some(entities[0]),
-            &DeckSelectionState::default(),
+            &TabsSelectionState::default(),
             Origin::new(0, 0),
             PositionMode::Visible,
             viewport,
@@ -888,7 +1080,7 @@ mod tests {
             Entity::PLACEHOLDER,
             &strip,
             None,
-            &DeckSelectionState::default(),
+            &TabsSelectionState::default(),
             Origin::new(-600, 0),
             PositionMode::Visible,
             viewport,
@@ -920,7 +1112,7 @@ mod tests {
             Entity::PLACEHOLDER,
             &strip,
             None,
-            &DeckSelectionState::default(),
+            &TabsSelectionState::default(),
             Origin::new(0, 0),
             PositionMode::Visible,
             viewport,
@@ -949,7 +1141,7 @@ mod tests {
             Entity::PLACEHOLDER,
             &strip,
             None,
-            &DeckSelectionState::default(),
+            &TabsSelectionState::default(),
             Origin::new(100, 0),
             PositionMode::Visible,
             viewport,
@@ -981,7 +1173,7 @@ mod tests {
             Entity::PLACEHOLDER,
             &strip,
             None,
-            &DeckSelectionState::default(),
+            &TabsSelectionState::default(),
             Origin::new(0, 0),
             PositionMode::Packed,
             viewport,
@@ -1009,7 +1201,7 @@ mod tests {
             Entity::PLACEHOLDER,
             &strip,
             None,
-            &DeckSelectionState::default(),
+            &TabsSelectionState::default(),
             Origin::new(0, 0),
             PositionMode::Visible,
             viewport,
@@ -1078,7 +1270,7 @@ mod tests {
     }
 
     #[test]
-    fn deckfill_after_an_unsupported_width_column_emits_one_shared_deck_frame() {
+    fn tabsfill_after_an_unsupported_width_column_emits_one_shared_tabs_frame() {
         let mut world = World::new();
         let bad = world.spawn_empty().id();
         let tall = world.spawn_batch(vec![(), (), ()]).collect::<Vec<_>>();
@@ -1139,13 +1331,13 @@ mod tests {
 
         let frames = tall
             .iter()
-            .map(|entity| layout.get(*entity).expect("deck frame"))
+            .map(|entity| layout.get(*entity).expect("tabs frame"))
             .collect::<Vec<_>>();
         assert!(frames.windows(2).all(|pair| pair[0] == pair[1]));
         assert_eq!(frames[0].min.x, 320);
         assert_eq!(frames[0].width(), 700);
         assert!(layout.get(bad).is_none());
-        assert_eq!(layout.deck_columns.len(), 1);
+        assert_eq!(layout.tabs_columns.len(), 1);
     }
 
     #[test]
@@ -1263,7 +1455,7 @@ mod tests {
         let first = world.spawn_empty().id();
         let second = world.spawn_empty().id();
         let mut strip = LayoutStrip::default();
-        strip.append_column(Column::Tabs(vec![first, second]));
+        strip.append_column(Column::NativeTabs(vec![first, second]));
         let id = strip.column_id(first).unwrap();
         strip
             .set_width_intent(id, WidthIntent::Absolute(900.0))
@@ -1297,7 +1489,7 @@ mod tests {
         let bounded = world.spawn_empty().id();
         let unbounded = world.spawn_empty().id();
         let mut strip = LayoutStrip::default();
-        strip.append_column(Column::Tabs(vec![bounded, unbounded]));
+        strip.append_column(Column::NativeTabs(vec![bounded, unbounded]));
         let id = strip.column_id(bounded).unwrap();
         strip
             .set_width_intent(id, WidthIntent::Absolute(900.0))
@@ -1543,7 +1735,7 @@ mod tests {
         let entities = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
         let mut strip = stacked_strip(&entities);
         set_custom_heights(&mut strip, &[(300, 300), (300, 300), (300, 300)]);
-        let windows = deck_snapshot(
+        let windows = tabs_snapshot(
             &entities,
             &[
                 (VerticalCap::Bounded(300), HorizontalCap::Unbounded),
@@ -1557,11 +1749,11 @@ mod tests {
         assert_eq!(layout.get(entities[0]), Some(IRect::new(0, 0, 900, 300)));
         assert_eq!(layout.get(entities[1]), Some(IRect::new(0, 300, 900, 600)));
         assert_eq!(layout.get(entities[2]), Some(IRect::new(0, 600, 900, 900)));
-        assert!(layout.deck_columns().is_empty());
+        assert!(layout.tabs_columns().is_empty());
     }
 
     #[test]
-    fn overflow_decks_each_item_with_its_own_height_cap() {
+    fn overflow_tabs_each_item_with_its_own_height_cap() {
         let mut world = World::new();
         let entities = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
         let mut strip = stacked_strip(&entities);
@@ -1569,7 +1761,7 @@ mod tests {
             &mut strip,
             &[(400, i32::MAX), (300, i32::MAX), (250, i32::MAX)],
         );
-        let windows = deck_snapshot(
+        let windows = tabs_snapshot(
             &entities,
             &[
                 (VerticalCap::Bounded(600), HorizontalCap::Unbounded),
@@ -1580,11 +1772,13 @@ mod tests {
 
         let layout = render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
 
-        assert_eq!(layout.get(entities[0]), Some(IRect::new(0, 150, 900, 750)));
-        assert_eq!(layout.get(entities[1]), Some(IRect::new(0, 300, 900, 600)));
-        assert_eq!(layout.get(entities[2]), Some(IRect::new(0, 0, 900, 900)));
+        // Every item is centred in the 872pt window viewport the 28pt bar
+        // leaves, and capped at its own native maximum.
+        assert_eq!(layout.get(entities[0]), Some(IRect::new(0, 136, 900, 736)));
+        assert_eq!(layout.get(entities[1]), Some(IRect::new(0, 286, 900, 586)));
+        assert_eq!(layout.get(entities[2]), Some(IRect::new(0, 0, 900, 872)));
         let selection = layout
-            .deck_column(strip.column_id(entities[0]).unwrap())
+            .tabs_column(strip.column_id(entities[0]).unwrap())
             .unwrap();
         assert_eq!(
             selection.active_item,
@@ -1594,7 +1788,7 @@ mod tests {
     }
 
     #[test]
-    fn remembered_deck_selection_beats_focus_and_preserves_front_metadata() {
+    fn remembered_tabs_selection_beats_focus_and_preserves_front_metadata() {
         let mut world = World::new();
         let entities = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
         let strip_entity = world.spawn_empty().id();
@@ -1610,9 +1804,9 @@ mod tests {
             .map(|item| item.id)
             .collect::<Vec<_>>();
         let column = strip.column_id(entities[0]).unwrap();
-        let mut remembered = DeckSelectionState::default();
+        let mut remembered = TabsSelectionState::default();
         assert!(remembered.set(strip_entity, column, item_ids[2]));
-        let windows = deck_snapshot(
+        let windows = tabs_snapshot(
             &entities,
             &[
                 (VerticalCap::Bounded(600), HorizontalCap::Unbounded),
@@ -1635,7 +1829,7 @@ mod tests {
             &Config::default(),
             0,
         );
-        let selection = layout.deck_column(column).unwrap();
+        let selection = layout.tabs_column(column).unwrap();
         assert_eq!(selection.active_item, item_ids[2]);
         assert_eq!(selection.front_representative, entities[2]);
 
@@ -1654,8 +1848,8 @@ mod tests {
             1,
         );
         assert!(
-            ordinary_stack.deck_columns().is_empty(),
-            "remembered selection is not consumed outside an actual DeckFill"
+            ordinary_stack.tabs_columns().is_empty(),
+            "remembered selection is not consumed outside an actual TabsFill"
         );
 
         let repeated = render_desktop_layout(
@@ -1673,10 +1867,119 @@ mod tests {
             2,
         );
         assert_eq!(
-            repeated.deck_column(column).unwrap().active_item,
+            repeated.tabs_column(column).unwrap().active_item,
             item_ids[2],
             "a rerender must not reset remembered selection to first or focus"
         );
+    }
+
+    /// Three 400pt items overflow a 900pt viewport, so the column is Column Tabs
+    /// and gets a bar.
+    fn overflowing_column() -> (LayoutStrip, Vec<Entity>, EntityHashMap<RenderWindow>) {
+        let mut world = World::new();
+        let entities = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
+        let mut strip = stacked_strip(&entities);
+        set_custom_heights(
+            &mut strip,
+            &[(400, i32::MAX), (400, i32::MAX), (400, i32::MAX)],
+        );
+        let windows = tabs_snapshot(
+            &entities,
+            &[(VerticalCap::Unbounded, HorizontalCap::Unbounded); 3],
+        );
+        (strip, entities, windows)
+    }
+
+    #[test]
+    fn a_bottom_bar_takes_its_height_off_the_window_viewport() {
+        let (strip, entities, windows) = overflowing_column();
+        let layout = render_with_columns_config(
+            &strip,
+            IRect::new(0, 0, 1_000, 900),
+            &windows,
+            r#"{"column_tabs": {"bar_position": "bottom", "bar_height": 40, "icon_size": 20}}"#,
+        );
+        let bars = layout.tabs_bars();
+        assert_eq!(bars.len(), 1);
+        assert_eq!(
+            bars[0].bar,
+            Some(IRect::new(0, 860, 900, 900)),
+            "a bottom bar sits on the viewport's bottom edge, as wide as its column"
+        );
+        assert_eq!(bars[0].content, IRect::new(0, 0, 900, 860));
+        assert_eq!(bars[0].position.as_str(), "bottom");
+        for entity in &entities {
+            assert_eq!(
+                layout.get(*entity),
+                Some(IRect::new(0, 0, 900, 860)),
+                "every item fills the window viewport, never the bar's rows"
+            );
+        }
+    }
+
+    #[test]
+    fn a_top_bar_takes_the_same_height_off_the_top_of_the_window_viewport() {
+        let (strip, entities, windows) = overflowing_column();
+        let layout = render_with_columns_config(
+            &strip,
+            IRect::new(0, 0, 1_000, 900),
+            &windows,
+            r#"{"column_tabs": {"bar_position": "top", "bar_height": 40, "icon_size": 20}}"#,
+        );
+        let bars = layout.tabs_bars();
+        assert_eq!(bars.len(), 1);
+        assert_eq!(
+            bars[0].bar,
+            Some(IRect::new(0, 0, 900, 40)),
+            "a top bar sits on the viewport's top edge"
+        );
+        assert_eq!(bars[0].content, IRect::new(0, 40, 900, 900));
+        assert_eq!(bars[0].position.as_str(), "top");
+        for entity in &entities {
+            assert_eq!(
+                layout.get(*entity),
+                Some(IRect::new(0, 40, 900, 900)),
+                "the window viewport starts below the bar"
+            );
+        }
+    }
+
+    #[test]
+    fn an_item_too_tall_for_the_reduced_viewport_keeps_full_height_and_hides_the_bar() {
+        let (strip, entities, _) = overflowing_column();
+        // Every item can be 880pt tall natively, but the 28pt default bar over
+        // this 900pt viewport would leave only 872pt.
+        let windows = tabs_snapshot_with_minima(
+            &entities,
+            &[(VerticalCap::Unbounded, HorizontalCap::Unbounded); 3],
+            &[Some(880), Some(880), Some(880)],
+        );
+        let layout =
+            render_with_columns_config(&strip, IRect::new(0, 0, 1_000, 900), &windows, "{}");
+        let bars = layout.tabs_bars();
+        assert_eq!(bars.len(), 1);
+        assert_eq!(
+            bars[0].bar, None,
+            "a bar that would leave an item less than its native minimum is hidden"
+        );
+        assert!(matches!(
+            bars[0].suppressed,
+            Some(
+                crate::column_tabs::TabsBarSuppressed::NativeMinimumExceedsContent {
+                    minimum: 880,
+                    content_height: 872,
+                    ..
+                }
+            )
+        ));
+        assert_eq!(bars[0].content, IRect::new(0, 0, 900, 900));
+        for entity in &entities {
+            assert_eq!(
+                layout.get(*entity),
+                Some(IRect::new(0, 0, 900, 900)),
+                "the fallback keeps the safe full-height presentation"
+            );
+        }
     }
 
     #[test]
@@ -1695,7 +1998,7 @@ mod tests {
             VerticalCap::Bounded(0),
             VerticalCap::Bounded(-1),
         ] {
-            let windows = deck_snapshot(
+            let windows = tabs_snapshot(
                 &entities,
                 &[
                     (cap, HorizontalCap::Unbounded),
@@ -1705,16 +2008,18 @@ mod tests {
             );
             let layout =
                 render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
+            // The Column Tabs bar takes 28pt off the bottom of the 900pt
+            // viewport, so an item with no usable cap fills 872pt.
             assert_eq!(
                 layout.get(entities[0]),
-                Some(IRect::new(0, 0, 900, 900)),
+                Some(IRect::new(0, 0, 900, 872)),
                 "unexpected frame for {cap:?}"
             );
         }
     }
 
     #[test]
-    fn deck_width_is_independent_from_vertical_centering() {
+    fn tabs_width_is_independent_from_vertical_centering() {
         let mut world = World::new();
         let entities = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
         let mut strip = stacked_strip(&entities);
@@ -1722,7 +2027,7 @@ mod tests {
             &mut strip,
             &[(400, i32::MAX), (300, i32::MAX), (250, i32::MAX)],
         );
-        let windows = deck_snapshot(
+        let windows = tabs_snapshot(
             &entities,
             &[
                 (VerticalCap::Bounded(600), HorizontalCap::Bounded(600)),
@@ -1733,14 +2038,16 @@ mod tests {
 
         let layout = render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
 
+        // 600pt tall item, 300pt wide, centred in the 872pt window viewport
+        // that the 28pt bar leaves below a 900pt display viewport.
         assert_eq!(
             layout.get(entities[0]),
-            Some(IRect::new(150, 150, 750, 750))
+            Some(IRect::new(150, 136, 750, 736))
         );
     }
 
     #[test]
-    fn disabled_deck_modes_keep_the_scrollable_stack_frames() {
+    fn disabled_tabs_modes_keep_the_scrollable_stack_frames() {
         let mut world = World::new();
         let entities = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
         let mut strip = stacked_strip(&entities);
@@ -1748,7 +2055,7 @@ mod tests {
             &mut strip,
             &[(400, i32::MAX), (300, i32::MAX), (250, i32::MAX)],
         );
-        let windows = deck_snapshot(
+        let windows = tabs_snapshot(
             &entities,
             &[
                 (VerticalCap::Bounded(600), HorizontalCap::Bounded(600)),
@@ -1762,11 +2069,11 @@ mod tests {
         assert_eq!(layout.get(entities[0]), Some(IRect::new(0, 0, 900, 400)));
         assert_eq!(layout.get(entities[1]), Some(IRect::new(0, 400, 900, 700)));
         assert_eq!(layout.get(entities[2]), Some(IRect::new(0, 700, 900, 950)));
-        assert!(layout.deck_columns().is_empty());
+        assert!(layout.tabs_columns().is_empty());
     }
 
     #[test]
-    fn nested_tabs_share_one_deck_frame_and_one_front_representative() {
+    fn nested_native_tabs_share_one_tabs_frame_and_one_front_representative() {
         let mut world = World::new();
         let first_tab = world.spawn_empty().id();
         let second_tab = world.spawn_empty().id();
@@ -1774,7 +2081,7 @@ mod tests {
         let entities = [first_tab, second_tab, other];
         let mut strip = LayoutStrip::default();
         strip.append_column(Column::Stack(vec![
-            StackItem::Tabs(vec![first_tab, second_tab]),
+            StackItem::NativeTabs(vec![first_tab, second_tab]),
             StackItem::Single(other),
         ]));
         let id = strip.column_id(first_tab).unwrap();
@@ -1782,7 +2089,7 @@ mod tests {
             .set_width_intent(id, WidthIntent::Absolute(900.0))
             .unwrap();
         set_custom_heights(&mut strip, &[(500, i32::MAX), (500, i32::MAX)]);
-        let windows = deck_snapshot(
+        let windows = tabs_snapshot(
             &entities,
             &[
                 (VerticalCap::Unbounded, HorizontalCap::Unbounded),
@@ -1794,7 +2101,7 @@ mod tests {
         let layout = render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
         assert_eq!(layout.get(first_tab), layout.get(second_tab));
         assert_eq!(layout.get(first_tab), layout.get(other));
-        let selection = layout.deck_columns()[0];
+        let selection = layout.tabs_columns()[0];
         assert_eq!(
             selection.active_item,
             strip.column_height_items(0).unwrap()[0].id
@@ -1808,7 +2115,7 @@ mod tests {
             &windows,
             true,
         );
-        assert_eq!(focused.deck_columns()[0].front_representative, second_tab);
+        assert_eq!(focused.tabs_columns()[0].front_representative, second_tab);
 
         let focused_other = render_with_focus(
             &strip,
@@ -1818,10 +2125,10 @@ mod tests {
             true,
         );
         assert_eq!(
-            focused_other.deck_columns()[0].active_item,
+            focused_other.tabs_columns()[0].active_item,
             strip.column_height_items(0).unwrap()[1].id
         );
-        assert_eq!(focused_other.deck_columns()[0].front_representative, other);
+        assert_eq!(focused_other.tabs_columns()[0].front_representative, other);
     }
 
     #[test]
@@ -1853,7 +2160,7 @@ mod tests {
         let third = world.spawn_empty().id();
         let mut strip = LayoutStrip::default();
         strip.append_column(Column::Stack(vec![
-            StackItem::Tabs(vec![first, second]),
+            StackItem::NativeTabs(vec![first, second]),
             StackItem::Single(third),
         ]));
         let id = strip.column_id(first).unwrap();
@@ -1861,7 +2168,7 @@ mod tests {
             .set_width_intent(id, WidthIntent::Absolute(900.0))
             .unwrap();
         set_custom_heights(&mut strip, &[(500, i32::MAX), (500, i32::MAX)]);
-        let mut windows = deck_snapshot(
+        let mut windows = tabs_snapshot(
             &[first, second, third],
             &[
                 (VerticalCap::Bounded(300), HorizontalCap::Unbounded),
@@ -1870,18 +2177,18 @@ mod tests {
             ],
         );
         let layout = render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
-        assert_eq!(layout.get(first), Some(IRect::new(0, 300, 900, 600)));
+        assert_eq!(layout.get(first), Some(IRect::new(0, 286, 900, 586)));
         assert_eq!(layout.get(second), layout.get(first));
 
         windows.get_mut(&second).unwrap().vertical_cap = VerticalCap::Unbounded;
         let unbounded =
             render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
-        assert_eq!(unbounded.get(first), Some(IRect::new(0, 0, 900, 900)));
+        assert_eq!(unbounded.get(first), Some(IRect::new(0, 0, 900, 872)));
         assert_eq!(unbounded.get(second), unbounded.get(first));
     }
 
     #[test]
-    fn ineligible_members_do_not_enter_deck_geometry() {
+    fn ineligible_members_do_not_enter_tabs_geometry() {
         let mut world = World::new();
         let entities = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
         let mut strip = stacked_strip(&entities);
@@ -1889,7 +2196,7 @@ mod tests {
             &mut strip,
             &[(400, i32::MAX), (300, i32::MAX), (250, i32::MAX)],
         );
-        let mut windows = deck_snapshot(
+        let mut windows = tabs_snapshot(
             &entities,
             &[
                 (VerticalCap::Unbounded, HorizontalCap::Unbounded),
@@ -1901,13 +2208,13 @@ mod tests {
 
         let layout = render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
 
-        assert!(layout.deck_columns().is_empty());
+        assert!(layout.tabs_columns().is_empty());
         assert_eq!(layout.get(entities[0]), Some(IRect::new(0, 0, 900, 400)));
         assert_eq!(layout.get(entities[2]), Some(IRect::new(0, 700, 900, 950)));
     }
 
     #[test]
-    fn deck_ignores_column_scroll_but_keeps_the_strip_offset() {
+    fn tabs_ignores_column_scroll_but_keeps_the_strip_offset() {
         let mut world = World::new();
         let entities = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
         let mut strip = stacked_strip(&entities);
@@ -1916,7 +2223,7 @@ mod tests {
             &[(400, i32::MAX), (300, i32::MAX), (250, i32::MAX)],
         );
         strip.set_scroll_offset_y(0, 420).unwrap();
-        let windows = deck_snapshot(
+        let windows = tabs_snapshot(
             &entities,
             &[
                 (VerticalCap::Unbounded, HorizontalCap::Unbounded),
@@ -1929,7 +2236,7 @@ mod tests {
             Entity::PLACEHOLDER,
             &strip,
             None,
-            &DeckSelectionState::default(),
+            &TabsSelectionState::default(),
             Origin::new(40, 0),
             PositionMode::Visible,
             IRect::new(0, 0, 1200, 900),
@@ -1940,7 +2247,7 @@ mod tests {
             0,
         );
 
-        assert_eq!(layout.get(entities[0]), Some(IRect::new(40, 0, 940, 900)));
+        assert_eq!(layout.get(entities[0]), Some(IRect::new(40, 0, 940, 872)));
         assert_eq!(strip.scroll_offset_y(0), Some(420));
     }
 }

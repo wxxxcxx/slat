@@ -252,12 +252,12 @@ impl QueryStateParams<'_, '_> {
             Column::Single(entity) => project_item(std::slice::from_ref(entity))
                 .into_iter()
                 .collect(),
-            Column::Tabs(members) => project_item(members).into_iter().collect(),
+            Column::NativeTabs(members) => project_item(members).into_iter().collect(),
             Column::Stack(items) => items
                 .iter()
                 .filter_map(|item| match item {
                     StackItem::Single(entity) => project_item(std::slice::from_ref(entity)),
-                    StackItem::Tabs(members) => project_item(members),
+                    StackItem::NativeTabs(members) => project_item(members),
                 })
                 .collect(),
         };

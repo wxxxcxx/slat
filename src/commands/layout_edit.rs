@@ -257,20 +257,20 @@ mod tests {
         world.entity_mut(target).insert(FocusedMarker);
     }
 
-    /// AC-9(f): `Move East` onto a Tabs column resolves its destination as a
+    /// AC-9(f): `Move East` onto a `NativeTabs` column resolves its destination as a
     /// column, not a member: whether the focus is outside that column or on one
     /// of its members, the destination entity differs but lands in the same
     /// column, so the resulting strip is identical. The focus pass-through the
     /// spec adds at `layout_edit.rs`/`admission.rs` is behaviour-neutral.
     #[test]
-    fn move_east_onto_tabs_is_neutral_to_where_the_focus_is() {
+    fn move_east_onto_native_tabs_is_neutral_to_where_the_focus_is() {
         let mut harness = TestHarness::new().with_windows(3);
         harness.pump_frames(30);
         let a = find_window_entity(0, harness.world());
         let b = find_window_entity(1, harness.world());
         let c = find_window_entity(2, harness.world());
 
-        // Build `[Single(c), Tabs([a, b])]` so East from the source column lands
+        // Build `[Single(c), NativeTabs([a, b])]` so East from the source column lands
         // on the tab group.
         {
             let world = harness.world();
@@ -279,7 +279,7 @@ mod tests {
             strip.append_tab_group(&[a, b]);
             assert_eq!(strip.len(), 2);
             assert_eq!(strip.get(0).unwrap(), Column::Single(c));
-            assert_eq!(strip.get(1).unwrap(), Column::Tabs(vec![a, b]));
+            assert_eq!(strip.get(1).unwrap(), Column::NativeTabs(vec![a, b]));
         }
 
         let pristine = {

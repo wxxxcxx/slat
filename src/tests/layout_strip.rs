@@ -66,7 +66,7 @@ fn column_identity_and_intent_survive_reordering_and_membership_changes() {
             .unwrap()
     );
     assert_eq!(strip.column_state(2).unwrap().intent_revision, revision);
-    strip.convert_to_tabs(a, b).unwrap();
+    strip.convert_to_native_tabs(a, b).unwrap();
     assert_eq!(strip.column_id(b), Some(id));
     strip.remove(a);
     assert_eq!(strip.column_id(b), Some(id));
@@ -554,7 +554,7 @@ fn projection_keeps_available_native_tabs_without_publishing_missing_members() {
         assert_eq!(
             strip.columns().next(),
             Some(&Column::Stack(vec![
-                StackItem::Tabs(vec![entities[0], entities[1]]),
+                StackItem::NativeTabs(vec![entities[0], entities[1]]),
                 StackItem::Single(entities[2]),
             ]))
         );
@@ -766,7 +766,9 @@ fn maximum_representable_column_offsets_preserve_every_window() {
 fn strip_has_changed_window_matches_nested_entities() {
     let (mut world, mut strip, entities) = setup_world_and_strip();
     strip.stack(entities[1]).unwrap();
-    strip.convert_to_tabs(entities[0], entities[1]).unwrap();
+    strip
+        .convert_to_native_tabs(entities[0], entities[1])
+        .unwrap();
 
     let mut changed = EntityHashSet::default();
     changed.insert(entities[1]);
@@ -812,7 +814,7 @@ fn test_window_pane_stack_and_unstack() {
             assert_eq!(stack[0], StackItem::Single(entities[0]));
             assert_eq!(stack[1], StackItem::Single(entities[1]));
         }
-        Column::Single(_) | Column::Tabs(_) => {
+        Column::Single(_) | Column::NativeTabs(_) => {
             panic!("Expected a stack")
         }
     }
@@ -955,7 +957,7 @@ fn test_layout_stack_shares_height_and_width() {
 }
 
 #[test]
-fn test_tabs_in_stack() {
+fn test_native_tabs_in_stack() {
     let mut world = World::new();
     let e1 = world.spawn_empty().id();
     let e2 = world.spawn_empty().id();
@@ -972,16 +974,16 @@ fn test_tabs_in_stack() {
     // [Stack([Single(e1), Single(e2)]), Single(e3)]
 
     // Convert e1 (in stack) to tabs with e4
-    strip.convert_to_tabs(e1, e4).unwrap();
-    // [Stack([Tabs([e1, e4]), Single(e2)]), Single(e3)]
+    strip.convert_to_native_tabs(e1, e4).unwrap();
+    // [Stack([NativeTabs([e1, e4]), Single(e2)]), Single(e3)]
 
     assert_eq!(strip.len(), 2);
     match strip.get(0).unwrap() {
         Column::Stack(items) => {
             assert_eq!(items.len(), 2);
             match &items[0] {
-                StackItem::Tabs(tabs) => assert_eq!(tabs, &vec![e4, e1]),
-                StackItem::Single(_) => panic!("Expected Tabs in stack"),
+                StackItem::NativeTabs(tabs) => assert_eq!(tabs, &vec![e4, e1]),
+                StackItem::Single(_) => panic!("Expected NativeTabs in stack"),
             }
         }
         _ => panic!("Expected Stack"),
@@ -1171,7 +1173,7 @@ fn test_column_positions_no_padding() {
 }
 
 #[test]
-fn test_convert_to_tabs() {
+fn test_convert_to_native_tabs() {
     let mut world = World::new();
     let e1 = world.spawn_empty().id();
     let e2 = world.spawn_empty().id();
@@ -1182,30 +1184,30 @@ fn test_convert_to_tabs() {
     strip.append(e3);
 
     // Convert e1 to a tab group with follower e2
-    strip.convert_to_tabs(e1, e2).unwrap();
+    strip.convert_to_native_tabs(e1, e2).unwrap();
 
     assert_eq!(strip.len(), 2);
     match strip.get(0).unwrap() {
-        Column::Tabs(tabs) => {
+        Column::NativeTabs(tabs) => {
             assert_eq!(tabs, vec![e2, e1]);
         }
-        _ => panic!("Expected Tabs column"),
+        _ => panic!("Expected NativeTabs column"),
     }
 
     // Add another tab e4
     let e4 = world.spawn_empty().id();
-    strip.convert_to_tabs(e1, e4).unwrap();
+    strip.convert_to_native_tabs(e1, e4).unwrap();
     assert_eq!(strip.len(), 2);
     match strip.get(0).unwrap() {
-        Column::Tabs(tabs) => {
+        Column::NativeTabs(tabs) => {
             assert_eq!(tabs, vec![e4, e2, e1]);
         }
-        _ => panic!("Expected Tabs column"),
+        _ => panic!("Expected NativeTabs column"),
     }
 }
 
 #[test]
-fn test_remove_from_tabs() {
+fn test_remove_from_native_tabs() {
     let mut world = World::new();
     let e1 = world.spawn_empty().id();
     let e2 = world.spawn_empty().id();
@@ -1213,8 +1215,8 @@ fn test_remove_from_tabs() {
 
     let mut strip = LayoutStrip::default();
     strip.append(e1);
-    strip.convert_to_tabs(e1, e2).unwrap();
-    strip.convert_to_tabs(e1, e3).unwrap();
+    strip.convert_to_native_tabs(e1, e2).unwrap();
+    strip.convert_to_native_tabs(e1, e3).unwrap();
 
     assert_eq!(strip.len(), 1);
 
@@ -1222,7 +1224,7 @@ fn test_remove_from_tabs() {
     strip.remove(e2);
     assert_eq!(strip.len(), 1);
     match strip.get(0).unwrap() {
-        Column::Tabs(tabs) => assert_eq!(tabs, vec![e3, e1]),
+        Column::NativeTabs(tabs) => assert_eq!(tabs, vec![e3, e1]),
         _ => panic!(),
     }
 
@@ -1245,7 +1247,7 @@ fn test_tab_group_returns_all_siblings() {
 
     let mut strip = LayoutStrip::default();
     strip.append(e1);
-    strip.convert_to_tabs(e1, e2).unwrap();
+    strip.convert_to_native_tabs(e1, e2).unwrap();
     strip.append(e3);
 
     assert_eq!(strip.tab_group(e1), Some(vec![e2, e1]));
@@ -1268,8 +1270,8 @@ fn test_append_tab_group_merges_existing_members_without_duplicate_columns() {
 
     assert_eq!(strip.len(), 2);
     match strip.get(0).unwrap() {
-        Column::Tabs(tabs) => assert_eq!(tabs, vec![e1, e2]),
-        _ => panic!("Expected merged Tabs column"),
+        Column::NativeTabs(tabs) => assert_eq!(tabs, vec![e1, e2]),
+        _ => panic!("Expected merged NativeTabs column"),
     }
     assert_eq!(strip.index_of(e1).unwrap(), 0);
     assert_eq!(strip.index_of(e2).unwrap(), 0);
@@ -1285,7 +1287,7 @@ fn test_tab_relative_positions_use_stable_slot_representative() {
 
     let mut strip = LayoutStrip::default();
     strip.append(e1);
-    strip.convert_to_tabs(e1, e2).unwrap();
+    strip.convert_to_native_tabs(e1, e2).unwrap();
     strip
         .get_column_mut(0)
         .expect("tab column")
@@ -1323,14 +1325,14 @@ fn test_overlapping_frame_strategy_simulation() {
     let leader_match = Some(e1); // Mocked match from frame comparison
 
     if let Some(leader) = leader_match {
-        strip.convert_to_tabs(leader, e2).unwrap();
+        strip.convert_to_native_tabs(leader, e2).unwrap();
     } else {
         strip.append(e2);
     }
 
     assert_eq!(strip.len(), 1);
     match strip.get(0).unwrap() {
-        Column::Tabs(tabs) => assert_eq!(tabs, vec![e2, e1]),
+        Column::NativeTabs(tabs) => assert_eq!(tabs, vec![e2, e1]),
         _ => panic!(),
     }
 }
@@ -1339,11 +1341,11 @@ fn test_overlapping_frame_strategy_simulation() {
 // appends the new window to the strip first, and only then does the
 // tab detector merge it into the leader's column. Before the fix, the
 // follower was left in both columns, and right_neighbour from the
-// duplicated entity would self-loop because index_of returned the Tabs
+// duplicated entity would self-loop because index_of returned the NativeTabs
 // column index, while the column at the next index was the orphaned
 // Single(follower).
 #[test]
-fn test_convert_to_tabs_removes_pre_existing_follower_column() {
+fn test_convert_to_native_tabs_removes_pre_existing_follower_column() {
     let mut world = World::new();
     let leader = world.spawn_empty().id();
     let follower = world.spawn_empty().id();
@@ -1352,7 +1354,7 @@ fn test_convert_to_tabs_removes_pre_existing_follower_column() {
     strip.append(leader);
     strip.append(follower);
 
-    strip.convert_to_tabs(leader, follower).unwrap();
+    strip.convert_to_native_tabs(leader, follower).unwrap();
 
     assert_eq!(
         strip.len(),
@@ -1360,13 +1362,13 @@ fn test_convert_to_tabs_removes_pre_existing_follower_column() {
         "follower must not remain in its own column after being tabbed onto leader",
     );
     match strip.get(0).unwrap() {
-        Column::Tabs(tabs) => assert_eq!(tabs, vec![follower, leader]),
-        other => panic!("expected Tabs column, got {other:?}"),
+        Column::NativeTabs(tabs) => assert_eq!(tabs, vec![follower, leader]),
+        other => panic!("expected NativeTabs column, got {other:?}"),
     }
 }
 
 #[test]
-fn test_convert_to_tabs_no_self_loop_on_neighbour() {
+fn test_convert_to_native_tabs_no_self_loop_on_neighbour() {
     let mut world = World::new();
     let a = world.spawn_empty().id();
     let leader = world.spawn_empty().id();
@@ -1379,7 +1381,7 @@ fn test_convert_to_tabs_no_self_loop_on_neighbour() {
     strip.append(follower);
     strip.append(b);
 
-    strip.convert_to_tabs(leader, follower).unwrap();
+    strip.convert_to_native_tabs(leader, follower).unwrap();
 
     // Both leader-as-focus and follower-as-focus must navigate to `b`
     // east, not back onto themselves.
@@ -1390,7 +1392,7 @@ fn test_convert_to_tabs_no_self_loop_on_neighbour() {
 }
 
 #[test]
-fn test_convert_to_tabs_handles_follower_left_of_leader() {
+fn test_convert_to_native_tabs_handles_follower_left_of_leader() {
     let mut world = World::new();
     let follower = world.spawn_empty().id();
     let leader = world.spawn_empty().id();
@@ -1401,12 +1403,12 @@ fn test_convert_to_tabs_handles_follower_left_of_leader() {
     strip.append(leader);
     strip.append(b);
 
-    strip.convert_to_tabs(leader, follower).unwrap();
+    strip.convert_to_native_tabs(leader, follower).unwrap();
 
     assert_eq!(strip.len(), 2);
     match strip.get(0).unwrap() {
-        Column::Tabs(tabs) => assert_eq!(tabs, vec![follower, leader]),
-        other => panic!("expected Tabs column, got {other:?}"),
+        Column::NativeTabs(tabs) => assert_eq!(tabs, vec![follower, leader]),
+        other => panic!("expected NativeTabs column, got {other:?}"),
     }
     assert_eq!(strip.right_neighbour(leader, None), Some(b));
     assert_eq!(strip.right_neighbour(follower, None), Some(b));
@@ -1440,7 +1442,7 @@ fn move_column_relative_moves_the_whole_stack() {
 }
 
 #[test]
-fn append_column_preserves_tabs() {
+fn append_column_preserves_native_tabs() {
     let mut world = World::new();
     let a = world.spawn_empty().id();
     let b = world.spawn_empty().id();
@@ -1448,29 +1450,29 @@ fn append_column_preserves_tabs() {
 
     let mut source = LayoutStrip::default();
     source.append(a);
-    source.convert_to_tabs(a, b).expect("tabs");
+    source.convert_to_native_tabs(a, b).expect("tabs");
     let tabs = source.column_containing(a).expect("tab column");
 
     let mut target = LayoutStrip::default();
     target.append(c);
     target.append_column(tabs);
     assert_eq!(target.all_windows(), vec![c, b, a]);
-    assert!(matches!(target.get(1), Ok(Column::Tabs(_))));
+    assert!(matches!(target.get(1), Ok(Column::NativeTabs(_))));
 }
 
 // AC-1: the one resolver's truth table.
 #[test]
-fn tab_representative_prefers_focus_then_memory() {
+fn native_tabs_representative_prefers_focus_then_memory() {
     let mut world = World::new();
     let a = world.spawn_empty().id();
     let b = world.spawn_empty().id();
     let c = world.spawn_empty().id();
     let tabs = [a, b];
-    assert_eq!(tab_representative(&tabs, None), Some(a));
-    assert_eq!(tab_representative(&tabs, Some(a)), Some(a));
-    assert_eq!(tab_representative(&tabs, Some(b)), Some(b));
-    assert_eq!(tab_representative(&tabs, Some(c)), Some(a));
-    assert_eq!(tab_representative(&[], Some(a)), None);
+    assert_eq!(native_tabs_representative(&tabs, None), Some(a));
+    assert_eq!(native_tabs_representative(&tabs, Some(a)), Some(a));
+    assert_eq!(native_tabs_representative(&tabs, Some(b)), Some(b));
+    assert_eq!(native_tabs_representative(&tabs, Some(c)), Some(a));
+    assert_eq!(native_tabs_representative(&[], Some(a)), None);
 }
 
 // AC-3 (pure truth table): the write gate asks the same representative.
@@ -1503,8 +1505,8 @@ fn stack_column_representative_only_biases_the_first_item() {
 
     let mut strip = LayoutStrip::default();
     strip.append_column(Column::Stack(vec![
-        StackItem::Tabs(vec![a, b]),
-        StackItem::Tabs(vec![c, d]),
+        StackItem::NativeTabs(vec![a, b]),
+        StackItem::NativeTabs(vec![c, d]),
     ]));
     let column = strip.get(0).unwrap();
     // Column identity does not drift with focus in a later item.
@@ -1513,7 +1515,10 @@ fn stack_column_representative_only_biases_the_first_item() {
     assert_eq!(column.representative(Some(b)), Some(b));
     assert_eq!(column.representative(Some(d)), Some(a));
     // Item-level bias.
-    assert_eq!(StackItem::Tabs(vec![c, d]).representative(Some(d)), Some(d));
+    assert_eq!(
+        StackItem::NativeTabs(vec![c, d]).representative(Some(d)),
+        Some(d)
+    );
     assert_eq!(column.representative_at_or_last(1, Some(d)), Some(d));
     assert_eq!(column.representative_at_or_last(1, None), Some(c));
 }

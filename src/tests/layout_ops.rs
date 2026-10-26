@@ -292,7 +292,7 @@ fn script_snapshot_rejects_replaced_implicit_tab_and_column_members() {
             ratio: 0.75,
         },
     ] {
-        let mut harness = nested_tabs_harness();
+        let mut harness = nested_native_tabs_harness();
         let plan = plan(&mut harness, vec![op]);
         replace_window(&mut harness, 2);
         let group = [
@@ -344,7 +344,7 @@ fn predicted_columns(set: &spool_shared_types::windowset::WindowSet) -> Vec<Vec<
         .collect()
 }
 
-fn nested_tabs_harness() -> TestHarness {
+fn nested_native_tabs_harness() -> TestHarness {
     let mut harness = TestHarness::new().with_windows(6);
     harness.pump_frames(5);
     for group in [[1, 2], [4, 5]] {
@@ -404,8 +404,8 @@ fn actual_items(harness: &mut TestHarness) -> Vec<Vec<Vec<WinID>>> {
 }
 
 #[test]
-fn script_nested_tabs_chained_predictions_match_the_complete_layout_structure() {
-    let mut harness = nested_tabs_harness();
+fn script_nested_native_tabs_chained_predictions_match_the_complete_layout_structure() {
+    let mut harness = nested_native_tabs_harness();
     let before = snapshot(&mut harness);
     assert_eq!(predicted_items(&before), actual_items(&mut harness));
     let predicted = before.swap(2, 3).stack(4, 0).unstack(1).swap(5, 2);
@@ -418,8 +418,8 @@ fn script_nested_tabs_chained_predictions_match_the_complete_layout_structure() 
 }
 
 #[test]
-fn script_nested_tabs_repeated_transforms_match_the_complete_layout_structure() {
-    let mut harness = nested_tabs_harness();
+fn script_nested_native_tabs_repeated_transforms_match_the_complete_layout_structure() {
+    let mut harness = nested_native_tabs_harness();
     for window in 0..6 {
         for other in 0..6 {
             for op in [
@@ -448,8 +448,8 @@ fn script_nested_tabs_repeated_transforms_match_the_complete_layout_structure() 
 }
 
 #[test]
-fn script_nested_tabs_lua_columns_stay_flat_while_transforms_keep_groups() {
-    let mut harness = nested_tabs_harness();
+fn script_nested_native_tabs_lua_columns_stay_flat_while_transforms_keep_groups() {
+    let mut harness = nested_native_tabs_harness();
     let lua = mlua::Lua::new();
     lua.globals().set("ws", snapshot(&mut harness)).unwrap();
     let result: mlua::Value = lua
@@ -479,8 +479,8 @@ fn script_nested_tabs_lua_columns_stay_flat_while_transforms_keep_groups() {
 }
 
 #[test]
-fn script_nested_tabs_swap_prediction_preserves_whole_entries() {
-    let mut harness = nested_tabs_harness();
+fn script_nested_native_tabs_swap_prediction_preserves_whole_entries() {
+    let mut harness = nested_native_tabs_harness();
     let predicted = snapshot(&mut harness).swap(2, 3);
     replay_plan(&mut harness, predicted.plan());
     assert_eq!(columns(&mut harness), vec![vec![0, 3], vec![1, 2, 4, 5]]);
@@ -488,8 +488,8 @@ fn script_nested_tabs_swap_prediction_preserves_whole_entries() {
 }
 
 #[test]
-fn script_nested_tabs_stack_prediction_preserves_whole_entries() {
-    let mut harness = nested_tabs_harness();
+fn script_nested_native_tabs_stack_prediction_preserves_whole_entries() {
+    let mut harness = nested_native_tabs_harness();
     let predicted = snapshot(&mut harness).stack(2, 3);
     replay_plan(&mut harness, predicted.plan());
     assert_eq!(columns(&mut harness), vec![vec![0], vec![3, 4, 5, 1, 2]]);
@@ -497,8 +497,8 @@ fn script_nested_tabs_stack_prediction_preserves_whole_entries() {
 }
 
 #[test]
-fn script_nested_tabs_unstack_prediction_preserves_whole_entries() {
-    let mut harness = nested_tabs_harness();
+fn script_nested_native_tabs_unstack_prediction_preserves_whole_entries() {
+    let mut harness = nested_native_tabs_harness();
     let predicted = snapshot(&mut harness).unstack(2);
     replay_plan(&mut harness, predicted.plan());
     assert_eq!(
@@ -509,8 +509,8 @@ fn script_nested_tabs_unstack_prediction_preserves_whole_entries() {
 }
 
 #[test]
-fn script_nested_tabs_swap_within_one_group_is_a_prediction_noop() {
-    let mut harness = nested_tabs_harness();
+fn script_nested_native_tabs_swap_within_one_group_is_a_prediction_noop() {
+    let mut harness = nested_native_tabs_harness();
     let before = snapshot(&mut harness);
     let predicted = before.swap(1, 2);
     assert_eq!(predicted, before);

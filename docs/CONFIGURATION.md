@@ -51,11 +51,11 @@ General behavior settings for the window manager.
 | `experimental_space_control` | Boolean | `false` | Enables capability-probed private Space control. The current backend may focus a Space on the active display or move windows to a user Space; create/delete remain unavailable. This never injects into Dock and does not require disabling SIP. |
 | `automatic_reconcile` | Boolean | `true` | Enables full application inventory sweeps on the one-second heartbeat and mouse-up. Disabling skips only these sweeps: frame/focus heartbeats, Space/display changes, wake, Mission Control exit, scoped notifications and explicit `reconcile-windows` requests still reconcile. |
 | `space_switch_animation` | Boolean | `true` | Uses the native Mission Control animation when focusing a Space. Requires macOS's “Move left/right a space” shortcuts to be enabled. When disabled, Spool uses the instant high-velocity gesture path. |
-| `deck_runtime` | String | `"enabled"` | Deck runtime integration mode: `"off"` for the complete legacy behavior, `"diagnostic"` for read-only diagnostics that never move windows, or `"enabled"` to use Deck layout, floating, Deck, and focus behavior. |
+| `tabs_runtime` | String | `"enabled"` | Column Tabs runtime integration mode: `"off"` for the complete legacy behavior, `"diagnostic"` for read-only diagnostics that never move windows, or `"enabled"` to use Column Tabs layout, floating, selection, and focus behavior. The deprecated spelling `deck_runtime` still loads; setting both to different values rejects the whole configuration. |
 
-### Deck runtime mode
+### Column Tabs runtime mode
 
-`deck_runtime` is strict: unknown values reject the whole configuration, just
+`tabs_runtime` is strict: unknown values reject the whole configuration, just
 like any other invalid setting, and the last working configuration remains
 active after a failed reload. The default is `"enabled"`; set it to `"off"`
 explicitly to keep the legacy Stack column-scrolling behavior.
@@ -63,17 +63,24 @@ explicitly to keep the legacy Stack column-scrolling behavior.
 ```lua
 spool.setup {
     options = {
-        deck_runtime = "diagnostic",
+        tabs_runtime = "diagnostic",
     },
 }
 ```
 
-- `"off"` keeps the complete pre-Deck behavior and does not run Deck diagnostics.
-- `"diagnostic"` publishes read-only Deck diagnostics and does not move windows.
-- `"enabled"` enables Deck layout, floating, Deck, and focus behavior.
+- `"off"` keeps the complete pre-Column-Tabs behavior and does not run Column
+  Tabs diagnostics.
+- `"diagnostic"` publishes read-only Column Tabs diagnostics and does not move
+  windows.
+- `"enabled"` enables Column Tabs layout, floating, selection, bar, and focus
+  behavior.
+
+`deck_runtime` is the deprecated spelling of the same option. Writing only
+`deck_runtime` still works; writing both with different values is a
+configuration error, so nothing is silently overridden.
 
 Changing this option through a successful configuration reload updates the
-runtime mode and uses the existing Deck mode-change layout path, including
+runtime mode and uses the existing Column Tabs mode-change layout path, including
 restoring ordinary full-width layout when leaving `"enabled"`.
 
 Turning off `experimental_space_control` cancels pending follow-up Space/window
@@ -361,7 +368,45 @@ In addition to static configuration, Lua scripting allows:
 
 For complete documentation, event specifications, API reference, and examples, see the **[Lua Scripting Guide](SCRIPTING.md)**.
 
-## 7. Bar (`bar`)
+
+## 7. Column Tabs (`column_tabs`)
+
+A Column Tabs column (formerly called Deck) shows one stack item filling the
+column's window viewport at a time, with a Spool-owned bar of application icons
+beside that viewport. The bar's height is taken **out of** the window viewport, so
+windows are never drawn underneath it. See
+[WINDOW_POLICY.md](WINDOW_POLICY.md#column-tabs-与-native-tabsadr-0026) for the
+geometry and click contract, and
+[ADR 0026](adr/0026-column-tabs-vs-native-tabs.md) for why Column Tabs and Native
+Tabs are two different things.
+
+```lua
+spool.setup {
+  column_tabs = {
+    bar_position = "bottom", -- "bottom" (default) or "top"
+    bar_height = 28, -- points, 16-72; subtracted from the window viewport
+    icon_size = 16, -- points, 6-48; must fit inside bar_height
+  },
+}
+```
+
+| Field | Type | Default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `bar_position` | String | `"bottom"` | Which side of the column the bar occupies. `"bottom"` puts the bar at the viewport's bottom edge and windows above it; `"top"` is the mirror image. |
+| `bar_height` | Float (points) | `28` | Bar height. Accepted range 16–72. This many points are subtracted from the window viewport of every Column Tabs column. |
+| `icon_size` | Float (points) | `16` | One icon's edge length. Accepted range 6–48, and it must fit inside `bar_height` with 2pt of inset on both sides; otherwise the configuration is rejected. |
+
+Invalid values reject the whole configuration and the last working configuration
+stays active. A successful reload with a different `bar_position` or
+`bar_height` recomputes the window frames and the bar rectangles together, so no
+clickable bar is left behind at the old position.
+
+Only Column Tabs columns get a bar: a `Single` column, or a stack whose content
+fits its viewport, has none. If an item's native minimum height is taller than the
+height left after the bar, that column keeps the safe full-height presentation and
+hides its bar instead of writing a frame macOS would refuse.
+
+## 8. Bar (`bar`)
 
 Bar styling is part of `spool.setup`, not a separate file. See [Bar Configuration](BAR.md#configuration)
 for all defaults and [config/default.lua](../config/default.lua) for the generated startup script.

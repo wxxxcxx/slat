@@ -17,12 +17,12 @@ use tracing::{Level, debug, instrument, trace, warn};
 
 use super::FocusedMarker;
 use crate::config::Config;
-use crate::ecs::deck_runtime::{
-    DeckFocusRequest, DeckOwned, DeckPresentationState, DeckRaisePermit, DeckRaiseState,
-    DeckSelectionState,
-};
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::{ActiveDisplay, GlobalState, LayoutParticipants, WindowCtx, Windows};
+use crate::ecs::tabs_runtime::{
+    TabsFocusRequest, TabsOwned, TabsPresentationState, TabsRaisePermit, TabsRaiseState,
+    TabsSelectionState,
+};
 use crate::ecs::workspace::PendingSpaceDestruction;
 use crate::ecs::{
     ActiveWorkspaceMarker, RaiseWindow, Scrolling, SendMessageTrigger, StrayFocusEvent, StripOffset,
@@ -99,7 +99,7 @@ pub(super) struct FocusRequest {
     pub version: u64,
     pub kind: FocusRequestKind,
     pub raise: bool,
-    pub deck_focus: Option<DeckFocusPath>,
+    pub tabs_focus: Option<TabsFocusPath>,
     pub allow_native_activation: bool,
     pub execution_grant: Option<u64>,
     pub qualification_generation: Option<u64>,
@@ -121,9 +121,9 @@ pub(super) struct FocusRequest {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum DeckFocusPath {
+pub(super) enum TabsFocusPath {
     OwnedWithoutPermit,
-    Raise(DeckRaisePermit),
+    Raise(TabsRaisePermit),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -550,7 +550,7 @@ impl FocusCoordinator {
             version: 0,
             kind: FocusRequestKind::Explicit,
             raise: true,
-            deck_focus: None,
+            tabs_focus: None,
             allow_native_activation: false,
             execution_grant: None,
             qualification_generation: None,
@@ -662,16 +662,16 @@ impl Plugin for FocusEventsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FocusCoordinator>();
         app.init_resource::<stacking::TiledStackingState>();
-        app.init_resource::<DeckRaiseState>();
-        app.init_resource::<DeckSelectionState>();
-        app.init_resource::<crate::ecs::deck_runtime::DeckPresentationState>();
+        app.init_resource::<TabsRaiseState>();
+        app.init_resource::<TabsSelectionState>();
+        app.init_resource::<crate::ecs::tabs_runtime::TabsPresentationState>();
         app.add_systems(
             PostUpdate,
             (
                 reconcile_activation,
                 activation::verify_activation,
                 project_confirmed_focus,
-                crate::ecs::deck_runtime::maintain_deck_raise_permit.after(project_confirmed_focus),
+                crate::ecs::tabs_runtime::maintain_tabs_raise_permit.after(project_confirmed_focus),
                 enforce_focus_singleton,
                 autocenter_window_on_focus.after(super::systems::animate_resize_entities),
                 mouse_follows_focus.after(super::systems::animate_resize_entities),
@@ -693,7 +693,7 @@ pub(crate) struct FocusWindow {
     pub kind: FocusRequestKind,
     pub allow_native_activation: bool,
     pub native_space: Option<WorkspaceId>,
-    pub deck_raise: Option<DeckRaisePermit>,
+    pub tabs_raise: Option<TabsRaisePermit>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -925,15 +925,15 @@ struct FocusAdmission<'w, 's> {
     manager: Res<'w, WindowManager>,
     topology: ResMut<'w, super::topology::NativeTopology>,
     transactions: ResMut<'w, super::native_space::NativeSpaceTransactions>,
-    deck_owned: Query<'w, 's, &'static DeckOwned>,
-    deck_presentation: Res<'w, DeckPresentationState>,
-    deck_raise: ResMut<'w, DeckRaiseState>,
-    deck_selection: ResMut<'w, DeckSelectionState>,
+    tabs_owned: Query<'w, 's, &'static TabsOwned>,
+    tabs_presentation: Res<'w, TabsPresentationState>,
+    tabs_raise: ResMut<'w, TabsRaiseState>,
+    tabs_selection: ResMut<'w, TabsSelectionState>,
 }
 
 #[allow(
     clippy::too_many_lines,
-    reason = "one admission path keeps Deck authorization, workspace resolution, and focus replacement visibly ordered"
+    reason = "one admission path keeps Tabs authorization, workspace resolution, and focus replacement visibly ordered"
 )]
 fn focus_window_trigger(
     trigger: On<FocusWindow>,
@@ -948,10 +948,10 @@ fn focus_window_trigger(
         manager,
         mut topology,
         mut transactions,
-        deck_owned,
-        deck_presentation,
-        mut deck_raise,
-        mut deck_selection,
+        tabs_owned,
+        tabs_presentation,
+        mut tabs_raise,
+        mut tabs_selection,
     } = admission;
     let FocusWindow {
         entity,
@@ -959,7 +959,7 @@ fn focus_window_trigger(
         kind,
         allow_native_activation,
         native_space,
-        deck_raise: requested_deck_raise,
+        tabs_raise: requested_tabs_raise,
     } = *trigger.event();
     let Some((window, _, parent)) = windows.get_parent_any(entity) else {
         return;
@@ -967,53 +967,53 @@ fn focus_window_trigger(
     let Ok(app) = apps.get(parent) else {
         return;
     };
-    // A Deck window may only raise through the one-shot permit issued to the
+    // A Tabs window may only raise through the one-shot permit issued to the
     // activation request. Ordinary focus may still use the safe focus-only
     // path, but it must never fall through to `focus_with_raise`.
-    let current_owned = deck_owned.get(entity).ok().copied();
+    let current_owned = tabs_owned.get(entity).ok().copied();
     if kind == FocusRequestKind::Explicit
         && requested_raise
-        && requested_deck_raise.is_none()
+        && requested_tabs_raise.is_none()
         && let Some(owned) = current_owned
     {
-        // Explicit focus is a new Deck selection intent. Commit it before
+        // Explicit focus is a new Tabs selection intent. Commit it before
         // requesting the grant so the permit binds to the selection revision
         // and presentation generation produced by the next projection.
         let changed =
-            deck_selection
+            tabs_selection
                 .bypass_change_detection()
                 .set(owned.strip, owned.column, owned.item);
         if changed {
-            deck_selection.set_changed();
+            tabs_selection.set_changed();
         }
-        deck_raise.queue(DeckFocusRequest {
+        tabs_raise.queue(TabsFocusRequest {
             target: entity,
             owned,
             incarnation: window.incarnation(),
-            selection_revision: deck_selection.revision(),
+            selection_revision: tabs_selection.revision(),
         });
         return;
     }
-    let deck_raise_authorized = requested_deck_raise.is_some_and(|permit| {
+    let tabs_raise_authorized = requested_tabs_raise.is_some_and(|permit| {
         requested_raise
             && current_owned == Some(permit.owned)
             && permit.incarnation == window.incarnation()
-            && permit.selection_revision == deck_selection.revision()
-            && permit.owned.presentation_generation == deck_presentation.generation()
-            && deck_raise.register(permit)
+            && permit.selection_revision == tabs_selection.revision()
+            && permit.owned.presentation_generation == tabs_presentation.generation()
+            && tabs_raise.register(permit)
     });
-    if requested_deck_raise.is_some() && !deck_raise_authorized {
+    if requested_tabs_raise.is_some() && !tabs_raise_authorized {
         // A stale or replayed token must not create a replacement request. The
         // passive activation record remains untouched.
         return;
     }
-    let deck_owned_request = current_owned.is_some();
-    let raise = if deck_owned_request {
-        deck_raise_authorized
+    let tabs_owned_request = current_owned.is_some();
+    let raise = if tabs_owned_request {
+        tabs_raise_authorized
     } else {
         requested_raise
     };
-    let blocked_no_raise_path = deck_owned_request && !deck_raise_authorized && requested_raise;
+    let blocked_no_raise_path = tabs_owned_request && !tabs_raise_authorized && requested_raise;
     let containing_strip = workspaces.iter().find(|(_, strip)| strip.contains(entity));
     let workspace = native_space
         .or_else(|| containing_strip.map(|(_, strip)| strip.id()))
@@ -1064,9 +1064,9 @@ fn focus_window_trigger(
         workspace,
         version: 0,
         kind,
-        deck_focus: deck_owned_request.then_some(match requested_deck_raise {
-            Some(permit) => DeckFocusPath::Raise(permit),
-            None => DeckFocusPath::OwnedWithoutPermit,
+        tabs_focus: tabs_owned_request.then_some(match requested_tabs_raise {
+            Some(permit) => TabsFocusPath::Raise(permit),
+            None => TabsFocusPath::OwnedWithoutPermit,
         }),
         raise,
         allow_native_activation,
@@ -1096,10 +1096,10 @@ pub(crate) struct ActivationEffects<'w, 's> {
     topology: ResMut<'w, super::topology::NativeTopology>,
     mission_control: Res<'w, super::MissionControlActive>,
     transactions: Res<'w, super::native_space::NativeSpaceTransactions>,
-    deck_owned: Query<'w, 's, &'static DeckOwned>,
-    deck_selection: Res<'w, DeckSelectionState>,
-    deck_presentation: Res<'w, DeckPresentationState>,
-    deck_raise: ResMut<'w, DeckRaiseState>,
+    tabs_owned: Query<'w, 's, &'static TabsOwned>,
+    tabs_selection: Res<'w, TabsSelectionState>,
+    tabs_presentation: Res<'w, TabsPresentationState>,
+    tabs_raise: ResMut<'w, TabsRaiseState>,
 }
 
 fn safe_focus_only_context<'a>(
@@ -1115,41 +1115,41 @@ fn safe_focus_only_context<'a>(
         })
 }
 
-fn prepare_deck_submission(
+fn prepare_tabs_submission(
     request: FocusRequest,
-    current_deck_owned: Option<DeckOwned>,
+    current_tabs_owned: Option<TabsOwned>,
     window_incarnation: WindowIncarnation,
-    deck: (
-        &DeckSelectionState,
-        &DeckPresentationState,
-        &mut DeckRaiseState,
+    tabs: (
+        &TabsSelectionState,
+        &TabsPresentationState,
+        &mut TabsRaiseState,
     ),
     focus: &mut FocusCoordinator,
     safe_focus_context: bool,
     now: Duration,
 ) -> bool {
-    let (deck_selection, deck_presentation, deck_raise) = deck;
-    if let Some(DeckFocusPath::Raise(permit)) = request.deck_focus {
-        let valid = current_deck_owned == Some(permit.owned)
+    let (tabs_selection, tabs_presentation, tabs_raise) = tabs;
+    if let Some(TabsFocusPath::Raise(permit)) = request.tabs_focus {
+        let valid = current_tabs_owned == Some(permit.owned)
             && permit.incarnation == window_incarnation
-            && permit.selection_revision == deck_selection.revision()
-            && permit.owned.presentation_generation == deck_presentation.generation()
-            && deck_raise.can_submit(permit);
-        if !valid || !deck_raise.consume_for_submission(permit) {
-            deck_raise.clear();
+            && permit.selection_revision == tabs_selection.revision()
+            && permit.owned.presentation_generation == tabs_presentation.generation()
+            && tabs_raise.can_submit(permit);
+        if !valid || !tabs_raise.consume_for_submission(permit) {
+            tabs_raise.clear();
             if let Some(current) = &mut focus.requested {
                 current.execution_grant = None;
-                current.block("deck_raise_stale", now);
+                current.block("tabs_raise_stale", now);
             }
             return false;
         }
     }
 
-    let deck_owned_target = current_deck_owned.is_some() || request.deck_focus.is_some();
-    if deck_owned_target
+    let tabs_owned_target = current_tabs_owned.is_some() || request.tabs_focus.is_some();
+    if tabs_owned_target
         && request
-            .deck_focus
-            .is_none_or(|path| matches!(path, DeckFocusPath::OwnedWithoutPermit))
+            .tabs_focus
+            .is_none_or(|path| matches!(path, TabsFocusPath::OwnedWithoutPermit))
         && (request.raise || !safe_focus_context)
     {
         if let Some(current) = &mut focus.requested {
@@ -1218,7 +1218,7 @@ fn announce_activation_failure(
 
 #[allow(
     clippy::too_many_lines,
-    reason = "qualification, native membership, Deck authorization, and submission failures form one activation state transition"
+    reason = "qualification, native membership, Tabs authorization, and submission failures form one activation state transition"
 )]
 pub(crate) fn reconcile_activation(
     mut focus: ResMut<FocusCoordinator>,
@@ -1346,17 +1346,17 @@ pub(crate) fn reconcile_activation(
         }
         return;
     };
-    let current_deck_owned = effects.deck_owned.get(request.entity).ok().copied();
+    let current_tabs_owned = effects.tabs_owned.get(request.entity).ok().copied();
     let safe_focus_context_available =
         !request.raise && safe_focus_only_context(&effects).is_some();
-    if !prepare_deck_submission(
+    if !prepare_tabs_submission(
         request,
-        current_deck_owned,
+        current_tabs_owned,
         window.incarnation(),
         (
-            &effects.deck_selection,
-            &effects.deck_presentation,
-            &mut effects.deck_raise,
+            &effects.tabs_selection,
+            &effects.tabs_presentation,
+            &mut effects.tabs_raise,
         ),
         &mut focus,
         safe_focus_context_available,
