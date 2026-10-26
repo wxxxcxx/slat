@@ -1,0 +1,59 @@
+{
+  "schema" : "spool.order-out-probe.app-state.v1",
+  "frontmostPID" : 7544,
+  "time" : 1793016583.472208,
+  "appHidden" : false,
+  "windows" : [
+    {
+      "isMainWindow" : true,
+      "occlusionStateVisible" : 1,
+      "frame" : {
+        "y" : 701,
+        "x" : 72,
+        "width" : 480,
+        "height" : 300
+      },
+      "isMiniaturized" : false,
+      "title" : "ORDER-OUT-A",
+      "isKeyWindow" : true,
+      "isVisible" : true,
+      "windowNumber" : 31042,
+      "contentView" : "ProbeContentView"
+    },
+    {
+      "isMainWindow" : false,
+      "occlusionStateVisible" : 1,
+      "frame" : {
+        "y" : 701,
+        "x" : 600,
+        "width" : 480,
+        "height" : 300
+      },
+      "isMiniaturized" : false,
+      "title" : "ORDER-OUT-B",
+      "isKeyWindow" : false,
+      "isVisible" : true,
+      "windowNumber" : 31043,
+      "contentView" : "ProbeContentView"
+    },
+    {
+      "isMainWindow" : false,
+      "occlusionStateVisible" : 1,
+      "frame" : {
+        "y" : 377,
+        "x" : 336,
+        "width" : 480,
+        "height" : 300
+      },
+      "isMiniaturized" : false,
+      "title" : "ORDER-OUT-C",
+      "isKeyWindow" : false,
+      "isVisible" : true,
+      "windowNumber" : 31044,
+      "contentView" : "ProbeContentView"
+    }
+  ],
+  "appActive" : true,
+  "mainThread" : true,
+  "pid" : 7544
+}

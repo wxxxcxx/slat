@@ -1,0 +1,7 @@
+        0x00315A64  _SLSGetWindowBounds
+        0x00330CA0  _SLSMainConnectionID
+        0x0031053C  _SLSOrderWindow
+        0x00310258  _SLSOrderWindowList
+        0x00466B00  _SLSOrderWindowListWithGroups
+        0x003105A0  _SLSOrderWindowListWithOperation
+        0x00466C1C  _SLSOrderWindowWithGroup

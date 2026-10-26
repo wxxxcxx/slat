@@ -1,0 +1,209 @@
+{
+  "api": {
+    "SLSGetWindowBounds": {
+      "present": 1,
+      "signature": "CGError SLSGetWindowBounds(SLSConnectionID cid, uint32_t wid, CGRect *outBounds)"
+    },
+    "SLSMainConnectionID": {
+      "present": 1,
+      "signature": "SLSConnectionID SLSMainConnectionID(void)"
+    },
+    "SLSOrderWindow": {
+      "present": 1,
+      "signature": "CGError SLSOrderWindow(SLSConnectionID cid, uint32_t wid, int order, uint32_t relativeToWid)"
+    }
+  },
+  "evidenceFile": "evidence.json",
+  "failureReasons": [
+    "round 1: outError=1000 disappeared=NO sameID=YES clickDidNotHit=NO othersUnaffected=YES restoreVisible=YES sameFrame=YES restoreClickHit=YES",
+    "round 2: outError=1000 disappeared=NO sameID=YES clickDidNotHit=NO othersUnaffected=YES restoreVisible=YES sameFrame=YES restoreClickHit=YES"
+  ],
+  "foreignWindowRounds": [
+    {
+      "appAlive": true,
+      "clickWhileOrderedOutReceivedMouseDown": 1,
+      "orderOutResult": 1000,
+      "otherWindowsStayedOnScreen": true,
+      "pass": false,
+      "restoreCalls": [
+        {
+          "mode": 1,
+          "relativeTo": 0,
+          "result": 1000
+        },
+        {
+          "mode": 2,
+          "relativeTo": 0,
+          "result": 1000
+        }
+      ],
+      "restoreSameFrame": true,
+      "restoreSameWindowNumber": true,
+      "round": 1,
+      "targetAfterOrderOut": {
+        "contentView": "ProbeContentView",
+        "frame": {
+          "height": 300,
+          "width": 480,
+          "x": 600,
+          "y": 701
+        },
+        "isKeyWindow": false,
+        "isMainWindow": false,
+        "isMiniaturized": false,
+        "isVisible": true,
+        "occlusionStateVisible": 1,
+        "title": "ORDER-OUT-B",
+        "windowNumber": 31043
+      },
+      "targetBefore": {
+        "contentView": "ProbeContentView",
+        "frame": {
+          "height": 300,
+          "width": 480,
+          "x": 600,
+          "y": 701
+        },
+        "isKeyWindow": false,
+        "isMainWindow": false,
+        "isMiniaturized": false,
+        "isVisible": true,
+        "occlusionStateVisible": 1,
+        "title": "ORDER-OUT-B",
+        "windowNumber": 31043
+      },
+      "targetOnScreenAfterOrderOut": true,
+      "targetOnScreenAfterRestore": true,
+      "targetOnScreenBefore": true
+    },
+    {
+      "appAlive": true,
+      "clickWhileOrderedOutReceivedMouseDown": 1,
+      "orderOutResult": 1000,
+      "otherWindowsStayedOnScreen": true,
+      "pass": false,
+      "restoreCalls": [
+        {
+          "mode": 1,
+          "relativeTo": 0,
+          "result": 1000
+        },
+        {
+          "mode": 2,
+          "relativeTo": 0,
+          "result": 1000
+        }
+      ],
+      "restoreSameFrame": true,
+      "restoreSameWindowNumber": true,
+      "round": 2,
+      "targetAfterOrderOut": {
+        "contentView": "ProbeContentView",
+        "frame": {
+          "height": 300,
+          "width": 480,
+          "x": 600,
+          "y": 701
+        },
+        "isKeyWindow": false,
+        "isMainWindow": false,
+        "isMiniaturized": false,
+        "isVisible": true,
+        "occlusionStateVisible": 1,
+        "title": "ORDER-OUT-B",
+        "windowNumber": 31043
+      },
+      "targetBefore": {
+        "contentView": "ProbeContentView",
+        "frame": {
+          "height": 300,
+          "width": 480,
+          "x": 600,
+          "y": 701
+        },
+        "isKeyWindow": false,
+        "isMainWindow": false,
+        "isMiniaturized": false,
+        "isVisible": true,
+        "occlusionStateVisible": 1,
+        "title": "ORDER-OUT-B",
+        "windowNumber": 31043
+      },
+      "targetOnScreenAfterOrderOut": true,
+      "targetOnScreenAfterRestore": true,
+      "targetOnScreenBefore": true
+    }
+  ],
+  "host": {
+    "osVersion": "Version 27.0.1 (Build 26A434)",
+    "sip": "System Integrity Protection status: enabled.",
+    "tcc": {
+      "accessibilityTrusted": 1,
+      "preflightListenEventAccess": true,
+      "preflightPostEventAccess": true,
+      "preflightScreenCaptureAccess": true
+    }
+  },
+  "keyWindowBoundary": {
+    "appAlive": true,
+    "checks": {
+      "appAliveAfter": 1,
+      "cgOnScreenAfterCall": true,
+      "keyWindowAfterCall": true,
+      "mainWindowAfterCall": true,
+      "slsSuccess": false
+    },
+    "orderOutResult": 1000,
+    "restoreCalls": [
+      {
+        "mode": 1,
+        "relativeTo": 0,
+        "result": 1000
+      }
+    ]
+  },
+  "ownWindowModeCalibration": {
+    "afterInvalidMode3Result": 1001,
+    "afterMode0OnScreen": false,
+    "afterMode1OnScreen": true,
+    "afterMode2OnScreen": true,
+    "calls": [
+      {
+        "label": "controller-own mode 0",
+        "mode": 0,
+        "relativeTo": 0,
+        "result": 0
+      },
+      {
+        "label": "controller-own mode 1 after mode 0",
+        "mode": 1,
+        "relativeTo": 0,
+        "result": 0
+      },
+      {
+        "label": "controller-own mode 2 after mode 1",
+        "mode": 2,
+        "relativeTo": 0,
+        "result": 0
+      },
+      {
+        "label": "controller-own invalid mode 3",
+        "mode": 3,
+        "relativeTo": 0,
+        "result": 1001
+      },
+      {
+        "label": "controller-own cleanup mode 0",
+        "mode": 0,
+        "relativeTo": 0,
+        "result": 0
+      }
+    ]
+  },
+  "realStandardAppTest": {
+    "reason": "Conditional step (g) requires the synthetic foreign-window path to pass; it did not.",
+    "status": "NOT TESTED"
+  },
+  "schema": "spool.order-out-probe.summary.v1",
+  "verdict": "FAIL"
+}

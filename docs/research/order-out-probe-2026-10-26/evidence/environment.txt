@@ -1,0 +1,10 @@
+timestamp=2026-10-26T12:09:29Z
+ProductName:		macOS
+ProductVersion:		27.0.1
+BuildVersion:		26A434
+Darwin orca 27.0.0 Darwin Kernel Version 27.0.0: Tue Aug 11 21:02:57 PDT 2026; root:xnu-13432.1.9~1/RELEASE_ARM64_T8132 arm64
+/Applications/Xcode.app/Contents/Developer
+Apple clang version 21.0.0 (clang-2100.3.34.2)
+Target: arm64-apple-darwin27.0.0
+direct_service_pids=
+controller_exit=2
