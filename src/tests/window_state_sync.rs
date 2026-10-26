@@ -115,14 +115,21 @@ fn unrelated_unsupported_width_does_not_block_valid_stack_frame_commit() {
 }
 
 #[test]
-fn blocked_column_fallback_anchor_is_the_observed_frame_not_layout_intent() {
+fn blocked_column_without_observed_geometry_stops_later_columns_until_an_anchor_exists() {
     use crate::ecs::DesiredWindowFrame;
     use crate::ecs::layout::{LayoutStrip, WidthConstraint};
+    use crate::ecs::window_frame::WindowFrameReprojectionRequested;
+    use bevy::ecs::schedule::Schedule;
 
     let mut harness = TestHarness::new().with_windows(2);
     harness.pump_frames(30);
     let blocked = find_window_entity(0, harness.world());
     let valid = find_window_entity(1, harness.world());
+    let valid_before = harness
+        .world()
+        .get::<DesiredWindowFrame>(valid)
+        .expect("valid column target")
+        .0;
     let authored = IRect::new(0, 20, 200, 768);
     let observed = IRect::new(0, 20, 600, 768);
 
@@ -138,15 +145,55 @@ fn blocked_column_fallback_anchor_is_the_observed_frame_not_layout_intent() {
             .set_column_constraints(blocked_column, vec![WidthConstraint::Unsupported])
             .unwrap();
     }
+    // Keep an authored/presented width that is deliberately different from any
+    // observed anchor. The blocked column participates, but it has no trusted x
+    // extent and therefore cannot place the column after it.
     harness.world().entity_mut(blocked).insert((
         Position(authored.min),
         Bounds(authored.size()),
         DesiredWindowFrame(authored),
         PresentedWindowFrame(authored),
-        ObservedWindowFrame(observed),
     ));
+    harness
+        .world()
+        .entity_mut(blocked)
+        .remove::<ObservedWindowFrame>();
+    harness
+        .world()
+        .entity_mut(valid)
+        .insert(WindowFrameReprojectionRequested);
+
+    let mut render = Schedule::default();
+    render.add_systems(crate::ecs::layout::position_layout_windows);
+    render.run(harness.world());
+
+    assert_eq!(
+        harness
+            .world()
+            .get::<DesiredWindowFrame>(valid)
+            .expect("valid column target")
+            .0,
+        valid_before,
+        "without an observed width the blocked column has no x anchor, so later columns must not publish"
+    );
+    assert!(
+        harness
+            .world()
+            .get::<WindowFrameReprojectionRequested>(valid)
+            .is_none(),
+        "the one-shot render request is consumed even when no target is published"
+    );
+
     harness.mock_state.os_set_window_frame_silently(0, observed);
-    harness.pump_frames(10);
+    harness
+        .world()
+        .entity_mut(blocked)
+        .insert(ObservedWindowFrame(observed));
+    harness
+        .world()
+        .entity_mut(valid)
+        .insert(WindowFrameReprojectionRequested);
+    render.run(harness.world());
 
     let strip_x = {
         let world = harness.world();
@@ -165,27 +212,12 @@ fn blocked_column_fallback_anchor_is_the_observed_frame_not_layout_intent() {
     assert_eq!(
         valid_target.min.x,
         strip_x + observed.width(),
-        "the blocked column must anchor later columns from ObservedWindowFrame, not Position/Bounds or target_frame"
+        "the blocked column must anchor later columns from its trusted observed width"
     );
     assert_ne!(
         valid_target.min.x,
         strip_x + authored.width(),
         "authored geometry must never masquerade as an observed fallback"
-    );
-
-    harness
-        .world()
-        .entity_mut(blocked)
-        .remove::<ObservedWindowFrame>();
-    let observed = harness
-        .world()
-        .run_system_once(move |windows: crate::ecs::params::Windows| {
-            windows.observed_frame(blocked)
-        })
-        .unwrap();
-    assert_eq!(
-        observed, None,
-        "unknown observed geometry must remain unknown rather than falling back to authored or presented frames"
     );
 }
 
@@ -323,6 +355,223 @@ fn projection_recovery_reprojects_before_confirming_desired_frame() {
     );
 }
 
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the regression drives the real reconcile/render/commit order across a projection hold"
+)]
+fn projection_recovery_does_not_confirm_old_desired_before_reprojecting() {
+    use crate::ecs::layout::{LayoutStrip, WidthConstraint, WidthIntent};
+    use crate::ecs::window_frame::{WindowFrameProjectionHold, WindowFrameReprojectionRequested};
+    use crate::ecs::{DesiredWindowFrame, ObservedWindowFrame, WindowFrameCommitSuspended};
+    use bevy::ecs::schedule::{IntoScheduleConfigs, Schedule};
+
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.pump_frames(30);
+    let entity = find_window_entity(0, harness.world());
+    let old_desired = harness
+        .world()
+        .get::<DesiredWindowFrame>(entity)
+        .expect("settled desired frame")
+        .0;
+    let column_id = {
+        let world = harness.world();
+        let mut strips = world.query::<&mut LayoutStrip>();
+        let mut strip = strips
+            .iter_mut(world)
+            .find(|strip| strip.contains(entity))
+            .expect("window strip");
+        let id = strip.column_id(entity).unwrap();
+        strip
+            .set_column_constraints(id, vec![WidthConstraint::Unsupported])
+            .unwrap();
+        strip
+            .set_width_intent(id, WidthIntent::Absolute(500.0))
+            .unwrap();
+        id
+    };
+    harness
+        .mock_state
+        .os_set_window_frame_silently(0, old_desired);
+    harness.world().entity_mut(entity).insert((
+        ObservedWindowFrame(old_desired),
+        PresentedWindowFrame(old_desired),
+        WindowFrameCommitSuspended::new(old_desired),
+    ));
+
+    // Let the real commit path establish the hold while the width is blocked.
+    harness.pump_frames(1);
+    assert!(
+        harness
+            .world()
+            .get::<WindowFrameProjectionHold>(entity)
+            .is_some(),
+        "a blocked projection must hold the historical frame"
+    );
+    // The test-owned render schedule has its own `Local` revision counter. Pin
+    // this hold and observation to revision zero so the next real render is
+    // unambiguously newer, just as it is from a fresh production schedule.
+    harness.world().entity_mut(entity).insert((
+        crate::ecs::window_frame::WindowFrameProjectionRevision(0),
+        WindowFrameProjectionHold::new(0),
+    ));
+
+    {
+        let world = harness.world();
+        let mut strips = world.query::<&mut LayoutStrip>();
+        let mut strip = strips
+            .iter_mut(world)
+            .find(|strip| strip.contains(entity))
+            .expect("window strip");
+        strip.set_column_constraints(column_id, Vec::new()).unwrap();
+    }
+    harness
+        .world()
+        .write_message(crate::events::Event::ReconcileWindows {
+            scope: crate::events::ReconcileScope::All,
+        });
+
+    // This is the production trace that exposes the race: reconcile observes the
+    // old frame first, then render/reproject, then commit. A confirmed old frame
+    // would clear the suspension before the new target exists.
+    let mut schedule = Schedule::default();
+    schedule.add_systems(
+        (
+            crate::ecs::reconcile::reconcile_windows,
+            crate::ecs::layout::position_layout_windows,
+            crate::ecs::present::present_window_frames,
+            crate::ecs::systems::commit_window_frame,
+        )
+            .chain(),
+    );
+    schedule.run(harness.world());
+
+    let reprojected = harness
+        .world()
+        .get::<DesiredWindowFrame>(entity)
+        .expect("reprojected desired frame")
+        .0;
+    assert_eq!(reprojected.width(), 500);
+    assert_ne!(
+        reprojected, old_desired,
+        "the current width intent must replace the historical target"
+    );
+    assert!(
+        harness
+            .world()
+            .get::<WindowFrameCommitSuspended>(entity)
+            .is_some(),
+        "observing the old desired frame must not confirm the round before the new target is rendered"
+    );
+    assert!(
+        harness
+            .world()
+            .get::<WindowFrameReprojectionRequested>(entity)
+            .is_none(),
+        "the target render consumes the request only after producing the new target"
+    );
+
+    harness.pump_frames(70);
+    assert_eq!(harness.mock_state.actual_window_frame(0), Some(reprojected));
+    assert!(
+        harness
+            .world()
+            .get::<WindowFrameProjectionHold>(entity)
+            .is_none()
+    );
+    assert!(
+        harness
+            .world()
+            .get::<WindowFrameCommitSuspended>(entity)
+            .is_none()
+    );
+}
+
+#[test]
+fn reprojection_requests_are_cleared_when_windows_leave_target_projection() {
+    use crate::ecs::layout::LayoutStrip;
+    use crate::ecs::reconcile::WindowUnavailable;
+    use crate::ecs::window_frame::WindowFrameReprojectionRequested;
+    use bevy::ecs::schedule::Schedule;
+
+    #[derive(Clone, Copy, Debug)]
+    enum NonTarget {
+        Floating,
+        Unavailable,
+        RemovedFromStrip,
+    }
+
+    for case in [
+        NonTarget::Floating,
+        NonTarget::Unavailable,
+        NonTarget::RemovedFromStrip,
+    ] {
+        let mut harness = TestHarness::new().with_windows(1);
+        harness.pump_frames(30);
+        let entity = find_window_entity(0, harness.world());
+        let revision = harness
+            .world()
+            .get::<crate::ecs::window_frame::WindowFrameProjectionRevision>(entity)
+            .map_or(0, |revision| revision.0);
+        harness.world().entity_mut(entity).insert((
+            WindowFrameReprojectionRequested,
+            crate::ecs::window_frame::WindowFrameProjectionHold::new(revision),
+        ));
+
+        match case {
+            NonTarget::Floating | NonTarget::RemovedFromStrip => {
+                let world = harness.world();
+                let mut strips = world.query::<&mut LayoutStrip>();
+                for mut strip in strips.iter_mut(world) {
+                    strip.remove(entity);
+                }
+                if matches!(case, NonTarget::Floating) {
+                    harness.world().entity_mut(entity).insert(Floating);
+                }
+            }
+            NonTarget::Unavailable => {
+                harness
+                    .world()
+                    .entity_mut(entity)
+                    .insert(WindowUnavailable::absent_for_test());
+            }
+        }
+
+        let mut render = Schedule::default();
+        render.add_systems(crate::ecs::layout::position_layout_windows);
+        render.run(harness.world());
+
+        assert!(
+            harness
+                .world()
+                .get::<WindowFrameReprojectionRequested>(entity)
+                .is_none(),
+            "the layout pass must clear an orphaned reprojection request for {case:?}"
+        );
+
+        harness
+            .world()
+            .entity_mut(entity)
+            .insert(WindowFrameReprojectionRequested);
+        let mut commit = Schedule::default();
+        commit.add_systems(crate::ecs::systems::commit_window_frame);
+        commit.run(harness.world());
+        assert!(
+            harness
+                .world()
+                .get::<WindowFrameReprojectionRequested>(entity)
+                .is_none(),
+            "the commit pass must also clear an orphaned reprojection request for {case:?}"
+        );
+        assert!(
+            harness
+                .world()
+                .get::<crate::ecs::window_frame::WindowFrameProjectionHold>(entity)
+                .is_none(),
+            "leaving target ownership must also clear a stale projection hold for {case:?}"
+        );
+    }
+}
 #[test]
 fn application_ax_failure_backs_off_event_storms_and_recovers() {
     let mut harness = TestHarness::new().with_windows(1);

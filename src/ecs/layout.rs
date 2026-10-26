@@ -1984,10 +1984,10 @@ impl LayoutStrip {
     ///
     /// The width comes from [`Self::effective_column_width`] here — the one
     /// place the layout derivation reads it. A column whose intent cannot be
-    /// projected still contributes a stable observed-frame width as an anchor so
-    /// unrelated columns after it keep their x coordinates. That fallback is
-    /// presentation-only: it is never written to intent and the blocked column's
-    /// own frames are withheld by [`Self::relative_positions`].
+    /// projected may contribute a stable observed-frame width as an anchor so
+    /// later columns keep a real x coordinate. That fallback is presentation-only:
+    /// it is never written to intent, and without a trusted observation the
+    /// projection stops rather than inventing an edge for dependent columns.
     #[instrument(level = Level::TRACE, skip_all)]
     #[cfg(test)]
     pub fn column_positions<W>(
@@ -2052,9 +2052,10 @@ impl LayoutStrip {
             } else {
                 let Some(width) = stable_width else {
                     // An unavailable anchor is unknown. Do not invent one from
-                    // authored or presented geometry; later columns can still
-                    // project from the last known edge.
-                    continue;
+                    // authored or presented geometry, and do not slide later
+                    // columns back to a made-up edge. Every column after this
+                    // one depends on its x extent, so end this projection.
+                    break;
                 };
                 (width, false)
             };
@@ -3245,6 +3246,11 @@ pub(crate) fn position_layout_windows(
         let focus = params.p0();
         focus.focused().map(|(_, entity)| entity)
     };
+    // A reprojection request is one-shot. Any request that does not produce a
+    // member in a rendered target is orphaned (the window became floating,
+    // unavailable, or left its strip), so clear it after the target pass rather
+    // than letting the work query scan it forever.
+    let mut rendered_entities = EntityHashSet::default();
     for (strip_entity, strip, Position(strip_position), scrolling, child_of, active, visible) in
         &workspaces
     {
@@ -3295,10 +3301,16 @@ pub(crate) fn position_layout_windows(
             members = target.len(),
             "rendered a desktop layout target"
         );
+        rendered_entities.extend(target.entries().map(|(entity, _)| entity));
 
         let current = presented_frames(&mut windows, &members);
         let changes = diff::diff_desktop_layout(&current, &target);
         apply_frame_changes(&mut windows, &target, &changes, &mut commands, next_version);
+    }
+    for entity in repositioned_entities.difference(&rendered_entities) {
+        commands
+            .entity(*entity)
+            .try_remove::<WindowFrameReprojectionRequested>();
     }
 }
 

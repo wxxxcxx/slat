@@ -17,7 +17,9 @@ use tracing::{debug, warn};
 use crate::config::Config;
 use crate::ecs::focus::{FocusCoordinator, FocusSignal, FocusSnapshot};
 use crate::ecs::layout::LayoutStrip;
-use crate::ecs::window_frame::WindowFrameCorrection;
+use crate::ecs::window_frame::{
+    WindowFrameCorrection, WindowFrameProjectionHold, WindowFrameProjectionRevision,
+};
 use crate::ecs::window_geometry::WindowGeometrySettling;
 use crate::ecs::workspace::WindowSpaceReassignmentPending;
 use crate::ecs::{
@@ -837,6 +839,16 @@ impl WindowUnavailable {
         self.phase.epoch()
     }
 
+    #[cfg(test)]
+    pub(crate) fn absent_for_test() -> Self {
+        Self {
+            phase: UnavailablePhase::Absent {
+                observed: Duration::ZERO,
+            },
+            confirmation: Timer::new(Duration::from_millis(250), TimerMode::Once),
+        }
+    }
+
     /// Whether the window is confirmed gone. Only this removes its projection
     /// slot and Bar icon; a provisional hold keeps both.
     pub(crate) fn excludes_from_layout_projection(&self) -> bool {
@@ -863,10 +875,12 @@ type ReconcileWindowData = (
         Has<WindowFrameMotion>,
         Has<WindowSpaceReassignmentPending>,
     ),
+    Option<&'static WindowFrameProjectionHold>,
+    Option<&'static WindowFrameProjectionRevision>,
 );
 
 #[derive(SystemParam)]
-pub(super) struct ReconcileState<'w, 's> {
+pub(crate) struct ReconcileState<'w, 's> {
     applications: Query<'w, 's, (Entity, &'static mut Application)>,
     windows: Query<'w, 's, ReconcileWindowData>,
     workspaces: Query<'w, 's, &'static mut LayoutStrip, Without<Window>>,
@@ -1021,6 +1035,8 @@ impl ReconcileState<'_, '_> {
                 _,
                 visibility,
                 (_, _, _, _, reassigned),
+                _,
+                _,
             )) = self.windows.get_mut(entity)
             else {
                 continue;
@@ -1312,6 +1328,8 @@ impl ReconcileState<'_, '_> {
             floating,
             visibility,
             (defaults_pending, repositioning, resizing, presenting, space_reassignment_pending),
+            projection_hold,
+            projection_revision,
         ) in &mut self.windows
         {
             let window_id = window.id();
@@ -1333,6 +1351,12 @@ impl ReconcileState<'_, '_> {
                 continue;
             }
 
+            let projection_revision = projection_revision.map_or(0, |revision| revision.0);
+            // A hold names the revision that was present when projection became
+            // unresolved. Until render publishes a newer target, an observation of
+            // the historical desired frame cannot confirm, align, or adopt intent.
+            let reprojection_pending = projection_hold
+                .is_some_and(|hold| hold.requires_reprojection_after(projection_revision));
             if space_reassignment_pending {
                 sync.frame_convergence.remove(&entity);
                 let Ok(frame) = window.update_frame().inspect_err(|error| {
@@ -1341,13 +1365,15 @@ impl ReconcileState<'_, '_> {
                     remove_observed_frame(entity, commands);
                     continue;
                 };
-                adopt_floating_frame(
-                    &mut position,
-                    &mut bounds,
-                    &mut desired,
-                    &mut presented,
-                    frame,
-                );
+                if !reprojection_pending {
+                    adopt_floating_frame(
+                        &mut position,
+                        &mut bounds,
+                        &mut desired,
+                        &mut presented,
+                        frame,
+                    );
+                }
                 if let Some(mut observed) = observed {
                     if observed.0 != frame {
                         observed.0 = frame;
@@ -1389,6 +1415,7 @@ impl ReconcileState<'_, '_> {
             });
             if !floating
                 && !projection_blocked
+                && !reprojection_pending
                 && let Some(strip) = owning_strip
                 && let Some(state) = strip
                     .index_of(entity)
@@ -1419,6 +1446,7 @@ impl ReconcileState<'_, '_> {
             }
             let refusal = self.refusals.get(entity).ok().copied();
             let can_adopt_frame = !projection_blocked
+                && !reprojection_pending
                 && visibility.is_none()
                 && !repositioning
                 && !resizing
@@ -1532,7 +1560,7 @@ impl ReconcileState<'_, '_> {
 /// Reconciles the macOS window inventory with ECS. Query failures are
 /// deliberately fail-open: absence is actionable only when both AX and the
 /// full `WindowServer` session inventory succeeded.
-pub(super) fn reconcile_windows(
+pub(crate) fn reconcile_windows(
     mut messages: MessageReader<Event>,
     mut state: ReconcileState,
     window_manager: Res<WindowManager>,

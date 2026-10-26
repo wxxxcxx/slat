@@ -117,6 +117,7 @@ type PendingWindowFrames<'w, 's> = Query<
         With<DefaultWindowFrame>,
         With<DisplayTransferFrame>,
         With<WindowFrameProjectionHold>,
+        With<WindowFrameReprojectionRequested>,
         Changed<DesiredWindowFrame>,
         Changed<WindowFrameProjectionRevision>,
     )>,
@@ -1191,6 +1192,12 @@ pub(super) fn commit_default_window_frames(ctx: WindowFrameCommitCtx) {
     commit_window_frames(ctx, true);
 }
 
+fn clear_reprojection_request(commands: &mut Commands, entity: Entity) {
+    if let Ok(mut entity_commands) = commands.get_entity(entity) {
+        entity_commands.try_remove::<WindowFrameReprojectionRequested>();
+    }
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "serialize default, interactive, and corrective writes with their common readback policy"
@@ -1298,6 +1305,18 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
         // all three still share the same native ownership checks below.
         let interactive = interactive
             .filter(|request| transfer.is_none() && request.incarnation == window.incarnation());
+        if floating
+            || unavailable
+            || reassigning
+            || default_frame.is_some()
+            || transfer.is_some()
+            || interactive.is_some()
+        {
+            clear_reprojection_request(&mut commands, entity);
+            commands
+                .entity(entity)
+                .try_remove::<WindowFrameProjectionHold>();
+        }
         let correcting = default_frame.is_none()
             && transfer.is_none()
             && interactive.is_none()
@@ -1305,7 +1324,13 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
             && !floating
             && !moving;
         let projection_recovered;
-        if default_frame.is_none() && transfer.is_none() && interactive.is_none() {
+        if default_frame.is_none()
+            && transfer.is_none()
+            && interactive.is_none()
+            && !floating
+            && !unavailable
+            && !reassigning
+        {
             let projection_state = (!invisible)
                 .then(|| {
                     layout_strips
@@ -1345,6 +1370,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                         presented.bypass_change_detection().0 = observed.0;
                     }
                     sync.finish_frame_attempt(entity, desired.0, false);
+                    clear_reprojection_request(&mut commands, entity);
                     let mut entity_commands = commands.entity(entity);
                     if projection_held.is_none() {
                         entity_commands
@@ -1368,6 +1394,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                     commands
                         .entity(entity)
                         .try_remove::<WindowFrameProjectionHold>();
+                    clear_reprojection_request(&mut commands, entity);
                 }
             }
             if !correcting
@@ -1403,6 +1430,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
             || (default_frame.is_none() && defaults_pending)
             || !control_target_current
         {
+            clear_reprojection_request(&mut commands, entity);
             sync.finish_frame_attempt(entity, desired.0, false);
             commands
                 .entity(entity)
@@ -1420,6 +1448,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                 .iter()
                 .any(|(strip, _)| strip.is_inactive_tab(entity, focused))
         {
+            clear_reprojection_request(&mut commands, entity);
             sync.finish_frame_attempt(entity, desired.0, false);
             commands
                 .entity(entity)
@@ -1429,6 +1458,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
         }
         let native_fullscreen = fullscreen.contains(entity);
         if native_fullscreen || window.try_is_full_screen().unwrap_or(true) {
+            clear_reprojection_request(&mut commands, entity);
             sync.finish_frame_attempt(entity, desired.0, false);
             commands
                 .entity(entity)
@@ -1441,6 +1471,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
             && transfer.is_none()
             && settling.contains(entity)
         {
+            clear_reprojection_request(&mut commands, entity);
             sync.finish_frame_attempt(entity, desired.0, false);
             commands
                 .entity(entity)
@@ -1480,6 +1511,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                     })
             });
             if invisible || owned_strip.is_none() {
+                clear_reprojection_request(&mut commands, entity);
                 sync.finish_frame_attempt(entity, desired.0, false);
                 commands
                     .entity(entity)
@@ -1491,6 +1523,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                 unreachable!("owned strip was checked above");
             };
             let Some(index) = strip.index_of(entity).ok() else {
+                clear_reprojection_request(&mut commands, entity);
                 sync.finish_frame_attempt(entity, desired.0, false);
                 commands
                     .entity(entity)
