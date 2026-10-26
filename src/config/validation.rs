@@ -3,6 +3,7 @@ use super::{InnerConfig, MainOptions};
 impl InnerConfig {
     pub(super) fn validate(&self) -> Result<(), String> {
         self.bar.validate()?;
+        self.column_tabs.validate()?;
         self.options.validate()?;
         if let Some(swipe) = &self.swipe {
             finite_fields(
@@ -33,13 +34,20 @@ impl MainOptions {
                 ("swipe_deceleration", self.swipe_deceleration),
             ],
         )?;
-        if let Some(threshold) = self.deck_scroll_threshold {
+        if let (Some(tabs), Some(legacy)) = (self.tabs_runtime, self.legacy_deck_runtime)
+            && tabs != legacy
+        {
+            return Err(format!(
+                "spool.setup: options.tabs_runtime ({tabs:?}) and the deprecated options.deck_runtime ({legacy:?}) disagree; set only options.tabs_runtime"
+            ));
+        }
+        if let Some(threshold) = self.tabs_scroll_threshold {
             if !threshold.is_finite() {
-                return Err("spool.setup: options.deck_scroll_threshold must be finite".into());
+                return Err("spool.setup: options.tabs_scroll_threshold must be finite".into());
             }
             if threshold <= 0.0 {
                 return Err(
-                    "spool.setup: options.deck_scroll_threshold must be greater than zero".into(),
+                    "spool.setup: options.tabs_scroll_threshold must be greater than zero".into(),
                 );
             }
         }
@@ -67,17 +75,17 @@ fn finite_fields(path: &str, fields: &[(&str, Option<f64>)]) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::DeckRuntimeModeOption;
+    use crate::config::TabsRuntimeModeOption;
 
     #[test]
-    fn every_deck_runtime_mode_is_valid_configuration() {
-        for deck_runtime in [
-            DeckRuntimeModeOption::Off,
-            DeckRuntimeModeOption::Diagnostic,
-            DeckRuntimeModeOption::Enabled,
+    fn every_tabs_runtime_mode_is_valid_configuration() {
+        for tabs_runtime in [
+            TabsRuntimeModeOption::Off,
+            TabsRuntimeModeOption::Diagnostic,
+            TabsRuntimeModeOption::Enabled,
         ] {
             let options = MainOptions {
-                deck_runtime,
+                tabs_runtime: Some(tabs_runtime),
                 ..MainOptions::default()
             };
             assert!(options.validate().is_ok());

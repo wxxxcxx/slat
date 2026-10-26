@@ -1,4 +1,4 @@
-//! Pure geometry derivation for Stack and Deck column presentation.
+//! Pure geometry derivation for Stack and Tabs column presentation.
 //!
 //! This module operates only on already-trusted, padded slot values. It does
 //! not observe native windows, touch ECS state, or write frames. Horizontal and
@@ -7,13 +7,14 @@
 
 #![allow(
     dead_code,
-    reason = "the pure Deck geometry slice is tested before runtime integration"
+    reason = "the pure Tabs geometry slice is tested before runtime integration"
 )]
 
 use std::collections::HashSet;
 
 use crate::axis_fit::project_axis;
 use crate::axis_fit::{AxisClassification, AxisFit, AxisProjectionOutcome, MergedAxisEvidence};
+use crate::config::column_tabs::TabsBarPosition;
 use crate::presentation::{
     ActivePresentation, AxisFitStep, BlockedCause, ColumnPresentationSummary, PendingCause,
     SlotPoint, SlotRect, StackItemId,
@@ -29,11 +30,11 @@ pub enum ColumnPresentationMode {
     /// Items retain their original requested heights and are laid out vertically.
     Stack,
     /// Every item requests the complete viewport height and is vertically centered.
-    DeckFill,
+    TabsFill,
 }
 
-/// The single stack-versus-Deck boundary rule: content exactly equal to the
-/// viewport remains Stack; only strict overflow selects `DeckFill`.
+/// The single stack-versus-Tabs boundary rule: content exactly equal to the
+/// viewport remains Stack; only strict overflow selects `TabsFill`.
 #[must_use]
 pub(crate) fn presentation_mode_for_stack_content(
     stack_content_height: i64,
@@ -42,13 +43,128 @@ pub(crate) fn presentation_mode_for_stack_content(
     if stack_content_height <= viewport_height {
         ColumnPresentationMode::Stack
     } else {
-        ColumnPresentationMode::DeckFill
+        ColumnPresentationMode::TabsFill
     }
+}
+
+/// One Column Tabs column's bar rectangle and the window viewport it leaves.
+///
+/// Both rectangles use the column's own x extent, so the bar is exactly as wide
+/// as its column and the items keep the column's horizontal placement. They are
+/// disjoint: the bar occupies `bar.height` points that the window viewport does
+/// not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TabsBarSlot {
+    /// The bar's own rectangle, in the same slot space as the column.
+    pub bar: SlotRect,
+    /// The window viewport: the column's x extent and the height left after the
+    /// bar.
+    pub content: SlotRect,
+}
+
+/// Why a Column Tabs column keeps its full-height window viewport and shows no
+/// bar. Reported as a diagnostic; it never changes authored layout intent and
+/// never demotes an item to floating.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabsBarSuppressed<I> {
+    /// The configured bar leaves no positive window height.
+    NoContentHeight {
+        /// Configured bar height in slot points.
+        bar_height: i64,
+        /// The column's usable viewport height.
+        viewport_height: i64,
+    },
+    /// One item's padded native minimum is taller than the height left after the
+    /// bar, so reducing the viewport would produce a frame macOS would refuse.
+    NativeMinimumExceedsContent {
+        /// The item with the smallest blocking minimum, in stable order.
+        item: I,
+        /// That item's padded native minimum height.
+        minimum: i64,
+        /// Height left after the bar.
+        content_height: i64,
+    },
+}
+
+/// The result of placing one Column Tabs bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabsBarPlacement<I> {
+    /// The bar is placed and the window viewport is reduced by its height.
+    Placed(TabsBarSlot),
+    /// The bar is not shown and windows keep the full-height viewport.
+    Suppressed(TabsBarSuppressed<I>),
+}
+
+/// Places one Column Tabs bar against its column and the display viewport.
+///
+/// `column` supplies the x extent only; `viewport` supplies the usable y extent
+/// the column occupies. `item_minimums` is every stack item's padded native
+/// minimum height, so a bar that would leave less room than an item needs is
+/// suppressed instead of producing a frame macOS refuses.
+///
+/// The bar is never drawn over a window: the returned `content` rectangle always
+/// excludes the bar's height on the requested side.
+#[must_use]
+pub fn place_tabs_bar<I: Copy>(
+    column: SlotRect,
+    viewport: SlotRect,
+    bar_height: i64,
+    position: TabsBarPosition,
+    item_minimums: &[(I, i64)],
+) -> TabsBarPlacement<I> {
+    let content_height = viewport.height.saturating_sub(bar_height);
+    if bar_height <= 0 || content_height <= 0 || column.width <= 0 {
+        return TabsBarPlacement::Suppressed(TabsBarSuppressed::NoContentHeight {
+            bar_height,
+            viewport_height: viewport.height,
+        });
+    }
+    if let Some((item, minimum)) = item_minimums
+        .iter()
+        .copied()
+        .filter(|(_, minimum)| *minimum > content_height)
+        .min_by_key(|(_, minimum)| *minimum)
+    {
+        return TabsBarPlacement::Suppressed(TabsBarSuppressed::NativeMinimumExceedsContent {
+            item,
+            minimum,
+            content_height,
+        });
+    }
+
+    let (bar_y, content_y) = match position {
+        TabsBarPosition::Bottom => (
+            viewport.origin.y.saturating_add(content_height),
+            viewport.origin.y,
+        ),
+        TabsBarPosition::Top => (
+            viewport.origin.y,
+            viewport.origin.y.saturating_add(bar_height),
+        ),
+    };
+    TabsBarPlacement::Placed(TabsBarSlot {
+        bar: SlotRect {
+            origin: SlotPoint {
+                x: column.origin.x,
+                y: bar_y,
+            },
+            width: column.width,
+            height: bar_height,
+        },
+        content: SlotRect {
+            origin: SlotPoint {
+                x: column.origin.x,
+                y: content_y,
+            },
+            width: column.width,
+            height: content_height,
+        },
+    })
 }
 
 /// One stack item's trusted geometry inputs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DeckItemInput {
+pub struct TabsItemInput {
     /// Stable stack item identity.
     pub id: StackItemId,
     /// Height requested by the item's original height policy, in slot points.
@@ -68,7 +184,7 @@ pub struct ColumnGeometryInput {
     /// Column origin and the viewport extents used for classification.
     pub viewport: ColumnViewport,
     /// Stack items in their stable presentation order.
-    pub items: Vec<DeckItemInput>,
+    pub items: Vec<TabsItemInput>,
     /// Explicit local active item. When present, it must identify one input item.
     pub active_item: Option<StackItemId>,
 }
@@ -101,7 +217,7 @@ pub enum ProjectionStage {
 
 /// One axis projection retained in a column's projection chain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DeckProjectionStep {
+pub struct TabsProjectionStep {
     /// Stage that produced this projection.
     pub stage: ProjectionStage,
     /// Item projected, or `None` for a column-wide projection.
@@ -112,7 +228,7 @@ pub struct DeckProjectionStep {
 
 /// Final geometry and projection evidence for one stack item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DeckItemGeometry {
+pub struct TabsItemGeometry {
     /// Stable stack item identity.
     pub id: StackItemId,
     /// Final slot-space frame.
@@ -137,9 +253,9 @@ pub struct ColumnGeometry {
     /// Completeness of the explicitly selected active item.
     pub active: ActivePresentation,
     /// Final frames in their original stable order.
-    pub items: Vec<DeckItemGeometry>,
+    pub items: Vec<TabsItemGeometry>,
     /// Ordered projection evidence used to derive the geometry.
-    pub projection_chain: Vec<DeckProjectionStep>,
+    pub projection_chain: Vec<TabsProjectionStep>,
 }
 
 /// A structural input error that makes column geometry undefined.
@@ -173,7 +289,7 @@ pub enum ColumnGeometryOutcome {
     InvalidInput(GeometryInputError),
 }
 
-/// Derives Stack or Deck geometry from trusted numeric inputs.
+/// Derives Stack or Tabs geometry from trusted numeric inputs.
 ///
 /// Missing evidence returns [`PendingCause::NativeEvidenceUnknown`]. Inverted
 /// constraints return [`BlockedCause::ConstraintConflict`], while invalid
@@ -339,7 +455,7 @@ fn project_item_geometries(
     effective_column_width: i64,
     mode: ColumnPresentationMode,
     stack_vertical: &[AxisClassification],
-) -> Result<Vec<DeckItemGeometry>, ColumnGeometryOutcome> {
+) -> Result<Vec<TabsItemGeometry>, ColumnGeometryOutcome> {
     let mut items = Vec::with_capacity(input.items.len());
     let mut next_y = input.viewport.origin.y;
     for (item, stack_classification) in input.items.iter().zip(stack_vertical) {
@@ -362,7 +478,7 @@ fn project_item_geometries(
 
         let requested_height = match mode {
             ColumnPresentationMode::Stack => stack_classification.requested,
-            ColumnPresentationMode::DeckFill => input.viewport.height,
+            ColumnPresentationMode::TabsFill => input.viewport.height,
         };
         let frame_height = non_conflicting_projection(project_axis(
             input.viewport.height,
@@ -382,7 +498,7 @@ fn project_item_geometries(
 
         let base_y = match mode {
             ColumnPresentationMode::Stack => next_y,
-            ColumnPresentationMode::DeckFill => input
+            ColumnPresentationMode::TabsFill => input
                 .viewport
                 .origin
                 .y
@@ -412,7 +528,7 @@ fn project_item_geometries(
             next_y = y;
         }
 
-        items.push(DeckItemGeometry {
+        items.push(TabsItemGeometry {
             id: item.id,
             frame,
             horizontal: fit_step(frame_width),
@@ -427,28 +543,28 @@ fn build_projection_chain(
     input: &ColumnGeometryInput,
     column_width: ColumnWidth,
     stack_vertical: &[AxisClassification],
-    items: &[DeckItemGeometry],
-) -> Vec<DeckProjectionStep> {
+    items: &[TabsItemGeometry],
+) -> Vec<TabsProjectionStep> {
     let mut projection_chain = Vec::new();
-    projection_chain.push(DeckProjectionStep {
+    projection_chain.push(TabsProjectionStep {
         stage: ProjectionStage::ColumnWidth,
         item: None,
         fit: column_width_step(input.viewport.slot_width, column_width.actual),
     });
     for (item, classification) in input.items.iter().zip(stack_vertical) {
-        projection_chain.push(DeckProjectionStep {
+        projection_chain.push(TabsProjectionStep {
             stage: ProjectionStage::StackHeight,
             item: Some(item.id),
             fit: fit_step(*classification),
         });
     }
     for item in items {
-        projection_chain.push(DeckProjectionStep {
+        projection_chain.push(TabsProjectionStep {
             stage: ProjectionStage::FrameWidth,
             item: Some(item.id),
             fit: item.horizontal,
         });
-        projection_chain.push(DeckProjectionStep {
+        projection_chain.push(TabsProjectionStep {
             stage: ProjectionStage::FrameHeight,
             item: Some(item.id),
             fit: item.vertical,
@@ -583,7 +699,7 @@ fn checked_sum_extents(extents: impl IntoIterator<Item = i64>) -> Option<i64> {
 
 fn active_presentation(
     active_item: Option<StackItemId>,
-    items: &[DeckItemGeometry],
+    items: &[TabsItemGeometry],
 ) -> ActivePresentation {
     let Some(item_id) = active_item else {
         return ActivePresentation::empty();
@@ -617,8 +733,8 @@ mod tests {
         }
     }
 
-    fn item(id: StackItemId, requested_height: i64, vertical: MergedAxisEvidence) -> DeckItemInput {
-        DeckItemInput {
+    fn item(id: StackItemId, requested_height: i64, vertical: MergedAxisEvidence) -> TabsItemInput {
+        TabsItemInput {
             id,
             requested_height,
             horizontal_evidence: known(1, 1_000),
@@ -626,7 +742,7 @@ mod tests {
         }
     }
 
-    fn input(items: Vec<DeckItemInput>, active_item: Option<StackItemId>) -> ColumnGeometryInput {
+    fn input(items: Vec<TabsItemInput>, active_item: Option<StackItemId>) -> ColumnGeometryInput {
         ColumnGeometryInput {
             viewport: viewport(),
             items,
@@ -700,7 +816,7 @@ mod tests {
     }
 
     #[test]
-    fn individually_fitting_items_switch_to_deck_when_stack_sum_exceeds_viewport() {
+    fn individually_fitting_items_switch_to_tabs_when_stack_sum_exceeds_viewport() {
         let mut geometry_input = input(
             vec![
                 item(ITEM_A, 300, known(1, 500)),
@@ -717,7 +833,7 @@ mod tests {
 
         let geometry = derived(&geometry_input);
 
-        assert_eq!(geometry.mode, ColumnPresentationMode::DeckFill);
+        assert_eq!(geometry.mode, ColumnPresentationMode::TabsFill);
         assert_eq!(
             geometry.items[0].frame,
             SlotRect {
@@ -754,7 +870,7 @@ mod tests {
         assert!(!matches!(
             derive_column_geometry(&geometry_input),
             ColumnGeometryOutcome::Derived(ColumnGeometry {
-                mode: ColumnPresentationMode::DeckFill,
+                mode: ColumnPresentationMode::TabsFill,
                 ..
             })
         ));
@@ -952,7 +1068,7 @@ mod tests {
     }
 
     #[test]
-    fn deck_centers_axis_slacks_for_height_and_width() {
+    fn tabs_centers_axis_slacks_for_height_and_width() {
         let mut geometry_input = input(
             vec![
                 item(ITEM_A, 300, known(1, 400)),
@@ -970,7 +1086,7 @@ mod tests {
 
         let geometry = derived(&geometry_input);
 
-        assert_eq!(geometry.mode, ColumnPresentationMode::DeckFill);
+        assert_eq!(geometry.mode, ColumnPresentationMode::TabsFill);
         assert_eq!(
             geometry.items[0].frame,
             SlotRect {
@@ -1001,7 +1117,7 @@ mod tests {
         let right_space = (ORIGIN.x + 900) - (frame.origin.x + frame.width);
         let bottom_space = (ORIGIN.y + 500) - (frame.origin.y + frame.height);
 
-        assert_eq!(geometry.mode, ColumnPresentationMode::DeckFill);
+        assert_eq!(geometry.mode, ColumnPresentationMode::TabsFill);
         assert_eq!(frame.origin, SlotPoint { x: 250, y: 50 });
         assert_eq!((frame.width, frame.height), (599, 499));
         assert_eq!((right_space, bottom_space), (151, 1));
@@ -1114,6 +1230,184 @@ mod tests {
         assert_eq!(unbounded.items[0].horizontal.fit, AxisFit::Fill);
         assert_eq!(unbounded.items[0].vertical.fit, AxisFit::Fill);
         assert_eq!(unbounded.column_width.full_width, 1_000);
+    }
+
+    fn slot(x: i64, y: i64, width: i64, height: i64) -> SlotRect {
+        SlotRect {
+            origin: SlotPoint { x, y },
+            width,
+            height,
+        }
+    }
+
+    const NO_MINIMUMS: &[(StackItemId, i64)] = &[];
+
+    fn item_minimums(pairs: &[(StackItemId, i64)]) -> Vec<(StackItemId, i64)> {
+        pairs.to_vec()
+    }
+
+    #[test]
+    fn a_bottom_bar_keeps_the_column_width_and_shrinks_the_window_viewport() {
+        let column = slot(300, 0, 512, 900);
+        let viewport = slot(0, 100, 1_440, 900);
+        let placement = place_tabs_bar(
+            column,
+            viewport,
+            28,
+            TabsBarPosition::Bottom,
+            item_minimums(&[(ITEM_A, 400)]).as_slice(),
+        );
+        let TabsBarPlacement::Placed(placed) = placement else {
+            panic!("a 28pt bar over a 900pt viewport must be placed: {placement:?}");
+        };
+        // The bar is exactly as wide as its column and sits at the viewport's
+        // bottom edge.
+        assert_eq!(placed.bar.width, column.width);
+        assert_eq!(placed.bar.origin.x, column.origin.x);
+        assert_eq!(placed.bar.height, 28);
+        assert_eq!(placed.bar.origin.y, 100 + 900 - 28);
+        // The window viewport keeps the column width and loses exactly the bar.
+        assert_eq!(placed.content.width, column.width);
+        assert_eq!(placed.content.origin.x, column.origin.x);
+        assert_eq!(placed.content.height, 900 - 28);
+        assert_eq!(placed.content.origin.y, 100);
+        // Bar below content, no shared row.
+        assert_eq!(
+            placed.content.origin.y + placed.content.height,
+            placed.bar.origin.y
+        );
+    }
+
+    #[test]
+    fn a_top_bar_sits_first_and_the_window_viewport_starts_below_it() {
+        let column = slot(300, 0, 512, 900);
+        let viewport = slot(0, 100, 1_440, 900);
+        let placement = place_tabs_bar(
+            column,
+            viewport,
+            28,
+            TabsBarPosition::Top,
+            item_minimums(&[(ITEM_A, 400)]).as_slice(),
+        );
+        let TabsBarPlacement::Placed(placed) = placement else {
+            panic!("a 28pt bar over a 900pt viewport must be placed: {placement:?}");
+        };
+        assert_eq!(placed.bar.origin.y, 100);
+        assert_eq!(placed.bar.height, 28);
+        assert_eq!(placed.bar.width, column.width);
+        assert_eq!(placed.content.origin.y, 100 + 28);
+        assert_eq!(placed.content.height, 900 - 28);
+        assert_eq!(placed.content.width, column.width);
+        // Bar above content, no shared row.
+        assert_eq!(
+            placed.bar.origin.y + placed.bar.height,
+            placed.content.origin.y
+        );
+    }
+
+    #[test]
+    fn the_two_bar_positions_differ_only_in_which_edge_they_take() {
+        let column = slot(0, 0, 400, 600);
+        let viewport = slot(0, 0, 1_000, 600);
+        let minimums = item_minimums(&[(ITEM_A, 100), (ITEM_B, 200)]);
+        let bottom = place_tabs_bar(column, viewport, 40, TabsBarPosition::Bottom, &minimums);
+        let top = place_tabs_bar(column, viewport, 40, TabsBarPosition::Top, &minimums);
+        let (TabsBarPlacement::Placed(bottom), TabsBarPlacement::Placed(top)) = (bottom, top)
+        else {
+            panic!("both positions must place a 40pt bar in a 600pt viewport");
+        };
+        assert_eq!(bottom.content.height, top.content.height);
+        assert_eq!(bottom.bar.height, top.bar.height);
+        assert_eq!(bottom.bar.width, top.bar.width);
+        assert_eq!(bottom.bar.origin.x, top.bar.origin.x);
+        assert_ne!(bottom.bar.origin.y, top.bar.origin.y);
+    }
+
+    #[test]
+    fn another_columns_width_never_leaks_into_the_bar() {
+        let viewport = slot(0, 0, 1_000, 600);
+        let minimums = item_minimums(&[(ITEM_A, 100)]);
+        let narrow = place_tabs_bar(
+            slot(0, 0, 200, 600),
+            viewport,
+            28,
+            TabsBarPosition::Bottom,
+            &minimums,
+        );
+        let wide = place_tabs_bar(
+            slot(200, 0, 800, 600),
+            viewport,
+            28,
+            TabsBarPosition::Top,
+            &minimums,
+        );
+        let (TabsBarPlacement::Placed(narrow), TabsBarPlacement::Placed(wide)) = (narrow, wide)
+        else {
+            panic!("both columns must be placed");
+        };
+        assert_eq!(narrow.bar.width, 200);
+        assert_eq!(narrow.bar.origin.x, 0);
+        assert_eq!(wide.bar.width, 800);
+        assert_eq!(wide.bar.origin.x, 200);
+        assert_eq!(
+            wide.bar.origin.x + wide.bar.width,
+            viewport.origin.x + viewport.width
+        );
+    }
+
+    #[test]
+    fn a_bar_that_leaves_no_window_height_is_suppressed() {
+        let column = slot(0, 0, 400, 40);
+        let viewport = slot(0, 0, 1_000, 40);
+        assert_eq!(
+            place_tabs_bar(column, viewport, 40, TabsBarPosition::Bottom, NO_MINIMUMS),
+            TabsBarPlacement::Suppressed(TabsBarSuppressed::NoContentHeight {
+                bar_height: 40,
+                viewport_height: 40,
+            })
+        );
+        assert_eq!(
+            place_tabs_bar(column, viewport, 0, TabsBarPosition::Top, NO_MINIMUMS),
+            TabsBarPlacement::Suppressed(TabsBarSuppressed::NoContentHeight {
+                bar_height: 0,
+                viewport_height: 40,
+            })
+        );
+    }
+
+    #[test]
+    fn an_item_taller_than_the_reduced_viewport_suppresses_the_bar() {
+        let column = slot(0, 0, 400, 600);
+        let viewport = slot(0, 0, 1_000, 600);
+        // 600 - 28 = 572; this item's native minimum is 400, so it fits and the
+        // bar is placed.
+        assert!(matches!(
+            place_tabs_bar(
+                column,
+                viewport,
+                28,
+                TabsBarPosition::Bottom,
+                &item_minimums(&[(ITEM_A, 400)]),
+            ),
+            TabsBarPlacement::Placed(_)
+        ));
+        // 600 - 28 = 572 < 580: the bar would leave this item less height than
+        // its native minimum, so the column keeps the full-height viewport and
+        // hides the bar instead of writing a frame macOS refuses.
+        assert_eq!(
+            place_tabs_bar(
+                column,
+                viewport,
+                28,
+                TabsBarPosition::Bottom,
+                &item_minimums(&[(ITEM_A, 580), (ITEM_B, 590)]),
+            ),
+            TabsBarPlacement::Suppressed(TabsBarSuppressed::NativeMinimumExceedsContent {
+                item: ITEM_A,
+                minimum: 580,
+                content_height: 572,
+            })
+        );
     }
 
     #[test]

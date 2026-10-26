@@ -7,7 +7,7 @@ use bevy::prelude::Entity;
 
 const OTHER_SPACE: WorkspaceId = super::TEST_WORKSPACE_ID + 1;
 
-fn deck_stacking_fixture() -> (TestHarness, Vec<Entity>) {
+fn tabs_stacking_fixture() -> (TestHarness, Vec<Entity>) {
     let mut harness = TestHarness::new();
     for id in 0..3 {
         harness = harness.with_window(id, |window| {
@@ -37,14 +37,14 @@ fn deck_stacking_fixture() -> (TestHarness, Vec<Entity>) {
     };
     *harness
         .world()
-        .resource_mut::<crate::ecs::deck_runtime::DeckRuntimeMode>() =
-        crate::ecs::deck_runtime::DeckRuntimeMode::Enabled;
+        .resource_mut::<crate::ecs::tabs_runtime::TabsRuntimeMode>() =
+        crate::ecs::tabs_runtime::TabsRuntimeMode::Enabled;
     harness.mock_state.focus_window(0);
     harness.pump_frames(20);
     assert!(
         harness
             .world()
-            .get::<crate::ecs::deck_runtime::DeckOwned>(entities[0])
+            .get::<crate::ecs::tabs_runtime::TabsOwned>(entities[0])
             .is_some()
     );
     let _ = strip_entity;
@@ -54,19 +54,19 @@ fn deck_stacking_fixture() -> (TestHarness, Vec<Entity>) {
 }
 
 #[test]
-fn automatic_deck_stacking_never_raises_owned_items_without_a_grant() {
-    let (mut harness, _entities) = deck_stacking_fixture();
+fn automatic_tabs_stacking_never_raises_owned_items_without_a_grant() {
+    let (mut harness, _entities) = tabs_stacking_fixture();
     harness.mock_state.focus_window(1);
     harness.pump_frames(20);
     assert!(
         harness.mock_state.take_raise_requests().is_empty(),
-        "ordinary confirmed focus must not raise Deck-owned windows"
+        "ordinary confirmed focus must not raise Tabs-owned windows"
     );
 }
 
 #[test]
-fn direct_deck_raise_requires_the_exact_deck_grant() {
-    let (mut harness, entities) = deck_stacking_fixture();
+fn direct_tabs_raise_requires_the_exact_tabs_grant() {
+    let (mut harness, entities) = tabs_stacking_fixture();
     for (entity, with_strip) in [
         (entities[0], true),
         (entities[1], true),
@@ -75,7 +75,7 @@ fn direct_deck_raise_requires_the_exact_deck_grant() {
         harness.world().trigger(RaiseWindow { entity, with_strip });
         assert!(
             harness.mock_state.take_raise_requests().is_empty(),
-            "ordinary direct raise must exclude every Deck-owned item"
+            "ordinary direct raise must exclude every Tabs-owned item"
         );
     }
 }

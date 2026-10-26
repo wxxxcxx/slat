@@ -21,10 +21,10 @@ mod cli;
 mod client;
 #[cfg(feature = "lua")]
 mod client_script;
+mod column_tabs;
+mod column_tabs_input;
 mod commands;
 mod config;
-mod deck;
-mod deck_input;
 mod ecs;
 mod errors;
 mod events;

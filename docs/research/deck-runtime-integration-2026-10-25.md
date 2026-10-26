@@ -1,5 +1,10 @@
 # Deck runtime 接入落地方案
 
+> **术语注记（2026-10-26）**：本文是带日期的实施计划，写于旧名时期；文中 `Deck`
+> 现称 **Column Tabs**（代码前缀 `Tabs`），`DeckFill`/`DeckRuntime` 等名称现为
+> `TabsFill`/`TabsRuntime`，配置键为 `column_tabs` / `tabs_runtime`。正文保留原词以保留
+> 当时的研究记录，术语映射见 [ADR 0026](../adr/0026-column-tabs-vs-native-tabs.md)。
+
 > **历史状态注记（2026-10-26）：** 本文中的 hotzone 输入方案已由
 > [ADR 0025](../adr/0025-visible-sliver-parking.md) 移除；屏幕边缘点击只属于
 > native window。以下仅保留原设计推演与历史基线，不再作为现行计划。

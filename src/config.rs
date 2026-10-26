@@ -33,6 +33,7 @@ use crate::{
     util::{AXUIWrapper, MacResult},
 };
 
+pub mod column_tabs;
 pub mod padding;
 pub mod swipe;
 #[cfg(feature = "lua")]
@@ -178,6 +179,11 @@ impl Config {
 
     pub fn bar_preferences(&self) -> crate::bar::BarPreferences {
         self.inner().bar.clone()
+    }
+
+    /// The `column_tabs` table: bar side, bar height, and icon size.
+    pub fn column_tabs(&self) -> column_tabs::ColumnTabsPreferences {
+        self.inner().column_tabs
     }
 
     // Envelope decay rate (per second). One number describes one thing across
@@ -423,20 +429,26 @@ impl Config {
         self.options().stack_balance_on_enter.unwrap_or(true)
     }
 
-    /// Returns the configured Deck runtime integration mode.
+    /// Returns the configured Tabs runtime integration mode.
     ///
     /// Kept as a configuration-only enum so parsing and validation do not
     /// depend on the ECS runtime type. The default is
-    /// [`DeckRuntimeModeOption::Enabled`].
-    pub fn deck_runtime_mode(&self) -> DeckRuntimeModeOption {
-        self.options().deck_runtime
+    /// [`TabsRuntimeModeOption::Enabled`].
+    pub fn tabs_runtime_mode(&self) -> TabsRuntimeModeOption {
+        let options = self.options();
+        // `tabs_runtime` wins when both spellings agree; a disagreement is
+        // rejected at load time, so there is no silent override here.
+        options
+            .tabs_runtime
+            .or(options.legacy_deck_runtime)
+            .unwrap_or_default()
     }
 
-    /// Returns the global Deck scroll threshold, defaulting to one unit when
+    /// Returns the global Tabs scroll threshold, defaulting to one unit when
     /// no override is configured. Loaded configuration is validated as finite
     /// and positive before publication.
-    pub fn deck_scroll_threshold(&self) -> f64 {
-        self.options().deck_scroll_threshold.unwrap_or(1.0)
+    pub fn tabs_scroll_threshold(&self) -> f64 {
+        self.options().tabs_scroll_threshold.unwrap_or(1.0)
     }
 
     pub fn floating_window_move_step(&self) -> i32 {
@@ -549,22 +561,24 @@ struct InnerConfig {
     options: MainOptions,
     #[serde(default)]
     bar: crate::bar::BarPreferences,
+    #[serde(default)]
+    column_tabs: column_tabs::ColumnTabsPreferences,
     windows: Option<HashMap<String, WindowParams>>,
     swipe: Option<swipe::SwipeOptions>,
     padding: Option<padding::PaddingOptions>,
 }
 
-/// User-configurable Deck runtime integration mode.
+/// User-configurable Tabs runtime integration mode.
 ///
 /// This intentionally mirrors, but does not depend on, the ECS runtime mode.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum DeckRuntimeModeOption {
-    /// Preserve the legacy window behavior and do not run Deck diagnostics.
+pub enum TabsRuntimeModeOption {
+    /// Preserve the legacy window behavior and do not run Tabs diagnostics.
     Off,
-    /// Produce read-only Deck diagnostics without changing window behavior.
+    /// Produce read-only Tabs diagnostics without changing window behavior.
     Diagnostic,
-    /// Enable Deck layout, floating, presentation, and focus behavior.
+    /// Enable Tabs layout, floating, presentation, and focus behavior.
     #[default]
     Enabled,
 }
@@ -644,13 +658,19 @@ pub struct MainOptions {
     /// Default: true. A manual height edit switches that column to custom mode.
     pub stack_balance_on_enter: Option<bool>,
 
-    /// Default raw scroll delta needed to advance one Deck item. Commands may
+    /// Default raw scroll delta needed to advance one Tabs item. Commands may
     /// override this per invocation. Default: 1.0.
-    pub deck_scroll_threshold: Option<f64>,
+    pub tabs_scroll_threshold: Option<f64>,
 
-    /// Selects the Deck runtime integration mode. Default: `enabled`.
+    /// Selects the Column Tabs runtime integration mode. Default: `enabled`.
     #[serde(default)]
-    pub deck_runtime: DeckRuntimeModeOption,
+    pub tabs_runtime: Option<TabsRuntimeModeOption>,
+
+    /// Deprecated spelling of [`Self::tabs_runtime`], kept so an existing
+    /// `options.deck_runtime` setup keeps working. Setting both to different
+    /// modes is a configuration error rather than a silent override.
+    #[serde(default, rename = "deck_runtime")]
+    pub legacy_deck_runtime: Option<TabsRuntimeModeOption>,
 }
 
 impl Default for MainOptions {
@@ -682,8 +702,9 @@ impl Default for MainOptions {
             space_switch_animation: None,
             automatic_reconcile: None,
             stack_balance_on_enter: None,
-            deck_scroll_threshold: None,
-            deck_runtime: DeckRuntimeModeOption::Enabled,
+            tabs_scroll_threshold: None,
+            tabs_runtime: None,
+            legacy_deck_runtime: None,
         }
     }
 }
@@ -1714,7 +1735,7 @@ fn grid_rejects_invalid_fields_and_non_finite_ratios() {
 fn test_config_defaults() {
     let config = Config::default();
     assert_eq!(config.menubar_height(), None);
-    assert_eq!(config.deck_scroll_threshold(), 1.0);
+    assert_eq!(config.tabs_scroll_threshold(), 1.0);
 }
 
 #[test]
@@ -1793,36 +1814,131 @@ mod lua_setup_tests {
     }
 
     #[test]
-    fn deck_runtime_mode_defaults_enabled_and_accepts_each_explicit_mode() {
+    fn tabs_runtime_mode_defaults_enabled_and_accepts_each_explicit_mode() {
         assert_eq!(
-            Config::default().deck_runtime_mode(),
-            DeckRuntimeModeOption::Enabled
+            Config::default().tabs_runtime_mode(),
+            TabsRuntimeModeOption::Enabled
         );
         assert_eq!(
-            config_from_source("return {}").deck_runtime_mode(),
-            DeckRuntimeModeOption::Enabled
+            config_from_source("return {}").tabs_runtime_mode(),
+            TabsRuntimeModeOption::Enabled
         );
 
         for (value, expected) in [
-            ("off", DeckRuntimeModeOption::Off),
-            ("diagnostic", DeckRuntimeModeOption::Diagnostic),
-            ("enabled", DeckRuntimeModeOption::Enabled),
+            ("off", TabsRuntimeModeOption::Off),
+            ("diagnostic", TabsRuntimeModeOption::Diagnostic),
+            ("enabled", TabsRuntimeModeOption::Enabled),
         ] {
             let config = config_from_source(&format!(
-                "return {{ options = {{ deck_runtime = \"{value}\" }} }}"
+                "return {{ options = {{ tabs_runtime = \"{value}\" }} }}"
             ));
-            assert_eq!(config.deck_runtime_mode(), expected);
+            assert_eq!(config.tabs_runtime_mode(), expected);
         }
     }
 
     #[test]
-    fn deck_runtime_mode_rejects_unknown_values() {
+    fn column_tabs_defaults_to_bottom_bar_28_with_16_point_icons() {
+        let preferences = Config::default().column_tabs();
+        assert_eq!(
+            preferences.bar_position,
+            crate::config::column_tabs::TabsBarPosition::Bottom
+        );
+        assert!((preferences.bar_height - 28.0).abs() < f64::EPSILON);
+        assert!((preferences.icon_size - 16.0).abs() < f64::EPSILON);
+        assert_eq!(
+            config_from_source("return {}").column_tabs(),
+            preferences,
+            "an omitted column_tabs table must keep the built-in defaults"
+        );
+    }
+
+    #[test]
+    fn column_tabs_accepts_top_and_bottom_and_a_reload_changes_nothing_else() {
+        for spelling in ["top", "bottom"] {
+            let config = config_from_source(&format!(
+                "return {{ column_tabs = {{ bar_position = \"{spelling}\", bar_height = 32, icon_size = 18 }} }}"
+            ));
+            let preferences = config.column_tabs();
+            assert_eq!(
+                preferences.bar_position.as_str(),
+                spelling,
+                "the configured bar side must survive the load"
+            );
+            assert!((preferences.bar_height - 32.0).abs() < f64::EPSILON);
+            assert!((preferences.icon_size - 18.0).abs() < f64::EPSILON);
+        }
+
+        let config = config_from_source("return { column_tabs = { bar_position = 'top' } }");
+        let before = config.column_tabs();
+        assert_eq!(before.bar_position.as_str(), "top");
+        // A hot update publishes the new table atomically; a reader that clones
+        // between stores sees one complete configuration, never a mix.
+        config.replace_inner_from(&config_from_source(
+            "return { column_tabs = { bar_position = 'bottom', bar_height = 40 } }",
+        ));
+        let after = config.column_tabs();
+        assert_eq!(after.bar_position.as_str(), "bottom");
+        assert!((after.bar_height - 40.0).abs() < f64::EPSILON);
+        assert!((after.icon_size - 16.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_column_tabs_bar_that_cannot_hold_its_icon_is_rejected() {
         let lua = Lua::new();
-        let value = lua
-            .load("return { options = { deck_runtime = 'sometimes' } }")
+        for source in [
+            "return { column_tabs = { bar_height = 8 } }",
+            "return { column_tabs = { bar_height = 500 } }",
+            "return { column_tabs = { icon_size = 2 } }",
+            "return { column_tabs = { bar_height = 20, icon_size = 20 } }",
+        ] {
+            let value: mlua::Value = lua.load(source).eval().expect("valid Lua");
+            let error = config_from_lua(&lua, value)
+                .expect_err("a bar that cannot hold its icon must be rejected");
+            let _ = source;
+            assert!(
+                error.to_string().contains("column_tabs"),
+                "the error must name the rejected table: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_deprecated_tabs_runtime_spelling_still_loads() {
+        let alias = config_from_source("return { options = { deck_runtime = 'diagnostic' } }");
+        assert_eq!(alias.tabs_runtime_mode(), TabsRuntimeModeOption::Diagnostic);
+        let both_agreeing = config_from_source(
+            "return { options = { tabs_runtime = 'off', deck_runtime = 'off' } }",
+        );
+        assert_eq!(
+            both_agreeing.tabs_runtime_mode(),
+            TabsRuntimeModeOption::Off
+        );
+    }
+
+    #[test]
+    fn disagreeing_tabs_runtime_spellings_are_a_configuration_error() {
+        let lua = Lua::new();
+        let value: mlua::Value = lua
+            .load("return { options = { tabs_runtime = 'enabled', deck_runtime = 'off' } }")
             .eval()
             .expect("valid Lua");
-        let error = config_from_lua(&lua, value).expect_err("unknown Deck mode must be rejected");
+        let error = config_from_lua(&lua, value)
+            .expect_err("two disagreeing spellings must not silently override each other");
+        let message = error.to_string();
+        assert!(
+            message.contains("tabs_runtime") && message.contains("deck_runtime"),
+            "the error must name both spellings: {message}"
+        );
+    }
+
+    #[test]
+    fn tabs_runtime_mode_rejects_unknown_values() {
+        let lua = Lua::new();
+        let value = lua
+            .load("return { options = { tabs_runtime = 'sometimes' } }")
+            .eval()
+            .expect("valid Lua");
+        let error = config_from_lua(&lua, value).expect_err("unknown Tabs mode must be rejected");
         let message = error.to_string();
         assert!(
             message.contains("unknown variant `sometimes`"),
@@ -2022,7 +2138,7 @@ mod lua_setup_tests {
             "options = { swipe_deceleration = NUMBER }",
             "options = { animation_speed = NUMBER }",
             "options = { sliver_height = NUMBER }",
-            "options = { deck_scroll_threshold = NUMBER }",
+            "options = { tabs_scroll_threshold = NUMBER }",
             "options = { preset_column_widths = { 0.5, NUMBER, 2.0 } }",
             "windows = { example = { width = NUMBER } }",
         ] {
@@ -2039,21 +2155,21 @@ mod lua_setup_tests {
 
     #[test]
     #[allow(clippy::float_cmp)]
-    fn deck_scroll_threshold_must_be_finite_and_positive() {
-        let config = config_from_source("return { options = { deck_scroll_threshold = 0.75 } }");
-        assert_eq!(config.deck_scroll_threshold(), 0.75);
+    fn tabs_scroll_threshold_must_be_finite_and_positive() {
+        let config = config_from_source("return { options = { tabs_scroll_threshold = 0.75 } }");
+        assert_eq!(config.tabs_scroll_threshold(), 0.75);
 
         let lua = Lua::new();
         for source in [
-            "return { options = { deck_scroll_threshold = 0 } }",
-            "return { options = { deck_scroll_threshold = -1 } }",
-            "return { options = { deck_scroll_threshold = 0/0 } }",
-            "return { options = { deck_scroll_threshold = math.huge } }",
+            "return { options = { tabs_scroll_threshold = 0 } }",
+            "return { options = { tabs_scroll_threshold = -1 } }",
+            "return { options = { tabs_scroll_threshold = 0/0 } }",
+            "return { options = { tabs_scroll_threshold = math.huge } }",
         ] {
             let value = lua.load(source).eval().expect("valid Lua");
             let error = config_from_lua(&lua, value).expect_err("invalid threshold");
             assert!(
-                error.to_string().contains("options.deck_scroll_threshold"),
+                error.to_string().contains("options.tabs_scroll_threshold"),
                 "error must name the invalid setting: {error}"
             );
         }

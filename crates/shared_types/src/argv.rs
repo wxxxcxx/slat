@@ -4,8 +4,8 @@
 //! together here and are checked against each other by round-trip tests.
 
 use crate::commands::{
-    Action, ColumnWidth, DeckCommandTarget, Direction, FocusStep, MouseMove, MoveFocus, Operation,
-    PositionMode, ResizeAxis, ResizeDirection, SpaceLayoutOperation,
+    Action, ColumnWidth, Direction, FocusStep, MouseMove, MoveFocus, Operation, PositionMode,
+    ResizeAxis, ResizeDirection, SpaceLayoutOperation, TabsCommandTarget,
 };
 
 /// Why an tokens vector is not an action. Consumers wrap this in their own error
@@ -49,7 +49,10 @@ pub fn parse_action(tokens: &[&str]) -> Result<Action> {
         ["session", "show-desktop"] => Ok(Action::ShowDesktop),
         ["bar", "toggle-collapse"] => Ok(Action::ToggleBarCollapse),
         ["mouse", "next-display"] => Ok(Action::Mouse(MouseMove::ToNextDisplay)),
-        ["deck", rest @ ..] => parse_deck_action(rest),
+        // `deck` is the deprecated spelling of the same commands: it still
+        // parses, but every listing, help text, and diagnostic speaks of
+        // Column Tabs.
+        ["tabs" | "deck", rest @ ..] => parse_tabs_action(rest),
         ["window", rest @ ..] => parse_window_action(rest),
         ["space", "layout", rest @ ..] => parse_layout_action(rest),
         ["space", "focus", id] => Ok(Action::FocusSpace {
@@ -116,19 +119,19 @@ fn move_focus(options: &Options<'_>) -> Result<MoveFocus> {
     }
 }
 
-fn parse_deck_action(tokens: &[&str]) -> Result<Action> {
+fn parse_tabs_action(tokens: &[&str]) -> Result<Action> {
     let (args, opts) = options(tokens, &["--target", "--threshold"], &[])?;
     let target = opts
         .get("--target")
-        .map_or(Ok(DeckCommandTarget::Focused), |value| {
-            DeckCommandTarget::parse(value)
+        .map_or(Ok(TabsCommandTarget::Focused), |value| {
+            TabsCommandTarget::parse(value)
         })?;
     match args.as_slice() {
-        ["next"] if !opts.contains_key("--threshold") => Ok(Action::DeckStep {
+        ["next"] if !opts.contains_key("--threshold") => Ok(Action::TabsStep {
             direction: FocusStep::Next,
             target,
         }),
-        ["previous"] if !opts.contains_key("--threshold") => Ok(Action::DeckStep {
+        ["previous"] if !opts.contains_key("--threshold") => Ok(Action::TabsStep {
             direction: FocusStep::Previous,
             target,
         }),
@@ -154,7 +157,7 @@ fn parse_deck_action(tokens: &[&str]) -> Result<Action> {
                         })
                 })
                 .transpose()?;
-            Ok(Action::DeckScroll {
+            Ok(Action::TabsScroll {
                 delta,
                 target,
                 threshold,
@@ -363,6 +366,7 @@ impl Action {
         };
         Some(match self {
             Self::Window(Operation::SetWidth(_))
+            | Self::TabsSelect { .. }
             | Self::Lua(_)
             | Self::Layout(_)
             | Self::ReorderColumn { .. }
@@ -493,20 +497,20 @@ impl Action {
             Self::MissionControl => owned(&["session", "mission-control"]),
             Self::ShowDesktop => owned(&["session", "show-desktop"]),
             Self::ToggleBarCollapse => owned(&["bar", "toggle-collapse"]),
-            Self::DeckStep { direction, target } => {
-                let mut tokens = vec!["deck".into(), direction.token().into()];
-                if *target != DeckCommandTarget::Focused {
+            Self::TabsStep { direction, target } => {
+                let mut tokens = vec!["tabs".into(), direction.token().into()];
+                if *target != TabsCommandTarget::Focused {
                     tokens.extend(["--target".into(), target.token().into()]);
                 }
                 tokens
             }
-            Self::DeckScroll {
+            Self::TabsScroll {
                 delta,
                 target,
                 threshold,
             } => {
-                let mut tokens = vec!["deck".into(), "scroll".into(), delta.to_string()];
-                if *target != DeckCommandTarget::Focused {
+                let mut tokens = vec!["tabs".into(), "scroll".into(), delta.to_string()];
+                if *target != TabsCommandTarget::Focused {
                     tokens.extend(["--target".into(), target.token().into()]);
                 }
                 if let Some(threshold) = threshold {
@@ -793,72 +797,72 @@ mod tests {
     }
 
     #[test]
-    fn deck_step_actions_parse_and_round_trip_with_both_targets() {
+    fn tabs_step_actions_parse_and_round_trip_with_both_targets() {
         for (tokens, canonical, direction, target) in [
             (
-                vec!["deck", "next"],
-                vec!["deck", "next"],
+                vec!["tabs", "next"],
+                vec!["tabs", "next"],
                 FocusStep::Next,
-                DeckCommandTarget::Focused,
+                TabsCommandTarget::Focused,
             ),
             (
-                vec!["deck", "next", "--target", "pointer"],
-                vec!["deck", "next", "--target", "pointer"],
+                vec!["tabs", "next", "--target", "pointer"],
+                vec!["tabs", "next", "--target", "pointer"],
                 FocusStep::Next,
-                DeckCommandTarget::Pointer,
+                TabsCommandTarget::Pointer,
             ),
             (
-                vec!["deck", "previous"],
-                vec!["deck", "previous"],
+                vec!["tabs", "previous"],
+                vec!["tabs", "previous"],
                 FocusStep::Previous,
-                DeckCommandTarget::Focused,
+                TabsCommandTarget::Focused,
             ),
             (
-                vec!["deck", "previous", "--target", "focused"],
-                vec!["deck", "previous"],
+                vec!["tabs", "previous", "--target", "focused"],
+                vec!["tabs", "previous"],
                 FocusStep::Previous,
-                DeckCommandTarget::Focused,
+                TabsCommandTarget::Focused,
             ),
             (
-                vec!["deck", "previous", "--target", "pointer"],
-                vec!["deck", "previous", "--target", "pointer"],
+                vec!["tabs", "previous", "--target", "pointer"],
+                vec!["tabs", "previous", "--target", "pointer"],
                 FocusStep::Previous,
-                DeckCommandTarget::Pointer,
+                TabsCommandTarget::Pointer,
             ),
         ] {
-            let action = parse_action(&tokens).expect("valid Deck step");
-            assert_eq!(action, Action::DeckStep { direction, target });
+            let action = parse_action(&tokens).expect("valid Tabs step");
+            assert_eq!(action, Action::TabsStep { direction, target });
             assert_eq!(action.to_argv().unwrap(), canonical);
         }
-        assert!(parse_action(&["deck", "next", "--target", "unknown"]).is_err());
-        assert!(parse_action(&["deck", "sideways"]).is_err());
-        assert!(parse_action(&["deck", "next", "extra"]).is_err());
+        assert!(parse_action(&["tabs", "next", "--target", "unknown"]).is_err());
+        assert!(parse_action(&["tabs", "sideways"]).is_err());
+        assert!(parse_action(&["tabs", "next", "extra"]).is_err());
     }
 
     #[test]
-    fn deck_scroll_actions_parse_and_round_trip_with_defaults_and_overrides() {
+    fn tabs_scroll_actions_parse_and_round_trip_with_defaults_and_overrides() {
         for (tokens, canonical, action) in [
             (
-                vec!["deck", "scroll", "0.6"],
-                vec!["deck", "scroll", "0.6"],
-                Action::DeckScroll {
+                vec!["tabs", "scroll", "0.6"],
+                vec!["tabs", "scroll", "0.6"],
+                Action::TabsScroll {
                     delta: 0.6,
-                    target: DeckCommandTarget::Focused,
+                    target: TabsCommandTarget::Focused,
                     threshold: None,
                 },
             ),
             (
-                vec!["deck", "scroll", "-1.25", "--target", "pointer"],
-                vec!["deck", "scroll", "-1.25", "--target", "pointer"],
-                Action::DeckScroll {
+                vec!["tabs", "scroll", "-1.25", "--target", "pointer"],
+                vec!["tabs", "scroll", "-1.25", "--target", "pointer"],
+                Action::TabsScroll {
                     delta: -1.25,
-                    target: DeckCommandTarget::Pointer,
+                    target: TabsCommandTarget::Pointer,
                     threshold: None,
                 },
             ),
             (
                 vec![
-                    "deck",
+                    "tabs",
                     "scroll",
                     "2",
                     "--target",
@@ -866,16 +870,16 @@ mod tests {
                     "--threshold",
                     "0.75",
                 ],
-                vec!["deck", "scroll", "2", "--threshold", "0.75"],
-                Action::DeckScroll {
+                vec!["tabs", "scroll", "2", "--threshold", "0.75"],
+                Action::TabsScroll {
                     delta: 2.0,
-                    target: DeckCommandTarget::Focused,
+                    target: TabsCommandTarget::Focused,
                     threshold: Some(0.75),
                 },
             ),
             (
                 vec![
-                    "deck",
+                    "tabs",
                     "scroll",
                     "0",
                     "--threshold",
@@ -884,7 +888,7 @@ mod tests {
                     "pointer",
                 ],
                 vec![
-                    "deck",
+                    "tabs",
                     "scroll",
                     "0",
                     "--target",
@@ -892,29 +896,29 @@ mod tests {
                     "--threshold",
                     "2.5",
                 ],
-                Action::DeckScroll {
+                Action::TabsScroll {
                     delta: 0.0,
-                    target: DeckCommandTarget::Pointer,
+                    target: TabsCommandTarget::Pointer,
                     threshold: Some(2.5),
                 },
             ),
         ] {
-            let parsed = parse_action(&tokens).expect("valid Deck scroll");
+            let parsed = parse_action(&tokens).expect("valid Tabs scroll");
             assert_eq!(parsed, action);
             assert_eq!(parsed.to_argv().unwrap(), canonical);
             assert_eq!(parse_action(&canonical).unwrap(), action);
         }
 
         for tokens in [
-            &["deck", "scroll"][..],
-            &["deck", "scroll", "NaN"][..],
-            &["deck", "scroll", "inf"][..],
-            &["deck", "scroll", "1", "--threshold", "0"][..],
-            &["deck", "scroll", "1", "--threshold", "-1"][..],
-            &["deck", "scroll", "1", "--threshold", "NaN"][..],
-            &["deck", "scroll", "1", "--threshold", "inf"][..],
-            &["deck", "next", "--threshold", "1"][..],
-            &["deck", "scroll", "1", "--target", "unknown"][..],
+            &["tabs", "scroll"][..],
+            &["tabs", "scroll", "NaN"][..],
+            &["tabs", "scroll", "inf"][..],
+            &["tabs", "scroll", "1", "--threshold", "0"][..],
+            &["tabs", "scroll", "1", "--threshold", "-1"][..],
+            &["tabs", "scroll", "1", "--threshold", "NaN"][..],
+            &["tabs", "scroll", "1", "--threshold", "inf"][..],
+            &["tabs", "next", "--threshold", "1"][..],
+            &["tabs", "scroll", "1", "--target", "unknown"][..],
         ] {
             assert!(parse_action(tokens).is_err(), "{tokens:?}");
         }

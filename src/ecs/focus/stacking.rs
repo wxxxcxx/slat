@@ -7,10 +7,10 @@ use bevy::prelude::*;
 use tracing::debug;
 
 use super::{FocusCoordinator, ObservedFocus};
-use crate::ecs::deck_runtime::DeckOwned;
 use crate::ecs::exit_restore::ExitInProgress;
-use crate::ecs::layout::{Column, LayoutStrip, StackItem, tab_representative};
+use crate::ecs::layout::{Column, LayoutStrip, StackItem, native_tabs_representative};
 use crate::ecs::params::{ActiveDisplay, Windows};
+use crate::ecs::tabs_runtime::TabsOwned;
 use crate::ecs::topology::NativeTopology;
 use crate::ecs::{Initializing, MissionControlActive, NativeFullscreen, Scrolling};
 use crate::manager::WindowManager;
@@ -48,7 +48,7 @@ pub(super) struct TiledStacking<'w, 's> {
     fullscreen: Query<'w, 's, (), With<NativeFullscreen>>,
     scrolling: Query<'w, 's, &'static Scrolling>,
     pending_geometry: Query<'w, 's, (), PendingGeometry>,
-    deck_owned: Query<'w, 's, &'static DeckOwned>,
+    tabs_owned: Query<'w, 's, &'static TabsOwned>,
 }
 
 impl TiledStacking<'_, '_> {
@@ -65,8 +65,8 @@ impl TiledStacking<'_, '_> {
                 .is_ok_and(|scroll| scroll.is_user_swiping)
     }
 
-    fn deck_raise_allowed(&self, entity: Entity) -> bool {
-        !self.deck_owned.contains(entity)
+    fn tabs_raise_allowed(&self, entity: Entity) -> bool {
+        !self.tabs_owned.contains(entity)
     }
 
     fn plan(&self, focus: Entity) -> Option<StackingPlan> {
@@ -83,7 +83,7 @@ impl TiledStacking<'_, '_> {
                         .windows
                         .get_tracked(entity)
                         .is_some_and(|(_, _, state)| state.is_tiled() && state.is_visible())
-                    && self.deck_raise_allowed(entity)
+                    && self.tabs_raise_allowed(entity)
             })?,
         })
     }
@@ -92,7 +92,7 @@ impl TiledStacking<'_, '_> {
         if self.initializing.is_some() || self.exiting.is_some() || self.mission_control.0 {
             return;
         }
-        if !self.deck_raise_allowed(entity) {
+        if !self.tabs_raise_allowed(entity) {
             return;
         }
         if let Some((window, _, state)) = self.windows.get_tracked(entity)
@@ -259,13 +259,15 @@ fn bottom_to_top(
         let mut members = Vec::new();
         match column {
             Column::Single(entity) => members.push(*entity),
-            Column::Tabs(tabs) => members.extend(tab_representative(tabs, Some(focus))),
+            Column::NativeTabs(tabs) => {
+                members.extend(native_tabs_representative(tabs, Some(focus)));
+            }
             Column::Stack(items) => {
                 for item in items.iter().rev() {
                     match item {
                         StackItem::Single(entity) => members.push(*entity),
-                        StackItem::Tabs(tabs) => {
-                            members.extend(tab_representative(tabs, Some(focus)));
+                        StackItem::NativeTabs(tabs) => {
+                            members.extend(native_tabs_representative(tabs, Some(focus)));
                         }
                     }
                 }
@@ -325,9 +327,9 @@ mod tests {
         strip.append(e[0]);
         strip.append_column(Column::Stack(vec![
             StackItem::Single(e[1]),
-            StackItem::Tabs(vec![e[2], e[3]]),
+            StackItem::NativeTabs(vec![e[2], e[3]]),
         ]));
-        strip.append_column(Column::Tabs(vec![e[4], e[5]]));
+        strip.append_column(Column::NativeTabs(vec![e[4], e[5]]));
         strip.append(e[6]);
         assert_eq!(
             bottom_to_top(&strip, e[4], |_| true),
@@ -342,7 +344,7 @@ mod tests {
             Some(vec![e[6], e[0], e[4], e[1], e[3]])
         );
         assert!(
-            matches!(strip.columns().nth(2), Some(Column::Tabs(tabs)) if tabs == &vec![e[4], e[5]])
+            matches!(strip.columns().nth(2), Some(Column::NativeTabs(tabs)) if tabs == &vec![e[4], e[5]])
         );
         assert_eq!(
             bottom_to_top(&strip, e[0], |entity| entity != e[4]),
@@ -361,7 +363,7 @@ mod tests {
         let b = world.spawn_empty().id();
         let mut strip = LayoutStrip::new(1);
         strip.append(outside);
-        strip.append_column(Column::Tabs(vec![a, b]));
+        strip.append_column(Column::NativeTabs(vec![a, b]));
 
         assert_eq!(
             bottom_to_top(&strip, outside, |_| true),

@@ -8,9 +8,21 @@ spool.setup {
     -- New stacks start balanced. A manual height edit switches that column to
     -- custom; Space Layout Equalize returns it to balanced.
     -- stack_balance_on_enter = true,
-    -- Complete Deck runtime is the default product path. Set "off" to keep
-    -- legacy column scrolling, or "diagnostic" for read-only diagnostics.
-    deck_runtime = "enabled",
+    -- Complete Column Tabs runtime is the default product path ("enabled").
+    -- Set "off" to keep legacy column scrolling, or "diagnostic" for read-only
+    -- diagnostics. "deck_runtime" still loads as a deprecated spelling.
+    -- tabs_runtime = "enabled",
+    -- Raw scroll delta that advances one Column Tabs item. Default: 1.0.
+    -- tabs_scroll_threshold = 1.0,
+  },
+  -- Column Tabs: a column whose content overflows shows one stack item at a
+  -- time, with a clickable bar of application icons. Only that column gets a
+  -- bar, and the bar's height comes out of the window viewport, so windows are
+  -- never drawn under it.
+  column_tabs = {
+    bar_position = "bottom", -- "bottom" or "top"
+    bar_height = 28, -- points; 16-72. Subtracted from the window viewport.
+    icon_size = 16, -- points; 6-48, and it must fit inside bar_height.
   },
   -- Editable preferences, not built-in window classification. Higher priority
   -- wins per field; equal priorities use rule-name order. Omit a matcher to
@@ -55,7 +67,7 @@ spool.setup {
     collapse_inactive_spaces = false, -- false keeps Spaces you are not on at the
                                       -- width their columns need (one icon per
                                       -- window); true shrinks them into a compact
-                                      -- deck of up to four icons instead.
+                                      -- compact lane of up to four icons.
   },
 }
 

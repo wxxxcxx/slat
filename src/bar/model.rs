@@ -262,7 +262,10 @@ mod tests {
                         selected: 1,
                         items: Arc::new(vec![
                             StackItemSet::Single(window(10, false)),
-                            StackItemSet::Tabs(Arc::new(vec![window(11, true), window(12, false)])),
+                            StackItemSet::NativeTabs(Arc::new(vec![
+                                window(11, true),
+                                window(12, false),
+                            ])),
                         ]),
                     }]),
                     floating: Arc::new(Vec::new()),

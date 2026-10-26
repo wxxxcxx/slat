@@ -209,7 +209,7 @@ fn native_height_floor_expands_balanced_content_and_reveals_the_focused_item() {
     };
     let config: Config = (
         crate::config::MainOptions {
-            deck_runtime: crate::config::DeckRuntimeModeOption::Off,
+            tabs_runtime: Some(crate::config::TabsRuntimeModeOption::Off),
             ..Default::default()
         },
         vec![],
@@ -262,7 +262,7 @@ fn external_top_edge_resize_realizes_above_viewport_with_constrained_content() {
     let config: Config = (
         crate::config::MainOptions {
             animation_speed: Some(10_000.0),
-            deck_runtime: crate::config::DeckRuntimeModeOption::Off,
+            tabs_runtime: Some(crate::config::TabsRuntimeModeOption::Off),
             ..Default::default()
         },
         vec![],
@@ -810,7 +810,7 @@ fn constrained_height_alignment_uses_projected_content_above_the_viewport() {
     let config: Config = (
         crate::config::MainOptions {
             animation_speed: Some(10_000.0),
-            deck_runtime: crate::config::DeckRuntimeModeOption::Off,
+            tabs_runtime: Some(crate::config::TabsRuntimeModeOption::Off),
             ..Default::default()
         },
         vec![],
@@ -929,7 +929,7 @@ fn constrained_height_alignment_uses_projected_content_below_the_viewport() {
     let config: Config = (
         crate::config::MainOptions {
             animation_speed: Some(10_000.0),
-            deck_runtime: crate::config::DeckRuntimeModeOption::Off,
+            tabs_runtime: Some(crate::config::TabsRuntimeModeOption::Off),
             ..Default::default()
         },
         vec![],
@@ -1076,7 +1076,7 @@ fn constrained_height_alignment_uses_only_the_eligible_cohort() {
     let config: Config = (
         crate::config::MainOptions {
             animation_speed: Some(10_000.0),
-            deck_runtime: crate::config::DeckRuntimeModeOption::Off,
+            tabs_runtime: Some(crate::config::TabsRuntimeModeOption::Off),
             ..Default::default()
         },
         vec![],

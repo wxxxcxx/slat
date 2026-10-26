@@ -856,7 +856,7 @@ pub(super) fn window_floating_trigger(
         }
     }
 
-    // Deck policy already removed the whole item and inserted this marker. The
+    // Tabs policy already removed the whole item and inserted this marker. The
     // floating observer must not add a cosmetic pop-out or grid placement on
     // top of an effect-free membership demotion.
     if pending_defaults.is_policy_floating(entity) {
@@ -1067,7 +1067,7 @@ fn prepare_retile(
     if ineligible.contains(entity) {
         debug!(
             ?entity,
-            "refusing retile for sticky deck policy floating reason"
+            "refusing retile for sticky tabs policy floating reason"
         );
         ctx.commands
             .entity(entity)

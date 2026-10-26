@@ -2,17 +2,17 @@
 
 use crate::axis_fit::{MergedAxisEvidence, NativeAxisObservation};
 use crate::config::Config;
-use crate::ecs::deck_runtime::{
-    DeckColumnDiagnostic, DeckColumnWidthStatus, DeckItemDiagnostic, DeckMemberDiagnostic,
-    DeckMemberVisibility, DeckRuntimeDiagnostics, DeckRuntimeMode, DeckRuntimeSnapshot,
-    DeckRuntimeStatus,
-};
 use crate::ecs::display_attribution::{best_overlapping_display, shows_more_than_sliver};
 use crate::ecs::layout::{Column, LayoutStrip, WidthProjectionBlocked};
 use crate::ecs::native_space::{
     NativeMoveOwner, NativeSpace, SpaceControl, VisibleNativeSpaceMarker,
 };
 use crate::ecs::reconcile::WindowUnavailable;
+use crate::ecs::tabs_runtime::{
+    TabsColumnDiagnostic, TabsColumnWidthStatus, TabsItemDiagnostic, TabsMemberDiagnostic,
+    TabsMemberVisibility, TabsRuntimeDiagnostics, TabsRuntimeMode, TabsRuntimeSnapshot,
+    TabsRuntimeStatus,
+};
 use crate::ecs::tiled_visibility::ParkedTile;
 use crate::ecs::workspace::WindowSpaceReassignmentPending;
 use crate::ecs::{
@@ -97,8 +97,8 @@ pub(crate) struct Projection<'w, 's> {
     focus: Res<'w, crate::ecs::focus::FocusCoordinator>,
     alignments: Res<'w, crate::ecs::alignment::RealizationAlignments>,
     lifecycle: Res<'w, crate::lifecycle::Lifecycle>,
-    deck_mode: Res<'w, DeckRuntimeMode>,
-    deck_diagnostics: Res<'w, DeckRuntimeDiagnostics>,
+    tabs_mode: Res<'w, TabsRuntimeMode>,
+    tabs_diagnostics: Res<'w, TabsRuntimeDiagnostics>,
 }
 
 fn unknown() -> Value {
@@ -115,33 +115,33 @@ fn frame(frame: IRect) -> Value {
 fn column_kind(column: &Column) -> &'static str {
     match column {
         Column::Stack(_) => "stack",
-        Column::Tabs(_) => "tabs",
+        Column::NativeTabs(_) => "native_tabs",
         Column::Single(_) => "single",
     }
 }
 
-fn deck_mode_label(mode: DeckRuntimeMode) -> &'static str {
+fn tabs_mode_label(mode: TabsRuntimeMode) -> &'static str {
     match mode {
-        DeckRuntimeMode::Off => "off",
-        DeckRuntimeMode::Diagnostic => "diagnostic",
-        DeckRuntimeMode::Enabled => "enabled",
+        TabsRuntimeMode::Off => "off",
+        TabsRuntimeMode::Diagnostic => "diagnostic",
+        TabsRuntimeMode::Enabled => "enabled",
     }
 }
 
-fn deck_status(status: DeckRuntimeStatus) -> (&'static str, Value) {
+fn tabs_status(status: TabsRuntimeStatus) -> (&'static str, Value) {
     match status {
-        DeckRuntimeStatus::Unobserved => ("unobserved", Value::Null),
-        DeckRuntimeStatus::Ready => ("ready", Value::Null),
-        DeckRuntimeStatus::ConfigMissing => ("config_missing", Value::Null),
-        DeckRuntimeStatus::ActiveDisplayMissing => ("active_display_missing", Value::Null),
-        DeckRuntimeStatus::ActiveDisplayNotUnique { count } => {
+        TabsRuntimeStatus::Unobserved => ("unobserved", Value::Null),
+        TabsRuntimeStatus::Ready => ("ready", Value::Null),
+        TabsRuntimeStatus::ConfigMissing => ("config_missing", Value::Null),
+        TabsRuntimeStatus::ActiveDisplayMissing => ("active_display_missing", Value::Null),
+        TabsRuntimeStatus::ActiveDisplayNotUnique { count } => {
             ("active_display_not_unique", json!({"count":count}))
         }
-        DeckRuntimeStatus::ActiveWorkspaceMissing => ("active_workspace_missing", Value::Null),
-        DeckRuntimeStatus::ActiveWorkspaceNotUnique { count } => {
+        TabsRuntimeStatus::ActiveWorkspaceMissing => ("active_workspace_missing", Value::Null),
+        TabsRuntimeStatus::ActiveWorkspaceNotUnique { count } => {
             ("active_workspace_not_unique", json!({"count":count}))
         }
-        DeckRuntimeStatus::ActiveWorkspaceParentMismatch {
+        TabsRuntimeStatus::ActiveWorkspaceParentMismatch {
             display,
             strip,
             strip_parent,
@@ -153,31 +153,31 @@ fn deck_status(status: DeckRuntimeStatus) -> (&'static str, Value) {
                 "strip_parent_entity":strip_parent.to_bits(),
             }),
         ),
-        DeckRuntimeStatus::ViewportUnrepresentable { display } => (
+        TabsRuntimeStatus::ViewportUnrepresentable { display } => (
             "viewport_unrepresentable",
             json!({"display_entity":display.to_bits()}),
         ),
     }
 }
 
-fn deck_viewport(viewport: Option<crate::ecs::deck_runtime::DeckRuntimeViewport>) -> Value {
+fn tabs_viewport(viewport: Option<crate::ecs::tabs_runtime::TabsRuntimeViewport>) -> Value {
     viewport.map_or(
         Value::Null,
         |viewport| json!({"width":viewport.width,"height":viewport.height}),
     )
 }
 
-fn deck_axes(axes: TooLargeAxes) -> Value {
+fn tabs_axes(axes: TooLargeAxes) -> Value {
     json!({"horizontal":axes.horizontal,"vertical":axes.vertical})
 }
 
-fn deck_tiling_state(state: TilingState) -> Value {
+fn tabs_tiling_state(state: TilingState) -> Value {
     match state {
         TilingState::NewWindow => json!({"kind":"new_window"}),
         TilingState::PendingSize => json!({"kind":"pending_size"}),
         TilingState::Tiled => json!({"kind":"tiled"}),
         TilingState::FloatingTooLarge(axes) => {
-            json!({"kind":"floating_too_large","axes":deck_axes(axes)})
+            json!({"kind":"floating_too_large","axes":tabs_axes(axes)})
         }
         TilingState::FloatingConstraintConflict => {
             json!({"kind":"floating_constraint_conflict"})
@@ -185,7 +185,7 @@ fn deck_tiling_state(state: TilingState) -> Value {
         TilingState::FloatingFitRecovered(reason) => {
             let reason = match reason {
                 FloatingReason::TooLarge(axes) => {
-                    json!({"kind":"too_large","axes":deck_axes(axes)})
+                    json!({"kind":"too_large","axes":tabs_axes(axes)})
                 }
                 FloatingReason::ConstraintConflict => {
                     json!({"kind":"constraint_conflict"})
@@ -196,11 +196,11 @@ fn deck_tiling_state(state: TilingState) -> Value {
     }
 }
 
-fn deck_eligibility(eligibility: TilingEligibility) -> Value {
+fn tabs_eligibility(eligibility: TilingEligibility) -> Value {
     match eligibility {
         TilingEligibility::Eligible => json!({"kind":"eligible"}),
         TilingEligibility::TooLarge(axes) => {
-            json!({"kind":"too_large","axes":deck_axes(axes)})
+            json!({"kind":"too_large","axes":tabs_axes(axes)})
         }
         TilingEligibility::PendingUnknown => json!({"kind":"pending_unknown"}),
         TilingEligibility::ConstraintConflict => json!({"kind":"constraint_conflict"}),
@@ -208,7 +208,7 @@ fn deck_eligibility(eligibility: TilingEligibility) -> Value {
     }
 }
 
-fn deck_axis_observation(observation: NativeAxisObservation) -> Value {
+fn tabs_axis_observation(observation: NativeAxisObservation) -> Value {
     match observation {
         NativeAxisObservation::Unknown => json!({"kind":"unknown"}),
         NativeAxisObservation::Unusable => json!({"kind":"unusable"}),
@@ -222,7 +222,7 @@ fn deck_axis_observation(observation: NativeAxisObservation) -> Value {
     }
 }
 
-fn deck_evidence(evidence: Option<MergedAxisEvidence>) -> Value {
+fn tabs_evidence(evidence: Option<MergedAxisEvidence>) -> Value {
     evidence.map_or(Value::Null, |evidence| match evidence {
         MergedAxisEvidence::Unknown => json!({"kind":"unknown"}),
         MergedAxisEvidence::KnownUnbounded => json!({"kind":"known_unbounded"}),
@@ -235,7 +235,7 @@ fn deck_evidence(evidence: Option<MergedAxisEvidence>) -> Value {
     })
 }
 
-fn deck_native_range(range: Option<NativeWindowSizeRange>) -> Value {
+fn tabs_native_range(range: Option<NativeWindowSizeRange>) -> Value {
     let Some(range) = range else {
         return Value::Null;
     };
@@ -250,14 +250,14 @@ fn deck_native_range(range: Option<NativeWindowSizeRange>) -> Value {
     }
 }
 
-fn deck_padding(padding: Option<WindowPadding>) -> Value {
+fn tabs_padding(padding: Option<WindowPadding>) -> Value {
     padding.map_or(
         Value::Null,
         |padding| json!({"horizontal":padding.horizontal,"vertical":padding.vertical}),
     )
 }
 
-fn deck_column_width(width: ColumnWidth) -> Value {
+fn tabs_column_width(width: ColumnWidth) -> Value {
     json!({
         "actual":width.actual,
         "full_width":width.full_width,
@@ -266,10 +266,10 @@ fn deck_column_width(width: ColumnWidth) -> Value {
     })
 }
 
-fn deck_width_outcome(outcome: ColumnWidthOutcome) -> Value {
+fn tabs_width_outcome(outcome: ColumnWidthOutcome) -> Value {
     match outcome {
         ColumnWidthOutcome::Resolved(width) => {
-            json!({"kind":"resolved","width":deck_column_width(width)})
+            json!({"kind":"resolved","width":tabs_column_width(width)})
         }
         ColumnWidthOutcome::PendingUnknown => json!({"kind":"pending_unknown"}),
         ColumnWidthOutcome::ConstraintConflict => json!({"kind":"constraint_conflict"}),
@@ -277,7 +277,7 @@ fn deck_width_outcome(outcome: ColumnWidthOutcome) -> Value {
     }
 }
 
-fn deck_width_blocked(reason: WidthProjectionBlocked) -> Value {
+fn tabs_width_blocked(reason: WidthProjectionBlocked) -> Value {
     let kind = match reason {
         WidthProjectionBlocked::UnknownViewport => "unknown_viewport",
         WidthProjectionBlocked::UnknownConfiguration => "unknown_configuration",
@@ -290,76 +290,76 @@ fn deck_width_blocked(reason: WidthProjectionBlocked) -> Value {
     json!({"kind":kind})
 }
 
-fn deck_width_status(status: &DeckColumnWidthStatus) -> Value {
+fn tabs_width_status(status: &TabsColumnWidthStatus) -> Value {
     match status {
-        DeckColumnWidthStatus::Resolved {
+        TabsColumnWidthStatus::Resolved {
             current_width,
             width,
         } => json!({
             "kind":"resolved",
             "current_width":current_width,
-            "width":deck_column_width(*width),
+            "width":tabs_column_width(*width),
         }),
-        DeckColumnWidthStatus::MissingHeightState => json!({"kind":"missing_height_state"}),
-        DeckColumnWidthStatus::NotDiagnosticTiled { item_ids } => json!({
+        TabsColumnWidthStatus::MissingHeightState => json!({"kind":"missing_height_state"}),
+        TabsColumnWidthStatus::NotDiagnosticTiled { item_ids } => json!({
             "kind":"not_diagnostic_tiled",
             "item_ids":item_ids.iter().map(|id|id.0).collect::<Vec<_>>(),
         }),
-        DeckColumnWidthStatus::CurrentWidthUnavailable { reason } => json!({
+        TabsColumnWidthStatus::CurrentWidthUnavailable { reason } => json!({
             "kind":"current_width_unavailable",
-            "reason":deck_width_blocked(*reason),
+            "reason":tabs_width_blocked(*reason),
         }),
-        DeckColumnWidthStatus::PendingEvidence { item_ids } => json!({
+        TabsColumnWidthStatus::PendingEvidence { item_ids } => json!({
             "kind":"pending_evidence",
             "item_ids":item_ids.iter().map(|id|id.0).collect::<Vec<_>>(),
         }),
-        DeckColumnWidthStatus::EvidenceUnrepresentable { item_ids } => json!({
+        TabsColumnWidthStatus::EvidenceUnrepresentable { item_ids } => json!({
             "kind":"evidence_unrepresentable",
             "item_ids":item_ids.iter().map(|id|id.0).collect::<Vec<_>>(),
         }),
-        DeckColumnWidthStatus::ResolutionFailed(outcome) => json!({
+        TabsColumnWidthStatus::ResolutionFailed(outcome) => json!({
             "kind":"resolution_failed",
-            "outcome":deck_width_outcome(*outcome),
+            "outcome":tabs_width_outcome(*outcome),
         }),
     }
 }
 
-fn deck_member(member: &DeckMemberDiagnostic) -> Value {
+fn tabs_member(member: &TabsMemberDiagnostic) -> Value {
     json!({
         "entity":member.entity.to_bits(),
         "window_found":member.window_found,
         "window_id":member.window_id,
         "visibility":match member.visibility {
-            DeckMemberVisibility::Visible=>"none",
-            DeckMemberVisibility::Minimized=>"minimized",
-            DeckMemberVisibility::Hidden=>"hidden",
-            DeckMemberVisibility::Unknown=>"unknown",
+            TabsMemberVisibility::Visible=>"none",
+            TabsMemberVisibility::Minimized=>"minimized",
+            TabsMemberVisibility::Hidden=>"hidden",
+            TabsMemberVisibility::Unknown=>"unknown",
         },
         "focus_switch_eligible":member.focus_switch_eligible,
-        "effective_deck_participant":member.effective_deck_participant,
-        "padding":deck_padding(member.padding),
-        "native_range":deck_native_range(member.native_range),
-        "horizontal":deck_axis_observation(member.horizontal),
-        "vertical":deck_axis_observation(member.vertical),
+        "effective_tabs_participant":member.effective_tabs_participant,
+        "padding":tabs_padding(member.padding),
+        "native_range":tabs_native_range(member.native_range),
+        "horizontal":tabs_axis_observation(member.horizontal),
+        "vertical":tabs_axis_observation(member.vertical),
     })
 }
 
-fn deck_item(item: &DeckItemDiagnostic) -> Value {
+fn tabs_item(item: &TabsItemDiagnostic) -> Value {
     json!({
         "view":"raw_layout_item",
         "id":item.item.0,
-        "prior_state":deck_tiling_state(item.prior_state),
-        "sticky_state":deck_tiling_state(item.sticky_state),
-        "eligibility":deck_eligibility(item.eligibility),
-        "too_large_axes":item.too_large_axes.map(deck_axes),
+        "prior_state":tabs_tiling_state(item.prior_state),
+        "sticky_state":tabs_tiling_state(item.sticky_state),
+        "eligibility":tabs_eligibility(item.eligibility),
+        "too_large_axes":item.too_large_axes.map(tabs_axes),
         "evidence_pending":item.evidence_pending,
-        "horizontal_evidence":deck_evidence(item.horizontal_evidence),
-        "vertical_evidence":deck_evidence(item.vertical_evidence),
-        "members":item.members.iter().map(deck_member).collect::<Vec<_>>(),
+        "horizontal_evidence":tabs_evidence(item.horizontal_evidence),
+        "vertical_evidence":tabs_evidence(item.vertical_evidence),
+        "members":item.members.iter().map(tabs_member).collect::<Vec<_>>(),
     })
 }
 
-fn deck_column(column: &DeckColumnDiagnostic) -> Value {
+fn tabs_column(column: &TabsColumnDiagnostic) -> Value {
     json!({
         "index":column.index,
         "eligibility_ok":column.eligibility_ok,
@@ -367,26 +367,26 @@ fn deck_column(column: &DeckColumnDiagnostic) -> Value {
         "blocked_items":column.blocked_items.iter().map(|id|id.0).collect::<Vec<_>>(),
         "floating_items":column.floating_items.iter().map(|id|id.0).collect::<Vec<_>>(),
         "current_width":column.current_width,
-        "width_status":deck_width_status(&column.width_status),
-        "items":column.items.iter().map(deck_item).collect::<Vec<_>>(),
+        "width_status":tabs_width_status(&column.width_status),
+        "items":column.items.iter().map(tabs_item).collect::<Vec<_>>(),
     })
 }
 
-fn deck_snapshot_presentation(
-    mode: DeckRuntimeMode,
-    snapshot: &DeckRuntimeSnapshot,
+fn tabs_snapshot_presentation(
+    mode: TabsRuntimeMode,
+    snapshot: &TabsRuntimeSnapshot,
     display_id: Option<u32>,
     strip_id: Option<u64>,
 ) -> Value {
-    let (status, status_detail) = deck_status(snapshot.status);
+    let (status, status_detail) = tabs_status(snapshot.status);
     json!({
-        "mode":deck_mode_label(mode),
+        "mode":tabs_mode_label(mode),
         "status":status,
         "status_detail":status_detail,
         "display_id":display_id,
         "strip_id":strip_id,
-        "viewport":deck_viewport(snapshot.viewport),
-        "columns":snapshot.columns.iter().map(deck_column).collect::<Vec<_>>(),
+        "viewport":tabs_viewport(snapshot.viewport),
+        "columns":snapshot.columns.iter().map(tabs_column).collect::<Vec<_>>(),
     })
 }
 
@@ -488,16 +488,16 @@ impl Projection<'_, '_> {
         }).collect()
     }
 
-    fn deck_presentation(
+    fn tabs_presentation(
         &self,
         strip_entity: Entity,
         strip_id: u64,
         display: Entity,
         active: bool,
     ) -> Value {
-        let mode = *self.deck_mode;
+        let mode = *self.tabs_mode;
         let display_id = self.displays.get(display).ok().map(|row| row.1.id());
-        if mode == DeckRuntimeMode::Off {
+        if mode == TabsRuntimeMode::Off {
             return json!({
                 "mode":"off",
                 "status":"off",
@@ -509,12 +509,12 @@ impl Projection<'_, '_> {
             });
         }
 
-        let Some(snapshot) = self.deck_diagnostics.snapshot.as_ref() else {
+        let Some(snapshot) = self.tabs_diagnostics.snapshot.as_ref() else {
             if !active {
                 return Value::Null;
             }
             return json!({
-                "mode":deck_mode_label(mode),
+                "mode":tabs_mode_label(mode),
                 "status":"unobserved",
                 "status_detail":Value::Null,
                 "display_id":display_id,
@@ -541,7 +541,7 @@ impl Projection<'_, '_> {
             .strip
             .and_then(|entity| self.strips.get(entity).ok())
             .map(|row| row.1.id());
-        deck_snapshot_presentation(mode, snapshot, snapshot_display_id, snapshot_strip_id)
+        tabs_snapshot_presentation(mode, snapshot, snapshot_display_id, snapshot_strip_id)
     }
 
     fn layout_rows(&self, budget: &Budget) -> Vec<Value> {
@@ -550,7 +550,7 @@ impl Projection<'_, '_> {
             // is observed visible, not a window's presence or geometry.
             json!({"identity":{"id":strip.id(),"space_id":strip.id(),"display_id":recorded(self.displays.get(parent.parent()).ok().map(|row|row.1.id()))},
                 "state":{"visible":visible,"active":active},
-                "presentation":self.deck_presentation(strip_entity, strip.id(), parent.parent(), active),
+                "presentation":self.tabs_presentation(strip_entity, strip.id(), parent.parent(), active),
                 "columns":strip.columns().enumerate().map(|(index,column)| {
                     let state = strip.column_state(index);
                     let viewport = self.displays.get(parent.parent()).ok().and_then(|row|row.1.checked_viewport(row.2,&self.config)).map(|bounds|bounds.height());
@@ -830,13 +830,13 @@ mod tests {
     use bevy::prelude::Entity;
     use spool_shared_types::inspection::{ReadRequest, Resource, Source};
 
-    use crate::config::{Config, DeckRuntimeModeOption, MainOptions};
-    use crate::ecs::deck_runtime::{
-        DeckRuntimeDiagnostics, DeckRuntimeMode, DeckRuntimeSnapshot, DeckRuntimeStatus,
-        diagnose_active_deck_runtime,
-    };
+    use crate::config::{Config, MainOptions, TabsRuntimeModeOption};
     use crate::ecs::layout::LayoutStrip;
     use crate::ecs::native_space::VisibleNativeSpaceMarker;
+    use crate::ecs::tabs_runtime::{
+        TabsRuntimeDiagnostics, TabsRuntimeMode, TabsRuntimeSnapshot, TabsRuntimeStatus,
+        diagnose_active_tabs_runtime,
+    };
     use crate::ecs::{ActiveDisplayMarker, ActiveWorkspaceMarker, DockPosition};
     use crate::manager::Display;
     use crate::tests::{
@@ -844,10 +844,10 @@ mod tests {
         TEST_WORKSPACE_ID, TestHarness,
     };
 
-    fn deck_config(mode: DeckRuntimeModeOption) -> Config {
+    fn tabs_config(mode: TabsRuntimeModeOption) -> Config {
         (
             MainOptions {
-                deck_runtime: mode,
+                tabs_runtime: Some(mode),
                 ..Default::default()
             },
             vec![],
@@ -871,9 +871,9 @@ mod tests {
 
     fn inspection_state(
         harness: &mut TestHarness,
-    ) -> (Option<DeckRuntimeSnapshot>, Vec<String>, Vec<String>) {
+    ) -> (Option<TabsRuntimeSnapshot>, Vec<String>, Vec<String>) {
         let world = harness.world();
-        let snapshot = world.resource::<DeckRuntimeDiagnostics>().snapshot.clone();
+        let snapshot = world.resource::<TabsRuntimeDiagnostics>().snapshot.clone();
         let strips = {
             let mut query = world.query::<(
                 Entity,
@@ -945,18 +945,18 @@ mod tests {
     }
 
     #[test]
-    fn deck_presentation_off_ignores_a_retained_diagnostic_snapshot() {
+    fn tabs_presentation_off_ignores_a_retained_diagnostic_snapshot() {
         let mut harness = TestHarness::new()
             .with_windows(1)
-            .with_config(deck_config(DeckRuntimeModeOption::Diagnostic));
+            .with_config(tabs_config(TabsRuntimeModeOption::Diagnostic));
         harness.pump_frames(20);
         let snapshot = harness
             .world()
-            .resource::<DeckRuntimeDiagnostics>()
+            .resource::<TabsRuntimeDiagnostics>()
             .snapshot
             .clone()
             .expect("diagnostic mode publishes a snapshot");
-        *harness.world().resource_mut::<DeckRuntimeMode>() = DeckRuntimeMode::Off;
+        *harness.world().resource_mut::<TabsRuntimeMode>() = TabsRuntimeMode::Off;
         let presentation = projection_presentation(&mut harness, TEST_WORKSPACE_ID);
         assert_eq!(presentation["mode"], "off");
         assert_eq!(presentation["status"], "off");
@@ -971,7 +971,7 @@ mod tests {
         assert_eq!(
             harness
                 .world()
-                .resource::<DeckRuntimeDiagnostics>()
+                .resource::<TabsRuntimeDiagnostics>()
                 .snapshot
                 .as_ref()
                 .and_then(|snapshot| snapshot.viewport),
@@ -981,18 +981,18 @@ mod tests {
     }
 
     #[test]
-    fn deck_presentation_projects_a_diagnostic_snapshot_without_mutation() {
+    fn tabs_presentation_projects_a_diagnostic_snapshot_without_mutation() {
         let mut harness = TestHarness::new()
             .with_windows(1)
-            .with_config(deck_config(DeckRuntimeModeOption::Diagnostic));
+            .with_config(tabs_config(TabsRuntimeModeOption::Diagnostic));
         harness.pump_frames(20);
         let before_snapshot = harness
             .world()
-            .resource::<DeckRuntimeDiagnostics>()
+            .resource::<TabsRuntimeDiagnostics>()
             .snapshot
             .clone()
             .expect("diagnostic snapshot");
-        let before_mode = *harness.world().resource::<DeckRuntimeMode>();
+        let before_mode = *harness.world().resource::<TabsRuntimeMode>();
         let before_strip = {
             let world = harness.world();
             let strip = world.query::<&LayoutStrip>().single(world).unwrap();
@@ -1035,7 +1035,7 @@ mod tests {
         assert!(member["window_id"].is_number());
         assert_eq!(member["visibility"], "none");
         assert!(member["focus_switch_eligible"].is_boolean());
-        assert!(member["effective_deck_participant"].is_boolean());
+        assert!(member["effective_tabs_participant"].is_boolean());
         assert!(member["padding"].is_object());
         assert!(member["native_range"]["kind"].is_string());
         assert!(member["horizontal"]["kind"].is_string());
@@ -1044,13 +1044,13 @@ mod tests {
         assert_eq!(
             harness
                 .world()
-                .resource::<DeckRuntimeDiagnostics>()
+                .resource::<TabsRuntimeDiagnostics>()
                 .snapshot
                 .clone(),
             Some(before_snapshot),
             "read-only projection must preserve the diagnostic snapshot"
         );
-        assert_eq!(*harness.world().resource::<DeckRuntimeMode>(), before_mode);
+        assert_eq!(*harness.world().resource::<TabsRuntimeMode>(), before_mode);
         let after_strip = {
             let world = harness.world();
             let strip = world.query::<&LayoutStrip>().single(world).unwrap();
@@ -1068,7 +1068,7 @@ mod tests {
     }
 
     #[test]
-    fn deck_presentation_is_null_for_a_strip_other_than_the_snapshot_strip() {
+    fn tabs_presentation_is_null_for_a_strip_other_than_the_snapshot_strip() {
         let mut harness = TestHarness::new()
             .with_windows(1)
             .with_display(
@@ -1081,7 +1081,7 @@ mod tests {
                 ),
                 vec![EXT_WORKSPACE_ID],
             )
-            .with_config(deck_config(DeckRuntimeModeOption::Diagnostic));
+            .with_config(tabs_config(TabsRuntimeModeOption::Diagnostic));
         harness.pump_frames(20);
 
         let active = projection_presentation(&mut harness, TEST_WORKSPACE_ID);
@@ -1094,10 +1094,10 @@ mod tests {
     }
 
     #[test]
-    fn deck_presentation_projects_display_level_failure_to_all_strips_on_display() {
+    fn tabs_presentation_projects_display_level_failure_to_all_strips_on_display() {
         for mode in [
-            DeckRuntimeModeOption::Diagnostic,
-            DeckRuntimeModeOption::Enabled,
+            TabsRuntimeModeOption::Diagnostic,
+            TabsRuntimeModeOption::Enabled,
         ] {
             let mut harness = TestHarness::new()
                 .with_windows(1)
@@ -1121,7 +1121,7 @@ mod tests {
                     ),
                     vec![EXT_WORKSPACE_ID],
                 )
-                .with_config(deck_config(mode));
+                .with_config(tabs_config(mode));
             harness.pump_frames(20);
 
             let display = display_entity(&mut harness, TEST_DISPLAY_ID);
@@ -1135,22 +1135,22 @@ mod tests {
             remove_active_workspace_markers(&mut harness);
             harness
                 .world()
-                .run_system_once(diagnose_active_deck_runtime)
+                .run_system_once(diagnose_active_tabs_runtime)
                 .expect("failure diagnostics must publish");
             let snapshot = harness
                 .world()
-                .resource::<DeckRuntimeDiagnostics>()
+                .resource::<TabsRuntimeDiagnostics>()
                 .snapshot
                 .clone()
                 .expect("failure snapshot");
-            assert_eq!(snapshot.status, DeckRuntimeStatus::ActiveWorkspaceMissing);
+            assert_eq!(snapshot.status, TabsRuntimeStatus::ActiveWorkspaceMissing);
             assert_eq!(snapshot.display, Some(display));
             assert_eq!(snapshot.strip, None);
 
             let expected_mode = match mode {
-                DeckRuntimeModeOption::Diagnostic => "diagnostic",
-                DeckRuntimeModeOption::Enabled => "enabled",
-                DeckRuntimeModeOption::Off => unreachable!(),
+                TabsRuntimeModeOption::Diagnostic => "diagnostic",
+                TabsRuntimeModeOption::Enabled => "enabled",
+                TabsRuntimeModeOption::Off => unreachable!(),
             };
             let before = inspection_state(&mut harness);
             for (_, space_id) in &same_display_strips {
@@ -1173,7 +1173,7 @@ mod tests {
     }
 
     #[test]
-    fn deck_presentation_without_snapshot_is_unobserved_only_for_the_active_strip() {
+    fn tabs_presentation_without_snapshot_is_unobserved_only_for_the_active_strip() {
         let mut harness = TestHarness::new()
             .with_windows(1)
             .with_display(
@@ -1186,7 +1186,7 @@ mod tests {
                 ),
                 vec![TEST_WORKSPACE_ID, TEST_WORKSPACE_ID + 1],
             )
-            .with_config(deck_config(DeckRuntimeModeOption::Diagnostic));
+            .with_config(tabs_config(TabsRuntimeModeOption::Diagnostic));
         harness.pump_frames(20);
 
         let display = display_entity(&mut harness, TEST_DISPLAY_ID);
@@ -1207,7 +1207,7 @@ mod tests {
             .expect("fixture inactive strip");
         harness
             .world()
-            .resource_mut::<DeckRuntimeDiagnostics>()
+            .resource_mut::<TabsRuntimeDiagnostics>()
             .snapshot = None;
 
         let before = inspection_state(&mut harness);
@@ -1227,14 +1227,14 @@ mod tests {
     }
 
     #[test]
-    fn deck_presentation_handles_empty_columns_items_and_members_without_panicking() {
+    fn tabs_presentation_handles_empty_columns_items_and_members_without_panicking() {
         let mut harness = TestHarness::new()
             .with_windows(1)
-            .with_config(deck_config(DeckRuntimeModeOption::Diagnostic));
+            .with_config(tabs_config(TabsRuntimeModeOption::Diagnostic));
         harness.pump_frames(20);
         let baseline = harness
             .world()
-            .resource::<DeckRuntimeDiagnostics>()
+            .resource::<TabsRuntimeDiagnostics>()
             .snapshot
             .clone()
             .expect("diagnostic snapshot");
@@ -1252,7 +1252,7 @@ mod tests {
         empty_columns.columns.clear();
         harness
             .world()
-            .resource_mut::<DeckRuntimeDiagnostics>()
+            .resource_mut::<TabsRuntimeDiagnostics>()
             .snapshot = Some(empty_columns);
         let before = inspection_state(&mut harness);
         let presentation = projection_presentation(&mut harness, space_id);
@@ -1266,7 +1266,7 @@ mod tests {
         let column_count = empty_items.columns.len();
         harness
             .world()
-            .resource_mut::<DeckRuntimeDiagnostics>()
+            .resource_mut::<TabsRuntimeDiagnostics>()
             .snapshot = Some(empty_items);
         let before = inspection_state(&mut harness);
         let presentation = projection_presentation(&mut harness, space_id);
@@ -1297,7 +1297,7 @@ mod tests {
             .clear();
         harness
             .world()
-            .resource_mut::<DeckRuntimeDiagnostics>()
+            .resource_mut::<TabsRuntimeDiagnostics>()
             .snapshot = Some(empty_members);
         let before = inspection_state(&mut harness);
         let presentation = projection_presentation(&mut harness, space_id);

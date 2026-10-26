@@ -618,7 +618,7 @@ fn cross_display_retired_tab_member_cancels_the_captured_transfer() {
         .world()
         .get_mut::<LayoutStrip>(source)
         .unwrap()
-        .convert_to_tabs(a, b)
+        .convert_to_native_tabs(a, b)
         .unwrap();
     dispatch(&mut harness, Operation::ToNextDisplay(MoveFocus::Follow));
     harness.pump_frames(2);
@@ -893,7 +893,7 @@ fn cross_display_native_tabs_are_not_split_between_displays() {
         .world()
         .get_mut::<LayoutStrip>(source)
         .unwrap()
-        .convert_to_tabs(a, b)
+        .convert_to_native_tabs(a, b)
         .unwrap();
     let group = harness
         .world()
@@ -1061,7 +1061,7 @@ fn cross_display_tab_transfer_waits_for_every_member_to_be_available() {
         .world()
         .get_mut::<LayoutStrip>(source)
         .unwrap()
-        .convert_to_tabs(a, b)
+        .convert_to_native_tabs(a, b)
         .unwrap();
     harness.mock_state.os_withdraw_window(1);
     harness.world().write_message(Event::SpaceChanged);

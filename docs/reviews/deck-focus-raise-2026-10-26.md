@@ -1,5 +1,9 @@
 # Deck 焦点、置前与 presentation 身份修复
 
+> **状态注记（2026-10-26）**：本记录中的 `Deck` 现称 **Column Tabs**，`DeckNext`/
+> `DeckPrevious` 现为 `TabsNext`/`TabsPrevious`。正文保留当时用词，术语映射见
+> [ADR 0026](../adr/0026-column-tabs-vs-native-tabs.md)。
+
 基线：`4fea3aadc9855121e0c76703f8096821005a964d`
 
 实现提交：`dde136f96dece00b43a9442e2aa957a0e745b841`

@@ -253,7 +253,7 @@ pub(crate) fn get_window_in_direction(
             .and_then(|column| column.representative(focused)),
 
         Direction::North => match strip.get(index).ok()? {
-            Column::Single(_) | Column::Tabs(_) => None,
+            Column::Single(_) | Column::NativeTabs(_) => None,
             Column::Stack(stack) => stack
                 .iter()
                 .enumerate()
@@ -263,7 +263,7 @@ pub(crate) fn get_window_in_direction(
         },
 
         Direction::South => match strip.get(index).ok()? {
-            Column::Single(_) | Column::Tabs(_) => None,
+            Column::Single(_) | Column::NativeTabs(_) => None,
             Column::Stack(stack) => stack
                 .iter()
                 .enumerate()

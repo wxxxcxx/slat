@@ -45,12 +45,12 @@ fn focus_read(harness: &mut TestHarness) -> Option<Entity> {
 }
 
 /// The primary strip's first column as tab members, or the raw members of
-/// whatever column holds `probe` (used only where a `Tabs` column is expected).
-fn tabs_of(world: &mut World) -> Vec<Entity> {
+/// whatever column holds `probe` (used only where a `NativeTabs` column is expected).
+fn native_tabs_of(world: &mut World) -> Vec<Entity> {
     let strip = world.query::<&LayoutStrip>().single(world).unwrap();
     match strip.get(0).unwrap() {
-        Column::Tabs(tabs) => tabs.clone(),
-        other => panic!("expected a Tabs column, got {other:?}"),
+        Column::NativeTabs(tabs) => tabs.clone(),
+        other => panic!("expected a NativeTabs column, got {other:?}"),
     }
 }
 
@@ -94,7 +94,7 @@ pub(crate) fn divergent_harness() -> Divergence {
     }
     harness.pump_frames(2);
     assert_eq!(
-        tabs_of(harness.world()),
+        native_tabs_of(harness.world()),
         vec![a, b],
         "the mismatch must survive the projection gate"
     );
@@ -140,7 +140,7 @@ fn numeric_focus_outside_the_target_column_answers_the_memory() {
     let c = find_window_entity(2, harness.world());
     assert_eq!(confirmed(&mut harness), Some(a));
 
-    // `[Single(a), Tabs([b, c])]`: the confirmed focus `a` is outside the tab
+    // `[Single(a), NativeTabs([b, c])]`: the confirmed focus `a` is outside the tab
     // column, so its representative is the remembered member `b`.
     {
         let world = harness.world();
@@ -156,7 +156,7 @@ fn numeric_focus_outside_the_target_column_answers_the_memory() {
             "column 0 must stay the single window `a`"
         );
         assert!(
-            matches!(strip.get(1).unwrap(), Column::Tabs(tabs) if tabs == vec![b, c]),
+            matches!(strip.get(1).unwrap(), Column::NativeTabs(tabs) if tabs == vec![b, c]),
             "column 1 must hold the tab group `[b, c]`"
         );
     }
@@ -285,7 +285,7 @@ fn r4_write_gates_declare_and_pass_the_confirmed_focus_reader() {
 ///
 /// Known exception (not locked here): when the focus read is `None` (marker
 /// stranded on an unavailable window) or names an entity outside the group,
-/// `tab_representative` falls back to `tabs.first()`, so the answer *does*
+/// `native_tabs_representative` falls back to `tabs.first()`, so the answer *does*
 /// depend on the memory order the projection wrote. That leg is rare in an
 /// AC-3 frame (a confirmed member holds the marker) and self-heals on the next
 /// confirmed-target change; it is recorded rather than asserted.
@@ -313,7 +313,7 @@ fn commit_gate_answers_are_invariant_under_the_projection_write() {
         .world()
         .run_system_once(crate::ecs::focus::project_confirmed_focus)
         .unwrap();
-    assert_eq!(tabs_of(harness.world()), vec![b, a]);
+    assert_eq!(native_tabs_of(harness.world()), vec![b, a]);
 
     let after = {
         let world = harness.world();
@@ -359,7 +359,7 @@ struct ProbeLog(Vec<(u64, bool, Vec<Entity>)>);
 fn probe_strip(mut log: ResMut<ProbeLog>, strips: Query<(Entity, Ref<LayoutStrip>)>) {
     for (_, strip) in &strips {
         let tabs = match strip.get(0) {
-            Ok(Column::Tabs(tabs)) => tabs.clone(),
+            Ok(Column::NativeTabs(tabs)) => tabs.clone(),
             _ => Vec::new(),
         };
         log.0
@@ -381,7 +381,7 @@ fn selection_memory_syncs_on_the_projection_frame() {
         strip.append_tab_group(&[a, b]);
     }
     harness.pump_frames(2);
-    assert_eq!(tabs_of(harness.world()), vec![a, b]);
+    assert_eq!(native_tabs_of(harness.world()), vec![a, b]);
 
     harness.world().init_resource::<ProbeLog>();
     harness.app.add_systems(
@@ -434,7 +434,7 @@ fn selection_memory_syncs_on_the_projection_frame() {
     // Non-discriminating end-state lock.
     harness.pump_frames(2);
     assert_eq!(confirmed(&mut harness), Some(b));
-    assert_eq!(tabs_of(harness.world()), vec![b, a]);
+    assert_eq!(native_tabs_of(harness.world()), vec![b, a]);
     assert!(harness.world().get::<FocusedMarker>(b).is_some());
 }
 
@@ -452,7 +452,7 @@ fn projection_closes_the_loop_and_bumps_once() {
         .run_system_once(crate::ecs::focus::project_confirmed_focus)
         .unwrap();
 
-    assert_eq!(tabs_of(harness.world()), vec![b, a]);
+    assert_eq!(native_tabs_of(harness.world()), vec![b, a]);
     assert_eq!(
         revision(harness.world()),
         before + 1,
@@ -497,7 +497,7 @@ fn unconfirmed_request_does_not_advance_the_representative() {
         .unwrap();
     assert_eq!(answers, vec![b], "the request does not advance selection");
     assert_eq!(
-        tabs_of(harness.world()),
+        native_tabs_of(harness.world()),
         vec![a, b],
         "an unconfirmed request must not rewrite the selection memory"
     );
@@ -521,7 +521,7 @@ fn unconfirmed_request_does_not_advance_the_representative() {
         })
         .unwrap();
     assert_eq!(answers, vec![a]);
-    assert_eq!(tabs_of(harness.world()), vec![a, b]);
+    assert_eq!(native_tabs_of(harness.world()), vec![a, b]);
 
     // The memory follows a confirmation that actually moves it: confirming B
     // rewrites `[a, b]` to `[b, a]` and every read answers B.
@@ -530,7 +530,7 @@ fn unconfirmed_request_does_not_advance_the_representative() {
     assert_eq!(confirmed(&mut harness), Some(b));
     assert_eq!(focus_read(&mut harness), Some(b));
     assert_eq!(
-        tabs_of(harness.world()),
+        native_tabs_of(harness.world()),
         vec![b, a],
         "a confirmed move must rewrite the selection memory"
     );
@@ -576,7 +576,7 @@ fn unavailable_focus_falls_back_to_memory_and_does_not_rewrite_the_store() {
         "readers fall back to the remembered member"
     );
     assert_eq!(
-        tabs_of(harness.world()),
+        native_tabs_of(harness.world()),
         vec![a, b],
         "the store is not rewritten"
     );
@@ -599,7 +599,7 @@ fn unavailable_focus_falls_back_to_memory_and_does_not_rewrite_the_store() {
     harness.pump_frames(5);
     harness.mock_state.focus_window(1);
     harness.pump_frames(5);
-    assert_eq!(tabs_of(harness.world()), vec![b, a]);
+    assert_eq!(native_tabs_of(harness.world()), vec![b, a]);
     harness
         .world()
         .entity_mut(b)

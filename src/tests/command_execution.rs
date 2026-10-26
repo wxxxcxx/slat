@@ -99,7 +99,7 @@ fn native_tabs_share_width_and_restore_after_focus_changes() {
         .query::<&mut LayoutStrip>()
         .single_mut(world)
         .unwrap()
-        .convert_to_tabs(first, second)
+        .convert_to_native_tabs(first, second)
         .unwrap();
     for (operation, expected) in [
         (Operation::SetWidth(0.75), 0.75),
@@ -175,7 +175,7 @@ fn resize_rejects_the_whole_column_if_a_sibling_frame_would_overflow() {
         let world = harness.world();
         let mut strip = world.query::<&mut LayoutStrip>().single_mut(world).unwrap();
         if tabs {
-            strip.convert_to_tabs(first, second).unwrap();
+            strip.convert_to_native_tabs(first, second).unwrap();
         } else {
             strip.stack(second).unwrap();
         }
@@ -1320,7 +1320,7 @@ fn stacked_tab_strip() -> (World, LayoutStrip, Entity, Entity, Entity) {
     let mut strip = LayoutStrip::default();
     strip.append_column(Column::Stack(vec![
         StackItem::Single(y),
-        StackItem::Tabs(vec![a, b]),
+        StackItem::NativeTabs(vec![a, b]),
     ]));
     (world, strip, y, a, b)
 }
@@ -1358,7 +1358,7 @@ fn representative_family_reads_the_confirmed_tab() {
 
 #[test]
 fn entry_focus_target_first_and_east_enter_from_the_first_column() {
-    // `[Tabs([a, b]), Single(x)]`: First and East enter the strip from the
+    // `[NativeTabs([a, b]), Single(x)]`: First and East enter the strip from the
     // first column, and a focus sitting in the other column is outside that
     // entry target, so they answer the remembered member — bit for bit what
     // they answered before the focus-aware resolver.
@@ -1372,7 +1372,7 @@ fn entry_focus_target_first_and_east_enter_from_the_first_column() {
     strip.append(x);
     strip.append_tab_group(&[a, b]);
     assert_eq!(strip.len(), 2);
-    assert!(matches!(strip.get(0).unwrap(), Column::Tabs(tabs) if tabs == vec![a, b]));
+    assert!(matches!(strip.get(0).unwrap(), Column::NativeTabs(tabs) if tabs == vec![a, b]));
 
     assert_eq!(
         entry_focus_target(&Direction::First, &strip, Some(x)),
@@ -1426,7 +1426,7 @@ fn stack_first_item_bias_and_north_direction() {
     let b = world.spawn_empty().id();
     let mut strip = LayoutStrip::default();
     strip.append_column(Column::Stack(vec![
-        StackItem::Tabs(vec![a, b]),
+        StackItem::NativeTabs(vec![a, b]),
         StackItem::Single(y),
     ]));
     let column = strip.get(0).unwrap();

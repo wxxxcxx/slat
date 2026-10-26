@@ -408,17 +408,17 @@ pub enum Operation {
     Reveal { mode: Option<PositionMode> },
 }
 
-/// Which Deck column a discrete previous/next command targets.
+/// Which Tabs column a discrete previous/next command targets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum DeckCommandTarget {
+pub enum TabsCommandTarget {
     /// The column containing the confirmed focused window.
     Focused,
-    /// The Deck column under the pointer on the active display.
+    /// The Tabs column under the pointer on the active display.
     Pointer,
 }
 
-impl DeckCommandTarget {
+impl TabsCommandTarget {
     /// Parses the argv spelling of a target.
     ///
     /// # Errors
@@ -428,7 +428,7 @@ impl DeckCommandTarget {
         Ok(match input {
             "focused" => Self::Focused,
             "pointer" => Self::Pointer,
-            other => return Err(ParseError::new(format!("unhandled deck target '{other}'"))),
+            other => return Err(ParseError::new(format!("unhandled tabs target '{other}'"))),
         })
     }
 
@@ -548,21 +548,41 @@ pub enum Action {
         space_id: Option<u64>,
         operation: SpaceLayoutOperation,
     },
-    /// Moves the active visible Deck column's local remembered selection.
+    /// Selects one item of a Column Tabs column outright, by identity.
+    ///
+    /// This is the click path: the bar names the Space, the column, and the stack
+    /// item it drew, never a screen coordinate, so admission resolves the target
+    /// from current state instead of guessing which window lies under a point.
+    /// `generation` is the strip structure revision the bar was built from; a
+    /// click whose generation no longer matches is a no-op.
+    ///
+    /// Unlike [`Self::TabsStep`] this is an explicit user selection: it updates
+    /// the remembered selection and then focuses and raises the item's
+    /// representative window.
+    TabsSelect {
+        space_id: u64,
+        column_id: u64,
+        item_id: u64,
+        generation: u64,
+    },
+    /// Moves the active visible Tabs column's local remembered selection.
     ///
     /// This is presentation-only: it never focuses, raises, or writes a window.
-    DeckStep {
+    /// Also accepts the deprecated wire spelling `DeckStep`.
+    #[serde(alias = "DeckStep")]
+    TabsStep {
         direction: FocusStep,
-        target: DeckCommandTarget,
+        target: TabsCommandTarget,
     },
-    /// Feeds one raw vertical scroll delta into the target Deck column.
+    /// Feeds one raw vertical scroll delta into the target Tabs column.
     ///
     /// Deltas are accumulated per column. The explicit threshold overrides the
     /// configured global default, and at most one item step is emitted per
-    /// command.
-    DeckScroll {
+    /// command. Also accepts the deprecated wire spelling `DeckScroll`.
+    #[serde(alias = "DeckScroll")]
+    TabsScroll {
         delta: f64,
-        target: DeckCommandTarget,
+        target: TabsCommandTarget,
         threshold: Option<f64>,
     },
 }

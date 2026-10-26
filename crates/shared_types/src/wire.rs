@@ -337,7 +337,7 @@ mod tests {
                         ColumnSet::from_items(
                             vec![
                                 StackItemSet::Single(window(3)),
-                                StackItemSet::Tabs(Arc::new(vec![window(4), window(5)])),
+                                StackItemSet::NativeTabs(Arc::new(vec![window(4), window(5)])),
                             ],
                             0.5,
                         )

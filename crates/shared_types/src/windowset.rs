@@ -174,8 +174,9 @@ pub enum ColumnKind {
     Single,
     /// Windows stacked vertically, all visible.
     Stack,
-    /// Windows sharing the column, one visible at a time.
-    Tabs,
+    /// A native tab group owned by the App, one selected member visible.
+    #[serde(alias = "tabs")]
+    NativeTabs,
     /// One window covering the display.
     Fullscreen,
 }
@@ -202,7 +203,9 @@ pub struct WindowRec {
 #[serde(rename_all = "snake_case")]
 pub enum StackItemSet {
     Single(WindowRec),
-    Tabs(Arc<Vec<WindowRec>>),
+    /// A native tab group: macOS/App-owned tabs inside one stack item.
+    #[serde(alias = "tabs")]
+    NativeTabs(Arc<Vec<WindowRec>>),
 }
 
 impl StackItemSet {
@@ -212,7 +215,7 @@ impl StackItemSet {
         match windows.len() {
             0 => None,
             1 => windows.pop().map(Self::Single),
-            _ => Some(Self::Tabs(Arc::new(windows))),
+            _ => Some(Self::NativeTabs(Arc::new(windows))),
         }
     }
 
@@ -220,14 +223,14 @@ impl StackItemSet {
     pub fn windows(&self) -> &[WindowRec] {
         match self {
             Self::Single(window) => std::slice::from_ref(window),
-            Self::Tabs(windows) => windows,
+            Self::NativeTabs(windows) => windows,
         }
     }
 
     fn windows_mut(&mut self) -> &mut [WindowRec] {
         match self {
             Self::Single(window) => std::slice::from_mut(window),
-            Self::Tabs(windows) => Arc::make_mut(windows).as_mut_slice(),
+            Self::NativeTabs(windows) => Arc::make_mut(windows).as_mut_slice(),
         }
     }
 }
@@ -254,7 +257,7 @@ impl ColumnSet {
         Self {
             kind: match item {
                 StackItemSet::Single(_) => ColumnKind::Single,
-                StackItemSet::Tabs(_) => ColumnKind::Tabs,
+                StackItemSet::NativeTabs(_) => ColumnKind::NativeTabs,
             },
             width_ratio: width_ratio.into(),
             selected: 0,
@@ -302,7 +305,7 @@ impl ColumnSet {
                 };
                 window
             }
-            StackItemSet::Tabs(windows) => {
+            StackItemSet::NativeTabs(windows) => {
                 let at = windows.iter().position(|window| window.id == id)?;
                 Arc::make_mut(windows).remove(at)
             }
@@ -331,7 +334,7 @@ impl ColumnSet {
         let items = Arc::make_mut(&mut self.items);
         items.retain(|item| !item.windows().is_empty());
         for item in items.iter_mut() {
-            if let StackItemSet::Tabs(windows) = item
+            if let StackItemSet::NativeTabs(windows) = item
                 && windows.len() == 1
             {
                 *item = StackItemSet::Single(windows[0].clone());
@@ -342,7 +345,7 @@ impl ColumnSet {
                 ColumnKind::Fullscreen
             }
             [StackItemSet::Single(_)] => ColumnKind::Single,
-            [StackItemSet::Tabs(_)] => ColumnKind::Tabs,
+            [StackItemSet::NativeTabs(_)] => ColumnKind::NativeTabs,
             _ => ColumnKind::Stack,
         };
         self.selected = self.selected.min(self.windows().count().saturating_sub(1));
@@ -892,7 +895,7 @@ impl WindowSet {
             Arc::make_mut(&mut columns[target].items).push(item);
             if tabs {
                 let windows = columns[target].windows().cloned().collect();
-                columns[target].items = Arc::new(vec![StackItemSet::Tabs(Arc::new(windows))]);
+                columns[target].items = Arc::new(vec![StackItemSet::NativeTabs(Arc::new(windows))]);
             }
             columns[target].normalize();
             if columns[source].items.is_empty() {
@@ -1287,8 +1290,11 @@ mod tests {
         let third = base.window(3).unwrap().clone();
         Arc::make_mut(&mut Arc::make_mut(&mut base.displays)[0].workspaces)[0].columns =
             Arc::new(vec![
-                ColumnSet::from_items(vec![StackItemSet::Tabs(Arc::new(vec![first, second]))], 0.5)
-                    .unwrap(),
+                ColumnSet::from_items(
+                    vec![StackItemSet::NativeTabs(Arc::new(vec![first, second]))],
+                    0.5,
+                )
+                .unwrap(),
                 ColumnSet::single(third, 0.5),
             ]);
         let next = base.focus(2);
@@ -1713,7 +1719,7 @@ mod tests {
         let mut base = fixture();
         let column = ColumnSet::from_items(
             vec![
-                StackItemSet::Tabs(Arc::new(vec![
+                StackItemSet::NativeTabs(Arc::new(vec![
                     base.window(1).unwrap().clone(),
                     base.window(2).unwrap().clone(),
                 ])),
@@ -1730,11 +1736,13 @@ mod tests {
     #[test]
     fn column_items_normalize_empty_and_single_member_groups() {
         assert!(StackItemSet::from_windows(vec![]).is_none());
-        assert!(ColumnSet::from_items(vec![StackItemSet::Tabs(Arc::new(vec![]))], 0.5).is_none());
+        assert!(
+            ColumnSet::from_items(vec![StackItemSet::NativeTabs(Arc::new(vec![]))], 0.5).is_none()
+        );
         let column = ColumnSet::from_items(
             vec![
-                StackItemSet::Tabs(Arc::new(vec![])),
-                StackItemSet::Tabs(Arc::new(vec![window(1, "one")])),
+                StackItemSet::NativeTabs(Arc::new(vec![])),
+                StackItemSet::NativeTabs(Arc::new(vec![window(1, "one")])),
             ],
             0.5,
         )
@@ -1780,7 +1788,7 @@ mod tests {
         assert_eq!(columns[0].selected, 1);
         assert_eq!(columns[0].top().unwrap().id, 3);
         assert_eq!(columns[0].width_ratio.unwrap().to_bits(), 0.5_f64.to_bits());
-        assert_eq!(columns[1].kind, ColumnKind::Tabs);
+        assert_eq!(columns[1].kind, ColumnKind::NativeTabs);
         assert_eq!(
             columns[1].width_ratio.unwrap().to_bits(),
             0.75_f64.to_bits()
@@ -1798,10 +1806,12 @@ mod tests {
     fn nested_tab_branches_share_records_until_they_change() {
         let base = nested_fixture();
         let split = base.unstack(2);
-        let StackItemSet::Tabs(original) = &base.workspace(1).unwrap().columns[0].items[0] else {
+        let StackItemSet::NativeTabs(original) = &base.workspace(1).unwrap().columns[0].items[0]
+        else {
             panic!("native tabs");
         };
-        let StackItemSet::Tabs(moved) = &split.workspace(1).unwrap().columns[1].items[0] else {
+        let StackItemSet::NativeTabs(moved) = &split.workspace(1).unwrap().columns[1].items[0]
+        else {
             panic!("native tabs");
         };
         assert!(Arc::ptr_eq(original, moved));

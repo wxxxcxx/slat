@@ -119,7 +119,7 @@ fn tile_visibility_preserves_stack_and_tab_structure() {
             strip.remove(entity);
         }
         strip.append_column(Column::Stack(vec![
-            StackItem::Tabs(vec![entities[0], entities[1]]),
+            StackItem::NativeTabs(vec![entities[0], entities[1]]),
             StackItem::Single(entities[2]),
         ]));
         strip.append_column(Column::Single(entities[3]));

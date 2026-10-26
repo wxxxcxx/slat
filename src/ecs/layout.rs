@@ -49,9 +49,9 @@ use crate::manager::{Display, Origin, Size, Window, WindowManager, WindowSizeRan
 use crate::platform::WorkspaceId;
 use crate::util::round_px;
 
-use super::deck_runtime::{DeckRuntimeMode, DeckSelectionState};
 use super::native_space::VisibleNativeSpaceMarker;
 use super::reconcile::WindowUnavailable;
+use super::tabs_runtime::{TabsRuntimeMode, TabsSelectionState};
 use super::{diff, render};
 
 pub struct LayoutEventsPlugin;
@@ -335,7 +335,7 @@ impl Plugin for LayoutEventsPlugin {
                     super::tiled_visibility::finish_restore,
                 )
                     .chain()
-                    .after(super::deck_runtime::sync_deck_runtime_mode)
+                    .after(super::tabs_runtime::sync_tabs_runtime_mode)
                     .after(super::systems::finish_setup)
                     .after(super::display::reconcile_displays)
                     .after(super::native_space::reconcile_native_spaces)
@@ -716,21 +716,26 @@ fn translate_origin(origin: Origin, from: IRect, to: IRect) -> Option<Origin> {
     ))
 }
 
-/// Represents an item within a stack, which can either be a single window or a group of tabs.
+/// Represents an item within a stack, which can be a single window or one
+/// native tab group owned by the App.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StackItem {
     /// A single window within the stack.
     Single(Entity),
-    /// A group of tabs within the stack.
-    Tabs(Vec<Entity>),
+    /// A native tab group inside the stack: one macOS/App tab group, of which
+    /// only the selected member is presented.
+    NativeTabs(Vec<Entity>),
 }
 
-/// The one resolver for "which member of a legacy tab group represents it".
+/// The one resolver for "which member of a native tab group represents it".
 ///
 /// The confirmed focus wins when it is one of the group's members; otherwise
-/// the remembered selection (`tabs[0]`) stands. An empty group has no
-/// representative. This is the only place a `tabs.first()` selection read lives.
-pub(crate) fn tab_representative(tabs: &[Entity], focused: Option<Entity>) -> Option<Entity> {
+/// the remembered selection (`members[0]`) stands. An empty group has no
+/// representative. This is the only place a `members.first()` selection read lives.
+pub(crate) fn native_tabs_representative(
+    tabs: &[Entity],
+    focused: Option<Entity>,
+) -> Option<Entity> {
     focused
         .filter(|entity| tabs.contains(entity))
         .or_else(|| tabs.first().copied())
@@ -738,11 +743,12 @@ pub(crate) fn tab_representative(tabs: &[Entity], focused: Option<Entity>) -> Op
 
 impl StackItem {
     /// Returns the window that represents this item: the focused member when it
-    /// belongs to this item's tabs, otherwise the remembered first member.
+    /// belongs to this item's native tab group, otherwise the remembered first
+    /// member.
     pub fn representative(&self, focused: Option<Entity>) -> Option<Entity> {
         match self {
             StackItem::Single(id) => Some(*id),
-            StackItem::Tabs(tabs) => tab_representative(tabs, focused),
+            StackItem::NativeTabs(tabs) => native_tabs_representative(tabs, focused),
         }
     }
 
@@ -750,7 +756,7 @@ impl StackItem {
     pub fn contains(&self, entity: Entity) -> bool {
         match self {
             StackItem::Single(id) => *id == entity,
-            StackItem::Tabs(tabs) => tabs.contains(&entity),
+            StackItem::NativeTabs(tabs) => tabs.contains(&entity),
         }
     }
 
@@ -758,14 +764,14 @@ impl StackItem {
     pub fn window_iter(&self) -> StackItemIter<'_> {
         match self {
             StackItem::Single(entity) => StackItemIter::Single(std::iter::once(*entity)),
-            StackItem::Tabs(tabs) => StackItemIter::Tabs(tabs.iter().copied()),
+            StackItem::NativeTabs(tabs) => StackItemIter::NativeTabs(tabs.iter().copied()),
         }
     }
 }
 
 pub enum StackItemIter<'a> {
     Single(std::iter::Once<Entity>),
-    Tabs(std::iter::Copied<std::slice::Iter<'a, Entity>>),
+    NativeTabs(std::iter::Copied<std::slice::Iter<'a, Entity>>),
 }
 
 impl Iterator for StackItemIter<'_> {
@@ -774,7 +780,7 @@ impl Iterator for StackItemIter<'_> {
     fn next(&mut self) -> Option<Self::Item> {
         match self {
             StackItemIter::Single(iter) => iter.next(),
-            StackItemIter::Tabs(iter) => iter.next(),
+            StackItemIter::NativeTabs(iter) => iter.next(),
         }
     }
 }
@@ -783,20 +789,22 @@ impl DoubleEndedIterator for StackItemIter<'_> {
     fn next_back(&mut self) -> Option<Self::Item> {
         match self {
             StackItemIter::Single(iter) => iter.next_back(),
-            StackItemIter::Tabs(iter) => iter.next_back(),
+            StackItemIter::NativeTabs(iter) => iter.next_back(),
         }
     }
 }
 
-/// Represents a single panel within a `LayoutStrip`, which can either hold a single window, a stack of items, or a group of tabs.
+/// Represents a single panel within a `LayoutStrip`, which can hold a single
+/// window, a stack of items, or one native tab group.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Column {
     /// A panel containing a single window, identified by its `Entity`.
     Single(Entity),
-    /// A panel containing a stack of items (windows or tabs), ordered from top to bottom.
+    /// A panel containing a stack of items (windows or native tab groups),
+    /// ordered from top to bottom.
     Stack(Vec<StackItem>),
-    /// A panel containing a group of native tabs.
-    Tabs(Vec<Entity>),
+    /// A panel holding one native tab group owned by the App.
+    NativeTabs(Vec<Entity>),
 }
 
 impl Column {
@@ -804,16 +812,16 @@ impl Column {
     fn item_containing(&self, entity: Entity) -> Option<StackItem> {
         match self {
             Self::Single(id) => (*id == entity).then_some(StackItem::Single(*id)),
-            Self::Tabs(tabs) => tabs
+            Self::NativeTabs(tabs) => tabs
                 .contains(&entity)
-                .then(|| StackItem::Tabs(tabs.clone())),
+                .then(|| StackItem::NativeTabs(tabs.clone())),
             Self::Stack(items) => items.iter().find(|item| item.contains(entity)).cloned(),
         }
     }
 
     /// Returns the window that represents the panel.
     /// For a `Single` panel, it's the contained window.
-    /// For `Tabs`, the focused member when it belongs to the group, otherwise
+    /// For `NativeTabs`, the focused member when it belongs to the group, otherwise
     /// the remembered first member.
     /// For a `Stack`, the first item's representative: a focus inside a later
     /// item does not move the column's identity.
@@ -821,7 +829,7 @@ impl Column {
         match self {
             Column::Single(id) => Some(*id),
             Column::Stack(stack) => stack.first().and_then(|item| item.representative(focused)),
-            Column::Tabs(tabs) => tab_representative(tabs, focused),
+            Column::NativeTabs(tabs) => native_tabs_representative(tabs, focused),
         }
     }
 
@@ -829,7 +837,7 @@ impl Column {
     pub fn window_iter(&self) -> ColumnWindowIter<'_> {
         match self {
             Column::Single(entity) => ColumnWindowIter::Single(std::iter::once(*entity)),
-            Column::Tabs(tabs) => ColumnWindowIter::Tabs(tabs.iter().copied()),
+            Column::NativeTabs(tabs) => ColumnWindowIter::NativeTabs(tabs.iter().copied()),
             Column::Stack(items) => {
                 ColumnWindowIter::Stack(items.iter().flat_map(StackItem::window_iter))
             }
@@ -837,7 +845,7 @@ impl Column {
     }
 
     /// Returns the entity at the given index, or the last item's representative
-    /// if the index exceeds the size. `Tabs` keeps its original rule of ignoring
+    /// if the index exceeds the size. `NativeTabs` keeps its original rule of ignoring
     /// the index and answering the group's representative.
     pub fn representative_at_or_last(
         &self,
@@ -850,22 +858,23 @@ impl Column {
                 .get(index)
                 .or_else(|| stack.last())
                 .and_then(|item| item.representative(focused)),
-            Column::Tabs(tabs) => tab_representative(tabs, focused),
+            Column::NativeTabs(tabs) => native_tabs_representative(tabs, focused),
         }
     }
 
-    /// Returns the position of an entity within this column (0 for Single/Tabs, index for Stack).
+    /// Returns the position of an entity within this column (0 for `Single` and
+    /// `NativeTabs`, the stack index for `Stack`).
     pub fn position_of(&self, entity: Entity) -> Option<usize> {
         match self {
             Column::Single(id) => (*id == entity).then_some(0),
             Column::Stack(stack) => stack.iter().position(|item| item.contains(entity)),
-            Column::Tabs(tabs) => tabs.contains(&entity).then_some(0),
+            Column::NativeTabs(tabs) => tabs.contains(&entity).then_some(0),
         }
     }
 
     /// Moves the specified entity to the front of its group's selection memory.
     /// For a `Stack`, the item containing the entity swaps it to the front of
-    /// that item only; for `Tabs`, the column swaps it to the front. Native tab
+    /// that item only; for `NativeTabs`, the column swaps it to the front. Native tab
     /// ordering is stable: the selected tab is tracked by `FocusedMarker`, and
     /// this vector records the remembered selection for when the group holds no
     /// confirmed focus.
@@ -873,14 +882,14 @@ impl Column {
         match self {
             Column::Single(_) => {}
             Column::Stack(stack) => {
-                if let Some(StackItem::Tabs(tabs)) =
+                if let Some(StackItem::NativeTabs(tabs)) =
                     stack.iter_mut().find(|item| item.contains(entity))
                     && let Some(pos) = tabs.iter().position(|&e| e == entity)
                 {
                     tabs.swap(0, pos);
                 }
             }
-            Column::Tabs(tabs) => {
+            Column::NativeTabs(tabs) => {
                 if let Some(pos) = tabs.iter().position(|&e| e == entity) {
                     tabs.swap(0, pos);
                 }
@@ -891,7 +900,7 @@ impl Column {
 
 pub enum ColumnWindowIter<'a> {
     Single(std::iter::Once<Entity>),
-    Tabs(std::iter::Copied<std::slice::Iter<'a, Entity>>),
+    NativeTabs(std::iter::Copied<std::slice::Iter<'a, Entity>>),
     Stack(
         std::iter::FlatMap<
             std::slice::Iter<'a, StackItem>,
@@ -907,7 +916,7 @@ impl Iterator for ColumnWindowIter<'_> {
     fn next(&mut self) -> Option<Self::Item> {
         match self {
             Self::Single(iter) => iter.next(),
-            Self::Tabs(iter) => iter.next(),
+            Self::NativeTabs(iter) => iter.next(),
             Self::Stack(iter) => iter.next(),
         }
     }
@@ -1195,7 +1204,7 @@ impl LayoutStrip {
             .position(|column| match column {
                 Column::Single(id) => *id == entity,
                 Column::Stack(stack) => stack.iter().any(|item| item.contains(entity)),
-                Column::Tabs(stack) => stack.contains(&entity),
+                Column::NativeTabs(stack) => stack.contains(&entity),
             })
             .ok_or(Error::NotFound(format!(
                 "{}: can not find window {entity} in the current pane.",
@@ -1208,7 +1217,7 @@ impl LayoutStrip {
         self.columns.iter().any(|column| match column {
             Column::Single(id) => *id == entity,
             Column::Stack(stack) => stack.iter().any(|item| item.contains(entity)),
-            Column::Tabs(stack) => stack.contains(&entity),
+            Column::NativeTabs(stack) => stack.contains(&entity),
         })
     }
 
@@ -1386,7 +1395,7 @@ impl LayoutStrip {
 
     /// Inserts `entities` as a single column at `index` (clamped to the column
     /// count), after removing any existing occurrences. A one-element group
-    /// becomes a `Single` column, more than one a `Tabs` column.
+    /// becomes a `Single` column, more than one a `NativeTabs` column.
     pub fn insert_tab_group_at(&mut self, index: usize, entities: &[Entity]) {
         let group = dedup_entities(entities);
         if group.is_empty() {
@@ -1429,18 +1438,19 @@ impl LayoutStrip {
         } else if index >= self.len() {
             self.column_states
                 .push_back(preserved.clone().unwrap_or_default());
-            self.columns.push_back(Column::Tabs(group));
+            self.columns.push_back(Column::NativeTabs(group));
         } else {
             self.column_states
                 .insert(index, preserved.clone().unwrap_or_default());
-            self.columns.insert(index, Column::Tabs(group));
+            self.columns.insert(index, Column::NativeTabs(group));
         }
         self.structure_changed();
     }
 
-    /// Converts a column containing `leader` to a `Tabs` column and adds `follower`.
+    /// Converts a column containing `leader` to a `NativeTabs` column and adds
+    /// `follower`.
     #[cfg(test)]
-    pub fn convert_to_tabs(&mut self, leader: Entity, follower: Entity) -> Result<()> {
+    pub fn convert_to_native_tabs(&mut self, leader: Entity, follower: Entity) -> Result<()> {
         if self
             .index_of(leader)
             .ok()
@@ -1454,16 +1464,17 @@ impl LayoutStrip {
         let column = self.columns.remove(index).unwrap();
         match column {
             Column::Single(id) => {
-                self.columns.insert(index, Column::Tabs(vec![follower, id]));
+                self.columns
+                    .insert(index, Column::NativeTabs(vec![follower, id]));
             }
             Column::Stack(mut items) => {
                 if let Some(pos) = items.iter().position(|item| item.contains(leader)) {
                     match &mut items[pos] {
                         StackItem::Single(id) => {
                             let id = *id;
-                            items[pos] = StackItem::Tabs(vec![follower, id]);
+                            items[pos] = StackItem::NativeTabs(vec![follower, id]);
                         }
-                        StackItem::Tabs(tabs) => {
+                        StackItem::NativeTabs(tabs) => {
                             if !tabs.contains(&follower) {
                                 tabs.insert(0, follower);
                             }
@@ -1472,11 +1483,11 @@ impl LayoutStrip {
                 }
                 self.columns.insert(index, Column::Stack(items));
             }
-            Column::Tabs(mut tabs) => {
+            Column::NativeTabs(mut tabs) => {
                 if !tabs.contains(&follower) {
                     tabs.insert(0, follower);
                 }
-                self.columns.insert(index, Column::Tabs(tabs));
+                self.columns.insert(index, Column::NativeTabs(tabs));
             }
         }
         self.structure_changed();
@@ -1484,7 +1495,8 @@ impl LayoutStrip {
     }
 
     /// Removes a window ID from the pane.
-    /// If the window is part of a stack or tabs, it is removed from the vector.
+    /// If the window is part of a stack or a native tab group, it is removed
+    /// from the vector.
     /// If the collection becomes empty or contains only one window, the panel type adjusts accordingly.
     ///
     /// # Arguments
@@ -1506,14 +1518,14 @@ impl LayoutStrip {
                     for item in &mut stack {
                         match item {
                             StackItem::Single(_) => {}
-                            StackItem::Tabs(tabs) => {
+                            StackItem::NativeTabs(tabs) => {
                                 tabs.retain(|id| *id != entity);
                             }
                         }
                     }
                     stack.retain(|item| match item {
                         StackItem::Single(id) => *id != entity,
-                        StackItem::Tabs(tabs) => !tabs.is_empty(),
+                        StackItem::NativeTabs(tabs) => !tabs.is_empty(),
                     });
                     if stack.len() > 1 {
                         self.columns.insert(index, Column::Stack(stack));
@@ -1522,16 +1534,16 @@ impl LayoutStrip {
                             StackItem::Single(id) => {
                                 self.columns.insert(index, Column::Single(*id));
                             }
-                            StackItem::Tabs(tabs) => {
-                                self.columns.insert(index, Column::Tabs(tabs.clone()));
+                            StackItem::NativeTabs(tabs) => {
+                                self.columns.insert(index, Column::NativeTabs(tabs.clone()));
                             }
                         }
                     }
                 }
-                Column::Tabs(mut tabs) => {
+                Column::NativeTabs(mut tabs) => {
                     tabs.retain(|id| *id != entity);
                     if tabs.len() > 1 {
-                        self.columns.insert(index, Column::Tabs(tabs));
+                        self.columns.insert(index, Column::NativeTabs(tabs));
                     } else if let Some(remaining_id) = tabs.first() {
                         self.columns.insert(index, Column::Single(*remaining_id));
                     }
@@ -1657,7 +1669,7 @@ impl LayoutStrip {
             .extend(source_state.height_items);
         let items_to_stack = match column_to_stack {
             Column::Single(id) => vec![StackItem::Single(id)],
-            Column::Tabs(tabs) => vec![StackItem::Tabs(tabs)],
+            Column::NativeTabs(tabs) => vec![StackItem::NativeTabs(tabs)],
             Column::Stack(items) => items,
         };
 
@@ -1666,8 +1678,8 @@ impl LayoutStrip {
             Column::Single(id) => {
                 Column::Stack([vec![StackItem::Single(id)], items_to_stack].concat())
             }
-            Column::Tabs(tabs) => {
-                Column::Stack([vec![StackItem::Tabs(tabs)], items_to_stack].concat())
+            Column::NativeTabs(tabs) => {
+                Column::Stack([vec![StackItem::NativeTabs(tabs)], items_to_stack].concat())
             }
             Column::Stack(items) => Column::Stack([items, items_to_stack].concat()),
         };
@@ -1702,9 +1714,9 @@ impl LayoutStrip {
             Column::Single(id) => {
                 self.columns[target] = Column::Stack(vec![StackItem::Single(*id), item]);
             }
-            Column::Tabs(tabs) => {
+            Column::NativeTabs(tabs) => {
                 let tabs = std::mem::take(tabs);
-                self.columns[target] = Column::Stack(vec![StackItem::Tabs(tabs), item]);
+                self.columns[target] = Column::Stack(vec![StackItem::NativeTabs(tabs), item]);
             }
             Column::Stack(items) => items.push(item),
         }
@@ -1743,7 +1755,7 @@ impl LayoutStrip {
                 } else {
                     *column = match item {
                         StackItem::Single(entity) => Column::Single(entity),
-                        StackItem::Tabs(tabs) => Column::Tabs(tabs),
+                        StackItem::NativeTabs(tabs) => Column::NativeTabs(tabs),
                     };
                 }
             }
@@ -1781,10 +1793,10 @@ impl LayoutStrip {
         if let Column::Stack(mut items) = column {
             let removed_item = items.remove(item_index);
 
-            // Re-insert the unstacked item as a single/tabs panel
+            // Re-insert the unstacked item as a single/native-tabs panel
             let unstacked_column = match removed_item {
                 StackItem::Single(id) => Column::Single(id),
-                StackItem::Tabs(tabs) => Column::Tabs(tabs),
+                StackItem::NativeTabs(tabs) => Column::NativeTabs(tabs),
             };
             self.columns.insert(index, unstacked_column);
 
@@ -1793,7 +1805,7 @@ impl LayoutStrip {
                 let new_column = if items.len() == 1 {
                     match items.remove(0) {
                         StackItem::Single(id) => Column::Single(id),
-                        StackItem::Tabs(tabs) => Column::Tabs(tabs),
+                        StackItem::NativeTabs(tabs) => Column::NativeTabs(tabs),
                     }
                 } else {
                     Column::Stack(items)
@@ -1819,7 +1831,7 @@ impl LayoutStrip {
             .flat_map(|column| match column {
                 Column::Single(entity) => vec![*entity],
                 Column::Stack(items) => items.iter().flat_map(StackItem::window_iter).collect(),
-                Column::Tabs(ids) => ids.clone(),
+                Column::NativeTabs(ids) => ids.clone(),
             })
             .collect()
     }
@@ -2097,9 +2109,9 @@ impl LayoutStrip {
         self.index_of(entity)
             .and_then(|idx| self.get(idx))
             .map(|col| match col {
-                Column::Tabs(tabs) => tabs.contains(&entity),
+                Column::NativeTabs(tabs) => tabs.contains(&entity),
                 Column::Stack(items) => items.iter().any(|item| {
-                    if let StackItem::Tabs(tabs) = item {
+                    if let StackItem::NativeTabs(tabs) = item {
                         tabs.contains(&entity)
                     } else {
                         false
@@ -2118,19 +2130,21 @@ impl LayoutStrip {
     /// represents the physical window for ordinary geometry writes.
     pub(crate) fn is_inactive_tab(&self, entity: Entity, focused: Option<Entity>) -> bool {
         self.tab_group_members(entity)
-            .is_some_and(|tabs| tab_representative(tabs, focused) != Some(entity))
+            .is_some_and(|tabs| native_tabs_representative(tabs, focused) != Some(entity))
     }
 
     fn tab_group_members(&self, entity: Entity) -> Option<&[Entity]> {
         self.columns.iter().find_map(|column| match column {
-            Column::Tabs(tabs) if tabs.contains(&entity) && tabs.len() > 1 => Some(tabs.as_slice()),
+            Column::NativeTabs(tabs) if tabs.contains(&entity) && tabs.len() > 1 => {
+                Some(tabs.as_slice())
+            }
             Column::Stack(items) => items.iter().find_map(|item| match item {
-                StackItem::Tabs(tabs) if tabs.contains(&entity) && tabs.len() > 1 => {
+                StackItem::NativeTabs(tabs) if tabs.contains(&entity) && tabs.len() > 1 => {
                     Some(tabs.as_slice())
                 }
-                StackItem::Single(_) | StackItem::Tabs(_) => None,
+                StackItem::Single(_) | StackItem::NativeTabs(_) => None,
             }),
-            Column::Single(_) | Column::Tabs(_) => None,
+            Column::Single(_) | Column::NativeTabs(_) => None,
         })
     }
 }
@@ -2251,11 +2265,11 @@ mod tests {
         entity.id()
     }
 
-    fn render_app(mode: DeckRuntimeMode) -> App {
+    fn render_app(mode: TabsRuntimeMode) -> App {
         let mut app = App::new();
         app.insert_resource(Config::default());
         app.insert_resource(mode);
-        app.init_resource::<DeckSelectionState>();
+        app.init_resource::<TabsSelectionState>();
         app.add_systems(Update, position_layout_windows);
         app
     }
@@ -2264,13 +2278,13 @@ mod tests {
     fn render_config_app(config: Config) -> App {
         let mut app = App::new();
         app.insert_resource(config);
-        app.init_resource::<DeckRuntimeMode>();
-        app.init_resource::<DeckSelectionState>();
+        app.init_resource::<TabsRuntimeMode>();
+        app.init_resource::<TabsSelectionState>();
         app.init_resource::<DesiredFrameWrites>();
         app.add_systems(
             Update,
             (
-                crate::ecs::deck_runtime::sync_deck_runtime_mode,
+                crate::ecs::tabs_runtime::sync_tabs_runtime_mode,
                 position_layout_windows,
                 count_desired_frame_writes,
             )
@@ -2286,13 +2300,13 @@ mod tests {
             .0
     }
 
-    fn set_mode(app: &mut App, mode: DeckRuntimeMode) {
-        *app.world_mut().resource_mut::<DeckRuntimeMode>() = mode;
+    fn set_mode(app: &mut App, mode: TabsRuntimeMode) {
+        *app.world_mut().resource_mut::<TabsRuntimeMode>() = mode;
     }
 
     #[test]
-    fn deck_mode_change_alone_relayouts_centering_and_restores_full_width() {
-        let mut app = render_app(DeckRuntimeMode::Off);
+    fn tabs_mode_change_alone_relayouts_centering_and_restores_full_width() {
+        let mut app = render_app(TabsRuntimeMode::Off);
         let world = app.world_mut();
         let display = spawn_display(world, true);
         let window = spawn_window(world, NARROW_WIDTH);
@@ -2317,7 +2331,7 @@ mod tests {
             .expect("fixture layout position")
             .0;
 
-        set_mode(&mut app, DeckRuntimeMode::Enabled);
+        set_mode(&mut app, TabsRuntimeMode::Enabled);
         app.update();
 
         assert_eq!(
@@ -2341,28 +2355,28 @@ mod tests {
             layout_position
         );
 
-        set_mode(&mut app, DeckRuntimeMode::Off);
+        set_mode(&mut app, TabsRuntimeMode::Off);
         app.update();
         assert_eq!(
             desired_frame(app.world_mut(), window),
             IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
         );
 
-        set_mode(&mut app, DeckRuntimeMode::Enabled);
+        set_mode(&mut app, TabsRuntimeMode::Enabled);
         app.update();
         assert_eq!(
             desired_frame(app.world_mut(), window),
             IRect::new(150, 0, 750, VIEWPORT_HEIGHT)
         );
 
-        set_mode(&mut app, DeckRuntimeMode::Diagnostic);
+        set_mode(&mut app, TabsRuntimeMode::Diagnostic);
         app.update();
         assert_eq!(
             desired_frame(app.world_mut(), window),
             IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
         );
 
-        set_mode(&mut app, DeckRuntimeMode::Enabled);
+        set_mode(&mut app, TabsRuntimeMode::Enabled);
         app.update();
         assert_eq!(
             desired_frame(app.world_mut(), window),
@@ -2372,9 +2386,9 @@ mod tests {
 
     #[test]
     #[cfg(feature = "lua")]
-    fn config_hot_reload_drives_deck_mode_relayout_without_same_mode_churn() {
+    fn config_hot_reload_drives_tabs_mode_relayout_without_same_mode_churn() {
         let mut app = render_config_app(
-            Config::try_from(r#"{"options": {"deck_runtime": "off"}}"#)
+            Config::try_from(r#"{"options": {"tabs_runtime": "off"}}"#)
                 .expect("off config should parse"),
         );
         let world = app.world_mut();
@@ -2388,7 +2402,7 @@ mod tests {
             IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
         );
 
-        for (deck_runtime, expected) in [
+        for (tabs_runtime, expected) in [
             ("enabled", IRect::new(150, 0, 750, VIEWPORT_HEIGHT)),
             ("off", IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)),
             (
@@ -2398,7 +2412,7 @@ mod tests {
             ("enabled", IRect::new(150, 0, 750, VIEWPORT_HEIGHT)),
         ] {
             let replacement = Config::try_from(
-                format!(r#"{{"options": {{"deck_runtime": "{deck_runtime}"}}}}"#).as_str(),
+                format!(r#"{{"options": {{"tabs_runtime": "{tabs_runtime}"}}}}"#).as_str(),
             )
             .expect("replacement config should parse");
             let mut config = app.world_mut().resource_mut::<Config>();
@@ -2408,19 +2422,19 @@ mod tests {
             assert_eq!(
                 desired_frame(app.world_mut(), window),
                 expected,
-                "config mode {deck_runtime} should drive the existing relayout path"
+                "config mode {tabs_runtime} should drive the existing relayout path"
             );
         }
 
         let writes_before_same_mode = app.world().resource::<DesiredFrameWrites>().0;
-        let replacement = Config::try_from(r#"{"options": {"deck_runtime": "enabled"}}"#)
+        let replacement = Config::try_from(r#"{"options": {"tabs_runtime": "enabled"}}"#)
             .expect("same-mode config should parse");
         let mut config = app.world_mut().resource_mut::<Config>();
         config.replace_inner_from(&replacement);
         config.set_changed();
         app.update();
         assert!(
-            !app.world().resource_ref::<DeckRuntimeMode>().is_changed(),
+            !app.world().resource_ref::<TabsRuntimeMode>().is_changed(),
             "same-mode config reload must not mark the runtime mode changed"
         );
         assert_eq!(
@@ -2431,8 +2445,8 @@ mod tests {
     }
 
     #[test]
-    fn deck_mode_change_does_not_render_an_inactive_display() {
-        let mut app = render_app(DeckRuntimeMode::Off);
+    fn tabs_mode_change_does_not_render_an_inactive_display() {
+        let mut app = render_app(TabsRuntimeMode::Off);
         let world = app.world_mut();
         let active_display = spawn_display(world, true);
         let inactive_display = spawn_display(world, false);
@@ -2447,7 +2461,7 @@ mod tests {
             IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
         );
 
-        set_mode(&mut app, DeckRuntimeMode::Enabled);
+        set_mode(&mut app, TabsRuntimeMode::Enabled);
         app.update();
 
         assert_eq!(
@@ -2466,13 +2480,78 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "lua")]
+    #[test]
+    fn a_column_tabs_bar_reload_reprojects_the_window_viewport_in_the_same_frame() {
+        // The default table (bottom, 28pt) is the baseline.
+        let mut app = render_config_app(Config::try_from("{}").expect("default configuration"));
+        let world = app.world_mut();
+        let display = spawn_display(world, true);
+        let windows = [
+            spawn_window_with_height(world, COLUMN_WIDTH, i32::MAX),
+            spawn_window_with_height(world, COLUMN_WIDTH, i32::MAX),
+            spawn_window_with_height(world, COLUMN_WIDTH, i32::MAX),
+        ];
+        let strip = spawn_stack_strip(world, display, &windows, true);
+        {
+            let mut strip = world.get_mut::<LayoutStrip>(strip).unwrap();
+            strip.initialize_height_policy(0, false).unwrap();
+            let ids = strip
+                .column_height_items(0)
+                .unwrap()
+                .iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>();
+            for id in ids {
+                strip
+                    .set_native_height_constraint(
+                        id,
+                        Some(HeightConstraint {
+                            min: 400,
+                            max: i32::MAX,
+                        }),
+                    )
+                    .unwrap();
+            }
+        }
+
+        app.update();
+        for window in windows {
+            assert_eq!(
+                desired_frame(app.world_mut(), window),
+                IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT - 28),
+                "the default bottom bar takes 28pt off the window viewport"
+            );
+        }
+
+        // A hot reload that moves the bar to the top with a new height must land
+        // the new viewport in the same frame the new configuration appears in, so
+        // no bar can be drawn against frames it does not describe.
+        let reloaded = Config::try_from(
+            r#"{"column_tabs": {"bar_position": "top", "bar_height": 40, "icon_size": 18}}"#,
+        )
+        .expect("hot-reload configuration");
+        app.world()
+            .resource::<Config>()
+            .replace_inner_from(&reloaded);
+        app.world_mut().resource_mut::<Config>().set_changed();
+        app.update();
+        for window in windows {
+            assert_eq!(
+                desired_frame(app.world_mut(), window),
+                IRect::new(0, 40, COLUMN_WIDTH, VIEWPORT_HEIGHT),
+                "the window viewport starts below a 40pt top bar"
+            );
+        }
+    }
+
     #[test]
     #[allow(
         clippy::too_many_lines,
         reason = "one end-to-end schedule test proves both transition directions and state retention"
     )]
-    fn deck_and_stack_relayout_on_mode_and_constraint_changes_without_losing_intent() {
-        let mut app = render_app(DeckRuntimeMode::Off);
+    fn tabs_and_stack_relayout_on_mode_and_constraint_changes_without_losing_intent() {
+        let mut app = render_app(TabsRuntimeMode::Off);
         let world = app.world_mut();
         let display = spawn_display(world, true);
         let windows = [
@@ -2525,13 +2604,13 @@ mod tests {
             IRect::new(0, 700, COLUMN_WIDTH, 950)
         );
 
-        set_mode(&mut app, DeckRuntimeMode::Enabled);
+        set_mode(&mut app, TabsRuntimeMode::Enabled);
         app.update();
 
         for window in windows {
             assert_eq!(
                 desired_frame(app.world_mut(), window),
-                IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
+                IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT - 28)
             );
         }
 
@@ -2586,7 +2665,7 @@ mod tests {
         for window in windows {
             assert_eq!(
                 desired_frame(app.world_mut(), window),
-                IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
+                IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT - 28)
             );
         }
         let current = app.world().get::<LayoutStrip>(strip).unwrap();
@@ -2669,7 +2748,7 @@ fn column_has_changed_window(column: &Column, changed_entities: &EntityHashSet) 
         Column::Stack(stack) => stack
             .iter()
             .any(|item| stack_item_has_changed_window(item, changed_entities)),
-        Column::Tabs(entities) => entities
+        Column::NativeTabs(entities) => entities
             .iter()
             .any(|entity| changed_entities.contains(entity)),
     }
@@ -2678,7 +2757,7 @@ fn column_has_changed_window(column: &Column, changed_entities: &EntityHashSet) 
 fn stack_item_has_changed_window(item: &StackItem, changed_entities: &EntityHashSet) -> bool {
     match item {
         StackItem::Single(entity) => changed_entities.contains(entity),
-        StackItem::Tabs(entities) => entities
+        StackItem::NativeTabs(entities) => entities
             .iter()
             .any(|entity| changed_entities.contains(entity)),
     }
@@ -3109,6 +3188,8 @@ fn render_snapshot(
                 horizontal_padding,
                 horizontal_cap,
                 vertical_cap,
+                vertical_min: native_range
+                    .and_then(|range| render::padded_vertical_min(*range, vertical_padding)),
                 tiling_eligible: !tiling_ineligible,
                 parking: parked.map(|parked| parked.side),
             },
@@ -3283,8 +3364,8 @@ pub(crate) fn position_layout_windows(
     active_displays: Query<Entity, With<ActiveDisplayMarker>>,
     mut params: ParamSet<(Windows, ProjectedWindows)>,
     config: Res<Config>,
-    deck_mode: Res<DeckRuntimeMode>,
-    deck_selection: Res<DeckSelectionState>,
+    tabs_mode: Res<TabsRuntimeMode>,
+    tabs_selection: Res<TabsSelectionState>,
     mut version: Local<u64>,
     mut commands: Commands,
 ) {
@@ -3301,8 +3382,14 @@ pub(crate) fn position_layout_windows(
         .filter_map(|(entity, frame)| checked_frame_size(frame.0).is_none().then_some(entity))
         .collect::<EntityHashSet>();
     let repositioned_entities = repositioned.iter().collect::<EntityHashSet>();
-    let deck_projection_changed = deck_mode.is_changed() || deck_selection.is_changed();
-    let deck_target_display = if deck_projection_changed {
+    // A configuration reload can change a column's window viewport (the Column
+    // Tabs bar height and side come from `column_tabs`), so every strip macOS is
+    // showing reprojects in the frame the new configuration first appears in.
+    // The bar planner runs after this system, so a bar can never be drawn against
+    // a viewport its windows were not projected against.
+    let config_changed = config.is_changed();
+    let tabs_projection_changed = tabs_mode.is_changed() || tabs_selection.is_changed();
+    let tabs_target_display = if tabs_projection_changed {
         active_displays.single().ok()
     } else {
         None
@@ -3310,7 +3397,8 @@ pub(crate) fn position_layout_windows(
     if repositioned_entities.is_empty()
         && removed_observed_frames.is_empty()
         && unavailable_observed_frames.is_empty()
-        && deck_target_display.is_none()
+        && tabs_target_display.is_none()
+        && !config_changed
     {
         return;
     }
@@ -3346,9 +3434,10 @@ pub(crate) fn position_layout_windows(
         let observed_anchor_unavailable = members
             .iter()
             .any(|entity| unavailable_observed_frames.contains(entity));
-        let deck_rerender = deck_target_display
-            .is_some_and(|display| child_of.parent() == display && active && visible);
-        if !deck_rerender
+        let tabs_rerender = tabs_target_display
+            .is_some_and(|display| child_of.parent() == display && active && visible)
+            || (config_changed && active && visible);
+        if !tabs_rerender
             && !observed_anchor_removed
             && !observed_anchor_unavailable
             && !members
@@ -3365,7 +3454,7 @@ pub(crate) fn position_layout_windows(
             continue;
         }
 
-        let center_narrow_items = *deck_mode == DeckRuntimeMode::Enabled;
+        let center_narrow_items = *tabs_mode == TabsRuntimeMode::Enabled;
         let mut windows = params.p1();
         let snapshot = render_snapshot(&mut windows, &members, center_narrow_items);
         let withheld = strip.projection_withheld_members(
@@ -3383,7 +3472,7 @@ pub(crate) fn position_layout_windows(
             strip_entity,
             strip,
             focus,
-            &deck_selection,
+            &tabs_selection,
             offset,
             config.position_mode(),
             viewport,

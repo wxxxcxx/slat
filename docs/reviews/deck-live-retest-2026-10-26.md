@@ -1,5 +1,9 @@
 # Spool Deck 真机复测（2026-10-26）
 
+> **状态注记（2026-10-26）**：本记录中的 `Deck` 现称 **Column Tabs**，`DeckNext`/
+> `DeckPrevious` 现为 `TabsNext`/`TabsPrevious`。正文保留当时用词，术语映射见
+> [ADR 0026](../adr/0026-column-tabs-vs-native-tabs.md)。
+
 ## 结论
 
 **PASS（core 事项全部通过）。** 在 `deck_runtime = "enabled"` 且以前台

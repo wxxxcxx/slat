@@ -64,7 +64,6 @@ use crate::tiling_core::{FloatingReason, TooLargeAxes};
 
 pub(crate) mod alignment;
 pub(crate) mod attention;
-pub(crate) mod deck_runtime;
 pub(crate) mod defaults;
 pub(crate) mod diff;
 pub mod display;
@@ -86,6 +85,8 @@ pub mod script_state;
 pub mod scroll;
 pub mod state;
 pub(crate) mod systems;
+pub mod tabs_bar;
+pub(crate) mod tabs_runtime;
 pub(crate) mod tiled_visibility;
 pub(crate) mod topology;
 mod triggers;
@@ -181,12 +182,12 @@ pub(crate) fn bar_projection_dirty(
 pub fn register_systems(app: &mut bevy::app::App) {
     const LOW_POWER_MODE_CHECK_SEC: u64 = 60;
 
-    app.init_resource::<deck_runtime::DeckRuntimeMode>();
-    app.init_resource::<deck_runtime::DeckRuntimeDiagnostics>();
-    app.init_resource::<deck_runtime::DeckSelectionState>();
-    app.init_resource::<deck_runtime::DeckScrollState>();
-    app.init_resource::<deck_runtime::DeckPresentationState>();
-    app.init_resource::<deck_runtime::DeckRaiseState>();
+    app.init_resource::<tabs_runtime::TabsRuntimeMode>();
+    app.init_resource::<tabs_runtime::TabsRuntimeDiagnostics>();
+    app.init_resource::<tabs_runtime::TabsSelectionState>();
+    app.init_resource::<tabs_runtime::TabsScrollState>();
+    app.init_resource::<tabs_runtime::TabsPresentationState>();
+    app.init_resource::<tabs_runtime::TabsRaiseState>();
     app.init_resource::<reconcile::WindowStateSync>();
     app.init_resource::<systems::FrameFailureStreaks>();
     app.init_resource::<native_space::SpaceTransitionFailures>();
@@ -234,11 +235,11 @@ pub fn register_systems(app: &mut bevy::app::App) {
     app.add_systems(
         Update,
         (
-            deck_runtime::sync_deck_runtime_mode,
-            deck_runtime::diagnose_active_deck_runtime.after(deck_runtime::sync_deck_runtime_mode),
-            deck_runtime::maintain_deck_owned.after(deck_runtime::diagnose_active_deck_runtime),
-            deck_runtime::request_deck_focus
-                .after(deck_runtime::maintain_deck_owned)
+            tabs_runtime::sync_tabs_runtime_mode,
+            tabs_runtime::diagnose_active_tabs_runtime.after(tabs_runtime::sync_tabs_runtime_mode),
+            tabs_runtime::maintain_tabs_owned.after(tabs_runtime::diagnose_active_tabs_runtime),
+            tabs_runtime::request_tabs_focus
+                .after(tabs_runtime::maintain_tabs_owned)
                 .after(crate::ecs::layout::position_layout_windows),
             (
                 defaults::refresh_default_retries.after(native_space::reconcile_native_spaces),
@@ -289,6 +290,15 @@ pub fn register_systems(app: &mut bevy::app::App) {
             script_state::periodic_script_state_save.run_if(on_timer(Duration::from_mins(5))),
             script_state::script_state_cleanup_on_exit,
         ),
+    );
+    // The Column Tabs bar planner reads the same state the layout projection just
+    // produced, so it runs after it, in its own registration: the Update tuple
+    // above is already at Bevy's element limit.
+    app.add_systems(
+        Update,
+        tabs_bar::update_tabs_bars
+            .after(tabs_runtime::maintain_tabs_owned)
+            .after(crate::ecs::layout::position_layout_windows),
     );
     app.add_systems(
         PostUpdate,
@@ -551,7 +561,7 @@ pub struct FullWidthMarker {
 #[derive(Component, Debug)]
 pub struct Floating;
 
-/// The sticky reason a window was removed from tiling by deck runtime policy.
+/// The sticky reason a window was removed from tiling by tabs runtime policy.
 ///
 /// This is deliberately separate from [`Floating`]: `Floating` is the placement
 /// state, while this marker carries the diagnostic reason and survives fit
@@ -869,7 +879,7 @@ impl SpawnCommandsExt for Commands<'_, '_> {
                 kind: focus::FocusRequestKind::Explicit,
                 allow_native_activation: false,
                 native_space: None,
-                deck_raise: None,
+                tabs_raise: None,
             });
         }
     }
@@ -882,7 +892,7 @@ impl SpawnCommandsExt for Commands<'_, '_> {
                 kind: focus::FocusRequestKind::Automatic,
                 allow_native_activation: false,
                 native_space: None,
-                deck_raise: None,
+                tabs_raise: None,
             });
         }
     }
@@ -978,15 +988,18 @@ pub fn setup_bevy_app(
     configure_main_thread_schedules(&mut app);
 
     let bar_events = sender.clone();
+    let tabs_bar_events = sender.clone();
     let mut platform_callbacks = PlatformCallbacks::new(sender);
     platform_callbacks.setup_handlers()?;
     let mtm = platform_callbacks.main_thread_marker;
     let flash_message_manager = FlashMessageManager::new(mtm);
     let bar_manager = BarManager::new(mtm, bar_events);
+    let tabs_bar_manager = crate::ecs::tabs_bar::TabsBarManager::new(mtm, tabs_bar_events);
     app.insert_non_send(platform_callbacks)
         .insert_non_send(WindowDiscovery::new(mtm))
         .insert_non_send(flash_message_manager)
         .insert_non_send(bar_manager)
+        .insert_non_send(tabs_bar_manager)
         .insert_non_send(receiver);
 
     // Overwrites the empty store `register_commands` put there, which is what

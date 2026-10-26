@@ -157,8 +157,9 @@ fn session_reach(action: &Action) -> SessionReach {
         | Action::ReconcileWindows
         | Action::MissionControl
         | Action::ShowDesktop
-        | Action::DeckStep { .. }
-        | Action::DeckScroll { .. }
+        | Action::TabsStep { .. }
+        | Action::TabsScroll { .. }
+        | Action::TabsSelect { .. }
         | Action::Lua(_) => SessionReach::HandingOver,
     }
 }
@@ -262,16 +263,30 @@ fn execute_action(world: &mut World, action: Action) -> crate::errors::Result<()
         Action::Window(Operation::FocusOtherLayer) => {
             invoked(world.run_system_cached(super::command_focus_other_layer))
         }
-        Action::DeckStep { direction, target } => invoked(world.run_system_cached_with(
-            crate::ecs::deck_runtime::command_deck_step,
+        Action::TabsSelect {
+            space_id,
+            column_id,
+            item_id,
+            generation,
+        } => invoked(world.run_system_cached_with(
+            crate::ecs::tabs_runtime::command_tabs_select,
+            crate::ecs::tabs_runtime::TabsSelectTarget {
+                space_id,
+                column_id,
+                item_id,
+                generation,
+            },
+        )),
+        Action::TabsStep { direction, target } => invoked(world.run_system_cached_with(
+            crate::ecs::tabs_runtime::command_tabs_step,
             (direction, target),
         )),
-        Action::DeckScroll {
+        Action::TabsScroll {
             delta,
             target,
             threshold,
         } => invoked(world.run_system_cached_with(
-            crate::ecs::deck_runtime::command_deck_scroll,
+            crate::ecs::tabs_runtime::command_tabs_scroll,
             (delta, target, threshold),
         )),
         Action::Mouse(super::MouseMove::ToNextDisplay) => invoked(world.run_system_cached_with(

@@ -86,7 +86,7 @@ fn focus_diagnostics_are_selectable_only_from_the_source_that_builds_them() {
 }
 
 #[test]
-fn deck_presentation_is_selectable_only_for_spool_space_layout() {
+fn tabs_presentation_is_selectable_only_for_spool_space_layout() {
     let paths = [
         "presentation",
         "presentation.mode",

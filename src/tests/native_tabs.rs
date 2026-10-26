@@ -30,7 +30,7 @@ fn snapshot_preserves_legacy_tab_entries_inside_stacks() {
     assert_eq!(columns[0].kind, ColumnKind::Stack);
     assert_eq!(columns[0].items.len(), 2);
     assert!(matches!(columns[0].items[0], StackItemSet::Single(_)));
-    assert!(matches!(columns[0].items[1], StackItemSet::Tabs(_)));
+    assert!(matches!(columns[0].items[1], StackItemSet::NativeTabs(_)));
     assert_eq!(
         columns[0].items[1]
             .windows()

@@ -1,5 +1,9 @@
 # 第二列默认 Deck 真机验收（2026-10-26）
 
+> **状态注记（2026-10-26）**：本记录中的 `Deck` 现称 **Column Tabs**，`DeckNext`/
+> `DeckPrevious` 现为 `TabsNext`/`TabsPrevious`。正文保留当时用词，术语映射见
+> [ADR 0026](../adr/0026-column-tabs-vs-native-tabs.md)。
+
 ## 结论
 
 **PASS。** 在 `main@f7cb0395325dac0ed4a70be3e024ef68bb5fac08` 上直接启动新构建的

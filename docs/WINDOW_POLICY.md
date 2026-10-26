@@ -145,12 +145,12 @@ viewport clamp，不无条件归零。
 gesture 期间抑制自动 reveal，避免焦点变化把手动滚动拉回。parking 和横向离屏存在
 只使用 visible sliver（[ADR 0025](adr/0025-visible-sliver-parking.md)）；不隐藏、
 不最小化、不 order-out，也不要求关闭 SIP。屏幕边缘的点击首先交给 native window；
-点击 sliver 走普通 focus/reveal，把目标滚回视口。列、Stack 与 Deck 导航只由显式
-命令或键盘绑定负责，不存在屏幕边缘输入截获层。
+点击 sliver 走普通 focus/reveal，把目标滚回视口。列、Stack 与 Column Tabs 导航只由显式
+命令、键盘绑定或 Column Tabs Bar 的点击负责，不存在屏幕边缘输入截获层。
 
 写后读回继续负责验证目标是否真正实现。声明约束不能替代回读，也不能把一次失败反推成永久限制。
 
-**整屏资格、sticky floating 与 Deck 命令**（[ADR 0024](adr/0024-tiling-eligibility-floating-and-deck-commands.md)，设计；尚未实现或真机验收）。
+**整屏资格、sticky floating 与 Column Tabs 命令**（[ADR 0024](adr/0024-tiling-eligibility-floating-and-deck-commands.md) 设计，现称 Column Tabs：[ADR 0026](adr/0026-column-tabs-vs-native-tabs.md)；本机验收仍未完成）。
 
 平铺资格使用窗口所属 Display 的完整可用 viewport（扣除菜单栏和 Dock），不是当前列槽、列高或 Stack 内容区。宽高共用同一个纯 `AxisFit`：`native min > available` 才是 `Oversized`，`native max < available` 是 `Slack`，`min > max` 是 `Conflict`；写后读回失败属于 realization failure，不能反标 `Oversized`。padding 从 native 到 slot 只换算一次；请求、available、合并约束和 effective 都先按中点远离零舍入到 `i64` 点，再以 checked arithmetic 比较和提交。只有原生观察缺失、malformed 或不可用才是 `Unknown`；negative padding、非法尺寸、溢出或最终 frame 转换失败是 `Unrepresentable` 并进入 `PresentationBlocked`，绝不使用 `saturating_add` 静默钳边界。`KnownUnbounded` 是独立 variant，不是 `i64::MAX`。
 
@@ -158,19 +158,45 @@ gesture 期间抑制自动 reveal，避免焦点变化把手动滚动拉回。pa
 
 资格是 sticky 生命周期，不是每次证据变化都自动重排。新窗口没有可信尺寸时临时浮动并处于 `PendingSize`，首次 Eligible 后自动 Tiled；首次确认 TooLarge/Conflict 后 sticky floating。已 Tiled 窗口暂时 Unknown 时保持 Tiled 和最后 confirmed state，暂停依赖未知证据的新 effect；确认 TooLarge/Conflict 后移除 Stack membership 并转浮动，原列正常 reflow，不留 ghost slot。若焦点窗口被迫浮动，焦点继续留在实际窗口，selection fallback 不抢。浮动后恢复 Eligible 只进入 `FloatingFitRecovered`，语义是“可平铺但仍浮动”；只有用户 explicit retile 才尝试，成功默认作为新列，失败保留原因和实际窗口。
 
-列在稳定后只派生 `Stack` 或 `Deck`（当前纯 geometry 名称为 `DeckFill`）。stack 内容 `<= viewport` 时保持 `Stack`；只有所有 item 都能单独 fit 且 stack content height 严格 `> viewport` 时才进入 Deck。没有 `Deck-Oversized`：TooLarge item 在进入列/Stack/Deck 前直接浮动，不扩宽列承接，不创建横向滚动或裁切假 frame，也不以 screenshot、minimize、order-out、隐藏 parking 伪装。Deck item 请求 viewport height，受 native max 限制时取 max；width/height 各自小于可用区域时居中、等于时铺满。普通 Stack 采用从上到下 Flex，max 后剩余空间重分配，全组到 max 后空白留底部。
+列在稳定后只派生 `Stack` 或 `Column Tabs`（纯 geometry 名称为 `TabsFill`）。stack 内容 `<= viewport` 时保持 `Stack`；只有所有 item 都能单独 fit 且 stack content height 严格 `> viewport` 时才进入 Column Tabs。没有 `Column-Tabs-Oversized`：TooLarge item 在进入列/Stack/Column Tabs 前直接浮动，不扩宽列承接，不创建横向滚动或裁切假 frame，也不以 screenshot、minimize、order-out、隐藏 parking 伪装。Column Tabs item 请求**扣除 Tab Bar 高度后的窗口 viewport**，受 native max 限制时取 max；width/height 各自小于可用区域时居中、等于时铺满。普通 Stack 采用从上到下 Flex，max 后剩余空间重分配，全组到 max 后空白留底部。
 
-Deck 只暴露离散 `DeckPrevious`/`DeckNext` 命令。command target 可以是当前焦点列，也可以是 pointer 命中的 Deck 列；原始 roll、修饰键和“点击还是进入”属于配置绑定层，不是 Deck 内建规则。未绑定普通滚动不切 Deck、不抢焦点。全局默认 threshold + per-binding override 可配置且必须 finite `> 0`；达到阈值最多发一个命令，安全余量低于 threshold，一次大 delta 不跨多个 item。方向反转、移动列、切换 pointer target 或松开触发快捷键都清空累计，释放后的惯性不得继续触发。最终产品规则绝对 no wrap，首尾固定 `Clamp`；纯 planner 的 `Wrap` 仅用于非产品 API 测试，配置层不得暴露。pointer-target Deck 命令成功后该列置前并取得焦点；当前焦点列命令保留该列焦点。transaction active、Mission Control/Exposé、非 Deck、无 eligible 或边界都 no-op，不排队。
+Column Tabs 只暴露离散 `TabsPrevious`/`TabsNext` 命令，以及按身份寻址的 `TabsSelect` 点击命令。command target 可以是当前焦点列，也可以是 pointer 命中的 Column Tabs 列；原始 roll、修饰键和“点击还是进入”属于配置绑定层，不是 Column Tabs 内建规则。未绑定普通滚动不切 Column Tabs、不抢焦点。全局默认 threshold + per-binding override 可配置且必须 finite `> 0`；达到阈值最多发一个命令，安全余量低于 threshold，一次大 delta 不跨多个 item。方向反转、移动列、切换 pointer target 或松开触发快捷键都清空累计，释放后的惯性不得继续触发。最终产品规则绝对 no wrap，首尾固定 `Clamp`；纯 planner 的 `Wrap` 仅用于非产品 API 测试，配置层不得暴露。pointer-target Column Tabs 命令成功后该列置前并取得焦点；当前焦点列命令保留该列焦点。transaction active、Mission Control/Exposé、非 Column Tabs、无 eligible 或边界都 no-op，不排队。
+
+
+### Column Tabs 与 Native Tabs（[ADR 0026](adr/0026-column-tabs-vs-native-tabs.md)）
+
+两个概念必须区分，代码里也各有名字：
+
+- **Native Tabs** = macOS/App 自己的原生标签组（`Column::NativeTabs`、`StackItem::NativeTabs`）。Spool 把它保留为**一个** stack item，只呈现 App 当前选中的 member，绝不展开成多个 Column Tabs item。
+- **Column Tabs** = 列内容溢出时，每个 stack item 占满同一块窗口区域、同一时刻只有一个是 active/front 的呈现方式（旧名 Deck，代码前缀 `Tabs`）。
+
+**Tab Bar 几何契约。** 只有真正的 Column Tabs 列显示 Tab Bar；普通 `Single`/`Stack` 列没有 Bar。
+
+- Bar 的 x 与 width 完全等于该列 slot（同一套 edge padding 与列几何），高度来自 `column_tabs.bar_height`，位于列窗口 viewport 的底部（默认）或顶部（`bar_position = "top"`）。
+- 窗口 viewport 是**扣除 Bar 高度之后**的剩余区域：`bottom` 时窗口在上、Bar 在视口底部；`top` 时相反。Bar 与窗口内容不重叠，任何 frame 都不得画在 Bar 下面。
+- Column Tabs 的 active/front 与所有 inert item 都用**同一个**扣除后的窗口 viewport 计算 size 与居中；不得继续使用完整 Display viewport 高度。
+- 整屏平铺资格（`TooLarge`、sticky floating）仍按**完整 Display viewport** 判定，扣除 Bar 只改变呈现区域，不改变资格。
+- 边界 fallback：若某 item 的 padded native **min** 大于扣除后的窗口区域，该列**保留当前安全的 full-height Column Tabs、对该列隐藏 Tab Bar** 并记录原因（`TabsBarSuppressed::NativeMinimumExceedsContent`）。这种情况不得升级成 `TooLarge`、不得浮动该 item、不得改写 authored intent，也不得生成 macOS 会拒绝的 frame。
+- Bar 位置/高度热更新时，先重算窗口 frame 与新 Bar rect，再呈现新 Bar；旧位置的 Bar 不得残留成可点击 overlay。新配置非法时保留旧配置（整份配置拒绝，不部分应用）。
+
+**Tab Bar 交互。** Bar 是 Spool 自己的 AppKit overlay，不是被管理 App 的窗口，也不是屏幕边缘输入层：
+
+- 每个"已展示且可见"的 Column Tabs 列一个无边框、非激活（`NonactivatingPanel`）、轻量半透明背景的 `NSPanel`；panel 只覆盖 Bar 矩形，因此 Bar 上的点击不会穿透到后面的窗口，Bar 之外的点击仍由 native window 接收。
+- 图标数量等于该列 stack item 数量，按 stack 顺序等分整列宽度；Native Tabs item 只显示其当前 selected representative 的 App 图标。高度与图标大小来自配置；active item 有高亮，悬停提供窗口/应用标题 tooltip。
+- 点击图标 = 直接选择该 Column Tabs item：更新 remembered selection、聚焦对应代表窗口并 raise，走既有 frame→focus 事务和 permit/stale generation 安全边界。普通点击不得只改 selection 而不 focus。
+- 点击从 overlay adapter 经 Action/EventSender 进入 command admission，携带 `space_id`、`column_id`、`item_id`、`generation`（strip structure revision），**不携带屏幕坐标**；admission 用当前状态重新解析目标，过期 generation、目标列已非 Column Tabs、item 已不参与、Space 不属于该 Display 时都 no-op。
+- Bar 只出现在对应 Display 当前可见、active 的 Space 上；Mission Control/Exposé、Space 不可见、列不再是 Column Tabs、窗口全部隐藏时移除或隐藏 panel。归属按 display id，不借用 `ActiveDisplayMarker` 猜另一块屏。
+- 点击 Bar 不激活 Spool（非激活 panel），滚动事件仍交给同一个 scroll admission。
 
 每列的稳定呈现状态与事务阶段正交：`Settled | Pending | Blocked` 描述最后呈现是否完整，`Selecting → Applying → AwaitingFrame → AwaitingFocus(optional) → Settled/Failed` 描述当前 generation 怎样执行。`Pending` 允许该 generation 的 bounded retry/readback 或 focus observation，但不启动新 target；只有 `Blocked` 统一冻结新的 frame、raise、focus 和 retry，并保留最后稳定的 native frames。每次 write 绑定 `PresentationGeneration`；viewport、constraint、participant、incarnation、selection 或 overview 变化会结束旧 generation，late readback/focus 不能完成新 generation。健康条件连续 250 ms 后才提交。
 
 frame 写完后，同一 generation 的**第一次** probe-indexed sample 只要所有相关 member 位置都匹配，就发布 quick stable；若有 focus handoff，此时允许一次 raise/focus，不能等待 1 s/最终 checkpoint。后续 1 s/最终 checkpoint 只在后台验证已发布 generation；失败不隐藏、不突然回滚、不自动重试，保留最后可用 frame 与 confirmed focus，并进入诊断 Blocked/Failed，等待用户操作或新 generation。focus submission 仍以 `FocusCoordinator` 的 confirmed observation 为成功证据：每次 generation 至多提交一次，250 ms/1 s/5 s focus probes 之后未确认才进入 `PresentationUnconfirmed`；late matching confirmation 仍可直接确认。当前 pure presentation first-match 已满足快速发布部分，probe-indexed runtime API 与 background final verification 仍是 planned。
 
-`ColumnSelection` 和每列 `Settled` 是列本地状态，可在没有全局 focus 时完成；`FocusedActive` 只由 confirmed native focus 决定。`IntentAuthority::Authored` 携带 owning edit/field，readback/retry 继续继承；`PresentationOnly` 只属于 Deck 自动重排、selection、raise 或 constraint refresh，永远不得调用 width/height intent adoption、`align_column_width`、`align_stack_item_height`、`set_height_weight_for_alignment`、weight normalization 或 external adoption helper。真实 external resize/adopt 只能从稳定 observation ingress 建立新的 authored revision；Spool 自己的 write readback 不能伪造 external edit。Deck 不改变 `LayoutStrip`、stack membership、native tabs、Balanced/Custom 或原始 weights。
+`ColumnSelection` 和每列 `Settled` 是列本地状态，可在没有全局 focus 时完成；`FocusedActive` 只由 confirmed native focus 决定。`IntentAuthority::Authored` 携带 owning edit/field，readback/retry 继续继承；`PresentationOnly` 只属于 Column Tabs 自动重排、selection、raise 或 constraint refresh，永远不得调用 width/height intent adoption、`align_column_width`、`align_stack_item_height`、`set_height_weight_for_alignment`、weight normalization 或 external adoption helper。真实 external resize/adopt 只能从稳定 observation ingress 建立新的 authored revision；Spool 自己的 write readback 不能伪造 external edit。Column Tabs 不改变 `LayoutStrip`、stack membership、native tabs、Balanced/Custom 或原始 weights。
 
 列宽只由当前获准 tiling 的 items 决定，没有隐藏旧 width intent：`lower = max(item merged min)`；所有 item 都有有限 max 时 `upper = max(item merged max)`，任一 `KnownUnbounded` 时 pre-cap upper 为 viewport；最后 `upper = min(upper, viewport width)`（100% cap），`actual = clamp(current_actual, lower, upper)`，full-width 命令设 `actual = upper`。例如 current 被压到 600 后，约束放宽也不能自动恢复旧 900；item max 小于列 actual 时保持 max 并在列内水平居中。`Unknown`/`Conflict`/`Unrepresentable` 不产生猜测宽度。旧 width merge → 扩宽有效列 → 用 `StripOffset` 查看 oversized item 的 fallback 已由 ADR 0024 §5 supersede，不再作为 TooLarge 的承接路径。
 
-透明窗口、Mission Control/Exposé、AX 枚举、命中测试与 z-order、多 Display Deck routing 仍须真机验证；本文不把上述设计写成已部署行为。
+透明窗口、Mission Control/Exposé、AX 枚举、命中测试与 z-order、多 Display Column Tabs routing 仍须真机验证；本文不把上述设计写成已部署行为。
 
 浮动 `grid` 需要完整几何操作：能力未知时等待，明确受限时不执行 grid，保留当前 frame。固定窗口也不执行浮动切换时的装饰性缩放。
 
@@ -198,10 +224,10 @@ flowchart TD
     E0 -->|"Conflict"| EC["Float ConstraintConflict<br/>sticky"]
     E0 -->|"Unrepresentable"| EU["Blocked<br/>保留最后稳定布局"]
     E0 -->|"否"| E1{"任一 member 已确认 min > viewport 吗 ?<br/>即使 sibling 同轴 Unknown"}
-    E1 -->|"是"| FT["Float TooLargeForViewport<br/>sticky；只标记已知超大轴<br/>不入列 / Stack / Deck"]
+    E1 -->|"是"| FT["Float TooLargeForViewport<br/>sticky；只标记已知超大轴<br/>不入列 / Stack / Column Tabs"]
     E1 -->|"否"| E2{"任一轴仍 Unknown 吗 ?"}
     E2 -->|"是"| FP["Float PendingSize / ConstraintsUnknown<br/>临时浮动，等待可信证据"]
-    E2 -->|"否（Eligible）"| TI["Tile 平铺<br/>进入 LayoutStrip 列 / Stack<br/>稳定后只派生 Stack / Deck（合法内容溢出）"]
+    E2 -->|"否（Eligible）"| TI["Tile 平铺<br/>进入 LayoutStrip 列 / Stack<br/>稳定后只派生 Stack / Column Tabs（合法内容溢出）"]
 
     FR --> AP["落位：插入或移除 Floating 组件，<br/>并在所属 LayoutStrip 中入列 / 出列"]
     FNS --> AP

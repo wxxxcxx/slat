@@ -2494,7 +2494,7 @@ fn native_move_column_filtering_keeps_surviving_native_tabs_grouped() {
     let third = add_source_windows(&mut harness, &[2])[0];
     let mut strip = LayoutStrip::new(TEST_WORKSPACE_ID);
     strip.append_column(Column::Stack(vec![
-        StackItem::Tabs(vec![members[0], third]),
+        StackItem::NativeTabs(vec![members[0], third]),
         StackItem::Single(members[1]),
     ]));
     harness.world().entity_mut(source).insert(strip);
@@ -2511,7 +2511,7 @@ fn native_move_column_filtering_keeps_surviving_native_tabs_grouped() {
         .find(|strip| strip.id() == TARGET)
         .unwrap();
     assert!(!target.contains(members[1]));
-    let Some(Column::Tabs(tabs)) = target.column_containing(members[0]) else {
+    let Some(Column::NativeTabs(tabs)) = target.column_containing(members[0]) else {
         panic!("surviving native tabs must not be flattened")
     };
     assert_eq!(tabs, vec![members[0], third]);
@@ -2707,7 +2707,7 @@ fn native_move_column_preserves_associated_tab_shape_and_late_floating_mode() {
         strip.append_column(Column::Stack(
             members.into_iter().map(StackItem::Single).collect(),
         ));
-        strip.append_column(Column::Tabs(vec![extras[1], extras[0]]));
+        strip.append_column(Column::NativeTabs(vec![extras[1], extras[0]]));
         harness.world().entity_mut(source).insert(strip);
         harness.mock_state.set_associated_windows(0, vec![2, 3]);
         submit(&mut harness, MoveFocus::Stay);
@@ -2732,7 +2732,10 @@ fn native_move_column_preserves_associated_tab_shape_and_late_floating_mode() {
         if let Some(&first) = surviving.first() {
             let column = target.column_containing(first).unwrap();
             assert_eq!(column.window_iter().collect::<Vec<_>>(), surviving);
-            assert_eq!(matches!(column, Column::Tabs(_)), surviving.len() == 2);
+            assert_eq!(
+                matches!(column, Column::NativeTabs(_)),
+                surviving.len() == 2
+            );
         }
         let Some(Column::Stack(items)) = target.column_containing(members[0]) else {
             panic!("primary stack preserved")

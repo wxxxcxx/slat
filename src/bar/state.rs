@@ -140,7 +140,7 @@ impl BarStateParams<'_, '_> {
                     kind: match column {
                         Column::Single(_) => ColumnKind::Single,
                         Column::Stack(_) => ColumnKind::Stack,
-                        Column::Tabs(_) => ColumnKind::Tabs,
+                        Column::NativeTabs(_) => ColumnKind::NativeTabs,
                     },
                     selected,
                     windows,
@@ -656,7 +656,7 @@ mod tests {
     }
 
     #[test]
-    fn switching_spaces_retains_the_old_deck_beside_the_new_expanded_space() {
+    fn switching_spaces_retains_the_old_decks_beside_the_new_expanded_space() {
         let mut harness = TestHarness::new().with_windows(2);
         harness.pump_frames(15);
         let other = TEST_WORKSPACE_ID + 1;
