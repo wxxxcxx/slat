@@ -158,6 +158,7 @@ enum DeckRaisePhase {
 struct DeckRaiseRecord {
     permit: DeckRaisePermit,
     phase: DeckRaisePhase,
+    order_repair_attempted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,7 +186,7 @@ impl DeckRaiseState {
         self.pending = None;
     }
 
-    fn queue(&mut self, request: DeckFocusRequest) {
+    pub(crate) fn queue(&mut self, request: DeckFocusRequest) {
         self.permit = None;
         self.pending = Some(request);
     }
@@ -206,6 +207,7 @@ impl DeckRaiseState {
         self.permit = Some(DeckRaiseRecord {
             permit,
             phase: DeckRaisePhase::Issued,
+            order_repair_attempted: false,
         });
         self.pending = None;
         permit
@@ -238,6 +240,22 @@ impl DeckRaiseState {
         record.phase = DeckRaisePhase::Submitted;
         true
     }
+
+    fn order_repair_attempted(&self, permit: DeckRaisePermit) -> bool {
+        self.permit
+            .is_some_and(|record| record.permit == permit && record.order_repair_attempted)
+    }
+
+    fn mark_order_repair_attempted(&mut self, permit: DeckRaisePermit) -> bool {
+        let Some(record) = &mut self.permit else {
+            return false;
+        };
+        if record.permit != permit || record.order_repair_attempted {
+            return false;
+        }
+        record.order_repair_attempted = true;
+        true
+    }
 }
 
 /// Per-strip remembered Deck selection. The map survives a column leaving Deck
@@ -266,6 +284,25 @@ impl DeckSelectionState {
 
     pub(crate) fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Drops remembered selections whose exact item no longer exists in a
+    /// strip. Other strips are untouched, and an unchanged map does not bump
+    /// the revision.
+    fn retain_items(
+        &mut self,
+        strip: Entity,
+        mut valid: impl FnMut(ColumnId, StackItemId) -> bool,
+    ) -> bool {
+        let before = self.selections.len();
+        self.selections.retain(|(candidate_strip, column), item| {
+            *candidate_strip != strip || valid(*column, *item)
+        });
+        let changed = self.selections.len() != before;
+        if changed {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        changed
     }
 }
 
@@ -390,10 +427,22 @@ pub(crate) struct DeckRuntimeSnapshot {
 pub(crate) struct DeckMemberDiagnostic {
     pub(crate) entity: Entity,
     pub(crate) window_found: bool,
+    pub(crate) window_id: Option<crate::platform::WinID>,
+    pub(crate) visibility: DeckMemberVisibility,
+    pub(crate) focus_switch_eligible: bool,
+    pub(crate) effective_deck_participant: bool,
     pub(crate) padding: Option<WindowPadding>,
     pub(crate) native_range: Option<NativeWindowSizeRange>,
     pub(crate) horizontal: NativeAxisObservation,
     pub(crate) vertical: NativeAxisObservation,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeckMemberVisibility {
+    Visible,
+    Minimized,
+    Hidden,
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -428,6 +477,10 @@ type DeckWindows<'w, 's> = Query<
         Entity,
         &'static Window,
         Option<&'static NativeWindowSizeRange>,
+        Option<&'static WindowVisibility>,
+        Has<Floating>,
+        Has<NativeFullscreen>,
+        Has<ParkedTile>,
         Option<&'static TilingIneligibleFloat>,
     ),
 >;
@@ -829,6 +882,7 @@ pub(crate) fn command_deck_scroll(
 /// clear every marker.
 #[allow(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "the projection joins independent display, strip, native-window, runtime, and command state"
 )]
 pub(crate) fn maintain_deck_owned(
@@ -849,13 +903,40 @@ pub(crate) fn maintain_deck_owned(
     initializing: Option<Res<Initializing>>,
     owned_windows: Query<(Entity, Option<&DeckOwned>), With<Window>>,
     mut presentation: ResMut<DeckPresentationState>,
-    selection: Res<DeckSelectionState>,
+    mut selection: ResMut<DeckSelectionState>,
     mut scroll: ResMut<DeckScrollState>,
     mut raise: ResMut<DeckRaiseState>,
     mut commands: Commands,
 ) {
     let mut desired = HashMap::new();
     let mut active_scroll_columns = HashSet::new();
+    if let Ok((display_entity, _, _)) = displays.single()
+        && let Ok((strip_entity, strip, parent, visible)) = strips.single()
+        && parent.parent() == display_entity
+        && visible
+    {
+        let mut valid_selections = HashSet::new();
+        for index in 0..strip.columns().count() {
+            let Some(items) = strip.column_height_items(index) else {
+                continue;
+            };
+            let Some(first_member) = items.first().and_then(|item| item.members.first()) else {
+                continue;
+            };
+            let Some(column) = strip.column_id(*first_member) else {
+                continue;
+            };
+            valid_selections.extend(items.iter().map(|item| (column, item.id)));
+        }
+        if selection
+            .bypass_change_detection()
+            .retain_items(strip_entity, |column, item| {
+                valid_selections.contains(&(column, item))
+            })
+        {
+            selection.set_changed();
+        }
+    }
     let effects_allowed = *mode == DeckRuntimeMode::Enabled
         && !mission_control.as_deref().is_some_and(|active| active.0)
         && initializing.is_none();
@@ -1000,47 +1081,152 @@ pub(crate) fn request_deck_focus(
     });
 }
 
-/// Consumes a confirmed Deck grant and drops it when its request is replaced,
-/// exhausted, invalidated, or its ownership/incarnation no longer matches.
+/// Completes a Deck grant only after focus confirmation and a matching native
+/// order. A stale order gets one exact-target `WindowServer` repair; the grant is
+/// then verified again and never repaired more than once.
+#[allow(
+    clippy::too_many_lines,
+    reason = "permit validation, order evidence, one bounded repair, and terminal cleanup stay in one transaction"
+)]
 pub(crate) fn maintain_deck_raise_permit(
     focus: Res<crate::ecs::focus::FocusCoordinator>,
     selection: Res<DeckSelectionState>,
     presentation: Res<DeckPresentationState>,
-    owned_windows: Query<&DeckOwned>,
-    windows: Query<&Window>,
+    owned_windows: Query<(Entity, &DeckOwned)>,
+    windows: Windows,
+    window_manager: Res<WindowManager>,
     mut raise: ResMut<DeckRaiseState>,
 ) {
     let Some(permit) = raise.permit() else {
         return;
     };
     let snapshot = focus.snapshot();
-    if snapshot.confirmed_entity() == Some(permit.target)
-        || snapshot.requested_entity() != Some(permit.target)
-        || snapshot.requested_submission_failed()
+    let focus_confirmed = snapshot.confirmed_entity() == Some(permit.target)
+        && snapshot.requested_outcome() == Some(crate::ecs::focus::ActivationOutcome::Confirmed);
+    let terminal_failure = snapshot.requested_submission_failed()
         || snapshot.requested_outcome().is_some_and(|outcome| {
             matches!(
                 outcome,
                 crate::ecs::focus::ActivationOutcome::Exhausted
-                    | crate::ecs::focus::ActivationOutcome::Confirmed
                     | crate::ecs::focus::ActivationOutcome::Yielded
                     | crate::ecs::focus::ActivationOutcome::Invalidated
             )
         })
-    {
-        raise.clear();
+        || (snapshot.requested_outcome() == Some(crate::ecs::focus::ActivationOutcome::Confirmed)
+            && snapshot.confirmed_entity() != Some(permit.target));
+    if !focus_confirmed {
+        if terminal_failure {
+            raise.clear();
+        }
         return;
     }
     let valid = selection.revision() == permit.selection_revision
         && permit.owned.presentation_generation == presentation.generation()
         && owned_windows
             .get(permit.target)
-            .is_ok_and(|owned| *owned == permit.owned)
+            .is_ok_and(|(_, owned)| *owned == permit.owned)
         && windows
             .get(permit.target)
-            .is_ok_and(|window| window.incarnation() == permit.incarnation);
+            .is_some_and(|window| window.incarnation() == permit.incarnation);
     if !valid {
         raise.clear();
+        return;
     }
+
+    let Some((target_window, _, _)) = windows.get_tracked(permit.target) else {
+        raise.clear();
+        return;
+    };
+    let Some(target_id) = windows.get(permit.target).map(|window| window.id()) else {
+        raise.clear();
+        return;
+    };
+    let target_frame = windows.observed_frame(permit.target);
+    let order = window_manager.window_order_in_session();
+    let overlapping_members = target_frame.map_or_else(Vec::new, |target_frame| {
+        owned_windows
+            .iter()
+            .filter(|(entity, _)| *entity != permit.target)
+            .filter_map(|(entity, _)| {
+                let frame = windows.observed_frame(entity)?;
+                let overlap = frame.intersect(target_frame);
+                if overlap.width() <= 0 || overlap.height() <= 0 {
+                    return None;
+                }
+                windows.get(entity).map(|window| window.id())
+            })
+            .collect::<Vec<_>>()
+    });
+    let order_verified = order
+        .as_deref()
+        .and_then(|order| deck_order_verified(order, target_id, &overlapping_members));
+    if order_verified == Some(true) {
+        tracing::debug!(
+            target: "spool::focus_diagnostics",
+            window_id = target_id,
+            overlapping_members = ?overlapping_members,
+            "deck_raise_order_verified"
+        );
+        raise.clear();
+        return;
+    }
+    if raise.order_repair_attempted(permit) {
+        tracing::warn!(
+            target: "spool::focus_diagnostics",
+            window_id = target_id,
+            overlapping_members = ?overlapping_members,
+            ?order_verified,
+            "deck_raise_order_unverified_after_one_repair"
+        );
+        raise.clear();
+        return;
+    }
+
+    let before = order
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(|(window_id, _)| *window_id)
+        .collect::<Vec<_>>();
+    if !raise.mark_order_repair_attempted(permit) {
+        raise.clear();
+        return;
+    }
+    let repair = target_window.raise_to_front();
+    let after = window_manager
+        .window_order_in_session()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(window_id, _)| window_id)
+        .collect::<Vec<_>>();
+    tracing::debug!(
+        target: "spool::focus_diagnostics",
+        window_id = target_id,
+        overlapping_members = ?overlapping_members,
+        ?before,
+        ?after,
+        repair_ok = repair.is_ok(),
+        "deck_raise_order_repair"
+    );
+    if repair.is_err() {
+        raise.clear();
+    }
+}
+
+fn deck_order_verified(
+    order: &[(crate::platform::WinID, crate::platform::Pid)],
+    target: crate::platform::WinID,
+    overlapping_members: &[crate::platform::WinID],
+) -> Option<bool> {
+    let target_rank = order
+        .iter()
+        .position(|(window_id, _)| *window_id == target)?;
+    Some(overlapping_members.iter().all(|member| {
+        order
+            .iter()
+            .position(|(window_id, _)| window_id == member)
+            .is_none_or(|member_rank| target_rank < member_rank)
+    }))
 }
 
 fn deck_item_representative(
@@ -1182,6 +1368,7 @@ pub(crate) fn diagnose_active_deck_runtime(
     displays: Query<(Entity, &Display, Option<&DockPosition>), With<ActiveDisplayMarker>>,
     mut strips: DeckStrips,
     windows: DeckWindows,
+    deck_owned: Query<&DeckOwned>,
     mission_control: Option<Res<MissionControlActive>>,
     initializing: Option<Res<Initializing>>,
     mut diagnostics: ResMut<DeckRuntimeDiagnostics>,
@@ -1302,6 +1489,7 @@ pub(crate) fn diagnose_active_deck_runtime(
             index,
             tiling_viewport,
             &windows,
+            &deck_owned,
             &mut diagnostics,
         ));
     }
@@ -1347,6 +1535,7 @@ fn diagnose_column(
     index: usize,
     viewport: TilingViewport,
     windows: &DeckWindows,
+    deck_owned: &Query<&DeckOwned>,
     diagnostics: &mut DeckRuntimeDiagnostics,
 ) -> DeckColumnDiagnostic {
     let Some(height_items) = strip.column_height_items(index) else {
@@ -1378,11 +1567,20 @@ fn diagnose_column(
         let mut horizontal_members = Vec::with_capacity(item.members.len());
         let mut vertical_members = Vec::with_capacity(item.members.len());
         for &member_entity in &item.members {
-            let Ok((_, window, range, _)) = windows.get(member_entity) else {
+            let effective_deck_participant = deck_owned
+                .get(member_entity)
+                .is_ok_and(|owned| owned.strip == strip_entity && owned.item == item.id);
+            let Ok((_, window, range, visibility, floating, fullscreen, parked, ineligible)) =
+                windows.get(member_entity)
+            else {
                 let unknown = NativeAxisObservation::Unknown;
                 members.push(DeckMemberDiagnostic {
                     entity: member_entity,
                     window_found: false,
+                    window_id: None,
+                    visibility: DeckMemberVisibility::Unknown,
+                    focus_switch_eligible: false,
+                    effective_deck_participant,
                     padding: None,
                     native_range: None,
                     horizontal: unknown,
@@ -1406,6 +1604,18 @@ fn diagnose_column(
             members.push(DeckMemberDiagnostic {
                 entity: member_entity,
                 window_found: true,
+                window_id: Some(window.id()),
+                visibility: match visibility {
+                    None => DeckMemberVisibility::Visible,
+                    Some(WindowVisibility::Minimized) => DeckMemberVisibility::Minimized,
+                    Some(WindowVisibility::Hidden) => DeckMemberVisibility::Hidden,
+                },
+                focus_switch_eligible: visibility.is_none()
+                    && !floating
+                    && !fullscreen
+                    && !parked
+                    && ineligible.is_none(),
+                effective_deck_participant,
                 padding: Some(padding),
                 native_range,
                 horizontal,
@@ -1709,7 +1919,7 @@ fn update_marked_item_diagnostics(
 ) {
     let mut groups: HashMap<(Entity, StackItemId), Vec<(Entity, TilingIneligibleFloat)>> =
         HashMap::new();
-    for (entity, _, _, marker) in windows.iter() {
+    for (entity, _, _, _, _, _, _, marker) in windows.iter() {
         let Some(marker) = marker.filter(|marker| marker.strip == strip_entity) else {
             continue;
         };
@@ -1737,7 +1947,7 @@ fn update_marked_item_diagnostics(
                         },
                     )
                 },
-                |(_, window, range, _)| {
+                |(_, window, range, _, _, _, _, _)| {
                     let padding = window.padding();
                     (
                         NativeAxisMemberObservation {
@@ -1915,11 +2125,13 @@ mod tests {
     ) -> Entity {
         let mut mock = MockWindowApi::new();
         mock.expect_padding().return_const(padding);
+        mock.expect_id().return_const(0);
         if strict_no_effects {
             mock.expect_set_frame().times(0);
             mock.expect_reposition().times(0);
             mock.expect_resize_preserving_origin().times(0);
             mock.expect_raise_without_focus().times(0);
+            mock.expect_raise_to_front().times(0);
             mock.expect_focus_with_raise().times(0);
             mock.expect_focus_without_raise().times(0);
         }

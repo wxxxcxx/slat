@@ -53,6 +53,21 @@ unsafe extern "C" {
         window_count: i32,
     ) -> CGError;
 
+    /// Reorders a window in the compositor without sending an accessibility
+    /// action to its owning application.
+    ///
+    /// `mode = 1` places `window_id` immediately above `relative_window_id`;
+    /// passing `0` for the relative window places it at the front of its level.
+    /// This is the bounded repair primitive used after focus confirmation,
+    /// because `AXRaise` can report success without establishing the requested
+    /// `WindowServer` order.
+    pub fn SLSOrderWindow(
+        cid: ConnID,
+        window_id: WinID,
+        mode: i32,
+        relative_window_id: WinID,
+    ) -> CGError;
+
     /// Retrieves the bounding rectangle (`CGRect`) of a window straight from
     /// the window server, without asking the owning application.
     ///

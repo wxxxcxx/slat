@@ -18,7 +18,8 @@ use tracing::{Level, debug, instrument, trace, warn};
 use super::FocusedMarker;
 use crate::config::Config;
 use crate::ecs::deck_runtime::{
-    DeckOwned, DeckPresentationState, DeckRaisePermit, DeckRaiseState, DeckSelectionState,
+    DeckFocusRequest, DeckOwned, DeckPresentationState, DeckRaisePermit, DeckRaiseState,
+    DeckSelectionState,
 };
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::{ActiveDisplay, GlobalState, LayoutParticipants, WindowCtx, Windows};
@@ -927,7 +928,7 @@ struct FocusAdmission<'w, 's> {
     deck_owned: Query<'w, 's, &'static DeckOwned>,
     deck_presentation: Res<'w, DeckPresentationState>,
     deck_raise: ResMut<'w, DeckRaiseState>,
-    deck_selection: Res<'w, DeckSelectionState>,
+    deck_selection: ResMut<'w, DeckSelectionState>,
 }
 
 #[allow(
@@ -950,7 +951,7 @@ fn focus_window_trigger(
         deck_owned,
         deck_presentation,
         mut deck_raise,
-        deck_selection,
+        mut deck_selection,
     } = admission;
     let FocusWindow {
         entity,
@@ -970,6 +971,29 @@ fn focus_window_trigger(
     // activation request. Ordinary focus may still use the safe focus-only
     // path, but it must never fall through to `focus_with_raise`.
     let current_owned = deck_owned.get(entity).ok().copied();
+    if kind == FocusRequestKind::Explicit
+        && requested_raise
+        && requested_deck_raise.is_none()
+        && let Some(owned) = current_owned
+    {
+        // Explicit focus is a new Deck selection intent. Commit it before
+        // requesting the grant so the permit binds to the selection revision
+        // and presentation generation produced by the next projection.
+        let changed =
+            deck_selection
+                .bypass_change_detection()
+                .set(owned.strip, owned.column, owned.item);
+        if changed {
+            deck_selection.set_changed();
+        }
+        deck_raise.queue(DeckFocusRequest {
+            target: entity,
+            owned,
+            incarnation: window.incarnation(),
+            selection_revision: deck_selection.revision(),
+        });
+        return;
+    }
     let deck_raise_authorized = requested_deck_raise.is_some_and(|permit| {
         requested_raise
             && current_owned == Some(permit.owned)
