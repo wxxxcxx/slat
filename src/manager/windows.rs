@@ -26,6 +26,7 @@ use tracing::{Level, debug, instrument, trace, warn};
 use super::skylight::{
     _AXUIElementGetWindow, _SLPSSetFrontProcessWithOptions, AXUIElementPerformAction,
     AXUIElementSetAttributeValue, SLPSPostEventRecordTo, SLSGetWindowBounds, SLSMainConnectionID,
+    SLSOrderWindow,
 };
 use crate::config::Config;
 use crate::errors::{Error, Result};
@@ -221,6 +222,13 @@ pub trait WindowApi: Send + Sync {
         focused_psn: ProcessSerialNumber,
     ) -> Result<()>;
     fn focus_with_raise(&self, psn: ProcessSerialNumber) -> Result<()>;
+    /// Orders this exact window in front at the `WindowServer` compositor level.
+    ///
+    /// Unlike [`Self::focus_with_raise`], this neither activates the owning
+    /// application nor treats an accessibility action's return value as order
+    /// evidence. Callers must re-read the session order before considering the
+    /// repair successful.
+    fn raise_to_front(&self) -> Result<()>;
     /// Raises the window in the OS z-order without changing focus. Used to
     /// shuffle the floating-vs-tiled tier order. Best-effort: AX raise can't
     /// lift a window above another app's frontmost window.
@@ -1504,6 +1512,12 @@ impl WindowApi for WindowOS {
         let element_ref = self.ax_element.as_ptr();
         let action = CFString::from_static_str(kAXRaiseAction);
         unsafe { AXUIElementPerformAction(element_ref, &action) }.to_result(function_name!())
+    }
+
+    #[instrument(level = Level::DEBUG)]
+    fn raise_to_front(&self) -> Result<()> {
+        let connection = unsafe { SLSMainConnectionID() };
+        unsafe { SLSOrderWindow(connection, self.id(), 1, 0) }.to_result(function_name!())
     }
 
     #[instrument(level = Level::DEBUG)]

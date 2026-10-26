@@ -164,6 +164,9 @@ struct MockStateInner {
     focus_without_raise_attempts: usize,
     fail_focus_requests: bool,
     raise_requests: Vec<WinID>,
+    order_raise_requests: Vec<WinID>,
+    focus_with_raise_reorders: bool,
+    order_raise_reorders: bool,
     window_server_inventory_available: bool,
     window_order_in_session: Option<Vec<(WinID, Pid)>>,
     presentation_inventory_available: bool,
@@ -282,6 +285,9 @@ impl MockState {
                 focus_without_raise_attempts: 0,
                 fail_focus_requests: false,
                 raise_requests: Vec::new(),
+                order_raise_requests: Vec::new(),
+                focus_with_raise_reorders: false,
+                order_raise_reorders: true,
                 window_server_inventory_available: true,
                 window_order_in_session: None,
                 presentation_inventory_available: true,
@@ -482,6 +488,18 @@ impl MockState {
         std::mem::take(&mut self.inner.force_write().raise_requests)
     }
 
+    pub(crate) fn take_order_raise_requests(&self) -> Vec<WinID> {
+        std::mem::take(&mut self.inner.force_write().order_raise_requests)
+    }
+
+    pub(crate) fn set_focus_with_raise_reorders(&self, reorders: bool) {
+        self.inner.force_write().focus_with_raise_reorders = reorders;
+    }
+
+    pub(crate) fn set_order_raise_reorders(&self, reorders: bool) {
+        self.inner.force_write().order_raise_reorders = reorders;
+    }
+
     pub(crate) fn fail_focus_requests(&self, fail: bool) {
         self.inner.force_write().fail_focus_requests = fail;
     }
@@ -492,6 +510,9 @@ impl MockState {
         inner.focus_write_attempts += 1;
         if with_raise {
             inner.focus_with_raise_attempts += 1;
+            if inner.focus_with_raise_reorders {
+                move_mock_window_to_front(&mut inner, id);
+            }
         } else {
             inner.focus_without_raise_attempts += 1;
         }
@@ -1510,6 +1531,15 @@ impl MockState {
             s.inner.force_write().raise_requests.push(id);
         });
         let s = self.clone();
+        mw.expect_raise_to_front().returning(move || {
+            let mut inner = s.inner.force_write();
+            inner.order_raise_requests.push(id);
+            if inner.order_raise_reorders {
+                move_mock_window_to_front(&mut inner, id);
+            }
+            Ok(())
+        });
+        let s = self.clone();
         mw.expect_focus_without_raise()
             .returning(move |_psn, _focused_window, _focused_psn| s.request_focus(id, false));
         let s = self.clone();
@@ -2047,4 +2077,25 @@ impl MockState {
 
         mp
     }
+}
+
+fn move_mock_window_to_front(inner: &mut MockStateInner, id: WinID) {
+    let Some(pid) = inner.windows.get(&id).map(|window| window.pid) else {
+        return;
+    };
+    if inner.window_order_in_session.is_none() {
+        inner.window_order_in_session = Some(
+            inner
+                .windows
+                .values()
+                .map(|window| (window.id, window.pid))
+                .collect(),
+        );
+    }
+    let order = inner
+        .window_order_in_session
+        .as_mut()
+        .expect("mock window order initialized");
+    order.retain(|(window_id, _)| *window_id != id);
+    order.insert(0, (id, pid));
 }

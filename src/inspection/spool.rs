@@ -4,7 +4,8 @@ use crate::axis_fit::{MergedAxisEvidence, NativeAxisObservation};
 use crate::config::Config;
 use crate::ecs::deck_runtime::{
     DeckColumnDiagnostic, DeckColumnWidthStatus, DeckItemDiagnostic, DeckMemberDiagnostic,
-    DeckRuntimeDiagnostics, DeckRuntimeMode, DeckRuntimeSnapshot, DeckRuntimeStatus,
+    DeckMemberVisibility, DeckRuntimeDiagnostics, DeckRuntimeMode, DeckRuntimeSnapshot,
+    DeckRuntimeStatus,
 };
 use crate::ecs::display_attribution::{best_overlapping_display, shows_more_than_sliver};
 use crate::ecs::layout::{Column, LayoutStrip, WidthProjectionBlocked};
@@ -327,6 +328,15 @@ fn deck_member(member: &DeckMemberDiagnostic) -> Value {
     json!({
         "entity":member.entity.to_bits(),
         "window_found":member.window_found,
+        "window_id":member.window_id,
+        "visibility":match member.visibility {
+            DeckMemberVisibility::Visible=>"none",
+            DeckMemberVisibility::Minimized=>"minimized",
+            DeckMemberVisibility::Hidden=>"hidden",
+            DeckMemberVisibility::Unknown=>"unknown",
+        },
+        "focus_switch_eligible":member.focus_switch_eligible,
+        "effective_deck_participant":member.effective_deck_participant,
         "padding":deck_padding(member.padding),
         "native_range":deck_native_range(member.native_range),
         "horizontal":deck_axis_observation(member.horizontal),
@@ -336,6 +346,7 @@ fn deck_member(member: &DeckMemberDiagnostic) -> Value {
 
 fn deck_item(item: &DeckItemDiagnostic) -> Value {
     json!({
+        "view":"raw_layout_item",
         "id":item.item.0,
         "prior_state":deck_tiling_state(item.prior_state),
         "sticky_state":deck_tiling_state(item.sticky_state),
@@ -1009,6 +1020,7 @@ mod tests {
         assert!(column["current_width"].is_number());
         assert!(column["width_status"]["kind"].is_string());
         let item = &column["items"][0];
+        assert_eq!(item["view"], "raw_layout_item");
         assert!(item["id"].is_number());
         assert!(item["prior_state"]["kind"].is_string());
         assert!(item["sticky_state"]["kind"].is_string());
@@ -1020,6 +1032,10 @@ mod tests {
         let member = &item["members"][0];
         assert!(member["entity"].is_number());
         assert_eq!(member["window_found"], true);
+        assert!(member["window_id"].is_number());
+        assert_eq!(member["visibility"], "none");
+        assert!(member["focus_switch_eligible"].is_boolean());
+        assert!(member["effective_deck_participant"].is_boolean());
         assert!(member["padding"].is_object());
         assert!(member["native_range"]["kind"].is_string());
         assert!(member["horizontal"]["kind"].is_string());

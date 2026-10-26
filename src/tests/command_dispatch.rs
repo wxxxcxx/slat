@@ -1565,6 +1565,7 @@ fn failed_deck_focus_submission_clears_the_one_shot_permit() {
 #[derive(Clone, Copy, Debug)]
 enum DeckStaleBeforeSubmit {
     Ownership,
+    Generation,
     Incarnation,
     Selection,
 }
@@ -1574,9 +1575,10 @@ enum DeckStaleBeforeSubmit {
     clippy::too_many_lines,
     reason = "one table-driven regression keeps the three stale coordinates under identical submit assertions"
 )]
-fn deck_submit_revalidation_rejects_stale_ownership_incarnation_and_selection() {
+fn deck_submit_revalidation_rejects_stale_ownership_generation_incarnation_and_selection() {
     for stale in [
         DeckStaleBeforeSubmit::Ownership,
+        DeckStaleBeforeSubmit::Generation,
         DeckStaleBeforeSubmit::Incarnation,
         DeckStaleBeforeSubmit::Selection,
     ] {
@@ -1626,6 +1628,12 @@ fn deck_submit_revalidation_rejects_stale_ownership_incarnation_and_selection() 
                     .world()
                     .entity_mut(target)
                     .remove::<crate::ecs::deck_runtime::DeckOwned>();
+            }
+            DeckStaleBeforeSubmit::Generation => {
+                harness
+                    .world()
+                    .resource_mut::<crate::ecs::deck_runtime::DeckPresentationState>()
+                    .invalidate_for_test();
             }
             DeckStaleBeforeSubmit::Incarnation => {
                 let current = harness
@@ -1859,9 +1867,7 @@ fn deck_focus_exhaustion_clears_raise_permit() {
         "readback exhaustion must clear the one-shot Deck permit"
     );
 
-    let focus_with_raise = harness.mock_state.focus_with_raise_attempts();
     for _ in 0..2 {
-        focus_entity_with_raise(&mut harness, target);
         harness.world().trigger(crate::ecs::RaiseWindow {
             entity: target,
             with_strip: false,
@@ -1872,10 +1878,13 @@ fn deck_focus_exhaustion_clears_raise_permit() {
             "an exhausted permit must not authorize a later raise"
         );
     }
-    assert_eq!(
-        harness.mock_state.focus_with_raise_attempts(),
-        focus_with_raise,
-        "an exhausted permit must not authorize a later focus-with-raise"
+    assert!(
+        harness
+            .world()
+            .resource::<crate::ecs::deck_runtime::DeckRaiseState>()
+            .permit()
+            .is_none(),
+        "an exhausted permit must not remain available to a direct Deck raise"
     );
 }
 
@@ -2130,23 +2139,282 @@ fn dispatched_deck_tab_target_focuses_only_its_native_representative() {
 }
 
 #[test]
-fn ordinary_focus_on_a_deck_item_never_borrows_a_deck_grant() {
+fn ordinary_focus_on_deck_item_raises_exact_target() {
     let (mut harness, _strip_entity, _entities, _column, _items) = deck_fixture();
     harness.mock_state.take_focus_requests();
     harness.mock_state.take_raise_requests();
+    harness.mock_state.take_order_raise_requests();
+    harness.mock_state.set_window_order_in_session(vec![
+        (1, TEST_PROCESS_ID),
+        (0, TEST_PROCESS_ID),
+        (2, TEST_PROCESS_ID),
+    ]);
+    let focus_with_raise = harness.mock_state.focus_with_raise_attempts();
+    let focus_writes = harness.mock_state.focus_write_attempts();
 
     dispatch(&mut harness, [Action::FocusWindow { window_id: 1 }]);
-    harness.pump_frames(3);
+    harness.pump_frames(5);
 
     assert_eq!(
         harness.mock_state.take_focus_requests(),
         vec![1],
-        "ordinary focus may still move focus to the Deck item"
+        "ordinary explicit focus must move focus to the requested Deck item"
+    );
+    assert_eq!(
+        harness.mock_state.focus_with_raise_attempts(),
+        focus_with_raise + 1,
+        "the exact Deck target must receive the one authorized focus-with-raise"
+    );
+    assert_eq!(harness.mock_state.focus_write_attempts(), focus_writes + 1);
+    assert!(
+        harness.mock_state.take_raise_requests().is_empty(),
+        "no non-target Deck member may receive an accessibility raise"
+    );
+    assert!(
+        harness.mock_state.take_order_raise_requests().is_empty(),
+        "an already-correct order must not trigger the repair primitive"
+    );
+}
+
+#[test]
+fn internal_focus_only_on_deck_item_stays_zero_raise() {
+    let (mut harness, _strip_entity, entities, _column, _items) = deck_fixture();
+    harness.mock_state.take_focus_requests();
+    harness.mock_state.take_raise_requests();
+    harness.mock_state.take_order_raise_requests();
+    let focus_with_raise = harness.mock_state.focus_with_raise_attempts();
+
+    focus_entity_without_raise(&mut harness, entities[1]);
+    harness.pump_frames(5);
+
+    assert_eq!(
+        harness.mock_state.focus_with_raise_attempts(),
+        focus_with_raise,
+        "focus-only must never take the focus-with-raise path"
     );
     assert!(
         harness.mock_state.take_raise_requests().is_empty(),
-        "ordinary focus cannot raise a Deck-owned item without a permit"
+        "focus-only must not issue an accessibility raise"
     );
+    assert!(
+        harness.mock_state.take_order_raise_requests().is_empty(),
+        "focus-only must not issue an order repair"
+    );
+}
+
+#[test]
+fn deck_focus_repairs_stale_order_once_and_then_clears_permit() {
+    let (mut harness, _strip_entity, _entities, _column, _items) = deck_fixture();
+    harness.mock_state.set_focus_with_raise_reorders(false);
+    harness.mock_state.set_order_raise_reorders(true);
+    harness.mock_state.set_window_order_in_session(vec![
+        (0, TEST_PROCESS_ID),
+        (2, TEST_PROCESS_ID),
+        (1, TEST_PROCESS_ID),
+    ]);
+    harness.mock_state.take_order_raise_requests();
+    let focus_with_raise = harness.mock_state.focus_with_raise_attempts();
+
+    dispatch(
+        &mut harness,
+        [deck_step(
+            crate::commands::FocusStep::Next,
+            spool_shared_types::commands::DeckCommandTarget::Focused,
+        )],
+    );
+    harness.pump_frames(6);
+
+    assert_eq!(
+        harness.mock_state.focus_with_raise_attempts(),
+        focus_with_raise + 1,
+        "Deck step must still make exactly its one focus/raise submission"
+    );
+    assert_eq!(
+        harness.mock_state.take_order_raise_requests(),
+        vec![1],
+        "confirmed focus with stale order must repair the exact target once"
+    );
+    assert!(
+        harness
+            .world()
+            .resource::<crate::ecs::deck_runtime::DeckRaiseState>()
+            .permit()
+            .is_none(),
+        "the permit clears only after the repaired order is verified"
+    );
+}
+
+#[test]
+fn deck_raise_permit_stays_until_order_is_verified() {
+    let (mut harness, _strip_entity, _entities, _column, _items) = deck_fixture();
+    harness.mock_state.set_focus_with_raise_reorders(false);
+    harness.mock_state.set_order_raise_reorders(false);
+    harness.mock_state.set_window_order_in_session(vec![
+        (0, TEST_PROCESS_ID),
+        (2, TEST_PROCESS_ID),
+        (1, TEST_PROCESS_ID),
+    ]);
+    harness.mock_state.take_order_raise_requests();
+
+    dispatch(
+        &mut harness,
+        [deck_step(
+            crate::commands::FocusStep::Next,
+            spool_shared_types::commands::DeckCommandTarget::Focused,
+        )],
+    );
+    let mut repairs = Vec::new();
+    for _ in 0..8 {
+        harness.pump_frames(1);
+        repairs.extend(harness.mock_state.take_order_raise_requests());
+        if !repairs.is_empty() {
+            break;
+        }
+    }
+
+    assert_eq!(repairs, vec![1]);
+    assert!(
+        harness
+            .world()
+            .resource::<crate::ecs::deck_runtime::DeckRaiseState>()
+            .permit()
+            .is_some(),
+        "focus confirmation plus an unverified order is not completion"
+    );
+
+    harness.mock_state.set_window_order_in_session(vec![
+        (1, TEST_PROCESS_ID),
+        (0, TEST_PROCESS_ID),
+        (2, TEST_PROCESS_ID),
+    ]);
+    harness.pump_frames(1);
+
+    assert!(
+        harness
+            .world()
+            .resource::<crate::ecs::deck_runtime::DeckRaiseState>()
+            .permit()
+            .is_none(),
+        "a later verified order completes the existing permit"
+    );
+    assert!(
+        harness.mock_state.take_order_raise_requests().is_empty(),
+        "verification must not trigger an additional repair"
+    );
+}
+
+#[test]
+fn deck_focus_with_correct_order_does_not_repair() {
+    let (mut harness, _strip_entity, _entities, _column, _items) = deck_fixture();
+    harness.mock_state.set_focus_with_raise_reorders(false);
+    harness.mock_state.set_window_order_in_session(vec![
+        (1, TEST_PROCESS_ID),
+        (0, TEST_PROCESS_ID),
+        (2, TEST_PROCESS_ID),
+    ]);
+    harness.mock_state.take_order_raise_requests();
+
+    dispatch(
+        &mut harness,
+        [deck_step(
+            crate::commands::FocusStep::Next,
+            spool_shared_types::commands::DeckCommandTarget::Focused,
+        )],
+    );
+    harness.pump_frames(6);
+
+    assert!(
+        harness.mock_state.take_order_raise_requests().is_empty(),
+        "an already-correct WindowServer order must not be repaired"
+    );
+    assert!(
+        harness
+            .world()
+            .resource::<crate::ecs::deck_runtime::DeckRaiseState>()
+            .permit()
+            .is_none()
+    );
+}
+
+#[test]
+fn minimized_and_hidden_deck_members_are_identified_by_window_id_and_excluded() {
+    for visibility in [
+        crate::ecs::WindowVisibility::Minimized,
+        crate::ecs::WindowVisibility::Hidden,
+    ] {
+        let (mut harness, strip_entity, entities, column, _items) = deck_fixture();
+        let target = entities[1];
+        let target_item = harness
+            .world()
+            .get::<crate::ecs::layout::LayoutStrip>(strip_entity)
+            .unwrap()
+            .column_height_items(0)
+            .unwrap()
+            .iter()
+            .find(|item| item.members.contains(&target))
+            .unwrap()
+            .id;
+        assert!(
+            harness
+                .world()
+                .resource_mut::<crate::ecs::deck_runtime::DeckSelectionState>()
+                .set(strip_entity, column, target_item)
+        );
+        harness.pump_frames(2);
+
+        let visible_member = harness
+            .world()
+            .resource::<crate::ecs::deck_runtime::DeckRuntimeDiagnostics>()
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .columns
+            .iter()
+            .flat_map(|column| &column.items)
+            .flat_map(|item| &item.members)
+            .find(|member| member.window_id == Some(1))
+            .expect("the visible Deck member is diagnostics-addressable by window id")
+            .clone();
+        assert_eq!(
+            visible_member.visibility,
+            crate::ecs::deck_runtime::DeckMemberVisibility::Visible
+        );
+        assert!(visible_member.focus_switch_eligible);
+        assert!(visible_member.effective_deck_participant);
+
+        harness.world().entity_mut(target).insert(visibility);
+        harness.pump_frames(3);
+
+        let diagnostics = harness
+            .world()
+            .resource::<crate::ecs::deck_runtime::DeckRuntimeDiagnostics>();
+        let member_present = diagnostics.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot
+                .columns
+                .iter()
+                .flat_map(|column| &column.items)
+                .flat_map(|item| &item.members)
+                .any(|member| member.window_id == Some(1))
+        });
+        assert!(
+            !member_present,
+            "the excluded member must not be a participant"
+        );
+        assert!(
+            harness
+                .world()
+                .get::<crate::ecs::deck_runtime::DeckOwned>(target)
+                .is_none()
+        );
+        assert!(
+            harness
+                .world()
+                .resource::<crate::ecs::deck_runtime::DeckSelectionState>()
+                .get(strip_entity, column)
+                .is_none(),
+            "selection must not retain the removed item identity"
+        );
+    }
 }
 
 #[test]
