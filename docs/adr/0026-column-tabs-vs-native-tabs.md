@@ -1,6 +1,7 @@
 # 0026. Column Tabs are not Native Tabs, and the name Deck is retired
 
-- Status: Accepted
+- Status: Accepted; identifier names superseded by
+  [0027](0027-logical-window-items.md)
 - Date: 2026-10-26
 - Supersedes the naming, not the behaviour, of
   [0023](0023-axis-fit-and-stack-deck-presentation.md) and
@@ -37,14 +38,20 @@ one with the pointer.
 ### 1. Two names, two concepts
 
 - **Native Tabs** is the code and documentation name for an App-owned tab group.
-  The variants are renamed so nothing spells them merely `Tabs`:
+  The variants were renamed so nothing spells them merely `Tabs`:
   `Column::NativeTabs`, `StackItem::NativeTabs`, `StackItemIter::NativeTabs`,
   `ColumnWindowIter::NativeTabs`, `ColumnKind::NativeTabs`, and
   `StackItemSet::NativeTabs` on the script-facing window set. The one resolver
-  for a group's representative is `native_tabs_representative`, and
-  `LayoutStrip::convert_to_tabs` is `convert_to_native_tabs`. The script-facing
+  for a group's representative was `native_tabs_representative`, and
+  `LayoutStrip::convert_to_tabs` was `convert_to_native_tabs`. The script-facing
   `ColumnKind`/`StackItemSet` keep a deserialize alias for the old `tabs`
   spelling so existing scripts keep loading.
+  **Superseded by [ADR 0027](0027-logical-window-items.md):** the layout variants
+  `Column::NativeTabs`, `StackItem::NativeTabs`, and `ColumnKind::NativeTabs` no
+  longer exist. A native group is one `WindowItem` backed by several windows; the
+  wire item type is `StackItemSet::TabGroup` (same JSON key `native_tabs`), and a
+  tab-group column reports the item-count derived `single`/`stack` kind. The
+  distinction between the two concepts is unchanged.
 - **Column Tabs** replaces Deck as the product and code name: `ColumnPresentationMode::TabsFill`,
   `TabsPresentationState`, `TabsSelectionState`, `TabsOwned`, `TabsRaiseState`,
   `TabsStep`, `TabsScroll`, `TabsSelect`, `TabsRuntimeMode`, the
@@ -111,6 +118,9 @@ column with no presented windows.
   what Spool presents, and the Column Tabs bar is the only pointer affordance.
 - The configuration surface grows by one table (`column_tabs`) plus a renamed
   runtime mode with a checked deprecated alias.
+- One icon per stack item is now one icon per logical window item, so a native
+  tab group paints exactly one icon whose title and id follow its selected tab
+  ([ADR 0027](0027-logical-window-items.md)).
 - The bar is one more Spool-owned overlay to keep in step with Spaces, displays,
   Mission Control, and configuration reloads. The geometry is one shared pure
   function (`place_tabs_bar`) so the frames and the bar rectangle cannot disagree.

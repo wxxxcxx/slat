@@ -359,12 +359,10 @@ pub(crate) fn update_tabs_bars(
             let Some(items) = strip.column_height_items(index) else {
                 continue;
             };
-            let Some(stack_items) = strip.columns().nth(index) else {
+            let Some(layout_column) = strip.columns().nth(index) else {
                 continue;
             };
-            let crate::ecs::layout::Column::Stack(stack_items) = stack_items else {
-                continue;
-            };
+
             let minimums = items
                 .iter()
                 .map(|item| {
@@ -397,7 +395,7 @@ pub(crate) fn update_tabs_bars(
                 continue;
             };
             let active = active_item(strip_entity, column, &selection, focused, strip, index);
-            let icons = icon_sources(items, stack_items, focused, active)
+            let icons = icon_sources(items, layout_column.items(), focused, active)
                 .into_iter()
                 .filter_map(|source| {
                     let (window, _, app_entity) = windows.get_parent(source.window)?;
@@ -476,21 +474,21 @@ struct IconSource {
 /// the group. An item whose representative cannot be resolved contributes
 /// nothing, which is the same rule the frame projection uses.
 fn icon_sources(
-    items: &[crate::ecs::layout::StackItemState],
-    stack_items: &[crate::ecs::layout::StackItem],
+    states: &[crate::ecs::layout::StackItemState],
+    items: &[crate::ecs::layout::WindowItem],
     focused: Option<Entity>,
     active: Option<StackItemId>,
 ) -> Vec<IconSource> {
-    items
+    states
         .iter()
-        .zip(stack_items)
-        .filter_map(|(item, stack_item)| {
-            let window = stack_item
-                .representative(focused.filter(|focused| item.members.contains(focused)))?;
+        .zip(items)
+        .filter_map(|(state, item)| {
+            let window =
+                item.representative(focused.filter(|focused| state.members.contains(focused)))?;
             Some(IconSource {
-                item: item.id,
+                item: state.id,
                 window,
-                active: active == Some(item.id),
+                active: active == Some(state.id),
             })
         })
         .collect()

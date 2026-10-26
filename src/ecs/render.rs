@@ -25,7 +25,7 @@ use crate::config::Config;
 use crate::config::column_tabs::TabsBarPosition;
 use crate::ecs::NativeWindowSizeRange;
 use crate::ecs::layout::{
-    Column, ColumnId, LayoutStrip, StackItemId, StripWindowContext, projected_window_frame,
+    ColumnId, LayoutStrip, StackItemId, StripWindowContext, projected_window_frame,
 };
 use crate::ecs::tabs_runtime::TabsSelectionState;
 use crate::ecs::tiled_visibility::ParkingSide;
@@ -305,10 +305,8 @@ impl DesktopLayout {
 fn stacked_members(strip: &LayoutStrip) -> EntityHashSet {
     let mut stacked = EntityHashSet::default();
     for column in strip.columns() {
-        if let Column::Stack(items) = column {
-            for item in items {
-                stacked.extend(item.window_iter());
-            }
+        if column.len() > 1 {
+            stacked.extend(column.window_iter());
         }
     }
     stacked
@@ -317,59 +315,32 @@ fn stacked_members(strip: &LayoutStrip) -> EntityHashSet {
 fn item_horizontal_cap(
     strip: &LayoutStrip,
     entity: Entity,
+    focused: Option<Entity>,
     windows: &EntityHashMap<RenderWindow>,
 ) -> HorizontalCap {
-    let Some(members) = strip.item_members(entity) else {
+    // A logical item is constrained by its current visible surface only; a
+    // dormant native tab never narrows or widens it.
+    let Some(representative) = strip.item_representative(entity, focused) else {
         return HorizontalCap::Unknown;
     };
-    let mut finite_min = None;
-    let mut saw_unbounded = false;
-    for &member in members {
-        let Some(window) = windows.get(&member) else {
-            return HorizontalCap::Unknown;
-        };
-        match window.horizontal_cap {
-            HorizontalCap::Unknown => return HorizontalCap::Unknown,
-            HorizontalCap::Unbounded => saw_unbounded = true,
-            HorizontalCap::Bounded(cap) => {
-                finite_min = Some(finite_min.map_or(cap, |minimum: i32| minimum.min(cap)));
-            }
-        }
-    }
-    if saw_unbounded {
-        HorizontalCap::Unbounded
-    } else {
-        finite_min.map_or(HorizontalCap::Unknown, HorizontalCap::Bounded)
-    }
+    windows
+        .get(&representative)
+        .map_or(HorizontalCap::Unknown, |window| window.horizontal_cap)
 }
 
 fn item_vertical_cap(
     strip: &LayoutStrip,
     entity: Entity,
+    focused: Option<Entity>,
     windows: &EntityHashMap<RenderWindow>,
 ) -> VerticalCap {
-    let Some(members) = strip.item_members(entity) else {
+    // Same rule as the width cap: only the visible surface states a constraint.
+    let Some(representative) = strip.item_representative(entity, focused) else {
         return VerticalCap::Unknown;
     };
-    let mut finite_min = None;
-    let mut saw_unbounded = false;
-    for &member in members {
-        let Some(window) = windows.get(&member) else {
-            return VerticalCap::Unknown;
-        };
-        match window.vertical_cap {
-            VerticalCap::Unbounded => saw_unbounded = true,
-            VerticalCap::Bounded(cap) if cap > 0 => {
-                finite_min = Some(finite_min.map_or(cap, |minimum: i32| minimum.min(cap)));
-            }
-            VerticalCap::Unknown | VerticalCap::Bounded(_) => return VerticalCap::Unknown,
-        }
-    }
-    if saw_unbounded {
-        VerticalCap::Unbounded
-    } else {
-        finite_min.map_or(VerticalCap::Unknown, VerticalCap::Bounded)
-    }
+    windows
+        .get(&representative)
+        .map_or(VerticalCap::Unknown, |window| window.vertical_cap)
 }
 
 fn tabs_item_height(viewport_height: i32, cap: VerticalCap) -> i32 {
@@ -382,6 +353,10 @@ fn tabs_item_height(viewport_height: i32, cap: VerticalCap) -> i32 {
 #[derive(Clone, Debug)]
 struct PlannedTabsItem {
     id: StackItemId,
+    /// The item's current representative: the only surface that supplies caps.
+    representative: Entity,
+    /// Every backing window, so a dormant native tab is still positioned behind
+    /// the representative.
     members: Vec<Entity>,
     /// The item's padded native minimum height, when the evidence states one.
     vertical_min: Option<i32>,
@@ -395,18 +370,18 @@ struct PlannedTabsColumn {
     items: Vec<PlannedTabsItem>,
 }
 
-fn item_is_eligible(item_members: &[Entity], windows: &EntityHashMap<RenderWindow>) -> bool {
-    !item_members.is_empty()
-        && item_members.iter().all(|member| {
-            windows
-                .get(member)
-                .is_some_and(|window| window.tiling_eligible)
-        })
+fn item_is_eligible(representative: Entity, windows: &EntityHashMap<RenderWindow>) -> bool {
+    windows
+        .get(&representative)
+        .is_some_and(|window| window.tiling_eligible)
 }
 
-/// Plans only Stack columns that overflow their content under Enabled mode.
+/// Plans every column that overflows its content under Enabled mode.
+///
 /// Existing relative positions still supply column x/width and all ordinary
-/// Stack behavior; Tabs only replaces the y/height of these planned columns.
+/// Stack behavior; Column Tabs only replaces the y/height of these planned
+/// columns. A one-item column is eligible exactly like a multi-item one: the
+/// presentation follows the content, never a column kind.
 fn planned_tabs_columns(
     strip_entity: Entity,
     strip: &LayoutStrip,
@@ -425,16 +400,21 @@ fn planned_tabs_columns(
     };
     let mut plans = Vec::new();
     for (index, column) in strip.columns().enumerate() {
-        let Column::Stack(stack_items) = column else {
-            continue;
-        };
         let Some(height_items) = strip.column_height_items(index) else {
             continue;
         };
-        if height_items.len() != stack_items.len()
-            || !height_items
+        let items = column.items();
+        if height_items.len() != items.len() {
+            continue;
+        }
+        let representatives = items
+            .iter()
+            .filter_map(|item| item.representative(focus))
+            .collect::<Vec<_>>();
+        if representatives.len() != items.len()
+            || !representatives
                 .iter()
-                .all(|item| item_is_eligible(&item.members, windows))
+                .all(|representative| item_is_eligible(*representative, windows))
         {
             continue;
         }
@@ -450,21 +430,14 @@ fn planned_tabs_columns(
         {
             continue;
         }
-        let Some(first_member) = height_items
-            .first()
-            .and_then(|item| item.members.first())
-            .copied()
-        else {
+        let Some(first_representative) = representatives.first().copied() else {
             continue;
         };
-        let Some(column_id) = strip.column_id(first_member) else {
+        let Some(column_id) = strip.column_id(first_representative) else {
             continue;
         };
-        let focused_position = focus.and_then(|focused| {
-            height_items
-                .iter()
-                .position(|item| item.members.contains(&focused))
-        });
+        let focused_position =
+            focus.and_then(|focused| items.iter().position(|item| item.contains(focused)));
         let remembered_position = remembered.get(strip_entity, column_id).and_then(|item| {
             height_items
                 .iter()
@@ -474,11 +447,7 @@ fn planned_tabs_columns(
         let Some(active_item) = height_items.get(active_position) else {
             continue;
         };
-        let Some(active_stack_item) = stack_items.get(active_position) else {
-            continue;
-        };
-        let item_focus = focus.filter(|focused| active_item.members.contains(focused));
-        let Some(front_representative) = active_stack_item.representative(item_focus) else {
+        let Some(front_representative) = representatives.get(active_position).copied() else {
             continue;
         };
         plans.push(PlannedTabsColumn {
@@ -487,16 +456,15 @@ fn planned_tabs_columns(
             front_representative,
             items: height_items
                 .iter()
-                .map(|item| PlannedTabsItem {
-                    id: item.id,
-                    vertical_min: item
-                        .members
-                        .iter()
-                        .filter_map(|member| {
-                            windows.get(member).and_then(|window| window.vertical_min)
-                        })
-                        .max(),
-                    members: item.members.clone(),
+                .zip(items)
+                .zip(representatives)
+                .map(|((height, item), representative)| PlannedTabsItem {
+                    id: height.id,
+                    representative,
+                    vertical_min: windows
+                        .get(&representative)
+                        .and_then(|window| window.vertical_min),
+                    members: item.members().to_vec(),
                 })
                 .collect(),
         });
@@ -507,11 +475,12 @@ fn planned_tabs_columns(
 fn centered_item_frame(
     strip: &LayoutStrip,
     entity: Entity,
+    focused: Option<Entity>,
     rect: IRect,
     windows: &EntityHashMap<RenderWindow>,
 ) -> Option<IRect> {
     let size = checked_frame_size(rect)?;
-    let cap = item_horizontal_cap(strip, entity, windows);
+    let cap = item_horizontal_cap(strip, entity, focused, windows);
     let width = match cap {
         HorizontalCap::Bounded(cap) => cap.min(size.x),
         HorizontalCap::Unbounded => size.x,
@@ -663,7 +632,7 @@ pub(crate) fn render_desktop_layout(
             continue;
         }
         let Some(item_rect) = (if center_narrow_items {
-            centered_item_frame(strip, *entity, *rect, windows)
+            centered_item_frame(strip, *entity, focus, *rect, windows)
         } else {
             Some(*rect)
         }) else {
@@ -734,10 +703,8 @@ pub(crate) fn render_desktop_layout(
         };
         let mut rendered_any = false;
         for item in &column.items {
-            let Some(entity) = item.members.first().copied() else {
-                continue;
-            };
-            let cap = item_vertical_cap(strip, entity, windows);
+            let entity = item.representative;
+            let cap = item_vertical_cap(strip, entity, focus, windows);
             let height = tabs_item_height(content_height, cap);
             let Some(remaining) = content_height.checked_sub(height) else {
                 continue;
@@ -749,7 +716,8 @@ pub(crate) fn render_desktop_layout(
                 continue;
             };
             let tabs_rect = IRect::new(column_rect.min.x, y, column_rect.max.x, max_y);
-            let Some(item_rect) = centered_item_frame(strip, entity, tabs_rect, windows) else {
+            let Some(item_rect) = centered_item_frame(strip, entity, focus, tabs_rect, windows)
+            else {
                 continue;
             };
             for member in &item.members {
@@ -807,7 +775,7 @@ fn offset_slot_rect(rect: SlotRect, offset: Origin) -> Option<IRect> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::layout::{HeightConstraint, StackItem, WidthConstraint, WidthIntent};
+    use crate::ecs::layout::{Column, HeightConstraint, WidthConstraint, WidthIntent, WindowItem};
     use crate::ecs::window_frame::checked_window_frame;
     use crate::manager::Size;
     use bevy::math::IVec2;
@@ -1450,12 +1418,14 @@ mod tests {
     }
 
     #[test]
-    fn a_tab_item_merges_all_member_caps_and_uses_one_geometry() {
+    fn a_tab_item_uses_only_the_current_representatives_cap() {
         let mut world = World::new();
         let first = world.spawn_empty().id();
         let second = world.spawn_empty().id();
         let mut strip = LayoutStrip::default();
-        strip.append_column(Column::NativeTabs(vec![first, second]));
+        strip.append_column(Column::of_items(vec![
+            WindowItem::group(&[first, second]).unwrap(),
+        ]));
         let id = strip.column_id(first).unwrap();
         strip
             .set_width_intent(id, WidthIntent::Absolute(900.0))
@@ -1480,16 +1450,32 @@ mod tests {
             true,
         );
         assert_eq!(layout.get(first), Some(IRect::new(150, 0, 750, 768)));
-        assert_eq!(layout.get(second), layout.get(first));
+        assert_eq!(
+            layout.get(second),
+            layout.get(first),
+            "every backing surface gets the item's one geometry"
+        );
+
+        // Confirming the other tab changes the item's facts, never its identity.
+        let focused = render_with_focus(
+            &strip,
+            Some(second),
+            IRect::new(0, 0, 1200, 768),
+            &windows,
+            true,
+        );
+        assert_eq!(focused.get(first), Some(IRect::new(0, 0, 900, 768)));
     }
 
     #[test]
-    fn one_unbounded_tab_member_keeps_the_whole_item_at_full_width() {
+    fn dormant_tab_caps_do_not_widen_the_item() {
         let mut world = World::new();
         let bounded = world.spawn_empty().id();
         let unbounded = world.spawn_empty().id();
         let mut strip = LayoutStrip::default();
-        strip.append_column(Column::NativeTabs(vec![bounded, unbounded]));
+        strip.append_column(Column::of_items(vec![
+            WindowItem::group(&[bounded, unbounded]).unwrap(),
+        ]));
         let id = strip.column_id(bounded).unwrap();
         strip
             .set_width_intent(id, WidthIntent::Absolute(900.0))
@@ -1513,8 +1499,18 @@ mod tests {
             &windows,
             true,
         );
-        assert_eq!(layout.get(bounded), Some(IRect::new(0, 0, 900, 768)));
+        assert_eq!(layout.get(bounded), Some(IRect::new(150, 0, 750, 768)));
         assert_eq!(layout.get(unbounded), layout.get(bounded));
+
+        // Only the confirmed representative's unbounded cap opens the item up.
+        let focused = render_with_focus(
+            &strip,
+            Some(unbounded),
+            IRect::new(0, 0, 1200, 768),
+            &windows,
+            true,
+        );
+        assert_eq!(focused.get(bounded), Some(IRect::new(0, 0, 900, 768)));
     }
 
     #[test]
@@ -2080,9 +2076,9 @@ mod tests {
         let other = world.spawn_empty().id();
         let entities = [first_tab, second_tab, other];
         let mut strip = LayoutStrip::default();
-        strip.append_column(Column::Stack(vec![
-            StackItem::NativeTabs(vec![first_tab, second_tab]),
-            StackItem::Single(other),
+        strip.append_column(Column::of_items(vec![
+            WindowItem::group(&[first_tab, second_tab]).unwrap(),
+            WindowItem::single(other),
         ]));
         let id = strip.column_id(first_tab).unwrap();
         strip
@@ -2132,7 +2128,7 @@ mod tests {
     }
 
     #[test]
-    fn native_vertical_caps_are_padded_and_combined_per_item() {
+    fn native_vertical_caps_follow_the_current_representative() {
         use crate::manager::WindowSizeRange;
 
         assert_eq!(
@@ -2159,9 +2155,9 @@ mod tests {
         let second = world.spawn_empty().id();
         let third = world.spawn_empty().id();
         let mut strip = LayoutStrip::default();
-        strip.append_column(Column::Stack(vec![
-            StackItem::NativeTabs(vec![first, second]),
-            StackItem::Single(third),
+        strip.append_column(Column::of_items(vec![
+            WindowItem::group(&[first, second]).unwrap(),
+            WindowItem::single(third),
         ]));
         let id = strip.column_id(first).unwrap();
         strip
@@ -2180,11 +2176,22 @@ mod tests {
         assert_eq!(layout.get(first), Some(IRect::new(0, 286, 900, 586)));
         assert_eq!(layout.get(second), layout.get(first));
 
+        // A dormant tab's own cap never reaches the item.
         windows.get_mut(&second).unwrap().vertical_cap = VerticalCap::Unbounded;
-        let unbounded =
-            render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
-        assert_eq!(unbounded.get(first), Some(IRect::new(0, 0, 900, 872)));
-        assert_eq!(unbounded.get(second), unbounded.get(first));
+        let dormant = render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
+        assert_eq!(dormant.get(first), Some(IRect::new(0, 286, 900, 586)));
+
+        // Confirming it makes it the representative, and only then may the item
+        // grow to that surface's cap.
+        let switched = render_with_focus(
+            &strip,
+            Some(second),
+            IRect::new(0, 0, 1200, 900),
+            &windows,
+            true,
+        );
+        assert_eq!(switched.get(first), Some(IRect::new(0, 0, 900, 872)));
+        assert_eq!(switched.get(second), switched.get(first));
     }
 
     #[test]

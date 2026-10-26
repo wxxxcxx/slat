@@ -166,17 +166,22 @@ struct OpNode {
     prev: Option<Arc<OpNode>>,
 }
 
-/// How a column arranges the windows in it.
+/// How a column arranges the logical items in it, derived from the item count.
+///
+/// A native tab group is one logical item, so it never becomes a third kind: a
+/// column holding one tab group is a one-item column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ColumnKind {
-    /// One window filling the column.
+    /// One logical item filling the column.
     Single,
-    /// Windows stacked vertically, all visible.
+    /// Two or more logical items stacked vertically, all visible.
+    ///
+    /// The old `native_tabs` value is accepted here for input only: an old
+    /// document's tab-group column is now an ordinary column whose kind follows
+    /// its item count.
+    #[serde(alias = "tabs", alias = "native_tabs")]
     Stack,
-    /// A native tab group owned by the App, one selected member visible.
-    #[serde(alias = "tabs")]
-    NativeTabs,
     /// One window covering the display.
     Fullscreen,
 }
@@ -198,14 +203,19 @@ pub struct WindowRec {
     pub focused: bool,
 }
 
-/// One indivisible layout entry, including a native tab group inside a stack.
+/// One logical layout item, as a script sees it.
+///
+/// A `TabGroup` is one item backed by several App-owned native tabs; only its
+/// selected member is presented. The wire name stays `native_tabs` so existing
+/// clients keep parsing, but this is an item's backing membership, never a
+/// column mode or presentation mode.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StackItemSet {
     Single(WindowRec),
-    /// A native tab group: macOS/App-owned tabs inside one stack item.
-    #[serde(alias = "tabs")]
-    NativeTabs(Arc<Vec<WindowRec>>),
+    /// One logical item backed by a macOS/App-owned native tab group.
+    #[serde(rename = "native_tabs", alias = "tabs")]
+    TabGroup(Arc<Vec<WindowRec>>),
 }
 
 impl StackItemSet {
@@ -215,7 +225,7 @@ impl StackItemSet {
         match windows.len() {
             0 => None,
             1 => windows.pop().map(Self::Single),
-            _ => Some(Self::NativeTabs(Arc::new(windows))),
+            _ => Some(Self::TabGroup(Arc::new(windows))),
         }
     }
 
@@ -223,14 +233,14 @@ impl StackItemSet {
     pub fn windows(&self) -> &[WindowRec] {
         match self {
             Self::Single(window) => std::slice::from_ref(window),
-            Self::NativeTabs(windows) => windows,
+            Self::TabGroup(windows) => windows,
         }
     }
 
     fn windows_mut(&mut self) -> &mut [WindowRec] {
         match self {
             Self::Single(window) => std::slice::from_mut(window),
-            Self::NativeTabs(windows) => Arc::make_mut(windows).as_mut_slice(),
+            Self::TabGroup(windows) => Arc::make_mut(windows).as_mut_slice(),
         }
     }
 }
@@ -255,10 +265,8 @@ impl ColumnSet {
 
     fn from_item(item: StackItemSet, width_ratio: impl Into<Option<f64>>) -> Self {
         Self {
-            kind: match item {
-                StackItemSet::Single(_) => ColumnKind::Single,
-                StackItemSet::NativeTabs(_) => ColumnKind::NativeTabs,
-            },
+            // One item, whatever backs it: a tab group is not a column mode.
+            kind: ColumnKind::Single,
             width_ratio: width_ratio.into(),
             selected: 0,
             items: Arc::new(vec![item]),
@@ -305,7 +313,7 @@ impl ColumnSet {
                 };
                 window
             }
-            StackItemSet::NativeTabs(windows) => {
+            StackItemSet::TabGroup(windows) => {
                 let at = windows.iter().position(|window| window.id == id)?;
                 Arc::make_mut(windows).remove(at)
             }
@@ -334,18 +342,17 @@ impl ColumnSet {
         let items = Arc::make_mut(&mut self.items);
         items.retain(|item| !item.windows().is_empty());
         for item in items.iter_mut() {
-            if let StackItemSet::NativeTabs(windows) = item
+            if let StackItemSet::TabGroup(windows) = item
                 && windows.len() == 1
             {
                 *item = StackItemSet::Single(windows[0].clone());
             }
         }
+        // Presentation kind follows the item count; what backs an item never
+        // picks a column mode, so a tab group column is a one-item column.
         self.kind = match items.as_slice() {
-            [StackItemSet::Single(_)] if self.kind == ColumnKind::Fullscreen => {
-                ColumnKind::Fullscreen
-            }
-            [StackItemSet::Single(_)] => ColumnKind::Single,
-            [StackItemSet::NativeTabs(_)] => ColumnKind::NativeTabs,
+            [_] if self.kind == ColumnKind::Fullscreen => ColumnKind::Fullscreen,
+            [_] => ColumnKind::Single,
             _ => ColumnKind::Stack,
         };
         self.selected = self.selected.min(self.windows().count().saturating_sub(1));
@@ -895,7 +902,7 @@ impl WindowSet {
             Arc::make_mut(&mut columns[target].items).push(item);
             if tabs {
                 let windows = columns[target].windows().cloned().collect();
-                columns[target].items = Arc::new(vec![StackItemSet::NativeTabs(Arc::new(windows))]);
+                columns[target].items = Arc::new(vec![StackItemSet::TabGroup(Arc::new(windows))]);
             }
             columns[target].normalize();
             if columns[source].items.is_empty() {
@@ -1291,7 +1298,7 @@ mod tests {
         Arc::make_mut(&mut Arc::make_mut(&mut base.displays)[0].workspaces)[0].columns =
             Arc::new(vec![
                 ColumnSet::from_items(
-                    vec![StackItemSet::NativeTabs(Arc::new(vec![first, second]))],
+                    vec![StackItemSet::TabGroup(Arc::new(vec![first, second]))],
                     0.5,
                 )
                 .unwrap(),
@@ -1719,7 +1726,7 @@ mod tests {
         let mut base = fixture();
         let column = ColumnSet::from_items(
             vec![
-                StackItemSet::NativeTabs(Arc::new(vec![
+                StackItemSet::TabGroup(Arc::new(vec![
                     base.window(1).unwrap().clone(),
                     base.window(2).unwrap().clone(),
                 ])),
@@ -1737,12 +1744,12 @@ mod tests {
     fn column_items_normalize_empty_and_single_member_groups() {
         assert!(StackItemSet::from_windows(vec![]).is_none());
         assert!(
-            ColumnSet::from_items(vec![StackItemSet::NativeTabs(Arc::new(vec![]))], 0.5).is_none()
+            ColumnSet::from_items(vec![StackItemSet::TabGroup(Arc::new(vec![]))], 0.5).is_none()
         );
         let column = ColumnSet::from_items(
             vec![
-                StackItemSet::NativeTabs(Arc::new(vec![])),
-                StackItemSet::NativeTabs(Arc::new(vec![window(1, "one")])),
+                StackItemSet::TabGroup(Arc::new(vec![])),
+                StackItemSet::TabGroup(Arc::new(vec![window(1, "one")])),
             ],
             0.5,
         )
@@ -1788,7 +1795,11 @@ mod tests {
         assert_eq!(columns[0].selected, 1);
         assert_eq!(columns[0].top().unwrap().id, 3);
         assert_eq!(columns[0].width_ratio.unwrap().to_bits(), 0.5_f64.to_bits());
-        assert_eq!(columns[1].kind, ColumnKind::NativeTabs);
+        assert_eq!(
+            columns[1].kind,
+            ColumnKind::Single,
+            "a native tab group is one logical item, not a third column kind"
+        );
         assert_eq!(
             columns[1].width_ratio.unwrap().to_bits(),
             0.75_f64.to_bits()
@@ -1806,12 +1817,11 @@ mod tests {
     fn nested_tab_branches_share_records_until_they_change() {
         let base = nested_fixture();
         let split = base.unstack(2);
-        let StackItemSet::NativeTabs(original) = &base.workspace(1).unwrap().columns[0].items[0]
+        let StackItemSet::TabGroup(original) = &base.workspace(1).unwrap().columns[0].items[0]
         else {
             panic!("native tabs");
         };
-        let StackItemSet::NativeTabs(moved) = &split.workspace(1).unwrap().columns[1].items[0]
-        else {
+        let StackItemSet::TabGroup(moved) = &split.workspace(1).unwrap().columns[1].items[0] else {
             panic!("native tabs");
         };
         assert!(Arc::ptr_eq(original, moved));
@@ -1819,6 +1829,38 @@ mod tests {
         assert!(focused.window(2).unwrap().focused);
         assert!(!base.window(2).unwrap().focused);
         assert!(!split.window(2).unwrap().focused);
+    }
+
+    /// An old document called a one-item tab-group column `native_tabs`. New
+    /// output must express it as an ordinary column whose kind follows the item
+    /// count, while the old input still parses.
+    #[test]
+    fn old_native_tabs_column_kind_parses_and_is_never_emitted_again() {
+        let base = nested_fixture();
+        let mut value = serde_json::to_value(&base).unwrap();
+        value["displays"][0]["workspaces"][0]["columns"][0]["kind"] =
+            serde_json::json!("native_tabs");
+        let decoded: WindowSet = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded, base);
+        assert_eq!(
+            decoded.workspace(1).unwrap().columns[0].kind,
+            ColumnKind::Stack,
+            "the old column mode normalizes to the item count"
+        );
+
+        let emitted = serde_json::to_value(&decoded).unwrap();
+        assert_eq!(
+            emitted["displays"][0]["workspaces"][0]["columns"][0]["kind"],
+            serde_json::json!("stack"),
+            "new output never re-emits the retired column mode"
+        );
+        let items = emitted["displays"][0]["workspaces"][0]["columns"][0]["items"]
+            .as_array()
+            .expect("the column keeps an items array");
+        assert!(
+            items[0]["native_tabs"].is_array(),
+            "the item keeps its existing wire key"
+        );
     }
 
     #[test]

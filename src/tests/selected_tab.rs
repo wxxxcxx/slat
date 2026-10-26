@@ -15,7 +15,7 @@ use bevy::prelude::*;
 
 use super::*;
 use crate::ecs::focus::FocusCoordinator;
-use crate::ecs::layout::{Column, LayoutStrip};
+use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::{ConfirmedFocus, Windows};
 use crate::ecs::reconcile::WindowUnavailable;
 use crate::ecs::{
@@ -48,10 +48,13 @@ fn focus_read(harness: &mut TestHarness) -> Option<Entity> {
 /// whatever column holds `probe` (used only where a `NativeTabs` column is expected).
 fn native_tabs_of(world: &mut World) -> Vec<Entity> {
     let strip = world.query::<&LayoutStrip>().single(world).unwrap();
-    match strip.get(0).unwrap() {
-        Column::NativeTabs(tabs) => tabs.clone(),
-        other => panic!("expected a NativeTabs column, got {other:?}"),
-    }
+    let column = strip.get(0).unwrap();
+    assert_eq!(
+        column.items().len(),
+        1,
+        "expected one logical item, got {column:?}"
+    );
+    column.items()[0].members().to_vec()
 }
 
 fn revision(world: &mut World) -> u64 {
@@ -151,12 +154,14 @@ fn numeric_focus_outside_the_target_column_answers_the_memory() {
     {
         let world = harness.world();
         let strip = world.query::<&LayoutStrip>().single(world).unwrap();
-        assert!(
-            matches!(strip.get(0).unwrap(), Column::Single(id) if id == a),
+        assert_eq!(
+            strip.get(0).unwrap().member_groups(),
+            vec![vec![a]],
             "column 0 must stay the single window `a`"
         );
-        assert!(
-            matches!(strip.get(1).unwrap(), Column::NativeTabs(tabs) if tabs == vec![b, c]),
+        assert_eq!(
+            strip.get(1).unwrap().member_groups(),
+            vec![vec![b, c]],
             "column 1 must hold the tab group `[b, c]`"
         );
     }
@@ -285,7 +290,7 @@ fn r4_write_gates_declare_and_pass_the_confirmed_focus_reader() {
 ///
 /// Known exception (not locked here): when the focus read is `None` (marker
 /// stranded on an unavailable window) or names an entity outside the group,
-/// `native_tabs_representative` falls back to `tabs.first()`, so the answer *does*
+/// The representative resolver falls back to the item's first member, so the answer *does*
 /// depend on the memory order the projection wrote. That leg is rare in an
 /// AC-3 frame (a confirmed member holds the marker) and self-heals on the next
 /// confirmed-target change; it is recorded rather than asserted.
@@ -358,10 +363,13 @@ struct ProbeLog(Vec<(u64, bool, Vec<Entity>)>);
 
 fn probe_strip(mut log: ResMut<ProbeLog>, strips: Query<(Entity, Ref<LayoutStrip>)>) {
     for (_, strip) in &strips {
-        let tabs = match strip.get(0) {
-            Ok(Column::NativeTabs(tabs)) => tabs.clone(),
-            _ => Vec::new(),
-        };
+        let tabs = strip.get(0).ok().map_or_else(Vec::new, |column| {
+            column
+                .items()
+                .first()
+                .map(|item| item.members().to_vec())
+                .unwrap_or_default()
+        });
         log.0
             .push((strip.structure_revision(), strip.is_changed(), tabs));
     }

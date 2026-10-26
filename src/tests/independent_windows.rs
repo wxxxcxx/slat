@@ -2,7 +2,7 @@ use bevy::prelude::*;
 
 use super::*;
 use crate::ecs::SpawnWindowTrigger;
-use crate::ecs::layout::{Column, LayoutStrip};
+use crate::ecs::layout::LayoutStrip;
 use crate::manager::Application;
 
 fn published(harness: &TestHarness, id: i32, published: bool) {
@@ -61,7 +61,7 @@ fn startup_background_identities_do_not_become_layout_windows() {
         1,
         "three native identities must occupy one ordinary column"
     );
-    assert!(matches!(strip.get(0), Ok(Column::Single(_))));
+    assert_eq!(strip.get(0).unwrap().items().len(), 1);
     assert_eq!(
         harness
             .world()
@@ -97,7 +97,7 @@ fn space_handover_reuses_the_existing_ordinary_window_entity() {
         .single(harness.world())
         .unwrap();
     assert_eq!(strip.len(), 1);
-    assert!(matches!(strip.get(0), Ok(Column::Single(entity)) if entity == original));
+    assert_eq!(strip.get(0).unwrap().items()[0].members(), [original]);
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn chrome_owner_without_handover_does_not_rebind_identity() {
         .single(harness.world())
         .unwrap();
     assert_eq!(strip.len(), 2);
-    assert!(matches!(strip.get(0), Ok(Column::Single(_))));
+    assert_eq!(strip.get(0).unwrap().items().len(), 1);
 }
 
 #[test]
@@ -192,11 +192,7 @@ fn published_roots_without_handover_keep_separate_identities() {
         .single(harness.world())
         .unwrap();
     assert_eq!(strip.len(), 2);
-    assert!(
-        strip
-            .columns()
-            .all(|column| matches!(column, Column::Single(_)))
-    );
+    assert!(strip.columns().all(|column| column.len() == 1));
 }
 
 #[test]
@@ -218,11 +214,7 @@ fn same_frame_public_windows_are_never_automatically_grouped() {
         .single(harness.world())
         .unwrap();
     assert_eq!(strip.len(), 2);
-    assert!(
-        strip
-            .columns()
-            .all(|column| matches!(column, Column::Single(_)))
-    );
+    assert!(strip.columns().all(|column| column.len() == 1));
 }
 
 #[test]
@@ -397,7 +389,7 @@ fn handover_names_the_successor_among_identical_geometry_surfaces() {
         .single(harness.world())
         .unwrap();
     assert_eq!(strip.len(), 2);
-    assert!(matches!(strip.get(0), Ok(Column::Single(entity)) if entity == original));
+    assert_eq!(strip.get(0).unwrap().items()[0].members(), [original]);
 }
 
 /// Even a unique withdrawn root and identical physical rectangle cannot bind

@@ -36,7 +36,7 @@ use crate::column_tabs_input::{
 use crate::config::{Config, TabsRuntimeModeOption};
 use crate::ecs::focus::{FocusRequestKind, FocusWindow};
 use crate::ecs::layout::{
-    Column, ColumnId, LayoutStrip, StackItemId, StackItemState, WidthProjectionBlocked,
+    ColumnId, LayoutStrip, StackItemId, StackItemState, WidthProjectionBlocked,
 };
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
 use crate::ecs::params::Windows;
@@ -1090,9 +1090,13 @@ pub(crate) fn maintain_tabs_owned(
             height: i64::from(viewport.height()),
         };
         for index in 0..strip.columns().count() {
-            let Some(Column::Stack(_)) = strip.columns().nth(index) else {
+            if strip
+                .columns()
+                .nth(index)
+                .is_none_or(|column| column.len() < 2)
+            {
                 continue;
-            };
+            }
             let Some((column, _)) = tabs_participants(strip, index, viewport, &command_windows)
             else {
                 continue;
@@ -1378,12 +1382,9 @@ fn tabs_item_representative(
         .column_height_items(column_index)?
         .iter()
         .position(|item| item.id == item_id)?;
-    let stack_item = match strip.columns().nth(column_index)? {
-        Column::Stack(items) => items.get(item_index)?,
-        Column::Single(_) | Column::NativeTabs(_) => return None,
-    };
-    let item_focus = focused.filter(|entity| stack_item.contains(*entity));
-    let target = stack_item.representative(item_focus)?;
+    let item = strip.columns().nth(column_index)?.items().get(item_index)?;
+    let item_focus = focused.filter(|entity| item.contains(*entity));
+    let target = item.representative(item_focus)?;
     Some((target, (strip_entity, column, item_id)))
 }
 
@@ -2158,7 +2159,7 @@ mod tests {
 
     use super::*;
     use crate::ecs::focus::FocusCoordinator;
-    use crate::ecs::layout::{Column, HeightConstraint, StackItem, WidthConstraint, WidthIntent};
+    use crate::ecs::layout::{Column, HeightConstraint, WidthConstraint, WidthIntent, WindowItem};
     use crate::ecs::native_space::VisibleNativeSpaceMarker;
     use crate::ecs::render::{HorizontalCap, RenderWindow, VerticalCap, render_desktop_layout};
     use crate::position::PositionMode;
@@ -2380,7 +2381,7 @@ mod tests {
         world
             .get_mut::<LayoutStrip>(strip)
             .expect("fixture strip must exist")
-            .append_column(Column::Stack(vec![StackItem::NativeTabs(windows.to_vec())]));
+            .append_column(Column::of_items(vec![WindowItem::group(windows).unwrap()]));
         configure_strip(world, strip);
     }
 
@@ -2388,8 +2389,8 @@ mod tests {
         world
             .get_mut::<LayoutStrip>(strip)
             .expect("fixture strip must exist")
-            .append_column(Column::Stack(
-                windows.iter().copied().map(StackItem::Single).collect(),
+            .append_column(Column::of_items(
+                windows.iter().copied().map(WindowItem::single).collect(),
             ));
         configure_strip(world, strip);
     }
@@ -2887,11 +2888,11 @@ mod tests {
         append_stack_items(&mut world, strip, &focused_windows);
         {
             let mut strip_component = world.get_mut::<LayoutStrip>(strip).unwrap();
-            strip_component.append_column(Column::Stack(
+            strip_component.append_column(Column::of_items(
                 pointer_windows
                     .iter()
                     .copied()
-                    .map(StackItem::Single)
+                    .map(WindowItem::single)
                     .collect(),
             ));
             configure_strip(&mut world, strip);
@@ -3295,7 +3296,7 @@ mod tests {
         world
             .get_mut::<LayoutStrip>(strip)
             .unwrap()
-            .append_column(Column::Stack(vec![StackItem::Single(windows[2])]));
+            .append_column(Column::of_items(vec![WindowItem::single(windows[2])]));
         configure_strip(&mut world, strip);
         configure_tabs_column(&mut world, strip, 0, 2);
         world.entity_mut(windows[0]).insert(FocusedMarker);
@@ -3390,11 +3391,11 @@ mod tests {
         append_stack_items(&mut world, strip, &focused_windows);
         {
             let mut strip_component = world.get_mut::<LayoutStrip>(strip).unwrap();
-            strip_component.append_column(Column::Stack(
+            strip_component.append_column(Column::of_items(
                 pointer_windows
                     .iter()
                     .copied()
-                    .map(StackItem::Single)
+                    .map(WindowItem::single)
                     .collect(),
             ));
             configure_strip(&mut world, strip);

@@ -240,9 +240,9 @@ impl BarDrag {
             column
                 .anchor()
                 .is_some_and(|anchor| anchor.key == column_key)
-                && column.windows.len() == self.payload.len()
+                && column.items.len() == self.payload.len()
                 && column
-                    .windows
+                    .items
                     .iter()
                     .all(|window| self.contains_key(window.key))
         })
@@ -625,7 +625,7 @@ mod tests {
             placement: Placement::After,
         });
         let preview = drag.preview_display(&display);
-        assert_eq!(preview.spaces[1].columns[0].windows[0].id, 3);
+        assert_eq!(preview.spaces[1].columns[0].items[0].id, 3);
         assert_eq!(preview.spaces[1].columns[1], display.spaces[1].columns[0]);
         let next = BarLayout::resolve(&preview, 1200.0);
         let x = |layout: &BarLayout| {
@@ -639,7 +639,7 @@ mod tests {
         };
         assert!(x(&next) < x(&initial));
         assert!((next.height - initial.height).abs() < f64::EPSILON);
-        assert_eq!(display.spaces[1].columns[0].windows[0].id, 1);
+        assert_eq!(display.spaces[1].columns[0].items[0].id, 1);
     }
 
     #[test]
@@ -799,7 +799,7 @@ mod tests {
         // identity differs, which is what the column is named by now.
         let mut reanchored = display.clone();
         let column = &mut reanchored.spaces[1].columns[0];
-        column.windows[0].key = key_for(99);
+        column.items[0].key = key_for(99);
         column.selected = 1;
         assert!(
             !drag.is_valid(&reanchored),
@@ -818,7 +818,7 @@ mod tests {
         drag.active = true;
         drag.target = Some(DropTarget::Space(10));
         let mut closed = display.clone();
-        closed.spaces[1].columns[0].windows.pop();
+        closed.spaces[1].columns[0].items.pop();
         assert!(!drag.is_valid(&closed));
         assert_eq!(drag.preview_display(&closed), closed);
         // The Space the gesture started in stops being the visible one: that is

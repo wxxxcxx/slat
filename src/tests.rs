@@ -18,6 +18,7 @@ mod interaction;
 #[cfg(feature = "lua")]
 mod layout_ops;
 mod layout_strip;
+mod logical_window_items;
 mod mocks;
 mod native_focus;
 mod native_move;

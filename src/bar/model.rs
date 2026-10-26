@@ -71,34 +71,37 @@ impl BarSpace {
     pub fn windows(&self) -> impl Iterator<Item = &BarWindow> {
         self.columns
             .iter()
-            .flat_map(|column| column.windows.iter())
+            .flat_map(|column| column.items.iter())
             .chain(self.floating.iter())
     }
 }
 
+/// One bar column: one painted icon per logical window item, top to bottom.
+///
+/// A native tab group is one logical item, so it paints one icon whose title and
+/// id follow the currently selected tab. `kind` is derived from the item count
+/// and never selects a different presentation path.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BarColumn {
     pub kind: ColumnKind,
     pub selected: usize,
-    pub windows: Vec<BarWindow>,
+    pub items: Vec<BarWindow>,
 }
 
 impl BarColumn {
-    /// The window this column presents as its anchor: the selected one, or the
-    /// first. A column's identity across frames is this window's identity, not
-    /// the native id it happens to bind to.
+    /// The item this column presents as its anchor: the focused one, or the
+    /// first. A column's identity across frames is this item's window identity,
+    /// not the native id it happens to bind to.
     #[must_use]
     pub fn anchor(&self) -> Option<&BarWindow> {
-        self.windows
-            .get(self.selected)
-            .or_else(|| self.windows.first())
+        self.items.get(self.selected).or_else(|| self.items.first())
     }
 
     #[must_use]
     pub fn anchor_window_id(&self) -> Option<i32> {
-        self.windows
+        self.items
             .get(self.selected)
-            .or_else(|| self.windows.first())
+            .or_else(|| self.items.first())
             .map(|window| window.id)
     }
 }
@@ -145,10 +148,39 @@ impl BarSnapshot {
                         let columns = workspace
                             .columns
                             .iter()
-                            .map(|column| BarColumn {
-                                kind: column.kind,
-                                selected: column.selected,
-                                windows: column.windows().map(BarWindow::from).collect(),
+                            .filter_map(|column| {
+                                // One icon per logical item. A native tab group is
+                                // one item, so it shows only its selected tab.
+                                let mut selected = None;
+                                let mut offset = 0;
+                                let mut items = Vec::new();
+                                for item in column.items.iter() {
+                                    let windows = item.windows();
+                                    if windows.is_empty() {
+                                        continue;
+                                    }
+                                    if column.selected >= offset
+                                        && column.selected < offset + windows.len()
+                                    {
+                                        selected = Some(items.len());
+                                    }
+                                    // The item's representative is the selected tab
+                                    // when the column's top falls inside it.
+                                    let index = column
+                                        .selected
+                                        .saturating_sub(offset)
+                                        .min(windows.len() - 1);
+                                    items.push(BarWindow::from(&windows[index]));
+                                    offset += windows.len();
+                                }
+                                if items.is_empty() {
+                                    return None;
+                                }
+                                Some(BarColumn {
+                                    kind: column.kind,
+                                    selected: selected.unwrap_or(0),
+                                    items,
+                                })
                             })
                             .collect();
                         BarSpace {
@@ -262,7 +294,7 @@ mod tests {
                         selected: 1,
                         items: Arc::new(vec![
                             StackItemSet::Single(window(10, false)),
-                            StackItemSet::NativeTabs(Arc::new(vec![
+                            StackItemSet::TabGroup(Arc::new(vec![
                                 window(11, true),
                                 window(12, false),
                             ])),
@@ -312,12 +344,13 @@ mod tests {
         assert!(space.visible);
         assert_eq!(
             space.columns[0]
-                .windows
+                .items
                 .iter()
                 .map(|w| w.id)
                 .collect::<Vec<_>>(),
-            vec![10, 11, 12]
+            vec![10, 11]
         );
+        assert_eq!(space.columns[0].selected, 1);
         assert_eq!(space.columns[0].anchor_window_id(), Some(11));
     }
 }

@@ -3,7 +3,7 @@ use super::admission::{Admission, Rejection};
 use super::{Action, Operation, ResizeAxis, ResizeDirection};
 use crate::config::Config;
 use crate::ecs::focus::FocusCoordinator;
-use crate::ecs::layout::{Column, LayoutStrip};
+use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::Windows;
 use crate::ecs::topology::NativeTopology;
 use crate::ecs::{ActiveWorkspaceMarker, DockPosition, SpawnCommandsExt};
@@ -120,7 +120,7 @@ pub(super) fn execute(
         destination
     } else {
         if matches!(operation, Operation::ToggleStack)
-            && !matches!(strip.get(index), Ok(Column::Stack(_)))
+            && strip.get(index).is_ok_and(|column| column.len() < 2)
             && index > 0
         {
             affected.push(index - 1);
@@ -155,13 +155,10 @@ pub(super) fn execute(
             match index.cmp(&other_index) {
                 std::cmp::Ordering::Equal => {
                     proposed.edit_column(index, |column| {
-                        if let Column::Stack(stack) = column
-                            && let (Some(a), Some(b)) = (
-                                stack.iter().position(|item| item.contains(entity)),
-                                stack.iter().position(|item| item.contains(other)),
-                            )
+                        if let (Some(a), Some(b)) =
+                            (column.position_of(entity), column.position_of(other))
                         {
-                            stack.swap(a, b);
+                            column.swap_items(a, b);
                         }
                     });
                 }
@@ -178,7 +175,7 @@ pub(super) fn execute(
             }
             Ok(())
         }
-        Operation::ToggleStack => if matches!(proposed.get(index), Ok(Column::Stack(_))) {
+        Operation::ToggleStack => if proposed.get(index).is_ok_and(|column| column.len() > 1) {
             proposed.unstack(entity)
         } else {
             proposed.stack(entity)
@@ -278,8 +275,8 @@ mod tests {
             strip.swap(0, 2);
             strip.append_tab_group(&[a, b]);
             assert_eq!(strip.len(), 2);
-            assert_eq!(strip.get(0).unwrap(), Column::Single(c));
-            assert_eq!(strip.get(1).unwrap(), Column::NativeTabs(vec![a, b]));
+            assert_eq!(strip.get(0).unwrap().member_groups(), vec![vec![c]]);
+            assert_eq!(strip.get(1).unwrap().member_groups(), vec![vec![a, b]]);
         }
 
         let pristine = {

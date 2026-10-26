@@ -1,7 +1,7 @@
 use super::{TEST_DISPLAY_HEIGHT, TEST_DISPLAY_WIDTH, TestHarness, find_window_entity};
 use crate::commands::{Action, Direction, FocusStep, Operation};
 use crate::ecs::FocusedMarker;
-use crate::ecs::layout::{Column, LayoutStrip, StackItem};
+use crate::ecs::layout::{Column, LayoutStrip, WindowItem};
 use crate::ecs::params::Windows;
 use crate::ecs::reconcile::WindowUnavailable;
 use crate::events::Event;
@@ -65,10 +65,10 @@ fn navigation_projection_preserves_stack_and_tab_structure_without_mutating_layo
     harness.world().write_message(Event::SpaceChanged);
     harness.pump_frames(2);
     let mut original = LayoutStrip::new(super::TEST_WORKSPACE_ID);
-    original.append_column(Column::Stack(vec![
-        StackItem::Single(entities[0]),
-        StackItem::NativeTabs(vec![entities[1], entities[2], entities[3]]),
-        StackItem::Single(entities[4]),
+    original.append_column(Column::of_items(vec![
+        WindowItem::single(entities[0]),
+        WindowItem::group(&[entities[1], entities[2], entities[3]]).unwrap(),
+        WindowItem::single(entities[4]),
     ]));
     original.append(entities[5]);
     let retained = original.clone();

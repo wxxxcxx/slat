@@ -163,14 +163,15 @@ gesture 期间抑制自动 reveal，避免焦点变化把手动滚动拉回。pa
 Column Tabs 只暴露离散 `TabsPrevious`/`TabsNext` 命令，以及按身份寻址的 `TabsSelect` 点击命令。command target 可以是当前焦点列，也可以是 pointer 命中的 Column Tabs 列；原始 roll、修饰键和“点击还是进入”属于配置绑定层，不是 Column Tabs 内建规则。未绑定普通滚动不切 Column Tabs、不抢焦点。全局默认 threshold + per-binding override 可配置且必须 finite `> 0`；达到阈值最多发一个命令，安全余量低于 threshold，一次大 delta 不跨多个 item。方向反转、移动列、切换 pointer target 或松开触发快捷键都清空累计，释放后的惯性不得继续触发。最终产品规则绝对 no wrap，首尾固定 `Clamp`；纯 planner 的 `Wrap` 仅用于非产品 API 测试，配置层不得暴露。pointer-target Column Tabs 命令成功后该列置前并取得焦点；当前焦点列命令保留该列焦点。transaction active、Mission Control/Exposé、非 Column Tabs、无 eligible 或边界都 no-op，不排队。
 
 
-### Column Tabs 与 Native Tabs（[ADR 0026](adr/0026-column-tabs-vs-native-tabs.md)）
+### Column Tabs 与 Native Tabs（[ADR 0026](adr/0026-column-tabs-vs-native-tabs.md)、[ADR 0027](adr/0027-logical-window-items.md)）
 
-两个概念必须区分，代码里也各有名字：
+三个层次必须区分，代码里也各有名字：
 
-- **Native Tabs** = macOS/App 自己的原生标签组（`Column::NativeTabs`、`StackItem::NativeTabs`）。Spool 把它保留为**一个** stack item，只呈现 App 当前选中的 member，绝不展开成多个 Column Tabs item。
-- **Column Tabs** = 列内容溢出时，每个 stack item 占满同一块窗口区域、同一时刻只有一个是 active/front 的呈现方式（旧名 Deck，代码前缀 `Tabs`）。
+- **逻辑窗口项**（`WindowItem`）= 上层布局唯一的有序条目。一个 item 可以只由一个 native window 支撑，也可以由一个 App 原生标签组支撑；这个 backing 差异只出现在平台身份/跟踪层。单窗口列就是“只有一项的列”，不存在单独的 Single 列模式。
+- **Native Tabs** = macOS/App 自己的原生标签组，是**一个逻辑 item 的 backing 细节**，不是列类型、不是呈现模式、不是第三种 item。Spool 只呈现 App 当前选中的 representative；tab 切换只更新该 item 的 representative 与当前 facts（icon/title/native 约束），item 身份、数量、顺序、列宽 intent 和 Column Tabs selection 都不变。dormant tab 的 min/max 不并入 item 约束。
+- **Column Tabs** = 列内容溢出时，每个逻辑 item 占满同一块窗口区域、同一时刻只有一个是 active/front 的呈现方式（旧名 Deck，代码前缀 `Tabs`）。`ColumnKind` 由 item 数量派生（一项 = `single`，多项 = `stack`），从不驱动布局分支。
 
-**Tab Bar 几何契约。** 只有真正的 Column Tabs 列显示 Tab Bar；普通 `Single`/`Stack` 列没有 Bar。
+**Tab Bar 几何契约。** 只有内容溢出、真正进入 Column Tabs 的列显示 Tab Bar；未溢出的列（无论一项还是多项）没有 Bar。
 
 - Bar 的 x 与 width 完全等于该列 slot（同一套 edge padding 与列几何），高度来自 `column_tabs.bar_height`，位于列窗口 viewport 的底部（默认）或顶部（`bar_position = "top"`）。
 - 窗口 viewport 是**扣除 Bar 高度之后**的剩余区域：`bottom` 时窗口在上、Bar 在视口底部；`top` 时相反。Bar 与窗口内容不重叠，任何 frame 都不得画在 Bar 下面。
@@ -182,13 +183,13 @@ Column Tabs 只暴露离散 `TabsPrevious`/`TabsNext` 命令，以及按身份�
 **Tab Bar 交互。** Bar 是 Spool 自己的 AppKit overlay，不是被管理 App 的窗口，也不是屏幕边缘输入层：
 
 - 每个"已展示且可见"的 Column Tabs 列一个无边框、非激活（`NonactivatingPanel`）、轻量半透明背景的 `NSPanel`；panel 只覆盖 Bar 矩形，因此 Bar 上的点击不会穿透到后面的窗口，Bar 之外的点击仍由 native window 接收。
-- 图标数量等于该列 stack item 数量，按 stack 顺序等分整列宽度；Native Tabs item 只显示其当前 selected representative 的 App 图标。高度与图标大小来自配置；active item 有高亮，悬停提供窗口/应用标题 tooltip。
+- 图标数量等于该列**逻辑窗口项**数量（native tab group 只算一项），按 item 顺序等分整列宽度；每个图标使用该 item 当前 representative 的 App 图标与标题，native tab 切换只换 icon/title，不新增/减少 item。高度与图标大小来自配置；active item 有高亮，悬停提供窗口/应用标题 tooltip。
 - 点击图标 = 直接选择该 Column Tabs item：更新 remembered selection、聚焦对应代表窗口并 raise，走既有 frame→focus 事务和 permit/stale generation 安全边界。普通点击不得只改 selection 而不 focus。
 - 点击从 overlay adapter 经 Action/EventSender 进入 command admission，携带 `space_id`、`column_id`、`item_id`、`generation`（strip structure revision），**不携带屏幕坐标**；admission 用当前状态重新解析目标，过期 generation、目标列已非 Column Tabs、item 已不参与、Space 不属于该 Display 时都 no-op。
 - Bar 只出现在对应 Display 当前可见、active 的 Space 上；Mission Control/Exposé、Space 不可见、列不再是 Column Tabs、窗口全部隐藏时移除或隐藏 panel。归属按 display id，不借用 `ActiveDisplayMarker` 猜另一块屏。
 - 点击 Bar 不激活 Spool（非激活 panel），滚动事件仍交给同一个 scroll admission。
 
-每列的稳定呈现状态与事务阶段正交：`Settled | Pending | Blocked` 描述最后呈现是否完整，`Selecting → Applying → AwaitingFrame → AwaitingFocus(optional) → Settled/Failed` 描述当前 generation 怎样执行。`Pending` 允许该 generation 的 bounded retry/readback 或 focus observation，但不启动新 target；只有 `Blocked` 统一冻结新的 frame、raise、focus 和 retry，并保留最后稳定的 native frames。每次 write 绑定 `PresentationGeneration`；viewport、constraint、participant、incarnation、selection 或 overview 变化会结束旧 generation，late readback/focus 不能完成新 generation。健康条件连续 250 ms 后才提交。
+焦点与 raise 同样只作用于每个 item 的当前 representative：普通窗口和 native tab group 走同一条路径，不存在专门针对 native tabs 的分支。每列的稳定呈现状态与事务阶段正交：`Settled | Pending | Blocked` 描述最后呈现是否完整，`Selecting → Applying → AwaitingFrame → AwaitingFocus(optional) → Settled/Failed` 描述当前 generation 怎样执行。`Pending` 允许该 generation 的 bounded retry/readback 或 focus observation，但不启动新 target；只有 `Blocked` 统一冻结新的 frame、raise、focus 和 retry，并保留最后稳定的 native frames。每次 write 绑定 `PresentationGeneration`；viewport、constraint、participant、incarnation、selection 或 overview 变化会结束旧 generation，late readback/focus 不能完成新 generation。健康条件连续 250 ms 后才提交。
 
 frame 写完后，同一 generation 的**第一次** probe-indexed sample 只要所有相关 member 位置都匹配，就发布 quick stable；若有 focus handoff，此时允许一次 raise/focus，不能等待 1 s/最终 checkpoint。后续 1 s/最终 checkpoint 只在后台验证已发布 generation；失败不隐藏、不突然回滚、不自动重试，保留最后可用 frame 与 confirmed focus，并进入诊断 Blocked/Failed，等待用户操作或新 generation。focus submission 仍以 `FocusCoordinator` 的 confirmed observation 为成功证据：每次 generation 至多提交一次，250 ms/1 s/5 s focus probes 之后未确认才进入 `PresentationUnconfirmed`；late matching confirmation 仍可直接确认。当前 pure presentation first-match 已满足快速发布部分，probe-indexed runtime API 与 background final verification 仍是 planned。
 
