@@ -1,6 +1,6 @@
 # Deck runtime 接入落地方案
 
-状态：设计方案，基于 `main@578d3bc5d4e16fc1fa585818ebc735fb72a31da9`，2026-10-25；产品规则已由 [ADR 0024](../adr/0024-tiling-eligibility-floating-and-deck-commands.md) 确认。本文只做研究/设计，尚未实现，也尚未进行真机验收。本文不把 ADR 0023/0024 或当前纯切片当成 runtime 已存在；`src/axis_fit.rs`、`src/presentation.rs`、`src/deck.rs`、`src/deck_input.rs`、`src/tiling_core.rs` 目前都由 `src/main.rs:18,26-27,42,44` 编入 crate，但没有 ECS、AppKit 或窗口写入接入。
+状态（2026-10-26 更新）：原稿基于 `main@578d3bc5d4e16fc1fa585818ebc735fb72a31da9`，曾标注为“设计方案、尚未实现、尚未真机验收”；该状态已经过时。当前 `main` 已实现配置模式、平铺资格与浮动、逐列投影、Stack/Deck 几何、Deck 命令、focus/raise 和诊断路径；`deck_runtime` 默认仍为 `off`。核心真机复测已在 `main@e4842de9ce6a88ed03d3a699632301e584e12c06` 通过，详见[复测报告](../reviews/deck-live-retest-2026-10-26.md)与[结构化断言](../reviews/evidence/deck-live-retest-2026-10-26/structured-assertions.json)。内部 repair 次数、native AppKit tabs 和透明窗口语义仍为 UNVERIFIED；当前行为边界以 [ADR 0023](../adr/0023-axis-fit-and-stack-deck-presentation.md) 和 [ADR 0024](../adr/0024-tiling-eligibility-floating-and-deck-commands.md) 为准。下文保留原设计推演与历史基线，不再表示当前实现状态。
 
 ## 0. 结论与边界
 
