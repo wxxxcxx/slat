@@ -1,0 +1,160 @@
+{
+  "result": "PASS",
+  "checks": {
+    "mode_enabled": true,
+    "status_ready": true,
+    "second_column_overflow": true,
+    "all_items_fit": true,
+    "all_members_full_viewport_height": true,
+    "all_members_y_at_or_below_usable_top": true,
+    "no_old_negative_stack_target": true,
+    "no_commit_suspended_target": true,
+    "all_windows_present_on_screen": true,
+    "deck_next_previous_work": true,
+    "focus_raise_works": true,
+    "deck_fill_inferred": true
+  },
+  "second_column": {
+    "content_height": 1344,
+    "scroll_offset_y": 0,
+    "items": [
+      {
+        "window_id": 28918,
+        "app_name": "Obsidian",
+        "item_id": 2,
+        "desired": {
+          "coordinates": "global_y_down",
+          "height": 1041,
+          "units": "points",
+          "width": 1192,
+          "x": 724,
+          "y": 35
+        },
+        "presented": {
+          "coordinates": "global_y_down",
+          "height": 1041,
+          "units": "points",
+          "width": 1192,
+          "x": 724,
+          "y": 35
+        },
+        "observed": {
+          "coordinates": "global_y_down",
+          "height": 1041,
+          "units": "points",
+          "width": 1192,
+          "x": 724,
+          "y": 35
+        },
+        "commit_suspended": false,
+        "present": true,
+        "on_screen": true
+      },
+      {
+        "window_id": 28911,
+        "app_name": "Activity Monitor",
+        "item_id": 4,
+        "desired": {
+          "coordinates": "global_y_down",
+          "height": 1041,
+          "units": "points",
+          "width": 1192,
+          "x": 724,
+          "y": 35
+        },
+        "presented": {
+          "coordinates": "global_y_down",
+          "height": 1041,
+          "units": "points",
+          "width": 1192,
+          "x": 724,
+          "y": 35
+        },
+        "observed": {
+          "coordinates": "global_y_down",
+          "height": 1041,
+          "units": "points",
+          "width": 1192,
+          "x": 724,
+          "y": 35
+        },
+        "commit_suspended": false,
+        "present": true,
+        "on_screen": true
+      },
+      {
+        "window_id": 28917,
+        "app_name": "Termius",
+        "item_id": 3,
+        "desired": {
+          "coordinates": "global_y_down",
+          "height": 1041,
+          "units": "points",
+          "width": 1192,
+          "x": 724,
+          "y": 35
+        },
+        "presented": {
+          "coordinates": "global_y_down",
+          "height": 1041,
+          "units": "points",
+          "width": 1192,
+          "x": 724,
+          "y": 35
+        },
+        "observed": {
+          "coordinates": "global_y_down",
+          "height": 1041,
+          "units": "points",
+          "width": 1192,
+          "x": 724,
+          "y": 35
+        },
+        "commit_suspended": false,
+        "present": true,
+        "on_screen": true
+      }
+    ]
+  },
+  "deck_transitions": {
+    "before_next": {
+      "focus_window_id": 28918,
+      "active_item_id": 2,
+      "front_representative_window_id": 28918,
+      "front_cg_order_index": 2,
+      "cg_order": {
+        "28918": 2,
+        "28917": 4,
+        "28911": 6
+      },
+      "focus_is_front": true
+    },
+    "after_next": {
+      "focus_window_id": 28911,
+      "active_item_id": 4,
+      "front_representative_window_id": 28911,
+      "front_cg_order_index": 2,
+      "cg_order": {
+        "28918": 3,
+        "28917": 5,
+        "28911": 2
+      },
+      "focus_is_front": true
+    },
+    "after_previous": {
+      "focus_window_id": 28918,
+      "active_item_id": 2,
+      "front_representative_window_id": 28918,
+      "front_cg_order_index": 2,
+      "cg_order": {
+        "28918": 2,
+        "28917": 5,
+        "28911": 3
+      },
+      "focus_is_front": true
+    },
+    "next_changed_active_and_front": true,
+    "previous_restored_active_and_front": true,
+    "frames_remain_legal_after_steps": true
+  }
+}

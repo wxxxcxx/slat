@@ -22,6 +22,7 @@ directories when an acceptance claim needs its raw measurements.
 - [Focus activation one-attempt policy — 2026-09-26](focus-policy-2026-09-26.md)
 - [Deck focus, raise, and presentation identity — 2026-10-26](deck-focus-raise-2026-10-26.md)
 - [Deck runtime live retest — 2026-10-26](deck-live-retest-2026-10-26.md)
+- [Second-column default Deck live acceptance — 2026-10-26](deck-second-column-default-2026-10-26.md)
 - [Per-Space focus presentation — 2026-09-13](space-focus-presentation-2026-09-13.md)
 - [Space decoration binding failure — 2026-09-13](space-overlay-binding-2026-09-13.md) — historical; window decorations were removed by ADR 0021.
 

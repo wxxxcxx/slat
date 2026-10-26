@@ -1,0 +1,47 @@
+[
+  {
+    "bounds" : {
+      "height" : 1033,
+      "width" : 1184,
+      "x" : 728,
+      "y" : 39
+    },
+    "cg_order_index" : 2,
+    "layer" : 0,
+    "on_screen" : true,
+    "owner" : "Activity Monitor",
+    "pid" : 52833,
+    "title" : "Activity Monitor",
+    "window_id" : 28911
+  },
+  {
+    "bounds" : {
+      "height" : 1033,
+      "width" : 1184,
+      "x" : 728,
+      "y" : 39
+    },
+    "cg_order_index" : 3,
+    "layer" : 0,
+    "on_screen" : true,
+    "owner" : "Obsidian",
+    "pid" : 52835,
+    "title" : "新标签页 - 影擎 - Obsidian 1.14.5",
+    "window_id" : 28918
+  },
+  {
+    "bounds" : {
+      "height" : 1033,
+      "width" : 1184,
+      "x" : 728,
+      "y" : 39
+    },
+    "cg_order_index" : 5,
+    "layer" : 0,
+    "on_screen" : true,
+    "owner" : "Termius",
+    "pid" : 52834,
+    "title" : "Termius",
+    "window_id" : 28917
+  }
+]

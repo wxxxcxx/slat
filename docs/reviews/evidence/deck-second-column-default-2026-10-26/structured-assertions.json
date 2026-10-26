@@ -1,0 +1,352 @@
+{
+  "baseline": {
+    "arrangement_commands": {
+      "deck_next": {
+        "code": null,
+        "message": null,
+        "request_id": "de4775c3-583c-4d3c-8171-b75cf0eddbbf",
+        "status": "accepted"
+      },
+      "deck_previous": {
+        "code": null,
+        "message": null,
+        "request_id": "0c675f90-bcbd-48ec-84df-5caf33e4a06a",
+        "status": "accepted"
+      },
+      "focus_28918": {
+        "code": null,
+        "message": null,
+        "request_id": "88748128-4e9a-4771-ae32-969bf2ce72a6",
+        "status": "accepted"
+      },
+      "toggle_stack_28911": {
+        "code": null,
+        "message": null,
+        "request_id": "b2fd4c9a-5dd5-49e9-a14a-f757739aa8f6",
+        "status": "accepted"
+      },
+      "toggle_stack_28917": {
+        "code": null,
+        "message": null,
+        "request_id": "78117ad2-b89b-4b91-aa62-b0a42424db62",
+        "status": "accepted"
+      }
+    },
+    "build": "cargo build -p spool succeeded in 6.20s",
+    "head": "f7cb0395325dac0ed4a70be3e024ef68bb5fac08",
+    "initial_direct_service_command": "./target/debug/spool service run",
+    "initial_direct_service_pid": 75837,
+    "initial_layout_note": "After the merged binary restarted, 28918/28917/28911 were singleton columns 2/3/4; accepted toggle-stack commands reconstructed the requested known-failing second-column stack."
+  },
+  "checks": {
+    "all_items_fit": true,
+    "all_members_full_viewport_height": true,
+    "all_members_y_at_or_below_usable_top": true,
+    "all_windows_present_on_screen": true,
+    "deck_fill_inferred": true,
+    "deck_next_previous_work": true,
+    "focus_raise_works": true,
+    "mode_enabled": true,
+    "no_commit_suspended_target": true,
+    "no_old_negative_stack_target": true,
+    "second_column_overflow": true,
+    "status_ready": true
+  },
+  "cleanup": {
+    "direct_service_processes_empty": true,
+    "git_status_short": [
+      " M src/manager/windows.rs"
+    ],
+    "head": "f7cb0395325dac0ed4a70be3e024ef68bb5fac08",
+    "init_lua_sha256": "b137a9ee7c7cef0ba5262cdf02cd0913030ce8d69a8a1d919da86d093b8f662d",
+    "launch_agent_modified_or_restarted": false,
+    "launch_agent_plist_sha256": "f3abbe7d009fa06727147ad11c59e81c74a7981a72b5bcb50108818e269a692a",
+    "launch_agent_state": "not running",
+    "source_modified_by_task": false,
+    "windows_rs_diff_sha256": "3c01659e0955a540c77ffb94f336e554818d2273466ce433fe4ebee8cd25fa13",
+    "windows_rs_sha256": "8c348639b7d739cef729adb5973d66ce763e9ca64310dfaf1bc61fa15be52bed"
+  },
+  "deck_transitions": {
+    "after_next": {
+      "active_item_id": 4,
+      "cg_order": {
+        "28911": 2,
+        "28917": 5,
+        "28918": 3
+      },
+      "focus_is_front": true,
+      "focus_window_id": 28911,
+      "front_cg_order_index": 2,
+      "front_representative_window_id": 28911
+    },
+    "after_previous": {
+      "active_item_id": 2,
+      "cg_order": {
+        "28911": 3,
+        "28917": 5,
+        "28918": 2
+      },
+      "focus_is_front": true,
+      "focus_window_id": 28918,
+      "front_cg_order_index": 2,
+      "front_representative_window_id": 28918
+    },
+    "before_next": {
+      "active_item_id": 2,
+      "cg_order": {
+        "28911": 6,
+        "28917": 4,
+        "28918": 2
+      },
+      "focus_is_front": true,
+      "focus_window_id": 28918,
+      "front_cg_order_index": 2,
+      "front_representative_window_id": 28918
+    },
+    "frames_remain_legal_after_steps": true,
+    "next_changed_active_and_front": true,
+    "previous_restored_active_and_front": true
+  },
+  "evidence": {
+    "cg_order": [
+      "cg-order-before-next-explicit-focus.json",
+      "cg-order-after-next-2.json",
+      "cg-order-after-previous-2.json",
+      "cg-order-final.json"
+    ],
+    "cleanup": [
+      "final-processes.txt",
+      "final-lock-check.txt",
+      "final-hashes-status.txt",
+      "launchctl-final.txt"
+    ],
+    "deck_receipts": [
+      "focus-28918-seq-start.json",
+      "deck-next-2-from-28918.json",
+      "deck-previous-2-from-28911.json"
+    ],
+    "directory": "/tmp/spool-second-column-default-retest",
+    "full_layout": "layout-full-final.json",
+    "logs": [
+      "spool.log.full-copy",
+      "spool-log-since-service-start.ndjson",
+      "spool-key-log-lines.tsv"
+    ],
+    "native_inspect": [
+      "window-native-28918-final.json",
+      "window-native-28917-final.json",
+      "window-native-28911-final.json"
+    ],
+    "presentation": "layout-presentation-final.json",
+    "spool_inspect": [
+      "window-spool-28918-after-previous-2.json",
+      "window-spool-28917-after-previous-2.json",
+      "window-spool-28911-after-previous-2.json"
+    ]
+  },
+  "result": "PASS",
+  "runtime": {
+    "column_count": 4,
+    "display_id": 2,
+    "mode": "enabled",
+    "space_id": 1,
+    "status": "ready",
+    "viewport": {
+      "height": 1041,
+      "width": 1912,
+      "x": 4,
+      "y": 35
+    }
+  },
+  "second_column": {
+    "all_commit_suspended_false": true,
+    "all_frames_equal_and_legal": true,
+    "all_item_evidence_complete": true,
+    "all_items_individually_fit": true,
+    "all_native_bounds_legal": true,
+    "all_present_on_screen_motion_false": true,
+    "blocked_items": [],
+    "content_height": 1344,
+    "content_height_strictly_exceeds_viewport": true,
+    "deck_fill_inference_basis": "Enabled+ready; strict content overflow; every item eligible/evidence-complete/effective Deck participant; all three frames full viewport at legal y; next/previous change focused active item and front CG surface.",
+    "index_zero_based": 1,
+    "items": [
+      {
+        "app_name": "Obsidian",
+        "commit_suspended": false,
+        "desired": {
+          "coordinates": "global_y_down",
+          "height": 1041,
+          "units": "points",
+          "width": 1192,
+          "x": 724,
+          "y": 35
+        },
+        "desired_presented_observed_equal": true,
+        "effective_deck_participant": true,
+        "eligibility": {
+          "kind": "eligible"
+        },
+        "evidence_pending": false,
+        "fit_inputs": {
+          "column_width": 1192,
+          "horizontal_min": 200,
+          "vertical_min": 150,
+          "viewport_height": 1041
+        },
+        "focus_switch_eligible": true,
+        "frame_legal": true,
+        "individually_fits": true,
+        "item_id": 2,
+        "motion": false,
+        "native_bounds": {
+          "height": 1033,
+          "width": 1184,
+          "x": 728,
+          "y": 39
+        },
+        "native_bounds_legal": true,
+        "observed": {
+          "coordinates": "global_y_down",
+          "height": 1041,
+          "units": "points",
+          "width": 1192,
+          "x": 724,
+          "y": 35
+        },
+        "on_screen": true,
+        "present": true,
+        "presented": {
+          "coordinates": "global_y_down",
+          "height": 1041,
+          "units": "points",
+          "width": 1192,
+          "x": 724,
+          "y": 35
+        },
+        "visibility": "none",
+        "window_id": 28918
+      },
+      {
+        "app_name": "Activity Monitor",
+        "commit_suspended": false,
+        "desired": {
+          "coordinates": "global_y_down",
+          "height": 1041,
+          "units": "points",
+          "width": 1192,
+          "x": 724,
+          "y": 35
+        },
+        "desired_presented_observed_equal": true,
+        "effective_deck_participant": true,
+        "eligibility": {
+          "kind": "eligible"
+        },
+        "evidence_pending": false,
+        "fit_inputs": {
+          "column_width": 1192,
+          "horizontal_min": 740,
+          "vertical_min": 384,
+          "viewport_height": 1041
+        },
+        "focus_switch_eligible": true,
+        "frame_legal": true,
+        "individually_fits": true,
+        "item_id": 4,
+        "motion": false,
+        "native_bounds": {
+          "height": 1033,
+          "width": 1184,
+          "x": 728,
+          "y": 39
+        },
+        "native_bounds_legal": true,
+        "observed": {
+          "coordinates": "global_y_down",
+          "height": 1041,
+          "units": "points",
+          "width": 1192,
+          "x": 724,
+          "y": 35
+        },
+        "on_screen": true,
+        "present": true,
+        "presented": {
+          "coordinates": "global_y_down",
+          "height": 1041,
+          "units": "points",
+          "width": 1192,
+          "x": 724,
+          "y": 35
+        },
+        "visibility": "none",
+        "window_id": 28911
+      },
+      {
+        "app_name": "Termius",
+        "commit_suspended": false,
+        "desired": {
+          "coordinates": "global_y_down",
+          "height": 1041,
+          "units": "points",
+          "width": 1192,
+          "x": 724,
+          "y": 35
+        },
+        "desired_presented_observed_equal": true,
+        "effective_deck_participant": true,
+        "eligibility": {
+          "kind": "eligible"
+        },
+        "evidence_pending": false,
+        "fit_inputs": {
+          "column_width": 1192,
+          "horizontal_min": 720,
+          "vertical_min": 440,
+          "viewport_height": 1041
+        },
+        "focus_switch_eligible": true,
+        "frame_legal": true,
+        "individually_fits": true,
+        "item_id": 3,
+        "motion": false,
+        "native_bounds": {
+          "height": 1033,
+          "width": 1184,
+          "x": 728,
+          "y": 39
+        },
+        "native_bounds_legal": true,
+        "observed": {
+          "coordinates": "global_y_down",
+          "height": 1041,
+          "units": "points",
+          "width": 1192,
+          "x": 724,
+          "y": 35
+        },
+        "on_screen": true,
+        "present": true,
+        "presented": {
+          "coordinates": "global_y_down",
+          "height": 1041,
+          "units": "points",
+          "width": 1192,
+          "x": 724,
+          "y": 35
+        },
+        "visibility": "none",
+        "window_id": 28917
+      }
+    ],
+    "kind": "stack",
+    "no_negative_y": true,
+    "ordinal_one_based": 2,
+    "pending_items": [],
+    "presentation_mode_inferred": "DeckFill",
+    "presentation_mode_serialized": null,
+    "scroll_offset_y": 0,
+    "width": 1192
+  }
+}
