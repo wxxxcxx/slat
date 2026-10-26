@@ -147,7 +147,7 @@ type RepositionedWindows<'w, 's> = Query<
             Changed<Bounds>,
             Changed<NativeWindowSizeRange>,
             Added<ObservedWindowFrame>,
-            With<WindowFrameReprojectionRequested>,
+            Added<WindowFrameReprojectionRequested>,
         )>,
         With<Window>,
         Without<LayoutStrip>,
@@ -3347,6 +3347,12 @@ pub(crate) fn position_layout_windows(
     // unavailable, or left its strip), so clear it after the target pass rather
     // than letting the work query scan it forever.
     let mut rendered_entities = EntityHashSet::default();
+    // A request can survive a render attempt because an upstream observed
+    // anchor is still missing. Preserve those members until recovery produces a
+    // target; only requests that are genuinely outside every rendered/owning
+    // projection are orphans.
+    let mut awaiting_anchor = EntityHashSet::default();
+    let mut held_projection_requests = EntityHashSet::default();
     for (strip_entity, strip, Position(strip_position), scrolling, child_of, active, visible) in
         &workspaces
     {
@@ -3391,6 +3397,7 @@ pub(crate) fn position_layout_windows(
                     .and_then(|window| window.observed_frame)
             },
         );
+        awaiting_anchor.extend(withheld.iter().copied());
         let next_version = version.wrapping_add(1);
         *version = next_version;
         let target = render::render_desktop_layout(
@@ -3415,6 +3422,22 @@ pub(crate) fn position_layout_windows(
         );
         rendered_entities.extend(target.entries().map(|(entity, _)| entity));
 
+        for &entity in &members {
+            if target.get(entity).is_some() || !snapshot.contains_key(&entity) {
+                continue;
+            }
+            let Ok((_, _, _, _, _, _, _, _, _, _, unavailable, floating, projection_hold)) =
+                windows.get(entity)
+            else {
+                continue;
+            };
+            if !floating
+                && !unavailable.is_some_and(WindowUnavailable::excludes_from_layout_projection)
+                && projection_hold.is_some()
+            {
+                held_projection_requests.insert(entity);
+            }
+        }
         let current = presented_frames(&mut windows, &members);
         let changes = diff::diff_desktop_layout(&current, &target);
         apply_frame_changes(&mut windows, &target, &changes, &mut commands, next_version);
@@ -3427,6 +3450,9 @@ pub(crate) fn position_layout_windows(
         );
     }
     for entity in repositioned_entities.difference(&rendered_entities) {
+        if awaiting_anchor.contains(entity) || held_projection_requests.contains(entity) {
+            continue;
+        }
         commands
             .entity(*entity)
             .try_remove::<WindowFrameReprojectionRequested>();

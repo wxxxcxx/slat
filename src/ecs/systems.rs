@@ -104,6 +104,7 @@ type PendingWindowFrames<'w, 's> = Query<
             Option<&'static InteractiveWindowFrame>,
             Has<WindowFrameCommitSuspended>,
             Option<&'static WindowFrameProjectionHold>,
+            Has<WindowFrameReprojectionRequested>,
             Option<Ref<'static, WindowFrameProjectionRevision>>,
             Has<WindowFrameMotion>,
             Has<WindowUnavailable>,
@@ -1250,6 +1251,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
             interactive,
             suspended,
             projection_held,
+            reprojection_requested,
             projection_revision,
             moving,
             unavailable,
@@ -1370,11 +1372,13 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                         presented.bypass_change_detection().0 = observed.0;
                     }
                     sync.finish_frame_attempt(entity, desired.0, false);
-                    clear_reprojection_request(&mut commands, entity);
                     let mut entity_commands = commands.entity(entity);
                     if projection_held.is_none() {
                         entity_commands
                             .try_insert(WindowFrameProjectionHold::new(projection_revision));
+                    }
+                    if !reprojection_requested {
+                        entity_commands.try_insert(WindowFrameReprojectionRequested);
                     }
                     if presented.0 != desired.0 {
                         entity_commands.try_insert(WindowFrameMotion);
@@ -1382,12 +1386,15 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                     continue;
                 }
                 Some(true) if projection_held.is_some() && !projection_recovered => {
-                    // Clearing a blocker is not itself a new layout result. Ask the
-                    // Update pass to re-render this member and wait for its revision
-                    // before admitting the old desired frame.
-                    commands
-                        .entity(entity)
-                        .try_insert(WindowFrameReprojectionRequested);
+                    // Clearing a blocker is not itself a new layout result. Keep the
+                    // recovery request parked until Render publishes a newer target;
+                    // reinserting it every frame would turn a persistent marker into
+                    // an endless stream of one-shot render triggers.
+                    if !reprojection_requested {
+                        commands
+                            .entity(entity)
+                            .try_insert(WindowFrameReprojectionRequested);
+                    }
                     continue;
                 }
                 Some(true) | None => {
