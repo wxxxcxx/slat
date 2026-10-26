@@ -646,7 +646,7 @@ pub(crate) fn render_desktop_layout(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::layout::{HeightConstraint, StackItem, WidthIntent};
+    use crate::ecs::layout::{HeightConstraint, StackItem, WidthConstraint, WidthIntent};
     use crate::ecs::window_frame::checked_window_frame;
     use crate::manager::Size;
     use bevy::math::IVec2;
@@ -1031,6 +1031,111 @@ mod tests {
             true,
         );
         assert_eq!(layout.get(window), Some(IRect::new(150, 0, 750, 768)));
+    }
+
+    #[test]
+    fn enabled_centers_a_small_member_in_a_shared_stack_column() {
+        let mut world = World::new();
+        let narrow = world.spawn_empty().id();
+        let wide = world.spawn_empty().id();
+        let mut strip = LayoutStrip::default();
+        strip.append(narrow);
+        strip.append(wide);
+        strip.stack(wide).unwrap();
+        let id = strip.column_id(narrow).unwrap();
+        strip
+            .set_width_intent(id, WidthIntent::Absolute(900.0))
+            .unwrap();
+        let windows = snapshot_with_caps(&[
+            (
+                narrow,
+                IRect::new(0, 0, 900, 384),
+                HorizontalCap::Bounded(600),
+            ),
+            (wide, IRect::new(0, 384, 900, 768), HorizontalCap::Unbounded),
+        ]);
+
+        let layout = render(
+            &strip,
+            IRect::new(0, 0, 1200, 768),
+            Origin::new(0, 0),
+            &windows,
+            true,
+        );
+
+        assert_eq!(layout.get(narrow), Some(IRect::new(150, 0, 750, 384)));
+        assert_eq!(layout.get(wide), Some(IRect::new(0, 384, 900, 768)));
+    }
+
+    #[test]
+    fn deckfill_after_an_unsupported_width_column_emits_one_shared_deck_frame() {
+        let mut world = World::new();
+        let bad = world.spawn_empty().id();
+        let tall = world.spawn_batch(vec![(), (), ()]).collect::<Vec<_>>();
+        let mut strip = LayoutStrip::default();
+        strip.append(bad);
+        strip.append(tall[0]);
+        strip.append(tall[1]);
+        strip.stack(tall[1]).unwrap();
+        strip.append(tall[2]);
+        strip.stack(tall[2]).unwrap();
+        for (column, width) in [(0, 320.0), (1, 700.0)] {
+            let id = strip.column_state(column).unwrap().id;
+            strip
+                .set_width_intent(id, WidthIntent::Absolute(width))
+                .unwrap();
+        }
+        let bad_id = strip.column_state(0).unwrap().id;
+        strip
+            .set_column_constraints(bad_id, vec![WidthConstraint::Unsupported])
+            .unwrap();
+        let item_ids = strip
+            .column_height_items(1)
+            .unwrap()
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>();
+        for item_id in item_ids {
+            strip
+                .set_native_height_constraint(
+                    item_id,
+                    Some(HeightConstraint { min: 547, max: 547 }),
+                )
+                .unwrap();
+        }
+
+        let mut snapshot_windows =
+            vec![(bad, IRect::new(0, 0, 320, 914), HorizontalCap::Unbounded)];
+        snapshot_windows.extend(tall.iter().map(|entity| {
+            (
+                *entity,
+                IRect::new(320, 0, 1020, 914),
+                HorizontalCap::Unbounded,
+            )
+        }));
+        let windows = snapshot_with_caps(&snapshot_windows);
+        let mut windows = windows;
+        for entity in &tall {
+            windows.get_mut(entity).unwrap().vertical_cap = VerticalCap::Bounded(547);
+        }
+
+        let layout = render(
+            &strip,
+            IRect::new(0, 0, 1200, 914),
+            Origin::new(0, 0),
+            &windows,
+            true,
+        );
+
+        let frames = tall
+            .iter()
+            .map(|entity| layout.get(*entity).expect("deck frame"))
+            .collect::<Vec<_>>();
+        assert!(frames.windows(2).all(|pair| pair[0] == pair[1]));
+        assert_eq!(frames[0].min.x, 320);
+        assert_eq!(frames[0].width(), 700);
+        assert!(layout.get(bad).is_none());
+        assert_eq!(layout.deck_columns.len(), 1);
     }
 
     #[test]

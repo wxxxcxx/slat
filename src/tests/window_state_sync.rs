@@ -43,6 +43,184 @@ fn reconciliation_fixture_config() -> Config {
 }
 
 #[test]
+fn unrelated_unsupported_width_does_not_block_valid_stack_frame_commit() {
+    use crate::ecs::layout::LayoutStrip;
+    use crate::ecs::window_frame::WindowFrameProjectionHold;
+    use crate::ecs::{NativeWindowSizeRange, ObservedWindowFrame};
+
+    let mut harness = TestHarness::new().with_windows(3);
+    harness.pump_frames(30);
+    let bad = find_window_entity(0, harness.world());
+    let valid_a = find_window_entity(1, harness.world());
+    let valid_b = find_window_entity(2, harness.world());
+    let bad_frame = harness.mock_state.actual_window_frame(0).unwrap();
+    let bad_writes = harness.mock_state.frame_write_attempts(0);
+
+    {
+        let world = harness.world();
+        let mut strips = world.query::<&mut LayoutStrip>();
+        let mut strip = strips
+            .iter_mut(world)
+            .find(|strip| strip.contains(valid_a))
+            .expect("active strip");
+        strip.stack(valid_b).unwrap();
+        assert_eq!(strip.index_of(bad).unwrap(), 0);
+        assert_eq!(strip.index_of(valid_a).unwrap(), 1);
+    }
+    harness
+        .world()
+        .entity_mut(bad)
+        .insert(NativeWindowSizeRange::Unknown);
+    harness
+        .world()
+        .entity_mut(valid_a)
+        .insert(NativeWindowSizeRange::KnownUnbounded);
+    harness
+        .world()
+        .entity_mut(valid_b)
+        .insert(NativeWindowSizeRange::KnownUnbounded);
+
+    harness.pump_frames(70);
+
+    assert_eq!(harness.mock_state.actual_window_frame(0), Some(bad_frame));
+    assert_eq!(harness.mock_state.frame_write_attempts(0), bad_writes);
+    for (entity, id) in [(valid_a, 1), (valid_b, 2)] {
+        let desired = harness
+            .world()
+            .get::<crate::ecs::DesiredWindowFrame>(entity)
+            .expect("valid stack desired frame")
+            .0;
+        assert_eq!(harness.mock_state.actual_window_frame(id), Some(desired));
+        assert!(
+            harness
+                .world()
+                .get::<crate::ecs::WindowFrameCommitSuspended>(entity)
+                .is_none()
+        );
+        assert!(
+            harness
+                .world()
+                .get::<WindowFrameProjectionHold>(entity)
+                .is_none()
+        );
+    }
+    assert!(harness.world().get::<ObservedWindowFrame>(bad).is_some());
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the regression keeps projection hold, native drift, and recovery in one causal sequence"
+)]
+fn projection_recovery_resumes_the_same_desired_frame() {
+    use crate::ecs::layout::{LayoutStrip, WidthConstraint};
+    use crate::ecs::window_frame::WindowFrameProjectionHold;
+    use crate::ecs::{ObservedWindowFrame, PresentedWindowFrame, WindowFrameCommitSuspended};
+    use bevy::ecs::schedule::{IntoScheduleConfigs, Schedule};
+
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.pump_frames(30);
+    let entity = find_window_entity(0, harness.world());
+    let desired = harness
+        .world()
+        .get::<crate::ecs::DesiredWindowFrame>(entity)
+        .expect("settled desired frame")
+        .0;
+    let column_id = {
+        let world = harness.world();
+        let mut strips = world.query::<&mut LayoutStrip>();
+        let mut strip = strips
+            .iter_mut(world)
+            .find(|strip| strip.contains(entity))
+            .expect("window strip");
+        let id = strip.column_id(entity).unwrap();
+        strip
+            .set_column_constraints(id, vec![WidthConstraint::Unsupported])
+            .unwrap();
+        strip
+            .set_width_intent(id, crate::ecs::layout::WidthIntent::Absolute(500.0))
+            .unwrap();
+        id
+    };
+    let drift = IRect::from_corners(
+        desired.min + IVec2::new(40, 30),
+        desired.max + IVec2::new(80, 60),
+    );
+    harness.mock_state.os_set_window_frame_silently(0, drift);
+    harness
+        .world()
+        .entity_mut(entity)
+        .insert((ObservedWindowFrame(drift), PresentedWindowFrame(desired)));
+    let mut schedule = Schedule::default();
+    schedule.add_systems(
+        (
+            crate::ecs::present::present_window_frames,
+            crate::ecs::systems::commit_window_frame,
+        )
+            .chain(),
+    );
+    schedule.run(harness.world());
+
+    assert!(
+        harness
+            .world()
+            .get::<WindowFrameProjectionHold>(entity)
+            .is_some(),
+        "projection must hold the frame without charging a native failure"
+    );
+    assert!(
+        harness
+            .world()
+            .get::<WindowFrameCommitSuspended>(entity)
+            .is_none()
+    );
+    harness
+        .world()
+        .entity_mut(entity)
+        .insert(WindowFrameCommitSuspended::new(desired));
+    let writes = harness.mock_state.frame_write_attempts(0);
+
+    {
+        let world = harness.world();
+        let mut strips = world.query::<&mut LayoutStrip>();
+        let mut strip = strips
+            .iter_mut(world)
+            .find(|strip| strip.contains(entity))
+            .expect("window strip");
+        strip.set_column_constraints(column_id, Vec::new()).unwrap();
+    }
+    harness
+        .world()
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_millis(16));
+    schedule.run(harness.world());
+
+    assert_eq!(harness.mock_state.actual_window_frame(0), Some(desired));
+    assert_eq!(
+        harness
+            .world()
+            .get::<crate::ecs::DesiredWindowFrame>(entity)
+            .map(|desired| desired.0),
+        Some(desired),
+        "recovery must not require a desired-frame change"
+    );
+    assert!(
+        harness
+            .world()
+            .get::<WindowFrameProjectionHold>(entity)
+            .is_none()
+    );
+    assert!(
+        harness
+            .world()
+            .get::<WindowFrameCommitSuspended>(entity)
+            .is_none(),
+        "projection recovery must resume even with the same desired frame"
+    );
+    assert!(harness.mock_state.frame_write_attempts(0) > writes);
+}
+
+#[test]
 fn application_ax_failure_backs_off_event_storms_and_recovers() {
     let mut harness = TestHarness::new().with_windows(1);
     harness.pump_frames(20);

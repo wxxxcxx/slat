@@ -154,12 +154,39 @@ fn layout_uses_one_effective_width_and_never_derives_intent_from_frames() {
     strip
         .set_column_constraints(id, vec![WidthConstraint::Unsupported])
         .unwrap();
+    let projected = strip
+        .relative_positions(600, &|_| Some(IRect::new(0, 0, 350, 400)))
+        .collect::<Vec<_>>();
+    assert_eq!(projected, vec![(b, IRect::new(350, 0, 1150, 600))]);
     assert_eq!(
-        strip
-            .relative_positions(600, &|_| Some(IRect::new(0, 0, 350, 400)))
-            .count(),
-        0
+        strip.column_state(0).unwrap().width,
+        WidthIntent::InheritConfig
     );
+    assert_eq!(strip.column_state(0).unwrap().intent_revision, 0);
+}
+
+#[test]
+fn height_failure_in_one_stack_does_not_block_another_column() {
+    use crate::ecs::layout::HeightConstraint;
+
+    let (_, mut strip, entities) = setup_world_and_strip();
+    strip.stack(entities[1]).unwrap();
+    for entity in &entities {
+        let id = strip.column_id(*entity).unwrap();
+        strip
+            .set_width_intent(id, WidthIntent::Absolute(300.0))
+            .unwrap();
+    }
+    strip.initialize_height_policy(0, true).unwrap();
+    let blocked_item = strip.column_height_items(0).unwrap()[0].id;
+    strip
+        .set_native_height_constraint(blocked_item, Some(HeightConstraint { min: 600, max: 300 }))
+        .unwrap();
+
+    let projected = strip
+        .relative_positions(500, &|_| Some(IRect::new(0, 0, 300, 250)))
+        .collect::<Vec<_>>();
+    assert_eq!(projected, vec![(entities[2], IRect::new(300, 0, 600, 500))]);
 }
 
 #[test]

@@ -468,9 +468,9 @@ fn sync_stack_height_constraints(
                     continue;
                 };
                 let Some(NativeWindowSizeRange::Known(range)) = range else {
-                    // Width projection treats an unknown range as Unsupported,
-                    // blocking the whole native geometry transaction. No valid
-                    // frame can be published from this height projection alone.
+                    // Unknown evidence contributes no trusted height interval.
+                    // Any real projection error remains scoped to this column at
+                    // the render and commit gates.
                     continue;
                 };
                 let Some(constraint) =
@@ -912,6 +912,14 @@ pub struct LayoutStrip {
     viewport_width: Option<i32>,
     viewport_height: Option<i32>,
     inherited_width: WidthIntent,
+}
+
+struct ColumnLayoutAnchor<'a> {
+    index: usize,
+    column: &'a Column,
+    left: i32,
+    width: i32,
+    width_ready: bool,
 }
 
 impl LayoutStrip {
@@ -1901,65 +1909,74 @@ impl LayoutStrip {
     where
         W: Fn(Entity) -> Option<IRect>,
     {
-        // All eligible columns share one validated projection transaction. A
-        // blocked stack must not publish only a subset of dependent frames.
         let eligible = |entity| {
             get_window_frame(entity)
                 .and_then(checked_frame_size)
                 .is_some()
         };
-        let projection_ready = self.columns.iter().enumerate().all(|(index, _)| {
-            self.effective_stack_heights_for(index, Some(layout_strip_height), &eligible)
-                .is_ok()
-        });
-        self.column_positions(get_window_frame)
-            .filter(move |_| projection_ready)
-            .filter_map(move |(column, position, column_width)| {
-                let index = self
-                    .columns
-                    .iter()
-                    .position(|candidate| std::ptr::eq(candidate, column))?;
-                let heights = self
-                    .effective_stack_heights_for(index, Some(layout_strip_height), &eligible)
-                    .ok()?;
-                let items = self.column_height_items(index)?;
-                let max_scroll = heights
-                    .content_height
-                    .saturating_sub(layout_strip_height)
-                    .max(0);
-                let scroll = self
-                    .scroll_offset_y(index)
-                    .unwrap_or(0)
-                    .clamp(0, max_scroll);
-                let mut next_y = -scroll;
-                let mut frames = Vec::new();
-                for &(id, height) in heights.iter() {
-                    let item = items.iter().find(|item| item.id == id)?;
-                    let frame = checked_window_frame(
-                        Origin::new(position, next_y),
-                        Size::new(column_width, height.slot),
-                    )?;
-                    next_y = frame.max.y;
-                    frames.extend(
-                        item.members
-                            .iter()
-                            .copied()
-                            .filter(|entity| eligible(*entity))
-                            .map(|entity| (entity, frame)),
-                    );
-                }
-                Some(frames)
-            })
-            .flatten()
+        let Some(anchors) = self.column_layout_anchors(get_window_frame) else {
+            return Vec::new().into_iter();
+        };
+        let mut projected = Vec::new();
+        for anchor in anchors {
+            // A column with unresolved width publishes no frame of its own. Its
+            // stable observed width above only anchors the x coordinate of later
+            // independent columns.
+            if !anchor.width_ready {
+                continue;
+            }
+            let index = anchor.index;
+            let Ok(heights) =
+                self.effective_stack_heights_for(index, Some(layout_strip_height), &eligible)
+            else {
+                // Height projection is column-local. A blocked stack must not
+                // withhold independent columns elsewhere in the strip.
+                continue;
+            };
+            let Some(items) = self.column_height_items(index) else {
+                continue;
+            };
+            let max_scroll = heights
+                .content_height
+                .saturating_sub(layout_strip_height)
+                .max(0);
+            let scroll = self
+                .scroll_offset_y(index)
+                .unwrap_or(0)
+                .clamp(0, max_scroll);
+            let mut next_y = -scroll;
+            for &(id, height) in heights.iter() {
+                let Some(item) = items.iter().find(|item| item.id == id) else {
+                    continue;
+                };
+                let Some(frame) = checked_window_frame(
+                    Origin::new(anchor.left, next_y),
+                    Size::new(anchor.width, height.slot),
+                ) else {
+                    continue;
+                };
+                next_y = frame.max.y;
+                projected.extend(
+                    item.members
+                        .iter()
+                        .copied()
+                        .filter(|entity| eligible(*entity))
+                        .map(|entity| (entity, frame)),
+                );
+            }
+        }
+        projected.into_iter()
     }
 
     /// Each laid-out column as its slot origin and slot width, skipping the
     /// columns the projection excludes.
     ///
     /// The width comes from [`Self::effective_column_width`] here — the one
-    /// place the layout derivation reads it — and callers consume it instead of
-    /// re-measuring the column from a window frame, whose padding makes it
-    /// narrower than the slot.
+    /// place the layout derivation reads it. A column whose intent cannot be
+    /// projected still contributes a stable observed-frame width as an anchor so
+    /// unrelated columns after it keep their x coordinates. That fallback is
+    /// presentation-only: it is never written to intent and the blocked column's
+    /// own frames are withheld by [`Self::relative_positions`].
     #[instrument(level = Level::TRACE, skip_all)]
     pub fn column_positions<W>(
         &self,
@@ -1968,26 +1985,56 @@ impl LayoutStrip {
     where
         W: Fn(Entity) -> Option<IRect>,
     {
-        // A blocked participating width blocks the entire dependent projection.
-        // Retained ordered-out identities keep intent but do not occupy a slot.
+        self.column_layout_anchors(get_window_frame)
+            .into_iter()
+            .flatten()
+            .map(|anchor| (anchor.column, anchor.left, anchor.width))
+    }
 
-        let positions = self.columns().enumerate().try_fold(
-            (Vec::new(), 0_i32),
-            |(mut positions, left), (index, column)| {
-                if !column
-                    .window_iter()
-                    .filter_map(get_window_frame)
-                    .any(|frame| checked_frame_size(frame).is_some())
-                {
-                    return Some((positions, left));
-                }
-                let width = self.effective_column_width(index).ok()?.slot;
-                let right = left.checked_add(width)?;
-                positions.push((column, left, width));
-                Some((positions, right))
-            },
-        );
-        positions.into_iter().flat_map(|(positions, _)| positions)
+    /// One column's placement anchor. `width_ready` distinguishes a projected
+    /// slot width from a stable observed-width fallback used only to keep later
+    /// columns aligned while this column's intent is unresolved.
+    fn column_layout_anchors<'a, W>(
+        &'a self,
+        get_window_frame: &W,
+    ) -> Option<Vec<ColumnLayoutAnchor<'a>>>
+    where
+        W: Fn(Entity) -> Option<IRect>,
+    {
+        let mut positions = Vec::with_capacity(self.columns.len());
+        let mut left = 0_i32;
+        for (index, column) in self.columns.iter().enumerate() {
+            let mut stable_width = None;
+            let mut participating = false;
+            for entity in column.window_iter() {
+                let Some(frame) = get_window_frame(entity) else {
+                    continue;
+                };
+                let Some(size) = checked_frame_size(frame) else {
+                    continue;
+                };
+                participating = true;
+                stable_width.get_or_insert(size.x);
+            }
+            if !participating {
+                continue;
+            }
+
+            let (width, width_ready) = match self.effective_column_width(index) {
+                Ok(width) => (width.slot, true),
+                Err(_) => (stable_width?, false),
+            };
+            let right = left.checked_add(width)?;
+            positions.push(ColumnLayoutAnchor {
+                index,
+                column,
+                left,
+                width,
+                width_ready,
+            });
+            left = right;
+        }
+        Some(positions)
     }
 
     pub fn tabbed(&self, entity: Entity) -> bool {

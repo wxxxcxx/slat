@@ -91,6 +91,16 @@ impl WindowFrameCommitSuspended {
     }
 }
 
+/// The layout cannot currently produce this window's column frame.
+///
+/// This is distinct from [`WindowFrameCommitSuspended`]: no native attempt has
+/// failed, so the window keeps its existing frame without charging the bounded
+/// retry/reconciliation path. The commit loop rechecks this hold every frame and
+/// resumes as soon as the owning column projects again, even when desired did
+/// not change.
+#[derive(bevy::ecs::component::Component, Clone, Copy, Debug, Default)]
+pub(crate) struct WindowFrameProjectionHold;
+
 type WindowFrameRequests<'w, 's> = Query<
     'w,
     's,
