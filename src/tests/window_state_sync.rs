@@ -3071,17 +3071,40 @@ fn configured_mouse_resize_updates_the_dragged_window_live_but_defers_its_neighb
     );
 }
 
+/// A title-bar move of a tiled window is a temporary displacement. While the
+/// notifications are still arriving nothing adopts the drag, and when they go
+/// quiet the window returns to the layout target it never stopped owning —
+/// without a focus change, click, or window command to prompt it.
 #[test]
-fn tiled_move_burst_defers_layout_adoption_until_geometry_settles() {
-    let mut harness = TestHarness::new().with_windows(2);
+#[allow(
+    clippy::too_many_lines,
+    reason = "the regression walks the drag burst, the settle, the return trip and the settled projections"
+)]
+fn tiled_move_burst_settles_back_to_the_unchanged_layout_target() {
+    let config: Config = (
+        MainOptions {
+            // Slow enough that the return trip is observable instead of landing
+            // in a single frame.
+            animation_speed: Some(8.0),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+    let mut harness = TestHarness::new().with_config(config).with_windows(2);
     harness.pump_frames(15);
 
     let moved = find_window_entity(0, harness.world());
+    let neighbour = find_window_entity(1, harness.world());
     let initial_position = harness.world().get::<Position>(moved).expect("position").0;
     let initial_frame = harness
         .mock_state
         .actual_window_frame(0)
         .expect("moved frame");
+    let neighbour_frame = harness
+        .mock_state
+        .actual_window_frame(1)
+        .expect("neighbour frame");
     let incarnation = harness
         .world()
         .get::<Window>(moved)
@@ -3107,12 +3130,250 @@ fn tiled_move_burst_defers_layout_adoption_until_geometry_settles() {
             initial_position,
             "continuous title-bar movement must not recalculate tiled layout mid-drag"
         );
+        assert_eq!(
+            harness.mock_state.actual_window_frame(0),
+            Some(final_frame),
+            "the native window follows the gesture; Spool does not fight it mid-drag"
+        );
+        assert_eq!(
+            harness.mock_state.actual_window_frame(1),
+            Some(neighbour_frame),
+            "no intermediate sample may move the neighbour"
+        );
     }
 
+    // Two frames of silence cross the geometry quiet period: the settle leaves
+    // the drag as a presentation and starts the return toward the target.
     harness.pump_frames(2);
     assert_eq!(
+        harness
+            .world()
+            .get::<crate::ecs::DesiredWindowFrame>(moved)
+            .expect("desired")
+            .0,
+        initial_frame,
+        "a pure move may not rewrite the authored target"
+    );
+    assert_eq!(
         harness.world().get::<Position>(moved).expect("position").0,
-        final_frame.min
+        initial_position,
+        "`Position` stays the logical target, not the drag origin"
+    );
+    let returning = harness
+        .world()
+        .get::<PresentedWindowFrame>(moved)
+        .expect("presented")
+        .0;
+    assert_ne!(
+        returning, final_frame,
+        "the return must animate from where the user let go"
+    );
+    assert_ne!(
+        returning, initial_frame,
+        "the return is in flight, not an instant jump"
+    );
+    assert!(
+        returning.min.x > initial_frame.min.x && returning.min.x < final_frame.min.x,
+        "the presentation must travel back toward the target, got {returning:?}"
+    );
+    assert_eq!(
+        harness.mock_state.actual_window_frame(1),
+        Some(neighbour_frame),
+        "the snap-back is one window returning; it reflows no neighbour"
+    );
+
+    harness.pump_frames(20);
+    let settled = harness
+        .mock_state
+        .actual_window_frame(0)
+        .expect("settled frame");
+    assert_eq!(settled, initial_frame, "the window returns to its column");
+    assert_eq!(
+        harness.world().get::<Position>(moved).expect("position").0,
+        initial_position
+    );
+    assert_eq!(
+        harness
+            .world()
+            .get::<crate::ecs::DesiredWindowFrame>(moved)
+            .expect("desired")
+            .0,
+        initial_frame
+    );
+    assert_eq!(
+        harness
+            .world()
+            .get::<PresentedWindowFrame>(moved)
+            .expect("presented")
+            .0,
+        initial_frame
+    );
+    assert_eq!(
+        harness
+            .world()
+            .get::<ObservedWindowFrame>(moved)
+            .expect("observed")
+            .0,
+        initial_frame
+    );
+    assert!(
+        harness
+            .world()
+            .get::<crate::ecs::window_frame::WindowFrameMotion>(moved)
+            .is_none(),
+        "a settled snap-back must not keep a motion marker alive"
+    );
+    assert!(
+        harness
+            .world()
+            .get::<crate::ecs::window_frame::WindowFrameReprojectionRequested>(moved)
+            .is_none(),
+        "the one-shot reprojection request must be consumed, not retried every frame"
+    );
+    assert_eq!(
+        harness.mock_state.actual_window_frame(1),
+        Some(neighbour_frame)
+    );
+    assert!(
+        harness.world().get::<Position>(neighbour).is_some(),
+        "the neighbour stays a layout member"
+    );
+}
+
+/// The visible item of a Column Tabs column is shown in its column's Tabs
+/// viewport. A title-bar move of that item is as transient as any other tiled
+/// move: the Tabs viewport frame stays the target and the window returns to it,
+/// while the tab members hidden behind it never move.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the fixture builds a real Column Tabs column before the gesture is exercised"
+)]
+fn column_tabs_item_move_returns_to_its_tabs_viewport() {
+    let config: Config = (
+        MainOptions {
+            animation_speed: Some(8.0),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+    let mut harness = TestHarness::new().with_config(config);
+    for id in 0..3 {
+        harness = harness.with_window(id, |window| {
+            window.native_size_range = Some(crate::manager::WindowSizeRangeObservation::Bounded(
+                crate::manager::WindowSizeRange {
+                    min: crate::manager::Size::new(100, 300),
+                    max: crate::manager::Size::new(400, 1000),
+                },
+            ));
+        });
+    }
+    harness = harness.with_focused_window(0);
+    harness.pump_frames(20);
+    let members = (0..3)
+        .map(|id| find_window_entity(id, harness.world()))
+        .collect::<Vec<_>>();
+    {
+        let world = harness.world();
+        let mut strips = world.query::<&mut LayoutStrip>();
+        let mut strip = strips
+            .iter_mut(world)
+            .find(|strip| strip.contains(members[0]))
+            .expect("window 0 belongs to a strip");
+        strip.stack(members[1]).unwrap();
+        strip.stack(members[2]).unwrap();
+    }
+    *harness
+        .world()
+        .resource_mut::<crate::ecs::tabs_runtime::TabsRuntimeMode>() =
+        crate::ecs::tabs_runtime::TabsRuntimeMode::Enabled;
+    harness.mock_state.focus_window(0);
+    harness.pump_frames(20);
+    assert!(
+        harness
+            .world()
+            .get::<crate::ecs::tabs_runtime::TabsOwned>(members[0])
+            .is_some(),
+        "fixture: the column must be presenting Column Tabs"
+    );
+
+    let item = members[0];
+    let viewport = harness
+        .mock_state
+        .actual_window_frame(0)
+        .expect("tabs item frame");
+    assert_eq!(
+        harness
+            .world()
+            .get::<crate::ecs::DesiredWindowFrame>(item)
+            .expect("desired")
+            .0,
+        viewport,
+        "fixture: the tabs item target is its column's Tabs viewport"
+    );
+    let hidden_frames = (1..3)
+        .map(|id| harness.mock_state.actual_window_frame(id))
+        .collect::<Vec<_>>();
+    let incarnation = harness
+        .world()
+        .get::<Window>(item)
+        .expect("tabs item")
+        .incarnation();
+    let dragged = IRect::from_corners(
+        viewport.min + IVec2::new(60, 40),
+        viewport.max + IVec2::new(60, 40),
+    );
+    harness.mock_state.os_set_window_frame_silently(0, dragged);
+    harness
+        .world()
+        .write_message(crate::events::Event::WindowMoved {
+            window_id: 0,
+            incarnation,
+        });
+    harness.pump_frames(2);
+    assert_eq!(
+        harness
+            .world()
+            .get::<crate::ecs::DesiredWindowFrame>(item)
+            .expect("desired")
+            .0,
+        viewport,
+        "moving a tab item may not rewrite the Tabs viewport target"
+    );
+
+    harness.pump_frames(20);
+    assert_eq!(
+        harness.mock_state.actual_window_frame(0),
+        Some(viewport),
+        "the tab item returns to its column's Tabs viewport on its own"
+    );
+    assert_eq!(
+        harness.world().get::<Position>(item).expect("position").0,
+        viewport.min
+    );
+    assert_eq!(
+        harness
+            .world()
+            .get::<crate::ecs::DesiredWindowFrame>(item)
+            .expect("desired")
+            .0,
+        viewport
+    );
+    assert_eq!(
+        harness
+            .world()
+            .get::<PresentedWindowFrame>(item)
+            .expect("presented")
+            .0,
+        viewport
+    );
+    assert_eq!(
+        (1..3)
+            .map(|id| harness.mock_state.actual_window_frame(id))
+            .collect::<Vec<_>>(),
+        hidden_frames,
+        "the tab members behind the visible item are never moved"
     );
 }
 

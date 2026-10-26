@@ -2,6 +2,15 @@
 
 - Status: Accepted
 - Date: 2026-09-03
+- Status note (2026-10-26): the frame projections above are unchanged, but a
+  Tiled Window's pure external move no longer adopts an observation as its
+  `DesiredWindowFrame`. The gesture becomes the `PresentedWindowFrame` the return
+  starts from, `Position` and `DesiredWindowFrame` keep the layout target, and one
+  `WindowFrameReprojectionRequested` makes Render re-derive that unchanged target
+  so Diff animates the window back instead of leaving it where it was dragged.
+  External size changes keep using the existing width/height adoption. See
+  [WINDOW_POLICY](../WINDOW_POLICY.md) and the Transient Tiled Move entry in
+  [CONTEXT](../CONTEXT.md).
 
 ## Context
 

@@ -24,8 +24,9 @@ use super::reconcile::WindowUnavailable;
 use super::workspace::WindowSpaceReassignmentPending;
 use super::{
     Bounds, DesiredWindowFrame, Floating, MouseHeldMarker, NativeFullscreen, ObservedWindowFrame,
-    Position, PresentedWindowFrame, RepositionMarker, ResizeMarker, StripOffset, WindowFrameMotion,
-    WindowVisibility,
+    Position, PresentedWindowFrame, RepositionMarker, ResizeMarker, StripOffset,
+    WindowFrameCommitSuspended, WindowFrameMotion, WindowVisibility,
+    window_frame::WindowFrameReprojectionRequested,
 };
 use crate::events::Event;
 use crate::manager::Window;
@@ -335,7 +336,11 @@ pub(crate) fn observe_external_window_geometry(
         {
             continue;
         }
-        let start = IRect::from_corners(position.0, position.0 + bounds.0);
+        // The pre-gesture frame is the one the window was presenting, which is
+        // not always `Position` + `Bounds`: a Column Tabs item presents its
+        // column's Tabs viewport while those projections keep the item's own
+        // size, so reading them here would make a pure move look like a resize.
+        let start = presented.0;
         settling.record(
             entity,
             &window,
@@ -472,6 +477,7 @@ pub(crate) fn settle_external_window_geometry(
     fullscreen: Query<(), With<NativeFullscreen>>,
     participants: super::params::LayoutParticipants,
     mouse_held: Query<&MouseHeldMarker>,
+    mut sync: ResMut<super::reconcile::WindowStateSync>,
     mut commands: Commands,
 ) {
     let mouse_held = mouse_held.iter().map(|marker| marker.0).collect();
@@ -593,13 +599,31 @@ pub(crate) fn settle_external_window_geometry(
         }
         // Reality is a presentation starting point; the layout pass alone
         // derives Bounds/Desired from the newly accepted domain transaction.
-        if let Ok((_, mut position, _, mut desired, mut presented, _)) = windows.get_mut(entity) {
-            position.0 = pending.latest.min;
-            presented.0 = pending.latest;
-            if !resized {
-                // Pure movement retains the existing position-adoption policy;
-                // it does not edit any height share or invalidate the strip.
-                desired.0 = pending.latest;
+        if let Ok((_, mut position, _, desired, mut presented, _)) = windows.get_mut(entity) {
+            if resized {
+                position.0 = pending.latest.min;
+            }
+            if presented.0 != pending.latest {
+                presented.0 = pending.latest;
+            }
+            // A pure movement is a temporary displacement, not authored
+            // position intent: `Position` and `DesiredWindowFrame` keep the
+            // target the strip still owns, and only the presentation follows the
+            // gesture — so the return animation starts where the user let go
+            // instead of jumping. The suspended commit from the drag is resumed
+            // against that same target, and one reprojection request makes
+            // Render re-derive the unchanged target so Diff animates from the
+            // dragged frame back to it.
+            if !resized && desired.0 != pending.latest {
+                // The realization round that ended with the old physical frame
+                // (confirmed, or out of attempts) would refuse this new
+                // presentation, so the return starts a fresh one.
+                sync.restart_frame_round(entity);
+                if let Ok(mut entity_commands) = commands.get_entity(entity) {
+                    entity_commands.try_remove::<WindowFrameCommitSuspended>();
+                    entity_commands
+                        .try_insert((WindowFrameMotion, WindowFrameReprojectionRequested));
+                }
             }
         }
 
@@ -669,6 +693,158 @@ mod context_tests {
             WidthIntent::InheritConfig
         );
         assert!(!world.resource::<WindowGeometrySettling>().contains(entity));
+    }
+
+    /// A quiet pure-move gesture changes no intent: the drag becomes the
+    /// presentation the return starts from, `Position`/`DesiredWindowFrame` keep
+    /// the strip's target, and exactly the one-shot request that re-derives that
+    /// target and walks the presentation back is raised.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the regression asserts the whole settle decision, one render pass and the return trip"
+    )]
+    fn pure_move_settles_as_a_presentation_and_requests_one_reprojection() {
+        let mut harness = TestHarness::new().with_windows(1);
+        harness.pump_frames(15);
+        let entity = find_window_entity(0, harness.world());
+        let target = harness.world().get::<DesiredWindowFrame>(entity).unwrap().0;
+        let position = harness.world().get::<Position>(entity).unwrap().0;
+        assert_eq!(
+            position, target.min,
+            "fixture: the tiled window is on target"
+        );
+        let dragged = IRect::from_corners(
+            target.min + bevy::math::IVec2::new(40, 30),
+            target.max + bevy::math::IVec2::new(40, 30),
+        );
+        let incarnation = harness.world().get::<Window>(entity).unwrap().incarnation();
+        let (structure_revision, intent_revision) = {
+            let world = harness.world();
+            let mut strips = world.query::<&LayoutStrip>();
+            let strip = strips
+                .iter(world)
+                .find(|strip| strip.contains(entity))
+                .unwrap();
+            let index = strip.index_of(entity).unwrap();
+            (
+                strip.structure_revision(),
+                strip.column_state(index).unwrap().intent_revision,
+            )
+        };
+
+        harness.mock_state.os_set_window_frame_silently(0, dragged);
+        harness.world().write_message(Event::WindowMoved {
+            window_id: 0,
+            incarnation,
+        });
+        harness.pump_frames(1);
+        assert!(
+            harness
+                .world()
+                .resource::<WindowGeometrySettling>()
+                .contains(entity),
+            "the gesture is still in flight, so nothing may be adopted yet"
+        );
+        // A commit that was suspended against this same target while the drag
+        // was in flight must not outlive the gesture, or the presentation that
+        // carries the window back could never resume.
+        harness
+            .world()
+            .entity_mut(entity)
+            .insert(super::WindowFrameCommitSuspended::new(target));
+
+        harness
+            .world()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(200));
+        harness
+            .world()
+            .run_system_once(settle_external_window_geometry)
+            .unwrap();
+
+        let world = harness.world();
+        assert_eq!(
+            world.get::<Position>(entity).unwrap().0,
+            position,
+            "a pure move is not authored position intent"
+        );
+        assert_eq!(
+            world.get::<DesiredWindowFrame>(entity).unwrap().0,
+            target,
+            "the derived target survives a pure move unchanged"
+        );
+        assert_eq!(
+            world.get::<PresentedWindowFrame>(entity).unwrap().0,
+            dragged,
+            "the presentation keeps the drag so the return starts there"
+        );
+        assert_eq!(world.get::<ObservedWindowFrame>(entity).unwrap().0, dragged);
+        assert!(
+            world.get::<WindowFrameMotion>(entity).is_some(),
+            "the return needs the animation stage to carry the presentation back"
+        );
+        assert!(
+            world
+                .get::<super::super::window_frame::WindowFrameReprojectionRequested>(entity)
+                .is_some(),
+            "Render must re-derive the target once so Diff can return the window"
+        );
+        // One render pass is what turns the request into a Diff: the target is
+        // re-derived (unchanged), and because the presented frame is still the
+        // drag, the change is a motion from there rather than a snap.
+        harness
+            .world()
+            .run_system_once(crate::ecs::layout::position_layout_windows)
+            .unwrap();
+        let world = harness.world();
+        assert_eq!(
+            world.get::<DesiredWindowFrame>(entity).unwrap().0,
+            target,
+            "Render publishes the same target the strip still owns"
+        );
+        assert_eq!(
+            world.get::<PresentedWindowFrame>(entity).unwrap().0,
+            dragged,
+            "Diff keeps the drag as the animation origin instead of snapping"
+        );
+        assert!(world.get::<WindowFrameMotion>(entity).is_some());
+        assert!(
+            world
+                .get::<super::super::window_frame::WindowFrameReprojectionRequested>(entity)
+                .is_none(),
+            "the request is one-shot: one render consumes it"
+        );
+        assert!(
+            world
+                .get::<super::WindowFrameCommitSuspended>(entity)
+                .is_none(),
+            "the drag's suspended commit must resume against the same target"
+        );
+        let mut strips = world.query::<&LayoutStrip>();
+        let strip = strips
+            .iter(world)
+            .find(|strip| strip.contains(entity))
+            .unwrap();
+        let index = strip.index_of(entity).unwrap();
+        assert_eq!(
+            strip.structure_revision(),
+            structure_revision,
+            "a pure move invalidates no strip structure"
+        );
+        assert_eq!(
+            strip.column_state(index).unwrap().intent_revision,
+            intent_revision,
+            "a pure move edits no width or height intent"
+        );
+
+        harness.pump_frames(5);
+        assert_eq!(
+            harness.mock_state.actual_window_frame(0),
+            Some(target),
+            "the window ends up back on the target it never stopped owning"
+        );
+        assert_eq!(harness.world().get::<Position>(entity).unwrap().0, position);
     }
 
     #[test]
