@@ -224,6 +224,167 @@ fn blocked_column_without_observed_geometry_stops_later_columns_until_an_anchor_
 #[test]
 #[allow(
     clippy::too_many_lines,
+    reason = "the regression follows the hold from the real harness schedule through anchor recovery"
+)]
+fn upstream_missing_anchor_holds_dependent_members_until_reprojection() {
+    use crate::ecs::layout::{LayoutStrip, WidthConstraint};
+    use crate::ecs::window_frame::{
+        WindowFrameProjectionHold, WindowFrameProjectionRevision, WindowFrameReprojectionRequested,
+    };
+    use crate::ecs::{
+        DesiredWindowFrame, ObservedWindowFrame, PresentedWindowFrame, WindowFrameCommitSuspended,
+    };
+    use bevy::ecs::schedule::{IntoScheduleConfigs, Schedule};
+
+    let mut harness = TestHarness::new().with_windows(2);
+    harness.pump_frames(30);
+    let blocked = find_window_entity(0, harness.world());
+    let valid = find_window_entity(1, harness.world());
+    let old_desired = harness
+        .world()
+        .get::<DesiredWindowFrame>(valid)
+        .expect("valid member has a settled target")
+        .0;
+    let old_revision = harness
+        .world()
+        .get::<WindowFrameProjectionRevision>(valid)
+        .map_or(0, |revision| revision.0);
+    let observed = IRect::new(0, 20, 600, 768);
+    let strip_x = {
+        let world = harness.world();
+        let mut strips = world.query::<(&LayoutStrip, &Position)>();
+        strips
+            .iter(world)
+            .find(|(strip, _)| strip.contains(valid))
+            .map(|(_, position)| position.0.x)
+            .expect("active strip position")
+    };
+
+    {
+        let world = harness.world();
+        let mut strips = world.query::<&mut LayoutStrip>();
+        let mut strip = strips
+            .iter_mut(world)
+            .find(|strip| strip.contains(blocked))
+            .expect("active strip");
+        let blocked_column = strip.column_id(blocked).unwrap();
+        strip
+            .set_column_constraints(blocked_column, vec![WidthConstraint::Unsupported])
+            .unwrap();
+    }
+    harness
+        .world()
+        .entity_mut(blocked)
+        .remove::<ObservedWindowFrame>();
+    harness
+        .mock_state
+        .os_set_window_frame_silently(1, old_desired);
+    harness.world().entity_mut(valid).insert((
+        ObservedWindowFrame(old_desired),
+        PresentedWindowFrame(old_desired),
+        WindowFrameCommitSuspended::new(old_desired),
+        WindowFrameReprojectionRequested,
+    ));
+
+    harness
+        .world()
+        .write_message(crate::events::Event::ReconcileWindows {
+            scope: crate::events::ReconcileScope::All,
+        });
+    let mut schedule = Schedule::default();
+    schedule.add_systems(
+        (
+            crate::ecs::layout::position_layout_windows,
+            crate::ecs::reconcile::reconcile_windows,
+            crate::ecs::present::present_window_frames,
+            crate::ecs::systems::commit_window_frame,
+        )
+            .chain(),
+    );
+    // Drive the real TestHarness systems. The missing upstream anchor prevents
+    // Render from publishing the dependent column, so the historical desired
+    // frame must remain held instead of being confirmed by reconcile/commit.
+    schedule.run(harness.world());
+    assert_eq!(
+        harness
+            .world()
+            .get::<DesiredWindowFrame>(valid)
+            .expect("historical desired frame remains")
+            .0,
+        old_desired
+    );
+    assert_eq!(
+        harness
+            .world()
+            .get::<WindowFrameProjectionRevision>(valid)
+            .map_or(0, |revision| revision.0),
+        old_revision,
+        "a withheld render must not advance the dependent member's revision"
+    );
+    assert!(
+        harness
+            .world()
+            .get::<WindowFrameProjectionHold>(valid)
+            .is_some(),
+        "the downstream member must retain the old revision while its anchor is missing"
+    );
+    assert!(
+        harness
+            .world()
+            .get::<WindowFrameCommitSuspended>(valid)
+            .is_some(),
+        "observing the old desired frame must not confirm it before reprojection"
+    );
+    assert_eq!(harness.mock_state.actual_window_frame(1), Some(old_desired));
+
+    let valid_before_recovery = old_desired;
+    harness.mock_state.os_set_window_frame_silently(0, observed);
+    harness
+        .world()
+        .entity_mut(blocked)
+        .insert(ObservedWindowFrame(observed));
+    harness.pump_frames(70);
+
+    let reprojected = harness
+        .world()
+        .get::<DesiredWindowFrame>(valid)
+        .expect("valid member target after anchor recovery")
+        .0;
+    assert_ne!(
+        reprojected, valid_before_recovery,
+        "the observed upstream width must produce a new dependent target"
+    );
+    assert_eq!(
+        reprojected.min.x,
+        strip_x + observed.width(),
+        "the recovered target must use the trusted observed anchor"
+    );
+    assert!(
+        harness
+            .world()
+            .get::<WindowFrameProjectionRevision>(valid)
+            .is_some_and(|revision| revision.0 > old_revision),
+        "publishing the recovered target must advance the revision"
+    );
+    assert!(
+        harness
+            .world()
+            .get::<WindowFrameProjectionHold>(valid)
+            .is_none(),
+        "the hold must clear only after the new target is published"
+    );
+    assert!(
+        harness
+            .world()
+            .get::<WindowFrameCommitSuspended>(valid)
+            .is_none()
+    );
+    assert_eq!(harness.mock_state.actual_window_frame(1), Some(reprojected));
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
     reason = "the regression proves the old target cannot be confirmed across hold and reprojection"
 )]
 fn projection_recovery_reprojects_before_confirming_desired_frame() {

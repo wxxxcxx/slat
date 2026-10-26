@@ -32,15 +32,16 @@ use tracing::{Level, debug, instrument, trace, warn};
 use crate::config::Config;
 use crate::ecs::params::Windows;
 use crate::ecs::window_frame::{
-    WindowFrameProjectionRevision, WindowFrameReprojectionRequested, checked_frame_size,
-    checked_window_frame,
+    WindowFrameProjectionHold, WindowFrameProjectionRevision, WindowFrameReprojectionRequested,
+    checked_frame_size, checked_window_frame,
 };
 use crate::ecs::workspace::{PendingSpaceDestruction, WindowSpaceReassignmentPending};
 use crate::ecs::{
     ActiveDisplayMarker, ActiveWorkspaceMarker, Bounds, ColumnScrolling, DesiredWindowFrame,
-    DockPosition, EnsureVisibleMarker, Initializing, LayoutPosition, NativeWindowSizeRange,
-    ObservedWindowFrame, Position, PresentedWindowFrame, ReshuffleAroundMarker, Scrolling,
-    SpawnCommandsExt, StripOffset, TilingIneligibleFloat, WindowFrameMotion,
+    DockPosition, EnsureVisibleMarker, Floating, Initializing, LayoutPosition,
+    NativeWindowSizeRange, ObservedWindowFrame, Position, PresentedWindowFrame,
+    ReshuffleAroundMarker, Scrolling, SpawnCommandsExt, StripOffset, TilingIneligibleFloat,
+    WindowFrameMotion,
 };
 use crate::errors::{Error, Result};
 use crate::manager::{Display, Origin, Size, Window, WindowManager, WindowSizeRangeObservation};
@@ -169,6 +170,8 @@ type ProjectedWindows<'w, 's> = Query<
         Has<TilingIneligibleFloat>,
         Option<&'static super::tiled_visibility::ParkedTile>,
         Option<&'static WindowUnavailable>,
+        Has<Floating>,
+        Option<&'static WindowFrameProjectionHold>,
     ),
     (
         With<Window>,
@@ -1927,7 +1930,7 @@ impl LayoutStrip {
                 .and_then(checked_frame_size)
                 .is_some()
         };
-        let anchors = self.column_layout_anchors(get_window_frame, get_observed_frame);
+        let (anchors, _) = self.column_layout_anchors(get_window_frame, get_observed_frame);
         let mut projected = Vec::new();
         for anchor in anchors {
             // A column with unresolved width publishes no frame of its own. Its
@@ -1979,6 +1982,38 @@ impl LayoutStrip {
         projected.into_iter()
     }
 
+    /// Members whose column projection is withheld because an earlier column
+    /// has no trusted width anchor.
+    ///
+    /// This is deliberately narrower than "not in the rendered target": height
+    /// failures are column-local, while a missing anchor makes every following
+    /// column's x coordinate unknowable. The caller still filters the returned
+    /// members for floating/unavailable state before installing a frame hold.
+    pub(crate) fn projection_withheld_members<W, O>(
+        &self,
+        get_window_frame: &W,
+        get_observed_frame: &O,
+    ) -> EntityHashSet
+    where
+        W: Fn(Entity) -> Option<IRect>,
+        O: Fn(Entity) -> Option<IRect>,
+    {
+        let (_, withheld_from) = self.column_layout_anchors(get_window_frame, get_observed_frame);
+        let Some(withheld_from) = withheld_from else {
+            return EntityHashSet::default();
+        };
+        self.columns
+            .iter()
+            .skip(withheld_from)
+            .flat_map(Column::window_iter)
+            .filter(|entity| {
+                get_window_frame(*entity)
+                    .and_then(checked_frame_size)
+                    .is_some()
+            })
+            .collect()
+    }
+
     /// Each laid-out column as its slot origin and slot width, skipping the
     /// columns the projection excludes.
     ///
@@ -2010,6 +2045,7 @@ impl LayoutStrip {
         O: Fn(Entity) -> Option<IRect>,
     {
         self.column_layout_anchors(get_window_frame, get_observed_frame)
+            .0
             .into_iter()
             .map(|anchor| (anchor.column, anchor.left, anchor.width))
     }
@@ -2021,13 +2057,14 @@ impl LayoutStrip {
         &'a self,
         get_window_frame: &W,
         get_observed_frame: &O,
-    ) -> Vec<ColumnLayoutAnchor<'a>>
+    ) -> (Vec<ColumnLayoutAnchor<'a>>, Option<usize>)
     where
         W: Fn(Entity) -> Option<IRect>,
         O: Fn(Entity) -> Option<IRect>,
     {
         let mut positions = Vec::with_capacity(self.columns.len());
         let mut left = 0_i32;
+        let mut withheld_from = None;
         for (index, column) in self.columns.iter().enumerate() {
             let mut stable_width = None;
             let mut participating = false;
@@ -2055,12 +2092,13 @@ impl LayoutStrip {
                     // authored or presented geometry, and do not slide later
                     // columns back to a made-up edge. Every column after this
                     // one depends on its x extent, so end this projection.
+                    withheld_from = Some(index);
                     break;
                 };
                 (width, false)
             };
             let Some(right) = left.checked_add(width) else {
-                return Vec::new();
+                return (Vec::new(), Some(0));
             };
             positions.push(ColumnLayoutAnchor {
                 index,
@@ -2071,7 +2109,7 @@ impl LayoutStrip {
             });
             left = right;
         }
-        positions
+        (positions, withheld_from)
     }
 
     pub fn tabbed(&self, entity: Entity) -> bool {
@@ -3052,6 +3090,8 @@ fn render_snapshot(
             tiling_ineligible,
             parked,
             unavailable,
+            _,
+            _,
         )) = windows.get_mut(entity)
         else {
             continue;
@@ -3105,7 +3145,7 @@ fn presented_frames(
 ) -> render::DesktopLayout {
     let mut current = render::DesktopLayout::new();
     for &entity in members {
-        let Ok((_, position, bounds, _, _, presented, _, _, _, _, unavailable)) =
+        let Ok((_, position, bounds, _, _, presented, _, _, _, _, unavailable, _, _)) =
             windows.get_mut(entity)
         else {
             continue;
@@ -3142,7 +3182,7 @@ fn apply_frame_changes(
         .map(|change| (change.entity, change))
         .collect::<EntityHashMap<&diff::FrameChange>>();
     for (entity, to) in target.entries() {
-        let Ok((_, mut position, _, _, desired, presented, _, revision, _, _, _)) =
+        let Ok((_, mut position, _, _, desired, presented, _, revision, _, _, _, _, _)) =
             windows.get_mut(entity)
         else {
             continue;
@@ -3200,6 +3240,41 @@ fn apply_frame_changes(
                 if let Ok(mut entity_commands) = commands.get_entity(entity) {
                     entity_commands.try_insert(WindowFrameMotion);
                 }
+            }
+        }
+    }
+}
+
+/// Holds historical intent for members that a missing upstream anchor prevented
+/// Render from publishing.
+///
+/// A new hold records the revision already attached to the member. Existing
+/// holds are left untouched: replacing one with the current render attempt would
+/// make the historical desired frame look recoverable without a newly published
+/// target.
+fn hold_withheld_projection_members(
+    windows: &mut ProjectedWindows<'_, '_>,
+    snapshot: &EntityHashMap<render::RenderWindow>,
+    target: &render::DesktopLayout,
+    withheld: &EntityHashSet,
+    commands: &mut Commands,
+) {
+    for &entity in withheld {
+        if !snapshot.contains_key(&entity) || target.get(entity).is_some() {
+            continue;
+        }
+        let Ok((_, _, _, _, _, _, _, revision, _, _, unavailable, floating, projection_held)) =
+            windows.get_mut(entity)
+        else {
+            continue;
+        };
+        if floating || unavailable.is_some_and(WindowUnavailable::excludes_from_layout_projection) {
+            continue;
+        }
+        if projection_held.is_none() {
+            let revision = revision.map_or(0, |revision| revision.0);
+            if let Ok(mut entity_commands) = commands.get_entity(entity) {
+                entity_commands.try_insert(WindowFrameProjectionHold::new(revision));
             }
         }
     }
@@ -3279,6 +3354,14 @@ pub(crate) fn position_layout_windows(
         let center_narrow_items = *deck_mode == DeckRuntimeMode::Enabled;
         let mut windows = params.p1();
         let snapshot = render_snapshot(&mut windows, &members, center_narrow_items);
+        let withheld = strip.projection_withheld_members(
+            &|entity| snapshot.get(&entity).map(|window| window.frame),
+            &|entity| {
+                snapshot
+                    .get(&entity)
+                    .and_then(|window| window.observed_frame)
+            },
+        );
         let next_version = version.wrapping_add(1);
         *version = next_version;
         let target = render::render_desktop_layout(
@@ -3306,6 +3389,13 @@ pub(crate) fn position_layout_windows(
         let current = presented_frames(&mut windows, &members);
         let changes = diff::diff_desktop_layout(&current, &target);
         apply_frame_changes(&mut windows, &target, &changes, &mut commands, next_version);
+        hold_withheld_projection_members(
+            &mut windows,
+            &snapshot,
+            &target,
+            &withheld,
+            &mut commands,
+        );
     }
     for entity in repositioned_entities.difference(&rendered_entities) {
         commands
