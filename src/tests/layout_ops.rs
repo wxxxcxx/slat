@@ -377,8 +377,6 @@ fn predicted_items(set: &spool_shared_types::windowset::WindowSet) -> Vec<Vec<Ve
 }
 
 fn actual_items(harness: &mut TestHarness) -> Vec<Vec<Vec<WinID>>> {
-    use crate::ecs::layout::Column;
-
     let world = harness.world();
     world
         .query::<&LayoutStrip>()
@@ -392,13 +390,11 @@ fn actual_items(harness: &mut TestHarness) -> Vec<Vec<Vec<WinID>>> {
                     .map(|entity| world.get::<Window>(entity).unwrap().id())
                     .collect()
             };
-            match column {
-                Column::Stack(items) => items
-                    .iter()
-                    .map(|item| ids(item.window_iter().collect()))
-                    .collect(),
-                _ => vec![ids(column.window_iter().collect())],
-            }
+            column
+                .items()
+                .iter()
+                .map(|item| ids(item.window_iter().collect()))
+                .collect()
         })
         .collect()
 }

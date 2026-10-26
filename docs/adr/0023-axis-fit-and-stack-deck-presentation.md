@@ -1,9 +1,11 @@
 # 用统一轴适配派生 Stack 与 Deck presentation
 
 > **术语注记（2026-10-26）**：本文写于旧名时期，文中 `Deck` 现称 **Column Tabs**
-> （代码前缀 `Tabs`），文中 `Tabs`（原生标签组）现称 **Native Tabs**（`Column::NativeTabs` /
-> `StackItem::NativeTabs`）。正文保留原词以保留当时的决策与证据，术语映射见
-> [ADR 0026](0026-column-tabs-vs-native-tabs.md)。
+> （代码前缀 `Tabs`），文中 `Tabs`（原生标签组）现称 **Native Tabs**。正文保留原词以保留
+> 当时的决策与证据，术语映射见 [ADR 0026](0026-column-tabs-vs-native-tabs.md)；文中提到的
+> `Column::NativeTabs` / `StackItem::NativeTabs` 标识符已由
+> [ADR 0027](0027-logical-window-items.md) 移除——原生标签组现在是单个 `WindowItem`
+> 的 backing 细节。
 
 Status note: clickable edge input described below was removed by
 [ADR 0025](0025-visible-sliver-parking.md). Deck navigation is command-driven;

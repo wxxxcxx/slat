@@ -2571,7 +2571,7 @@ mod tests {
         let initial = BarLayout::resolve(&display, 1200.0);
         let mut motion = BarMotion::new(&initial, now);
         for (step, focused) in [Some(2), None, Some(1)].into_iter().enumerate() {
-            for window in &mut display.spaces[1].columns[0].windows {
+            for window in &mut display.spaces[1].columns[0].items {
                 window.focused = focused == Some(window.id);
             }
             let target = BarLayout::resolve(&display, 1200.0);
@@ -2610,7 +2610,7 @@ mod tests {
             ));
             assert_eq!(
                 display.spaces[1].columns[0]
-                    .windows
+                    .items
                     .iter()
                     .map(|window| window.id)
                     .collect::<Vec<_>>(),
@@ -3080,7 +3080,7 @@ mod tests {
     #[test]
     fn an_unresolved_icon_paints_but_dispatches_no_command() {
         let mut displays = vec![crate::bar::layout::tests::display()];
-        displays[0].spaces[1].columns[0].windows[0].native_operable = false;
+        displays[0].spaces[1].columns[0].items[0].native_operable = false;
         let mut bar = Bar::default();
         let mut surface = recording(&displays);
         bar.update(
@@ -3158,7 +3158,7 @@ mod tests {
         );
 
         let mut suspended = displays.clone();
-        suspended[0].spaces[1].columns[0].windows[0].native_operable = false;
+        suspended[0].spaces[1].columns[0].items[0].native_operable = false;
         bar.update(snapshot(suspended), expanded(), &mut surface);
         assert!(
             bar.displays.get(&1).unwrap().pressed.is_none(),
@@ -3185,7 +3185,7 @@ mod tests {
         bar.update(snapshot(displays.clone()), expanded(), &mut surface);
 
         let mut rebound = displays.clone();
-        rebound[0].spaces[1].columns[0].windows[0].id = 22;
+        rebound[0].spaces[1].columns[0].items[0].id = 22;
         bar.update(snapshot(rebound), expanded(), &mut surface);
         let frame = window_frame(&surface, 1);
         let render = presented(&surface, 1);

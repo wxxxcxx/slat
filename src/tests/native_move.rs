@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use super::*;
 use crate::commands::{Action, MoveFocus};
 use crate::config::{Config, MainOptions};
-use crate::ecs::layout::{Column, LayoutStrip, StackItem};
+use crate::ecs::layout::{Column, LayoutStrip, WindowItem};
 use crate::ecs::native_space::{self, NativeMoveOwner};
 use crate::ecs::workspace::WindowSpaceReassignmentPending;
 use crate::ecs::{PreviousTiledStrip, SpawnCommandsExt as _, WindowVisibility};
@@ -42,8 +42,8 @@ fn column_harness() -> (TestHarness, Entity, [Entity; 2]) {
             .iter_mut(world)
             .find(|(_, strip)| strip.id() == TEST_WORKSPACE_ID)
             .unwrap();
-        strip.append_column(Column::Stack(
-            members.into_iter().map(StackItem::Single).collect(),
+        strip.append_column(Column::of_items(
+            members.into_iter().map(WindowItem::single).collect(),
         ));
         entity
     };
@@ -135,7 +135,7 @@ fn relocate_entity(harness: &mut TestHarness, entity: Entity, space: WorkspaceId
     let world = harness.world();
     for (_, mut strip) in world.query::<(Entity, &mut LayoutStrip)>().iter_mut(world) {
         if strip.id() == space {
-            strip.append_column(Column::Single(entity));
+            strip.append_column(Column::single(entity));
         }
     }
 }
@@ -788,7 +788,7 @@ fn native_move_layout_admission_allows_unrelated_columns() {
             .world()
             .get_mut::<LayoutStrip>(source)
             .unwrap()
-            .append_column(Column::Single(entity));
+            .append_column(Column::single(entity));
     }
     submit(&mut harness, MoveFocus::Stay);
     dispatch_action(&mut harness, Action::FocusWindow { window_id: 3 });
@@ -824,12 +824,12 @@ fn native_move_layout_admission_checks_every_crossed_column() {
     let extra = add_source_windows(&mut harness, &[2, 3, 4]);
     {
         let mut strip = harness.world().get_mut::<LayoutStrip>(source).unwrap();
-        strip.append_column(Column::Single(extra[0]));
-        strip.append_column(Column::Stack(
-            members.into_iter().map(StackItem::Single).collect(),
+        strip.append_column(Column::single(extra[0]));
+        strip.append_column(Column::of_items(
+            members.into_iter().map(WindowItem::single).collect(),
         ));
         for &entity in &extra[1..] {
-            strip.append_column(Column::Single(entity));
+            strip.append_column(Column::single(entity));
         }
     }
     submit(&mut harness, MoveFocus::Stay);
@@ -1387,8 +1387,10 @@ fn native_move_visibility_recovery_during_confirmation_does_not_revive_follow() 
             .iter(world)
             .find(|strip| strip.id() == TARGET)
             .unwrap();
-        assert!(matches!(target.columns().next(), Some(Column::Stack(items))
-            if items == &vec![StackItem::Single(members[0]), StackItem::Single(members[1])]));
+        assert_eq!(
+            target.columns().next().unwrap().member_groups(),
+            vec![vec![members[0]], vec![members[1]]]
+        );
         assert!(world.get::<PreviousTiledStrip>(members[0]).is_none());
         assert_eq!(harness.mock_state.native_space_intents().len(), 1);
     }
@@ -1920,8 +1922,8 @@ fn native_move_same_space_requests_preserve_layout_without_moving_or_freezing() 
             let (mut harness, source, members) = column_harness();
             let third = add_source_windows(&mut harness, &[2])[0];
             let mut strip = LayoutStrip::new(TEST_WORKSPACE_ID);
-            strip.append_column(Column::Stack(
-                members.into_iter().map(StackItem::Single).collect(),
+            strip.append_column(Column::of_items(
+                members.into_iter().map(WindowItem::single).collect(),
             ));
             strip.append(third);
             let before = format!("{strip:?}");
@@ -2493,9 +2495,9 @@ fn native_move_column_filtering_keeps_surviving_native_tabs_grouped() {
     let (mut harness, source, members) = column_harness();
     let third = add_source_windows(&mut harness, &[2])[0];
     let mut strip = LayoutStrip::new(TEST_WORKSPACE_ID);
-    strip.append_column(Column::Stack(vec![
-        StackItem::NativeTabs(vec![members[0], third]),
-        StackItem::Single(members[1]),
+    strip.append_column(Column::of_items(vec![
+        WindowItem::group(&[members[0], third]).unwrap(),
+        WindowItem::single(members[1]),
     ]));
     harness.world().entity_mut(source).insert(strip);
     submit(&mut harness, MoveFocus::Stay);
@@ -2511,10 +2513,10 @@ fn native_move_column_filtering_keeps_surviving_native_tabs_grouped() {
         .find(|strip| strip.id() == TARGET)
         .unwrap();
     assert!(!target.contains(members[1]));
-    let Some(Column::NativeTabs(tabs)) = target.column_containing(members[0]) else {
+    let Some(column) = target.column_containing(members[0]) else {
         panic!("surviving native tabs must not be flattened")
     };
-    assert_eq!(tabs, vec![members[0], third]);
+    assert_eq!(column.member_groups(), vec![vec![members[0], third]]);
 }
 
 #[test]
@@ -2640,18 +2642,19 @@ fn native_move_column_keeps_associated_windows_outside_the_captured_column() {
         target.contains(third),
         "confirmed associated windows must not disappear from all strips"
     );
-    let Some(Column::Stack(items)) = target.column_containing(members[0]) else {
+    let Some(column) = target.column_containing(members[0]) else {
         panic!("original column must stay grouped")
     };
     assert_eq!(
-        items,
+        column.member_groups(),
         members
-            .into_iter()
-            .map(StackItem::Single)
+            .iter()
+            .map(|member| vec![*member])
             .collect::<Vec<_>>()
     );
-    assert!(
-        matches!(target.column_containing(third), Some(Column::Single(entity)) if entity == third)
+    assert_eq!(
+        target.column_containing(third).unwrap().member_groups(),
+        vec![vec![third]]
     );
     assert!(world.get::<NativeMoveOwner>(third).is_none());
     assert!(world.get::<WindowSpaceReassignmentPending>(third).is_none());
@@ -2677,14 +2680,14 @@ fn native_move_observed_destination_still_reconciles_a_retained_source_layout() 
         .iter(world)
         .find(|strip| strip.id() == TARGET)
         .unwrap();
-    let Some(Column::Stack(items)) = target.column_containing(members[0]) else {
+    let Some(column) = target.column_containing(members[0]) else {
         panic!("the retained source still needs projection into the observed target")
     };
     assert_eq!(
-        items,
+        column.member_groups(),
         members
-            .into_iter()
-            .map(StackItem::Single)
+            .iter()
+            .map(|member| vec![*member])
             .collect::<Vec<_>>()
     );
     for member in members {
@@ -2704,10 +2707,12 @@ fn native_move_column_preserves_associated_tab_shape_and_late_floating_mode() {
         let (mut harness, source, members) = column_harness();
         let extras = add_source_windows(&mut harness, &[2, 3]);
         let mut strip = LayoutStrip::new(TEST_WORKSPACE_ID);
-        strip.append_column(Column::Stack(
-            members.into_iter().map(StackItem::Single).collect(),
+        strip.append_column(Column::of_items(
+            members.into_iter().map(WindowItem::single).collect(),
         ));
-        strip.append_column(Column::NativeTabs(vec![extras[1], extras[0]]));
+        strip.append_column(Column::of_items(vec![
+            WindowItem::group(&[extras[1], extras[0]]).unwrap(),
+        ]));
         harness.world().entity_mut(source).insert(strip);
         harness.mock_state.set_associated_windows(0, vec![2, 3]);
         submit(&mut harness, MoveFocus::Stay);
@@ -2732,19 +2737,16 @@ fn native_move_column_preserves_associated_tab_shape_and_late_floating_mode() {
         if let Some(&first) = surviving.first() {
             let column = target.column_containing(first).unwrap();
             assert_eq!(column.window_iter().collect::<Vec<_>>(), surviving);
-            assert_eq!(
-                matches!(column, Column::NativeTabs(_)),
-                surviving.len() == 2
-            );
+            assert_eq!(column.items()[0].is_tab_group(), surviving.len() == 2);
         }
-        let Some(Column::Stack(items)) = target.column_containing(members[0]) else {
+        let Some(column) = target.column_containing(members[0]) else {
             panic!("primary stack preserved")
         };
         assert_eq!(
-            items,
+            column.member_groups(),
             members
-                .into_iter()
-                .map(StackItem::Single)
+                .iter()
+                .map(|member| vec![*member])
                 .collect::<Vec<_>>()
         );
         for (id, member) in [
@@ -3105,14 +3107,14 @@ fn native_move_waits_for_unique_membership_before_committing_a_column() {
         .iter(world)
         .find(|strip| strip.id() == TARGET)
         .unwrap();
-    let Some(Column::Stack(items)) = target.column_containing(members[0]) else {
+    let Some(column) = target.column_containing(members[0]) else {
         panic!("stack preserved");
     };
     assert_eq!(
-        items,
+        column.member_groups(),
         members
-            .into_iter()
-            .map(StackItem::Single)
+            .iter()
+            .map(|member| vec![*member])
             .collect::<Vec<_>>()
     );
     for entity in members {
@@ -3207,11 +3209,12 @@ fn partial_column_move_times_out_into_membership_recovery_without_os_rollback() 
 #[test]
 fn native_move_recovery_preserves_source_stack_after_timeout() {
     let (mut harness, source, members) = column_harness();
-    let Some(Column::Stack(before)) = harness
+    let Some(before) = harness
         .world()
         .get::<LayoutStrip>(source)
         .unwrap()
         .column_containing(members[0])
+        .map(|column| column.member_groups())
     else {
         panic!("source stack")
     };
@@ -3232,7 +3235,10 @@ fn native_move_recovery_preserves_source_stack_after_timeout() {
         assert!(harness.world().get::<NativeMoveOwner>(entity).is_none());
     }
     let strip = harness.world().get::<LayoutStrip>(source).unwrap();
-    let Some(Column::Stack(after)) = strip.column_containing(members[0]) else {
+    let Some(after) = strip
+        .column_containing(members[0])
+        .map(|column| column.member_groups())
+    else {
         panic!("the unchanged source column must remain a stack: {strip:?}");
     };
     assert_eq!(after, before);
@@ -3264,14 +3270,14 @@ fn native_move_recovery_preserves_column_at_an_unrequested_destination() {
         .iter(world)
         .find(|strip| strip.id() == ACTUAL)
         .unwrap();
-    let Some(Column::Stack(items)) = target.column_containing(members[0]) else {
+    let Some(column) = target.column_containing(members[0]) else {
         panic!("members sharing an actual destination must retain their column");
     };
     assert_eq!(
-        items,
+        column.member_groups(),
         members
-            .into_iter()
-            .map(StackItem::Single)
+            .iter()
+            .map(|member| vec![*member])
             .collect::<Vec<_>>()
     );
     for entity in members {

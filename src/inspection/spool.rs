@@ -113,10 +113,12 @@ fn frame(frame: IRect) -> Value {
     json!({"x":frame.min.x,"y":frame.min.y,"width":i64::from(frame.max.x)-i64::from(frame.min.x),"height":i64::from(frame.max.y)-i64::from(frame.min.y),"units":"points","coordinates":"global_y_down"})
 }
 fn column_kind(column: &Column) -> &'static str {
-    match column {
-        Column::Stack(_) => "stack",
-        Column::NativeTabs(_) => "native_tabs",
-        Column::Single(_) => "single",
+    // Derived from the item count, so a native tab group is never reported as a
+    // third column mode.
+    match column.kind() {
+        spool_shared_types::windowset::ColumnKind::Single => "single",
+        spool_shared_types::windowset::ColumnKind::Fullscreen => "fullscreen",
+        spool_shared_types::windowset::ColumnKind::Stack => "stack",
     }
 }
 

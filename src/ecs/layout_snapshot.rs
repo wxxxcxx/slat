@@ -28,7 +28,7 @@ impl LayoutSession {
                 .flat_map(|strip| {
                     strip
                         .columns()
-                        .flat_map(|column| column.window_iter())
+                        .flat_map(super::layout::Column::window_iter)
                         .filter_map(|entity| {
                             Some((
                                 windows.get_any(entity)?.id(),

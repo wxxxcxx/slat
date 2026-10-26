@@ -14,7 +14,7 @@ use bevy::prelude::*;
 
 use super::*;
 use crate::ecs::SpawnWindowTrigger;
-use crate::ecs::layout::{Column, LayoutStrip};
+use crate::ecs::layout::LayoutStrip;
 use crate::platform::WinID;
 
 /// A 16 ms ECS frame, so a pairing window measured on the ECS clock spans
@@ -69,10 +69,9 @@ fn layout_entity(harness: &mut TestHarness) -> Option<Entity> {
         .query::<&LayoutStrip>()
         .single(harness.world())
         .ok()?;
-    match strip.get(0) {
-        Ok(Column::Single(entity)) => Some(entity),
-        _ => None,
-    }
+    let column = strip.get(0).ok()?;
+    let item = column.items().first()?;
+    (item.members().len() == 1).then(|| item.members()[0])
 }
 
 /// One raw half, as the notification callback emits it.

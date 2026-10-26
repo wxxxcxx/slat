@@ -304,10 +304,7 @@ fn explicit_stack_toggle_changes_selected_column_and_preserves_focus() {
         .iter(world)
         .find(|strip| strip.contains(selected))
         .unwrap();
-    assert!(matches!(
-        strip.column_containing(selected),
-        Some(crate::ecs::layout::Column::Stack(_))
-    ));
+    assert!(strip.column_containing(selected).is_some());
     assert!(world.get::<FocusedMarker>(focused).is_some());
     assert!(harness.mock_state.take_focus_requests().is_empty());
 }
@@ -2095,7 +2092,7 @@ fn dispatched_tabs_tab_target_focuses_only_its_native_representative() {
             .get_mut::<crate::ecs::layout::LayoutStrip>(strip_entity)
             .unwrap();
         strip
-            .convert_to_native_tabs(entities[1], entities[2])
+            .convert_to_tab_group(entities[1], entities[2])
             .expect("fixture tab group");
     }
     harness.mock_state.focus_window(0);

@@ -252,29 +252,25 @@ pub(crate) fn get_window_in_direction(
             .ok()
             .and_then(|column| column.representative(focused)),
 
-        Direction::North => match strip.get(index).ok()? {
-            Column::Single(_) | Column::NativeTabs(_) => None,
-            Column::Stack(stack) => stack
-                .iter()
-                .enumerate()
-                .find(|(_, item)| item.contains(entity))
-                .and_then(|(index, _)| (index > 0).then(|| stack.get(index - 1)).flatten())
-                .and_then(|item| item.representative(focused)),
-        },
+        // Vertical movement is movement between a column's logical items; a
+        // one-item column simply has no neighbour in that direction.
+        Direction::North => {
+            let column = strip.get(index).ok()?;
+            let position = column.position_of(entity)?;
+            position
+                .checked_sub(1)
+                .and_then(|previous| column.items().get(previous))
+                .and_then(|item| item.representative(focused))
+        }
 
-        Direction::South => match strip.get(index).ok()? {
-            Column::Single(_) | Column::NativeTabs(_) => None,
-            Column::Stack(stack) => stack
-                .iter()
-                .enumerate()
-                .find(|(_, item)| item.contains(entity))
-                .and_then(|(index, _)| {
-                    (index < stack.len() - 1)
-                        .then(|| stack.get(index + 1))
-                        .flatten()
-                })
-                .and_then(|item| item.representative(focused)),
-        },
+        Direction::South => {
+            let column = strip.get(index).ok()?;
+            let position = column.position_of(entity)?;
+            column
+                .items()
+                .get(position + 1)
+                .and_then(|item| item.representative(focused))
+        }
     }
 }
 

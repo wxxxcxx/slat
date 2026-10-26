@@ -1083,7 +1083,7 @@ fn content_rect(rect: Rect, metrics: &BarMetrics) -> Rect {
 }
 
 fn column_icon_size(column: &BarColumn, metrics: &BarMetrics) -> f64 {
-    if column.windows.len() > 1 {
+    if column.items.len() > 1 {
         (metrics.icon_size - 4.0).max(10.0)
     } else {
         metrics.icon_size
@@ -1092,7 +1092,7 @@ fn column_icon_size(column: &BarColumn, metrics: &BarMetrics) -> f64 {
 
 fn column_icon_y(column: &BarColumn, index: usize, metrics: &BarMetrics) -> f64 {
     let spread = (metrics.icon_size - column_icon_size(column, metrics)).max(0.0);
-    count(index) * spread / count(column.windows.len().saturating_sub(1)).max(1.0)
+    count(index) * spread / count(column.items.len().saturating_sub(1)).max(1.0)
 }
 
 struct CollapsedIcon {
@@ -1124,7 +1124,7 @@ fn place_expanded(space: &BarSpace, rect: Rect, metrics: &BarMetrics, items: &mu
             continue;
         };
         let size = column_icon_size(column, metrics);
-        let windows = column.windows.iter().enumerate().rev();
+        let windows = column.items.iter().enumerate().rev();
         // Preserve logical top-to-bottom positions; only promote focus in paint order.
         for (index, window) in windows
             .clone()
@@ -1150,7 +1150,7 @@ fn place_expanded(space: &BarSpace, rect: Rect, metrics: &BarMetrics, items: &mu
                     app_name: window.app_name.clone(),
                     title: window.title.clone(),
                     collapsed: false,
-                    stacked: column.windows.len() > 1,
+                    stacked: column.items.len() > 1,
                     fullscreen: space.kind == SpaceKind::Fullscreen,
                 },
             });
@@ -1305,7 +1305,7 @@ pub(super) mod tests {
             .map(|id| BarColumn {
                 kind: ColumnKind::Single,
                 selected: 0,
-                windows: vec![window(id, id == 6)],
+                items: vec![window(id, id == 6)],
             })
             .collect();
         let space_id = space.id;
@@ -1367,12 +1367,12 @@ pub(super) mod tests {
                         BarColumn {
                             kind: ColumnKind::Stack,
                             selected: 0,
-                            windows: vec![window(1, true), window(2, false)],
+                            items: vec![window(1, true), window(2, false)],
                         },
                         BarColumn {
                             kind: ColumnKind::Single,
                             selected: 0,
-                            windows: vec![window(3, false)],
+                            items: vec![window(3, false)],
                         },
                     ],
                     floating: vec![window(4, false)],
@@ -1386,7 +1386,7 @@ pub(super) mod tests {
                     columns: vec![BarColumn {
                         kind: ColumnKind::Fullscreen,
                         selected: 0,
-                        windows: vec![window(5, false), window(6, false), window(7, false)],
+                        items: vec![window(5, false), window(6, false), window(7, false)],
                     }],
                     floating: Vec::new(),
                 },
@@ -2110,7 +2110,7 @@ pub(super) mod tests {
     fn stack_columns_never_increase_bar_height() {
         for members in [2, 3, 8, 20] {
             let mut display = display();
-            display.spaces[1].columns[0].windows =
+            display.spaces[1].columns[0].items =
                 (1..=members).map(|id| window(id, false)).collect();
             let layout = BarLayout::resolve(&display, 1200.0);
             assert!((layout.height - 34.0).abs() < f64::EPSILON);
@@ -2188,7 +2188,7 @@ pub(super) mod tests {
     fn stack_paints_lower_members_behind_and_focused_member_last() {
         for focused in [None, Some(1), Some(2), Some(3)] {
             let mut display = display();
-            display.spaces[1].columns[0].windows =
+            display.spaces[1].columns[0].items =
                 (1..=3).map(|id| window(id, focused == Some(id))).collect();
             let layout = BarLayout::resolve(&display, 1200.0);
             let ids = layout

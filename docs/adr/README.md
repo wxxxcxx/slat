@@ -32,4 +32,5 @@ wayfinding map.
 | [0023](0023-axis-fit-and-stack-deck-presentation.md) | Unified axis fit and Stack/Column Tabs presentation (then called Deck) | Accepted design; not implemented; partially narrowed/superseded by 0024; renamed by 0026 |
 | [0024](0024-tiling-eligibility-floating-and-deck-commands.md) | Whole-viewport tiling eligibility, sticky floating, and command-driven Column Tabs (then called Deck) | Accepted design; not implemented; edge-input portions superseded by 0025; renamed by 0026 |
 | [0025](0025-visible-sliver-parking.md) | Visible slivers are the only parking and edge-switching surface | Accepted |
-| [0026](0026-column-tabs-vs-native-tabs.md) | Column Tabs are not Native Tabs, and the name Deck is retired | Accepted |
+| [0026](0026-column-tabs-vs-native-tabs.md) | Column Tabs are not Native Tabs, and the name Deck is retired | Accepted; identifier names superseded by 0027 |
+| [0027](0027-logical-window-items.md) | Logical window items: Native Tabs are a backing detail, not a layout mode | Accepted |

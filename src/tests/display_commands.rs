@@ -3,7 +3,7 @@ use bevy::prelude::*;
 
 use super::*;
 use crate::commands::{Action, Direction, MoveFocus, Operation};
-use crate::ecs::layout::{Column, LayoutStrip, StackItem};
+use crate::ecs::layout::{Column, LayoutStrip, WindowItem};
 use crate::ecs::window_frame::DisplayTransferFrame;
 use crate::ecs::{RepositionMarker, ResizeMarker, Timeout};
 use crate::events::Event;
@@ -243,7 +243,7 @@ fn multi_display_mouse_ignores_invalid_window_targets() {
                     .world()
                     .get_mut::<LayoutStrip>(target)
                     .unwrap()
-                    .append_column(Column::Single(entity));
+                    .append_column(Column::single(entity));
             }
         }
         harness
@@ -618,7 +618,7 @@ fn cross_display_retired_tab_member_cancels_the_captured_transfer() {
         .world()
         .get_mut::<LayoutStrip>(source)
         .unwrap()
-        .convert_to_native_tabs(a, b)
+        .convert_to_tab_group(a, b)
         .unwrap();
     dispatch(&mut harness, Operation::ToNextDisplay(MoveFocus::Follow));
     harness.pump_frames(2);
@@ -704,9 +704,9 @@ fn cross_display_local_stack_move_does_not_also_transfer() {
         .world()
         .get_mut::<LayoutStrip>(source)
         .unwrap()
-        .append_column(Column::Stack(vec![
-            StackItem::Single(a),
-            StackItem::Single(b),
+        .append_column(Column::of_items(vec![
+            WindowItem::single(a),
+            WindowItem::single(b),
         ]));
     harness.mock_state.focus_window(1);
     harness.pump_frames(5);
@@ -893,7 +893,7 @@ fn cross_display_native_tabs_are_not_split_between_displays() {
         .world()
         .get_mut::<LayoutStrip>(source)
         .unwrap()
-        .convert_to_native_tabs(a, b)
+        .convert_to_tab_group(a, b)
         .unwrap();
     let group = harness
         .world()
@@ -1061,7 +1061,7 @@ fn cross_display_tab_transfer_waits_for_every_member_to_be_available() {
         .world()
         .get_mut::<LayoutStrip>(source)
         .unwrap()
-        .convert_to_native_tabs(a, b)
+        .convert_to_tab_group(a, b)
         .unwrap();
     harness.mock_state.os_withdraw_window(1);
     harness.world().write_message(Event::SpaceChanged);

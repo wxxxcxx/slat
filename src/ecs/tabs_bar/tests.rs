@@ -4,7 +4,7 @@ use bevy::ecs::world::World;
 
 use super::layout::BarRect;
 use super::*;
-use crate::ecs::layout::{Column, LayoutStrip, StackItem, StackItemState};
+use crate::ecs::layout::{Column, LayoutStrip, StackItemState, WindowItem};
 use crate::events::{Event, EventSender};
 
 /// A surface that records what it was given and replays prepared input.
@@ -207,9 +207,9 @@ fn a_bar_icon_keeps_stack_order_and_one_icon_per_native_tab_group() {
         StackItemState::new(vec![fourth]),
     ];
     let stack_items = vec![
-        StackItem::NativeTabs(vec![first, second]),
-        StackItem::Single(third),
-        StackItem::Single(fourth),
+        WindowItem::group(&[first, second]).unwrap(),
+        WindowItem::single(third),
+        WindowItem::single(fourth),
     ];
     let sources = icon_sources(&items, &stack_items, None, Some(items[1].id));
     assert_eq!(sources.len(), 3, "one icon per stack item, not per tab");
@@ -233,10 +233,35 @@ fn a_native_tab_group_shows_the_focused_member_as_its_one_icon() {
     let first = world.spawn_empty().id();
     let second = world.spawn_empty().id();
     let items = vec![StackItemState::new(vec![first, second])];
-    let stack_items = vec![StackItem::NativeTabs(vec![first, second])];
+    let stack_items = vec![WindowItem::group(&[first, second]).unwrap()];
     let sources = icon_sources(&items, &stack_items, Some(second), None);
     assert_eq!(sources.len(), 1);
     assert_eq!(sources[0].window, second);
+}
+
+#[test]
+fn every_logical_item_contributes_exactly_one_icon() {
+    let mut world = World::new();
+    let first = world.spawn_empty().id();
+    let second = world.spawn_empty().id();
+    let third = world.spawn_empty().id();
+    let items = vec![
+        StackItemState::new(vec![first, second]),
+        StackItemState::new(vec![third]),
+    ];
+    let logical = vec![
+        WindowItem::group(&[first, second]).unwrap(),
+        WindowItem::single(third),
+    ];
+
+    let sources = icon_sources(&items, &logical, None, None);
+    assert_eq!(
+        sources.len(),
+        2,
+        "one icon per logical item, not one per native tab"
+    );
+    assert_eq!(sources[0].window, first);
+    assert_eq!(sources[1].window, third);
 }
 
 #[test]
@@ -247,10 +272,10 @@ fn the_active_item_follows_remembered_selection_then_focus_then_first() {
     let third = world.spawn_empty().id();
     let strip_entity = world.spawn_empty().id();
     let mut strip = LayoutStrip::default();
-    strip.append_column(Column::Stack(vec![
-        StackItem::Single(first),
-        StackItem::Single(second),
-        StackItem::Single(third),
+    strip.append_column(Column::of_items(vec![
+        WindowItem::single(first),
+        WindowItem::single(second),
+        WindowItem::single(third),
     ]));
     let id = strip
         .column_id(first)

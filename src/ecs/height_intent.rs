@@ -9,7 +9,7 @@ use crate::errors::{Error, Result};
 pub struct StackItemId(pub u64);
 
 impl StackItemId {
-    fn allocate() -> Self {
+    pub(crate) fn allocate() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self(
             NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
@@ -44,9 +44,14 @@ pub struct StackItemState {
 }
 
 impl StackItemState {
+    #[cfg(test)]
     pub(crate) fn new(members: Vec<Entity>) -> Self {
+        Self::with_id(StackItemId::allocate(), members)
+    }
+
+    pub(crate) fn with_id(id: StackItemId, members: Vec<Entity>) -> Self {
         Self {
-            id: StackItemId::allocate(),
+            id,
             weight: 1.0,
             intent_revision: 0,
             members,
@@ -459,8 +464,12 @@ fn round_to_bounded_total(
 }
 
 impl super::LayoutStrip {
-    /// Re-associate metadata by cohort membership after a structural mutation.
-    /// A surviving independent item retains identity even when its first tab changes.
+    /// Re-associate height metadata after a structural mutation.
+    ///
+    /// A logical item's identity is its own stable id, so a surviving item keeps
+    /// its height state even when its representative or membership changes. The
+    /// membership fallback only covers an item that was rebuilt from the same
+    /// backing windows (a native regroup), so its weight survives.
     pub(super) fn sync_height_items(&mut self) {
         let previous = self
             .column_states
@@ -468,47 +477,42 @@ impl super::LayoutStrip {
             .flat_map(|state| state.height_items.iter())
             .cloned()
             .collect::<Vec<_>>();
-        let cohorts = self
+        let mut used = std::collections::HashSet::new();
+        let items = self
             .columns
             .iter()
-            .map(|column| match column {
-                super::Column::Stack(items) => items
+            .map(|column| {
+                column
+                    .items()
                     .iter()
-                    .map(|item| item.window_iter().collect())
-                    .collect::<Vec<Vec<Entity>>>(),
-                other => vec![other.window_iter().collect()],
+                    .map(|item| {
+                        let mut state = if let Some(previous) =
+                            previous.iter().find(|previous| previous.id == item.id())
+                        {
+                            previous.clone()
+                        } else if let Some(previous) = previous.iter().find(|previous| {
+                            item.members()
+                                .iter()
+                                .any(|member| previous.members.contains(member))
+                        }) {
+                            let mut state = previous.clone();
+                            state.id = item.id();
+                            state
+                        } else {
+                            StackItemState::with_id(item.id(), item.members().to_vec())
+                        };
+                        if !used.insert(state.id) {
+                            state = state.split();
+                            used.insert(state.id);
+                        }
+                        state.members = item.members().to_vec();
+                        state
+                    })
+                    .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
-        let split_ids = previous
-            .iter()
-            .filter(|old| {
-                cohorts
-                    .iter()
-                    .flatten()
-                    .filter(|members| members.iter().any(|member| old.members.contains(member)))
-                    .count()
-                    > 1
-            })
-            .map(|old| old.id)
-            .collect::<std::collections::HashSet<_>>();
-        let mut used = std::collections::HashSet::new();
-        for (cohorts, state) in cohorts.into_iter().zip(&mut self.column_states) {
-            state.height_items = cohorts
-                .into_iter()
-                .map(|members| {
-                    let mut item = previous
-                        .iter()
-                        .find(|old| members.iter().any(|member| old.members.contains(member)))
-                        .cloned()
-                        .unwrap_or_else(|| StackItemState::new(members.clone()));
-                    if split_ids.contains(&item.id) || !used.insert(item.id) {
-                        item = item.split();
-                        used.insert(item.id);
-                    }
-                    item.members = members;
-                    item
-                })
-                .collect();
+        for (items, state) in items.into_iter().zip(&mut self.column_states) {
+            state.height_items = items;
         }
     }
 
@@ -518,13 +522,6 @@ impl super::LayoutStrip {
             .height_items
             .iter()
             .find(|item| item.members.contains(&entity))
-    }
-
-    /// The current cohort (stack item) containing `entity`, including dormant
-    /// native tabs. This is the one membership read used by item-wide geometry.
-    pub(crate) fn item_members(&self, entity: Entity) -> Option<&[Entity]> {
-        self.height_state(entity)
-            .map(|item| item.members.as_slice())
     }
 
     pub fn column_height_items(&self, index: usize) -> Option<&[StackItemState]> {
@@ -1134,7 +1131,7 @@ impl super::LayoutStrip {
 )]
 mod tests {
     use super::*;
-    use crate::ecs::layout::{Column, LayoutStrip, StackItem, WidthIntent};
+    use crate::ecs::layout::{Column, LayoutStrip, WidthIntent, WindowItem};
     use bevy::ecs::world::World;
     use bevy::math::IRect;
 
@@ -1883,14 +1880,10 @@ mod tests {
         assert_eq!(strip.height_state(entities[1]).unwrap(), &item);
         strip.stack(entities[1]).unwrap();
         assert_eq!(strip.height_state(entities[1]).unwrap(), &item);
-        strip.edit_column(0, |column| {
-            if let Column::Stack(items) = column {
-                items.swap(0, 1);
-            }
-        });
+        strip.edit_column(0, |column| column.swap_items(0, 1));
         assert_eq!(strip.height_state(entities[1]).unwrap(), &item);
         let follower = Entity::from_bits(123);
-        strip.convert_to_native_tabs(entities[1], follower).unwrap();
+        strip.convert_to_tab_group(entities[1], follower).unwrap();
         let tab_id = strip.height_state(entities[1]).unwrap().id;
         assert_eq!(strip.height_state(follower).unwrap().id, tab_id);
         assert_eq!(tab_id, item.id);
@@ -1902,7 +1895,9 @@ mod tests {
     #[test]
     fn partial_native_cohort_split_gets_independent_item_identities_with_raw_weight() {
         let (mut strip, entities) = stacked(2);
-        strip.edit_column(0, |column| *column = Column::NativeTabs(entities.clone()));
+        strip.edit_column(0, |column| {
+            *column = Column::of_items(vec![WindowItem::group(&entities).unwrap()]);
+        });
         strip.set_height_weight(entities[0], 3.0).unwrap();
         let old = strip.height_state(entities[0]).unwrap().id;
         let extracted =
@@ -1921,12 +1916,8 @@ mod tests {
         let (mut strip, entities) = stacked(3);
         strip.set_height_weight(entities[0], 2.0).unwrap();
         let id = strip.height_state(entities[0]).unwrap().id;
-        strip.edit_column(0, |column| {
-            *column = Column::Stack(vec![
-                StackItem::NativeTabs(vec![entities[0], entities[1]]),
-                StackItem::Single(entities[2]),
-            ]);
-        });
+        strip.insert_tab_group_at(0, &[entities[0], entities[1]]);
+        strip.stack(entities[2]).unwrap();
         assert_eq!(strip.height_state(entities[1]).unwrap().id, id);
         let out = strip
             .relative_positions(1000, &|_| Some(IRect::new(0, 0, 500, 100)))

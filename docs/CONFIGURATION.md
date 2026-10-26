@@ -371,14 +371,16 @@ For complete documentation, event specifications, API reference, and examples, s
 
 ## 7. Column Tabs (`column_tabs`)
 
-A Column Tabs column (formerly called Deck) shows one stack item filling the
-column's window viewport at a time, with a Spool-owned bar of application icons
+A Column Tabs column (formerly called Deck) shows one logical window item filling
+the column's window viewport at a time, with a Spool-owned bar of application icons
 beside that viewport. The bar's height is taken **out of** the window viewport, so
 windows are never drawn underneath it. See
 [WINDOW_POLICY.md](WINDOW_POLICY.md#column-tabs-与-native-tabsadr-0026) for the
 geometry and click contract, and
 [ADR 0026](adr/0026-column-tabs-vs-native-tabs.md) for why Column Tabs and Native
-Tabs are two different things.
+Tabs are two different things, and
+[ADR 0027](adr/0027-logical-window-items.md) for why a native tab group is one
+logical window item rather than a column mode.
 
 ```lua
 spool.setup {
@@ -401,10 +403,13 @@ stays active. A successful reload with a different `bar_position` or
 `bar_height` recomputes the window frames and the bar rectangles together, so no
 clickable bar is left behind at the old position.
 
-Only Column Tabs columns get a bar: a `Single` column, or a stack whose content
-fits its viewport, has none. If an item's native minimum height is taller than the
-height left after the bar, that column keeps the safe full-height presentation and
-hides its bar instead of writing a frame macOS would refuse.
+Only Column Tabs columns get a bar: a column whose content fits its viewport has
+none, whether it holds one item or several. The bar draws one icon per logical
+window item, so a native tab group contributes one icon that follows its currently
+selected tab. If an item's native minimum height is taller than the height left
+after the bar, that column keeps the safe full-height presentation and hides its
+bar instead of writing a frame macOS would refuse; only the current
+representative's native limits are considered, never a dormant tab's.
 
 ## 8. Bar (`bar`)
 

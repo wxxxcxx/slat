@@ -4,12 +4,11 @@ use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::query::Has;
 use bevy::ecs::system::{Query, Res, SystemParam};
-use spool_shared_types::windowset::ColumnKind;
 
 use super::BarSnapshot;
 use super::model::{BarColumn, BarSpace, BarWindow, PresentationKey};
 use crate::ecs::focus::FocusCoordinator;
-use crate::ecs::layout::{Column, LayoutStrip};
+use crate::ecs::layout::LayoutStrip;
 use crate::ecs::reconcile::WindowUnavailable;
 use crate::ecs::state::QueryStateParams;
 use crate::ecs::{Floating, NativeFullscreen, WindowVisibility};
@@ -115,35 +114,37 @@ impl BarStateParams<'_, '_> {
         space.columns = strip
             .columns()
             .filter_map(|column| {
-                let windows = column
-                    .window_iter()
-                    .filter(|entity| {
-                        self.windows
-                            .get(*entity)
+                // One painted icon per logical item: its current representative,
+                // never every dormant native tab.
+                let items = column
+                    .items()
+                    .iter()
+                    .filter_map(|item| {
+                        let representative = item.representative(column_focus)?;
+                        if !self
+                            .windows
+                            .get(representative)
                             .is_ok_and(|(_, _, _, floating, _, _, _)| !floating)
-                    })
-                    .filter_map(|entity| {
-                        self.window_record(entity, space.visible, &known, selected)
+                        {
+                            return None;
+                        }
+                        self.window_record(representative, space.visible, &known, selected)
                     })
                     .collect::<Vec<_>>();
-                if windows.is_empty() {
+                if items.is_empty() {
                     return None;
                 }
                 let selected = column
                     .representative(column_focus)
                     .and_then(|entity| self.windows.get(entity).ok())
                     .and_then(|(window, ..)| {
-                        windows.iter().position(|record| record.id == window.id())
+                        items.iter().position(|record| record.id == window.id())
                     })
                     .unwrap_or(0);
                 Some(BarColumn {
-                    kind: match column {
-                        Column::Single(_) => ColumnKind::Single,
-                        Column::Stack(_) => ColumnKind::Stack,
-                        Column::NativeTabs(_) => ColumnKind::NativeTabs,
-                    },
+                    kind: column.kind(),
                     selected,
-                    windows,
+                    items,
                 })
             })
             .collect();
@@ -1237,17 +1238,18 @@ mod tests {
         let mut harness = divergence.harness;
         let state = harness.world().run_system_once(snapshot).unwrap();
         let space = original_space(&state);
-        let column = space
-            .columns
-            .iter()
-            .find(|column| column.windows.len() == 2)
-            .expect("the tab column is present");
+        let column = space.columns.first().expect("the tab column is present");
+        assert_eq!(
+            column.items.len(),
+            1,
+            "a native tab group paints exactly one icon"
+        );
         assert_eq!(
             column.anchor().map(|window| window.id),
             Some(1),
             "the anchor is the confirmed member B, not the memory A"
         );
-        assert_eq!(column.windows.get(column.selected).unwrap().id, 1);
+        assert_eq!(column.items.get(column.selected).unwrap().id, 1);
         assert_eq!(column.anchor_window_id(), Some(1));
     }
 
@@ -1286,31 +1288,30 @@ mod tests {
 
         let state = harness.world().run_system_once(snapshot).unwrap();
 
-        // M7: the icon highlight follows the requested-or-confirmed variable, so
-        // it moves to A even though the request is unconfirmed.
+        // One icon per logical item: the dormant requested tab has no icon of
+        // its own, so the request cannot repaint the item.
         assert!(
-            draws_focused(&state, 0),
-            "the icon highlight follows the pending request to A"
+            !draws_focused(&state, 0),
+            "a dormant native tab never paints its own icon"
         );
         assert!(
             !draws_focused(&state, 1),
-            "the confirmed member B is no longer the highlight"
+            "an unconfirmed request paints no selected icon"
         );
 
-        // ...while the selection index and its anchor still follow the confirmed
-        // member B. Collapsing the two readings (computing `selected` from the
-        // requested-or-confirmed variable) would make this answer A and fail.
+        // The item's icon stays on the confirmed member B; the pending request
+        // does not switch the native tab the item presents.
         let column = original_space(&state)
             .columns
-            .iter()
-            .find(|column| column.windows.len() == 2)
+            .first()
             .expect("the tab column is present");
+        assert_eq!(column.items.len(), 1);
         assert_eq!(
             column.anchor().map(|window| window.id),
             Some(1),
-            "the selection anchor is the confirmed member B, not the requested A"
+            "the item icon is the confirmed member B, not the requested A"
         );
-        assert_eq!(column.windows.get(column.selected).unwrap().id, 1);
+        assert_eq!(column.items.get(column.selected).unwrap().id, 1);
     }
 
     /// AC-8: the ECS authoritative band reaches the Bar's snapshot as pure data.

@@ -106,7 +106,7 @@ fn tile_visibility_parks_without_minimizing_and_restores_layout() {
 
 #[test]
 fn tile_visibility_preserves_stack_and_tab_structure() {
-    use crate::ecs::layout::{Column, StackItem};
+    use crate::ecs::layout::{Column, WindowItem};
     let mut harness = TestHarness::new().with_windows(4).with_focused_window(0);
     harness.pump_frames(30);
     let entities = (0..4)
@@ -118,11 +118,11 @@ fn tile_visibility_preserves_stack_and_tab_structure() {
         for &entity in &entities {
             strip.remove(entity);
         }
-        strip.append_column(Column::Stack(vec![
-            StackItem::NativeTabs(vec![entities[0], entities[1]]),
-            StackItem::Single(entities[2]),
+        strip.append_column(Column::of_items(vec![
+            WindowItem::group(&[entities[0], entities[1]]).unwrap(),
+            WindowItem::single(entities[2]),
         ]));
-        strip.append_column(Column::Single(entities[3]));
+        strip.append_column(Column::single(entities[3]));
     }
     harness.pump_frames(30);
     let before = format!("{:?}", strips.single(harness.world()).unwrap());

@@ -59,10 +59,15 @@ question is "is this surface mine", not "which surface is my identity".
 answer.
 _Avoid_: window id, surface generation
 
-**Legacy Tab Layout**:
-`Column::Tabs` and `StackItem::Tabs` remain supported for existing layout state.
-Their first eligible member represents the item; inactive members are not
-independently moved. New native window discovery does not create these groups.
+**Logical Window Item** (`WindowItem`):
+One entry in a column's ordered item list, and the only item type layout, render,
+focus, the bars, and scripts see ([ADR 0027](adr/0027-logical-window-items.md)).
+It carries a stable identity (`StackItemId`) and a private backing list of native
+windows. A single window backs one item; an App-owned native tab group also backs
+one item. Membership and the current representative are reads on this type, so
+upper layers cannot branch on "native tabs": a native group is not a column mode,
+presentation mode, or third item kind.
+_Avoid_: NativeTabs item, tab column, panel type
 
 **Window Visibility**:
 Whether a tracked window is visible, minimized, or hidden. Visibility is independent of whether the window is tiled or floating.
@@ -198,7 +203,7 @@ _Avoid_: Deck (the retired name), Card
 **Column Tabs Bar**:
 The Spool-owned chrome beside a Column Tabs column's window viewport: one
 non-activating panel per shown column, exactly as wide as the column, with one
-application icon per stack item. Its height comes out of the column's viewport,
+application icon per logical window item. Its height comes out of the column's viewport,
 so it never covers a window. It sits at the column's bottom by default and may be
 configured to the top. Clicking an icon selects that item and focuses and raises
 its representative window. Not to be confused with the Bar (the menu-bar pill),
@@ -207,10 +212,13 @@ _Avoid_: tab strip, deck bar
 
 **Native Tabs**:
 A macOS/App-owned tab group: several native windows the App itself presents as
-tabs, of which the App shows its own selected member. Spool keeps such a group as
-one stack item (`Column::NativeTabs`, `StackItem::NativeTabs`) and never presents
-it as several Column Tabs items; it contributes exactly one Column Tabs bar icon.
-_Avoid_: tabs (unqualified), boat tabs
+tabs, of which the App shows its own selected member. This is a **backing detail**
+of one logical window item, never a column kind, presentation mode, or third item
+type ([ADR 0027](adr/0027-logical-window-items.md)). Switching the selected tab
+only updates that item's current representative and its facts (icon, title,
+native caps); item identity, item count and order, column width intent, and Column
+Tabs selection do not change. Dormant tabs contribute no width/height constraint.
+_Avoid_: tabs (unqualified), boat tabs, native tabs column
 
 **Realization Failure**:
 A native write/readback outcome that ended without confirmed realization under
@@ -488,11 +496,11 @@ _Avoid_: Configuration script
 
 ## Stack Height Intent
 
-The positive relative share of vertical space desired by one stack item. A new item has share one. Shares belong to independent frame items, including a native-tab cohort as one item, and survive reordering or temporary absence. Equalizing gives each item the same share. Available space and layout limits determine effective heights without changing these original shares.
+The positive relative share of vertical space desired by one stack item. A new item has share one. Shares belong to independent frame items, including a native tab group as one item's backing, and survive reordering or temporary absence. Equalizing gives each item the same share. Available space and layout limits determine effective heights without changing these original shares.
 
 ## Stack Item Identity
 
-The continuing identity of one independently arranged frame item within a layout. Changing its position or selected native tab does not replace the item. A genuine split creates independent identities; a confirmed destruction ends the corresponding identity.
+The continuing identity (`StackItemId`) of one `WindowItem` within a layout. Changing its position or selected native tab does not replace the item, because the identity lives on the item rather than in its backing membership. A genuine split creates independent identities; a confirmed destruction ends the corresponding identity.
 
 ## Stack Projection Participant
 

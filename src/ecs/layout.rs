@@ -1,5 +1,6 @@
 #[path = "height_intent.rs"]
 mod height;
+#[cfg(test)]
 pub(crate) use height::HeightConstraint;
 #[cfg(test)]
 pub use height::HeightPolicy;
@@ -26,6 +27,7 @@ use bevy::ecs::system::{Commands, Local, ParamSet, Populated, Query, Res, Single
 use bevy::math::IRect;
 use bevy::time::{Time, Timer, TimerMode};
 use spool_shared_types::commands::Placement;
+use spool_shared_types::windowset::ColumnKind;
 use std::collections::VecDeque;
 use stdext::function_name;
 use tracing::{Level, debug, instrument, trace, warn};
@@ -411,7 +413,11 @@ fn sync_window_width_constraints(
             .filter_map(|(index, column)| {
                 Some((
                     strip.column_state(index)?.id,
-                    column.window_iter().collect::<Vec<_>>(),
+                    column
+                        .items()
+                        .iter()
+                        .filter_map(|item| item.representative(None))
+                        .collect::<Vec<_>>(),
                 ))
             })
             .collect::<Vec<_>>();
@@ -461,43 +467,28 @@ fn sync_stack_height_constraints(
     mut strips: Query<&mut LayoutStrip, Without<Window>>,
 ) {
     for mut strip in &mut strips {
-        let items = strip
-            .columns()
-            .enumerate()
-            .flat_map(|(index, _)| {
-                strip
-                    .column_height_items(index)
-                    .into_iter()
-                    .flatten()
-                    .map(|item| (item.id, item.members.clone()))
-            })
-            .collect::<Vec<_>>();
+        let mut items = Vec::new();
+        for (index, column) in strip.columns().enumerate() {
+            let Some(height_items) = strip.column_height_items(index) else {
+                continue;
+            };
+            for (item, height) in column.items().iter().zip(height_items) {
+                if let Some(representative) = item.representative(None) {
+                    items.push((height.id, representative));
+                }
+            }
+        }
         let mut changed = false;
-        for (item_id, members) in items {
-            let mut combined: Option<HeightConstraint> = None;
-            for entity in members {
-                let Ok((window, range)) = windows.get(entity) else {
-                    continue;
-                };
-                let Some(NativeWindowSizeRange::Known(range)) = range else {
+        for (item_id, entity) in items {
+            let combined = windows.get(entity).ok().and_then(|(window, range)| {
+                let NativeWindowSizeRange::Known(range) = range.as_ref()? else {
                     // Unknown evidence contributes no trusted height interval.
                     // Any real projection error remains scoped to this column at
                     // the render and commit gates.
-                    continue;
+                    return None;
                 };
-                let Some(constraint) =
-                    native_height_constraint(range.min.y, range.max.y, window.padding().vertical)
-                else {
-                    continue;
-                };
-                combined = Some(match combined {
-                    Some(current) => HeightConstraint {
-                        min: current.min.max(constraint.min),
-                        max: current.max.min(constraint.max),
-                    },
-                    None => constraint,
-                });
-            }
+                native_height_constraint(range.min.y, range.max.y, window.padding().vertical)
+            });
             match strip
                 .bypass_change_detection()
                 .set_native_height_constraint(item_id, combined)
@@ -716,209 +707,253 @@ fn translate_origin(origin: Origin, from: IRect, to: IRect) -> Option<Origin> {
     ))
 }
 
-/// Represents an item within a stack, which can be a single window or one
-/// native tab group owned by the App.
-#[derive(Clone, Debug, PartialEq)]
-pub enum StackItem {
-    /// A single window within the stack.
-    Single(Entity),
-    /// A native tab group inside the stack: one macOS/App tab group, of which
-    /// only the selected member is presented.
-    NativeTabs(Vec<Entity>),
-}
-
-/// The one resolver for "which member of a native tab group represents it".
+/// One logical window item: one entry in a column's ordered item list.
 ///
-/// The confirmed focus wins when it is one of the group's members; otherwise
-/// the remembered selection (`members[0]`) stands. An empty group has no
-/// representative. This is the only place a `members.first()` selection read lives.
-pub(crate) fn native_tabs_representative(
-    tabs: &[Entity],
-    focused: Option<Entity>,
-) -> Option<Entity> {
-    focused
-        .filter(|entity| tabs.contains(entity))
-        .or_else(|| tabs.first().copied())
-}
-
-impl StackItem {
-    /// Returns the window that represents this item: the focused member when it
-    /// belongs to this item's native tab group, otherwise the remembered first
-    /// member.
-    pub fn representative(&self, focused: Option<Entity>) -> Option<Entity> {
-        match self {
-            StackItem::Single(id) => Some(*id),
-            StackItem::NativeTabs(tabs) => native_tabs_representative(tabs, focused),
-        }
-    }
-
-    /// Returns true if the item contains the specified entity.
-    pub fn contains(&self, entity: Entity) -> bool {
-        match self {
-            StackItem::Single(id) => *id == entity,
-            StackItem::NativeTabs(tabs) => tabs.contains(&entity),
-        }
-    }
-
-    /// Returns an iterator over all window entities in this stack item.
-    pub fn window_iter(&self) -> StackItemIter<'_> {
-        match self {
-            StackItem::Single(entity) => StackItemIter::Single(std::iter::once(*entity)),
-            StackItem::NativeTabs(tabs) => StackItemIter::NativeTabs(tabs.iter().copied()),
-        }
-    }
-}
-
-pub enum StackItemIter<'a> {
-    Single(std::iter::Once<Entity>),
-    NativeTabs(std::iter::Copied<std::slice::Iter<'a, Entity>>),
-}
-
-impl Iterator for StackItemIter<'_> {
-    type Item = Entity;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        match self {
-            StackItemIter::Single(iter) => iter.next(),
-            StackItemIter::NativeTabs(iter) => iter.next(),
-        }
-    }
-}
-
-impl DoubleEndedIterator for StackItemIter<'_> {
-    fn next_back(&mut self) -> Option<Self::Item> {
-        match self {
-            StackItemIter::Single(iter) => iter.next_back(),
-            StackItemIter::NativeTabs(iter) => iter.next_back(),
-        }
-    }
-}
-
-/// Represents a single panel within a `LayoutStrip`, which can hold a single
-/// window, a stack of items, or one native tab group.
+/// An item's identity (`id`) is stable across focus changes, native tab
+/// switches, and structural edits. What backs the item — one native window, or
+/// an App-owned native tab group — is private here. Layout, render, focus, the
+/// bars, and scripts see one item with one current representative regardless.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Column {
-    /// A panel containing a single window, identified by its `Entity`.
-    Single(Entity),
-    /// A panel containing a stack of items (windows or native tab groups),
-    /// ordered from top to bottom.
-    Stack(Vec<StackItem>),
-    /// A panel holding one native tab group owned by the App.
-    NativeTabs(Vec<Entity>),
+pub struct WindowItem {
+    id: StackItemId,
+    /// The backing windows, in their native order. `members[0]` is the
+    /// remembered member; [`Self::representative`] resolves the current one.
+    members: Vec<Entity>,
+}
+
+impl WindowItem {
+    /// One item backed by exactly one native window.
+    pub fn single(entity: Entity) -> Self {
+        Self {
+            id: StackItemId::allocate(),
+            members: vec![entity],
+        }
+    }
+
+    /// One item backed by `members` in their native order, first occurrence
+    /// winning. `None` when there is no member.
+    pub fn group(members: &[Entity]) -> Option<Self> {
+        let members = dedup_entities(members);
+        (!members.is_empty()).then(|| Self {
+            id: StackItemId::allocate(),
+            members,
+        })
+    }
+
+    /// The stable identity of this item, independent of which backing window
+    /// currently represents it.
+    pub fn id(&self) -> StackItemId {
+        self.id
+    }
+
+    /// The backing windows, selected member first. A membership read for
+    /// platform tracking, never a per-mode branch for upper layers.
+    pub fn members(&self) -> &[Entity] {
+        &self.members
+    }
+
+    /// The window this item currently presents: the focused member when it
+    /// belongs to this item, otherwise the remembered first member.
+    pub fn representative(&self, focused: Option<Entity>) -> Option<Entity> {
+        representative_member(&self.members, focused)
+    }
+
+    /// Whether `entity` backs this item, selected or dormant.
+    pub fn contains(&self, entity: Entity) -> bool {
+        self.members.contains(&entity)
+    }
+
+    /// Every backing window, in native order.
+    pub fn window_iter(&self) -> impl DoubleEndedIterator<Item = Entity> + '_ {
+        self.members.iter().copied()
+    }
+
+    /// Whether more than one native window backs this item, which only the
+    /// platform's tab-group tracking cares about.
+    pub(crate) fn is_tab_group(&self) -> bool {
+        self.members.len() > 1
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.members.is_empty()
+    }
+
+    /// Records the current selection: `entity` becomes the remembered first
+    /// member. Only affects this item's backing order.
+    pub(crate) fn move_to_front(&mut self, entity: Entity) {
+        if let Some(position) = self.members.iter().position(|member| *member == entity) {
+            self.members.swap(0, position);
+        }
+    }
+
+    /// Takes over an existing item's identity when the platform regroups the
+    /// same backing windows into a new item.
+    pub(crate) fn adopt_identity(&mut self, id: StackItemId) {
+        self.id = id;
+    }
+
+    /// Gives the item a fresh identity after it was divided into two items.
+    pub(crate) fn fresh_identity(&mut self) {
+        self.id = StackItemId::allocate();
+    }
+
+    /// Replaces the backing membership while keeping the item's identity.
+    /// Used by the platform-backed regroup path; an empty list is ignored.
+    #[cfg(test)]
+    pub(crate) fn rebind(&mut self, members: &[Entity]) {
+        let members = dedup_entities(members);
+        if !members.is_empty() {
+            self.members = members;
+        }
+    }
+
+    /// Drops one backing window, keeping the item's identity. Returns whether
+    /// the item still has a member.
+    pub(crate) fn without_member(&mut self, entity: Entity) -> bool {
+        self.members.retain(|member| *member != entity);
+        !self.members.is_empty()
+    }
+}
+
+/// The one resolver for "which backing member represents an item".
+///
+/// The confirmed focus wins when it is one of the item's members; otherwise the
+/// remembered selection (`members[0]`) stands. An empty item has no
+/// representative. This is the only place a `members.first()` selection read lives.
+pub(crate) fn representative_member(members: &[Entity], focused: Option<Entity>) -> Option<Entity> {
+    focused
+        .filter(|entity| members.contains(entity))
+        .or_else(|| members.first().copied())
+}
+
+/// One panel of a `LayoutStrip`: an ordered list of logical window items, top
+/// to bottom.
+///
+/// A single window is a one-item column, and an App-owned native tab group is
+/// one item too, so there is no separate single-window or native-tab column
+/// mode. Presentation (Stack versus Column Tabs) follows from the content, not
+/// from the type.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Column {
+    items: Vec<WindowItem>,
 }
 
 impl Column {
-    #[cfg(feature = "lua")]
-    fn item_containing(&self, entity: Entity) -> Option<StackItem> {
-        match self {
-            Self::Single(id) => (*id == entity).then_some(StackItem::Single(*id)),
-            Self::NativeTabs(tabs) => tabs
-                .contains(&entity)
-                .then(|| StackItem::NativeTabs(tabs.clone())),
-            Self::Stack(items) => items.iter().find(|item| item.contains(entity)).cloned(),
+    /// A column holding one single-window item.
+    pub fn single(entity: Entity) -> Self {
+        Self {
+            items: vec![WindowItem::single(entity)],
         }
     }
 
-    /// Returns the window that represents the panel.
-    /// For a `Single` panel, it's the contained window.
-    /// For `NativeTabs`, the focused member when it belongs to the group, otherwise
-    /// the remembered first member.
-    /// For a `Stack`, the first item's representative: a focus inside a later
-    /// item does not move the column's identity.
+    /// A column from already-built items. An empty list is not a column.
+    pub(crate) fn from_items(items: Vec<WindowItem>) -> Option<Self> {
+        let mut items = items;
+        items.retain(|item| !item.is_empty());
+        (!items.is_empty()).then_some(Self { items })
+    }
+
+    /// The column's items, top to bottom. This is the only item list the upper
+    /// layers read.
+    pub fn items(&self) -> &[WindowItem] {
+        &self.items
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// The window that represents the panel: the first item's current
+    /// representative, so focus inside a later item never moves the column's
+    /// identity.
     pub fn representative(&self, focused: Option<Entity>) -> Option<Entity> {
-        match self {
-            Column::Single(id) => Some(*id),
-            Column::Stack(stack) => stack.first().and_then(|item| item.representative(focused)),
-            Column::NativeTabs(tabs) => native_tabs_representative(tabs, focused),
-        }
+        self.items
+            .first()
+            .and_then(|item| item.representative(focused))
     }
 
-    /// Returns an iterator over all window entities in this column
-    pub fn window_iter(&self) -> ColumnWindowIter<'_> {
-        match self {
-            Column::Single(entity) => ColumnWindowIter::Single(std::iter::once(*entity)),
-            Column::NativeTabs(tabs) => ColumnWindowIter::NativeTabs(tabs.iter().copied()),
-            Column::Stack(items) => {
-                ColumnWindowIter::Stack(items.iter().flat_map(StackItem::window_iter))
-            }
-        }
+    /// Every window backing this column, selected members first per item.
+    pub fn window_iter(&self) -> impl DoubleEndedIterator<Item = Entity> + '_ {
+        self.items.iter().flat_map(WindowItem::window_iter)
     }
 
-    /// Returns the entity at the given index, or the last item's representative
-    /// if the index exceeds the size. `NativeTabs` keeps its original rule of ignoring
-    /// the index and answering the group's representative.
+    /// The item at `index`, or the last item's representative when the index
+    /// exceeds the item count.
     pub fn representative_at_or_last(
         &self,
         index: usize,
         focused: Option<Entity>,
     ) -> Option<Entity> {
-        match self {
-            Column::Single(id) => Some(*id),
-            Column::Stack(stack) => stack
-                .get(index)
-                .or_else(|| stack.last())
-                .and_then(|item| item.representative(focused)),
-            Column::NativeTabs(tabs) => native_tabs_representative(tabs, focused),
-        }
+        self.items
+            .get(index)
+            .or_else(|| self.items.last())
+            .and_then(|item| item.representative(focused))
     }
 
-    /// Returns the position of an entity within this column (0 for `Single` and
-    /// `NativeTabs`, the stack index for `Stack`).
+    /// The position of an entity's item within this column.
     pub fn position_of(&self, entity: Entity) -> Option<usize> {
-        match self {
-            Column::Single(id) => (*id == entity).then_some(0),
-            Column::Stack(stack) => stack.iter().position(|item| item.contains(entity)),
-            Column::NativeTabs(tabs) => tabs.contains(&entity).then_some(0),
-        }
+        self.items.iter().position(|item| item.contains(entity))
     }
 
-    /// Moves the specified entity to the front of its group's selection memory.
-    /// For a `Stack`, the item containing the entity swaps it to the front of
-    /// that item only; for `NativeTabs`, the column swaps it to the front. Native tab
-    /// ordering is stable: the selected tab is tracked by `FocusedMarker`, and
-    /// this vector records the remembered selection for when the group holds no
-    /// confirmed focus.
+    /// The item backed by `entity`, selected or dormant.
+    pub(crate) fn item_containing(&self, entity: Entity) -> Option<&WindowItem> {
+        self.items.iter().find(|item| item.contains(entity))
+    }
+
+    /// Takes the item list out of this column, for a structural edit that
+    /// rebuilds it.
+    pub(crate) fn take_items(self) -> Vec<WindowItem> {
+        self.items
+    }
+
+    pub(crate) fn items_mut(&mut self) -> &mut Vec<WindowItem> {
+        &mut self.items
+    }
+
+    /// Records the selection memory for the item `entity` belongs to. Native tab
+    /// order itself is untouched: only the remembered representative moves.
     pub(crate) fn move_to_front(&mut self, entity: Entity) {
-        match self {
-            Column::Single(_) => {}
-            Column::Stack(stack) => {
-                if let Some(StackItem::NativeTabs(tabs)) =
-                    stack.iter_mut().find(|item| item.contains(entity))
-                    && let Some(pos) = tabs.iter().position(|&e| e == entity)
-                {
-                    tabs.swap(0, pos);
-                }
-            }
-            Column::NativeTabs(tabs) => {
-                if let Some(pos) = tabs.iter().position(|&e| e == entity) {
-                    tabs.swap(0, pos);
-                }
-            }
+        if let Some(item) = self.items.iter_mut().find(|item| item.contains(entity)) {
+            item.move_to_front(entity);
         }
     }
-}
 
-pub enum ColumnWindowIter<'a> {
-    Single(std::iter::Once<Entity>),
-    NativeTabs(std::iter::Copied<std::slice::Iter<'a, Entity>>),
-    Stack(
-        std::iter::FlatMap<
-            std::slice::Iter<'a, StackItem>,
-            StackItemIter<'a>,
-            fn(&'a StackItem) -> StackItemIter<'a>,
-        >,
-    ),
-}
-
-impl Iterator for ColumnWindowIter<'_> {
-    type Item = Entity;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        match self {
-            Self::Single(iter) => iter.next(),
-            Self::NativeTabs(iter) => iter.next(),
-            Self::Stack(iter) => iter.next(),
+    /// Swaps the item at `left` with the item at `right`.
+    pub(crate) fn swap_items(&mut self, left: usize, right: usize) {
+        if left != right && left < self.items.len() && right < self.items.len() {
+            self.items.swap(left, right);
         }
+    }
+
+    /// Pushes `item` onto the bottom of this column.
+    #[cfg(feature = "lua")]
+    pub(crate) fn push_item(&mut self, item: WindowItem) {
+        self.items.push(item);
+    }
+
+    /// The presentation kind, derived from the item count. A native tab group is
+    /// one item, so it never becomes a third column kind.
+    pub(crate) fn kind(&self) -> ColumnKind {
+        if self.items.len() == 1 {
+            ColumnKind::Single
+        } else {
+            ColumnKind::Stack
+        }
+    }
+
+    /// Test-only constructor: a column from items, panicking on an empty list.
+    #[cfg(test)]
+    pub(crate) fn of_items(items: Vec<WindowItem>) -> Self {
+        Self::from_items(items).expect("a test column needs at least one item")
+    }
+
+    /// Test-only structural view: each item's backing entities in order.
+    #[cfg(test)]
+    pub(crate) fn member_groups(&self) -> Vec<Vec<Entity>> {
+        self.items
+            .iter()
+            .map(|item| item.members().to_vec())
+            .collect()
     }
 }
 
@@ -1201,11 +1236,7 @@ impl LayoutStrip {
     pub fn index_of(&self, entity: Entity) -> Result<usize> {
         self.columns
             .iter()
-            .position(|column| match column {
-                Column::Single(id) => *id == entity,
-                Column::Stack(stack) => stack.iter().any(|item| item.contains(entity)),
-                Column::NativeTabs(stack) => stack.contains(&entity),
-            })
+            .position(|column| column.position_of(entity).is_some())
             .ok_or(Error::NotFound(format!(
                 "{}: can not find window {entity} in the current pane.",
                 function_name!()
@@ -1214,11 +1245,9 @@ impl LayoutStrip {
 
     /// Returns `true` if the strip contains the given entity.
     pub fn contains(&self, entity: Entity) -> bool {
-        self.columns.iter().any(|column| match column {
-            Column::Single(id) => *id == entity,
-            Column::Stack(stack) => stack.iter().any(|item| item.contains(entity)),
-            Column::NativeTabs(stack) => stack.contains(&entity),
-        })
+        self.columns
+            .iter()
+            .any(|column| column.position_of(entity).is_some())
     }
 
     /// Inserts a window ID into the pane at a specified position.
@@ -1233,9 +1262,9 @@ impl LayoutStrip {
         self.column_states
             .insert(index.min(self.len()), ColumnState::default());
         if index >= self.len() {
-            self.columns.push_back(Column::Single(entity));
+            self.columns.push_back(Column::single(entity));
         } else {
-            self.columns.insert(index, Column::Single(entity));
+            self.columns.insert(index, Column::single(entity));
         }
         self.structure_changed();
     }
@@ -1249,7 +1278,7 @@ impl LayoutStrip {
         if self.contains(entity) {
             return;
         }
-        self.columns.push_back(Column::Single(entity));
+        self.columns.push_back(Column::single(entity));
         self.column_states.push_back(ColumnState::default());
         self.structure_changed();
     }
@@ -1367,11 +1396,20 @@ impl LayoutStrip {
             if split_ids.contains(&state.id) {
                 *state = state.split();
             }
-            for item in &mut state.height_items {
-                if split_item_ids.contains(&item.id) {
-                    *item = item.split();
+        }
+        // A divided item must not keep its old identity on both sides of the
+        // move: each surviving half is its own logical item now. The height
+        // state follows the new id through the membership fallback in
+        // `sync_height_items`, so the authored weight survives.
+        for strip in [&mut *self, &mut extracted] {
+            for column in &mut strip.columns {
+                for item in column.items_mut() {
+                    if split_item_ids.contains(&item.id()) {
+                        item.fresh_identity();
+                    }
                 }
             }
+            strip.structure_changed();
         }
         extracted
     }
@@ -1393,9 +1431,9 @@ impl LayoutStrip {
         self.insert_tab_group_at(index, &group);
     }
 
-    /// Inserts `entities` as a single column at `index` (clamped to the column
-    /// count), after removing any existing occurrences. A one-element group
-    /// becomes a `Single` column, more than one a `NativeTabs` column.
+    /// Inserts `entities` as one logical item in a column at `index` (clamped to
+    /// the column count), after removing any existing occurrences. One entity is
+    /// a single-window item; several are one App-owned native tab group item.
     pub fn insert_tab_group_at(&mut self, index: usize, entities: &[Entity]) {
         let group = dedup_entities(entities);
         if group.is_empty() {
@@ -1409,6 +1447,9 @@ impl LayoutStrip {
         {
             return;
         }
+        let preserved_item = group
+            .iter()
+            .find_map(|e| self.item_backing(*e).map(WindowItem::id));
         let preserved = group.iter().find_map(|e| {
             self.index_of(*e)
                 .ok()
@@ -1430,27 +1471,32 @@ impl LayoutStrip {
         });
 
         let index = index.min(self.len());
-        if group.len() == 1 {
-            self.insert_at(index, group[0]);
-            if let Some(preserved) = preserved {
-                self.column_states[index] = preserved;
-            }
-        } else if index >= self.len() {
-            self.column_states
-                .push_back(preserved.clone().unwrap_or_default());
-            self.columns.push_back(Column::NativeTabs(group));
+        let Some(column) = WindowItem::group(&group)
+            .map(|mut item| {
+                if let Some(id) = preserved_item {
+                    item.adopt_identity(id);
+                }
+                item
+            })
+            .and_then(|item| Column::from_items(vec![item]))
+        else {
+            return;
+        };
+        if index >= self.len() {
+            self.column_states.push_back(preserved.unwrap_or_default());
+            self.columns.push_back(column);
         } else {
             self.column_states
-                .insert(index, preserved.clone().unwrap_or_default());
-            self.columns.insert(index, Column::NativeTabs(group));
+                .insert(index, preserved.unwrap_or_default());
+            self.columns.insert(index, column);
         }
         self.structure_changed();
     }
 
-    /// Converts a column containing `leader` to a `NativeTabs` column and adds
-    /// `follower`.
+    /// Adds `follower` to the logical item backing `leader`, making it a native
+    /// tab group when it held only `leader`. The item keeps its identity.
     #[cfg(test)]
-    pub fn convert_to_native_tabs(&mut self, leader: Entity, follower: Entity) -> Result<()> {
+    pub fn convert_to_tab_group(&mut self, leader: Entity, follower: Entity) -> Result<()> {
         if self
             .index_of(leader)
             .ok()
@@ -1461,35 +1507,19 @@ impl LayoutStrip {
         }
         self.remove(follower);
         let index = self.index_of(leader)?;
-        let column = self.columns.remove(index).unwrap();
-        match column {
-            Column::Single(id) => {
-                self.columns
-                    .insert(index, Column::NativeTabs(vec![follower, id]));
-            }
-            Column::Stack(mut items) => {
-                if let Some(pos) = items.iter().position(|item| item.contains(leader)) {
-                    match &mut items[pos] {
-                        StackItem::Single(id) => {
-                            let id = *id;
-                            items[pos] = StackItem::NativeTabs(vec![follower, id]);
-                        }
-                        StackItem::NativeTabs(tabs) => {
-                            if !tabs.contains(&follower) {
-                                tabs.insert(0, follower);
-                            }
-                        }
-                    }
-                }
-                self.columns.insert(index, Column::Stack(items));
-            }
-            Column::NativeTabs(mut tabs) => {
-                if !tabs.contains(&follower) {
-                    tabs.insert(0, follower);
-                }
-                self.columns.insert(index, Column::NativeTabs(tabs));
-            }
+        let Some(mut column) = self.columns.remove(index) else {
+            return Err(Error::NotFound("column no longer exists".into()));
+        };
+        if let Some(item) = column
+            .items_mut()
+            .iter_mut()
+            .find(|item| item.contains(leader))
+        {
+            let mut members = vec![follower];
+            members.extend(item.members().iter().copied());
+            item.rebind(&members);
         }
+        self.columns.insert(index, column);
         self.structure_changed();
         Ok(())
     }
@@ -1503,60 +1533,35 @@ impl LayoutStrip {
     ///
     /// * `entity` - Entity of the window to remove.
     pub fn remove(&mut self, entity: Entity) {
-        let removed = self
-            .index_of(entity)
-            .ok()
-            .and_then(|index| self.columns.remove(index).zip(Some(index)));
-
-        if let Some((column, index)) = removed {
-            let count_after_removal = self.columns.len();
-            match column {
-                Column::Single(_) => {
-                    // Already removed from self.columns.
-                }
-                Column::Stack(mut stack) => {
-                    for item in &mut stack {
-                        match item {
-                            StackItem::Single(_) => {}
-                            StackItem::NativeTabs(tabs) => {
-                                tabs.retain(|id| *id != entity);
-                            }
-                        }
-                    }
-                    stack.retain(|item| match item {
-                        StackItem::Single(id) => *id != entity,
-                        StackItem::NativeTabs(tabs) => !tabs.is_empty(),
-                    });
-                    if stack.len() > 1 {
-                        self.columns.insert(index, Column::Stack(stack));
-                    } else if let Some(remaining_item) = stack.first() {
-                        match remaining_item {
-                            StackItem::Single(id) => {
-                                self.columns.insert(index, Column::Single(*id));
-                            }
-                            StackItem::NativeTabs(tabs) => {
-                                self.columns.insert(index, Column::NativeTabs(tabs.clone()));
-                            }
-                        }
-                    }
-                }
-                Column::NativeTabs(mut tabs) => {
-                    tabs.retain(|id| *id != entity);
-                    if tabs.len() > 1 {
-                        self.columns.insert(index, Column::NativeTabs(tabs));
-                    } else if let Some(remaining_id) = tabs.first() {
-                        self.columns.insert(index, Column::Single(*remaining_id));
-                    }
-                }
-            }
-            if self.columns.len() == count_after_removal {
-                self.column_states.remove(index);
-            } else if self.column_states[index].config_source == Some(entity) {
+        let Ok(index) = self.index_of(entity) else {
+            return;
+        };
+        let Some(column) = self.columns.remove(index) else {
+            return;
+        };
+        let mut items = column.take_items();
+        for item in &mut items {
+            item.without_member(entity);
+        }
+        items.retain(|item| !item.is_empty());
+        let replaced = !items.is_empty();
+        if replaced {
+            self.columns.insert(
+                index,
+                Column::from_items(items).expect("items are nonempty"),
+            );
+            if self
+                .column_states
+                .get(index)
+                .is_some_and(|state| state.config_source == Some(entity))
+            {
                 self.column_states[index].config_source = None;
                 self.column_states[index].configured_width = None;
             }
-            self.structure_changed();
+        } else {
+            self.column_states.remove(index);
         }
+        self.structure_changed();
     }
 
     /// Retrieves the `Panel` at a specified index in the pane.
@@ -1667,23 +1672,10 @@ impl LayoutStrip {
         self.column_states[index - 1]
             .height_items
             .extend(source_state.height_items);
-        let items_to_stack = match column_to_stack {
-            Column::Single(id) => vec![StackItem::Single(id)],
-            Column::NativeTabs(tabs) => vec![StackItem::NativeTabs(tabs)],
-            Column::Stack(items) => items,
-        };
-
         let target_column = self.columns.remove(index - 1).unwrap();
-        let new_column = match target_column {
-            Column::Single(id) => {
-                Column::Stack([vec![StackItem::Single(id)], items_to_stack].concat())
-            }
-            Column::NativeTabs(tabs) => {
-                Column::Stack([vec![StackItem::NativeTabs(tabs)], items_to_stack].concat())
-            }
-            Column::Stack(items) => Column::Stack([items, items_to_stack].concat()),
-        };
-
+        let mut items = target_column.take_items();
+        items.append(&mut column_to_stack.take_items());
+        let new_column = Column::from_items(items).expect("stacking keeps at least one item");
         self.columns.insert(index - 1, new_column);
         self.structure_changed();
         Ok(true)
@@ -1697,7 +1689,7 @@ impl LayoutStrip {
         if source == target {
             return Ok(false);
         }
-        let Some(item) = self.columns[source].item_containing(entity) else {
+        let Some(item) = self.columns[source].item_containing(entity).cloned() else {
             return Ok(false);
         };
 
@@ -1710,16 +1702,7 @@ impl LayoutStrip {
         if let Some(state) = moved_height {
             self.column_states[target].height_items.push(state);
         }
-        match &mut self.columns[target] {
-            Column::Single(id) => {
-                self.columns[target] = Column::Stack(vec![StackItem::Single(*id), item]);
-            }
-            Column::NativeTabs(tabs) => {
-                let tabs = std::mem::take(tabs);
-                self.columns[target] = Column::Stack(vec![StackItem::NativeTabs(tabs), item]);
-            }
-            Column::Stack(items) => items.push(item),
-        }
+        self.columns[target].push_item(item);
         self.structure_changed();
         Ok(true)
     }
@@ -1730,8 +1713,8 @@ impl LayoutStrip {
         let left = self.index_of(first)?;
         let right = self.index_of(second)?;
         let (Some(first_item), Some(second_item)) = (
-            self.columns[left].item_containing(first),
-            self.columns[right].item_containing(second),
+            self.columns[left].item_containing(first).cloned(),
+            self.columns[right].item_containing(second).cloned(),
         ) else {
             return Ok(false);
         };
@@ -1745,22 +1728,10 @@ impl LayoutStrip {
             if first_slot == second_slot {
                 return Ok(false);
             }
-            if let Column::Stack(items) = &mut self.columns[left] {
-                items.swap(first_slot, second_slot);
-            }
+            self.columns[left].swap_items(first_slot, second_slot);
         } else {
-            fn replace(column: &mut Column, slot: usize, item: StackItem) {
-                if let Column::Stack(items) = column {
-                    items[slot] = item;
-                } else {
-                    *column = match item {
-                        StackItem::Single(entity) => Column::Single(entity),
-                        StackItem::NativeTabs(tabs) => Column::NativeTabs(tabs),
-                    };
-                }
-            }
-            replace(&mut self.columns[left], first_slot, second_item);
-            replace(&mut self.columns[right], second_slot, first_item);
+            self.columns[left].items_mut()[first_slot] = second_item;
+            self.columns[right].items_mut()[second_slot] = first_item;
         }
         self.structure_changed();
         Ok(true)
@@ -1779,44 +1750,24 @@ impl LayoutStrip {
     /// the window is not found. All eligibility checks precede removal.
     pub fn unstack(&mut self, entity: Entity) -> Result<bool> {
         let index = self.index_of(entity)?;
-        let Column::Stack(items) = &self.columns[index] else {
+        if self.columns[index].len() < 2 {
             return Ok(false);
-        };
-        let item_index = items
-            .iter()
-            .position(|item| item.contains(entity))
+        }
+        let item_index = self.columns[index]
+            .position_of(entity)
             .ok_or_else(|| Error::NotFound(format!("Entity {entity} not in stack")))?;
         let column = self.columns.remove(index).unwrap();
         let new_state = self.column_states[index].split();
         self.column_states.insert(index + 1, new_state);
 
-        if let Column::Stack(mut items) = column {
-            let removed_item = items.remove(item_index);
-
-            // Re-insert the unstacked item as a single/native-tabs panel
-            let unstacked_column = match removed_item {
-                StackItem::Single(id) => Column::Single(id),
-                StackItem::NativeTabs(tabs) => Column::NativeTabs(tabs),
-            };
-            self.columns.insert(index, unstacked_column);
-
-            // Re-insert the modified stack (if not empty) at the original position
-            if !items.is_empty() {
-                let new_column = if items.len() == 1 {
-                    match items.remove(0) {
-                        StackItem::Single(id) => Column::Single(id),
-                        StackItem::NativeTabs(tabs) => Column::NativeTabs(tabs),
-                    }
-                } else {
-                    Column::Stack(items)
-                };
-                self.columns.insert(index, new_column);
-            }
-            self.structure_changed();
-            Ok(true)
-        } else {
-            unreachable!("validated before removing the source")
-        }
+        let mut items = column.take_items();
+        let removed_item = items.remove(item_index);
+        let remaining = Column::from_items(items).expect("the column kept another item");
+        let unstacked = Column::from_items(vec![removed_item]).expect("one item remains");
+        self.columns.insert(index, remaining);
+        self.columns.insert(index + 1, unstacked);
+        self.structure_changed();
+        Ok(true)
     }
 
     /// Returns a vector of all window IDs present in all panels within the pane, maintaining their order.
@@ -1826,14 +1777,7 @@ impl LayoutStrip {
     ///
     /// A `Vec<Entity>` containing all window IDs.
     pub fn all_windows(&self) -> Vec<Entity> {
-        self.columns
-            .iter()
-            .flat_map(|column| match column {
-                Column::Single(entity) => vec![*entity],
-                Column::Stack(items) => items.iter().flat_map(StackItem::window_iter).collect(),
-                Column::NativeTabs(ids) => ids.clone(),
-            })
-            .collect()
+        self.columns.iter().flat_map(Column::window_iter).collect()
     }
 
     #[cfg(test)]
@@ -2106,20 +2050,8 @@ impl LayoutStrip {
     }
 
     pub fn tabbed(&self, entity: Entity) -> bool {
-        self.index_of(entity)
-            .and_then(|idx| self.get(idx))
-            .map(|col| match col {
-                Column::NativeTabs(tabs) => tabs.contains(&entity),
-                Column::Stack(items) => items.iter().any(|item| {
-                    if let StackItem::NativeTabs(tabs) = item {
-                        tabs.contains(&entity)
-                    } else {
-                        false
-                    }
-                }),
-                Column::Single(_) => false,
-            })
-            .is_ok_and(|t| t)
+        self.item_backing(entity)
+            .is_some_and(WindowItem::is_tab_group)
     }
 
     pub fn tab_group(&self, entity: Entity) -> Option<Vec<Entity>> {
@@ -2130,22 +2062,32 @@ impl LayoutStrip {
     /// represents the physical window for ordinary geometry writes.
     pub(crate) fn is_inactive_tab(&self, entity: Entity, focused: Option<Entity>) -> bool {
         self.tab_group_members(entity)
-            .is_some_and(|tabs| native_tabs_representative(tabs, focused) != Some(entity))
+            .is_some_and(|tabs| representative_member(tabs, focused) != Some(entity))
+    }
+
+    /// The window the logical item backing `entity` currently presents. Item
+    /// facts (icons, titles, caps) come from this surface only, never from a
+    /// dormant native tab.
+    pub(crate) fn item_representative(
+        &self,
+        entity: Entity,
+        focused: Option<Entity>,
+    ) -> Option<Entity> {
+        self.item_backing(entity)
+            .and_then(|item| item.representative(focused))
+    }
+
+    /// The logical item backing `entity`, selected or dormant.
+    fn item_backing(&self, entity: Entity) -> Option<&WindowItem> {
+        self.columns
+            .iter()
+            .find_map(|column| column.item_containing(entity))
     }
 
     fn tab_group_members(&self, entity: Entity) -> Option<&[Entity]> {
-        self.columns.iter().find_map(|column| match column {
-            Column::NativeTabs(tabs) if tabs.contains(&entity) && tabs.len() > 1 => {
-                Some(tabs.as_slice())
-            }
-            Column::Stack(items) => items.iter().find_map(|item| match item {
-                StackItem::NativeTabs(tabs) if tabs.contains(&entity) && tabs.len() > 1 => {
-                    Some(tabs.as_slice())
-                }
-                StackItem::Single(_) | StackItem::NativeTabs(_) => None,
-            }),
-            Column::Single(_) | Column::NativeTabs(_) => None,
-        })
+        self.item_backing(entity)
+            .filter(|item| item.is_tab_group())
+            .map(WindowItem::members)
     }
 }
 
@@ -2743,24 +2685,9 @@ pub(crate) fn strip_has_changed_window(
 }
 
 fn column_has_changed_window(column: &Column, changed_entities: &EntityHashSet) -> bool {
-    match column {
-        Column::Single(entity) => changed_entities.contains(entity),
-        Column::Stack(stack) => stack
-            .iter()
-            .any(|item| stack_item_has_changed_window(item, changed_entities)),
-        Column::NativeTabs(entities) => entities
-            .iter()
-            .any(|entity| changed_entities.contains(entity)),
-    }
-}
-
-fn stack_item_has_changed_window(item: &StackItem, changed_entities: &EntityHashSet) -> bool {
-    match item {
-        StackItem::Single(entity) => changed_entities.contains(entity),
-        StackItem::NativeTabs(entities) => entities
-            .iter()
-            .any(|entity| changed_entities.contains(entity)),
-    }
+    column
+        .window_iter()
+        .any(|entity| changed_entities.contains(&entity))
 }
 
 /// Watches for changes to `LayoutStrip` (i.e. a window added or window order changed) and

@@ -8,7 +8,7 @@ use bevy::ecs::system::{Query, Res, SystemParam};
 
 use crate::config::Config;
 use crate::ecs::display_attribution::{best_overlapping_display, shows_more_than_sliver};
-use crate::ecs::layout::{Column, LayoutStrip, StackItem};
+use crate::ecs::layout::{Column, LayoutStrip};
 use crate::ecs::native_space::{NativeSpace, SpaceControl, VisibleNativeSpaceMarker};
 use crate::ecs::params::Windows;
 use crate::ecs::topology::SpaceMemberships;
@@ -248,19 +248,11 @@ impl QueryStateParams<'_, '_> {
             }
             StackItemSet::from_windows(tiled)
         };
-        let items = match column {
-            Column::Single(entity) => project_item(std::slice::from_ref(entity))
-                .into_iter()
-                .collect(),
-            Column::NativeTabs(members) => project_item(members).into_iter().collect(),
-            Column::Stack(items) => items
-                .iter()
-                .filter_map(|item| match item {
-                    StackItem::Single(entity) => project_item(std::slice::from_ref(entity)),
-                    StackItem::NativeTabs(members) => project_item(members),
-                })
-                .collect(),
-        };
+        let items = column
+            .items()
+            .iter()
+            .filter_map(|item| project_item(item.members()))
+            .collect();
         let mut projected = ColumnSet::from_items(items, width_ratio)?;
         let selected = column
             .representative(focused)

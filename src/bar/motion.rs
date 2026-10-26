@@ -725,7 +725,7 @@ mod tests {
         let now = Instant::now();
         let mut display = crate::bar::layout::tests::display();
         let mut extra = display.spaces[1].columns[1].clone();
-        extra.windows[0].id = 8;
+        extra.items[0].id = 8;
         display.spaces[1].columns.push(extra);
         let initial = BarLayout::resolve(&display, 1200.0);
         let mut motion = BarMotion::new(&initial, now);

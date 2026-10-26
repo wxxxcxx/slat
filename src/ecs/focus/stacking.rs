@@ -8,7 +8,7 @@ use tracing::debug;
 
 use super::{FocusCoordinator, ObservedFocus};
 use crate::ecs::exit_restore::ExitInProgress;
-use crate::ecs::layout::{Column, LayoutStrip, StackItem, native_tabs_representative};
+use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::{ActiveDisplay, Windows};
 use crate::ecs::tabs_runtime::TabsOwned;
 use crate::ecs::topology::NativeTopology;
@@ -256,24 +256,15 @@ fn bottom_to_top(
 ) -> Option<Vec<Entity>> {
     let mut columns = Vec::new();
     for column in strip.columns() {
-        let mut members = Vec::new();
-        match column {
-            Column::Single(entity) => members.push(*entity),
-            Column::NativeTabs(tabs) => {
-                members.extend(native_tabs_representative(tabs, Some(focus)));
-            }
-            Column::Stack(items) => {
-                for item in items.iter().rev() {
-                    match item {
-                        StackItem::Single(entity) => members.push(*entity),
-                        StackItem::NativeTabs(tabs) => {
-                            members.extend(native_tabs_representative(tabs, Some(focus)));
-                        }
-                    }
-                }
-            }
-        }
-        members.retain(|entity| eligible(*entity));
+        // One representative per logical item; a dormant native tab is never
+        // raised, because raising it would select it.
+        let members = column
+            .items()
+            .iter()
+            .rev()
+            .filter_map(|item| item.representative(Some(focus)))
+            .filter(|entity| eligible(*entity))
+            .collect::<Vec<_>>();
         if !members.is_empty() {
             columns.push((columns.len(), members));
         }
@@ -294,6 +285,7 @@ fn bottom_to_top(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ecs::layout::{Column, WindowItem};
 
     #[test]
     fn automatic_order_excludes_isolated_and_unknown_surfaces() {
@@ -325,11 +317,13 @@ mod tests {
         let e = (0..7).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
         let mut strip = LayoutStrip::new(1);
         strip.append(e[0]);
-        strip.append_column(Column::Stack(vec![
-            StackItem::Single(e[1]),
-            StackItem::NativeTabs(vec![e[2], e[3]]),
+        strip.append_column(Column::of_items(vec![
+            WindowItem::single(e[1]),
+            WindowItem::group(&[e[2], e[3]]).unwrap(),
         ]));
-        strip.append_column(Column::NativeTabs(vec![e[4], e[5]]));
+        strip.append_column(Column::of_items(vec![
+            WindowItem::group(&[e[4], e[5]]).unwrap(),
+        ]));
         strip.append(e[6]);
         assert_eq!(
             bottom_to_top(&strip, e[4], |_| true),
@@ -343,8 +337,9 @@ mod tests {
             bottom_to_top(&strip, e[3], |_| true),
             Some(vec![e[6], e[0], e[4], e[1], e[3]])
         );
-        assert!(
-            matches!(strip.columns().nth(2), Some(Column::NativeTabs(tabs)) if tabs == &vec![e[4], e[5]])
+        assert_eq!(
+            strip.columns().nth(2).unwrap().member_groups(),
+            vec![vec![e[4], e[5]]]
         );
         assert_eq!(
             bottom_to_top(&strip, e[0], |entity| entity != e[4]),
@@ -363,7 +358,7 @@ mod tests {
         let b = world.spawn_empty().id();
         let mut strip = LayoutStrip::new(1);
         strip.append(outside);
-        strip.append_column(Column::NativeTabs(vec![a, b]));
+        strip.append_column(Column::of_items(vec![WindowItem::group(&[a, b]).unwrap()]));
 
         assert_eq!(
             bottom_to_top(&strip, outside, |_| true),

@@ -99,7 +99,7 @@ fn native_tabs_share_width_and_restore_after_focus_changes() {
         .query::<&mut LayoutStrip>()
         .single_mut(world)
         .unwrap()
-        .convert_to_native_tabs(first, second)
+        .convert_to_tab_group(first, second)
         .unwrap();
     for (operation, expected) in [
         (Operation::SetWidth(0.75), 0.75),
@@ -175,7 +175,7 @@ fn resize_rejects_the_whole_column_if_a_sibling_frame_would_overflow() {
         let world = harness.world();
         let mut strip = world.query::<&mut LayoutStrip>().single_mut(world).unwrap();
         if tabs {
-            strip.convert_to_native_tabs(first, second).unwrap();
+            strip.convert_to_tab_group(first, second).unwrap();
         } else {
             strip.stack(second).unwrap();
         }
@@ -431,12 +431,7 @@ fn rejected_stack_commands_preserve_restore_state_and_do_not_reshuffle() {
             .single(world)
             .unwrap()
             .columns()
-            .map(|column| {
-                (
-                    std::mem::discriminant(column),
-                    column.window_iter().collect::<Vec<_>>(),
-                )
-            })
+            .map(|column| (column.len(), column.window_iter().collect::<Vec<_>>()))
             .collect::<Vec<_>>()
     };
     let strip_entity = {
@@ -475,10 +470,7 @@ fn rejected_stack_commands_preserve_restore_state_and_do_not_reshuffle() {
             .single(world)
             .unwrap()
             .columns()
-            .map(|column| (
-                std::mem::discriminant(column),
-                column.window_iter().collect::<Vec<_>>()
-            ))
+            .map(|column| (column.len(), column.window_iter().collect::<Vec<_>>()))
             .collect::<Vec<_>>(),
         before
     );
@@ -1312,15 +1304,15 @@ fn adjacent_tab_strip() -> (World, LayoutStrip, Entity, Entity, Entity) {
 }
 
 fn stacked_tab_strip() -> (World, LayoutStrip, Entity, Entity, Entity) {
-    use crate::ecs::layout::StackItem;
+    use crate::ecs::layout::WindowItem;
     let mut world = World::new();
     let y = world.spawn_empty().id();
     let a = world.spawn_empty().id();
     let b = world.spawn_empty().id();
     let mut strip = LayoutStrip::default();
-    strip.append_column(Column::Stack(vec![
-        StackItem::Single(y),
-        StackItem::NativeTabs(vec![a, b]),
+    strip.append_column(Column::of_items(vec![
+        WindowItem::single(y),
+        WindowItem::group(&[a, b]).unwrap(),
     ]));
     (world, strip, y, a, b)
 }
@@ -1372,7 +1364,7 @@ fn entry_focus_target_first_and_east_enter_from_the_first_column() {
     strip.append(x);
     strip.append_tab_group(&[a, b]);
     assert_eq!(strip.len(), 2);
-    assert!(matches!(strip.get(0).unwrap(), Column::NativeTabs(tabs) if tabs == vec![a, b]));
+    assert_eq!(strip.get(0).unwrap().member_groups(), vec![vec![a, b]]);
 
     assert_eq!(
         entry_focus_target(&Direction::First, &strip, Some(x)),
@@ -1419,15 +1411,15 @@ fn stack_item_representative_biases_within_the_addressed_item() {
 
 #[test]
 fn stack_first_item_bias_and_north_direction() {
-    use crate::ecs::layout::StackItem;
+    use crate::ecs::layout::WindowItem;
     let mut world = World::new();
     let y = world.spawn_empty().id();
     let a = world.spawn_empty().id();
     let b = world.spawn_empty().id();
     let mut strip = LayoutStrip::default();
-    strip.append_column(Column::Stack(vec![
-        StackItem::NativeTabs(vec![a, b]),
-        StackItem::Single(y),
+    strip.append_column(Column::of_items(vec![
+        WindowItem::group(&[a, b]).unwrap(),
+        WindowItem::single(y),
     ]));
     let column = strip.get(0).unwrap();
     // Column identity: focus inside the first item biases it.

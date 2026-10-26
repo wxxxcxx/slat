@@ -282,7 +282,7 @@ mod tests {
     use super::*;
     use crate::commands::ResizeDirection;
     use crate::config::{MainOptions, WindowParams};
-    use crate::ecs::layout::{Column, WidthConstraint};
+    use crate::ecs::layout::WidthConstraint;
     use crate::ecs::{EnsureVisibleMarker, SpawnCommandsExt, WindowVisibility};
     use crate::events::Event;
     use crate::platform::WorkspaceId;
@@ -628,10 +628,8 @@ mod tests {
         {
             let world = harness.world();
             let strip = world.query::<&LayoutStrip>().single(world).unwrap();
-            assert!(matches!(strip.get(0).unwrap(), Column::Single(id) if id == a));
-            assert!(
-                matches!(strip.get(1).unwrap(), Column::NativeTabs(tabs) if tabs == vec![c, d])
-            );
+            assert_eq!(strip.get(0).unwrap().member_groups(), vec![vec![a]]);
+            assert_eq!(strip.get(1).unwrap().member_groups(), vec![vec![c, d]]);
         }
 
         request_in_flight(&mut harness, d);
