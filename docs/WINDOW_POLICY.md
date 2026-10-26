@@ -142,10 +142,11 @@ viewport clamp，不无条件归零。
 
 手动纵向滚动拥有该次 gesture 期间的 offset。焦点 item 完全离开目标 viewport 时，
 焦点转给滚动方向上最近的可见 item；仍有部分可见时不转移。`ColumnScrolling` 在
-gesture 期间抑制自动 reveal，避免焦点变化把手动滚动拉回。点击热区只能触发标准
-focus/reveal action，不直接修改布局状态或 native identity。屏幕左右边缘切换列，
-上下边缘切换当前 column 的 stack item；输入层吞掉对应的 down/up/drag，宽度由
-`hotzone_width` 控制，`0` 禁用。
+gesture 期间抑制自动 reveal，避免焦点变化把手动滚动拉回。parking 和横向离屏存在
+只使用 visible sliver（[ADR 0025](adr/0025-visible-sliver-parking.md)）；不隐藏、
+不最小化、不 order-out，也不要求关闭 SIP。屏幕边缘的点击首先交给 native window；
+点击 sliver 走普通 focus/reveal，把目标滚回视口。列、Stack 与 Deck 导航只由显式
+命令或键盘绑定负责，不存在屏幕边缘输入截获层。
 
 写后读回继续负责验证目标是否真正实现。声明约束不能替代回读，也不能把一次失败反推成永久限制。
 
@@ -159,7 +160,7 @@ focus/reveal action，不直接修改布局状态或 native identity。屏幕左
 
 列在稳定后只派生 `Stack` 或 `Deck`（当前纯 geometry 名称为 `DeckFill`）。stack 内容 `<= viewport` 时保持 `Stack`；只有所有 item 都能单独 fit 且 stack content height 严格 `> viewport` 时才进入 Deck。没有 `Deck-Oversized`：TooLarge item 在进入列/Stack/Deck 前直接浮动，不扩宽列承接，不创建横向滚动或裁切假 frame，也不以 screenshot、minimize、order-out、隐藏 parking 伪装。Deck item 请求 viewport height，受 native max 限制时取 max；width/height 各自小于可用区域时居中、等于时铺满。普通 Stack 采用从上到下 Flex，max 后剩余空间重分配，全组到 max 后空白留底部。
 
-Deck 只暴露离散 `DeckPrevious`/`DeckNext` 命令。command target 可以是当前焦点列，也可以是 pointer 命中的 Deck 列；原始 roll、hotzone、修饰键和“点击还是进入”属于配置绑定层，不是 Deck 内建规则。未绑定普通滚动不切 Deck、不抢焦点。全局默认 threshold + per-binding override 可配置且必须 finite `> 0`；达到阈值最多发一个命令，安全余量低于 threshold，一次大 delta 不跨多个 item。方向反转、移动列、切换 pointer target 或松开触发快捷键都清空累计，释放后的惯性不得继续触发。最终产品规则绝对 no wrap，首尾固定 `Clamp`；纯 planner 的 `Wrap` 仅用于非产品 API 测试，配置层不得暴露。pointer-target Deck 命令成功后该列置前并取得焦点；当前焦点列命令保留该列焦点。transaction active、Mission Control/Exposé、非 Deck、无 eligible 或边界都 no-op，不排队。
+Deck 只暴露离散 `DeckPrevious`/`DeckNext` 命令。command target 可以是当前焦点列，也可以是 pointer 命中的 Deck 列；原始 roll、修饰键和“点击还是进入”属于配置绑定层，不是 Deck 内建规则。未绑定普通滚动不切 Deck、不抢焦点。全局默认 threshold + per-binding override 可配置且必须 finite `> 0`；达到阈值最多发一个命令，安全余量低于 threshold，一次大 delta 不跨多个 item。方向反转、移动列、切换 pointer target 或松开触发快捷键都清空累计，释放后的惯性不得继续触发。最终产品规则绝对 no wrap，首尾固定 `Clamp`；纯 planner 的 `Wrap` 仅用于非产品 API 测试，配置层不得暴露。pointer-target Deck 命令成功后该列置前并取得焦点；当前焦点列命令保留该列焦点。transaction active、Mission Control/Exposé、非 Deck、无 eligible 或边界都 no-op，不排队。
 
 每列的稳定呈现状态与事务阶段正交：`Settled | Pending | Blocked` 描述最后呈现是否完整，`Selecting → Applying → AwaitingFrame → AwaitingFocus(optional) → Settled/Failed` 描述当前 generation 怎样执行。`Pending` 允许该 generation 的 bounded retry/readback 或 focus observation，但不启动新 target；只有 `Blocked` 统一冻结新的 frame、raise、focus 和 retry，并保留最后稳定的 native frames。每次 write 绑定 `PresentationGeneration`；viewport、constraint、participant、incarnation、selection 或 overview 变化会结束旧 generation，late readback/focus 不能完成新 generation。健康条件连续 250 ms 后才提交。
 

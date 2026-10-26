@@ -1,5 +1,10 @@
 # 以整屏资格判定窗口浮动，并用离散命令驱动 Deck
 
+Status note: the edge-input portions below are superseded by
+[ADR 0025](0025-visible-sliver-parking.md). Column, Stack, and Deck navigation
+uses explicit commands or key bindings; screen-edge clicks always go to the
+native window.
+
 Status: Accepted design（产品已确认），2026-10-25。本文记录已确认的运行时规则，但**尚未实现，也尚未完成真机验收**。它收窄并部分取代 [ADR 0023](0023-axis-fit-and-stack-deck-presentation.md) 中的 Deck-Oversized、oversized 入 Deck、列宽回退、Deck 对齐和输入默认值，具体包括 §5 的旧 width merge/列槽扩宽/strip-offset fallback，以及 §8 的“阈值首版不暴露给用户”。ADR 0023 的 AxisFit、Unknown/Conflict/Slack、PresentationOnly、合法内容溢出的 Deck-Fill、focus transaction 与“先 frame 后 focus”继续有效。
 
 ## Context
@@ -141,10 +146,10 @@ DeckPrevious
 DeckNext
 ```
 
-命令目标可以是当前焦点列，也可以是 pointer 命中的 Deck 列。原始 roll、hotzone、修饰键、阈值和“点击还是进入”不属于 Deck presentation 逻辑；配置层可把任意用户绑定映射到 previous/next，也可以完全不给滚轮绑定。
+命令目标可以是当前焦点列，也可以是 pointer 命中的 Deck 列。原始 roll、修饰键、阈值和“点击还是进入”不属于 Deck presentation 逻辑；配置层可把任意用户绑定映射到 previous/next，也可以完全不给滚轮绑定。屏幕边缘点击不映射到 Deck。
 
 - 修饰键 + 滚动只是建议默认绑定，不是内建规则。没有配置绑定时，普通滚动不切 Deck、不抢焦点，并按既有 Stack/列行为处理。
-- hotzone top/bottom click 也调用同一个 previous/next 命令；left/right 保留既有列导航。
+- 垂直或水平导航只能由显式命令/键盘绑定发起；native window 的屏幕边缘点击不参与命令映射。
 - 在 pointer-target Deck 列执行命令时，切换成功后该列置前并取得焦点。这是已确认选择；背景列仅更新本地 selection，不在没有请求时抢 focus。
 - 连续滚动达到命令阈值的规则必须可配置：全局默认 threshold + per-binding override（override 替换该 binding 的默认值）；threshold 必须是有限且严格大于 0 的数值。当前 `VerticalInputConfig::new` 已有“非有限/非正拒绝”的纯校验（`src/deck_input.rs:72-108`），但全局/绑定覆盖层尚不存在。
 - 每达到阈值最多发出一个 previous/next 命令，并保留低于安全余量的 remainder；不能让一次大 delta 跨过多个 item。安全余量必须小于 threshold，超出部分不得隐式生成后续命令。
@@ -152,7 +157,7 @@ DeckNext
 - transaction active、Mission Control/Exposé、当前列不是 Deck、没有 eligible item、或到达首尾时均为 no-op，不排队等待稍后执行。最终产品规则是绝对 no wrap，首尾都固定 `Clamp`；配置绑定和产品 runtime 不暴露 wrap。纯 selection planner 的 `Wrap` 仅用于非产品 API 测试，不是未来配置项，也不能从当前 `Clamp` 行为推断产品会支持 wrap。
 - Deck 输入不写 Stack offset、`HeightPolicy`、weights、membership 或 authored width/height。
 
-当前纯 normalizer 每次调用最多一个 step、方向反转清空 remainder、垂直 hotzone 清空 remainder（`src/deck_input.rs:155-253`）；selection planner 支持 `Clamp`/`Wrap` 两种纯边界，产品路径必须传 `Clamp`，并在边界返回诊断 no-op（`:488-574`）。但配置层必须拒绝/不提供 wrap，当前也还没有配置绑定的 command graph。
+当前纯 normalizer 每次调用最多一个 step、方向反转清空 remainder（`src/deck_input.rs:155-253`）；selection planner 支持 `Clamp`/`Wrap` 两种纯边界，产品路径必须传 `Clamp`，并在边界返回诊断 no-op（`:488-574`）。但配置层必须拒绝/不提供 wrap，当前也还没有配置绑定的 command graph。
 
 ### 8. 稳定、快速确认与失败保持
 
@@ -198,7 +203,7 @@ ADR 0023 继续有效：AxisFit 的 Fill/Slack/Oversized/Conflict 分类、Unkno
 1. **Tiling eligibility/floating ingestion（pure + ECS adapter）。** 在合并证据前新增逐 member、逐轴的 confirmed `min > viewport` short-circuit（保留 known-overflow 轴，即使 sibling 同轴 Unknown），再对剩余证据调用现有 merge/`classify_tiling_eligibility` 与 `observe_tiling_state`；新增 `FloatingReason::{TooLargeForViewport, ConstraintConflict, ConstraintsUnknown}` 的 runtime diagnostic mapping，并验证 TooLarge 不创建列/Stack membership。测试矩阵必须覆盖：同轴 known-too-large + sibling Unknown → TooLarge；另一轴 Unknown 不改变已知 TooLarge；没有已知超大时才 Pending；Unknown/Unbounded/Conflict；sticky floating、Tiled unknown 保持、焦点不抢、移除 membership 后无 ghost slot、explicit retile 成功即新列、失败保留实际窗口。
 2. **Column width 与 Stack Flex。** 只从当前 eligible items 解析 lower/upper；清除 hidden old intent；实现 actual clamp、全宽 upper、max-width 居中、Flex remaining-space redistribution 与底部 Slack。验收：压到 600 后不回到 900；全宽 600<viewport 900；Unknown/Conflict/Unrepresentable 不产生猜测 target；Stack/Deck 共用列宽；所有 item 到 max 后仍从上到下排列。
 3. **Deck geometry 与 presentation authority。** 仅在所有 item 各自 fit 且 content height 严格大于 viewport 时进入 `DeckFill`；所有 item 请求 viewport/max，width/height 独立居中；保留 StackItem authored state。验收：content==viewport 仍 Stack；TooLarge 被排除而不是进 Deck；max Slack 不越过；无 screenshot/minimize/order-out；Deck failure 的 frame/readback 不进入 alignment/adoption。
-4. **命令绑定与输入生命周期。** 以 `DeckPrevious`/`DeckNext` 为唯一切换命令；配置层提供全局 + per-binding threshold 覆盖并校验 finite>0；运行时绑定 pointer/focus column target、方向反转、列移动、快捷键 release、惯性隔离和 no-op 不排队。验收：未绑定普通滚动不切 Deck；一次阈值最多一命令；hotzone top/bottom 调用同一命令；pointer-target 成功后置前/聚焦；Mission Control/transaction active/边界 no-op；active Display 以外零 Deck effect。
+4. **命令绑定与输入生命周期。** 以 `DeckPrevious`/`DeckNext` 为唯一切换命令；配置层提供全局 + per-binding threshold 覆盖并校验 finite>0；运行时绑定 pointer/focus column target、方向反转、列移动、快捷键 release、惯性隔离和 no-op 不排队。验收：未绑定普通滚动不切 Deck；一次阈值最多一命令；屏幕边缘点击不触发 Deck 命令；pointer-target 成功后置前/聚焦；Mission Control/transaction active/边界 no-op；active Display 以外零 Deck effect。
 5. **快速确认/final checkpoint 与真机验收。** 实现 probe-indexed 快速确认 API、后台 1 s/final checkpoint、late readback generation fence、失败保持 last usable frame + confirmed focus、不隐藏/不自动回滚/不自动 retry；再在真实桌面验收透明窗口、Mission Control、AX/z-order、native tabs、Space/Display 切换和 user-minimized/fullscreen。未完成这些证据前，ADR 与 runtime 文档必须继续标注“未实现、未真机验收”。
 
 ## Consequences

@@ -1,5 +1,9 @@
 # TrellisWM 对照：标准窗口、尺寸约束与隐藏降级
 
+> **历史状态注记（2026-10-26）：** 本文提到的屏幕边缘 hotzone 已由
+> [ADR 0025](../adr/0025-visible-sliver-parking.md) 移除。相关文字仅保留为历史
+> 对照；现行 parking/边缘切换只使用 visible sliver 与 native window click。
+
 核查日期：2026-10-24。Spool 快照：`1c8e597`。状态：研究输入；后续策略决定已由
 [窗口准入与平铺规则](../WINDOW_POLICY.md)采纳。
 

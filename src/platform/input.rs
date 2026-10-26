@@ -4,12 +4,10 @@ use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{NSEvent, NSEventType, NSTouch, NSTouchPhase};
-use objc2_core_foundation::{
-    CFMachPort, CFRetained, CFRunLoop, CGPoint, CGRect, kCFRunLoopCommonModes,
-};
+use objc2_core_foundation::{CFMachPort, CFRetained, CFRunLoop, kCFRunLoopCommonModes};
 use objc2_core_graphics::{
-    CGDisplayBounds, CGEvent, CGEventField, CGEventFlags, CGEventTapLocation, CGEventTapOptions,
-    CGEventTapPlacement, CGEventTapProxy, CGEventType, CGGetActiveDisplayList,
+    CGEvent, CGEventField, CGEventFlags, CGEventTapLocation, CGEventTapOptions,
+    CGEventTapPlacement, CGEventTapProxy, CGEventType,
 };
 use objc2_foundation::NSSet;
 use scopeguard::ScopeGuard;
@@ -44,66 +42,6 @@ pub fn set_focused_passthrough(keys: Vec<(u8, Modifiers)>) {
 /// How long to suppress scroll wheel events after a vertical swipe gesture,
 /// covering macOS momentum scroll that continues after finger lift.
 const VERTICAL_GESTURE_SCROLL_SUPPRESS: Duration = Duration::from_millis(1200);
-
-fn hotzone_edge_in_bounds(
-    point: CGPoint,
-    width: f64,
-    bounds: impl IntoIterator<Item = CGRect>,
-) -> Option<crate::events::HotzoneEdge> {
-    use crate::events::HotzoneEdge;
-    if !width.is_finite() || width <= 0.0 {
-        return None;
-    }
-    let mut best: Option<(f64, HotzoneEdge)> = None;
-    for bounds in bounds {
-        let inside = point.x >= bounds.origin.x
-            && point.x < bounds.origin.x + bounds.size.width
-            && point.y >= bounds.origin.y
-            && point.y < bounds.origin.y + bounds.size.height;
-        if !inside {
-            continue;
-        }
-        let candidates = [
-            (point.x - bounds.origin.x, HotzoneEdge::Left),
-            (
-                bounds.origin.x + bounds.size.width - point.x,
-                HotzoneEdge::Right,
-            ),
-            (point.y - bounds.origin.y, HotzoneEdge::Top),
-            (
-                bounds.origin.y + bounds.size.height - point.y,
-                HotzoneEdge::Bottom,
-            ),
-        ];
-        for (distance, edge) in candidates {
-            if distance <= width && best.is_none_or(|(best_distance, _)| distance < best_distance) {
-                best = Some((distance, edge));
-            }
-        }
-    }
-    best.map(|(_, edge)| edge)
-}
-
-fn hotzone_edge_at(point: CGPoint, width: i32) -> Option<crate::events::HotzoneEdge> {
-    if width <= 0 {
-        return None;
-    }
-    let mut count = 0_u32;
-    if unsafe { CGGetActiveDisplayList(0, std::ptr::null_mut(), &raw mut count) }.0 != 0
-        || count == 0
-    {
-        return None;
-    }
-    let mut displays = vec![0_u32; usize::try_from(count).ok()?];
-    if unsafe { CGGetActiveDisplayList(count, displays.as_mut_ptr(), &raw mut count) }.0 != 0 {
-        return None;
-    }
-    hotzone_edge_in_bounds(
-        point,
-        f64::from(width),
-        displays.into_iter().map(|display| CGDisplayBounds(display)),
-    )
-}
 
 /// One finger, as a single gesture event saw it. Sampled out of the `NSTouch`
 /// set once per event rather than read repeatedly through Objective-C, since
@@ -175,8 +113,6 @@ pub(super) struct InputHandler {
     /// are suppressed for a short window after this to prevent the OS from
     /// scrolling windows underneath, including momentum scroll after finger lift.
     last_swipe_time: Option<Instant>,
-    /// Whether the matching mouse-up belongs to an intercepted hotzone click.
-    hotzone_down: bool,
     // Prevents from being Unpin automatically
     _pin: PhantomPinned,
 }
@@ -202,7 +138,6 @@ impl InputHandler {
             finger_position: None,
             tap_port: None,
             last_swipe_time: None,
-            hotzone_down: false,
             _pin: PhantomPinned,
         }
     }
@@ -329,32 +264,14 @@ impl InputHandler {
                 }
                 Ok(())
             }
-            CGEventType::LeftMouseDown => {
-                let point = CGEvent::location(Some(event));
-                if let Some(edge) = hotzone_edge_at(point, self.config.hotzone_width()) {
-                    self.hotzone_down = true;
-                    let _ = events.send(Event::HotzoneClick { point, edge });
-                    return true;
-                }
-                events.send(Event::MouseDown { point, modifiers })
-            }
-            CGEventType::LeftMouseUp => {
-                if self.hotzone_down {
-                    self.hotzone_down = false;
-                    return true;
-                }
-                let point = CGEvent::location(Some(event));
-                events.send(Event::MouseUp { point, modifiers })
-            }
-            CGEventType::RightMouseDown => {
+            CGEventType::LeftMouseDown | CGEventType::RightMouseDown => {
                 let point = CGEvent::location(Some(event));
                 events.send(Event::MouseDown { point, modifiers })
             }
-            CGEventType::RightMouseUp => {
+            CGEventType::LeftMouseUp | CGEventType::RightMouseUp => {
                 let point = CGEvent::location(Some(event));
                 events.send(Event::MouseUp { point, modifiers })
             }
-            CGEventType::LeftMouseDragged if self.hotzone_down => return true,
             CGEventType::LeftMouseDragged | CGEventType::RightMouseDragged => {
                 let point = CGEvent::location(Some(event));
                 events.send(Event::MouseDragged { point, modifiers })
@@ -635,6 +552,7 @@ fn get_modifiers(eventflags: CGEventFlags) -> Modifiers {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use objc2_core_foundation::CGPoint;
 
     const NX_DEVICELALTKEYMASK: u64 = 0x0000_0020;
     const NX_DEVICERALTKEYMASK: u64 = 0x0000_0040;
@@ -756,20 +674,59 @@ mod tests {
     }
 
     #[test]
-    fn edge_hotzones_are_local_to_the_display_containing_the_pointer() {
-        use crate::events::HotzoneEdge;
-        use objc2_core_foundation::CGSize;
+    fn left_button_events_at_every_display_edge_are_forwarded_unchanged() {
+        use objc2_core_graphics::CGMouseButton;
 
-        let displays = [
-            CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(100.0, 100.0)),
-            CGRect::new(CGPoint::new(100.0, 0.0), CGSize::new(100.0, 100.0)),
+        let (events, receiver) = EventSender::new();
+        let mut handler = InputHandler::new(events, Config::default());
+        let points = [
+            CGPoint::new(0.0, 400.0),
+            CGPoint::new(1023.0, 400.0),
+            CGPoint::new(400.0, 0.0),
+            CGPoint::new(400.0, 767.0),
         ];
-        let edge = |x, y| hotzone_edge_in_bounds(CGPoint::new(x, y), 6.0, displays);
-        assert_eq!(edge(2.0, 50.0), Some(HotzoneEdge::Left));
-        assert_eq!(edge(98.0, 50.0), Some(HotzoneEdge::Right));
-        assert_eq!(edge(50.0, 2.0), Some(HotzoneEdge::Top));
-        assert_eq!(edge(50.0, 98.0), Some(HotzoneEdge::Bottom));
-        assert_eq!(edge(50.0, 50.0), None);
-        assert_eq!(edge(102.0, 50.0), Some(HotzoneEdge::Left));
+
+        for point in points {
+            for (event_type, expected) in [
+                (CGEventType::LeftMouseDown, "mouse down"),
+                (CGEventType::LeftMouseUp, "mouse up"),
+                (CGEventType::LeftMouseDragged, "mouse drag"),
+            ] {
+                let event = CGEvent::new_mouse_event(None, event_type, point, CGMouseButton::Left)
+                    .expect("create a synthetic left-button event");
+                assert!(
+                    !handler.input_handler(event_type, &event),
+                    "the input tap must not intercept {expected} at the display edge"
+                );
+                let delivered = receiver.try_recv().expect("the event must be forwarded");
+                match (delivered, event_type) {
+                    (
+                        Event::MouseDown {
+                            point: delivered,
+                            modifiers,
+                        },
+                        CGEventType::LeftMouseDown,
+                    )
+                    | (
+                        Event::MouseUp {
+                            point: delivered,
+                            modifiers,
+                        },
+                        CGEventType::LeftMouseUp,
+                    )
+                    | (
+                        Event::MouseDragged {
+                            point: delivered,
+                            modifiers,
+                        },
+                        CGEventType::LeftMouseDragged,
+                    ) => {
+                        assert_eq!(delivered, point);
+                        assert_eq!(modifiers, Modifiers::empty());
+                    }
+                    (other, _) => panic!("expected a plain mouse event, got {other:?}"),
+                }
+            }
+        }
     }
 }

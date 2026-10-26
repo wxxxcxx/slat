@@ -1,6 +1,7 @@
 # Columns are vertically scrollable content surfaces
 
-Status: Accepted, 2026-10-24.
+Status: Accepted, 2026-10-24. The clickable-edge paragraph below is superseded
+by [ADR 0025](0025-visible-sliver-parking.md).
 
 ## Context
 
@@ -54,10 +55,11 @@ focused item is already fully visible, neither axis moves. In particular, making
 an already-focused item join an existing stack scrolls to that item instead of
 waiting for another native focus event.
 
-Clickable hotzones are input adapters over standard focus/reveal actions. They do
-not own layout state or native window identity. Parking state is local to a
-display's strip and Native Space; no display acts as another display's layout
-owner or identity source.
+Parking uses a visible native sliver, never an input adapter layered over the
+screen edge. A click on that sliver goes to the native window and enters the
+ordinary focus/reveal path; it does not own layout state or native window
+identity. Parking state is local to a display's strip and Native Space; no
+display acts as another display's layout owner or identity source.
 
 ## Balance and custom height policies
 

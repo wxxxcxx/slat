@@ -759,13 +759,6 @@ fn raw_state_event(event: &Event) -> Option<StateEvent> {
             None,
             format!("delta={delta} axis={axis:?}"),
         ),
-        Event::HotzoneClick { point, edge } => raw(
-            "hotzone_click",
-            None,
-            None,
-            None,
-            format!("point={point:?} edge={edge:?}"),
-        ),
         Event::TouchpadDown => raw("touchpad_down", None, None, None, String::new()),
         Event::TouchpadUp => raw("touchpad_up", None, None, None, String::new()),
         Event::SpaceCreated { space_id } => {
