@@ -60,7 +60,15 @@ fn explicit_keyboard_focus_clears_column_scrolling_and_reveals_immediately() {
         min: crate::manager::Size::new(300, 700),
         max: crate::manager::Size::new(i32::MAX, i32::MAX),
     };
-    let mut harness = TestHarness::new();
+    let config: crate::config::Config = (
+        crate::config::MainOptions {
+            deck_runtime: crate::config::DeckRuntimeModeOption::Off,
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+    let mut harness = TestHarness::new().with_config(config);
     for id in 0..3 {
         harness = harness.with_window(id, |window| {
             window.native_size_range =

@@ -11,6 +11,9 @@ spool.setup {
     -- Clickable screen-edge hotzones switch between columns on left/right and
     -- stack items on top/bottom. Set 0 to disable.
     -- hotzone_width = 6,
+    -- Complete Deck runtime is the default product path. Set "off" to keep
+    -- legacy column scrolling, or "diagnostic" for read-only diagnostics.
+    deck_runtime = "enabled",
   },
   -- Editable preferences, not built-in window classification. Higher priority
   -- wins per field; equal priorities use rule-name order. Omit a matcher to
