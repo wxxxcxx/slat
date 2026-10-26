@@ -18,11 +18,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use objc2::rc::Retained;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{
+    DefinedClass, Encode, Encoding, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+};
 use objc2_app_kit::{
     NSBackingStoreType, NSBezierPath, NSColor, NSCompositingOperation, NSEvent, NSImage,
-    NSMainMenuWindowLevel, NSPanel, NSRunningApplication, NSView, NSWindowCollectionBehavior,
-    NSWindowStyleMask,
+    NSMainMenuWindowLevel, NSPanel, NSRunningApplication, NSToolTipTag, NSView,
+    NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
@@ -130,6 +132,23 @@ struct TabsBarViewIvars {
     icons: RefCell<HashMap<String, Retained<NSImage>>>,
 }
 
+/// What a tooltip owner answers with: an autoreleased `NSString`, or null for
+/// "no tooltip here".
+///
+/// `NSViewToolTipOwner` returns an autoreleased object, and `define_class!` only
+/// accepts an object return as `Retained<T>` under `#[unsafe(method_id(...))]`,
+/// which promises a *+1* result instead. This transparent wrapper carries the
+/// pointer without touching its ownership and reports the encoding `AppKit`
+/// declares, `@`; a bare `*mut NSString` would have reported `^@`.
+#[repr(transparent)]
+struct AutoreleasedString(*mut NSString);
+
+// SAFETY: `AutoreleasedString` is a transparent wrapper around one `id` — the
+// type `@` encodes — and the pointer is either a live `NSString` or null.
+unsafe impl Encode for AutoreleasedString {
+    const ENCODING: Encoding = Encoding::Object;
+}
+
 define_class!(
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
@@ -187,15 +206,31 @@ define_class!(
 
         /// The hover tooltip: the title of the icon under the pointer.
         ///
-        /// Answers an autoreleased string, the ownership `AppKit` expects from a
-        /// tooltip owner: the tooltip view copies it while it shows.
+        /// `AppKit` sends this to the tooltip's *owner*, which `publish` sets to
+        /// this view, and it passes the tooltipped view, the tooltip tag, the
+        /// pointer in this view's flipped coordinates, and the `userData`
+        /// pointer registered with `addToolTipRect:owner:userData:`.
+        ///
+        /// The declared parameters are `NSViewToolTipOwner`'s:
+        /// `- (NSString *)view:(NSView *)view stringForToolTip:(NSToolTipTag)tag
+        ///   point:(NSPoint)point userData:(void *)data`. That is four arguments
+        /// after `self` and `_cmd`, so a shorter Rust signature makes
+        /// `define_class!` abort while the class is registered — on the first
+        /// `TabsBarView::new`, before anything is drawn. Every parameter counts
+        /// and every type counts: the selector's argument count is asserted by
+        /// `objc2`, and its encodings are asserted by the tests below.
+        ///
+        /// Returns an autoreleased string, the ownership `AppKit` expects from a
+        /// tooltip owner: the tooltip copies it while it shows. A null return is
+        /// "no tooltip here".
         #[unsafe(method(view:stringForToolTip:point:userData:))]
         fn string_for_tool_tip(
             &self,
             _view: &NSView,
+            _tag: NSToolTipTag,
             point: NSPoint,
             _user_data: *mut std::ffi::c_void,
-        ) -> *mut NSString {
+        ) -> AutoreleasedString {
             let plan = self.ivars().plan.borrow();
             let title = plan
                 .as_ref()
@@ -203,9 +238,9 @@ define_class!(
                 .and_then(|(plan, index)| plan.icons.get(index))
                 .map(|icon| icon.title.trim().to_owned());
             let Some(title) = title.filter(|title| !title.is_empty()) else {
-                return std::ptr::null_mut();
+                return AutoreleasedString(std::ptr::null_mut());
             };
-            Retained::autorelease_return(NSString::from_str(&title))
+            AutoreleasedString(Retained::autorelease_return(NSString::from_str(&title)))
         }
     }
 );
@@ -225,6 +260,17 @@ impl TabsBarView {
     }
 
     /// Adopts a new plan and re-registers the tooltip rectangles under it.
+    ///
+    /// The tooltip owner is this view itself, and `AppKit` stores that owner
+    /// *unretained*: `addToolTipRect:owner:userData:` sends the owner no
+    /// `retain`, so nothing here can over-release it and no reference cycle
+    /// points back at the view. The other half of that contract is that the view
+    /// must outlive the tooltips it registers — which holds by construction,
+    /// because a view's tooltips belong to the view and `AppKit` drops them when
+    /// the view is deallocated. The one strong reference to the view is the
+    /// `PanelRecord` in the surface, and `present`/`remove`/`clear` either
+    /// re-register through `&self` or drop that record, so no tooltip can
+    /// outlive the view it names.
     fn publish(&self, plan: &TabsBarPlan) {
         *self.ivars().plan.borrow_mut() = Some(plan.clone());
         self.removeAllToolTips();
@@ -445,7 +491,9 @@ fn draw_image(image: &NSImage, rect: NSRect, opacity: f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::appkit_y;
+    use objc2::{ClassType, sel};
+
+    use super::{TabsBarView, appkit_y};
 
     #[test]
     fn a_single_display_maps_top_left_to_appkit_bottom_left() {
@@ -453,5 +501,65 @@ mod tests {
         // 900pt from the union top starts at y = 72 in AppKit coordinates.
         assert!((appkit_y(900.0, 28.0, 1_000.0) - 72.0).abs() < f64::EPSILON);
         assert!((appkit_y(0.0, 28.0, 1_000.0) - 972.0).abs() < f64::EPSILON);
+    }
+
+    /// The tooltip owner method's shape, checked against `AppKit`'s declaration
+    /// instead of against a running window server.
+    ///
+    /// `NSViewToolTipOwner` declares `- (NSString *)view:(NSView *)view
+    /// stringForToolTip:(NSToolTipTag)tag point:(NSPoint)point
+    /// userData:(void *)data`, so the selector takes four arguments after
+    /// `self` and `_cmd`. A Rust signature with one parameter too few aborts
+    /// `define_class!` while the class is registered — on a real machine that
+    /// happened inside the first `TabsBarView::new`, before any bar was drawn.
+    ///
+    /// Registering the class here fails at `cargo test` instead, with no window
+    /// server, no display and no panel. `objc2` verifies a declared method's
+    /// argument count itself, but it only verifies the *types* of a method that
+    /// the superclass also implements, and `NSView` does not implement this
+    /// tooltip owner method, so the encodings are asserted here.
+    ///
+    /// Creating a real `TabsBarView` cannot be tested: `AppKit` classes are
+    /// main-thread only, and libtest runs every test on a worker thread — even
+    /// with `--test-threads=1` — where `MainThreadMarker` does not exist.
+    #[test]
+    fn the_tooltip_owner_method_matches_the_appkit_declaration() {
+        // Registration itself is half the check: `define_class!` asserts each
+        // declared method's argument count against its selector's colons.
+        let class = <TabsBarView as ClassType>::class();
+        let selector = sel!(view:stringForToolTip:point:userData:);
+        let method = class
+            .instance_method(selector)
+            .expect("the view must implement the tooltip owner method");
+
+        assert_eq!(
+            method.arguments_count(),
+            6,
+            "-[{selector}] takes self, _cmd and four declared parameters"
+        );
+
+        let arguments = (0..method.arguments_count())
+            .map(|index| {
+                method
+                    .argument_type(index)
+                    .unwrap_or_else(|| panic!("argument {index} must have a type"))
+                    .to_str()
+                    .expect("method type encodings are ASCII")
+                    .to_owned()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            arguments,
+            ["@", ":", "@", "q", "{CGPoint=dd}", "^v"],
+            "the arguments must encode as the tooltipped view, the tag, the point and the user data"
+        );
+        assert_eq!(
+            method
+                .return_type()
+                .to_str()
+                .expect("method type encodings are ASCII"),
+            "@",
+            "a tooltip owner answers with an autoreleased NSString"
+        );
     }
 }
