@@ -231,10 +231,7 @@ fn upstream_missing_anchor_holds_dependent_members_until_reprojection() {
     use crate::ecs::window_frame::{
         WindowFrameProjectionHold, WindowFrameProjectionRevision, WindowFrameReprojectionRequested,
     };
-    use crate::ecs::{
-        DesiredWindowFrame, ObservedWindowFrame, PresentedWindowFrame, WindowFrameCommitSuspended,
-    };
-    use bevy::ecs::schedule::{IntoScheduleConfigs, Schedule};
+    use crate::ecs::{DesiredWindowFrame, ObservedWindowFrame, WindowFrameCommitSuspended};
 
     let mut harness = TestHarness::new().with_windows(2);
     harness.pump_frames(30);
@@ -272,39 +269,30 @@ fn upstream_missing_anchor_holds_dependent_members_until_reprojection() {
             .set_column_constraints(blocked_column, vec![WidthConstraint::Unsupported])
             .unwrap();
     }
+    // Model an old desired frame still awaiting confirmation. Only a fresh
+    // reprojection may clear this suspension.
     harness
         .world()
-        .entity_mut(blocked)
-        .remove::<ObservedWindowFrame>();
-    harness
-        .mock_state
-        .os_set_window_frame_silently(1, old_desired);
-    harness.world().entity_mut(valid).insert((
-        ObservedWindowFrame(old_desired),
-        PresentedWindowFrame(old_desired),
-        WindowFrameCommitSuspended::new(old_desired),
-        WindowFrameReprojectionRequested,
-    ));
+        .entity_mut(valid)
+        .insert(WindowFrameCommitSuspended::new(old_desired));
+    let writes_before_failure = harness.mock_state.frame_write_attempts(1);
+    harness.mock_state.fail_frame_updates(0, 20);
+    harness.pump_frames(3);
 
-    harness
-        .world()
-        .write_message(crate::events::Event::ReconcileWindows {
-            scope: crate::events::ReconcileScope::All,
-        });
-    let mut schedule = Schedule::default();
-    schedule.add_systems(
-        (
-            crate::ecs::layout::position_layout_windows,
-            crate::ecs::reconcile::reconcile_windows,
-            crate::ecs::present::present_window_frames,
-            crate::ecs::systems::commit_window_frame,
-        )
-            .chain(),
+    assert!(
+        harness
+            .world()
+            .get::<ObservedWindowFrame>(blocked)
+            .is_none(),
+        "the mocked AX failure must withdraw the upstream observation through the real reconcile path"
     );
-    // Drive the real TestHarness systems. The missing upstream anchor prevents
-    // Render from publishing the dependent column, so the historical desired
-    // frame must remain held instead of being confirmed by reconcile/commit.
-    schedule.run(harness.world());
+    assert!(
+        harness
+            .world()
+            .get::<WindowFrameProjectionHold>(valid)
+            .is_some(),
+        "the downstream member must be held when its upstream observed anchor disappears"
+    );
     assert_eq!(
         harness
             .world()
@@ -324,25 +312,19 @@ fn upstream_missing_anchor_holds_dependent_members_until_reprojection() {
     assert!(
         harness
             .world()
-            .get::<WindowFrameProjectionHold>(valid)
-            .is_some(),
-        "the downstream member must retain the old revision while its anchor is missing"
-    );
-    assert!(
-        harness
-            .world()
             .get::<WindowFrameCommitSuspended>(valid)
             .is_some(),
         "observing the old desired frame must not confirm it before reprojection"
     );
     assert_eq!(harness.mock_state.actual_window_frame(1), Some(old_desired));
+    assert_eq!(
+        harness.mock_state.frame_write_attempts(1),
+        writes_before_failure,
+        "a held dependent member must not write its historical desired frame"
+    );
 
-    let valid_before_recovery = old_desired;
     harness.mock_state.os_set_window_frame_silently(0, observed);
-    harness
-        .world()
-        .entity_mut(blocked)
-        .insert(ObservedWindowFrame(observed));
+    harness.mock_state.fail_frame_updates(0, 0);
     harness.pump_frames(70);
 
     let reprojected = harness
@@ -351,8 +333,8 @@ fn upstream_missing_anchor_holds_dependent_members_until_reprojection() {
         .expect("valid member target after anchor recovery")
         .0;
     assert_ne!(
-        reprojected, valid_before_recovery,
-        "the observed upstream width must produce a new dependent target"
+        reprojected, old_desired,
+        "the recovered observed width must produce a new dependent target"
     );
     assert_eq!(
         reprojected.min.x,
@@ -377,6 +359,12 @@ fn upstream_missing_anchor_holds_dependent_members_until_reprojection() {
         harness
             .world()
             .get::<WindowFrameCommitSuspended>(valid)
+            .is_none()
+    );
+    assert!(
+        harness
+            .world()
+            .get::<WindowFrameReprojectionRequested>(valid)
             .is_none()
     );
     assert_eq!(harness.mock_state.actual_window_frame(1), Some(reprojected));

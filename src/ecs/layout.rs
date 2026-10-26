@@ -18,6 +18,7 @@ use bevy::ecs::change_detection::{DetectChanges, DetectChangesMut, Ref};
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::{Entity, EntityHashMap, EntityHashSet};
 use bevy::ecs::hierarchy::ChildOf;
+use bevy::ecs::lifecycle::RemovedComponents;
 use bevy::ecs::query::{Added, Changed, Has, Or, With, Without};
 use bevy::ecs::schedule::IntoScheduleConfigs as _;
 use bevy::ecs::schedule::common_conditions::{not, resource_exists};
@@ -145,6 +146,7 @@ type RepositionedWindows<'w, 's> = Query<
             Changed<LayoutPosition>,
             Changed<Bounds>,
             Changed<NativeWindowSizeRange>,
+            Added<ObservedWindowFrame>,
             With<WindowFrameReprojectionRequested>,
         )>,
         With<Window>,
@@ -3290,9 +3292,12 @@ fn hold_withheld_projection_members(
 #[instrument(level = Level::DEBUG, skip_all)]
 #[allow(
     clippy::too_many_arguments,
-    reason = "the render inputs are independent by design; grouping them would hide the seam"
+    clippy::too_many_lines,
+    reason = "the render inputs are independent by design and the ordered pass keeps projection and its holds together"
 )]
 pub(crate) fn position_layout_windows(
+    mut removed_observed_frames: RemovedComponents<ObservedWindowFrame>,
+    changed_observed_frames: Query<(Entity, &ObservedWindowFrame), Changed<ObservedWindowFrame>>,
     repositioned: RepositionedWindows,
     workspaces: StableWorkspacePlacements,
     displays: DisplayViewports,
@@ -3304,6 +3309,18 @@ pub(crate) fn position_layout_windows(
     mut version: Local<u64>,
     mut commands: Commands,
 ) {
+    // A component removal is not a change event for queries above. The owning
+    // strip must still reproject in the frame after reconcile withdraws an
+    // observation, because a blocked column may have been using its observed
+    // width as the only trusted anchor for every following column.
+    let removed_observed_frames = removed_observed_frames.read().collect::<EntityHashSet>();
+    // A changed observation only needs a reprojection when it stops being a
+    // usable anchor. Ordinary readback changes remain presentation facts and do
+    // not create extra layout/reconciliation rounds.
+    let unavailable_observed_frames = changed_observed_frames
+        .iter()
+        .filter_map(|(entity, frame)| checked_frame_size(frame.0).is_none().then_some(entity))
+        .collect::<EntityHashSet>();
     let repositioned_entities = repositioned.iter().collect::<EntityHashSet>();
     let deck_projection_changed = deck_mode.is_changed() || deck_selection.is_changed();
     let deck_target_display = if deck_projection_changed {
@@ -3311,7 +3328,11 @@ pub(crate) fn position_layout_windows(
     } else {
         None
     };
-    if repositioned_entities.is_empty() && deck_target_display.is_none() {
+    if repositioned_entities.is_empty()
+        && removed_observed_frames.is_empty()
+        && unavailable_observed_frames.is_empty()
+        && deck_target_display.is_none()
+    {
         return;
     }
     // A `ParamSet`, not two parameters: the focus reader conflicts with the
@@ -3334,9 +3355,17 @@ pub(crate) fn position_layout_windows(
         let offset = *strip_position;
         let swiping = scrolling.is_some();
         let members = strip.all_windows();
+        let observed_anchor_removed = members
+            .iter()
+            .any(|entity| removed_observed_frames.contains(entity));
+        let observed_anchor_unavailable = members
+            .iter()
+            .any(|entity| unavailable_observed_frames.contains(entity));
         let deck_rerender = deck_target_display
             .is_some_and(|display| child_of.parent() == display && active && visible);
         if !deck_rerender
+            && !observed_anchor_removed
+            && !observed_anchor_unavailable
             && !members
                 .iter()
                 .any(|entity| repositioned_entities.contains(entity))

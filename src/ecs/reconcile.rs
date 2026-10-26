@@ -19,6 +19,7 @@ use crate::ecs::focus::{FocusCoordinator, FocusSignal, FocusSnapshot};
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::window_frame::{
     WindowFrameCorrection, WindowFrameProjectionHold, WindowFrameProjectionRevision,
+    checked_window_frame,
 };
 use crate::ecs::window_geometry::WindowGeometrySettling;
 use crate::ecs::workspace::WindowSpaceReassignmentPending;
@@ -879,6 +880,31 @@ type ReconcileWindowData = (
     Option<&'static WindowFrameProjectionRevision>,
 );
 
+/// Computes the members whose independent-column projection depends on an
+/// observed width anchor that is no longer available.
+///
+/// Render and reconcile must answer this question from the same layout rule.
+/// The optional excluded entity models the frame read that just failed before
+/// its removal command has been applied.
+fn withheld_projection_members<'a>(
+    strips: impl Iterator<Item = &'a LayoutStrip>,
+    frames: &HashMap<Entity, IRect>,
+    observed_frames: &HashMap<Entity, IRect>,
+    excluded_observation: Option<Entity>,
+) -> HashSet<Entity> {
+    strips
+        .flat_map(|strip| {
+            strip.projection_withheld_members(&|entity| frames.get(&entity).copied(), &|entity| {
+                if Some(entity) == excluded_observation {
+                    None
+                } else {
+                    observed_frames.get(&entity).copied()
+                }
+            })
+        })
+        .collect()
+}
+
 #[derive(SystemParam)]
 pub(crate) struct ReconcileState<'w, 's> {
     applications: Query<'w, 's, (Entity, &'static mut Application)>,
@@ -1311,6 +1337,44 @@ impl ReconcileState<'_, '_> {
                     .then_some(row.0)
             })
             .collect::<HashSet<_>>();
+        let projection_frames = self
+            .windows
+            .iter()
+            .filter_map(|row| {
+                let unavailable = row
+                    .3
+                    .as_ref()
+                    .is_some_and(|state| state.excludes_from_layout_projection());
+                if unavailable || row.9 || row.11.4 {
+                    return None;
+                }
+                checked_window_frame(row.4.0, row.5.0).map(|frame| (row.0, frame))
+            })
+            .collect::<HashMap<_, _>>();
+        let observed_projection_frames = self
+            .windows
+            .iter()
+            .filter_map(|row| row.8.as_ref().map(|observed| (row.0, observed.0)))
+            .collect::<HashMap<_, _>>();
+        let projection_revisions = self
+            .windows
+            .iter()
+            .map(|row| {
+                let revision = row.13.map_or(0, |revision| revision.0);
+                (row.0, revision)
+            })
+            .collect::<HashMap<_, _>>();
+        let held_projection_members = self
+            .windows
+            .iter()
+            .filter_map(|row| row.12.is_some().then_some(row.0))
+            .collect::<HashSet<_>>();
+        let mut withheld = withheld_projection_members(
+            self.workspaces.iter(),
+            &projection_frames,
+            &observed_projection_frames,
+            None,
+        );
         let height_eligible = |member: Entity| height_participants.contains(&member);
         let native_fullscreen_windows = self.fullscreen.iter().collect::<HashSet<_>>();
         // Notifications only invalidate the projection. Read the AX frame for
@@ -1355,8 +1419,20 @@ impl ReconcileState<'_, '_> {
             // A hold names the revision that was present when projection became
             // unresolved. Until render publishes a newer target, an observation of
             // the historical desired frame cannot confirm, align, or adopt intent.
-            let reprojection_pending = projection_hold
-                .is_some_and(|hold| hold.requires_reprojection_after(projection_revision));
+            let upstream_anchor_missing = withheld.contains(&entity);
+            if upstream_anchor_missing
+                && !floating
+                && !unavailable
+                && !space_reassignment_pending
+                && projection_hold.is_none()
+            {
+                commands
+                    .entity(entity)
+                    .try_insert(WindowFrameProjectionHold::new(projection_revision));
+            }
+            let reprojection_pending = upstream_anchor_missing
+                || projection_hold
+                    .is_some_and(|hold| hold.requires_reprojection_after(projection_revision));
             if space_reassignment_pending {
                 sync.frame_convergence.remove(&entity);
                 let Ok(frame) = window.update_frame().inspect_err(|error| {
@@ -1388,6 +1464,26 @@ impl ReconcileState<'_, '_> {
                 warn!(window_id, %error, "unable to observe window frame");
             }) else {
                 remove_observed_frame(entity, commands);
+                // The removal command is deferred until after this pass. Install
+                // the dependent holds now from the same projection rule, using an
+                // observation map that already excludes this failed anchor, so the
+                // PostUpdate commit cannot act on the historical target.
+                let failed_withheld = withheld_projection_members(
+                    self.workspaces.iter(),
+                    &projection_frames,
+                    &observed_projection_frames,
+                    Some(entity),
+                );
+                for &member in &failed_withheld {
+                    if held_projection_members.contains(&member) {
+                        continue;
+                    }
+                    let revision = projection_revisions.get(&member).copied().unwrap_or(0);
+                    commands
+                        .entity(member)
+                        .try_insert(WindowFrameProjectionHold::new(revision));
+                }
+                withheld.extend(failed_withheld);
                 continue;
             };
 
@@ -1407,12 +1503,14 @@ impl ReconcileState<'_, '_> {
                     .remove::<(WindowFrameCorrection, WindowFrameCommitSuspended)>();
             }
             let owning_strip = self.workspaces.iter().find(|strip| strip.contains(entity));
-            let projection_blocked = owning_strip.as_ref().is_some_and(|strip| {
-                strip.index_of(entity).ok().is_none_or(|index| {
-                    strip.effective_column_width(index).is_err()
-                        || strip.height_projection_is_blocked_for_column(index, &height_eligible)
-                })
-            });
+            let projection_blocked = upstream_anchor_missing
+                || owning_strip.as_ref().is_some_and(|strip| {
+                    strip.index_of(entity).ok().is_none_or(|index| {
+                        strip.effective_column_width(index).is_err()
+                            || strip
+                                .height_projection_is_blocked_for_column(index, &height_eligible)
+                    })
+                });
             if !floating
                 && !projection_blocked
                 && !reprojection_pending
