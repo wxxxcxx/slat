@@ -2010,6 +2010,7 @@ fn publish_failure(
 mod tests {
     #[cfg(feature = "lua")]
     use bevy::ecs::change_detection::{DetectChanges, DetectChangesMut};
+    use bevy::ecs::entity::EntityHashMap;
     #[cfg(feature = "lua")]
     use bevy::ecs::schedule::IntoScheduleConfigs;
     use bevy::ecs::system::RunSystemOnce;
@@ -2020,8 +2021,10 @@ mod tests {
 
     use super::*;
     use crate::ecs::focus::FocusCoordinator;
-    use crate::ecs::layout::{Column, StackItem, WidthConstraint, WidthIntent};
+    use crate::ecs::layout::{Column, HeightConstraint, StackItem, WidthConstraint, WidthIntent};
     use crate::ecs::native_space::VisibleNativeSpaceMarker;
+    use crate::ecs::render::{HorizontalCap, RenderWindow, VerticalCap, render_desktop_layout};
+    use crate::position::PositionMode;
 
     #[derive(Default, Resource)]
     struct DeckModeChanged(bool);
@@ -2314,6 +2317,132 @@ mod tests {
                 entity
             })
             .collect()
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one regression keeps the authored minima, stack projection, scroll offset, and Deck target together"
+    )]
+    fn default_runtime_deck_fills_three_fitting_items_before_stack_scroll() {
+        const VIEWPORT_HEIGHT: i32 = 1_041;
+        const COLUMN_WIDTH: i32 = 900;
+        const SCROLL_OFFSET: i32 = 303;
+
+        let config = Config::default();
+        assert_eq!(
+            config.deck_runtime_mode(),
+            DeckRuntimeModeOption::Enabled,
+            "the built-in configuration must select the complete Deck runtime"
+        );
+        let mode = DeckRuntimeMode::from(config.deck_runtime_mode());
+        assert_eq!(mode, DeckRuntimeMode::Enabled);
+
+        let mut world = World::new();
+        let windows = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
+        let mut strip = LayoutStrip::default();
+        strip.append(windows[0]);
+        for window in &windows[1..] {
+            strip.append(*window);
+            strip.stack(*window).unwrap();
+        }
+        let column = strip.column_id(windows[0]).unwrap();
+        strip
+            .set_width_intent(column, WidthIntent::Absolute(f64::from(COLUMN_WIDTH)))
+            .unwrap();
+        strip.initialize_height_policy(0, true).unwrap();
+        let item_ids = strip
+            .column_height_items(0)
+            .unwrap()
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>();
+        for (item, min) in item_ids.into_iter().zip([158, 448, 392]) {
+            strip
+                .set_native_height_constraint(item, Some(HeightConstraint { min, max: i32::MAX }))
+                .unwrap();
+        }
+
+        let projection = strip
+            .effective_stack_heights_for(0, Some(VIEWPORT_HEIGHT), &|_| true)
+            .unwrap();
+        assert_eq!(
+            projection
+                .iter()
+                .map(|(_, height)| height.slot)
+                .collect::<Vec<_>>(),
+            [448, 448, 448],
+            "Balanced must raise all three items to the largest minimum"
+        );
+        assert_eq!(projection.content_height, 1_344);
+        assert!(projection.content_height > VIEWPORT_HEIGHT);
+        assert!(
+            projection
+                .iter()
+                .all(|(_, height)| height.slot <= VIEWPORT_HEIGHT),
+            "each item must fit the viewport on its own"
+        );
+        strip
+            .set_scroll_offset_y(0, SCROLL_OFFSET)
+            .expect("the fixture offset is inside the stack scroll range");
+
+        let windows_snapshot = windows
+            .iter()
+            .map(|entity| {
+                let frame = IRect::new(0, 0, COLUMN_WIDTH, 448);
+                (
+                    *entity,
+                    RenderWindow {
+                        frame,
+                        observed_frame: Some(frame),
+                        horizontal_padding: 0,
+                        horizontal_cap: HorizontalCap::Unbounded,
+                        vertical_cap: VerticalCap::Unbounded,
+                        tiling_eligible: true,
+                        parking: None,
+                    },
+                )
+            })
+            .collect::<EntityHashMap<_>>();
+        let layout = render_desktop_layout(
+            Entity::PLACEHOLDER,
+            &strip,
+            Some(windows[0]),
+            &DeckSelectionState::default(),
+            Origin::new(0, 0),
+            PositionMode::Visible,
+            IRect::new(0, 0, 1_200, VIEWPORT_HEIGHT),
+            false,
+            mode == DeckRuntimeMode::Enabled,
+            &windows_snapshot,
+            &config,
+            0,
+        );
+
+        assert_eq!(layout.deck_columns().len(), 1);
+        let selection = layout.deck_columns()[0];
+        assert_eq!(
+            selection.active_item,
+            strip.column_height_items(0).unwrap()[0].id
+        );
+        let active_frame = layout
+            .get(windows[0])
+            .expect("the active Deck item must have a desired frame");
+        assert_eq!(
+            active_frame,
+            IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT),
+            "the active item must request and receive the full Deck viewport"
+        );
+        assert!(
+            layout.entries().all(|(_, frame)| frame.min.y >= 0),
+            "default Deck mode must not publish the old negative-y Stack scroll target"
+        );
+        for window in windows {
+            assert_eq!(
+                layout.get(window),
+                Some(IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT))
+            );
+        }
     }
 
     fn command_manager(world: &mut World, cursor: Option<IVec2>) {

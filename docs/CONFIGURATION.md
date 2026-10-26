@@ -52,14 +52,14 @@ General behavior settings for the window manager.
 | `experimental_space_control` | Boolean | `false` | Enables capability-probed private Space control. The current backend may focus a Space on the active display or move windows to a user Space; create/delete remain unavailable. This never injects into Dock and does not require disabling SIP. |
 | `automatic_reconcile` | Boolean | `true` | Enables full application inventory sweeps on the one-second heartbeat and mouse-up. Disabling skips only these sweeps: frame/focus heartbeats, Space/display changes, wake, Mission Control exit, scoped notifications and explicit `reconcile-windows` requests still reconcile. |
 | `space_switch_animation` | Boolean | `true` | Uses the native Mission Control animation when focusing a Space. Requires macOS's “Move left/right a space” shortcuts to be enabled. When disabled, Spool uses the instant high-velocity gesture path. |
-| `deck_runtime` | String | `"off"` | Deck runtime integration mode: `"off"` for the complete legacy behavior, `"diagnostic"` for read-only diagnostics that never move windows, or `"enabled"` to use Deck layout, floating, Deck, and focus behavior. |
+| `deck_runtime` | String | `"enabled"` | Deck runtime integration mode: `"off"` for the complete legacy behavior, `"diagnostic"` for read-only diagnostics that never move windows, or `"enabled"` to use Deck layout, floating, Deck, and focus behavior. |
 
 ### Deck runtime mode
 
 `deck_runtime` is strict: unknown values reject the whole configuration, just
 like any other invalid setting, and the last working configuration remains
-active after a failed reload. The default is `"off"`; the default will be
-revisited only after real-daemon acceptance.
+active after a failed reload. The default is `"enabled"`; set it to `"off"`
+explicitly to keep the legacy Stack column-scrolling behavior.
 
 ```lua
 spool.setup {

@@ -1,6 +1,6 @@
 # Deck runtime 接入落地方案
 
-状态（2026-10-26 更新）：原稿基于 `main@578d3bc5d4e16fc1fa585818ebc735fb72a31da9`，曾标注为“设计方案、尚未实现、尚未真机验收”；该状态已经过时。当前 `main` 已实现配置模式、平铺资格与浮动、逐列投影、Stack/Deck 几何、Deck 命令、focus/raise 和诊断路径；`deck_runtime` 默认仍为 `off`。核心真机复测已在 `main@e4842de9ce6a88ed03d3a699632301e584e12c06` 通过，详见[复测报告](../reviews/deck-live-retest-2026-10-26.md)与[结构化断言](../reviews/evidence/deck-live-retest-2026-10-26/structured-assertions.json)。内部 repair 次数、native AppKit tabs 和透明窗口语义仍为 UNVERIFIED；当前行为边界以 [ADR 0023](../adr/0023-axis-fit-and-stack-deck-presentation.md) 和 [ADR 0024](../adr/0024-tiling-eligibility-floating-and-deck-commands.md) 为准。下文保留原设计推演与历史基线，不再表示当前实现状态。
+状态（2026-10-26 更新）：原稿基于 `main@578d3bc5d4e16fc1fa585818ebc735fb72a31da9`，曾标注为“设计方案、尚未实现、尚未真机验收”；该状态已经过时。当前 `main` 已实现配置模式、平铺资格与浮动、逐列投影、Stack/Deck 几何、Deck 命令、focus/raise 和诊断路径；`deck_runtime` 默认已切换为 `enabled`，显式 `off` 仍保留旧行为。核心真机复测已在 `main@e4842de9ce6a88ed03d3a699632301e584e12c06` 通过，详见[复测报告](../reviews/deck-live-retest-2026-10-26.md)与[结构化断言](../reviews/evidence/deck-live-retest-2026-10-26/structured-assertions.json)。内部 repair 次数、native AppKit tabs 和透明窗口语义仍为 UNVERIFIED；当前行为边界以 [ADR 0023](../adr/0023-axis-fit-and-stack-deck-presentation.md) 和 [ADR 0024](../adr/0024-tiling-eligibility-floating-and-deck-commands.md) 为准。下文保留原设计推演与历史基线，不再表示当前实现状态。
 
 ## 0. 结论与边界
 
@@ -93,7 +93,7 @@ flowchart LR
 | Deck 写入票据 | 每个受控 window 上的 `DeckWindowLease` / `DeckWriteTicket` | 与当前 column/generation 绑定；Blocked 时保留 lease 以冻结新效果，不写回退 frame |
 | 全局 confirmed focus | 现有 `FocusCoordinator` Resource | 不复制；Deck 只读 snapshot |
 | Mission Control / display topology | 现有 `MissionControlActive` / `NativeTopology` Resource | effect eligibility 输入，不成为列状态 |
-| `DeckRuntimeMode` | 单一 Resource（由配置构造） | `Off|Diagnostic|Enabled`；默认 `Off`，详见 §8 |
+| `DeckRuntimeMode` | 单一 Resource（由配置构造） | `Off|Diagnostic|Enabled`；默认 `Enabled`，详见 §8 |
 | 本 tick 的 snapshot batch / effect queue / hit-test result | system-local `Local` | 只活一次 system run，不能保存 generation、timer、selection 或 last stable；跨 tick 的东西必须回到上面的 component/resource |
 | AxisFit / geometry / projection chain | 纯值 | 来自已信任输入，不持有 ECS/native 状态，也不直接产生 effect |
 
@@ -517,7 +517,7 @@ WindowApi::focus_without_raise(...)       // does not raise; keeps existing beha
 
 ## 8. 分阶段实施 slices
 
-所有阶段保持 `DeckRuntimeMode` 的 `Off | Diagnostic | Enabled` 三态；默认 `Off`，`Diagnostic` 只读，只有 `Enabled` 且 effect gate Ready 才写 native。阶段不得合并成一次大提交。
+所有阶段保持 `DeckRuntimeMode` 的 `Off | Diagnostic | Enabled` 三态；产品默认 `Enabled`，显式 `Off` 保留旧行为，`Diagnostic` 只读，只有 `Enabled` 且 effect gate Ready 才写 native。阶段不得合并成一次大提交。
 
 ### Slice A：tiling eligibility、floating adapter 与只读 geometry
 
@@ -591,7 +591,7 @@ WindowApi::focus_without_raise(...)       // does not raise; keeps existing beha
 - [ ] 透明/半透明、Mission Control/Exposé、AX tree/VoiceOver/app switcher、z-order/hit-test、native tabs、user-minimized/hidden/fullscreen。
 - [ ] 多 Display/Space 换入换出只对 ActiveDisplay visible active Space 产生 effect；TooLarge 按窗口所属 Display 判定且 sticky；其他 Display 零 Deck effect。
 - [ ] `cargo test -p spool`、`cargo clippy -p spool --all-targets -- -D warnings`、source/compile-fail guards 与 inspection JSON/截图/日志证据齐全。
-- [ ] `Off` 可即时关闭；默认启用单独提交可 revert。任何 native raise bypass、旧 generation stable、viewport fallback frame、offset revision reset 或 authored intent 改动均判定失败并保持默认 Off。
+- [ ] `Off` 可即时关闭；默认启用可配置回退。任何 native raise bypass、旧 generation stable、viewport fallback frame、offset revision reset 或 authored intent 改动均判定失败并保持显式 Off。
 
 **回滚：** mode fallback 到 `Off`；不写回旧 geometry、不补 component clone/setter、不恢复无 permit raise、不迁移 launchd。真机验收前本文与 ADR 0024 继续标注“未实现、未真机验收”。
 
@@ -629,7 +629,7 @@ WindowApi::focus_without_raise(...)       // does not raise; keeps existing beha
 
 ### 11.1 实现默认（proposed）
 
-- **模式默认：** 首版实现先 `Off`；`Diagnostic` 手动只读；真机全部通过后才单独提交默认 `Enabled` 的发布决策。
+- **模式默认：** 产品默认 `Enabled`；`Diagnostic` 手动只读；显式 `Off` 仍提供旧 Stack 行为。
 - **Deck 进入/退出：** 进入严格 `content_height > viewport` 且所有 item 各自 fit；`==` 保持 Stack。是否设置 presentation hysteresis 只能作为一项性能/体验优化，不能把 TooLarge item 改回 Deck；退出必须按 eligibility 和最新 content 重新评估。
 - **Frame/focus：** 250 ms settle；quick frame confirmation 立刻 focus；后台 1 s/final checkpoint 仅验证；focus submission 后仍使用现有 250 ms/1 s/5 s confirmed-focus probes。
 - **输入：** 只接受配置层发出的 `DeckPrevious/DeckNext`；修饰键+滚动是建议默认，不是内建规则。

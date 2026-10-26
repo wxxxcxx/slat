@@ -430,7 +430,8 @@ impl Config {
     /// Returns the configured Deck runtime integration mode.
     ///
     /// Kept as a configuration-only enum so parsing and validation do not
-    /// depend on the ECS runtime type. The default is [`DeckRuntimeModeOption::Off`].
+    /// depend on the ECS runtime type. The default is
+    /// [`DeckRuntimeModeOption::Enabled`].
     pub fn deck_runtime_mode(&self) -> DeckRuntimeModeOption {
         self.options().deck_runtime
     }
@@ -564,11 +565,11 @@ struct InnerConfig {
 #[serde(rename_all = "lowercase")]
 pub enum DeckRuntimeModeOption {
     /// Preserve the legacy window behavior and do not run Deck diagnostics.
-    #[default]
     Off,
     /// Produce read-only Deck diagnostics without changing window behavior.
     Diagnostic,
     /// Enable Deck layout, floating, presentation, and focus behavior.
+    #[default]
     Enabled,
 }
 
@@ -654,7 +655,7 @@ pub struct MainOptions {
     /// override this per invocation. Default: 1.0.
     pub deck_scroll_threshold: Option<f64>,
 
-    /// Selects the Deck runtime integration mode. Default: `off`.
+    /// Selects the Deck runtime integration mode. Default: `enabled`.
     #[serde(default)]
     pub deck_runtime: DeckRuntimeModeOption,
 }
@@ -690,7 +691,7 @@ impl Default for MainOptions {
             automatic_reconcile: None,
             stack_balance_on_enter: None,
             deck_scroll_threshold: None,
-            deck_runtime: DeckRuntimeModeOption::Off,
+            deck_runtime: DeckRuntimeModeOption::Enabled,
         }
     }
 }
@@ -1789,14 +1790,14 @@ mod lua_setup_tests {
     }
 
     #[test]
-    fn deck_runtime_mode_defaults_off_and_accepts_each_mode() {
+    fn deck_runtime_mode_defaults_enabled_and_accepts_each_explicit_mode() {
         assert_eq!(
             Config::default().deck_runtime_mode(),
-            DeckRuntimeModeOption::Off
+            DeckRuntimeModeOption::Enabled
         );
         assert_eq!(
             config_from_source("return {}").deck_runtime_mode(),
-            DeckRuntimeModeOption::Off
+            DeckRuntimeModeOption::Enabled
         );
 
         for (value, expected) in [
