@@ -8,9 +8,6 @@ spool.setup {
     -- New stacks start balanced. A manual height edit switches that column to
     -- custom; Space Layout Equalize returns it to balanced.
     -- stack_balance_on_enter = true,
-    -- Clickable screen-edge hotzones switch between columns on left/right and
-    -- stack items on top/bottom. Set 0 to disable.
-    -- hotzone_width = 6,
     -- Complete Deck runtime is the default product path. Set "off" to keep
     -- legacy column scrolling, or "diagnostic" for read-only diagnostics.
     deck_runtime = "enabled",

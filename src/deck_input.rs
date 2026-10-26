@@ -27,19 +27,6 @@ use crate::presentation::{
     TransitionRejection,
 };
 
-/// A vertical edge that can originate a Deck step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VerticalHotzone {
-    /// The top edge selects the previous item.
-    Top,
-    /// The bottom edge selects the next item.
-    Bottom,
-    /// The left edge remains available to existing column navigation.
-    Left,
-    /// The right edge remains available to existing column navigation.
-    Right,
-}
-
 /// The direction of one discrete item step within a column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepDirection {
@@ -133,8 +120,6 @@ impl Error for VerticalInputConfigError {}
 /// One raw vertical input sample for a column.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RawVerticalInput {
-    /// A pointer entered or clicked one vertical hotzone.
-    Hotzone(VerticalHotzone),
     /// A scroll wheel or touchpad reported a vertical delta.
     ScrollDelta(f64),
 }
@@ -146,8 +131,6 @@ pub enum NormalizedVerticalInput {
     Step(StepDirection),
     /// A finite delta was retained below the configured threshold.
     Accumulating,
-    /// The input belongs to horizontal navigation and was not consumed.
-    Unhandled,
     /// A non-finite delta was discarded and the retained remainder was reset.
     DiscardedNonFinite,
 }
@@ -160,8 +143,7 @@ pub enum NormalizedVerticalInput {
 /// motion. Each call can emit at most one step. A finite delta larger than the
 /// threshold retains only a remainder that is strictly below the threshold;
 /// an unrepresentable or still-large remainder is discarded rather than
-/// leaking an implicit subsequent step. A vertical hotzone step clears the
-/// remainder. Horizontal hotzones are unhandled and leave it untouched.
+/// leaking an implicit subsequent step.
 #[derive(Clone, Copy, Debug)]
 pub struct VerticalInputNormalizer {
     config: VerticalInputConfig,
@@ -194,17 +176,6 @@ impl VerticalInputNormalizer {
     /// configured threshold.
     pub fn normalize(&mut self, input: RawVerticalInput) -> NormalizedVerticalInput {
         match input {
-            RawVerticalInput::Hotzone(VerticalHotzone::Top) => {
-                self.accumulator = 0.0;
-                NormalizedVerticalInput::Step(StepDirection::Previous)
-            }
-            RawVerticalInput::Hotzone(VerticalHotzone::Bottom) => {
-                self.accumulator = 0.0;
-                NormalizedVerticalInput::Step(StepDirection::Next)
-            }
-            RawVerticalInput::Hotzone(VerticalHotzone::Left | VerticalHotzone::Right) => {
-                NormalizedVerticalInput::Unhandled
-            }
             RawVerticalInput::ScrollDelta(delta) if !delta.is_finite() => {
                 self.accumulator = 0.0;
                 NormalizedVerticalInput::DiscardedNonFinite
@@ -795,39 +766,6 @@ mod tests {
             incarnation: write.target.incarnation,
             confirmed_focus: write.target.window,
         }
-    }
-
-    #[test]
-    fn a_hotzone_top_bottom_map_to_previous_next_and_horizontal_is_unhandled() {
-        let config = VerticalInputConfig::new(1.0, ScrollDirection::Natural)
-            .expect("finite positive threshold");
-        let mut normalizer = VerticalInputNormalizer::new(config);
-
-        assert_eq!(
-            normalizer.normalize(RawVerticalInput::Hotzone(VerticalHotzone::Top)),
-            NormalizedVerticalInput::Step(StepDirection::Previous)
-        );
-        assert_eq!(
-            normalizer.normalize(RawVerticalInput::Hotzone(VerticalHotzone::Bottom)),
-            NormalizedVerticalInput::Step(StepDirection::Next)
-        );
-        assert_eq!(
-            normalizer.normalize(RawVerticalInput::Hotzone(VerticalHotzone::Left)),
-            NormalizedVerticalInput::Unhandled
-        );
-        assert_eq!(
-            normalizer.normalize(RawVerticalInput::Hotzone(VerticalHotzone::Right)),
-            NormalizedVerticalInput::Unhandled
-        );
-        assert_eq!(
-            normalizer.normalize(RawVerticalInput::ScrollDelta(0.6)),
-            NormalizedVerticalInput::Accumulating
-        );
-        assert_eq!(
-            normalizer.normalize(RawVerticalInput::Hotzone(VerticalHotzone::Bottom)),
-            NormalizedVerticalInput::Step(StepDirection::Next)
-        );
-        assert!(normalizer.accumulator().abs() < f64::EPSILON);
     }
 
     #[test]

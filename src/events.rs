@@ -270,9 +270,6 @@ pub enum Event {
     /// A mouse scroll has been detected.
     Scroll { delta: f64, axis: ScrollAxis },
 
-    /// A click landed inside a configured screen-edge hotzone.
-    HotzoneClick { point: CGPoint, edge: HotzoneEdge },
-
     /// Fingers have been placed on the touchpad.
     TouchpadDown,
     /// All fingers are up from the touchpad.
@@ -374,14 +371,6 @@ pub enum ScrollAxis {
     Vertical,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum HotzoneEdge {
-    Left,
-    Right,
-    Top,
-    Bottom,
-}
-
 impl Event {
     /// Creates the single ECS entry event for every requested action.
     pub const fn action_requested(action: Action) -> Self {
@@ -426,7 +415,6 @@ impl Event {
                 | Event::MouseMoved { .. }
                 | Event::Swipe { .. }
                 | Event::Scroll { .. }
-                | Event::HotzoneClick { .. }
                 | Event::TouchpadDown
                 | Event::TouchpadUp
         )

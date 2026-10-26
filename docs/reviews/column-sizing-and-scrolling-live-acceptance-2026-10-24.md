@@ -1,5 +1,9 @@
 # Column constraints and vertical scrolling live acceptance
 
+> Historical note: screen-edge hotzones were removed by
+> [ADR 0025](../../adr/0025-visible-sliver-parking.md). References below record
+> the former behavior and evidence only; they are not current product behavior.
+
 Date: 2026-10-24. Scope: exercise the current debug binary against the live
 desktop for standard/nonstandard admission, native min/max constraints, Balanced
 and Custom stack heights, vertical scrolling, focus inheritance, explicit reveal,

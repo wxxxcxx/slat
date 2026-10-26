@@ -1,5 +1,9 @@
 # Deck runtime 接入落地方案
 
+> **历史状态注记（2026-10-26）：** 本文中的 hotzone 输入方案已由
+> [ADR 0025](../adr/0025-visible-sliver-parking.md) 移除；屏幕边缘点击只属于
+> native window。以下仅保留原设计推演与历史基线，不再作为现行计划。
+
 状态（2026-10-26 更新）：原稿基于 `main@578d3bc5d4e16fc1fa585818ebc735fb72a31da9`，曾标注为“设计方案、尚未实现、尚未真机验收”；该状态已经过时。当前 `main` 已实现配置模式、平铺资格与浮动、逐列投影、Stack/Deck 几何、Deck 命令、focus/raise 和诊断路径；`deck_runtime` 默认已切换为 `enabled`，显式 `off` 仍保留旧行为。核心真机复测已在 `main@e4842de9ce6a88ed03d3a699632301e584e12c06` 通过，详见[复测报告](../reviews/deck-live-retest-2026-10-26.md)与[结构化断言](../reviews/evidence/deck-live-retest-2026-10-26/structured-assertions.json)。内部 repair 次数、native AppKit tabs 和透明窗口语义仍为 UNVERIFIED；当前行为边界以 [ADR 0023](../adr/0023-axis-fit-and-stack-deck-presentation.md) 和 [ADR 0024](../adr/0024-tiling-eligibility-floating-and-deck-commands.md) 为准。下文保留原设计推演与历史基线，不再表示当前实现状态。
 
 ## 0. 结论与边界
@@ -354,7 +358,10 @@ NativeSizeEvidence {
 
 **验收必须覆盖**：未绑定垂直 roll 无 Deck selection/focus；自定义全局/per-binding threshold；finite>0 校验；一阈值最多一命令；方向反转/移动列/快捷键 release 清空；惯性不续命令；pointer-target 成功后置前并取得焦点；transaction active/overview/边界 no-op 不排队；Stack offset 前后不变；非 active Display 零 Deck effect。
 
-### 5.2 hotzone
+### 5.2 已移除的 hotzone（历史记录）
+
+本节方案已由 [ADR 0025](../adr/0025-visible-sliver-parking.md) 完全移除，不再实现。
+保留以下文字只为解释当时的设计基线；现行方案是 visible sliver + native click。
 
 `hotzone_click_trigger`（`src/ecs/mouse.rs:69-125`）保持水平导航和 Stack 垂直导航。它已经按 point 找到 Display/active workspace，但还要增加 §5.0 的 `ActiveDisplayMarker` 检查；只有 active Display 上 pointer 命中的 Deck 列才把 Top/Bottom click 映射到同一个 `DeckPrevious`/`DeckNext` 命令：
 

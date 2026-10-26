@@ -1,5 +1,9 @@
 # 用统一轴适配派生 Stack 与 Deck presentation
 
+Status note: clickable edge input described below was removed by
+[ADR 0025](0025-visible-sliver-parking.md). Deck navigation is command-driven;
+screen-edge clicks always belong to native windows.
+
 Status: Accepted design, 2026-10-25（第三次审查修订）；部分被 [ADR 0024](0024-tiling-eligibility-floating-and-deck-commands.md) 收窄/取代。本文只确定设计与实现边界；尚未实现，也未经完整真机验收。它部分收窄 [ADR 0022](0022-columns-are-vertically-scrollable-content-surfaces.md) 对“稳定溢出 stack 仍以纵向滚动呈现”的假设，但不删除其 Stack 内容面、offset 或焦点连续性模型。第三次修订把列内 selection、全局 confirmed focus、写入权限、稳定呈现状态和写事务阶段分开；这些是本次设计的一部分，不是已实现事实。**Superseded in part:** ADR 0024 取代 `Deck-Oversized`、oversized item 进入 Deck/借横向滚动查看、所有 Deck item 共用 top-left，以及未配置修饰键的垂直 roll 自动切换 Deck；它保留 AxisFit、Unknown/Conflict/Slack、PresentationOnly、合法内容溢出的 Deck-Fill、focus transaction、先 frame 后 focus 和不伪造身份/不隐藏等规则。
 
 ## Context
@@ -419,7 +423,7 @@ Deck 的垂直输入是 active navigation，不是 `Column Scroll Offset`：
 - `ColumnSelection` 的 DeckStep、fallback 与 remembered memory 可以独立更新。非焦点列的 DeckStep 只改变本列 selection 和 frame transaction；它不抢全局 focus，也不需要等待任何其他列的 `Settled`。
 - `FocusedActive` 只由全局 confirmed focus observation 派生。全局 focus 进入本列 item 时更新本列 selection；离开到其他列、floating 或 untracked 目标时，其他列的 remembered selection 原样保留。
 - “focused-active”只决定该列是否需要 reveal/raise/follow。一个 background transaction 可以完成 `AwaitingFrame → Settled`；只有携带 `request_focus = true` 的 selection 才进入 `AwaitingFocus`。
-- DeckStep 必须显式携带 `request_focus`：当前 focused-active 列内的导航以及 click/hotzone 的显式激活请求设为 true；背景列中不表示全局激活的滚轮导航设为 false。策略变化不能把已有 background selection 隐式升级为 focus request。
+- DeckStep 必须显式携带 `request_focus`：当前 focused-active 列内的命令导航以及对 native sliver/window 的显式激活请求设为 true；背景列中不表示全局激活的滚轮导航设为 false。策略变化不能把已有 background selection 隐式升级为 focus request。
 - selection 与 confirmed focus 不要求相同。诊断分别显示 `selection`、`focused_active` 和原生 `confirmed_focus`；任何一项都不能由另外一项伪造。
 
 `AXRaise` 可能成功返回却改变应用的 key/main window，或根本没有产生期望 focus，因此 raise action 的返回值不是 success evidence。需要 focus handoff 的 transaction 按以下顺序执行：

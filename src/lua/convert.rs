@@ -246,7 +246,6 @@ impl TryFrom<&Event> for LuaEvent {
             | Event::LayoutSpaceRequested { .. }
             | Event::StateQuery { .. }
             | Event::WindowSetQuery { .. }
-            | Event::HotzoneClick { .. }
             | Event::StateSubscribe { .. }
             | Event::ScriptState { .. }
             | Event::FocusRevalidationRequested { .. }

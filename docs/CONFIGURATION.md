@@ -42,7 +42,6 @@ General behavior settings for the window manager.
 | `position_mode` | String | `"visible"` | Where the focused window sits on its display, applied on any observed focus change, and the source of the strip's scroll range. One of `"center"`, `"left"`, `"right"`, `"visible"`, `"packed"`. `center`, `left` and `right` are **Fixed**: the focused window is placed at that screen side even when it is already visible. `visible` moves the strip only when the focused window is not fully on screen. `packed` is the strictest: it uses the core scroll range and nothing more, so the content always covers the viewport and at least one window stays on screen, with no scroll allowance. The other modes add a scroll allowance that lets one window sit flush against a display edge (`center` adds half of it). |
 | `sliver_height` | Float (0.1–1.0) | `1.0` | Vertical ratio of off-screen windows kept visible to prevent macOS from relocating them. |
 | `sliver_width` | Integer (px) | `5` | Horizontal width of off-screen windows kept visible. |
-| `hotzone_width` | Integer (px) | `6` | Width of clickable screen-edge hotzones. Left/right edges focus the previous/next column; top/bottom edges focus the previous/next stack item. Set `0` to disable. |
 | `menubar_height` | Integer (points) | *Auto* | Manually override the detected macOS menubar height. The override joins the display's one authoritative menu-bar band, so it also moves the Bar panel, not just the layout. |
 | `window_resize_cycle` | Boolean | `true` | If disabled, tiled width grow/shrink stops at the largest/smallest preset instead of cycling back. |
 | `stack_balance_on_enter` | Boolean | `true` | New stack columns start in balanced mode and try to give every item the same height within native minimum/maximum constraints. A manual height edit switches that column to custom shares; `space layout equalize` returns it to balanced. Disable to start new columns with custom shares. |
@@ -188,13 +187,15 @@ spool.bind("alt+v", spool.action.window.toggle_tiled_visibility)
 ```
 
 `toggle_tiled_visibility` parks the current Space's tiled windows at the screen
-edge using the existing off-screen sliver projection. It does not minimize
-windows or hide their applications. Columns to the left/right of the focused
-tile park on the corresponding edge. The focused column (including its stacks
-and tabs) parks at the nearer edge, choosing left on a tie. With floating focus,
-the most recently focused eligible tile in this Space is the reference; with
-no tiled focus history, each window uses its nearer edge. Directions are captured
-when hiding and do not change with subsequent focus changes.
+edge using a visible native sliver. It does not minimize, hide, or order out a
+window. Columns to the left/right of the focused tile park on the corresponding
+edge. The focused column (including its stacks and tabs) parks at the nearer
+edge, choosing left on a tie. With floating focus, the most recently focused
+eligible tile in this Space is the reference; with no tiled focus history, each
+window uses its nearer edge. Directions are captured when hiding and do not
+change with subsequent focus changes. A click on a visible sliver goes directly
+to that native window; ordinary focus/reveal then scrolls it back into view.
+There is no screen-edge input capture layered over the window.
 A second invocation restores the windows
 parked by this action; columns, stacks and tab order remain in the layout.
 Floating windows, other Spaces, and windows already hidden or minimized are

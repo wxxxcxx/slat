@@ -1632,27 +1632,6 @@ impl LayoutStrip {
             .and_then(|col| col.representative_at_or_last(stack_pos, focused))
     }
 
-    /// Previous/next independent item inside one stack column. Native tabs stay
-    /// one item and use their remembered representative.
-    pub fn vertical_neighbour(
-        &self,
-        entity: Entity,
-        previous: bool,
-        focused: Option<Entity>,
-    ) -> Option<Entity> {
-        let index = self.index_of(entity).ok()?;
-        let Column::Stack(items) = self.columns.get(index)? else {
-            return None;
-        };
-        let position = items.iter().position(|item| item.contains(entity))?;
-        let target = if previous {
-            position.checked_sub(1)
-        } else {
-            position.checked_add(1).filter(|next| *next < items.len())
-        }?;
-        items[target].representative(focused)
-    }
-
     /// Stacks the containing column onto the column to its left, keeping native
     /// tab entries intact. Leftmost and native fullscreen endpoints are unchanged.
     ///

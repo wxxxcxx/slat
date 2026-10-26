@@ -1,5 +1,11 @@
 # Per-window `SLSOrderWindow` order-out 原型（2026-10-26）
 
+**产品决策：NOT ADOPTED（2026-10-26）。** 本原型只保留为拒绝外部窗口
+order-out 的证据；Spool 的 parking 与横向离屏存在只使用 visible sliver，
+不采用 order-out、minimize/hide fallback 或 SIP 注入。决策见
+[ADR 0025](../../adr/0025-visible-sliver-parking.md)。以下原始记录与 evidence
+保持不改写。
+
 ## 结论
 
 **FAIL / UNPROVEN。** 在当前 macOS 27.0.1 (26A434, arm64) 上，SIP 保持

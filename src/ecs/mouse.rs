@@ -1,8 +1,7 @@
 use bevy::app::{App, Plugin, Update};
 use bevy::ecs::entity::Entity;
-use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::message::MessageReader;
-use bevy::ecs::query::{Has, With, Without};
+use bevy::ecs::query::{With, Without};
 use bevy::ecs::schedule::IntoScheduleConfigs as _;
 use bevy::ecs::system::{Commands, Local, NonSend, Query, Res, ResMut, SystemParam};
 use bevy::math::IRect;
@@ -25,7 +24,7 @@ use crate::ecs::{
 };
 use bevy::ecs::schedule::common_conditions::on_message;
 
-use crate::events::{Event, HotzoneEdge, InputEvent};
+use crate::events::{Event, InputEvent};
 use crate::manager::{Display, Origin, Window, WindowManager, origin_from};
 use crate::platform::WinID;
 use crate::util::round_px;
@@ -55,7 +54,6 @@ impl Plugin for MouseEventsPlugin {
                     mouse_moved_trigger,
                     mouse_resize_trigger,
                     mouse_down_trigger,
-                    hotzone_click_trigger,
                 )
                     .run_if(mission_control_inactive),
                 mouse_up_trigger.after(super::window_geometry::observe_external_window_geometry),
@@ -63,64 +61,6 @@ impl Plugin for MouseEventsPlugin {
             )
                 .run_if(on_message::<InputEvent>),
         );
-    }
-}
-
-/// Navigates from the confirmed focus to an actual adjacent item.
-///
-/// Left and right are strict column transitions: at the first or last column
-/// there is no target and the click is a no-op. Top and bottom stay within the
-/// focused column's stack. A resulting focus is an ordinary explicit
-/// focus/reveal, so it ends any manual ownership that would suppress reveal.
-fn hotzone_click_trigger(
-    mut messages: MessageReader<InputEvent>,
-    displays: Query<(Entity, &Display)>,
-    strips: Query<(&LayoutStrip, &ChildOf, Has<ActiveWorkspaceMarker>)>,
-    windows: Windows,
-    focus: Res<FocusCoordinator>,
-    mut commands: Commands,
-) {
-    for InputEvent(event) in messages.read() {
-        let Event::HotzoneClick { point, edge } = event else {
-            continue;
-        };
-        let pointer = origin_from(*point);
-        let Some((display_entity, _display)) = displays
-            .iter()
-            .find(|(_, display)| display.screen_area().contains(pointer))
-        else {
-            continue;
-        };
-        let Some((strip, _, _)) = strips
-            .iter()
-            .find(|(_, parent, active)| *active && parent.parent() == display_entity)
-        else {
-            continue;
-        };
-        let focused = focus
-            .snapshot()
-            .confirmed_entity()
-            .filter(|entity| strip.contains(*entity))
-            .or_else(|| windows.focused().map(|(_, entity)| entity));
-        let target = match edge {
-            HotzoneEdge::Left => {
-                focused.and_then(|entity| strip.left_neighbour(entity, Some(entity)))
-            }
-            HotzoneEdge::Right => {
-                focused.and_then(|entity| strip.right_neighbour(entity, Some(entity)))
-            }
-            HotzoneEdge::Top => {
-                focused.and_then(|entity| strip.vertical_neighbour(entity, true, Some(entity)))
-            }
-            HotzoneEdge::Bottom => {
-                focused.and_then(|entity| strip.vertical_neighbour(entity, false, Some(entity)))
-            }
-        };
-        if let Some(target) = target {
-            // A hotzone is an input adapter over the standard explicit focus
-            // path, which owns ending manual column-scroll ownership.
-            commands.focus_entity(target, true);
-        }
     }
 }
 
@@ -730,90 +670,7 @@ mod tests {
     }
 
     #[test]
-    fn horizontal_hotzones_at_stack_ends_do_not_wrap_within_the_column() {
-        use crate::tests::{TestHarness, find_window_entity};
-        use objc2_core_foundation::CGPoint;
-
-        let mut harness = TestHarness::new().with_windows(2).with_focused_window(0);
-        harness.pump_frames(20);
-        let first = find_window_entity(0, harness.world());
-        let second = find_window_entity(1, harness.world());
-        {
-            let world = harness.world();
-            let mut strips = world.query::<&mut LayoutStrip>();
-            let mut strip = strips
-                .iter_mut(world)
-                .find(|strip| strip.contains(first))
-                .unwrap();
-            strip.stack(second).unwrap();
-        }
-
-        // At the right edge of the last column, the last stack item is still the
-        // focus. There is no neighbour, so the hotzone must not fall back to the
-        // column representative (its first item).
-        harness.mock_state.focus_window(1);
-        harness.pump_frames(20);
-        harness.mock_state.take_focus_requests();
-        harness
-            .world()
-            .write_message(InputEvent(Event::HotzoneClick {
-                point: CGPoint::new(1020.0, 400.0),
-                edge: HotzoneEdge::Right,
-            }));
-        harness.pump_frames(2);
-        assert!(
-            harness
-                .world()
-                .get::<crate::ecs::FocusedMarker>(first)
-                .is_none(),
-            "the first stack item must not regain focus"
-        );
-        assert!(
-            harness
-                .world()
-                .get::<crate::ecs::FocusedMarker>(second)
-                .is_some(),
-            "the last stack item must keep focus"
-        );
-        assert!(
-            harness.mock_state.take_focus_requests().is_empty(),
-            "a right-edge miss must not issue a focus request"
-        );
-
-        // The mirrored left-edge case is a no-op even though its old fallback
-        // happened to name the already-focused first item.
-        harness.mock_state.focus_window(0);
-        harness.pump_frames(20);
-        harness.mock_state.take_focus_requests();
-        harness
-            .world()
-            .write_message(InputEvent(Event::HotzoneClick {
-                point: CGPoint::new(0.0, 400.0),
-                edge: HotzoneEdge::Left,
-            }));
-        harness.pump_frames(2);
-        assert!(
-            harness
-                .world()
-                .get::<crate::ecs::FocusedMarker>(first)
-                .is_some(),
-            "the first stack item must keep focus"
-        );
-        assert!(
-            harness
-                .world()
-                .get::<crate::ecs::FocusedMarker>(second)
-                .is_none(),
-            "the last stack item must not regain focus"
-        );
-        assert!(
-            harness.mock_state.take_focus_requests().is_empty(),
-            "a left-edge miss must not issue a focus request"
-        );
-    }
-
-    #[test]
-    fn explicit_mouse_focus_paths_clear_column_scrolling_ownership() {
+    fn mouse_down_focus_clears_column_scrolling_ownership() {
         use crate::ecs::ColumnScrolling;
         use crate::platform::Modifiers;
         use crate::tests::{TestHarness, find_window_entity};
@@ -832,29 +689,7 @@ mod tests {
                 .0
         };
 
-        // Hotzone focus is an explicit focus/reveal request, not an extension of
-        // the manual column gesture.
-        let last_event = harness.world().resource::<Time>().elapsed();
-        harness
-            .world()
-            .entity_mut(strip_entity)
-            .insert(ColumnScrolling { last_event });
-        harness
-            .world()
-            .write_message(InputEvent(Event::HotzoneClick {
-                point: CGPoint::new(1020.0, 400.0),
-                edge: HotzoneEdge::Right,
-            }));
-        harness.pump_frames(1);
-        assert!(
-            harness
-                .world()
-                .get::<ColumnScrolling>(strip_entity)
-                .is_none(),
-            "hotzone focus must end column-scroll ownership"
-        );
-
-        // A click on a tracked window is the other explicit mouse focus path.
+        // A click on a tracked window is an explicit mouse focus path.
         let point = harness
             .mock_state
             .actual_window_frame(0)
@@ -877,46 +712,5 @@ mod tests {
                 .is_none(),
             "a mouse-down focus must end column-scroll ownership"
         );
-    }
-
-    #[test]
-    fn hotzone_click_focuses_the_next_column_then_the_next_stack_item() {
-        use crate::tests::{TestHarness, find_window_entity};
-        use objc2_core_foundation::CGPoint;
-
-        let mut harness = TestHarness::new().with_windows(2).with_focused_window(0);
-        harness.pump_frames(20);
-        harness.mock_state.take_focus_requests();
-        harness
-            .world()
-            .write_message(InputEvent(Event::HotzoneClick {
-                point: CGPoint::new(1020.0, 400.0),
-                edge: HotzoneEdge::Right,
-            }));
-        harness.pump_frames(10);
-        assert!(harness.mock_state.take_focus_requests().contains(&1));
-
-        let first = find_window_entity(0, harness.world());
-        let second = find_window_entity(1, harness.world());
-        {
-            let world = harness.world();
-            let mut strips = world.query::<&mut LayoutStrip>();
-            let mut strip = strips
-                .iter_mut(world)
-                .find(|strip| strip.contains(first))
-                .unwrap();
-            strip.stack(second).unwrap();
-        }
-        harness.mock_state.focus_window(0);
-        harness.pump_frames(15);
-        harness.mock_state.take_focus_requests();
-        harness
-            .world()
-            .write_message(InputEvent(Event::HotzoneClick {
-                point: CGPoint::new(500.0, 765.0),
-                edge: HotzoneEdge::Bottom,
-            }));
-        harness.pump_frames(10);
-        assert!(harness.mock_state.take_focus_requests().contains(&1));
     }
 }

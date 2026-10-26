@@ -373,10 +373,6 @@ impl Config {
         self.options().menubar_height.map(i32::from)
     }
 
-    pub fn hotzone_width(&self) -> i32 {
-        i32::from(self.options().hotzone_width.unwrap_or(6))
-    }
-
     pub fn swipe_sensitivity(&self) -> f64 {
         let config = self.inner();
         config
@@ -608,9 +604,6 @@ pub struct MainOptions {
     /// Width of off-screen window slivers in pixels.
     /// Default: 5 pixels.
     pub sliver_width: Option<u16>,
-    /// Width of screen-edge hotzones in pixels. Zero disables them.
-    /// Default: 6 pixels.
-    pub hotzone_width: Option<u16>,
     /// Legacy top-level padding (deprecated; use `[padding]`).
     pub padding_top: Option<u16>,
     pub padding_bottom: Option<u16>,
@@ -672,7 +665,6 @@ impl Default for MainOptions {
             position_mode: None,
             sliver_height: None,
             sliver_width: None,
-            hotzone_width: None,
             padding_top: None,
             padding_bottom: None,
             padding_left: None,
@@ -1723,6 +1715,17 @@ fn test_config_defaults() {
     let config = Config::default();
     assert_eq!(config.menubar_height(), None);
     assert_eq!(config.deck_scroll_threshold(), 1.0);
+}
+
+#[test]
+fn removed_edge_input_setting_is_absent_from_defaults_and_has_no_effect() {
+    const REMOVED_EDGE_SETTING: &str = concat!("hot", "zone_width");
+    let input = format!(r#"{{"options": {{"{REMOVED_EDGE_SETTING}": 0}}}}"#);
+
+    assert!(!include_str!("../config/default.lua").contains(REMOVED_EDGE_SETTING));
+    let legacy = Config::try_from(input.as_str())
+        .expect("an obsolete option must not prevent configuration loading");
+    assert_eq!(legacy.sliver_width(), Config::default().sliver_width());
 }
 
 #[test]
