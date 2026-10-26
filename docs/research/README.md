@@ -34,6 +34,7 @@ docs and ADRs.
 - [AX and CG call reliability](ax-reliability-2026-09-17.md)
 - [Private APIs with SIP enabled](sip-on-private-api-2026-09-17.md)
 - [Private `SLSOrderWindow` signature and measurements](sls-order-window-research.md)
+- [Per-window `SLSOrderWindow` order-out prototype, 2026-10-26](order-out-probe-2026-10-26/README.md)
 - [Native Spaces migration assessment](NATIVE_SPACES_MIGRATION_ASSESSMENT.md)
 - [Private Spaces API projects](MACOS_PRIVATE_SPACES_API_PROJECTS.md)
 
