@@ -120,13 +120,27 @@ authored height shares. A manual height edit selects `Custom`, and equalize
 returns the column to `Balanced`.
 _Avoid_: fixed height, equalized window
 
+**Column Mode**:
+Which of the two real presentations a column uses: `Stack` or `Tabs`. It is not a
+property of the session. A column states its own mode with an optional override
+(`Option<ColumnMode>`) set by `space layout column-mode`; without one it follows
+`options.column_default_mode`, where `auto` derives the mode from the column's
+content with the Column Content Height rule. A forced mode outranks both the
+default and the content: a forced `Stack` column keeps scrolling instead of
+becoming Column Tabs, and a forced `Tabs` column stays Column Tabs even when its
+content would fit as Stack. The override travels with its column; a merged column
+keeps the receiving column's override and a split starts the new column at the
+default. `Auto` is never stored as a mode.
+_Avoid_: auto mode, runtime mode, deck mode, tabs_runtime
+
 **Column Content Height**:
 The sum of the effective heights of a column's currently tiling-eligible stack
-items. `Stack` remains the presentation while content height is at most the
-viewport. After a stable settle, legal content height strictly greater than the
-viewport can derive `Column Tabs`; Column Tabs does not use the column scroll
-offset to expose overflowing members. Too-large items are floating and excluded
-before this calculation.
+items. Under the `auto` Column Mode, `Stack` remains the presentation while
+content height is at most the viewport, and legal content height strictly greater
+than the viewport derives `Column Tabs`; a column pinned to `Stack` keeps
+scrolling instead, and a column pinned to `Tabs` stays Column Tabs however small
+its content is. Too-large items are floating and excluded before this
+calculation.
 
 **Column Scroll Offset**:
 Per-column presentation state selecting the visible vertical part of a `Stack`'s

@@ -11,6 +11,7 @@ use tracing::{debug, error, info};
 
 pub(crate) mod admission;
 pub(crate) use admission::{Aftermath, aftermath};
+mod column_mode;
 mod column_width;
 mod display_navigation;
 mod layout_edit;

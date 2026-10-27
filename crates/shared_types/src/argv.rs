@@ -4,8 +4,8 @@
 //! together here and are checked against each other by round-trip tests.
 
 use crate::commands::{
-    Action, ColumnWidth, Direction, FocusStep, MouseMove, MoveFocus, Operation, PositionMode,
-    ResizeAxis, ResizeDirection, SpaceLayoutOperation, TabsCommandTarget,
+    Action, ColumnModeCommand, ColumnWidth, Direction, FocusStep, MouseMove, MoveFocus, Operation,
+    PositionMode, ResizeAxis, ResizeDirection, SpaceLayoutOperation, TabsCommandTarget,
 };
 
 /// Why an tokens vector is not an action. Consumers wrap this in their own error
@@ -332,6 +332,15 @@ fn parse_layout_action(tokens: &[&str]) -> Result<Action> {
         {
             SpaceLayoutOperation::ToggleTiledVisibility
         }
+        ["column-mode", value]
+            if !opts.contains_key("--column") && !opts.contains_key("--reference-column") =>
+        {
+            SpaceLayoutOperation::ColumnMode {
+                command: ColumnModeCommand::from_spelling(value).ok_or_else(|| {
+                    ParseError::new("column-mode takes stack, tabs, clear, or cycle")
+                })?,
+            }
+        }
         _ => return Err(ParseError::invalid(tokens)),
     };
     if opts.is_empty() {
@@ -342,6 +351,12 @@ fn parse_layout_action(tokens: &[&str]) -> Result<Action> {
             SpaceLayoutOperation::Equalize { .. } => Operation::Equalize,
             SpaceLayoutOperation::Balance { .. } => Operation::Balance,
             SpaceLayoutOperation::ToggleTiledVisibility => Operation::ToggleTiledVisibility,
+            SpaceLayoutOperation::ColumnMode { .. } => {
+                return Ok(Action::SpaceLayout {
+                    space_id,
+                    operation,
+                });
+            }
         }));
     }
     Ok(Action::SpaceLayout {
@@ -436,6 +451,9 @@ impl Action {
                     }
                     SpaceLayoutOperation::ToggleTiledVisibility => {
                         tokens.extend(owned(&["toggle", "tiled-visibility"]));
+                    }
+                    SpaceLayoutOperation::ColumnMode { command } => {
+                        tokens.extend(["column-mode".into(), command.spelling().into()]);
                     }
                 }
                 if let Some(id) = space_id {
@@ -608,6 +626,44 @@ mod tests {
             assert!(parse_action(&args).is_err(), "accepted {args:?}");
         }
         assert!(Action::Window(Operation::SetWidth(0.5)).to_argv().is_none());
+    }
+
+    #[test]
+    fn column_mode_tokens_name_the_four_spellings_and_round_trip() {
+        for (spelling, command) in [
+            ("stack", ColumnModeCommand::Stack),
+            ("tabs", ColumnModeCommand::Tabs),
+            ("clear", ColumnModeCommand::Clear),
+            ("cycle", ColumnModeCommand::Cycle),
+        ] {
+            let action = parse_action(&["space", "layout", "column-mode", spelling]).unwrap();
+            assert_eq!(
+                action,
+                Action::SpaceLayout {
+                    space_id: None,
+                    operation: SpaceLayoutOperation::ColumnMode { command },
+                }
+            );
+            assert_eq!(round_trip(&action), action, "{spelling} must round trip");
+        }
+        let scoped =
+            parse_action(&["space", "layout", "column-mode", "tabs", "--space", "9"]).unwrap();
+        assert_eq!(
+            scoped,
+            Action::SpaceLayout {
+                space_id: Some(9),
+                operation: SpaceLayoutOperation::ColumnMode {
+                    command: ColumnModeCommand::Tabs,
+                },
+            }
+        );
+        for args in [
+            vec!["space", "layout", "column-mode"],
+            vec!["space", "layout", "column-mode", "sometimes"],
+            vec!["space", "layout", "column-mode", "tabs", "--column", "2"],
+        ] {
+            assert!(parse_action(&args).is_err(), "accepted {args:?}");
+        }
     }
 
     #[test]

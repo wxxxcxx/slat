@@ -2,6 +2,7 @@ mod active_display_owner;
 mod active_workspace_owner;
 mod click_reveal;
 mod column_intent;
+mod column_mode;
 mod command_admission;
 mod command_dispatch;
 mod command_execution;

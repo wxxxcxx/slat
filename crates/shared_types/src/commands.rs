@@ -596,14 +596,67 @@ pub enum ColumnWidth {
     Ratio(f64),
 }
 
+/// One `space layout column-mode` spelling.
+///
+/// The command names no column: it acts on the focused column of the active
+/// Space. `Clear` returns that column to the configured default, and `Cycle`
+/// pins the opposite of the mode the column presents in right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColumnModeCommand {
+    Stack,
+    Tabs,
+    Clear,
+    Cycle,
+}
+
+impl ColumnModeCommand {
+    /// The argv spelling, shared by the CLI and Lua's `spool.run`.
+    #[must_use]
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            Self::Stack => "stack",
+            Self::Tabs => "tabs",
+            Self::Clear => "clear",
+            Self::Cycle => "cycle",
+        }
+    }
+
+    /// Parses one argv spelling.
+    #[must_use]
+    pub fn from_spelling(value: &str) -> Option<Self> {
+        match value {
+            "stack" => Some(Self::Stack),
+            "tabs" => Some(Self::Tabs),
+            "clear" => Some(Self::Clear),
+            "cycle" => Some(Self::Cycle),
+            _ => None,
+        }
+    }
+}
+
 /// Space-owned arrangement; column numbers are one-based retained ordinals.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpaceLayoutOperation {
-    SetWidth { column: usize, width: ColumnWidth },
-    Equalize { column: Option<usize> },
-    Balance { reference_column: Option<usize> },
+    SetWidth {
+        column: usize,
+        width: ColumnWidth,
+    },
+    Equalize {
+        column: Option<usize>,
+    },
+    Balance {
+        reference_column: Option<usize>,
+    },
     ToggleTiledVisibility,
+    /// Pins, clears, or cycles the focused column's Stack/Tabs mode.
+    ///
+    /// This addresses the focused column, not an ordinal, so it carries no
+    /// column number.
+    ColumnMode {
+        command: ColumnModeCommand,
+    },
 }
 
 /// One membership candidate and the live window and Space it belongs to.
