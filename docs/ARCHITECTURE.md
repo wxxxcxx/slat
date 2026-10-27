@@ -292,6 +292,7 @@ objects stay on their owning threads.
 | `src/ecs/systems.rs` | Bevy systems for lifecycle management, event pumping, and state syncing. |
 | `src/ecs/params.rs` | High-level Bevy `SystemParam` abstractions for querying the World. |
 | `src/ecs/participation.rs` | The one read of what a tracked window is participating in: tiled, floating with its sticky reason, pending on native size evidence, or excluded (parked, not visible, native fullscreen, unavailable). A read-only projection: it neither decides nor writes. |
+| `src/ecs/tiling_state.rs` | The sticky tiling policy record `Tiling` — one whole `TilingState` per demoted logical item, with the strip and item identity it was demoted from — and `write_decision`, the only writer of that record and of the `Floating` compatibility bit beside it. |
 | `src/ecs/triggers.rs` | Reactive event handlers (Observers) for OS and internal events. |
 | `src/ecs/native_space.rs` | Native Space topology, visibility, capability-gated commands, and post-operation reconciliation. |
 | `src/ecs/workspace.rs` | Native Space/display lifecycle event handling. |
@@ -724,9 +725,10 @@ the shared visible-Space predicate also gates follow completion.
 - **`VisibleNativeSpaceMarker`**: Marks the native Space currently visible on each display.
 - **`NativeFullscreen`**: A window-level fact: macOS has taken this window into a native fullscreen Space. It has left every `LayoutStrip`; the platform owns its Space and geometry. It is never inferred from a strip's shape.
 - **`FullscreenReturn`:** Marks the one admission that is a native-fullscreen exit, whose column width comes from the frame macOS restored.
-- **`Floating`:** Marks a tracked window that is outside the tiling layout but remains focusable and operable.
+- **`Floating`:** Marks a tracked window that is outside the tiling layout but remains focusable and operable. It is the placement fact and, since C3-B, also a compatibility query bit: the Tiling writer states it whenever it records a sticky demotion, so `Tiling` present always implies `Floating` present, while ordinary floating entry points still write `Floating` alone.
+- **`Tiling`:** The sticky tiling policy record of one demoted logical item (ADR 0031). It holds the whole `TilingState` — `FloatingTooLarge(axes)`, `FloatingConstraintConflict`, or `FloatingFitRecovered(reason)` — plus the strip that owned the item and its stable `StackItemId`; the reason, the oversized axes and the diagnostic phase are read from that one state instead of from stored copies. `tiling_state::write_decision` is its only writer, so demotion, a recovered diagnosis, and an accepted retile cannot assemble it in two places.
 - **`WindowVisibility`:** Records why a tracked window is temporarily unavailable (`Minimized` or `Hidden`) without changing whether it is tiled or floating.
-- **`Participation`:** Not a component: the read-only projection `Windows::participation(entity)` builds from the components above plus `ParkedTile`, `WindowUnavailable`, `RetilePending`, and `NativeWindowSizeRange`. It is the one answer to "what is this window participating in" — tiled, floating with its sticky reason and diagnostic phase, pending on unusable native size evidence, or excluded by parking/visibility/native fullscreen/unavailability. The components stay orthogonal and remain the state; C3's `Tiling` component and its single membership writer are still future work (see [One read path for window participation](#one-read-path-for-window-participation)).
+- **`Participation`:** Not a component: the read-only projection `Windows::participation(entity)` builds from the components above plus `ParkedTile`, `WindowUnavailable`, `RetilePending`, and `NativeWindowSizeRange`. It is the one answer to "what is this window participating in" — tiled, floating with its sticky reason and diagnostic phase, pending on unusable native size evidence, or excluded by parking/visibility/native fullscreen/unavailability. The components stay orthogonal and remain the state. The sticky reason and phase come from the single `Tiling` record; the structural membership writer and the ordinary floating entry points are still open C3 work (see [One read path for window participation](#one-read-path-for-window-participation)).
 - **`RepositionMarker` / `ResizeMarker`**: Command requests. For windows they are consumed into layout state; for layout strips they continue to drive strip animation.
 - **`WindowFrameMotion`**: Marks a presented frame that has not converged to its desired frame.
 
@@ -903,7 +905,7 @@ over the same value, so no caller changes.
 
 | Retired reader | Read it replaced | Now |
 | --- | --- | --- |
-| `layout.rs::render_snapshot` → `render.rs::item_is_eligible` | `!Has<TilingIneligibleFloat>` per member | `Participation::tiling_eligible()`, or the shared `participation::tiling_eligible_of` when only the sticky marker is observable |
+| `layout.rs::render_snapshot` → `render.rs::item_is_eligible` | `!Has<TilingIneligibleFloat>` per member | `Participation::tiling_eligible()`, or the shared `participation::tiling_eligible_of` when only the sticky record is observable |
 | `tabs_runtime.rs::item_is_tabs_participant` | `visibility.is_some() \|\| floating \|\| fullscreen \|\| parked \|\| ineligible` per member | `Participation::is_tabs_participant()`; the axis-fit half stays in the Tabs runtime |
 | `tabs_runtime.rs::command_window_is_switchable` | the same five booleans | `Participation::is_tabs_participant()` |
 | `params.rs::TrackedWindowState::is_tiled` | `!Floating` | `Participation::is_tiled()` |
@@ -917,11 +919,12 @@ answers are needed.
 
 The semantics this read must keep:
 
-- `Floating` is the placement fact and still the only place a demotion writes
-  membership intent. A sticky `TilingIneligibleFloat` carries the reason
-  (`TooLarge(axes)` or `ConstraintConflict`) and its phase; `FitRecovered` keeps
-  the window floating until an explicit retile (ADR 0024), so recovery alone never
-  makes an item a participant again.
+- `Floating` is the placement fact. The sticky `Tiling` record carries the reason
+  (`TooLarge(axes)` or `ConstraintConflict`) and its phase inside one
+  `TilingState`, and `Tiling` present always comes with `Floating` present
+  because one writer states both. `FitRecovered` keeps the window floating until
+  an explicit retile (ADR 0024), so recovery alone never makes an item a
+  participant again.
 - `NativeWindowSizeRange::Unknown` — and a missing record — stay `Unknown` and
   `Unrecorded` evidence from the read; neither is ever read as unbounded
   (`KnownUnbounded` is `Unbounded`, ADR 0023). An unusable answer reports
@@ -935,9 +938,15 @@ The semantics this read must keep:
   pending-unknown, parked, minimized, hidden, native-fullscreen, and native-tab
   group fixtures.
 
-This is the read-only first slice of the C3 refactor (`docs/reviews/
-architecture-refactor-review-2026-10-26.md`). `Floating` is not yet a derived
-query surface, there is no `Tiling` component holding one `TilingState`, and
-structural membership still has two writers (`triggers.rs`'s retile path and
-`tabs_runtime::demote_ineligible_items`). Those are the second slice; do not
-"finish" C3 by deleting the compatibility marker before that writer exists.
+This was the read-only first slice of the C3 refactor
+(`docs/reviews/architecture-refactor-review-2026-10-26.md`). The second slice,
+C3-B, moved the sticky state itself into the single `Tiling` component
+(`src/ecs/tiling_state.rs`) and replaced the bidirectional
+`marker_for_state`/`state_for_marker` conversion with `Tiling::sticky` plus
+derived `reason_of`/`axes_of`/`diagnostic_of` reads of that one state (ADR
+0031). This is not "C3 done": `Floating` is not yet a derived query surface, an
+ordinary floating entry point still writes `Floating` itself, and structural
+membership still has two owners — `tabs_runtime::demote_ineligible_items`
+removes the item's members and `triggers.rs`'s retile path inserts them. Do not
+add a third membership writer, and do not read the compatibility bit as if it
+were the sticky policy.

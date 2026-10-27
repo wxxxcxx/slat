@@ -26,7 +26,11 @@ A tracked window that belongs to a native Space but does not occupy a position i
 _Avoid_: Unmanaged window
 
 **Floating Reason**:
-A sticky diagnosis explaining why a tracked item is floating: native minimum greater than the whole Display viewport on one or both axes, contradictory native constraints, unknown constraints, or another existing non-tiling reason. A too-large or unknown item is not a tiling participant; it is not a column, Stack, Column Tabs, or synthetic frame.
+A sticky diagnosis explaining why a tracked item is floating: native minimum greater than the whole Display viewport on one or both axes, contradictory native constraints, unknown constraints, or another existing non-tiling reason. A too-large or unknown item is not a tiling participant; it is not a column, Stack, Column Tabs, or synthetic frame. It is recorded inside the item's Tiling Record, not beside it.
+
+**Tiling Record**:
+The sticky tiling policy of one demoted logical item, held by the single `Tiling` component on every backing window of that item. It carries the whole tiling lifecycle state (`FloatingTooLarge(axes)`, `FloatingConstraintConflict`, or `FloatingFitRecovered(reason)`), the Strip that owned the item, and the item's stable identity. The Floating Reason, the oversized axes and the diagnostic phase are read from that state, so no second copy of any of them exists. One writer changes it, and that writer also states the `Floating` compatibility bit, so a record never exists without the placement. It is not the placement fact and not a general window lifecycle.
+_Avoid_: sticky marker, ineligible float, tiling flag
 
 **Independent Window**:
 An application-owned outer frame represented by one ordinary layout entity.
@@ -561,9 +565,11 @@ tiled placement, visible, tiling-eligible, Tabs participant — keeps its own
 answer.
 
 Participation is a read projection, not a state. `Floating` is still the
-placement fact, `TilingIneligibleFloat` is still the sticky diagnosis, and no
-`Tiling` component or single structural membership writer exists yet; that is the
-next stage of the Tiling single-source refactor.
+placement fact, and the sticky diagnosis is the Tiling Record it reads, which one
+writer owns. The Tiling single-source refactor is not finished: `Floating` is not
+a derived query surface, ordinary floating entry points still write it directly,
+and structural membership still has two owners — the demotion path removes it and
+the retile path inserts it.
 
 _Avoid_: participation state, tiling component
 

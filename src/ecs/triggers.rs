@@ -16,8 +16,8 @@ use tracing::{Level, debug, error, instrument, trace, warn};
 
 use super::{
     ActiveDisplayMarker, BProcess, Floating, FreshMarker, MissionControlActive, PreviousTiledStrip,
-    RetileWindow, RetryFrontSwitch, SpawnWindowTrigger, StrayFocusEvent, TilingIneligibleFloat,
-    Timeout, WindowVisibility,
+    RetileWindow, RetryFrontSwitch, SpawnWindowTrigger, StrayFocusEvent, Tiling, Timeout,
+    WindowVisibility,
 };
 use crate::config::Config;
 use crate::ecs::focus::{FocusCoordinator, FocusSignal};
@@ -25,6 +25,7 @@ use crate::ecs::layout::{LayoutStrip, WidthIntent, enter_layout};
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
 use crate::ecs::params::{GlobalState, WindowCtx, Windows};
 use crate::ecs::reconcile::{WindowStateSync, WindowUnavailable};
+use crate::ecs::tiling_state::{TilingDecision, write_decision};
 use crate::ecs::topology::ActiveDisplayRecheck;
 use crate::ecs::window_frame::DefaultWindowFrame;
 use crate::ecs::workspace::{PendingSpaceDestruction, WindowSpaceReassignmentPending};
@@ -770,7 +771,7 @@ type PendingFloating<'w, 's> = Query<
 #[derive(SystemParam)]
 pub(super) struct FloatingTransactions<'w, 's> {
     pending: PendingFloating<'w, 's>,
-    ineligible: Query<'w, 's, (), With<TilingIneligibleFloat>>,
+    tiling: Query<'w, 's, (), With<Tiling>>,
 }
 
 impl FloatingTransactions<'_, '_> {
@@ -780,8 +781,11 @@ impl FloatingTransactions<'_, '_> {
         self.pending.get(entity).is_ok()
     }
 
+    /// Whether tabs policy, not a user or capability choice, made this window
+    /// float. The sticky record is the answer; `Floating` alone cannot tell the
+    /// two apart.
     fn is_policy_floating(&self, entity: Entity) -> bool {
-        self.ineligible.contains(entity)
+        self.tiling.contains(entity)
     }
 }
 
@@ -982,7 +986,7 @@ pub(super) fn window_visibility_removed_trigger(
 #[derive(SystemParam)]
 pub(super) struct RetileState<'w, 's> {
     previous_strips: Query<'w, 's, &'static PreviousTiledStrip>,
-    ineligible: Query<'w, 's, (), With<TilingIneligibleFloat>>,
+    tiling: Query<'w, 's, (), With<Tiling>>,
     pending_reassignments: Query<'w, 's, (), With<WindowSpaceReassignmentPending>>,
     pending_defaults: Query<'w, 's, (), With<WindowDefaultsPending>>,
     displays: Query<'w, 's, (&'static Display, Option<&'static DockPosition>)>,
@@ -1058,21 +1062,18 @@ fn prepare_retile(
 ) -> bool {
     let RetileState {
         previous_strips,
-        ineligible,
+        tiling,
         pending_reassignments,
         pending_defaults,
         time,
         ..
     } = state;
-    if ineligible.contains(entity) {
+    if tiling.contains(entity) {
         debug!(
             ?entity,
             "refusing retile for sticky tabs policy floating reason"
         );
-        ctx.commands
-            .entity(entity)
-            .remove::<RetilePending>()
-            .insert(Floating);
+        write_decision(&mut ctx.commands, &[entity], TilingDecision::Refuse);
         return false;
     }
     // Initial placement owns insertion. A window returning from visibility or
@@ -1129,13 +1130,15 @@ fn prepare_retile(
     }
     ctx.commands.entity(entity).remove::<RetilePending>();
     // Removing Floating invokes this observer too. Let that invocation own the
-    // insertion so a deferred request cannot insert twice.
+    // insertion so a deferred request cannot insert twice. The writer clears a
+    // sticky record together with the placement, so an accepted retile never
+    // leaves a demotion behind.
     if ctx
         .windows
         .get_tracked(entity)
         .is_some_and(|(_, _, state)| state.is_floating())
     {
-        ctx.commands.entity(entity).remove::<Floating>();
+        write_decision(&mut ctx.commands, &[entity], TilingDecision::Retile);
         return false;
     }
     true

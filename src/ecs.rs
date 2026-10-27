@@ -48,7 +48,7 @@ type ChangedNativeSpaces<'w, 's> = Query<
 use crate::bar::BarManager;
 use crate::commands::register_commands;
 use crate::config::{Config, WindowParams};
-use crate::ecs::layout::{LayoutStrip, StackItemId};
+use crate::ecs::layout::LayoutStrip;
 use crate::errors::Result;
 use crate::events::{Event, EventSender, FocusObservation, InputEvent};
 #[cfg(feature = "lua")]
@@ -60,7 +60,6 @@ use crate::manager::{
 };
 use crate::overlay::FlashMessageManager;
 use crate::platform::{Modifiers, Pid, PlatformCallbacks, WinID, WorkspaceId};
-use crate::tiling_core::{FloatingReason, TooLargeAxes};
 
 pub(crate) mod alignment;
 pub(crate) mod attention;
@@ -89,6 +88,7 @@ pub(crate) mod systems;
 pub mod tabs_bar;
 pub(crate) mod tabs_runtime;
 pub(crate) mod tiled_visibility;
+pub(crate) mod tiling_state;
 pub(crate) mod topology;
 mod triggers;
 pub mod window_frame;
@@ -96,6 +96,7 @@ pub(crate) mod window_geometry;
 pub mod workspace;
 pub(crate) mod write;
 
+pub(crate) use tiling_state::Tiling;
 pub use window_frame::{
     DesiredWindowFrame, PresentedWindowFrame, WindowFrameCommitSuspended, WindowFrameMotion,
 };
@@ -562,33 +563,10 @@ pub struct FullWidthMarker {
 #[derive(Component, Debug)]
 pub struct Floating;
 
-/// The sticky reason a window was removed from tiling by tabs runtime policy.
-///
-/// This is deliberately separate from [`Floating`]: `Floating` is the placement
-/// state, while this marker carries the diagnostic reason and survives fit
-/// recovery until a future explicit retile operation clears it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Component)]
-pub struct TilingIneligibleFloat {
-    /// The active strip that owned the item when it was demoted.
-    pub strip: Entity,
-    /// The stable layout-item identity used by sticky diagnostics.
-    pub item: StackItemId,
-    /// The reason that originally removed this item from tiling.
-    pub reason: FloatingReason,
-    /// The oversized axes when `reason` is [`FloatingReason::TooLarge`].
-    pub axes: Option<TooLargeAxes>,
-    /// Whether the current evidence still blocks tiling or has recovered.
-    pub diagnostic: TilingIneligibleDiagnostic,
-}
-
-/// Current diagnostic phase of a [`TilingIneligibleFloat`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TilingIneligibleDiagnostic {
-    /// Current evidence still confirms that the item cannot be tiled.
-    Unfit,
-    /// Current evidence fits, but the item remains sticky floating.
-    FitRecovered,
-}
+// The sticky tiling policy record is `tiling_state::Tiling`, not a marker here.
+// Presence of `Tiling` means tabs policy holds a sticky decision (its reason,
+// axes and diagnostic phase) for the item; `Floating` stays the placement fact
+// beside it.
 
 /// Visibility state for a tracked window that is not currently visible.
 #[derive(Component, Debug)]

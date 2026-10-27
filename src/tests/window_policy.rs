@@ -8,14 +8,15 @@ use super::{
 use crate::commands::{Action, Operation};
 use crate::config::Config;
 use crate::ecs::layout::{LayoutStrip, StackItemId};
+use crate::ecs::tiling_state::Tiling;
 use crate::ecs::{
     ActiveWorkspaceMarker, BProcess, Floating, FreshMarker, RetilePending, RetileWindow,
-    TilingIneligibleDiagnostic, TilingIneligibleFloat, WindowDefaultsPending,
+    WindowDefaultsPending,
 };
 use crate::events::Event;
 use crate::manager::Application;
 use crate::platform::WinID;
-use crate::tiling_core::{FloatingReason, TooLargeAxes};
+use crate::tiling_core::{FloatingReason, TilingState, TooLargeAxes};
 
 fn assert_outside_layout(harness: &mut TestHarness, id: WinID) -> Entity {
     let world = harness.world();
@@ -47,20 +48,22 @@ fn active_strip(world: &mut World) -> Entity {
         .expect("one active strip")
 }
 
-fn policy_marker(strip: Entity) -> TilingIneligibleFloat {
-    TilingIneligibleFloat {
-        strip,
-        item: StackItemId(999),
-        reason: FloatingReason::TooLarge(TooLargeAxes {
-            horizontal: true,
-            vertical: false,
-        }),
-        axes: Some(TooLargeAxes {
-            horizontal: true,
-            vertical: false,
-        }),
-        diagnostic: TilingIneligibleDiagnostic::Unfit,
+fn too_large_horizontal() -> TooLargeAxes {
+    TooLargeAxes {
+        horizontal: true,
+        vertical: false,
     }
+}
+
+/// The sticky record tabs policy leaves behind, built the way the Tiling writer
+/// builds it: the state carries the reason, the axes and the phase.
+fn policy_record(strip: Entity) -> Tiling {
+    Tiling::sticky(
+        strip,
+        StackItemId(999),
+        TilingState::FloatingTooLarge(too_large_horizontal()),
+    )
+    .expect("a too-large state is sticky floating")
 }
 
 #[test]
@@ -74,7 +77,7 @@ fn policy_floating_suppresses_cosmetic_observer_geometry() {
     harness
         .world()
         .entity_mut(entity)
-        .insert(policy_marker(strip));
+        .insert(policy_record(strip));
     harness.world().entity_mut(entity).insert(Floating);
     harness.pump_frames(5);
 
@@ -91,7 +94,7 @@ fn policy_floating_rejects_retile_without_scheduling_retry() {
     harness
         .world()
         .entity_mut(entity)
-        .insert(policy_marker(strip));
+        .insert(policy_record(strip));
     harness.world().entity_mut(entity).insert(Floating);
     harness.pump_frames(5);
     assert_outside_layout(&mut harness, 0);
@@ -104,13 +107,62 @@ fn policy_floating_rejects_retile_without_scheduling_retry() {
     harness.pump_frames(5);
 
     assert_outside_layout(&mut harness, 0);
+    let world = harness.world();
     assert!(
-        harness
-            .world()
-            .get::<TilingIneligibleFloat>(entity)
-            .is_some()
+        world.get::<Tiling>(entity).is_some(),
+        "a refused retile keeps the sticky record"
     );
-    assert!(harness.world().get::<RetilePending>(entity).is_none());
+    assert!(
+        world.get::<Floating>(entity).is_some(),
+        "the compatibility placement bit stays in step with the record"
+    );
+    assert_eq!(
+        world
+            .get::<Tiling>(entity)
+            .and_then(|tiling| tiling.reason()),
+        Some(FloatingReason::TooLarge(too_large_horizontal())),
+        "a refusal changes no recorded reason"
+    );
+    assert!(world.get::<RetilePending>(entity).is_none());
+}
+
+#[test]
+fn an_ordinary_floating_entry_point_records_no_sticky_tiling_state() {
+    // `Floating` alone is an ordinary entry point (a rule, a capability refusal,
+    // a user choice). Only the Tiling writer records sticky policy, so this
+    // window holds the placement bit and no sticky state.
+    let mut harness = TestHarness::new().with_window(1, |window| {
+        window.subrole = "Quick Look".into();
+        window.default_floating = true;
+    });
+    harness.pump_frames(30);
+    let entity = assert_outside_layout(&mut harness, 1);
+    let world = harness.world();
+    assert!(world.get::<Floating>(entity).is_some());
+    assert!(
+        world.get::<Tiling>(entity).is_none(),
+        "an ordinary float must not fabricate a tabs policy record"
+    );
+}
+
+#[test]
+fn an_accepted_explicit_retile_clears_the_placement_bit_through_the_writer() {
+    // The writer's `Retile` decision owns both removals, so an accepted retile
+    // cannot leave `Floating` (or a stale record) behind.
+    let mut harness = TestHarness::new().with_window(1, |window| {
+        window.subrole = "Quick Look".into();
+        window.default_floating = true;
+    });
+    harness.pump_frames(30);
+    let entity = assert_outside_layout(&mut harness, 1);
+    harness.world().trigger(RetileWindow(entity));
+    harness.pump_frames(30);
+
+    assert_tiled(&mut harness, 1);
+    let world = harness.world();
+    assert!(world.get::<Floating>(entity).is_none());
+    assert!(world.get::<Tiling>(entity).is_none());
+    assert!(world.get::<RetilePending>(entity).is_none());
 }
 
 #[test]

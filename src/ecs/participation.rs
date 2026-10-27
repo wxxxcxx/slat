@@ -21,24 +21,23 @@
 //! | may it be a Tabs participant | [`Participation::is_tabs_participant`] |
 //! | what kind of participation is that | [`Participation::class`] |
 //!
-//! This is a read projection, not the C3 target model. `Floating` is still the
-//! placement writer, `TilingIneligibleFloat` is still the sticky diagnosis, and
-//! there is still no single `Tiling` component and no single structural
-//! membership writer; those belong to the later C3 slice. Nothing here decides,
-//! writes, or reconciles state.
+//! This is a read projection, not the C3 end state. Since C3-B the sticky
+//! diagnosis is the [`crate::ecs::tiling_state::Tiling`] component; this module
+//! reads it and never writes it. `Floating` stays the placement fact and a
+//! compatibility query bit that the Tiling writer keeps synchronised with the
+//! record. Structural membership still has two owners (the demotion path removes
+//! it, the retile path inserts it) and ordinary floating entry points still
+//! write `Floating` themselves; both belong to a later C3 slice. Nothing here
+//! decides, writes, or reconciles state.
 //!
 //! The two query owners fill [`ParticipationFacts`] from the components they
 //! already read — [`super::params::Windows::participation`] for the whole
 //! tracked set, and the Tabs command read for the participant gate — and never
 //! combine the facts themselves.
 
-#![allow(
-    dead_code,
-    reason = "the classification and size evidence report what the one read knows; the gates that consume them are the next C3 slice, and src/tests/participation.rs pins every variant today"
-)]
-
 use crate::ecs::WindowVisibility;
-use crate::ecs::{NativeWindowSizeRange, TilingIneligibleDiagnostic, TilingIneligibleFloat};
+use crate::ecs::tiling_state::TilingDiagnostic;
+use crate::ecs::{NativeWindowSizeRange, Tiling};
 use crate::tiling_core::FloatingReason;
 
 /// The native size answer one read observed, kept as evidence.
@@ -72,6 +71,10 @@ impl SizeEvidence {
 
     /// Whether the answer can support a tiling decision at all. Both `Unknown`
     /// and a missing record keep the item pending; neither is a bound.
+    #[allow(
+        dead_code,
+        reason = "the only reader is Participation::class, whose caller is the participation fixture suite; no production gate asks whether the evidence is usable yet"
+    )]
     pub(crate) const fn is_usable(self) -> bool {
         matches!(self, Self::Unbounded | Self::Bounded)
     }
@@ -81,6 +84,10 @@ impl SizeEvidence {
 /// lifecycle reason. These are facts, not the floating placement: a parked tile
 /// retains its strip membership, and a minimized tiled window is still tiled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(
+    dead_code,
+    reason = "reported classification has no production consumer yet; src/tests/participation.rs pins every variant so a drift fails a test instead of passing silently"
+)]
 pub(crate) enum ParticipationExclusion {
     /// [`WindowVisibility`] recorded the window as minimized or hidden.
     NotVisible,
@@ -99,6 +106,10 @@ pub(crate) enum ParticipationExclusion {
 /// reports the strongest obstruction, so a minimized floating window is reported
 /// as `Excluded` even though it is also floating.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(
+    dead_code,
+    reason = "reported classification has no production consumer yet; src/tests/participation.rs pins every variant so a drift fails a test instead of passing silently"
+)]
 pub(crate) enum ParticipationClass {
     /// Occupies a strip slot, is visible, carries no demotion, and has usable
     /// native size evidence.
@@ -111,7 +122,7 @@ pub(crate) enum ParticipationClass {
         /// The recorded sticky reason, absent for a plain floating choice.
         reason: Option<FloatingReason>,
         /// The recorded diagnostic phase, absent for a plain floating choice.
-        diagnostic: Option<TilingIneligibleDiagnostic>,
+        diagnostic: Option<TilingDiagnostic>,
     },
     /// Placement is not settled: its native size answer is not usable yet, or a
     /// retile is waiting for trustworthy reads.
@@ -136,8 +147,8 @@ pub(crate) enum ParticipationClass {
 pub(crate) struct ParticipationFacts<'a> {
     /// The `Floating` placement fact (the CONTEXT "Floating Window").
     pub(crate) floating: bool,
-    /// The sticky demotion diagnosis, with the reason it recorded.
-    pub(crate) ineligible: Option<&'a TilingIneligibleFloat>,
+    /// The sticky tiling policy record, with the reason and phase it carries.
+    pub(crate) tiling: Option<&'a Tiling>,
     /// Minimized or hidden; independent of tiled/floating placement.
     pub(crate) visibility: Option<&'a WindowVisibility>,
     /// Action-owned parking at a screen edge.
@@ -147,8 +158,16 @@ pub(crate) struct ParticipationFacts<'a> {
     /// The native surface is unavailable (withdrawn or held provisionally).
     pub(crate) unavailable: bool,
     /// The native size answer, kept as evidence.
+    #[allow(
+        dead_code,
+        reason = "only Participation::class and Participation::size_evidence read this fact; the production gates ask the tiling/Tabs questions and never the size evidence itself"
+    )]
     pub(crate) size_evidence: SizeEvidence,
     /// A retile request is waiting for trustworthy reads.
+    #[allow(
+        dead_code,
+        reason = "only Participation::class reads this fact; the Tabs participant gate deliberately ignores a queued retile"
+    )]
     pub(crate) retile_pending: bool,
 }
 
@@ -194,17 +213,25 @@ impl<'a> Participation<'a> {
     }
 
     /// The native size answer as evidence, never as an assumed bound.
+    #[allow(
+        dead_code,
+        reason = "src/tests/participation.rs pins the evidence each fixture reports; no production caller needs the value itself yet"
+    )]
     pub(crate) const fn size_evidence(&self) -> SizeEvidence {
         self.facts.size_evidence
     }
 
     /// Whether render may project this member inside its item.
     ///
-    /// The fact is the sticky demotion marker alone: a parked, hidden, or
-    /// native-fullscreen window keeps its slot and is handled by the projection
-    /// rules for those dimensions, not by this flag.
+    /// The fact is the sticky record alone: a parked, hidden, or native
+    /// fullscreen window keeps its slot and is handled by the projection rules
+    /// for those dimensions, not by this flag.
+    #[allow(
+        dead_code,
+        reason = "the render snapshot is a pure stage without world access, so it calls the shared tiling_eligible_of flag instead; src/tests/participation.rs pins that the two answers are equal"
+    )]
     pub(crate) const fn tiling_eligible(&self) -> bool {
-        tiling_eligible_of(self.facts.ineligible.is_some())
+        tiling_eligible_of(self.facts.tiling.is_some())
     }
 
     /// Whether this member may be a Stack / Column Tabs participant.
@@ -222,11 +249,15 @@ impl<'a> Participation<'a> {
             && !self.facts.native_fullscreen
             && !self.facts.parked
             && self.facts.visibility.is_none()
-            && self.facts.ineligible.is_none()
+            && self.facts.tiling.is_none()
             && !self.facts.unavailable
     }
 
     /// The coarse classification of this read.
+    #[allow(
+        dead_code,
+        reason = "reported classification for diagnostics: src/tests/participation.rs pins every class, and no production gate reads the coarse answer yet"
+    )]
     pub(crate) fn class(&self) -> ParticipationClass {
         if self.facts.unavailable {
             return ParticipationClass::Excluded(ParticipationExclusion::Unavailable);
@@ -241,10 +272,10 @@ impl<'a> Participation<'a> {
             return ParticipationClass::Excluded(ParticipationExclusion::Parked);
         }
         if self.facts.floating {
-            let ineligible = self.facts.ineligible;
+            let tiling = self.facts.tiling;
             return ParticipationClass::Floating {
-                reason: ineligible.map(|marker| marker.reason),
-                diagnostic: ineligible.map(|marker| marker.diagnostic),
+                reason: tiling.and_then(|tiling| tiling.reason()),
+                diagnostic: tiling.and_then(|tiling| tiling.diagnostic()),
             };
         }
         if self.facts.retile_pending || !self.facts.size_evidence.is_usable() {
@@ -272,7 +303,7 @@ mod tests {
     fn facts() -> ParticipationFacts<'static> {
         ParticipationFacts {
             floating: false,
-            ineligible: None,
+            tiling: None,
             visibility: None,
             parked: false,
             native_fullscreen: false,
@@ -330,15 +361,14 @@ mod tests {
 
     #[test]
     fn the_render_flag_and_the_projection_share_one_decision() {
-        let marker = TilingIneligibleFloat {
-            strip: bevy::ecs::entity::Entity::PLACEHOLDER,
-            item: crate::ecs::layout::StackItemId(1),
-            reason: FloatingReason::ConstraintConflict,
-            axes: None,
-            diagnostic: TilingIneligibleDiagnostic::Unfit,
-        };
+        let tiling = Tiling::sticky(
+            bevy::ecs::entity::Entity::PLACEHOLDER,
+            crate::ecs::layout::StackItemId(1),
+            crate::tiling_core::TilingState::FloatingConstraintConflict,
+        )
+        .expect("a constraint conflict is sticky floating");
         let demoted = Participation::from_facts(ParticipationFacts {
-            ineligible: Some(&marker),
+            tiling: Some(&tiling),
             ..facts()
         });
         assert_eq!(demoted.tiling_eligible(), tiling_eligible_of(true));

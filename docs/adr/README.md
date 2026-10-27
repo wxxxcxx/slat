@@ -37,3 +37,4 @@ wayfinding map.
 | [0028](0028-fused-column-state.md) | One structural owner: the column holds its intent, the item holds its height state | Accepted |
 | [0029](0029-tabs-command-context.md) | One owner for the Tabs command context and its actionability | Accepted |
 | [0030](0030-intent-ticket.md) | One `IntentTicket` names the edit a frame write is bound to | Accepted |
+| [0031](0031-tiling-is-the-sticky-policy-owner.md) | One `Tiling` record owns sticky tiling policy | Accepted |

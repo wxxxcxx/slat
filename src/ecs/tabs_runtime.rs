@@ -22,6 +22,7 @@ use bevy::ecs::system::{Commands, In, Query, Res, ResMut, SystemParam};
 use bevy::math::IRect;
 use bevy::prelude::Entity;
 use spool_shared_types::commands::{FocusStep, TabsCommandTarget};
+use tracing::debug;
 
 use crate::axis_fit::{
     MergedAxisEvidence, NativeAxisConversion, NativeAxisObservation,
@@ -41,18 +42,20 @@ use crate::ecs::params::Windows;
 use crate::ecs::participation::{Participation, ParticipationFacts, SizeEvidence};
 use crate::ecs::reconcile::WindowUnavailable;
 use crate::ecs::tiled_visibility::ParkedTile;
+use crate::ecs::tiling_state::{
+    Tiling, TilingDecision, axes_of, is_sticky_floating, write_decision,
+};
 use crate::ecs::{
     ActiveDisplayMarker, ActiveWorkspaceMarker, DockPosition, Floating, Initializing,
-    MissionControlActive, NativeFullscreen, NativeWindowSizeRange, RetilePending, StripOffset,
-    TilingIneligibleDiagnostic, TilingIneligibleFloat, WindowVisibility,
+    MissionControlActive, NativeFullscreen, NativeWindowSizeRange, StripOffset, WindowVisibility,
 };
 use crate::manager::{Display, Window, WindowManager, WindowPadding, origin_from};
 use crate::platform::WindowIncarnation;
 use crate::presentation::{ColumnSelection, SelectionReason, StackItemId as SelectionItemId};
 use crate::tiling_core::{
-    ColumnWidth, ColumnWidthOutcome, FloatingReason, NativeAxisMemberObservation,
-    TilingEligibility, TilingState, TilingViewport, TooLargeAxes, classify_native_item_eligibility,
-    observe_tiling_state, resolve_column_width,
+    ColumnWidth, ColumnWidthOutcome, NativeAxisMemberObservation, TilingEligibility, TilingState,
+    TilingViewport, TooLargeAxes, classify_native_item_eligibility, observe_tiling_state,
+    resolve_column_width,
 };
 
 /// Runtime tabs behavior.
@@ -480,7 +483,7 @@ type TabsWindows<'w, 's> = Query<
         Has<Floating>,
         Has<NativeFullscreen>,
         Has<ParkedTile>,
-        Option<&'static TilingIneligibleFloat>,
+        Option<&'static Tiling>,
     ),
 >;
 
@@ -506,7 +509,7 @@ pub(crate) type TabsCommandWindows<'w, 's> = Query<
         Has<Floating>,
         Has<NativeFullscreen>,
         Has<ParkedTile>,
-        Option<&'static TilingIneligibleFloat>,
+        Option<&'static Tiling>,
     ),
     (
         With<Window>,
@@ -1778,11 +1781,11 @@ fn participation_of<'a>(
     floating: bool,
     native_fullscreen: bool,
     parked: bool,
-    ineligible: Option<&'a TilingIneligibleFloat>,
+    tiling: Option<&'a Tiling>,
 ) -> Participation<'a> {
     Participation::from_facts(ParticipationFacts {
         floating,
-        ineligible,
+        tiling,
         visibility,
         parked,
         native_fullscreen,
@@ -1794,8 +1797,8 @@ fn participation_of<'a>(
 
 fn command_window_is_switchable(entity: Entity, windows: &TabsCommandWindows) -> bool {
     windows.get(entity).is_ok_and(
-        |(_, _, range, visibility, floating, fullscreen, parked, ineligible)| {
-            participation_of(range, visibility, floating, fullscreen, parked, ineligible)
+        |(_, _, range, visibility, floating, fullscreen, parked, tiling)| {
+            participation_of(range, visibility, floating, fullscreen, parked, tiling)
                 .is_tabs_participant()
         },
     )
@@ -1858,12 +1861,12 @@ fn item_is_tabs_participant(
     let mut horizontal = Vec::with_capacity(item.members().len());
     let mut vertical = Vec::with_capacity(item.members().len());
     for entity in item.members() {
-        let Ok((_, window, range, visibility, floating, fullscreen, parked, ineligible)) =
+        let Ok((_, window, range, visibility, floating, fullscreen, parked, tiling)) =
             windows.get(*entity)
         else {
             return false;
         };
-        if !participation_of(range, visibility, floating, fullscreen, parked, ineligible)
+        if !participation_of(range, visibility, floating, fullscreen, parked, tiling)
             .is_tabs_participant()
         {
             return false;
@@ -2212,15 +2215,7 @@ fn diagnose_column(
             TilingEligibility::Eligible
             | TilingEligibility::PendingUnknown
             | TilingEligibility::ConstraintConflict
-            | TilingEligibility::Unrepresentable => match sticky_state {
-                TilingState::FloatingTooLarge(axes)
-                | TilingState::FloatingFitRecovered(FloatingReason::TooLarge(axes)) => Some(axes),
-                TilingState::NewWindow
-                | TilingState::PendingSize
-                | TilingState::Tiled
-                | TilingState::FloatingConstraintConflict
-                | TilingState::FloatingFitRecovered(FloatingReason::ConstraintConflict) => None,
-            },
+            | TilingEligibility::Unrepresentable => axes_of(sticky_state),
         };
 
         items.push(TabsItemDiagnostic {
@@ -2261,7 +2256,7 @@ fn diagnose_column(
         .collect::<Vec<_>>();
     let floating_items = items
         .iter()
-        .filter(|item| is_floating(item.sticky_state))
+        .filter(|item| is_sticky_floating(item.sticky_state))
         .map(|item| item.item)
         .collect::<Vec<_>>();
 
@@ -2377,58 +2372,6 @@ fn native_axis_observation(
     }
 }
 
-fn is_floating(state: TilingState) -> bool {
-    matches!(
-        state,
-        TilingState::FloatingTooLarge(_)
-            | TilingState::FloatingConstraintConflict
-            | TilingState::FloatingFitRecovered(_)
-    )
-}
-
-fn marker_for_state(
-    strip: Entity,
-    item: StackItemId,
-    state: TilingState,
-) -> Option<TilingIneligibleFloat> {
-    let (reason, diagnostic) = match state {
-        TilingState::FloatingTooLarge(axes) => (
-            FloatingReason::TooLarge(axes),
-            TilingIneligibleDiagnostic::Unfit,
-        ),
-        TilingState::FloatingConstraintConflict => (
-            FloatingReason::ConstraintConflict,
-            TilingIneligibleDiagnostic::Unfit,
-        ),
-        TilingState::FloatingFitRecovered(reason) => {
-            (reason, TilingIneligibleDiagnostic::FitRecovered)
-        }
-        TilingState::NewWindow | TilingState::PendingSize | TilingState::Tiled => return None,
-    };
-    Some(TilingIneligibleFloat {
-        strip,
-        item,
-        reason,
-        axes: match reason {
-            FloatingReason::TooLarge(axes) => Some(axes),
-            FloatingReason::ConstraintConflict => None,
-        },
-        diagnostic,
-    })
-}
-
-fn state_for_marker(marker: TilingIneligibleFloat) -> TilingState {
-    match marker.diagnostic {
-        TilingIneligibleDiagnostic::Unfit => match marker.reason {
-            FloatingReason::TooLarge(axes) => TilingState::FloatingTooLarge(axes),
-            FloatingReason::ConstraintConflict => TilingState::FloatingConstraintConflict,
-        },
-        TilingIneligibleDiagnostic::FitRecovered => {
-            TilingState::FloatingFitRecovered(marker.reason)
-        }
-    }
-}
-
 fn demote_ineligible_items(
     strips: &mut TabsStrips,
     commands: &mut Commands,
@@ -2437,41 +2380,41 @@ fn demote_ineligible_items(
     let Some(snapshot) = snapshot else {
         return;
     };
+    // The sticky decision itself is one record per item, taken from the state
+    // the diagnostic pass observed; the writer owns the component writes.
     let demotions = snapshot
         .columns
         .iter()
         .flat_map(|column| column.items.iter())
-        .filter(|item| is_floating(item.sticky_state))
         .filter_map(|item| {
-            let marker = marker_for_state(
+            let tiling = Tiling::sticky(
                 snapshot.strip.expect("ready snapshot has a strip"),
                 item.item,
                 item.sticky_state,
             )?;
-            Some((
-                marker,
-                item.members
-                    .iter()
-                    .map(|member| member.entity)
-                    .collect::<Vec<_>>(),
-            ))
+            let members = item
+                .members
+                .iter()
+                .map(|member| member.entity)
+                .collect::<Vec<_>>();
+            Some((tiling, members))
         })
         .collect::<Vec<_>>();
 
-    for (marker, members) in demotions {
-        if let Ok((_, mut strip, _, _)) = strips.get_mut(marker.strip) {
+    for (tiling, members) in demotions {
+        debug!(
+            strip = ?tiling.strip(),
+            item = ?tiling.item(),
+            reason = ?tiling.reason(),
+            diagnostic = ?tiling.diagnostic(),
+            "demoting a logical item out of the tiling strip"
+        );
+        if let Ok((_, mut strip, _, _)) = strips.get_mut(tiling.strip()) {
             for member in &members {
                 strip.remove(*member);
             }
         }
-        for member in members {
-            let Ok(mut entity_commands) = commands.get_entity(member) else {
-                continue;
-            };
-            entity_commands.remove::<RetilePending>();
-            entity_commands.insert(marker);
-            entity_commands.insert(Floating);
-        }
+        write_decision(commands, &members, TilingDecision::Demote(tiling));
     }
 }
 
@@ -2482,16 +2425,15 @@ fn update_marked_item_diagnostics(
     diagnostics: &mut TabsRuntimeDiagnostics,
     commands: &mut Commands,
 ) {
-    let mut groups: HashMap<(Entity, StackItemId), Vec<(Entity, TilingIneligibleFloat)>> =
-        HashMap::new();
-    for (entity, _, _, _, _, _, _, marker) in windows.iter() {
-        let Some(marker) = marker.filter(|marker| marker.strip == strip_entity) else {
+    let mut groups: HashMap<(Entity, StackItemId), Vec<(Entity, Tiling)>> = HashMap::new();
+    for (entity, _, _, _, _, _, _, tiling) in windows.iter() {
+        let Some(tiling) = tiling.filter(|tiling| tiling.strip() == strip_entity) else {
             continue;
         };
         groups
-            .entry((marker.strip, marker.item))
+            .entry((tiling.strip(), tiling.item()))
             .or_default()
-            .push((entity, *marker));
+            .push((entity, *tiling));
     }
 
     for ((strip, item), marked) in groups {
@@ -2532,25 +2474,22 @@ fn update_marked_item_diagnostics(
 
         let eligibility =
             classify_native_item_eligibility(viewport, &horizontal_members, &vertical_members);
+        // The record itself is the previous state: no reconstruction from a
+        // diagnostic phase, because the phase is part of the state.
         let previous = diagnostics
             .item_states
             .get(&(strip, item))
             .copied()
-            .unwrap_or_else(|| state_for_marker(marked[0].1));
+            .unwrap_or_else(|| marked[0].1.state());
         let sticky_state = observe_tiling_state(previous, eligibility);
         diagnostics.item_states.insert((strip, item), sticky_state);
-        let Some(marker) = marker_for_state(strip, item, sticky_state) else {
+        let Some(tiling) = Tiling::sticky(strip, item, sticky_state) else {
             continue;
         };
-
-        for (entity, current) in marked {
-            if current == marker {
-                continue;
-            }
-            if let Ok(mut entity_commands) = commands.get_entity(entity) {
-                entity_commands.insert(marker);
-            }
+        if marked.iter().all(|(_, current)| *current == tiling) {
+            continue;
         }
+        write_decision(commands, &members, TilingDecision::Diagnose(tiling));
     }
 }
 
@@ -2589,7 +2528,9 @@ mod tests {
     use crate::ecs::layout::{Column, HeightConstraint, WidthConstraint, WidthIntent, WindowItem};
     use crate::ecs::native_space::VisibleNativeSpaceMarker;
     use crate::ecs::render::{HorizontalCap, RenderWindow, VerticalCap, render_desktop_layout};
+    use crate::ecs::tiling_state::TilingDiagnostic;
     use crate::position::PositionMode;
+    use crate::tiling_core::FloatingReason;
 
     #[derive(Default, Resource)]
     struct TabsModeChanged(bool);
@@ -2834,6 +2775,22 @@ mod tests {
             .snapshot
             .clone()
             .expect("diagnostic snapshot")
+    }
+
+    /// The compatibility bit and the sticky record must never disagree.
+    ///
+    /// `Tiling` is written only by `tiling_state::write_decision`, which states
+    /// `Floating` in the same call, so a record without the placement bit would
+    /// mean a second writer appeared.
+    fn assert_record_implies_placement(world: &World, windows: &[Entity]) {
+        for &window in windows {
+            if let Some(tiling) = world.get::<Tiling>(window) {
+                assert!(
+                    world.get::<Floating>(window).is_some(),
+                    "{tiling:?} was recorded without the Floating compatibility bit"
+                );
+            }
+        }
     }
 
     fn item_id(world: &World, strip: Entity, column: usize, item: usize) -> StackItemId {
@@ -4713,25 +4670,31 @@ mod tests {
         );
         assert!(revision_after > revision);
         assert!(world.get::<Floating>(window).is_some());
-        let marker = *world
-            .get::<TilingIneligibleFloat>(window)
-            .expect("demotion marker");
-        assert_eq!(marker.strip, strip);
+        let tiling = *world.get::<Tiling>(window).expect("demoted sticky record");
+        assert_eq!(tiling.strip(), strip);
         assert_eq!(
-            marker.reason,
-            FloatingReason::TooLarge(TooLargeAxes {
+            tiling.state(),
+            TilingState::FloatingTooLarge(TooLargeAxes {
                 horizontal: true,
                 vertical: false,
             })
         );
         assert_eq!(
-            marker.axes,
+            tiling.reason(),
+            Some(FloatingReason::TooLarge(TooLargeAxes {
+                horizontal: true,
+                vertical: false,
+            }))
+        );
+        assert_eq!(
+            axes_of(tiling.state()),
             Some(TooLargeAxes {
                 horizontal: true,
                 vertical: false
             })
         );
-        assert_eq!(marker.diagnostic, TilingIneligibleDiagnostic::Unfit);
+        assert_eq!(tiling.diagnostic(), Some(TilingDiagnostic::Unfit));
+        assert_record_implies_placement(&world, &[window]);
         assert_window_unchanged(&world, window, &desired, &presented, &position, &bounds);
         assert_eq!(
             world
@@ -4752,7 +4715,8 @@ mod tests {
             revision,
             "already-demoted items must not mutate structure again"
         );
-        assert_eq!(world.get::<TilingIneligibleFloat>(window), Some(&marker));
+        assert_eq!(world.get::<Tiling>(window), Some(&tiling));
+        assert_record_implies_placement(&world, &[window]);
         assert_window_unchanged(&world, window, &desired, &presented, &position, &bounds);
         assert_eq!(
             world
@@ -4790,7 +4754,7 @@ mod tests {
                 revision
             );
             assert!(world.get::<Floating>(window).is_none());
-            assert!(world.get::<TilingIneligibleFloat>(window).is_none());
+            assert!(world.get::<Tiling>(window).is_none());
             assert_eq!(
                 world
                     .resource::<TabsRuntimeDiagnostics>()
@@ -4821,7 +4785,7 @@ mod tests {
 
         assert!(world.get::<LayoutStrip>(strip).unwrap().contains(window));
         assert!(world.get::<Floating>(window).is_none());
-        assert!(world.get::<TilingIneligibleFloat>(window).is_none());
+        assert!(world.get::<Tiling>(window).is_none());
         let item = &snapshot(&world).columns[0].items[0];
         assert_eq!(item.sticky_state, TilingState::Tiled);
     }
@@ -4845,10 +4809,11 @@ mod tests {
             0
         );
         assert!(world.get::<Floating>(window).is_some());
-        let marker = world.get::<TilingIneligibleFloat>(window).unwrap();
-        assert_eq!(marker.reason, FloatingReason::ConstraintConflict);
-        assert_eq!(marker.axes, None);
-        assert_eq!(marker.diagnostic, TilingIneligibleDiagnostic::Unfit);
+        let tiling = world.get::<Tiling>(window).unwrap();
+        assert_eq!(tiling.reason(), Some(FloatingReason::ConstraintConflict));
+        assert_eq!(axes_of(tiling.state()), None);
+        assert_eq!(tiling.diagnostic(), Some(TilingDiagnostic::Unfit));
+        assert_record_implies_placement(&world, &[window]);
     }
 
     #[test]
@@ -4888,6 +4853,7 @@ mod tests {
         assert!((remaining[0].weight() - normal_weight).abs() < f64::EPSILON);
         assert!(world.get::<Floating>(too_large).is_some());
         assert!(world.get::<Floating>(normal).is_none());
+        assert_record_implies_placement(&world, &[too_large, normal]);
     }
 
     #[test]
@@ -4918,8 +4884,9 @@ mod tests {
         );
         for member in [first, second] {
             assert!(world.get::<Floating>(member).is_some());
-            assert!(world.get::<TilingIneligibleFloat>(member).is_some());
+            assert!(world.get::<Tiling>(member).is_some());
         }
+        assert_record_implies_placement(&world, &[first, second]);
     }
 
     #[test]
@@ -4946,14 +4913,21 @@ mod tests {
             .insert(known(size(100, 100), size(500, 500)));
         run_diagnostic(&mut world);
 
-        let marker = *world.get::<TilingIneligibleFloat>(window).unwrap();
-        assert_eq!(marker.diagnostic, TilingIneligibleDiagnostic::FitRecovered);
+        let tiling = *world.get::<Tiling>(window).unwrap();
+        assert_eq!(tiling.diagnostic(), Some(TilingDiagnostic::FitRecovered));
         assert_eq!(
-            marker.reason,
-            FloatingReason::TooLarge(TooLargeAxes {
+            tiling.state(),
+            TilingState::FloatingFitRecovered(FloatingReason::TooLarge(TooLargeAxes {
                 horizontal: true,
                 vertical: false,
-            })
+            }))
+        );
+        assert_eq!(
+            tiling.reason(),
+            Some(FloatingReason::TooLarge(TooLargeAxes {
+                horizontal: true,
+                vertical: false,
+            }))
         );
         assert!(world.get::<Floating>(window).is_some());
         assert_eq!(
@@ -4969,8 +4943,9 @@ mod tests {
         );
 
         run_diagnostic(&mut world);
-        assert_eq!(world.get::<TilingIneligibleFloat>(window), Some(&marker));
+        assert_eq!(world.get::<Tiling>(window), Some(&tiling));
         assert!(world.get::<Floating>(window).is_some());
+        assert_record_implies_placement(&world, &[window]);
     }
 
     #[test]
@@ -5008,10 +4983,7 @@ mod tests {
                 "{scenario} must not demote"
             );
             assert!(world.get::<Floating>(window).is_none(), "{scenario}");
-            assert!(
-                world.get::<TilingIneligibleFloat>(window).is_none(),
-                "{scenario}"
-            );
+            assert!(world.get::<Tiling>(window).is_none(), "{scenario}");
         }
     }
 

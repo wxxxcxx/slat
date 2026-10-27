@@ -16,8 +16,8 @@ use crate::{
         ActiveWorkspaceMarker, Bounds, ColumnScrolling, DesiredWindowFrame, DockPosition,
         FlashMessage, Floating, FocusedMarker, FullWidthMarker, Initializing, LayoutPosition,
         NativeFullscreen, NativeWindowSizeRange, ObservedWindowFrame, Position,
-        PresentedWindowFrame, RepositionMarker, ResizeMarker, RetilePending, Scrolling,
-        TilingIneligibleFloat, WindowFrameMotion, WindowVisibility,
+        PresentedWindowFrame, RepositionMarker, ResizeMarker, RetilePending, Scrolling, Tiling,
+        WindowFrameMotion, WindowVisibility,
         layout::LayoutStrip,
         participation::{Participation, ParticipationFacts, SizeEvidence},
         reconcile::WindowUnavailable,
@@ -287,7 +287,7 @@ pub struct Windows<'w, 's> {
     reassigned: ReassignedWindows<'w, 's>,
     parked: Query<'w, 's, (), With<super::tiled_visibility::ParkedTile>>,
     native_fullscreen: Query<'w, 's, (), With<NativeFullscreen>>,
-    ineligible: Query<'w, 's, &'static TilingIneligibleFloat>,
+    tiling: Query<'w, 's, &'static Tiling>,
     size_range: Query<'w, 's, &'static NativeWindowSizeRange>,
     retile_pending: Query<'w, 's, (), With<RetilePending>>,
 }
@@ -369,7 +369,7 @@ impl Windows<'_, '_> {
         let (_, _, _, floating, visibility) = self.all.get(entity).ok()?;
         Some(Participation::from_facts(ParticipationFacts {
             floating,
-            ineligible: self.ineligible.get(entity).ok(),
+            tiling: self.tiling.get(entity).ok(),
             visibility,
             parked: self.parked.contains(entity),
             native_fullscreen: self.native_fullscreen.contains(entity),
