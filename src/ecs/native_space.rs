@@ -686,7 +686,6 @@ fn prescroll_follow_target(
     participants: &super::params::LayoutParticipants,
     global_state: &super::params::GlobalState,
     config: &Config,
-    topology: &NativeTopology,
     commands: &mut Commands,
 ) {
     if global_state.skip_reshuffle() || global_state.initializing() {
@@ -698,7 +697,7 @@ fn prescroll_follow_target(
     {
         return;
     }
-    let Some((strip_entity, strip, strip_offset, _)) = strips
+    let Some((strip_entity, strip, strip_offset, child_of)) = strips
         .iter()
         .find(|(_, strip, _, _)| strip.contains(entity) && strip.id() == space_id)
     else {
@@ -708,29 +707,24 @@ fn prescroll_follow_target(
     if strip.is_inactive_tab(entity, focused) {
         return;
     }
-    let Some(display_id) = topology.attached_display_for_space(space_id) else {
+    let Some(viewport) = super::scroll::strip_viewport(child_of.parent(), displays, config) else {
         return;
     };
-    let Some((display, dock)) = displays
-        .iter()
-        .find(|(display, _)| display.id() == display_id)
-    else {
-        return;
-    };
-    let viewport = display.viewport(dock, config);
-    if crate::ecs::window_frame::checked_frame_size(viewport).is_none() {
-        return;
-    }
-    super::scroll::scroll_into_view(
-        super::scroll::ScrollTarget {
-            entity: strip_entity,
-            strip,
-            mode: config.position_mode(),
-            viewport,
-            current: strip_offset.0,
+    let mode = config.position_mode();
+    super::scroll::apply_reveal(
+        super::scroll::RevealRequest {
+            target: super::scroll::ScrollTarget {
+                entity: strip_entity,
+                strip,
+                mode,
+                viewport,
+                current: strip_offset.0,
+            },
+            entity,
+            reason: super::scroll::RevealReason::SpaceFollow,
+            mode: super::scroll::RevealMode::Position(mode),
+            target_y: strip_offset.0.y,
         },
-        entity,
-        strip_offset.0.y,
         windows,
         participants,
         commands,
@@ -1108,7 +1102,6 @@ pub(crate) fn execute_native_space_command(
                 &participants,
                 &global_state,
                 &config,
-                &topology,
                 &mut commands,
             );
         } else {

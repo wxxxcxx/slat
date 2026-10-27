@@ -144,13 +144,14 @@ whenever the columns do not fit. The offset is how far that surface is scrolled
 inside the viewport, the active display's usable area. Rendering computes every
 window's position from the offset, so `render = f(layout, offset)`, and the
 **Position Mode** is not a render input: the mode states the scroll range and is
-the argument to scroll-into-view, nothing else. The offset is its own component
+the `Position(mode)` argument of a reveal request, nothing else. The offset is its own component
 (`StripOffset`) on the strip entity, separate from the strip's `Position`.
 `Position` is the *presented* value: it animates toward the retained offset and
 carries a running gesture's displacement as an overlay. Keeping the two apart lets
 a layout change during a gesture reach the retained offset instead of being lost
 to a value captured before it, and it leaves one door for every writer:
-`set_strip_offset`.
+`set_strip_offset`, with `set_strip_offset_clamped` as the one place a target is
+clamped into the mode's range.
 
 Unlike `Position`, the retained offset is not animated, so the comparisons that
 decide whether to write it see the value a rule actually decided rather than a
@@ -169,26 +170,45 @@ two ends from inverting — a single column wider than the viewport yields
 flush ends place a single column's edge at the viewport edge, and `packed` is
 the strictest mode, the others relaxing its guarantee by buying the allowance.
 
-Two writers, the second built on the first: a **raw set** writes the offset
-directly, and that is what the mouse wheel uses; **scroll-into-view
-`(entity, mode)`** computes the offset that puts that window where the mode says
-and calls the raw set. Every movement is one of the two.
+One state, one decision, one writer. `set_strip_offset` is the only function that
+writes `StripOffset`, and `set_strip_offset_clamped` is the only place the scroll
+range is applied to a target. Above them sits one reveal entry,
+`apply_reveal(RevealRequest)`: the caller states **which** window, **why**
+(`RevealReason`: a confirmed focus, a Space arrival, a structural change, a
+cross-Space follow, the `reveal` command, or an `EnsureVisibleMarker`), and **how**
+the resting place is chosen (`RevealMode`: `Position(mode)` for the configured
+mode, including its minimum-shortfall `visible` form, or `Anchor { screen_x }` for
+a command that named where the window's left edge belongs). No trigger, command
+or structural pass computes geometry, picks a viewport, or writes an offset
+itself; the reason records intent and is never read back.
+
+A **mouse scroll** is the one movement that is not a reveal: it is an edit, so it
+adds its displacement and enters the same clamped write. `Snap` and `Center` are
+two anchors of the one reveal entry, not two writers — they differ in the
+`screen_x` they name, and both are clamped into the configured mode's range like
+any other reveal.
 
 Four triggers. Any **observed focus change** — a click, a keyboard change, a
-newly focused window, a macOS notification, or Spool's own restoration — calls
-scroll-into-view with the configured mode, so `center`, `left` and `right` place
+newly focused window, a macOS notification, or Spool's own restoration — asks for
+a reveal in the configured position mode, so `center`, `left` and `right` place
 the window at that anchor even when it is already fully visible, and `visible`
 moves it only when it is not. A focus change only moves a strip when that strip
 is the active display's active, visible Space, and only when the change is a
 focus intent rather than a migration a Space switch caused; see
 [ADR 0036](adr/0036-active-visible-space-gates-reveal.md). A **structural change**
-(a column added, removed or resized) scrolls the focused window into view; the old
+(a column added, removed or resized) reveals the focused window; the old
 offset is not preserved — there is no **continuity** compensation — and with
 nothing focused it clamps the offset into the range and does nothing else. A
 **mouse scroll** writes the offset directly and stays where the gesture left it;
 only a structural change or a focus change overwrites it. A **display change**
 treats only the strips whose viewport actually changed as structurally changed, so
 strips on untouched displays do not move.
+
+Every reveal reads **one** viewport: the usable area of the display that owns the
+strip (`ChildOf`), resolved by `scroll::strip_viewport`. The active display's
+viewport is the same value for the active strip and the wrong value for every
+other one, and the native topology's attached display answers the same question
+twice, so neither is a second source.
 
 Every reveal target is derived from the **published** column projection, not from
 the projection that merely bounds the strip. A column whose width intent does not
@@ -203,14 +223,25 @@ out-of-range guard close to the truth. Getting this wrong is visible as one inte
 animating twice — the fallback position first, the published one once the width
 lands.
 
+A target is also **stable under re-derivation**: running the same request twice
+must not move the strip. The anchor modes are absolute, so they are stable by
+construction; `visible` reads the offset it replaces, so a column that cannot fit
+the viewport has two valid answers (press its left edge or its right edge against
+the viewport). A reveal keeps an offset that already presses one of the column's
+edges there, which makes the second pass find the strip where the first put it.
+Without that, two passes revealing the same column in one frame each wrote a
+target — the second derived from the first's new offset.
+
 The frame a Space becomes active is not a reveal frame. Its structural change is
 the handover itself, and neither input a structural pass reads has settled: the
 projected focus is still the Space that was left, and the returning columns may
 not have their widths yet. `scroll_strip_after_layout_change` therefore stands
-down on that frame, exactly as `reshuffle_layout_strip` and
-`ensure_visible_in_strip` already do, so the arrival's one reveal is the one the
-confirmed focus drives in `PostUpdate`. See
-[ADR 0035](adr/0035-one-reveal-one-target.md).
+down on that frame, as `reshuffle_layout_strip` and `ensure_visible_in_strip` do,
+so the arrival's one reveal is the one the confirmed focus drives in
+`PostUpdate`. The three passes read one predicate rather than repeating the
+`is_added()` test: `scroll::strip_activation` answers waiting, arrival frame, or
+settled. See [ADR 0035](adr/0035-one-reveal-one-target.md) and
+[ADR 0037](adr/0037-one-reveal-request-one-target-one-writer.md).
 
 A reveal is a native effect, so the Space it may animate is the one the user can
 see: the active display's active, visible strip. `autocenter_window_on_focus`

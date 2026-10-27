@@ -324,6 +324,27 @@ fn offset_log(harness: &mut TestHarness, strip: Entity, frames: usize) -> Vec<Or
     log
 }
 
+/// Like [`offset_log`], but starting from a value the caller sampled earlier, so
+/// a write that landed before the first frame is counted too.
+fn offset_log_after(
+    harness: &mut TestHarness,
+    strip: Entity,
+    previous: Origin,
+    frames: usize,
+) -> Vec<Origin> {
+    let mut log = Vec::new();
+    let mut last = previous;
+    for _ in 0..frames {
+        harness.pump_frames(1);
+        let now = strip_offset(harness.world(), strip);
+        if now != last {
+            log.push(now);
+            last = now;
+        }
+    }
+    log
+}
+
 #[test]
 fn returning_to_a_space_reveals_the_third_column_once() {
     let mut harness = two_space_harness();
@@ -440,6 +461,92 @@ fn returning_to_a_space_reveals_the_third_column_once() {
     assert!(
         follow_up.is_empty(),
         "a settled strip may not move again, got {follow_up:?}"
+    );
+}
+
+/// A cross-Space follow places its target *before* the slide, and the arrival's
+/// own reveal must not move the strip again. Both ask for the same column under
+/// the same published layout, so the second write is gated away: one intent, one
+/// target, however many passes look at it.
+#[test]
+fn a_cross_space_follow_and_its_arrival_write_one_target() {
+    use crate::commands::Action;
+    use crate::config::{Config, MainOptions};
+
+    let config: Config = (
+        MainOptions {
+            experimental_space_control: Some(true),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+    let mut harness = TestHarness::new()
+        .with_config(config)
+        .with_display(
+            TEST_DISPLAY_ID,
+            display_bounds(),
+            vec![TEST_WORKSPACE_ID, OTHER_SPACE],
+        )
+        .with_windows(3)
+        .with_workspace_window(HIDDEN_SPACE_WINDOWS[0], OTHER_SPACE, |_| {})
+        .with_workspace_window(HIDDEN_SPACE_WINDOWS[1], OTHER_SPACE, |_| {})
+        .with_workspace_window(HIDDEN_SPACE_WINDOWS[2], OTHER_SPACE, |_| {});
+    harness.mock_state.enable_native_space_control();
+    harness.pump_frames(30);
+    // Three wider-than-a-third columns in each Space, so the followed window's
+    // column is a real reveal on the strip it is arriving on.
+    pin_columns(
+        &mut harness,
+        &[
+            (TEST_WORKSPACE_ID, COLUMN_WIDTH),
+            (OTHER_SPACE, COLUMN_WIDTH),
+        ],
+    );
+    harness.mock_state.focus_window(0);
+    harness.pump_frames(20);
+
+    let target = strip_entity(harness.world(), OTHER_SPACE);
+    let before = strip_offset(harness.world(), target);
+    harness
+        .world()
+        .write_message(crate::events::Event::ActionRequested {
+            action: Action::FocusWindowInSpace {
+                window_id: HIDDEN_SPACE_WINDOWS[2],
+                space_id: OTHER_SPACE,
+            },
+        });
+    harness
+        .world()
+        .run_system_once(crate::commands::dispatch_actions)
+        .unwrap();
+    harness
+        .world()
+        .resource_mut::<Messages<crate::events::Event>>()
+        .clear();
+    let mut log = offset_log_after(&mut harness, target, before, 5);
+
+    // The platform switches the display and confirms the window the request
+    // named: the arrival reveals the focus it came with.
+    harness
+        .mock_state
+        .activate_workspace(TEST_DISPLAY_ID, OTHER_SPACE, false);
+    harness
+        .world()
+        .write_message(crate::events::Event::SpaceChanged);
+    harness.mock_state.focus_window(HIDDEN_SPACE_WINDOWS[2]);
+    let rejected_at = log.last().copied().unwrap_or(before);
+    log.extend(offset_log_after(&mut harness, target, rejected_at, 40));
+
+    assert_eq!(
+        log.len(),
+        1,
+        "the follow's prescroll and the arrival's reveal must share one target, got {log:?}"
+    );
+    assert_ne!(
+        strip_offset(harness.world(), target),
+        before,
+        "fixture: the followed column is off screen on its arriving strip"
     );
 }
 

@@ -6,7 +6,7 @@ use crate::config::Config;
 use crate::ecs::layout::*;
 use crate::ecs::window_frame::checked_frame_size;
 use crate::ecs::{
-    Bounds, EnsureVisibleMarker, LayoutPosition, Position, RepositionMarker, ReshuffleAroundMarker,
+    EnsureVisibleMarker, LayoutPosition, Position, RepositionMarker, ReshuffleAroundMarker,
     StripOffset,
 };
 use crate::manager::{Origin, Size};
@@ -334,47 +334,16 @@ fn projected_frames_reject_unrepresentable_final_endpoints() {
     );
 }
 
+/// The marker is consumed whether or not it moves anything, and only the
+/// shortfall is closed: the first window is already fully visible at the offset
+/// the strip rests at, the second one overflows by 176 points.
 #[test]
-fn ensure_visible_continues_after_noop_invalid_or_incomplete_requests() {
+fn ensure_visible_consumes_every_marker_and_moves_only_the_shortfall() {
     use crate::tests::{TestHarness, find_window_entity};
-    for first_x in [Some(0), Some(i32::MIN), None] {
-        let mut harness = TestHarness::new().with_windows(2);
-        harness.pump_frames(5);
-        let first = find_window_entity(0, harness.world());
-        let second = find_window_entity(1, harness.world());
-        let world = harness.world();
-        let system = world.register_system(ensure_visible_in_strip);
-        world.run_system(system).unwrap();
-        world.entity_mut(first).insert((
-            EnsureVisibleMarker,
-            LayoutPosition(Origin::new(first_x.unwrap_or(0), 0)),
-        ));
-        if first_x.is_none() {
-            world.entity_mut(first).remove::<Bounds>();
-        }
-        world
-            .entity_mut(second)
-            .insert((EnsureVisibleMarker, LayoutPosition(Origin::new(2000, 0))));
-        let strip_entity = world
-            .query_filtered::<Entity, With<LayoutStrip>>()
-            .single(world)
-            .unwrap();
-        world.run_system(system).unwrap();
-        assert_eq!(
-            world.get::<RepositionMarker>(strip_entity).unwrap().0.x,
-            -1376
-        );
-        assert!(world.get::<EnsureVisibleMarker>(first).is_none());
-        assert!(world.get::<EnsureVisibleMarker>(second).is_none());
-    }
-}
-
-#[test]
-fn ensure_visible_handles_a_wide_global_candidate_with_a_representable_target() {
-    use crate::tests::{TestHarness, find_window_entity};
-    let mut harness = TestHarness::new().with_windows(1);
+    let mut harness = TestHarness::new().with_windows(2);
     harness.pump_frames(5);
-    let entity = find_window_entity(0, harness.world());
+    let first = find_window_entity(0, harness.world());
+    let second = find_window_entity(1, harness.world());
     let world = harness.world();
     let system = world.register_system(ensure_visible_in_strip);
     world.run_system(system).unwrap();
@@ -382,18 +351,70 @@ fn ensure_visible_handles_a_wide_global_candidate_with_a_representable_target() 
         .query_filtered::<Entity, With<LayoutStrip>>()
         .single(world)
         .unwrap();
+    // Two 400-point columns on a 1024-point display. At 400 the first column is
+    // still fully visible (400..800) and the second overflows (800..1200).
     world
         .entity_mut(strip_entity)
-        .insert(Position(Origin::new(1000, 20)));
-    world.entity_mut(entity).insert((
-        EnsureVisibleMarker,
-        LayoutPosition(Origin::new(i32::MAX - 400, 0)),
-    ));
+        .insert(StripOffset(Origin::new(400, 20)));
+    world.entity_mut(strip_entity).remove::<RepositionMarker>();
+    world.entity_mut(first).insert(EnsureVisibleMarker);
+    world.entity_mut(second).insert(EnsureVisibleMarker);
     world.run_system(system).unwrap();
     assert_eq!(
         world.get::<RepositionMarker>(strip_entity).unwrap().0,
-        Origin::new(1024 - i32::MAX, 20)
+        Origin::new(224, 20),
+        "the overflow is closed by the shortfall and the visible column adds no move"
     );
+    assert!(world.get::<EnsureVisibleMarker>(first).is_none());
+    assert!(world.get::<EnsureVisibleMarker>(second).is_none());
+}
+
+/// A column whose width intent has not resolved has no published slot, so the
+/// reveal abstains — it does not fall back to the window's transient
+/// `LayoutPosition`, which is what used to aim the strip at a provisional place.
+/// The marker is still consumed: the intent was answered, by waiting.
+#[test]
+fn ensure_visible_abstains_while_the_column_has_no_published_slot() {
+    use crate::tests::{TestHarness, find_window_entity};
+    let mut harness = TestHarness::new().with_windows(2);
+    harness.pump_frames(5);
+    let second = find_window_entity(1, harness.world());
+    let strip_entity = harness
+        .world()
+        .query_filtered::<Entity, With<LayoutStrip>>()
+        .single(harness.world())
+        .unwrap();
+    let world = harness.world();
+    let system = world.register_system(ensure_visible_in_strip);
+    // Prime the system so an activation marker that predates it is not read as
+    // "added this tick"; the arrival frame is a different rule and would skip
+    // before consuming the marker.
+    world.run_system(system).unwrap();
+    {
+        let mut layout = world.get_mut::<LayoutStrip>(strip_entity).unwrap();
+        let first_id = layout.column_state(0).unwrap().id;
+        let second_id = layout.column_state(1).unwrap().id;
+        layout
+            .set_width_intent(first_id, WidthIntent::Absolute(400.0))
+            .unwrap();
+        layout
+            .set_width_intent(second_id, WidthIntent::ViewportRatio(1.5))
+            .unwrap();
+        // No viewport context: the second column's ratio cannot resolve, which is
+        // exactly the state in which the render publishes no place for it.
+        layout.set_width_context(None, WidthIntent::Absolute(400.0));
+    }
+    world
+        .entity_mut(strip_entity)
+        .insert(StripOffset(Origin::new(200, 20)));
+    world.entity_mut(strip_entity).remove::<RepositionMarker>();
+    world.entity_mut(second).insert(EnsureVisibleMarker);
+    world.run_system(system).unwrap();
+    assert!(
+        world.get::<RepositionMarker>(strip_entity).is_none(),
+        "an unpublished column may not become a reveal target"
+    );
+    assert!(world.get::<EnsureVisibleMarker>(second).is_none());
 }
 
 #[test]

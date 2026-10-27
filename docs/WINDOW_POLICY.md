@@ -134,7 +134,8 @@ raw shares；`space layout equalize` 回到 `Balanced`。普通新窗口仍作�
 重排已有列。`stack_balance_on_enter=false` 让新列从 Custom 开始。
 
 每列保留独立纵向 offset，焦点变化和会把焦点 item 移出列视口的结构变化都做
-scroll-into-view；水平 `StripOffset` 仍是整个 strip 的唯一横向 offset。显式 reveal
+列内 reveal；水平 `StripOffset` 仍是整个 strip 的唯一横向 offset，横向目标只由
+`apply_reveal` 从 published 列投影推导、经唯一 clamp 入口写入。显式 reveal
 同一批命令里同时校正横向 strip 与焦点列：`Center` 在纵轴也居中，其余 mode 都退化为
 最小可见移动，已经完整可见时不写 offset。声明 max 允许内容短于 viewport，此时不
 为了填满而越过 ceiling。Display 短暂断开时有效 offset 保留；重新接入后只按新

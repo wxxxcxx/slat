@@ -44,7 +44,7 @@ use crate::ecs::{
     ActiveDisplayMarker, ActiveWorkspaceMarker, Bounds, ColumnScrolling, DesiredWindowFrame,
     DockPosition, EnsureVisibleMarker, Floating, Initializing, LayoutPosition,
     NativeWindowSizeRange, ObservedWindowFrame, Position, PresentedWindowFrame,
-    ReshuffleAroundMarker, Scrolling, SpawnCommandsExt, StripOffset, Tiling, WindowFrameMotion,
+    ReshuffleAroundMarker, Scrolling, StripOffset, Tiling, WindowFrameMotion,
 };
 use crate::errors::{Error, Result};
 use crate::manager::{Display, Origin, Size, Window, WindowManager, WindowSizeRangeObservation};
@@ -206,19 +206,17 @@ type ReshuffleMarkers<'w, 's> = Query<
         With<ReshuffleAroundMarker>,
         Without<WindowSpaceReassignmentPending>,
         Without<super::tiled_visibility::ParkedTile>,
-        Without<super::tiled_visibility::RestoringTile>,
     ),
 >;
 
 type EnsureVisibleMarkers<'w, 's> = Query<
     'w,
     's,
-    (Entity, &'static LayoutPosition),
+    (Entity,),
     (
         With<EnsureVisibleMarker>,
         Without<WindowSpaceReassignmentPending>,
         Without<super::tiled_visibility::ParkedTile>,
-        Without<super::tiled_visibility::RestoringTile>,
     ),
 >;
 
@@ -334,9 +332,9 @@ impl Plugin for LayoutEventsPlugin {
                     layout_strip_changed,
                     reshuffle_layout_strip,
                     ensure_visible_in_strip,
+                    super::tiled_visibility::finish_restore,
                     position_layout_strips,
                     position_layout_windows,
-                    super::tiled_visibility::finish_restore,
                 )
                     .chain()
                     .after(super::tabs_runtime::sync_tabs_runtime_mode)
@@ -3538,19 +3536,19 @@ pub(crate) fn scroll_strip_after_layout_change(
     for (strip_entity, strip, child_of, strip_offset, column_scrolling, active_marker) in
         changed_strips
     {
-        if active_marker.is_some_and(|m| m.is_added()) {
+        if crate::ecs::scroll::strip_activation(active_marker.as_ref())
+            == crate::ecs::scroll::StripActivation::Arrival
+        {
             trace!(
                 "scroll_strip_after_layout_change: skipping newly active workspace {strip_entity}"
             );
             continue;
         }
-        let Ok((display, dock)) = displays.get(child_of.parent()) else {
+        let Some(viewport) =
+            crate::ecs::scroll::strip_viewport(child_of.parent(), &displays, &config)
+        else {
             continue;
         };
-        let viewport = display.viewport(dock, &config);
-        if checked_frame_size(viewport).is_none() {
-            continue;
-        }
         let Some(entity) = focused.filter(|entity| strip.contains(*entity)) else {
             crate::ecs::scroll::clamp_strip_offset(
                 crate::ecs::scroll::ScrollTarget {
@@ -3572,16 +3570,20 @@ pub(crate) fn scroll_strip_after_layout_change(
         if placement_pending.contains(entity) {
             continue;
         }
-        crate::ecs::scroll::scroll_into_view(
-            crate::ecs::scroll::ScrollTarget {
-                entity: strip_entity,
-                strip,
-                mode,
-                viewport,
-                current: strip_offset.0,
+        crate::ecs::scroll::apply_reveal(
+            crate::ecs::scroll::RevealRequest {
+                target: crate::ecs::scroll::ScrollTarget {
+                    entity: strip_entity,
+                    strip,
+                    mode,
+                    viewport,
+                    current: strip_offset.0,
+                },
+                entity,
+                reason: crate::ecs::scroll::RevealReason::StructuralChange,
+                mode: crate::ecs::scroll::RevealMode::Position(mode),
+                target_y: strip_offset.0.y,
             },
-            entity,
-            strip_offset.0.y,
             &placement.windows,
             &placement.participants,
             &mut commands,
@@ -3622,17 +3624,17 @@ pub(crate) fn reshuffle_layout_strip(
             return;
         };
 
-        if active_marker.is_some_and(|m| m.is_added()) {
+        if crate::ecs::scroll::strip_activation(active_marker.as_ref())
+            == crate::ecs::scroll::StripActivation::Arrival
+        {
             trace!("reshuffle_layout_strip: skipping newly active workspace {strip_entity}");
             return;
         }
-        let Ok((active_display, dock)) = displays.get(child.parent()) else {
+        let Some(display_bounds) =
+            crate::ecs::scroll::strip_viewport(child.parent(), &displays, &config)
+        else {
             return;
         };
-        let display_bounds = active_display.viewport(dock, &config);
-        if checked_frame_size(display_bounds).is_none() {
-            return;
-        }
         // A marked window that is not the focused one is being brought back into
         // view — the duplicate focus event macOS sends, a stale frame after a
         // Space transition. It does not move the strip, because there is nothing
@@ -3645,18 +3647,23 @@ pub(crate) fn reshuffle_layout_strip(
             return;
         }
         // The focused window's placement is the position mode's to decide, and
-        // this pass may not overrule it: it runs the same scroll-into-view the
-        // focus path uses, so one rule owns the offset.
-        crate::ecs::scroll::scroll_into_view(
-            crate::ecs::scroll::ScrollTarget {
-                entity: strip_entity,
-                strip,
-                mode: config.position_mode(),
-                viewport: display_bounds,
-                current: strip_offset.0,
+        // this pass may not overrule it: it states the same reveal request the
+        // focus path does, so one entry owns the target.
+        let mode = config.position_mode();
+        crate::ecs::scroll::apply_reveal(
+            crate::ecs::scroll::RevealRequest {
+                target: crate::ecs::scroll::ScrollTarget {
+                    entity: strip_entity,
+                    strip,
+                    mode,
+                    viewport: display_bounds,
+                    current: strip_offset.0,
+                },
+                entity,
+                reason: crate::ecs::scroll::RevealReason::StructuralChange,
+                mode: crate::ecs::scroll::RevealMode::Position(mode),
+                target_y: display_bounds.min.y,
             },
-            entity,
-            display_bounds.min.y,
             &placement.windows,
             &placement.participants,
             &mut commands,
@@ -3678,23 +3685,33 @@ pub(crate) fn reshuffle_layout_strip(
     });
 }
 
-/// Scrolls the strip the minimum amount needed to keep `EnsureVisibleMarker`
-/// entities on-screen at their new layout position. If the entity already fits
-/// inside the viewport with the strip where it is, the strip is left alone and
-/// the per-window animator slides the entity into its slot. Only when the new
-/// slot would fall past an edge does the strip translate, and only by the
-/// shortfall — never to anchor the entity to a particular position.
+/// Makes an `EnsureVisibleMarker` window visible with the minimum shortfall.
+///
+/// A click ([ADR 0034](../../docs/adr/0034-click-intent-owns-reveal.md)), a
+/// navigation request, and an edit that must keep its window on screen all ask
+/// the same thing: "move only if this column is not fully on screen". That is
+/// `RevealMode::Position(PositionMode::Visible)`, and it is derived by the one
+/// reveal entry from the published column projection — not from the window's
+/// transient `LayoutPosition`, which is why the parking-era position can no
+/// longer become a scroll target. A column that is already fully visible moves
+/// nothing.
+///
+/// The marker is the intent, and the intent belongs to the Space that owns the
+/// window: a click that names a window in a Space the user is not looking at
+/// keeps its marker until that Space is the active one, and the activation frame
+/// itself writes nothing
+/// ([ADR 0036](../../docs/adr/0036-active-visible-space-gates-reveal.md)).
 #[instrument(level = Level::DEBUG, skip_all)]
 pub(crate) fn ensure_visible_in_strip(
     markers: EnsureVisibleMarkers,
     strips: StripPlacements,
     displays: DisplayViewports,
-    windows: Windows,
+    placement: super::params::LayoutPlacement,
     config: Res<Config>,
     mut commands: Commands,
 ) {
-    for (entity, layout_position) in markers {
-        let Some((_, strip_entity, strip_position, child, active_marker, _)) =
+    for (entity,) in markers {
+        let Some((strip, strip_entity, strip_offset, child, active_marker, _)) =
             strips.into_iter().find(|s| s.0.contains(entity))
         else {
             // A window in no strip has no column to reveal.
@@ -3703,53 +3720,50 @@ pub(crate) fn ensure_visible_in_strip(
             }
             continue;
         };
-        // The marker is the intent, and the intent belongs to the Space that owns
-        // the window: a click or a command that names a window in a Space the user
-        // is not looking at keeps its marker until that Space is the active one.
-        // Writing it now would scroll a surface nobody can see, and the arrival
-        // would correct it a frame later
-        // ([ADR 0036](../../docs/adr/0036-active-visible-space-gates-reveal.md)).
-        if active_marker.is_none() {
-            trace!("ensure_visible_in_strip: waiting for its Space {strip_entity}");
-            continue;
-        }
-        // The activation frame itself writes nothing: the arrival's own reveal is
-        // the focus path's, which runs after the confirmed focus in `PostUpdate`
-        // ([ADR 0035](../../docs/adr/0035-one-reveal-one-target.md)).
-        if active_marker.is_some_and(|m| m.is_added()) {
-            trace!("ensure_visible_in_strip: skipping newly active workspace {strip_entity}");
-            continue;
+        match crate::ecs::scroll::strip_activation(active_marker.as_ref()) {
+            // The intent waits for its Space: writing now would scroll a surface
+            // nobody can see, and the arrival would correct it a frame later.
+            crate::ecs::scroll::StripActivation::Waiting => {
+                trace!("ensure_visible_in_strip: waiting for its Space {strip_entity}");
+                continue;
+            }
+            // The arrival's own reveal is the focus path's, which runs after the
+            // confirmed focus in `PostUpdate`.
+            crate::ecs::scroll::StripActivation::Arrival => {
+                trace!("ensure_visible_in_strip: skipping newly active workspace {strip_entity}");
+                continue;
+            }
+            crate::ecs::scroll::StripActivation::Settled => {}
         }
         // From here the intent is consumed, whether or not it moves anything.
         if let Ok(mut cmd) = commands.get_entity(entity) {
             cmd.try_remove::<EnsureVisibleMarker>();
         }
-        let Ok((display, dock)) = displays.get(child.parent()) else {
-            continue;
-        };
-        let Some(size) = windows.size(entity) else {
-            continue;
-        };
-        let viewport = display.viewport(dock, &config);
-        if checked_frame_size(viewport).is_none() || size.x <= 0 || size.y <= 0 {
-            continue;
-        }
-
-        // Where the entity would appear if the strip stays put.
-        let candidate_x = i64::from(layout_position.0.x) + i64::from(strip_position.0.x);
-        // Clamp into the viewport. If already on-screen, this is a no-op and
-        // the strip target equals its current position — no movement.
-        let clamped_x = clamp_axis_origin(candidate_x, size.x, viewport.min.x, viewport.max.x);
-        let Ok(strip_x) = i32::try_from(i64::from(clamped_x) - i64::from(layout_position.0.x))
+        let Some(viewport) = crate::ecs::scroll::strip_viewport(child.parent(), &displays, &config)
         else {
             continue;
         };
-        if strip_x == strip_position.0.x {
-            continue;
-        }
-        let strip_target = Origin::new(strip_x, strip_position.0.y);
-        trace!("ensure_visible_in_strip: entity {entity}, scroll strip to {strip_target}");
-        commands.set_strip_offset(strip_entity, strip_target);
+        let mode = config.position_mode();
+        crate::ecs::scroll::apply_reveal(
+            crate::ecs::scroll::RevealRequest {
+                target: crate::ecs::scroll::ScrollTarget {
+                    entity: strip_entity,
+                    strip,
+                    mode,
+                    viewport,
+                    current: strip_offset.0,
+                },
+                entity,
+                reason: crate::ecs::scroll::RevealReason::EnsureVisible,
+                mode: crate::ecs::scroll::RevealMode::Position(
+                    crate::position::PositionMode::Visible,
+                ),
+                target_y: strip_offset.0.y,
+            },
+            &placement.windows,
+            &placement.participants,
+            &mut commands,
+        );
     }
 }
 

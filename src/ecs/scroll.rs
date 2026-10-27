@@ -1,5 +1,5 @@
 use bevy::app::{App, Plugin, Update};
-use bevy::ecs::change_detection::DetectChangesMut;
+use bevy::ecs::change_detection::{DetectChanges as _, DetectChangesMut, Ref};
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::message::MessageReader;
@@ -16,6 +16,7 @@ use crate::config::swipe::SwipeGestureDirection;
 use crate::ecs::focus::FocusCoordinator;
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::{ActiveDisplay, LayoutParticipants, LayoutPlacement, Windows};
+use crate::ecs::window_frame::checked_frame_size;
 use crate::ecs::{
     ActiveWorkspaceMarker, ColumnScrolling, DockPosition, MissionControlActive, Scrolling,
     SendMessageTrigger, SpawnCommandsExt, StripOffset,
@@ -166,68 +167,227 @@ fn column_slots_from(
 }
 
 /// One strip's resting offset and the geometry that bounds where it may go.
-/// The two offset writers take this as one value, so the write path stays one
+/// The one clamped writer takes this as one value, so the write path stays one
 /// shape.
-pub(super) struct ScrollTarget<'a> {
+pub(crate) struct ScrollTarget<'a> {
     pub entity: Entity,
     pub strip: &'a LayoutStrip,
+    /// The position mode whose [`scroll_range`] bounds the write. A target and a
+    /// bound are different questions: the target comes from [`RevealMode`], the
+    /// bound from this mode.
     pub mode: PositionMode,
+    /// The strip's own display viewport, from [`strip_viewport`].
     pub viewport: IRect,
     pub current: Origin,
 }
 
-/// The offset that puts `focused` where `mode` wants it, clamped into the
-/// strip's [`scroll_range`], written at `target_y`. This is the second way to
-/// write an offset: it goes through the same clamped write as the raw set, so it
-/// cannot park the strip out of range.
-pub(super) fn scroll_into_view(
-    target: ScrollTarget<'_>,
-    focused: Entity,
-    target_y: i32,
+/// The one viewport a strip's placement reads: the usable area of the display
+/// that owns the strip.
+///
+/// A strip lives on exactly one display, so its own `ChildOf` answers which
+/// viewport bounds its offsets. Asking [`ActiveDisplay`](crate::ecs::params::ActiveDisplay)
+/// instead would make a hidden Space's structural change read the Space the user
+/// is looking at, and asking the native topology would make the same strip answer
+/// twice.
+pub(crate) fn strip_viewport(
+    strip_display: Entity,
+    displays: &Query<(&Display, Option<&DockPosition>)>,
+    config: &Config,
+) -> Option<IRect> {
+    let (display, dock) = displays.get(strip_display).ok()?;
+    let viewport = display.viewport(dock, config);
+    checked_frame_size(viewport).is_some().then_some(viewport)
+}
+
+/// What asked for a reveal.
+///
+/// The reason is the caller's purpose, nothing more: it is traced and it keeps
+/// the caller from describing geometry, but it is not state a later pass reads
+/// back. A reveal leaves no arrival state behind
+/// ([ADR 0036](../../docs/adr/0036-active-visible-space-gates-reveal.md)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RevealReason {
+    /// A confirmed focus change the coordinator reported as an intent: a
+    /// keyboard change, a command, or a click that has confirmed.
+    ConfirmedFocus,
+    /// The focus an explicitly requested Space arrived with, revealed once on
+    /// the frame that Space becomes active.
+    SpaceArrival,
+    /// A settled structural edit: a column added, removed or resized, or a
+    /// viewport change.
+    StructuralChange,
+    /// A cross-Space follow's target, placed while the native slide runs.
+    SpaceFollow,
+    /// The `reveal` command: the user's way back after a manual scroll parked
+    /// the focused window out of view.
+    Command,
+    /// An [`EnsureVisibleMarker`](crate::ecs::EnsureVisibleMarker): a click
+    /// ([ADR 0034](../../docs/adr/0034-click-intent-owns-reveal.md)), a
+    /// navigation request, or an edit that must keep its window on screen.
+    EnsureVisible,
+}
+
+/// Whether a reveal pass may write for a strip on this frame.
+///
+/// Three passes asked this question with the same expression, which made "the
+/// activation frame writes nothing" a rule to remember in three places
+/// ([ADR 0035](../../docs/adr/0035-one-reveal-one-target.md) §1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StripActivation {
+    /// The strip is not the active one. A pass that edits a hidden Space's
+    /// retained layout still writes; a pass that answers the user's intent waits
+    /// for the Space to become visible.
+    Waiting,
+    /// The strip became the active one this tick. Its focus and its widths are
+    /// the handover's, not settled layout, so the arrival writes nothing.
+    Arrival,
+    /// A settled strip: the pass owns its target.
+    Settled,
+}
+
+/// Reads [`StripActivation`] from the strip's marker.
+pub(crate) fn strip_activation(
+    active_marker: Option<&Ref<ActiveWorkspaceMarker>>,
+) -> StripActivation {
+    match active_marker {
+        None => StripActivation::Waiting,
+        Some(marker) if marker.is_added() => StripActivation::Arrival,
+        Some(_) => StripActivation::Settled,
+    }
+}
+
+/// Where a reveal takes the strip's resting x from.
+///
+/// The modes are different **questions**, not different writers: every mode is
+/// written by the same clamped write, and none may be rewritten into another,
+/// because the callers mean different things by "show me this column".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RevealMode {
+    /// The position mode decides, including its anchors (`left`/`right`/`center`
+    /// /`packed`) and the minimum-shortfall [`PositionMode::Visible`], which
+    /// leaves a fully visible column exactly where it is.
+    Position(PositionMode),
+    /// A command named the screen x this window's left edge should land on.
+    /// `Snap` and `Center` differ in that x, not in how it is written: the
+    /// target is `screen_x` minus the column's published layout x, so the column
+    /// lands where the command asked instead of at a shortfall.
+    Anchor { screen_x: i32 },
+}
+
+/// The `visible` target, made stable under re-derivation.
+///
+/// `visible` is the one mode that reads the offset it is replacing. A column that
+/// **cannot** fit the viewport therefore has two equally valid answers — press
+/// its left edge or its right edge against the viewport — and the mode picks
+/// between them from the current offset. Two passes revealing the same column in
+/// one frame would then each move the strip: `-912` puts the right edge flush,
+/// and re-deriving from there answers "the left edge is off screen" and moves to
+/// `-400`.
+///
+/// A reveal therefore keeps an offset that already presses one of the column's
+/// edges against the viewport. Both are "as visible as this column can be", so
+/// the second pass finds the strip where it would have put it and one intent
+/// keeps one target, whichever pass runs first. A column that fits is already
+/// stable: the mode returns the current offset once the column is fully visible.
+fn settled_visible_offset(
+    columns: &[ColumnSlot],
+    focused: usize,
+    viewport: IRect,
+    current: i32,
+) -> Option<i32> {
+    let column = *columns.get(focused)?;
+    let left = i64::from(column.layout_x) + i64::from(current);
+    let right = left + i64::from(column.width);
+    let wider_than_viewport = column.width > viewport.width();
+    let pressed_left = left == i64::from(viewport.min.x);
+    let pressed_right = right == i64::from(viewport.max.x);
+    if wider_than_viewport && (pressed_left || pressed_right) {
+        return Some(current);
+    }
+    placement_offset(PositionMode::Visible, columns, focused, viewport, current)
+}
+
+/// One reveal: which window, why, and how its column's resting place is chosen.
+pub(crate) struct RevealRequest<'a> {
+    /// The strip and the geometry that bounds its write.
+    pub target: ScrollTarget<'a>,
+    /// The window whose column should be revealed.
+    pub entity: Entity,
+    /// The caller's purpose. Traced; never read back.
+    pub reason: RevealReason,
+    /// How the resting x is chosen.
+    pub mode: RevealMode,
+    /// The y the strip rests at. Every reveal keeps the current y except the
+    /// reshuffle pass, which also re-derives it from the strip's display.
+    pub target_y: i32,
+}
+
+/// The one reveal entry point: derive the target, then write it through the one
+/// clamped writer.
+///
+/// Callers state a [`RevealRequest`] and no geometry: no trigger, command or
+/// structural pass picks a viewport, reads a window's own frame, or writes an
+/// offset itself. The target comes from
+/// [`LayoutStrip::published_column_positions`] only
+/// ([ADR 0035](../../docs/adr/0035-one-reveal-one-target.md)): while a
+/// column's width is unresolved the render publishes no place for it, so the
+/// strip keeps the offset it has and the change that publishes the width
+/// re-enters this path with the final layout.
+pub(crate) fn apply_reveal(
+    request: RevealRequest<'_>,
     windows: &Windows,
     participants: &LayoutParticipants,
     commands: &mut Commands,
 ) {
-    let ScrollTarget {
+    let RevealRequest {
+        target: scroll,
         entity,
-        strip,
+        reason,
         mode,
+        target_y,
+    } = request;
+    let ScrollTarget {
+        entity: strip_entity,
+        strip,
         viewport,
         current,
-    } = target;
-    // The target comes from the published projection only. A column whose width
-    // the render has not published has no place on screen yet, and the columns
-    // after it are only anchored by an observed width, so any offset derived
-    // there would be replaced by a second one the moment the width lands. Until
-    // then the strip keeps the offset it has; the change that publishes the width
-    // re-enters this path with the final layout and animates once.
+        ..
+    } = scroll;
     let (columns, focused_index) =
-        published_column_slots(strip, windows, Some(focused), participants);
+        published_column_slots(strip, windows, Some(entity), participants);
     let Some(focused_index) = focused_index else {
         trace!(
-            "scroll_into_view: strip {entity} has no published slot for the focused column; keeping offset {}",
+            "reveal: strip {strip_entity} has no published slot for {entity:?} ({reason:?}); keeping offset {}",
             current.x
         );
         return;
     };
-    let Some(offset) = placement_offset(mode, &columns, focused_index, viewport, current.x) else {
-        return;
+    let desired_x = match mode {
+        RevealMode::Position(PositionMode::Visible) => {
+            settled_visible_offset(&columns, focused_index, viewport, current.x)
+        }
+        RevealMode::Position(mode) => {
+            placement_offset(mode, &columns, focused_index, viewport, current.x)
+        }
+        RevealMode::Anchor { screen_x } => {
+            let layout_x = i64::from(columns[focused_index].layout_x);
+            i32::try_from(i64::from(screen_x) - layout_x).ok()
+        }
     };
-    // The range is a bound, not a target, so it may keep reading the anchored
-    // projection: the observed-width fallback it uses there only limits how far
-    // the strip may rest and never chooses where it rests. Deriving the bound
-    // from the withheld prefix instead would clamp the strip inward while the
-    // render still shows the withheld columns.
-    let (bounds, _) = column_slots(strip, windows, None, participants);
-    let (low, high) = scroll_range(mode, &bounds, viewport);
-    let offset = offset.clamp(low, high);
-    if offset != current.x || target_y != current.y {
+    let Some(desired_x) = desired_x else {
         trace!(
-            "scroll_into_view: strip {entity} offset {} -> {offset}",
+            "reveal: no representable target for {entity:?} ({reason:?}); keeping offset {}",
             current.x
         );
-        commands.set_strip_offset(entity, Origin::new(offset, target_y));
-    }
+        return;
+    };
+    set_strip_offset_clamped(
+        scroll,
+        Origin::new(desired_x, target_y),
+        windows,
+        participants,
+        commands,
+    );
 }
 
 /// Scroll `focused` within its column under the vertical meaning of `mode`.
@@ -301,24 +461,24 @@ pub(crate) fn reveal_focused_window(
     else {
         return Ok(());
     };
-    let Ok((display, dock)) = displays.get(child_of.parent()) else {
+    let Some(viewport) = strip_viewport(child_of.parent(), &displays, &config) else {
         return Err(crate::errors::Error::rejected("display_not_found"));
     };
-    let viewport = display.viewport(dock, &config);
-    if crate::ecs::window_frame::checked_frame_size(viewport).is_none() {
-        return Ok(());
-    }
     let selected_mode = mode.unwrap_or_else(|| config.position_mode());
-    scroll_into_view(
-        ScrollTarget {
-            entity: strip_entity,
-            strip,
-            mode: selected_mode,
-            viewport,
-            current: strip_offset.0,
+    apply_reveal(
+        RevealRequest {
+            target: ScrollTarget {
+                entity: strip_entity,
+                strip,
+                mode: selected_mode,
+                viewport,
+                current: strip_offset.0,
+            },
+            entity,
+            reason: RevealReason::Command,
+            mode: RevealMode::Position(selected_mode),
+            target_y: strip_offset.0.y,
         },
-        entity,
-        strip_offset.0.y,
         &placement.windows,
         &placement.participants,
         &mut commands,
@@ -338,12 +498,18 @@ pub(crate) fn reveal_focused_window(
     Ok(())
 }
 
-/// The raw set: clamp `target_x` into the strip's range and write it when it
-/// differs from `current`. Every decision about where the strip rests comes
-/// through here, which is why no caller can park it out of range.
+/// The one clamped write: clamp `desired.x` into the strip's range and write the
+/// resulting offset when it differs from the one the strip holds.
+///
+/// Every path that moves a strip's resting place — a gesture, a reveal, and a
+/// structural clamp — comes through here, which is why no caller can park the
+/// strip out of range and why there is no second writer to keep in step. The
+/// range is read from the anchored projection: a bound may use the
+/// observed-width fallback, because it only limits where the strip may rest and
+/// never chooses where it rests.
 pub(super) fn set_strip_offset_clamped(
     target: ScrollTarget<'_>,
-    target_x: i32,
+    desired: Origin,
     windows: &Windows,
     participants: &LayoutParticipants,
     commands: &mut Commands,
@@ -357,9 +523,9 @@ pub(super) fn set_strip_offset_clamped(
     } = target;
     let (columns, _) = column_slots(strip, windows, None, participants);
     let (low, high) = scroll_range(mode, &columns, viewport);
-    let offset = target_x.clamp(low, high);
-    if offset != current.x {
-        commands.set_strip_offset(entity, Origin::new(offset, current.y));
+    let offset = desired.x.clamp(low, high);
+    if offset != current.x || desired.y != current.y {
+        commands.set_strip_offset(entity, Origin::new(offset, desired.y));
     }
 }
 
@@ -371,8 +537,8 @@ pub(super) fn clamp_strip_offset(
     participants: &LayoutParticipants,
     commands: &mut Commands,
 ) {
-    let target_x = target.current.x;
-    set_strip_offset_clamped(target, target_x, windows, participants, commands);
+    let desired = target.current;
+    set_strip_offset_clamped(target, desired, windows, participants, commands);
 }
 
 /// What one frame's input events amount to, before any displacement is applied.
@@ -701,7 +867,7 @@ fn scroll_strip(
             viewport,
             current: strip_offset.0,
         },
-        target_x,
+        Origin::new(target_x, strip_offset.y),
         &placement.windows,
         &placement.participants,
         &mut commands,
@@ -882,6 +1048,54 @@ mod tests {
             measured, slots,
             "the placement must measure each column by its slot width"
         );
+    }
+
+    /// A `visible` reveal of a column that cannot fit the viewport keeps an
+    /// offset that already presses one of its edges against the viewport: both
+    /// are as visible as that column can be, so a second pass finds the strip
+    /// where the first put it instead of writing a second target.
+    #[test]
+    fn a_visible_reveal_keeps_an_oversized_column_edge_flush() {
+        let columns = [ColumnSlot {
+            layout_x: 0,
+            width: 1600,
+        }];
+        let viewport = IRect::new(0, 20, 1024, 768);
+        let right_flush = 1024 - 1600;
+        let left_flush = 0;
+        assert_eq!(
+            settled_visible_offset(&columns, 0, viewport, right_flush),
+            Some(right_flush)
+        );
+        assert_eq!(
+            settled_visible_offset(&columns, 0, viewport, left_flush),
+            Some(left_flush)
+        );
+        // From an offset that presses neither edge, the mode's own answer stands.
+        assert_eq!(
+            settled_visible_offset(&columns, 0, viewport, -100),
+            Some(left_flush)
+        );
+    }
+
+    /// A column that fits keeps the mode's own shortfall answer, which is already
+    /// stable once the column is fully visible.
+    #[test]
+    fn a_visible_reveal_of_a_fitting_column_closes_the_shortfall_once() {
+        let columns = [
+            ColumnSlot {
+                layout_x: 0,
+                width: 400,
+            },
+            ColumnSlot {
+                layout_x: 400,
+                width: 400,
+            },
+        ];
+        let viewport = IRect::new(0, 20, 1024, 768);
+        let closed = settled_visible_offset(&columns, 1, viewport, 400);
+        assert_eq!(closed, Some(224));
+        assert_eq!(settled_visible_offset(&columns, 1, viewport, 224), closed);
     }
 
     /// With nothing focused there is no window to reveal, so the command is

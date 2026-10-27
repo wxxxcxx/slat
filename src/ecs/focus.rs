@@ -19,13 +19,15 @@ use super::FocusedMarker;
 use crate::config::Config;
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::{ActiveDisplay, GlobalState, LayoutParticipants, WindowCtx, Windows};
+use crate::ecs::scroll;
 use crate::ecs::tabs_runtime::{
     TabsFocusRequest, TabsOwned, TabsPresentationState, TabsRaisePermit, TabsRaiseState,
     TabsSelectionState,
 };
 use crate::ecs::workspace::PendingSpaceDestruction;
 use crate::ecs::{
-    ActiveWorkspaceMarker, RaiseWindow, Scrolling, SendMessageTrigger, StrayFocusEvent, StripOffset,
+    ActiveWorkspaceMarker, DockPosition, RaiseWindow, Scrolling, SendMessageTrigger,
+    StrayFocusEvent, StripOffset,
 };
 use crate::events::{Event, FocusObservation};
 use crate::manager::{Application, Display, Window, WindowManager};
@@ -853,6 +855,32 @@ fn enforce_focus_singleton(
     }
 }
 
+/// A strip with the offset it rests at, the display that owns it, and whether it
+/// became the active one this tick.
+type RevealStrips<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static LayoutStrip,
+        &'static StripOffset,
+        &'static ChildOf,
+        Option<Ref<'static, ActiveWorkspaceMarker>>,
+    ),
+>;
+
+/// The active strip's layout, the display it lives on, and the coordinator that
+/// says why focus moved: everything one focus reveal reads.
+#[derive(SystemParam)]
+struct FocusReveal<'w, 's> {
+    coordinator: Res<'w, FocusCoordinator>,
+    global_state: GlobalState<'w>,
+    active_display: ActiveDisplay<'w, 's>,
+    strips: RevealStrips<'w, 's>,
+    displays: Query<'w, 's, (&'static Display, Option<&'static DockPosition>)>,
+    participants: LayoutParticipants<'w, 's>,
+}
+
 /// A confirmed focus change reveals the window under the configured mode — a
 /// click, a keyboard change, a macOS notification, and Spool's own restorations
 /// alike. The mode decides even when the window is already fully visible
@@ -865,7 +893,9 @@ fn enforce_focus_singleton(
 ///
 /// * a confirmation on another Space. The reveal is a native effect, so only the
 ///   active display's active strip answers it; a hidden Space keeps its state
-///   change and writes no offset.
+///   change and writes no offset. The target is derived by the one reveal entry
+///   ([`crate::ecs::scroll::apply_reveal`]) from the strip's own display
+///   viewport and the published column projection.
 /// * a confirmation that is a *migration* — an `Automatic` request, or a window
 ///   the platform lit on its way to a request's own target. The user did not ask
 ///   for that window, so it changes state and nothing more.
@@ -877,19 +907,10 @@ fn enforce_focus_singleton(
 #[instrument(level = Level::DEBUG, skip_all)]
 fn autocenter_window_on_focus(
     confirmed: Option<Single<Entity, Added<FocusedMarker>>>,
-    coordinator: Res<FocusCoordinator>,
-    global_state: GlobalState,
-    active_display: ActiveDisplay,
-    strips: Query<(
-        Entity,
-        &LayoutStrip,
-        &StripOffset,
-        Option<Ref<ActiveWorkspaceMarker>>,
-    )>,
-    participants: LayoutParticipants,
+    reveal: FocusReveal,
     mut ctx: WindowCtx,
 ) {
-    if global_state.skip_reshuffle() || global_state.initializing() {
+    if reveal.global_state.skip_reshuffle() || reveal.global_state.initializing() {
         return;
     }
     // A reveal is a native effect, so only the Space the user is looking at may
@@ -898,12 +919,14 @@ fn autocenter_window_on_focus(
     // for the one holding the window is exactly how a hidden Space answered a
     // focus change it should not have answered, which is what made a Space
     // return twitch.
-    let strip_entity = active_display.active_strip_entity();
-    let Ok((_, strip, strip_offset, active_marker)) = strips.get(strip_entity) else {
+    let strip_entity = reveal.active_display.active_strip_entity();
+    let Ok((_, strip, strip_offset, child_of, active_marker)) = reveal.strips.get(strip_entity)
+    else {
         return;
     };
-    let snapshot = coordinator.snapshot();
-    let entity = match confirmed.map(|focused| *focused) {
+    let snapshot = reveal.coordinator.snapshot();
+    let confirmed = confirmed.map(|focused| *focused);
+    let (entity, reason) = match confirmed {
         Some(entity) => {
             if settles_instead_of_intent(&snapshot, entity) {
                 trace!(
@@ -913,7 +936,7 @@ fn autocenter_window_on_focus(
                 );
                 return;
             }
-            entity
+            (entity, scroll::RevealReason::ConfirmedFocus)
         }
         // The Space just became the active one. The focus it arrived with is a
         // fact that was confirmed while the Space was hidden, so its own frame
@@ -928,7 +951,7 @@ fn autocenter_window_on_focus(
                 space_id = ?strip.id(),
                 "autocenter: the arriving Space reveals the focus an explicit intent named"
             );
-            entity
+            (entity, scroll::RevealReason::SpaceArrival)
         }
         None => return,
     };
@@ -959,19 +982,27 @@ fn autocenter_window_on_focus(
         trace!(?entity, space_id = ?strip.id(), "autocenter deferred to pending follow");
         return;
     }
-    let viewport = active_display.viewport(&ctx.config);
-    crate::ecs::scroll::scroll_into_view(
-        super::scroll::ScrollTarget {
-            entity: strip_entity,
-            strip,
-            mode: ctx.config.position_mode(),
-            viewport,
-            current: strip_offset.0,
+    let Some(viewport) = scroll::strip_viewport(child_of.parent(), &reveal.displays, &ctx.config)
+    else {
+        return;
+    };
+    let mode = ctx.config.position_mode();
+    scroll::apply_reveal(
+        scroll::RevealRequest {
+            target: scroll::ScrollTarget {
+                entity: strip_entity,
+                strip,
+                mode,
+                viewport,
+                current: strip_offset.0,
+            },
+            entity,
+            reason,
+            mode: scroll::RevealMode::Position(mode),
+            target_y: strip_offset.0.y,
         },
-        entity,
-        strip_offset.0.y,
         &ctx.windows,
-        &participants,
+        &reveal.participants,
         &mut ctx.commands,
     );
 }
