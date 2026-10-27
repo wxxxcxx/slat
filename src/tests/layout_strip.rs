@@ -1588,3 +1588,176 @@ fn stack_column_representative_only_biases_the_first_item() {
     assert_eq!(column.representative_at_or_last(1, Some(d)), Some(d));
     assert_eq!(column.representative_at_or_last(1, None), Some(c));
 }
+
+// ---------------------------------------------------------------------------
+// Insertion: the strip API the placement rule calls
+// ---------------------------------------------------------------------------
+
+/// Every column's members, in column order, so an insertion test reads as the
+/// arrangement it asserts.
+fn arrangement(strip: &LayoutStrip) -> Vec<Vec<Entity>> {
+    strip
+        .columns()
+        .map(|column| column.window_iter().collect())
+        .collect()
+}
+
+#[test]
+fn insert_after_opens_a_new_column_directly_behind_the_anchor_column() {
+    let (mut world, mut strip, entities) = setup_world_and_strip();
+    let arrival = world.spawn_empty().id();
+    let revision = strip.structure_revision();
+
+    let placed = strip
+        .insert_after(entities[1], arrival)
+        .expect("the anchor names a column of this strip");
+
+    assert_eq!(
+        arrangement(&strip),
+        vec![
+            vec![entities[0]],
+            vec![entities[1]],
+            vec![arrival],
+            vec![entities[2]],
+        ],
+        "the arrival is its own column, between the anchor and the next column"
+    );
+    assert_eq!(strip.column_id(arrival), Some(placed));
+    assert!(
+        strip.structure_revision() > revision,
+        "an insertion is a structure change"
+    );
+    assert_eq!(
+        strip
+            .column_state(strip.index_of(arrival).expect("placed"))
+            .expect("column state")
+            .width,
+        WidthIntent::InheritConfig,
+        "a fresh column starts from the default width intent"
+    );
+}
+
+/// The anchor names a column, not a slot: a stack member anchors the whole stack.
+#[test]
+fn insert_after_a_stack_member_lands_behind_the_whole_column() {
+    let (mut world, mut strip, entities) = setup_world_and_strip();
+    strip.stack(entities[1]).expect("stack the neighbours");
+    assert_eq!(
+        arrangement(&strip),
+        vec![vec![entities[0], entities[1]], vec![entities[2]]],
+        "precondition: one stacked column"
+    );
+    let arrival = world.spawn_empty().id();
+
+    strip
+        .insert_after(entities[0], arrival)
+        .expect("a stack member names its column");
+
+    assert_eq!(
+        arrangement(&strip),
+        vec![
+            vec![entities[0], entities[1]],
+            vec![arrival],
+            vec![entities[2]],
+        ],
+        "the arrival lands after every member of the stacked column"
+    );
+    let stacked = strip.get(0).expect("the stacked column");
+    assert_eq!(stacked.items().len(), 2, "the stack keeps both items");
+    assert_eq!(
+        stacked.window_iter().collect::<Vec<_>>(),
+        vec![entities[0], entities[1]],
+        "the stack keeps its member order"
+    );
+}
+
+/// An anchor that is not in this strip inserts nothing, so the caller can append.
+#[test]
+fn insert_after_an_unknown_anchor_reports_no_column() {
+    let (mut world, mut strip, entities) = setup_world_and_strip();
+    let outside = world.spawn_empty().id();
+    let arrival = world.spawn_empty().id();
+    let before = arrangement(&strip);
+    let revision = strip.structure_revision();
+
+    assert_eq!(
+        strip.insert_after(outside, arrival),
+        None,
+        "a window in no column of this strip cannot anchor an insertion"
+    );
+    assert_eq!(arrangement(&strip), before, "the strip is untouched");
+    assert_eq!(
+        strip.structure_revision(),
+        revision,
+        "a refused insertion is not a structure change"
+    );
+    assert!(
+        !strip.contains(arrival),
+        "a refused anchor does not insert the arrival anywhere"
+    );
+    assert_eq!(strip.index_of(entities[0]).expect("first column"), 0);
+}
+
+/// Inserting a window the strip already holds reports that column and changes
+/// nothing, exactly as `append` does.
+#[test]
+fn insert_after_never_places_the_same_window_twice() {
+    let (_world, mut strip, entities) = setup_world_and_strip();
+    let before = arrangement(&strip);
+    let revision = strip.structure_revision();
+
+    assert_eq!(
+        strip.insert_after(entities[2], entities[0]),
+        strip.column_id(entities[0]),
+        "an already placed window reports the column it is in"
+    );
+    assert_eq!(arrangement(&strip), before);
+    assert_eq!(strip.structure_revision(), revision);
+}
+
+/// `enter_layout` is the one entry point: it inserts when it has an anchor and
+/// appends when it does not.
+#[test]
+fn enter_layout_inserts_behind_an_anchor_and_appends_without_one() {
+    let (mut world, mut strip, entities) = setup_world_and_strip();
+    let anchored = world.spawn_empty().id();
+    enter_layout(
+        &mut strip,
+        anchored,
+        EntryPlacement::AfterColumn(entities[0]),
+    );
+    let appended = world.spawn_empty().id();
+    enter_layout(&mut strip, appended, EntryPlacement::LastColumn);
+
+    assert_eq!(
+        arrangement(&strip),
+        vec![
+            vec![entities[0]],
+            vec![anchored],
+            vec![entities[1]],
+            vec![entities[2]],
+            vec![appended],
+        ]
+    );
+}
+
+/// An anchor that no longer resolves degrades to the last column instead of
+/// dropping the window, which is the fallback every caller relies on.
+#[test]
+fn enter_layout_appends_when_its_anchor_is_gone() {
+    let (mut world, mut strip, entities) = setup_world_and_strip();
+    strip.remove(entities[1]);
+    let arrival = world.spawn_empty().id();
+
+    enter_layout(
+        &mut strip,
+        arrival,
+        EntryPlacement::AfterColumn(entities[1]),
+    );
+
+    assert_eq!(
+        arrangement(&strip),
+        vec![vec![entities[0]], vec![entities[2]], vec![arrival]],
+        "a vanished anchor falls back to the last column"
+    );
+}

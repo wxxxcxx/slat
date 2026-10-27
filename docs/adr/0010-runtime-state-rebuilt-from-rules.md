@@ -43,6 +43,8 @@ it from rules and current native observation:
 | Column order | ~~`index`~~ | discovery order | discovery order |
 
 > **2026-10-04 更正**：`index` 规则与「插到聚焦列之后」的锚点一并不再存在——所有进入布局的窗口（新开的，以及取消浮动／恢复最小化／退出全屏）一律排到所属 Space 的最后一列，全仓库只有一个入口。表内其余各行不变。见 [WINDOW_POLICY.md](../WINDOW_POLICY.md)。
+>
+> **2026-10-27 更正**：上一条关于「插到聚焦列之后」的部分被 [0033](0033-focused-column-insertion.md) 收回——落点重新以「插入前的焦点窗口所在列的紧后」为准，锚点来自当下观察到的焦点而不是记住的列号；没有可用锚点（无焦点、浮动焦点、其他 Space、启动批量恢复）时仍排到最后一列。`index` 规则本身仍然不存在，表内「Column order」一行不变。见 [WINDOW_POLICY.md](../WINDOW_POLICY.md)。
 
 **Cross-session preference is expressed as rules, and the rule vocabulary grows
 one ticket at a time.** Where no rule expresses something, it is not preserved,

@@ -1773,6 +1773,27 @@ impl LayoutStrip {
         self.structure_changed();
     }
 
+    /// Inserts a window as a brand-new single-panel column directly after the
+    /// column that holds `anchor`, and reports the column the window landed in.
+    ///
+    /// The anchor names a **column**, not a position inside one: an anchor that
+    /// is one member of a Stack or of a Native Tab group anchors the whole
+    /// column, so the new column lands after every member of that column and the
+    /// anchored column keeps its members, its selection and its weights.
+    ///
+    /// Returns `None` when `anchor` is not in this strip, which leaves the
+    /// decision to the caller — [`enter_layout`] treats it as "no anchor" and
+    /// appends. A window already in the strip is not inserted twice: it reports
+    /// the column it is already in, exactly as [`Self::append`] changes nothing.
+    pub fn insert_after(&mut self, anchor: Entity, entity: Entity) -> Option<ColumnId> {
+        let index = self.index_of(anchor).ok()?;
+        if let Some(existing) = self.column_id(entity) {
+            return Some(existing);
+        }
+        self.insert_at(index + 1, entity);
+        self.column_id(entity)
+    }
+
     /// Appends a window ID as a `Single` panel to the end of the pane.
     ///
     /// # Arguments
@@ -3297,15 +3318,41 @@ mod tests {
     }
 }
 
+/// Where [`enter_layout`] puts the arriving window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EntryPlacement {
+    /// Directly after the whole column that holds this window, as a new column.
+    AfterColumn(Entity),
+    /// The last column: the place for a window with no anchor to sit behind.
+    LastColumn,
+}
+
 /// Puts a window into its Space's strip — the one place that decides where a
 /// window enters the layout.
 ///
-/// A window arriving for the first time and a window coming back take the same
-/// place: the last column. Nothing here reads the configured insert index, the
-/// focused column, the slot the window left, or where it currently sits, because
-/// all four would have to be remembered or looked up, and none of them is the
-/// layout's business. Returns the id of the column it landed in.
-pub(crate) fn enter_layout(strip: &mut LayoutStrip, entity: Entity) -> Option<ColumnId> {
+/// A window arriving for the first time and a window coming back take their
+/// place through the same two calls: [`EntryPlacement::AfterColumn`] inserts a
+/// new column directly after the whole column holding the anchor window, and
+/// [`EntryPlacement::LastColumn`] appends, which is also what an anchor that no
+/// longer resolves degrades to.
+///
+/// The caller names the anchor; nothing here reads the focus coordinator, the
+/// configured insert index, the slot the window left, or where the window
+/// currently sits. Placement is therefore a structural decision taken by the one
+/// caller that knows which window held focus when this window arrived, and the
+/// strip stays a pure structure. An inserted column is a fresh column with fresh
+/// identity and default intent — an anchor never makes the new window a member of
+/// its column. Returns the id of the column the window landed in.
+pub(crate) fn enter_layout(
+    strip: &mut LayoutStrip,
+    entity: Entity,
+    placement: EntryPlacement,
+) -> Option<ColumnId> {
+    if let EntryPlacement::AfterColumn(anchor) = placement
+        && let Some(id) = strip.insert_after(anchor, entity)
+    {
+        return Some(id);
+    }
     strip.append(entity);
     strip.column_id(entity)
 }

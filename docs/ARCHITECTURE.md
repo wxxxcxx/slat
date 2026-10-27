@@ -619,6 +619,42 @@ Space restoration, native-tab detection, keeping the previous focus for a
 must not cancel the explicit follow they may be helping to complete. Ordinary
 focus observations likewise do not act as a new command or advance cancellation.
 
+### Where an arriving window lands
+
+A window that enters a strip — first admission, un-float, restore from
+minimized/hidden, return to the layout — opens a **new column directly after the
+whole column that held focus immediately before it arrived**, and appends to the
+last column when nothing anchors it (ADR 0033).
+
+`layout::enter_layout(strip, entity, placement)` takes that decision as an
+explicit `EntryPlacement`: `AfterColumn(anchor)` or `LastColumn`. The layout layer
+never reads the focus coordinator, so placement stays a decision of the one caller
+that knows what the focus was, and an anchor that no longer resolves degrades to
+the last column instead of dropping the window. The anchor names a column, not a
+slot inside one: a Stack or Native Tab member anchors every member of its column,
+and the anchored column keeps its members, selection and weights.
+
+`triggers::entry_placement` resolves that anchor at the moment of insertion, in
+this order: the coordinator's confirmed focus, its pending focus request, then the
+projected `FocusedMarker`. The arriving window is never its own anchor. macOS
+usually focuses a window it just created before Spool sees its first frame, and a
+tiled window enters the Space's focus history only once it holds a strip, so a
+still-arriving window has no history entry: the newest record for the Space is the
+window it displaced. A window that was already the focus before it re-entered the
+strip is that newest record itself, so it displaced nothing and appends. The
+anchor must also be a column of *this* strip, so a floating focus, another
+Space's focus, a destroyed window, and any unavailable window all append.
+`Initializing`/`InitialWindowMarker` appends, so startup keeps discovery order, and
+later arrivals of one non-startup batch anchor on the arrival the batch already
+placed so the batch keeps the order macOS created.
+
+What does not change: the new column starts from the default width intent (a
+native-fullscreen return still takes the absolute width of the restored frame),
+the arrival is focused by the existing synthesised focus event, the existing strip
+reveal scrolls it into view, and structure revision, column identity, `ColumnState`
+and membership behave exactly as before. Native Space handover rebuilds an
+arrangement during a handover and is not an arrival.
+
 ### Layout Mutation Admission
 
 A retained source strip does not grant permission to modify an in-flight move.
@@ -707,7 +743,7 @@ the shared visible-Space predicate also gates follow completion.
 
 - **`Window`:** A wrapper around a macOS window handle (AXUIElement).
 - **`Display`:** Represents a physical monitor and its bounds.
-- **`LayoutStrip`:** One per native Space; manages its ordered list of `Column`s. That deque is the strip's only structural collection: each column carries its own intent (`ColumnState`) and each item carries its own height state, so no second list has to be kept in step (ADR 0028).
+- **`LayoutStrip`:** One per native Space; manages its ordered list of `Column`s. That deque is the strip's only structural collection: each column carries its own intent (`ColumnState`) and each item carries its own height state, so no second list has to be kept in step (ADR 0028). `insert_after(anchor, entity)` is its only insertion primitive: it opens a fresh column directly after the whole column holding `anchor`, and `append` remains the last-column case.
 - **`NativeSpace`:** Stable session ID, per-display ordinal, and user/fullscreen kind read from macOS.
 - **`LayoutPosition`:** A window's logical slot inside its `LayoutStrip`.
 - **`Position` / `Bounds`:** Compatibility inputs used by the existing strip math while the layout model is progressively deepened. They are not physical truth and do not directly drive macOS writes.

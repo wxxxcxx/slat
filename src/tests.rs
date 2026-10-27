@@ -38,6 +38,7 @@ mod tiled_visibility;
 mod tiling;
 mod unknown_member_layout;
 mod window_frame_architecture;
+mod window_insertion;
 mod window_policy;
 mod window_state_sync;
 

@@ -51,6 +51,11 @@ impl FocusOrder {
             .find(|entity| eligible(*entity))
     }
 
+    /// The most recently recorded focus, unfiltered.
+    fn newest(&self) -> Option<Entity> {
+        self.0.last().copied()
+    }
+
     fn forget(&mut self, entity: Entity) {
         self.0.retain(|candidate| *candidate != entity);
     }
@@ -630,6 +635,41 @@ impl FocusCoordinator {
             .get(&workspace)?
             .any
             .newest_matching(eligible)
+    }
+
+    /// The window this Space focused immediately before `arriving` arrived.
+    ///
+    /// `current` is the caller's answer to "which window holds focus right now":
+    /// the confirmed focus, a pending request, or the projected focus marker.
+    /// When that answer names another window, it *is* the window the arriving one
+    /// displaced. When it names `arriving` itself, the platform focused the
+    /// arriving window before Spool placed it, so the current answer cannot
+    /// anchor the placement.
+    ///
+    /// Focus history resolves that case without guessing. A tiled window is
+    /// recorded only once it is in a strip, so a window that is still arriving
+    /// has no entry of its own and the newest entry is the window it displaced.
+    /// When `arriving` *is* the newest entry it was already the focused window
+    /// before it re-entered the strip — a floating window being retiled, a window
+    /// restored to the layout — and nothing was displaced to anchor on.
+    ///
+    /// This reports a window, not a column. Whether that window is a usable anchor
+    /// (still in this Space's strip, tiled, not the arriving window itself) is the
+    /// caller's question, because only the caller holds the strip.
+    pub(crate) fn insertion_anchor(
+        &self,
+        workspace: WorkspaceId,
+        arriving: Entity,
+        current: Option<Entity>,
+    ) -> Option<Entity> {
+        match current {
+            Some(candidate) if candidate != arriving => Some(candidate),
+            Some(_) => {
+                let newest = self.by_workspace.get(&workspace)?.any.newest()?;
+                (newest != arriving).then_some(newest)
+            }
+            None => None,
+        }
     }
 
     /// The newest eligible window in the Space's history.
@@ -1532,6 +1572,72 @@ mod tests {
 
         assert_eq!(focus.last_matching(1, |_| true), Some(a));
         assert_eq!(focus.last_matching(2, |_| true), Some(b));
+    }
+
+    /// The arrival is not its own anchor: when the coordinator already reports the
+    /// arriving window as the focus, the Space's history names the window it
+    /// displaced.
+    #[test]
+    fn an_arriving_window_anchors_on_the_focus_it_displaced() {
+        let mut world = World::new();
+        let previous = world.spawn(()).id();
+        let arriving = world.spawn(()).id();
+        let mut focus = FocusCoordinator::default();
+        // A tiled window is recorded only once it is in a strip, so the arriving
+        // window has no entry of its own yet.
+        focus.record_navigation(2, previous, true);
+
+        assert_eq!(
+            focus.insertion_anchor(2, arriving, Some(arriving)),
+            Some(previous),
+            "the window macOS focused for the arrival is not its own anchor"
+        );
+        assert_eq!(
+            focus.insertion_anchor(2, arriving, Some(previous)),
+            Some(previous),
+            "a focus that has not moved yet is the anchor directly"
+        );
+    }
+
+    /// A window that was already the focus before it re-enters the strip displaced
+    /// nothing, so it has no anchor and appends.
+    #[test]
+    fn a_window_that_was_already_focused_has_no_anchor() {
+        let mut world = World::new();
+        let older = world.spawn(()).id();
+        let reentering = world.spawn(()).id();
+        let mut focus = FocusCoordinator::default();
+        focus.record_navigation(2, older, true);
+        focus.record_navigation(2, reentering, true);
+
+        assert_eq!(
+            focus.insertion_anchor(2, reentering, Some(reentering)),
+            None,
+            "the newest history entry is the arriving window itself"
+        );
+    }
+
+    /// Without any focus knowledge there is nothing to anchor on, and an unknown
+    /// Space has no history at all.
+    #[test]
+    fn an_insertion_anchor_needs_a_known_focus_and_a_history() {
+        let mut world = World::new();
+        let other = world.spawn(()).id();
+        let arriving = world.spawn(()).id();
+        let mut focus = FocusCoordinator::default();
+
+        assert_eq!(
+            focus.insertion_anchor(2, arriving, None),
+            None,
+            "no focused window is not evidence of an anchor"
+        );
+
+        focus.record_navigation(3, other, true);
+        assert_eq!(
+            focus.insertion_anchor(2, arriving, Some(arriving)),
+            None,
+            "another Space's history never anchors this Space's insertion"
+        );
     }
 
     #[test]
