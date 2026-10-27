@@ -63,6 +63,7 @@ use crate::platform::{Modifiers, Pid, PlatformCallbacks, WorkspaceId};
 
 pub(crate) mod alignment;
 pub(crate) mod attention;
+pub(crate) mod column_tabs_presentation;
 pub(crate) mod defaults;
 pub(crate) mod diff;
 pub mod display;
@@ -88,7 +89,6 @@ pub mod scroll;
 pub mod state;
 pub(crate) mod systems;
 pub mod tabs_bar;
-pub(crate) mod tabs_runtime;
 pub(crate) mod tiled_visibility;
 pub(crate) mod tiling_state;
 pub(crate) mod topology;
@@ -186,12 +186,11 @@ pub(crate) fn bar_projection_dirty(
 pub fn register_systems(app: &mut bevy::app::App) {
     const LOW_POWER_MODE_CHECK_SEC: u64 = 60;
 
-    app.init_resource::<tabs_runtime::TabsRuntimeMode>();
-    app.init_resource::<tabs_runtime::TabsRuntimeDiagnostics>();
-    app.init_resource::<tabs_runtime::TabsSelectionState>();
-    app.init_resource::<tabs_runtime::TabsScrollState>();
-    app.init_resource::<tabs_runtime::TabsPresentationState>();
-    app.init_resource::<tabs_runtime::TabsRaiseState>();
+    app.init_resource::<column_tabs_presentation::ColumnTabsDiagnostics>();
+    app.init_resource::<column_tabs_presentation::TabsSelectionState>();
+    app.init_resource::<column_tabs_presentation::TabsScrollState>();
+    app.init_resource::<column_tabs_presentation::TabsPresentationState>();
+    app.init_resource::<column_tabs_presentation::TabsRaiseState>();
     app.init_resource::<reconcile::WindowStateSync>();
     app.init_resource::<systems::FrameFailureStreaks>();
     app.init_resource::<native_space::SpaceTransitionFailures>();
@@ -239,11 +238,11 @@ pub fn register_systems(app: &mut bevy::app::App) {
     app.add_systems(
         Update,
         (
-            tabs_runtime::sync_tabs_runtime_mode,
-            tabs_runtime::diagnose_active_tabs_runtime.after(tabs_runtime::sync_tabs_runtime_mode),
-            tabs_runtime::maintain_tabs_owned.after(tabs_runtime::diagnose_active_tabs_runtime),
-            tabs_runtime::request_tabs_focus
-                .after(tabs_runtime::maintain_tabs_owned)
+            column_tabs_presentation::diagnose_active_column_tabs,
+            column_tabs_presentation::maintain_tabs_owned
+                .after(column_tabs_presentation::diagnose_active_column_tabs),
+            column_tabs_presentation::request_tabs_focus
+                .after(column_tabs_presentation::maintain_tabs_owned)
                 .after(crate::ecs::layout::position_layout_windows),
             (
                 defaults::refresh_default_retries.after(native_space::reconcile_native_spaces),
@@ -301,7 +300,7 @@ pub fn register_systems(app: &mut bevy::app::App) {
     app.add_systems(
         Update,
         tabs_bar::update_tabs_bars
-            .after(tabs_runtime::maintain_tabs_owned)
+            .after(column_tabs_presentation::maintain_tabs_owned)
             .after(crate::ecs::layout::position_layout_windows),
     );
     app.add_systems(

@@ -3,8 +3,8 @@
 //! Tiling qualification is one state machine — [`TilingState`] — and the ECS
 //! side used to carry it in two shapes at once: the sticky marker
 //! `TilingIneligibleFloat` (strip, item, reason, axes, diagnostic phase) and the
-//! placement marker `Floating`. `tabs_runtime::marker_for_state` turned the enum
-//! into the marker and `tabs_runtime::state_for_marker` turned the marker back
+//! placement marker `Floating`. `column_tabs_presentation::marker_for_state` turned the enum
+//! into the marker and `column_tabs_presentation::state_for_marker` turned the marker back
 //! into the enum. A conversion that runs in both directions is the definition of
 //! two representations of one fact, and the round trip was lossy in one
 //! direction: `NewWindow`, `PendingSize` and `Tiled` existed only on the enum

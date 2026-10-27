@@ -18,16 +18,16 @@ use bevy::math::IRect;
 use tracing::{Level, instrument, trace};
 
 use crate::column_tabs::{
-    ColumnPresentationMode, TabsBarPlacement, TabsBarSuppressed, place_tabs_bar,
-    presentation_mode_for_stack_content,
+    ColumnDefaultMode, ColumnMode, TabsBarPlacement, TabsBarSuppressed, place_tabs_bar,
+    resolve_column_mode,
 };
 use crate::config::Config;
 use crate::config::column_tabs::TabsBarPosition;
 use crate::ecs::NativeWindowSizeRange;
+use crate::ecs::column_tabs_presentation::TabsSelectionState;
 use crate::ecs::layout::{
     ColumnId, LayoutStrip, StackItemId, StripWindowContext, projected_window_frame,
 };
-use crate::ecs::tabs_runtime::TabsSelectionState;
 use crate::ecs::tiled_visibility::ParkingSide;
 use crate::ecs::window_frame::{checked_frame_size, checked_window_frame};
 use crate::manager::{Origin, Size};
@@ -388,18 +388,24 @@ fn item_is_eligible(representative: Entity, windows: &EntityHashMap<RenderWindow
         .is_some_and(|window| window.tiling_eligible)
 }
 
-/// Plans every column that overflows its content under Enabled mode.
+/// Plans every column that presents in Tabs mode.
 ///
 /// Existing relative positions still supply column x/width and all ordinary
 /// Stack behavior; Column Tabs only replaces the y/height of these planned
 /// columns. A one-item column is eligible exactly like a multi-item one: the
-/// presentation follows the content, never a column kind.
+/// presentation follows the resolved mode, never a column kind.
+///
+/// Which mode a column presents in comes from [`resolve_column_mode`] alone: an
+/// explicit override, the configured default, or — under `auto` — the column's
+/// own content. A column told Stack is never planned here, however tall its
+/// content is, and a column told Tabs is planned here even when its content fits.
 fn planned_tabs_columns(
     strip_entity: Entity,
     strip: &LayoutStrip,
     focus: Option<Entity>,
     remembered: &TabsSelectionState,
     viewport_height: i32,
+    default_mode: ColumnDefaultMode,
     windows: &EntityHashMap<RenderWindow>,
 ) -> Vec<PlannedTabsColumn> {
     if viewport_height <= 0 {
@@ -425,10 +431,14 @@ fn planned_tabs_columns(
         else {
             continue;
         };
-        if presentation_mode_for_stack_content(
+        if resolve_column_mode(
+            strip
+                .column_state(index)
+                .and_then(|state| state.mode_override),
+            default_mode,
             i64::from(projection.content_height),
             i64::from(viewport_height),
-        ) == ColumnPresentationMode::Stack
+        ) == ColumnMode::Stack
         {
             continue;
         }
@@ -607,6 +617,7 @@ pub(crate) fn render_desktop_layout(
             focus,
             remembered,
             viewport_size.y,
+            config.column_default_mode(),
             windows,
         )
     } else {

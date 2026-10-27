@@ -34,13 +34,6 @@ impl MainOptions {
                 ("swipe_deceleration", self.swipe_deceleration),
             ],
         )?;
-        if let (Some(tabs), Some(legacy)) = (self.tabs_runtime, self.legacy_deck_runtime)
-            && tabs != legacy
-        {
-            return Err(format!(
-                "spool.setup: options.tabs_runtime ({tabs:?}) and the deprecated options.deck_runtime ({legacy:?}) disagree; set only options.tabs_runtime"
-            ));
-        }
         if let Some(threshold) = self.tabs_scroll_threshold {
             if !threshold.is_finite() {
                 return Err("spool.setup: options.tabs_scroll_threshold must be finite".into());
@@ -75,17 +68,17 @@ fn finite_fields(path: &str, fields: &[(&str, Option<f64>)]) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::TabsRuntimeModeOption;
+    use crate::column_tabs::ColumnDefaultMode;
 
     #[test]
-    fn every_tabs_runtime_mode_is_valid_configuration() {
-        for tabs_runtime in [
-            TabsRuntimeModeOption::Off,
-            TabsRuntimeModeOption::Diagnostic,
-            TabsRuntimeModeOption::Enabled,
+    fn every_column_default_mode_is_valid_configuration() {
+        for column_default_mode in [
+            ColumnDefaultMode::Auto,
+            ColumnDefaultMode::Stack,
+            ColumnDefaultMode::Tabs,
         ] {
             let options = MainOptions {
-                tabs_runtime: Some(tabs_runtime),
+                column_default_mode: Some(column_default_mode),
                 ..MainOptions::default()
             };
             assert!(options.validate().is_ok());

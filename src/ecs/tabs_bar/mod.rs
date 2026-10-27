@@ -25,11 +25,11 @@ use crate::column_tabs::{TabsBarPlacement, place_tabs_bar};
 use crate::commands::Action;
 use crate::config::Config;
 use crate::config::column_tabs::TabsBarPosition;
+use crate::ecs::column_tabs_presentation::{
+    TabsCommandWindows, TabsSelectionState, tabs_participants,
+};
 use crate::ecs::layout::{ColumnId, LayoutStrip, StackItemId, WindowItem};
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
-use crate::ecs::tabs_runtime::{
-    TabsCommandWindows, TabsRuntimeMode, TabsSelectionState, tabs_participants,
-};
 use crate::ecs::topology::NativeTopology;
 use crate::ecs::{
     ActiveWorkspaceMarker, DockPosition, Initializing, MissionControlActive, StripOffset,
@@ -266,18 +266,18 @@ pub(crate) struct TabsBarDisplayParams<'w, 's> {
 
 /// Publishes one bar per visible Column Tabs column and dispatches its clicks.
 ///
-/// Bars exist only where a Column Tabs column is actually shown: Enabled runtime,
-/// no system overview, a settled startup, a Space macOS is showing, and windows
-/// that still participate. Anything else clears the overlays, so a bar can never
-/// float over an invisible Space, another display, or Mission Control.
-#[instrument(level = Level::DEBUG, skip_all, fields(?mode))]
+/// Bars exist only where a Column Tabs column is actually shown: a column that
+/// presents in Tabs mode, no system overview, a settled startup, a Space macOS is
+/// showing, and windows that still participate. Anything else clears the
+/// overlays, so a bar can never float over an invisible Space, another display,
+/// or Mission Control.
+#[instrument(level = Level::DEBUG, skip_all)]
 #[allow(
     clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "the planner joins independent display, topology, window, selection, and overlay inputs"
 )]
 pub(crate) fn update_tabs_bars(
-    mode: Res<TabsRuntimeMode>,
     config: Option<Res<Config>>,
     bars: Option<NonSendMut<TabsBarManager>>,
     params: TabsBarDisplayParams,
@@ -296,10 +296,7 @@ pub(crate) fn update_tabs_bars(
         bars.clear();
         return;
     };
-    if *mode != TabsRuntimeMode::Enabled
-        || mission_control.as_deref().is_some_and(|active| active.0)
-        || initializing.is_some()
-    {
+    if mission_control.as_deref().is_some_and(|active| active.0) || initializing.is_some() {
         bars.clear();
         return;
     }
@@ -351,9 +348,13 @@ pub(crate) fn update_tabs_bars(
             .collect::<Vec<_>>();
         let origin = strip_offset.map_or(viewport.min, |offset| offset.0);
         for (index, left, width) in columns {
-            let Ok((column, _participants)) =
-                tabs_participants(strip, index, viewport_size, &command_windows)
-            else {
+            let Ok((column, _participants)) = tabs_participants(
+                strip,
+                index,
+                viewport_size,
+                config.column_default_mode(),
+                &command_windows,
+            ) else {
                 continue;
             };
             let Some(items) = strip.column_height_items(index) else {

@@ -7,8 +7,8 @@
 use bevy::prelude::*;
 use spool_shared_types::windowset::ColumnKind;
 
+use crate::ecs::column_tabs_presentation::TabsSelectionState;
 use crate::ecs::layout::{Column, LayoutStrip, WidthIntent, WindowItem, representative_member};
-use crate::ecs::tabs_runtime::TabsSelectionState;
 use bevy::math::IRect;
 
 const VIEWPORT: i32 = 800;

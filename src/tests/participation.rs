@@ -3,7 +3,7 @@
 //! Each fixture is one window state. For every fixture the three retired
 //! expressions are evaluated straight off the components — that is what
 //! `layout::render_snapshot`'s `tiling_eligible` flag,
-//! `tabs_runtime::item_is_tabs_participant` / `command_window_is_switchable`,
+//! `column_tabs_presentation::item_is_tabs_participant` / `command_window_is_switchable`,
 //! and `params::TrackedWindowState` used to do — and compared with
 //! [`crate::ecs::participation::Participation`]. The projection is allowed to be
 //! the only implementation; it is not allowed to answer differently.

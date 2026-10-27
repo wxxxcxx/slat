@@ -22,6 +22,7 @@ use tracing::info;
 use tracing::{error, warn};
 
 use self::swipe::SwipeGestureDirection;
+use crate::column_tabs::ColumnDefaultMode;
 #[cfg(test)]
 use crate::commands::{Action, Operation, ResizeAxis, ResizeDirection};
 use crate::errors::{Error, Result};
@@ -429,19 +430,15 @@ impl Config {
         self.options().stack_balance_on_enter.unwrap_or(true)
     }
 
-    /// Returns the configured Tabs runtime integration mode.
+    /// Returns the mode every column without an override starts in.
     ///
-    /// Kept as a configuration-only enum so parsing and validation do not
-    /// depend on the ECS runtime type. The default is
-    /// [`TabsRuntimeModeOption::Enabled`].
-    pub fn tabs_runtime_mode(&self) -> TabsRuntimeModeOption {
-        let options = self.options();
-        // `tabs_runtime` wins when both spellings agree; a disagreement is
-        // rejected at load time, so there is no silent override here.
-        options
-            .tabs_runtime
-            .or(options.legacy_deck_runtime)
-            .unwrap_or_default()
+    /// Kept as a configuration-only enum so parsing does not depend on the ECS
+    /// layout types. The default is [`ColumnDefaultMode::Auto`], which derives
+    /// each column's mode from its own content. There is exactly one spelling:
+    /// the removed `tabs_runtime` and `deck_runtime` keys are rejected at load
+    /// time rather than aliased.
+    pub fn column_default_mode(&self) -> ColumnDefaultMode {
+        self.options().column_default_mode.unwrap_or_default()
     }
 
     /// Returns the global Tabs scroll threshold, defaulting to one unit when
@@ -568,19 +565,23 @@ struct InnerConfig {
     padding: Option<padding::PaddingOptions>,
 }
 
-/// User-configurable Tabs runtime integration mode.
+/// Options that were removed, and the key that replaced them.
 ///
-/// This intentionally mirrors, but does not depend on, the ECS runtime mode.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum TabsRuntimeModeOption {
-    /// Preserve the legacy window behavior and do not run Tabs diagnostics.
-    Off,
-    /// Produce read-only Tabs diagnostics without changing window behavior.
-    Diagnostic,
-    /// Enable Tabs layout, floating, presentation, and focus behavior.
-    #[default]
-    Enabled,
+/// These are rejected by name at load time instead of being ignored: a silently
+/// dropped key would leave an operator believing a removed mode still applies.
+#[cfg(feature = "lua")]
+const REMOVED_OPTIONS: &[(&str, &str)] = &[
+    ("tabs_runtime", "column_default_mode"),
+    ("deck_runtime", "column_default_mode"),
+];
+
+/// The error text for one removed option.
+#[cfg(feature = "lua")]
+#[must_use]
+fn removed_option_error(removed: &str, replacement: &str) -> String {
+    format!(
+        "spool.setup: options.{removed} has been removed; use options.{replacement} = \"auto\" | \"stack\" | \"tabs\""
+    )
 }
 
 /// `MainOptions` represents the primary configuration options for the window manager.
@@ -662,15 +663,14 @@ pub struct MainOptions {
     /// override this per invocation. Default: 1.0.
     pub tabs_scroll_threshold: Option<f64>,
 
-    /// Selects the Column Tabs runtime integration mode. Default: `enabled`.
-    #[serde(default)]
-    pub tabs_runtime: Option<TabsRuntimeModeOption>,
-
-    /// Deprecated spelling of [`Self::tabs_runtime`], kept so an existing
-    /// `options.deck_runtime` setup keeps working. Setting both to different
-    /// modes is a configuration error rather than a silent override.
-    #[serde(default, rename = "deck_runtime")]
-    pub legacy_deck_runtime: Option<TabsRuntimeModeOption>,
+    /// The mode a column starts in when it carries no override of its own.
+    /// Default: `auto`.
+    ///
+    /// `auto` derives each column's mode from its content: Stack while the
+    /// content fits the viewport, Tabs once it overflows. `stack` and `tabs`
+    /// pin every new column to that mode instead. A column mode set through
+    /// `spool space layout column-mode` is an override and always wins.
+    pub column_default_mode: Option<ColumnDefaultMode>,
 }
 
 impl Default for MainOptions {
@@ -703,8 +703,7 @@ impl Default for MainOptions {
             automatic_reconcile: None,
             stack_balance_on_enter: None,
             tabs_scroll_threshold: None,
-            tabs_runtime: None,
-            legacy_deck_runtime: None,
+            column_default_mode: None,
         }
     }
 }
@@ -1111,6 +1110,34 @@ where
         .map_err(|e: Error| serde::de::Error::custom(e.to_string()))
 }
 
+/// Rejects a load that still names a removed option.
+///
+/// `MainOptions` ignores unknown keys, so a removed key would otherwise be
+/// dropped without a word. The check reads the table before deserialization so
+/// the operator sees which key is gone and which key replaced it.
+///
+/// # Errors
+///
+/// Returns the [`removed_option_error`] text for the first removed key present.
+#[cfg(feature = "lua")]
+fn reject_removed_options(value: &mlua::Value) -> mlua::Result<()> {
+    let mlua::Value::Table(table) = value else {
+        return Ok(());
+    };
+    let Ok(mlua::Value::Table(options)) = table.raw_get::<mlua::Value>("options") else {
+        return Ok(());
+    };
+    for (removed, replacement) in REMOVED_OPTIONS {
+        if options.contains_key(*removed).unwrap_or(false) {
+            return Err(mlua::Error::RuntimeError(removed_option_error(
+                removed,
+                replacement,
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Builds a [`Config`] from the Lua table passed to `spool.setup{...}`,
 /// Keybindings are registered separately through `spool.bind`.
 ///
@@ -1127,6 +1154,8 @@ pub(crate) fn config_from_lua(lua: &mlua::Lua, value: mlua::Value) -> mlua::Resu
             "spool.setup: expected a table".to_string(),
         ));
     }
+
+    reject_removed_options(&value)?;
 
     let mut inner: InnerConfig = lua
         .from_value(value)
@@ -1814,26 +1843,87 @@ mod lua_setup_tests {
     }
 
     #[test]
-    fn tabs_runtime_mode_defaults_enabled_and_accepts_each_explicit_mode() {
+    fn column_default_mode_defaults_to_auto_and_accepts_each_explicit_value() {
         assert_eq!(
-            Config::default().tabs_runtime_mode(),
-            TabsRuntimeModeOption::Enabled
+            Config::default().column_default_mode(),
+            ColumnDefaultMode::Auto
         );
         assert_eq!(
-            config_from_source("return {}").tabs_runtime_mode(),
-            TabsRuntimeModeOption::Enabled
+            config_from_source("return {}").column_default_mode(),
+            ColumnDefaultMode::Auto
         );
 
         for (value, expected) in [
-            ("off", TabsRuntimeModeOption::Off),
-            ("diagnostic", TabsRuntimeModeOption::Diagnostic),
-            ("enabled", TabsRuntimeModeOption::Enabled),
+            ("auto", ColumnDefaultMode::Auto),
+            ("stack", ColumnDefaultMode::Stack),
+            ("tabs", ColumnDefaultMode::Tabs),
         ] {
             let config = config_from_source(&format!(
-                "return {{ options = {{ tabs_runtime = \"{value}\" }} }}"
+                "return {{ options = {{ column_default_mode = \"{value}\" }} }}"
             ));
-            assert_eq!(config.tabs_runtime_mode(), expected);
+            assert_eq!(config.column_default_mode(), expected);
         }
+    }
+
+    #[test]
+    fn column_default_mode_rejects_unknown_values() {
+        let lua = Lua::new();
+        let value: mlua::Value = lua
+            .load("return { options = { column_default_mode = 'sometimes' } }")
+            .eval()
+            .expect("valid Lua");
+        let error = config_from_lua(&lua, value).expect_err("an unknown mode must be rejected");
+        let message = error.to_string();
+        assert!(
+            message.contains("unknown variant `sometimes`"),
+            "the error must identify the unknown value: {message}"
+        );
+        assert!(
+            message.contains("spool.setup") && message.contains("auto`, `stack`, `tabs"),
+            "the error must identify the configuration source and choices: {message}"
+        );
+    }
+
+    #[test]
+    fn the_removed_runtime_mode_keys_are_rejected_by_name() {
+        let lua = Lua::new();
+        for removed in ["tabs_runtime", "deck_runtime"] {
+            for value in ["off", "diagnostic", "enabled"] {
+                let source = format!("return {{ options = {{ {removed} = '{value}' }} }}");
+                let value: mlua::Value = lua.load(&source).eval().expect("valid Lua");
+                let error = config_from_lua(&lua, value)
+                    .expect_err("a removed runtime mode key must not load");
+                let message = error.to_string();
+                assert!(
+                    message.contains(&format!("options.{removed} has been removed")),
+                    "the error must name the removed key: {message}"
+                );
+                assert!(
+                    message.contains("options.column_default_mode")
+                        && message.contains("auto")
+                        && message.contains("stack")
+                        && message.contains("tabs"),
+                    "the error must name the replacement key and its values: {message}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_removed_runtime_mode_key_is_rejected_even_when_it_is_empty() {
+        let lua = Lua::new();
+        let value: mlua::Value = lua
+            .load("return { options = { tabs_runtime = {} } }")
+            .eval()
+            .expect("valid Lua");
+        let error = config_from_lua(&lua, value)
+            .expect_err("presence alone of a removed key must be rejected");
+        assert!(
+            error
+                .to_string()
+                .contains("options.tabs_runtime has been removed"),
+            "the error must name the removed key: {error}"
+        );
     }
 
     #[test]
@@ -1900,54 +1990,6 @@ mod lua_setup_tests {
                 "the error must name the rejected table: {error}"
             );
         }
-    }
-
-    #[test]
-    fn the_deprecated_tabs_runtime_spelling_still_loads() {
-        let alias = config_from_source("return { options = { deck_runtime = 'diagnostic' } }");
-        assert_eq!(alias.tabs_runtime_mode(), TabsRuntimeModeOption::Diagnostic);
-        let both_agreeing = config_from_source(
-            "return { options = { tabs_runtime = 'off', deck_runtime = 'off' } }",
-        );
-        assert_eq!(
-            both_agreeing.tabs_runtime_mode(),
-            TabsRuntimeModeOption::Off
-        );
-    }
-
-    #[test]
-    fn disagreeing_tabs_runtime_spellings_are_a_configuration_error() {
-        let lua = Lua::new();
-        let value: mlua::Value = lua
-            .load("return { options = { tabs_runtime = 'enabled', deck_runtime = 'off' } }")
-            .eval()
-            .expect("valid Lua");
-        let error = config_from_lua(&lua, value)
-            .expect_err("two disagreeing spellings must not silently override each other");
-        let message = error.to_string();
-        assert!(
-            message.contains("tabs_runtime") && message.contains("deck_runtime"),
-            "the error must name both spellings: {message}"
-        );
-    }
-
-    #[test]
-    fn tabs_runtime_mode_rejects_unknown_values() {
-        let lua = Lua::new();
-        let value = lua
-            .load("return { options = { tabs_runtime = 'sometimes' } }")
-            .eval()
-            .expect("valid Lua");
-        let error = config_from_lua(&lua, value).expect_err("unknown Tabs mode must be rejected");
-        let message = error.to_string();
-        assert!(
-            message.contains("unknown variant `sometimes`"),
-            "error must identify the unknown mode: {message}"
-        );
-        assert!(
-            message.contains("spool.setup") && message.contains("off`, `diagnostic`, `enabled"),
-            "error must identify the configuration source and choices: {message}"
-        );
     }
 
     #[test]

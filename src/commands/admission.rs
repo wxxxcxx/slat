@@ -269,8 +269,8 @@ fn execute_action(world: &mut World, action: Action) -> crate::errors::Result<()
             item_id,
             generation,
         } => invoked(world.run_system_cached_with(
-            crate::ecs::tabs_runtime::command_tabs_select,
-            crate::ecs::tabs_runtime::TabsSelectTarget {
+            crate::ecs::column_tabs_presentation::command_tabs_select,
+            crate::ecs::column_tabs_presentation::TabsSelectTarget {
                 space_id,
                 column_id,
                 item_id,
@@ -278,7 +278,7 @@ fn execute_action(world: &mut World, action: Action) -> crate::errors::Result<()
             },
         )),
         Action::TabsStep { direction, target } => invoked(world.run_system_cached_with(
-            crate::ecs::tabs_runtime::command_tabs_step,
+            crate::ecs::column_tabs_presentation::command_tabs_step,
             (direction, target),
         )),
         Action::TabsScroll {
@@ -286,7 +286,7 @@ fn execute_action(world: &mut World, action: Action) -> crate::errors::Result<()
             target,
             threshold,
         } => invoked(world.run_system_cached_with(
-            crate::ecs::tabs_runtime::command_tabs_scroll,
+            crate::ecs::column_tabs_presentation::command_tabs_scroll,
             (delta, target, threshold),
         )),
         Action::Mouse(super::MouseMove::ToNextDisplay) => invoked(world.run_system_cached_with(

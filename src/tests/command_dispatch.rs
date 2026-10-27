@@ -63,7 +63,7 @@ fn explicit_keyboard_focus_clears_column_scrolling_and_reveals_immediately() {
     };
     let config: crate::config::Config = (
         crate::config::MainOptions {
-            tabs_runtime: Some(crate::config::TabsRuntimeModeOption::Off),
+            column_default_mode: Some(crate::column_tabs::ColumnDefaultMode::Stack),
             ..Default::default()
         },
         vec![],
@@ -1253,10 +1253,6 @@ fn tabs_fixture() -> (
         strip.stack(entities[2]).unwrap();
         entity
     };
-    *harness
-        .world()
-        .resource_mut::<crate::ecs::tabs_runtime::TabsRuntimeMode>() =
-        crate::ecs::tabs_runtime::TabsRuntimeMode::Enabled;
     harness.mock_state.focus_window(0);
     harness.pump_frames(10);
     harness.mock_state.take_focus_requests();
@@ -1350,7 +1346,7 @@ fn dispatched_tabs_next_focuses_only_the_new_representative() {
     let focus_writes = harness.mock_state.focus_write_attempts();
     let owned = harness
         .world()
-        .query_filtered::<Entity, With<crate::ecs::tabs_runtime::TabsOwned>>()
+        .query_filtered::<Entity, With<crate::ecs::column_tabs_presentation::TabsOwned>>()
         .iter(harness.world())
         .collect::<Vec<_>>();
     assert_eq!(owned.len(), 3, "all members of all Tabs items are owned");
@@ -1367,7 +1363,7 @@ fn dispatched_tabs_next_focuses_only_the_new_representative() {
     assert_eq!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsSelectionState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
             .get(strip_entity, column),
         Some(items[1])
     );
@@ -1382,7 +1378,7 @@ fn dispatched_tabs_next_focuses_only_the_new_representative() {
     assert!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsRaiseState>()
             .permit()
             .is_none(),
         "confirmed focus consumes the Tabs grant"
@@ -1410,7 +1406,7 @@ fn dispatched_tabs_scroll_accumulates_then_focuses_only_the_new_representative_o
     assert_eq!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsSelectionState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
             .get(strip_entity, column),
         Some(items[1])
     );
@@ -1524,7 +1520,7 @@ fn selection_revision_refreshes_every_tabs_member_generation() {
     let (mut harness, strip_entity, _entities, column, items) = tabs_fixture();
     let before = harness
         .world()
-        .query::<(Entity, &crate::ecs::tabs_runtime::TabsOwned)>()
+        .query::<(Entity, &crate::ecs::column_tabs_presentation::TabsOwned)>()
         .iter(harness.world())
         .map(|(entity, owned)| (entity, owned.presentation_generation()))
         .collect::<Vec<_>>();
@@ -1532,7 +1528,7 @@ fn selection_revision_refreshes_every_tabs_member_generation() {
     assert!(
         harness
             .world()
-            .resource_mut::<crate::ecs::tabs_runtime::TabsSelectionState>()
+            .resource_mut::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
             .set(strip_entity, column, items[2])
     );
     harness.world().run_schedule(Update);
@@ -1540,7 +1536,7 @@ fn selection_revision_refreshes_every_tabs_member_generation() {
     for (entity, old_generation) in before {
         let owned = harness
             .world()
-            .get::<crate::ecs::tabs_runtime::TabsOwned>(entity)
+            .get::<crate::ecs::column_tabs_presentation::TabsOwned>(entity)
             .expect("membership is unchanged");
         assert_ne!(
             owned.presentation_generation(),
@@ -1555,7 +1551,7 @@ fn stale_generation_before_native_submission_is_refused() {
     let (mut harness, _strip_entity, _entities, _column, _items) = tabs_fixture();
     harness.app.add_observer(
         |trigger: On<crate::ecs::focus::FocusWindow>,
-         mut presentation: ResMut<crate::ecs::tabs_runtime::TabsPresentationState>| {
+         mut presentation: ResMut<crate::ecs::column_tabs_presentation::TabsPresentationState>| {
             if trigger.event().tabs_raise.is_some() {
                 presentation.invalidate_for_test();
             }
@@ -1580,7 +1576,7 @@ fn stale_generation_before_native_submission_is_refused() {
     assert!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsRaiseState>()
             .permit()
             .is_none()
     );
@@ -1607,7 +1603,7 @@ fn failed_tabs_focus_submission_clears_the_one_shot_permit() {
     assert!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsRaiseState>()
             .permit()
             .is_none()
     );
@@ -1664,7 +1660,7 @@ fn tabs_submit_revalidation_rejects_stale_ownership_generation_incarnation_and_s
         assert!(
             harness
                 .world()
-                .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+                .resource::<crate::ecs::column_tabs_presentation::TabsRaiseState>()
                 .permit()
                 .is_some(),
             "{stale:?}: the typed permit must be registered before the mutation"
@@ -1680,21 +1676,21 @@ fn tabs_submit_revalidation_rejects_stale_ownership_generation_incarnation_and_s
                 harness
                     .world()
                     .entity_mut(target)
-                    .remove::<crate::ecs::tabs_runtime::TabsOwned>();
+                    .remove::<crate::ecs::column_tabs_presentation::TabsOwned>();
             }
             TabsStaleBeforeSubmit::Generation => {
                 harness
                     .world()
-                    .resource_mut::<crate::ecs::tabs_runtime::TabsPresentationState>()
+                    .resource_mut::<crate::ecs::column_tabs_presentation::TabsPresentationState>()
                     .invalidate_for_test();
             }
             TabsStaleBeforeSubmit::MarkerGeneration => {
                 let owned = *harness
                     .world()
-                    .get::<crate::ecs::tabs_runtime::TabsOwned>(target)
+                    .get::<crate::ecs::column_tabs_presentation::TabsOwned>(target)
                     .expect("the fixture owns the target");
                 harness.world().entity_mut(target).insert(
-                    crate::ecs::tabs_runtime::TabsOwned::new(
+                    crate::ecs::column_tabs_presentation::TabsOwned::new(
                         owned.ownership(),
                         owned.presentation_generation().wrapping_add(1).max(1),
                     ),
@@ -1714,7 +1710,7 @@ fn tabs_submit_revalidation_rejects_stale_ownership_generation_incarnation_and_s
                 assert!(
                     harness
                         .world()
-                        .resource_mut::<crate::ecs::tabs_runtime::TabsSelectionState>()
+                        .resource_mut::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
                         .set(strip_entity, column, items[2])
                 );
             }
@@ -1730,7 +1726,7 @@ fn tabs_submit_revalidation_rejects_stale_ownership_generation_incarnation_and_s
             .unwrap();
         harness
             .world()
-            .run_system_once(crate::ecs::tabs_runtime::maintain_tabs_raise_permit)
+            .run_system_once(crate::ecs::column_tabs_presentation::maintain_tabs_raise_permit)
             .unwrap();
 
         assert_eq!(
@@ -1745,7 +1741,7 @@ fn tabs_submit_revalidation_rejects_stale_ownership_generation_incarnation_and_s
         assert!(
             harness
                 .world()
-                .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+                .resource::<crate::ecs::column_tabs_presentation::TabsRaiseState>()
                 .permit()
                 .is_none(),
             "{stale:?}: the stale permit must be cleared"
@@ -1822,14 +1818,14 @@ fn queued_tabs_focus_revalidates_stale_permit_at_submit() {
     assert!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsRaiseState>()
             .permit()
             .is_some()
     );
     assert!(
         harness
             .world()
-            .resource_mut::<crate::ecs::tabs_runtime::TabsSelectionState>()
+            .resource_mut::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
             .set(strip_entity, column, items[2]),
         "a new selection must bump the revision while the request is queued"
     );
@@ -1844,7 +1840,7 @@ fn queued_tabs_focus_revalidates_stale_permit_at_submit() {
         .unwrap();
     harness
         .world()
-        .run_system_once(crate::ecs::tabs_runtime::maintain_tabs_raise_permit)
+        .run_system_once(crate::ecs::column_tabs_presentation::maintain_tabs_raise_permit)
         .unwrap();
 
     let diagnostics = harness
@@ -1862,7 +1858,7 @@ fn queued_tabs_focus_revalidates_stale_permit_at_submit() {
     assert!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsRaiseState>()
             .permit()
             .is_none()
     );
@@ -1891,7 +1887,7 @@ fn tabs_focus_exhaustion_clears_raise_permit() {
     assert!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsRaiseState>()
             .permit()
             .is_some(),
         "the permit remains active while the activation is unconfirmed"
@@ -1913,7 +1909,7 @@ fn tabs_focus_exhaustion_clears_raise_permit() {
             .unwrap();
         harness
             .world()
-            .run_system_once(crate::ecs::tabs_runtime::maintain_tabs_raise_permit)
+            .run_system_once(crate::ecs::column_tabs_presentation::maintain_tabs_raise_permit)
             .unwrap();
     }
 
@@ -1926,7 +1922,7 @@ fn tabs_focus_exhaustion_clears_raise_permit() {
     assert!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsRaiseState>()
             .permit()
             .is_none(),
         "readback exhaustion must clear the one-shot Tabs permit"
@@ -1946,7 +1942,7 @@ fn tabs_focus_exhaustion_clears_raise_permit() {
     assert!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsRaiseState>()
             .permit()
             .is_none(),
         "an exhausted permit must not remain available to a direct Tabs raise"
@@ -1974,7 +1970,7 @@ fn dispatched_tabs_previous_focuses_only_the_new_representative() {
     assert_eq!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsSelectionState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
             .get(strip_entity, column),
         Some(items[1])
     );
@@ -2012,7 +2008,7 @@ fn dispatched_tabs_new_selection_invalidates_the_old_grant() {
     assert!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsRaiseState>()
             .permit()
             .is_none()
     );
@@ -2039,7 +2035,7 @@ fn tabs_grant_stales_on_selection_or_ownership_change() {
     assert!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsRaiseState>()
             .permit()
             .is_some(),
         "requested focus leaves the grant active until confirmation"
@@ -2047,7 +2043,7 @@ fn tabs_grant_stales_on_selection_or_ownership_change() {
 
     harness
         .world()
-        .resource_mut::<crate::ecs::tabs_runtime::TabsSelectionState>()
+        .resource_mut::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
         .set(strip_entity, column, items[2]);
     harness.world().trigger(crate::ecs::RaiseWindow {
         entity: entities[1],
@@ -2066,7 +2062,7 @@ fn tabs_grant_stales_on_selection_or_ownership_change() {
     assert!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsRaiseState>()
             .permit()
             .is_none(),
         "losing Tabs ownership revokes the grant"
@@ -2089,7 +2085,7 @@ fn the_ownership_projection_clears_a_grant_it_no_longer_publishes() {
     assert!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsRaiseState>()
             .permit()
             .is_some(),
         "the requested focus leaves the grant active until confirmation"
@@ -2097,17 +2093,17 @@ fn the_ownership_projection_clears_a_grant_it_no_longer_publishes() {
 
     harness
         .world()
-        .resource_mut::<crate::ecs::tabs_runtime::TabsPresentationState>()
+        .resource_mut::<crate::ecs::column_tabs_presentation::TabsPresentationState>()
         .invalidate_for_test();
     harness
         .world()
-        .run_system_once(crate::ecs::tabs_runtime::maintain_tabs_owned)
+        .run_system_once(crate::ecs::column_tabs_presentation::maintain_tabs_owned)
         .unwrap();
 
     assert!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsRaiseState>()
             .permit()
             .is_none(),
         "a grant that names a superseded presentation generation is stale"
@@ -2117,7 +2113,7 @@ fn the_ownership_projection_clears_a_grant_it_no_longer_publishes() {
 /// The Tabs grant decision points ask one predicate; none of them re-lists the
 /// grant's fields.
 ///
-/// The grants' fields are private to `tabs_runtime`, so a hand-written
+/// The grants' fields are private to `column_tabs_presentation`, so a hand-written
 /// comparison outside that module cannot compile. This assertion states the
 /// invariant and fails if the comparison is copied a second time inside it.
 #[test]
@@ -2133,7 +2129,7 @@ fn the_grant_comparison_lives_in_one_implementation() {
             "focus.rs must ask the grant predicate instead of comparing `{field}`"
         );
     }
-    let runtime = include_str!("../ecs/tabs_runtime.rs");
+    let runtime = include_str!("../ecs/column_tabs_presentation.rs");
     assert_eq!(
         runtime.matches("fn is_current").count(),
         1,
@@ -2172,7 +2168,7 @@ fn dispatched_tabs_pointer_target_focuses_the_new_representative() {
     assert_eq!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsSelectionState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
             .get(strip_entity, column),
         Some(items[1])
     );
@@ -2240,7 +2236,7 @@ fn dispatched_tabs_tab_target_focuses_only_its_native_representative() {
         .id();
     let owned = harness
         .world()
-        .query_filtered::<Entity, With<crate::ecs::tabs_runtime::TabsOwned>>()
+        .query_filtered::<Entity, With<crate::ecs::column_tabs_presentation::TabsOwned>>()
         .iter(harness.world())
         .collect::<Vec<_>>();
     assert_eq!(owned.len(), 3, "all native tabs remain Tabs-owned");
@@ -2259,7 +2255,7 @@ fn dispatched_tabs_tab_target_focuses_only_its_native_representative() {
     assert_eq!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsSelectionState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
             .get(strip_entity, column),
         Some(target_item)
     );
@@ -2370,7 +2366,7 @@ fn tabs_focus_repairs_stale_order_once_and_then_clears_permit() {
     assert!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsRaiseState>()
             .permit()
             .is_none(),
         "the permit clears only after the repaired order is verified"
@@ -2409,7 +2405,7 @@ fn tabs_raise_permit_stays_until_order_is_verified() {
     assert!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsRaiseState>()
             .permit()
             .is_some(),
         "focus confirmation plus an unverified order is not completion"
@@ -2425,7 +2421,7 @@ fn tabs_raise_permit_stays_until_order_is_verified() {
     assert!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsRaiseState>()
             .permit()
             .is_none(),
         "a later verified order completes the existing permit"
@@ -2463,7 +2459,7 @@ fn tabs_focus_with_correct_order_does_not_repair() {
     assert!(
         harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+            .resource::<crate::ecs::column_tabs_presentation::TabsRaiseState>()
             .permit()
             .is_none()
     );
@@ -2490,14 +2486,14 @@ fn minimized_and_hidden_tabs_members_are_identified_by_window_id_and_excluded() 
         assert!(
             harness
                 .world()
-                .resource_mut::<crate::ecs::tabs_runtime::TabsSelectionState>()
+                .resource_mut::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
                 .set(strip_entity, column, target_item)
         );
         harness.pump_frames(2);
 
         let visible_member = harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsRuntimeDiagnostics>()
+            .resource::<crate::ecs::column_tabs_presentation::ColumnTabsDiagnostics>()
             .snapshot
             .as_ref()
             .unwrap()
@@ -2510,7 +2506,7 @@ fn minimized_and_hidden_tabs_members_are_identified_by_window_id_and_excluded() 
             .clone();
         assert_eq!(
             visible_member.visibility,
-            crate::ecs::tabs_runtime::TabsMemberVisibility::Visible
+            crate::ecs::column_tabs_presentation::TabsMemberVisibility::Visible
         );
         assert!(visible_member.focus_switch_eligible);
         assert!(visible_member.effective_tabs_participant);
@@ -2520,7 +2516,8 @@ fn minimized_and_hidden_tabs_members_are_identified_by_window_id_and_excluded() 
 
         let diagnostics = harness
             .world()
-            .resource::<crate::ecs::tabs_runtime::TabsRuntimeDiagnostics>();
+            .resource::<crate::ecs::column_tabs_presentation::ColumnTabsDiagnostics>(
+        );
         let member_present = diagnostics.snapshot.as_ref().is_some_and(|snapshot| {
             snapshot
                 .columns
@@ -2536,13 +2533,13 @@ fn minimized_and_hidden_tabs_members_are_identified_by_window_id_and_excluded() 
         assert!(
             harness
                 .world()
-                .get::<crate::ecs::tabs_runtime::TabsOwned>(target)
+                .get::<crate::ecs::column_tabs_presentation::TabsOwned>(target)
                 .is_none()
         );
         assert!(
             harness
                 .world()
-                .resource::<crate::ecs::tabs_runtime::TabsSelectionState>()
+                .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
                 .get(strip_entity, column)
                 .is_none(),
             "selection must not retain the removed item identity"
@@ -2551,48 +2548,56 @@ fn minimized_and_hidden_tabs_members_are_identified_by_window_id_and_excluded() 
 }
 
 #[test]
-fn dispatched_tabs_mode_exit_clears_ownership_and_grants() {
-    let (mut harness, _strip_entity, entities, _column, _items) = tabs_fixture();
-    for mode in [
-        crate::ecs::tabs_runtime::TabsRuntimeMode::Diagnostic,
-        crate::ecs::tabs_runtime::TabsRuntimeMode::Off,
-    ] {
-        *harness
-            .world()
-            .resource_mut::<crate::ecs::tabs_runtime::TabsRuntimeMode>() = mode;
-        harness.pump_frames(3);
-        let owned = harness
-            .world()
-            .query_filtered::<Entity, With<crate::ecs::tabs_runtime::TabsOwned>>()
-            .iter(harness.world())
-            .collect::<Vec<_>>();
-        assert!(owned.is_empty(), "{mode:?} must remove TabsOwned");
-        let revision = harness
-            .world()
-            .resource::<crate::ecs::tabs_runtime::TabsSelectionState>()
-            .revision();
-        let focus_writes = harness.mock_state.focus_write_attempts();
-        dispatch(
-            &mut harness,
-            [tabs_step(
-                crate::commands::FocusStep::Next,
-                spool_shared_types::commands::TabsCommandTarget::Focused,
-            )],
+fn pinning_a_column_to_stack_clears_ownership_and_refuses_tabs_steps() {
+    let (mut harness, strip_entity, entities, column, _items) = tabs_fixture();
+    {
+        let world = harness.world();
+        let mut strip = world
+            .get_mut::<crate::ecs::layout::LayoutStrip>(strip_entity)
+            .expect("the fixture's strip still exists");
+        assert!(
+            strip
+                .set_mode_override(column, Some(crate::column_tabs::ColumnMode::Stack))
+                .expect("the column identity still exists"),
+            "the fixture must actually pin the column"
         );
-        harness.pump_frames(3);
-        assert_eq!(
-            harness
-                .world()
-                .resource::<crate::ecs::tabs_runtime::TabsSelectionState>()
-                .revision(),
-            revision
-        );
-        assert!(harness.mock_state.take_focus_requests().is_empty());
-        assert_eq!(harness.mock_state.focus_write_attempts(), focus_writes);
-        harness.world().trigger(crate::ecs::RaiseWindow {
-            entity: entities[0],
-            with_strip: false,
-        });
-        harness.mock_state.take_raise_requests();
     }
+    harness.pump_frames(3);
+    let owned = harness
+        .world()
+        .query_filtered::<Entity, With<crate::ecs::column_tabs_presentation::TabsOwned>>()
+        .iter(harness.world())
+        .collect::<Vec<_>>();
+    assert!(
+        owned.is_empty(),
+        "a column pinned to Stack must drop every TabsOwned marker"
+    );
+    let revision = harness
+        .world()
+        .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
+        .revision();
+    let focus_writes = harness.mock_state.focus_write_attempts();
+    dispatch(
+        &mut harness,
+        [tabs_step(
+            crate::commands::FocusStep::Next,
+            spool_shared_types::commands::TabsCommandTarget::Focused,
+        )],
+    );
+    harness.pump_frames(3);
+    assert_eq!(
+        harness
+            .world()
+            .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
+            .revision(),
+        revision,
+        "a Stack column must not move its remembered Tabs selection"
+    );
+    assert!(harness.mock_state.take_focus_requests().is_empty());
+    assert_eq!(harness.mock_state.focus_write_attempts(), focus_writes);
+    harness.world().trigger(crate::ecs::RaiseWindow {
+        entity: entities[0],
+        with_strip: false,
+    });
+    harness.mock_state.take_raise_requests();
 }

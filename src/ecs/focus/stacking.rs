@@ -7,10 +7,10 @@ use bevy::prelude::*;
 use tracing::debug;
 
 use super::{FocusCoordinator, ObservedFocus};
+use crate::ecs::column_tabs_presentation::TabsOwned;
 use crate::ecs::exit_restore::ExitInProgress;
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::{ActiveDisplay, Windows};
-use crate::ecs::tabs_runtime::TabsOwned;
 use crate::ecs::topology::NativeTopology;
 use crate::ecs::{Initializing, MissionControlActive, NativeFullscreen, Scrolling};
 use crate::manager::WindowManager;

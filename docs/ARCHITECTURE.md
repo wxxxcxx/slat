@@ -1058,8 +1058,8 @@ over the same value, so no caller changes.
 | Retired reader | Read it replaced | Now |
 | --- | --- | --- |
 | `layout.rs::render_snapshot` → `render.rs::item_is_eligible` | `!Has<TilingIneligibleFloat>` per member | `Participation::tiling_eligible()`, or the shared `participation::tiling_eligible_of` when only the sticky record is observable |
-| `tabs_runtime.rs::item_is_tabs_participant` | `visibility.is_some() \|\| floating \|\| fullscreen \|\| parked \|\| ineligible` per member | `Participation::is_tabs_participant()`; the axis-fit half stays in the Tabs runtime |
-| `tabs_runtime.rs::command_window_is_switchable` | the same five booleans | `Participation::is_tabs_participant()` |
+| `column_tabs_presentation.rs::item_is_tabs_participant` | `visibility.is_some() \|\| floating \|\| fullscreen \|\| parked \|\| ineligible` per member | `Participation::is_tabs_participant()`; the axis-fit half stays in the Tabs runtime |
+| `column_tabs_presentation.rs::command_window_is_switchable` | the same five booleans | `Participation::is_tabs_participant()` |
 | `params.rs::TrackedWindowState::is_tiled` | `!Floating` | `Participation::is_tiled()` |
 | `params.rs::TrackedWindowState::is_visible` | `visibility.is_none() && !parked` | `Participation::is_visible()` |
 
@@ -1189,7 +1189,7 @@ queued `TabsFocusRequest`. Both name the same four facts — the ownership marke
 the native window incarnation, the remembered selection revision, and the
 presentation generation — so both answer "is this grant still current?" through
 one predicate, `TabsGrant::is_current(&TabsAuthFacts) -> Result<(), TabsStale>`
-(`src/ecs/tabs_runtime.rs`, ADR 0038).
+(`src/ecs/column_tabs_presentation.rs`, ADR 0038).
 
 `TabsAuthFacts` is built by a constructor that reads the two counters from their
 owners (`TabsSelectionState::revision`, `TabsPresentationState::generation`), so
@@ -1265,6 +1265,6 @@ Eligibility that answers a different question stays where it is and must not be
 merged into this entry: gesture height adoption
 (`window_geometry::height_adoption_blocked`, `adopt_external_height`, which ask
 who may donate height), readback alignment (`reconcile.rs`), Column Tabs
-selection (`tabs_runtime::item_is_tabs_participant`), and the inspection surface
+selection (`column_tabs_presentation::item_is_tabs_participant`), and the inspection surface
 (`inspection/spool.rs`). `src/tests/height_membership.rs` pins the rule, and its
 source assertion fails if any file reintroduces the old expressions.

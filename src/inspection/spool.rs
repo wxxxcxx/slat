@@ -2,17 +2,16 @@
 
 use crate::axis_fit::{MergedAxisEvidence, NativeAxisObservation};
 use crate::config::Config;
+use crate::ecs::column_tabs_presentation::{
+    ColumnTabsDiagnostics, ColumnTabsSnapshot, ColumnTabsStatus, TabsColumnDiagnostic,
+    TabsColumnWidthStatus, TabsItemDiagnostic, TabsMemberDiagnostic, TabsMemberVisibility,
+};
 use crate::ecs::display_attribution::{best_overlapping_display, shows_more_than_sliver};
 use crate::ecs::layout::{Column, LayoutStrip, WidthProjectionBlocked};
 use crate::ecs::native_space::{
     NativeMoveOwner, NativeSpace, SpaceControl, VisibleNativeSpaceMarker,
 };
 use crate::ecs::reconcile::WindowUnavailable;
-use crate::ecs::tabs_runtime::{
-    TabsColumnDiagnostic, TabsColumnWidthStatus, TabsItemDiagnostic, TabsMemberDiagnostic,
-    TabsMemberVisibility, TabsRuntimeDiagnostics, TabsRuntimeMode, TabsRuntimeSnapshot,
-    TabsRuntimeStatus,
-};
 use crate::ecs::tiled_visibility::ParkedTile;
 use crate::ecs::workspace::WindowSpaceReassignmentPending;
 use crate::ecs::{
@@ -97,8 +96,7 @@ pub(crate) struct Projection<'w, 's> {
     focus: Res<'w, crate::ecs::focus::FocusCoordinator>,
     alignments: Res<'w, crate::ecs::alignment::RealizationAlignments>,
     lifecycle: Res<'w, crate::lifecycle::Lifecycle>,
-    tabs_mode: Res<'w, TabsRuntimeMode>,
-    tabs_diagnostics: Res<'w, TabsRuntimeDiagnostics>,
+    tabs_diagnostics: Res<'w, ColumnTabsDiagnostics>,
 }
 
 fn unknown() -> Value {
@@ -122,28 +120,20 @@ fn column_kind(column: &Column) -> &'static str {
     }
 }
 
-fn tabs_mode_label(mode: TabsRuntimeMode) -> &'static str {
-    match mode {
-        TabsRuntimeMode::Off => "off",
-        TabsRuntimeMode::Diagnostic => "diagnostic",
-        TabsRuntimeMode::Enabled => "enabled",
-    }
-}
-
-fn tabs_status(status: TabsRuntimeStatus) -> (&'static str, Value) {
+fn tabs_status(status: ColumnTabsStatus) -> (&'static str, Value) {
     match status {
-        TabsRuntimeStatus::Unobserved => ("unobserved", Value::Null),
-        TabsRuntimeStatus::Ready => ("ready", Value::Null),
-        TabsRuntimeStatus::ConfigMissing => ("config_missing", Value::Null),
-        TabsRuntimeStatus::ActiveDisplayMissing => ("active_display_missing", Value::Null),
-        TabsRuntimeStatus::ActiveDisplayNotUnique { count } => {
+        ColumnTabsStatus::Unobserved => ("unobserved", Value::Null),
+        ColumnTabsStatus::Ready => ("ready", Value::Null),
+        ColumnTabsStatus::ConfigMissing => ("config_missing", Value::Null),
+        ColumnTabsStatus::ActiveDisplayMissing => ("active_display_missing", Value::Null),
+        ColumnTabsStatus::ActiveDisplayNotUnique { count } => {
             ("active_display_not_unique", json!({"count":count}))
         }
-        TabsRuntimeStatus::ActiveWorkspaceMissing => ("active_workspace_missing", Value::Null),
-        TabsRuntimeStatus::ActiveWorkspaceNotUnique { count } => {
+        ColumnTabsStatus::ActiveWorkspaceMissing => ("active_workspace_missing", Value::Null),
+        ColumnTabsStatus::ActiveWorkspaceNotUnique { count } => {
             ("active_workspace_not_unique", json!({"count":count}))
         }
-        TabsRuntimeStatus::ActiveWorkspaceParentMismatch {
+        ColumnTabsStatus::ActiveWorkspaceParentMismatch {
             display,
             strip,
             strip_parent,
@@ -155,14 +145,16 @@ fn tabs_status(status: TabsRuntimeStatus) -> (&'static str, Value) {
                 "strip_parent_entity":strip_parent.to_bits(),
             }),
         ),
-        TabsRuntimeStatus::ViewportUnrepresentable { display } => (
+        ColumnTabsStatus::ViewportUnrepresentable { display } => (
             "viewport_unrepresentable",
             json!({"display_entity":display.to_bits()}),
         ),
     }
 }
 
-fn tabs_viewport(viewport: Option<crate::ecs::tabs_runtime::TabsRuntimeViewport>) -> Value {
+fn tabs_viewport(
+    viewport: Option<crate::ecs::column_tabs_presentation::ColumnTabsViewport>,
+) -> Value {
     viewport.map_or(
         Value::Null,
         |viewport| json!({"width":viewport.width,"height":viewport.height}),
@@ -368,6 +360,7 @@ fn tabs_column(column: &TabsColumnDiagnostic) -> Value {
         "eligibility_ok":column.eligibility_ok,
         "pending_items":column.pending_items.iter().map(|id|id.0).collect::<Vec<_>>(),
         "blocked_items":column.blocked_items.iter().map(|id|id.0).collect::<Vec<_>>(),
+        "mode_override":column.mode_override.map(super::super::column_tabs::ColumnMode::as_str),
         "floating_items":column.floating_items.iter().map(|id|id.0).collect::<Vec<_>>(),
         "current_width":column.current_width,
         "width_status":tabs_width_status(&column.width_status),
@@ -376,14 +369,14 @@ fn tabs_column(column: &TabsColumnDiagnostic) -> Value {
 }
 
 fn tabs_snapshot_presentation(
-    mode: TabsRuntimeMode,
-    snapshot: &TabsRuntimeSnapshot,
+    default_mode: crate::column_tabs::ColumnDefaultMode,
+    snapshot: &ColumnTabsSnapshot,
     display_id: Option<u32>,
     strip_id: Option<u64>,
 ) -> Value {
     let (status, status_detail) = tabs_status(snapshot.status);
     json!({
-        "mode":tabs_mode_label(mode),
+        "default_mode":default_mode.as_str(),
         "status":status,
         "status_detail":status_detail,
         "display_id":display_id,
@@ -498,26 +491,15 @@ impl Projection<'_, '_> {
         display: Entity,
         active: bool,
     ) -> Value {
-        let mode = *self.tabs_mode;
+        let default_mode = self.config.column_default_mode();
         let display_id = self.displays.get(display).ok().map(|row| row.1.id());
-        if mode == TabsRuntimeMode::Off {
-            return json!({
-                "mode":"off",
-                "status":"off",
-                "status_detail":Value::Null,
-                "display_id":display_id,
-                "strip_id":strip_id,
-                "viewport":Value::Null,
-                "columns":[],
-            });
-        }
 
         let Some(snapshot) = self.tabs_diagnostics.snapshot.as_ref() else {
             if !active {
                 return Value::Null;
             }
             return json!({
-                "mode":tabs_mode_label(mode),
+                "default_mode":default_mode.as_str(),
                 "status":"unobserved",
                 "status_detail":Value::Null,
                 "display_id":display_id,
@@ -544,7 +526,12 @@ impl Projection<'_, '_> {
             .strip
             .and_then(|entity| self.strips.get(entity).ok())
             .map(|row| row.1.id());
-        tabs_snapshot_presentation(mode, snapshot, snapshot_display_id, snapshot_strip_id)
+        tabs_snapshot_presentation(
+            default_mode,
+            snapshot,
+            snapshot_display_id,
+            snapshot_strip_id,
+        )
     }
 
     fn layout_rows(&self, budget: &Budget) -> Vec<Value> {
@@ -833,13 +820,13 @@ mod tests {
     use bevy::prelude::Entity;
     use spool_shared_types::inspection::{ReadRequest, Resource, Source};
 
-    use crate::config::{Config, MainOptions, TabsRuntimeModeOption};
+    use crate::column_tabs::ColumnDefaultMode;
+    use crate::config::{Config, MainOptions};
+    use crate::ecs::column_tabs_presentation::{
+        ColumnTabsDiagnostics, ColumnTabsSnapshot, ColumnTabsStatus, diagnose_active_column_tabs,
+    };
     use crate::ecs::layout::LayoutStrip;
     use crate::ecs::native_space::VisibleNativeSpaceMarker;
-    use crate::ecs::tabs_runtime::{
-        TabsRuntimeDiagnostics, TabsRuntimeMode, TabsRuntimeSnapshot, TabsRuntimeStatus,
-        diagnose_active_tabs_runtime,
-    };
     use crate::ecs::{ActiveDisplayMarker, ActiveWorkspaceMarker, DockPosition};
     use crate::manager::Display;
     use crate::tests::{
@@ -847,10 +834,10 @@ mod tests {
         TEST_WORKSPACE_ID, TestHarness,
     };
 
-    fn tabs_config(mode: TabsRuntimeModeOption) -> Config {
+    fn tabs_config(mode: ColumnDefaultMode) -> Config {
         (
             MainOptions {
-                tabs_runtime: Some(mode),
+                column_default_mode: Some(mode),
                 ..Default::default()
             },
             vec![],
@@ -874,9 +861,9 @@ mod tests {
 
     fn inspection_state(
         harness: &mut TestHarness,
-    ) -> (Option<TabsRuntimeSnapshot>, Vec<String>, Vec<String>) {
+    ) -> (Option<ColumnTabsSnapshot>, Vec<String>, Vec<String>) {
         let world = harness.world();
-        let snapshot = world.resource::<TabsRuntimeDiagnostics>().snapshot.clone();
+        let snapshot = world.resource::<ColumnTabsDiagnostics>().snapshot.clone();
         let strips = {
             let mut query = world.query::<(
                 Entity,
@@ -948,54 +935,17 @@ mod tests {
     }
 
     #[test]
-    fn tabs_presentation_off_ignores_a_retained_diagnostic_snapshot() {
-        let mut harness = TestHarness::new()
-            .with_windows(1)
-            .with_config(tabs_config(TabsRuntimeModeOption::Diagnostic));
-        harness.pump_frames(20);
-        let snapshot = harness
-            .world()
-            .resource::<TabsRuntimeDiagnostics>()
-            .snapshot
-            .clone()
-            .expect("diagnostic mode publishes a snapshot");
-        *harness.world().resource_mut::<TabsRuntimeMode>() = TabsRuntimeMode::Off;
-        let presentation = projection_presentation(&mut harness, TEST_WORKSPACE_ID);
-        assert_eq!(presentation["mode"], "off");
-        assert_eq!(presentation["status"], "off");
-        assert_eq!(presentation["display_id"], TEST_DISPLAY_ID);
-        assert_eq!(presentation["strip_id"], TEST_WORKSPACE_ID);
-        assert!(presentation["viewport"].is_null());
-        assert_eq!(presentation["columns"], serde_json::json!([]));
-        assert!(
-            snapshot.viewport.is_some(),
-            "the fixture must retain snapshot data that Off could have leaked"
-        );
-        assert_eq!(
-            harness
-                .world()
-                .resource::<TabsRuntimeDiagnostics>()
-                .snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.viewport),
-            snapshot.viewport,
-            "inspection must not clear or rewrite the diagnostic resource"
-        );
-    }
-
-    #[test]
     fn tabs_presentation_projects_a_diagnostic_snapshot_without_mutation() {
         let mut harness = TestHarness::new()
             .with_windows(1)
-            .with_config(tabs_config(TabsRuntimeModeOption::Diagnostic));
+            .with_config(tabs_config(ColumnDefaultMode::Auto));
         harness.pump_frames(20);
         let before_snapshot = harness
             .world()
-            .resource::<TabsRuntimeDiagnostics>()
+            .resource::<ColumnTabsDiagnostics>()
             .snapshot
             .clone()
             .expect("diagnostic snapshot");
-        let before_mode = *harness.world().resource::<TabsRuntimeMode>();
         let before_strip = {
             let world = harness.world();
             let strip = world.query::<&LayoutStrip>().single(world).unwrap();
@@ -1008,7 +958,7 @@ mod tests {
 
         let presentation = projection_presentation(&mut harness, TEST_WORKSPACE_ID);
 
-        assert_eq!(presentation["mode"], "diagnostic");
+        assert_eq!(presentation["default_mode"], "auto");
         assert_eq!(presentation["status"], "ready");
         assert_eq!(presentation["display_id"], TEST_DISPLAY_ID);
         assert_eq!(presentation["strip_id"], TEST_WORKSPACE_ID);
@@ -1047,13 +997,12 @@ mod tests {
         assert_eq!(
             harness
                 .world()
-                .resource::<TabsRuntimeDiagnostics>()
+                .resource::<ColumnTabsDiagnostics>()
                 .snapshot
                 .clone(),
             Some(before_snapshot),
             "read-only projection must preserve the diagnostic snapshot"
         );
-        assert_eq!(*harness.world().resource::<TabsRuntimeMode>(), before_mode);
         let after_strip = {
             let world = harness.world();
             let strip = world.query::<&LayoutStrip>().single(world).unwrap();
@@ -1084,7 +1033,7 @@ mod tests {
                 ),
                 vec![EXT_WORKSPACE_ID],
             )
-            .with_config(tabs_config(TabsRuntimeModeOption::Diagnostic));
+            .with_config(tabs_config(ColumnDefaultMode::Auto));
         harness.pump_frames(20);
 
         let active = projection_presentation(&mut harness, TEST_WORKSPACE_ID);
@@ -1098,10 +1047,7 @@ mod tests {
 
     #[test]
     fn tabs_presentation_projects_display_level_failure_to_all_strips_on_display() {
-        for mode in [
-            TabsRuntimeModeOption::Diagnostic,
-            TabsRuntimeModeOption::Enabled,
-        ] {
+        for mode in [ColumnDefaultMode::Auto, ColumnDefaultMode::Stack] {
             let mut harness = TestHarness::new()
                 .with_windows(1)
                 .with_display(
@@ -1138,27 +1084,23 @@ mod tests {
             remove_active_workspace_markers(&mut harness);
             harness
                 .world()
-                .run_system_once(diagnose_active_tabs_runtime)
+                .run_system_once(diagnose_active_column_tabs)
                 .expect("failure diagnostics must publish");
             let snapshot = harness
                 .world()
-                .resource::<TabsRuntimeDiagnostics>()
+                .resource::<ColumnTabsDiagnostics>()
                 .snapshot
                 .clone()
                 .expect("failure snapshot");
-            assert_eq!(snapshot.status, TabsRuntimeStatus::ActiveWorkspaceMissing);
+            assert_eq!(snapshot.status, ColumnTabsStatus::ActiveWorkspaceMissing);
             assert_eq!(snapshot.display, Some(display));
             assert_eq!(snapshot.strip, None);
 
-            let expected_mode = match mode {
-                TabsRuntimeModeOption::Diagnostic => "diagnostic",
-                TabsRuntimeModeOption::Enabled => "enabled",
-                TabsRuntimeModeOption::Off => unreachable!(),
-            };
+            let expected_mode = mode.as_str();
             let before = inspection_state(&mut harness);
             for (_, space_id) in &same_display_strips {
                 let presentation = projection_presentation(&mut harness, *space_id);
-                assert_eq!(presentation["mode"], expected_mode);
+                assert_eq!(presentation["default_mode"], expected_mode);
                 assert_eq!(presentation["status"], "active_workspace_missing");
                 assert_eq!(presentation["display_id"], TEST_DISPLAY_ID);
                 assert!(presentation["strip_id"].is_null());
@@ -1189,7 +1131,7 @@ mod tests {
                 ),
                 vec![TEST_WORKSPACE_ID, TEST_WORKSPACE_ID + 1],
             )
-            .with_config(tabs_config(TabsRuntimeModeOption::Diagnostic));
+            .with_config(tabs_config(ColumnDefaultMode::Auto));
         harness.pump_frames(20);
 
         let display = display_entity(&mut harness, TEST_DISPLAY_ID);
@@ -1210,12 +1152,12 @@ mod tests {
             .expect("fixture inactive strip");
         harness
             .world()
-            .resource_mut::<TabsRuntimeDiagnostics>()
+            .resource_mut::<ColumnTabsDiagnostics>()
             .snapshot = None;
 
         let before = inspection_state(&mut harness);
         let active = projection_presentation(&mut harness, active_space_id);
-        assert_eq!(active["mode"], "diagnostic");
+        assert_eq!(active["default_mode"], "auto");
         assert_eq!(active["status"], "unobserved");
         assert_eq!(active["display_id"], TEST_DISPLAY_ID);
         assert_eq!(active["strip_id"], active_space_id);
@@ -1233,11 +1175,11 @@ mod tests {
     fn tabs_presentation_handles_empty_columns_items_and_members_without_panicking() {
         let mut harness = TestHarness::new()
             .with_windows(1)
-            .with_config(tabs_config(TabsRuntimeModeOption::Diagnostic));
+            .with_config(tabs_config(ColumnDefaultMode::Auto));
         harness.pump_frames(20);
         let baseline = harness
             .world()
-            .resource::<TabsRuntimeDiagnostics>()
+            .resource::<ColumnTabsDiagnostics>()
             .snapshot
             .clone()
             .expect("diagnostic snapshot");
@@ -1255,7 +1197,7 @@ mod tests {
         empty_columns.columns.clear();
         harness
             .world()
-            .resource_mut::<TabsRuntimeDiagnostics>()
+            .resource_mut::<ColumnTabsDiagnostics>()
             .snapshot = Some(empty_columns);
         let before = inspection_state(&mut harness);
         let presentation = projection_presentation(&mut harness, space_id);
@@ -1269,7 +1211,7 @@ mod tests {
         let column_count = empty_items.columns.len();
         harness
             .world()
-            .resource_mut::<TabsRuntimeDiagnostics>()
+            .resource_mut::<ColumnTabsDiagnostics>()
             .snapshot = Some(empty_items);
         let before = inspection_state(&mut harness);
         let presentation = projection_presentation(&mut harness, space_id);
@@ -1300,7 +1242,7 @@ mod tests {
             .clear();
         harness
             .world()
-            .resource_mut::<TabsRuntimeDiagnostics>()
+            .resource_mut::<ColumnTabsDiagnostics>()
             .snapshot = Some(empty_members);
         let before = inspection_state(&mut harness);
         let presentation = projection_presentation(&mut harness, space_id);

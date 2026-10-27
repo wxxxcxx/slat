@@ -1,4 +1,10 @@
-//! Runtime diagnostics and the first tabs membership policy slice.
+//! Column Tabs presentation: diagnostics, ownership, selection, and focus.
+//!
+//! This is the integration layer that turns the pure geometry in
+//! `crate::column_tabs` into native effects. It is not the geometry itself and
+//! not a second configuration owner: `src/column_tabs.rs` decides what a
+//! column's content looks like, and this module decides what Spool does about
+//! it under the mode `Config::column_default_mode` and each column override select.
 //!
 //! Observation remains separate from native geometry. `Enabled` may remove a
 //! confirmed-ineligible stack item from the active strip and mark all of its
@@ -8,12 +14,12 @@
 
 #![allow(
     dead_code,
-    reason = "the runtime snapshot is the seam for the next Bar and inspection slices"
+    reason = "the published snapshot is the seam for the next Bar and inspection slices"
 )]
 
 use std::collections::{HashMap, HashSet};
 
-use bevy::ecs::change_detection::{DetectChanges, DetectChangesMut};
+use bevy::ecs::change_detection::DetectChangesMut;
 use bevy::ecs::component::Component;
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::query::{Has, With, Without};
@@ -28,13 +34,13 @@ use crate::axis_fit::{
     MergedAxisEvidence, NativeAxisConversion, NativeAxisObservation,
     convert_native_axis_observation, merge_axis_evidence,
 };
-use crate::column_tabs::{ColumnPresentationMode, presentation_mode_for_stack_content};
+use crate::column_tabs::{ColumnDefaultMode, ColumnMode, resolve_column_mode};
 use crate::column_tabs_input::{
     NormalizedVerticalInput, RawVerticalInput, ScrollDirection, SelectionBoundary, StepDirection,
     TabsParticipant, TabsSelectionInput, TabsSelectionOutcome, VerticalInputConfig,
     VerticalInputNormalizer, plan_tabs_selection,
 };
-use crate::config::{Config, TabsRuntimeModeOption};
+use crate::config::Config;
 use crate::ecs::focus::{FocusRequestSource, FocusWindow};
 use crate::ecs::layout::{ColumnId, LayoutStrip, StackItemId, WidthProjectionBlocked, WindowItem};
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
@@ -57,39 +63,6 @@ use crate::tiling_core::{
     TilingViewport, TooLargeAxes, classify_native_item_eligibility, observe_tiling_state,
     resolve_column_width,
 };
-
-/// Runtime tabs behavior.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum TabsRuntimeMode {
-    #[default]
-    Off,
-    Diagnostic,
-    Enabled,
-}
-
-impl From<TabsRuntimeModeOption> for TabsRuntimeMode {
-    fn from(mode: TabsRuntimeModeOption) -> Self {
-        match mode {
-            TabsRuntimeModeOption::Off => Self::Off,
-            TabsRuntimeModeOption::Diagnostic => Self::Diagnostic,
-            TabsRuntimeModeOption::Enabled => Self::Enabled,
-        }
-    }
-}
-
-/// Mirrors a changed configuration into the runtime mode without marking the
-/// resource when the effective mode is unchanged. Layout rendering watches this
-/// resource's change tick, so an unchanged mode must stay a no-op.
-pub(crate) fn sync_tabs_runtime_mode(config: Res<Config>, mut mode: ResMut<TabsRuntimeMode>) {
-    if !config.is_changed() {
-        return;
-    }
-
-    let configured = TabsRuntimeMode::from(config.tabs_runtime_mode());
-    if *mode != configured {
-        *mode = configured;
-    }
-}
 
 /// The `(strip, column, item)` identity one Tabs ownership names.
 ///
@@ -659,12 +632,12 @@ impl TabsScrollState {
 /// The latest read-only diagnostic snapshot and the sticky item states used to
 /// produce it. `Off` leaves this resource untouched.
 #[derive(Resource, Debug, Default)]
-pub(crate) struct TabsRuntimeDiagnostics {
-    pub(crate) snapshot: Option<TabsRuntimeSnapshot>,
+pub(crate) struct ColumnTabsDiagnostics {
+    pub(crate) snapshot: Option<ColumnTabsSnapshot>,
     item_states: HashMap<(Entity, StackItemId), TilingState>,
 }
 
-impl TabsRuntimeDiagnostics {
+impl ColumnTabsDiagnostics {
     pub(crate) fn item_state(&self, strip: Entity, item: StackItemId) -> Option<TilingState> {
         self.item_states.get(&(strip, item)).copied()
     }
@@ -672,7 +645,7 @@ impl TabsRuntimeDiagnostics {
 
 /// Why the most recent diagnostic pass could not produce column diagnostics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TabsRuntimeStatus {
+pub(crate) enum ColumnTabsStatus {
     Unobserved,
     Ready,
     ConfigMissing,
@@ -695,18 +668,17 @@ pub(crate) enum TabsRuntimeStatus {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TabsRuntimeViewport {
+pub(crate) struct ColumnTabsViewport {
     pub(crate) width: i64,
     pub(crate) height: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TabsRuntimeSnapshot {
-    pub(crate) mode: TabsRuntimeMode,
-    pub(crate) status: TabsRuntimeStatus,
+pub(crate) struct ColumnTabsSnapshot {
+    pub(crate) status: ColumnTabsStatus,
     pub(crate) display: Option<Entity>,
     pub(crate) strip: Option<Entity>,
-    pub(crate) viewport: Option<TabsRuntimeViewport>,
+    pub(crate) viewport: Option<ColumnTabsViewport>,
     pub(crate) columns: Vec<TabsColumnDiagnostic>,
 }
 
@@ -748,6 +720,10 @@ pub(crate) struct TabsItemDiagnostic {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TabsColumnDiagnostic {
     pub(crate) index: usize,
+    /// The mode this column was explicitly pinned to, if any. `None` means the
+    /// column follows the configured default, so the effective mode is the
+    /// default's — content-derived under `auto`.
+    pub(crate) mode_override: Option<ColumnMode>,
     pub(crate) items: Vec<TabsItemDiagnostic>,
     pub(crate) eligibility_ok: bool,
     pub(crate) pending_items: Vec<StackItemId>,
@@ -840,8 +816,8 @@ pub(crate) enum TabsColumnRefusal {
     NoItems,
     /// At least one item is not an eligible Tabs participant.
     IneligibleItem,
-    /// The column's content still fits as a Stack, so it is not a Tabs column.
-    FitsAsStack,
+    /// The column presents in Stack mode, so it holds no Tabs to step through.
+    PresentsAsStack,
     /// The column's height projection cannot answer for this viewport.
     ProjectionUnavailable,
     /// The Bar named a column id this strip does not hold.
@@ -884,8 +860,6 @@ enum TabsTopologyBlocker {
 /// to *do* about the answer, never what the conditions are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TabsCommandBlocker {
-    /// Only `Enabled` acts; `Off` and `Diagnostic` observe.
-    Mode(TabsRuntimeMode),
     MissionControl,
     Initializing,
     ConfigMissing,
@@ -909,15 +883,14 @@ impl TabsCommandBlocker {
     /// Whether refusing discards the whole scroll accumulator.
     ///
     /// Only `TabsScroll` keeps per-column state, and its historical cleanup is
-    /// deliberately not uniform: admission failures (runtime mode, Mission Control,
+    /// deliberately not uniform: admission failures (Mission Control,
     /// initializing, a missing config, an invisible Space, or a strip on another
     /// display) discard the accumulator, while a context that never named a column
     /// leaves it untouched.
     fn discards_scroll_accumulator(self) -> bool {
         matches!(
             self,
-            Self::Mode(_)
-                | Self::MissionControl
+            Self::MissionControl
                 | Self::Initializing
                 | Self::ConfigMissing
                 | Self::Topology(TabsTopologyBlocker::ActiveWorkspaceParentMismatch { .. })
@@ -949,7 +922,6 @@ struct TabsStripCandidate {
 /// Gathering these is mechanical; every decision about them lives in the `impl`
 /// below, so a new condition is added in one place instead of four.
 struct TabsCommandSnapshot<'a> {
-    mode: TabsRuntimeMode,
     mission_control: bool,
     initializing: bool,
     config: Option<&'a Config>,
@@ -960,9 +932,6 @@ struct TabsCommandSnapshot<'a> {
 impl<'a> TabsCommandSnapshot<'a> {
     /// The single owner of "may a Tabs command act in this session at all?".
     fn actionability(&self) -> Result<&'a Config, TabsCommandBlocker> {
-        if self.mode != TabsRuntimeMode::Enabled {
-            return Err(TabsCommandBlocker::Mode(self.mode));
-        }
         if self.mission_control {
             return Err(TabsCommandBlocker::MissionControl);
         }
@@ -1141,7 +1110,6 @@ type TabsContextStrips<'w, 's> = Query<
 /// with the answer, never what the conditions are.
 #[derive(SystemParam)]
 pub(crate) struct TabsCommandContext<'w, 's> {
-    mode: Res<'w, TabsRuntimeMode>,
     config: Option<Res<'w, Config>>,
     displays: TabsContextDisplays<'w, 's>,
     strips: TabsContextStrips<'w, 's>,
@@ -1156,7 +1124,6 @@ impl TabsCommandContext<'_, '_> {
     /// this snapshot, so no command evaluates the same condition twice.
     fn snapshot(&self) -> TabsCommandSnapshot<'_> {
         TabsCommandSnapshot {
-            mode: *self.mode,
             mission_control: self
                 .mission_control
                 .as_deref()
@@ -1214,6 +1181,7 @@ impl TabsCommandContext<'_, '_> {
             strip_offset,
             &viewport,
             viewport_size,
+            config.column_default_mode(),
             focused,
             &self.windows,
             command_windows,
@@ -1280,9 +1248,14 @@ impl TabsCommandContext<'_, '_> {
                 },
             ));
         };
-        let (column_id, participants) =
-            tabs_participants(strip, column_index, viewport_size, command_windows)
-                .map_err(TabsCommandBlocker::Column)?;
+        let (column_id, participants) = tabs_participants(
+            strip,
+            column_index,
+            viewport_size,
+            config.column_default_mode(),
+            command_windows,
+        )
+        .map_err(TabsCommandBlocker::Column)?;
         if column_id.0 != target.column_id {
             return Err(TabsCommandBlocker::Column(
                 TabsColumnRefusal::ColumnIdentityMismatch {
@@ -1343,6 +1316,7 @@ fn resolve_active_column(
     strip_offset: Option<&StripOffset>,
     viewport: &IRect,
     viewport_size: TilingViewport,
+    default_mode: ColumnDefaultMode,
     focused: Option<Entity>,
     windows: &Windows,
     command_windows: &TabsCommandWindows,
@@ -1394,8 +1368,13 @@ fn resolve_active_column(
                 .ok_or(TabsColumnRefusal::PointerOutsideColumn)?
         }
     };
-    let (column_id, participants) =
-        tabs_participants(strip, column_index, viewport_size, command_windows)?;
+    let (column_id, participants) = tabs_participants(
+        strip,
+        column_index,
+        viewport_size,
+        default_mode,
+        command_windows,
+    )?;
     Ok(ResolvedTabsColumn {
         column_index,
         column_id,
@@ -1685,7 +1664,6 @@ pub(crate) fn command_tabs_scroll(
     reason = "the projection joins independent display, strip, native-window, runtime, and command state"
 )]
 pub(crate) fn maintain_tabs_owned(
-    mode: Res<TabsRuntimeMode>,
     config: Option<Res<Config>>,
     displays: Query<(Entity, &Display, Option<&DockPosition>), With<ActiveDisplayMarker>>,
     strips: Query<
@@ -1736,9 +1714,8 @@ pub(crate) fn maintain_tabs_owned(
             selection.set_changed();
         }
     }
-    let effects_allowed = *mode == TabsRuntimeMode::Enabled
-        && !mission_control.as_deref().is_some_and(|active| active.0)
-        && initializing.is_none();
+    let effects_allowed =
+        !mission_control.as_deref().is_some_and(|active| active.0) && initializing.is_none();
     if effects_allowed
         && let Some(config) = config.as_deref()
         && let Ok((display_entity, display, dock)) = displays.single()
@@ -1759,8 +1736,13 @@ pub(crate) fn maintain_tabs_owned(
             {
                 continue;
             }
-            let Ok((column, _)) = tabs_participants(strip, index, viewport, &command_windows)
-            else {
+            let Ok((column, _)) = tabs_participants(
+                strip,
+                index,
+                viewport,
+                config.column_default_mode(),
+                &command_windows,
+            ) else {
                 continue;
             };
             let Some(items) = strip.column_height_items(index) else {
@@ -1841,7 +1823,6 @@ pub(crate) fn maintain_tabs_owned(
 /// Render has consumed it. The permit is installed before the observer runs so
 /// the Tabs-aware raise filter admits exactly this target.
 pub(crate) fn request_tabs_focus(
-    mode: Res<TabsRuntimeMode>,
     selection: Res<TabsSelectionState>,
     presentation: Res<TabsPresentationState>,
     command_windows: TabsCommandWindows,
@@ -1862,9 +1843,6 @@ pub(crate) fn request_tabs_focus(
         // authorized against.
         request.owned = current;
     }
-    // Effects gating is the session's answer, not the grant's: a mode that may
-    // not act clears the queued request before a permit could be issued for it.
-    let effects_allowed = *mode == TabsRuntimeMode::Enabled;
     let facts = TabsAuthFacts::from_markers(
         current_owned,
         command_windows
@@ -1874,7 +1852,7 @@ pub(crate) fn request_tabs_focus(
         &selection,
         &presentation,
     );
-    if !effects_allowed || request.is_current(&facts).is_err() {
+    if request.is_current(&facts).is_err() {
         raise.clear();
         return;
     }
@@ -2106,6 +2084,7 @@ pub(crate) fn tabs_participants(
     strip: &LayoutStrip,
     index: usize,
     viewport: TilingViewport,
+    default_mode: ColumnDefaultMode,
     windows: &TabsCommandWindows,
 ) -> Result<(ColumnId, Vec<TabsParticipant>), TabsColumnRefusal> {
     let height_items = strip
@@ -2136,10 +2115,17 @@ pub(crate) fn tabs_participants(
     let projection = strip
         .effective_stack_heights_for(index, Some(viewport_height), &eligible)
         .map_err(|_| TabsColumnRefusal::ProjectionUnavailable)?;
-    if presentation_mode_for_stack_content(i64::from(projection.content_height), viewport.height)
-        == ColumnPresentationMode::Stack
+    // The permit asks the same mode question Render asks, so a column pinned to
+    // Stack refuses Tabs steps even when it overflows, and a column pinned to
+    // Tabs permits them even when its content fits.
+    if resolve_column_mode(
+        strip.mode_override(index),
+        default_mode,
+        i64::from(projection.content_height),
+        viewport.height,
+    ) == ColumnMode::Stack
     {
-        return Err(TabsColumnRefusal::FitsAsStack);
+        return Err(TabsColumnRefusal::PresentsAsStack);
     }
     let participants = height_items
         .iter()
@@ -2210,23 +2196,23 @@ pub(crate) enum TabsColumnWidthStatus {
 /// blocker the commands treat as a silent no-op.
 fn topology_failure(
     blocker: TabsTopologyBlocker,
-) -> (TabsRuntimeStatus, Option<Entity>, Option<Entity>) {
+) -> (ColumnTabsStatus, Option<Entity>, Option<Entity>) {
     match blocker {
         TabsTopologyBlocker::ActiveDisplayMissing => {
-            (TabsRuntimeStatus::ActiveDisplayMissing, None, None)
+            (ColumnTabsStatus::ActiveDisplayMissing, None, None)
         }
         TabsTopologyBlocker::ActiveDisplayNotUnique { count } => (
-            TabsRuntimeStatus::ActiveDisplayNotUnique { count },
+            ColumnTabsStatus::ActiveDisplayNotUnique { count },
             None,
             None,
         ),
         TabsTopologyBlocker::ActiveWorkspaceMissing { display } => (
-            TabsRuntimeStatus::ActiveWorkspaceMissing,
+            ColumnTabsStatus::ActiveWorkspaceMissing,
             Some(display),
             None,
         ),
         TabsTopologyBlocker::ActiveWorkspaceNotUnique { display, count } => (
-            TabsRuntimeStatus::ActiveWorkspaceNotUnique { count },
+            ColumnTabsStatus::ActiveWorkspaceNotUnique { count },
             Some(display),
             None,
         ),
@@ -2235,7 +2221,7 @@ fn topology_failure(
             strip,
             strip_parent,
         } => (
-            TabsRuntimeStatus::ActiveWorkspaceParentMismatch {
+            ColumnTabsStatus::ActiveWorkspaceParentMismatch {
                 display,
                 strip,
                 strip_parent,
@@ -2247,19 +2233,18 @@ fn topology_failure(
         // the reason its own active-context resolution failed.
         TabsTopologyBlocker::SpaceMissing { .. }
         | TabsTopologyBlocker::SpaceParentMissing { .. } => {
-            (TabsRuntimeStatus::Unobserved, None, None)
+            (ColumnTabsStatus::Unobserved, None, None)
         }
     }
 }
-/// Observes the active display and active workspace strip. In `Enabled` mode it
-/// also applies confirmed membership demotions without writing native geometry.
+/// Observes the active display and active workspace strip, and applies the one
+/// confirmed membership demotion this pass may write.
 #[allow(
     clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "one pass keeps selection, diagnosis, and the narrow Enabled effect transaction explicit"
+    reason = "one pass keeps selection, diagnosis, and the narrow demotion transaction explicit"
 )]
-pub(crate) fn diagnose_active_tabs_runtime(
-    mode: Res<TabsRuntimeMode>,
+pub(crate) fn diagnose_active_column_tabs(
     config: Option<Res<Config>>,
     displays: Query<(
         Entity,
@@ -2272,13 +2257,12 @@ pub(crate) fn diagnose_active_tabs_runtime(
     tabs_owned: Query<&TabsOwned>,
     mission_control: Option<Res<MissionControlActive>>,
     initializing: Option<Res<Initializing>>,
-    mut diagnostics: ResMut<TabsRuntimeDiagnostics>,
+    mut diagnostics: ResMut<ColumnTabsDiagnostics>,
     mut commands: Commands,
 ) {
     // One snapshot, then the same resolver decisions the three commands use.
     // Observation stays read-only: nothing on this path edits session state.
     let snapshot = TabsCommandSnapshot {
-        mode: *mode,
         mission_control: mission_control.as_deref().is_some_and(|active| active.0),
         initializing: initializing.is_some(),
         config: config.as_deref(),
@@ -2301,15 +2285,11 @@ pub(crate) fn diagnose_active_tabs_runtime(
             })
             .collect(),
     };
-    if snapshot.mode == TabsRuntimeMode::Off {
-        return;
-    }
-
     let observed = match snapshot.observe_active_context() {
         Ok(observed) => observed,
         Err(blocker) => {
             let (status, display, strip) = topology_failure(blocker);
-            publish_failure(&mut diagnostics, status, display, strip, *mode);
+            publish_failure(&mut diagnostics, status, display, strip);
             return;
         }
     };
@@ -2319,10 +2299,9 @@ pub(crate) fn diagnose_active_tabs_runtime(
     let Some(config) = snapshot.config else {
         publish_failure(
             &mut diagnostics,
-            TabsRuntimeStatus::ConfigMissing,
+            ColumnTabsStatus::ConfigMissing,
             Some(display_entity),
             Some(strip_entity),
-            *mode,
         );
         return;
     };
@@ -2330,16 +2309,15 @@ pub(crate) fn diagnose_active_tabs_runtime(
     let Ok((_, tiling_viewport)) = observed.viewport(config) else {
         publish_failure(
             &mut diagnostics,
-            TabsRuntimeStatus::ViewportUnrepresentable {
+            ColumnTabsStatus::ViewportUnrepresentable {
                 display: display_entity,
             },
             Some(display_entity),
             Some(strip_entity),
-            *mode,
         );
         return;
     };
-    let runtime_viewport = TabsRuntimeViewport {
+    let runtime_viewport = ColumnTabsViewport {
         width: tiling_viewport.width,
         height: tiling_viewport.height,
     };
@@ -2361,9 +2339,8 @@ pub(crate) fn diagnose_active_tabs_runtime(
         ));
     }
 
-    diagnostics.snapshot = Some(TabsRuntimeSnapshot {
-        mode: *mode,
-        status: TabsRuntimeStatus::Ready,
+    diagnostics.snapshot = Some(ColumnTabsSnapshot {
+        status: ColumnTabsStatus::Ready,
         display: Some(display_entity),
         strip: Some(strip_entity),
         viewport: Some(runtime_viewport),
@@ -2402,11 +2379,12 @@ fn diagnose_column(
     viewport: TilingViewport,
     windows: &TabsWindows,
     tabs_owned: &Query<&TabsOwned>,
-    diagnostics: &mut TabsRuntimeDiagnostics,
+    diagnostics: &mut ColumnTabsDiagnostics,
 ) -> TabsColumnDiagnostic {
     let Some(height_items) = strip.column_height_items(index) else {
         return TabsColumnDiagnostic {
             index,
+            mode_override: strip.mode_override(index),
             items: Vec::new(),
             eligibility_ok: false,
             pending_items: Vec::new(),
@@ -2616,6 +2594,7 @@ fn diagnose_column(
 
     TabsColumnDiagnostic {
         index,
+        mode_override: strip.mode_override(index),
         items,
         eligibility_ok,
         pending_items,
@@ -2674,7 +2653,7 @@ fn native_axis_observation(
     }
 }
 
-fn demote_ineligible_items(commands: &mut Commands, snapshot: Option<&TabsRuntimeSnapshot>) {
+fn demote_ineligible_items(commands: &mut Commands, snapshot: Option<&ColumnTabsSnapshot>) {
     let Some(snapshot) = snapshot else {
         return;
     };
@@ -2718,7 +2697,7 @@ fn update_marked_item_diagnostics(
     strip_entity: Entity,
     viewport: TilingViewport,
     windows: &TabsWindows,
-    diagnostics: &mut TabsRuntimeDiagnostics,
+    diagnostics: &mut ColumnTabsDiagnostics,
     commands: &mut Commands,
 ) {
     let mut groups: HashMap<(Entity, StackItemId), Vec<(Entity, Tiling)>> = HashMap::new();
@@ -2790,14 +2769,12 @@ fn update_marked_item_diagnostics(
 }
 
 fn publish_failure(
-    diagnostics: &mut TabsRuntimeDiagnostics,
-    status: TabsRuntimeStatus,
+    diagnostics: &mut ColumnTabsDiagnostics,
+    status: ColumnTabsStatus,
     display: Option<Entity>,
     strip: Option<Entity>,
-    mode: TabsRuntimeMode,
 ) {
-    diagnostics.snapshot = Some(TabsRuntimeSnapshot {
-        mode,
+    diagnostics.snapshot = Some(ColumnTabsSnapshot {
         status,
         display,
         strip,
@@ -2808,16 +2785,11 @@ fn publish_failure(
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "lua")]
-    use bevy::ecs::change_detection::{DetectChanges, DetectChangesMut};
+    use bevy::ecs::change_detection::DetectChanges;
     use bevy::ecs::entity::EntityHashMap;
-    #[cfg(feature = "lua")]
-    use bevy::ecs::schedule::IntoScheduleConfigs;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::math::{IRect, IVec2};
     use bevy::prelude::World;
-    #[cfg(feature = "lua")]
-    use bevy::prelude::{App, Update as AppUpdate};
 
     use super::*;
     use crate::ecs::focus::FocusCoordinator;
@@ -3102,77 +3074,6 @@ mod tests {
         assert!(!marker.is_projection_of(ownership(1, 3, 3), 5));
         assert!(!marker.is_projection_of(ownership(9, 2, 3), 5));
     }
-    #[derive(Default, Resource)]
-    struct TabsModeChanged(bool);
-
-    fn observe_tabs_mode_change(
-        mode: Res<TabsRuntimeMode>,
-        mut observation: ResMut<TabsModeChanged>,
-    ) {
-        observation.0 = mode.is_changed();
-    }
-
-    #[test]
-    fn config_tabs_modes_map_exactly_to_runtime_modes() {
-        for (configured, expected) in [
-            ("off", TabsRuntimeMode::Off),
-            ("diagnostic", TabsRuntimeMode::Diagnostic),
-            ("enabled", TabsRuntimeMode::Enabled),
-        ] {
-            let config = Config::try_from(
-                format!(r#"{{"options": {{"tabs_runtime": "{configured}"}}}}"#).as_str(),
-            )
-            .expect("Tabs mode should parse");
-            assert_eq!(TabsRuntimeMode::from(config.tabs_runtime_mode()), expected);
-        }
-    }
-
-    #[cfg(feature = "lua")]
-    #[test]
-    fn config_sync_initializes_mode_and_does_not_rewrite_an_unchanged_mode() {
-        let enabled = Config::try_from(r#"{"options": {"tabs_runtime": "enabled"}}"#)
-            .expect("enabled config should parse");
-        let mut app = App::new();
-        app.insert_resource(enabled.clone())
-            .init_resource::<TabsRuntimeMode>()
-            .init_resource::<TabsModeChanged>()
-            .add_systems(
-                AppUpdate,
-                (sync_tabs_runtime_mode, observe_tabs_mode_change).chain(),
-            );
-
-        app.update();
-        assert_eq!(
-            *app.world().resource::<TabsRuntimeMode>(),
-            TabsRuntimeMode::Enabled
-        );
-        assert!(app.world().resource::<TabsModeChanged>().0);
-
-        let mut config = app.world_mut().resource_mut::<Config>();
-        config.replace_inner_from(
-            &Config::try_from(r#"{"options": {"tabs_runtime": "diagnostic"}}"#)
-                .expect("diagnostic config should parse"),
-        );
-        config.set_changed();
-        app.update();
-        assert_eq!(
-            *app.world().resource::<TabsRuntimeMode>(),
-            TabsRuntimeMode::Diagnostic
-        );
-        assert!(app.world().resource::<TabsModeChanged>().0);
-
-        let mut config = app.world_mut().resource_mut::<Config>();
-        config.replace_inner_from(
-            &Config::try_from(r#"{"options": {"tabs_runtime": "diagnostic"}}"#)
-                .expect("diagnostic config should parse"),
-        );
-        config.set_changed();
-        app.update();
-        assert!(
-            !app.world().resource::<TabsModeChanged>().0,
-            "an unchanged effective mode must not trigger layout change detection"
-        );
-    }
     use crate::ecs::{
         Bounds, DesiredWindowFrame, FocusedMarker, Position, PresentedWindowFrame, StripOffset,
     };
@@ -3220,22 +3121,20 @@ mod tests {
         world.spawn((Window::new(Box::new(mock)), range)).id()
     }
 
-    fn spawn_fixture(mode: TabsRuntimeMode, dock: Option<DockPosition>) -> (World, Entity, Entity) {
-        spawn_fixture_with_width(mode, dock, DISPLAY_WIDTH)
+    fn spawn_fixture(dock: Option<DockPosition>) -> (World, Entity, Entity) {
+        spawn_fixture_with_width(dock, DISPLAY_WIDTH)
     }
 
     fn spawn_fixture_with_width(
-        mode: TabsRuntimeMode,
         dock: Option<DockPosition>,
         display_width: i32,
     ) -> (World, Entity, Entity) {
         let mut world = World::new();
-        world.insert_resource(TabsRuntimeDiagnostics::default());
+        world.insert_resource(ColumnTabsDiagnostics::default());
         world.insert_resource(TabsSelectionState::default());
         world.insert_resource(TabsScrollState::default());
         world.insert_resource(TabsPresentationState::default());
         world.insert_resource(TabsRaiseState::default());
-        world.insert_resource(mode);
         world.insert_resource(Config::default());
 
         let mut display_entity =
@@ -3253,6 +3152,14 @@ mod tests {
             ))
             .id();
         (world, display_entity, strip)
+    }
+
+    /// A fixture whose Space macOS is not showing, so the diagnostic pass
+    /// observes it without applying the demotions a visible Space would.
+    fn spawn_observation_fixture() -> (World, Entity, Entity) {
+        let (mut world, display, strip) = spawn_fixture(Some(DockPosition::Hidden));
+        world.entity_mut(strip).remove::<VisibleNativeSpaceMarker>();
+        (world, display, strip)
     }
 
     fn configure_strip(world: &mut World, strip: Entity) {
@@ -3335,13 +3242,13 @@ mod tests {
 
     fn run_diagnostic(world: &mut World) {
         world
-            .run_system_once(diagnose_active_tabs_runtime)
+            .run_system_once(diagnose_active_column_tabs)
             .expect("diagnostic system must run");
     }
 
-    fn snapshot(world: &World) -> TabsRuntimeSnapshot {
+    fn snapshot(world: &World) -> ColumnTabsSnapshot {
         world
-            .resource::<TabsRuntimeDiagnostics>()
+            .resource::<ColumnTabsDiagnostics>()
             .snapshot
             .clone()
             .expect("diagnostic snapshot")
@@ -3395,6 +3302,16 @@ mod tests {
         }
     }
 
+    /// Pins one column's mode, the way the `column-mode` command does.
+    fn pin_column_mode(world: &mut World, strip: Entity, column: usize, mode: Option<ColumnMode>) {
+        let mut strip = world.get_mut::<LayoutStrip>(strip).unwrap();
+        let id = strip.column_state(column).unwrap().id;
+        assert!(
+            strip.set_mode_override(id, mode).unwrap(),
+            "the fixture must actually change the pin"
+        );
+    }
+
     fn command_windows(world: &mut World, count: usize) -> Vec<Entity> {
         (0..count)
             .map(|_| {
@@ -3419,19 +3336,17 @@ mod tests {
         clippy::too_many_lines,
         reason = "one regression keeps the authored minima, stack projection, scroll offset, and Tabs target together"
     )]
-    fn default_runtime_tabs_fills_three_fitting_items_before_stack_scroll() {
+    fn default_column_tabs_mode_fills_three_fitting_items_before_stack_scroll() {
         const VIEWPORT_HEIGHT: i32 = 1_041;
         const COLUMN_WIDTH: i32 = 900;
         const SCROLL_OFFSET: i32 = 303;
 
         let config = Config::default();
         assert_eq!(
-            config.tabs_runtime_mode(),
-            TabsRuntimeModeOption::Enabled,
-            "the built-in configuration must select the complete Tabs runtime"
+            config.column_default_mode(),
+            ColumnDefaultMode::Auto,
+            "the built-in configuration derives each column's mode from its content"
         );
-        let mode = TabsRuntimeMode::from(config.tabs_runtime_mode());
-        assert_eq!(mode, TabsRuntimeMode::Enabled);
 
         let mut world = World::new();
         let windows = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
@@ -3509,7 +3424,7 @@ mod tests {
             PositionMode::Visible,
             IRect::new(0, 0, 1_200, VIEWPORT_HEIGHT),
             false,
-            mode == TabsRuntimeMode::Enabled,
+            true,
             &windows_snapshot,
             &config,
             0,
@@ -3597,8 +3512,7 @@ mod tests {
 
     #[test]
     fn tabs_step_uses_focused_item_then_clamps_and_is_idempotent() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
         configure_tabs_column(&mut world, strip, 0, 3);
@@ -3688,8 +3602,7 @@ mod tests {
 
     #[test]
     fn tabs_scroll_accumulates_retains_remainder_and_emits_one_step_per_command() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
         configure_tabs_column(&mut world, strip, 0, 3);
@@ -3768,8 +3681,7 @@ mod tests {
 
     #[test]
     fn tabs_scroll_reverses_and_threshold_changes_clear_prior_remainder() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
         configure_tabs_column(&mut world, strip, 0, 3);
@@ -3835,8 +3747,7 @@ mod tests {
 
     #[test]
     fn tabs_scroll_keeps_distinct_accumulators_for_distinct_columns() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let focused_windows = command_windows(&mut world, 3);
         let pointer_windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &focused_windows);
@@ -3892,11 +3803,12 @@ mod tests {
 
     #[test]
     fn tabs_scroll_noops_and_clears_target_state_outside_an_eligible_tabs_column() {
-        for mode in [TabsRuntimeMode::Off, TabsRuntimeMode::Diagnostic] {
-            let (mut world, _display, strip) = spawn_fixture(mode, Some(DockPosition::Hidden));
+        {
+            let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
             let windows = command_windows(&mut world, 3);
             append_stack_items(&mut world, strip, &windows);
             configure_tabs_column(&mut world, strip, 0, 3);
+            pin_column_mode(&mut world, strip, 0, Some(ColumnMode::Stack));
             world.entity_mut(windows[0]).insert(FocusedMarker);
             command_manager(&mut world, None);
             world
@@ -3905,11 +3817,14 @@ mod tests {
                     scroll(1.0, TabsCommandTarget::Focused, Some(1.0)),
                 )
                 .unwrap();
-            assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
+            assert_eq!(
+                world.resource::<TabsSelectionState>().revision(),
+                0,
+                "a column that presents as Stack must not move its Tabs selection"
+            );
         }
 
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
         configure_tabs_column(&mut world, strip, 0, 3);
@@ -3927,21 +3842,29 @@ mod tests {
                 scroll(0.6, TabsCommandTarget::Focused, Some(1.0)),
             )
             .unwrap();
-        *world.resource_mut::<TabsRuntimeMode>() = TabsRuntimeMode::Off;
+        // A column-level refusal keeps per-column state: the column itself did not
+        // change, so only a context-level refusal discards the accumulator.
+        pin_column_mode(&mut world, strip, 0, Some(ColumnMode::Stack));
         world
             .run_system_once_with(
                 command_tabs_scroll,
                 scroll(1.0, TabsCommandTarget::Focused, Some(1.0)),
             )
             .unwrap();
-        assert_eq!(
+        assert!(
             world
                 .resource::<TabsScrollState>()
-                .accumulator(strip, column),
-            None
+                .accumulator(strip, column)
+                .is_some_and(|value| (value - 0.6).abs() < 1.0e-12),
+            "a Stack column keeps its accumulator and consumes nothing"
         );
 
-        *world.resource_mut::<TabsRuntimeMode>() = TabsRuntimeMode::Enabled;
+        pin_column_mode(&mut world, strip, 0, None);
+        // A Stack column keeps its accumulator, so the fixture clears it before
+        // the next phase starts from zero.
+        world
+            .resource_mut::<TabsScrollState>()
+            .clear_column(strip, column);
         world
             .run_system_once_with(
                 command_tabs_scroll,
@@ -3971,8 +3894,7 @@ mod tests {
 
     #[test]
     fn tabs_scroll_at_a_boundary_does_not_raise_or_retain_the_consumed_delta() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
         configure_tabs_column(&mut world, strip, 0, 3);
@@ -4002,9 +3924,8 @@ mod tests {
     }
 
     #[test]
-    fn tabs_scroll_noops_in_ordinary_stack_hidden_and_quiet_runtime_states() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+    fn tabs_scroll_noops_in_ordinary_stack_hidden_and_quiet_states() {
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
         world.entity_mut(windows[0]).insert(FocusedMarker);
@@ -4054,8 +3975,7 @@ mod tests {
 
     #[test]
     fn tabs_step_ignores_a_stale_remembered_item_and_falls_back_to_focus() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
         configure_tabs_column(&mut world, strip, 0, 3);
@@ -4127,8 +4047,7 @@ mod tests {
 
     #[test]
     fn a_bar_click_selects_and_queues_the_raise_for_the_item_it_named() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
         configure_tabs_column(&mut world, strip, 0, 3);
@@ -4193,8 +4112,7 @@ mod tests {
 
     #[test]
     fn a_bar_click_from_an_older_generation_is_a_no_op() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
         configure_tabs_column(&mut world, strip, 0, 3);
@@ -4242,8 +4160,7 @@ mod tests {
 
     #[test]
     fn a_bar_click_for_an_item_outside_the_named_column_is_a_no_op() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 4);
         append_stack_items(&mut world, strip, &windows[..2]);
         // A second column, so a click can name the wrong one.
@@ -4312,8 +4229,6 @@ mod tests {
     /// One invalid precondition a Tabs command context can be in.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum ContextDefect {
-        ModeOff,
-        ModeDiagnostic,
         MissionControl,
         Initializing,
         ConfigMissing,
@@ -4368,9 +4283,7 @@ mod tests {
     impl ContextDefect {
         fn expectation(self) -> ContextExpectation {
             match self {
-                Self::ModeOff
-                | Self::ModeDiagnostic
-                | Self::MissionControl
+                Self::MissionControl
                 | Self::Initializing
                 | Self::ConfigMissing
                 | Self::InvisibleSpace => REFUSE_AND_CLEAR_SCROLL,
@@ -4400,8 +4313,7 @@ mod tests {
 
     impl ContextCase {
         fn eligible(tabs_column: bool) -> Self {
-            let (mut world, display, strip) =
-                spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            let (mut world, display, strip) = spawn_fixture(Some(DockPosition::Hidden));
             let windows = command_windows(&mut world, 3);
             append_stack_items(&mut world, strip, &windows);
             if tabs_column {
@@ -4435,12 +4347,6 @@ mod tests {
 
         fn break_with(&mut self, defect: ContextDefect) {
             match defect {
-                ContextDefect::ModeOff => {
-                    *self.world.resource_mut::<TabsRuntimeMode>() = TabsRuntimeMode::Off;
-                }
-                ContextDefect::ModeDiagnostic => {
-                    *self.world.resource_mut::<TabsRuntimeMode>() = TabsRuntimeMode::Diagnostic;
-                }
                 ContextDefect::MissionControl => {
                     self.world.insert_resource(MissionControlActive(true));
                 }
@@ -4626,8 +4532,6 @@ mod tests {
     #[test]
     fn every_tabs_command_weighs_the_same_context_preconditions() {
         for defect in [
-            ContextDefect::ModeOff,
-            ContextDefect::ModeDiagnostic,
             ContextDefect::MissionControl,
             ContextDefect::Initializing,
             ContextDefect::ConfigMissing,
@@ -4659,8 +4563,7 @@ mod tests {
         reason = "one world keeps the focused, pointer, and Bar targets comparable"
     )]
     fn each_tabs_target_locates_its_own_column() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let focused_windows = command_windows(&mut world, 3);
         let pointer_windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &focused_windows);
@@ -4812,8 +4715,7 @@ mod tests {
 
     #[test]
     fn a_pointer_tabs_command_resolves_the_context_exactly_once() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
         configure_tabs_column(&mut world, strip, 0, 3);
@@ -4874,27 +4776,11 @@ mod tests {
         assert_eq!(revision, 1);
         assert!(case.take_pending(), "the step queued its focus/raise grant");
 
-        // `Diagnostic` observes but never acts: the same answer every command gets.
-        *case.world.resource_mut::<TabsRuntimeMode>() = TabsRuntimeMode::Diagnostic;
-        run_diagnostic(&mut case.world);
-        assert_eq!(
-            snapshot(&case.world).status,
-            TabsRuntimeStatus::Ready,
-            "Diagnostic still publishes the observation"
-        );
-        assert!(
-            case.scroll_accumulator().is_some(),
-            "observation must not discard the scroll accumulator"
-        );
-        assert_eq!(case.selection_revision(), revision);
-        assert_eq!(case.selected(), selected);
-
-        // `Enabled` with Mission Control open: the shared actionability answer is
-        // "not now", so diagnosis publishes and still applies nothing.
-        *case.world.resource_mut::<TabsRuntimeMode>() = TabsRuntimeMode::Enabled;
+        // Mission Control open: the shared actionability answer is "not now", so
+        // diagnosis publishes and still applies nothing.
         case.world.insert_resource(MissionControlActive(true));
         run_diagnostic(&mut case.world);
-        assert_eq!(snapshot(&case.world).status, TabsRuntimeStatus::Ready);
+        assert_eq!(snapshot(&case.world).status, ColumnTabsStatus::Ready);
         assert!(
             case.scroll_accumulator().is_some(),
             "a paused diagnosis must not discard the scroll accumulator"
@@ -4910,8 +4796,7 @@ mod tests {
     }
     #[test]
     fn tabs_step_requires_every_item_to_remain_an_eligible_participant() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 4);
         append_stack_items(&mut world, strip, &windows);
         configure_tabs_column(&mut world, strip, 0, 4);
@@ -4937,8 +4822,7 @@ mod tests {
 
     #[test]
     fn tabs_step_pointer_targets_the_pointer_column_not_focused_column() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let focused_windows = command_windows(&mut world, 3);
         let pointer_windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &focused_windows);
@@ -5000,12 +4884,13 @@ mod tests {
     }
 
     #[test]
-    fn tabs_step_noops_off_non_tabs_pointer_outside_and_initializing() {
-        for mode in [TabsRuntimeMode::Off, TabsRuntimeMode::Diagnostic] {
-            let (mut world, _display, strip) = spawn_fixture(mode, Some(DockPosition::Hidden));
+    fn tabs_step_noops_outside_a_tabs_column_off_pointer_and_while_initializing() {
+        {
+            let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
             let windows = command_windows(&mut world, 3);
             append_stack_items(&mut world, strip, &windows);
             configure_tabs_column(&mut world, strip, 0, 3);
+            pin_column_mode(&mut world, strip, 0, Some(ColumnMode::Stack));
             world.entity_mut(windows[0]).insert(FocusedMarker);
             command_manager(&mut world, None);
             world
@@ -5017,8 +4902,7 @@ mod tests {
             assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
         }
 
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
         world.entity_mut(windows[0]).insert(FocusedMarker);
@@ -5048,8 +4932,7 @@ mod tests {
 
     #[test]
     fn tabs_step_noops_in_mission_control_and_for_focus_on_a_non_active_strip() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
         configure_tabs_column(&mut world, strip, 0, 3);
@@ -5093,8 +4976,7 @@ mod tests {
 
     #[test]
     fn tabs_step_pointer_outside_every_column_is_a_noop() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
         configure_tabs_column(&mut world, strip, 0, 3);
@@ -5117,8 +4999,7 @@ mod tests {
 
     #[test]
     fn tabs_step_pointer_outside_active_display_is_a_noop() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
         append_stack_items(&mut world, strip, &windows);
         configure_tabs_column(&mut world, strip, 0, 3);
@@ -5136,39 +5017,6 @@ mod tests {
             .unwrap();
 
         assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
-    }
-
-    #[test]
-    fn off_has_no_snapshot_and_does_not_read_or_change_window_state() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Off, Some(DockPosition::Hidden));
-        let window = spawn_window(
-            &mut world,
-            WindowPadding::new(3, 4),
-            known(size(100, 100), size(500, 500)),
-            true,
-        );
-        append_single(&mut world, strip, window);
-        let before_columns = world
-            .get::<LayoutStrip>(strip)
-            .expect("strip")
-            .columns()
-            .cloned()
-            .collect::<Vec<_>>();
-        let before_revision = world
-            .get::<LayoutStrip>(strip)
-            .expect("strip")
-            .structure_revision();
-
-        run_diagnostic(&mut world);
-
-        let diagnostics = world.resource::<TabsRuntimeDiagnostics>();
-        assert!(diagnostics.snapshot.is_none());
-        assert_eq!(diagnostics.item_states.len(), 0);
-        let strip = world.get::<LayoutStrip>(strip).expect("strip");
-        assert_eq!(strip.columns().cloned().collect::<Vec<_>>(), before_columns);
-        assert_eq!(strip.structure_revision(), before_revision);
-        assert!(world.get::<Floating>(window).is_none());
     }
 
     fn too_large_horizontal() -> NativeWindowSizeRange {
@@ -5197,8 +5045,7 @@ mod tests {
 
     #[test]
     fn enabled_demotes_confirmed_too_large_without_geometry_focus_or_repeat_effects() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         world.insert_resource(FocusCoordinator::default());
         let desired = DesiredWindowFrame(IRect::new(10, 20, 410, 320));
         let presented = PresentedWindowFrame(IRect::new(11, 21, 411, 321));
@@ -5298,47 +5145,41 @@ mod tests {
     }
 
     #[test]
-    fn off_and_diagnostic_never_demote_confirmed_too_large_items() {
-        for mode in [TabsRuntimeMode::Off, TabsRuntimeMode::Diagnostic] {
-            let (mut world, _display, strip) = spawn_fixture(mode, Some(DockPosition::Hidden));
-            let window = spawn_window(
-                &mut world,
-                WindowPadding::NONE,
-                too_large_horizontal(),
-                true,
-            );
-            append_single(&mut world, strip, window);
-            let revision = world
+    fn an_invisible_space_publishes_diagnostics_without_demoting_items() {
+        let (mut world, _display, strip) = spawn_observation_fixture();
+        let window = spawn_window(
+            &mut world,
+            WindowPadding::NONE,
+            too_large_horizontal(),
+            true,
+        );
+        append_single(&mut world, strip, window);
+        let revision = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .structure_revision();
+
+        run_diagnostic(&mut world);
+
+        assert!(world.get::<LayoutStrip>(strip).unwrap().contains(window));
+        assert_eq!(
+            world
                 .get::<LayoutStrip>(strip)
                 .unwrap()
-                .structure_revision();
-
-            run_diagnostic(&mut world);
-
-            assert!(world.get::<LayoutStrip>(strip).unwrap().contains(window));
-            assert_eq!(
-                world
-                    .get::<LayoutStrip>(strip)
-                    .unwrap()
-                    .structure_revision(),
-                revision
-            );
-            assert!(world.get::<Floating>(window).is_none());
-            assert!(world.get::<Tiling>(window).is_none());
-            assert_eq!(
-                world
-                    .resource::<TabsRuntimeDiagnostics>()
-                    .snapshot
-                    .is_some(),
-                mode == TabsRuntimeMode::Diagnostic
-            );
-        }
+                .structure_revision(),
+            revision
+        );
+        assert!(world.get::<Floating>(window).is_none());
+        assert!(world.get::<Tiling>(window).is_none());
+        assert!(
+            world.resource::<ColumnTabsDiagnostics>().snapshot.is_some(),
+            "an invisible Space is diagnosed, never acted on"
+        );
     }
 
     #[test]
     fn tiled_unknown_stays_tiled_and_does_not_demote() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -5362,8 +5203,7 @@ mod tests {
 
     #[test]
     fn enabled_demotes_constraint_conflict_without_inventing_too_large_axes() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -5388,8 +5228,7 @@ mod tests {
 
     #[test]
     fn one_demoted_sibling_preserves_remaining_item_order_and_height_identity() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let too_large = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -5428,8 +5267,7 @@ mod tests {
 
     #[test]
     fn one_too_large_native_tab_demotes_every_member_of_the_item() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let first = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -5461,8 +5299,7 @@ mod tests {
 
     #[test]
     fn fit_recovery_updates_marker_but_remains_sticky_floating() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -5519,11 +5356,10 @@ mod tests {
     }
 
     #[test]
-    fn enabled_effects_require_active_visible_strip_and_quiet_runtime() {
+    fn enabled_effects_require_active_visible_strip_and_quiet_state() {
         let modes = ["invisible strip", "mission control", "initializing"];
         for scenario in modes {
-            let (mut world, _display, strip) =
-                spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
             let window = spawn_window(
                 &mut world,
                 WindowPadding::NONE,
@@ -5559,8 +5395,7 @@ mod tests {
 
     #[test]
     fn mismatched_active_strip_parent_does_not_demote() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let other_display = world.spawn(display()).id();
         world.entity_mut(strip).insert(ChildOf(other_display));
         let window = spawn_window(
@@ -5577,14 +5412,13 @@ mod tests {
         assert!(world.get::<Floating>(window).is_none());
         assert!(matches!(
             snapshot(&world).status,
-            TabsRuntimeStatus::ActiveWorkspaceParentMismatch { .. }
+            ColumnTabsStatus::ActiveWorkspaceParentMismatch { .. }
         ));
     }
 
     #[test]
     fn diagnostic_builds_ready_viewport_and_per_item_snapshot() {
-        let (mut world, display_entity, strip) =
-            spawn_fixture(TabsRuntimeMode::Diagnostic, Some(DockPosition::Hidden));
+        let (mut world, display_entity, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let window = spawn_window(
             &mut world,
             WindowPadding::new(7, 9),
@@ -5596,13 +5430,12 @@ mod tests {
         run_diagnostic(&mut world);
 
         let snapshot = snapshot(&world);
-        assert_eq!(snapshot.mode, TabsRuntimeMode::Diagnostic);
-        assert_eq!(snapshot.status, TabsRuntimeStatus::Ready);
+        assert_eq!(snapshot.status, ColumnTabsStatus::Ready);
         assert_eq!(snapshot.display, Some(display_entity));
         assert_eq!(snapshot.strip, Some(strip));
         assert_eq!(
             snapshot.viewport,
-            Some(TabsRuntimeViewport {
+            Some(ColumnTabsViewport {
                 width: i64::from(DISPLAY_WIDTH),
                 height: i64::from(VIEWPORT_HEIGHT),
             })
@@ -5636,8 +5469,7 @@ mod tests {
 
     #[test]
     fn padded_native_minima_above_viewport_are_too_large_on_both_axes() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Diagnostic, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -5674,8 +5506,7 @@ mod tests {
 
     #[test]
     fn multi_member_overflow_survives_unknown_sibling_and_keeps_each_padding() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Diagnostic, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let too_large = spawn_window(
             &mut world,
             WindowPadding::new(5, 0),
@@ -5712,8 +5543,7 @@ mod tests {
 
     #[test]
     fn finite_min_unbounded_max_keeps_its_floor_for_eligibility() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Diagnostic, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let window = spawn_window(
             &mut world,
             WindowPadding::new(5, 0),
@@ -5741,8 +5571,7 @@ mod tests {
 
     #[test]
     fn sticky_state_tiles_keeps_too_large_and_does_not_auto_retile_after_recovery() {
-        let (mut world, _display, strip) =
-            spawn_fixture(TabsRuntimeMode::Diagnostic, Some(DockPosition::Hidden));
+        let (mut world, _display, strip) = spawn_observation_fixture();
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -5818,7 +5647,7 @@ mod tests {
         );
         assert!(
             world
-                .resource::<TabsRuntimeDiagnostics>()
+                .resource::<ColumnTabsDiagnostics>()
                 .item_state(strip, item)
                 .is_some_and(|state| matches!(state, TilingState::FloatingFitRecovered(_)))
         );
@@ -5828,13 +5657,12 @@ mod tests {
     fn missing_and_mismatched_active_entities_publish_status_without_panicking() {
         let mut world = World::new();
         world.insert_resource(Config::default());
-        world.insert_resource(TabsRuntimeMode::Diagnostic);
-        world.insert_resource(TabsRuntimeDiagnostics::default());
+        world.insert_resource(ColumnTabsDiagnostics::default());
 
         run_diagnostic(&mut world);
         assert_eq!(
             snapshot(&world).status,
-            TabsRuntimeStatus::ActiveDisplayMissing
+            ColumnTabsStatus::ActiveDisplayMissing
         );
 
         let display_entity = world
@@ -5843,7 +5671,7 @@ mod tests {
         run_diagnostic(&mut world);
         assert_eq!(
             snapshot(&world).status,
-            TabsRuntimeStatus::ActiveWorkspaceMissing
+            ColumnTabsStatus::ActiveWorkspaceMissing
         );
 
         let other_display = world.spawn(display()).id();
@@ -5857,7 +5685,7 @@ mod tests {
         run_diagnostic(&mut world);
         assert_eq!(
             snapshot(&world).status,
-            TabsRuntimeStatus::ActiveWorkspaceParentMismatch {
+            ColumnTabsStatus::ActiveWorkspaceParentMismatch {
                 display: display_entity,
                 strip,
                 strip_parent: other_display,
@@ -5872,21 +5700,20 @@ mod tests {
         run_diagnostic(&mut world);
         assert_eq!(
             snapshot(&world).status,
-            TabsRuntimeStatus::ActiveWorkspaceNotUnique { count: 2 }
+            ColumnTabsStatus::ActiveWorkspaceNotUnique { count: 2 }
         );
 
         world.entity_mut(other_display).insert(ActiveDisplayMarker);
         run_diagnostic(&mut world);
         assert_eq!(
             snapshot(&world).status,
-            TabsRuntimeStatus::ActiveDisplayNotUnique { count: 2 }
+            ColumnTabsStatus::ActiveDisplayNotUnique { count: 2 }
         );
     }
 
     #[test]
     fn unrepresentable_viewport_has_no_columns_and_recovers_on_next_pass() {
-        let (mut world, display_entity, strip) =
-            spawn_fixture(TabsRuntimeMode::Diagnostic, Some(DockPosition::Bottom(-1)));
+        let (mut world, display_entity, strip) = spawn_fixture(Some(DockPosition::Bottom(-1)));
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -5903,10 +5730,9 @@ mod tests {
 
         run_diagnostic(&mut world);
         let failed = snapshot(&world);
-        assert_eq!(failed.mode, TabsRuntimeMode::Diagnostic);
         assert_eq!(
             failed.status,
-            TabsRuntimeStatus::ViewportUnrepresentable {
+            ColumnTabsStatus::ViewportUnrepresentable {
                 display: display_entity
             }
         );
@@ -5929,15 +5755,14 @@ mod tests {
             .insert(DockPosition::Hidden);
         run_diagnostic(&mut world);
         let recovered = snapshot(&world);
-        assert_eq!(recovered.status, TabsRuntimeStatus::Ready);
+        assert_eq!(recovered.status, ColumnTabsStatus::Ready);
         assert!(recovered.viewport.is_some());
         assert_eq!(recovered.columns.len(), 1);
     }
 
     #[test]
     fn diagnostic_writes_only_its_resource_and_preserves_all_layout_and_native_state() {
-        let (mut world, display_entity, strip) =
-            spawn_fixture(TabsRuntimeMode::Diagnostic, Some(DockPosition::Hidden));
+        let (mut world, display_entity, strip) = spawn_fixture(Some(DockPosition::Hidden));
         world.insert_resource(FocusCoordinator::default());
 
         let desired = DesiredWindowFrame(IRect::new(10, 20, 410, 320));
@@ -6011,10 +5836,10 @@ mod tests {
     }
 
     #[test]
-    fn off_and_diagnostic_preserve_width_intent_restore_and_effective_width() {
-        for mode in [TabsRuntimeMode::Off, TabsRuntimeMode::Diagnostic] {
+    fn the_diagnostic_pass_preserves_width_intent_restore_and_effective_width() {
+        {
             let (mut world, _display, strip) =
-                spawn_fixture_with_width(mode, Some(DockPosition::Hidden), 900);
+                spawn_fixture_with_width(Some(DockPosition::Hidden), 900);
             let window = spawn_window(
                 &mut world,
                 WindowPadding::NONE,
@@ -6064,7 +5889,7 @@ mod tests {
     #[test]
     fn enabled_reports_constrained_width_without_rewriting_authored_intent_or_restore() {
         let (mut world, _display, strip) =
-            spawn_fixture_with_width(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
+            spawn_fixture_with_width(Some(DockPosition::Hidden), 900);
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -6150,7 +5975,7 @@ mod tests {
     #[test]
     fn enabled_reports_lower_bound_without_rewriting_authored_intent() {
         let (mut world, _display, strip) =
-            spawn_fixture_with_width(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
+            spawn_fixture_with_width(Some(DockPosition::Hidden), 900);
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -6190,7 +6015,7 @@ mod tests {
     #[test]
     fn enabled_does_not_rewrite_authored_stack_width_intent() {
         let (mut world, _display, strip) =
-            spawn_fixture_with_width(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
+            spawn_fixture_with_width(Some(DockPosition::Hidden), 900);
         let first = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -6244,7 +6069,7 @@ mod tests {
     #[test]
     fn enabled_uses_max_of_bounded_item_maxima_and_caps_unbounded_at_viewport() {
         let (mut world, _display, strip) =
-            spawn_fixture_with_width(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
+            spawn_fixture_with_width(Some(DockPosition::Hidden), 900);
         let narrow = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -6290,7 +6115,7 @@ mod tests {
     #[test]
     fn enabled_exposes_content_aware_full_width_separately_from_actual() {
         let (mut world, _display, strip) =
-            spawn_fixture_with_width(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
+            spawn_fixture_with_width(Some(DockPosition::Hidden), 900);
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -6331,7 +6156,7 @@ mod tests {
     #[test]
     fn unknown_evidence_preserves_authored_intent_until_usable_evidence_returns() {
         let (mut world, _display, strip) =
-            spawn_fixture_with_width(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
+            spawn_fixture_with_width(Some(DockPosition::Hidden), 900);
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -6380,7 +6205,7 @@ mod tests {
     #[test]
     fn conflict_pauses_derived_width_without_rewriting_authored_intent() {
         let (mut world, _display, strip) =
-            spawn_fixture_with_width(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
+            spawn_fixture_with_width(Some(DockPosition::Hidden), 900);
         let survivor = spawn_window(
             &mut world,
             WindowPadding::NONE,
@@ -6450,7 +6275,7 @@ mod tests {
         ];
         for scenario in scenarios {
             let (mut world, display, strip) =
-                spawn_fixture_with_width(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
+                spawn_fixture_with_width(Some(DockPosition::Hidden), 900);
             let window = spawn_window(
                 &mut world,
                 WindowPadding::NONE,
@@ -6496,7 +6321,7 @@ mod tests {
     #[test]
     fn repeated_enabled_width_resolution_is_idempotent_without_revision_or_component_churn() {
         let (mut world, _display, strip) =
-            spawn_fixture_with_width(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden), 900);
+            spawn_fixture_with_width(Some(DockPosition::Hidden), 900);
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,

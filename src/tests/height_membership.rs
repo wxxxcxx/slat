@@ -255,7 +255,7 @@ fn set_column_offset(harness: &mut TestHarness, strip: Entity, offset: i32) {
 fn overflowing_column() -> (TestHarness, Entity, Vec<Entity>) {
     let config: Config = (
         crate::config::MainOptions {
-            tabs_runtime: Some(crate::config::TabsRuntimeModeOption::Off),
+            column_default_mode: Some(crate::column_tabs::ColumnDefaultMode::Stack),
             ..Default::default()
         },
         vec![],

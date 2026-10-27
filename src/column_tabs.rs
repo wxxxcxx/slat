@@ -10,6 +10,8 @@
     reason = "the pure Tabs geometry slice is tested before runtime integration"
 )]
 
+use serde::{Deserialize, Serialize};
+
 use std::collections::HashSet;
 
 use crate::axis_fit::project_axis;
@@ -44,6 +46,103 @@ pub(crate) fn presentation_mode_for_stack_content(
         ColumnPresentationMode::Stack
     } else {
         ColumnPresentationMode::TabsFill
+    }
+}
+
+/// The two real presentation modes one column can be in.
+///
+/// This is the *decision* a column states; [`ColumnPresentationMode`] is the
+/// geometry that decision produces. `Auto` is deliberately absent: it is not a
+/// mode a column can be in, only the absence of an override.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ColumnMode {
+    /// Items keep their requested heights and are laid out vertically.
+    Stack,
+    /// Every item fills the visible viewport.
+    Tabs,
+}
+
+impl ColumnMode {
+    /// The stable spelling used by configuration, inspection, and messages.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stack => "stack",
+            Self::Tabs => "tabs",
+        }
+    }
+
+    /// The mode this is the opposite of.
+    #[must_use]
+    pub const fn toggled(self) -> Self {
+        match self {
+            Self::Stack => Self::Tabs,
+            Self::Tabs => Self::Stack,
+        }
+    }
+}
+
+/// What a column does when it states no [`ColumnMode`] override of its own.
+///
+/// Configuration only: `Auto` is not a mode, it is the instruction to derive the
+/// mode from the column's content, so it never reaches the geometry layer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ColumnDefaultMode {
+    /// Follow the content: Stack while it fits, Tabs once it overflows.
+    #[default]
+    Auto,
+    /// Start every column in Stack, even when its content overflows.
+    Stack,
+    /// Start every column in Tabs, even when its content fits.
+    Tabs,
+}
+
+impl ColumnDefaultMode {
+    /// The stable spelling used by configuration and messages.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Stack => "stack",
+            Self::Tabs => "tabs",
+        }
+    }
+
+    /// The fixed mode this default states, or `None` when it derives one.
+    #[must_use]
+    pub const fn fixed_mode(self) -> Option<ColumnMode> {
+        match self {
+            Self::Auto => None,
+            Self::Stack => Some(ColumnMode::Stack),
+            Self::Tabs => Some(ColumnMode::Tabs),
+        }
+    }
+}
+
+/// The one owner of "which mode does this column present in?".
+///
+/// An explicit override wins outright, so a column that was told Stack stays
+/// Stack however tall its content is, and a column told Tabs stays Tabs however
+/// small its content is. Without an override the configured default decides, and
+/// `Auto` falls back to the single content boundary rule.
+#[must_use]
+pub fn resolve_column_mode(
+    mode_override: Option<ColumnMode>,
+    default: ColumnDefaultMode,
+    stack_content_height: i64,
+    viewport_height: i64,
+) -> ColumnMode {
+    if let Some(mode) = mode_override {
+        return mode;
+    }
+    if let Some(mode) = default.fixed_mode() {
+        return mode;
+    }
+    match presentation_mode_for_stack_content(stack_content_height, viewport_height) {
+        ColumnPresentationMode::Stack => ColumnMode::Stack,
+        ColumnPresentationMode::TabsFill => ColumnMode::Tabs,
     }
 }
 

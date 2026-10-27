@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::column_tabs::ColumnMode;
 use crate::errors::{Error, Result};
 
 use super::height::HeightPolicy;
@@ -61,6 +62,13 @@ pub struct ColumnState {
     pub width: WidthIntent,
     pub intent_revision: u64,
     pub restore_width: Option<WidthIntent>,
+    /// The mode this column was explicitly pinned to, if any.
+    ///
+    /// `None` defers to the configured default mode, which may itself derive the
+    /// mode from the column's content. The override travels with the column: a
+    /// reorder, a move, or a Space handover moves the whole column, and only a
+    /// destroyed and rebuilt column starts again without one.
+    pub mode_override: Option<ColumnMode>,
     pub(crate) configured_width: Option<WidthIntent>,
     pub(crate) config_source: Option<bevy::ecs::entity::Entity>,
     pub(crate) width_initialized: bool,
@@ -86,6 +94,7 @@ impl Default for ColumnState {
             width: WidthIntent::InheritConfig,
             intent_revision: 0,
             restore_width: None,
+            mode_override: None,
             configured_width: None,
             config_source: None,
             width_initialized: false,
@@ -111,6 +120,9 @@ impl ColumnState {
             width: self.width,
             intent_revision: self.intent_revision,
             restore_width: None,
+            // A split's new column is a default column: only the width intent
+            // and its configuration travel, never an explicit mode.
+            mode_override: None,
             configured_width: self.configured_width,
             config_source: None,
             width_initialized: true,
