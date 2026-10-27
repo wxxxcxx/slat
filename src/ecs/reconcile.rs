@@ -16,7 +16,7 @@ use tracing::{debug, warn};
 
 use crate::config::Config;
 use crate::ecs::focus::{FocusCoordinator, FocusSignal, FocusSnapshot};
-use crate::ecs::layout::{LayoutStrip, WindowItem};
+use crate::ecs::layout::{IntentTicket, LayoutStrip};
 use crate::ecs::window_frame::{
     WindowFrameCorrection, WindowFrameProjectionHold, WindowFrameProjectionRevision,
     checked_window_frame,
@@ -87,29 +87,28 @@ fn is_transient_ax_failure(error: &Error) -> Option<i32> {
         .filter(|code| *code == kAXErrorCannotComplete || *code == kAXErrorAPIDisabled)
 }
 
-/// The domain edit a frame round is bound to (see `FrameConvergence::intent`).
+/// The realization budget and outcome of one window's frame round.
 ///
-/// The last field is the *resolved* column slot width this round projects. It is
-/// not the authored intent revision: a viewport change re-resolves the same
-/// intent to a different slot, and the alignment gate must judge that like an
-/// edit. `-1` means the width cannot be projected at all.
-type FrameIntent = (super::layout::ColumnId, u64, u64, u64, u64, i32);
-
-#[derive(Clone, Copy, Debug)]
+/// The round's identity is [`IntentTicket`], which comes from `LayoutStrip` and
+/// names every fact the alignment gate may read: the column, the structure
+/// revision, the column's width and height revisions, this window's own stack
+/// item and its revision, and the width slot the edit resolves to. The last one
+/// is the *resolved* slot, not the authored revision: a viewport change
+/// re-resolves the same intent to a different slot, and the alignment gate must
+/// judge that like an edit.
+#[derive(Clone, Debug)]
 struct FrameConvergence {
     target: IRect,
     attempts: u8,
     incarnation: Option<WindowIncarnation>,
-    /// The domain edit this round is bound to: the column, the width intent
-    /// revision, the structure revision, the column's height revision, and this
-    /// window's own stack-item revision. The item revision is what lets a height
+    /// The edit this round is bound to. Its item revision is what lets a height
     /// alignment answer only for the item whose edit failed (ADR 0011).
-    intent: Option<FrameIntent>,
-    /// The intent tuple this entity's frame last provably reached. A round whose
-    /// bound width intent revision is already this one is a correction or a
-    /// drift, not an accepted edit that failed, and it may not rewrite the
-    /// authored width (ADR 0011).
-    realized_intent: Option<FrameIntent>,
+    intent: Option<IntentTicket>,
+    /// The ticket this entity's frame last provably reached. A round whose bound
+    /// resolved width slot is already this one is a correction or a drift, not an
+    /// accepted edit that failed, and it may not rewrite the authored width
+    /// (ADR 0011).
+    realized_intent: Option<IntentTicket>,
     active: bool,
     blocked: bool,
     confirmed: bool,
@@ -155,7 +154,7 @@ pub(crate) struct WindowStateSync {
     /// The intent each entity's round was bound to before its current one. Kept
     /// outside the round so dropping and rebuilding a round (startup defaults, a
     /// Space reassignment) cannot erase which edits are still new (ADR 0011).
-    last_bound_intent: HashMap<Entity, FrameIntent>,
+    last_bound_intent: HashMap<Entity, IntentTicket>,
     elapsed: Duration,
     since_heartbeat: Duration,
     frame_convergence: HashMap<Entity, FrameConvergence>,
@@ -343,13 +342,13 @@ impl WindowStateSync {
         // replenish its budget. A fresh observation still confirms exhaustion.
         if let Some(round) = self.frame_convergence.get_mut(&entity) {
             if round.target != target {
-                let intent = round.intent;
-                let realized = round.realized_intent;
+                let intent = round.intent.clone();
+                let realized = round.realized_intent.clone();
                 *round = FrameConvergence::new(target, round.incarnation);
                 round.intent = intent;
                 round.realized_intent = realized;
             }
-            round.realized_intent = round.intent;
+            round.realized_intent = round.intent.clone();
             round.confirmed = true;
             round.blocked = false;
             round.active = false;
@@ -364,25 +363,25 @@ impl WindowStateSync {
         entity: Entity,
         incarnation: WindowIncarnation,
         target: IRect,
-        intent: FrameIntent,
+        intent: IntentTicket,
     ) {
         let round = self
             .frame_convergence
             .entry(entity)
             .or_insert_with(|| FrameConvergence::new(target, Some(incarnation)));
-        let previous = round.intent;
-        if round.intent != Some(intent)
+        let previous = round.intent.clone();
+        if round.intent.as_ref() != Some(&intent)
             || round.target != target
             || round.incarnation != Some(incarnation)
         {
             *round = FrameConvergence::new(target, Some(incarnation));
-            round.intent = Some(intent);
+            round.intent = Some(intent.clone());
         }
         // Recorded only when the bind carries a *different* edit, so the newest
         // edit stays visible for as long as it takes to judge it. The baseline is
         // the first intent this entity was ever bound to, so a window whose first
         // round is still running aligns nothing.
-        if previous != Some(intent) {
+        if previous.as_ref() != Some(&intent) {
             self.last_bound_intent
                 .insert(entity, previous.unwrap_or(intent));
         }
@@ -412,7 +411,7 @@ impl WindowStateSync {
             .entry(entity)
             .or_insert_with(|| FrameConvergence::new(target, Some(incarnation)));
         if round.target != target || round.incarnation != Some(incarnation) {
-            let realized = round.realized_intent;
+            let realized = round.realized_intent.clone();
             *round = FrameConvergence::new(target, Some(incarnation));
             round.realized_intent = realized;
         }
@@ -450,19 +449,20 @@ impl WindowStateSync {
     /// Whether the resolved width this round is bound to changed since the
     /// previous bind: the gate for letting the authored width follow the display.
     ///
-    /// It compares the *resolved slot*, not the authored intent revision, so a
-    /// viewport change re-resolving the same intent to a slot the window cannot
-    /// reach is judged like an edit. External displacement never changes the
-    /// resolved slot, so it still may not rewrite the authored width.
+    /// It asks [`IntentTicket::resolves_a_newer_width_than`], which compares the
+    /// *resolved slot* rather than the authored intent revision, so a viewport
+    /// change re-resolving the same intent to a slot the window cannot reach is
+    /// judged like an edit. External displacement never changes the resolved slot,
+    /// so it still may not rewrite the authored width.
     pub(crate) fn unrealized_edit(&self, entity: Entity) -> bool {
-        self.field_changed(entity, |previous, current| previous.5 != current.5)
+        self.field_changed(entity, IntentTicket::resolves_a_newer_width_than)
     }
 
     /// The same gate for the stack item's height: only the item whose weight was
     /// edited follows the display, never a neighbour that merely shares the
     /// column's height revision.
     pub(crate) fn unrealized_height_edit(&self, entity: Entity) -> bool {
-        self.field_changed(entity, |previous, current| previous.4 != current.4)
+        self.field_changed(entity, IntentTicket::edits_a_newer_item_height_than)
     }
 
     /// Whether the round's bound edit is newer than the edit the previous bind
@@ -476,18 +476,18 @@ impl WindowStateSync {
     fn field_changed(
         &self,
         entity: Entity,
-        differs: impl Fn(FrameIntent, FrameIntent) -> bool,
+        differs: impl Fn(&IntentTicket, &IntentTicket) -> bool,
     ) -> bool {
         let Some(round) = self.frame_convergence.get(&entity) else {
             return false;
         };
-        let Some(current) = round.intent else {
+        let Some(current) = round.intent.as_ref() else {
             return false;
         };
         let Some(previous) = self.last_bound_intent.get(&entity) else {
             return false;
         };
-        previous.0 == current.0 && differs(*previous, current)
+        differs(previous, current)
     }
 
     /// Whether the judgement of a round is suspended: the grace period measures
@@ -1637,33 +1637,9 @@ impl ReconcileState<'_, '_> {
             if !floating
                 && !projection_blocked
                 && !reprojection_pending
-                && let Some(strip) = owning_strip
-                && let Some(state) = strip
-                    .index_of(entity)
-                    .ok()
-                    .and_then(|index| strip.column_state(index))
+                && let Some(ticket) = owning_strip.and_then(|strip| strip.intent_ticket(entity))
             {
-                let item_revision = strip
-                    .height_state(entity)
-                    .map_or(0, WindowItem::height_intent_revision);
-                let resolved_width = strip
-                    .index_of(entity)
-                    .ok()
-                    .and_then(|index| strip.effective_column_width(index).ok())
-                    .map_or(-1, |width| width.slot);
-                sync.bind_frame_intent(
-                    entity,
-                    window.incarnation(),
-                    desired.0,
-                    (
-                        state.id,
-                        state.intent_revision,
-                        strip.structure_revision(),
-                        state.height_revision,
-                        item_revision,
-                        resolved_width,
-                    ),
-                );
+                sync.bind_frame_intent(entity, window.incarnation(), desired.0, ticket);
             }
             let refusal = self.refusals.get(entity).ok().copied();
             if !floating && can_adopt_frame {
@@ -2748,16 +2724,28 @@ mod tests {
         let entity = Entity::from_bits(1);
         let target = IRect::new(0, 0, 800, 200);
         let mut sync = WindowStateSync::default();
-        let first = (super::super::layout::ColumnId(1), 0, 0, 0, 0, 0);
-        sync.bind_frame_intent(entity, 7, target, first);
+        let column = crate::ecs::layout::ColumnId(1);
+        let item = crate::ecs::layout::StackItemId(1);
+        let first = IntentTicket::test_identity(column, 0, 0, 0, item, 0, Some(0));
+        sync.bind_frame_intent(entity, 7, target, first.clone());
         for _ in 0..3 {
             assert!(sync.begin_frame_attempt(entity, 7, target, Duration::ZERO, true, false));
             sync.finish_frame_attempt(entity, target, false);
         }
         assert!(!sync.begin_frame_attempt(entity, 7, target, Duration::ZERO, true, false));
-        sync.bind_frame_intent(entity, 7, target, first);
+        sync.bind_frame_intent(entity, 7, target, first.clone());
         assert!(!sync.begin_frame_attempt(entity, 7, target, Duration::ZERO, true, false));
-        sync.bind_frame_intent(entity, 7, target, (first.0, 0, 0, 1, 0, 0));
+        // Same column, same effective frame, but the column's height revision
+        // moved: a different edit, so the round is rebound and the new edit gets
+        // its own budget.
+        let newer = IntentTicket::test_identity(column, 0, 0, 1, item, 0, Some(0));
+        assert!(newer.newer_than(&first));
+        assert!(
+            !newer.edits_a_newer_item_height_than(&first),
+            "no item's own revision moved"
+        );
+        assert!(!newer.resolves_a_newer_width_than(&first));
+        sync.bind_frame_intent(entity, 7, target, newer);
         assert!(sync.begin_frame_attempt(entity, 7, target, Duration::ZERO, true, false));
         assert_eq!(sync.frame_progress(entity).unwrap().attempts, 1);
     }

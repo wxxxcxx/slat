@@ -714,6 +714,7 @@ the shared visible-Space predicate also gates follow completion.
 - **`ObservedWindowFrame`:** The latest geometry successfully read back from macOS.
 - **`ColumnState` / `WidthIntent`:** A column's whole persisted intent — stable identity, original width, height policy, scroll offset, width constraints — owned by that `Column` and read through `LayoutStrip::column_state`, with separate intent, structure, and height revisions.
 - **`WindowItem`:** One logical window item, and the single owner of its membership (`StackItemId`, backing windows), authored height weight, height intent revision, and native height constraint. Structural edits move this value instead of re-associating a parallel record.
+- **`IntentTicket`:** The named edit identity one frame write is bound to: the column, the strip's structure revision, the column's width and height revisions, the logical stack item and its own revision, and the slot each dimension resolves to. `LayoutStrip::intent_ticket` (and `projected_intent_ticket` when the caller needs the height slot) is its only producer, so two same-shaped revisions are never compared by position (ADR 0030).
 - **`DeclaredSpace`:** The Space a tracked window is declared to belong to, the membership last observed (retained across a round whose read was unavailable, so the Bar does not flicker), and a bounded repair history.
 - **`SpaceMoveAttempt`:** The last membership attempt and how it ended. Diagnostic only.
 - **`FocusedMarker`:** Identifies the currently focused window.

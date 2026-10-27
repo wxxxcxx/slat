@@ -215,15 +215,15 @@ its representative window. Not to be confused with the Bar (the menu-bar pill),
 which is a different overlay.
 _Avoid_: tab strip, deck bar
 
-**Tabs Command Site**:
+**Tabs Command Context**:
 The one answer a Column Tabs command needs before it acts: which Space, strip, and
 column the command is about, and whether it may act right now. Exactly one owner
-(`TabsCommandSite`, resolving to `ResolvedTabsSite`) computes it for
+(`TabsCommandContext`, resolving to `ResolvedTabsContext`) computes it for
 `TabsStep`, `TabsSelect`, `TabsScroll`, and the diagnostic pass; a command chooses
 only what to do with the answer (silent no-op, discard the scroll accumulator, or
 publish a diagnostic status). The commands differ only in how they locate the
-site: the focused window, the pointer, or the Space and column a Bar click named
-([ADR 0029](adr/0029-tabs-command-site.md)).
+context: the focused window, the pointer, or the Space and column a Bar click named
+([ADR 0029](adr/0029-tabs-command-context.md)).
 _Avoid_: command gate, pre-check, tabs precondition list
 
 **Native Tabs**:
@@ -235,6 +235,19 @@ only updates that item's current representative and its facts (icon, title,
 native caps); item identity, item count and order, column width intent, and Column
 Tabs selection do not change. Dormant tabs contribute no width/height constraint.
 _Avoid_: tabs (unqualified), boat tabs, native tabs column
+
+**Intent Ticket** (`IntentTicket`):
+The named set of facts that says *which author edit* one frame write is bound to:
+the column, the strip's structure revision, the column's width and height
+revisions, the logical stack item and its own height revision, and the slot each
+dimension resolves to. `LayoutStrip` is its only producer, so two same-shaped
+revisions can never be transposed by position. It answers the alignment question
+of [ADR 0011](adr/0011-realization-outcomes-and-alignment.md) through
+`resolves_a_newer_width_than` (the resolved width slot) and
+`edits_a_newer_item_height_than` (the item's own revision); a column height edit
+moves the column's revision for every member and never counts as an item's own
+edit ([ADR 0030](adr/0030-intent-ticket.md)).
+_Avoid_: frame intent tuple, intent key
 
 **Realization Failure**:
 A native write/readback outcome that ended without confirmed realization under

@@ -528,7 +528,7 @@ struct ResolvedTabsColumn {
 /// display's one visible strip, while a Bar click names its Space and column
 /// outright. Everything after location is the same resolution.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TabsSiteTarget {
+enum TabsTargetLocation {
     /// The active display's single visible active strip.
     ActiveWindow(TabsCommandTarget),
     /// The Space a Column Tabs Bar click named.
@@ -561,9 +561,9 @@ pub(crate) enum TabsColumnRefusal {
     ColumnIdentityMismatch { named: u64, resolved: u64 },
 }
 
-/// Why the site topology itself could not be established.
+/// Why the context topology itself could not be established.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TabsSiteTopologyBlocker {
+enum TabsTopologyBlocker {
     ActiveDisplayMissing,
     ActiveDisplayNotUnique {
         count: usize,
@@ -589,18 +589,18 @@ enum TabsSiteTopologyBlocker {
     },
 }
 
-/// Why a Tabs command found no site it may act on.
+/// Why a Tabs command found no context it may act on.
 ///
 /// This is the whole answer to "may this command act?"; a command decides only what
 /// to *do* about the answer, never what the conditions are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TabsSiteBlocker {
+enum TabsCommandBlocker {
     /// Only `Enabled` acts; `Off` and `Diagnostic` observe.
     Mode(TabsRuntimeMode),
     MissionControl,
     Initializing,
     ConfigMissing,
-    Topology(TabsSiteTopologyBlocker),
+    Topology(TabsTopologyBlocker),
     /// The located strip is not the visible Space on its display.
     InvisibleSpace {
         strip: Entity,
@@ -616,13 +616,13 @@ enum TabsSiteBlocker {
     Column(TabsColumnRefusal),
 }
 
-impl TabsSiteBlocker {
+impl TabsCommandBlocker {
     /// Whether refusing discards the whole scroll accumulator.
     ///
     /// Only `TabsScroll` keeps per-column state, and its historical cleanup is
     /// deliberately not uniform: admission failures (runtime mode, Mission Control,
     /// initializing, a missing config, an invisible Space, or a strip on another
-    /// display) discard the accumulator, while a site that never named a column
+    /// display) discard the accumulator, while a context that never named a column
     /// leaves it untouched.
     fn discards_scroll_accumulator(self) -> bool {
         matches!(
@@ -631,13 +631,13 @@ impl TabsSiteBlocker {
                 | Self::MissionControl
                 | Self::Initializing
                 | Self::ConfigMissing
-                | Self::Topology(TabsSiteTopologyBlocker::ActiveWorkspaceParentMismatch { .. })
+                | Self::Topology(TabsTopologyBlocker::ActiveWorkspaceParentMismatch { .. })
                 | Self::InvisibleSpace { .. }
         )
     }
 }
 
-/// One display the resolver may pick, with the marker the active-site path needs.
+/// One display the resolver may pick, with the marker the active-context path needs.
 struct TabsDisplayCandidate<'a> {
     entity: Entity,
     display: &'a Display,
@@ -659,7 +659,7 @@ struct TabsStripCandidate {
 ///
 /// Gathering these is mechanical; every decision about them lives in the `impl`
 /// below, so a new condition is added in one place instead of four.
-struct TabsSiteSnapshot<'a> {
+struct TabsCommandSnapshot<'a> {
     mode: TabsRuntimeMode,
     mission_control: bool,
     initializing: bool,
@@ -668,30 +668,33 @@ struct TabsSiteSnapshot<'a> {
     strips: Vec<TabsStripCandidate>,
 }
 
-impl<'a> TabsSiteSnapshot<'a> {
+impl<'a> TabsCommandSnapshot<'a> {
     /// The single owner of "may a Tabs command act in this session at all?".
-    fn actionability(&self) -> Result<&'a Config, TabsSiteBlocker> {
+    fn actionability(&self) -> Result<&'a Config, TabsCommandBlocker> {
         if self.mode != TabsRuntimeMode::Enabled {
-            return Err(TabsSiteBlocker::Mode(self.mode));
+            return Err(TabsCommandBlocker::Mode(self.mode));
         }
         if self.mission_control {
-            return Err(TabsSiteBlocker::MissionControl);
+            return Err(TabsCommandBlocker::MissionControl);
         }
         if self.initializing {
-            return Err(TabsSiteBlocker::Initializing);
+            return Err(TabsCommandBlocker::Initializing);
         }
-        self.config.ok_or(TabsSiteBlocker::ConfigMissing)
+        self.config.ok_or(TabsCommandBlocker::ConfigMissing)
     }
 
     /// The single owner of "which Space and strip does this target name?".
-    fn observe(&self, target: TabsSiteTarget) -> Result<ObservedTabsSite<'a>, TabsSiteBlocker> {
+    fn observe(
+        &self,
+        target: TabsTargetLocation,
+    ) -> Result<ObservedTabsContext<'a>, TabsCommandBlocker> {
         match target {
-            TabsSiteTarget::ActiveWindow(_) => self
-                .observe_active_site()
-                .map_err(TabsSiteBlocker::Topology),
-            TabsSiteTarget::NamedBar { space_id } => self
-                .observe_named_site(space_id)
-                .map_err(TabsSiteBlocker::Topology),
+            TabsTargetLocation::ActiveWindow(_) => self
+                .observe_active_context()
+                .map_err(TabsCommandBlocker::Topology),
+            TabsTargetLocation::NamedBar { space_id } => self
+                .observe_named_context(space_id)
+                .map_err(TabsCommandBlocker::Topology),
         }
     }
 
@@ -699,36 +702,36 @@ impl<'a> TabsSiteSnapshot<'a> {
     ///
     /// The diagnostic pass uses this directly, so it can report which candidate is
     /// missing or ambiguous instead of silently choosing one.
-    fn observe_active_site(&self) -> Result<ObservedTabsSite<'a>, TabsSiteTopologyBlocker> {
+    fn observe_active_context(&self) -> Result<ObservedTabsContext<'a>, TabsTopologyBlocker> {
         let mut active = self.displays.iter().filter(|candidate| candidate.active);
         let Some(display) = active.next() else {
-            return Err(TabsSiteTopologyBlocker::ActiveDisplayMissing);
+            return Err(TabsTopologyBlocker::ActiveDisplayMissing);
         };
         let count = 1 + active.count();
         if count != 1 {
-            return Err(TabsSiteTopologyBlocker::ActiveDisplayNotUnique { count });
+            return Err(TabsTopologyBlocker::ActiveDisplayNotUnique { count });
         }
         let mut strips = self.strips.iter();
         let Some(strip) = strips.next() else {
-            return Err(TabsSiteTopologyBlocker::ActiveWorkspaceMissing {
+            return Err(TabsTopologyBlocker::ActiveWorkspaceMissing {
                 display: display.entity,
             });
         };
         let count = 1 + strips.count();
         if count != 1 {
-            return Err(TabsSiteTopologyBlocker::ActiveWorkspaceNotUnique {
+            return Err(TabsTopologyBlocker::ActiveWorkspaceNotUnique {
                 display: display.entity,
                 count,
             });
         }
         if strip.parent != display.entity {
-            return Err(TabsSiteTopologyBlocker::ActiveWorkspaceParentMismatch {
+            return Err(TabsTopologyBlocker::ActiveWorkspaceParentMismatch {
                 display: display.entity,
                 strip: strip.entity,
                 strip_parent: strip.parent,
             });
         }
-        Ok(ObservedTabsSite {
+        Ok(ObservedTabsContext {
             display_entity: display.entity,
             display: display.display,
             dock: display.dock,
@@ -739,24 +742,24 @@ impl<'a> TabsSiteSnapshot<'a> {
 
     /// The Space a Column Tabs Bar click named, resolved through that strip's own
     /// parent display rather than through `ActiveDisplayMarker`.
-    fn observe_named_site(
+    fn observe_named_context(
         &self,
         space_id: u64,
-    ) -> Result<ObservedTabsSite<'a>, TabsSiteTopologyBlocker> {
+    ) -> Result<ObservedTabsContext<'a>, TabsTopologyBlocker> {
         let strip = self
             .strips
             .iter()
             .find(|candidate| candidate.space_id == space_id)
-            .ok_or(TabsSiteTopologyBlocker::SpaceMissing { space_id })?;
+            .ok_or(TabsTopologyBlocker::SpaceMissing { space_id })?;
         let display = self
             .displays
             .iter()
             .find(|candidate| candidate.entity == strip.parent)
-            .ok_or(TabsSiteTopologyBlocker::SpaceParentMissing {
+            .ok_or(TabsTopologyBlocker::SpaceParentMissing {
                 strip: strip.entity,
                 parent: strip.parent,
             })?;
-        Ok(ObservedTabsSite {
+        Ok(ObservedTabsContext {
             display_entity: display.entity,
             display: display.display,
             dock: display.dock,
@@ -766,8 +769,8 @@ impl<'a> TabsSiteSnapshot<'a> {
     }
 }
 
-/// A located site whose topology is known but whose actionability is not judged.
-struct ObservedTabsSite<'a> {
+/// A located context whose topology is known but whose actionability is not judged.
+struct ObservedTabsContext<'a> {
     display_entity: Entity,
     display: &'a Display,
     dock: Option<&'a DockPosition>,
@@ -775,12 +778,12 @@ struct ObservedTabsSite<'a> {
     strip_visible: bool,
 }
 
-impl ObservedTabsSite<'_> {
+impl ObservedTabsContext<'_> {
     /// The display viewport and the size column projection is measured against.
     /// One owner of that formula for every Tabs command.
-    fn viewport(&self, config: &Config) -> Result<(IRect, TilingViewport), TabsSiteBlocker> {
+    fn viewport(&self, config: &Config) -> Result<(IRect, TilingViewport), TabsCommandBlocker> {
         let viewport = self.display.checked_viewport(self.dock, config).ok_or(
-            TabsSiteBlocker::ViewportUnrepresentable {
+            TabsCommandBlocker::ViewportUnrepresentable {
                 display: self.display_entity,
             },
         )?;
@@ -792,12 +795,12 @@ impl ObservedTabsSite<'_> {
     }
 }
 
-/// One located Tabs command site: the strip, the column inside it, and the evidence
+/// One located Tabs command context: the strip, the column inside it, and the evidence
 /// the command needs to act.
 ///
 /// It deliberately carries no selection, presentation, raise, or scroll state; those
 /// stay with the command that owns them.
-struct ResolvedTabsSite<'a> {
+struct ResolvedTabsContext<'a> {
     config: &'a Config,
     display: Entity,
     strip_entity: Entity,
@@ -811,18 +814,10 @@ struct ResolvedTabsSite<'a> {
     column: ResolvedTabsColumn,
 }
 
-/// The single resolver every Tabs command asks: where is the site, and may the
-/// command act there?
-///
-/// `TabsStep`, `TabsSelect`, `TabsScroll`, and the diagnostic pass must answer the
-/// same question about the same session. This parameter owns that answer: it gathers
-/// the session inputs once per run, and the only per-command difference is which
-/// `TabsSiteTarget` locates the strip and column. A command chooses what to *do* with
-/// the answer, never what the conditions are.
-/// Every display, with the marker the active-site path needs. The resolver reads the
+/// Every display, with the marker the active-context path needs. The resolver reads the
 /// full set because a Bar click resolves its display from that strip's own parent
 /// instead of from `ActiveDisplayMarker`.
-type TabsSiteDisplays<'w, 's> = Query<
+type TabsContextDisplays<'w, 's> = Query<
     'w,
     's,
     (
@@ -834,7 +829,7 @@ type TabsSiteDisplays<'w, 's> = Query<
 >;
 
 /// Every active-workspace strip, with the visibility the command gate needs.
-type TabsSiteStrips<'w, 's> = Query<
+type TabsContextStrips<'w, 's> = Query<
     'w,
     's,
     (
@@ -847,23 +842,31 @@ type TabsSiteStrips<'w, 's> = Query<
     With<ActiveWorkspaceMarker>,
 >;
 
+/// The single resolver every Tabs command asks: where is the context, and may the
+/// command act there?
+///
+/// `TabsStep`, `TabsSelect`, `TabsScroll`, and the diagnostic pass must answer the
+/// same question about the same session. This parameter owns that answer: it gathers
+/// the session inputs once per run, and the only per-command difference is which
+/// `TabsTargetLocation` locates the strip and column. A command chooses what to *do*
+/// with the answer, never what the conditions are.
 #[derive(SystemParam)]
-pub(crate) struct TabsCommandSite<'w, 's> {
+pub(crate) struct TabsCommandContext<'w, 's> {
     mode: Res<'w, TabsRuntimeMode>,
     config: Option<Res<'w, Config>>,
-    displays: TabsSiteDisplays<'w, 's>,
-    strips: TabsSiteStrips<'w, 's>,
+    displays: TabsContextDisplays<'w, 's>,
+    strips: TabsContextStrips<'w, 's>,
     windows: Windows<'w, 's>,
     window_manager: Res<'w, WindowManager>,
     mission_control: Option<Res<'w, MissionControlActive>>,
     initializing: Option<Res<'w, Initializing>>,
 }
 
-impl TabsCommandSite<'_, '_> {
+impl TabsCommandContext<'_, '_> {
     /// Gathers the session inputs once. Every gate a command asks about is read from
     /// this snapshot, so no command evaluates the same condition twice.
-    fn snapshot(&self) -> TabsSiteSnapshot<'_> {
-        TabsSiteSnapshot {
+    fn snapshot(&self) -> TabsCommandSnapshot<'_> {
+        TabsCommandSnapshot {
             mode: *self.mode,
             mission_control: self
                 .mission_control
@@ -894,24 +897,24 @@ impl TabsCommandSite<'_, '_> {
         }
     }
 
-    /// Resolves the site a step or scroll target names.
+    /// Resolves the context a step or scroll target names.
     fn resolve_active(
         &self,
         target: TabsCommandTarget,
         command_windows: &TabsCommandWindows,
-    ) -> Result<ResolvedTabsSite<'_>, TabsSiteBlocker> {
+    ) -> Result<ResolvedTabsContext<'_>, TabsCommandBlocker> {
         let snapshot = self.snapshot();
         let config = snapshot.actionability()?;
-        let observed = snapshot.observe(TabsSiteTarget::ActiveWindow(target))?;
+        let observed = snapshot.observe(TabsTargetLocation::ActiveWindow(target))?;
         if !observed.strip_visible {
-            return Err(TabsSiteBlocker::InvisibleSpace {
+            return Err(TabsCommandBlocker::InvisibleSpace {
                 strip: observed.strip_entity,
             });
         }
         let (viewport, viewport_size) = observed.viewport(config)?;
         let Some((strip_entity, strip, strip_offset)) = self.strip_evidence(&observed) else {
-            return Err(TabsSiteBlocker::Topology(
-                TabsSiteTopologyBlocker::ActiveWorkspaceMissing {
+            return Err(TabsCommandBlocker::Topology(
+                TabsTopologyBlocker::ActiveWorkspaceMissing {
                     display: observed.display_entity,
                 },
             ));
@@ -928,8 +931,8 @@ impl TabsCommandSite<'_, '_> {
             &self.window_manager,
             target,
         )
-        .map_err(TabsSiteBlocker::Column)?;
-        Ok(ResolvedTabsSite {
+        .map_err(TabsCommandBlocker::Column)?;
+        Ok(ResolvedTabsContext {
             config,
             display: observed.display_entity,
             strip_entity,
@@ -942,7 +945,7 @@ impl TabsCommandSite<'_, '_> {
         })
     }
 
-    /// Resolves the site a Column Tabs Bar click names.
+    /// Resolves the context a Column Tabs Bar click names.
     ///
     /// The click must act on the Space it names: the strip is found by its own id and
     /// its display by that strip's parent, so a Bar drawn for another Space cannot
@@ -951,21 +954,21 @@ impl TabsCommandSite<'_, '_> {
         &self,
         target: TabsSelectTarget,
         command_windows: &TabsCommandWindows,
-    ) -> Result<ResolvedTabsSite<'_>, TabsSiteBlocker> {
+    ) -> Result<ResolvedTabsContext<'_>, TabsCommandBlocker> {
         let snapshot = self.snapshot();
         let config = snapshot.actionability()?;
-        let observed = snapshot.observe(TabsSiteTarget::NamedBar {
+        let observed = snapshot.observe(TabsTargetLocation::NamedBar {
             space_id: target.space_id,
         })?;
         if !observed.strip_visible {
-            return Err(TabsSiteBlocker::InvisibleSpace {
+            return Err(TabsCommandBlocker::InvisibleSpace {
                 strip: observed.strip_entity,
             });
         }
         let (viewport, viewport_size) = observed.viewport(config)?;
         let Some((strip_entity, strip, strip_offset)) = self.strip_evidence(&observed) else {
-            return Err(TabsSiteBlocker::Topology(
-                TabsSiteTopologyBlocker::SpaceMissing {
+            return Err(TabsCommandBlocker::Topology(
+                TabsTopologyBlocker::SpaceMissing {
                     space_id: target.space_id,
                 },
             ));
@@ -973,7 +976,7 @@ impl TabsCommandSite<'_, '_> {
         let observed_revision = strip.structure_revision();
         if observed_revision != target.generation {
             // The Bar was drawn from a column set that no longer exists.
-            return Err(TabsSiteBlocker::StaleStructureRevision {
+            return Err(TabsCommandBlocker::StaleStructureRevision {
                 observed: observed_revision,
                 drawn: target.generation,
             });
@@ -982,15 +985,17 @@ impl TabsCommandSite<'_, '_> {
             .column_states()
             .position(|state| state.id.0 == target.column_id)
         else {
-            return Err(TabsSiteBlocker::Column(TabsColumnRefusal::UnknownColumn {
-                column_id: target.column_id,
-            }));
+            return Err(TabsCommandBlocker::Column(
+                TabsColumnRefusal::UnknownColumn {
+                    column_id: target.column_id,
+                },
+            ));
         };
         let (column_id, participants) =
             tabs_participants(strip, column_index, viewport_size, command_windows)
-                .map_err(TabsSiteBlocker::Column)?;
+                .map_err(TabsCommandBlocker::Column)?;
         if column_id.0 != target.column_id {
-            return Err(TabsSiteBlocker::Column(
+            return Err(TabsCommandBlocker::Column(
                 TabsColumnRefusal::ColumnIdentityMismatch {
                     named: target.column_id,
                     resolved: column_id.0,
@@ -998,7 +1003,7 @@ impl TabsCommandSite<'_, '_> {
             ));
         }
         let focused = self.windows.focused().map(|(_, entity)| entity);
-        Ok(ResolvedTabsSite {
+        Ok(ResolvedTabsContext {
             config,
             display: observed.display_entity,
             strip_entity,
@@ -1020,7 +1025,7 @@ impl TabsCommandSite<'_, '_> {
     /// located it.
     fn strip_evidence<'a>(
         &'a self,
-        observed: &ObservedTabsSite<'_>,
+        observed: &ObservedTabsContext<'_>,
     ) -> Option<(Entity, &'a LayoutStrip, Option<&'a StripOffset>)> {
         let (entity, strip, offset, _, _) = self.strips.get(observed.strip_entity).ok()?;
         Some((entity, strip, offset))
@@ -1113,14 +1118,15 @@ fn resolve_active_column(
 /// Writes one item as the column's remembered selection, marking the resource only
 /// when the remembered item actually changed. Returns that change.
 fn write_selection(
-    site: &ResolvedTabsSite<'_>,
+    context: &ResolvedTabsContext<'_>,
     item: StackItemId,
     selection: &mut ResMut<TabsSelectionState>,
 ) -> bool {
-    let changed =
-        selection
-            .bypass_change_detection()
-            .set(site.strip_entity, site.column.column_id, item);
+    let changed = selection.bypass_change_detection().set(
+        context.strip_entity,
+        context.column.column_id,
+        item,
+    );
     if changed {
         selection.set_changed();
     }
@@ -1133,7 +1139,7 @@ fn write_selection(
 /// projection is safer to drop than to mint a grant from layout membership alone, so
 /// a missing or mismatched ownership projection clears the pending request instead.
 fn queue_raise(
-    site: &ResolvedTabsSite<'_>,
+    context: &ResolvedTabsContext<'_>,
     command_windows: &TabsCommandWindows,
     item: StackItemId,
     tabs_owned: &Query<&TabsOwned>,
@@ -1141,12 +1147,12 @@ fn queue_raise(
     raise: &mut TabsRaiseState,
 ) {
     let Some((target, ownership)) = tabs_item_representative(
-        site.strip_entity,
-        site.strip,
-        site.column.column_index,
+        context.strip_entity,
+        context.strip,
+        context.column.column_index,
         item,
-        site.focused,
-        site.column.column_id,
+        context.focused,
+        context.column.column_id,
     ) else {
         raise.clear();
         return;
@@ -1174,14 +1180,14 @@ fn queue_raise(
 /// Plans one discrete selection step inside the resolved column and applies it.
 /// Returns whether the remembered selection changed.
 fn apply_tabs_step(
-    site: &ResolvedTabsSite<'_>,
+    context: &ResolvedTabsContext<'_>,
     command_windows: &TabsCommandWindows,
     direction: StepDirection,
     tabs_owned: &Query<&TabsOwned>,
     selection: &mut ResMut<TabsSelectionState>,
     raise: &mut TabsRaiseState,
 ) -> bool {
-    let column = &site.column;
+    let column = &context.column;
     let is_eligible = |item: StackItemId| {
         column
             .participants
@@ -1189,7 +1195,7 @@ fn apply_tabs_step(
             .any(|participant| participant.item.0 == item.0)
     };
     let current = selection
-        .get(site.strip_entity, column.column_id)
+        .get(context.strip_entity, column.column_id)
         .filter(|item| is_eligible(*item))
         .map(|item| ColumnSelection::remembered(selection_item(item)))
         .or_else(|| {
@@ -1220,10 +1226,10 @@ fn apply_tabs_step(
                 return false;
             };
             let item = StackItemId(item.0);
-            let changed = write_selection(site, item, selection);
+            let changed = write_selection(context, item, selection);
             if changed {
                 queue_raise(
-                    site,
+                    context,
                     command_windows,
                     item,
                     tabs_owned,
@@ -1235,7 +1241,7 @@ fn apply_tabs_step(
         }
         TabsSelectionOutcome::NoOp(_) => false,
         TabsSelectionOutcome::InvalidInput(error) => {
-            tracing::warn!(%error, ?site.strip_entity, ?column.column_id, "invalid Tabs selection participants");
+            tracing::warn!(%error, ?context.strip_entity, ?column.column_id, "invalid Tabs selection participants");
             false
         }
     }
@@ -1245,16 +1251,16 @@ fn apply_tabs_step(
 /// focus/raise request for the selected item's representative.
 pub(crate) fn command_tabs_step(
     In((direction, target)): In<(FocusStep, TabsCommandTarget)>,
-    resolver: TabsCommandSite,
+    resolver: TabsCommandContext,
     command_windows: TabsCommandWindows,
     tabs_owned: Query<&TabsOwned>,
     mut selection: ResMut<TabsSelectionState>,
     mut raise: ResMut<TabsRaiseState>,
 ) {
-    let Ok(site) = resolver.resolve_active(target, &command_windows) else {
+    let Ok(context) = resolver.resolve_active(target, &command_windows) else {
         return;
     };
-    if site.column.participants.is_empty() {
+    if context.column.participants.is_empty() {
         return;
     }
     let direction = match direction {
@@ -1262,7 +1268,7 @@ pub(crate) fn command_tabs_step(
         FocusStep::Previous => StepDirection::Previous,
     };
     _ = apply_tabs_step(
-        &site,
+        &context,
         &command_windows,
         direction,
         &tabs_owned,
@@ -1295,17 +1301,17 @@ pub(crate) struct TabsSelectTarget {
 /// request `TabsStep` uses is queued for the item's representative.
 pub(crate) fn command_tabs_select(
     In(target): In<TabsSelectTarget>,
-    resolver: TabsCommandSite,
+    resolver: TabsCommandContext,
     command_windows: TabsCommandWindows,
     tabs_owned: Query<&TabsOwned>,
     mut selection: ResMut<TabsSelectionState>,
     mut raise: ResMut<TabsRaiseState>,
 ) {
-    let Ok(site) = resolver.resolve_named_bar(target, &command_windows) else {
+    let Ok(context) = resolver.resolve_named_bar(target, &command_windows) else {
         return;
     };
     let item = StackItemId(target.item_id);
-    if !site
+    if !context
         .column
         .participants
         .iter()
@@ -1315,9 +1321,9 @@ pub(crate) fn command_tabs_select(
     }
     // A plain click is never selection-only: it always queues the same
     // permit-guarded focus/raise request a step queues.
-    _ = write_selection(&site, item, &mut selection);
+    _ = write_selection(&context, item, &mut selection);
     queue_raise(
-        &site,
+        &context,
         &command_windows,
         item,
         &tabs_owned,
@@ -1330,7 +1336,7 @@ pub(crate) fn command_tabs_select(
 /// step through the exact same selection and native-grant path as `TabsStep`.
 pub(crate) fn command_tabs_scroll(
     In((delta, target, threshold)): In<(f64, TabsCommandTarget, Option<f64>)>,
-    resolver: TabsCommandSite,
+    resolver: TabsCommandContext,
     command_windows: TabsCommandWindows,
     tabs_owned: Query<&TabsOwned>,
     mut selection: ResMut<TabsSelectionState>,
@@ -1340,29 +1346,29 @@ pub(crate) fn command_tabs_scroll(
     if !delta.is_finite() {
         return;
     }
-    let site = match resolver.resolve_active(target, &command_windows) {
-        Ok(site) => site,
+    let context = match resolver.resolve_active(target, &command_windows) {
+        Ok(context) => context,
         Err(blocker) => {
             // Only this command keeps an accumulator, so only this command has a
             // cleanup duty on refusal, and the duty is not uniform. That asymmetry
-            // is `TabsSiteBlocker::discards_scroll_accumulator`'s whole job.
+            // is `TabsCommandBlocker::discards_scroll_accumulator`'s whole job.
             if blocker.discards_scroll_accumulator() {
                 scroll.clear();
             }
             return;
         }
     };
-    let threshold = threshold.unwrap_or_else(|| site.config.tabs_scroll_threshold());
+    let threshold = threshold.unwrap_or_else(|| context.config.tabs_scroll_threshold());
     if !threshold.is_finite() || threshold <= 0.0 {
         return;
     }
-    if site.column.participants.is_empty() {
-        scroll.clear_column(site.strip_entity, site.column.column_id);
+    if context.column.participants.is_empty() {
+        scroll.clear_column(context.strip_entity, context.column.column_id);
         return;
     }
     let normalized = scroll.normalize(
-        site.strip_entity,
-        site.column.column_id,
+        context.strip_entity,
+        context.column.column_id,
         target,
         threshold,
         delta,
@@ -1371,7 +1377,7 @@ pub(crate) fn command_tabs_scroll(
         return;
     };
     let changed = apply_tabs_step(
-        &site,
+        &context,
         &command_windows,
         direction,
         &tabs_owned,
@@ -1379,7 +1385,7 @@ pub(crate) fn command_tabs_scroll(
         &mut raise,
     );
     if !changed {
-        scroll.clear_column(site.strip_entity, site.column.column_id);
+        scroll.clear_column(context.strip_entity, context.column.column_id);
     }
 }
 
@@ -1873,28 +1879,28 @@ pub(crate) enum TabsColumnWidthStatus {
 /// resolver could not give. This is the observation-side consequence of the same
 /// blocker the commands treat as a silent no-op.
 fn topology_failure(
-    blocker: TabsSiteTopologyBlocker,
+    blocker: TabsTopologyBlocker,
 ) -> (TabsRuntimeStatus, Option<Entity>, Option<Entity>) {
     match blocker {
-        TabsSiteTopologyBlocker::ActiveDisplayMissing => {
+        TabsTopologyBlocker::ActiveDisplayMissing => {
             (TabsRuntimeStatus::ActiveDisplayMissing, None, None)
         }
-        TabsSiteTopologyBlocker::ActiveDisplayNotUnique { count } => (
+        TabsTopologyBlocker::ActiveDisplayNotUnique { count } => (
             TabsRuntimeStatus::ActiveDisplayNotUnique { count },
             None,
             None,
         ),
-        TabsSiteTopologyBlocker::ActiveWorkspaceMissing { display } => (
+        TabsTopologyBlocker::ActiveWorkspaceMissing { display } => (
             TabsRuntimeStatus::ActiveWorkspaceMissing,
             Some(display),
             None,
         ),
-        TabsSiteTopologyBlocker::ActiveWorkspaceNotUnique { display, count } => (
+        TabsTopologyBlocker::ActiveWorkspaceNotUnique { display, count } => (
             TabsRuntimeStatus::ActiveWorkspaceNotUnique { count },
             Some(display),
             None,
         ),
-        TabsSiteTopologyBlocker::ActiveWorkspaceParentMismatch {
+        TabsTopologyBlocker::ActiveWorkspaceParentMismatch {
             display,
             strip,
             strip_parent,
@@ -1908,9 +1914,9 @@ fn topology_failure(
             Some(strip),
         ),
         // The diagnostic pass names neither a Space nor a column, so these cannot be
-        // the reason its own active-site resolution failed.
-        TabsSiteTopologyBlocker::SpaceMissing { .. }
-        | TabsSiteTopologyBlocker::SpaceParentMissing { .. } => {
+        // the reason its own active-context resolution failed.
+        TabsTopologyBlocker::SpaceMissing { .. }
+        | TabsTopologyBlocker::SpaceParentMissing { .. } => {
             (TabsRuntimeStatus::Unobserved, None, None)
         }
     }
@@ -1941,7 +1947,7 @@ pub(crate) fn diagnose_active_tabs_runtime(
 ) {
     // One snapshot, then the same resolver decisions the three commands use.
     // Observation stays read-only: nothing on this path edits session state.
-    let snapshot = TabsSiteSnapshot {
+    let snapshot = TabsCommandSnapshot {
         mode: *mode,
         mission_control: mission_control.as_deref().is_some_and(|active| active.0),
         initializing: initializing.is_some(),
@@ -1969,7 +1975,7 @@ pub(crate) fn diagnose_active_tabs_runtime(
         return;
     }
 
-    let observed = match snapshot.observe_active_site() {
+    let observed = match snapshot.observe_active_context() {
         Ok(observed) => observed,
         Err(blocker) => {
             let (status, display, strip) = topology_failure(blocker);
@@ -2034,7 +2040,7 @@ pub(crate) fn diagnose_active_tabs_runtime(
         columns,
     });
 
-    // The same single actionability answer the commands ask, plus the one site fact
+    // The same single actionability answer the commands ask, plus the one context fact
     // only observation needs: an invisible Space is diagnosed, never acted on.
     let effects_allowed = observed.strip_visible && snapshot.actionability().is_ok();
     if !effects_allowed {
@@ -3747,9 +3753,9 @@ mod tests {
         );
     }
 
-    /// One invalid precondition a Tabs command site can be in.
+    /// One invalid precondition a Tabs command context can be in.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum SiteDefect {
+    enum ContextDefect {
         ModeOff,
         ModeDiagnostic,
         MissionControl,
@@ -3764,7 +3770,7 @@ mod tests {
 
     /// What one command must do about one defect.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum SiteAnswer {
+    enum ContextAnswer {
         Acts,
         /// Refuses and leaves its own state exactly as it was.
         RefusesAndKeeps,
@@ -3772,7 +3778,7 @@ mod tests {
         RefusesAndClears,
     }
 
-    impl SiteAnswer {
+    impl ContextAnswer {
         fn acts(self) -> bool {
             self == Self::Acts
         }
@@ -3781,30 +3787,30 @@ mod tests {
     /// What each command must do about one defect.
     ///
     /// Every row is the same answer for `TabsStep` and `TabsScroll`. `TabsSelect`
-    /// differs in one place only: it reaches its site through the Space and column id
+    /// differs in one place only: it reaches its context through the Space and column id
     /// a Bar drew, so it never asks for `ActiveDisplayMarker`. Only `TabsScroll` keeps
     /// an accumulator, and only the admission-shaped refusals discard it.
     #[derive(Clone, Copy, Debug)]
-    struct SiteExpectation {
-        step: SiteAnswer,
-        select: SiteAnswer,
-        scroll: SiteAnswer,
+    struct ContextExpectation {
+        step: ContextAnswer,
+        select: ContextAnswer,
+        scroll: ContextAnswer,
     }
 
-    const REFUSE_AND_KEEP_SCROLL: SiteExpectation = SiteExpectation {
-        step: SiteAnswer::RefusesAndKeeps,
-        select: SiteAnswer::RefusesAndKeeps,
-        scroll: SiteAnswer::RefusesAndKeeps,
+    const REFUSE_AND_KEEP_SCROLL: ContextExpectation = ContextExpectation {
+        step: ContextAnswer::RefusesAndKeeps,
+        select: ContextAnswer::RefusesAndKeeps,
+        scroll: ContextAnswer::RefusesAndKeeps,
     };
 
-    const REFUSE_AND_CLEAR_SCROLL: SiteExpectation = SiteExpectation {
-        step: SiteAnswer::RefusesAndKeeps,
-        select: SiteAnswer::RefusesAndKeeps,
-        scroll: SiteAnswer::RefusesAndClears,
+    const REFUSE_AND_CLEAR_SCROLL: ContextExpectation = ContextExpectation {
+        step: ContextAnswer::RefusesAndKeeps,
+        select: ContextAnswer::RefusesAndKeeps,
+        scroll: ContextAnswer::RefusesAndClears,
     };
 
-    impl SiteDefect {
-        fn expectation(self) -> SiteExpectation {
+    impl ContextDefect {
+        fn expectation(self) -> ContextExpectation {
             match self {
                 Self::ModeOff
                 | Self::ModeDiagnostic
@@ -3812,10 +3818,10 @@ mod tests {
                 | Self::Initializing
                 | Self::ConfigMissing
                 | Self::InvisibleSpace => REFUSE_AND_CLEAR_SCROLL,
-                Self::NoActiveDisplay => SiteExpectation {
-                    step: SiteAnswer::RefusesAndKeeps,
-                    select: SiteAnswer::Acts,
-                    scroll: SiteAnswer::RefusesAndKeeps,
+                Self::NoActiveDisplay => ContextExpectation {
+                    step: ContextAnswer::RefusesAndKeeps,
+                    select: ContextAnswer::Acts,
+                    scroll: ContextAnswer::RefusesAndKeeps,
                 },
                 Self::NoActiveWorkspaceStrip
                 | Self::OrdinaryStackColumn
@@ -3824,9 +3830,9 @@ mod tests {
         }
     }
 
-    /// An otherwise eligible Tabs command site: one active display, one visible
+    /// An otherwise eligible Tabs command context: one active display, one visible
     /// active-workspace strip, and one overflowing column of three participants.
-    struct SiteCase {
+    struct ContextCase {
         world: World,
         display: Entity,
         strip: Entity,
@@ -3836,7 +3842,7 @@ mod tests {
         generation: u64,
     }
 
-    impl SiteCase {
+    impl ContextCase {
         fn eligible(tabs_column: bool) -> Self {
             let (mut world, display, strip) =
                 spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
@@ -3871,42 +3877,42 @@ mod tests {
             }
         }
 
-        fn break_with(&mut self, defect: SiteDefect) {
+        fn break_with(&mut self, defect: ContextDefect) {
             match defect {
-                SiteDefect::ModeOff => {
+                ContextDefect::ModeOff => {
                     *self.world.resource_mut::<TabsRuntimeMode>() = TabsRuntimeMode::Off;
                 }
-                SiteDefect::ModeDiagnostic => {
+                ContextDefect::ModeDiagnostic => {
                     *self.world.resource_mut::<TabsRuntimeMode>() = TabsRuntimeMode::Diagnostic;
                 }
-                SiteDefect::MissionControl => {
+                ContextDefect::MissionControl => {
                     self.world.insert_resource(MissionControlActive(true));
                 }
-                SiteDefect::Initializing => {
+                ContextDefect::Initializing => {
                     self.world.insert_resource(Initializing);
                 }
-                SiteDefect::ConfigMissing => {
+                ContextDefect::ConfigMissing => {
                     self.world.remove_resource::<Config>();
                 }
-                SiteDefect::NoActiveDisplay => {
+                ContextDefect::NoActiveDisplay => {
                     self.world
                         .entity_mut(self.display)
                         .remove::<ActiveDisplayMarker>();
                 }
-                SiteDefect::InvisibleSpace => {
+                ContextDefect::InvisibleSpace => {
                     self.world
                         .entity_mut(self.strip)
                         .remove::<VisibleNativeSpaceMarker>();
                 }
-                SiteDefect::NoActiveWorkspaceStrip => {
+                ContextDefect::NoActiveWorkspaceStrip => {
                     self.world
                         .entity_mut(self.strip)
                         .remove::<ActiveWorkspaceMarker>();
                 }
-                SiteDefect::OrdinaryStackColumn => {
+                ContextDefect::OrdinaryStackColumn => {
                     // `eligible(false)` left the column an ordinary Stack.
                 }
-                SiteDefect::IneligibleParticipant => {
+                ContextDefect::IneligibleParticipant => {
                     self.world
                         .entity_mut(self.windows[1])
                         .insert(WindowVisibility::Hidden);
@@ -3967,7 +3973,7 @@ mod tests {
     }
 
     /// Runs one `TabsStep` against one defect and asserts the whole outcome.
-    fn assert_step_answer(mut case: SiteCase, defect: SiteDefect, expected: SiteAnswer) {
+    fn assert_step_answer(mut case: ContextCase, defect: ContextDefect, expected: ContextAnswer) {
         case.seed_scroll();
         case.break_with(defect);
         case.world
@@ -3993,12 +3999,12 @@ mod tests {
         assert_eq!(
             case.structure_revision(),
             case.generation,
-            "{defect:?}: resolving a site must not edit the layout"
+            "{defect:?}: resolving a context must not edit the layout"
         );
     }
 
     /// Runs one `TabsSelect` against one defect and asserts the whole outcome.
-    fn assert_select_answer(mut case: SiteCase, defect: SiteDefect, expected: SiteAnswer) {
+    fn assert_select_answer(mut case: ContextCase, defect: ContextDefect, expected: ContextAnswer) {
         let clicked = case.items[1];
         let target = select_target(7, case.column, clicked, case.generation);
         case.seed_scroll();
@@ -4029,7 +4035,7 @@ mod tests {
 
     /// Runs one `TabsScroll` against one defect and asserts the whole outcome. The
     /// sample crosses the threshold, so acting and refusing are distinguishable.
-    fn assert_scroll_answer(mut case: SiteCase, defect: SiteDefect, expected: SiteAnswer) {
+    fn assert_scroll_answer(mut case: ContextCase, defect: ContextDefect, expected: ContextAnswer) {
         case.seed_scroll();
         case.break_with(defect);
         case.world
@@ -4055,31 +4061,39 @@ mod tests {
             );
             assert_eq!(
                 case.scroll_accumulator().is_none(),
-                expected == SiteAnswer::RefusesAndClears,
+                expected == ContextAnswer::RefusesAndClears,
                 "{defect:?}: TabsScroll cleanup duty"
             );
         }
     }
 
     #[test]
-    fn every_tabs_command_weighs_the_same_site_preconditions() {
+    fn every_tabs_command_weighs_the_same_context_preconditions() {
         for defect in [
-            SiteDefect::ModeOff,
-            SiteDefect::ModeDiagnostic,
-            SiteDefect::MissionControl,
-            SiteDefect::Initializing,
-            SiteDefect::ConfigMissing,
-            SiteDefect::NoActiveDisplay,
-            SiteDefect::InvisibleSpace,
-            SiteDefect::NoActiveWorkspaceStrip,
-            SiteDefect::OrdinaryStackColumn,
-            SiteDefect::IneligibleParticipant,
+            ContextDefect::ModeOff,
+            ContextDefect::ModeDiagnostic,
+            ContextDefect::MissionControl,
+            ContextDefect::Initializing,
+            ContextDefect::ConfigMissing,
+            ContextDefect::NoActiveDisplay,
+            ContextDefect::InvisibleSpace,
+            ContextDefect::NoActiveWorkspaceStrip,
+            ContextDefect::OrdinaryStackColumn,
+            ContextDefect::IneligibleParticipant,
         ] {
             let expectation = defect.expectation();
-            let tabs_column = defect != SiteDefect::OrdinaryStackColumn;
-            assert_step_answer(SiteCase::eligible(tabs_column), defect, expectation.step);
-            assert_select_answer(SiteCase::eligible(tabs_column), defect, expectation.select);
-            assert_scroll_answer(SiteCase::eligible(tabs_column), defect, expectation.scroll);
+            let tabs_column = defect != ContextDefect::OrdinaryStackColumn;
+            assert_step_answer(ContextCase::eligible(tabs_column), defect, expectation.step);
+            assert_select_answer(
+                ContextCase::eligible(tabs_column),
+                defect,
+                expectation.select,
+            );
+            assert_scroll_answer(
+                ContextCase::eligible(tabs_column),
+                defect,
+                expectation.scroll,
+            );
         }
     }
 
@@ -4206,7 +4220,7 @@ mod tests {
         );
 
         // The same click, drawn from a column set that no longer exists, changes
-        // nothing: the site resolver owns that fence, not the action.
+        // nothing: the context resolver owns that fence, not the action.
         let stale_revision = world.resource::<TabsSelectionState>().revision();
         world
             .run_system_once_with(
@@ -4241,7 +4255,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pointer_tabs_command_resolves_the_site_exactly_once() {
+    fn a_pointer_tabs_command_resolves_the_context_exactly_once() {
         let (mut world, _display, strip) =
             spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
         let windows = command_windows(&mut world, 3);
@@ -4253,7 +4267,7 @@ mod tests {
             .entity_mut(strip)
             .insert(StripOffset(Origin::new(0, MENUBAR_HEIGHT)));
         // `command_manager` arms `cursor_position` with `times(1)`, so a command that
-        // resolved the same pointer site twice would fail this mock instead of
+        // resolved the same pointer context twice would fail this mock instead of
         // silently reading the pointer a second time.
         command_manager(&mut world, Some(IVec2::new(10, 100)));
         let column = world
@@ -4280,7 +4294,7 @@ mod tests {
         assert_eq!(
             world.resource::<TabsSelectionState>().get(strip, column),
             Some(items[1]),
-            "one command resolves one site and applies one selection"
+            "one command resolves one context and applies one selection"
         );
         assert_eq!(
             world.resource::<TabsSelectionState>().revision(),
@@ -4291,7 +4305,7 @@ mod tests {
 
     #[test]
     fn the_diagnostic_pass_shares_the_actionability_answer_without_cleanup() {
-        let mut case = SiteCase::eligible(true);
+        let mut case = ContextCase::eligible(true);
         case.seed_scroll();
         case.world
             .run_system_once_with(
