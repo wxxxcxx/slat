@@ -449,11 +449,13 @@ by display id and only falls back to its own native observation when the ECS
 has no display for it. `[18, 64]` is the Bar's *drawing* envelope, not the pill:
 the layout uses the exact value, and a value outside the envelope is drawn at the
 envelope's edge and logged as a split. `bar.corner_radius` rounds the pill's own
-bottom corners. `bar.height` is still the retired band key and `bar.handle_height`
-/ `bar.handle_radius` are the retired handle keys: all are ignored, not
-rejected. `embed_in_menu_bar`,
-`top_offset`, `max_width` and `screen_padding` are retired the same way; an `init.lua` that
-still sets any of them keeps loading and the keys are ignored.
+bottom corners. `bar.height` is the retired band key and `bar.handle_height` /
+`bar.handle_radius` are the retired handle keys. `embed_in_menu_bar`,
+`top_offset`, `max_width`, `screen_padding` and the old `workspace_labels` mapping
+are also retained as explicitly deprecated fields: their values are ignored, but
+their presence still loads from an older `init.lua`. Every other unknown key in
+`bar` is an error, so a misspelled new key rejects the whole candidate instead
+of silently leaving its default in place.
 
 Existing spacing, background/border, shadow, selection colour, focus ring and
 label-visibility settings remain available. All lengths use logical points, not
@@ -464,18 +466,15 @@ The three tuning colours are parsed once, while the table is deserialized, from
 configuration and the previous one stays live, exactly as a malformed
 `column_tabs` colour does. Every other new key is range-checked at load: a value
 outside its documented range is an error, not a silent clamp, so a typo cannot
-quietly leave the Bar at its default. Unknown keys in the `bar` table are still
-tolerated, which is what keeps the retired geometry keys (`height`,
-`handle_height`, `handle_radius`, `embed_in_menu_bar`, `top_offset`,
-`max_width`, `screen_padding`, and the old `workspace_labels` mapping) loading
-from an older `init.lua`; every *known* key is validated.
+quietly leave the Bar at its default. Only the deprecated fields listed above
+are accepted without effect; all other unknown keys reject the candidate.
 
-A reload repaints the Bar and never resizes or moves its panel by itself: the
-appearance keys, the tooltip timing and colours, and the toolbar scale reach the
-drawing code through the same frame the Bar already publishes. Only inputs the
-layout actually consumes — `icon_size`, the label width bounds, and
-`collapsed_icon_step` for a Space drawn as a deck — can change the pill's width,
-and even then only the Bar's own chrome moves; no window is laid out from it.
+A reload may resize the Bar panel when one of its layout inputs changes:
+`icon_size`, spacing, toolbar visibility, the label width bounds, or
+`collapsed_icon_step` for a Space drawn as a deck. It never moves or resizes a
+desktop window, a column, or Column Tabs content. Appearance values, tooltip
+timing and colours, and the toolbar scale reach the drawing code through the
+same frame the Bar already publishes; none of those touches a window.
 
 ## Validation Boundary
 

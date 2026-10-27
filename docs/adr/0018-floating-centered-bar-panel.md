@@ -47,10 +47,10 @@ autohide on by default.**
   fixed-window / sliding-chrome / blur-mask presentation, with the sliver in
   the handle's old slot. `Config::edge_padding()` is untouched: a panel that
   floats over the menu bar reserves no layout land.
-- `bar.handle_height` / `bar.handle_radius` are retired (ignored, not
-  rejected, like the band keys before them). `bar.auto_hide` (default true)
-  and `bar.corner_radius` (default 9, the pill's bottom corners) are the
-  geometry surface now.
+- `bar.handle_height` / `bar.handle_radius` are retired compatibility fields:
+  their values are ignored, but their presence is accepted alongside older
+  configurations. `bar.auto_hide` (default true) and `bar.corner_radius`
+  (default 9, the pill's bottom corners) are the geometry surface now.
 
 ## Why F, and why not the others
 

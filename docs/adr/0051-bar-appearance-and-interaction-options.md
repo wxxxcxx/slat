@@ -72,9 +72,11 @@ struct. The field was renamed `BarMetrics::collapsed_step` to say what it is.
 
 ### 3. Appearance travels in the frame the Bar already publishes
 
-`BarPreferences` gains the values, `BarMetrics` gains the two the layout consumes
-(`collapsed_step`, `toolbar_icon_scale`), and `RenderFrame` keeps carrying the
-whole `BarPreferences`. The AppKit adapter reads them through pure helpers
+`BarPreferences` gains all the values, `BarMetrics` gains the one the layout
+consumes (`collapsed_step`), and `RenderFrame` keeps carrying the whole
+`BarPreferences`. `toolbar_icon_scale` is a pure AppKit drawing input, so it
+stays in `BarPreferences`/`RenderFrame` rather than acquiring an unread metrics
+copy. The AppKit adapter reads the drawing values through pure helpers
 (`hover_wash`, `focus_fill`, `press_shrink_scale`, `tooltip_appearance`,
 `toolbar_point_size`) that tests can exercise without a screen. Nothing is
 parsed per draw: colours were parsed at load, and the numeric clamps are the same
@@ -110,15 +112,20 @@ one edit away for anyone who wants it.
 - Any of the pointer-visible values can be tuned against a given wallpaper and
   display without touching layout code, and every untouched configuration draws
   exactly the Bar it drew before.
-- A reload of appearance, timing or toolbar scale repaints the Bar and moves no
-  panel: the panel's frame is still a function of content width and band height,
-  and never of a colour, a radius, a scale or a delay.
+- A reload of appearance, timing or toolbar scale repaints the Bar without
+  changing its panel geometry: none of those drawing values is an input to the
+  panel's content width or band height.
 - Only inputs the layout really consumes — `icon_size`, the label width bounds,
-  and `collapsed_icon_step` — can change the pill's width, and even then only the
-  Bar's own chrome changes; no window is ever laid out from a Bar option.
-- The `bar` table keeps tolerating unknown keys, because that is what lets the
-  retired geometry keys and the old `workspace_labels` mapping load from an older
-  `init.lua`. Every key this ADR adds is known, validated and drawn.
+  `collapsed_icon_step`, spacing and toolbar visibility — can change the pill's
+  width or the panel's extent when a reload changes them. Even then only the
+  Bar's own chrome changes; no desktop window, column, or Column Tabs content is
+  moved or resized from a Bar option.
+- The `bar` table rejects unknown keys so a misspelled new option fails the
+  whole candidate reload. The retired geometry keys (`height`, `handle_height`,
+  `handle_radius`, `embed_in_menu_bar`, `top_offset`, `max_width` and
+  `screen_padding`) and the old `workspace_labels` mapping are explicit
+  deprecated serde fields whose values are ignored. Every key this ADR adds is
+  known, validated and drawn.
 - Real-machine acceptance is still unverified: the landed look of the wash and
   tooltip colours over real wallpapers, the re-derived toolbar symbols at unusual
   scales, and the subjective feel of a non-default tooltip hold are manual checks.

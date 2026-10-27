@@ -500,7 +500,10 @@ nothing:
 
 Colours accept `#RRGGBB` or `#RRGGBBAA`. A malformed colour or an out-of-range
 number rejects the whole candidate configuration, so a failed edit keeps the
-configuration you were already running; `bar` never half-applies. A successful
-reload repaints the Bar without moving its panel. See
-[Bar Configuration](BAR.md#configuration) for the full inventory, including the
-retired keys an older `init.lua` may still contain.
+configuration you were already running; `bar` never half-applies. Unknown keys
+also reject the whole candidate. A successful reload may change the Bar panel's
+own size when a Bar-layout input changes, including `collapsed_icon_step`, the
+workspace label width bounds, `icon_size`, spacing, or toolbar visibility, but
+it never moves or resizes any desktop window, column, or Column Tabs content.
+See [Bar Configuration](BAR.md#configuration) for the full inventory, including
+the explicitly deprecated keys an older `init.lua` may still contain.

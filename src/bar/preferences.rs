@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de};
 
 use super::layout::BarMetrics;
 use crate::util::Color;
@@ -68,8 +68,23 @@ pub enum NotchSide {
     Right,
 }
 
+/// A retired `bar.*` value whose presence is accepted for compatibility but
+/// whose contents have no meaning. Deserializing into `IgnoredAny` keeps the
+/// old key from becoming an unknown-field error without retaining its value.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct DeprecatedBarValue;
+
+impl<'de> Deserialize<'de> for DeprecatedBarValue {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        de::IgnoredAny::deserialize(deserializer).map(|_| Self)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 #[allow(clippy::struct_excessive_bools)] // Independent user-facing visibility/style switches.
 pub struct BarPreferences {
     /// Resolved from the observed menu bar, never from configuration: the Bar
@@ -146,6 +161,33 @@ pub struct BarPreferences {
     /// Widest a Space label may be, in points. Default: 120, range 0-400, and
     /// it is never below `workspace_label_min_width`.
     pub workspace_label_max_width: f64,
+    /// Retired floating-pill geometry from an older `init.lua`. The Bar's
+    /// height now comes from the menu-bar band; the key is accepted but has no
+    /// effect. Unknown `bar` keys still reject the whole candidate.
+    #[serde(rename = "height")]
+    pub(crate) _deprecated_height: DeprecatedBarValue,
+    /// Retired Bar Handle geometry. See `_deprecated_height`.
+    #[serde(rename = "handle_height")]
+    pub(crate) _deprecated_handle_height: DeprecatedBarValue,
+    /// Retired Bar Handle geometry. See `_deprecated_height`.
+    #[serde(rename = "handle_radius")]
+    pub(crate) _deprecated_handle_radius: DeprecatedBarValue,
+    /// Retired menu-bar embedding switch. See `_deprecated_height`.
+    #[serde(rename = "embed_in_menu_bar")]
+    pub(crate) _deprecated_embed_in_menu_bar: DeprecatedBarValue,
+    /// Retired pill placement input. See `_deprecated_height`.
+    #[serde(rename = "top_offset")]
+    pub(crate) _deprecated_top_offset: DeprecatedBarValue,
+    /// Retired pill width cap. See `_deprecated_height`.
+    #[serde(rename = "max_width")]
+    pub(crate) _deprecated_max_width: DeprecatedBarValue,
+    /// Retired pill inset. See `_deprecated_height`.
+    #[serde(rename = "screen_padding")]
+    pub(crate) _deprecated_screen_padding: DeprecatedBarValue,
+    /// Retired named-workspace mapping. Space labels are always numeric now;
+    /// the table is accepted for compatibility but never read.
+    #[serde(rename = "workspace_labels")]
+    pub(crate) _deprecated_workspace_labels: DeprecatedBarValue,
 }
 
 impl Default for BarPreferences {
@@ -189,6 +231,14 @@ impl Default for BarPreferences {
             tooltip_corner_radius: DEFAULT_TOOLTIP_CORNER_RADIUS,
             workspace_label_min_width: DEFAULT_WORKSPACE_LABEL_MIN_WIDTH,
             workspace_label_max_width: DEFAULT_WORKSPACE_LABEL_MAX_WIDTH,
+            _deprecated_height: DeprecatedBarValue,
+            _deprecated_handle_height: DeprecatedBarValue,
+            _deprecated_handle_radius: DeprecatedBarValue,
+            _deprecated_embed_in_menu_bar: DeprecatedBarValue,
+            _deprecated_top_offset: DeprecatedBarValue,
+            _deprecated_max_width: DeprecatedBarValue,
+            _deprecated_screen_padding: DeprecatedBarValue,
+            _deprecated_workspace_labels: DeprecatedBarValue,
         }
     }
 }
@@ -334,9 +384,6 @@ impl BarPreferences {
             },
             collapsed_step: self.collapsed_step(),
             toolbar_width: self.toolbar_width(),
-            toolbar_icon_scale: self
-                .toolbar_icon_scale
-                .clamp(MIN_TOOLBAR_ICON_SCALE, MAX_TOOLBAR_ICON_SCALE),
             collapse_inactive_spaces: self.collapse_inactive_spaces,
         }
     }
@@ -516,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn metrics_carry_the_deck_step_and_the_toolbar_icon_scale() {
+    fn metrics_carry_the_layout_inputs_and_leave_drawing_to_preferences() {
         let prefs = BarPreferences {
             collapsed_icon_step: 9.0,
             toolbar_icon_scale: 0.8,
@@ -524,10 +571,10 @@ mod tests {
         };
         let metrics = prefs.metrics();
         assert!(fine(metrics.collapsed_step, 9.0));
-        assert!(fine(metrics.toolbar_icon_scale, 0.8));
+        assert!(fine(prefs.toolbar_icon_scale, 0.8));
         let defaults = BarPreferences::default().metrics();
         assert!(fine(defaults.collapsed_step, 5.0));
-        assert!(fine(defaults.toolbar_icon_scale, 0.62));
+        assert!(fine(BarPreferences::default().toolbar_icon_scale, 0.62));
     }
 
     #[test]
@@ -679,6 +726,33 @@ mod tests {
                 .map(BarPreferences::workspace_label)
                 .collect::<Vec<_>>(),
             vec!["1", "2", "3", "4"]
+        );
+    }
+
+    #[test]
+    fn deprecated_bar_geometry_is_explicit_but_unknown_keys_are_rejected() {
+        let deprecated: BarPreferences = serde_json::from_str(
+            r#"{
+                "height": "forty",
+                "handle_height": [12],
+                "handle_radius": {"old": true},
+                "embed_in_menu_bar": false,
+                "top_offset": 8,
+                "max_width": 900,
+                "screen_padding": 20,
+                "workspace_labels": {"1": "A"}
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(deprecated, BarPreferences::default());
+
+        let error = serde_json::from_str::<BarPreferences>(r#"{"toolbar_icon_scal": 0.8}"#)
+            .expect_err("a misspelled new key must not silently use its default");
+        assert!(
+            error
+                .to_string()
+                .contains("unknown field `toolbar_icon_scal`"),
+            "{error}"
         );
     }
 }

@@ -77,11 +77,6 @@ pub struct BarMetrics {
     ///
     /// [`BarPreferences::collapsed_icon_step`]: super::preferences::BarPreferences::collapsed_icon_step
     pub collapsed_step: f64,
-    /// Toolbar symbol size as a fraction of the button's own width. See
-    /// [`BarPreferences::toolbar_icon_scale`].
-    ///
-    /// [`BarPreferences::toolbar_icon_scale`]: super::preferences::BarPreferences::toolbar_icon_scale
-    pub toolbar_icon_scale: f64,
     /// Whether Spaces macOS is not showing are drawn as a compact deck instead
     /// of showing their columns. See [`BarPreferences::collapse_inactive_spaces`].
     ///
@@ -100,7 +95,6 @@ impl Default for BarMetrics {
             horizontal_padding: 6.0,
             label_width: 24.0,
             collapsed_step: super::preferences::DEFAULT_COLLAPSED_ICON_STEP,
-            toolbar_icon_scale: super::preferences::DEFAULT_TOOLBAR_ICON_SCALE,
             collapse_inactive_spaces: false,
         }
     }

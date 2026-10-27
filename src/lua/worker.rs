@@ -907,14 +907,23 @@ mod tests {
 
         for invalid in [
             "spool.setup { bar = { corner_radius = 'invalid' } }",
+            "spool.setup { bar = { toolbar_icon_scal = 0.8 } }",
             "spool.setup { bar = { show_workspace_labels = true } }; error('abort reload')",
             "spool.setup { swipe = { sensitivity = 0/0 }, options = { sliver_width = 99 } }",
         ] {
             std::fs::write(&script, invalid).unwrap();
             worker.send_reload(script.clone());
-            assert!(next_flash(&worker, "invalid configuration").starts_with("Lua error:"));
+            let error = next_flash(&worker, "invalid configuration");
+            assert!(error.starts_with("Lua error:"), "{invalid}: {error}");
+            if invalid.contains("toolbar_icon_scal") {
+                assert!(
+                    error.contains("unknown field `toolbar_icon_scal`"),
+                    "{error}"
+                );
+            }
             let config = worker.built_config().unwrap();
             assert!(!config.bar_preferences().show_workspace_labels);
+            assert!((config.bar_preferences().toolbar_icon_scale - 0.62).abs() < f64::EPSILON);
             assert_eq!(config.sliver_width(), 9);
         }
 

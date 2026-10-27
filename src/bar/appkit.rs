@@ -78,16 +78,39 @@ struct BarViewIvars {
     icons: RefCell<HashMap<String, Retained<NSImage>>>,
 }
 
+/// The inputs that determine a toolbar symbol's drawn size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ToolbarSymbolMetrics {
+    button_width: f64,
+    scale: f64,
+}
+
+impl ToolbarSymbolMetrics {
+    fn new(button_width: f64, scale: f64) -> Self {
+        Self {
+            button_width,
+            scale,
+        }
+    }
+
+    /// Whether a symbol configured for `self` must be derived again for these
+    /// inputs. Width is part of the identity because point size is a fraction
+    /// of the button, not just the scale.
+    fn needs_reconfiguration(self, current: Self) -> bool {
+        self != current
+    }
+}
+
 /// One toolbar button: the native view, the symbol it was made from, and the
-/// icon scale that symbol is currently drawn at.
+/// width and scale that symbol is currently derived for.
 #[derive(Debug)]
 struct ToolbarButtonRecord {
     action: Action,
     button: Retained<NSButton>,
-    /// The symbol at its unconfigured size, kept so a reloaded icon scale can
+    /// The symbol at its unconfigured size, kept so a width or scale change can
     /// re-derive the drawn point size without recreating the button.
     symbol: Retained<NSImage>,
-    scale: f64,
+    symbol_metrics: ToolbarSymbolMetrics,
 }
 
 /// The point size one toolbar symbol is configured at: the button's own width
@@ -243,7 +266,7 @@ impl BarView {
             action: control.action.clone(),
             button,
             symbol,
-            scale,
+            symbol_metrics: ToolbarSymbolMetrics::new(control.rect.width, scale),
         })
     }
 
@@ -272,18 +295,6 @@ impl BarView {
         }
         let tint = foreground_color(preferences, 1.0);
         for record in buttons.iter_mut() {
-            // A reloaded icon scale re-derives the drawn symbol in place: the
-            // button keeps its view, its frame and its position, so only the
-            // picture changes. The scale comes from a validated range, so an
-            // inexact comparison only ever costs one redundant re-derivation.
-            if (record.scale - scale).abs() > f64::EPSILON {
-                record.button.setImage(Some(&configured_symbol(
-                    &record.symbol,
-                    record.button.frame().size.width,
-                    scale,
-                )));
-                record.scale = scale;
-            }
             match controls
                 .iter()
                 .find(|control| control.action == record.action)
@@ -292,6 +303,19 @@ impl BarView {
                 // them floating over the desktop; a collapsed Bar has none.
                 None => record.button.setHidden(true),
                 Some(control) => {
+                    // A width or scale change re-derives the drawn symbol in
+                    // place: the button keeps its view, frame and position, so
+                    // only the picture changes. Both inputs are read from the
+                    // current control, not the old view frame.
+                    let current = ToolbarSymbolMetrics::new(control.rect.width, scale);
+                    if record.symbol_metrics.needs_reconfiguration(current) {
+                        record.button.setImage(Some(&configured_symbol(
+                            &record.symbol,
+                            current.button_width,
+                            current.scale,
+                        )));
+                        record.symbol_metrics = current;
+                    }
                     record.button.setHidden(hidden);
                     // The buttons lead the Bar's group, so they ride out with it.
                     let mut rect = control.rect;
@@ -1947,6 +1971,18 @@ mod tests {
         assert!((toolbar_point_size(18.0, 0.3) - 11.0).abs() < 1e-9);
         // A button narrower than the floor cannot clamp inward.
         assert!((toolbar_point_size(8.0, 0.62) - 8.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_width_change_reconfigures_the_toolbar_symbol_at_the_same_scale() {
+        let initial = ToolbarSymbolMetrics::new(24.0, 0.62);
+        assert!(!initial.needs_reconfiguration(ToolbarSymbolMetrics::new(24.0, 0.62)));
+
+        let wider = ToolbarSymbolMetrics::new(30.0, 0.62);
+        assert!(initial.needs_reconfiguration(wider));
+        assert!((toolbar_point_size(wider.button_width, wider.scale) - 18.6).abs() < 1e-9);
+
+        assert!(initial.needs_reconfiguration(ToolbarSymbolMetrics::new(24.0, 0.8)));
     }
 
     #[test]

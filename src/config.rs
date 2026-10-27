@@ -2508,6 +2508,28 @@ mod lua_setup_tests {
     }
 
     #[test]
+    fn a_misspelled_bar_key_rejects_the_whole_candidate() {
+        let lua = Lua::new();
+        let value = lua
+            .load(
+                r"return {
+                    options = { sliver_width = 11 },
+                    bar = { show_workspace_labels = false, toolbar_icon_scal = 0.8 },
+                }",
+            )
+            .eval()
+            .expect("the chunk itself runs");
+        let error = config_from_lua(&lua, value)
+            .expect_err("a misspelled bar key must reject the configuration");
+        assert!(
+            error
+                .to_string()
+                .contains("unknown field `toolbar_icon_scal`"),
+            "the error must name the misspelled key: {error}"
+        );
+    }
+
+    #[test]
     fn bar_appearance_options_load_values_and_reject_bad_ones() {
         let config = config_from_source(
             r##"return { bar = {
