@@ -57,3 +57,4 @@ wayfinding map.
 | [0048](0048-column-tabs-bar-defaults-and-icon-centering.md) | Column Tabs bars start on the left and center a fitting icon stack | Accepted; icon centering retained, bar geometry superseded by 0049 |
 | [0049](0049-column-tabs-bar-floats-outside-column-layout.md) | The Column Tabs bar floats outside column layout | Accepted; supersedes the bar geometry of 0045, the reveal geometry of 0047, and the vertical-only bar of 0048 |
 | [0050](0050-column-tabs-bar-appearance-and-interaction.md) | The Column Tabs bar has its own appearance and pointer interaction | Accepted; amends 0049's configuration surface, keeps its floating rule |
+| [0051](0051-bar-appearance-and-interaction-options.md) | The top Bar's appearance and hover interaction are configuration | Accepted; narrows 0018's drawing constants and 0003's collapse geometry, keeps 0008's seam |

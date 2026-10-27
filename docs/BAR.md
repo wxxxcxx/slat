@@ -83,8 +83,9 @@ more. Its frame never moves; only what is drawn inside it slides.
   dragged like any other (see Interaction). Set
   `bar.collapse_inactive_spaces = true` to shrink the Spaces you are not on into
   a compact deck instead.
-- A collapsed Space shows up to four application icons as a compact deck, with at
-  least 5px exposed edges, without added backing plates or icon outlines. The first
+- A collapsed Space shows up to four application icons as a compact deck, with
+  `bar.collapsed_icon_step` points exposed per layer (5 by default), without
+  added backing plates or icon outlines. The first
   window in layout order is the front card; rendering proceeds back to front.
   All collapsed icons use the normal icon size and share one horizontal lane,
   including members of Stack and Tabs columns. Collapse/expansion interpolates
@@ -98,8 +99,9 @@ more. Its frame never moves; only what is drawn inside it slides.
   symbol or extra reserved width. Fullscreen status never adds a Space outline or selection
   color; the existing active-Space and focused-window accents remain independent.
 - The exact focused window has a moving accent fill, outline and bottom
-  indicator. The indicator paints above icon decks so backing plates cannot
-  hide selection.
+  indicator; the fill keeps `selection_fill_opacity` of `selection_color`'s
+  alpha (35% by default) while the outline and indicator keep all of it. The
+  indicator paints above icon decks so backing plates cannot hide selection.
 - Space labels are centered horizontally and vertically and always use the
   one-based numeric Space ordinal. The old `[workspace_labels]` name mapping
   is no longer supported; existing entries are ignored rather than producing
@@ -158,20 +160,26 @@ content, and a notched display balances the lanes around the Notch instead.
 
 ## Interaction
 
-- Hovering a window icon pads it with a translucent white wash; holding the
-  hover 300ms names it in a tooltip (`App — window title`) hung below the
-  pill. Hovering a Space lane names the lane instead (`Space N — click to
+- Hovering a window icon pads it with a wash of `hover_color` (a translucent
+  white by default) rounded to `hover_corner_radius`; holding the hover for
+  `tooltip_delay_ms` (300ms by default) names it in a tooltip
+  (`App — window title`) hung below the pill, filled with
+  `tooltip_background_color` and lettered in `tooltip_foreground_color`.
+  Hovering a Space lane names the lane instead (`Space N — click to
   switch`); lanes never wash. Passing over stays silent: the hold restarts on
   every target change, and dragging, collapsing, or the overview takes the
-  tooltip away.
-- A held press shrinks the window icon to 86% around its centre until the
-  release, the drag, or the cancellation takes it away; an active drag replaces
-  the shrink with its preview. Space lanes do not shrink: their switch is the
-  feedback.
+  tooltip away. A zero hold shows the tooltip on the first frame the pointer
+  rests anywhere.
+- A held press shrinks the window icon to `press_scale` around its centre (86%
+  by default) until the release, the drag, or the cancellation takes it away; an
+  active drag replaces the shrink with its preview. Space lanes do not shrink:
+  their switch is the feedback.
 - Two fixed icon buttons lead the group and open Mission Control and toggle Show
-  Desktop. Native buttons provide hover tooltips and click feedback without
-  taking keyboard focus. Their hover wash breathes while the pointer is on
-  them, and their momentary press-in is the native button's own. The Space strip scrolls and clips independently to
+  Desktop. Their symbols are drawn at `toolbar_icon_scale` of the button's own
+  width, never below 11pt and never larger than the button. Native buttons
+  provide hover tooltips and click feedback without taking keyboard focus. Their
+  hover wash breathes while the pointer is on them, and their momentary press-in
+  is the native button's own. The Space strip scrolls and clips independently to
   their right; neither button is a window-drag target, and both move with the
   group they lead. They also work in observe-only Space mode.
 - Both buttons dispatch the shared `Action::MissionControl` / `Action::ShowDesktop`
@@ -380,6 +388,21 @@ spool.setup {
                                       -- width their columns need (one icon per
                                       -- window); true shrinks them into a compact
                                       -- deck of up to four icons instead.
+    -- Appearance tuning; every default is the value the Bar drew with before
+    -- these keys existed.
+    collapsed_icon_step = 5, -- points between two deck layers; 1-24.
+    toolbar_icon_scale = 0.62, -- toolbar symbol size / button width; 0.3-1.0.
+    hover_color = "#FFFFFF24", -- wash behind the icon under the pointer.
+    hover_corner_radius = 6, -- points; 0-20.
+    press_scale = 0.86, -- held press shrinks the icon to this scale; 0.5-1.0.
+    selection_fill_opacity = 0.35, -- focus fill's share of selection_color's
+                                   -- alpha; 0-1.
+    tooltip_delay_ms = 300, -- hover hold before the title tooltip; 0-5000.
+    tooltip_background_color = "#000000C7",
+    tooltip_foreground_color = "#FFFFFF",
+    tooltip_corner_radius = 6, -- points; 0-20.
+    workspace_label_min_width = 24, -- points; 0-200.
+    workspace_label_max_width = 120, -- points; 0-400, and never below the floor.
   },
 }
 ```
@@ -404,6 +427,18 @@ separate Bar config file or file polling in the renderer.
 | `reveal_on_focus_change` | `true` | Bring the pill back on every Space switch and window-focus change, and put an idle pill away again after 3 seconds. Needs `auto_hide`; hovering, pressing, or toggling takes over. |
 | `corner_radius` | `9` | The pill's (and sliver's) bottom corners. The top edge is glued to the screen top and never rounds. |
 | `collapse_inactive_spaces` | `false` | `true` shrinks the Spaces macOS is not showing into a compact deck of up to four icons each. `false` draws every Space's columns, each at the width it needs, so no icon of an inactive Space is traded away for a narrower slot and a window in any of them can be clicked or dragged. |
+| `collapsed_icon_step` | `5` | Points of exposure between two layers of a collapsed Space's deck, 1-24. The deck lane is `(layers - 1) * step + icon_size` wide, so the default reproduces the shipped deck exactly. It changes what a collapsed Space draws, never a window. |
+| `toolbar_icon_scale` | `0.62` | Toolbar symbol point size as a fraction of the button's own width, 0.3-1.0. The symbol is never drawn below 11pt or larger than the button, so a scale below about `11 / button_width` draws the same 11pt symbol. |
+| `hover_color` | `"#FFFFFF24"` | The wash behind the icon under the pointer. The 8-bit spelling of the shipped 14% white. |
+| `hover_corner_radius` | `6` | Corner radius of that wash in points, 0-20. `0` draws a square wash. |
+| `press_scale` | `0.86` | Scale a held press shrinks a window icon to around its centre, 0.5-1.0. Space lanes never shrink; their switch is the feedback. |
+| `selection_fill_opacity` | `0.35` | How much of `selection_color`'s alpha the moving focus fill keeps, 0-1. The outline and the bottom indicator keep the full colour, so `0` leaves a hollow selection. |
+| `tooltip_delay_ms` | `300` | Hover hold, in milliseconds, before the title tooltip appears, 0-5000. `0` shows it on the first frame the pointer rests on a target. The hold restarts on every target change. |
+| `tooltip_background_color` | `"#000000C7"` | Tooltip panel fill. The 8-bit spelling of the shipped 78% black. |
+| `tooltip_foreground_color` | `"#FFFFFF"` | Tooltip text colour. |
+| `tooltip_corner_radius` | `6` | Tooltip panel corner radius in points, 0-20. |
+| `workspace_label_min_width` | `24` | Narrowest a Space label may be, in points, 0-200. Also the width a label reserves before any text is measured. |
+| `workspace_label_max_width` | `120` | Widest a Space label may be, in points, 0-400, and never below `workspace_label_min_width`. |
 
 The Bar is a content-sized pill: its width follows what it shows, so the pill's
 own geometry is not configurable. The pill's
@@ -414,15 +449,32 @@ by display id and only falls back to its own native observation when the ECS
 has no display for it. `[18, 64]` is the Bar's *drawing* envelope, not the pill:
 the layout uses the exact value, and a value outside the envelope is drawn at the
 envelope's edge and logged as a split. `bar.corner_radius` rounds the pill's own
-bottom corners. `bar.height` is still the retired band key and `bar.handle_height`
-/ `bar.handle_radius` are the retired handle keys: all are ignored, not
-rejected. `embed_in_menu_bar`,
-`top_offset`, `max_width` and `screen_padding` are retired the same way; an `init.lua` that
-still sets any of them keeps loading and the keys are ignored.
+bottom corners. `bar.height` is the retired band key and `bar.handle_height` /
+`bar.handle_radius` are the retired handle keys. `embed_in_menu_bar`,
+`top_offset`, `max_width`, `screen_padding` and the old `workspace_labels` mapping
+are also retained as explicitly deprecated fields: their values are ignored, but
+their presence still loads from an older `init.lua`. Every other unknown key in
+`bar` is an error, so a misspelled new key rejects the whole candidate instead
+of silently leaving its default in place.
 
-Existing spacing, background/border, shadow, selection color, focus ring and
+Existing spacing, background/border, shadow, selection colour, focus ring and
 label-visibility settings remain available. All lengths use logical points, not
 physical Retina pixels. Non-finite numeric values reject the reload.
+
+The three tuning colours are parsed once, while the table is deserialized, from
+`#RRGGBB` or `#RRGGBBAA`; a malformed colour rejects the whole candidate
+configuration and the previous one stays live, exactly as a malformed
+`column_tabs` colour does. Every other new key is range-checked at load: a value
+outside its documented range is an error, not a silent clamp, so a typo cannot
+quietly leave the Bar at its default. Only the deprecated fields listed above
+are accepted without effect; all other unknown keys reject the candidate.
+
+A reload may resize the Bar panel when one of its layout inputs changes:
+`icon_size`, spacing, toolbar visibility, the label width bounds, or
+`collapsed_icon_step` for a Space drawn as a deck. It never moves or resizes a
+desktop window, a column, or Column Tabs content. Appearance values, tooltip
+timing and colours, and the toolbar scale reach the drawing code through the
+same frame the Bar already publishes; none of those touches a window.
 
 ## Validation Boundary
 
@@ -431,7 +483,8 @@ pill centring and screen clamping, sliver geometry and its taller hit zone,
 autohide expand/collapse edges, lane balancing around the notch, display offsets,
 notch bounds, explicit-height clamping, icon centering, toolbar width reclamation,
 and atomic clip changes when controls or display height change. They also cover fixed-height stack geometry, focus promotion, numeric labels,
-deck paint order and exposed regions, label-width removal,
+deck paint order and exposed regions, the configured deck exposure step,
+label-width removal,
 empty-content geometry, interrupted motion, per-frame clipping and animated
 hit targets. ECS projection tests also cover inactive and fullscreen Spaces,
 withdrawn accessibility surfaces, inactive floating windows, Space switching,
@@ -452,8 +505,12 @@ an in-memory `BarSurface` that records every effect and replays queued
 panel ensure/remove, `toggle_collapse` targeting the active display only, the
 input-to-action mapping (press/release, scroll, cancel, toolbar activate) and
 per-display routing, and the toolbar, button-highlight and drag-preview effects.
-They never render. The visual and native half still requires desktop
-acceptance: what CoreGraphics draws (chrome, icons, blur), the `NSButton`
+They never render. The appearance seam is covered by pure tests instead: the
+defaults reproduce the shipped wash, focus fill, press scale and tooltip style,
+configured values reach the render frame, a zero tooltip hold shows at once, and
+a reloaded appearance leaves the panel frame untouched. The visual and native
+half still requires desktop acceptance: what CoreGraphics draws (chrome, icons,
+blur, the configured wash and tooltip colours), the `NSButton`
 toolbar and its tooltips, real mouse-event routing and the panel's click-through
 to the menu bar underneath, the `Stationary` window behaviour, multi-display
 arrangements, live Space switching, drag gestures and the subjective

@@ -2508,6 +2508,109 @@ mod lua_setup_tests {
     }
 
     #[test]
+    fn a_misspelled_bar_key_rejects_the_whole_candidate() {
+        let lua = Lua::new();
+        let value = lua
+            .load(
+                r"return {
+                    options = { sliver_width = 11 },
+                    bar = { show_workspace_labels = false, toolbar_icon_scal = 0.8 },
+                }",
+            )
+            .eval()
+            .expect("the chunk itself runs");
+        let error = config_from_lua(&lua, value)
+            .expect_err("a misspelled bar key must reject the configuration");
+        assert!(
+            error
+                .to_string()
+                .contains("unknown field `toolbar_icon_scal`"),
+            "the error must name the misspelled key: {error}"
+        );
+    }
+
+    #[test]
+    fn bar_appearance_options_load_values_and_reject_bad_ones() {
+        let config = config_from_source(
+            r##"return { bar = {
+                collapsed_icon_step = 7,
+                toolbar_icon_scale = 0.8,
+                hover_color = "#11223344",
+                hover_corner_radius = 8,
+                press_scale = 0.7,
+                selection_fill_opacity = 0.5,
+                tooltip_delay_ms = 0,
+                tooltip_background_color = "#010203C8",
+                tooltip_foreground_color = "#FEDCBA",
+                tooltip_corner_radius = 4,
+                workspace_label_min_width = 30,
+                workspace_label_max_width = 90,
+            } }"##,
+        );
+        let preferences = config.bar_preferences();
+        assert!((preferences.collapsed_icon_step - 7.0).abs() < f64::EPSILON);
+        assert!((preferences.toolbar_icon_scale - 0.8).abs() < f64::EPSILON);
+        assert_eq!(
+            preferences.hover_color,
+            crate::util::Color::from_u8(0x11, 0x22, 0x33, 0x44)
+        );
+        assert!((preferences.hover_corner_radius - 8.0).abs() < f64::EPSILON);
+        assert!((preferences.press_scale - 0.7).abs() < f64::EPSILON);
+        assert!((preferences.selection_fill_opacity - 0.5).abs() < f64::EPSILON);
+        assert_eq!(preferences.tooltip_delay_ms, 0);
+        assert_eq!(
+            preferences.tooltip_background_color,
+            crate::util::Color::from_u8(0x01, 0x02, 0x03, 0xC8)
+        );
+        assert_eq!(
+            preferences.tooltip_foreground_color,
+            crate::util::Color::from_u8(0xFE, 0xDC, 0xBA, 0xFF)
+        );
+        assert!((preferences.tooltip_corner_radius - 4.0).abs() < f64::EPSILON);
+        assert!((preferences.workspace_label_min_width - 30.0).abs() < f64::EPSILON);
+        assert!((preferences.workspace_label_max_width - 90.0).abs() < f64::EPSILON);
+
+        // An untouched `bar` table keeps the shipped look and timing.
+        let shipped = config_from_source("return { bar = { } }");
+        assert_eq!(
+            shipped.bar_preferences(),
+            crate::bar::BarPreferences {
+                height: 0.0,
+                ..crate::bar::BarPreferences::default()
+            }
+        );
+
+        // Every rejected value takes the whole reload with it: the previous
+        // configuration stays live rather than half-applying.
+        let lua = Lua::new();
+        // A malformed colour is refused while the table is deserialized, so the
+        // error names the colour rather than one `bar` field.
+        for source in [
+            r##"return { bar = { hover_color = "#12345" } }"##,
+            r#"return { bar = { tooltip_foreground_color = "white" } }"#,
+        ] {
+            let value: mlua::Value = lua.load(source).eval().expect("the chunk itself runs");
+            let error = config_from_lua(&lua, value).expect_err("the reload must be refused");
+            assert!(error.to_string().contains("color"), "{source}: {error}");
+        }
+        for source in [
+            "return { bar = { collapsed_icon_step = 30 } }",
+            "return { bar = { toolbar_icon_scale = 2 } }",
+            "return { bar = { hover_corner_radius = -1 } }",
+            "return { bar = { press_scale = 0 } }",
+            "return { bar = { selection_fill_opacity = 1.5 } }",
+            "return { bar = { tooltip_delay_ms = 5001 } }",
+            "return { bar = { tooltip_corner_radius = 40 } }",
+            "return { bar = { workspace_label_min_width = 100, workspace_label_max_width = 40 } }",
+        ] {
+            let value: mlua::Value = lua.load(source).eval().expect("the chunk itself runs");
+            let error = config_from_lua(&lua, value).expect_err("the reload must be refused");
+            let text = error.to_string();
+            assert!(text.contains("bar."), "{source}: {text}");
+        }
+    }
+
+    #[test]
     fn setup_table_populates_accessors() {
         let config = config_from_source(
             r"return {
