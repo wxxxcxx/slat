@@ -42,3 +42,4 @@ wayfinding map.
 | [0033](0033-focused-column-insertion.md) | An arriving window opens a column behind the column that had focus | Accepted |
 | [0034](0034-click-intent-owns-reveal.md) | A click owns reveal; a sheet is a reveal proxy for its window | Accepted |
 | [0035](0035-one-reveal-one-target.md) | One visual animation, one final target | Accepted |
+| [0036](0036-active-visible-space-gates-reveal.md) | A confirmed focus gates state, the active visible Space gates the reveal effect | Accepted |

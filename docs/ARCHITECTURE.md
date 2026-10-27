@@ -174,18 +174,21 @@ directly, and that is what the mouse wheel uses; **scroll-into-view
 `(entity, mode)`** computes the offset that puts that window where the mode says
 and calls the raw set. Every movement is one of the two.
 
-Four triggers. Any **observed focus change** — a click, a keyboard change, a newly
-focused window, a macOS notification, or Spool's own restoration — calls
+Four triggers. Any **observed focus change** — a click, a keyboard change, a
+newly focused window, a macOS notification, or Spool's own restoration — calls
 scroll-into-view with the configured mode, so `center`, `left` and `right` place
 the window at that anchor even when it is already fully visible, and `visible`
-moves it only when it is not. A **structural change** (a column added, removed or
-resized) scrolls the focused window into view; the old offset is not preserved —
-there is no **continuity** compensation — and with nothing focused it clamps the
-offset into the range and does nothing else. A **mouse scroll** writes the offset
-directly and stays where the gesture left it; only a structural change or a focus
-change overwrites it. A **display change** treats only the strips whose viewport
-actually changed as structurally changed, so strips on untouched displays do not
-move.
+moves it only when it is not. A focus change only moves a strip when that strip
+is the active display's active, visible Space, and only when an explicit intent
+asked for it — the focus a Space arrives with does not; see
+[ADR 0036](adr/0036-active-visible-space-gates-reveal.md). A **structural change**
+(a column added, removed or resized) scrolls the focused window into view; the old
+offset is not preserved — there is no **continuity** compensation — and with
+nothing focused it clamps the offset into the range and does nothing else. A
+**mouse scroll** writes the offset directly and stays where the gesture left it;
+only a structural change or a focus change overwrites it. A **display change**
+treats only the strips whose viewport actually changed as structurally changed, so
+strips on untouched displays do not move.
 
 Every reveal target is derived from the **published** column projection, not from
 the projection that merely bounds the strip. A column whose width intent does not
@@ -208,6 +211,32 @@ down on that frame, exactly as `reshuffle_layout_strip` and
 `ensure_visible_in_strip` already do, so the arrival's one reveal is the one the
 confirmed focus drives in `PostUpdate`. See
 [ADR 0035](adr/0035-one-reveal-one-target.md).
+
+A reveal is a native effect, so the Space it may animate is the one the user can
+see: the active display's active, visible strip. `autocenter_window_on_focus`
+matches that strip **by entity** (`ActiveDisplay::active_strip_entity`, the strip
+carrying `ActiveWorkspaceMarker`) and requires the confirmed focus to be a member
+of it. A focus change on a hidden Space — or on a visible Space of a display the
+menu bar is not on — still updates state: the coordinator confirms it,
+`FocusedMarker` moves, the selection memory follows. It writes no `StripOffset`
+and queues no `RepositionMarker`. The entity match is the point: searching every
+strip for the one that contains the window answers "which Space holds this
+window" and never "is that Space on screen", which is how a hidden Space used to
+scroll itself before the visible Space's final focus scrolled it back — the
+`-1087 -> 4 -> -1087` twitch.
+
+The Space that just became the active one is **settling** its focus, and settling
+reveals nothing: `reconcile_display_space_projections` writes
+`ArrivalFocusSettling` together with `ActiveWorkspaceMarker`, and while it is
+present `autocenter_window_on_focus` and `reshuffle_layout_strip` stand down, so
+the offset the user left the Space at is exactly what they come back to. It ends
+on the first explicit reveal intent that names no window of its own
+(`EnsureVisibleMarker` from a keyboard change or a command), on the confirmation
+of the window a click named, or when the Space stops being active. A click on a
+window in another Space parks `PendingReveal` on that Space's strip and is handed
+to the same shortfall reveal once the Space is active, so a click still reveals
+exactly its own column, once. The structural pass keeps 0035's rules. See
+[ADR 0036](adr/0036-active-visible-space-gates-reveal.md).
 
 A marked window that is *not* the focus is not exposed: a column outside the
 viewport is drawn as a sliver at the edge, so it is never invisible, and moving

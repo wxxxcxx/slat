@@ -1752,6 +1752,7 @@ type ObservedNativeSpaces<'w, 's> = Query<
         Has<ActiveWorkspaceMarker>,
         Has<PendingSpaceDestruction>,
         Has<FloatingLayer>,
+        Option<&'static crate::ecs::focus::PendingReveal>,
     ),
 >;
 
@@ -1814,7 +1815,8 @@ fn reconcile_display_space_projections(
         let mut found = false;
         let mut tombstoned = false;
 
-        for (entity, strip, child, native, visible, active, pending, has_layer) in spaces.iter_mut()
+        for (entity, strip, child, native, visible, active, pending, has_layer, click_reveal) in
+            spaces.iter_mut()
         {
             if strip.id() != space_id {
                 continue;
@@ -1870,7 +1872,16 @@ fn reconcile_display_space_projections(
                 let should_remove =
                     marker_expected != Some(space_id) && marker_expected.is_some() && active;
                 if should_insert {
-                    entity_commands.try_insert(ActiveWorkspaceMarker);
+                    // The Space became the active one with a click already
+                    // parked on it: that click named the window the user wants
+                    // to see, and it ends the arrival (ADR 0036). Without one,
+                    // the arrival ends on the first reveal intent instead.
+                    entity_commands.try_insert((
+                        ActiveWorkspaceMarker,
+                        crate::ecs::focus::ArrivalFocusSettling::new(
+                            click_reveal.map(|reveal| reveal.0),
+                        ),
+                    ));
                 } else if should_remove {
                     entity_commands.try_remove::<ActiveWorkspaceMarker>();
                 }

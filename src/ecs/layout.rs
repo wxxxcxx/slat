@@ -70,6 +70,7 @@ type StripPlacements<'w, 's> = Query<
         &'static ChildOf,
         Option<Ref<'static, ActiveWorkspaceMarker>>,
         Option<&'static ColumnScrolling>,
+        Has<crate::ecs::focus::ArrivalFocusSettling>,
     ),
     Without<PendingSpaceDestruction>,
 >;
@@ -3616,13 +3617,22 @@ pub(crate) fn reshuffle_layout_strip(
         if let Ok(mut cmd) = commands.get_entity(entity) {
             cmd.try_remove::<ReshuffleAroundMarker>();
         }
-        let Some((strip, strip_entity, strip_offset, child, active_marker, column_scrolling)) =
-            strips.into_iter().find(|strip| strip.0.contains(entity))
+        let Some((
+            strip,
+            strip_entity,
+            strip_offset,
+            child,
+            active_marker,
+            column_scrolling,
+            arriving,
+        )) = strips.into_iter().find(|strip| strip.0.contains(entity))
         else {
             return;
         };
 
-        if active_marker.is_some_and(|m| m.is_added()) {
+        // The focus a Space arrives with is state, not a reveal request, so this
+        // pass stands down with the structural one (ADR 0036).
+        if active_marker.is_some_and(|m| m.is_added()) || arriving {
             trace!("reshuffle_layout_strip: skipping newly active workspace {strip_entity}");
             return;
         }
@@ -3697,7 +3707,7 @@ pub(crate) fn ensure_visible_in_strip(
         if let Ok(mut cmd) = commands.get_entity(entity) {
             cmd.try_remove::<EnsureVisibleMarker>();
         }
-        let Some((_, strip_entity, strip_position, child, active_marker, _)) =
+        let Some((_, strip_entity, strip_position, child, active_marker, _, _)) =
             strips.into_iter().find(|s| s.0.contains(entity))
         else {
             continue;

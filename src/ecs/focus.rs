@@ -1,8 +1,9 @@
 use bevy::app::{App, Plugin, PostUpdate};
 use bevy::ecs::change_detection::{DetectChanges as _, DetectChangesMut as _};
+use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
-use bevy::ecs::lifecycle::Add;
+use bevy::ecs::lifecycle::{Add, Remove};
 use bevy::ecs::observer::On;
 use bevy::ecs::query::{Added, Has, With, Without};
 use bevy::ecs::resource::Resource;
@@ -696,6 +697,52 @@ impl FocusCoordinator {
     }
 }
 
+/// A Space that has just become the active one and is still settling the focus
+/// it came back with
+/// ([ADR 0036](../../docs/adr/0036-active-visible-space-gates-reveal.md)).
+///
+/// The focus a Space arrives with is state, not a reveal request: the user chose
+/// the *Space*, not a window, so the strip keeps the offset it was left at
+/// instead of scrolling to wherever that Space happens to return focused. The
+/// marker is written when `ActiveWorkspaceMarker` moves, and it ends in one of
+/// three ways:
+///
+/// * a reveal intent with no window of its own — a keyboard change or a command
+///   — asks for one (`EnsureVisibleMarker`), which is the user choosing a
+///   window in that Space;
+/// * the window such an intent *did* name is confirmed, in which case that
+///   intent owns the target (`target`);
+/// * the Space stops being the active one, so the arrival is over either way.
+///
+/// An ordinary focus change after that reveals as it always did.
+#[derive(Component, Debug, Clone, Copy)]
+pub(crate) struct ArrivalFocusSettling {
+    /// The window the explicit intent that arriving Space was clicked for named,
+    /// if any. Its own confirmation ends the arrival; every other confirmation
+    /// before it is the Space settling.
+    target: Option<Entity>,
+}
+
+impl ArrivalFocusSettling {
+    /// The arrival state an arriving Space is given together with the active
+    /// marker, carrying the window a parked click named, if there was one.
+    pub(crate) const fn new(target: Option<Entity>) -> Self {
+        Self { target }
+    }
+}
+
+/// The reveal intent a click recorded for a window in a Space that is not the
+/// active one yet ([ADR 0036](../../docs/adr/0036-active-visible-space-gates-reveal.md)).
+///
+/// Clicking a window is the clearest reveal intent there is — the user pointed
+/// at the column — but the effect belongs to the Space that owns the window, and
+/// writing it before that Space is on screen is the defect this ADR removes.
+/// The intent is parked on the window's strip and handed to the one shortfall
+/// reveal the click already owns (`EnsureVisibleMarker`, ADR 0034) on the first
+/// frame that strip is the active one. The newest click wins.
+#[derive(Component, Debug, Clone, Copy)]
+pub(crate) struct PendingReveal(pub(crate) Entity);
+
 pub struct FocusEventsPlugin;
 
 impl Plugin for FocusEventsPlugin {
@@ -714,11 +761,14 @@ impl Plugin for FocusEventsPlugin {
                 crate::ecs::tabs_runtime::maintain_tabs_raise_permit.after(project_confirmed_focus),
                 enforce_focus_singleton,
                 autocenter_window_on_focus.after(super::systems::animate_resize_entities),
+                consume_pending_reveal,
                 mouse_follows_focus.after(super::systems::animate_resize_entities),
                 stacking::reconcile_tiled_stacking.after(super::systems::commit_window_frame),
             )
                 .chain(),
         );
+        app.add_observer(clear_arrival_focus_settling);
+        app.add_observer(end_arrival_focus_settling);
         app.add_observer(maintain_focus_singleton)
             .add_observer(stray_focus_observer)
             .add_observer(focus_window_trigger)
@@ -847,12 +897,22 @@ fn enforce_focus_singleton(
 /// already fully visible (`center`/`left`/`right` reposition; `visible` leaves
 /// it), which is why a manual scroll away from a window is undone when it is
 /// next focused.
+///
+/// The reveal is a native effect, so only the Space the user is looking at
+/// answers it: the active display's active strip. A confirmed focus elsewhere
+/// still changes state and writes no offset; see
+/// [ADR 0036](../../docs/adr/0036-active-visible-space-gates-reveal.md).
 #[instrument(level = Level::DEBUG, skip_all, fields(trigger))]
 fn autocenter_window_on_focus(
     focused: Single<Entity, Added<FocusedMarker>>,
     global_state: GlobalState,
     active_display: ActiveDisplay,
-    strips: Query<(Entity, &LayoutStrip, &StripOffset)>,
+    strips: Query<(
+        Entity,
+        &LayoutStrip,
+        &StripOffset,
+        Option<&ArrivalFocusSettling>,
+    )>,
     participants: LayoutParticipants,
     mut ctx: WindowCtx,
 ) {
@@ -861,7 +921,52 @@ fn autocenter_window_on_focus(
     if global_state.skip_reshuffle() || global_state.initializing() {
         return;
     }
-    if active_display.active_strip().tabbed(entity) {
+    // A reveal is a native effect, so only the Space the user is looking at may
+    // receive one: the active display's active strip. A focus change on a hidden
+    // Space still lands in state — the coordinator confirms it, the marker and
+    // the selection memory move — it just does not scroll a strip nobody can
+    // see. Scrolling there first is what made a Space return twitch: the hidden
+    // Space's reveal moved the strip to its own target, and the visible Space's
+    // final focus then moved it again.
+    //
+    // The strip is matched by entity, not by `contains(entity)` over every
+    // strip: searching all Spaces for the one holding the window is exactly how
+    // a hidden Space answered a focus change it should not have answered.
+    let strip_entity = active_display.active_strip_entity();
+    let Ok((_, strip, strip_offset, arriving)) = strips.get(strip_entity) else {
+        return;
+    };
+    if !strip.contains(entity) {
+        trace!(
+            ?entity,
+            space_id = ?strip.id(),
+            "autocenter skipped: the focused window is not on the active strip"
+        );
+        return;
+    }
+    // The confirmation that settles a Space arrival is state, not a reveal
+    // request: the user chose the Space, not a window, so the strip keeps the
+    // offset it was left at — however many focus confirmations macOS sends for
+    // that arrival, and in whatever order. The arrival ends when an intent names
+    // a window (`target`), or on the marker's own removal (see
+    // `ArrivalFocusSettling`).
+    if let Some(settling) = arriving {
+        // The window a click named ends the arrival: from here on this Space's
+        // ordinary focus changes reveal again. The click's own reveal owns the
+        // target, so this confirmation still writes nothing.
+        if settling.target == Some(entity)
+            && let Ok(mut entity_commands) = ctx.commands.get_entity(strip_entity)
+        {
+            entity_commands.try_remove::<ArrivalFocusSettling>();
+        }
+        trace!(
+            ?entity,
+            space_id = ?strip.id(),
+            "autocenter skipped: the Space is still settling the focus it arrived with"
+        );
+        return;
+    }
+    if strip.tabbed(entity) {
         return;
     }
     if !ctx
@@ -871,11 +976,6 @@ fn autocenter_window_on_focus(
     {
         return;
     }
-    let Some((strip_entity, strip, strip_offset)) =
-        strips.iter().find(|(_, strip, _)| strip.contains(entity))
-    else {
-        return;
-    };
     // A cross-Space follow owns this Space until its target confirms: scrolling
     // for the arrival flicker of an intermediate focus would move the strip a
     // first time, and the target's own scroll a second time. The prescroll at
@@ -900,6 +1000,78 @@ fn autocenter_window_on_focus(
         &participants,
         &mut ctx.commands,
     );
+}
+
+/// A Space that stopped being the active one has finished arriving, so its
+/// marker goes with the handle
+/// ([ADR 0036](../../docs/adr/0036-active-visible-space-gates-reveal.md)).
+#[instrument(level = Level::DEBUG, skip_all, fields(trigger))]
+fn clear_arrival_focus_settling(
+    trigger: On<Remove, ActiveWorkspaceMarker>,
+    mut commands: Commands,
+) {
+    if let Ok(mut entity_commands) = commands.get_entity(trigger.entity) {
+        entity_commands.try_remove::<ArrivalFocusSettling>();
+    }
+}
+
+/// Ends a Space's arrival state on an explicit reveal intent that names no
+/// window of its own.
+///
+/// `EnsureVisibleMarker` is the one marker a click, a keyboard change and a
+/// command all ask for ([ADR 0034](../../docs/adr/0034-click-intent-owns-reveal.md)),
+/// so it is the state that says "the user asked to see this window in this
+/// Space". A click that crossed Spaces already said so before the Space arrived
+/// — its marker is parked and then handed over — and that case ends on the
+/// window it named instead, so the arrival's own focus cannot reveal first.
+#[instrument(level = Level::DEBUG, skip_all, fields(trigger))]
+fn end_arrival_focus_settling(
+    trigger: On<Add, crate::ecs::EnsureVisibleMarker>,
+    strips: Query<(Entity, &LayoutStrip, &ArrivalFocusSettling)>,
+    mut commands: Commands,
+) {
+    for (strip_entity, strip, settling) in &strips {
+        if settling.target.is_some() || !strip.contains(trigger.entity) {
+            continue;
+        }
+        if let Ok(mut entity_commands) = commands.get_entity(strip_entity) {
+            entity_commands.try_remove::<ArrivalFocusSettling>();
+        }
+        trace!(
+            ?strip_entity,
+            space_id = ?strip.id(),
+            "an explicit reveal intent ends the Space arrival"
+        );
+    }
+}
+
+/// Hands a parked click intent to the one shortfall reveal a click owns, on the
+/// first frame its Space is the active one
+/// ([ADR 0036](../../docs/adr/0036-active-visible-space-gates-reveal.md)).
+///
+/// The intent is not evaluated here: the reveal is [ADR 0034](../../docs/adr/0034-click-intent-owns-reveal.md)'s
+/// shortfall move, so a fully visible column still moves nothing and the
+/// position mode keeps its anchor.
+fn consume_pending_reveal(
+    pending: Query<(Entity, &PendingReveal, Has<ActiveWorkspaceMarker>)>,
+    mut commands: Commands,
+) {
+    for (strip_entity, reveal, active) in &pending {
+        if !active {
+            continue;
+        }
+        if let Ok(mut entity_commands) = commands.get_entity(reveal.0) {
+            entity_commands.try_insert(crate::ecs::EnsureVisibleMarker);
+        }
+        if let Ok(mut entity_commands) = commands.get_entity(strip_entity) {
+            entity_commands.try_remove::<PendingReveal>();
+        }
+        trace!(
+            ?reveal,
+            space_id = ?strip_entity,
+            "the parked click intent became revealable"
+        );
+    }
 }
 
 #[instrument(level = Level::DEBUG, skip_all, fields(trigger))]

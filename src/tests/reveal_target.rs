@@ -18,7 +18,7 @@ use bevy::prelude::*;
 
 use crate::ecs::layout::{LayoutStrip, WidthIntent, scroll_strip_after_layout_change};
 use crate::ecs::{
-    ActiveWorkspaceMarker, FocusedMarker, NativeWindowSizeRange, ObservedWindowFrame,
+    ActiveWorkspaceMarker, FocusedMarker, NativeWindowSizeRange, ObservedWindowFrame, Position,
     RepositionMarker, StripOffset,
 };
 use crate::manager::Origin;
@@ -467,4 +467,542 @@ fn returning_to_a_space_with_the_same_focus_and_layout_moves_nothing() {
         "coming back to an unchanged Space with unchanged focus must not move the strip, got {log:?}"
     );
     assert_eq!(strip_offset(harness.world(), a), before);
+}
+
+// ---------------------------------------------------------------------------
+// Which Space a reveal may animate, and which intent may ask for one
+// ---------------------------------------------------------------------------
+//
+// ADR 0035 removed two *structural* targets. The third one came from focus: a
+// confirmed focus change on a Space nobody can see ran the same
+// `autocenter_window_on_focus` pass the visible Space runs, and it scrolled that
+// hidden Space's own strip. The sequence captured on the real machine was
+//
+//   08:00:21.004  strip 72v0 offset 4 -> -1087   (hidden Space 1)
+//   08:00:21.589  offset -1087 -> 4              (still switching)
+//   08:00:21.602  visible_space_id=1
+//   08:00:21.732  Chrome confirmed on Space 1's third column
+//   08:00:21.765  offset 4 -> -1087              (a third target)
+//
+// so the strip animated -1087 -> 4 -> -1087 for a switch the user made on the
+// Bar. The tests below pin the two rules that remove it (ADR 0036): the reached
+// Space's own offset is the only one a reveal may write, and only an explicit
+// reveal intent — a click, a keyboard change, a command — may ask for one. The
+// focus a Space *arrives* with is state, not a request.
+
+/// Windows of the hidden Space. Three of them, the same shape as the visible
+/// one, so a reveal into the hidden Space is a real move of a real strip and
+/// not a coincidence of two strips resting at the same place.
+const HIDDEN_SPACE_WINDOWS: [WinID; 3] = [
+    OTHER_SPACE_WINDOW,
+    OTHER_SPACE_WINDOW + 1,
+    OTHER_SPACE_WINDOW + 2,
+];
+
+/// Three windows in the visible Space and three more in a hidden one.
+fn hidden_space_harness() -> TestHarness {
+    let mut harness = TestHarness::new()
+        .with_display(
+            TEST_DISPLAY_ID,
+            display_bounds(),
+            vec![TEST_WORKSPACE_ID, OTHER_SPACE],
+        )
+        .with_windows(3)
+        .with_workspace_window(HIDDEN_SPACE_WINDOWS[0], OTHER_SPACE, |_| {})
+        .with_workspace_window(HIDDEN_SPACE_WINDOWS[1], OTHER_SPACE, |_| {})
+        .with_workspace_window(HIDDEN_SPACE_WINDOWS[2], OTHER_SPACE, |_| {});
+    harness.pump_frames(30);
+    harness
+}
+
+/// Locks every column of `strip` to `width` points. A display narrower than
+/// three of these makes its third column a real reveal.
+fn pin_column_points(world: &mut World, strip: Entity, width: f64) {
+    let mut layout = world.get_mut::<LayoutStrip>(strip).expect("strip");
+    let ids = (0..layout.len())
+        .map(|index| layout.column_state(index).expect("column state").id)
+        .collect::<Vec<_>>();
+    let inherited = WidthIntent::Absolute(width);
+    for id in ids {
+        layout
+            .set_width_intent(id, inherited)
+            .expect("width intent");
+    }
+    layout.set_width_context(Some(TEST_DISPLAY_WIDTH), inherited);
+}
+
+/// Pins (Space, column width) pairs and lets the settled layout publish, so a
+/// reveal that runs afterwards has a ready target to derive.
+fn pin_columns(harness: &mut TestHarness, pins: &[(WorkspaceId, f64)]) {
+    for (space, width) in pins {
+        let strip = strip_entity(harness.world(), *space);
+        pin_column_points(harness.world(), strip, *width);
+    }
+    harness.pump_frames(30);
+}
+
+fn strip_position(world: &mut World, strip: Entity) -> Origin {
+    world.get::<Position>(strip).expect("strip position").0
+}
+
+fn focused_window_id(harness: &mut TestHarness) -> Option<WinID> {
+    let mut query = harness
+        .world()
+        .query_filtered::<&crate::manager::Window, With<FocusedMarker>>();
+    query.iter(harness.world()).next().map(|window| window.id())
+}
+
+/// Switches the visible Space the way the OS reports it.
+fn switch_to(harness: &mut TestHarness, space: WorkspaceId) {
+    harness
+        .mock_state
+        .activate_workspace(TEST_DISPLAY_ID, space, false);
+    harness
+        .world()
+        .write_message(crate::events::Event::SpaceChanged);
+    harness.pump_frames(20);
+}
+
+/// Asserts that the strip's presented position followed the one target it
+/// retained, which is what "one write, one animation" looks like here: this
+/// fixture snaps `Position` to the target in the frame of the write, so a
+/// surviving `RepositionMarker` is not observable at frame granularity.
+fn assert_one_presentation(harness: &mut TestHarness, strip: Entity, target: Origin) {
+    harness.pump_frames(10);
+    let world = harness.world();
+    assert_eq!(
+        world.get::<Position>(strip).expect("strip position").0,
+        target,
+        "the presented strip position must be the one target that was written"
+    );
+    assert!(
+        world.get::<RepositionMarker>(strip).is_none(),
+        "the one animation must have finished, not be restarted"
+    );
+}
+
+/// A frame in the menu-bar band, above every laid-out column, so a click there
+/// resolves to exactly one window. The OS moves it silently: this is where the
+/// window is, not a geometry intent Spool has to adopt.
+const CLICK_POINT: Origin = Origin::new(100, 7);
+const CLICK_FRAME: IRect = IRect {
+    min: IVec2::new(0, 0),
+    max: IVec2::new(200, 15),
+};
+
+fn make_clickable(harness: &mut TestHarness, id: WinID) {
+    harness
+        .mock_state
+        .os_set_window_frame_silently(id, CLICK_FRAME);
+    harness.pump_frames(2);
+}
+
+#[test]
+fn a_focus_change_on_a_hidden_space_writes_no_offset_and_no_reposition() {
+    let mut harness = hidden_space_harness();
+    pin_columns(
+        &mut harness,
+        &[
+            (TEST_WORKSPACE_ID, COLUMN_WIDTH),
+            (OTHER_SPACE, COLUMN_WIDTH),
+        ],
+    );
+
+    let active = strip_entity(harness.world(), TEST_WORKSPACE_ID);
+    let hidden = strip_entity(harness.world(), OTHER_SPACE);
+    assert!(
+        harness
+            .world()
+            .get::<ActiveWorkspaceMarker>(active)
+            .is_some(),
+        "precondition: the first Space is the one the user can see"
+    );
+    assert!(
+        harness
+            .world()
+            .get::<ActiveWorkspaceMarker>(hidden)
+            .is_none(),
+        "precondition: the second Space is hidden"
+    );
+    assert!(
+        harness.world().get::<RepositionMarker>(hidden).is_none(),
+        "precondition: the hidden strip has settled where it rests"
+    );
+    let before_offset = strip_offset(harness.world(), hidden);
+    let before_position = strip_position(harness.world(), hidden);
+    let target = find_window_entity(HIDDEN_SPACE_WINDOWS[2], harness.world());
+
+    // macOS hands the hidden Space's window the keyboard focus. That is a real
+    // focus confirmation for a Space the user cannot see.
+    harness.mock_state.focus_window(HIDDEN_SPACE_WINDOWS[2]);
+    harness.pump_frames(30);
+
+    let world = harness.world();
+    assert!(
+        world.get::<FocusedMarker>(target).is_some(),
+        "precondition: the hidden Space's window really holds the confirmed focus, \
+         so the state change did happen and only the reveal is on trial"
+    );
+    assert_eq!(
+        strip_offset(world, hidden),
+        before_offset,
+        "a focus change on a hidden Space may not write its strip's offset"
+    );
+    assert_eq!(
+        strip_position(world, hidden),
+        before_position,
+        "a focus change on a hidden Space may not move its strip"
+    );
+    assert!(
+        world.get::<RepositionMarker>(hidden).is_none(),
+        "a focus change on a hidden Space may not start an animation"
+    );
+}
+
+#[test]
+fn a_pure_space_switch_leaves_the_returning_strip_where_it_was() {
+    let mut harness = hidden_space_harness();
+    pin_columns(
+        &mut harness,
+        &[
+            (TEST_WORKSPACE_ID, COLUMN_WIDTH),
+            (OTHER_SPACE, COLUMN_WIDTH),
+        ],
+    );
+    let a = strip_entity(harness.world(), TEST_WORKSPACE_ID);
+
+    // The user is in A with its first column focused, and scrolls the strip by
+    // hand: that is the offset A must come back to, not the column's.
+    harness.mock_state.focus_window(0);
+    harness.pump_frames(20);
+    set_offset(harness.world(), a, Origin::new(-700, 20));
+    harness.pump_frames(5);
+    let left_at = strip_offset(harness.world(), a);
+
+    // Off to B, where the user works for a while.
+    switch_to(&mut harness, OTHER_SPACE);
+    harness.mock_state.focus_window(OTHER_SPACE_WINDOW);
+    harness.pump_frames(20);
+
+    // Back to A by the keyboard or the gesture — no window was clicked, so
+    // nothing asked to see a column. macOS restores A's remembered focus.
+    switch_to(&mut harness, TEST_WORKSPACE_ID);
+    harness.mock_state.focus_window(0);
+    let log = offset_log(&mut harness, a, 40);
+
+    assert!(
+        log.is_empty(),
+        "a pure Space switch asks for no reveal, got {log:?}"
+    );
+    assert_eq!(
+        strip_offset(harness.world(), a),
+        left_at,
+        "the returning strip keeps the offset the user left it at"
+    );
+    assert_eq!(
+        focused_window_id(&mut harness),
+        Some(0),
+        "precondition: the arrival's focus really was confirmed on A's first column"
+    );
+}
+
+#[test]
+fn the_logged_bar_switch_writes_no_offset_at_all() {
+    let mut harness = hidden_space_harness();
+    pin_columns(
+        &mut harness,
+        &[
+            (TEST_WORKSPACE_ID, COLUMN_WIDTH),
+            (OTHER_SPACE, COLUMN_WIDTH),
+        ],
+    );
+    let hidden = strip_entity(harness.world(), OTHER_SPACE);
+    let before = strip_offset(harness.world(), hidden);
+    assert!(
+        harness
+            .world()
+            .get::<ActiveWorkspaceMarker>(hidden)
+            .is_none(),
+        "precondition: the Space about to be switched to is hidden"
+    );
+
+    // The recorded 08:00:21-22 sequence, step for step. The switch was a Bar
+    // click — the user pointed at the *Space*, not at a window — so the
+    // intermediate focus on the first column and the arrival's focus on the
+    // third one are both state, and neither may scroll the strip.
+    let mut log = Vec::new();
+    harness.mock_state.focus_window(HIDDEN_SPACE_WINDOWS[2]);
+    log.extend(offset_log(&mut harness, hidden, 15));
+    harness.mock_state.focus_window(HIDDEN_SPACE_WINDOWS[0]);
+    log.extend(offset_log(&mut harness, hidden, 15));
+    assert!(
+        log.is_empty(),
+        "no focus on a hidden Space may move it, got {log:?}"
+    );
+
+    switch_to(&mut harness, OTHER_SPACE);
+    harness.mock_state.focus_window(HIDDEN_SPACE_WINDOWS[2]);
+    log.extend(offset_log(&mut harness, hidden, 30));
+
+    assert!(
+        log.is_empty(),
+        "a Bar switch asks for no reveal on arrival either, got {log:?}"
+    );
+    assert_eq!(
+        strip_offset(harness.world(), hidden),
+        before,
+        "the Space comes back at the offset it was left at"
+    );
+    assert_eq!(
+        focused_window_id(&mut harness),
+        Some(HIDDEN_SPACE_WINDOWS[2]),
+        "precondition: the arrival's focus really was confirmed on that window"
+    );
+}
+
+#[test]
+fn a_click_into_a_hidden_space_reveals_its_column_once_after_activation() {
+    let mut harness = hidden_space_harness();
+    pin_columns(
+        &mut harness,
+        &[
+            (TEST_WORKSPACE_ID, COLUMN_WIDTH),
+            (OTHER_SPACE, COLUMN_WIDTH),
+        ],
+    );
+    let b = strip_entity(harness.world(), OTHER_SPACE);
+
+    // The user is in A on its first column.
+    harness.mock_state.focus_window(0);
+    harness.pump_frames(20);
+    let left_at = strip_offset(harness.world(), b);
+
+    // The click that returns to B lands on B's third column.
+    make_clickable(&mut harness, HIDDEN_SPACE_WINDOWS[2]);
+    harness.mock_state.simulate_click(CLICK_POINT);
+    harness.pump_frames(10);
+    assert!(
+        harness
+            .world()
+            .get::<crate::ecs::focus::PendingReveal>(b)
+            .is_some(),
+        "precondition: the click parked its reveal intent on the Space that owns the window"
+    );
+    assert_eq!(
+        strip_offset(harness.world(), b),
+        left_at,
+        "the click may not write the strip of a Space the user cannot see yet"
+    );
+
+    // One log across the whole return: the intent lands while the Space is
+    // still off screen, the Space arrives, macOS flickers its own remembered
+    // focus on the first column, and the click's third column settles.
+    let mut log = offset_log(&mut harness, b, 5);
+    harness
+        .mock_state
+        .activate_workspace(TEST_DISPLAY_ID, OTHER_SPACE, false);
+    harness
+        .world()
+        .write_message(crate::events::Event::SpaceChanged);
+    // The captured log's intermediate focus: macOS lights a window of the
+    // arriving Space before the Space's own focus settles.
+    harness.mock_state.focus_window(HIDDEN_SPACE_WINDOWS[0]);
+    log.extend(offset_log(&mut harness, b, 20));
+    // …and then the third column the click named is the one that keeps focus.
+    harness.mock_state.focus_window(HIDDEN_SPACE_WINDOWS[2]);
+    log.extend(offset_log(&mut harness, b, 25));
+
+    assert_eq!(
+        log.len(),
+        1,
+        "the click's reveal is the only write, got {log:?}"
+    );
+    let revealed = strip_offset(harness.world(), b);
+    assert_eq!(
+        log,
+        vec![revealed],
+        "the strip must not take an intermediate target on the way"
+    );
+    assert_ne!(
+        revealed, left_at,
+        "fixture: the clicked third column is a real move for this strip"
+    );
+    assert_one_presentation(&mut harness, b, revealed);
+    assert_visible_column(&mut harness, HIDDEN_SPACE_WINDOWS[2], b);
+}
+
+#[test]
+fn a_click_after_the_space_is_active_reveals_once() {
+    let mut harness = hidden_space_harness();
+    pin_columns(
+        &mut harness,
+        &[
+            (TEST_WORKSPACE_ID, COLUMN_WIDTH),
+            (OTHER_SPACE, COLUMN_WIDTH),
+        ],
+    );
+    let b = strip_entity(harness.world(), OTHER_SPACE);
+
+    switch_to(&mut harness, OTHER_SPACE);
+    let before = strip_offset(harness.world(), b);
+
+    make_clickable(&mut harness, HIDDEN_SPACE_WINDOWS[2]);
+    harness.mock_state.simulate_click(CLICK_POINT);
+    let log = offset_log(&mut harness, b, 40);
+
+    assert_eq!(
+        log.len(),
+        1,
+        "a click on the active strip reveals exactly once, got {log:?}"
+    );
+    let revealed = strip_offset(harness.world(), b);
+    assert_ne!(revealed, before, "fixture: the third column is a real move");
+    assert_one_presentation(&mut harness, b, revealed);
+    assert_visible_column(&mut harness, HIDDEN_SPACE_WINDOWS[2], b);
+}
+
+/// The window's column is fully inside the viewport at the strip's offset.
+fn assert_visible_column(harness: &mut TestHarness, id: WinID, strip: Entity) {
+    let world = harness.world();
+    let entity = find_window_entity(id, world);
+    let strip_position = world.get::<Position>(strip).expect("strip position").0;
+    let layout_position = world
+        .get::<crate::ecs::LayoutPosition>(entity)
+        .expect("the column's published position")
+        .0;
+    let width = world
+        .get::<crate::ecs::Bounds>(entity)
+        .expect("the column's published width")
+        .0
+        .x;
+    let left = strip_position.x + layout_position.x;
+    let right = left + width;
+    assert!(
+        left >= 0 && right <= TEST_DISPLAY_WIDTH,
+        "the revealed column {left}..{right} must be fully published inside the viewport"
+    );
+}
+
+/// Windows of the Space the second display shows.
+const SECOND_DISPLAY_WINDOWS: [WinID; 3] = [600, 601, 602];
+
+/// Columns on the second display are wider than a third of it, so revealing
+/// that display's third column is a real move and not already on screen.
+const SECOND_DISPLAY_COLUMN_WIDTH: f64 = 800.0;
+
+/// Two displays, each showing one Space of three columns. The first display is
+/// the menu bar display, so it is the active one.
+fn two_display_column_harness() -> TestHarness {
+    let mut harness = TestHarness::new()
+        .with_display(
+            EXT_DISPLAY_ID,
+            IRect::new(
+                TEST_DISPLAY_WIDTH,
+                0,
+                TEST_DISPLAY_WIDTH + EXT_DISPLAY_WIDTH,
+                EXT_DISPLAY_HEIGHT,
+            ),
+            vec![EXT_WORKSPACE_ID],
+        )
+        .with_windows(3)
+        .with_workspace_window(SECOND_DISPLAY_WINDOWS[0], EXT_WORKSPACE_ID, |_| {})
+        .with_workspace_window(SECOND_DISPLAY_WINDOWS[1], EXT_WORKSPACE_ID, |_| {})
+        .with_workspace_window(SECOND_DISPLAY_WINDOWS[2], EXT_WORKSPACE_ID, |_| {});
+    harness.pump_frames(30);
+    pin_columns(
+        &mut harness,
+        &[
+            (TEST_WORKSPACE_ID, COLUMN_WIDTH),
+            (EXT_WORKSPACE_ID, SECOND_DISPLAY_COLUMN_WIDTH),
+        ],
+    );
+    harness
+}
+
+#[test]
+fn a_focus_change_on_another_displays_visible_space_writes_no_offset() {
+    let mut harness = two_display_column_harness();
+    let first = strip_entity(harness.world(), TEST_WORKSPACE_ID);
+    let second = strip_entity(harness.world(), EXT_WORKSPACE_ID);
+    assert!(
+        harness
+            .world()
+            .get::<ActiveWorkspaceMarker>(first)
+            .is_some(),
+        "precondition: the first display is the active one"
+    );
+    assert!(
+        harness
+            .world()
+            .get::<ActiveWorkspaceMarker>(second)
+            .is_none(),
+        "precondition: the second display's Space is visible but not active"
+    );
+    let before_offset = strip_offset(harness.world(), second);
+    let before_position = strip_position(harness.world(), second);
+    let target = find_window_entity(SECOND_DISPLAY_WINDOWS[2], harness.world());
+
+    // A focus change in the visible Space of a display the menu bar is not on.
+    harness.mock_state.focus_window(SECOND_DISPLAY_WINDOWS[2]);
+    harness.pump_frames(30);
+
+    let world = harness.world();
+    assert!(
+        world.get::<FocusedMarker>(target).is_some(),
+        "precondition: the focus really landed on the other display's window"
+    );
+    assert_eq!(
+        strip_offset(world, second),
+        before_offset,
+        "only the active display's active strip may receive a reveal"
+    );
+    assert_eq!(
+        strip_position(world, second),
+        before_position,
+        "a non-active display's strip may not move for a focus change"
+    );
+    assert!(
+        world.get::<RepositionMarker>(second).is_none(),
+        "a non-active display's strip may not start an animation"
+    );
+}
+
+#[test]
+fn the_active_display_strip_still_reveals_an_explicit_focus_change() {
+    let mut harness = two_display_column_harness();
+    let second = strip_entity(harness.world(), EXT_WORKSPACE_ID);
+
+    // macOS moves the menu bar to the display that owns the key window. The gate
+    // follows the active display, not a display's identity.
+    harness.mock_state.set_active_display(EXT_DISPLAY_ID);
+    harness
+        .world()
+        .write_message(crate::events::Event::DisplayChanged);
+    harness.pump_frames(20);
+    assert!(
+        harness
+            .world()
+            .get::<ActiveWorkspaceMarker>(second)
+            .is_some(),
+        "precondition: the second display is the active one now"
+    );
+
+    // A click is an explicit reveal intent, and it reveals: the marker the
+    // click inserts is what ends the Space's arrival state.
+    make_clickable(&mut harness, SECOND_DISPLAY_WINDOWS[2]);
+    harness.mock_state.simulate_click(CLICK_POINT);
+    let log = offset_log(&mut harness, second, 40);
+
+    assert_eq!(
+        log.len(),
+        1,
+        "the active display's active strip reveals an explicit intent once, got {log:?}"
+    );
+    let revealed = strip_offset(harness.world(), second);
+    assert_ne!(
+        revealed,
+        Origin::new(1024, 20),
+        "fixture: the third column is a real move"
+    );
+    assert_one_presentation(&mut harness, second, revealed);
 }

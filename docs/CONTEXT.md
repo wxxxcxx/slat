@@ -319,7 +319,7 @@ The global preference for where the focused window sits on its display, applied 
 _Avoid_: auto_center (the boolean option this replaces), alignment (already means Realization Alignment), anchoring
 
 **Scroll Into View**:
-The offset writer that puts a window where a position mode says and then writes the offset; a raw scroll, which writes the offset without asking where any window sits, is the other. Any observed focus change calls it with the configured mode, a structural change calls it for the focused window, and a click uses it. Its target is read from the Published Column Projection, so a focused window whose column the render has not published yet moves nothing.
+The offset writer that puts a window where a position mode says and then writes the offset; a raw scroll, which writes the offset without asking where any window sits, is the other. Any observed focus change on the Reveal Space calls it with the configured mode, a structural change calls it for the focused window, and a click uses it. Its target is read from the Published Column Projection, so a focused window whose column the render has not published yet moves nothing.
 _Avoid_: reveal (an existing command), focus centering
 
 **Click Reveal**:
@@ -339,8 +339,20 @@ The columns whose layout the render has actually published: every column up to t
 _Avoid_: observed projection (that is the bounded view, not the published one), fallback width (a withheld column's stand-in, which never decides a target)
 
 **Reveal Target**:
-The offset a reveal asks the strip to animate to. One settled layout and one confirmed focus produce one target: the frame a Space becomes active writes none, and the pass that runs after the focus is confirmed writes the final one, once. See [ADR 0035](adr/0035-one-reveal-one-target.md).
+The offset a reveal asks the strip to animate to. One settled layout and one confirmed focus produce one target: the frame a Space becomes active writes none, and the pass that runs after the focus is confirmed writes the final one, once. It is only ever written on the Reveal Space. See [ADR 0035](adr/0035-one-reveal-one-target.md) and [ADR 0036](adr/0036-active-visible-space-gates-reveal.md).
 _Avoid_: animation goal, provisional offset
+
+**Reveal Space**:
+The one strip a reveal effect may animate: the active display's active, visible Space, matched by entity (`ActiveDisplay::active_strip_entity`) rather than by searching every strip for the one that holds the window. A confirmed focus gates *state* on any Space — the coordinator confirms it, `FocusedMarker` moves, the selection memory follows — and the Reveal Space gates the *reveal effect*: a focus change on a hidden Space, or on a visible Space of a display the menu bar is not on, writes no `StripOffset` and queues no `RepositionMarker`. The `contains(entity)` search is what let a hidden Space scroll itself first and the visible Space scroll back afterwards. See [ADR 0036](adr/0036-active-visible-space-gates-reveal.md).
+_Avoid_: focus Space, current Space (say whether you mean the confirmed focus or the visible Space, since they are now different questions)
+
+**Space Arrival**:
+The moment a Space becomes the active one, while it is still settling the focus it came back with. Settling is not a reveal request — the user chose the Space, not a window — so `ArrivalFocusSettling` (written with `ActiveWorkspaceMarker` by the one marker writer) makes the focus-driven reveals stand down and the strip stays at the offset it was left at. It ends on an explicit reveal intent, on the confirmation of the window a click named, or when the Space stops being active; the structural reveal is never gated by it. See [ADR 0036](adr/0036-active-visible-space-gates-reveal.md).
+_Avoid_: Space transition (that is the native slide), activation frame (that is 0035's single frame)
+
+**Parked Click Reveal**:
+The reveal a click records when it lands on a window in a Space that is not the active one yet, held as `PendingReveal` on that Space's strip. It writes nothing while the Space is off screen, and is handed to the Click Reveal's shortfall move on the first frame the Space is the active one. A click is the clearest reveal intent there is, so it survives the Space switch that the click itself causes. See [ADR 0036](adr/0036-active-visible-space-gates-reveal.md).
+_Avoid_: deferred focus, pending focus (the focus is confirmed normally; only the reveal waits)
 
 **Desktop Layout**:
 One Space's target geometry as a value: a map from each tiled member to the rectangle it should have, tagged with a monotonic version and the snap policy that produced it. It is the currency between pipeline stages, not a module: Render returns it, Diff compares two of them.

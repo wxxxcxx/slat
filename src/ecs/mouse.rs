@@ -240,7 +240,15 @@ fn mouse_moved_trigger(
 #[derive(SystemParam)]
 struct MouseDownCtx<'w, 's> {
     windows: Windows<'w, 's>,
-    strips: Query<'w, 's, (&'static LayoutStrip, Option<&'static ActiveWorkspaceMarker>)>,
+    strips: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static LayoutStrip,
+            Option<&'static ActiveWorkspaceMarker>,
+        ),
+    >,
     active_workspace:
         Query<'w, 's, (Entity, Option<&'static Scrolling>), With<ActiveWorkspaceMarker>>,
     window_manager: Res<'w, WindowManager>,
@@ -300,7 +308,7 @@ enum ClickedSurfaceOwner {
 /// the price of never guessing.
 fn resolve_clicked_surface_owner(
     windows: &Windows,
-    strips: &Query<(&LayoutStrip, Option<&ActiveWorkspaceMarker>)>,
+    strips: &Query<(Entity, &LayoutStrip, Option<&ActiveWorkspaceMarker>)>,
     window_manager: &WindowManager,
     surface_id: WinID,
 ) -> ClickedSurfaceOwner {
@@ -349,7 +357,7 @@ fn resolve_clicked_surface_owner(
     let mut in_active_space = tiled.into_iter().filter(|entity| {
         strips
             .iter()
-            .any(|(strip, active)| active.is_some() && strip.contains(*entity))
+            .any(|(_, strip, active)| active.is_some() && strip.contains(*entity))
     });
     match (in_active_space.next(), in_active_space.next()) {
         (Some(parent), None) => ClickedSurfaceOwner::Parent(parent),
@@ -472,12 +480,36 @@ fn mouse_down_trigger(
         // confirmation for as long as the sheet is open. This is not a second
         // focus request, and `ensure_visible_in_strip` moves the strip only by
         // the shortfall, so a fully visible window moves nothing.
+        //
+        // The effect belongs to the Space that owns the window (ADR 0036): if
+        // that Space is not the active one yet — the click that switches to it
+        // is exactly how this happens — the intent is parked on its strip and
+        // consumed on the first frame the Space is active. Writing it now would
+        // animate a Space nobody can see and the arrival would then correct it.
         if ctx
             .windows
             .get_tracked(entity)
             .is_some_and(|(_, _, state)| state.is_tiled())
         {
-            ctx.commands.ensure_visible(entity);
+            match ctx
+                .strips
+                .iter()
+                .find(|(_, strip, _)| strip.contains(entity))
+            {
+                Some((_, _, Some(_))) => ctx.commands.ensure_visible(entity),
+                Some((strip_entity, _, None)) => {
+                    debug!(
+                        window_id = window_id,
+                        ?strip_entity,
+                        "click reveal parked until that Space is the active one"
+                    );
+                    ctx.commands
+                        .entity(strip_entity)
+                        .insert(crate::ecs::focus::PendingReveal(entity));
+                }
+                // A tiled window in no strip has no column to reveal.
+                None => continue,
+            }
         }
 
         // Clean up any stale marker from a previous click.
