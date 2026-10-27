@@ -25,14 +25,18 @@ A tracked window that occupies a position in a Space's layout strip.
 _Avoid_: Managed window
 
 **Floating Window**:
-A tracked window that belongs to a native Space but does not occupy a position in its layout strip. Spool retains no frame for it: the platform owns where it ends up, a command writes a frame once, and an external move is adopted from the observation (ADR 0015).
+A tracked window that belongs to a native Space but does not occupy a position in its layout strip. Spool retains no frame for it: the platform owns where it ends up, a command writes a frame once, and an external move is adopted from the observation (ADR 0015). The placement is one fact with one writer (`placement::apply_placement`), which also makes the window leave the strip, so a floating window is never also a strip member (ADR 0041).
 _Avoid_: Unmanaged window
+
+**Placement Fact**:
+Whether a tracked window occupies a position in its Space's layout strip — the `Floating` component. One fact has one writer (`placement::apply_placement`), which states the marker and the strip membership together, so a floating window is never also a member. It is not a mode: the Tiling Record (why tabs policy keeps an item out), Window Visibility and parking stay independent facts about the same window. It is not Window Placement Intent, which is a desired Space association.
+_Avoid_: window mode, layout state, placement intent
 
 **Floating Reason**:
 A sticky diagnosis explaining why a tracked item is floating: native minimum greater than the whole Display viewport on one or both axes, contradictory native constraints, unknown constraints, or another existing non-tiling reason. A too-large or unknown item is not a tiling participant; it is not a column, Stack, Column Tabs, or synthetic frame. It is recorded inside the item's Tiling Record, not beside it.
 
 **Tiling Record**:
-The sticky tiling policy of one demoted logical item, held by the single `Tiling` component on every backing window of that item. It carries the whole tiling lifecycle state (`FloatingTooLarge(axes)`, `FloatingConstraintConflict`, or `FloatingFitRecovered(reason)`), the Strip that owned the item, and the item's stable identity. The Floating Reason, the oversized axes and the diagnostic phase are read from that state, so no second copy of any of them exists. One writer changes it, and that writer also states the `Floating` compatibility bit, so a record never exists without the placement. It is not the placement fact and not a general window lifecycle.
+The sticky tiling policy of one demoted logical item, held by the single `Tiling` component on every backing window of that item. It carries the whole tiling lifecycle state (`FloatingTooLarge(axes)`, `FloatingConstraintConflict`, or `FloatingFitRecovered(reason)`), the Strip that owned the item, and the item's stable identity. The Floating Reason, the oversized axes and the diagnostic phase are read from that state, so no second copy of any of them exists. One writer changes it, and it states the `Floating` placement through the placement writer, so a record never exists without the placement. It is not the placement fact and not a general window lifecycle.
 _Avoid_: sticky marker, ineligible float, tiling flag
 
 **Independent Window**:

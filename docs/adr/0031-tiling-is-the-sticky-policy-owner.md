@@ -7,6 +7,12 @@
   and the native-evidence rules of [0023](0023-axis-fit-and-stack-deck-presentation.md)
   exactly; it changes how the state is *held*, not what it decides.
 
+Amended: [0041](0041-placement-is-one-fact-and-one-writer.md) closes §3 and §4.
+`Floating` now has one writer (`placement::apply_placement`) for every entry point,
+and `write_decision` delegates its placement half to that writer; the demotion no
+longer removes the strip members itself. The record, its decisions, and the
+`Tiling` present ⇒ `Floating` present rule are unchanged.
+
 ## Context
 
 `src/tiling_core.rs` already had the one lifecycle state machine,

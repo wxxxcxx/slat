@@ -24,6 +24,7 @@ use crate::ecs::focus::{FocusCoordinator, FocusSignal};
 use crate::ecs::layout::{EntryPlacement, LayoutStrip, WidthIntent, enter_layout};
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
 use crate::ecs::params::{WindowCtx, Windows};
+use crate::ecs::placement::{PlacementDecision, apply_placement};
 use crate::ecs::reconcile::{WindowStateSync, WindowUnavailable};
 use crate::ecs::tiling_state::{TilingDecision, write_decision};
 use crate::ecs::topology::ActiveDisplayRecheck;
@@ -111,6 +112,7 @@ type PositionedWindows<'w, 's> = Populated<
         Entity,
         Has<InitialWindowMarker>,
         Has<FullscreenReturn>,
+        Has<Tiling>,
         &'static ObservedWindowFrame,
     ),
     (
@@ -1096,9 +1098,13 @@ fn prepare_retile(
             .get_tracked(entity)
             .is_some_and(|(_, _, state)| state.is_floating())
         {
-            ctx.commands.entity(entity).insert(RetilePending(
-                time.elapsed() + std::time::Duration::from_secs(5),
-            ));
+            apply_placement(
+                &mut ctx.commands,
+                &[entity],
+                PlacementDecision::Deferred {
+                    retry_at: time.elapsed() + std::time::Duration::from_secs(5),
+                },
+            );
         }
         return false;
     }
@@ -1116,23 +1122,22 @@ fn prepare_retile(
     };
     match decision {
         LayoutDecision::Defer => {
-            ctx.commands.entity(entity).insert((
-                Floating,
-                RetilePending(time.elapsed() + std::time::Duration::from_secs(5)),
-            ));
+            apply_placement(
+                &mut ctx.commands,
+                &[entity],
+                PlacementDecision::Deferred {
+                    retry_at: time.elapsed() + std::time::Duration::from_secs(5),
+                },
+            );
             return false;
         }
         LayoutDecision::Float(reason) => {
             debug!(?entity, ?reason, "refusing unsupported retile");
-            ctx.commands
-                .entity(entity)
-                .remove::<RetilePending>()
-                .insert(Floating);
+            apply_placement(&mut ctx.commands, &[entity], PlacementDecision::Float);
             return false;
         }
         LayoutDecision::Tile => {}
     }
-    ctx.commands.entity(entity).remove::<RetilePending>();
     // Removing Floating invokes this observer too. Let that invocation own the
     // insertion so a deferred request cannot insert twice. The writer clears a
     // sticky record together with the placement, so an accepted retile never
@@ -1145,6 +1150,9 @@ fn prepare_retile(
         write_decision(&mut ctx.commands, &[entity], TilingDecision::Retile);
         return false;
     }
+    // The window was already a member: the accepted retile only settles the
+    // placement transaction, and the entry below stays the structural edit.
+    apply_placement(&mut ctx.commands, &[entity], PlacementDecision::Tile);
     true
 }
 
@@ -1710,16 +1718,19 @@ pub(super) fn spawn_window_trigger(mut trigger: On<SpawnWindowTrigger>, mut ctx:
             ChildOf(app_entity),
             WindowDefaultsPending,
         ));
+        let entity = entity_commands.id();
         super::window_frame::seed_observed_window_frame(&mut entity_commands, frame);
         entity_commands.insert(observe_native_size_range(&ctx.window_manager, window_id));
-        if starts_floating {
-            entity_commands.insert(Floating);
-        }
         if ctx.initializing.is_some() {
             entity_commands.insert(InitialWindowMarker);
         }
         if let Some(snapshot) = launch_snapshot {
             entity_commands.insert(snapshot);
+        }
+        if starts_floating {
+            // A fresh window holds no column yet; the writer still states the
+            // placement so no entry point writes the fact on its own.
+            apply_placement(&mut ctx.commands, &[entity], PlacementDecision::Float);
         }
 
         ctx.commands
@@ -1860,7 +1871,7 @@ pub(super) fn apply_window_defaults(
         let initializing = initializing.is_some();
         let decision = properties.layout_decision(window);
         if decision == LayoutDecision::Defer {
-            commands.entity(entity).insert(Floating);
+            apply_placement(&mut commands, &[entity], PlacementDecision::Float);
             continue;
         }
 
@@ -1873,7 +1884,7 @@ pub(super) fn apply_window_defaults(
             );
             // Rule placement remains transactional until defaults complete.
             if reason != crate::window_policy::FloatReason::Rule {
-                commands.entity(entity).insert(Floating);
+                apply_placement(&mut commands, &[entity], PlacementDecision::Float);
             }
             let grid = properties.grid_ratios();
             let grid_capability = if !initializing && grid.is_some() {
@@ -2062,7 +2073,7 @@ pub(super) fn apply_window_positions(
     // The last arrival this batch placed in each strip, so a later arrival of the
     // same batch follows it instead of jumping back in front of it.
     let mut anchored = HashMap::new();
-    for (entity, initial_window, fullscreen_return, observed) in added {
+    for (entity, initial_window, fullscreen_return, sticky_policy, observed) in added {
         if workspaces.iter().any(|(strip, _)| strip.tabbed(entity)) {
             debug!("Ignoring tabbed {entity} attributes.");
             finish_pending_window_defaults(entity, &mut ctx.commands);
@@ -2083,31 +2094,36 @@ pub(super) fn apply_window_positions(
         let properties = WindowProperties::new(app, window, &ctx.config);
         let decision = properties.layout_decision(window);
         if decision == LayoutDecision::Defer {
+            // The defaults latch is the defaults transaction's fact; only the
+            // placement half of this defer belongs to the placement writer.
+            apply_placement(&mut ctx.commands, &[entity], PlacementDecision::Float);
             ctx.commands
                 .entity(entity)
-                .insert(Floating)
                 .remove::<WindowDefaultsApplied>();
             continue;
         }
 
-        let already_inserted = workspaces.iter().any(|(strip, _)| strip.contains(entity));
-
-        if matches!(decision, LayoutDecision::Float(_)) {
-            if let Some(mut strip) = workspaces
-                .iter_mut()
-                .find_map(|(strip, _)| strip.contains(entity).then_some(strip))
-            {
-                strip.remove(entity);
-            }
-            if let Ok(mut entity_commands) = ctx.commands.get_entity(entity) {
-                // Avoid managing window if it's floating.
-                entity_commands.try_insert(Floating);
-            }
+        // Sticky policy owns the placement of a demoted item: tabs policy keeps
+        // it outside the layout until an explicit retile clears the record
+        // (ADR 0024). Inserting it here would leave a member carrying a sticky
+        // record, the one combination placement and policy must never form.
+        if sticky_policy {
+            debug!(
+                ?entity,
+                "keeping a demoted item outside the layout after its defaults"
+            );
+            apply_placement(&mut ctx.commands, &[entity], PlacementDecision::Float);
             finish_pending_window_defaults(entity, &mut ctx.commands);
             continue;
         }
 
-        if !already_inserted {
+        if matches!(decision, LayoutDecision::Float(_)) {
+            apply_placement(&mut ctx.commands, &[entity], PlacementDecision::Float);
+            finish_pending_window_defaults(entity, &mut ctx.commands);
+            continue;
+        }
+
+        if !workspaces.iter().any(|(strip, _)| strip.contains(entity)) {
             // Capability retries can finish after startup or a Space switch.
             // Place on the observed owner, never on whichever Space is active now.
             let membership =
@@ -2146,9 +2162,9 @@ pub(super) fn apply_window_positions(
             }
         }
 
-        if let Ok(mut entity_commands) = ctx.commands.get_entity(entity) {
-            entity_commands.try_remove::<Floating>();
-        }
+        // The window is a layout member now; the writer is the single statement
+        // of that, and it is what tells the retile observer the placement moved.
+        apply_placement(&mut ctx.commands, &[entity], PlacementDecision::Tile);
 
         // During init, skip per-window reshuffles. finish_setup does a single
         // reshuffle after all windows are added.

@@ -353,6 +353,13 @@ admission 时写入，读取者按语义询问（“要不要重排”、“要�
 
 **建议优先级**：P2（在 A13/A14 之前做）。
 
+**已实现**：[ADR 0041](../adr/0041-placement-is-one-fact-and-one-writer.md) 把
+11 个生产写入点收成一个 `placement::apply_placement`（`Float` /
+`Deferred` / `Tile` 三个决策），`write_decision` 保留 sticky record 并委托
+placement 部分。审计表中的 7 处直写之外，另有 retile 事务 2 处、tiled 收尾 1 处、
+demotion 的结构编辑 1 处一并迁移。剩余非本项内容（A13 的双阶段落地、A14 的
+结构成员命令面）未动。
+
 ---
 
 ### A13（P2）`apply_window_defaults` 与 `apply_window_positions` 两次应用同一个 `layout_decision`

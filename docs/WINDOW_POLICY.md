@@ -231,7 +231,7 @@ flowchart TD
     E2 -->|"是"| FP["Float PendingSize / ConstraintsUnknown<br/>临时浮动，等待可信证据"]
     E2 -->|"否（Eligible）"| TI["Tile 平铺<br/>进入 LayoutStrip 列 / Stack<br/>稳定后只派生 Stack / Column Tabs（合法内容溢出）"]
 
-    FR --> AP["落位：插入或移除 Floating 组件，<br/>并在所属 LayoutStrip 中入列 / 出列"]
+    FR --> AP["落位：placement::apply_placement<br/>同一决策写 Floating 与条带成员关系"]
     FNS --> AP
     FN0 --> AP
     FN --> AP
@@ -257,6 +257,8 @@ flowchart TD
     style EC fill:#fff3cd,stroke:#664d03
     style FP fill:#e2e3e5,stroke:#41464b
 ```
+
+落位只有一个写入者（`src/ecs/placement.rs::apply_placement`，[ADR 0041](adr/0041-placement-is-one-fact-and-one-writer.md)）：上面每个 `Float*` 节点和 `Tile` 节点都只陈述一个 `PlacementDecision`（`Float` / `Deferred` / `Tile`），由它写 `Floating` 并把窗口移出所有 `LayoutStrip`，或在 `Tile` 时清掉这两项；入列仍由 `layout::enter_layout` 完成，因为进入哪一列是结构决定（[ADR 0033](adr/0033-focused-column-insertion.md)）。sticky demote 之后，默认值事务再次跑到该窗口时也不得把它塞回条带：`Tiling` 记录存在时仍按浮动落位，直到 explicit retile 撤销记录（[ADR 0024](adr/0024-tiling-eligibility-floating-and-deck-commands.md)）。因此 `Floating` 与条带成员关系不会同时成立，`Tiling` 记录也不会脱离它的 placement 单独存在。
 
 ## 外部几何：位移与尺寸编辑（2026-10-26）
 

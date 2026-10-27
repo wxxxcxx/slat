@@ -47,3 +47,4 @@ wayfinding map.
 | [0038](0038-one-tabs-grant-comparison.md) | One comparison says whether a Tabs raise grant is still current | Accepted |
 | [0039](0039-one-focus-source.md) | One focus source says why focus moved | Accepted |
 | [0040](0040-height-projection-membership.md) | Height projection membership has one entry, and one named wider bound | Accepted |
+| [0041](0041-placement-is-one-fact-and-one-writer.md) | Placement is one fact, and one writer states it | Accepted |

@@ -18,24 +18,21 @@
 //! "tabs policy holds a sticky decision for this item"; a tiled item has no
 //! record, which is why [`Tiling::sticky`] refuses a non-floating state.
 //!
-//! Two things deliberately stay outside this module in this stage:
-//!
-//! - `Floating` remains the placement fact and remains a compatibility query
-//!   bit that other floating entry points still write directly (they do not hold
-//!   a sticky record). [`write_decision`] is the only writer that changes a
-//!   sticky record, and it keeps `Floating` synchronised with it, so
-//!   `Tiling` present always implies `Floating` present.
-//! - Structural membership keeps its two existing owners: the demotion path
-//!   removes the item's members from the strip, and the retile path inserts
-//!   them. A third writer is not introduced here.
+//! One thing deliberately stays outside this module: the placement write itself.
+//! [`write_decision`] is the only writer of a sticky record, and it delegates the
+//! [`crate::ecs::Floating`] half of every decision to
+//! [`crate::ecs::placement::apply_placement`] — the one writer of the placement
+//! fact and of the strip membership that follows from it
+//! ([ADR 0041](../../docs/adr/0041-placement-is-one-fact-and-one-writer.md)). A
+//! record therefore cannot exist without the placement that goes with it, and
+//! neither module has to know how the other one decides.
 
 use bevy::ecs::entity::Entity;
 use bevy::ecs::system::Commands;
 use bevy::prelude::Component;
 
-use crate::ecs::Floating;
-use crate::ecs::RetilePending;
 use crate::ecs::layout::StackItemId;
+use crate::ecs::placement::{PlacementDecision, apply_placement};
 use crate::tiling_core::{FloatingReason, TilingState, TooLargeAxes};
 
 /// The sticky tiling policy record of one logical layout item.
@@ -184,40 +181,50 @@ pub(crate) enum TilingDecision {
 /// The one writer of sticky tiling policy.
 ///
 /// Every caller hands it the item's member entities and one decision; nobody
-/// else inserts or removes [`Tiling`], and nobody else writes `Floating` on
-/// behalf of a sticky decision. That is what keeps the compatibility bit and the
-/// sticky record from disagreeing.
+/// else inserts or removes [`Tiling`]. The placement half of each decision is
+/// delegated to [`crate::ecs::placement::apply_placement`], so the sticky record
+/// and the [`Floating`] placement cannot disagree: the record is written first
+/// (the placement observer reads it to know whether the demotion already owns the
+/// effect) and the placement writer states the marker that goes with it.
 pub(crate) fn write_decision(
     commands: &mut Commands,
     members: &[Entity],
     decision: TilingDecision,
 ) {
+    match decision {
+        TilingDecision::Demote(tiling) => {
+            insert_record(commands, members, tiling);
+            apply_placement(commands, members, PlacementDecision::Float);
+        }
+        TilingDecision::Diagnose(tiling) => {
+            // The placement is already floating; stating it again is how the
+            // writer owns the compatibility bit instead of trusting it.
+            insert_record(commands, members, tiling);
+            apply_placement(commands, members, PlacementDecision::Float);
+        }
+        TilingDecision::Retile => {
+            for &member in members {
+                let Ok(mut entity) = commands.get_entity(member) else {
+                    continue;
+                };
+                entity.remove::<Tiling>();
+            }
+            apply_placement(commands, members, PlacementDecision::Tile);
+        }
+        TilingDecision::Refuse => {
+            // The record stays: this decision only withdraws the retile request.
+            apply_placement(commands, members, PlacementDecision::Float);
+        }
+    }
+}
+
+/// Records the sticky decision on every member, before the placement is written.
+fn insert_record(commands: &mut Commands, members: &[Entity], tiling: Tiling) {
     for &member in members {
         let Ok(mut entity) = commands.get_entity(member) else {
             continue;
         };
-        match decision {
-            TilingDecision::Demote(tiling) => {
-                entity
-                    .remove::<RetilePending>()
-                    .insert(tiling)
-                    .insert(Floating);
-            }
-            TilingDecision::Diagnose(tiling) => {
-                // The placement is already floating; stating it again is how the
-                // writer owns the compatibility bit instead of trusting it.
-                entity.insert(tiling).insert(Floating);
-            }
-            TilingDecision::Retile => {
-                entity
-                    .remove::<Tiling>()
-                    .remove::<Floating>()
-                    .remove::<RetilePending>();
-            }
-            TilingDecision::Refuse => {
-                entity.remove::<RetilePending>().insert(Floating);
-            }
-        }
+        entity.insert(tiling);
     }
 }
 
@@ -227,6 +234,7 @@ mod tests {
     use bevy::prelude::World;
 
     use super::*;
+    use crate::ecs::{Floating, RetilePending};
 
     fn too_large_horizontal() -> TooLargeAxes {
         TooLargeAxes {

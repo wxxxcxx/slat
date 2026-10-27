@@ -17,8 +17,9 @@ use tracing::debug;
 use crate::ecs::layout::{LayoutStrip, WidthIntent};
 use crate::ecs::layout_snapshot::{LayoutSession, matches_window};
 use crate::ecs::params::Windows;
+use crate::ecs::placement::{PlacementDecision, apply_placement};
 use crate::ecs::window_frame::checked_window_frame;
-use crate::ecs::{Floating, RetileWindow, SpawnCommandsExt, Window};
+use crate::ecs::{RetileWindow, SpawnCommandsExt, Window};
 use crate::events::Event;
 use crate::manager::{Origin, Size};
 
@@ -391,9 +392,7 @@ fn is_floating(entity: Entity, windows: &Windows) -> bool {
 /// Shares the normal retile observer's native membership and capability checks.
 fn set_floating(entity: Entity, floating: bool, windows: &Windows, commands: &mut Commands) {
     if floating {
-        if let Ok(mut entity_commands) = commands.get_entity(entity) {
-            entity_commands.try_insert(Floating);
-        }
+        apply_placement(commands, &[entity], PlacementDecision::Float);
     } else if is_floating(entity, windows) {
         commands.trigger(RetileWindow(entity));
     }

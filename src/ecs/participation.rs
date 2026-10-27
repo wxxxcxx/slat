@@ -24,11 +24,11 @@
 //! This is a read projection, not the C3 end state. Since C3-B the sticky
 //! diagnosis is the [`crate::ecs::tiling_state::Tiling`] component; this module
 //! reads it and never writes it. `Floating` stays the placement fact and a
-//! compatibility query bit that the Tiling writer keeps synchronised with the
-//! record. Structural membership still has two owners (the demotion path removes
-//! it, the retile path inserts it) and ordinary floating entry points still
-//! write `Floating` themselves; both belong to a later C3 slice. Nothing here
-//! decides, writes, or reconciles state.
+//! compatibility query bit that [`crate::ecs::placement::apply_placement`] states
+//! for every entry point, together with the strip membership it implies
+//! (ADR 0041). Entering a strip stays with `layout::enter_layout`, the one
+//! structural entry; converging the remaining structural writers is A14, not this
+//! module. Nothing here decides, writes, or reconciles state.
 //!
 //! The two query owners fill [`ParticipationFacts`] from the components they
 //! already read — [`super::params::Windows::participation`] for the whole

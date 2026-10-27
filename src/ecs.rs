@@ -78,6 +78,7 @@ pub mod mouse;
 pub mod native_space;
 pub mod params;
 pub(crate) mod participation;
+pub(crate) mod placement;
 pub(crate) mod present;
 pub(crate) mod reconcile;
 pub(crate) mod render;

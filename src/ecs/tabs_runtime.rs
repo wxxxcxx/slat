@@ -2267,7 +2267,7 @@ pub(crate) fn diagnose_active_tabs_runtime(
         Option<&DockPosition>,
         Has<ActiveDisplayMarker>,
     )>,
-    mut strips: TabsStrips,
+    strips: TabsStrips,
     windows: TabsWindows,
     tabs_owned: Query<&TabsOwned>,
     mission_control: Option<Res<MissionControlActive>>,
@@ -2380,7 +2380,7 @@ pub(crate) fn diagnose_active_tabs_runtime(
     let Some(snapshot) = diagnostics.snapshot.as_ref() else {
         return;
     };
-    demote_ineligible_items(&mut strips, &mut commands, Some(snapshot));
+    demote_ineligible_items(&mut commands, Some(snapshot));
     update_marked_item_diagnostics(
         strip_entity,
         tiling_viewport,
@@ -2674,11 +2674,7 @@ fn native_axis_observation(
     }
 }
 
-fn demote_ineligible_items(
-    strips: &mut TabsStrips,
-    commands: &mut Commands,
-    snapshot: Option<&TabsRuntimeSnapshot>,
-) {
+fn demote_ineligible_items(commands: &mut Commands, snapshot: Option<&TabsRuntimeSnapshot>) {
     let Some(snapshot) = snapshot else {
         return;
     };
@@ -2711,11 +2707,9 @@ fn demote_ineligible_items(
             diagnostic = ?tiling.diagnostic(),
             "demoting a logical item out of the tiling strip"
         );
-        if let Ok((_, mut strip, _, _)) = strips.get_mut(tiling.strip()) {
-            for member in &members {
-                strip.remove(*member);
-            }
-        }
+        // The placement writer drops the members from every strip together with
+        // stating the placement, so the demotion is one transaction instead of a
+        // structural edit here and a marker write there.
         write_decision(commands, &members, TilingDecision::Demote(tiling));
     }
 }
