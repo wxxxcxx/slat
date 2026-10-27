@@ -18,7 +18,7 @@ use bevy::ecs::component::Component;
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::query::{Has, With, Without};
 use bevy::ecs::resource::Resource;
-use bevy::ecs::system::{Commands, In, Query, Res, ResMut};
+use bevy::ecs::system::{Commands, In, Query, Res, ResMut, SystemParam};
 use bevy::math::IRect;
 use bevy::prelude::Entity;
 use spool_shared_types::commands::{FocusStep, TabsCommandTarget};
@@ -521,11 +521,530 @@ struct ResolvedTabsColumn {
     focused_item: Option<StackItemId>,
 }
 
+/// Where a Tabs command means to act.
+///
+/// The commands differ only in how they *locate* the strip and column they name: a
+/// step or scroll follows the focused window or the pointer inside the active
+/// display's one visible strip, while a Bar click names its Space and column
+/// outright. Everything after location is the same resolution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TabsSiteTarget {
+    /// The active display's single visible active strip.
+    ActiveWindow(TabsCommandTarget),
+    /// The Space a Column Tabs Bar click named.
+    NamedBar { space_id: u64 },
+}
+
+/// Why a column is not one a Tabs command may act on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TabsColumnRefusal {
+    /// The target names no column: there is no confirmed focused window, or that
+    /// window is not a switchable member of this strip.
+    NoTargetColumn,
+    /// The pointer could not be located at all: no strip offset and no cursor.
+    PointerUnlocatable,
+    /// The pointer is outside the display viewport.
+    PointerOutsideViewport,
+    /// The pointer is inside the viewport but over no column.
+    PointerOutsideColumn,
+    /// The column has no stack item, so there is nothing to tab through.
+    NoItems,
+    /// At least one item is not an eligible Tabs participant.
+    IneligibleItem,
+    /// The column's content still fits as a Stack, so it is not a Tabs column.
+    FitsAsStack,
+    /// The column's height projection cannot answer for this viewport.
+    ProjectionUnavailable,
+    /// The Bar named a column id this strip does not hold.
+    UnknownColumn { column_id: u64 },
+    /// The Bar's column id disagrees with the column's own first item.
+    ColumnIdentityMismatch { named: u64, resolved: u64 },
+}
+
+/// Why the site topology itself could not be established.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TabsSiteTopologyBlocker {
+    ActiveDisplayMissing,
+    ActiveDisplayNotUnique {
+        count: usize,
+    },
+    ActiveWorkspaceMissing {
+        display: Entity,
+    },
+    ActiveWorkspaceNotUnique {
+        display: Entity,
+        count: usize,
+    },
+    ActiveWorkspaceParentMismatch {
+        display: Entity,
+        strip: Entity,
+        strip_parent: Entity,
+    },
+    SpaceMissing {
+        space_id: u64,
+    },
+    SpaceParentMissing {
+        strip: Entity,
+        parent: Entity,
+    },
+}
+
+/// Why a Tabs command found no site it may act on.
+///
+/// This is the whole answer to "may this command act?"; a command decides only what
+/// to *do* about the answer, never what the conditions are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TabsSiteBlocker {
+    /// Only `Enabled` acts; `Off` and `Diagnostic` observe.
+    Mode(TabsRuntimeMode),
+    MissionControl,
+    Initializing,
+    ConfigMissing,
+    Topology(TabsSiteTopologyBlocker),
+    /// The located strip is not the visible Space on its display.
+    InvisibleSpace {
+        strip: Entity,
+    },
+    ViewportUnrepresentable {
+        display: Entity,
+    },
+    /// A Bar click drawn from a column set that no longer exists.
+    StaleStructureRevision {
+        observed: u64,
+        drawn: u64,
+    },
+    Column(TabsColumnRefusal),
+}
+
+impl TabsSiteBlocker {
+    /// Whether refusing discards the whole scroll accumulator.
+    ///
+    /// Only `TabsScroll` keeps per-column state, and its historical cleanup is
+    /// deliberately not uniform: admission failures (runtime mode, Mission Control,
+    /// initializing, a missing config, an invisible Space, or a strip on another
+    /// display) discard the accumulator, while a site that never named a column
+    /// leaves it untouched.
+    fn discards_scroll_accumulator(self) -> bool {
+        matches!(
+            self,
+            Self::Mode(_)
+                | Self::MissionControl
+                | Self::Initializing
+                | Self::ConfigMissing
+                | Self::Topology(TabsSiteTopologyBlocker::ActiveWorkspaceParentMismatch { .. })
+                | Self::InvisibleSpace { .. }
+        )
+    }
+}
+
+/// One display the resolver may pick, with the marker the active-site path needs.
+struct TabsDisplayCandidate<'a> {
+    entity: Entity,
+    display: &'a Display,
+    dock: Option<&'a DockPosition>,
+    active: bool,
+}
+
+/// One active-workspace strip the resolver may pick.
+#[derive(Clone, Copy)]
+struct TabsStripCandidate {
+    entity: Entity,
+    space_id: u64,
+    parent: Entity,
+    visible: bool,
+}
+
+/// The session inputs every Tabs command and the diagnostic pass must weigh the
+/// same way, gathered once per run.
+///
+/// Gathering these is mechanical; every decision about them lives in the `impl`
+/// below, so a new condition is added in one place instead of four.
+struct TabsSiteSnapshot<'a> {
+    mode: TabsRuntimeMode,
+    mission_control: bool,
+    initializing: bool,
+    config: Option<&'a Config>,
+    displays: Vec<TabsDisplayCandidate<'a>>,
+    strips: Vec<TabsStripCandidate>,
+}
+
+impl<'a> TabsSiteSnapshot<'a> {
+    /// The single owner of "may a Tabs command act in this session at all?".
+    fn actionability(&self) -> Result<&'a Config, TabsSiteBlocker> {
+        if self.mode != TabsRuntimeMode::Enabled {
+            return Err(TabsSiteBlocker::Mode(self.mode));
+        }
+        if self.mission_control {
+            return Err(TabsSiteBlocker::MissionControl);
+        }
+        if self.initializing {
+            return Err(TabsSiteBlocker::Initializing);
+        }
+        self.config.ok_or(TabsSiteBlocker::ConfigMissing)
+    }
+
+    /// The single owner of "which Space and strip does this target name?".
+    fn observe(&self, target: TabsSiteTarget) -> Result<ObservedTabsSite<'a>, TabsSiteBlocker> {
+        match target {
+            TabsSiteTarget::ActiveWindow(_) => self
+                .observe_active_site()
+                .map_err(TabsSiteBlocker::Topology),
+            TabsSiteTarget::NamedBar { space_id } => self
+                .observe_named_site(space_id)
+                .map_err(TabsSiteBlocker::Topology),
+        }
+    }
+
+    /// The active display's single active-workspace strip.
+    ///
+    /// The diagnostic pass uses this directly, so it can report which candidate is
+    /// missing or ambiguous instead of silently choosing one.
+    fn observe_active_site(&self) -> Result<ObservedTabsSite<'a>, TabsSiteTopologyBlocker> {
+        let mut active = self.displays.iter().filter(|candidate| candidate.active);
+        let Some(display) = active.next() else {
+            return Err(TabsSiteTopologyBlocker::ActiveDisplayMissing);
+        };
+        let count = 1 + active.count();
+        if count != 1 {
+            return Err(TabsSiteTopologyBlocker::ActiveDisplayNotUnique { count });
+        }
+        let mut strips = self.strips.iter();
+        let Some(strip) = strips.next() else {
+            return Err(TabsSiteTopologyBlocker::ActiveWorkspaceMissing {
+                display: display.entity,
+            });
+        };
+        let count = 1 + strips.count();
+        if count != 1 {
+            return Err(TabsSiteTopologyBlocker::ActiveWorkspaceNotUnique {
+                display: display.entity,
+                count,
+            });
+        }
+        if strip.parent != display.entity {
+            return Err(TabsSiteTopologyBlocker::ActiveWorkspaceParentMismatch {
+                display: display.entity,
+                strip: strip.entity,
+                strip_parent: strip.parent,
+            });
+        }
+        Ok(ObservedTabsSite {
+            display_entity: display.entity,
+            display: display.display,
+            dock: display.dock,
+            strip_entity: strip.entity,
+            strip_visible: strip.visible,
+        })
+    }
+
+    /// The Space a Column Tabs Bar click named, resolved through that strip's own
+    /// parent display rather than through `ActiveDisplayMarker`.
+    fn observe_named_site(
+        &self,
+        space_id: u64,
+    ) -> Result<ObservedTabsSite<'a>, TabsSiteTopologyBlocker> {
+        let strip = self
+            .strips
+            .iter()
+            .find(|candidate| candidate.space_id == space_id)
+            .ok_or(TabsSiteTopologyBlocker::SpaceMissing { space_id })?;
+        let display = self
+            .displays
+            .iter()
+            .find(|candidate| candidate.entity == strip.parent)
+            .ok_or(TabsSiteTopologyBlocker::SpaceParentMissing {
+                strip: strip.entity,
+                parent: strip.parent,
+            })?;
+        Ok(ObservedTabsSite {
+            display_entity: display.entity,
+            display: display.display,
+            dock: display.dock,
+            strip_entity: strip.entity,
+            strip_visible: strip.visible,
+        })
+    }
+}
+
+/// A located site whose topology is known but whose actionability is not judged.
+struct ObservedTabsSite<'a> {
+    display_entity: Entity,
+    display: &'a Display,
+    dock: Option<&'a DockPosition>,
+    strip_entity: Entity,
+    strip_visible: bool,
+}
+
+impl ObservedTabsSite<'_> {
+    /// The display viewport and the size column projection is measured against.
+    /// One owner of that formula for every Tabs command.
+    fn viewport(&self, config: &Config) -> Result<(IRect, TilingViewport), TabsSiteBlocker> {
+        let viewport = self.display.checked_viewport(self.dock, config).ok_or(
+            TabsSiteBlocker::ViewportUnrepresentable {
+                display: self.display_entity,
+            },
+        )?;
+        let size = TilingViewport {
+            width: i64::from(viewport.width()),
+            height: i64::from(viewport.height()),
+        };
+        Ok((viewport, size))
+    }
+}
+
+/// One located Tabs command site: the strip, the column inside it, and the evidence
+/// the command needs to act.
+///
+/// It deliberately carries no selection, presentation, raise, or scroll state; those
+/// stay with the command that owns them.
+struct ResolvedTabsSite<'a> {
+    config: &'a Config,
+    display: Entity,
+    strip_entity: Entity,
+    strip: &'a LayoutStrip,
+    strip_offset: Option<&'a StripOffset>,
+    viewport: IRect,
+    viewport_size: TilingViewport,
+    /// The confirmed focused window, which the step and click paths use to pick an
+    /// item's representative.
+    focused: Option<Entity>,
+    column: ResolvedTabsColumn,
+}
+
+/// The single resolver every Tabs command asks: where is the site, and may the
+/// command act there?
+///
+/// `TabsStep`, `TabsSelect`, `TabsScroll`, and the diagnostic pass must answer the
+/// same question about the same session. This parameter owns that answer: it gathers
+/// the session inputs once per run, and the only per-command difference is which
+/// `TabsSiteTarget` locates the strip and column. A command chooses what to *do* with
+/// the answer, never what the conditions are.
+/// Every display, with the marker the active-site path needs. The resolver reads the
+/// full set because a Bar click resolves its display from that strip's own parent
+/// instead of from `ActiveDisplayMarker`.
+type TabsSiteDisplays<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Display,
+        Option<&'static DockPosition>,
+        Has<ActiveDisplayMarker>,
+    ),
+>;
+
+/// Every active-workspace strip, with the visibility the command gate needs.
+type TabsSiteStrips<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static LayoutStrip,
+        Option<&'static StripOffset>,
+        &'static ChildOf,
+        Has<VisibleNativeSpaceMarker>,
+    ),
+    With<ActiveWorkspaceMarker>,
+>;
+
+#[derive(SystemParam)]
+pub(crate) struct TabsCommandSite<'w, 's> {
+    mode: Res<'w, TabsRuntimeMode>,
+    config: Option<Res<'w, Config>>,
+    displays: TabsSiteDisplays<'w, 's>,
+    strips: TabsSiteStrips<'w, 's>,
+    windows: Windows<'w, 's>,
+    window_manager: Res<'w, WindowManager>,
+    mission_control: Option<Res<'w, MissionControlActive>>,
+    initializing: Option<Res<'w, Initializing>>,
+}
+
+impl TabsCommandSite<'_, '_> {
+    /// Gathers the session inputs once. Every gate a command asks about is read from
+    /// this snapshot, so no command evaluates the same condition twice.
+    fn snapshot(&self) -> TabsSiteSnapshot<'_> {
+        TabsSiteSnapshot {
+            mode: *self.mode,
+            mission_control: self
+                .mission_control
+                .as_deref()
+                .is_some_and(|active| active.0),
+            initializing: self.initializing.is_some(),
+            config: self.config.as_deref(),
+            displays: self
+                .displays
+                .iter()
+                .map(|(entity, display, dock, active)| TabsDisplayCandidate {
+                    entity,
+                    display,
+                    dock,
+                    active,
+                })
+                .collect(),
+            strips: self
+                .strips
+                .iter()
+                .map(|(entity, strip, _, child_of, visible)| TabsStripCandidate {
+                    entity,
+                    space_id: strip.id(),
+                    parent: child_of.parent(),
+                    visible,
+                })
+                .collect(),
+        }
+    }
+
+    /// Resolves the site a step or scroll target names.
+    fn resolve_active(
+        &self,
+        target: TabsCommandTarget,
+        command_windows: &TabsCommandWindows,
+    ) -> Result<ResolvedTabsSite<'_>, TabsSiteBlocker> {
+        let snapshot = self.snapshot();
+        let config = snapshot.actionability()?;
+        let observed = snapshot.observe(TabsSiteTarget::ActiveWindow(target))?;
+        if !observed.strip_visible {
+            return Err(TabsSiteBlocker::InvisibleSpace {
+                strip: observed.strip_entity,
+            });
+        }
+        let (viewport, viewport_size) = observed.viewport(config)?;
+        let Some((strip_entity, strip, strip_offset)) = self.strip_evidence(&observed) else {
+            return Err(TabsSiteBlocker::Topology(
+                TabsSiteTopologyBlocker::ActiveWorkspaceMissing {
+                    display: observed.display_entity,
+                },
+            ));
+        };
+        let focused = self.windows.focused().map(|(_, entity)| entity);
+        let column = resolve_active_column(
+            strip,
+            strip_offset,
+            &viewport,
+            viewport_size,
+            focused,
+            &self.windows,
+            command_windows,
+            &self.window_manager,
+            target,
+        )
+        .map_err(TabsSiteBlocker::Column)?;
+        Ok(ResolvedTabsSite {
+            config,
+            display: observed.display_entity,
+            strip_entity,
+            strip,
+            strip_offset,
+            viewport,
+            viewport_size,
+            focused,
+            column,
+        })
+    }
+
+    /// Resolves the site a Column Tabs Bar click names.
+    ///
+    /// The click must act on the Space it names: the strip is found by its own id and
+    /// its display by that strip's parent, so a Bar drawn for another Space cannot
+    /// act on whatever happens to be active now.
+    fn resolve_named_bar(
+        &self,
+        target: TabsSelectTarget,
+        command_windows: &TabsCommandWindows,
+    ) -> Result<ResolvedTabsSite<'_>, TabsSiteBlocker> {
+        let snapshot = self.snapshot();
+        let config = snapshot.actionability()?;
+        let observed = snapshot.observe(TabsSiteTarget::NamedBar {
+            space_id: target.space_id,
+        })?;
+        if !observed.strip_visible {
+            return Err(TabsSiteBlocker::InvisibleSpace {
+                strip: observed.strip_entity,
+            });
+        }
+        let (viewport, viewport_size) = observed.viewport(config)?;
+        let Some((strip_entity, strip, strip_offset)) = self.strip_evidence(&observed) else {
+            return Err(TabsSiteBlocker::Topology(
+                TabsSiteTopologyBlocker::SpaceMissing {
+                    space_id: target.space_id,
+                },
+            ));
+        };
+        let observed_revision = strip.structure_revision();
+        if observed_revision != target.generation {
+            // The Bar was drawn from a column set that no longer exists.
+            return Err(TabsSiteBlocker::StaleStructureRevision {
+                observed: observed_revision,
+                drawn: target.generation,
+            });
+        }
+        let Some(column_index) = strip
+            .column_states()
+            .position(|state| state.id.0 == target.column_id)
+        else {
+            return Err(TabsSiteBlocker::Column(TabsColumnRefusal::UnknownColumn {
+                column_id: target.column_id,
+            }));
+        };
+        let (column_id, participants) =
+            tabs_participants(strip, column_index, viewport_size, command_windows)
+                .map_err(TabsSiteBlocker::Column)?;
+        if column_id.0 != target.column_id {
+            return Err(TabsSiteBlocker::Column(
+                TabsColumnRefusal::ColumnIdentityMismatch {
+                    named: target.column_id,
+                    resolved: column_id.0,
+                },
+            ));
+        }
+        let focused = self.windows.focused().map(|(_, entity)| entity);
+        Ok(ResolvedTabsSite {
+            config,
+            display: observed.display_entity,
+            strip_entity,
+            strip,
+            strip_offset,
+            viewport,
+            viewport_size,
+            focused,
+            column: ResolvedTabsColumn {
+                column_index,
+                column_id,
+                participants,
+                focused_item: focused_item_in_column(strip, column_index, focused),
+            },
+        })
+    }
+
+    /// The strip and offset the snapshot located, read from the same query that
+    /// located it.
+    fn strip_evidence<'a>(
+        &'a self,
+        observed: &ObservedTabsSite<'_>,
+    ) -> Option<(Entity, &'a LayoutStrip, Option<&'a StripOffset>)> {
+        let (entity, strip, offset, _, _) = self.strips.get(observed.strip_entity).ok()?;
+        Some((entity, strip, offset))
+    }
+}
+
+fn focused_item_in_column(
+    strip: &LayoutStrip,
+    column_index: usize,
+    focused: Option<Entity>,
+) -> Option<StackItemId> {
+    let focused = focused?;
+    strip
+        .column_height_items(column_index)?
+        .iter()
+        .find(|item| item.members().contains(&focused))
+        .map(WindowItem::id)
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "target resolution joins the same command topology as TabsStep"
 )]
-fn resolve_tabs_column(
+fn resolve_active_column(
     strip: &LayoutStrip,
     strip_offset: Option<&StripOffset>,
     viewport: &IRect,
@@ -535,18 +1054,25 @@ fn resolve_tabs_column(
     command_windows: &TabsCommandWindows,
     window_manager: &WindowManager,
     target: TabsCommandTarget,
-) -> Option<ResolvedTabsColumn> {
+) -> Result<ResolvedTabsColumn, TabsColumnRefusal> {
     let column_index = match target {
-        TabsCommandTarget::Focused => focused.and_then(|entity| {
-            (command_window_is_switchable(entity, command_windows) && strip.contains(entity))
-                .then(|| strip.index_of(entity).ok())
-                .flatten()
-        }),
+        TabsCommandTarget::Focused => {
+            let entity = focused.ok_or(TabsColumnRefusal::NoTargetColumn)?;
+            if !command_window_is_switchable(entity, command_windows) || !strip.contains(entity) {
+                return Err(TabsColumnRefusal::NoTargetColumn);
+            }
+            strip
+                .index_of(entity)
+                .map_err(|_| TabsColumnRefusal::NoTargetColumn)?
+        }
         TabsCommandTarget::Pointer => {
-            let offset = strip_offset?;
-            let point = window_manager.cursor_position().map(origin_from)?;
+            let offset = strip_offset.ok_or(TabsColumnRefusal::PointerUnlocatable)?;
+            let point = window_manager
+                .cursor_position()
+                .map(origin_from)
+                .ok_or(TabsColumnRefusal::PointerUnlocatable)?;
             if !viewport.contains(point) {
-                return None;
+                return Err(TabsColumnRefusal::PointerOutsideViewport);
             }
             let frame = |entity: Entity| {
                 command_window_is_switchable(entity, command_windows)
@@ -571,40 +1097,91 @@ fn resolve_tabs_column(
                         })
                         .flatten()
                 })
+                .ok_or(TabsColumnRefusal::PointerOutsideColumn)?
         }
-    }?;
-    let focused_item = focused.and_then(|entity| {
-        strip
-            .column_height_items(column_index)?
-            .iter()
-            .find(|item| item.members().contains(&entity))
-            .map(WindowItem::id)
-    });
+    };
     let (column_id, participants) =
         tabs_participants(strip, column_index, viewport_size, command_windows)?;
-    Some(ResolvedTabsColumn {
+    Ok(ResolvedTabsColumn {
         column_index,
         column_id,
         participants,
-        focused_item,
+        focused_item: focused_item_in_column(strip, column_index, focused),
     })
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the shared step path updates selection and the one safe focus/raise permit"
-)]
-fn apply_tabs_step(
-    strip_entity: Entity,
-    strip: &LayoutStrip,
-    column: &ResolvedTabsColumn,
-    direction: StepDirection,
-    focused: Option<Entity>,
+/// Writes one item as the column's remembered selection, marking the resource only
+/// when the remembered item actually changed. Returns that change.
+fn write_selection(
+    site: &ResolvedTabsSite<'_>,
+    item: StackItemId,
+    selection: &mut ResMut<TabsSelectionState>,
+) -> bool {
+    let changed =
+        selection
+            .bypass_change_detection()
+            .set(site.strip_entity, site.column.column_id, item);
+    if changed {
+        selection.set_changed();
+    }
+    changed
+}
+
+/// Queues the one permit-guarded focus/raise request for an item's representative.
+///
+/// Ownership is refreshed at the start of the next Update. A command that raced that
+/// projection is safer to drop than to mint a grant from layout membership alone, so
+/// a missing or mismatched ownership projection clears the pending request instead.
+fn queue_raise(
+    site: &ResolvedTabsSite<'_>,
     command_windows: &TabsCommandWindows,
+    item: StackItemId,
+    tabs_owned: &Query<&TabsOwned>,
+    selection_revision: u64,
+    raise: &mut TabsRaiseState,
+) {
+    let Some((target, ownership)) = tabs_item_representative(
+        site.strip_entity,
+        site.strip,
+        site.column.column_index,
+        item,
+        site.focused,
+        site.column.column_id,
+    ) else {
+        raise.clear();
+        return;
+    };
+    let Ok((_, window, _, _, _, _, _, _)) = command_windows.get(target) else {
+        raise.clear();
+        return;
+    };
+    if let Ok(owned) = tabs_owned.get(target)
+        && owned.strip == ownership.0
+        && owned.column == ownership.1
+        && owned.item == ownership.2
+    {
+        raise.queue(TabsFocusRequest {
+            target,
+            owned: *owned,
+            incarnation: window.incarnation(),
+            selection_revision,
+        });
+    } else {
+        raise.clear();
+    }
+}
+
+/// Plans one discrete selection step inside the resolved column and applies it.
+/// Returns whether the remembered selection changed.
+fn apply_tabs_step(
+    site: &ResolvedTabsSite<'_>,
+    command_windows: &TabsCommandWindows,
+    direction: StepDirection,
     tabs_owned: &Query<&TabsOwned>,
     selection: &mut ResMut<TabsSelectionState>,
     raise: &mut TabsRaiseState,
 ) -> bool {
+    let column = &site.column;
     let is_eligible = |item: StackItemId| {
         column
             .participants
@@ -612,7 +1189,7 @@ fn apply_tabs_step(
             .any(|participant| participant.item.0 == item.0)
     };
     let current = selection
-        .get(strip_entity, column.column_id)
+        .get(site.strip_entity, column.column_id)
         .filter(|item| is_eligible(*item))
         .map(|item| ColumnSelection::remembered(selection_item(item)))
         .or_else(|| {
@@ -643,50 +1220,22 @@ fn apply_tabs_step(
                 return false;
             };
             let item = StackItemId(item.0);
-            let changed =
-                selection
-                    .bypass_change_detection()
-                    .set(strip_entity, column.column_id, item);
+            let changed = write_selection(site, item, selection);
             if changed {
-                selection.set_changed();
-                let Some((target, ownership)) = tabs_item_representative(
-                    strip_entity,
-                    strip,
-                    column.column_index,
+                queue_raise(
+                    site,
+                    command_windows,
                     item,
-                    focused,
-                    column.column_id,
-                ) else {
-                    raise.clear();
-                    return true;
-                };
-                let Ok((_, window, _, _, _, _, _, _)) = command_windows.get(target) else {
-                    raise.clear();
-                    return true;
-                };
-                if let Ok(owned) = tabs_owned.get(target)
-                    && owned.strip == ownership.0
-                    && owned.column == ownership.1
-                    && owned.item == ownership.2
-                {
-                    raise.queue(TabsFocusRequest {
-                        target,
-                        owned: *owned,
-                        incarnation: window.incarnation(),
-                        selection_revision: selection.revision(),
-                    });
-                } else {
-                    // Ownership is refreshed at the start of the next Update. A
-                    // command that raced that projection is safer to drop than
-                    // to mint a grant from layout membership alone.
-                    raise.clear();
-                }
+                    tabs_owned,
+                    selection.revision(),
+                    raise,
+                );
             }
             changed
         }
         TabsSelectionOutcome::NoOp(_) => false,
         TabsSelectionOutcome::InvalidInput(error) => {
-            tracing::warn!(%error, ?strip_entity, ?column.column_id, "invalid Tabs selection participants");
+            tracing::warn!(%error, ?site.strip_entity, ?column.column_id, "invalid Tabs selection participants");
             false
         }
     }
@@ -694,69 +1243,18 @@ fn apply_tabs_step(
 
 /// Executes one discrete Tabs selection step, then queues the single native
 /// focus/raise request for the selected item's representative.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the command reads independent admission, topology, pointer, and selection inputs"
-)]
 pub(crate) fn command_tabs_step(
     In((direction, target)): In<(FocusStep, TabsCommandTarget)>,
-    mode: Res<TabsRuntimeMode>,
-    config: Option<Res<Config>>,
-    displays: Query<(Entity, &Display, Option<&DockPosition>), With<ActiveDisplayMarker>>,
-    strips: Query<
-        (Entity, &LayoutStrip, Option<&StripOffset>, &ChildOf),
-        With<ActiveWorkspaceMarker>,
-    >,
-    visible_spaces: Query<(), (With<LayoutStrip>, With<VisibleNativeSpaceMarker>)>,
-    windows: Windows,
+    resolver: TabsCommandSite,
     command_windows: TabsCommandWindows,
-    window_manager: Res<WindowManager>,
-    mission_control: Option<Res<MissionControlActive>>,
-    initializing: Option<Res<Initializing>>,
     tabs_owned: Query<&TabsOwned>,
     mut selection: ResMut<TabsSelectionState>,
     mut raise: ResMut<TabsRaiseState>,
 ) {
-    if *mode != TabsRuntimeMode::Enabled
-        || mission_control.as_deref().is_some_and(|active| active.0)
-        || initializing.is_some()
-    {
-        return;
-    }
-    let Some(config) = config.as_deref() else {
+    let Ok(site) = resolver.resolve_active(target, &command_windows) else {
         return;
     };
-    let Ok((display_entity, display, dock)) = displays.single() else {
-        return;
-    };
-    let Ok((strip_entity, strip, strip_offset, parent)) = strips.single() else {
-        return;
-    };
-    if parent.parent() != display_entity || !visible_spaces.contains(strip_entity) {
-        return;
-    }
-    let Some(viewport) = display.checked_viewport(dock, config) else {
-        return;
-    };
-    let viewport_size = TilingViewport {
-        width: i64::from(viewport.width()),
-        height: i64::from(viewport.height()),
-    };
-    let focused = windows.focused().map(|(_, entity)| entity);
-    let Some(column) = resolve_tabs_column(
-        strip,
-        strip_offset,
-        &viewport,
-        viewport_size,
-        focused,
-        &windows,
-        &command_windows,
-        &window_manager,
-        target,
-    ) else {
-        return;
-    };
-    if column.participants.is_empty() {
+    if site.column.participants.is_empty() {
         return;
     }
     let direction = match direction {
@@ -764,12 +1262,9 @@ pub(crate) fn command_tabs_step(
         FocusStep::Previous => StepDirection::Previous,
     };
     _ = apply_tabs_step(
-        strip_entity,
-        strip,
-        &column,
-        direction,
-        focused,
+        &site,
         &command_windows,
+        direction,
         &tabs_owned,
         &mut selection,
         &mut raise,
@@ -798,142 +1293,45 @@ pub(crate) struct TabsSelectTarget {
 /// instead of naming a window that no longer belongs there. A plain click never
 /// only changes the remembered selection: the same permit-guarded focus/raise
 /// request `TabsStep` uses is queued for the item's representative.
-#[allow(
-    clippy::too_many_arguments,
-    clippy::type_complexity,
-    reason = "the command reads independent admission, topology, and selection inputs"
-)]
 pub(crate) fn command_tabs_select(
     In(target): In<TabsSelectTarget>,
-    mode: Res<TabsRuntimeMode>,
-    config: Option<Res<Config>>,
-    displays: Query<(Entity, &Display, Option<&DockPosition>)>,
-    strips: Query<
-        (Entity, &LayoutStrip, &ChildOf),
-        (With<VisibleNativeSpaceMarker>, With<ActiveWorkspaceMarker>),
-    >,
-    windows: Windows,
+    resolver: TabsCommandSite,
     command_windows: TabsCommandWindows,
-    mission_control: Option<Res<MissionControlActive>>,
-    initializing: Option<Res<Initializing>>,
     tabs_owned: Query<&TabsOwned>,
     mut selection: ResMut<TabsSelectionState>,
     mut raise: ResMut<TabsRaiseState>,
 ) {
-    if *mode != TabsRuntimeMode::Enabled
-        || mission_control.as_deref().is_some_and(|active| active.0)
-        || initializing.is_some()
-    {
-        return;
-    }
-    let Some(config) = config.as_deref() else {
+    let Ok(site) = resolver.resolve_named_bar(target, &command_windows) else {
         return;
     };
-    // The Space must be its own display's active, visible strip. Resolving it
-    // through the strip's parent (rather than through `ActiveDisplayMarker`) is
-    // what keeps a click on one display's bar from acting on another display's
-    // columns: the click names the Space, and only that Space's own display and
-    // column set can answer it.
-    let Some((strip_entity, strip, parent)) = strips
-        .iter()
-        .find(|(_, strip, _)| strip.id() == target.space_id)
-    else {
-        return;
-    };
-    let Ok((_, display, dock)) = displays.get(parent.parent()) else {
-        return;
-    };
-    if strip.structure_revision() != target.generation {
-        // The bar was drawn from a column set that no longer exists.
-        return;
-    }
-    let Some(index) = strip
-        .column_states()
-        .position(|state| state.id.0 == target.column_id)
-    else {
-        return;
-    };
-    let Some(viewport) = display.checked_viewport(dock, config) else {
-        return;
-    };
-    let viewport_size = TilingViewport {
-        width: i64::from(viewport.width()),
-        height: i64::from(viewport.height()),
-    };
-    let Some((column, participants)) =
-        tabs_participants(strip, index, viewport_size, &command_windows)
-    else {
-        return;
-    };
-    if column.0 != target.column_id {
-        return;
-    }
     let item = StackItemId(target.item_id);
-    if !participants
+    if !site
+        .column
+        .participants
         .iter()
         .any(|participant| participant.item.0 == target.item_id && participant.eligible)
     {
         return;
     }
-    let focused = windows.focused().map(|(_, entity)| entity);
-    let changed = selection
-        .bypass_change_detection()
-        .set(strip_entity, column, item);
-    if changed {
-        selection.set_changed();
-    }
-    let Some((representative, ownership)) =
-        tabs_item_representative(strip_entity, strip, index, item, focused, column)
-    else {
-        raise.clear();
-        return;
-    };
-    let Ok((_, window, _, _, _, _, _, _)) = command_windows.get(representative) else {
-        raise.clear();
-        return;
-    };
-    if let Ok(owned) = tabs_owned.get(representative)
-        && owned.strip == ownership.0
-        && owned.column == ownership.1
-        && owned.item == ownership.2
-    {
-        // Queue the same permit-guarded focus/raise request a step queues, so a
-        // click always ends in focus and raise, never in selection alone.
-        raise.queue(TabsFocusRequest {
-            target: representative,
-            owned: *owned,
-            incarnation: window.incarnation(),
-            selection_revision: selection.revision(),
-        });
-    } else {
-        // Ownership is refreshed at the start of the next Update. A click that
-        // raced that projection is safer to drop than to mint a grant from layout
-        // membership alone.
-        raise.clear();
-    }
+    // A plain click is never selection-only: it always queues the same
+    // permit-guarded focus/raise request a step queues.
+    _ = write_selection(&site, item, &mut selection);
+    queue_raise(
+        &site,
+        &command_windows,
+        item,
+        &tabs_owned,
+        selection.revision(),
+        &mut raise,
+    );
 }
 
 /// Accumulates one user-bound raw scroll sample and applies at most one item
 /// step through the exact same selection and native-grant path as `TabsStep`.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the command reads independent admission, topology, pointer, selection, and scroll inputs"
-)]
 pub(crate) fn command_tabs_scroll(
     In((delta, target, threshold)): In<(f64, TabsCommandTarget, Option<f64>)>,
-    mode: Res<TabsRuntimeMode>,
-    config: Option<Res<Config>>,
-    displays: Query<(Entity, &Display, Option<&DockPosition>), With<ActiveDisplayMarker>>,
-    strips: Query<
-        (Entity, &LayoutStrip, Option<&StripOffset>, &ChildOf),
-        With<ActiveWorkspaceMarker>,
-    >,
-    visible_spaces: Query<(), (With<LayoutStrip>, With<VisibleNativeSpaceMarker>)>,
-    windows: Windows,
+    resolver: TabsCommandSite,
     command_windows: TabsCommandWindows,
-    window_manager: Res<WindowManager>,
-    mission_control: Option<Res<MissionControlActive>>,
-    initializing: Option<Res<Initializing>>,
     tabs_owned: Query<&TabsOwned>,
     mut selection: ResMut<TabsSelectionState>,
     mut raise: ResMut<TabsRaiseState>,
@@ -942,73 +1340,46 @@ pub(crate) fn command_tabs_scroll(
     if !delta.is_finite() {
         return;
     }
-    if *mode != TabsRuntimeMode::Enabled
-        || mission_control.as_deref().is_some_and(|active| active.0)
-        || initializing.is_some()
-    {
-        scroll.clear();
-        return;
-    }
-    let Some(config) = config.as_deref() else {
-        scroll.clear();
-        return;
+    let site = match resolver.resolve_active(target, &command_windows) {
+        Ok(site) => site,
+        Err(blocker) => {
+            // Only this command keeps an accumulator, so only this command has a
+            // cleanup duty on refusal, and the duty is not uniform. That asymmetry
+            // is `TabsSiteBlocker::discards_scroll_accumulator`'s whole job.
+            if blocker.discards_scroll_accumulator() {
+                scroll.clear();
+            }
+            return;
+        }
     };
-    let threshold = threshold.unwrap_or_else(|| config.tabs_scroll_threshold());
+    let threshold = threshold.unwrap_or_else(|| site.config.tabs_scroll_threshold());
     if !threshold.is_finite() || threshold <= 0.0 {
         return;
     }
-    let Ok((display_entity, display, dock)) = displays.single() else {
-        return;
-    };
-    let Ok((strip_entity, strip, strip_offset, parent)) = strips.single() else {
-        return;
-    };
-    if parent.parent() != display_entity || !visible_spaces.contains(strip_entity) {
-        scroll.clear();
+    if site.column.participants.is_empty() {
+        scroll.clear_column(site.strip_entity, site.column.column_id);
         return;
     }
-    let Some(viewport) = display.checked_viewport(dock, config) else {
-        return;
-    };
-    let viewport_size = TilingViewport {
-        width: i64::from(viewport.width()),
-        height: i64::from(viewport.height()),
-    };
-    let focused = windows.focused().map(|(_, entity)| entity);
-    let Some(column) = resolve_tabs_column(
-        strip,
-        strip_offset,
-        &viewport,
-        viewport_size,
-        focused,
-        &windows,
-        &command_windows,
-        &window_manager,
+    let normalized = scroll.normalize(
+        site.strip_entity,
+        site.column.column_id,
         target,
-    ) else {
-        return;
-    };
-    if column.participants.is_empty() {
-        scroll.clear_column(strip_entity, column.column_id);
-        return;
-    }
-    let normalized = scroll.normalize(strip_entity, column.column_id, target, threshold, delta);
+        threshold,
+        delta,
+    );
     let NormalizedVerticalInput::Step(direction) = normalized else {
         return;
     };
     let changed = apply_tabs_step(
-        strip_entity,
-        strip,
-        &column,
-        direction,
-        focused,
+        &site,
         &command_windows,
+        direction,
         &tabs_owned,
         &mut selection,
         &mut raise,
     );
     if !changed {
-        scroll.clear_column(strip_entity, column.column_id);
+        scroll.clear_column(site.strip_entity, site.column.column_id);
     }
 }
 
@@ -1095,7 +1466,7 @@ pub(crate) fn maintain_tabs_owned(
             {
                 continue;
             }
-            let Some((column, _)) = tabs_participants(strip, index, viewport, &command_windows)
+            let Ok((column, _)) = tabs_participants(strip, index, viewport, &command_windows)
             else {
                 continue;
             };
@@ -1402,16 +1773,23 @@ pub(crate) fn tabs_participants(
     index: usize,
     viewport: TilingViewport,
     windows: &TabsCommandWindows,
-) -> Option<(ColumnId, Vec<TabsParticipant>)> {
-    let height_items = strip.column_height_items(index)?;
-    let first_member = height_items.first()?.members().first().copied()?;
-    let column_id = strip.column_id(first_member)?;
+) -> Result<(ColumnId, Vec<TabsParticipant>), TabsColumnRefusal> {
+    let height_items = strip
+        .column_height_items(index)
+        .ok_or(TabsColumnRefusal::NoItems)?;
+    let first_member = height_items
+        .first()
+        .and_then(|item| item.members().first().copied())
+        .ok_or(TabsColumnRefusal::NoItems)?;
+    let column_id = strip
+        .column_id(first_member)
+        .ok_or(TabsColumnRefusal::NoItems)?;
     let item_eligible = height_items
         .iter()
         .map(|item| (item.id(), item_is_tabs_participant(item, viewport, windows)))
         .collect::<HashMap<_, _>>();
     if item_eligible.values().any(|eligible| !eligible) {
-        return None;
+        return Err(TabsColumnRefusal::IneligibleItem);
     }
     let eligible = |entity: Entity| {
         height_items
@@ -1419,20 +1797,21 @@ pub(crate) fn tabs_participants(
             .find(|item| item.members().contains(&entity))
             .is_some_and(|item| item_eligible.get(&item.id()).copied().unwrap_or(false))
     };
-    let viewport_height = i32::try_from(viewport.height).ok()?;
+    let viewport_height =
+        i32::try_from(viewport.height).map_err(|_| TabsColumnRefusal::ProjectionUnavailable)?;
     let projection = strip
         .effective_stack_heights_for(index, Some(viewport_height), &eligible)
-        .ok()?;
+        .map_err(|_| TabsColumnRefusal::ProjectionUnavailable)?;
     if presentation_mode_for_stack_content(i64::from(projection.content_height), viewport.height)
         == ColumnPresentationMode::Stack
     {
-        return None;
+        return Err(TabsColumnRefusal::FitsAsStack);
     }
     let participants = height_items
         .iter()
         .map(|item| TabsParticipant::new(selection_item(item.id()), true))
         .collect::<Vec<_>>();
-    Some((column_id, participants))
+    Ok((column_id, participants))
 }
 
 fn item_is_tabs_participant(
@@ -1490,6 +1869,52 @@ pub(crate) enum TabsColumnWidthStatus {
     ResolutionFailed(ColumnWidthOutcome),
 }
 
+/// The diagnostic status and the context it reports for a topology answer the
+/// resolver could not give. This is the observation-side consequence of the same
+/// blocker the commands treat as a silent no-op.
+fn topology_failure(
+    blocker: TabsSiteTopologyBlocker,
+) -> (TabsRuntimeStatus, Option<Entity>, Option<Entity>) {
+    match blocker {
+        TabsSiteTopologyBlocker::ActiveDisplayMissing => {
+            (TabsRuntimeStatus::ActiveDisplayMissing, None, None)
+        }
+        TabsSiteTopologyBlocker::ActiveDisplayNotUnique { count } => (
+            TabsRuntimeStatus::ActiveDisplayNotUnique { count },
+            None,
+            None,
+        ),
+        TabsSiteTopologyBlocker::ActiveWorkspaceMissing { display } => (
+            TabsRuntimeStatus::ActiveWorkspaceMissing,
+            Some(display),
+            None,
+        ),
+        TabsSiteTopologyBlocker::ActiveWorkspaceNotUnique { display, count } => (
+            TabsRuntimeStatus::ActiveWorkspaceNotUnique { count },
+            Some(display),
+            None,
+        ),
+        TabsSiteTopologyBlocker::ActiveWorkspaceParentMismatch {
+            display,
+            strip,
+            strip_parent,
+        } => (
+            TabsRuntimeStatus::ActiveWorkspaceParentMismatch {
+                display,
+                strip,
+                strip_parent,
+            },
+            Some(display),
+            Some(strip),
+        ),
+        // The diagnostic pass names neither a Space nor a column, so these cannot be
+        // the reason its own active-site resolution failed.
+        TabsSiteTopologyBlocker::SpaceMissing { .. }
+        | TabsSiteTopologyBlocker::SpaceParentMissing { .. } => {
+            (TabsRuntimeStatus::Unobserved, None, None)
+        }
+    }
+}
 /// Observes the active display and active workspace strip. In `Enabled` mode it
 /// also applies confirmed membership demotions without writing native geometry.
 #[allow(
@@ -1500,7 +1925,12 @@ pub(crate) enum TabsColumnWidthStatus {
 pub(crate) fn diagnose_active_tabs_runtime(
     mode: Res<TabsRuntimeMode>,
     config: Option<Res<Config>>,
-    displays: Query<(Entity, &Display, Option<&DockPosition>), With<ActiveDisplayMarker>>,
+    displays: Query<(
+        Entity,
+        &Display,
+        Option<&DockPosition>,
+        Has<ActiveDisplayMarker>,
+    )>,
     mut strips: TabsStrips,
     windows: TabsWindows,
     tabs_owned: Query<&TabsOwned>,
@@ -1509,78 +1939,48 @@ pub(crate) fn diagnose_active_tabs_runtime(
     mut diagnostics: ResMut<TabsRuntimeDiagnostics>,
     mut commands: Commands,
 ) {
-    if *mode == TabsRuntimeMode::Off {
+    // One snapshot, then the same resolver decisions the three commands use.
+    // Observation stays read-only: nothing on this path edits session state.
+    let snapshot = TabsSiteSnapshot {
+        mode: *mode,
+        mission_control: mission_control.as_deref().is_some_and(|active| active.0),
+        initializing: initializing.is_some(),
+        config: config.as_deref(),
+        displays: displays
+            .iter()
+            .map(|(entity, display, dock, active)| TabsDisplayCandidate {
+                entity,
+                display,
+                dock,
+                active,
+            })
+            .collect(),
+        strips: strips
+            .iter()
+            .map(|(entity, strip, child_of, visible)| TabsStripCandidate {
+                entity,
+                space_id: strip.id(),
+                parent: child_of.parent(),
+                visible,
+            })
+            .collect(),
+    };
+    if snapshot.mode == TabsRuntimeMode::Off {
         return;
     }
 
-    let active_displays = displays.iter().collect::<Vec<_>>();
-    if active_displays.is_empty() {
-        publish_failure(
-            &mut diagnostics,
-            TabsRuntimeStatus::ActiveDisplayMissing,
-            None,
-            None,
-            *mode,
-        );
-        return;
-    }
-    if active_displays.len() != 1 {
-        publish_failure(
-            &mut diagnostics,
-            TabsRuntimeStatus::ActiveDisplayNotUnique {
-                count: active_displays.len(),
-            },
-            None,
-            None,
-            *mode,
-        );
-        return;
-    }
-    let (display_entity, display, dock) = active_displays[0];
+    let observed = match snapshot.observe_active_site() {
+        Ok(observed) => observed,
+        Err(blocker) => {
+            let (status, display, strip) = topology_failure(blocker);
+            publish_failure(&mut diagnostics, status, display, strip, *mode);
+            return;
+        }
+    };
+    let display_entity = observed.display_entity;
+    let strip_entity = observed.strip_entity;
 
-    let active_strips = strips
-        .iter()
-        .map(|(entity, _, child_of, visible)| (entity, child_of.parent(), visible))
-        .collect::<Vec<_>>();
-    if active_strips.is_empty() {
-        publish_failure(
-            &mut diagnostics,
-            TabsRuntimeStatus::ActiveWorkspaceMissing,
-            Some(display_entity),
-            None,
-            *mode,
-        );
-        return;
-    }
-    if active_strips.len() != 1 {
-        publish_failure(
-            &mut diagnostics,
-            TabsRuntimeStatus::ActiveWorkspaceNotUnique {
-                count: active_strips.len(),
-            },
-            Some(display_entity),
-            None,
-            *mode,
-        );
-        return;
-    }
-    let (strip_entity, strip_parent, strip_visible) = active_strips[0];
-    if strip_parent != display_entity {
-        publish_failure(
-            &mut diagnostics,
-            TabsRuntimeStatus::ActiveWorkspaceParentMismatch {
-                display: display_entity,
-                strip: strip_entity,
-                strip_parent,
-            },
-            Some(display_entity),
-            Some(strip_entity),
-            *mode,
-        );
-        return;
-    }
-
-    let Some(config) = config.as_deref() else {
+    let Some(config) = snapshot.config else {
         publish_failure(
             &mut diagnostics,
             TabsRuntimeStatus::ConfigMissing,
@@ -1591,7 +1991,7 @@ pub(crate) fn diagnose_active_tabs_runtime(
         return;
     };
 
-    let Some(viewport) = display.checked_viewport(dock, config) else {
+    let Ok((_, tiling_viewport)) = observed.viewport(config) else {
         publish_failure(
             &mut diagnostics,
             TabsRuntimeStatus::ViewportUnrepresentable {
@@ -1602,10 +2002,6 @@ pub(crate) fn diagnose_active_tabs_runtime(
             *mode,
         );
         return;
-    };
-    let tiling_viewport = TilingViewport {
-        width: i64::from(viewport.width()),
-        height: i64::from(viewport.height()),
     };
     let runtime_viewport = TabsRuntimeViewport {
         width: tiling_viewport.width,
@@ -1638,10 +2034,9 @@ pub(crate) fn diagnose_active_tabs_runtime(
         columns,
     });
 
-    let effects_allowed = *mode == TabsRuntimeMode::Enabled
-        && strip_visible
-        && !mission_control.as_deref().is_some_and(|active| active.0)
-        && initializing.is_none();
+    // The same single actionability answer the commands ask, plus the one site fact
+    // only observation needs: an invisible Space is diagnosed, never acted on.
+    let effects_allowed = observed.strip_visible && snapshot.actionability().is_ok();
     if !effects_allowed {
         return;
     }
@@ -3352,6 +3747,597 @@ mod tests {
         );
     }
 
+    /// One invalid precondition a Tabs command site can be in.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum SiteDefect {
+        ModeOff,
+        ModeDiagnostic,
+        MissionControl,
+        Initializing,
+        ConfigMissing,
+        NoActiveDisplay,
+        InvisibleSpace,
+        NoActiveWorkspaceStrip,
+        OrdinaryStackColumn,
+        IneligibleParticipant,
+    }
+
+    /// What one command must do about one defect.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum SiteAnswer {
+        Acts,
+        /// Refuses and leaves its own state exactly as it was.
+        RefusesAndKeeps,
+        /// Refuses and discards the whole scroll accumulator. `TabsScroll` only.
+        RefusesAndClears,
+    }
+
+    impl SiteAnswer {
+        fn acts(self) -> bool {
+            self == Self::Acts
+        }
+    }
+
+    /// What each command must do about one defect.
+    ///
+    /// Every row is the same answer for `TabsStep` and `TabsScroll`. `TabsSelect`
+    /// differs in one place only: it reaches its site through the Space and column id
+    /// a Bar drew, so it never asks for `ActiveDisplayMarker`. Only `TabsScroll` keeps
+    /// an accumulator, and only the admission-shaped refusals discard it.
+    #[derive(Clone, Copy, Debug)]
+    struct SiteExpectation {
+        step: SiteAnswer,
+        select: SiteAnswer,
+        scroll: SiteAnswer,
+    }
+
+    const REFUSE_AND_KEEP_SCROLL: SiteExpectation = SiteExpectation {
+        step: SiteAnswer::RefusesAndKeeps,
+        select: SiteAnswer::RefusesAndKeeps,
+        scroll: SiteAnswer::RefusesAndKeeps,
+    };
+
+    const REFUSE_AND_CLEAR_SCROLL: SiteExpectation = SiteExpectation {
+        step: SiteAnswer::RefusesAndKeeps,
+        select: SiteAnswer::RefusesAndKeeps,
+        scroll: SiteAnswer::RefusesAndClears,
+    };
+
+    impl SiteDefect {
+        fn expectation(self) -> SiteExpectation {
+            match self {
+                Self::ModeOff
+                | Self::ModeDiagnostic
+                | Self::MissionControl
+                | Self::Initializing
+                | Self::ConfigMissing
+                | Self::InvisibleSpace => REFUSE_AND_CLEAR_SCROLL,
+                Self::NoActiveDisplay => SiteExpectation {
+                    step: SiteAnswer::RefusesAndKeeps,
+                    select: SiteAnswer::Acts,
+                    scroll: SiteAnswer::RefusesAndKeeps,
+                },
+                Self::NoActiveWorkspaceStrip
+                | Self::OrdinaryStackColumn
+                | Self::IneligibleParticipant => REFUSE_AND_KEEP_SCROLL,
+            }
+        }
+    }
+
+    /// An otherwise eligible Tabs command site: one active display, one visible
+    /// active-workspace strip, and one overflowing column of three participants.
+    struct SiteCase {
+        world: World,
+        display: Entity,
+        strip: Entity,
+        windows: Vec<Entity>,
+        column: ColumnId,
+        items: Vec<StackItemId>,
+        generation: u64,
+    }
+
+    impl SiteCase {
+        fn eligible(tabs_column: bool) -> Self {
+            let (mut world, display, strip) =
+                spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+            let windows = command_windows(&mut world, 3);
+            append_stack_items(&mut world, strip, &windows);
+            if tabs_column {
+                configure_tabs_column(&mut world, strip, 0, 3);
+            }
+            world.entity_mut(windows[0]).insert(FocusedMarker);
+            command_manager(&mut world, None);
+            let strip_component = world.get::<LayoutStrip>(strip).expect("fixture strip");
+            let column = strip_component
+                .column_id(windows[0])
+                .expect("focused window's column");
+            let items = strip_component
+                .column_height_items(0)
+                .expect("column height items")
+                .iter()
+                .map(WindowItem::id)
+                .collect::<Vec<_>>();
+            let generation = strip_component.structure_revision();
+            // A click needs the ownership projection before it may mint a grant.
+            own_item(&mut world, windows[1], strip, column, items[1]);
+            Self {
+                world,
+                display,
+                strip,
+                windows,
+                column,
+                items,
+                generation,
+            }
+        }
+
+        fn break_with(&mut self, defect: SiteDefect) {
+            match defect {
+                SiteDefect::ModeOff => {
+                    *self.world.resource_mut::<TabsRuntimeMode>() = TabsRuntimeMode::Off;
+                }
+                SiteDefect::ModeDiagnostic => {
+                    *self.world.resource_mut::<TabsRuntimeMode>() = TabsRuntimeMode::Diagnostic;
+                }
+                SiteDefect::MissionControl => {
+                    self.world.insert_resource(MissionControlActive(true));
+                }
+                SiteDefect::Initializing => {
+                    self.world.insert_resource(Initializing);
+                }
+                SiteDefect::ConfigMissing => {
+                    self.world.remove_resource::<Config>();
+                }
+                SiteDefect::NoActiveDisplay => {
+                    self.world
+                        .entity_mut(self.display)
+                        .remove::<ActiveDisplayMarker>();
+                }
+                SiteDefect::InvisibleSpace => {
+                    self.world
+                        .entity_mut(self.strip)
+                        .remove::<VisibleNativeSpaceMarker>();
+                }
+                SiteDefect::NoActiveWorkspaceStrip => {
+                    self.world
+                        .entity_mut(self.strip)
+                        .remove::<ActiveWorkspaceMarker>();
+                }
+                SiteDefect::OrdinaryStackColumn => {
+                    // `eligible(false)` left the column an ordinary Stack.
+                }
+                SiteDefect::IneligibleParticipant => {
+                    self.world
+                        .entity_mut(self.windows[1])
+                        .insert(WindowVisibility::Hidden);
+                }
+            }
+        }
+
+        /// Seeds the column's accumulator with a sample that cannot step.
+        ///
+        /// The seed goes through the same normalizer the command uses, and it must run
+        /// before the defect is applied so that "kept" and "cleared" are both
+        /// observable for every row, including rows where no command could seed it.
+        fn seed_scroll(&mut self) {
+            let normalized = self.world.resource_mut::<TabsScrollState>().normalize(
+                self.strip,
+                self.column,
+                TabsCommandTarget::Focused,
+                1.0,
+                0.25,
+            );
+            assert!(matches!(normalized, NormalizedVerticalInput::Accumulating));
+            assert!(
+                self.scroll_accumulator()
+                    .is_some_and(|value| (value - 0.25).abs() < 1.0e-12),
+                "fixture must seed the accumulator"
+            );
+        }
+
+        fn scroll_accumulator(&self) -> Option<f64> {
+            self.world
+                .resource::<TabsScrollState>()
+                .accumulator(self.strip, self.column)
+        }
+
+        fn selection_revision(&self) -> u64 {
+            self.world.resource::<TabsSelectionState>().revision()
+        }
+
+        fn selected(&self) -> Option<StackItemId> {
+            self.world
+                .resource::<TabsSelectionState>()
+                .get(self.strip, self.column)
+        }
+
+        fn take_pending(&mut self) -> bool {
+            self.world
+                .resource_mut::<TabsRaiseState>()
+                .take_pending()
+                .is_some()
+        }
+
+        fn structure_revision(&self) -> u64 {
+            self.world
+                .get::<LayoutStrip>(self.strip)
+                .expect("fixture strip")
+                .structure_revision()
+        }
+    }
+
+    /// Runs one `TabsStep` against one defect and asserts the whole outcome.
+    fn assert_step_answer(mut case: SiteCase, defect: SiteDefect, expected: SiteAnswer) {
+        case.seed_scroll();
+        case.break_with(defect);
+        case.world
+            .run_system_once_with(
+                command_tabs_step,
+                step(FocusStep::Next, TabsCommandTarget::Focused),
+            )
+            .expect("run TabsStep");
+        assert_eq!(
+            case.selection_revision(),
+            u64::from(expected.acts()),
+            "{defect:?}: TabsStep answer"
+        );
+        assert_eq!(
+            case.take_pending(),
+            expected.acts(),
+            "{defect:?}: TabsStep focus/raise"
+        );
+        assert!(
+            case.scroll_accumulator().is_some(),
+            "{defect:?}: TabsStep never owns the scroll accumulator"
+        );
+        assert_eq!(
+            case.structure_revision(),
+            case.generation,
+            "{defect:?}: resolving a site must not edit the layout"
+        );
+    }
+
+    /// Runs one `TabsSelect` against one defect and asserts the whole outcome.
+    fn assert_select_answer(mut case: SiteCase, defect: SiteDefect, expected: SiteAnswer) {
+        let clicked = case.items[1];
+        let target = select_target(7, case.column, clicked, case.generation);
+        case.seed_scroll();
+        case.break_with(defect);
+        case.world
+            .run_system_once_with(command_tabs_select, target)
+            .expect("run TabsSelect");
+        assert_eq!(
+            case.selection_revision(),
+            u64::from(expected.acts()),
+            "{defect:?}: TabsSelect answer"
+        );
+        assert_eq!(
+            case.take_pending(),
+            expected.acts(),
+            "{defect:?}: TabsSelect focus/raise"
+        );
+        assert_eq!(
+            case.selected(),
+            expected.acts().then_some(clicked),
+            "{defect:?}: TabsSelect names the clicked item"
+        );
+        assert!(
+            case.scroll_accumulator().is_some(),
+            "{defect:?}: TabsSelect never owns the scroll accumulator"
+        );
+    }
+
+    /// Runs one `TabsScroll` against one defect and asserts the whole outcome. The
+    /// sample crosses the threshold, so acting and refusing are distinguishable.
+    fn assert_scroll_answer(mut case: SiteCase, defect: SiteDefect, expected: SiteAnswer) {
+        case.seed_scroll();
+        case.break_with(defect);
+        case.world
+            .run_system_once_with(
+                command_tabs_scroll,
+                scroll(0.9, TabsCommandTarget::Focused, Some(1.0)),
+            )
+            .expect("run TabsScroll");
+        assert_eq!(
+            case.selection_revision(),
+            u64::from(expected.acts()),
+            "{defect:?}: TabsScroll answer"
+        );
+        if expected.acts() {
+            assert!(
+                case.take_pending(),
+                "{defect:?}: a scroll step queues the same focus/raise as a step"
+            );
+        } else {
+            assert!(
+                !case.take_pending(),
+                "{defect:?}: a refused scroll must not queue a focus/raise"
+            );
+            assert_eq!(
+                case.scroll_accumulator().is_none(),
+                expected == SiteAnswer::RefusesAndClears,
+                "{defect:?}: TabsScroll cleanup duty"
+            );
+        }
+    }
+
+    #[test]
+    fn every_tabs_command_weighs_the_same_site_preconditions() {
+        for defect in [
+            SiteDefect::ModeOff,
+            SiteDefect::ModeDiagnostic,
+            SiteDefect::MissionControl,
+            SiteDefect::Initializing,
+            SiteDefect::ConfigMissing,
+            SiteDefect::NoActiveDisplay,
+            SiteDefect::InvisibleSpace,
+            SiteDefect::NoActiveWorkspaceStrip,
+            SiteDefect::OrdinaryStackColumn,
+            SiteDefect::IneligibleParticipant,
+        ] {
+            let expectation = defect.expectation();
+            let tabs_column = defect != SiteDefect::OrdinaryStackColumn;
+            assert_step_answer(SiteCase::eligible(tabs_column), defect, expectation.step);
+            assert_select_answer(SiteCase::eligible(tabs_column), defect, expectation.select);
+            assert_scroll_answer(SiteCase::eligible(tabs_column), defect, expectation.scroll);
+        }
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one world keeps the focused, pointer, and Bar targets comparable"
+    )]
+    fn each_tabs_target_locates_its_own_column() {
+        let (mut world, _display, strip) =
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let focused_windows = command_windows(&mut world, 3);
+        let pointer_windows = command_windows(&mut world, 3);
+        append_stack_items(&mut world, strip, &focused_windows);
+        {
+            let mut strip_component = world.get_mut::<LayoutStrip>(strip).expect("fixture strip");
+            strip_component.append_column(Column::of_items(
+                pointer_windows
+                    .iter()
+                    .copied()
+                    .map(WindowItem::single)
+                    .collect(),
+            ));
+        }
+        configure_strip(&mut world, strip);
+        configure_tabs_column(&mut world, strip, 0, 3);
+        configure_tabs_column(&mut world, strip, 1, 3);
+        set_absolute_width(&mut world, strip, 0, DISPLAY_WIDTH / 2);
+        set_absolute_width(&mut world, strip, 1, DISPLAY_WIDTH / 2);
+        world.entity_mut(focused_windows[0]).insert(FocusedMarker);
+        world
+            .entity_mut(strip)
+            .insert(StripOffset(Origin::new(0, MENUBAR_HEIGHT)));
+        command_manager(&mut world, Some(IVec2::new(DISPLAY_WIDTH - 20, 100)));
+        let strip_component = world.get::<LayoutStrip>(strip).expect("fixture strip");
+        let focused_column = strip_component
+            .column_id(focused_windows[0])
+            .expect("focused column");
+        let pointer_column = strip_component
+            .column_id(pointer_windows[0])
+            .expect("pointer column");
+        let focused_items = strip_component
+            .column_height_items(0)
+            .expect("focused column items")
+            .iter()
+            .map(WindowItem::id)
+            .collect::<Vec<_>>();
+        let pointer_items = strip_component
+            .column_height_items(1)
+            .expect("pointer column items")
+            .iter()
+            .map(WindowItem::id)
+            .collect::<Vec<_>>();
+        let generation = strip_component.structure_revision();
+        own_item(
+            &mut world,
+            pointer_windows[2],
+            strip,
+            pointer_column,
+            pointer_items[2],
+        );
+
+        world
+            .run_system_once_with(
+                command_tabs_step,
+                step(FocusStep::Next, TabsCommandTarget::Focused),
+            )
+            .expect("run focused TabsStep");
+        assert_eq!(
+            world
+                .resource::<TabsSelectionState>()
+                .get(strip, focused_column),
+            Some(focused_items[1]),
+            "a focused step acts on the focused window's column"
+        );
+        assert_eq!(
+            world
+                .resource::<TabsSelectionState>()
+                .get(strip, pointer_column),
+            None,
+            "a focused step must not touch the column under the pointer"
+        );
+
+        world
+            .run_system_once_with(
+                command_tabs_step,
+                step(FocusStep::Next, TabsCommandTarget::Pointer),
+            )
+            .expect("run pointer TabsStep");
+        assert_eq!(
+            world
+                .resource::<TabsSelectionState>()
+                .get(strip, pointer_column),
+            Some(pointer_items[1]),
+            "a pointer step acts on the column under the pointer"
+        );
+        assert_eq!(
+            world
+                .resource::<TabsSelectionState>()
+                .get(strip, focused_column),
+            Some(focused_items[1]),
+            "a pointer step leaves the focused column's selection alone"
+        );
+
+        world
+            .run_system_once_with(
+                command_tabs_select,
+                select_target(7, pointer_column, pointer_items[2], generation),
+            )
+            .expect("run TabsSelect");
+        assert_eq!(
+            world
+                .resource::<TabsSelectionState>()
+                .get(strip, pointer_column),
+            Some(pointer_items[2]),
+            "a Bar click selects the item its icon named"
+        );
+        assert!(
+            world
+                .resource_mut::<TabsRaiseState>()
+                .take_pending()
+                .is_some(),
+            "the click queues the focus/raise for the item it named"
+        );
+
+        // The same click, drawn from a column set that no longer exists, changes
+        // nothing: the site resolver owns that fence, not the action.
+        let stale_revision = world.resource::<TabsSelectionState>().revision();
+        world
+            .run_system_once_with(
+                command_tabs_select,
+                select_target(
+                    7,
+                    pointer_column,
+                    pointer_items[0],
+                    generation.wrapping_sub(1),
+                ),
+            )
+            .expect("run stale TabsSelect");
+        assert_eq!(
+            world
+                .resource::<TabsSelectionState>()
+                .get(strip, pointer_column),
+            Some(pointer_items[2]),
+            "an expired click must not move the remembered selection"
+        );
+        assert_eq!(
+            world.resource::<TabsSelectionState>().revision(),
+            stale_revision,
+            "an expired click must not bump the selection revision"
+        );
+        assert!(
+            world
+                .resource_mut::<TabsRaiseState>()
+                .take_pending()
+                .is_none(),
+            "an expired click must not queue a focus or raise"
+        );
+    }
+
+    #[test]
+    fn a_pointer_tabs_command_resolves_the_site_exactly_once() {
+        let (mut world, _display, strip) =
+            spawn_fixture(TabsRuntimeMode::Enabled, Some(DockPosition::Hidden));
+        let windows = command_windows(&mut world, 3);
+        append_stack_items(&mut world, strip, &windows);
+        configure_tabs_column(&mut world, strip, 0, 3);
+        set_absolute_width(&mut world, strip, 0, DISPLAY_WIDTH / 2);
+        world.entity_mut(windows[0]).insert(FocusedMarker);
+        world
+            .entity_mut(strip)
+            .insert(StripOffset(Origin::new(0, MENUBAR_HEIGHT)));
+        // `command_manager` arms `cursor_position` with `times(1)`, so a command that
+        // resolved the same pointer site twice would fail this mock instead of
+        // silently reading the pointer a second time.
+        command_manager(&mut world, Some(IVec2::new(10, 100)));
+        let column = world
+            .get::<LayoutStrip>(strip)
+            .expect("fixture strip")
+            .column_id(windows[0])
+            .expect("focused column");
+        let items = world
+            .get::<LayoutStrip>(strip)
+            .expect("fixture strip")
+            .column_height_items(0)
+            .expect("column height items")
+            .iter()
+            .map(WindowItem::id)
+            .collect::<Vec<_>>();
+
+        world
+            .run_system_once_with(
+                command_tabs_step,
+                step(FocusStep::Next, TabsCommandTarget::Pointer),
+            )
+            .expect("run pointer TabsStep");
+
+        assert_eq!(
+            world.resource::<TabsSelectionState>().get(strip, column),
+            Some(items[1]),
+            "one command resolves one site and applies one selection"
+        );
+        assert_eq!(
+            world.resource::<TabsSelectionState>().revision(),
+            1,
+            "one command must not apply its selection twice"
+        );
+    }
+
+    #[test]
+    fn the_diagnostic_pass_shares_the_actionability_answer_without_cleanup() {
+        let mut case = SiteCase::eligible(true);
+        case.seed_scroll();
+        case.world
+            .run_system_once_with(
+                command_tabs_step,
+                step(FocusStep::Next, TabsCommandTarget::Focused),
+            )
+            .expect("run TabsStep");
+        let revision = case.selection_revision();
+        let selected = case.selected();
+        assert_eq!(revision, 1);
+        assert!(case.take_pending(), "the step queued its focus/raise grant");
+
+        // `Diagnostic` observes but never acts: the same answer every command gets.
+        *case.world.resource_mut::<TabsRuntimeMode>() = TabsRuntimeMode::Diagnostic;
+        run_diagnostic(&mut case.world);
+        assert_eq!(
+            snapshot(&case.world).status,
+            TabsRuntimeStatus::Ready,
+            "Diagnostic still publishes the observation"
+        );
+        assert!(
+            case.scroll_accumulator().is_some(),
+            "observation must not discard the scroll accumulator"
+        );
+        assert_eq!(case.selection_revision(), revision);
+        assert_eq!(case.selected(), selected);
+
+        // `Enabled` with Mission Control open: the shared actionability answer is
+        // "not now", so diagnosis publishes and still applies nothing.
+        *case.world.resource_mut::<TabsRuntimeMode>() = TabsRuntimeMode::Enabled;
+        case.world.insert_resource(MissionControlActive(true));
+        run_diagnostic(&mut case.world);
+        assert_eq!(snapshot(&case.world).status, TabsRuntimeStatus::Ready);
+        assert!(
+            case.scroll_accumulator().is_some(),
+            "a paused diagnosis must not discard the scroll accumulator"
+        );
+        assert_eq!(case.selection_revision(), revision);
+        assert_eq!(case.selected(), selected);
+        assert!(
+            case.windows
+                .iter()
+                .all(|window| case.world.get::<Floating>(*window).is_none()),
+            "a paused diagnosis must not demote an item"
+        );
+    }
     #[test]
     fn tabs_step_requires_every_item_to_remain_an_eligible_participant() {
         let (mut world, _display, strip) =

@@ -215,6 +215,17 @@ its representative window. Not to be confused with the Bar (the menu-bar pill),
 which is a different overlay.
 _Avoid_: tab strip, deck bar
 
+**Tabs Command Site**:
+The one answer a Column Tabs command needs before it acts: which Space, strip, and
+column the command is about, and whether it may act right now. Exactly one owner
+(`TabsCommandSite`, resolving to `ResolvedTabsSite`) computes it for
+`TabsStep`, `TabsSelect`, `TabsScroll`, and the diagnostic pass; a command chooses
+only what to do with the answer (silent no-op, discard the scroll accumulator, or
+publish a diagnostic status). The commands differ only in how they locate the
+site: the focused window, the pointer, or the Space and column a Bar click named
+([ADR 0029](adr/0029-tabs-command-site.md)).
+_Avoid_: command gate, pre-check, tabs precondition list
+
 **Native Tabs**:
 A macOS/App-owned tab group: several native windows the App itself presents as
 tabs, of which the App shows its own selected member. This is a **backing detail**

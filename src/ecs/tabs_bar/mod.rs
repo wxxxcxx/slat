@@ -351,7 +351,7 @@ pub(crate) fn update_tabs_bars(
             .collect::<Vec<_>>();
         let origin = strip_offset.map_or(viewport.min, |offset| offset.0);
         for (index, left, width) in columns {
-            let Some((column, _participants)) =
+            let Ok((column, _participants)) =
                 tabs_participants(strip, index, viewport_size, &command_windows)
             else {
                 continue;
