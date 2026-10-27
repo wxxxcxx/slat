@@ -170,9 +170,10 @@ pub(crate) fn command() -> Command {
                     .about("Shrink width by the configured viewport ratio without cycling")
                     .long_about(
                         "Shrink width by the configured viewport ratio without cycling. The step \
-                         is options.window_resize_step of the usable viewport, bounded by the \
-                         first configured width preset; it does not wrap. A column's window \
-                         content excludes the Column Tabs bar.",
+                         is options.window_resize_step of the usable viewport. A tiled column \
+                         stops at the first configured width preset; a floating window stops at \
+                         the larger of 100 px and its native minimum width. It does not \
+                         wrap. A column's window content excludes the Column Tabs bar.",
                     ),
             )),
     )

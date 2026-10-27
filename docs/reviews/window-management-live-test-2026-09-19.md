@@ -180,7 +180,7 @@ rather than proven.
   tier. The behaviour is defensible; the message conflates "there is no other
   tier" with "the named target does not exist". **[measured]**
 - On the fullscreen Space 576, a floating window was the active window while
-  `move west`, `window width grow`, `shrink height` and `center` all reported
+  `move west`, `grow width`, `shrink height` and `center` all reported
   `rejected: window unavailable`. The same actions succeeded on Space 1 after
   toggling that window to floating, so the refusals track the fullscreen Space
   rather than the window. Worth a clearer code if this is intended. **[measured]**

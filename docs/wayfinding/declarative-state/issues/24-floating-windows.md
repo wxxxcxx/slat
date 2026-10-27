@@ -22,7 +22,7 @@ Blocked by: none
 
 ### 当前证据（只读核对，基线 `99df0aa`）
 
-1. **浮动几何没有保留意图。** 浮动窗口的编辑（`window center` / `move` / `resize` / `window width grow` / `window width shrink` / `snap`）都以 `Windows::requested_frame` / `moving_frame` 为基值，即"当前 desired/moving frame"，然后发布 `RepositionMarker` / `ResizeMarker`（[targeted.rs](../../../../src/commands/targeted.rs) 的浮动分支）。意图隐含在"上一次写入"里：没有可重复表达的原始目标，也没有"原始意图 vs 有效目标"的分层。
+1. **浮动几何没有保留意图。** 浮动窗口的编辑（`window center` / `move` / `resize` / `grow width` / `shrink width` / `snap`）都以 `Windows::requested_frame` / `moving_frame` 为基值，即"当前 desired/moving frame"，然后发布 `RepositionMarker` / `ResizeMarker`（[targeted.rs](../../../../src/commands/targeted.rs) 的浮动分支）。意图隐含在"上一次写入"里：没有可重复表达的原始目标，也没有"原始意图 vs 有效目标"的分层。
 2. **外部手势对浮动窗口直接覆盖期望。** [window_geometry.rs](../../../../src/ecs/window_geometry.rs) 的浮动分支注释写着"floating windows have no neighbours to disturb, so their ECS projection remains live instead of waiting for the quiet period"：把观测帧**直接**写进 `Position` / `Bounds` / `DesiredWindowFrame` / `PresentedWindowFrame`。同一函数里平铺窗口要过 `explicit_gesture` / `prior_fulfilled` / `settling` 判定（"stable geometry alone does not prove user intent"）。也就是说：**浮动的观测就是期望**，与声明式模型的"意图与观测分离"正好相反。
 3. **浮动窗口不进布局投影。** [layout.rs](../../../../src/ecs/layout.rs) 的 `position_layout_windows` 只为有 strip context 的实体建立投影（`strip_contexts.get(&entity) else { continue }`），浮动窗口被整体跳过 —— 没有几何求解、没有约束投影、没有"有效目标"这一步，它们的期望帧只会被写入者设置。
 4. **保存不含浮动几何。** [state.rs](../../../../src/ecs/state.rs) 的 `SavedWindow { window_id, pid, bundle_id }` 只有身份；v6 保存的是列宽与 stack 高度意图、stack item 身份与成员提示。浮动窗口的位置与尺寸不进保存。
@@ -54,7 +54,7 @@ Blocked by: none
 - 显示器移除 → 按修复顺序迁移或标记未解析；窗口不消失、不被静默搬走。
 - 外部拖拽/缩放 → 意图被观测接管（写回），呈现与命中检测立即可信；连续内部编辑与外部操作交替不产生震荡。
 - Space 切换不改动浮动窗口的位置与尺寸（位置是窗口属性）。
-- 连续内部微调（十次 `window width grow`）后，意图仍是可重复表达的原始值 + 派生有效目标，不是十次覆写的产物。
+- 连续内部微调（十次 `grow width`）后，意图仍是可重复表达的原始值 + 派生有效目标，不是十次覆写的产物。
 - 保存 → 候选隔离读取：浮动几何作为候选存在、不自动应用、不与身份自动绑定。
 - 平铺行为与既有回归不变（全量绿）。
 

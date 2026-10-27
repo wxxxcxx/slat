@@ -183,7 +183,7 @@ the tested one solely by that doc comment: sha256
 
 | Step | Observation |
 |---|---|
-| Custom width via real CLI | owned window grown to width 1912, then shrunk to 956 (`spool window width grow/shrink`) |
+| Custom width via real CLI | owned window grown to width 1912, then shrunk to 956 (`spool window grow/shrink width`) |
 | Entry | `spool space list`: new Space 791/796/801, `kind=fullscreen`, `visible=true`, `window_count=1`; window's `space_id` = that Space; `commit_suspended=true`; `axprobe` shows the fullscreen surface (1920×1050 at y=30) instead of the windowed one |
 | Exit | fullscreen Space retired (`spool space list` no longer lists it), window back on user Space 1 |
 | Identity | the window's **native** identity is unchanged across the round trip — `identity.id = 77370`, `identity.pid = 95675` — and exactly one entry for it exists in `window list`. This is native id+pid, **not** the Bevy `Entity` or `WindowIncarnation`; see limitations |

@@ -330,7 +330,8 @@ impl Config {
         )
     }
 
-    /// Width presets used by `window width cycle` and as grow/shrink bounds.
+    /// Width presets used by `window width cycle`; the first is the shrink
+    /// floor for tiled columns.
     pub fn window_width_presets(&self) -> Vec<f64> {
         self.options().window_width_presets
     }
@@ -636,9 +637,10 @@ pub struct MainOptions {
     /// higher or lower than the laptop). When warping downward (target below
     /// source) the offset is added; when warping upward, subtracted.
     pub horizontal_mouse_warp_offset: Option<i32>,
-    /// Width presets, as viewport-ratio points, used by `window width cycle`
-    /// and as grow/shrink bounds. The list must be finite, positive, and strictly
-    /// increasing.
+    /// Width presets, as viewport-ratio points, used by `window width cycle`.
+    /// The first preset is the non-cycling shrink floor for a tiled column;
+    /// floating resize uses native limits and a 100 px policy floor. The
+    /// list must be finite, positive, and strictly increasing.
     #[serde(default = "default_window_width_presets")]
     pub window_width_presets: Vec<f64>,
     /// The animation speed for window movements in pixels per second.
