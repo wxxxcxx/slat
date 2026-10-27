@@ -2010,6 +2010,24 @@ fn tabs_focus_exhaustion_clears_raise_permit() {
 #[test]
 fn dispatched_tabs_previous_focuses_only_the_new_representative() {
     let (mut harness, strip_entity, _entities, column, items) = tabs_fixture();
+    // Establish "third is current" through the same explicit user-selection path
+    // the bar uses, then drain that action's focus/raise. The test below is about
+    // Previous selecting the prior item and submitting exactly one new focus.
+    let generation = harness
+        .world()
+        .get::<crate::ecs::layout::LayoutStrip>(strip_entity)
+        .expect("fixture strip")
+        .structure_revision();
+    dispatch(
+        &mut harness,
+        [Action::TabsSelect {
+            space_id: TEST_WORKSPACE_ID,
+            column_id: column.0,
+            item_id: items[2].0,
+            generation,
+        }],
+    );
+    harness.pump_frames(3);
     harness.mock_state.focus_window(2);
     harness.pump_frames(3);
     harness.mock_state.take_focus_requests();

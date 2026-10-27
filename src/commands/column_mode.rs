@@ -16,10 +16,13 @@ use super::admission::Rejection;
 use crate::column_tabs::ColumnMode;
 use crate::config::Config;
 use crate::ecs::DockPosition;
+use crate::ecs::column_tabs_presentation::{
+    TabsSelectionState, initialize_selection_from_confirmed_focus,
+};
 use crate::ecs::focus::FocusCoordinator;
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
-use crate::ecs::params::LayoutPlacement;
+use crate::ecs::params::{ConfirmedFocus, LayoutPlacement};
 use crate::ecs::window_frame::WindowFrameReprojectionRequested;
 use crate::errors::Result;
 use crate::manager::Display;
@@ -32,6 +35,10 @@ use spool_shared_types::commands::ColumnModeCommand;
 /// Returns a [`Rejection`] when there is no focused window, when the focus is
 /// floating, when the focused window is not a member of the active Space's
 /// visible layout, or when the column's height projection cannot answer.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "column-mode joins focus admission, layout intent, selection initialization, and reprojection in one atomic command"
+)]
 #[instrument(level = Level::DEBUG, skip_all, fields(?command))]
 pub(super) fn execute(
     In((space_id, command)): In<(Option<u64>, ColumnModeCommand)>,
@@ -43,8 +50,10 @@ pub(super) fn execute(
     )>,
     displays: Query<(&Display, Option<&DockPosition>)>,
     placement: LayoutPlacement,
+    confirmed_focus: ConfirmedFocus,
     focus: Res<FocusCoordinator>,
     config: Res<Config>,
+    mut selection: ResMut<TabsSelectionState>,
     mut commands: Commands,
 ) -> Result<()> {
     let windows = &placement.windows;
@@ -55,7 +64,7 @@ pub(super) fn execute(
     {
         return Err(Rejection::FloatingFocusHasNoColumn.into());
     }
-    let Some((_, mut strip, parent, visible)) = strips
+    let Some((strip_entity, mut strip, parent, visible)) = strips
         .into_iter()
         .find(|(_, strip, _, _)| strip.contains(entity))
     else {
@@ -98,8 +107,30 @@ pub(super) fn execute(
             Some(strip.resolved_mode(index, Some(viewport_height)).toggled())
         }
     };
-    if !strip.set_mode_override(column, next)? {
-        // The requested mode is already in force: nothing to reproject.
+    let mode_changed = strip.set_mode_override(column, next)?;
+    // A fresh Tabs pin must be state-complete before the next action in this
+    // batch runs. Navigation reads `TabsSelectionState` directly; waiting for
+    // Update's ownership reconciliation would let a same-batch West choose the
+    // first item instead of the confirmed item that was on screen before the
+    // pin. The same helper reconciliation uses validates the remembered item
+    // against the column's logical items and only commits confirmed focus, so
+    // pending focus, an existing valid remembered item, and invalid memory keep
+    // their meanings.
+    if next == Some(ColumnMode::Tabs)
+        && let Some(items) = strip.column_height_items(index)
+        && initialize_selection_from_confirmed_focus(
+            strip_entity,
+            column,
+            items,
+            confirmed_focus.focused(),
+            selection.bypass_change_detection(),
+        )
+    {
+        selection.set_changed();
+    }
+    if !mode_changed {
+        // The requested mode is already in force: only a missing initial
+        // selection could have been completed above, so no frame reprojection.
         return Ok(());
     }
     let members = strip

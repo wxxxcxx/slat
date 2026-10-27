@@ -44,7 +44,7 @@ use crate::config::Config;
 use crate::ecs::focus::{FocusRequestSource, FocusWindow};
 use crate::ecs::layout::{ColumnId, LayoutStrip, StackItemId, WidthProjectionBlocked, WindowItem};
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
-use crate::ecs::params::Windows;
+use crate::ecs::params::{ConfirmedFocus, Windows};
 use crate::ecs::participation::{Participation, ParticipationFacts, SizeEvidence};
 use crate::ecs::reconcile::WindowUnavailable;
 use crate::ecs::tiled_visibility::ParkedTile;
@@ -564,6 +564,36 @@ impl TabsSelectionState {
         }
         changed
     }
+}
+
+/// Establishes a fresh Tabs column's remembered item from confirmed focus.
+///
+/// This is the one implementation of the "first presented as Tabs" rule. The
+/// `column-mode` command calls it while applying a transition so the rest of the
+/// same action batch already sees the remembered item; the ownership
+/// reconciliation calls it for every other path that starts presenting Tabs.
+/// Existing valid memory is authoritative and is never replaced, and an absent
+/// confirmed focus initializes nothing rather than falling into the first item.
+pub(crate) fn initialize_selection_from_confirmed_focus(
+    strip_entity: Entity,
+    column: ColumnId,
+    items: &[WindowItem],
+    focused: Option<Entity>,
+    selection: &mut TabsSelectionState,
+) -> bool {
+    let remembered_is_valid = selection
+        .get(strip_entity, column)
+        .is_some_and(|item| items.iter().any(|candidate| candidate.id() == item));
+    if remembered_is_valid {
+        return false;
+    }
+    let Some(focused) = focused else {
+        return false;
+    };
+    let Some(item) = items.iter().find(|item| item.members().contains(&focused)) else {
+        return false;
+    };
+    selection.set(strip_entity, column, item.id())
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1671,6 +1701,7 @@ pub(crate) fn maintain_tabs_owned(
         With<ActiveWorkspaceMarker>,
     >,
     command_windows: TabsCommandWindows,
+    focused: ConfirmedFocus,
     mission_control: Option<Res<MissionControlActive>>,
     initializing: Option<Res<Initializing>>,
     owned_windows: Query<(Entity, Option<&TabsOwned>), With<Window>>,
@@ -1739,6 +1770,21 @@ pub(crate) fn maintain_tabs_owned(
                 continue;
             };
             active_scroll_columns.insert((strip_entity, column));
+            // The mode command initializes a fresh pin in PreUpdate, but a
+            // default-mode or content-derived Tabs column first appears here.
+            // Both entry points share one rule: commit confirmed focus only when
+            // there is no valid remembered item. Explicit steps, clicks and
+            // selection-only previews therefore keep the meaning they already
+            // have.
+            if initialize_selection_from_confirmed_focus(
+                strip_entity,
+                column,
+                items,
+                focused.focused(),
+                selection.bypass_change_detection(),
+            ) {
+                selection.set_changed();
+            }
             for item in items {
                 let ownership = TabsOwnership {
                     strip: strip_entity,
@@ -3873,6 +3919,82 @@ mod tests {
             .unwrap();
         assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
         assert_eq!(world.resource::<TabsRaiseState>().permit(), None);
+    }
+
+    #[test]
+    fn pin_reconciliation_initializes_once_and_never_overwrites_a_remembered_item() {
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
+        let windows = command_windows(&mut world, 2);
+        append_stack_items(&mut world, strip, &windows);
+        configure_tabs_column(&mut world, strip, 0, 2);
+        {
+            let mut strip_component = world.get_mut::<LayoutStrip>(strip).unwrap();
+            strip_component.set_width_context(Some(DISPLAY_WIDTH), WidthIntent::Absolute(600.0));
+            strip_component.set_height_context(Some(VIEWPORT_HEIGHT));
+            let column = strip_component.column_state(0).unwrap().id;
+            strip_component
+                .set_mode_override(column, Some(ColumnMode::Tabs))
+                .unwrap();
+        }
+        world.entity_mut(windows[1]).insert(FocusedMarker);
+        command_manager(&mut world, None);
+        let column = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_id(windows[0])
+            .unwrap();
+        let items = world
+            .get::<LayoutStrip>(strip)
+            .unwrap()
+            .column_height_items(0)
+            .unwrap()
+            .iter()
+            .map(WindowItem::id)
+            .collect::<Vec<_>>();
+
+        world
+            .run_system_once(maintain_tabs_owned)
+            .expect("reconcile a fresh Tabs column");
+
+        assert_eq!(
+            world.resource::<TabsSelectionState>().get(strip, column),
+            Some(items[1]),
+            "the confirmed focused item initializes empty Tabs memory"
+        );
+        let initialized_revision = world.resource::<TabsSelectionState>().revision();
+        world
+            .run_system_once(maintain_tabs_owned)
+            .expect("repeat reconciliation");
+        assert_eq!(
+            world.resource::<TabsSelectionState>().revision(),
+            initialized_revision,
+            "an existing selection makes repeat reconciliation a no-op"
+        );
+
+        world
+            .resource_mut::<TabsSelectionState>()
+            .set(strip, column, items[0]);
+        world.entity_mut(windows[1]).remove::<FocusedMarker>();
+        world.entity_mut(windows[0]).insert(FocusedMarker);
+        world
+            .run_system_once(maintain_tabs_owned)
+            .expect("reconcile after focus moved");
+        assert_eq!(
+            world.resource::<TabsSelectionState>().get(strip, column),
+            Some(items[0]),
+            "focus and selection may agree here, but the test starts from explicit memory"
+        );
+        world
+            .resource_mut::<TabsSelectionState>()
+            .set(strip, column, items[1]);
+        world
+            .run_system_once(maintain_tabs_owned)
+            .expect("reconcile with valid memory");
+        assert_eq!(
+            world.resource::<TabsSelectionState>().get(strip, column),
+            Some(items[1]),
+            "a valid remembered item is authoritative even when focus is elsewhere"
+        );
     }
 
     #[test]
