@@ -195,6 +195,24 @@ out, so they form one stack: **Tiled Stacking Order** raises them
 farthest-from-focus first, which leaves the nearest one on top — the window an
 edge click or a directional focus resolves to.
 
+**The click is the one exception** ([ADR 0034](adr/0034-click-intent-owns-reveal.md)).
+A mouse-down that resolves to a tracked tiled window inserts `EnsureVisibleMarker`
+for that column in the same input pass as its focus request, so the shortfall is
+closed immediately instead of waiting for `FocusedMarker`. The request itself is
+unchanged — one focus request, no second activation — and the shortfall rule
+still bounds the movement: a fully visible column moves nothing, so the position
+mode keeps its anchor. This matters because focus confirmation can fail for as
+long as a **sheet** is open: macOS answers `AXFocusedWindow` with the sheet, whose
+accessibility element carries no window number, so the explicit request for the
+window underneath exhausts its readbacks (`outcome=exhausted`, `readbacks=3`) and
+no `FocusedMarker` ever appears. A click on the sheet itself is reveal intent for
+the window that owns the sheet; `src/ecs/mouse.rs` attributes it with the
+platform's association list (`SLSCopyAssociatedWindows`) plus the surface's owning
+process, and accepts the parent only when it is the same process, tiled,
+available, in the active Space, and the only candidate. A sheet still creates no
+entity and enters no strip; see [WINDOW_POLICY.md](WINDOW_POLICY.md) for the
+admission rules, which did not change.
+
 The offset is retained because it is written by a scroll and must survive the
 gesture; it is not a value the layout can reproduce. This is a deliberate
 exception to
@@ -921,6 +939,7 @@ question is what macOS has confirmed, not what the user asked for:
 | --- | --- | --- |
 | Column representative / selected Tab | `Windows::focused()` | an unconfirmed request must not advance the selection |
 | `reveal_focused_window` (scroll into view) | `Windows::focused()` | presentation follows what is on screen, not an in-flight request |
+| Click reveal (`EnsureVisibleMarker` from a mouse-down) | the clicked entity, no focus read | the pointer named the target; a sheet can block confirmation indefinitely ([ADR 0034](adr/0034-click-intent-owns-reveal.md)) |
 | Bar per-Space highlight | `requested_in_space ∨ confirmed` | the Space's live focus, scoped per Space |
 | Stacking reorder gate | `requested_in_space`, then `Windows::focused()` | z-order is held while the Space has an awaited request; the raise follows confirmed focus |
 | `transfer.rs` membership gate | `confirmed_entity()` | "is the focus inside the group being transferred?", not a representative read |

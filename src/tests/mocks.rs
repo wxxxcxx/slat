@@ -188,6 +188,10 @@ struct MockStateInner {
     incomplete_application_inventories: HashSet<Pid>,
     omitted_application_inventory_windows: HashSet<(Pid, WinID)>,
     focused_window_query_failures: HashMap<Pid, u32>,
+    /// Reads that fail the way `ax_window_id` does when the application names a
+    /// focused element that carries no window number: `Error::InvalidInput`,
+    /// with no macOS code. This is the shape a sheet produces.
+    focused_window_no_window_number_failures: HashMap<Pid, u32>,
     full_screen_query_failures: HashMap<WinID, u32>,
     application_liveness_failures: HashMap<Pid, u32>,
     constrained_frame_writes: HashSet<WinID>,
@@ -306,6 +310,7 @@ impl MockState {
                 incomplete_application_inventories: HashSet::new(),
                 omitted_application_inventory_windows: HashSet::new(),
                 focused_window_query_failures: HashMap::new(),
+                focused_window_no_window_number_failures: HashMap::new(),
                 full_screen_query_failures: HashMap::new(),
                 application_liveness_failures: HashMap::new(),
                 constrained_frame_writes: HashSet::new(),
@@ -407,6 +412,16 @@ impl MockState {
         self.inner
             .force_write()
             .focused_window_query_failures
+            .insert(pid, attempts);
+    }
+
+    /// Makes the next `attempts` focused-window reads fail the way
+    /// `ax_window_id` does when the application's focused element carries no
+    /// window number — `Error::InvalidInput`, with no macOS code.
+    pub fn fail_focused_window_without_a_window_number(&self, pid: Pid, attempts: u32) {
+        self.inner
+            .force_write()
+            .focused_window_no_window_number_failures
             .insert(pid, attempts);
     }
 
@@ -1725,6 +1740,14 @@ impl MockState {
         let s = self.clone();
         ma.expect_focused_window_id().returning(move || {
             let mut inner = s.inner.force_write();
+            if let Some(remaining) = inner.focused_window_no_window_number_failures.get_mut(&pid)
+                && *remaining > 0
+            {
+                *remaining -= 1;
+                return Err(Error::InvalidInput(
+                    "ax_window_id: Unable to get window id from element 0x0.".into(),
+                ));
+            }
             if let Some(remaining) = inner.focused_window_query_failures.get_mut(&pid)
                 && *remaining > 0
             {

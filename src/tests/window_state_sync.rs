@@ -1493,6 +1493,53 @@ fn transient_ax_focus_failure_does_not_confirm_a_stale_observation() {
     );
 }
 
+/// A focused element that carries no window number — the shape a save sheet
+/// produces — is unreadable evidence, so the audit asks for a revalidation
+/// instead of quietly keeping a stale anchor. Before this, only "no value" and
+/// "window gone" reached that path and the ten WARN lines of the live report
+/// changed nothing.
+#[test]
+fn an_unreadable_focused_element_requests_focus_revalidation() {
+    let mut harness = TestHarness::new().with_windows(2);
+    harness.pump_frames(15);
+    assert_eq!(
+        harness
+            .world()
+            .resource::<FocusCoordinator>()
+            .snapshot()
+            .confirmed_window_id(),
+        Some(0),
+        "fixture: focus starts confirmed, which is what the audit compares against"
+    );
+    let mut cursor = bevy::ecs::message::MessageCursor::<crate::events::Event>::default();
+    let _ = cursor.read(harness.world().resource::<Messages<crate::events::Event>>());
+
+    harness
+        .mock_state
+        .fail_focused_window_without_a_window_number(TEST_PROCESS_ID, 200);
+    let mut requested = false;
+    for _ in 0..60 {
+        harness.pump_frames(1);
+        for event in cursor.read(harness.world().resource::<Messages<crate::events::Event>>()) {
+            if matches!(
+                event,
+                crate::events::Event::FocusRevalidationRequested { pid, .. }
+                    if *pid == TEST_PROCESS_ID
+            ) {
+                requested = true;
+            }
+        }
+        if requested {
+            break;
+        }
+    }
+
+    assert!(
+        requested,
+        "an unreadable focused element must ask for a revalidation"
+    );
+}
+
 #[test]
 fn stray_focus_retry_cannot_cross_a_reused_window_id_on_ax_failure() {
     let mut harness = TestHarness::new().with_windows(1);

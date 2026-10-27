@@ -40,3 +40,4 @@ wayfinding map.
 | [0031](0031-tiling-is-the-sticky-policy-owner.md) | One `Tiling` record owns sticky tiling policy | Accepted |
 | [0032](0032-unknown-and-undeclared-native-size-evidence.md) | A window that declares no size constraints is not unbounded | Accepted |
 | [0033](0033-focused-column-insertion.md) | An arriving window opens a column behind the column that had focus | Accepted |
+| [0034](0034-click-intent-owns-reveal.md) | A click owns reveal; a sheet is a reveal proxy for its window | Accepted |

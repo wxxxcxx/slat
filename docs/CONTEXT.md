@@ -16,6 +16,9 @@ _Avoid_: Unmanaged window
 A native WindowServer surface without an admitted AX window identity. It remains
 a discovery candidate, not a Bar icon, floating window, or focus target. Discovery
 must establish the identity before presentation and operations can include it.
+A sheet or drawer can never become one: its role is structurally refused by
+admission, and a click on it reveals its owning tracked window instead of
+creating anything (see Sheet Reveal Proxy).
 
 **Tiled Window**:
 A tracked window that occupies a position in a Space's layout strip.
@@ -318,6 +321,18 @@ _Avoid_: auto_center (the boolean option this replaces), alignment (already mean
 **Scroll Into View**:
 The offset writer that puts a window where a position mode says and then writes the offset; a raw scroll, which writes the offset without asking where any window sits, is the other. Any observed focus change calls it with the configured mode, a structural change calls it for the focused window, and a click uses it.
 _Avoid_: reveal (an existing command), focus centering
+
+**Click Reveal**:
+The reveal a mouse-down requests for the column it hit, recorded as `EnsureVisibleMarker` in the same input pass as the click's focus request. It does not wait for a confirmed focus and it is not a second focus request: the pointer named the target, which is why a sheet holding `AXFocusedWindow` cannot block it (ADR 0034). It is bounded by the shortfall rule, so a fully visible column still moves nothing and the position mode keeps its anchor.
+_Avoid_: auto reveal, click focus, reveal intent (too vague — say whether it is the click's or the command's)
+
+**Sheet Reveal Proxy**:
+The attribution of a click on a native surface that is not a tracked window — a save sheet, a drawer, an application's own panel — to the tracked window that owns it, so the click's reveal reaches that window. Accepted evidence is the platform's association list plus the surface's owning process: same process, tiled, available, in the active Space, and the only candidate. The surface stays an `Ignored Window`: no entity, no column, no focus confirmation. It is a reveal proxy only, not a parent/child window model.
+_Avoid_: child window, sheet entity, focus proxy
+
+**Unreadable Focus**:
+The state in which the frontmost application cannot say which window it has focused. Three shapes carry it, and they are one fact: `kAXErrorNoValue` (no focused window), `InvalidWindow` (the window is gone), and `ax_window_id`'s `InvalidInput` (the element the application named carries no window number — the shape a sheet produces). None of them is evidence that focus moved elsewhere, so the state-sync audit asks for one revalidation instead of keeping a stale anchor.
+_Avoid_: no focus (a sheet usually does have focus), focus lost
 
 **Desktop Layout**:
 One Space's target geometry as a value: a map from each tiled member to the rectangle it should have, tagged with a monotonic version and the snap policy that produced it. It is the currency between pipeline stages, not a module: Render returns it, Diff compares two of them.
