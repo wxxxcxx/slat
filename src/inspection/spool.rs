@@ -21,7 +21,7 @@ use crate::ecs::{
 };
 use crate::manager::{Application, Display, Window, WindowPadding, WindowSizeRange};
 use crate::tiling_core::{
-    ColumnWidth, ColumnWidthOutcome, FloatingReason, TilingEligibility, TilingState, TooLargeAxes,
+    ColumnWidth, ColumnWidthOutcome, FloatingReason, TilingEligibility, TilingState, TooLargeAxis,
 };
 use bevy::{ecs::system::SystemParam, prelude::*};
 use serde_json::{Value, json};
@@ -161,8 +161,10 @@ fn tabs_viewport(
     )
 }
 
-fn tabs_axes(axes: TooLargeAxes) -> Value {
-    json!({"horizontal":axes.horizontal,"vertical":axes.vertical})
+fn tabs_axis(axis: TooLargeAxis) -> Value {
+    match axis {
+        TooLargeAxis::Height => json!("height"),
+    }
 }
 
 fn tabs_tiling_state(state: TilingState) -> Value {
@@ -170,16 +172,16 @@ fn tabs_tiling_state(state: TilingState) -> Value {
         TilingState::NewWindow => json!({"kind":"new_window"}),
         TilingState::PendingSize => json!({"kind":"pending_size"}),
         TilingState::Tiled => json!({"kind":"tiled"}),
-        TilingState::FloatingTooLarge(axes) => {
-            json!({"kind":"floating_too_large","axes":tabs_axes(axes)})
+        TilingState::FloatingTooLarge(axis) => {
+            json!({"kind":"floating_too_large","axis":tabs_axis(axis)})
         }
         TilingState::FloatingConstraintConflict => {
             json!({"kind":"floating_constraint_conflict"})
         }
         TilingState::FloatingFitRecovered(reason) => {
             let reason = match reason {
-                FloatingReason::TooLarge(axes) => {
-                    json!({"kind":"too_large","axes":tabs_axes(axes)})
+                FloatingReason::TooLarge(axis) => {
+                    json!({"kind":"too_large","axis":tabs_axis(axis)})
                 }
                 FloatingReason::ConstraintConflict => {
                     json!({"kind":"constraint_conflict"})
@@ -193,8 +195,8 @@ fn tabs_tiling_state(state: TilingState) -> Value {
 fn tabs_eligibility(eligibility: TilingEligibility) -> Value {
     match eligibility {
         TilingEligibility::Eligible => json!({"kind":"eligible"}),
-        TilingEligibility::TooLarge(axes) => {
-            json!({"kind":"too_large","axes":tabs_axes(axes)})
+        TilingEligibility::TooLarge(axis) => {
+            json!({"kind":"too_large","axis":tabs_axis(axis)})
         }
         TilingEligibility::PendingUnknown => json!({"kind":"pending_unknown"}),
         TilingEligibility::ConstraintConflict => json!({"kind":"constraint_conflict"}),
@@ -346,7 +348,7 @@ fn tabs_item(item: &TabsItemDiagnostic) -> Value {
         "prior_state":tabs_tiling_state(item.prior_state),
         "sticky_state":tabs_tiling_state(item.sticky_state),
         "eligibility":tabs_eligibility(item.eligibility),
-        "too_large_axes":item.too_large_axes.map(tabs_axes),
+        "too_large_axis":item.too_large_axis.map(tabs_axis),
         "evidence_pending":item.evidence_pending,
         "horizontal_evidence":tabs_evidence(item.horizontal_evidence),
         "vertical_evidence":tabs_evidence(item.vertical_evidence),
@@ -980,7 +982,7 @@ mod tests {
         assert!(item["prior_state"]["kind"].is_string());
         assert!(item["sticky_state"]["kind"].is_string());
         assert!(item["eligibility"]["kind"].is_string());
-        assert!(item["too_large_axes"].is_null() || item["too_large_axes"].is_object());
+        assert!(item["too_large_axis"].is_null() || item["too_large_axis"].is_string());
         assert!(item["evidence_pending"].is_boolean());
         assert!(item["horizontal_evidence"].is_null() || item["horizontal_evidence"].is_object());
         assert!(item["vertical_evidence"].is_null() || item["vertical_evidence"].is_object());

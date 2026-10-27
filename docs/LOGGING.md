@@ -202,6 +202,9 @@ Reading a stuck window does not require the logs. `space layout inspect --source
 spool --show presentation` reports `native_range.kind` as `known`,
 `known_unbounded`, `undeclared` or `unknown`, next to
 `width_status.kind`, and `window inspect --show tabs` carries the same kind.
+When a size policy rejects an item, `too_large_axis` is `"height"` (or null);
+there is no horizontal TooLarge value, because width overflow is carried by the
+column's real extent and the strip's horizontal scroll.
 
 ### Capture steps
 

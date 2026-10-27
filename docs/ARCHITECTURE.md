@@ -897,7 +897,7 @@ the shared visible-Space predicate also gates follow completion.
 - **`NativeFullscreen`**: A window-level fact: macOS has taken this window into a native fullscreen Space. It has left every `LayoutStrip`; the platform owns its Space and geometry. It is never inferred from a strip's shape.
 - **`FullscreenReturn`:** Marks the one admission that is a native-fullscreen exit, whose column width comes from the frame macOS restored.
 - **`Floating`:** Marks a tracked window that is outside the tiling layout but remains focusable and operable. It is the placement fact, and `placement::apply_placement` is the only production writer of it ([ADR 0041](adr/0041-placement-is-one-fact-and-one-writer.md)): the writer states the marker and the strip membership together, so a floating window is never a strip member. `Tiling` present always implies `Floating` present, because the sticky policy writer delegates its placement half to the same writer. The marker is not a mode: `WindowVisibility`, `ParkedTile`, `NativeFullscreen` and `WindowUnavailable` stay independent facts about the same window.
-- **`Tiling`:** The sticky tiling policy record of one demoted logical item (ADR 0031). It holds the whole `TilingState` — `FloatingTooLarge(axes)`, `FloatingConstraintConflict`, or `FloatingFitRecovered(reason)` — plus the strip that owned the item and its stable `StackItemId`; the reason, the oversized axes and the diagnostic phase are read from that one state instead of from stored copies. `tiling_state::write_decision` is its only writer, so demotion, a recovered diagnosis, and an accepted retile cannot assemble it in two places.
+- **`Tiling`:** The sticky tiling policy record of one demoted logical item (ADR 0031). It holds the whole `TilingState` — `FloatingTooLarge(TooLargeAxis::Height)`, `FloatingConstraintConflict`, or `FloatingFitRecovered(reason)` — plus the strip that owned the item and its stable `StackItemId`; the reason, the height-only oversized axis and the diagnostic phase are read from that one state instead of from stored copies. `tiling_state::write_decision` is its only writer, so demotion, a recovered diagnosis, and an accepted retile cannot assemble it in two places. Horizontal width overflow is not a sticky state: the item stays tiled and the column's extent is carried by the strip's horizontal scroll (ADR 0046).
 - **`WindowVisibility`:** Records why a tracked window is temporarily unavailable (`Minimized` or `Hidden`) without changing whether it is tiled or floating.
 - **`Participation`:** Not a component: the read-only projection `Windows::participation(entity)` builds from the components above plus `ParkedTile`, `WindowUnavailable`, `RetilePending`, and `NativeWindowSizeRange`. It is the one answer to "what is this window participating in" — tiled, floating with its sticky reason and diagnostic phase, pending on unusable native size evidence, or excluded by parking/visibility/native fullscreen/unavailability. The components stay orthogonal and remain the state. The sticky reason and phase come from the single `Tiling` record. The placement fact now has one writer (`src/ecs/placement.rs`), which also leaves the strip, so the two halves of one decision cannot disagree ([ADR 0041](adr/0041-placement-is-one-fact-and-one-writer.md)), and every structural membership change now states a named edit in `src/ecs/membership.rs` ([ADR 0043](adr/0043-membership-has-one-command-surface.md), see [One command surface for structural membership](#one-command-surface-for-structural-membership)).
 - **`RepositionMarker` / `ResizeMarker`**: Command requests. For windows they are consumed into layout state; for layout strips they continue to drive strip animation.
@@ -1092,8 +1092,8 @@ answers are needed.
 The semantics this read must keep:
 
 - `Floating` is the placement fact. The sticky `Tiling` record carries the reason
-  (`TooLarge(axes)` or `ConstraintConflict`) and its phase inside one
-  `TilingState`, and `Tiling` present always comes with `Floating` present
+  (`TooLarge(TooLargeAxis::Height)` or `ConstraintConflict`) and its phase
+  inside one `TilingState`, and `Tiling` present always comes with `Floating` present
   because one writer states both. `FitRecovered` keeps the window floating until
   an explicit retile (ADR 0024), so recovery alone never makes an item a
   participant again.
@@ -1115,8 +1115,8 @@ This was the read-only first slice of the C3 refactor
 C3-B, moved the sticky state itself into the single `Tiling` component
 (`src/ecs/tiling_state.rs`) and replaced the bidirectional
 `marker_for_state`/`state_for_marker` conversion with `Tiling::sticky` plus
-derived `reason_of`/`axes_of`/`diagnostic_of` reads of that one state (ADR
-0031). The next slice gave the placement fact one writer: every entry — a
+derived `reason_of`/`too_large_axis_of`/`diagnostic_of` reads of that one
+state (ADR 0031). The next slice gave the placement fact one writer: every entry — a
 command, a rule, a capability refusal, spawn defaults, a retile deferral, the
 sticky policy writer — states a `PlacementDecision` and `placement::apply_placement`
 writes `Floating` and the strip departure together (ADR 0041). The slice after

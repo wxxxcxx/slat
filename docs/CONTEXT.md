@@ -58,10 +58,10 @@ The one application of a Layout Decision. Both stages of one arrival — the def
 _Avoid_: decision handler, stage logic, apply decision
 
 **Floating Reason**:
-A sticky diagnosis explaining why a tracked item is floating: native minimum greater than the whole Display viewport on one or both axes, contradictory native constraints, unknown constraints, or another existing non-tiling reason. A too-large or unknown item is not a tiling participant; it is not a column, Stack, Column Tabs, or synthetic frame. It is recorded inside the item's Tiling Record, not beside it.
+A sticky diagnosis explaining why a tracked item is floating: native minimum **height** greater than the whole Display viewport, contradictory native constraints, unknown constraints, or another existing non-tiling reason. A native minimum width greater than the viewport is not a floating reason: the item tiles with a wider column and the strip scrolls horizontally. A too-large or unknown item is not a tiling participant; it is not a column, Stack, Column Tabs, or synthetic frame. It is recorded inside the item's Tiling Record, not beside it.
 
 **Tiling Record**:
-The sticky tiling policy of one demoted logical item, held by the single `Tiling` component on every backing window of that item. It carries the whole tiling lifecycle state (`FloatingTooLarge(axes)`, `FloatingConstraintConflict`, or `FloatingFitRecovered(reason)`), the Strip that owned the item, and the item's stable identity. The Floating Reason, the oversized axes and the diagnostic phase are read from that state, so no second copy of any of them exists. One writer changes it, and it states the `Floating` placement through the placement writer, so a record never exists without the placement. It is not the placement fact and not a general window lifecycle.
+The sticky tiling policy of one demoted logical item, held by the single `Tiling` component on every backing window of that item. It carries the whole tiling lifecycle state (`FloatingTooLarge(TooLargeAxis::Height)`, `FloatingConstraintConflict`, or `FloatingFitRecovered(reason)`), the Strip that owned the item, and the item's stable identity. The Floating Reason, the height-only oversized axis and the diagnostic phase are read from that state, so no second copy of any of them exists. One writer changes it, and it states the `Floating` placement through the placement writer, so a record never exists without the placement. It is not the placement fact and not a general window lifecycle.
 _Avoid_: sticky marker, ineligible float, tiling flag
 
 **Independent Window**:
@@ -174,10 +174,10 @@ that produced it.
 _Avoid_: treating `Undeclared` as `Unknown` (it is a stable answer) or as
 `KnownUnbounded` (it states nothing).
 
-**Oversized Axes**:
-The independent horizontal and vertical record of which dimensions are
-`Oversized`. It is never one scalar "oversized" fact.
-_Avoid_: oversized flag
+**Oversized Axis**:
+The one tiling-rejection axis, `Height`. Horizontal overflow is a legal column
+extent carried by the strip's horizontal scroll, not an oversized tiling fact.
+_Avoid_: oversized flag, horizontal TooLarge
 
 **Column Presentation Mode**:
 The derived `Stack` or `Column Tabs` arrangement of one column's
@@ -189,9 +189,9 @@ _Avoid_: column kind, layout mode
 **Column Presentation Summary**:
 The column-level diagnostic facts about axis fit and active completeness,
 computed independently of the current selection item. A tiling-ineligible item
-is excluded from presentation and reported through its floating reason; it is
-not a Stack/Column Tabs participant and does not create an oversized Column Tabs
-mode.
+is excluded from presentation when its minimum height cannot fit and is reported
+through its floating reason; horizontal-width overflow stays in the column and
+does not create an oversized Column Tabs mode.
 
 **Column Selection**:
 A column-local remembered stack item chosen by confirmed focus, Column Tabs
