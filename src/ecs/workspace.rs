@@ -60,6 +60,13 @@ impl WindowSpaceReassignmentPending {
     pub(crate) fn source_index(&self) -> usize {
         self.index
     }
+
+    /// A reassignment in flight for a fixture: the marker is otherwise only
+    /// inserted by the native move transaction it represents.
+    #[cfg(test)]
+    pub(crate) const fn for_test(index: usize) -> Self {
+        Self { index }
+    }
 }
 
 impl Plugin for WorkspaceEventsPlugin {

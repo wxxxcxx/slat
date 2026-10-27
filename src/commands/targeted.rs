@@ -8,8 +8,9 @@ use super::{Action, Direction, Operation};
 use crate::config::Config;
 use crate::ecs::layout::clamp_origin_to_viewport;
 use crate::ecs::params::{LayoutParticipants, Windows};
+use crate::ecs::placement::{PlacementDecision, apply_placement};
 use crate::ecs::scroll::{RevealMode, RevealReason, RevealRequest, ScrollTarget, apply_reveal};
-use crate::ecs::{Floating, FullWidthMarker, RetilePending, RetileWindow, SpawnCommandsExt};
+use crate::ecs::{FullWidthMarker, RetilePending, RetileWindow, SpawnCommandsExt};
 
 /// A floating frame the intent can hold: origin and size, both representable.
 fn floating_target(origin: IVec2, size: IVec2) -> crate::errors::Result<IRect> {
@@ -70,12 +71,13 @@ pub(super) fn execute(
     // flight does not refuse it. It is still refused by the session gate, and a
     // default and an explicit target admit it the same way.
     if matches!(operation, Operation::ToggleFloating) {
-        if pending_retiles.contains(entity) {
-            commands.entity(entity).remove::<RetilePending>();
-        } else if state.is_floating() {
-            commands.trigger(RetileWindow(entity));
+        if pending_retiles.contains(entity) || !state.is_floating() {
+            // A queued tile request and a tiled window are both cancelled by
+            // stating the float: the writer retires the retile latch with it.
+            apply_placement(&mut commands, &[entity], PlacementDecision::Float);
         } else {
-            commands.entity(entity).insert(Floating);
+            // Already floating with nothing queued: the toggle asks to tile.
+            commands.trigger(RetileWindow(entity));
         }
         return Ok(());
     }
