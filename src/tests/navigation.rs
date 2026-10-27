@@ -399,6 +399,106 @@ fn a_fresh_tabs_pin_remembers_the_last_focused_item_before_the_first_round_trip(
     }
 }
 
+/// The same fresh pin, but with the pin and both directions in one action batch.
+///
+/// Navigation runs in `PreUpdate` and used to read an empty selection until
+/// Update's ownership reconciliation. Column-mode application must commit the
+/// confirmed item before the next action in the batch runs, so East can leave
+/// the column and West can return to the second item without an intervening
+/// frame or a self-healing `tabs next`.
+#[test]
+fn a_fresh_tabs_pin_initializes_before_same_batch_navigation() {
+    let config = Config::from_options_and_column_tabs(
+        MainOptions {
+            column_default_mode: Some(crate::column_tabs::ColumnDefaultMode::Stack),
+            ..Default::default()
+        },
+        crate::config::column_tabs::ColumnTabsPreferences::default(),
+    );
+    let mut harness = TestHarness::new()
+        .with_config(config)
+        .with_windows(3)
+        .with_focused_window(1);
+    harness.pump_frames(30);
+    let first = find_window_entity(0, harness.world());
+    let second = find_window_entity(1, harness.world());
+
+    harness
+        .world()
+        .write_message(Event::action_requested(Action::Window(
+            Operation::ToggleStack,
+        )));
+    harness.pump_frames(10);
+    let (strip_entity, column, second_item) = {
+        let world = harness.world();
+        let (strip_entity, strip) = world
+            .query::<(Entity, &LayoutStrip)>()
+            .iter(world)
+            .find(|(_, strip)| strip.contains(first))
+            .expect("window 0 belongs to a strip");
+        assert_eq!(
+            strip.len(),
+            2,
+            "fixture: the Tabs column has a neighbour to enter from the east"
+        );
+        let column = strip.column_id(first).expect("stacked column identity");
+        let items = strip.column_height_items(0).expect("stack height items");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[1].members(), &[second]);
+        (strip_entity, column, items[1].id())
+    };
+    assert_eq!(
+        harness
+            .world()
+            .resource::<TabsSelectionState>()
+            .get(strip_entity, column),
+        None,
+        "fixture: the column is freshly pinned and has no remembered item"
+    );
+    harness.mock_state.take_focus_requests();
+    harness.mock_state.take_raise_requests();
+
+    // One dispatch batch: pin Tabs, leave east, then return west. No frame runs
+    // between these actions, so Update's ownership reconciliation cannot hide a
+    // missing PreUpdate initialization.
+    for action in [
+        Action::SpaceLayout {
+            space_id: None,
+            operation: SpaceLayoutOperation::ColumnMode {
+                command: ColumnModeCommand::Tabs,
+            },
+        },
+        Action::Window(Operation::Focus(Direction::East)),
+        Action::Window(Operation::Focus(Direction::West)),
+    ] {
+        harness
+            .world()
+            .write_message(Event::action_requested(action));
+    }
+    harness.world().run_schedule(bevy::prelude::PreUpdate);
+
+    assert_eq!(
+        harness
+            .world()
+            .resource::<TabsSelectionState>()
+            .get(strip_entity, column),
+        Some(second_item),
+        "the pin must initialize before its same-batch navigation consumers"
+    );
+    assert_eq!(
+        harness.mock_state.take_focus_requests(),
+        vec![2, 1],
+        "East must leave the Tabs column and West must return to its remembered item"
+    );
+    harness.pump_frames(10);
+    assert_eq!(
+        focused_window_id(&mut harness),
+        Some(1),
+        "West must land on the pinned item, not the column's first fallback"
+    );
+    assert!(harness.world().get::<FocusedMarker>(second).is_some());
+}
+
 #[test]
 fn directional_focus_without_any_confirmed_focus_falls_back_to_first_item() {
     let (mut harness, _strip, _column, first, _remembered) = tabs_column_focus_harness(None, true);

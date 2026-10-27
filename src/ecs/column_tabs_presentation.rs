@@ -566,6 +566,36 @@ impl TabsSelectionState {
     }
 }
 
+/// Establishes a fresh Tabs column's remembered item from confirmed focus.
+///
+/// This is the one implementation of the "first presented as Tabs" rule. The
+/// `column-mode` command calls it while applying a transition so the rest of the
+/// same action batch already sees the remembered item; the ownership
+/// reconciliation calls it for every other path that starts presenting Tabs.
+/// Existing valid memory is authoritative and is never replaced, and an absent
+/// confirmed focus initializes nothing rather than falling into the first item.
+pub(crate) fn initialize_selection_from_confirmed_focus(
+    strip_entity: Entity,
+    column: ColumnId,
+    items: &[WindowItem],
+    focused: Option<Entity>,
+    selection: &mut TabsSelectionState,
+) -> bool {
+    let remembered_is_valid = selection
+        .get(strip_entity, column)
+        .is_some_and(|item| items.iter().any(|candidate| candidate.id() == item));
+    if remembered_is_valid {
+        return false;
+    }
+    let Some(focused) = focused else {
+        return false;
+    };
+    let Some(item) = items.iter().find(|item| item.members().contains(&focused)) else {
+        return false;
+    };
+    selection.set(strip_entity, column, item.id())
+}
+
 #[derive(Clone, Copy, Debug)]
 struct TabsScrollContext {
     normalizer: VerticalInputNormalizer,
@@ -1740,24 +1770,19 @@ pub(crate) fn maintain_tabs_owned(
                 continue;
             };
             active_scroll_columns.insert((strip_entity, column));
-            // This is the one authoritative reconciliation point for a Tabs
-            // column's missing initial selection. A mode pin merely changes the
-            // presentation; it must not leave the remembered item empty until
-            // the user happens to issue a step that can move. Establish the
-            // confirmed focused item here, before this frame's ownership and Bar
-            // plans consume the selection. An existing valid selection is never
-            // replaced: explicit steps, clicks and selection-only previews all
-            // keep the meaning they already have.
-            let remembered_is_valid = selection
-                .get(strip_entity, column)
-                .is_some_and(|item| items.iter().any(|candidate| candidate.id() == item));
-            if !remembered_is_valid
-                && let Some(focused) = focused.focused()
-                && let Some(item) = items.iter().find(|item| item.members().contains(&focused))
-                && selection
-                    .bypass_change_detection()
-                    .set(strip_entity, column, item.id())
-            {
+            // The mode command initializes a fresh pin in PreUpdate, but a
+            // default-mode or content-derived Tabs column first appears here.
+            // Both entry points share one rule: commit confirmed focus only when
+            // there is no valid remembered item. Explicit steps, clicks and
+            // selection-only previews therefore keep the meaning they already
+            // have.
+            if initialize_selection_from_confirmed_focus(
+                strip_entity,
+                column,
+                items,
+                focused.focused(),
+                selection.bypass_change_detection(),
+            ) {
                 selection.set_changed();
             }
             for item in items {

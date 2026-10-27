@@ -129,7 +129,11 @@ publication removes and re-registers the visible cells' rectangles from the same
 - Nothing in the floating contract moves: a reload of any appearance value
   changes no window frame, column position, scroll range, or reveal target.
 - Hover state is presentation only. It cannot select an item, focus a window, or
-  survive a plan that no longer draws its cell. Registration, title replacement,
-  inactive-application policy, and rect lifetime are covered by unit tests;
-  the actual tooltip bubble's appearance and AppKit delay still require a manual
-  real-machine check.
+  survive a plan that no longer draws its cell. Current automated coverage is
+  limited to the pure `TooltipRegistration` projection: the enabled/disabled
+  switch, visible-cell geometry, global title indexing, and title replacement.
+  The `NSPanel` inactive-application flag and `publish`'s actual
+  `removeAllToolTips`/`addToolTipRect` lifetime are reviewed as AppKit code but
+  are not exercised by a headless unit test; the tooltip bubble's appearance,
+  registration behavior in a real window server, and AppKit delay still require
+  a manual real-machine check.

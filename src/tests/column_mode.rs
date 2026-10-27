@@ -129,6 +129,173 @@ fn pin(harness: &mut TestHarness, strip: Entity, index: usize, mode: Option<Colu
     );
 }
 
+fn item_id(
+    harness: &mut TestHarness,
+    strip: Entity,
+    item: usize,
+) -> crate::ecs::layout::StackItemId {
+    harness
+        .world()
+        .get::<LayoutStrip>(strip)
+        .expect("strip")
+        .column_height_items(0)
+        .expect("first column")
+        .get(item)
+        .expect("stack item")
+        .id()
+}
+
+/// A fresh pin commits the confirmed focused item immediately, once, while valid
+/// remembered selection remains authoritative.
+#[test]
+fn a_fresh_tabs_pin_initializes_once_without_overwriting_remembered_selection() {
+    let mut harness = harness_with(ColumnDefaultMode::Stack);
+    harness.pump_frames(15);
+    let windows = [
+        find_window_entity(0, harness.world()),
+        find_window_entity(1, harness.world()),
+    ];
+    stack_all(&mut harness, &windows);
+    harness.pump_frames(10);
+    let strip = strip_of(&mut harness, windows[0]);
+    let column = harness
+        .world()
+        .get::<LayoutStrip>(strip)
+        .expect("strip")
+        .column_state(0)
+        .expect("first column")
+        .id;
+    let first_item = item_id(&mut harness, strip, 0);
+    let second_item = item_id(&mut harness, strip, 1);
+    focus(&mut harness, windows[1]);
+    let before = harness
+        .world()
+        .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
+        .revision();
+
+    dispatch_mode(&mut harness, ColumnModeCommand::Tabs);
+    let selection = harness
+        .world()
+        .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>();
+    assert_eq!(selection.get(strip, column), Some(second_item));
+    assert_eq!(
+        selection.revision(),
+        before + 1,
+        "one fresh initialization must bump the selection revision once"
+    );
+    let initialized = selection.revision();
+
+    dispatch_mode(&mut harness, ColumnModeCommand::Tabs);
+    assert_eq!(
+        harness
+            .world()
+            .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
+            .revision(),
+        initialized,
+        "pinning the same mode again must not reinitialize"
+    );
+
+    assert!(
+        harness
+            .world()
+            .resource_mut::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
+            .set(strip, column, first_item)
+    );
+    let remembered = harness
+        .world()
+        .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
+        .revision();
+    dispatch_mode(&mut harness, ColumnModeCommand::Tabs);
+    assert_eq!(
+        harness
+            .world()
+            .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
+            .get(strip, column),
+        Some(first_item),
+        "valid remembered selection must survive a repeated pin"
+    );
+    assert_eq!(
+        harness
+            .world()
+            .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
+            .revision(),
+        remembered
+    );
+}
+
+/// Initialization asks only confirmed focus. A pending focus request must not
+/// become remembered selection before macOS confirms it.
+#[test]
+fn a_fresh_tabs_pin_does_not_commit_pending_focus() {
+    let mut harness = harness_with(ColumnDefaultMode::Stack);
+    harness.pump_frames(15);
+    let windows = [
+        find_window_entity(0, harness.world()),
+        find_window_entity(1, harness.world()),
+    ];
+    stack_all(&mut harness, &windows);
+    harness.pump_frames(10);
+    let strip = strip_of(&mut harness, windows[0]);
+    let column = harness
+        .world()
+        .get::<LayoutStrip>(strip)
+        .expect("strip")
+        .column_state(0)
+        .expect("first column")
+        .id;
+    focus(&mut harness, windows[0]);
+    let confirmed_item = harness
+        .world()
+        .get::<LayoutStrip>(strip)
+        .expect("strip")
+        .column_height_items(0)
+        .expect("first column")
+        .iter()
+        .find(|item| item.members().contains(&windows[0]))
+        .expect("confirmed window belongs to an item")
+        .id();
+    harness
+        .world()
+        .insert_resource(crate::ecs::focus::FocusSubmissionGate {
+            hold: true,
+            held: false,
+        });
+    harness
+        .world()
+        .write_message(Event::action_requested(Action::FocusWindow {
+            window_id: 1,
+        }));
+    harness.world().run_schedule(PreUpdate);
+    assert_eq!(
+        harness
+            .world()
+            .resource::<crate::ecs::focus::FocusCoordinator>()
+            .snapshot()
+            .requested_entity(),
+        Some(windows[1]),
+        "fixture: focus on the second item is pending"
+    );
+    assert!(
+        harness.world().get::<FocusedMarker>(windows[1]).is_none(),
+        "fixture: the pending target is not confirmed"
+    );
+
+    dispatch_mode(&mut harness, ColumnModeCommand::Tabs);
+    assert_eq!(
+        harness
+            .world()
+            .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
+            .get(strip, column),
+        Some(confirmed_item),
+        "a fresh pin remembers confirmed focus, never the pending target"
+    );
+    assert_ne!(
+        confirmed_item,
+        item_id(&mut harness, strip, 1),
+        "fixture: the pending window belongs to the other item"
+    );
+}
+
 /// The single mode resolution rule, exercised without an ECS.
 #[test]
 fn auto_derives_the_two_real_modes_from_content_and_never_stores_itself() {
