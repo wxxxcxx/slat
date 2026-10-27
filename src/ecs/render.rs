@@ -400,13 +400,7 @@ fn planned_tabs_columns(
     };
     let mut plans = Vec::new();
     for (index, column) in strip.columns().enumerate() {
-        let Some(height_items) = strip.column_height_items(index) else {
-            continue;
-        };
         let items = column.items();
-        if height_items.len() != items.len() {
-            continue;
-        }
         let representatives = items
             .iter()
             .filter_map(|item| item.representative(focus))
@@ -438,13 +432,11 @@ fn planned_tabs_columns(
         };
         let focused_position =
             focus.and_then(|focused| items.iter().position(|item| item.contains(focused)));
-        let remembered_position = remembered.get(strip_entity, column_id).and_then(|item| {
-            height_items
-                .iter()
-                .position(|candidate| candidate.id == item)
-        });
+        let remembered_position = remembered
+            .get(strip_entity, column_id)
+            .and_then(|item| items.iter().position(|candidate| candidate.id() == item));
         let active_position = remembered_position.or(focused_position).unwrap_or(0);
-        let Some(active_item) = height_items.get(active_position) else {
+        let Some(active_item) = items.get(active_position) else {
             continue;
         };
         let Some(front_representative) = representatives.get(active_position).copied() else {
@@ -452,14 +444,13 @@ fn planned_tabs_columns(
         };
         plans.push(PlannedTabsColumn {
             id: column_id,
-            active_item: active_item.id,
+            active_item: active_item.id(),
             front_representative,
-            items: height_items
+            items: items
                 .iter()
-                .zip(items)
                 .zip(representatives)
-                .map(|((height, item), representative)| PlannedTabsItem {
-                    id: height.id,
+                .map(|(item, representative)| PlannedTabsItem {
+                    id: item.id(),
                     representative,
                     vertical_min: windows
                         .get(&representative)
@@ -919,7 +910,7 @@ mod tests {
             .column_height_items(0)
             .unwrap()
             .iter()
-            .map(|item| item.id)
+            .map(WindowItem::id)
             .collect::<Vec<_>>();
         for (item, (min, max)) in item_ids.into_iter().zip(heights.iter().copied()) {
             strip
@@ -1263,7 +1254,7 @@ mod tests {
             .column_height_items(1)
             .unwrap()
             .iter()
-            .map(|item| item.id)
+            .map(WindowItem::id)
             .collect::<Vec<_>>();
         for item_id in item_ids {
             strip
@@ -1778,7 +1769,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             selection.active_item,
-            strip.column_height_items(0).unwrap()[0].id
+            strip.column_height_items(0).unwrap()[0].id()
         );
         assert_eq!(selection.front_representative, entities[0]);
     }
@@ -1797,7 +1788,7 @@ mod tests {
             .column_height_items(0)
             .unwrap()
             .iter()
-            .map(|item| item.id)
+            .map(WindowItem::id)
             .collect::<Vec<_>>();
         let column = strip.column_id(entities[0]).unwrap();
         let mut remembered = TabsSelectionState::default();
@@ -2100,7 +2091,7 @@ mod tests {
         let selection = layout.tabs_columns()[0];
         assert_eq!(
             selection.active_item,
-            strip.column_height_items(0).unwrap()[0].id
+            strip.column_height_items(0).unwrap()[0].id()
         );
         assert_eq!(selection.front_representative, first_tab);
 
@@ -2122,7 +2113,7 @@ mod tests {
         );
         assert_eq!(
             focused_other.tabs_columns()[0].active_item,
-            strip.column_height_items(0).unwrap()[1].id
+            strip.column_height_items(0).unwrap()[1].id()
         );
         assert_eq!(focused_other.tabs_columns()[0].front_representative, other);
     }

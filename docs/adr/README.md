@@ -34,3 +34,4 @@ wayfinding map.
 | [0025](0025-visible-sliver-parking.md) | Visible slivers are the only parking and edge-switching surface | Accepted |
 | [0026](0026-column-tabs-vs-native-tabs.md) | Column Tabs are not Native Tabs, and the name Deck is retired | Accepted; identifier names superseded by 0027 |
 | [0027](0027-logical-window-items.md) | Logical window items: Native Tabs are a backing detail, not a layout mode | Accepted |
+| [0028](0028-fused-column-state.md) | One structural owner: the column holds its intent, the item holds its height state | Accepted |

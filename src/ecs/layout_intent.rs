@@ -44,9 +44,18 @@ impl WidthIntent {
     }
 }
 
-#[derive(Clone, Debug)]
+/// One column's authored width and height intent: the identity
+/// `TabsSelectionState` keys on, both intent revisions, the column's
+/// height policy, and the observed width constraints.
+///
+/// This is the column's *whole* persisted state and it is owned by
+/// `Column` -- there is no second container aligned by position, so
+/// every structural edit moves the column and its intent together. Per-item
+/// height intent (weight, revision, native constraint) is not here: it lives on
+/// the `WindowItem` it describes, which is why an item's height state
+/// cannot drift from its membership. See ADR 0028.
+#[derive(Clone, Debug, PartialEq)]
 pub struct ColumnState {
-    pub height_items: Vec<super::StackItemState>,
     pub height_revision: u64,
     pub id: ColumnId,
     pub width: WidthIntent,
@@ -73,7 +82,6 @@ impl Default for ColumnState {
     fn default() -> Self {
         Self {
             id: ColumnId::allocate(),
-            height_items: Vec::new(),
             height_revision: 0,
             width: WidthIntent::InheritConfig,
             intent_revision: 0,
@@ -92,10 +100,13 @@ impl Default for ColumnState {
 }
 
 impl ColumnState {
+    /// State for the other half of a split column: a fresh identity, this
+    /// column's width intent and configuration copied, and no inherited native
+    /// observation. Items are not copied -- a structural split moves the items
+    /// themselves, so per-item height state never needs to be re-associated.
     pub(crate) fn split(&self) -> Self {
         Self {
             id: ColumnId::allocate(),
-            height_items: self.height_items.clone(),
             height_revision: self.height_revision,
             width: self.width,
             intent_revision: self.intent_revision,

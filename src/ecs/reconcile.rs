@@ -16,7 +16,7 @@ use tracing::{debug, warn};
 
 use crate::config::Config;
 use crate::ecs::focus::{FocusCoordinator, FocusSignal, FocusSnapshot};
-use crate::ecs::layout::LayoutStrip;
+use crate::ecs::layout::{LayoutStrip, WindowItem};
 use crate::ecs::window_frame::{
     WindowFrameCorrection, WindowFrameProjectionHold, WindowFrameProjectionRevision,
     checked_window_frame,
@@ -1645,7 +1645,7 @@ impl ReconcileState<'_, '_> {
             {
                 let item_revision = strip
                     .height_state(entity)
-                    .map_or(0, |item| item.intent_revision);
+                    .map_or(0, WindowItem::height_intent_revision);
                 let resolved_width = strip
                     .index_of(entity)
                     .ok()
@@ -2153,20 +2153,20 @@ fn align_stack_item_height(
         };
         let cohort = items
             .iter()
-            .filter(|item| item.members.iter().any(|member| eligible(*member)))
+            .filter(|item| item.members().iter().any(|member| eligible(*member)))
             .collect::<Vec<_>>();
         // A single participating item owns the whole content extent: there is no
         // split to align.
         if cohort.len() < 2 {
             return;
         }
-        let Some(item) = cohort.iter().find(|item| item.members.contains(&entity)) else {
+        let Some(item) = cohort.iter().find(|item| item.members().contains(&entity)) else {
             return;
         };
         let others = cohort
             .iter()
-            .filter(|other| other.id != item.id)
-            .map(|other| other.weight)
+            .filter(|other| other.id() != item.id())
+            .map(|other| other.weight())
             .sum::<f64>();
         let Some(content_height) = strip
             .effective_stack_heights_for(index, strip.height_viewport(), eligible)
@@ -2178,7 +2178,7 @@ fn align_stack_item_height(
         let Some(adopted) = aligned_item_weight(others, observed.height(), content_height) else {
             return;
         };
-        let prior = item.weight;
+        let prior = item.weight();
         if strip
             .set_height_weight_for_alignment(entity, adopted)
             .unwrap_or(false)
@@ -2187,7 +2187,7 @@ fn align_stack_item_height(
                 entity,
                 AlignmentRecord {
                     field: AlignedField::StackItemHeight {
-                        item: item.id,
+                        item: item.id(),
                         prior,
                         adopted,
                     },

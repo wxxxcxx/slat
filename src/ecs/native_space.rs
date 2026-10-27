@@ -433,17 +433,10 @@ impl PendingMoveLayout {
             remaining.remove(&entity);
         }
         let sources = sources.collect::<Vec<_>>();
-        let state = column.window_iter().find_map(|entity| {
-            sources.iter().find_map(|strip| {
-                strip
-                    .index_of(entity)
-                    .ok()
-                    .and_then(|index| strip.column_state(index))
-                    .cloned()
-            })
-        });
         let mut captured = LayoutStrip::new(space_id);
-        captured.append_column_with_state(column, state.unwrap_or_default());
+        // The column value already carries its identity and intent; nothing has
+        // to be looked up and passed alongside it.
+        captured.append_column(column);
         if !remaining.is_empty() {
             let mut sources = sources;
             sources.sort_unstable_by_key(|strip| strip.id());

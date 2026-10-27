@@ -62,12 +62,17 @@ _Avoid_: window id, surface generation
 **Logical Window Item** (`WindowItem`):
 One entry in a column's ordered item list, and the only item type layout, render,
 focus, the bars, and scripts see ([ADR 0027](adr/0027-logical-window-items.md)).
-It carries a stable identity (`StackItemId`) and a private backing list of native
-windows. A single window backs one item; an App-owned native tab group also backs
-one item. Membership and the current representative are reads on this type, so
-upper layers cannot branch on "native tabs": a native group is not a column mode,
-presentation mode, or third item kind.
-_Avoid_: NativeTabs item, tab column, panel type
+It carries a stable identity (`StackItemId`), a private backing list of native
+windows, and its own authored height state: the weight share, the height intent
+revision, and the native height constraint observed for its representative
+([ADR 0028](adr/0028-fused-column-state.md)). A single window backs one item; an
+App-owned native tab group also backs one item. Membership and the current
+representative are reads on this type, so upper layers cannot branch on "native
+tabs": a native group is not a column mode, presentation mode, or third item
+kind. Because membership and height intent are one record, an item's weight
+travels with the item across stack, unstack, regroup, and split; nothing
+re-derives it from member overlap.
+_Avoid_: NativeTabs item, tab column, panel type, stack item state
 
 **Window Visibility**:
 Whether a tracked window is visible, minimized, or hidden. Visibility is independent of whether the window is tiled or floating.
@@ -341,6 +346,14 @@ The termination of an activation request after fresh evidence establishes stable
 
 **Column Identity**:
 A column's identity within one Spool run, independent of its current ordinal or member order. A destroyed column's identity is not reused.
+
+**Column State** (`ColumnState`):
+The one record of a column's authored intent: its identity, width intent and
+intent revision, height policy and height revision, scroll offset, and its
+configuration and native width constraints. It is stored inside the `Column`
+beside that column's items, so a structural edit cannot move one without the
+other ([ADR 0028](adr/0028-fused-column-state.md)). It holds no item list.
+_Avoid_: column metadata, parallel column states, column index state
 
 **Column Width Intent**:
 The original choice of a column's layout-slot width in logical points, as an absolute value, a proportion of its usable viewport, or an inherited configuration default. An ordinary new column without an explicit width rule adopts its admitted window's logical width once as an absolute value; later native observations and preset changes do not reseed it.

@@ -705,14 +705,15 @@ the shared visible-Space predicate also gates follow completion.
 
 - **`Window`:** A wrapper around a macOS window handle (AXUIElement).
 - **`Display`:** Represents a physical monitor and its bounds.
-- **`LayoutStrip`:** One per native Space; manages its ordered list of `Column`s.
+- **`LayoutStrip`:** One per native Space; manages its ordered list of `Column`s. That deque is the strip's only structural collection: each column carries its own intent (`ColumnState`) and each item carries its own height state, so no second list has to be kept in step (ADR 0028).
 - **`NativeSpace`:** Stable session ID, per-display ordinal, and user/fullscreen kind read from macOS.
 - **`LayoutPosition`:** A window's logical slot inside its `LayoutStrip`.
 - **`Position` / `Bounds`:** Compatibility inputs used by the existing strip math while the layout model is progressively deepened. They are not physical truth and do not directly drive macOS writes.
 - **`DesiredWindowFrame`:** The final geometry rendered from Layout State.
 - **`PresentedWindowFrame`:** The current animation/effect output and sole normal commit input.
 - **`ObservedWindowFrame`:** The latest geometry successfully read back from macOS.
-- **`ColumnState` / `WidthIntent`:** Stable column identity and original width, with separate intent and structure revisions.
+- **`ColumnState` / `WidthIntent`:** A column's whole persisted intent — stable identity, original width, height policy, scroll offset, width constraints — owned by that `Column` and read through `LayoutStrip::column_state`, with separate intent, structure, and height revisions.
+- **`WindowItem`:** One logical window item, and the single owner of its membership (`StackItemId`, backing windows), authored height weight, height intent revision, and native height constraint. Structural edits move this value instead of re-associating a parallel record.
 - **`DeclaredSpace`:** The Space a tracked window is declared to belong to, the membership last observed (retained across a round whose read was unavailable, so the Bar does not flicker), and a bounded repair history.
 - **`SpaceMoveAttempt`:** The last membership attempt and how it ended. Diagnostic only.
 - **`FocusedMarker`:** Identifies the currently focused window.

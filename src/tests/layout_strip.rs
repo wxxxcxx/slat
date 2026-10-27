@@ -178,7 +178,7 @@ fn height_failure_in_one_stack_does_not_block_another_column() {
             .unwrap();
     }
     strip.initialize_height_policy(0, true).unwrap();
-    let blocked_item = strip.column_height_items(0).unwrap()[0].id;
+    let blocked_item = strip.column_height_items(0).unwrap()[0].id();
     strip
         .set_native_height_constraint(blocked_item, Some(HeightConstraint { min: 600, max: 300 }))
         .unwrap();
@@ -1453,6 +1453,110 @@ fn inactive_tab_follows_the_representative() {
     let mut single = LayoutStrip::default();
     single.append(c);
     assert!(!single.is_inactive_tab(c, None));
+}
+
+/// The column's identity and intent belong to the column value, so splitting,
+/// merging, and regrouping move both together. `TabsSelectionState` keys on
+/// this `ColumnId`, which is why it has to survive the same edits the items do.
+#[test]
+fn column_identity_width_intent_and_height_policy_survive_splits_and_merges() {
+    let (_, mut strip, entities) = setup_world_and_strip();
+    strip.stack(entities[1]).unwrap();
+    strip.stack(entities[2]).unwrap();
+    let id = strip.column_id(entities[0]).unwrap();
+    strip
+        .set_width_intent(id, WidthIntent::Absolute(700.0))
+        .unwrap();
+    strip.initialize_height_policy(0, false).unwrap();
+    let width_revision = strip.column_state(0).unwrap().intent_revision;
+
+    // A split keeps the identity on the remainder and copies the width
+    // configuration onto the new column, which gets an identity of its own.
+    strip.unstack(entities[2]).unwrap();
+    assert_eq!(strip.column_state(0).unwrap().id, id);
+    assert_eq!(
+        strip.column_state(0).unwrap().width,
+        WidthIntent::Absolute(700.0)
+    );
+    assert_eq!(
+        strip.column_state(0).unwrap().intent_revision,
+        width_revision
+    );
+    let split = strip.column_state(1).unwrap();
+    assert_ne!(split.id, id);
+    assert_eq!(split.width, WidthIntent::Absolute(700.0));
+    assert_eq!(split.height_policy, HeightPolicy::Custom);
+
+    // Merging drops the source column's intent and keeps the target's.
+    strip.stack(entities[2]).unwrap();
+    assert_eq!(strip.len(), 1);
+    assert_eq!(strip.column_state(0).unwrap().id, id);
+    assert_eq!(
+        strip.column_state(0).unwrap().width,
+        WidthIntent::Absolute(700.0)
+    );
+    assert_eq!(
+        strip.column_state(0).unwrap().intent_revision,
+        width_revision
+    );
+    assert_eq!(
+        strip.column_state(0).unwrap().height_policy,
+        HeightPolicy::Custom
+    );
+    assert_eq!(strip.column_id(entities[2]), Some(id));
+
+    // The structural collection and the state views cannot disagree, and item
+    // identities stay unique because edits move values rather than rebuild them.
+    assert_eq!(strip.column_states().count(), strip.len());
+    let item_ids = strip
+        .columns()
+        .flat_map(Column::items)
+        .map(WindowItem::id)
+        .collect::<Vec<_>>();
+    let unique = item_ids
+        .iter()
+        .copied()
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(
+        unique.len(),
+        item_ids.len(),
+        "item identities must be unique"
+    );
+}
+
+/// Structural edits used to pair two `VecDeque`s by index and unwrap the match,
+/// so an out-of-range or already-satisfied edit was a panic path. Each edit now
+/// answers through its return value and leaves the strip untouched.
+#[test]
+fn out_of_range_structural_edits_are_no_ops_instead_of_index_panics() {
+    let (_, mut strip, entities) = setup_world_and_strip();
+    let revision = strip.structure_revision();
+    let missing = bevy::ecs::entity::Entity::from_bits(999);
+
+    strip.swap(0, 9);
+    strip.swap(9, 10);
+    assert_eq!(strip.len(), 3, "an out-of-range swap moves nothing");
+    strip.remove(missing);
+    strip.append(entities[0]);
+    assert_eq!(strip.len(), 3, "an existing window is not appended twice");
+    assert!(!strip.move_column_relative(entities[0], missing, Placement::After));
+    assert_eq!(
+        strip.column_id(entities[0]),
+        Some(strip.column_state(0).unwrap().id)
+    );
+    assert!(!strip.stack(entities[0]).unwrap(), "leftmost has no target");
+    assert!(
+        !strip.unstack(entities[0]).unwrap(),
+        "a single-item column has nothing to split out"
+    );
+    assert_eq!(strip.structure_revision(), revision);
+
+    // A split that would leave a column itemless is refused, not half-applied.
+    strip.append(missing);
+    assert_eq!(strip.len(), 4);
+    assert!(!strip.unstack(missing).unwrap());
+    assert_eq!(strip.len(), 4, "a refused unstack changes nothing");
+    assert_eq!(strip.column_states().count(), strip.len());
 }
 
 // AC-12: a Stack keeps its column identity on the first item while the
