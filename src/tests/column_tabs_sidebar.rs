@@ -480,6 +480,55 @@ fn manual_scroll_can_move_the_bar_off_screen_and_reveal_brings_it_back() {
 }
 
 #[test]
+fn center_anchors_content_inside_a_left_bar_and_clamps_to_the_slot_range() {
+    let mut harness = TestHarness::new()
+        .with_windows(2)
+        .with_config(config_with_position(
+            ColumnDefaultMode::Tabs,
+            side(TabsBarPosition::Left),
+            Some(PositionMode::Packed),
+        ));
+    harness.pump_frames(15);
+    let first = find_window_entity(0, harness.world());
+    let strip = strip_of(&mut harness, first);
+    set_width(&mut harness, strip, 0, 700.0);
+    set_width(&mut harness, strip, 1, 700.0);
+    harness.pump_frames(10);
+    harness.mock_state.focus_window(0);
+    harness.pump_frames(20);
+
+    let (extent, bar_width) = extent_of(&mut harness, strip, 0);
+    assert_eq!((extent, bar_width), (728, 28), "fixture: left-bar extent");
+
+    // `Center` names the content's left edge, but the write is still bounded by
+    // the packed range of the complete slot. Here that range ends at 0, so the
+    // requested centered content position is clamped back to the slot's left
+    // edge; the content remains 28 points inside it rather than losing the bar.
+    harness
+        .world()
+        .write_message(crate::events::Event::action_requested(
+            crate::commands::Action::Window(crate::commands::Operation::Center),
+        ));
+    harness.pump_frames(5);
+
+    let content = rendered(&mut harness, first);
+    assert_eq!(
+        content.min.x, bar_width,
+        "the clamp lands on the slot's left edge, so a left bar keeps its reserved space"
+    );
+    assert_eq!(
+        content.width(),
+        700,
+        "anchoring moves the slot; it never narrows the window content"
+    );
+    assert_eq!(
+        content.min.x - bar_width,
+        0,
+        "the left bar starts at the clamped complete slot's left edge"
+    );
+}
+
+#[test]
 fn a_right_bar_reveal_shows_the_content_and_bar_together() {
     let mut harness = TestHarness::new()
         .with_windows(2)

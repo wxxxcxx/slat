@@ -203,13 +203,14 @@ single-mode-owner guard).
 Follow-up `0047`: focus reveal now targets the complete column extent. This adds
 three mock-platform reveal tests (right bar, left bar, Stack), one pure
 position-mode test, and one placement test separating `slot_left` from a left
-bar's `content_left`. The original result table is retained as the historical
-implementation-run record rather than rewritten into a newer count.
+bar's `content_left`. The integration follow-up also covers manual horizontal
+scrolling moving the bar off screen before the next reveal restores it, and
+`Center` keeping its content-edge anchor while the complete slot range clamps the
+write. The original result table is retained as the historical implementation-run
+record rather than rewritten into a newer count.
 
-Follow-up validation on 2026-10-28: `cargo test -p spool` passed 2100 with 2
-ignored; `cargo test --workspace` passed 2100 / 24 / 9 / 103 / 7 with 0 failures;
-`cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check`, and
-`git diff --check` were clean. Real macOS behavior was not exercised.
+Follow-up validation on 2026-10-28 after merging horizontal overflow: the full
+verification record is the one below; real macOS behavior was not exercised.
 
 ## Residual risks and open items
 
