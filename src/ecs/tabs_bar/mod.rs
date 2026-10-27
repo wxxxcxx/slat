@@ -2,8 +2,11 @@
 //!
 //! A Column Tabs column shows one stack item filling the column's window
 //! viewport at a time. The bar is Spool's own chrome, drawn in its own
-//! non-activating panel beside that viewport, and it is the only clickable
-//! surface Spool owns inside a display's usable area.
+//! non-activating panel beside that content, and it is the only clickable
+//! surface Spool owns inside a display's usable area. Its width is additive: the
+//! column reserves it next to the window content instead of taking anything from
+//! the window, so a bar never narrows or shortens a window
+//! ([ADR 0045](../../../docs/adr/0045-column-tabs-bar-is-additive-side-chrome.md)).
 //!
 //! The split follows the Bar's: this module owns the decisions — which columns
 //! get a bar, which icons it shows, which item is active, and what a click means
@@ -14,6 +17,7 @@
 
 mod appkit;
 pub(crate) mod layout;
+use std::collections::HashMap;
 
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
@@ -28,11 +32,11 @@ use crate::config::column_tabs::TabsBarPosition;
 use crate::ecs::column_tabs_presentation::{
     TabsCommandWindows, TabsSelectionState, tabs_participants,
 };
-use crate::ecs::layout::{ColumnId, LayoutStrip, StackItemId, WindowItem};
+use crate::ecs::layout::{ColumnId, ColumnPlacement, LayoutStrip, StackItemId, WindowItem};
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
 use crate::ecs::topology::NativeTopology;
 use crate::ecs::{
-    ActiveWorkspaceMarker, DockPosition, Initializing, MissionControlActive, StripOffset,
+    ActiveWorkspaceMarker, DockPosition, Initializing, MissionControlActive, Position,
 };
 use crate::events::EventSender;
 use crate::manager::Display;
@@ -40,7 +44,7 @@ use crate::platform::{Pid, WinID, WorkspaceId};
 use crate::presentation::{SlotPoint, SlotRect};
 
 pub(crate) use appkit::AppKitTabsBarSurface;
-pub(crate) use layout::BarRect;
+pub(crate) use layout::{BarRect, stack_scroll_limit};
 
 /// One icon in a Column Tabs bar: one stack item's representative window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,8 +83,23 @@ pub(crate) struct TabsBarPlan {
     pub position: TabsBarPosition,
     /// One icon's edge length in points.
     pub icon_size: f64,
+    /// The bar's own vertical icon scroll, already clamped into its range. The
+    /// icons are stacked top to bottom with one cell per item, so a column with
+    /// more items than the bar can show scrolls this band instead of selecting
+    /// another item.
+    pub scroll: f64,
     /// The column's icons in stack order.
     pub icons: Vec<TabsBarIcon>,
+}
+
+impl TabsBarPlan {
+    /// The bar's vertical icon band, in bar-local coordinates.
+    ///
+    /// Drawing, tooltip rectangles and click hit-testing all read this, so the
+    /// three share one cell size and one scroll offset.
+    pub(crate) fn stack(&self) -> layout::BarStack {
+        layout::BarStack::new(self.rect.local(), self.icons.len(), self.scroll)
+    }
 }
 
 /// A click the user made on a bar, named by what it hit rather than where.
@@ -96,12 +115,17 @@ pub(crate) struct TabsBarClick {
     pub generation: u64,
 }
 
-/// A raw vertical scroll on a bar, forwarded to the same admission path a
-/// scroll over the column's windows uses.
+/// A raw scroll on one bar's vertical icon band.
+///
+/// A bar scroll moves that bar's icons; it never selects another item, so this
+/// never becomes an `Action`. The planner folds the delta into the bar's own
+/// clamped scroll offset.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TabsBarScroll {
     /// The Space whose bar was scrolled.
     pub space: WorkspaceId,
+    /// The column whose bar was scrolled.
+    pub column: ColumnId,
     /// Signed raw delta from the gesture.
     pub delta: f64,
 }
@@ -127,12 +151,20 @@ pub(crate) trait TabsBarSurface {
     fn take_scrolls(&mut self) -> Vec<TabsBarScroll>;
 }
 
-/// The `NonSend` resource the ECS talks to: it holds the last published plan and
-/// routes the surface's clicks to the action seam.
+/// The `NonSend` resource the ECS talks to: it holds the last published plans,
+/// each bar's own icon scroll, and routes the surface's clicks to the action
+/// seam.
 pub(crate) struct TabsBarManager {
     surface: Box<dyn TabsBarSurface>,
     events: EventSender,
     published: Vec<TabsBarPlan>,
+    /// Each bar's vertical icon scroll, keyed by the Space and column that own
+    /// the bar. A bar that stops being published loses its entry, so a bar that
+    /// comes back cannot reappear scrolled to a position its icons no longer
+    /// have.
+    scroll: HashMap<(WorkspaceId, ColumnId), f64>,
+    /// Scroll deltas the surface reported since the last planning pass.
+    pending_scroll: HashMap<(WorkspaceId, ColumnId), f64>,
 }
 
 impl TabsBarManager {
@@ -142,6 +174,8 @@ impl TabsBarManager {
             surface: Box::new(AppKitTabsBarSurface::new(mtm)),
             events,
             published: Vec::new(),
+            scroll: HashMap::new(),
+            pending_scroll: HashMap::new(),
         }
     }
 
@@ -153,7 +187,58 @@ impl TabsBarManager {
             surface,
             events,
             published: Vec::new(),
+            scroll: HashMap::new(),
+            pending_scroll: HashMap::new(),
         }
+    }
+
+    /// Absorbs the surface's scroll input into per-bar pending deltas.
+    ///
+    /// A scroll on a bar moves that bar's own icon band. It is never turned into
+    /// an `Action`, so scrolling the bar cannot switch the column's Tabs item.
+    pub(crate) fn begin_frame(&mut self) {
+        for scroll in self.surface.take_scrolls() {
+            if !scroll.delta.is_finite() {
+                continue;
+            }
+            *self
+                .pending_scroll
+                .entry((scroll.space, scroll.column))
+                .or_insert(0.0) += scroll.delta;
+        }
+    }
+
+    /// One bar's scroll offset for this frame, after its input and the clamp.
+    ///
+    /// `limit` is the largest offset that still shows the band's last icon; the
+    /// planner reads it from the icon stack, so a plan that gained or lost items
+    /// narrows its own offset rather than drawing outside the band. The caller
+    /// publishes this exact value in the plan, which is what the surface draws and
+    /// hit-tests.
+    pub(crate) fn scroll_offset(
+        &mut self,
+        space: WorkspaceId,
+        column: ColumnId,
+        limit: f64,
+    ) -> f64 {
+        let key = (space, column);
+        let stored = self.scroll.get(&key).copied().unwrap_or(0.0);
+        let delta = self.pending_scroll.remove(&key).unwrap_or(0.0);
+        // The bar draws in a flipped (y-down) view, so a positive `AppKit` scroll
+        // delta means the band moves down: the offset decreases.
+        let requested = stored - delta;
+        let limit = if limit.is_finite() {
+            limit.max(0.0)
+        } else {
+            0.0
+        };
+        let offset = if requested.is_finite() {
+            requested.clamp(0.0, limit)
+        } else {
+            0.0
+        };
+        self.scroll.insert(key, offset);
+        offset
     }
 
     /// Publishes the current bars and dispatches whatever the user clicked.
@@ -162,8 +247,8 @@ impl TabsBarManager {
             self.surface.present(&plans);
             self.published = plans;
         }
+        self.forget_absent_bars();
         self.dispatch_clicks();
-        self.dispatch_scrolls();
     }
 
     /// Removes every bar.
@@ -172,10 +257,23 @@ impl TabsBarManager {
             self.published.clear();
             self.surface.clear();
         }
+        self.scroll.clear();
+        self.pending_scroll.clear();
         // A click on a bar that has just been taken away must not act: dropping
         // it here is the same rule as an unvalidated plan.
         self.surface.take_clicks();
         self.surface.take_scrolls();
+    }
+
+    /// Drops the scroll state of every bar this frame did not publish.
+    fn forget_absent_bars(&mut self) {
+        let live = self
+            .published
+            .iter()
+            .map(|plan| (plan.space, plan.column))
+            .collect::<std::collections::HashSet<_>>();
+        self.scroll.retain(|key, _| live.contains(key));
+        self.pending_scroll.retain(|key, _| live.contains(key));
     }
 
     /// Turns each unvalidated click into a [`Action::TabsSelect`].
@@ -221,25 +319,6 @@ impl TabsBarManager {
             }
         }
     }
-
-    fn dispatch_scrolls(&mut self) {
-        for scroll in self.surface.take_scrolls() {
-            // A scroll is only meaningful while that Space still has a visible
-            // bar; it reuses the pointer-targeted scroll path, which resolves the
-            // column under the pointer again at admission time.
-            if !self.published.iter().any(|plan| plan.space == scroll.space) {
-                continue;
-            }
-            let action = Action::TabsScroll {
-                delta: scroll.delta,
-                target: spool_shared_types::commands::TabsCommandTarget::Pointer,
-                threshold: None,
-            };
-            if let Err(error) = self.events.dispatch(action) {
-                warn!(%error, "unable to dispatch Column Tabs scroll action");
-            }
-        }
-    }
 }
 
 /// One Column Tabs column on one display, as the planner reads it.
@@ -257,7 +336,7 @@ pub(crate) struct TabsBarDisplayParams<'w, 's> {
             Entity,
             &'static LayoutStrip,
             &'static ChildOf,
-            Option<&'static StripOffset>,
+            &'static Position,
             Has<VisibleNativeSpaceMarker>,
             Has<ActiveWorkspaceMarker>,
         ),
@@ -302,18 +381,21 @@ pub(crate) fn update_tabs_bars(
     }
 
     let preferences = config.column_tabs();
-    let bar_height = i64::from(preferences.bar_height_points());
+    let bar_width = i64::from(preferences.bar_width_points());
     let icon_size = f64::from(preferences.icon_size_points());
     let bar_position = preferences.bar_position;
     let focused = windows.focused().map(|(_, entity)| entity);
     let mut plans = Vec::new();
+    // A bar scroll moves that bar's own icon band; it is never an Action, so it
+    // is folded into the plans this frame publishes.
+    bars.begin_frame();
 
     for (display_entity, display, dock) in &params.displays {
         let display_id = display.id();
         let Some(visible_space) = topology.visible_space(display_id) else {
             continue;
         };
-        let Some((strip_entity, strip, _, strip_offset, visible, _active)) =
+        let Some((strip_entity, strip, _, strip_position, visible, _active)) =
             params.strips.iter().find(|(_, strip, parent, _, _, _)| {
                 parent.parent() == display_entity && strip.id() == visible_space
             })
@@ -327,76 +409,64 @@ pub(crate) fn update_tabs_bars(
             continue;
         };
         let viewport_width = i64::from(viewport.width());
-        let viewport_height = i64::from(viewport.height());
+        let viewport_height = viewport.height();
         if viewport_width <= 0 || viewport_height <= 0 {
             continue;
         }
         let viewport_size = crate::tiling_core::TilingViewport {
             width: viewport_width,
-            height: viewport_height,
+            height: i64::from(viewport_height),
         };
+        // One projection for every bar in this strip: the same column placement
+        // window frames, column positions and reveal read. A bar's rectangle is
+        // the column's, never the frame of whichever window is in front: a window
+        // may be narrower than its column (a native maximum) or shorter, and
+        // following that frame would put the bar in the middle of the column and
+        // shorten it to a window's own height.
         let get_frame = |entity: Entity| windows.target_frame(entity);
         let get_observed = |entity: Entity| windows.observed_frame(entity);
-        let columns = strip
-            .column_positions_with_observed(&get_frame, &get_observed)
-            .filter_map(|(column, left, width)| {
-                let index = strip
-                    .columns()
-                    .position(|candidate| std::ptr::eq(candidate, column))?;
-                Some((index, i64::from(left), i64::from(width)))
-            })
+        let placements = strip
+            .column_positions_with_observed(&get_frame, &get_observed, Some(viewport_height))
             .collect::<Vec<_>>();
-        let origin = strip_offset.map_or(viewport.min, |offset| offset.0);
-        for (index, left, width) in columns {
-            let Ok((column, _participants)) = tabs_participants(
-                strip,
-                index,
-                viewport_size,
-                config.column_default_mode(),
-                &command_windows,
-            ) else {
-                continue;
-            };
-            let Some(items) = strip.column_height_items(index) else {
-                continue;
-            };
-            let Some(layout_column) = strip.columns().nth(index) else {
-                continue;
-            };
-
-            let minimums = items
-                .iter()
-                .map(|item| {
-                    let minimum = item
-                        .native_height_constraint()
-                        .map_or(0, |constraint| i64::from(constraint.min));
-                    (item.id(), minimum)
-                })
-                .collect::<Vec<_>>();
-            let column_slot = SlotRect {
-                origin: SlotPoint { x: left, y: 0 },
-                width,
-                height: viewport_height,
-            };
-            let viewport_slot = SlotRect {
-                origin: SlotPoint { x: 0, y: 0 },
-                width: viewport_width,
-                height: viewport_height,
-            };
-            let TabsBarPlacement::Placed(slot) = place_tabs_bar(
-                column_slot,
-                viewport_slot,
-                bar_height,
-                bar_position,
-                &minimums,
-            ) else {
-                // The bar is suppressed for this column: keep the full-height
-                // Column Tabs presentation and draw no bar, rather than writing a
-                // frame macOS would refuse.
+        for (index, layout_column) in strip.columns().enumerate() {
+            let Ok((column, _participants)) =
+                tabs_participants(strip, index, viewport_size, &command_windows)
+            else {
                 continue;
             };
             let active = active_item(strip_entity, column, &selection, focused, strip, index);
-            let icons = icon_sources(layout_column.items(), focused, active)
+            let sources = icon_sources(layout_column.items(), focused, active);
+            let Some(content_window) = sources
+                .iter()
+                .find(|source| source.active)
+                .or_else(|| sources.first())
+                .map(|source| source.window)
+            else {
+                continue;
+            };
+            // Readiness evidence only: Render has published this column's content,
+            // so the column has a content edge a bar can sit beside. The frame's
+            // own x, width and height are never the bar's rectangle — a window
+            // narrowed by a native maximum or shortened by one must not move the
+            // bar into the middle of the column or shorten it.
+            if windows.target_frame(content_window).is_none() {
+                continue;
+            }
+            let Some(placement) = placements
+                .iter()
+                .find(|placement| std::ptr::eq(placement.column, layout_column))
+            else {
+                continue;
+            };
+            let content_slot = bar_content_slot(strip_position.0, placement, viewport);
+            let TabsBarPlacement::Placed(slot) =
+                place_tabs_bar(content_slot, bar_width, bar_position)
+            else {
+                // The bar cannot be drawn at all for this column; the content
+                // stays exactly as the layout placed it.
+                continue;
+            };
+            let icons = sources
                 .into_iter()
                 .filter_map(|source| {
                     let (window, _, app_entity) = windows.get_parent(source.window)?;
@@ -414,19 +484,28 @@ pub(crate) fn update_tabs_bars(
             if icons.is_empty() {
                 continue;
             }
-            let Some(rect) = bar_rect(origin, slot.bar) else {
+            let Some(rect) = bar_rect(slot.bar) else {
                 continue;
             };
             if !rect.is_drawable() {
                 continue;
             }
+            // The icon band's own scroll: one square cell per item, clamped to the
+            // band the bar can show. A column with more items than the bar is tall
+            // scrolls its icons instead of selecting another item.
+            let scroll = bars.scroll_offset(
+                strip.id(),
+                column,
+                stack_scroll_limit(rect.width, rect.height, icons.len()),
+            );
             tracing::trace!(
                 display_id,
                 space = strip.id(),
                 column = column.0,
                 bar_side = bar_position.as_str(),
-                bar_y = slot.bar.origin.y,
-                content_height = slot.content.height,
+                bar_x = slot.bar.origin.x,
+                content_width = slot.content.width,
+                icon_scroll = scroll,
                 "column_tabs_bar_planned"
             );
             plans.push(TabsBarPlan {
@@ -437,6 +516,7 @@ pub(crate) fn update_tabs_bars(
                 rect,
                 position: bar_position,
                 icon_size,
+                scroll,
                 icons,
             });
         }
@@ -445,17 +525,39 @@ pub(crate) fn update_tabs_bars(
     bars.update(plans);
 }
 
-/// Converts one slot-space bar rectangle, which is viewport-relative, into the
-/// global points an `AppKit` panel is placed with.
-fn bar_rect(origin: crate::manager::Origin, bar: SlotRect) -> Option<BarRect> {
-    let points = |value: i64| i32::try_from(value).ok().map(f64::from);
-    let x = i32::try_from(bar.origin.x).ok()?.checked_add(origin.x)?;
-    let y = i32::try_from(bar.origin.y).ok()?.checked_add(origin.y)?;
+/// One column's content rectangle, in the strip's own coordinate space.
+///
+/// This is the rectangle the bar is placed beside, and it is the *column's*: the
+/// whole content edge the column reserved plus the whole viewport height. It is
+/// deliberately not the frame of the window in front, because a window can be
+/// narrower than its column (a native maximum) or shorter, and a bar that
+/// followed such a frame would sit in the middle of the column and stop short of
+/// its full height.
+fn bar_content_slot(
+    strip_origin: crate::manager::Origin,
+    placement: &ColumnPlacement<'_>,
+    viewport: bevy::math::IRect,
+) -> SlotRect {
+    SlotRect {
+        origin: SlotPoint {
+            x: i64::from(strip_origin.x) + i64::from(placement.content_left),
+            y: i64::from(viewport.min.y),
+        },
+        width: i64::from(placement.content_width),
+        height: i64::from(viewport.height()),
+    }
+}
+
+/// Converts one bar rectangle into the global points an `AppKit` panel is placed
+/// with. The rectangle already carries the strip's origin, so no offset is added
+/// here.
+fn bar_rect(bar: SlotRect) -> Option<BarRect> {
+    let point = |value: i64| i32::try_from(value).ok().map(f64::from);
     Some(BarRect::new(
-        f64::from(x),
-        f64::from(y),
-        points(bar.width)?,
-        points(bar.height)?,
+        point(bar.origin.x)?,
+        point(bar.origin.y)?,
+        point(bar.width)?,
+        point(bar.height)?,
     ))
 }
 

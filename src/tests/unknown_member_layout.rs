@@ -106,8 +106,8 @@ fn a_blocked_column_anchors_later_columns_by_observed_width_not_origin() {
     };
 
     let anchors = strip
-        .column_positions_with_observed(&authored, &observed)
-        .map(|(_, left, width)| (left, width))
+        .column_positions_with_observed(&authored, &observed, None)
+        .map(|placement| (placement.content_left, placement.content_width))
         .collect::<Vec<_>>();
 
     assert_eq!(
@@ -379,8 +379,8 @@ fn column_anchors(harness: &mut TestHarness) -> Vec<(i32, i32)> {
             })
     };
     strip
-        .column_positions_with_observed(&frames, &frames)
-        .map(|(_, left, width)| (left, width))
+        .column_positions_with_observed(&frames, &frames, None)
+        .map(|placement| (placement.content_left, placement.content_width))
         .collect::<Vec<_>>()
 }
 

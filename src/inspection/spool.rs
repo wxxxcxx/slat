@@ -363,6 +363,8 @@ fn tabs_column(column: &TabsColumnDiagnostic) -> Value {
         "mode_override":column.mode_override.map(super::super::column_tabs::ColumnMode::as_str),
         "floating_items":column.floating_items.iter().map(|id|id.0).collect::<Vec<_>>(),
         "current_width":column.current_width,
+        "bar_width":column.bar_width,
+        "column_extent":column.column_extent,
         "width_status":tabs_width_status(&column.width_status),
         "items":column.items.iter().map(tabs_item).collect::<Vec<_>>(),
     })

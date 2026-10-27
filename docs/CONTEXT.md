@@ -261,14 +261,26 @@ _Also called_: Column Tabs column, Tabs column
 _Avoid_: Deck (the retired name), Card
 
 **Column Tabs Bar**:
-The Spool-owned chrome beside a Column Tabs column's window viewport: one
-non-activating panel per shown column, exactly as wide as the column, with one
-application icon per logical window item. Its height comes out of the column's viewport,
-so it never covers a window. It sits at the column's bottom by default and may be
-configured to the top. Clicking an icon selects that item and focuses and raises
-its representative window. Not to be confused with the Bar (the menu-bar pill),
-which is a different overlay.
+The Spool-owned chrome beside a Column Tabs column's window content: one
+non-activating panel per shown column, one icon wide, with one application icon per
+logical window item stacked top to bottom. Its width is **additive**
+([ADR 0045](adr/0045-column-tabs-bar-is-additive-side-chrome.md)): the column
+reserves `bar_width` next to the window content instead of taking anything from the
+window, so the bar never narrows, shortens, or covers a window. It sits on the
+column's right by default and may be configured to the left. When the column holds
+more items than the bar can show, the bar scrolls its own icon band; a scroll
+there never selects another item. Clicking an icon selects that item and focuses
+and raises its representative window. Not to be confused with the Bar (the
+menu-bar pill), which is a different overlay.
 _Avoid_: tab strip, deck bar
+
+**Column Extent**:
+The horizontal space one column occupies in its strip: `content_width +
+bar_width` for a column that presents Column Tabs, and `content_width` alone for a
+Stack column. Column positions, the strip's total width and its horizontal scroll
+bounds measure the extent; window frames and reveal targets read the content width
+only ([ADR 0045](adr/0045-column-tabs-bar-is-additive-side-chrome.md)).
+_Avoid_: slot width (that is the column's pre-bar width intent), column width
 
 **Tabs Command Context**:
 The one answer a Column Tabs command needs before it acts: which Space, strip, and

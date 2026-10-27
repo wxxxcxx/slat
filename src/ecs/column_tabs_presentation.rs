@@ -34,7 +34,7 @@ use crate::axis_fit::{
     MergedAxisEvidence, NativeAxisConversion, NativeAxisObservation,
     convert_native_axis_observation, merge_axis_evidence,
 };
-use crate::column_tabs::{ColumnDefaultMode, ColumnMode, resolve_column_mode};
+use crate::column_tabs::ColumnMode;
 use crate::column_tabs_input::{
     NormalizedVerticalInput, RawVerticalInput, ScrollDirection, SelectionBoundary, StepDirection,
     TabsParticipant, TabsSelectionInput, TabsSelectionOutcome, VerticalInputConfig,
@@ -730,6 +730,13 @@ pub(crate) struct TabsColumnDiagnostic {
     pub(crate) blocked_items: Vec<StackItemId>,
     pub(crate) floating_items: Vec<StackItemId>,
     pub(crate) current_width: Option<i64>,
+    /// The bar width this column reserves beside its content, or zero when it
+    /// presents Stack. The bar is additive: it never comes out of
+    /// `current_width` ([ADR
+    /// 0045](../../docs/adr/0045-column-tabs-bar-is-additive-side-chrome.md)).
+    pub(crate) bar_width: i32,
+    /// `current_width + bar_width`: the space the column occupies in the strip.
+    pub(crate) column_extent: Option<i64>,
     pub(crate) width_status: TabsColumnWidthStatus,
 }
 
@@ -1181,7 +1188,6 @@ impl TabsCommandContext<'_, '_> {
             strip_offset,
             &viewport,
             viewport_size,
-            config.column_default_mode(),
             focused,
             &self.windows,
             command_windows,
@@ -1248,14 +1254,9 @@ impl TabsCommandContext<'_, '_> {
                 },
             ));
         };
-        let (column_id, participants) = tabs_participants(
-            strip,
-            column_index,
-            viewport_size,
-            config.column_default_mode(),
-            command_windows,
-        )
-        .map_err(TabsCommandBlocker::Column)?;
+        let (column_id, participants) =
+            tabs_participants(strip, column_index, viewport_size, command_windows)
+                .map_err(TabsCommandBlocker::Column)?;
         if column_id.0 != target.column_id {
             return Err(TabsCommandBlocker::Column(
                 TabsColumnRefusal::ColumnIdentityMismatch {
@@ -1316,7 +1317,6 @@ fn resolve_active_column(
     strip_offset: Option<&StripOffset>,
     viewport: &IRect,
     viewport_size: TilingViewport,
-    default_mode: ColumnDefaultMode,
     focused: Option<Entity>,
     windows: &Windows,
     command_windows: &TabsCommandWindows,
@@ -1353,28 +1353,27 @@ fn resolve_active_column(
                     .flatten()
             };
             strip
-                .column_positions_with_observed(&frame, &observed_frame)
-                .find_map(|(column, left, width)| {
-                    let min_x = offset.0.x.checked_add(left)?;
-                    let max_x = min_x.checked_add(width)?;
+                .column_positions_with_observed(&frame, &observed_frame, Some(viewport.height()))
+                .find_map(|placement| {
+                    // The pointer names a column anywhere inside its extent, so a
+                    // pointer over the bar still names the column that bar belongs
+                    // to. The bar's own clicks never reach here: they arrive as a
+                    // bar click, not as a column position.
+                    let min_x = offset.0.x.checked_add(placement.content_left)?;
+                    let max_x = min_x.checked_add(placement.extent)?;
                     (point.x >= min_x && point.x < max_x)
                         .then(|| {
                             strip
                                 .columns()
-                                .position(|candidate| std::ptr::eq(candidate, column))
+                                .position(|candidate| std::ptr::eq(candidate, placement.column))
                         })
                         .flatten()
                 })
                 .ok_or(TabsColumnRefusal::PointerOutsideColumn)?
         }
     };
-    let (column_id, participants) = tabs_participants(
-        strip,
-        column_index,
-        viewport_size,
-        default_mode,
-        command_windows,
-    )?;
+    let (column_id, participants) =
+        tabs_participants(strip, column_index, viewport_size, command_windows)?;
     Ok(ResolvedTabsColumn {
         column_index,
         column_id,
@@ -1736,13 +1735,8 @@ pub(crate) fn maintain_tabs_owned(
             {
                 continue;
             }
-            let Ok((column, _)) = tabs_participants(
-                strip,
-                index,
-                viewport,
-                config.column_default_mode(),
-                &command_windows,
-            ) else {
+            let Ok((column, _)) = tabs_participants(strip, index, viewport, &command_windows)
+            else {
                 continue;
             };
             let Some(items) = strip.column_height_items(index) else {
@@ -2084,7 +2078,6 @@ pub(crate) fn tabs_participants(
     strip: &LayoutStrip,
     index: usize,
     viewport: TilingViewport,
-    default_mode: ColumnDefaultMode,
     windows: &TabsCommandWindows,
 ) -> Result<(ColumnId, Vec<TabsParticipant>), TabsColumnRefusal> {
     let height_items = strip
@@ -2112,19 +2105,19 @@ pub(crate) fn tabs_participants(
     };
     let viewport_height =
         i32::try_from(viewport.height).map_err(|_| TabsColumnRefusal::ProjectionUnavailable)?;
-    let projection = strip
+    // A stack this viewport cannot project is not a column a Tabs step may act
+    // on, whatever mode the column presents in. The projection's content height
+    // is *not* read here: the mode question has one owner below.
+    strip
         .effective_stack_heights_for(index, Some(viewport_height), &eligible)
         .map_err(|_| TabsColumnRefusal::ProjectionUnavailable)?;
-    // The permit asks the same mode question Render asks, so a column pinned to
-    // Stack refuses Tabs steps even when it overflows, and a column pinned to
-    // Tabs permits them even when its content fits.
-    if resolve_column_mode(
-        strip.mode_override(index),
-        default_mode,
-        i64::from(projection.content_height),
-        viewport.height,
-    ) == ColumnMode::Stack
-    {
+    // One mode answer for the whole product: [`LayoutStrip::resolved_mode`] is the
+    // same resolution the column extent and Render read, so the permit cannot
+    // disagree with the width this column reserved or with the frames Render
+    // wrote for it. A column pinned to Stack refuses Tabs steps even when it
+    // overflows, and a column pinned to Tabs permits them even when its content
+    // fits.
+    if strip.resolved_mode(index, Some(viewport_height)) == ColumnMode::Stack {
         return Err(TabsColumnRefusal::PresentsAsStack);
     }
     let participants = height_items
@@ -2394,6 +2387,12 @@ fn diagnose_column(
                 .effective_column_width(index)
                 .ok()
                 .map(|width| i64::from(width.slot)),
+            bar_width: strip.column_bar_width(index, i32::try_from(viewport.height).ok()),
+            column_extent: strip
+                .column_extent(index, i32::try_from(viewport.height).ok())
+                .ok()
+                .and_then(crate::ecs::layout::ColumnExtent::extent)
+                .map(i64::from),
             width_status: TabsColumnWidthStatus::MissingHeightState,
         };
     };
@@ -2601,6 +2600,12 @@ fn diagnose_column(
         blocked_items,
         floating_items,
         current_width,
+        bar_width: strip.column_bar_width(index, i32::try_from(viewport.height).ok()),
+        column_extent: strip
+            .column_extent(index, i32::try_from(viewport.height).ok())
+            .ok()
+            .and_then(crate::ecs::layout::ColumnExtent::extent)
+            .map(i64::from),
         width_status,
     }
 }
@@ -2792,6 +2797,7 @@ mod tests {
     use bevy::prelude::World;
 
     use super::*;
+    use crate::column_tabs::ColumnDefaultMode;
     use crate::ecs::focus::FocusCoordinator;
     use crate::ecs::layout::{Column, HeightConstraint, WidthConstraint, WidthIntent, WindowItem};
     use crate::ecs::native_space::VisibleNativeSpaceMarker;
@@ -3408,13 +3414,21 @@ mod tests {
                         horizontal_padding: 0,
                         horizontal_cap: HorizontalCap::Unbounded,
                         vertical_cap: VerticalCap::Unbounded,
-                        vertical_min: None,
                         tiling_eligible: true,
                         parking: None,
                     },
                 )
             })
             .collect::<EntityHashMap<_>>();
+        // Publish the chrome and viewport the live schedule publishes, so this
+        // fixture lays the column out exactly as a running app does.
+        let preferences = config.column_tabs();
+        strip.set_height_context(Some(VIEWPORT_HEIGHT));
+        strip.set_tabs_chrome(crate::ecs::layout::TabsChrome::new(
+            preferences.bar_width_points(),
+            preferences.bar_position,
+            config.column_default_mode(),
+        ));
         let layout = render_desktop_layout(
             Entity::PLACEHOLDER,
             &strip,
@@ -3436,9 +3450,9 @@ mod tests {
             selection.active_item,
             strip.column_height_items(0).unwrap()[0].id()
         );
-        // The 28pt default bar occupies the bottom of the column, so items get
-        // the viewport above it rather than the whole viewport.
-        let content_height = VIEWPORT_HEIGHT - 28;
+        // The bar is additive side chrome: a Tabs item gets the column's whole
+        // viewport height, and the column reserves the 28pt bar beside it.
+        let content_height = VIEWPORT_HEIGHT;
         let active_frame = layout
             .get(windows[0])
             .expect("the active Tabs item must have a desired frame");
@@ -3463,12 +3477,12 @@ mod tests {
         assert_eq!(
             bar.bar,
             Some(IRect::new(
-                0,
-                VIEWPORT_HEIGHT - 28,
                 COLUMN_WIDTH,
+                0,
+                COLUMN_WIDTH + 28,
                 VIEWPORT_HEIGHT
             )),
-            "the bar sits at the bottom of the column, exactly as wide as it"
+            "the bar sits to the right of the content at the column's full height"
         );
         assert_eq!(
             bar.content,
@@ -6356,6 +6370,105 @@ mod tests {
                 .unwrap()
                 .is_changed(),
             "an unchanged Enabled pass must not re-mark the width state"
+        );
+    }
+
+    /// Publishes the chrome the live schedule publishes, so this fixture resolves
+    /// a column's mode exactly as a running app does.
+    fn publish_chrome(world: &mut World, strip: Entity) {
+        let config = world.resource::<Config>().clone();
+        let preferences = config.column_tabs();
+        let mut strip_component = world.get_mut::<LayoutStrip>(strip).expect("fixture strip");
+        strip_component.set_height_context(Some(VIEWPORT_HEIGHT));
+        strip_component.set_tabs_chrome(crate::ecs::layout::TabsChrome::new(
+            preferences.bar_width_points(),
+            preferences.bar_position,
+            config.column_default_mode(),
+        ));
+    }
+
+    /// The bar width the column reserves, which is the extent rule's own answer to
+    /// "which mode does this column present in?".
+    fn reserved_bar_width(world: &World, strip: Entity, index: usize) -> i32 {
+        world
+            .get::<LayoutStrip>(strip)
+            .expect("fixture strip")
+            .column_bar_width(index, Some(VIEWPORT_HEIGHT))
+    }
+
+    /// Asks the Tabs permit directly, through the system context it runs in.
+    fn permit(
+        world: &mut World,
+        strip: Entity,
+        index: usize,
+        viewport: TilingViewport,
+    ) -> Result<usize, TabsColumnRefusal> {
+        world
+            .run_system_once(
+                move |strips: Query<&LayoutStrip>, windows: TabsCommandWindows| {
+                    let strip = strips.get(strip).map_err(|_| TabsColumnRefusal::NoItems)?;
+                    tabs_participants(strip, index, viewport, &windows)
+                        .map(|(_, participants)| participants.len())
+                },
+            )
+            .expect("the permit system runs")
+    }
+
+    /// The permit and the reserved bar width are one answer to one question: a
+    /// column that reserved the bar permits Tabs steps, and a column that reserved
+    /// nothing refuses them.
+    #[test]
+    fn the_tabs_permit_agrees_with_the_bar_width_the_column_reserved() {
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
+        let windows = command_windows(&mut world, 3);
+        append_stack_items(&mut world, strip, &windows);
+        configure_strip(&mut world, strip);
+        configure_tabs_column(&mut world, strip, 0, 3);
+        set_absolute_width(&mut world, strip, 0, DISPLAY_WIDTH);
+        publish_chrome(&mut world, strip);
+        let viewport = TilingViewport {
+            width: i64::from(DISPLAY_WIDTH),
+            height: i64::from(VIEWPORT_HEIGHT),
+        };
+
+        // Auto: three items whose minima overflow the viewport present Tabs, so the
+        // column reserved the bar and the permit must agree.
+        assert_eq!(
+            reserved_bar_width(&world, strip, 0),
+            28,
+            "an overflowing column presents Tabs and reserves the configured bar"
+        );
+        assert_eq!(
+            permit(&mut world, strip, 0, viewport),
+            Ok(3),
+            "the column that reserved the bar permits Tabs steps on all its items"
+        );
+
+        // Pinned Stack: the same overflowing column reserves nothing, and the permit
+        // refuses for exactly that reason.
+        pin_column_mode(&mut world, strip, 0, Some(ColumnMode::Stack));
+        assert_eq!(
+            reserved_bar_width(&world, strip, 0),
+            0,
+            "a column pinned to Stack reserves no bar width"
+        );
+        assert_eq!(
+            permit(&mut world, strip, 0, viewport),
+            Err(TabsColumnRefusal::PresentsAsStack),
+            "a column pinned to Stack refuses Tabs steps"
+        );
+
+        // Pinned Tabs on content that fits: it reserves the bar and permits steps.
+        pin_column_mode(&mut world, strip, 0, Some(ColumnMode::Tabs));
+        assert_eq!(
+            reserved_bar_width(&world, strip, 0),
+            28,
+            "a column pinned to Tabs reserves the bar even when its content fits"
+        );
+        assert_eq!(
+            permit(&mut world, strip, 0, viewport),
+            Ok(3),
+            "a column pinned to Tabs permits Tabs steps even when its content fits"
         );
     }
 }

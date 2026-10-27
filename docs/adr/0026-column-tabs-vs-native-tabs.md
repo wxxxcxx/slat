@@ -1,7 +1,8 @@
 # 0026. Column Tabs are not Native Tabs, and the name Deck is retired
 
 - Status: Accepted; identifier names superseded by
-  [0027](0027-logical-window-items.md)
+  [0027](0027-logical-window-items.md); bar geometry superseded by
+  [0045](0045-column-tabs-bar-is-additive-side-chrome.md)
 - Date: 2026-10-26
 - Supersedes the naming, not the behaviour, of
   [0023](0023-axis-fit-and-stack-deck-presentation.md) and
@@ -72,6 +73,11 @@ most the whole Display viewport stays `Stack`; only legal overflow selects
 decision does not widen, shrink, or re-float anything.
 
 ### 3. A clickable bar, outside the window viewport
+
+**Superseded by [0045](0045-column-tabs-bar-is-additive-side-chrome.md):** the bar
+is now vertical side chrome whose width is added beside the window content, not a
+full-width bar whose height is subtracted from the window viewport. The click
+contract in §4 is unchanged.
 
 Every shown Column Tabs column gets a Spool-owned bar of application icons:
 

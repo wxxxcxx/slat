@@ -23,13 +23,30 @@ pub use spool_shared_types::commands::PositionMode;
 /// The geometry of one column that a placement computation needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ColumnSlot {
-    /// The column's layout x in the strip's own coordinate space.
+    /// The window content's left edge in the strip's own coordinate space.
     pub layout_x: i32,
-    /// The column's **slot** width, in points, padding included — the same
-    /// width `LayoutStrip::column_positions` lays the column out at. A window's
-    /// own frame is narrower by its horizontal padding, so measuring it here
-    /// would make the range too short.
+    /// The window content's width, in points, padding included — the width its
+    /// frames are projected into. A window's own frame is narrower by its
+    /// horizontal padding, so measuring it here would make the range too short.
     pub width: i32,
+    /// The space the column occupies in the strip: the content width plus the
+    /// Column Tabs bar width it reserves, when it reserves one. Placement aims at
+    /// the content ([`Self::layout_x`] and [`Self::width`]); the strip's total
+    /// width and its scroll range measure this extent, so a bar widens the range
+    /// without ever becoming a reveal target.
+    pub extent: i32,
+}
+
+impl ColumnSlot {
+    /// A column with no horizontal chrome: content only.
+    #[must_use]
+    pub const fn new(layout_x: i32, width: i32, extent: i32) -> Self {
+        Self {
+            layout_x,
+            width,
+            extent,
+        }
+    }
 }
 
 /// The offsets a strip may rest at, for `mode`, as `(min, max)`.
@@ -68,7 +85,7 @@ pub fn scroll_range(mode: PositionMode, columns: &[ColumnSlot], viewport: IRect)
     let min_x = i64::from(viewport.min.x);
     let max_x = i64::from(viewport.max.x);
     let viewport_width = i64::from(viewport.width());
-    let strip_width: i64 = columns.iter().map(|column| i64::from(column.width)).sum();
+    let strip_width: i64 = columns.iter().map(|column| i64::from(column.extent)).sum();
 
     let (core_low, core_high) = if strip_width >= viewport_width {
         (min_x + viewport_width - strip_width, min_x)
@@ -79,11 +96,11 @@ pub fn scroll_range(mode: PositionMode, columns: &[ColumnSlot], viewport: IRect)
     // The edge column flush against the far viewport edge. With no columns the
     // allowance is empty and each end stays on its core value.
     let flush_low = columns.last().map_or(core_low, |column| {
-        min_x + i64::from(column.width) - strip_width
+        min_x + i64::from(column.extent) - strip_width
     });
     let flush_high = columns
         .first()
-        .map_or(core_high, |column| max_x - i64::from(column.width));
+        .map_or(core_high, |column| max_x - i64::from(column.extent));
 
     let (low, high) = match mode {
         PositionMode::Packed => (core_low, core_high),
@@ -200,7 +217,7 @@ mod tests {
     use super::*;
 
     fn slot(layout_x: i32, width: i32) -> ColumnSlot {
-        ColumnSlot { layout_x, width }
+        ColumnSlot::new(layout_x, width, width)
     }
 
     fn viewport(width: i32) -> IRect {

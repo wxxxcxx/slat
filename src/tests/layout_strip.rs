@@ -739,7 +739,7 @@ fn overflowing_column_offsets_publish_no_partial_layout_projection() {
     };
     assert!(
         strip
-            .column_positions(&frame)
+            .column_positions(&frame, None)
             .collect::<Vec<_>>()
             .is_empty()
     );

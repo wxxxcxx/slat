@@ -425,6 +425,26 @@ objects stay on their owning threads.
 | `src/overlay.rs` | Native AppKit surfaces for transient on-screen Flash messages. |
 | `src/bar/` | The native AppKit Bar: one content-sized pill per display floating over the menu bar, drawn on a menu-material blur backdrop. `runtime.rs` owns the pure Bar decisions (per-display interaction state and the update/animate/collapse coordination) behind the `BarSurface` port; `appkit.rs` is the production `AppKitSurface` adapter for panels, gestures and drawing; `layout.rs` owns the Space strip and its per-Space slots, and `placement.rs` the pill rect, the notch and the sliver's geometry. |
 | `src/bar/preferences.rs` | Bar preferences parsed from `spool.setup{ bar = … }`; the band's height is resolved from the display's authoritative menu-bar band, never from configuration. |
+| `src/column_tabs.rs` | Pure Column Tabs geometry: the mode boundary (`resolve_column_mode`, ADR 0044), `column_extent(content_width, bar_width)`, and `place_tabs_bar(content, bar_width, side)` — the one function that turns a column's content rectangle into the disjoint content/bar pair (ADR 0045). |
+| `src/ecs/tabs_bar/` | The Column Tabs bar overlay. `mod.rs` owns the decisions (which columns get a bar, their icons and active item, the click identity, each bar's rectangle from the strip's own column placement, and each bar's own icon scroll) behind the `TabsBarSurface` port; `layout.rs` owns the vertical icon band (`BarStack`: cell size, clamped scroll, visible cells, y→index hit test); `appkit.rs` is the `NSPanel` adapter that draws and hit-tests the plans it is given. |
+
+### Column Tabs bar presentation
+
+A Column Tabs bar is **additive side chrome** ([ADR
+0045](adr/0045-column-tabs-bar-is-additive-side-chrome.md)). The strip stores the
+configured chrome (`bar_width`, side, default column mode) as layout state, and
+`LayoutStrip::column_extent` answers `content_width + bar_width` for a column that
+presents Tabs and `content_width` for one that presents Stack. Column positions,
+the strip's total width and its horizontal scroll bounds read that extent; window
+frames read only the content width, so showing the bar never narrows or shortens a
+window. The bar's rectangle is the column's, never a window's: it comes from the
+same column placement that positions the windows (content edge plus the whole
+viewport height), so a window narrowed by a native maximum or shortened by one
+cannot pull the bar into the middle of its column or shorten it. The frame Render
+published for the window in front is readiness evidence only — a column with no
+published content has no bar. The bar's own rectangle goes through the same pure
+`place_tabs_bar`, which makes overlap impossible by construction: a `right` bar
+sits after the content and a `left` bar before it, both at full column height.
 
 ### Bar presentation
 

@@ -182,7 +182,7 @@ impl Config {
         self.inner().bar.clone()
     }
 
-    /// The `column_tabs` table: bar side, bar height, and icon size.
+    /// The `column_tabs` table: bar side, bar width, and icon size.
     pub fn column_tabs(&self) -> column_tabs::ColumnTabsPreferences {
         self.inner().column_tabs
     }
@@ -529,6 +529,25 @@ impl TryFrom<&str> for Config {
             inner: Arc::new(ArcSwap::from_pointee(serde_json::from_str(input)?)),
             revision: Arc::new(AtomicU64::new(1)),
         })
+    }
+}
+
+#[cfg(test)]
+impl Config {
+    /// Test seam: a configuration with both a `MainOptions` table and a
+    /// `column_tabs` table, which the tuple constructor above cannot express.
+    pub(crate) fn from_options_and_column_tabs(
+        options: MainOptions,
+        column_tabs: column_tabs::ColumnTabsPreferences,
+    ) -> Self {
+        Self {
+            inner: Arc::new(ArcSwap::from_pointee(InnerConfig {
+                options,
+                column_tabs,
+                ..Default::default()
+            })),
+            revision: Arc::new(AtomicU64::new(1)),
+        }
     }
 }
 
@@ -1927,13 +1946,13 @@ mod lua_setup_tests {
     }
 
     #[test]
-    fn column_tabs_defaults_to_bottom_bar_28_with_16_point_icons() {
+    fn column_tabs_defaults_to_a_right_bar_28_wide_with_16_point_icons() {
         let preferences = Config::default().column_tabs();
         assert_eq!(
             preferences.bar_position,
-            crate::config::column_tabs::TabsBarPosition::Bottom
+            crate::config::column_tabs::TabsBarPosition::Right
         );
-        assert!((preferences.bar_height - 28.0).abs() < f64::EPSILON);
+        assert!((preferences.bar_width - 28.0).abs() < f64::EPSILON);
         assert!((preferences.icon_size - 16.0).abs() < f64::EPSILON);
         assert_eq!(
             config_from_source("return {}").column_tabs(),
@@ -1943,10 +1962,10 @@ mod lua_setup_tests {
     }
 
     #[test]
-    fn column_tabs_accepts_top_and_bottom_and_a_reload_changes_nothing_else() {
-        for spelling in ["top", "bottom"] {
+    fn column_tabs_accepts_left_and_right_and_a_reload_changes_nothing_else() {
+        for spelling in ["left", "right"] {
             let config = config_from_source(&format!(
-                "return {{ column_tabs = {{ bar_position = \"{spelling}\", bar_height = 32, icon_size = 18 }} }}"
+                "return {{ column_tabs = {{ bar_position = \"{spelling}\", bar_width = 32, icon_size = 18 }} }}"
             ));
             let preferences = config.column_tabs();
             assert_eq!(
@@ -1954,39 +1973,68 @@ mod lua_setup_tests {
                 spelling,
                 "the configured bar side must survive the load"
             );
-            assert!((preferences.bar_height - 32.0).abs() < f64::EPSILON);
+            assert!((preferences.bar_width - 32.0).abs() < f64::EPSILON);
             assert!((preferences.icon_size - 18.0).abs() < f64::EPSILON);
         }
 
-        let config = config_from_source("return { column_tabs = { bar_position = 'top' } }");
+        let config = config_from_source("return { column_tabs = { bar_position = 'left' } }");
         let before = config.column_tabs();
-        assert_eq!(before.bar_position.as_str(), "top");
+        assert_eq!(before.bar_position.as_str(), "left");
         // A hot update publishes the new table atomically; a reader that clones
         // between stores sees one complete configuration, never a mix.
         config.replace_inner_from(&config_from_source(
-            "return { column_tabs = { bar_position = 'bottom', bar_height = 40 } }",
+            "return { column_tabs = { bar_position = 'right', bar_width = 40 } }",
         ));
         let after = config.column_tabs();
-        assert_eq!(after.bar_position.as_str(), "bottom");
-        assert!((after.bar_height - 40.0).abs() < f64::EPSILON);
+        assert_eq!(after.bar_position.as_str(), "right");
+        assert!((after.bar_width - 40.0).abs() < f64::EPSILON);
         assert!((after.icon_size - 16.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn the_removed_vertical_bar_keys_are_rejected_instead_of_ignored() {
+        let lua = Lua::new();
+        for (source, expected) in [
+            (
+                "return { column_tabs = { bar_position = 'bottom' } }",
+                "unknown variant `bottom`",
+            ),
+            (
+                "return { column_tabs = { bar_position = 'top' } }",
+                "unknown variant `top`",
+            ),
+            (
+                "return { column_tabs = { bar_height = 28 } }",
+                "unknown field `bar_height`",
+            ),
+        ] {
+            let value: mlua::Value = lua.load(source).eval().expect("valid Lua");
+            let error = config_from_lua(&lua, value)
+                .expect_err("a removed vertical bar key must be rejected by name");
+            assert!(
+                error.to_string().contains(expected),
+                "the error must name the rejected key ({expected}): {error}"
+            );
+        }
     }
 
     #[test]
     fn a_column_tabs_bar_that_cannot_hold_its_icon_is_rejected() {
         let lua = Lua::new();
         for source in [
-            "return { column_tabs = { bar_height = 8 } }",
-            "return { column_tabs = { bar_height = 500 } }",
+            "return { column_tabs = { bar_width = 8 } }",
+            "return { column_tabs = { bar_width = 500 } }",
             "return { column_tabs = { icon_size = 2 } }",
-            "return { column_tabs = { bar_height = 20, icon_size = 20 } }",
+            "return { column_tabs = { bar_width = 20, icon_size = 20 } }",
+            "return { column_tabs = { unknown_key = 1 } }",
         ] {
             let value: mlua::Value = lua.load(source).eval().expect("valid Lua");
             let error = config_from_lua(&lua, value)
                 .expect_err("a bar that cannot hold its icon must be rejected");
             let _ = source;
             assert!(
-                error.to_string().contains("column_tabs"),
+                error.to_string().contains("column_tabs")
+                    || error.to_string().contains("unknown field"),
                 "the error must name the rejected table: {error}"
             );
         }
