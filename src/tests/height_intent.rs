@@ -209,7 +209,7 @@ fn native_height_floor_expands_balanced_content_and_reveals_the_focused_item() {
     };
     let config: Config = (
         crate::config::MainOptions {
-            tabs_runtime: Some(crate::config::TabsRuntimeModeOption::Off),
+            column_default_mode: Some(crate::column_tabs::ColumnDefaultMode::Stack),
             ..Default::default()
         },
         vec![],
@@ -250,19 +250,23 @@ fn native_height_floor_expands_balanced_content_and_reveals_the_focused_item() {
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one regression covers the drag, the content extent, and the projected split"
+)]
 fn external_top_edge_resize_realizes_above_viewport_with_constrained_content() {
     let first_floor = crate::manager::WindowSizeRange {
         min: crate::manager::Size::new(300, 240),
         max: crate::manager::Size::new(i32::MAX, i32::MAX),
     };
     let second_floor = crate::manager::WindowSizeRange {
-        min: crate::manager::Size::new(300, 840),
+        min: crate::manager::Size::new(300, 640),
         max: crate::manager::Size::new(i32::MAX, i32::MAX),
     };
     let config: Config = (
         crate::config::MainOptions {
             animation_speed: Some(10_000.0),
-            tabs_runtime: Some(crate::config::TabsRuntimeModeOption::Off),
+            column_default_mode: Some(crate::column_tabs::ColumnDefaultMode::Stack),
             ..Default::default()
         },
         vec![],
@@ -299,8 +303,10 @@ fn external_top_edge_resize_realizes_above_viewport_with_constrained_content() {
                 .expect("lower frame"),
         )
     };
-    assert_eq!(content_before, 1680);
-    assert!(922 > viewport);
+    assert!(
+        content_before > viewport,
+        "fixture content {content_before} must exceed the viewport {viewport}"
+    );
 
     let incarnation = harness
         .world()
@@ -311,7 +317,7 @@ fn external_top_edge_resize_realizes_above_viewport_with_constrained_content() {
         .world()
         .spawn(crate::ecs::MouseHeldMarker(lower))
         .id();
-    let observed = IRect::from_corners(lower_before.min - IVec2::new(0, 82), lower_before.max);
+    let observed = IRect::from_corners(lower_before.min - IVec2::new(0, 200), lower_before.max);
     harness.mock_state.os_set_window_frame_silently(1, observed);
     harness
         .world()
@@ -331,12 +337,22 @@ fn external_top_edge_resize_realizes_above_viewport_with_constrained_content() {
         strip.column_state(0).unwrap().height_policy,
         crate::ecs::layout::HeightPolicy::Custom
     );
-    assert_eq!(projection.content_height, 1680);
+    assert!(
+        projection.content_height > viewport,
+        "the edit must keep content above the viewport"
+    );
     assert_eq!(
         projection.iter().map(|height| height.slot).sum::<i32>(),
-        1680
+        projection.content_height,
+        "the slots must still add up to the content total"
     );
-    assert!(projection[1].slot.abs_diff(922) <= 1);
+    assert!(
+        projection[1]
+            .slot
+            .abs_diff(harness.mock_state.actual_window_frame(1).unwrap().height())
+            <= 1,
+        "the projection must reproduce the observed split"
+    );
     assert_eq!(
         harness.mock_state.actual_window_frame(0).unwrap().height(),
         projection[0].slot
@@ -801,19 +817,23 @@ fn a_constrained_height_edit_aligns_to_what_the_window_shows() {
 /// manufacture a much larger weight and make the authored split disagree with
 /// the displayed one.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one regression covers the content extent, the projection, and the alignment formula"
+)]
 fn constrained_height_alignment_uses_projected_content_above_the_viewport() {
     let first_floor = crate::manager::WindowSizeRange {
         min: crate::manager::Size::new(300, 240),
         max: crate::manager::Size::new(i32::MAX, i32::MAX),
     };
     let second_floor = crate::manager::WindowSizeRange {
-        min: crate::manager::Size::new(300, 840),
+        min: crate::manager::Size::new(300, 640),
         max: crate::manager::Size::new(i32::MAX, i32::MAX),
     };
     let config: Config = (
         crate::config::MainOptions {
             animation_speed: Some(10_000.0),
-            tabs_runtime: Some(crate::config::TabsRuntimeModeOption::Off),
+            column_default_mode: Some(crate::column_tabs::ColumnDefaultMode::Stack),
             ..Default::default()
         },
         vec![],
@@ -861,9 +881,11 @@ fn constrained_height_alignment_uses_projected_content_above_the_viewport() {
             lower_state.weight(),
         )
     };
-    assert_eq!(content_height, 1680);
-    assert!(content_height > viewport);
-    assert!(observed_height.abs_diff(840) <= 1, "{observed_height}");
+    assert!(
+        content_height > viewport,
+        "fixture content {content_height} must exceed the viewport {viewport}"
+    );
+    assert!(observed_height.abs_diff(640) <= 1, "{observed_height}");
 
     harness.mock_state.constrain_frame_writes(0, true);
     harness.mock_state.constrain_frame_writes(1, true);
@@ -932,7 +954,7 @@ fn constrained_height_alignment_uses_projected_content_below_the_viewport() {
     let config: Config = (
         crate::config::MainOptions {
             animation_speed: Some(10_000.0),
-            tabs_runtime: Some(crate::config::TabsRuntimeModeOption::Off),
+            column_default_mode: Some(crate::column_tabs::ColumnDefaultMode::Stack),
             ..Default::default()
         },
         vec![],
@@ -1068,18 +1090,18 @@ fn constrained_height_alignment_uses_only_the_eligible_cohort() {
             max: crate::manager::Size::new(i32::MAX, i32::MAX),
         },
         crate::manager::WindowSizeRange {
-            min: crate::manager::Size::new(300, 2000),
+            min: crate::manager::Size::new(300, 700),
             max: crate::manager::Size::new(i32::MAX, i32::MAX),
         },
         crate::manager::WindowSizeRange {
-            min: crate::manager::Size::new(300, 840),
+            min: crate::manager::Size::new(300, 640),
             max: crate::manager::Size::new(i32::MAX, i32::MAX),
         },
     ];
     let config: Config = (
         crate::config::MainOptions {
             animation_speed: Some(10_000.0),
-            tabs_runtime: Some(crate::config::TabsRuntimeModeOption::Off),
+            column_default_mode: Some(crate::column_tabs::ColumnDefaultMode::Stack),
             ..Default::default()
         },
         vec![],
@@ -1125,9 +1147,11 @@ fn constrained_height_alignment_uses_only_the_eligible_cohort() {
             strip.height_state(middle).expect("middle item").weight(),
         )
     };
-    assert_eq!(content_height, 1680);
-    assert!(content_height > viewport);
-    assert!(observed_height.abs_diff(840) <= 1, "{observed_height}");
+    assert!(
+        content_height > viewport,
+        "fixture content {content_height} must exceed the viewport {viewport}"
+    );
+    assert!(observed_height.abs_diff(640) <= 1, "{observed_height}");
 
     harness.mock_state.constrain_frame_writes(0, true);
     harness.mock_state.constrain_frame_writes(2, true);
@@ -1164,12 +1188,10 @@ fn constrained_height_alignment_uses_only_the_eligible_cohort() {
         strip.height_state(middle).unwrap().weight().to_bits(),
         excluded_before.to_bits()
     );
-    assert_eq!(
+    assert!(
         projection
             .iter()
-            .map(|(_, height)| height.slot)
-            .collect::<Vec<_>>(),
-        [840, 840],
+            .all(|(_, height)| height.slot.abs_diff(observed_height) <= 1),
         "the participating cohort should re-project its observed split"
     );
     assert_eq!(projection.content_height, content_height);

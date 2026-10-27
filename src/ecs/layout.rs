@@ -32,6 +32,7 @@ use std::collections::{HashMap, VecDeque};
 use stdext::function_name;
 use tracing::{Level, debug, info, instrument, trace, warn};
 
+use crate::column_tabs::ColumnMode;
 use crate::config::Config;
 use crate::ecs::params::Windows;
 use crate::ecs::participation;
@@ -51,9 +52,9 @@ use crate::manager::{Display, Origin, Size, Window, WindowManager, WindowSizeRan
 use crate::platform::{WinID, WorkspaceId};
 use crate::util::round_px;
 
+use super::column_tabs_presentation::TabsSelectionState;
 use super::native_space::VisibleNativeSpaceMarker;
 use super::reconcile::WindowUnavailable;
-use super::tabs_runtime::{TabsRuntimeMode, TabsSelectionState};
 use super::{diff, membership, render};
 
 pub struct LayoutEventsPlugin;
@@ -337,7 +338,6 @@ impl Plugin for LayoutEventsPlugin {
                     position_layout_windows,
                 )
                     .chain()
-                    .after(super::tabs_runtime::sync_tabs_runtime_mode)
                     .after(super::systems::finish_setup)
                     .after(super::display::reconcile_displays)
                     .after(super::native_space::reconcile_native_spaces)
@@ -1433,6 +1433,31 @@ impl LayoutStrip {
     /// The intent state of the column at `index`.
     pub fn column_state(&self, index: usize) -> Option<&ColumnState> {
         self.columns.get(index).map(Column::state)
+    }
+    /// The mode this column is explicitly pinned to, if any.
+    ///
+    /// `None` is not "unknown": it is the column deferring to the configured
+    /// default mode, which may in turn derive the mode from the content.
+    pub fn mode_override(&self, index: usize) -> Option<ColumnMode> {
+        self.columns.get(index)?.state().mode_override
+    }
+    /// Pins `id` to `mode`, or clears the pin when `mode` is `None`.
+    ///
+    /// Returns whether the pin actually changed. The override lives in the
+    /// column's own state, so it survives a reorder, a move within the strip, and
+    /// a Space handover, which all move the whole column.
+    pub fn set_mode_override(&mut self, id: ColumnId, mode: Option<ColumnMode>) -> Result<bool> {
+        let column = self
+            .columns
+            .iter_mut()
+            .find(|column| column.state.id == id)
+            .ok_or_else(|| Error::NotFound("column identity no longer exists".into()))?;
+        let state = column.state_mut();
+        if state.mode_override == mode {
+            return Ok(false);
+        }
+        state.mode_override = mode;
+        Ok(true)
     }
     pub fn column_id(&self, entity: Entity) -> Option<ColumnId> {
         self.columns
@@ -2741,10 +2766,9 @@ mod tests {
         entity.id()
     }
 
-    fn render_app(mode: TabsRuntimeMode) -> App {
+    fn render_app() -> App {
         let mut app = App::new();
         app.insert_resource(Config::default());
-        app.insert_resource(mode);
         app.init_resource::<TabsSelectionState>();
         app.add_systems(Update, position_layout_windows);
         app
@@ -2754,17 +2778,11 @@ mod tests {
     fn render_config_app(config: Config) -> App {
         let mut app = App::new();
         app.insert_resource(config);
-        app.init_resource::<TabsRuntimeMode>();
         app.init_resource::<TabsSelectionState>();
         app.init_resource::<DesiredFrameWrites>();
         app.add_systems(
             Update,
-            (
-                crate::ecs::tabs_runtime::sync_tabs_runtime_mode,
-                position_layout_windows,
-                count_desired_frame_writes,
-            )
-                .chain(),
+            (position_layout_windows, count_desired_frame_writes).chain(),
         );
         app
     }
@@ -2776,96 +2794,77 @@ mod tests {
             .0
     }
 
-    fn set_mode(app: &mut App, mode: TabsRuntimeMode) {
-        *app.world_mut().resource_mut::<TabsRuntimeMode>() = mode;
+    /// Republishes the configuration with a new column default mode.
+    ///
+    /// This is the same path a Lua hot reload takes: the configuration resource
+    /// is swapped and marked changed, and Render decides what that means.
+    fn set_default_mode(app: &mut App, mode: crate::column_tabs::ColumnDefaultMode) {
+        let replacement: Config = (
+            crate::config::MainOptions {
+                column_default_mode: Some(mode),
+                ..Default::default()
+            },
+            Vec::new(),
+        )
+            .into();
+        let mut config = app.world_mut().resource_mut::<Config>();
+        config.replace_inner_from(&replacement);
+        config.set_changed();
     }
 
     #[test]
-    fn tabs_mode_change_alone_relayouts_centering_and_restores_full_width() {
-        let mut app = render_app(TabsRuntimeMode::Off);
+    fn a_narrow_column_centers_without_rewriting_authored_intent() {
+        let mut app = render_app();
         let world = app.world_mut();
         let display = spawn_display(world, true);
         let window = spawn_window(world, NARROW_WIDTH);
         let strip = spawn_strip(world, display, window, true);
-
-        app.update();
-
-        assert_eq!(
-            desired_frame(app.world_mut(), window),
-            IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
-        );
-        let width_intent = app
-            .world()
-            .get::<LayoutStrip>(strip)
-            .expect("fixture strip")
-            .column_state(0)
-            .expect("fixture column")
-            .width;
-        let layout_position = app
-            .world()
-            .get::<LayoutPosition>(window)
-            .expect("fixture layout position")
-            .0;
-
-        set_mode(&mut app, TabsRuntimeMode::Enabled);
-        app.update();
-
-        assert_eq!(
-            desired_frame(app.world_mut(), window),
-            IRect::new(150, 0, 750, VIEWPORT_HEIGHT)
-        );
-        assert_eq!(
-            app.world()
+        let before = {
+            let strip = app
+                .world()
                 .get::<LayoutStrip>(strip)
-                .expect("fixture strip")
-                .column_state(0)
-                .expect("fixture column")
-                .width,
-            width_intent
-        );
-        assert_eq!(
-            app.world()
-                .get::<LayoutPosition>(window)
-                .expect("fixture layout position")
-                .0,
-            layout_position
-        );
+                .expect("fixture strip");
+            (
+                strip.column_state(0).expect("fixture column").width,
+                app.world()
+                    .get::<LayoutPosition>(window)
+                    .expect("fixture layout position")
+                    .0,
+            )
+        };
 
-        set_mode(&mut app, TabsRuntimeMode::Off);
         app.update();
+
         assert_eq!(
             desired_frame(app.world_mut(), window),
-            IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
+            IRect::new(150, 0, 750, VIEWPORT_HEIGHT),
+            "a 600pt window centers inside its 900pt column"
         );
-
-        set_mode(&mut app, TabsRuntimeMode::Enabled);
-        app.update();
+        let after = {
+            let strip = app
+                .world()
+                .get::<LayoutStrip>(strip)
+                .expect("fixture strip");
+            (
+                strip.column_state(0).expect("fixture column").width,
+                app.world()
+                    .get::<LayoutPosition>(window)
+                    .expect("fixture layout position")
+                    .0,
+            )
+        };
         assert_eq!(
-            desired_frame(app.world_mut(), window),
-            IRect::new(150, 0, 750, VIEWPORT_HEIGHT)
-        );
-
-        set_mode(&mut app, TabsRuntimeMode::Diagnostic);
-        app.update();
-        assert_eq!(
-            desired_frame(app.world_mut(), window),
-            IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
-        );
-
-        set_mode(&mut app, TabsRuntimeMode::Enabled);
-        app.update();
-        assert_eq!(
-            desired_frame(app.world_mut(), window),
-            IRect::new(150, 0, 750, VIEWPORT_HEIGHT)
+            after, before,
+            "centering is presentation only: it rewrites neither the width intent nor the layout position"
         );
     }
 
     #[test]
     #[cfg(feature = "lua")]
-    fn config_hot_reload_drives_tabs_mode_relayout_without_same_mode_churn() {
+    fn config_hot_reload_drives_column_default_mode_relayout_without_same_mode_churn() {
         let mut app = render_config_app(
-            Config::try_from(r#"{"options": {"tabs_runtime": "off"}}"#)
-                .expect("off config should parse"),
+            Config::try_from(r#"{"options": {"column_default_mode": "stack"}}"#)
+                .expect("stack config should parse"),
         );
         let world = app.world_mut();
         let display = spawn_display(world, true);
@@ -2875,20 +2874,20 @@ mod tests {
         app.update();
         assert_eq!(
             desired_frame(app.world_mut(), window),
-            IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
+            IRect::new(150, 0, 750, VIEWPORT_HEIGHT),
+            "a Stack column keeps the item's own height"
         );
 
-        for (tabs_runtime, expected) in [
-            ("enabled", IRect::new(150, 0, 750, VIEWPORT_HEIGHT)),
-            ("off", IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)),
-            (
-                "diagnostic",
-                IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT),
-            ),
-            ("enabled", IRect::new(150, 0, 750, VIEWPORT_HEIGHT)),
+        for (configured, expected) in [
+            // A Tabs column fills the viewport the bar leaves.
+            ("tabs", IRect::new(150, 0, 750, VIEWPORT_HEIGHT - 28)),
+            ("stack", IRect::new(150, 0, 750, VIEWPORT_HEIGHT)),
+            // Auto derives Stack from content that exactly fits the viewport.
+            ("auto", IRect::new(150, 0, 750, VIEWPORT_HEIGHT)),
+            ("tabs", IRect::new(150, 0, 750, VIEWPORT_HEIGHT - 28)),
         ] {
             let replacement = Config::try_from(
-                format!(r#"{{"options": {{"tabs_runtime": "{tabs_runtime}"}}}}"#).as_str(),
+                format!(r#"{{"options": {{"column_default_mode": "{configured}"}}}}"#).as_str(),
             )
             .expect("replacement config should parse");
             let mut config = app.world_mut().resource_mut::<Config>();
@@ -2898,31 +2897,31 @@ mod tests {
             assert_eq!(
                 desired_frame(app.world_mut(), window),
                 expected,
-                "config mode {tabs_runtime} should drive the existing relayout path"
+                "default mode {configured} should drive the existing relayout path"
             );
         }
 
-        let writes_before_same_mode = app.world().resource::<DesiredFrameWrites>().0;
-        let replacement = Config::try_from(r#"{"options": {"tabs_runtime": "enabled"}}"#)
+        let writes_before_same_default = app.world().resource::<DesiredFrameWrites>().0;
+        let replacement = Config::try_from(r#"{"options": {"column_default_mode": "tabs"}}"#)
             .expect("same-mode config should parse");
         let mut config = app.world_mut().resource_mut::<Config>();
         config.replace_inner_from(&replacement);
         config.set_changed();
         app.update();
-        assert!(
-            !app.world().resource_ref::<TabsRuntimeMode>().is_changed(),
-            "same-mode config reload must not mark the runtime mode changed"
-        );
         assert_eq!(
             app.world().resource::<DesiredFrameWrites>().0,
-            writes_before_same_mode,
-            "same-mode config reload must not trigger another frame write"
+            writes_before_same_default,
+            "a reload that changes nothing must not trigger another frame write"
         );
     }
 
     #[test]
-    fn tabs_mode_change_does_not_render_an_inactive_display() {
-        let mut app = render_app(TabsRuntimeMode::Off);
+    #[cfg(feature = "lua")]
+    fn a_config_change_does_not_render_an_inactive_display() {
+        let mut app = render_config_app(
+            Config::try_from(r#"{"options": {"column_default_mode": "stack"}}"#)
+                .expect("stack config should parse"),
+        );
         let world = app.world_mut();
         let active_display = spawn_display(world, true);
         let inactive_display = spawn_display(world, false);
@@ -2934,19 +2933,25 @@ mod tests {
         app.update();
         assert_eq!(
             desired_frame(app.world_mut(), inactive_window),
-            IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
+            IRect::new(150, 0, 750, VIEWPORT_HEIGHT)
         );
+        // The seeding update is a render of its own; clear its effect so the
+        // assertion below is about the configuration change only.
+        app.world_mut()
+            .entity_mut(inactive_window)
+            .remove::<WindowFrameMotion>();
 
-        set_mode(&mut app, TabsRuntimeMode::Enabled);
+        set_default_mode(&mut app, crate::column_tabs::ColumnDefaultMode::Tabs);
         app.update();
 
         assert_eq!(
             desired_frame(app.world_mut(), active_window),
-            IRect::new(150, 0, 750, VIEWPORT_HEIGHT)
+            IRect::new(150, 0, 750, VIEWPORT_HEIGHT - 28)
         );
         assert_eq!(
             desired_frame(app.world_mut(), inactive_window),
-            IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT)
+            IRect::new(150, 0, 750, VIEWPORT_HEIGHT),
+            "the inactive display keeps the frames its own default mode gave it"
         );
         assert!(
             app.world()
@@ -3026,8 +3031,8 @@ mod tests {
         clippy::too_many_lines,
         reason = "one end-to-end schedule test proves both transition directions and state retention"
     )]
-    fn tabs_and_stack_relayout_on_mode_and_constraint_changes_without_losing_intent() {
-        let mut app = render_app(TabsRuntimeMode::Off);
+    fn stack_and_tabs_relayout_on_default_mode_and_constraint_changes_without_losing_intent() {
+        let mut app = render_app();
         let world = app.world_mut();
         let display = spawn_display(world, true);
         let windows = [
@@ -3065,6 +3070,9 @@ mod tests {
             .map(|item| (item.id, item.weight, item.members.clone()))
             .collect::<Vec<_>>();
 
+        // Content that overflows the viewport stays Stack under a forced Stack
+        // default, which is exactly the vertical-scroll case.
+        set_default_mode(&mut app, crate::column_tabs::ColumnDefaultMode::Stack);
         app.update();
 
         assert_eq!(
@@ -3080,7 +3088,7 @@ mod tests {
             IRect::new(0, 700, COLUMN_WIDTH, 950)
         );
 
-        set_mode(&mut app, TabsRuntimeMode::Enabled);
+        set_default_mode(&mut app, crate::column_tabs::ColumnDefaultMode::Tabs);
         app.update();
 
         for window in windows {
@@ -3090,6 +3098,9 @@ mod tests {
             );
         }
 
+        // Auto decides the constraint phase: content that exactly equals the
+        // viewport stays Stack, so these frames describe the same vertical stack.
+        set_default_mode(&mut app, crate::column_tabs::ColumnDefaultMode::Auto);
         {
             let mut strip = app.world_mut().get_mut::<LayoutStrip>(strip).unwrap();
             for (id, min) in item_ids.iter().copied().zip([260, 260, 260]) {
@@ -4085,7 +4096,6 @@ pub(crate) fn position_layout_windows(
     active_displays: Query<Entity, With<ActiveDisplayMarker>>,
     mut params: ParamSet<(Windows, ProjectedWindows)>,
     config: Res<Config>,
-    tabs_mode: Res<TabsRuntimeMode>,
     tabs_selection: Res<TabsSelectionState>,
     mut version: Local<u64>,
     mut commands: Commands,
@@ -4109,7 +4119,7 @@ pub(crate) fn position_layout_windows(
     // The bar planner runs after this system, so a bar can never be drawn against
     // a viewport its windows were not projected against.
     let config_changed = config.is_changed();
-    let tabs_projection_changed = tabs_mode.is_changed() || tabs_selection.is_changed();
+    let tabs_projection_changed = tabs_selection.is_changed();
     let tabs_target_display = if tabs_projection_changed {
         active_displays.single().ok()
     } else {
@@ -4175,7 +4185,7 @@ pub(crate) fn position_layout_windows(
             continue;
         }
 
-        let center_narrow_items = *tabs_mode == TabsRuntimeMode::Enabled;
+        let center_narrow_items = true;
         let mut windows = params.p1();
         let snapshot = render_snapshot(&mut windows, &members, center_narrow_items);
         let withheld = strip.projection_withheld_members(

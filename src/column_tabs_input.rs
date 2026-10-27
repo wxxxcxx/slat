@@ -3,7 +3,7 @@
 //! This module converts raw vertical input into at most one discrete Tabs step,
 //! plans a column-local selection over eligible participants, and packages that
 //! selection as an opaque, presentation-only [`TabsTargetRequest`]. It has no
-//! ECS, native, render, or runtime effect dependency: callers own every
+//! ECS, native, render, or platform effect dependency: callers own every
 //! normalizer instance and apply the resulting request to the pure presentation
 //! state machine.
 //!
@@ -14,7 +14,7 @@
 
 #![allow(
     dead_code,
-    reason = "the pure Tabs input slice is tested before runtime integration"
+    reason = "the pure Tabs input slice is tested before ECS integration"
 )]
 
 use std::collections::HashSet;

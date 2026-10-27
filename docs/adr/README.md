@@ -50,3 +50,4 @@ wayfinding map.
 | [0041](0041-placement-is-one-fact-and-one-writer.md) | Placement is one fact, and one writer states it | Accepted; the two-stage application narrowed by 0042 |
 | [0042](0042-one-landing-for-a-layout-decision.md) | One landing applies a layout decision at both stages | Accepted |
 | [0043](0043-membership-has-one-command-surface.md) | Structural membership has one command surface | Accepted |
+| [0044](0044-column-mode-is-one-decision-with-one-override.md) | Column mode is one decision with one override, not a runtime mode | Accepted |

@@ -51,37 +51,47 @@ General behavior settings for the window manager.
 | `experimental_space_control` | Boolean | `false` | Enables capability-probed private Space control. The current backend may focus a Space on the active display or move windows to a user Space; create/delete remain unavailable. This never injects into Dock and does not require disabling SIP. |
 | `automatic_reconcile` | Boolean | `true` | Enables full application inventory sweeps on the one-second heartbeat and mouse-up. Disabling skips only these sweeps: frame/focus heartbeats, Space/display changes, wake, Mission Control exit, scoped notifications and explicit `reconcile-windows` requests still reconcile. |
 | `space_switch_animation` | Boolean | `true` | Uses the native Mission Control animation when focusing a Space. Requires macOS's “Move left/right a space” shortcuts to be enabled. When disabled, Spool uses the instant high-velocity gesture path. |
-| `tabs_runtime` | String | `"enabled"` | Column Tabs runtime integration mode: `"off"` for the complete legacy behavior, `"diagnostic"` for read-only diagnostics that never move windows, or `"enabled"` to use Column Tabs layout, floating, selection, and focus behavior. The deprecated spelling `deck_runtime` still loads; setting both to different values rejects the whole configuration. |
+| `column_default_mode` | String | `"auto"` | The mode a column starts in: `"auto"` derives it from the column's content (Stack while the content fits the viewport, Tabs once it overflows), `"stack"` pins every new column to Stack, and `"tabs"` pins every new column to Tabs. A column pinned with `spool space layout column-mode` keeps its own mode and ignores this default. |
 
-### Column Tabs runtime mode
+### Column mode and the column default
 
-`tabs_runtime` is strict: unknown values reject the whole configuration, just
-like any other invalid setting, and the last working configuration remains
-active after a failed reload. The default is `"enabled"`; set it to `"off"`
-explicitly to keep the legacy Stack column-scrolling behavior.
+A column presents in exactly one of two real modes:
+
+- **Stack** lays the column's items out one below the other at their authored
+  heights, and scrolls the column when the content is taller than the viewport.
+- **Tabs** gives every item the visible viewport and remembers which one is in
+  front.
+
+`column_default_mode` decides which mode a column starts in. It has three values
+and is strict like every other option: an unknown value rejects the whole
+configuration, and the last working configuration stays active after a failed
+reload.
 
 ```lua
 spool.setup {
     options = {
-        tabs_runtime = "diagnostic",
+        column_default_mode = "auto",
     },
 }
 ```
 
-- `"off"` keeps the complete pre-Column-Tabs behavior and does not run Column
-  Tabs diagnostics.
-- `"diagnostic"` publishes read-only Column Tabs diagnostics and does not move
-  windows.
-- `"enabled"` enables Column Tabs layout, floating, selection, bar, and focus
-  behavior.
+- `"auto"` (the default) follows the content. A column whose content height is at
+  most the viewport height stays Stack; only strict overflow selects Tabs.
+- `"stack"` starts every column in Stack, even when its content overflows. The
+  column then scrolls vertically instead of becoming a Tabs column.
+- `"tabs"` starts every column in Tabs, even when its content would fit as Stack.
 
-`deck_runtime` is the deprecated spelling of the same option. Writing only
-`deck_runtime` still works; writing both with different values is a
-configuration error, so nothing is silently overridden.
+`auto` is not a stored mode: it is the instruction to derive one. A column that
+was pinned with `spool space layout column-mode stack|tabs` states its own mode,
+and that pin wins over the configured default and over the content. The pin
+travels with its column through a reorder, a move, and a Space handover; a column
+that is merged into another keeps the receiving column's pin, and a column that
+is split off starts again at the default. `spool space layout column-mode clear`
+removes the pin, after which the column follows the configured default again.
 
-Changing this option through a successful configuration reload updates the
-runtime mode and uses the existing Column Tabs mode-change layout path, including
-restoring ordinary full-width layout when leaving `"enabled"`.
+The removed `tabs_runtime` and `deck_runtime` options are rejected by name at
+load time, with an error that names `column_default_mode`. They are not aliases:
+Column Tabs is the product path and has no off or diagnostic spelling.
 
 Turning off `experimental_space_control` cancels pending follow-up Space/window
 focus, including follows waiting for membership confirmation. It does not undo

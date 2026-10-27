@@ -1,0 +1,569 @@
+//! Column mode: one decision, one override per column, one command.
+//!
+//! The model these tests pin:
+//!
+//! * `ColumnMode` has exactly two real modes, Stack and Tabs. `Auto` is not a
+//!   mode: it is the configured default telling a column to derive its mode from
+//!   its own content.
+//! * A column's `mode_override` wins over the default outright, so a forced Stack
+//!   column keeps Stack however tall its content is and a forced Tabs column keeps
+//!   Tabs however small its content is.
+//! * The override is column state, so it travels with the column, and only a
+//!   rebuilt column starts again without one.
+//! * `column-mode` is the only writer, and it addresses the focused column of the
+//!   active Space.
+
+use bevy::prelude::*;
+
+use super::*;
+use crate::column_tabs::{ColumnDefaultMode, ColumnMode, resolve_column_mode};
+use crate::commands::Action;
+use crate::config::{Config, MainOptions};
+use crate::ecs::layout::LayoutStrip;
+use crate::ecs::{DesiredWindowFrame, Floating, FocusedMarker};
+use crate::events::Event;
+use spool_shared_types::commands::{ColumnModeCommand, Placement, SpaceLayoutOperation};
+
+fn config_with(mode: ColumnDefaultMode) -> Config {
+    (
+        MainOptions {
+            column_default_mode: Some(mode),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into()
+}
+
+fn harness_with(mode: ColumnDefaultMode) -> TestHarness {
+    TestHarness::new()
+        .with_windows(2)
+        .with_config(config_with(mode))
+}
+
+fn dispatch_mode(harness: &mut TestHarness, command: ColumnModeCommand) {
+    harness
+        .world()
+        .write_message(Event::action_requested(Action::SpaceLayout {
+            space_id: None,
+            operation: SpaceLayoutOperation::ColumnMode { command },
+        }));
+    harness.world().run_schedule(PreUpdate);
+}
+
+fn strip_of(harness: &mut TestHarness, window: Entity) -> Entity {
+    let world = harness.world();
+    world
+        .query::<(Entity, &LayoutStrip)>()
+        .iter(world)
+        .find(|(_, strip)| strip.contains(window))
+        .map(|(entity, _)| entity)
+        .expect("the window belongs to a layout strip")
+}
+
+fn column_index(harness: &mut TestHarness, strip: Entity, window: Entity) -> usize {
+    harness
+        .world()
+        .get::<LayoutStrip>(strip)
+        .expect("strip")
+        .index_of(window)
+        .expect("the window belongs to a column")
+}
+
+fn override_of(harness: &mut TestHarness, strip: Entity, index: usize) -> Option<ColumnMode> {
+    harness
+        .world()
+        .get::<LayoutStrip>(strip)
+        .expect("strip")
+        .mode_override(index)
+}
+
+fn rendered(app: &App, window: Entity) -> IRect {
+    app.world()
+        .get::<DesiredWindowFrame>(window)
+        .expect("the window has a rendered frame")
+        .0
+}
+
+/// Stacks every window onto the first one's column, so one column holds them all.
+fn stack_all(harness: &mut TestHarness, windows: &[Entity]) {
+    let strip = strip_of(harness, windows[0]);
+    let mut strip = harness.world().get_mut::<LayoutStrip>(strip).unwrap();
+    for window in &windows[1..] {
+        strip.stack(*window).expect("stack the window");
+    }
+}
+
+fn focus(harness: &mut TestHarness, window: Entity) {
+    let id = harness
+        .world()
+        .get::<crate::manager::Window>(window)
+        .expect("window")
+        .id();
+    harness.mock_state.focus_window(id);
+    harness.pump_frames(3);
+    if harness.world().get::<FocusedMarker>(window).is_none() {
+        harness.world().entity_mut(window).insert(FocusedMarker);
+    }
+}
+
+fn pin(harness: &mut TestHarness, strip: Entity, index: usize, mode: Option<ColumnMode>) {
+    let id = harness
+        .world()
+        .get::<LayoutStrip>(strip)
+        .expect("strip")
+        .column_state(index)
+        .expect("column")
+        .id;
+    assert!(
+        harness
+            .world()
+            .get_mut::<LayoutStrip>(strip)
+            .expect("strip")
+            .set_mode_override(id, mode)
+            .expect("column identity"),
+        "the fixture pin must change the state"
+    );
+}
+
+/// The single mode resolution rule, exercised without an ECS.
+#[test]
+fn auto_derives_the_two_real_modes_from_content_and_never_stores_itself() {
+    let viewport = 780;
+    assert_eq!(
+        resolve_column_mode(None, ColumnDefaultMode::Auto, viewport, viewport),
+        ColumnMode::Stack,
+        "content that exactly fits stays Stack"
+    );
+    assert_eq!(
+        resolve_column_mode(None, ColumnDefaultMode::Auto, viewport + 1, viewport),
+        ColumnMode::Tabs,
+        "only strict overflow selects Tabs"
+    );
+    assert_eq!(
+        resolve_column_mode(None, ColumnDefaultMode::Stack, viewport * 4, viewport),
+        ColumnMode::Stack
+    );
+    assert_eq!(
+        resolve_column_mode(None, ColumnDefaultMode::Tabs, 1, viewport),
+        ColumnMode::Tabs
+    );
+}
+
+#[test]
+fn an_override_wins_over_both_the_content_and_the_default() {
+    let viewport = 780;
+    for default in [
+        ColumnDefaultMode::Auto,
+        ColumnDefaultMode::Stack,
+        ColumnDefaultMode::Tabs,
+    ] {
+        assert_eq!(
+            resolve_column_mode(Some(ColumnMode::Stack), default, viewport * 4, viewport),
+            ColumnMode::Stack,
+            "a forced Stack column stays Stack however tall its content is under {default:?}"
+        );
+        assert_eq!(
+            resolve_column_mode(Some(ColumnMode::Tabs), default, 1, viewport),
+            ColumnMode::Tabs,
+            "a forced Tabs column stays Tabs however small its content is under {default:?}"
+        );
+    }
+}
+
+/// Forced Stack keeps overflowing content in Stack and leaves it scrollable
+/// rather than converting the column into Tabs.
+#[test]
+fn a_forced_stack_column_keeps_overflowing_content_stacked_and_scrollable() {
+    // 400pt floors: each item fits the 748pt viewport, and two of them overflow it.
+    let floor = crate::manager::WindowSizeRange {
+        min: crate::manager::Size::new(300, 400),
+        max: crate::manager::Size::new(i32::MAX, i32::MAX),
+    };
+    let mut harness = TestHarness::new()
+        .with_windows(2)
+        .with_config(config_with(ColumnDefaultMode::Stack))
+        .with_window(0, |window| {
+            window.native_size_range =
+                Some(crate::manager::WindowSizeRangeObservation::Bounded(floor));
+        })
+        .with_window(1, |window| {
+            window.native_size_range =
+                Some(crate::manager::WindowSizeRangeObservation::Bounded(floor));
+        });
+    harness.pump_frames(15);
+    let windows = [
+        find_window_entity(0, harness.world()),
+        find_window_entity(1, harness.world()),
+    ];
+    stack_all(&mut harness, &windows);
+    harness.pump_frames(20);
+
+    let strip = strip_of(&mut harness, windows[0]);
+    let (content_height, viewport) = {
+        let strip = harness.world().get::<LayoutStrip>(strip).expect("strip");
+        let viewport = strip.height_viewport().expect("viewport");
+        let projection = strip
+            .effective_stack_heights(0, Some(viewport))
+            .expect("stack projection");
+        (projection.content_height, viewport)
+    };
+    assert!(
+        content_height > viewport,
+        "fixture: {content_height} must overflow the {viewport}pt viewport"
+    );
+    assert_eq!(
+        override_of(&mut harness, strip, 0),
+        None,
+        "the Stack default states no override"
+    );
+    let max_scroll = content_height - viewport;
+    let mut strip_row = harness
+        .world()
+        .get_mut::<LayoutStrip>(strip)
+        .expect("strip");
+    assert!(
+        strip_row
+            .set_scroll_offset_y(0, max_scroll)
+            .expect("store the offset"),
+        "an overflowing Stack column stores a scroll offset"
+    );
+    assert_eq!(
+        strip_row.scroll_offset_y(0),
+        Some(max_scroll),
+        "an overflowing Stack column allows vertical scrolling"
+    );
+    assert_eq!(
+        strip_row
+            .clamped_scroll_offset(0, Some(viewport), &|_| true)
+            .expect("clamp"),
+        None,
+        "the offset it allows is already inside the column's scroll range"
+    );
+    let upper = rendered(&harness.app, windows[0]);
+    let lower = rendered(&harness.app, windows[1]);
+    assert_eq!(
+        upper.max.y, lower.min.y,
+        "Stack items are laid out one below the other"
+    );
+}
+
+/// Forced Tabs keeps a column in Tabs even when its content would fit as Stack.
+#[test]
+fn a_forced_tabs_column_stays_tabs_even_when_its_content_fits() {
+    let mut harness = harness_with(ColumnDefaultMode::Auto);
+    harness.pump_frames(15);
+    let window = find_window_entity(0, harness.world());
+    let strip = strip_of(&mut harness, window);
+    let index = column_index(&mut harness, strip, window);
+    focus(&mut harness, window);
+    dispatch_mode(&mut harness, ColumnModeCommand::Tabs);
+    harness.pump_frames(10);
+
+    assert_eq!(
+        override_of(&mut harness, strip, index),
+        Some(ColumnMode::Tabs),
+        "the command pins the focused column"
+    );
+    let (content_height, viewport) = {
+        let strip = harness.world().get::<LayoutStrip>(strip).expect("strip");
+        let viewport = strip.height_viewport().expect("viewport");
+        let projection = strip
+            .effective_stack_heights(0, Some(viewport))
+            .expect("stack projection");
+        (projection.content_height, viewport)
+    };
+    assert!(
+        content_height <= viewport,
+        "fixture: {content_height} fits in the {viewport}pt viewport"
+    );
+    assert_eq!(
+        rendered(&harness.app, window).height(),
+        viewport - Config::default().column_tabs().bar_height_points(),
+        "a forced Tabs column fills the viewport the bar leaves"
+    );
+}
+
+/// A configuration reload changes the default, and therefore every column that
+/// states no override, but never overrides a pin.
+#[test]
+fn a_reload_moves_unpinned_columns_and_leaves_a_pinned_one_alone() {
+    let mut harness = harness_with(ColumnDefaultMode::Stack);
+    harness.pump_frames(15);
+    let pinned = find_window_entity(0, harness.world());
+    let free = find_window_entity(1, harness.world());
+    let strip = strip_of(&mut harness, pinned);
+    assert_ne!(
+        column_index(&mut harness, strip, pinned),
+        column_index(&mut harness, strip, free),
+        "fixture: the two windows start in different columns"
+    );
+    let pinned_index = column_index(&mut harness, strip, pinned);
+    focus(&mut harness, pinned);
+    dispatch_mode(&mut harness, ColumnModeCommand::Tabs);
+    harness.pump_frames(10);
+    assert_eq!(
+        override_of(&mut harness, strip, pinned_index),
+        Some(ColumnMode::Tabs),
+        "fixture: the command pins the column"
+    );
+    let pinned_frame = rendered(&harness.app, pinned);
+
+    let mut config = harness.world().resource_mut::<Config>();
+    config.replace_inner_from(&config_with(ColumnDefaultMode::Tabs));
+    config.set_changed();
+    harness.pump_frames(10);
+
+    assert_eq!(
+        override_of(&mut harness, strip, pinned_index),
+        Some(ColumnMode::Tabs),
+        "a reload must not rewrite an explicit pin"
+    );
+    assert_eq!(
+        rendered(&harness.app, pinned),
+        pinned_frame,
+        "a reload that agrees with the pin changes nothing"
+    );
+
+    dispatch_mode(&mut harness, ColumnModeCommand::Stack);
+    harness.pump_frames(10);
+    let stacked = rendered(&harness.app, pinned);
+    dispatch_mode(&mut harness, ColumnModeCommand::Clear);
+    harness.pump_frames(10);
+    assert_eq!(
+        override_of(&mut harness, strip, pinned_index),
+        None,
+        "clear removes the pin"
+    );
+    assert_ne!(
+        rendered(&harness.app, pinned),
+        stacked,
+        "clearing the pin returns the column to the Tabs default the reload set"
+    );
+}
+
+/// The override is column state: a reorder moves the whole column, and a Space
+/// handover appends whole columns.
+#[test]
+fn a_column_keeps_its_override_through_a_reorder_and_a_handover() {
+    let mut strip = LayoutStrip::new(7);
+    let mut world = World::new();
+    let windows = (0..3).map(|_| world.spawn_empty().id()).collect::<Vec<_>>();
+    for window in &windows {
+        strip.append(*window);
+    }
+    let moved = strip.column_state(0).expect("first column").id;
+    strip
+        .set_mode_override(moved, Some(ColumnMode::Tabs))
+        .expect("pin the first column");
+
+    assert!(strip.move_column_relative(windows[0], windows[2], Placement::After));
+    let moved_index = strip.index_of(windows[0]).expect("moved column");
+    assert_eq!(
+        strip.mode_override(moved_index),
+        Some(ColumnMode::Tabs),
+        "a reorder moves the column, so its pin moves with it"
+    );
+
+    let mut destination = LayoutStrip::new(9);
+    destination.append_strip(&mut strip);
+    let handed_over = destination
+        .index_of(windows[0])
+        .expect("handed-over column");
+    assert_eq!(
+        destination.mode_override(handed_over),
+        Some(ColumnMode::Tabs),
+        "a Space handover appends whole columns, so the pin travels"
+    );
+}
+
+/// Merging into a column keeps that column's state; splitting off a new column
+/// starts it again at the default.
+#[test]
+fn a_merge_keeps_the_target_pin_and_a_split_takes_the_default() {
+    let mut strip = LayoutStrip::new(7);
+    let mut world = World::new();
+    let target = world.spawn_empty().id();
+    let joining = world.spawn_empty().id();
+    strip.append(target);
+    strip.append(joining);
+    let target_id = strip.column_state(0).expect("target column").id;
+    strip
+        .set_mode_override(target_id, Some(ColumnMode::Tabs))
+        .expect("pin the target column");
+
+    strip.stack(joining).expect("stack into the target column");
+    assert_eq!(strip.len(), 1, "fixture: the merge leaves one column");
+    assert_eq!(
+        strip.mode_override(0),
+        Some(ColumnMode::Tabs),
+        "a merge keeps the target column's pin"
+    );
+
+    let split_off = strip.column_state(0).expect("target column").split();
+    assert_eq!(
+        split_off.mode_override, None,
+        "the column a split creates starts again at the configured default"
+    );
+}
+
+/// Every command spelling, and the column it resolves to from either kind of
+/// member.
+#[test]
+fn the_command_pins_clears_and_cycles_the_focused_column() {
+    for member in [0, 1] {
+        let mut harness = harness_with(ColumnDefaultMode::Auto);
+        harness.pump_frames(15);
+        let windows = [
+            find_window_entity(0, harness.world()),
+            find_window_entity(1, harness.world()),
+        ];
+        stack_all(&mut harness, &windows);
+        harness.pump_frames(10);
+        let strip = strip_of(&mut harness, windows[0]);
+        let index = column_index(&mut harness, strip, windows[0]);
+        focus(&mut harness, windows[member]);
+        assert_eq!(
+            column_index(&mut harness, strip, windows[member]),
+            index,
+            "fixture: both members share one column"
+        );
+
+        dispatch_mode(&mut harness, ColumnModeCommand::Stack);
+        assert_eq!(
+            override_of(&mut harness, strip, index),
+            Some(ColumnMode::Stack),
+            "`stack` pins the column the focus is in, member {member}"
+        );
+        dispatch_mode(&mut harness, ColumnModeCommand::Tabs);
+        assert_eq!(
+            override_of(&mut harness, strip, index),
+            Some(ColumnMode::Tabs),
+            "`tabs` pins the same column"
+        );
+        dispatch_mode(&mut harness, ColumnModeCommand::Clear);
+        assert_eq!(
+            override_of(&mut harness, strip, index),
+            None,
+            "`clear` removes the pin"
+        );
+    }
+}
+
+/// `cycle` pins the opposite of what the column presents *now*, from either
+/// starting mode.
+#[test]
+fn cycle_pins_the_opposite_of_the_current_effective_mode() {
+    for (start, expected) in [
+        (ColumnMode::Stack, ColumnMode::Tabs),
+        (ColumnMode::Tabs, ColumnMode::Stack),
+    ] {
+        let mut harness = harness_with(ColumnDefaultMode::Auto);
+        harness.pump_frames(15);
+        let window = find_window_entity(0, harness.world());
+        let strip = strip_of(&mut harness, window);
+        let index = column_index(&mut harness, strip, window);
+        pin(&mut harness, strip, index, Some(start));
+        focus(&mut harness, window);
+
+        dispatch_mode(&mut harness, ColumnModeCommand::Cycle);
+        assert_eq!(
+            override_of(&mut harness, strip, index),
+            Some(expected),
+            "cycle from {start:?} must pin {expected:?}"
+        );
+        dispatch_mode(&mut harness, ColumnModeCommand::Cycle);
+        assert_eq!(
+            override_of(&mut harness, strip, index),
+            Some(start),
+            "cycle back from {expected:?} must pin {start:?}"
+        );
+    }
+
+    // Under the default rule, cycle starts from the mode the content derives.
+    let mut harness = harness_with(ColumnDefaultMode::Auto);
+    harness.pump_frames(15);
+    let window = find_window_entity(0, harness.world());
+    let strip = strip_of(&mut harness, window);
+    let index = column_index(&mut harness, strip, window);
+    focus(&mut harness, window);
+    dispatch_mode(&mut harness, ColumnModeCommand::Cycle);
+    assert_eq!(
+        override_of(&mut harness, strip, index),
+        Some(ColumnMode::Tabs),
+        "a column whose content fits presents Stack, so cycle pins Tabs"
+    );
+}
+
+/// The command needs a focused column: no focus, or a floating focus, is refused
+/// with its own code and changes nothing.
+#[test]
+fn the_command_refuses_without_a_tiled_focused_column() {
+    let mut harness = harness_with(ColumnDefaultMode::Auto);
+    harness.pump_frames(15);
+    let window = find_window_entity(0, harness.world());
+    let strip = strip_of(&mut harness, window);
+    let index = column_index(&mut harness, strip, window);
+    for holder in harness
+        .world()
+        .query_filtered::<Entity, With<FocusedMarker>>()
+        .iter(harness.world())
+        .collect::<Vec<_>>()
+    {
+        harness.world().entity_mut(holder).remove::<FocusedMarker>();
+    }
+    *harness
+        .world()
+        .resource_mut::<crate::ecs::focus::FocusCoordinator>() =
+        crate::ecs::focus::FocusCoordinator::default();
+
+    dispatch_mode(&mut harness, ColumnModeCommand::Tabs);
+    assert_eq!(
+        override_of(&mut harness, strip, index),
+        None,
+        "without a focused window there is no column to pin"
+    );
+
+    harness.world().entity_mut(window).insert(FocusedMarker);
+    harness.world().entity_mut(window).insert(Floating);
+    harness.pump_frames(3);
+    dispatch_mode(&mut harness, ColumnModeCommand::Tabs);
+    assert_eq!(
+        override_of(&mut harness, strip, index),
+        None,
+        "a floating focus names no column"
+    );
+}
+
+/// Production code carries no runtime-mode vocabulary any more.
+#[test]
+fn the_removed_runtime_mode_names_are_gone_from_production() {
+    for (name, source) in [
+        ("config.rs", include_str!("../config.rs")),
+        ("ecs.rs", include_str!("../ecs.rs")),
+        ("layout.rs", include_str!("../ecs/layout.rs")),
+        ("render.rs", include_str!("../ecs/render.rs")),
+        ("tabs_bar.rs", include_str!("../ecs/tabs_bar/mod.rs")),
+        (
+            "column_tabs_presentation.rs",
+            include_str!("../ecs/column_tabs_presentation.rs"),
+        ),
+    ] {
+        let production = source.split("#[cfg(test)]").next().unwrap_or(source);
+        for removed in [
+            "TabsRuntimeMode",
+            "TabsRuntimeDiagnostics",
+            "sync_tabs_runtime_mode",
+        ] {
+            assert!(
+                !production.contains(removed),
+                "{name} still names the removed `{removed}`"
+            );
+        }
+    }
+    let config = include_str!("../config.rs");
+    assert!(
+        config.contains("column_default_mode"),
+        "the documented key must be the one production reads"
+    );
+}

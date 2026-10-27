@@ -64,6 +64,12 @@ spool.on("window_focused", function(event, ws)
 end)
 
 spool.bind("alt+j", spool.action.window.focus_east)
+
+-- Column mode: pin the focused column of the active Space, or clear the pin.
+spool.bind("alt+1", "space layout column-mode stack")
+spool.bind("alt+2", "space layout column-mode tabs")
+spool.bind("alt+3", "space layout column-mode cycle")
+spool.bind("alt+0", "space layout column-mode clear")
 ```
 
 ---

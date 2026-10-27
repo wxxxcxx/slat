@@ -17,13 +17,13 @@ use tracing::{Level, debug, instrument, trace, warn};
 
 use super::FocusedMarker;
 use crate::config::Config;
-use crate::ecs::layout::LayoutStrip;
-use crate::ecs::params::{ActiveDisplay, GlobalState, LayoutParticipants, WindowCtx, Windows};
-use crate::ecs::scroll;
-use crate::ecs::tabs_runtime::{
+use crate::ecs::column_tabs_presentation::{
     TabsAuthFacts, TabsFocusRequest, TabsOwned, TabsPresentationState, TabsRaisePermit,
     TabsRaiseState, TabsSelectionState,
 };
+use crate::ecs::layout::LayoutStrip;
+use crate::ecs::params::{ActiveDisplay, GlobalState, LayoutParticipants, WindowCtx, Windows};
+use crate::ecs::scroll;
 use crate::ecs::workspace::PendingSpaceDestruction;
 use crate::ecs::{
     ActiveWorkspaceMarker, DockPosition, RaiseWindow, Scrolling, SendMessageTrigger,
@@ -758,14 +758,15 @@ impl Plugin for FocusEventsPlugin {
         app.init_resource::<stacking::TiledStackingState>();
         app.init_resource::<TabsRaiseState>();
         app.init_resource::<TabsSelectionState>();
-        app.init_resource::<crate::ecs::tabs_runtime::TabsPresentationState>();
+        app.init_resource::<crate::ecs::column_tabs_presentation::TabsPresentationState>();
         app.add_systems(
             PostUpdate,
             (
                 reconcile_activation,
                 activation::verify_activation,
                 project_confirmed_focus,
-                crate::ecs::tabs_runtime::maintain_tabs_raise_permit.after(project_confirmed_focus),
+                crate::ecs::column_tabs_presentation::maintain_tabs_raise_permit
+                    .after(project_confirmed_focus),
                 enforce_focus_singleton,
                 autocenter_window_on_focus.after(super::systems::animate_resize_entities),
                 mouse_follows_focus.after(super::systems::animate_resize_entities),

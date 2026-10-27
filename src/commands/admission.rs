@@ -269,8 +269,8 @@ fn execute_action(world: &mut World, action: Action) -> crate::errors::Result<()
             item_id,
             generation,
         } => invoked(world.run_system_cached_with(
-            crate::ecs::tabs_runtime::command_tabs_select,
-            crate::ecs::tabs_runtime::TabsSelectTarget {
+            crate::ecs::column_tabs_presentation::command_tabs_select,
+            crate::ecs::column_tabs_presentation::TabsSelectTarget {
                 space_id,
                 column_id,
                 item_id,
@@ -278,7 +278,7 @@ fn execute_action(world: &mut World, action: Action) -> crate::errors::Result<()
             },
         )),
         Action::TabsStep { direction, target } => invoked(world.run_system_cached_with(
-            crate::ecs::tabs_runtime::command_tabs_step,
+            crate::ecs::column_tabs_presentation::command_tabs_step,
             (direction, target),
         )),
         Action::TabsScroll {
@@ -286,7 +286,7 @@ fn execute_action(world: &mut World, action: Action) -> crate::errors::Result<()
             target,
             threshold,
         } => invoked(world.run_system_cached_with(
-            crate::ecs::tabs_runtime::command_tabs_scroll,
+            crate::ecs::column_tabs_presentation::command_tabs_scroll,
             (delta, target, threshold),
         )),
         Action::Mouse(super::MouseMove::ToNextDisplay) => invoked(world.run_system_cached_with(
@@ -358,6 +358,12 @@ fn execute_action(world: &mut World, action: Action) -> crate::errors::Result<()
             space_id,
             operation: SpaceLayoutOperation::ToggleTiledVisibility,
         } => invoked(world.run_system_cached_with(crate::ecs::tiled_visibility::toggle, space_id))?,
+        Action::SpaceLayout {
+            space_id,
+            operation: SpaceLayoutOperation::ColumnMode { command },
+        } => {
+            invoked(world.run_system_cached_with(super::column_mode::execute, (space_id, command)))?
+        }
         action @ Action::ReorderColumn { .. } => {
             invoked(world.run_system_cached_with(super::command_reorder_column, action))
         }
@@ -532,6 +538,11 @@ pub(crate) enum Rejection {
     SpaceNotVisible,
     FullscreenSpace,
     LayoutNotFound,
+    /// The focused window is floating, so it names no column to act on.
+    FloatingFocusHasNoColumn,
+    /// A column-mode command names a column through the active Space's focus, so
+    /// it refuses a Space that is not the one macOS is showing.
+    ColumnModeRequiresActiveSpace,
     AmbiguousLayout,
     LayoutTransitionPending,
     ColumnOutOfRange,
@@ -559,6 +570,8 @@ impl Rejection {
             Self::SpaceNotVisible => "space_not_visible",
             Self::FullscreenSpace => "fullscreen_space",
             Self::LayoutNotFound => "layout_not_found",
+            Self::FloatingFocusHasNoColumn => "floating_focus_has_no_column",
+            Self::ColumnModeRequiresActiveSpace => "column_mode_requires_active_space",
             Self::AmbiguousLayout => "ambiguous_layout",
             Self::LayoutTransitionPending => "layout_transition_pending",
             Self::ColumnOutOfRange => "column_out_of_range",

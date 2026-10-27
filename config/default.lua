@@ -8,10 +8,11 @@ spool.setup {
     -- New stacks start balanced. A manual height edit switches that column to
     -- custom; Space Layout Equalize returns it to balanced.
     -- stack_balance_on_enter = true,
-    -- Complete Column Tabs runtime is the default product path ("enabled").
-    -- Set "off" to keep legacy column scrolling, or "diagnostic" for read-only
-    -- diagnostics. "deck_runtime" still loads as a deprecated spelling.
-    -- tabs_runtime = "enabled",
+    -- The mode a column starts in: "auto" derives it from the column's content
+    -- (Stack while it fits the viewport, Tabs once it overflows), "stack" pins
+    -- every new column to Stack, and "tabs" pins every new column to Tabs.
+    -- `spool space layout column-mode` pins one column instead.
+    -- column_default_mode = "auto",
     -- Raw scroll delta that advances one Column Tabs item. Default: 1.0.
     -- tabs_scroll_threshold = 1.0,
   },

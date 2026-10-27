@@ -3331,16 +3331,12 @@ fn column_tabs_item_move_returns_to_its_tabs_viewport() {
         strip.stack(members[1]).unwrap();
         strip.stack(members[2]).unwrap();
     }
-    *harness
-        .world()
-        .resource_mut::<crate::ecs::tabs_runtime::TabsRuntimeMode>() =
-        crate::ecs::tabs_runtime::TabsRuntimeMode::Enabled;
     harness.mock_state.focus_window(0);
     harness.pump_frames(20);
     assert!(
         harness
             .world()
-            .get::<crate::ecs::tabs_runtime::TabsOwned>(members[0])
+            .get::<crate::ecs::column_tabs_presentation::TabsOwned>(members[0])
             .is_some(),
         "fixture: the column must be presenting Column Tabs"
     );

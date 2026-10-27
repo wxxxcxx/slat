@@ -35,16 +35,12 @@ fn tabs_stacking_fixture() -> (TestHarness, Vec<Entity>) {
         strip.stack(entities[2]).unwrap();
         entity
     };
-    *harness
-        .world()
-        .resource_mut::<crate::ecs::tabs_runtime::TabsRuntimeMode>() =
-        crate::ecs::tabs_runtime::TabsRuntimeMode::Enabled;
     harness.mock_state.focus_window(0);
     harness.pump_frames(20);
     assert!(
         harness
             .world()
-            .get::<crate::ecs::tabs_runtime::TabsOwned>(entities[0])
+            .get::<crate::ecs::column_tabs_presentation::TabsOwned>(entities[0])
             .is_some()
     );
     let _ = strip_entity;

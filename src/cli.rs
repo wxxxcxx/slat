@@ -174,6 +174,14 @@ pub(crate) fn command() -> Command {
                 .arg(option("space"))
                 .arg(option("reference-column")),
         ))
+        .subcommand(control(
+            Command::new("column-mode")
+                .about(
+                    "Set, clear, or cycle the focused column's Stack/Tabs mode in the active Space",
+                )
+                .arg(positional("mode").value_parser(["stack", "tabs", "clear", "cycle"]))
+                .arg(option("space")),
+        ))
         .subcommand(Command::new("toggle").subcommand(control(
             Command::new("tiled-visibility").arg(option("space")),
         )));
@@ -495,6 +503,38 @@ mod tests {
             )
         );
         assert!(parse_from(["spool", "action", "window", "focus", "42"]).is_err());
+    }
+
+    #[test]
+    fn column_mode_parses_through_the_cli_and_shared_action_grammar() {
+        use spool_shared_types::commands::{
+            Action as SharedAction, ColumnModeCommand, SpaceLayoutOperation as SharedOperation,
+        };
+
+        for (spelling, command) in [
+            ("stack", ColumnModeCommand::Stack),
+            ("tabs", ColumnModeCommand::Tabs),
+            ("clear", ColumnModeCommand::Clear),
+            ("cycle", ColumnModeCommand::Cycle),
+        ] {
+            let Invocation::Action { action, .. } =
+                parse_from(["spool", "space", "layout", "column-mode", spelling]).unwrap()
+            else {
+                panic!("column-mode action")
+            };
+            assert_eq!(
+                action,
+                SharedAction::SpaceLayout {
+                    space_id: None,
+                    operation: SharedOperation::ColumnMode { command },
+                }
+            );
+        }
+        assert!(
+            parse_from(["spool", "space", "layout", "column-mode"]).is_err(),
+            "the mode is required"
+        );
+        assert!(parse_from(["spool", "space", "layout", "column-mode", "sometimes"]).is_err());
     }
 
     #[test]
