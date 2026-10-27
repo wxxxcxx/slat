@@ -15,6 +15,7 @@ directories when an acceptance claim needs its raw measurements.
 - [Refactor acceptance — 2026-09-25](refactor-acceptance-2026-09-25.md)
 - [Open documentation items — 2026-09-24](open-items-2026-09-24.md)
 - [Parallel test suite SIGABRT investigation](flaky-parallel-suite-abort-2026-10-10.md)
+- [Rule redundancy and simplification audit — 2026-10-27](rule-redundancy-audit-2026-10-27.md)
 - [Release readiness](release-readiness.md)
 
 ## Focus and Space Presentation
