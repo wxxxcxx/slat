@@ -19,7 +19,7 @@ use bevy::math::IRect;
 use bevy::time::Time;
 use tracing::{Level, debug, instrument};
 
-use super::layout::{ColumnId, LayoutStrip, WidthIntent};
+use super::layout::{IntentTicket, LayoutStrip, WidthIntent};
 use super::reconcile::WindowUnavailable;
 use super::workspace::WindowSpaceReassignmentPending;
 use super::{
@@ -34,20 +34,18 @@ use crate::platform::{WinID, WindowIncarnation};
 
 const GEOMETRY_QUIET_PERIOD: Duration = Duration::from_millis(150);
 
-/// Binds an external sample to both raw intent and its derivation context.
-/// Configuration change ticks also reject a candidate before the layout pass
-/// has refreshed inherited width or viewport projections.
+/// Binds an external sample to both the author's edit and the one fact the edit
+/// does not carry: which configuration produced the projection.
+///
+/// The edit half is the strip's own [`IntentTicket`], taken once by
+/// [`LayoutStrip::projected_intent_ticket`] — this type never reads the strip a
+/// second time for the revisions or slots the ticket already holds. Configuration
+/// change ticks also reject a candidate before the layout pass has refreshed
+/// inherited width or viewport projections.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GeometryContext {
-    column: ColumnId,
-    intent_revision: u64,
-    structure_revision: u64,
-    height_revision: u64,
-    height_viewport: Option<i32>,
-    height_participants: Vec<super::layout::StackItemId>,
-    effective_height: i32,
+    ticket: IntentTicket,
     target: IRect,
-    effective_width: i32,
     configuration_tick: u32,
 }
 
@@ -59,24 +57,9 @@ impl GeometryContext {
         strip: &LayoutStrip,
         eligible: &impl Fn(Entity) -> bool,
     ) -> Option<Self> {
-        let index = strip.index_of(entity).ok()?;
-        let state = strip.column_state(index)?;
-        let item = strip.height_state(entity)?;
-        let effective_width = strip.effective_column_width(index).ok()?.slot;
-        let heights = strip
-            .effective_stack_heights_for(index, strip.height_viewport(), eligible)
-            .ok()?;
-        let effective_height = heights.iter().find(|(id, _)| *id == item.id())?.1.slot;
         Some(Self {
-            column: state.id,
-            intent_revision: state.intent_revision,
-            structure_revision: strip.structure_revision(),
-            height_revision: state.height_revision,
-            height_viewport: strip.height_viewport(),
-            height_participants: heights.iter().map(|(id, _)| *id).collect(),
-            effective_height,
+            ticket: strip.projected_intent_ticket(entity, eligible)?,
             target,
-            effective_width,
             configuration_tick,
         })
     }
@@ -556,7 +539,7 @@ pub(crate) fn settle_external_window_geometry(
         if pending.start.width() != pending.latest.width()
             && proposed
                 .set_width_intent(
-                    pending.context.column,
+                    pending.context.ticket.column,
                     WidthIntent::Absolute(f64::from(pending.latest.width())),
                 )
                 .is_err()
@@ -642,6 +625,7 @@ mod context_tests {
     use crate::config::MainOptions;
     use crate::tests::{TestHarness, find_window_entity};
     use bevy::ecs::system::RunSystemOnce as _;
+    use bevy::ecs::world::World;
 
     fn candidate() -> (TestHarness, Entity) {
         let config: Config = (
@@ -1034,5 +1018,96 @@ mod context_tests {
         let adopted = harness.world().get::<DesiredWindowFrame>(valid).unwrap().0;
         assert_eq!(adopted.width(), external.width());
         assert_eq!(harness.mock_state.actual_window_frame(1), Some(adopted));
+    }
+
+    /// A strip with `count` stacked windows in one column, a known viewport, and
+    /// resolvable width and height projections.
+    fn stacked_strip(count: usize) -> (World, LayoutStrip, Vec<Entity>) {
+        let mut world = World::new();
+        let entities = (0..count)
+            .map(|_| world.spawn_empty().id())
+            .collect::<Vec<_>>();
+        let mut strip = LayoutStrip::new(11);
+        for entity in &entities {
+            strip.append(*entity);
+        }
+        for entity in entities.iter().skip(1) {
+            strip.stack(*entity).expect("stack the neighbours");
+        }
+        strip.set_width_context(Some(1200), WidthIntent::Absolute(600.0));
+        strip.set_height_context(Some(780));
+        (world, strip, entities)
+    }
+
+    /// The captured context *is* the strip's ticket: it holds no second copy of
+    /// the revisions or slots, so a strip edit cannot leave them disagreeing.
+    #[test]
+    fn a_captured_context_is_the_strips_projected_ticket() {
+        let (_world, strip, entities) = stacked_strip(2);
+        let entity = entities[1];
+        let target = IRect::new(0, 0, 600, 390);
+        let context =
+            GeometryContext::capture(entity, target, 7, &strip, &|_| true).expect("context");
+
+        let ticket = strip
+            .projected_intent_ticket(entity, &|_| true)
+            .expect("projected ticket");
+        assert_eq!(context.ticket, ticket, "one ticket, read once");
+        assert_eq!(context.target, target);
+        assert_eq!(context.configuration_tick, 7);
+
+        // Every fact the context compares comes from that one ticket.
+        let index = strip.index_of(entity).expect("stacked member");
+        let column = strip.column_state(index).expect("column state");
+        assert_eq!(context.ticket.column, column.id);
+        assert_eq!(context.ticket.width, column.intent_revision);
+        assert_eq!(context.ticket.height, column.height_revision);
+        assert_eq!(context.ticket.structure, strip.structure_revision());
+    }
+
+    /// A stale candidate is rejected when the configuration, the viewport, or the
+    /// structure moved, because each changes what the captured ticket resolves to.
+    #[test]
+    fn a_captured_context_is_rejected_after_a_configuration_viewport_or_structure_change() {
+        let (mut world, mut strip, entities) = stacked_strip(2);
+        let entity = entities[1];
+        let target = IRect::new(0, 0, 600, 390);
+        let captured =
+            GeometryContext::capture(entity, target, 7, &strip, &|_| true).expect("context");
+
+        assert_eq!(
+            GeometryContext::capture(entity, target, 7, &strip, &|_| true).as_ref(),
+            Some(&captured),
+            "an unchanged strip and configuration reproduce the same context"
+        );
+        assert_ne!(
+            GeometryContext::capture(entity, target, 8, &strip, &|_| true),
+            Some(captured.clone()),
+            "a configuration change tick rejects the old candidate"
+        );
+
+        // The height viewport is part of what the ticket resolves to, so a
+        // viewport change alone invalidates the capture.
+        assert!(strip.set_height_context(Some(600)));
+        let after_viewport = GeometryContext::capture(entity, target, 7, &strip, &|_| true)
+            .expect("context after the viewport change");
+        assert_ne!(
+            after_viewport.ticket, captured.ticket,
+            "a height viewport change re-resolves the same edit differently"
+        );
+
+        // A structural edit changes the structure revision, which is also part
+        // of the ticket.
+        strip.append(world.spawn_empty().id());
+        let after_structure = GeometryContext::capture(entity, target, 7, &strip, &|_| true)
+            .expect("context after the structural edit");
+        assert_ne!(
+            after_structure.ticket.structure, after_viewport.ticket.structure,
+            "a structural edit is a different edit"
+        );
+        assert_ne!(
+            after_structure.ticket, captured.ticket,
+            "and the old candidate is still rejected"
+        );
     }
 }

@@ -25,7 +25,7 @@ use super::{
 
 use crate::config::Config;
 use crate::ecs::focus::{FocusCoordinator, FocusSignal};
-use crate::ecs::layout::{LayoutStrip, WindowItem};
+use crate::ecs::layout::LayoutStrip;
 use crate::ecs::native_space::NativeMoveOwner;
 use crate::ecs::params::{FrameActivity, Windows};
 use crate::ecs::reconcile::{WindowStateSync, WindowUnavailable};
@@ -1529,7 +1529,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
             let Some((strip, _)) = owned_strip else {
                 unreachable!("owned strip was checked above");
             };
-            let Some(index) = strip.index_of(entity).ok() else {
+            if strip.index_of(entity).is_err() {
                 clear_reprojection_request(&mut commands, entity);
                 sync.finish_frame_attempt(entity, desired.0, false);
                 commands
@@ -1537,28 +1537,9 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
                     .remove::<WindowFrameMotion>()
                     .insert(WindowFrameCommitSuspended::new(desired.0));
                 continue;
-            };
-            if let Some(state) = strip.column_state(index) {
-                let item_revision = strip
-                    .height_state(entity)
-                    .map_or(0, WindowItem::height_intent_revision);
-                let resolved_width = strip
-                    .effective_column_width(index)
-                    .ok()
-                    .map_or(-1, |width| width.slot);
-                sync.bind_frame_intent(
-                    entity,
-                    window.incarnation(),
-                    desired.0,
-                    (
-                        state.id,
-                        state.intent_revision,
-                        strip.structure_revision(),
-                        state.height_revision,
-                        item_revision,
-                        resolved_width,
-                    ),
-                );
+            }
+            if let Some(ticket) = strip.intent_ticket(entity) {
+                sync.bind_frame_intent(entity, window.incarnation(), desired.0, ticket);
             }
             if observed.as_ref().is_some_and(|frame| frame.0 == target) {
                 sync.confirm_frame_convergence(entity, target, desired.0);

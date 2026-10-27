@@ -1065,6 +1065,117 @@ impl Column {
     }
 }
 
+/// The author-edit identity one window frame write is bound to.
+///
+/// Every field is named on purpose. Several of them are revisions of the same
+/// shape, and this type answers ADR 0011's question — "is this round still bound
+/// to the edit it was issued for?" — so a tuple would let two adjacent `u64`s be
+/// swapped by position. Such a swap is invisible to the compiler and makes one
+/// unanswered edit answer for another; named fields make each question read one
+/// field, and [`Self::resolves_a_newer_width_than`] /
+/// [`Self::edits_a_newer_item_height_than`] are the only readers of the two
+/// revisions that must never be confused.
+///
+/// `LayoutStrip` is the only producer: [`LayoutStrip::intent_ticket`] for the edit
+/// identity, [`LayoutStrip::projected_intent_ticket`] when the caller also needs
+/// the slot each dimension resolves to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IntentTicket {
+    /// The column this edit belongs to.
+    pub(crate) column: ColumnId,
+    /// `LayoutStrip::structure_revision` when the ticket was taken.
+    pub(crate) structure: u64,
+    /// The column's authored width revision (`ColumnState::intent_revision`).
+    pub(crate) width: u64,
+    /// The column's height revision (`ColumnState::height_revision`).
+    ///
+    /// Kept apart from [`Self::item_height`]: this one moves when any item of the
+    /// column is re-shared, so keying an alignment on it would let one item's
+    /// edit follow the display of an unrelated neighbour (ADR 0011).
+    pub(crate) height: u64,
+    /// The logical stack item (`WindowItem`) the window belongs to.
+    pub(crate) item: StackItemId,
+    /// That item's own height intent revision
+    /// (`WindowItem::height_intent_revision`).
+    pub(crate) item_height: u64,
+    /// The width slot this edit resolves to under the strip's viewport, or `None`
+    /// when it resolves to nothing at all.
+    ///
+    /// This is the *resolved slot*, not a revision: a viewport change re-resolves
+    /// an unchanged edit to a different slot, and the alignment gate must judge
+    /// that like an edit. External displacement never moves it.
+    pub(crate) width_slot: Option<i32>,
+    /// The height slot this edit resolves to, together with the cohort it was
+    /// projected over. Absent for a ticket taken without asking for the
+    /// projection.
+    pub(crate) height_slot: Option<HeightSlot>,
+}
+
+/// The height one edit resolves to, over the cohort it was projected with.
+///
+/// The cohort is part of the value: an item leaving or rejoining the projection
+/// changes what the same revision means, so a projection captured before that
+/// change must not be reused afterwards.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HeightSlot {
+    viewport: Option<i32>,
+    participants: Vec<StackItemId>,
+    slot: i32,
+}
+
+impl IntentTicket {
+    /// Whether `self` is a different edit than `previous` inside the same column.
+    ///
+    /// A ticket from another column is never "newer": each column owns its own
+    /// revision counters, so comparing across columns answers nothing.
+    pub(crate) fn newer_than(&self, previous: &Self) -> bool {
+        self.column == previous.column && self != previous
+    }
+
+    /// Whether the width this edit resolves to differs from the width `previous`
+    /// resolved to: the gate for letting the authored width follow the display.
+    ///
+    /// It compares the resolved slot rather than the authored revision, so a
+    /// viewport change re-resolving the same edit to a slot the window cannot
+    /// reach is judged like an edit.
+    pub(crate) fn resolves_a_newer_width_than(&self, previous: &Self) -> bool {
+        self.newer_than(previous) && self.width_slot != previous.width_slot
+    }
+
+    /// Whether this edit carries a new authored height for its own stack item:
+    /// the gate for letting an item's weight follow the display.
+    ///
+    /// Only the item's own revision counts, never the column's, so a sibling's
+    /// height edit cannot align this window (ADR 0011).
+    pub(crate) fn edits_a_newer_item_height_than(&self, previous: &Self) -> bool {
+        self.newer_than(previous) && self.item_height != previous.item_height
+    }
+
+    /// Test-only constructor: an edit identity with no resolved height slot, so a
+    /// test states exactly the facts its question is about.
+    #[cfg(test)]
+    pub(crate) fn test_identity(
+        column: ColumnId,
+        structure: u64,
+        width: u64,
+        height: u64,
+        item: StackItemId,
+        item_height: u64,
+        width_slot: Option<i32>,
+    ) -> Self {
+        Self {
+            column,
+            structure,
+            width,
+            height,
+            item,
+            item_height,
+            width_slot,
+            height_slot: None,
+        }
+    }
+}
+
 /// `LayoutStrip` manages a horizontal strip of `Panel`s, where each panel can contain a single window or a stack of windows.
 /// It provides methods for manipulating the arrangement and access to windows within the pane.
 #[derive(Clone, Component, Debug, Default)]
@@ -1112,6 +1223,67 @@ impl LayoutStrip {
     }
     pub fn structure_revision(&self) -> u64 {
         self.structure_revision
+    }
+
+    /// The edit identity of `entity`'s frame write: its column, both of the
+    /// column's revisions, its logical item, that item's own revision, and the
+    /// width slot the edit resolves to today.
+    ///
+    /// No height projection is performed, so this answers for every window in the
+    /// strip, including one whose height cannot be projected at all.
+    pub(crate) fn intent_ticket(&self, entity: Entity) -> Option<IntentTicket> {
+        self.intent_ticket_at(self.index_of(entity).ok()?, entity)
+    }
+
+    /// [`Self::intent_ticket`] for a caller that already resolved the column
+    /// index, so the membership scan happens once per ticket.
+    fn intent_ticket_at(&self, index: usize, entity: Entity) -> Option<IntentTicket> {
+        let column = self.column_state(index)?;
+        let item = self.height_state(entity)?;
+        Some(IntentTicket {
+            column: column.id,
+            structure: self.structure_revision,
+            width: column.intent_revision,
+            height: column.height_revision,
+            item: item.id(),
+            item_height: item.height_intent_revision(),
+            width_slot: self
+                .effective_column_width(index)
+                .ok()
+                .map(|width| width.slot),
+            height_slot: None,
+        })
+    }
+
+    /// The same ticket, plus the height slot the edit resolves to and the cohort
+    /// it was projected over.
+    ///
+    /// `None` when either dimension cannot be projected: a captured projection is
+    /// the evidence a gesture commits against, so a slot that does not exist is
+    /// not evidence.
+    pub(crate) fn projected_intent_ticket(
+        &self,
+        entity: Entity,
+        eligible: &impl Fn(Entity) -> bool,
+    ) -> Option<IntentTicket> {
+        let index = self.index_of(entity).ok()?;
+        let mut ticket = self.intent_ticket_at(index, entity)?;
+        // A gesture commits against a resolved slot; without one there is no evidence.
+        ticket.width_slot?;
+        let viewport = self.height_viewport();
+        let heights = self
+            .effective_stack_heights_for(index, viewport, eligible)
+            .ok()?;
+        let slot = heights
+            .iter()
+            .find(|(id, _)| *id == ticket.item)
+            .map(|(_, height)| height.slot)?;
+        ticket.height_slot = Some(HeightSlot {
+            viewport,
+            participants: heights.iter().map(|(id, _)| *id).collect(),
+            slot,
+        });
+        Some(ticket)
     }
 
     pub fn set_width_intent(&mut self, id: ColumnId, width: WidthIntent) -> Result<bool> {
@@ -2708,6 +2880,200 @@ mod tests {
             .map(|item| (item.id, item.weight, item.members.clone()))
             .collect::<Vec<_>>();
         assert_eq!(current_state, authored_state);
+    }
+
+    /// A stack of `count` windows in one column, with a viewport, ready for
+    /// ticket questions: width and height projection both resolve. The `World`
+    /// comes back so a test can spawn an entity the strip does not hold.
+    fn stacked_columns(count: usize) -> (World, LayoutStrip, Vec<Entity>) {
+        let mut world = World::new();
+        let entities = (0..count)
+            .map(|_| world.spawn_empty().id())
+            .collect::<Vec<_>>();
+        let mut strip = LayoutStrip::new(7);
+        for entity in &entities {
+            strip.append(*entity);
+        }
+        for entity in entities.iter().skip(1) {
+            strip.stack(*entity).expect("stack the neighbours");
+        }
+        strip.set_width_context(Some(DISPLAY_WIDTH), WidthIntent::Absolute(600.0));
+        strip.set_height_context(Some(VIEWPORT_HEIGHT));
+        (world, strip, entities)
+    }
+
+    /// `intent_ticket` reads every fact a frame round may compare, and reads it
+    /// from the one place that owns it: the strip, its column, and the item.
+    #[test]
+    fn an_intent_ticket_carries_the_facts_the_strip_owns() {
+        let (mut world, strip, entities) = stacked_columns(2);
+        let outside = world.spawn_empty().id();
+        let entity = entities[1];
+        let index = strip.index_of(entity).expect("stacked member");
+        let column = strip.column_state(index).expect("column state").id;
+        let item = strip.height_state(entity).expect("stack item");
+        let width = strip
+            .effective_column_width(index)
+            .expect("resolvable width")
+            .slot;
+
+        let ticket = strip.intent_ticket(entity).expect("ticket");
+        assert_eq!(ticket.column, column);
+        assert_eq!(ticket.structure, strip.structure_revision());
+        assert_eq!(
+            ticket.width,
+            strip
+                .column_state(index)
+                .expect("column state")
+                .intent_revision
+        );
+        assert_eq!(
+            ticket.height,
+            strip
+                .column_state(index)
+                .expect("column state")
+                .height_revision
+        );
+        assert_eq!(ticket.item, item.id());
+        assert_eq!(ticket.item_height, item.height_intent_revision());
+        assert_eq!(ticket.width_slot, Some(width));
+        assert_eq!(
+            ticket.height_slot, None,
+            "the identity ticket performs no height projection"
+        );
+
+        let projected = strip
+            .projected_intent_ticket(entity, &|_| true)
+            .expect("projected ticket");
+        assert!(
+            projected.height_slot.is_some(),
+            "the projected ticket answers where the item lands"
+        );
+        assert_eq!(
+            projected.column, ticket.column,
+            "the projected ticket is the same edit, not a second reading of it"
+        );
+        assert_eq!(projected.width, ticket.width);
+        assert_eq!(projected.height, ticket.height);
+        assert_eq!(projected.item_height, ticket.item_height);
+        assert_eq!(projected.width_slot, ticket.width_slot);
+
+        assert!(
+            strip.intent_ticket(outside).is_none(),
+            "an entity outside the strip has no edit to bind"
+        );
+    }
+
+    /// Each revision the ticket carries is read by exactly one question. This is
+    /// the property the old `(ColumnId, u64, u64, u64, u64, i32)` tuple could not
+    /// state: there, `height` and `item_height` were adjacent `u64`s and a swap
+    /// would have been compiled without a word.
+    #[test]
+    fn each_revision_answers_its_own_question() {
+        let column = ColumnId(1);
+        let item = StackItemId(1);
+        // structure 1, width revision 2, column height revision 3, item height
+        // revision 4, resolved width slot 500.
+        let base = IntentTicket::test_identity(column, 1, 2, 3, item, 4, Some(500));
+
+        let structural = IntentTicket::test_identity(column, 2, 2, 3, item, 4, Some(500));
+        assert!(
+            structural.newer_than(&base),
+            "a structural edit is a new edit"
+        );
+        assert!(!structural.resolves_a_newer_width_than(&base));
+        assert!(!structural.edits_a_newer_item_height_than(&base));
+
+        // A column height edit belongs to the column, not to this item.
+        let column_height = IntentTicket::test_identity(column, 1, 2, 4, item, 4, Some(500));
+        assert!(column_height.newer_than(&base));
+        assert!(
+            !column_height.edits_a_newer_item_height_than(&base),
+            "the item height question must not read the column height revision"
+        );
+
+        // The item's own height revision is what that question reads.
+        let own_height = IntentTicket::test_identity(column, 1, 2, 3, item, 5, Some(500));
+        assert!(own_height.edits_a_newer_item_height_than(&base));
+
+        // The width question reads the resolved slot, not the width revision.
+        let resolved = IntentTicket::test_identity(column, 1, 3, 3, item, 4, Some(512));
+        assert!(resolved.resolves_a_newer_width_than(&base));
+        let same_slot = IntentTicket::test_identity(column, 1, 3, 3, item, 4, Some(500));
+        assert!(
+            !same_slot.resolves_a_newer_width_than(&base),
+            "an unchanged resolved slot is not a new width edit"
+        );
+
+        // Each column owns its own revision counters, so no cross-column answer.
+        let other_column = IntentTicket::test_identity(ColumnId(2), 1, 2, 3, item, 4, Some(500));
+        assert!(!other_column.newer_than(&base));
+        assert!(!other_column.resolves_a_newer_width_than(&base));
+        assert!(!other_column.edits_a_newer_item_height_than(&base));
+        assert!(!base.newer_than(&base), "a ticket is not newer than itself");
+    }
+
+    /// A column height edit that moves no weight moves the column's revision for
+    /// every member, and must leave every window's own height edit untouched: a
+    /// neighbour must not be aligned as if the edit were its own (ADR 0011).
+    #[test]
+    fn a_column_height_edit_is_not_a_new_item_height_edit_for_a_neighbour() {
+        let (_world, mut strip, entities) = stacked_columns(3);
+        let before = entities
+            .iter()
+            .map(|entity| strip.intent_ticket(*entity).expect("ticket"))
+            .collect::<Vec<_>>();
+        strip
+            .set_height_weight(entities[1], 2.0)
+            .expect("re-author the middle item's weight");
+        let after = entities
+            .iter()
+            .map(|entity| strip.intent_ticket(*entity).expect("ticket"))
+            .collect::<Vec<_>>();
+
+        for (position, (old, new)) in before.iter().zip(&after).enumerate() {
+            assert_ne!(
+                old.height, new.height,
+                "the column height revision moves for every member ({position})"
+            );
+            assert_eq!(
+                new.edits_a_newer_item_height_than(old),
+                position == 1,
+                "only the item whose weight changed carries a new height edit ({position})"
+            );
+            assert!(
+                !new.resolves_a_newer_width_than(old),
+                "a height edit never looks like a width edit ({position})"
+            );
+        }
+    }
+
+    /// A native height constraint is a column-level observation. It moves the
+    /// column's height revision and no item's, so nothing looks re-authored.
+    #[test]
+    fn a_native_height_constraint_moves_no_item_height_edit() {
+        let (_world, mut strip, entities) = stacked_columns(3);
+        let before = entities
+            .iter()
+            .map(|entity| strip.intent_ticket(*entity).expect("ticket"))
+            .collect::<Vec<_>>();
+        let item = strip.height_state(entities[1]).expect("stack item").id();
+        assert!(
+            strip
+                .set_native_height_constraint(item, Some(HeightConstraint { min: 200, max: 900 }))
+                .expect("set the native constraint")
+        );
+        for (position, entity) in entities.iter().enumerate() {
+            let new = strip.intent_ticket(*entity).expect("ticket");
+            assert_ne!(
+                before[position].height, new.height,
+                "the column height revision moves ({position})"
+            );
+            assert!(
+                !new.edits_a_newer_item_height_than(&before[position]),
+                "a native constraint is not an authored item edit ({position})"
+            );
+        }
     }
 }
 
