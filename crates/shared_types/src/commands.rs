@@ -406,6 +406,12 @@ pub enum Operation {
     /// change uses. A floating focused window belongs to no strip, so there is
     /// nothing to scroll and the command does nothing.
     Reveal { mode: Option<PositionMode> },
+    /// Advances the focused window to the next configured width preset, wrapping
+    /// at the end. Both tiled columns and floating windows interpret presets
+    /// against the usable viewport; side chrome never changes the basis.
+    ///
+    /// Appended last to preserve every earlier postcard discriminant.
+    CycleWidth,
 }
 
 /// Which Tabs column a discrete previous/next command targets.

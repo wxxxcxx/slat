@@ -880,8 +880,8 @@ mod tests {
             crate::bar::BarPreferences::default()
         );
         assert_eq!(
-            config.preset_column_widths(),
-            crate::config::default_preset_column_widths()
+            config.window_width_presets(),
+            crate::config::default_window_width_presets()
         );
     }
 

@@ -79,13 +79,7 @@ fn background_stack_and_last_item_height_realize_only_latest_intent() {
     assert_eq!(strip.len(), 1);
     assert_eq!(strip.column_height_items(0).unwrap().len(), 2);
     let viewport = strip.height_viewport().unwrap();
-    let initial = strip.effective_stack_heights(0, Some(viewport)).unwrap()[1].requested;
-    let step = f64::from(
-        harness
-            .world()
-            .resource::<crate::config::Config>()
-            .floating_window_resize_step(),
-    );
+    let initial = strip.effective_stack_heights(0, Some(viewport)).unwrap()[1].slot;
     for _ in 0..2 {
         action(
             &mut harness,
@@ -105,7 +99,7 @@ fn background_stack_and_last_item_height_realize_only_latest_intent() {
         crate::ecs::layout::HeightPolicy::Custom
     );
     assert!(
-        (heights[1].requested - initial - 2.0 * step).abs() < 0.01,
+        (heights[1].slot - initial - 2 * 74).abs() < 1,
         "initial={initial}, final={:?}, content={}, weights={:?}",
         heights[1],
         heights.content_height,

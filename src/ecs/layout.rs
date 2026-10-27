@@ -864,7 +864,7 @@ pub(crate) fn display_viewport_changed(
 ) {
     let inherited = WidthIntent::ViewportRatio(
         config
-            .preset_column_widths()
+            .window_width_presets()
             .first()
             .copied()
             .unwrap_or_else(Config::default_column_width),

@@ -280,10 +280,19 @@ pub(super) fn execute(
             }
             Ok(())
         }
-        operation @ (Operation::Resize { .. } | Operation::SetWidth(_)) => {
+        operation @ (Operation::Resize { .. } | Operation::SetWidth(_) | Operation::CycleWidth) => {
             if state.is_floating() {
-                let target = super::floating_resize_frame(&operation, frame, viewport, &config)
-                    .ok_or_else(|| crate::errors::Error::rejected("invalid_geometry"))?;
+                let limits = windows.floating_size_limits(entity);
+                let Some(target) =
+                    super::floating_resize_frame(&operation, frame, viewport, &config, limits)
+                else {
+                    return if matches!(operation, Operation::Resize { .. } | Operation::CycleWidth)
+                    {
+                        Ok(())
+                    } else {
+                        Err(crate::errors::Error::rejected("invalid_geometry"))
+                    };
+                };
                 if target != frame {
                     commands.entity(entity).remove::<FullWidthMarker>();
                     commands.reposition_entity(entity, target.min);

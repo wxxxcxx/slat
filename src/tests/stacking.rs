@@ -389,7 +389,7 @@ fn changing_focus_updates_both_edge_priorities_without_focus_requests() {
     // of the default inherited column width.
     let config: crate::config::Config = (
         crate::config::MainOptions {
-            preset_column_widths: vec![400.0 / f64::from(super::TEST_DISPLAY_WIDTH)],
+            window_width_presets: vec![400.0 / f64::from(super::TEST_DISPLAY_WIDTH)],
             ..Default::default()
         },
         vec![],

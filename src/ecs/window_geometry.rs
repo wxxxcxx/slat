@@ -630,7 +630,7 @@ mod context_tests {
     fn candidate() -> (TestHarness, Entity) {
         let config: Config = (
             MainOptions {
-                preset_column_widths: vec![0.5],
+                window_width_presets: vec![0.5],
                 ..Default::default()
             },
             vec![{
@@ -837,7 +837,7 @@ mod context_tests {
             let (mut harness, entity) = candidate();
             let config: Config = (
                 MainOptions {
-                    preset_column_widths: vec![0.75],
+                    window_width_presets: vec![0.75],
                     ..Default::default()
                 },
                 vec![{
@@ -952,7 +952,7 @@ mod context_tests {
     fn unsupported_column_does_not_block_valid_neighbor_settling_and_adoption() {
         let config: Config = (
             MainOptions {
-                preset_column_widths: vec![
+                window_width_presets: vec![
                     f64::from(crate::tests::TEST_WINDOW_WIDTH)
                         / f64::from(crate::tests::TEST_DISPLAY_WIDTH),
                 ],

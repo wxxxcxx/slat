@@ -361,6 +361,24 @@ impl Windows<'_, '_> {
         ))
     }
 
+    /// Native outer-frame bounds in padded slot coordinates for a floating
+    /// window. Only a bounded declaration supplies limits; unknown, undeclared,
+    /// and explicitly unbounded records leave the caller's viewport bound.
+    pub(crate) fn floating_size_limits(&self, entity: Entity) -> Option<(i32, i32, i32, i32)> {
+        let NativeWindowSizeRange::Known(range) = *self.size_range.get(entity).ok()? else {
+            return None;
+        };
+        let padding = self.get(entity)?.padding();
+        let horizontal = padding.horizontal.checked_mul(2)?;
+        let vertical = padding.vertical.checked_mul(2)?;
+        Some((
+            range.min.x.checked_add(horizontal)?.max(1),
+            range.max.x.checked_add(horizontal)?,
+            range.min.y.checked_add(vertical)?.max(1),
+            range.max.y.checked_add(vertical)?,
+        ))
+    }
+
     pub(crate) fn is_native_fullscreen(&self, entity: Entity) -> bool {
         self.native_fullscreen.contains(entity)
     }

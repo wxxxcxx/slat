@@ -2555,7 +2555,7 @@ fn test_sliver_smaller_than_edge_padding() {
     let config: Config = (
         MainOptions {
             sliver_width: Some(SLIVER),
-            preset_column_widths: vec![
+            window_width_presets: vec![
                 f64::from(column_width) / f64::from(TEST_DISPLAY_WIDTH - i32::from(2 * PADDING)),
             ],
             padding_top: Some(PADDING),
@@ -2618,7 +2618,7 @@ fn test_scrolling() {
     let config: Config = (
         MainOptions {
             swipe_gesture_fingers: Some(3),
-            preset_column_widths: vec![
+            window_width_presets: vec![
                 f64::from(TEST_WINDOW_WIDTH) / f64::from(TEST_DISPLAY_WIDTH),
             ],
             ..Default::default()
@@ -3606,7 +3606,7 @@ fn test_stacking_keeps_the_focused_window_on_screen() {
             focus_follows_mouse: Some(false),
             position_mode: Some(PositionMode::Left),
             animation_speed: Some(10_000.0),
-            preset_column_widths: vec![
+            window_width_presets: vec![
                 f64::from(TEST_WINDOW_WIDTH) / f64::from(TEST_DISPLAY_WIDTH),
             ],
             ..Default::default()
@@ -4399,7 +4399,7 @@ fn a_non_focused_exposure_does_not_move_the_strip() {
         MainOptions {
             position_mode: Some(PositionMode::Center),
             animation_speed: Some(10_000.0),
-            preset_column_widths: vec![
+            window_width_presets: vec![
                 f64::from(TEST_WINDOW_WIDTH) / f64::from(TEST_DISPLAY_WIDTH),
             ],
             ..Default::default()

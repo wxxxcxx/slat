@@ -230,7 +230,7 @@ removed in this breaking migration. See [the CLI contract](docs/CLI_IMPLEMENTATI
 | `window focus <direction\|window-id\|next\|previous\|tiled\|floating\|other-layer>` | Focus within or between tiled/floating layers; the result is raised when needed |
 | `window move <direction>`  | Reorder a tiled window or nudge a floating window |
 | `window center`            | Center the focused tiled or floating window      |
-| `window grow width` / `window shrink width` | Cycle tiled width presets or resize a floating window horizontally |
+| `window width grow` / `window width shrink` / `window width cycle` | Step tiled width or cycle presets; step or cycle a floating window horizontally |
 | `window grow height` / `window shrink height` | Resize a tiled stack member or floating window vertically |
 | `window maximize`          | Toggle tiled full-width or floating maximize/restore |
 | `window toggle floating`   | Toggle between tiled and floating state          |
@@ -274,13 +274,13 @@ $ spool window focus previous
 $ spool window move west
 
 # Center and grow width in one shot (two separate calls).
-$ spool window center && spool window grow width
+$ spool window center && spool window width grow
 
 # Balance all columns to the focused window's width.
 $ spool space layout balance
 
 # Shrink width using the behavior for the focused window type.
-$ spool window shrink width
+$ spool window width shrink
 
 # Jump to the left-most window.
 $ spool window focus first
@@ -369,7 +369,7 @@ Because `action` talks to the running daemon, you can drive Spool from shell
 scripts, `cron` jobs, or other automation tools:
 
 - **Launch-and-arrange workflow.** Open an application and immediately position
-  it: `open -a Safari && sleep 0.5 && spool window grow width`.
+  it: `open -a Safari && sleep 0.5 && spool window width grow`.
 - **One-key layout reset.** Use `spool space layout balance` to make every
   column the same width as the focused window — great for resetting layouts
   after unplugging a monitor or when windows get shuffled.

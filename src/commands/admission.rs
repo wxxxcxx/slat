@@ -462,6 +462,7 @@ fn resolve_default(
             | Operation::Move(_)
             | Operation::Resize { .. }
             | Operation::SetWidth(_)
+            | Operation::CycleWidth
             | Operation::Maximize
             | Operation::Snap
             | Operation::ToggleFloating
