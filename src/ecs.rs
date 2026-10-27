@@ -74,6 +74,7 @@ pub mod layout;
 #[cfg(feature = "lua")]
 pub mod layout_ops;
 pub(crate) mod layout_snapshot;
+pub(crate) mod membership;
 pub mod mouse;
 pub mod native_space;
 pub mod params;
