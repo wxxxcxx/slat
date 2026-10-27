@@ -175,7 +175,7 @@ Column Tabs 只暴露离散 `TabsPrevious`/`TabsNext` 命令，以及按身份�
 **Tab Bar 几何契约。** 只有真正进入 Column Tabs 的列显示 Tab Bar；Stack 列（无论一项还是多项）没有 Bar。Bar 是**附加**的侧边 chrome：它不从窗口拿走任何宽度或高度，列在窗口内容旁边额外占用 Bar 宽度（[ADR 0045](adr/0045-column-tabs-bar-is-additive-side-chrome.md)）。宽度大于 viewport 只扩大列的横向 extent，不改变 Bar 的侧边、占满列高、图标带纵向滚动或点击语义（[ADR 0046](adr/0046-horizontal-overflow-does-not-float.md)）。
 
 - `content_width` 只由列的宽度 intent 与窗口约束决定；`bar_width` 来自 `column_tabs.bar_width`，只在列呈现 Tabs 时占用，Stack 时为 0。两者之和 `column_extent = content_width + bar_width` 是列在 strip 上占用的宽度：列位置、strip 总宽度、横向滚动范围和 focus reveal 目标都按它计算；窗口 frame 只读 `content_width`。
-- `bar_position = "right"`（默认）时内容在左、Bar 紧贴内容右侧；`"left"` 时 Bar 在左、内容紧接其后。两种情况 Bar 都占满列的整个高度，图标在上到下排列。
+- `bar_position = "left"`（默认）时 Bar 在左、内容紧接其后；`"right"` 时内容在左、Bar 紧贴内容右侧。两种情况 Bar 都占满列的整个高度，图标组在 Bar 高度内垂直居中；图标组高于 Bar 时从顶部开始并可纵向滚动。
 - Bar 与窗口内容**不可能重叠**：两个矩形由同一个纯函数（`place_tabs_bar`）产生，内容是原样返回的矩形，Bar 是它旁边的一块。任何 frame 都不得画在 Bar 下面，任何 Bar 也不得压到相邻列的内容。
 - Tabs 的 active/front 与所有 inert item 都用**完整的**列 viewport 高度计算 size 与居中：Bar 不再扣减高度。
 - 整屏平铺资格按**完整 Display viewport** 判定，与 Bar 无关；只有最小高度溢出会形成 `TooLarge` / sticky floating，宽度溢出由列宽和 strip 横向滚动承接。
@@ -184,7 +184,7 @@ Column Tabs 只暴露离散 `TabsPrevious`/`TabsNext` 命令，以及按身份�
 - 只有真正无法绘制的情况才不画 Bar（`TabsBarSuppressed`：`NoBarWidth` / `NoContentWidth` / `Unrepresentable`）。窗口的 native 最小高度不再能抑制 Bar：Bar 不占高度，不存在高度冲突。这些情况不得升级成 `TooLarge`、不得浮动该 item、不得改写 authored intent，也不得生成 macOS 会拒绝的 frame。宽度大于 viewport 时 Bar 随整列 extent 留在 strip 上，可由横向滚动到达。
 - Bar 位置/宽度热更新时，先重算列 extent 与窗口 frame，再呈现新 Bar；旧位置的 Bar 不得残留成可点击 overlay。新配置非法时保留旧配置（整份配置拒绝，不部分应用）。
 
-**Bar 内图标带。** 图标纵向排列，每个槽是以 Bar 宽度为边长的方形单元；一项一个图标（Native Tabs 组只贡献其当前 representative 的一个图标）。当图标总高度超过 Bar 高度时，Bar 自己纵向滚动图标带：
+**Bar 内图标带。** 图标纵向排列，每个槽是以 Bar 宽度为边长的方形单元；能容纳时整个图标组在 Bar 高度内居中，首尾留白相等；一项一个图标（Native Tabs 组只贡献其当前 representative 的一个图标）。当图标总高度超过 Bar 高度时，Bar 自己纵向滚动图标带：
 
 - 滚轮在 Bar 上只滚动图标带，不切换 Tabs 项，也不产生 `TabsScroll`/`TabsSelect`。
 - 滚动偏移在发布 plan 前 clamp 到 `max(0, bar_width × items − bar_height)`；plan 项数变少时偏移随之收窄。

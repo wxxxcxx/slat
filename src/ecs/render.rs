@@ -776,6 +776,13 @@ mod tests {
             .collect()
     }
 
+    /// Geometry fixtures predate the left-side default and intentionally pin the
+    /// right side so a change to the default does not rewrite their origins.
+    fn legacy_right_bar_config() -> Config {
+        Config::try_from(r#"{"column_tabs": {"bar_position": "right"}}"#)
+            .expect("explicit right-bar fixture")
+    }
+
     fn render(
         strip: &LayoutStrip,
         viewport: IRect,
@@ -783,7 +790,7 @@ mod tests {
         windows: &EntityHashMap<RenderWindow>,
         center_narrow_items: bool,
     ) -> DesktopLayout {
-        let config = Config::default();
+        let config = legacy_right_bar_config();
         let strip = prepared(strip, &config, viewport);
         render_desktop_layout(
             Entity::PLACEHOLDER,
@@ -796,7 +803,7 @@ mod tests {
             false,
             center_narrow_items,
             windows,
-            &Config::default(),
+            &config,
             0,
         )
     }
@@ -822,7 +829,7 @@ mod tests {
         windows: &EntityHashMap<RenderWindow>,
         center_narrow_items: bool,
     ) -> DesktopLayout {
-        let config = Config::default();
+        let config = legacy_right_bar_config();
         let strip = prepared(strip, &config, viewport);
         render_desktop_layout(
             Entity::PLACEHOLDER,
@@ -1763,7 +1770,7 @@ mod tests {
             ],
         );
 
-        let config = Config::default();
+        let config = legacy_right_bar_config();
         let strip = prepared(&strip, &config, IRect::new(0, 0, 1200, 900));
         let layout = render_desktop_layout(
             strip_entity,
@@ -2265,7 +2272,7 @@ mod tests {
             ],
         );
 
-        let config = Config::default();
+        let config = legacy_right_bar_config();
         let strip = prepared(&strip, &config, IRect::new(0, 0, 1200, 900));
         let layout = render_desktop_layout(
             Entity::PLACEHOLDER,

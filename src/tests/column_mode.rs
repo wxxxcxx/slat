@@ -25,14 +25,17 @@ use crate::events::Event;
 use spool_shared_types::commands::{ColumnModeCommand, Placement, SpaceLayoutOperation};
 
 fn config_with(mode: ColumnDefaultMode) -> Config {
-    (
+    let preferences = crate::config::column_tabs::ColumnTabsPreferences {
+        bar_position: crate::config::column_tabs::TabsBarPosition::Right,
+        ..Default::default()
+    };
+    Config::from_options_and_column_tabs(
         MainOptions {
             column_default_mode: Some(mode),
             ..Default::default()
         },
-        vec![],
+        preferences,
     )
-        .into()
 }
 
 fn harness_with(mode: ColumnDefaultMode) -> TestHarness {

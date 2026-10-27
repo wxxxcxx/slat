@@ -2,8 +2,8 @@
 //!
 //! The bar is a narrow vertical band beside its column's window content, so the
 //! icons are stacked top to bottom and each one gets a cell as wide as the bar.
-//! When the stack is taller than the bar, the bar scrolls its own band instead of
-//! selecting another item.
+//! A group that fits is centered vertically; when it is taller than the bar, the
+//! bar scrolls its own band instead of selecting another item.
 //!
 //! [`BarStack`] is the one owner of that arithmetic: drawing, tooltip rectangles
 //! and click hit-testing all read it, so the three cannot disagree about where an
@@ -96,6 +96,21 @@ impl BarStack {
         slot * count
     }
 
+    /// The top edge of the icon group in bar-local coordinates.
+    ///
+    /// A group that fits is centered in the full bar height, so the blank space
+    /// above and below it is equal. A group that overflows starts at the bar's
+    /// top edge and is carried by [`Self::clamped_scroll`]; centering it would
+    /// hide reachable cells behind an impossible negative scroll.
+    fn stack_top(&self) -> f64 {
+        let stack = self.stack_height();
+        if stack < self.viewport.height && stack.is_finite() && self.viewport.height.is_finite() {
+            (self.viewport.height - stack) / 2.0
+        } else {
+            0.0
+        }
+    }
+
     /// The largest scroll offset that still shows the band's bottom edge.
     pub(crate) fn max_scroll(&self) -> f64 {
         let stack = self.stack_height();
@@ -123,13 +138,14 @@ impl BarStack {
             return Vec::new();
         }
         let scroll = self.clamped_scroll();
+        let stack_top = self.stack_top();
         let mut slots = Vec::new();
         for index in 0..self.count {
             #[allow(
                 clippy::cast_precision_loss,
                 reason = "the item count per column is far below f64's exact integer range"
             )]
-            let top = index as f64 * slot - scroll;
+            let top = stack_top + index as f64 * slot - scroll;
             let bottom = top + slot;
             if bottom <= 0.0 || top >= self.viewport.height {
                 continue;
@@ -163,10 +179,13 @@ impl BarStack {
         {
             return None;
         }
-        let content_y = local_y + self.clamped_scroll();
-        if content_y < 0.0 {
+        let stack_top = self.stack_top();
+        let scroll = self.clamped_scroll();
+        let stack_bottom = stack_top + self.stack_height() - scroll;
+        if local_y < stack_top || local_y >= stack_bottom {
             return None;
         }
+        let content_y = local_y - stack_top + scroll;
         #[allow(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -208,9 +227,31 @@ mod tests {
             assert!((slot.height - 28.0).abs() < f64::EPSILON);
             assert!((slot.x - 0.0).abs() < f64::EPSILON);
         }
-        assert!((slots[0].1.y - 0.0).abs() < f64::EPSILON);
-        assert!((slots[1].1.y - 28.0).abs() < f64::EPSILON);
-        assert!((slots[2].1.y - 56.0).abs() < f64::EPSILON);
+        assert!((slots[0].1.y - 158.0).abs() < f64::EPSILON);
+        assert!((slots[1].1.y - 186.0).abs() < f64::EPSILON);
+        assert!((slots[2].1.y - 214.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn an_even_group_is_vertically_centered() {
+        let slots = stack(2, 0.0).visible_slots();
+        let first = slots.first().expect("first icon").1;
+        let last = slots.last().expect("last icon").1;
+        let top_gap = first.y;
+        let bottom_gap = 400.0 - (last.y + last.height);
+        assert!((top_gap - bottom_gap).abs() < f64::EPSILON);
+        assert!((top_gap - 172.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn an_odd_group_is_vertically_centered() {
+        let slots = stack(3, 0.0).visible_slots();
+        let first = slots.first().expect("first icon").1;
+        let last = slots.last().expect("last icon").1;
+        let top_gap = first.y;
+        let bottom_gap = 400.0 - (last.y + last.height);
+        assert!((top_gap - bottom_gap).abs() < f64::EPSILON);
+        assert!((top_gap - 158.0).abs() < f64::EPSILON);
     }
 
     #[test]
@@ -229,16 +270,30 @@ mod tests {
     #[test]
     fn an_overflowing_stack_scrolls_and_clamps_its_offset() {
         // 20 cells of 28pt = 560pt of band in a 400pt bar: 160pt of scroll.
-        let stack = stack(20, 1_000.0);
-        assert!((stack.stack_height() - 560.0).abs() < f64::EPSILON);
-        assert!((stack.max_scroll() - 160.0).abs() < f64::EPSILON);
-        assert!((stack.clamped_scroll() - 160.0).abs() < f64::EPSILON);
+        let overflowing = stack(20, 1_000.0);
+        assert!((overflowing.stack_height() - 560.0).abs() < f64::EPSILON);
+        assert!((overflowing.max_scroll() - 160.0).abs() < f64::EPSILON);
+        assert!((overflowing.clamped_scroll() - 160.0).abs() < f64::EPSILON);
         assert!(
-            (stack_scroll_limit(28.0, 400.0, 20) - stack.max_scroll()).abs() < f64::EPSILON,
+            (stack_scroll_limit(28.0, 400.0, 20) - overflowing.max_scroll()).abs() < f64::EPSILON,
             "the planner and the drawing read one limit"
         );
         // A negative request is clamped to the top of the band.
         assert!((stack_with(-50.0).clamped_scroll() - 0.0).abs() < f64::EPSILON);
+        assert!(
+            (stack(20, 0.0).visible_slots()[0].1.y - 0.0).abs() < f64::EPSILON,
+            "an overflowing group starts at the top instead of being centered"
+        );
+    }
+
+    #[test]
+    fn reducing_an_overflowing_group_to_a_fitting_one_clears_scroll_and_recenters() {
+        let overflowing = stack(20, 160.0);
+        assert!((overflowing.clamped_scroll() - 160.0).abs() < f64::EPSILON);
+        let fitting = stack(2, 160.0);
+        assert!((fitting.max_scroll() - 0.0).abs() < f64::EPSILON);
+        assert!((fitting.clamped_scroll() - 0.0).abs() < f64::EPSILON);
+        assert!((fitting.visible_slots()[0].1.y - 172.0).abs() < f64::EPSILON);
     }
 
     fn stack_with(scroll: f64) -> BarStack {
@@ -262,15 +317,20 @@ mod tests {
     #[test]
     fn a_click_maps_to_the_icon_drawn_under_it() {
         let stack = stack(3, 0.0);
-        assert_eq!(stack.slot_at(0.0), Some(0));
-        assert_eq!(stack.slot_at(27.9), Some(0));
-        assert_eq!(stack.slot_at(28.0), Some(1));
-        assert_eq!(stack.slot_at(56.0), Some(2));
-        assert_eq!(stack.slot_at(83.9), Some(2));
+        assert_eq!(stack.slot_at(158.0), Some(0));
+        assert_eq!(stack.slot_at(185.9), Some(0));
+        assert_eq!(stack.slot_at(186.0), Some(1));
+        assert_eq!(stack.slot_at(214.0), Some(2));
+        assert_eq!(stack.slot_at(241.9), Some(2));
         assert_eq!(
-            stack.slot_at(84.0),
+            stack.slot_at(242.0),
             None,
             "below the last icon is empty bar"
+        );
+        assert_eq!(
+            stack.slot_at(157.9),
+            None,
+            "above the centered group is empty bar"
         );
         assert_eq!(stack.slot_at(-1.0), None);
         assert_eq!(stack.slot_at(400.1), None);

@@ -267,8 +267,11 @@ logical window item stacked top to bottom. Its width is **additive**
 ([ADR 0045](adr/0045-column-tabs-bar-is-additive-side-chrome.md)): the column
 reserves `bar_width` next to the window content instead of taking anything from the
 window, so the bar never narrows, shortens, or covers a window. It sits on the
-column's right by default and may be configured to the left. When the column holds
-more items than the bar can show, the bar scrolls its own icon band; a scroll
+column's left by default and may be configured to the right ([ADR
+0048](adr/0048-column-tabs-bar-defaults-and-icon-centering.md)). A fitting icon
+group is centered vertically with equal space above and below it. When the column
+holds more items than the bar can show, the group starts at the top and the bar
+scrolls its own icon band; a scroll
 there never selects another item. Clicking an icon selects that item and focuses
 and raises its representative window. Not to be confused with the Bar (the
 menu-bar pill), which is a different overlay.

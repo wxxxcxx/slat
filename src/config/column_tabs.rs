@@ -33,9 +33,9 @@ pub const MIN_BAR_INSET: f64 = 2.0;
 #[serde(rename_all = "lowercase")]
 pub enum TabsBarPosition {
     /// The bar is the column's leftmost band; window content starts after it.
+    #[default]
     Left,
     /// The bar is the column's rightmost band; window content ends before it.
-    #[default]
     Right,
 }
 
@@ -55,7 +55,7 @@ impl TabsBarPosition {
 /// ```lua
 /// spool.setup {
 ///   column_tabs = {
-///     bar_position = "right", -- or "left"
+///     bar_position = "left", -- or "right"
 ///     bar_width = 28,
 ///     icon_size = 16,
 ///   },
@@ -68,7 +68,7 @@ impl TabsBarPosition {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct ColumnTabsPreferences {
-    /// Which side of the column's content the bar occupies. Default: `right`.
+    /// Which side of the column's content the bar occupies. Default: `left`.
     pub bar_position: TabsBarPosition,
     /// Bar width in points. Default: 28, accepted range 16–72.
     pub bar_width: f64,
@@ -80,7 +80,7 @@ pub struct ColumnTabsPreferences {
 impl Default for ColumnTabsPreferences {
     fn default() -> Self {
         Self {
-            bar_position: TabsBarPosition::Right,
+            bar_position: TabsBarPosition::Left,
             bar_width: DEFAULT_BAR_WIDTH,
             icon_size: DEFAULT_ICON_SIZE,
         }
@@ -149,9 +149,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_are_a_right_side_bar_28_wide_with_16_point_icons() {
+    fn defaults_are_a_left_side_bar_28_wide_with_16_point_icons() {
         let preferences = ColumnTabsPreferences::default();
-        assert_eq!(preferences.bar_position, TabsBarPosition::Right);
+        assert_eq!(preferences.bar_position, TabsBarPosition::Left);
         assert!((preferences.bar_width - 28.0).abs() < f64::EPSILON);
         assert!((preferences.icon_size - 16.0).abs() < f64::EPSILON);
         assert!(preferences.validate().is_ok());

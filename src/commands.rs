@@ -22,6 +22,7 @@ mod transfer;
 use display_navigation::{DisplayTarget, display_at, select_display, visible_frame};
 
 use crate::config::Config;
+use crate::ecs::column_tabs_presentation::TabsSelectionState;
 use crate::ecs::display::FloatingLayer;
 use crate::ecs::focus::FocusCoordinator;
 use crate::ecs::layout::{Column, LayoutStrip, centered_origin_in_viewport};
@@ -232,29 +233,93 @@ pub(crate) fn get_window_in_direction(
     strip: &LayoutStrip,
     focused: Option<Entity>,
 ) -> Option<Entity> {
+    get_window_in_direction_with_tabs_selection(
+        direction,
+        entity,
+        Entity::PLACEHOLDER,
+        strip,
+        focused,
+        None,
+    )
+}
+
+/// Resolves the window a horizontal or absolute column-direction focus targets.
+///
+/// A valid remembered Tabs item owns the column's representative. Only when the
+/// column has no remembered item (or the remembered identity no longer names one
+/// of that column's items) does this fall back to the layout's ordinary
+/// representative rule. `fallback_item_index` preserves horizontal navigation's
+/// position-biased rule for Stack columns; absolute column targets pass `None`.
+fn column_focus_target(
+    strip_entity: Entity,
+    column_index: usize,
+    strip: &LayoutStrip,
+    focused: Option<Entity>,
+    selection: Option<&TabsSelectionState>,
+    fallback_item_index: Option<usize>,
+) -> Option<Entity> {
+    let column = strip.get(column_index).ok()?;
+    let remembered = selection
+        .and_then(|selection| selection.get(strip_entity, column.state().id))
+        .and_then(|item_id| column.items().iter().find(|item| item.id() == item_id))
+        .and_then(|item| item.representative(focused));
+    remembered.or_else(|| match fallback_item_index {
+        Some(item_index) => column.representative_at_or_last(item_index, focused),
+        None => column.representative(focused),
+    })
+}
+
+/// Directional focus with the active Space's remembered Column Tabs selection.
+///
+/// `strip_entity` keys that memory. The older no-selection entry point above is
+/// kept as a wrapper for pure layout callers and tests that do not own a World.
+#[instrument(level = Level::DEBUG, ret)]
+pub(crate) fn get_window_in_direction_with_tabs_selection(
+    direction: &Direction,
+    entity: Entity,
+    strip_entity: Entity,
+    strip: &LayoutStrip,
+    focused: Option<Entity>,
+    selection: Option<&TabsSelectionState>,
+) -> Option<Entity> {
     let index = strip.index_of(entity).ok()?;
 
     match direction {
-        Direction::West => strip.left_neighbour(entity, focused),
-        Direction::East => strip.right_neighbour(entity, focused),
-
-        Direction::First => strip
-            .first()
-            .ok()
-            .and_then(|column| column.representative(focused)),
-
-        Direction::Last => strip
-            .last()
-            .ok()
-            .and_then(|column| column.representative(focused)),
-
-        Direction::Nth(index) => strip
-            .get(*index)
-            .ok()
-            .and_then(|column| column.representative(focused)),
+        Direction::West => {
+            let target = index.checked_sub(1)?;
+            let item_index = strip.get(index).ok()?.position_of(entity)?;
+            column_focus_target(
+                strip_entity,
+                target,
+                strip,
+                focused,
+                selection,
+                Some(item_index),
+            )
+        }
+        Direction::East => {
+            let target = index.checked_add(1)?;
+            let item_index = strip.get(index).ok()?.position_of(entity)?;
+            column_focus_target(
+                strip_entity,
+                target,
+                strip,
+                focused,
+                selection,
+                Some(item_index),
+            )
+        }
+        Direction::First => column_focus_target(strip_entity, 0, strip, focused, selection, None),
+        Direction::Last => strip.len().checked_sub(1).and_then(|target| {
+            column_focus_target(strip_entity, target, strip, focused, selection, None)
+        }),
+        Direction::Nth(target) => {
+            column_focus_target(strip_entity, *target, strip, focused, selection, None)
+        }
 
         // Vertical movement is movement between a column's logical items; a
-        // one-item column simply has no neighbour in that direction.
+        // one-item column simply has no neighbour in that direction. Tabs
+        // selection is deliberately absent: North/South navigate items.
         Direction::North => {
             let column = strip.get(index).ok()?;
             let position = column.position_of(entity)?;
@@ -486,26 +551,29 @@ fn move_focus_from_screen_centre(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn entry_focus_target(
     direction: &Direction,
     strip: &LayoutStrip,
     focused: Option<Entity>,
 ) -> Option<Entity> {
-    match direction {
-        Direction::East | Direction::First => strip
-            .first()
-            .ok()
-            .and_then(|column| column.representative(focused)),
-        Direction::West | Direction::Last => strip
-            .last()
-            .ok()
-            .and_then(|column| column.representative(focused)),
-        Direction::Nth(index) => strip
-            .get(*index)
-            .ok()
-            .and_then(|column| column.representative(focused)),
-        Direction::North | Direction::South => None,
-    }
+    entry_focus_target_with_tabs_selection(direction, Entity::PLACEHOLDER, strip, focused, None)
+}
+
+pub(crate) fn entry_focus_target_with_tabs_selection(
+    direction: &Direction,
+    strip_entity: Entity,
+    strip: &LayoutStrip,
+    focused: Option<Entity>,
+    selection: Option<&TabsSelectionState>,
+) -> Option<Entity> {
+    let target = match direction {
+        Direction::East | Direction::First => 0,
+        Direction::West | Direction::Last => strip.len().checked_sub(1)?,
+        Direction::Nth(index) => *index,
+        Direction::North | Direction::South => return None,
+    };
+    column_focus_target(strip_entity, target, strip, focused, selection, None)
 }
 
 fn log_focus_navigation(
@@ -540,8 +608,9 @@ fn log_focus_navigation(
 ///
 /// `Some(Entity)` with the entity of the newly focused window, otherwise `None`.
 #[allow(
+    clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "exhaustive command/source branches share one admission or capture boundary"
+    reason = "focus navigation joins independent ECS inputs and its exhaustive command branches in one admission boundary"
 )]
 fn command_move_focus(
     In(operation): In<Operation>,
@@ -550,6 +619,7 @@ fn command_move_focus(
     active_display: ActiveDisplay,
     window_manager: Res<WindowManager>,
     focus: Res<FocusCoordinator>,
+    tabs_selection: Res<TabsSelectionState>,
     mut commands: Commands,
 ) -> crate::errors::Result<()> {
     let operation = &operation;
@@ -565,11 +635,15 @@ fn command_move_focus(
     let navigation_strip = windows.navigable_strip(active_display.active_strip());
     let active_strip = &navigation_strip;
     if let Some(Direction::Nth(index)) = direction {
-        let target = active_strip
-            .get(*index)
-            .ok()
-            .and_then(|column| column.representative(focused))
-            .ok_or_else(|| crate::errors::Error::rejected("column_out_of_range"))?;
+        let target = column_focus_target(
+            active_display.active_strip_entity(),
+            *index,
+            active_strip,
+            focused,
+            Some(&tabs_selection),
+            None,
+        )
+        .ok_or_else(|| crate::errors::Error::rejected("column_out_of_range"))?;
         commands.focus_entity(target, true);
         commands.ensure_visible(target);
         return Ok(());
@@ -647,7 +721,15 @@ fn command_move_focus(
     // be unable to leave that window. Enter the active strip from the
     // appropriate side so subsequent presses behave normally.
     let candidate = if active_strip.contains(focused_entity) {
-        get_window_in_direction(direction, focused_entity, active_strip, focused).or_else(|| {
+        get_window_in_direction_with_tabs_selection(
+            direction,
+            focused_entity,
+            active_display.active_strip_entity(),
+            active_strip,
+            focused,
+            Some(&tabs_selection),
+        )
+        .or_else(|| {
             // At the right edge going East, enter the native fullscreen Space.
             (matches!(direction, Direction::East)
                 && active_strip
@@ -661,7 +743,13 @@ fn command_move_focus(
             .flatten()
         })
     } else {
-        entry_focus_target(direction, active_strip, focused)
+        entry_focus_target_with_tabs_selection(
+            direction,
+            active_display.active_strip_entity(),
+            active_strip,
+            focused,
+            Some(&tabs_selection),
+        )
     };
 
     if let Some(entity) = candidate {

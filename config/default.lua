@@ -22,7 +22,7 @@ spool.setup {
   -- width next to the window, so a window is never narrowed, shortened, or
   -- drawn under the bar.
   column_tabs = {
-    bar_position = "right", -- "right" or "left"
+    bar_position = "left", -- "left" or "right"
     bar_width = 28, -- points; 16-72. Reserved beside the window content.
     icon_size = 16, -- points; 6-48, and it must fit inside bar_width.
   },

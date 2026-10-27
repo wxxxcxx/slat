@@ -1946,11 +1946,11 @@ mod lua_setup_tests {
     }
 
     #[test]
-    fn column_tabs_defaults_to_a_right_bar_28_wide_with_16_point_icons() {
+    fn column_tabs_defaults_to_a_left_bar_28_wide_with_16_point_icons() {
         let preferences = Config::default().column_tabs();
         assert_eq!(
             preferences.bar_position,
-            crate::config::column_tabs::TabsBarPosition::Right
+            crate::config::column_tabs::TabsBarPosition::Left
         );
         assert!((preferences.bar_width - 28.0).abs() < f64::EPSILON);
         assert!((preferences.icon_size - 16.0).abs() < f64::EPSILON);

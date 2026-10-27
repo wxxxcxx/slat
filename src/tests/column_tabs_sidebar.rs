@@ -126,8 +126,7 @@ fn focus_second_column(harness: &mut TestHarness) {
     harness.pump_frames(20);
 }
 
-/// Two Columns, each in its own column, with the default chrome: a right bar of
-/// 28 points.
+/// Two Columns, each in its own column, with an explicit right bar of 28 points.
 #[test]
 fn a_tabs_column_reserves_its_bar_beside_the_content_and_pushes_later_columns_right() {
     let mut harness = harness_with(ColumnDefaultMode::Stack, side(TabsBarPosition::Right));
