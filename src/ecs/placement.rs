@@ -68,6 +68,7 @@ use bevy::prelude::World;
 use tracing::debug;
 
 use crate::ecs::layout::LayoutStrip;
+use crate::ecs::membership;
 use crate::ecs::{
     Floating, FullscreenDefaultsDeferred, FullscreenReturn, InitialWindowMarker, RetilePending,
     WindowDefaultsApplied, WindowDefaultsPending, WindowOwnershipChanged,
@@ -347,13 +348,11 @@ fn leave_every_strip(commands: &mut Commands, members: &[Entity]) {
     let members = members.to_vec();
     commands.queue(move |world: &mut World| {
         let mut strips = world.query::<&mut LayoutStrip>();
-        for mut strip in strips.iter_mut(world) {
-            for member in &members {
-                if strip.contains(*member) {
-                    strip.remove(*member);
-                }
-            }
-        }
+        membership::leave_everywhere(
+            strips.iter_mut(world),
+            &members,
+            membership::Departure::Placement,
+        );
     });
 }
 

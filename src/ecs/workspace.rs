@@ -19,6 +19,7 @@ use super::{ActiveDisplayMarker, SpawnWindowTrigger};
 use crate::config::Config;
 use crate::ecs::focus::FocusCoordinator;
 use crate::ecs::layout::LayoutStrip;
+use crate::ecs::membership::{self, Departure};
 use crate::ecs::native_space::{self, VisibleNativeSpaceMarker};
 use crate::ecs::params::{WindowCtx, Windows};
 use crate::ecs::reconcile::WindowUnavailable;
@@ -206,9 +207,7 @@ pub(super) fn reconcile_native_fullscreen(
         // window in the same frame (startup projection, a Space move), so the
         // invariant is enforced whenever this runs, not only at entry.
         for mut strip in &mut workspaces {
-            if strip.contains(window) {
-                strip.remove(window);
-            }
+            membership::apply(&mut strip, membership::leave(window, Departure::Fullscreen));
         }
         if marked.contains(window) {
             continue;
@@ -273,9 +272,7 @@ fn rehome_native_fullscreen_windows(
             continue;
         }
         for mut strip in &mut workspaces {
-            if strip.contains(entity) {
-                strip.remove(entity);
-            }
+            membership::apply(&mut strip, membership::leave(entity, Departure::Fullscreen));
         }
         if let Ok((observed, mut position, mut bounds, mut desired, mut presented)) =
             frames.get_mut(entity)
@@ -408,10 +405,13 @@ fn detect_moved_windows(
             .unwrap_or_else(|| vec![entity]);
         for (mut strip, strip_entity) in &mut workspaces {
             if strip_entity == activated_workspace {
-                strip.append_tab_group(&moving_entities);
+                membership::batch::admit_group(&mut strip, &moving_entities);
             } else {
                 for moving_entity in &moving_entities {
-                    strip.remove(*moving_entity);
+                    membership::apply(
+                        &mut strip,
+                        membership::leave(*moving_entity, Departure::SpaceChange),
+                    );
                 }
             }
         }
@@ -744,10 +744,14 @@ fn target_workspace(
         .copied()
 }
 
-fn remove_windows_from_strips(entities: &[Entity], workspaces: &mut DestructionWorkspaces) {
+fn remove_windows_from_strips(
+    entities: &[Entity],
+    workspaces: &mut DestructionWorkspaces,
+    reason: Departure,
+) {
     for (mut strip, ..) in workspaces.iter_mut() {
         for entity in entities {
-            strip.remove(*entity);
+            membership::apply(&mut strip, membership::leave(*entity, reason));
         }
     }
 }
@@ -775,15 +779,15 @@ fn move_layout_group(
         let Ok((mut source_strip, ..)) = workspaces.get_mut(source) else {
             return Vec::new();
         };
-        source_strip.take_windows_preserving_layout(&selected)
+        membership::batch::extract(&mut source_strip, &selected)
     };
 
     let moved = extracted.all_windows();
-    remove_windows_from_strips(&moved, workspaces);
+    remove_windows_from_strips(&moved, workspaces, Departure::SpaceChange);
     let Ok((mut target_strip, ..)) = workspaces.get_mut(target.entity) else {
         return Vec::new();
     };
-    target_strip.append_strip(&mut extracted);
+    membership::batch::handover(&mut target_strip, &mut extracted);
     moved
 }
 
@@ -838,10 +842,10 @@ fn rehome_pending_workspace(
         }
     }
 
-    remove_windows_from_strips(&floating, workspaces);
+    remove_windows_from_strips(&floating, workspaces, Departure::Placement);
     finish_rehomed_windows(&floating, commands);
     for (entity, workspace_id, index) in hidden {
-        remove_windows_from_strips(&[entity], workspaces);
+        remove_windows_from_strips(&[entity], workspaces, Departure::Hidden);
         if let Ok(mut entity_commands) = commands.get_entity(entity) {
             entity_commands
                 .try_insert(PreviousTiledStrip {
@@ -907,7 +911,7 @@ fn rehome_detached_pending_windows(
                 .push(entity);
             continue;
         }
-        remove_windows_from_strips(&[entity], workspaces);
+        remove_windows_from_strips(&[entity], workspaces, Departure::Placement);
         if floating {
             finish_rehomed_windows(&[entity], commands);
             continue;
@@ -924,7 +928,10 @@ fn rehome_detached_pending_windows(
             continue;
         }
         if let Ok((mut target_strip, ..)) = workspaces.get_mut(target.entity) {
-            target_strip.insert_at(pending.index, entity);
+            membership::apply(
+                &mut target_strip,
+                membership::restore(entity, pending.index),
+            );
             if let Ok(mut entity_commands) = commands.get_entity(entity) {
                 entity_commands.try_remove::<PreviousTiledStrip>();
             }

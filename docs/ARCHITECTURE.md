@@ -858,7 +858,7 @@ the shared visible-Space predicate also gates follow completion.
 
 - **`Window`:** A wrapper around a macOS window handle (AXUIElement).
 - **`Display`:** Represents a physical monitor and its bounds.
-- **`LayoutStrip`:** One per native Space; manages its ordered list of `Column`s. That deque is the strip's only structural collection: each column carries its own intent (`ColumnState`) and each item carries its own height state, so no second list has to be kept in step (ADR 0028). `insert_after(anchor, entity)` is its only insertion primitive: it opens a fresh column directly after the whole column holding `anchor`, and `append` remains the last-column case.
+- **`LayoutStrip`:** One per native Space; manages its ordered list of `Column`s. That deque is the strip's only structural collection: each column carries its own intent (`ColumnState`) and each item carries its own height state, so no second list has to be kept in step (ADR 0028). `insert_after(anchor, entity)` is its only insertion primitive: it opens a fresh column directly after the whole column holding `anchor`, and `append` remains the last-column case. The methods that add or remove a member (`append`, `insert_at`, `insert_after`, `remove`, `append_column`, `append_strip`, `append_tab_group`, `insert_tab_group_at`, `take_windows_preserving_layout`) are implementation primitives: production code states an `ecs::membership::MembershipEdit` or a named `ecs::membership::batch` command instead (ADR 0043).
 - **`NativeSpace`:** Stable session ID, per-display ordinal, and user/fullscreen kind read from macOS.
 - **`LayoutPosition`:** A window's logical slot inside its `LayoutStrip`.
 - **`Position` / `Bounds`:** Compatibility inputs used by the existing strip math while the layout model is progressively deepened. They are not physical truth and do not directly drive macOS writes.
@@ -879,7 +879,7 @@ the shared visible-Space predicate also gates follow completion.
 - **`Floating`:** Marks a tracked window that is outside the tiling layout but remains focusable and operable. It is the placement fact, and `placement::apply_placement` is the only production writer of it ([ADR 0041](adr/0041-placement-is-one-fact-and-one-writer.md)): the writer states the marker and the strip membership together, so a floating window is never a strip member. `Tiling` present always implies `Floating` present, because the sticky policy writer delegates its placement half to the same writer. The marker is not a mode: `WindowVisibility`, `ParkedTile`, `NativeFullscreen` and `WindowUnavailable` stay independent facts about the same window.
 - **`Tiling`:** The sticky tiling policy record of one demoted logical item (ADR 0031). It holds the whole `TilingState` — `FloatingTooLarge(axes)`, `FloatingConstraintConflict`, or `FloatingFitRecovered(reason)` — plus the strip that owned the item and its stable `StackItemId`; the reason, the oversized axes and the diagnostic phase are read from that one state instead of from stored copies. `tiling_state::write_decision` is its only writer, so demotion, a recovered diagnosis, and an accepted retile cannot assemble it in two places.
 - **`WindowVisibility`:** Records why a tracked window is temporarily unavailable (`Minimized` or `Hidden`) without changing whether it is tiled or floating.
-- **`Participation`:** Not a component: the read-only projection `Windows::participation(entity)` builds from the components above plus `ParkedTile`, `WindowUnavailable`, `RetilePending`, and `NativeWindowSizeRange`. It is the one answer to "what is this window participating in" — tiled, floating with its sticky reason and diagnostic phase, pending on unusable native size evidence, or excluded by parking/visibility/native fullscreen/unavailability. The components stay orthogonal and remain the state. The sticky reason and phase come from the single `Tiling` record. The placement fact now has one writer (`src/ecs/placement.rs`), which also leaves the strip, so the two halves of one decision cannot disagree ([ADR 0041](adr/0041-placement-is-one-fact-and-one-writer.md)); entering the layout and the remaining structural membership edits are still open C3 work (see [One read path for window participation](#one-read-path-for-window-participation)).
+- **`Participation`:** Not a component: the read-only projection `Windows::participation(entity)` builds from the components above plus `ParkedTile`, `WindowUnavailable`, `RetilePending`, and `NativeWindowSizeRange`. It is the one answer to "what is this window participating in" — tiled, floating with its sticky reason and diagnostic phase, pending on unusable native size evidence, or excluded by parking/visibility/native fullscreen/unavailability. The components stay orthogonal and remain the state. The sticky reason and phase come from the single `Tiling` record. The placement fact now has one writer (`src/ecs/placement.rs`), which also leaves the strip, so the two halves of one decision cannot disagree ([ADR 0041](adr/0041-placement-is-one-fact-and-one-writer.md)), and every structural membership change now states a named edit in `src/ecs/membership.rs` ([ADR 0043](adr/0043-membership-has-one-command-surface.md), see [One command surface for structural membership](#one-command-surface-for-structural-membership)).
 - **`RepositionMarker` / `ResizeMarker`**: Command requests. For windows they are consumed into layout state; for layout strips they continue to drive strip animation.
 - **`WindowFrameMotion`**: Marks a presented frame that has not converged to its desired frame.
 
@@ -1103,13 +1103,84 @@ writes `Floating` and the strip departure together (ADR 0041). The slice after
 that gave the decision one landing as well: `placement::apply_layout_decision`
 reads `Tile` / `Float` / `Defer` once for both stages of an arrival, and
 `LandingStage` says only which side effects that moment allows, so the defaults
-latch is written there and nowhere else (ADR 0042). This is still not "C3 done":
-`Floating` is not a derived query surface, and structural membership keeps its
-existing owners — the layout entry (`layout::enter_layout`, called by the
-arriving-window path and the retile path) inserts members, and a demotion now
-leaves that to the placement writer instead of editing the strip itself. Do not
-add a third membership writer, and do not read the compatibility bit as if it
-were the sticky policy.
+latch is written there and nowhere else (ADR 0042). The slice after that gave
+structural membership one command surface: adding a window to a strip or removing
+it is a named `ecs::membership::MembershipEdit` with a reason, whole-layout moves
+are named `ecs::membership::batch` commands, and no other production file writes a
+strip's structure (ADR 0043). This is still not "C3 done": `Floating` is not a
+derived query surface, and do not read the compatibility bit as if it were the
+sticky policy.
+
+### One command surface for structural membership
+
+"Who changed this strip's structure?" has one answer: `src/ecs/membership.rs`.
+Audit A14 counted nineteen production structural-write sites and a document that
+claimed two owners; the count could not be checked. The count is now checkable,
+because production code does not call a strip mutator at all.
+
+A single-window change states one edit and applies it:
+
+| `MembershipEdit` | Meaning | Example callers |
+| --- | --- | --- |
+| `Enter { entity, placement }` | the window joins as a fresh column at an explicit anchor (ADR 0033); an anchor that no longer resolves appends | the arriving-window path and the retile path, both through `layout::enter_layout` |
+| `Restore { entity, index }` | the window re-joins at the column slot it left | Space reassignment restoring a window that stayed tiled |
+| `Leave { entity, reason }` | the window stops being a member | placement, minimize/hide, native fullscreen, Space change, despawn, retile, a carried layout that excludes it |
+
+`reason` is a `Departure` (`Placement`, `Hidden`, `Fullscreen`, `SpaceChange`,
+`Retire`, `Retile`, `Handover`). It never changes what the edit does — `apply` is
+idempotent for every variant — it names the decision that owns the change, so the
+call site is the audit trail. A demotion states `Departure::Placement` because it
+reaches the strip through the placement writer (ADR 0041, ADR 0031); its reason is
+the `Tiling` record, not a second copy at the strip.
+
+A whole-layout move is a named command, never a loop of single-window edits,
+because it carries column identity, column order and item weights:
+
+| `membership::batch` | Meaning |
+| --- | --- |
+| `handover(target, carried)` | a carried layout lands in the target; any member the target already held leaves first |
+| `extract(source, selected)` | split a group out of a strip, keeping stacks, native tab groups and column identity on both sides |
+| `rebuild(strip, present)` | reconcile the strip to the native window list for its Space, keeping the order of the windows that stay |
+| `admit_group(strip, group)` | one logical item (one window, or one native tab group) lands as one column |
+| `adopt_column(strip, column)` | one carried column joins a strip being built for a Space move |
+
+The current writer set, and the two deliberate exceptions:
+
+- **Placement and demotion:** `placement::apply_placement` drops members through
+  `membership::leave_everywhere(.., Departure::Placement)`. This single site is
+  what the audit counted as eleven separate writers before ADR 0041.
+- **Entry:** `layout::enter_layout` is the one anchor decision and delegates the
+  structural edit to `MembershipEdit::Enter`.
+- **Triggers:** Space change, the floating observer, minimize/hide, retile, and
+  despawn each state one `Leave` with their own reason.
+- **Space bookkeeping:** `ecs/workspace.rs` states `Leave` (fullscreen,
+  Space change, placement, hidden) and uses `batch::extract` + `batch::handover`
+  for a destroyed or reassigned Space.
+- **Native Space moves:** `ecs/native_space.rs` builds the carried projection with
+  `batch::adopt_column` / `batch::extract` / `batch::handover` and lands it with
+  `batch::handover` or `batch::admit_group`.
+- **Startup projection:** `ecs/systems.rs` reconciles a strip to the native window
+  list with `batch::rebuild`.
+- **Exception — column and item ordering.** `move_column_relative`
+  (`src/commands.rs`) and `swap_items` (`src/ecs/layout_ops.rs`,
+  `src/commands/layout_edit.rs`) reorder members that are already in the strip.
+  They add and remove nothing, so they are not membership edits and stay with the
+  command that owns the order. A transactional command may also edit a *clone* of a
+  strip (`layout_edit.rs`); the clone is committed only if the whole proposal is
+  valid, which is a proposal boundary, not a membership writer.
+- **Exception — the Bar.** It reads strips (`Query<&LayoutStrip>`) and previews
+  drags in its own window-set model. It never writes a strip and never will.
+
+Parking is not a membership edit at all: `ParkedTile` changes a tile's target and
+keeps its column (ADR 0025). `WindowVisibility` and `NativeFullscreen` state the
+platform's permission, and the strip departure that follows each of them is the
+named `Leave` above.
+
+`src/tests/membership.rs` pins this: every edit variant keeps member order, column
+identity, item weights and the structure revision; enter, restore and leave are
+idempotent; every `Departure` is constructed by production code; parking and the
+participation projection write no membership; and a source scan fails if any
+production file outside `layout.rs` and `membership.rs` calls a strip mutator.
 
 ### One comparison for a Tabs raise grant
 

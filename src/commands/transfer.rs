@@ -7,6 +7,7 @@ use super::display_navigation::{DisplayTarget, select_display};
 use super::{MoveFocus, checked_window_frame};
 use crate::ecs::focus::FocusCoordinator;
 use crate::ecs::layout::centered_origin_in_viewport;
+use crate::ecs::membership;
 use crate::ecs::native_space::{DisplayMovePlan, NativeSpaceTransactions};
 use crate::ecs::params::Windows;
 use crate::manager::Size;
@@ -99,8 +100,8 @@ pub(super) fn execute(
     let mut destination = destination_strip.clone();
     if state.is_tiled() {
         let selected = members.iter().copied().collect();
-        let mut transferred = source.take_windows_preserving_layout(&selected);
-        destination.append_strip(&mut transferred);
+        let mut transferred = membership::batch::extract(&mut source, &selected);
+        membership::batch::handover(&mut destination, &mut transferred);
         if !destination.width_budget_is_valid() {
             return Err(crate::errors::Error::rejected("invalid_layout_geometry"));
         }

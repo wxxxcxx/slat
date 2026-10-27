@@ -15,8 +15,9 @@ use tracing::{debug, error, instrument, warn};
 use crate::commands::{Action, MoveFocus};
 use crate::config::Config;
 use crate::ecs::display::FloatingLayer;
-use crate::ecs::layout::{Column, LayoutStrip};
+use crate::ecs::layout::{Column, EntryPlacement, LayoutStrip};
 use crate::ecs::layout_snapshot::{LayoutSession, matches_window};
+use crate::ecs::membership::{self, Departure};
 use crate::ecs::params::Windows;
 use crate::ecs::topology::{NativeTopology, SpaceClaim, WindowMemberships};
 use crate::ecs::window_frame::{DisplayTransferFrame, DisplayTransferReadback};
@@ -436,7 +437,7 @@ impl PendingMoveLayout {
         let mut captured = LayoutStrip::new(space_id);
         // The column value already carries its identity and intent; nothing has
         // to be looked up and passed alongside it.
-        captured.append_column(column);
+        membership::batch::adopt_column(&mut captured, column);
         if !remaining.is_empty() {
             let mut sources = sources;
             sources.sort_unstable_by_key(|strip| strip.id());
@@ -452,16 +453,19 @@ impl PendingMoveLayout {
                     continue;
                 }
                 let mut source = source.clone();
-                let mut associated = source.take_windows_preserving_layout(&remaining);
+                let mut associated = membership::batch::extract(&mut source, &remaining);
                 for entity in associated.all_windows() {
                     remaining.remove(&entity);
                 }
-                captured.append_strip(&mut associated);
+                membership::batch::handover(&mut captured, &mut associated);
             }
             // Floats and not-yet-placed members have no source column to retain.
             for member in members {
                 if remaining.remove(&member.entity) {
-                    captured.append(member.entity);
+                    membership::apply(
+                        &mut captured,
+                        membership::enter(member.entity, EntryPlacement::LastColumn),
+                    );
                 }
             }
         }
@@ -472,14 +476,14 @@ impl PendingMoveLayout {
         let mut strip = match self {
             Self::AssociatedWindows => {
                 let mut strip = LayoutStrip::new(space_id);
-                strip.append_tab_group(tiled);
+                membership::batch::admit_group(&mut strip, tiled);
                 strip
             }
             Self::Columns(captured) => captured.clone(),
         };
         for entity in strip.all_windows() {
             if !tiled.contains(&entity) {
-                strip.remove(entity);
+                membership::apply(&mut strip, membership::leave(entity, Departure::Handover));
             }
         }
         strip
@@ -1534,7 +1538,10 @@ pub(crate) fn reconcile_native_space_transactions(ctx: NativeSpaceReconciliation
                 if strip.id() == pending.target_space_id {
                     for entity in &moved_entities {
                         if !tiled.contains(entity) {
-                            strip.remove(*entity);
+                            membership::apply(
+                                &mut strip,
+                                membership::leave(*entity, Departure::Handover),
+                            );
                         }
                     }
                     if tiled.iter().all(|entity| strip.contains(*entity)) {
@@ -1542,7 +1549,7 @@ pub(crate) fn reconcile_native_space_transactions(ctx: NativeSpaceReconciliation
                     }
                     match &pending.layout {
                         PendingMoveLayout::AssociatedWindows => {
-                            strip.append_tab_group(&tiled);
+                            membership::batch::admit_group(&mut strip, &tiled);
                             target_anchor = tiled.first().copied();
                         }
                         PendingMoveLayout::Columns(_) => {
@@ -1555,15 +1562,15 @@ pub(crate) fn reconcile_native_space_transactions(ctx: NativeSpaceReconciliation
                                 .columns()
                                 .next()
                                 .and_then(|column| column.representative(None));
-                            for entity in projection.all_windows() {
-                                strip.remove(entity);
-                            }
-                            strip.append_strip(&mut projection);
+                            membership::batch::handover(&mut strip, &mut projection);
                         }
                     }
                 } else {
                     for entity in &moved_entities {
-                        strip.remove(*entity);
+                        membership::apply(
+                            &mut strip,
+                            membership::leave(*entity, Departure::SpaceChange),
+                        );
                     }
                 }
             }

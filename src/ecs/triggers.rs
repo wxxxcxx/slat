@@ -22,6 +22,7 @@ use super::{
 use crate::config::Config;
 use crate::ecs::focus::{FocusCoordinator, FocusSignal};
 use crate::ecs::layout::{EntryPlacement, LayoutStrip, WidthIntent, enter_layout};
+use crate::ecs::membership::{self, Departure};
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
 use crate::ecs::params::{WindowCtx, Windows};
 use crate::ecs::placement::{
@@ -597,7 +598,10 @@ pub(super) fn mission_control_trigger(
                         );
                         // Simply removing them from the current strip is enough,
                         // they will be re-detected during the workspace change.
-                        active_strip.remove(entity);
+                        membership::apply(
+                            &mut active_strip,
+                            membership::leave(entity, Departure::SpaceChange),
+                        );
                     }
                 }
             }
@@ -864,9 +868,7 @@ pub(super) fn window_floating_trigger(
     // a floating window still reserves column space in the strip otherwise,
     // leaving a gap that never closes on its own.
     for (mut strip, _) in &mut workspaces {
-        if strip.contains(entity) {
-            strip.remove(entity);
-        }
+        membership::apply(&mut strip, membership::leave(entity, Departure::Placement));
     }
 
     // Tabs policy already removed the whole item and inserted this marker. The
@@ -965,7 +967,7 @@ pub(super) fn window_visibility_trigger(
         for mut strip in workspaces {
             if strip.contains(entity) {
                 remember_tiled_strip(entity, &strip, &mut commands);
-                strip.remove(entity);
+                membership::apply(&mut strip, membership::leave(entity, Departure::Hidden));
             }
         }
     }
@@ -1192,7 +1194,7 @@ pub(super) fn retile_window_trigger(
     debug!("Entity {entity} is tiled again.");
 
     for (_, mut strip, _, _) in &mut workspaces {
-        strip.remove(entity);
+        membership::apply(&mut strip, membership::leave(entity, Departure::Retile));
     }
 
     // The strip the window ended up in, and whether that strip is the one
@@ -2187,7 +2189,7 @@ pub(super) fn window_removal_trigger(
             "Removing despawned entity {entity} from strip {}",
             strip.id()
         );
-        strip.remove(entity);
+        membership::apply(&mut strip, membership::leave(entity, Departure::Retire));
     }
 }
 

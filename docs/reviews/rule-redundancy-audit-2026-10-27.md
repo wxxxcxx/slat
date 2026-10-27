@@ -19,7 +19,7 @@
   2. Tabs permit（A2）
   3. focus source（A3）
   4. height participation（A6）
-  5. Floating / structural membership（A12、A13、A14）—— A12、A13 已实现（ADR 0041、ADR 0042）；A14 的结构命令面仍未做
+  5. Floating / structural membership（A12、A13、A14）—— A12、A13、A14 均已实现（ADR 0041、ADR 0042、ADR 0043）
 
 这 5 步没有点名表 A 里的 A5、A7、A8、A9、A11；它们不因这次排序而取消，仍按各自优先级单独处理。
 
@@ -409,13 +409,49 @@ Space 的窗口仍然保持 floating + pending。
 
 **建议优先级**：P2（文档部分可以立刻做）。
 
-**部分完成**：ADR 0041 与本片（ADR 0042）之后，
-`docs/ARCHITECTURE.md` 的 “One read path for window participation” 一节已不再
-声称“两个结构所有者”，而是写明现状：`layout::enter_layout` 负责入列，撤出
-已交给 placement writer。**仍未完成**的是 A14 的后半段：`workspace.rs`、
-`native_space.rs`、`systems.rs` 与 retile 事务里的其余结构写入点没有迁移，
-也没有 `MembershipEdit` 单一命令面，所以“写入者数量”还不是可检查的数字。
-本片不碰这条路径。
+**已实现**：[ADR 0043](../adr/0043-membership-has-one-command-surface.md) 把结构成员
+编辑收成 `src/ecs/membership.rs` 一个命令面。完成范围与未完成项分开记：
+
+- **API（已实现）**：`MembershipEdit::{Enter{placement}, Restore{index},
+  Leave{reason}}`，`reason` 是 `Departure::{Placement, Hidden, Fullscreen,
+  SpaceChange, Retire, Retile, Handover}`；`apply` 对每个变体幂等，并返回
+  `MembershipChange`（入列落到的 `ColumnId` / 离列前的 index），所以调用方
+  不必再读一遍条带来写 `PreviousTiledStrip`。整条带的移动不伪装成单窗口编辑，
+  而是命名 batch：`handover`、`extract`、`rebuild`、`admit_group`、
+  `adopt_column`，另有 `leave_everywhere` 供 placement writer 使用。
+- **迁移（已实现）**：生产代码现在有 15 个 `membership::apply` 调用点、12 个
+  `membership::batch::` 调用点、1 个 `leave_everywhere` 调用点，均可用
+  `rg 'membership::'` 枚举。审计表里的 19 处裸写入全部消失，A12 在
+  `placement.rs` 增加的那 1 处改为 `leave_everywhere`，retile 事务的 2 处改为
+  `Leave{Retile}` + `Enter`（`enter_layout` 委托 Enter）。demote 没有独立的
+  `Demote` 变体，因为它经 `write_decision` → placement writer 到达条带，reason
+  是 `Tiling` 记录而不是条带上的第二份理由。
+- **例外（明确不迁移，已写进文档与扫描白名单）**：列/项排序
+  `move_column_relative`（`src/commands.rs`）与 `swap_items`
+  （`src/ecs/layout_ops.rs`、`src/commands/layout_edit.rs` 对条带克隆的事务性提案）
+  只重排已在条带内的成员，不增不删；Bar 只读 `Query<&LayoutStrip>` 并在自己的
+  window-set 模型里预览拖动，从不写条带。
+- **可检查的数字（已实现）**：`src/tests/membership.rs::no_production_file_edits_a_strip_directly`
+  扫描生产源码，除 `ecs/layout.rs`（原语 + `enter_layout`）与
+  `ecs/membership.rs`（命令）外，任何文件对条带绑定调用
+  `append`/`insert_at`/`insert_after`/`remove`/`append_column`/`append_strip`/
+  `append_tab_group`/`insert_tab_group_at`/`take_windows_preserving_layout`
+  都会失败。`docs/ARCHITECTURE.md` 的 “One command surface for structural
+  membership” 一节列出当前 writer 清单与两条例外。
+- **未完成（明确保留）**：`Floating` 仍不是派生查询面，placement writer 仍承担
+  “撤出条带”的一半——那是 C3 读侧与 `Floating` 单一事实的剩余工作，不是本命令面
+  的缺口。另外，**决策点数量没有减少**：19 处仍然是 19 处各自的语义判断（新窗口、
+  retile、隐藏、全屏、Space 变更、销毁、handover、native rebuild），减少的是“能
+  直接改结构的写入者”。把 19 处压成更少条目需要按生命周期重新设计，本项没有做，
+  也不建议在没有行为测试护栏时做。
+- **验证**：`src/tests/membership.rs` 12 个测试覆盖成员/列顺序、column identity、
+  structure revision、native tabs/stack 权重、Enter/Restore/Leave 幂等、
+  `handover` 重复成员不重复、`extract` 身份不复用、`rebuild` 保序、每个
+  `Departure` 都被生产代码构造、parking 不写成员关系；行为回归由既有
+  `window_insertion`、`layout_strip`、`tiled_visibility`、`hidden_space_layout`、
+  `native_move`、`native_space_projection`、`space_handover_intake`、
+  `floating_windows`、`placement`、`tiling`、`participation` 承担
+  （`cargo test -p spool` 全量通过）。
 
 ---
 

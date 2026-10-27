@@ -54,7 +54,7 @@ use crate::util::round_px;
 use super::native_space::VisibleNativeSpaceMarker;
 use super::reconcile::WindowUnavailable;
 use super::tabs_runtime::{TabsRuntimeMode, TabsSelectionState};
-use super::{diff, render};
+use super::{diff, membership, render};
 
 pub struct LayoutEventsPlugin;
 
@@ -3383,13 +3383,7 @@ pub(crate) fn enter_layout(
     entity: Entity,
     placement: EntryPlacement,
 ) -> Option<ColumnId> {
-    if let EntryPlacement::AfterColumn(anchor) = placement
-        && let Some(id) = strip.insert_after(anchor, entity)
-    {
-        return Some(id);
-    }
-    strip.append(entity);
-    strip.column_id(entity)
+    membership::apply(strip, membership::enter(entity, placement)).column
 }
 
 impl std::fmt::Display for LayoutStrip {

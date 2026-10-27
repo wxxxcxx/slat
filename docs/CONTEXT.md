@@ -32,6 +32,27 @@ _Avoid_: Unmanaged window
 Whether a tracked window occupies a position in its Space's layout strip — the `Floating` component. One fact has one writer (`placement::apply_placement`), which states the marker and the strip membership together, so a floating window is never also a member. It is stated by a Layout Decision Landing, never by its callers. It is not a mode: the Tiling Record (why tabs policy keeps an item out), Window Visibility and parking stay independent facts about the same window. It is not Window Placement Intent, which is a desired Space association.
 _Avoid_: window mode, layout state, placement intent
 
+**Structural Membership Edit**:
+The named change that adds one window to a Space's layout strip or removes it.
+Production code states one `MembershipEdit` — `Enter` at an explicit anchor,
+`Restore` at the slot the window left, or `Leave` with a `Departure` reason — and
+`ecs::membership::apply` performs it, so no production file calls a strip mutator
+directly (ADR 0043). It is idempotent: entering a member, restoring a member, or
+leaving a non-member changes nothing. It is a structural edit, not a placement
+decision: whether the window *should* be a member is the Placement Fact's question,
+and the strip edit is how that answer — or a Space move, a minimize, a fullscreen
+transition, a retile, or a despawn — becomes structure.
+_Avoid_: membership write, strip edit, struct mutation
+
+**Carried Layout**:
+The columns and items a Space move, a Space destruction, or a transfer between
+Spaces takes with it. It is a `LayoutStrip` value whose columns keep their identity
+and whose items keep their authors weights and native tab membership, so landing it
+is one `ecs::membership::batch` command (`handover`, `extract`) rather than a
+sequence of single-window edits that would discard what the carry preserved
+(ADR 0028, ADR 0043).
+_Avoid_: moved strip, transplanted layout, batch mutation
+
 **Layout Decision Landing**:
 The one application of a Layout Decision. Both stages of one arrival — the defaults transaction that prepares the window's frame, and the final placement that enters it into a strip or leaves it outside — land `Tile`, `Float(reason)` and `Defer` through `placement::apply_layout_decision`, so the three decisions have one implementation (ADR 0042). Each stage names only what this moment allows: the defaults stage may not state a membership it cannot enter and keeps a rule float transactional, and the final stage states the placement and retires the defaults latch. The placement half is still the Placement Fact's one writer.
 _Avoid_: decision handler, stage logic, apply decision
@@ -652,10 +673,10 @@ answer.
 
 Participation is a read projection, not a state. `Floating` is still the
 placement fact, and the sticky diagnosis is the Tiling Record it reads, which one
-writer owns. The Tiling single-source refactor is not finished: `Floating` is not
-a derived query surface, ordinary floating entry points still write it directly,
-and structural membership still has two owners — the demotion path removes it and
-the retile path inserts it.
+writer owns. Every structural membership change now states a Structural Membership
+Edit, so "who added or removed this member" has one answer per call site. The
+Tiling single-source refactor is not finished: `Floating` is not a derived query
+surface.
 
 _Avoid_: participation state, tiling component
 

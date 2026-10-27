@@ -26,6 +26,7 @@ use super::{
 use crate::config::Config;
 use crate::ecs::focus::{FocusCoordinator, FocusSignal};
 use crate::ecs::layout::LayoutStrip;
+use crate::ecs::membership;
 use crate::ecs::native_space::NativeMoveOwner;
 use crate::ecs::params::{FrameActivity, Windows};
 use crate::ecs::reconcile::{WindowStateSync, WindowUnavailable};
@@ -426,17 +427,13 @@ pub(crate) fn finish_setup(
             continue;
         };
 
-        // Preserve the order - do not flush existing windows.
-        for entity in strip.all_windows() {
-            if !workspace_windows.iter().any(|(_, e)| *e == entity) {
-                strip.remove(entity);
-            }
-        }
-        for (_, entity) in workspace_windows {
-            if !strip.contains(entity) {
-                strip.append(entity);
-            }
-        }
+        // Preserve the order - do not flush existing windows. The native window
+        // list is the authority for this strip's membership right now.
+        let present = workspace_windows
+            .iter()
+            .map(|(_, entity)| *entity)
+            .collect::<Vec<_>>();
+        membership::batch::rebuild(&mut strip, &present);
         debug!("space {}: after refresh {strip:?}", strip.id());
     }
 
