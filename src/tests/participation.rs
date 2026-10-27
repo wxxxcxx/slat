@@ -286,6 +286,35 @@ fn an_unknown_native_size_answer_is_pending_and_never_unbounded() {
 }
 
 #[test]
+fn an_undeclared_native_size_answer_is_an_answer_without_a_bound() {
+    let mut harness = tiled_harness(1);
+    let window = entity(&mut harness, 0);
+    harness
+        .world()
+        .entity_mut(window)
+        .insert(NativeWindowSizeRange::Undeclared);
+
+    let read = assert_answers(
+        harness.world(),
+        window,
+        ParticipationClass::Pending { retile: false },
+    );
+    assert_eq!(
+        read.size_evidence,
+        SizeEvidence::Undeclared,
+        "the WindowServer's all-zero record is its own answer, not unknown"
+    );
+    assert!(
+        !read.size_evidence.is_usable(),
+        "declaring no constraints states no bound, so it is not usable evidence"
+    );
+    assert!(
+        read.is_tiled && read.tiling_eligible,
+        "an undeclared answer changes no gate, it only reports what is known"
+    );
+}
+
+#[test]
 fn a_window_with_no_native_size_record_is_pending_too() {
     let mut harness = tiled_harness(1);
     let window = entity(&mut harness, 0);

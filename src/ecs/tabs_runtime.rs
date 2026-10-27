@@ -2347,7 +2347,11 @@ fn native_axis_observation(
         return NativeAxisObservation::Unknown;
     };
     match range {
-        NativeWindowSizeRange::Unknown => NativeAxisObservation::Unknown,
+        // A record that declares no constraints answers nothing about bounds, so
+        // it contributes no bound evidence here (ADR 0032).
+        NativeWindowSizeRange::Unknown | NativeWindowSizeRange::Undeclared => {
+            NativeAxisObservation::Unknown
+        }
         NativeWindowSizeRange::KnownUnbounded => NativeAxisObservation::KnownUnbounded,
         NativeWindowSizeRange::Known(range) => {
             let (min, max) = if horizontal {

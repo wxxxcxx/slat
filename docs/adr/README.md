@@ -38,3 +38,4 @@ wayfinding map.
 | [0029](0029-tabs-command-context.md) | One owner for the Tabs command context and its actionability | Accepted |
 | [0030](0030-intent-ticket.md) | One `IntentTicket` names the edit a frame write is bound to | Accepted |
 | [0031](0031-tiling-is-the-sticky-policy-owner.md) | One `Tiling` record owns sticky tiling policy | Accepted |
+| [0032](0032-unknown-and-undeclared-native-size-evidence.md) | A window that declares no size constraints is not unbounded | Accepted |

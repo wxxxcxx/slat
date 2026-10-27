@@ -8,10 +8,10 @@ pub use height::{ColumnHeightProjection, StackItemId};
 
 #[path = "layout_intent.rs"]
 mod intent;
-use height::native_height_constraint;
+use height::{native_height_constraint, pinned_height_constraint};
 pub use intent::{
     ColumnId, ColumnState, EffectiveColumnWidth, WidthConstraint, WidthIntent,
-    WidthProjectionBlocked, native_width_constraint, project_column_width,
+    WidthProjectionBlocked, native_width_constraint, pinned_width_constraint, project_column_width,
 };
 
 use bevy::app::{App, Plugin, Update};
@@ -23,14 +23,14 @@ use bevy::ecs::lifecycle::RemovedComponents;
 use bevy::ecs::query::{Added, Changed, Has, Or, With, Without};
 use bevy::ecs::schedule::IntoScheduleConfigs as _;
 use bevy::ecs::schedule::common_conditions::{not, resource_exists};
-use bevy::ecs::system::{Commands, Local, ParamSet, Populated, Query, Res, Single};
+use bevy::ecs::system::{Commands, Local, ParamSet, Populated, Query, Res, ResMut, Single};
 use bevy::math::IRect;
 use bevy::time::{Time, Timer, TimerMode};
 use spool_shared_types::commands::Placement;
 use spool_shared_types::windowset::ColumnKind;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use stdext::function_name;
-use tracing::{Level, debug, instrument, trace, warn};
+use tracing::{Level, debug, info, instrument, trace, warn};
 
 use crate::config::Config;
 use crate::ecs::params::Windows;
@@ -48,7 +48,7 @@ use crate::ecs::{
 };
 use crate::errors::{Error, Result};
 use crate::manager::{Display, Origin, Size, Window, WindowManager, WindowSizeRangeObservation};
-use crate::platform::WorkspaceId;
+use crate::platform::{WinID, WorkspaceId};
 use crate::util::round_px;
 
 use super::native_space::VisibleNativeSpaceMarker;
@@ -311,6 +311,7 @@ fn clamp_axis_origin(origin: i64, size: i32, near: i32, far: i32) -> i32 {
 
 impl Plugin for LayoutEventsPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<NativeSizeEvidenceLedger>();
         app.add_systems(
             Update,
             (
@@ -350,12 +351,188 @@ impl Plugin for LayoutEventsPlugin {
 
 const NATIVE_SIZE_REFRESH_INTERVAL: f32 = 2.0;
 
+/// Why one refresh produced no accepted native size declaration.
+///
+/// The three causes need different operator responses, so the state must not be
+/// collapsed into a single "still unknown": a missing record means the
+/// `WindowServer` had nothing for the window, a malformed record means it had
+/// something unusable, and a failed query means no window was read at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NativeSizeGap {
+    Missing,
+    Unusable,
+    QueryFailed,
+}
+
+/// How often a persistent gap is reported again, counted in refreshes.
+///
+/// At the 2s refresh interval this is 4s, 20s, 2min and 20min: enough to see a
+/// stuck window without turning the refresh loop into a log stream. A gap that
+/// outlives the ladder stays silent until its cause changes; the state itself
+/// remains readable in `space layout inspect --show presentation`.
+const NATIVE_SIZE_GAP_LOG_REFRESHES: [u32; 4] = [2, 10, 60, 600];
+
+/// One tracked window's non-usable native-size state.
+#[derive(Clone, Copy, Debug)]
+enum NativeSizeReport {
+    /// A usable declaration was accepted: the steady state, silent.
+    Declared,
+    /// The window declares no constraint package. Reported once on entry.
+    Undeclared,
+    /// No usable answer yet. `reported` counts how much of
+    /// [`NATIVE_SIZE_GAP_LOG_REFRESHES`] this streak has already spent.
+    Gap {
+        kind: NativeSizeGap,
+        refreshes: u32,
+        reported: usize,
+    },
+}
+
+/// Bounded, transition-only reporting for windows whose native size record is
+/// not usable. One entry per tracked window; entries for windows that are no
+/// longer tracked are dropped, so the ledger cannot grow without bound.
+#[derive(bevy::ecs::resource::Resource, Default)]
+pub(crate) struct NativeSizeEvidenceLedger {
+    reports: HashMap<WinID, NativeSizeReport>,
+}
+
+impl NativeSizeEvidenceLedger {
+    /// Why this window still has no usable answer, and for how many consecutive
+    /// refreshes. `None` means an accepted declaration is recorded, so nothing is
+    /// stuck for this window.
+    ///
+    /// Only the regression suite reads this today; the operator-facing record is
+    /// the bounded `INFO` ladder this ledger emits.
+    #[cfg(test)]
+    pub(crate) fn gap(&self, window_id: WinID) -> Option<(NativeSizeGap, u32)> {
+        match self.reports.get(&window_id) {
+            Some(NativeSizeReport::Gap {
+                kind, refreshes, ..
+            }) => Some((*kind, *refreshes)),
+            Some(NativeSizeReport::Declared | NativeSizeReport::Undeclared) | None => None,
+        }
+    }
+
+    fn retain_tracked(&mut self, window_ids: &[WinID]) {
+        if self.reports.len() <= window_ids.len() {
+            return;
+        }
+        self.reports
+            .retain(|window_id, _| window_ids.contains(window_id));
+    }
+
+    /// One refresh produced no usable answer. The first refresh of a streak is
+    /// silent (a single miss is ordinary); the streak is then reported on the
+    /// ladder in [`NATIVE_SIZE_GAP_LOG_REFRESHES`].
+    fn observe_gap(&mut self, window_id: WinID, gap: NativeSizeGap) {
+        let report = self
+            .reports
+            .entry(window_id)
+            .or_insert(NativeSizeReport::Gap {
+                kind: gap,
+                refreshes: 0,
+                reported: 0,
+            });
+        match report {
+            NativeSizeReport::Gap {
+                kind,
+                refreshes,
+                reported,
+            } => {
+                if *kind != gap {
+                    // A different cause is news on its own.
+                    *kind = gap;
+                    *refreshes = 0;
+                    *reported = 0;
+                }
+                *refreshes = refreshes.saturating_add(1);
+            }
+            NativeSizeReport::Declared | NativeSizeReport::Undeclared => {
+                *report = NativeSizeReport::Gap {
+                    kind: gap,
+                    refreshes: 1,
+                    reported: 0,
+                };
+            }
+        }
+        let NativeSizeReport::Gap {
+            kind,
+            refreshes,
+            reported,
+        } = report
+        else {
+            return;
+        };
+        let due = NATIVE_SIZE_GAP_LOG_REFRESHES
+            .get(*reported)
+            .is_some_and(|threshold| *refreshes >= *threshold);
+        if !due {
+            return;
+        }
+        let refreshes = *refreshes;
+        let kind = *kind;
+        *reported += 1;
+        info!(
+            window_id,
+            ?kind,
+            refreshes,
+            "still no usable native size constraint; the window keeps its own frame"
+        );
+    }
+
+    /// One refresh produced an accepted answer. Leaving a gap or an undeclared
+    /// record is reported once, with the answer that ended it.
+    fn observe_answer(&mut self, window_id: WinID, answer: NativeWindowSizeRange) {
+        let previous = self.reports.insert(
+            window_id,
+            if matches!(answer, NativeWindowSizeRange::Undeclared) {
+                NativeSizeReport::Undeclared
+            } else {
+                NativeSizeReport::Declared
+            },
+        );
+        // Only transitions report. A steady state is silent however long it
+        // lasts, so this refresh can never become a log stream.
+        match previous {
+            Some(NativeSizeReport::Gap {
+                kind, refreshes, ..
+            }) => info!(
+                window_id,
+                ?kind,
+                refreshes,
+                ?answer,
+                "native size constraints recovered"
+            ),
+            Some(NativeSizeReport::Undeclared) => {
+                if !matches!(answer, NativeWindowSizeRange::Undeclared) {
+                    info!(
+                        window_id,
+                        ?answer,
+                        "the window now declares native size constraints"
+                    );
+                }
+            }
+            None | Some(NativeSizeReport::Declared) => {
+                if matches!(answer, NativeWindowSizeRange::Undeclared) {
+                    info!(
+                        window_id,
+                        "the window declares no native size constraints; the column keeps the window's own size"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Refreshes `WindowServer`'s declared outer-frame limits without making a native
-/// read on every layout tick. A failed read keeps the previous observation.
+/// read on every layout tick. A failed read keeps the previous observation, and
+/// a record that never becomes usable is reported on a bounded ladder instead of
+/// silently retrying forever.
 fn refresh_native_window_size_ranges(
     time: Res<Time>,
     manager: Res<WindowManager>,
     mut windows: Query<(Entity, &Window, &mut NativeWindowSizeRange)>,
+    mut ledger: ResMut<NativeSizeEvidenceLedger>,
     mut timer: Local<Option<Timer>>,
 ) {
     let timer = timer.get_or_insert_with(|| {
@@ -370,32 +547,41 @@ fn refresh_native_window_size_ranges(
         .iter()
         .map(|(_, window, _)| window.id())
         .collect::<Vec<_>>();
+    ledger.retain_tracked(&window_ids);
     let ranges = match manager.window_size_ranges(&window_ids) {
         Ok(ranges) => ranges,
         Err(error) => {
             debug!(%error, "unable to refresh native size constraints");
+            for window_id in window_ids {
+                ledger.observe_gap(window_id, NativeSizeGap::QueryFailed);
+            }
             return;
         }
     };
     for (_, window, mut previous) in &mut windows {
         let window_id = window.id();
         let Some(observation) = ranges.get(&window_id) else {
-            // A missing native record is not an answer. Keep a prior known
-            // state; an initial miss remains Unknown and is retried by the timer.
+            // A missing native record is not an answer. Keep a prior accepted
+            // declaration; an initial miss remains Unknown and is retried, and
+            // the gap is reported on the bounded ladder.
+            ledger.observe_gap(window_id, NativeSizeGap::Missing);
             continue;
         };
         let next = match observation {
             WindowSizeRangeObservation::Bounded(range) => NativeWindowSizeRange::Known(*range),
             WindowSizeRangeObservation::Unbounded => NativeWindowSizeRange::KnownUnbounded,
+            WindowSizeRangeObservation::Undeclared => NativeWindowSizeRange::Undeclared,
             WindowSizeRangeObservation::Unusable => {
                 // A malformed record cannot revoke a previously accepted native
                 // declaration. Keep it and retry on the next refresh.
+                ledger.observe_gap(window_id, NativeSizeGap::Unusable);
                 continue;
             }
         };
         if previous.set_if_neq(next) {
             debug!(window_id, ?next, "updated native window size range");
         }
+        ledger.observe_answer(window_id, next);
     }
 }
 
@@ -403,7 +589,11 @@ fn refresh_native_window_size_ranges(
 /// coordinates. The original width intent is never edited; only the effective
 /// width is constrained.
 fn sync_window_width_constraints(
-    windows: Query<(&Window, Option<&NativeWindowSizeRange>)>,
+    windows: Query<(
+        &Window,
+        Option<&NativeWindowSizeRange>,
+        Option<&super::Bounds>,
+    )>,
     mut strips: Query<&mut LayoutStrip, Without<Window>>,
 ) {
     for mut strip in &mut strips {
@@ -426,7 +616,7 @@ fn sync_window_width_constraints(
             let constraints = members
                 .into_iter()
                 .filter_map(|entity| {
-                    let Ok((window, range)) = windows.get(entity) else {
+                    let Ok((window, range, bounds)) = windows.get(entity) else {
                         return Some(WidthConstraint::Unsupported);
                     };
                     match range {
@@ -436,6 +626,16 @@ fn sync_window_width_constraints(
                             f64::from(window.padding().horizontal),
                         )),
                         Some(NativeWindowSizeRange::KnownUnbounded) => None,
+                        // The window declares nothing about its limits, so the one
+                        // size the slot may claim is the size the window already
+                        // has. Pinning the slot to it keeps the column honest: the
+                        // published frame reproduces the window's own size instead
+                        // of resizing it on an inferred bound (ADR 0032).
+                        Some(NativeWindowSizeRange::Undeclared) => Some(
+                            bounds
+                                .and_then(|bounds| pinned_width_constraint(bounds.0.x))
+                                .unwrap_or(WidthConstraint::Unsupported),
+                        ),
                         Some(NativeWindowSizeRange::Unknown) | None => {
                             Some(WidthConstraint::Unsupported)
                         }
@@ -463,7 +663,11 @@ fn sync_window_width_constraints(
 /// A group must satisfy every member, so floors take the maximum and ceilings the
 /// minimum. An impossible combination is retained for the projector to report.
 fn sync_stack_height_constraints(
-    windows: Query<(&Window, Option<&NativeWindowSizeRange>)>,
+    windows: Query<(
+        &Window,
+        Option<&NativeWindowSizeRange>,
+        Option<&super::Bounds>,
+    )>,
     mut strips: Query<&mut LayoutStrip, Without<Window>>,
 ) {
     for mut strip in &mut strips {
@@ -477,15 +681,26 @@ fn sync_stack_height_constraints(
         }
         let mut changed = false;
         for (item_id, entity) in items {
-            let combined = windows.get(entity).ok().and_then(|(window, range)| {
-                let NativeWindowSizeRange::Known(range) = range.as_ref()? else {
+            let combined = windows
+                .get(entity)
+                .ok()
+                .and_then(|(window, range, bounds)| match range.as_ref()? {
+                    NativeWindowSizeRange::Known(range) => native_height_constraint(
+                        range.min.y,
+                        range.max.y,
+                        window.padding().vertical,
+                    ),
+                    // A record that declares no constraints states no vertical
+                    // bound either, so the only height the column may claim is
+                    // the one the window already has (ADR 0032).
+                    NativeWindowSizeRange::Undeclared => {
+                        bounds.and_then(|bounds| pinned_height_constraint(bounds.0.y))
+                    }
                     // Unknown evidence contributes no trusted height interval.
                     // Any real projection error remains scoped to this column at
                     // the render and commit gates.
-                    return None;
-                };
-                native_height_constraint(range.min.y, range.max.y, window.padding().vertical)
-            });
+                    NativeWindowSizeRange::KnownUnbounded | NativeWindowSizeRange::Unknown => None,
+                });
             match strip
                 .bypass_change_detection()
                 .set_native_height_constraint(item_id, combined)
@@ -2251,7 +2466,7 @@ impl LayoutStrip {
         let mut left = 0_i32;
         let mut withheld_from = None;
         for (index, column) in self.columns.iter().enumerate() {
-            let mut stable_width = None;
+            let mut observed_width = None;
             let mut participating = false;
             for entity in column.window_iter() {
                 let Some(frame) = get_window_frame(entity) else {
@@ -2261,8 +2476,13 @@ impl LayoutStrip {
                     continue;
                 }
                 participating = true;
-                if let Some(observed) = get_observed_frame(entity).and_then(checked_frame_size) {
-                    stable_width.get_or_insert(observed.x);
+                // `checked_frame_size` returns the frame's *size*, so this is the
+                // observed width. It is never the frame's origin: an origin is a
+                // position in global coordinates and using it as a width would
+                // put every following column on a made-up edge.
+                if let Some(observed_size) = get_observed_frame(entity).and_then(checked_frame_size)
+                {
+                    observed_width.get_or_insert(observed_size.x);
                 }
             }
             if !participating {
@@ -2272,7 +2492,7 @@ impl LayoutStrip {
             let (width, width_ready) = if let Ok(width) = self.effective_column_width(index) {
                 (width.slot, true)
             } else {
-                let Some(width) = stable_width else {
+                let Some(width) = observed_width else {
                     // An unavailable anchor is unknown. Do not invent one from
                     // authored or presented geometry, and do not slide later
                     // columns back to a made-up edge. Every column after this
