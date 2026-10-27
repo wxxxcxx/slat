@@ -185,14 +185,14 @@ fn test_window_balance() {
     TestHarness::new()
         .with_windows(3)
         .on_iteration(1, |world, _state| {
-            // After grow, window 0 should be 512 (one half of 1024).
-            assert_window_size!(world, 0, 512, 748);
+            // After one 10% step from the 400pt inherited width, window 0 is 502pt.
+            assert_window_size!(world, 0, 502, 748);
         })
         .on_iteration(2, |world, _state| {
             // After balance, all windows should match window 0's width.
-            assert_window_size!(world, 0, 512, 748);
-            assert_window_size!(world, 1, 512, 748);
-            assert_window_size!(world, 2, 512, 748);
+            assert_window_size!(world, 0, 502, 748);
+            assert_window_size!(world, 1, 502, 748);
+            assert_window_size!(world, 2, 502, 748);
         })
         .run(commands);
 }
@@ -257,7 +257,7 @@ fn test_window_resize_grow_and_shrink_cycle() {
 
     let config: Config = (
         MainOptions {
-            preset_column_widths: vec![0.25, 0.5, 0.75],
+            window_width_presets: vec![0.25, 0.5, 0.75],
             ..Default::default()
         },
         vec![],
@@ -268,16 +268,16 @@ fn test_window_resize_grow_and_shrink_cycle() {
         .with_config(config)
         .with_windows(1)
         .on_iteration(1, |world, _state| {
-            assert_window_size!(world, 0, 512, 748);
+            assert_window_size!(world, 0, 502, 748);
         })
         .on_iteration(2, |world, _state| {
-            assert_window_size!(world, 0, 768, 748);
+            assert_window_size!(world, 0, 604, 748);
         })
         .on_iteration(3, |world, _state| {
-            assert_window_size!(world, 0, 256, 748);
+            assert_window_size!(world, 0, 706, 748);
         })
         .on_iteration(4, |world, _state| {
-            assert_window_size!(world, 0, 768, 748);
+            assert_window_size!(world, 0, 604, 748);
         })
         .run(commands);
 }
@@ -431,18 +431,18 @@ fn shared_move_resize_and_maximize_actions_dispatch_for_floating_windows() {
             assert_window_at!(world, 0, 52, 52);
         })
         .on_iteration(3, |world, _state| {
-            assert_window_size!(world, 0, DEFAULT_TILED_WIDTH + 40, 598);
+            assert_window_size!(world, 0, 502, 598);
         })
         .on_iteration(4, |world, _state| {
-            assert_window_size!(world, 0, DEFAULT_TILED_WIDTH + 40, 558);
+            assert_window_size!(world, 0, 502, 523);
         })
         .on_iteration(5, |world, _state| {
             assert_window_at!(world, 0, 0, TEST_MENUBAR_HEIGHT);
             assert_window_size!(world, 0, TEST_DISPLAY_WIDTH, 748);
         })
         .on_iteration(6, |world, _state| {
-            assert_window_at!(world, 0, 32, 72);
-            assert_window_size!(world, 0, DEFAULT_TILED_WIDTH + 40, 558);
+            assert_window_at!(world, 0, 1, 90);
+            assert_window_size!(world, 0, 502, 523);
         })
         .run(commands);
 }

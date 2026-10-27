@@ -269,9 +269,21 @@ fn parse_operation(tokens: &[&str]) -> Result<Operation> {
     Ok(match tokens {
         ["move", direction] => Operation::Move(Direction::parse(direction)?),
         ["center"] => Operation::Center,
-        [direction @ ("grow" | "shrink"), axis] => Operation::Resize {
-            axis: ResizeAxis::parse(axis)?,
+        [direction @ ("grow" | "shrink"), "height"] => Operation::Resize {
+            axis: ResizeAxis::Height,
             direction: ResizeDirection::parse(direction)?,
+        },
+        ["width", action] => match *action {
+            "grow" => Operation::Resize {
+                axis: ResizeAxis::Width,
+                direction: ResizeDirection::Grow,
+            },
+            "shrink" => Operation::Resize {
+                axis: ResizeAxis::Width,
+                direction: ResizeDirection::Shrink,
+            },
+            "cycle" => Operation::CycleWidth,
+            _ => return Err(ParseError::invalid(tokens)),
         },
         ["maximize"] => Operation::Maximize,
         ["snap"] => Operation::Snap,
@@ -406,6 +418,7 @@ impl Action {
                     Operation::Move(_)
                         | Operation::Center
                         | Operation::Resize { .. }
+                        | Operation::CycleWidth
                         | Operation::Maximize
                         | Operation::Snap
                         | Operation::ToggleFloating
@@ -553,7 +566,12 @@ impl Operation {
             Operation::FocusOtherLayer => owned(&["focus", "other-layer"]),
             Operation::Move(direction) => vec!["move".to_string(), direction.token()],
             Operation::Center => owned(&["center"]),
+            Operation::Resize {
+                axis: ResizeAxis::Width,
+                direction,
+            } => owned(&["width", direction.token()]),
             Operation::Resize { axis, direction } => owned(&[direction.token(), axis.token()]),
+            Operation::CycleWidth => owned(&["width", "cycle"]),
             Operation::Reveal { mode } => {
                 let mut tokens = vec!["reveal".to_string()];
                 if let Some(mode) = mode {
@@ -730,6 +748,55 @@ mod tests {
     }
 
     #[test]
+    fn width_operations_have_canonical_argv_and_no_legacy_alias() {
+        for (action, canonical) in [
+            (
+                Operation::Resize {
+                    axis: ResizeAxis::Width,
+                    direction: ResizeDirection::Grow,
+                },
+                vec!["width", "grow"],
+            ),
+            (
+                Operation::Resize {
+                    axis: ResizeAxis::Width,
+                    direction: ResizeDirection::Shrink,
+                },
+                vec!["width", "shrink"],
+            ),
+            (Operation::CycleWidth, vec!["width", "cycle"]),
+            (
+                Operation::Resize {
+                    axis: ResizeAxis::Height,
+                    direction: ResizeDirection::Grow,
+                },
+                vec!["grow", "height"],
+            ),
+            (
+                Operation::Resize {
+                    axis: ResizeAxis::Height,
+                    direction: ResizeDirection::Shrink,
+                },
+                vec!["shrink", "height"],
+            ),
+        ] {
+            assert_eq!(action.to_argv(), canonical);
+            let tokens = std::iter::once("window")
+                .chain(canonical.iter().copied())
+                .collect::<Vec<_>>();
+            assert_eq!(parse_action(&tokens).unwrap(), Action::Window(action));
+        }
+        for tokens in [
+            vec!["window", "grow", "width"],
+            vec!["window", "shrink", "width"],
+            vec!["window", "width"],
+            vec!["window", "width", "resize"],
+        ] {
+            assert!(parse_action(&tokens).is_err(), "accepted {tokens:?}");
+        }
+    }
+
+    #[test]
     fn every_operation_round_trips_through_argv() {
         let operations = [
             Operation::Focus(Direction::East),
@@ -761,6 +828,7 @@ mod tests {
             Operation::Reveal {
                 mode: Some(PositionMode::Packed),
             },
+            Operation::CycleWidth,
         ];
 
         for operation in operations {
@@ -994,6 +1062,8 @@ mod tests {
             &["window", "resize"][..],
             &["window", "grow"][..],
             &["window", "shrink"][..],
+            &["window", "grow", "width"][..],
+            &["window", "shrink", "width"][..],
             &["window", "fullwidth"][..],
             &["window", "togglefloating"][..],
             &["window", "stack"][..],

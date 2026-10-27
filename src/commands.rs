@@ -890,50 +890,117 @@ fn command_focus_other_layer(
     debug!("focused other layer: floating={focus_floating}");
 }
 
-fn resized_dimension(current: i32, delta: i32, available: i32) -> Option<i32> {
-    if available <= 0 {
+pub(super) fn resize_step_points(viewport_extent: i32, step: f64) -> Option<i32> {
+    if viewport_extent <= 0 || !step.is_finite() || step <= 0.0 {
         return None;
     }
-    Some(
-        current
-            .saturating_add(delta)
-            .clamp(MIN_RESIZABLE_WINDOW_SIZE.min(available), available),
-    )
+    let points = (step * f64::from(viewport_extent)).round();
+    (1.0..=f64::from(i32::MAX))
+        .contains(&points)
+        .then(|| round_px(points))
 }
 
-fn floating_resize_frame(
+pub(super) fn floating_resize_frame(
     operation: &Operation,
     frame: IRect,
     viewport: IRect,
     config: &Config,
+    limits: Option<(i32, i32, i32, i32)>,
 ) -> Option<IRect> {
-    let (axis, direction) = match operation {
-        Operation::Resize { axis, direction } => (*axis, *direction),
-        Operation::SetWidth(_) => (ResizeAxis::Width, ResizeDirection::Grow),
-        _ => return None,
-    };
-    let delta = match direction {
-        ResizeDirection::Grow => config.floating_window_resize_step(),
-        ResizeDirection::Shrink => -config.floating_window_resize_step(),
-    };
+    let step = config.window_resize_step();
     let mut size = frame.size();
-    match (operation, axis) {
-        (Operation::SetWidth(ratio), ResizeAxis::Width) => {
+    let effective_limits = limits.map(|(min_width, max_width, min_height, max_height)| {
+        (min_width.max(1), max_width, min_height.max(1), max_height)
+    });
+    match operation {
+        Operation::Resize { axis, direction } => {
+            let (viewport_extent, current, native_min, native_max) = match (axis, effective_limits)
+            {
+                (ResizeAxis::Width, Some((min, max, _, _))) => (viewport.width(), size.x, min, max),
+                (ResizeAxis::Height, Some((_, _, min, max))) => {
+                    (viewport.height(), size.y, min, max)
+                }
+                (ResizeAxis::Width, None) => (
+                    viewport.width(),
+                    size.x,
+                    MIN_RESIZABLE_WINDOW_SIZE,
+                    viewport.width(),
+                ),
+                (ResizeAxis::Height, None) => (
+                    viewport.height(),
+                    size.y,
+                    MIN_RESIZABLE_WINDOW_SIZE,
+                    viewport.height(),
+                ),
+            };
+            let floor = MIN_RESIZABLE_WINDOW_SIZE.min(viewport_extent);
+            let upper = native_max.min(viewport_extent);
+            let lower = native_min.max(floor).min(upper);
+            if native_min.max(floor) > upper {
+                return None;
+            }
+            let resized = match *direction {
+                ResizeDirection::Grow if current >= upper => return None,
+                ResizeDirection::Shrink if current <= lower => return None,
+                ResizeDirection::Grow => current
+                    .saturating_add(resize_step_points(viewport_extent, step)?)
+                    .clamp(lower, upper),
+                ResizeDirection::Shrink => current
+                    .saturating_sub(resize_step_points(viewport_extent, step)?)
+                    .clamp(lower, upper),
+            };
+            match axis {
+                ResizeAxis::Width => size.x = resized,
+                ResizeAxis::Height => size.y = resized,
+            }
+        }
+        Operation::SetWidth(ratio) => {
             size.x = checked_ratio_width(*ratio, viewport.width())?;
         }
-        (Operation::SetWidth(_), _) => return None,
-        (_, ResizeAxis::Width) => {
-            size.x = resized_dimension(size.x, delta, viewport.width())?;
+        Operation::CycleWidth => {
+            let current = f64::from(size.x) / f64::from(viewport.width());
+            size.x =
+                checked_ratio_width(config.next_window_width_preset(current), viewport.width())?;
         }
-        (_, ResizeAxis::Height) => {
-            size.y = resized_dimension(size.y, delta, viewport.height())?;
+        _ => return None,
+    }
+    if let Some((min_width, max_width, min_height, max_height)) = effective_limits {
+        let clamp_width = matches!(
+            operation,
+            Operation::SetWidth(_)
+                | Operation::CycleWidth
+                | Operation::Resize {
+                    axis: ResizeAxis::Width,
+                    ..
+                }
+        );
+        let clamp_height = matches!(
+            operation,
+            Operation::Resize {
+                axis: ResizeAxis::Height,
+                ..
+            }
+        );
+        if clamp_width {
+            let upper = max_width.min(viewport.width());
+            if min_width > upper {
+                return None;
+            }
+            size.x = size.x.clamp(min_width, upper);
+        }
+        if clamp_height {
+            let upper = max_height.min(viewport.height());
+            if min_height > upper {
+                return None;
+            }
+            size.y = size.y.clamp(min_height, upper);
         }
     }
     checked_window_frame(centered_origin_in_viewport(frame, size, viewport), size)
 }
 
 fn checked_ratio_width(ratio: f64, available: i32) -> Option<i32> {
-    if available <= 0 {
+    if available <= 0 || !ratio.is_finite() || ratio <= 0.0 {
         return None;
     }
     let width = (ratio * f64::from(available)).round();
@@ -952,47 +1019,27 @@ fn apply_column_sizes(sizes: Vec<(Entity, Size)>, commands: &mut Commands) {
 }
 
 fn tiled_width_ratio(operation: &Operation, current: f64, config: &Config) -> Option<f64> {
-    let widths = config.preset_column_widths();
-    let fallback = widths
-        .first()
-        .copied()
-        .unwrap_or_else(Config::default_column_width);
-    let cycle = config.window_resize_cycle();
+    let presets = config.window_width_presets();
+    let minimum = presets.first().copied()?;
+    let maximum = 1.0_f64;
+    if !current.is_finite() || current <= 0.0 {
+        return None;
+    }
     match operation {
         Operation::SetWidth(ratio) if ratio.is_finite() && *ratio > 0.0 => Some(*ratio),
         Operation::Resize {
+            axis: ResizeAxis::Width,
             direction: ResizeDirection::Grow,
-            ..
-        } => Some(
-            widths
-                .iter()
-                .copied()
-                .find(|&ratio| ratio > current + 0.05)
-                .unwrap_or_else(|| {
-                    if cycle {
-                        fallback
-                    } else {
-                        *widths.last().unwrap_or(&fallback)
-                    }
-                }),
-        ),
+        } if current < maximum => Some((current + config.window_resize_step()).min(maximum)),
         Operation::Resize {
+            axis: ResizeAxis::Width,
             direction: ResizeDirection::Shrink,
+        } if current > minimum => Some((current - config.window_resize_step()).max(minimum)),
+        Operation::Resize {
+            axis: ResizeAxis::Width,
             ..
-        } => Some(
-            widths
-                .iter()
-                .rev()
-                .copied()
-                .find(|&ratio| ratio < current - 0.05)
-                .unwrap_or_else(|| {
-                    if cycle {
-                        *widths.last().unwrap_or(&fallback)
-                    } else {
-                        fallback
-                    }
-                }),
-        ),
+        } => Some(current),
+        Operation::CycleWidth => Some(config.next_window_width_preset(current)),
         _ => None,
     }
 }

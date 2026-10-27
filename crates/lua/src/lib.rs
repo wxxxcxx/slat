@@ -17,6 +17,7 @@
 //! spool.action.window.focus_next()
 //! spool.action.window.move_west()
 //! spool.action.window.grow_width()
+//! spool.action.window.cycle_width()
 //! spool.action.window.toggle_floating()
 //! spool.action.space.focus(12345)
 //! spool.action.space.move_window({ window_id = 42, space_id = 12345 })
@@ -205,6 +206,7 @@ fn window_table(lua: &Lua, dispatch: &Dispatch) -> Result<Table> {
                 direction: ResizeDirection::Grow,
             },
         ),
+        ("cycle_width", Operation::CycleWidth),
         (
             "shrink_height",
             Operation::Resize {
@@ -466,11 +468,36 @@ mod tests {
     }
 
     #[test]
+    fn width_verbs_keep_their_shared_names_and_cycle_is_distinct() {
+        let commands = run(r"
+            spool.action.window.grow_width()
+            spool.action.window.shrink_width()
+            spool.action.window.cycle_width()
+        ")
+        .unwrap();
+        assert_eq!(
+            commands,
+            vec![
+                Action::Window(Operation::Resize {
+                    axis: ResizeAxis::Width,
+                    direction: ResizeDirection::Grow,
+                }),
+                Action::Window(Operation::Resize {
+                    axis: ResizeAxis::Width,
+                    direction: ResizeDirection::Shrink,
+                }),
+                Action::Window(Operation::CycleWidth),
+            ]
+        );
+    }
+
+    #[test]
     fn typed_verbs_build_typed_actions() {
         let commands = run(r"
             spool.action.window.focus_east()
             spool.action.window.focus_next()
             spool.action.window.shrink_height()
+            spool.action.window.cycle_width()
             spool.action.window.balance()
             spool.action.window.toggle_tiled_visibility()
             spool.action.space.move_window({ window_id = 42, space_id = 123, follow = false })
@@ -486,6 +513,7 @@ mod tests {
                     axis: ResizeAxis::Height,
                     direction: ResizeDirection::Shrink,
                 }),
+                Action::Window(Operation::CycleWidth),
                 Action::Window(Operation::Balance),
                 Action::Window(Operation::ToggleTiledVisibility),
                 Action::MoveWindowToSpace {

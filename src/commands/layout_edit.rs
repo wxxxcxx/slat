@@ -182,18 +182,27 @@ pub(super) fn execute(
         }
         .map(|_| ()),
         Operation::Equalize => proposed.equalize_heights(entity).map(|_| ()),
-        Operation::Resize { direction, .. } => {
+        Operation::Resize {
+            axis: ResizeAxis::Height,
+            direction,
+        } => {
             let viewport = parent
                 .and_then(|parent| displays.get(parent.parent()).ok())
                 .and_then(|(display, dock)| display.checked_viewport(dock, &config))
                 .map(|bounds| bounds.height());
-            let delta = f64::from(config.floating_window_resize_step())
+            let Some(viewport) = viewport else {
+                return Some(Err(crate::errors::Error::rejected("viewport_unknown")));
+            };
+            let delta = config.window_resize_step()
+                * f64::from(viewport)
                 * if *direction == ResizeDirection::Grow {
                     1.0
                 } else {
                     -1.0
                 };
-            proposed.resize_height(entity, delta, viewport).map(|_| ())
+            proposed
+                .resize_height(entity, delta, Some(viewport))
+                .map(|_| ())
         }
         _ => unreachable!("state-only operations matched above"),
     };

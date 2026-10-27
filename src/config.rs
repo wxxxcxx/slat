@@ -330,17 +330,32 @@ impl Config {
         )
     }
 
-    pub fn preset_column_widths(&self) -> Vec<f64> {
-        self.options().preset_column_widths
+    /// Width presets used by `window width cycle` and as grow/shrink bounds.
+    pub fn window_width_presets(&self) -> Vec<f64> {
+        self.options().window_width_presets
     }
 
-    /// The column width ratio used when the configured preset list is empty.
-    ///
-    /// Equal to the first entry of [`default_preset_column_widths`], so an empty
-    /// `preset_column_widths` list resolves to the same width as the default
-    /// configuration.
+    /// The default tiled width ratio used when no rule supplies one.
     pub fn default_column_width() -> f64 {
         DEFAULT_COLUMN_WIDTH
+    }
+
+    /// One grow/shrink step as a fraction of the relevant viewport axis.
+    pub fn window_resize_step(&self) -> f64 {
+        self.options()
+            .window_resize_step
+            .unwrap_or(DEFAULT_WINDOW_RESIZE_STEP)
+            .max(f64::MIN_POSITIVE)
+    }
+
+    /// The next configured width preset after `current`, wrapping to the first.
+    pub fn next_window_width_preset(&self, current: f64) -> f64 {
+        let presets = self.window_width_presets();
+        presets
+            .iter()
+            .copied()
+            .find(|preset| *preset > current)
+            .unwrap_or_else(|| presets.first().copied().unwrap_or(DEFAULT_COLUMN_WIDTH))
     }
 
     pub fn swipe_gesture_direction(&self) -> SwipeGestureDirection {
@@ -422,10 +437,6 @@ impl Config {
         self.options().position_mode.unwrap_or_default()
     }
 
-    pub fn window_resize_cycle(&self) -> bool {
-        self.options().window_resize_cycle.unwrap_or(true)
-    }
-
     pub fn stack_balance_on_enter(&self) -> bool {
         self.options().stack_balance_on_enter.unwrap_or(true)
     }
@@ -452,13 +463,6 @@ impl Config {
         self.options()
             .floating_window_move_step
             .unwrap_or(20)
-            .max(1)
-    }
-
-    pub fn floating_window_resize_step(&self) -> i32 {
-        self.options()
-            .floating_window_resize_step
-            .unwrap_or(40)
             .max(1)
     }
 
@@ -590,17 +594,30 @@ struct InnerConfig {
 /// dropped key would leave an operator believing a removed mode still applies.
 #[cfg(feature = "lua")]
 const REMOVED_OPTIONS: &[(&str, &str)] = &[
-    ("tabs_runtime", "column_default_mode"),
-    ("deck_runtime", "column_default_mode"),
+    (
+        "tabs_runtime",
+        "use options.column_default_mode = \"auto\" | \"stack\" | \"tabs\"",
+    ),
+    (
+        "deck_runtime",
+        "use options.column_default_mode = \"auto\" | \"stack\" | \"tabs\"",
+    ),
+    ("preset_column_widths", "use options.window_width_presets"),
+    (
+        "window_resize_cycle",
+        "grow/shrink no longer wrap and use options.window_resize_step; use `window width cycle` for presets",
+    ),
+    (
+        "floating_window_resize_step",
+        "use options.window_resize_step for both floating axes",
+    ),
 ];
 
 /// The error text for one removed option.
 #[cfg(feature = "lua")]
 #[must_use]
 fn removed_option_error(removed: &str, replacement: &str) -> String {
-    format!(
-        "spool.setup: options.{removed} has been removed; use options.{replacement} = \"auto\" | \"stack\" | \"tabs\""
-    )
+    format!("spool.setup: options.{removed} has been removed; {replacement}")
 }
 
 /// `MainOptions` represents the primary configuration options for the window manager.
@@ -619,9 +636,11 @@ pub struct MainOptions {
     /// higher or lower than the laptop). When warping downward (target below
     /// source) the offset is added; when warping upward, subtracted.
     pub horizontal_mouse_warp_offset: Option<i32>,
-    /// A list of preset column widths (as ratios) used for resizing windows.
-    #[serde(default = "default_preset_column_widths")]
-    pub preset_column_widths: Vec<f64>,
+    /// Width presets, as viewport-ratio points, used by `window width cycle`
+    /// and as grow/shrink bounds. The list must be finite, positive, and strictly
+    /// increasing.
+    #[serde(default = "default_window_width_presets")]
+    pub window_width_presets: Vec<f64>,
     /// The animation speed for window movements in pixels per second.
     pub animation_speed: Option<f64>,
     /// Where a user-initiated focus change places the focused window.
@@ -656,15 +675,12 @@ pub struct MainOptions {
     /// When set, this value is used instead of the height reported by macOS.
     pub menubar_height: Option<u16>,
 
-    /// Whether grow/shrink cycles back when reaching the end of presets.
-    /// Default: true (cycles). Set to false to stop at the limits.
-    pub window_resize_cycle: Option<bool>,
+    /// One grow/shrink step as a fraction of the viewport's measured axis.
+    /// Default: 0.10.
+    pub window_resize_step: Option<f64>,
 
     /// Pixel distance used by `window move <direction>` for floating windows.
     pub floating_window_move_step: Option<i32>,
-
-    /// Pixel distance used by grow/shrink actions for floating windows.
-    pub floating_window_resize_step: Option<i32>,
 
     /// Opts into private Space control when the running macOS exposes
     /// the required bridged operation. Never disables SIP or injects Dock.
@@ -699,7 +715,7 @@ impl Default for MainOptions {
             mouse_follows_focus: None,
             horizontal_mouse_warp: None,
             horizontal_mouse_warp_offset: None,
-            preset_column_widths: default_preset_column_widths(),
+            window_width_presets: default_window_width_presets(),
             animation_speed: None,
             position_mode: None,
             sliver_height: None,
@@ -714,9 +730,8 @@ impl Default for MainOptions {
             swipe_deceleration: None,
             mouse_resize_modifier: None,
             menubar_height: None,
-            window_resize_cycle: None,
+            window_resize_step: None,
             floating_window_move_step: None,
-            floating_window_resize_step: None,
             experimental_space_control: None,
             space_switch_animation: None,
             automatic_reconcile: None,
@@ -727,15 +742,17 @@ impl Default for MainOptions {
     }
 }
 
-/// The width ratio a column falls back to when no preset widths are configured.
+/// The width ratio a column falls back to when no rule supplies one.
 ///
-/// It is the first entry of [`default_preset_column_widths`] and the single
-/// source for that value, so `preset_column_widths = {}` behaves like the
-/// default configuration.
+/// It is the first entry of [`default_window_width_presets`]. Configuration
+/// validation rejects an explicitly empty preset list.
 const DEFAULT_COLUMN_WIDTH: f64 = 0.25;
 
-/// Returns a default set of column widths.
-pub fn default_preset_column_widths() -> Vec<f64> {
+/// Default grow/shrink step in viewport-ratio points.
+const DEFAULT_WINDOW_RESIZE_STEP: f64 = 0.10;
+
+/// Returns the default ordered width presets.
+pub fn default_window_width_presets() -> Vec<f64> {
     vec![
         DEFAULT_COLUMN_WIDTH,
         0.33333,
@@ -1665,18 +1682,22 @@ fn generate_virtual_keymap() -> Vec<(String, u8)> {
 #[test]
 fn test_parse_resize_commands() {
     assert!(matches!(
-        parse_action(&["window", "grow", "width"]).unwrap(),
+        parse_action(&["window", "width", "grow"]).unwrap(),
         Action::Window(Operation::Resize {
             axis: ResizeAxis::Width,
             direction: ResizeDirection::Grow
         })
     ));
     assert!(matches!(
-        parse_action(&["window", "shrink", "width"]).unwrap(),
+        parse_action(&["window", "width", "shrink"]).unwrap(),
         Action::Window(Operation::Resize {
             axis: ResizeAxis::Width,
             direction: ResizeDirection::Shrink
         })
+    ));
+    assert!(matches!(
+        parse_action(&["window", "width", "cycle"]).unwrap(),
+        Action::Window(Operation::CycleWidth)
     ));
     assert!(matches!(
         parse_action(&["window", "grow", "height"]).unwrap(),
@@ -1695,13 +1716,8 @@ fn test_parse_resize_commands() {
     assert!(parse_action(&["window", "resize"]).is_err());
     assert!(parse_action(&["window", "grow"]).is_err());
     assert!(parse_action(&["window", "shrink"]).is_err());
-    assert!(matches!(
-        parse_action(&["window", "shrink", "width"]).unwrap(),
-        Action::Window(Operation::Resize {
-            axis: ResizeAxis::Width,
-            direction: ResizeDirection::Shrink
-        })
-    ));
+    assert!(parse_action(&["window", "grow", "width"]).is_err());
+    assert!(parse_action(&["window", "shrink", "width"]).is_err());
 }
 
 #[test]
@@ -1784,6 +1800,9 @@ fn test_config_defaults() {
     let config = Config::default();
     assert_eq!(config.menubar_height(), None);
     assert_eq!(config.tabs_scroll_threshold(), 1.0);
+    assert_eq!(config.window_width_presets().first(), Some(&0.25));
+    assert_eq!(config.window_width_presets().last(), Some(&2.0));
+    assert_eq!(config.window_resize_step(), 0.10);
 }
 
 #[test]
@@ -1798,27 +1817,15 @@ fn removed_edge_input_setting_is_absent_from_defaults_and_has_no_effect() {
 }
 
 #[test]
-#[allow(
-    clippy::float_cmp,
-    reason = "preset widths are exact configuration constants"
-)]
-fn empty_preset_column_widths_behave_like_default() {
-    let empty = Config::try_from(r#"{"options": {"preset_column_widths": []}}"#)
-        .expect("an empty preset list is valid configuration");
-    assert!(empty.preset_column_widths().is_empty());
-
-    let default_first = default_preset_column_widths()[0];
-    // A default configuration starts from that same width.
-    assert_eq!(Config::default().preset_column_widths()[0], default_first);
-    // The fallback an empty list resolves to is the default's first width.
-    assert_eq!(Config::default_column_width(), default_first);
+fn omitted_window_width_presets_use_the_default_list() {
+    let omitted = Config::try_from("{}").expect("omitted presets are valid configuration");
     assert_eq!(
-        empty
-            .preset_column_widths()
-            .first()
-            .copied()
-            .unwrap_or_else(Config::default_column_width),
-        default_first
+        omitted.window_width_presets(),
+        default_window_width_presets()
+    );
+    assert_eq!(
+        Config::default().window_width_presets(),
+        default_window_width_presets()
     );
 }
 
@@ -2060,8 +2067,8 @@ mod lua_setup_tests {
         );
         let omitted = config_from_source("return {}");
         assert_eq!(
-            omitted.preset_column_widths(),
-            default_preset_column_widths()
+            omitted.window_width_presets(),
+            default_window_width_presets()
         );
     }
 
@@ -2219,6 +2226,48 @@ mod lua_setup_tests {
     }
 
     #[test]
+    fn removed_window_width_configuration_is_rejected_by_name() {
+        let lua = Lua::new();
+        for (removed, value) in [
+            ("preset_column_widths", "{ 0.5, 1.0 }"),
+            ("window_resize_cycle", "true"),
+            ("floating_window_resize_step", "40"),
+        ] {
+            let source = format!("return {{ options = {{ {removed} = {value} }} }}");
+            let value = lua.load(source).eval().expect("valid Lua");
+            let error = config_from_lua(&lua, value).expect_err("removed key must be rejected");
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("options.{removed} has been removed")),
+                "the error must name the removed key: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_window_width_presets_are_rejected() {
+        let lua = Lua::new();
+        for presets in [
+            "{}",
+            "{ 0.5, 0.5 }",
+            "{ 0.75, 0.5 }",
+            "{ 0, 0.5 }",
+            "{ -0.5, 0.5 }",
+            "{ 0.5, 0/0 }",
+            "{ 0.5, math.huge }",
+        ] {
+            let source = format!("return {{ options = {{ window_width_presets = {presets} }} }}");
+            let value = lua.load(source).eval().expect("valid Lua");
+            let error = config_from_lua(&lua, value).expect_err("invalid preset list");
+            assert!(
+                error.to_string().contains("window_width_presets"),
+                "the error must name the preset list: {error}"
+            );
+        }
+    }
+
+    #[test]
     fn non_finite_settings_are_rejected_before_publication() {
         let lua = Lua::new();
         for field in [
@@ -2229,7 +2278,7 @@ mod lua_setup_tests {
             "options = { animation_speed = NUMBER }",
             "options = { sliver_height = NUMBER }",
             "options = { tabs_scroll_threshold = NUMBER }",
-            "options = { preset_column_widths = { 0.5, NUMBER, 2.0 } }",
+            "options = { window_width_presets = { 0.5, NUMBER, 2.0 } }",
             "windows = { example = { width = NUMBER } }",
         ] {
             for number in ["0/0", "math.huge", "-math.huge"] {
@@ -2276,7 +2325,7 @@ mod lua_setup_tests {
                 options = {
                     animation_speed = -1,
                     sliver_height = 0,
-                    preset_column_widths = { 0.5, 1, 2 },
+                    window_width_presets = { 0.5, 1, 2 },
                 },
                 swipe = { sensitivity = -1, deceleration = 100 },
                 windows = { example = { width = 2.0 } },
@@ -2286,7 +2335,7 @@ mod lua_setup_tests {
         assert_eq!(config.sliver_height(), 0.1);
         assert_eq!(config.swipe_sensitivity(), 0.1);
         assert_eq!(config.swipe_deceleration(), 10.0);
-        assert_eq!(config.preset_column_widths(), vec![0.5, 1.0, 2.0]);
+        assert_eq!(config.window_width_presets(), vec![0.5, 1.0, 2.0]);
         assert_eq!(
             config.inner().windows.as_ref().unwrap()["example"].width,
             Some(2.0)

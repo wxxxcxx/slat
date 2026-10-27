@@ -66,6 +66,7 @@ pub(super) fn execute(
                     axis: ResizeAxis::Width,
                     ..
                 }
+                | Operation::CycleWidth
                 | Operation::Maximize),
         } => {
             let entity = match Admission::window_any(&windows, window_id) {
@@ -160,7 +161,7 @@ pub(super) fn execute(
             WidthIntent::InheritConfig => state.configured_width.unwrap_or_else(|| {
                 WidthIntent::ViewportRatio(
                     config
-                        .preset_column_widths()
+                        .window_width_presets()
                         .first()
                         .copied()
                         .unwrap_or_else(Config::default_column_width),
@@ -241,29 +242,54 @@ fn edit_window(
                 Ok(())
             }));
         }
-        Operation::Resize { .. } => {
-            let current = match state.width {
-                WidthIntent::ViewportRatio(ratio) => ratio,
-                WidthIntent::InheritConfig => {
-                    let Some(ratio) = strip.width_ratio(index) else {
-                        return Some(Err(crate::errors::Error::rejected("width_context_unknown")));
-                    };
-                    ratio
-                }
-                WidthIntent::Absolute(points) => {
-                    let viewport = parent
-                        .and_then(|parent| displays.get(parent.parent()).ok())
-                        .and_then(|(display, dock)| display.checked_viewport(dock, config));
-                    let Some(viewport) = viewport else {
-                        return Some(Err(crate::errors::Error::rejected("viewport_unknown")));
-                    };
-                    points / f64::from(viewport.width())
-                }
+        Operation::Resize {
+            axis: ResizeAxis::Width,
+            ..
+        }
+        | Operation::CycleWidth => {
+            let Some(viewport) = parent
+                .and_then(|parent| displays.get(parent.parent()).ok())
+                .and_then(|(display, dock)| display.checked_viewport(dock, config))
+            else {
+                return Some(Err(crate::errors::Error::rejected("viewport_unknown")));
             };
-            let Some(ratio) = super::tiled_width_ratio(&operation, current, config) else {
+            let Ok(effective) = strip.effective_column_width(index) else {
+                return Some(Err(crate::errors::Error::rejected("width_context_unknown")));
+            };
+            let effective_ratio = f64::from(effective.slot) / f64::from(viewport.width());
+            let Some(ratio) = super::tiled_width_ratio(&operation, effective_ratio, config) else {
                 return Some(Err(crate::errors::Error::rejected("invalid_width")));
             };
-            WidthIntent::ViewportRatio(ratio)
+            let width = WidthIntent::ViewportRatio(ratio);
+            let mut proposed = strip.clone();
+            if let Err(error) = proposed.set_width_intent(id, width) {
+                return Some(Err(error));
+            }
+            let next_effective = match proposed.effective_column_width(index) {
+                Ok(width) => width.slot,
+                Err(_) => {
+                    return Some(Err(crate::errors::Error::rejected(
+                        "invalid_width_geometry",
+                    )));
+                }
+            };
+            if matches!(
+                operation,
+                Operation::Resize {
+                    axis: ResizeAxis::Width,
+                    ..
+                }
+            ) && next_effective == effective.slot
+            {
+                return Some(Ok(()));
+            }
+            if !proposed.width_budget_is_valid() {
+                return Some(Err(crate::errors::Error::rejected(
+                    "invalid_layout_geometry",
+                )));
+            }
+            *strip = proposed;
+            return Some(Ok(()));
         }
         _ => return None,
     };
@@ -281,7 +307,7 @@ fn edit_window(
 mod tests {
     use super::*;
     use crate::commands::ResizeDirection;
-    use crate::config::{MainOptions, WindowParams};
+    use crate::config::MainOptions;
     use crate::ecs::layout::WidthConstraint;
     use crate::ecs::{EnsureVisibleMarker, SpawnCommandsExt, WindowVisibility};
     use crate::events::Event;
@@ -350,56 +376,223 @@ mod tests {
         assert_eq!(strip.effective_column_width(1).unwrap().slot, 768);
     }
 
+    fn run_width_operation(
+        harness: &mut TestHarness,
+        window_id: i32,
+        operation: Operation,
+    ) -> crate::errors::Result<()> {
+        harness
+            .world()
+            .run_system_cached_with(
+                execute,
+                Action::TargetedWindow {
+                    window_id,
+                    operation,
+                },
+            )
+            .unwrap()
+            .unwrap()
+    }
+
+    fn single_column(harness: &mut TestHarness) -> (WidthIntent, u64, i32) {
+        let world = harness.world();
+        let strip = world.query::<&LayoutStrip>().single(world).unwrap();
+        (
+            strip.column_state(0).unwrap().width,
+            strip.column_state(0).unwrap().intent_revision,
+            strip.effective_column_width(0).unwrap().slot,
+        )
+    }
+
     #[test]
-    fn resize_presets_start_from_inherited_rule_not_default_or_constrained_frame() {
-        for (direction, expected) in [
-            (ResizeDirection::Grow, 1.0),
-            (ResizeDirection::Shrink, 0.66667),
+    fn width_steps_clamp_at_viewport_edges_without_wrapping() {
+        for (start, operation, expected) in [
+            (0.94, ResizeDirection::Grow, WidthIntent::ViewportRatio(1.0)),
+            (1.0, ResizeDirection::Grow, WidthIntent::ViewportRatio(1.0)),
+            (1.5, ResizeDirection::Grow, WidthIntent::ViewportRatio(1.5)),
+            (
+                0.30,
+                ResizeDirection::Shrink,
+                WidthIntent::ViewportRatio(0.25),
+            ),
+            (
+                0.25,
+                ResizeDirection::Shrink,
+                WidthIntent::ViewportRatio(0.25),
+            ),
         ] {
-            let mut rule = WindowParams::new(".*", None);
-            rule.width = Some(0.75);
-            let config: Config = (MainOptions::default(), vec![rule]).into();
-            let mut harness = TestHarness::new().with_config(config).with_windows(1);
+            let options = MainOptions {
+                window_width_presets: vec![0.25, 0.5, 1.0, 1.5],
+                ..Default::default()
+            };
+            let mut harness = TestHarness::new()
+                .with_config((options, Vec::new()).into())
+                .with_windows(1);
             harness.pump_frames(10);
+            let entity = find_window_entity(0, harness.world());
             {
                 let world = harness.world();
                 let mut strip = world.query::<&mut LayoutStrip>().single_mut(world).unwrap();
-                let state = strip.column_state(0).unwrap();
-                assert_eq!(state.width, WidthIntent::InheritConfig);
-                let id = state.id;
+                let id = strip.column_id(entity).unwrap();
                 strip
-                    .set_column_constraints(
-                        id,
-                        vec![WidthConstraint::Interval {
-                            min: 1536.0,
-                            max: 2048.0,
-                        }],
-                    )
+                    .set_width_intent(id, WidthIntent::ViewportRatio(start))
                     .unwrap();
-                assert_eq!(strip.effective_column_width(0).unwrap().slot, 1536);
             }
-            harness
-                .world()
-                .run_system_cached_with(
-                    execute,
-                    Action::TargetedWindow {
-                        window_id: 0,
-                        operation: Operation::Resize {
-                            axis: ResizeAxis::Width,
-                            direction,
-                        },
-                    },
-                )
-                .unwrap()
-                .unwrap()
-                .unwrap();
+            let before = single_column(&mut harness);
+            run_width_operation(
+                &mut harness,
+                0,
+                Operation::Resize {
+                    axis: ResizeAxis::Width,
+                    direction: operation,
+                },
+            )
+            .unwrap();
+            let after = single_column(&mut harness);
+            assert_eq!(after.0, expected, "start={start}, direction={operation:?}");
+            if expected == before.0 {
+                assert_eq!(after.1, before.1, "clamped no-op must not advance intent");
+            } else {
+                assert_eq!(after.1, before.1 + 1);
+            }
+        }
+    }
+
+    #[test]
+    fn shrink_below_the_minimum_preset_is_a_noop() {
+        let options = MainOptions {
+            window_width_presets: vec![0.5, 1.0],
+            ..Default::default()
+        };
+        let mut harness = TestHarness::new()
+            .with_config((options, Vec::new()).into())
+            .with_windows(1);
+        harness.pump_frames(10);
+        let entity = find_window_entity(0, harness.world());
+        {
             let world = harness.world();
-            let strip = world.query::<&LayoutStrip>().single(world).unwrap();
+            let mut strip = world.query::<&mut LayoutStrip>().single_mut(world).unwrap();
+            let id = strip.column_id(entity).unwrap();
+            strip
+                .set_width_intent(id, WidthIntent::ViewportRatio(0.3))
+                .unwrap();
+        }
+        let before = single_column(&mut harness);
+        run_width_operation(
+            &mut harness,
+            0,
+            Operation::Resize {
+                axis: ResizeAxis::Width,
+                direction: ResizeDirection::Shrink,
+            },
+        )
+        .unwrap();
+        let after = single_column(&mut harness);
+        assert_eq!(after.0, before.0);
+        assert_eq!(after.1, before.1);
+        assert_eq!(after.2, before.2);
+    }
+
+    #[test]
+    fn cycle_uses_effective_ratio_order_wrap_and_explicit_oversize() {
+        let options = MainOptions {
+            window_width_presets: vec![0.25, 0.5, 0.75, 1.5, 2.0],
+            ..Default::default()
+        };
+        let mut harness = TestHarness::new()
+            .with_config((options, Vec::new()).into())
+            .with_windows(1);
+        harness.pump_frames(10);
+        let entity = find_window_entity(0, harness.world());
+        for (start, expected) in [
+            (0.25, 0.5),
+            (0.5, 0.75),
+            (0.75, 1.5),
+            (1.5, 2.0),
+            (2.0, 0.25),
+        ] {
+            {
+                let world = harness.world();
+                let mut strip = world.query::<&mut LayoutStrip>().single_mut(world).unwrap();
+                let id = strip.column_id(entity).unwrap();
+                strip
+                    .set_width_intent(id, WidthIntent::ViewportRatio(start))
+                    .unwrap();
+            }
+            run_width_operation(&mut harness, 0, Operation::CycleWidth).unwrap();
             assert_eq!(
-                strip.column_state(0).unwrap().width,
-                WidthIntent::ViewportRatio(expected)
+                single_column(&mut harness).0,
+                WidthIntent::ViewportRatio(expected),
+                "cycle from {start}"
             );
-            assert_eq!(strip.column_state(0).unwrap().intent_revision, 1);
+        }
+    }
+
+    #[test]
+    fn width_steps_use_effective_ratio_and_never_advance_against_a_constraint() {
+        for (constraint, direction, expected) in [
+            (
+                WidthConstraint::Interval {
+                    min: 100.0,
+                    max: 600.0,
+                },
+                ResizeDirection::Grow,
+                WidthIntent::ViewportRatio(0.6),
+            ),
+            (
+                WidthConstraint::Interval {
+                    min: 700.0,
+                    max: 900.0,
+                },
+                ResizeDirection::Shrink,
+                WidthIntent::ViewportRatio(0.5),
+            ),
+        ] {
+            let mut harness = TestHarness::new().with_windows(1);
+            harness.pump_frames(10);
+            let entity = find_window_entity(0, harness.world());
+            {
+                let world = harness.world();
+                let mut strip = world.query::<&mut LayoutStrip>().single_mut(world).unwrap();
+                let id = strip.column_id(entity).unwrap();
+                strip
+                    .set_width_intent(id, WidthIntent::ViewportRatio(0.5))
+                    .unwrap();
+                strip.set_column_constraints(id, vec![constraint]).unwrap();
+            }
+            let before = single_column(&mut harness);
+            run_width_operation(
+                &mut harness,
+                0,
+                Operation::Resize {
+                    axis: ResizeAxis::Width,
+                    direction,
+                },
+            )
+            .unwrap();
+            let after = single_column(&mut harness);
+            assert_eq!(after.0, expected, "constraint={constraint:?}");
+            if expected != before.0 {
+                assert_eq!(after.1, before.1 + 1);
+            }
+            run_width_operation(
+                &mut harness,
+                0,
+                Operation::Resize {
+                    axis: ResizeAxis::Width,
+                    direction,
+                },
+            )
+            .unwrap();
+            let repeated = single_column(&mut harness);
+            assert_eq!(
+                repeated.2, after.2,
+                "effective width stays at the constraint"
+            );
+            assert_eq!(
+                repeated.1, after.1,
+                "a step that cannot change effective width must not advance intent"
+            );
         }
     }
 

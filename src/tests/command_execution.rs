@@ -246,10 +246,15 @@ fn floating_resize_height_accumulates_on_pending_dimensions() {
     let mut harness =
         floating_geometry_harness(MainOptions::default(), IRect::new(0, 0, 1024, 768));
     let entity = find_window_entity(0, harness.world());
-    let step = harness
+    let viewport = harness
         .world()
-        .resource::<Config>()
-        .floating_window_resize_step();
+        .run_system_once(|active: ActiveDisplay, config: Res<Config>| {
+            active.viewport(&config).height()
+        })
+        .unwrap();
+    let step = crate::util::round_px(
+        harness.world().resource::<Config>().window_resize_step() * f64::from(viewport),
+    );
     let world = harness.world();
     world
         .entity_mut(entity)
@@ -279,7 +284,6 @@ fn tiled_height_commands_accumulate_raw_intent_without_native_geometry() {
         .unwrap()
         .stack(second)
         .unwrap();
-    let step = world.resource::<Config>().floating_window_resize_step();
     let viewport = world
         .run_system_once(|active: ActiveDisplay, config: Res<Config>| {
             active.viewport(&config).height()
@@ -288,6 +292,13 @@ fn tiled_height_commands_accumulate_raw_intent_without_native_geometry() {
     world
         .entity_mut(first)
         .insert(crate::ecs::ResizeMarker(Size::new(600, 211)));
+    let initial_height = world
+        .query::<&LayoutStrip>()
+        .single(world)
+        .unwrap()
+        .effective_stack_heights(0, Some(viewport))
+        .unwrap()[0]
+        .slot;
     for _ in 0..2 {
         admission::execute(
             world,
@@ -302,8 +313,12 @@ fn tiled_height_commands_accumulate_raw_intent_without_native_geometry() {
         .unwrap();
     }
     let strip = world.query::<&LayoutStrip>().single(world).unwrap();
-    let height = strip.effective_stack_heights(0, Some(viewport)).unwrap()[0].requested;
-    assert!((height - (f64::from(viewport) / 2.0 + 2.0 * f64::from(step))).abs() < 0.001);
+    let height = strip.effective_stack_heights(0, Some(viewport)).unwrap()[0].slot;
+    assert_eq!(
+        height,
+        initial_height + 2 * 74,
+        "two 74pt effective steps accumulate (750 * 0.10 rounds to 75, less one point of 200pt stack floor)"
+    );
     assert_eq!(
         strip.height_state(first).unwrap().height_intent_revision(),
         2
@@ -854,59 +869,126 @@ fn floating_resize_large_step_clamps_without_overflow() {
         ),
     ] {
         let options = crate::config::MainOptions {
-            floating_window_resize_step: Some(i32::MAX),
+            window_resize_step: Some(0.1),
             ..Default::default()
         };
         let mut harness = floating_geometry_harness(options, IRect::new(0, 0, 1024, 768));
-        harness
-            .world()
-            .write_message(crate::events::Event::ActionRequested {
-                action: Action::Window(Operation::Resize { axis, direction }),
-            });
-        harness.pump_frames(5);
-        assert_eq!(
-            harness.mock_state.actual_window_frame(0).unwrap().size(),
-            expected,
-            "{axis:?} {direction:?} must clamp to the usable viewport"
-        );
-    }
-}
-
-#[test]
-fn floating_resize_fits_a_viewport_smaller_than_the_minimum_size() {
-    for (axis, options, expected) in [
-        (
-            ResizeAxis::Width,
-            crate::config::MainOptions {
-                padding_right: Some(974),
-                ..Default::default()
-            },
-            IVec2::new(50, 200),
-        ),
-        (
-            ResizeAxis::Height,
-            crate::config::MainOptions {
-                padding_bottom: Some(698),
-                ..Default::default()
-            },
-            IVec2::new(300, 50),
-        ),
-    ] {
-        for direction in [ResizeDirection::Grow, ResizeDirection::Shrink] {
-            let mut harness =
-                floating_geometry_harness(options.clone(), IRect::new(0, 0, 1024, 768));
+        for _ in 0..200 {
             harness
                 .world()
                 .write_message(crate::events::Event::ActionRequested {
                     action: Action::Window(Operation::Resize { axis, direction }),
                 });
-            harness.pump_frames(5);
-            assert_eq!(
-                harness.mock_state.actual_window_frame(0).unwrap().size(),
-                expected,
-                "{axis:?} {direction:?} must fit the positive usable dimension"
-            );
+            harness.pump_frames(1);
         }
+        assert_eq!(
+            harness.mock_state.actual_window_frame(0).unwrap().size(),
+            expected,
+            "{axis:?} {direction:?} must clamp at the viewport edge"
+        );
+    }
+}
+
+#[test]
+fn floating_resize_respects_native_minimum_and_maximum() {
+    use crate::manager::{WindowSizeRange, WindowSizeRangeObservation};
+
+    for (range, start_width, direction, expected) in [
+        (
+            WindowSizeRange {
+                min: Size::new(500, 0),
+                max: Size::new(800, i32::MAX),
+            },
+            600,
+            ResizeDirection::Shrink,
+            IVec2::new(500, 200),
+        ),
+        (
+            WindowSizeRange {
+                min: Size::new(0, 0),
+                max: Size::new(390, i32::MAX),
+            },
+            300,
+            ResizeDirection::Grow,
+            IVec2::new(390, 200),
+        ),
+    ] {
+        let mut harness =
+            floating_geometry_harness(MainOptions::default(), IRect::new(0, 0, 1024, 768));
+        harness.mock_state.update_window(0, |window| {
+            window.frame = IRect::new(100, 100, 100 + start_width, 300);
+            window.native_size_range = Some(WindowSizeRangeObservation::Bounded(range));
+        });
+        harness.pump_frames(30);
+        for _ in 0..20 {
+            harness
+                .world()
+                .write_message(crate::events::Event::ActionRequested {
+                    action: Action::Window(Operation::Resize {
+                        axis: ResizeAxis::Width,
+                        direction,
+                    }),
+                });
+            harness.pump_frames(1);
+        }
+        assert_eq!(
+            harness.mock_state.actual_window_frame(0).unwrap().size(),
+            expected,
+            "native range {range:?} must constrain floating {direction:?}"
+        );
+    }
+}
+
+#[test]
+fn floating_grow_above_the_viewport_is_a_noop() {
+    use crate::commands::{floating_resize_frame, resize_step_points};
+
+    let frame = IRect::new(100, 100, 1300, 300);
+    let viewport = IRect::new(0, 0, 1024, 768);
+    assert_eq!(
+        floating_resize_frame(
+            &Operation::Resize {
+                axis: ResizeAxis::Width,
+                direction: ResizeDirection::Grow,
+            },
+            frame,
+            viewport,
+            &Config::default(),
+            None,
+        ),
+        None,
+        "grow above 100% is a no-op, not a smaller target"
+    );
+    assert_eq!(resize_step_points(viewport.width(), 0.1), Some(102));
+}
+
+#[test]
+fn floating_cycle_uses_presets_and_native_limits() {
+    use crate::manager::{WindowSizeRange, WindowSizeRangeObservation};
+
+    let options = crate::config::MainOptions {
+        window_width_presets: vec![0.25, 0.5, 0.75, 1.5],
+        ..Default::default()
+    };
+    let mut harness = floating_geometry_harness(options, IRect::new(0, 0, 1024, 768));
+    harness.mock_state.update_window(0, |window| {
+        window.native_size_range = Some(WindowSizeRangeObservation::Bounded(WindowSizeRange {
+            min: Size::new(0, 0),
+            max: Size::new(600, i32::MAX),
+        }));
+    });
+    harness.pump_frames(30);
+    for expected in [512, 600] {
+        harness
+            .world()
+            .write_message(crate::events::Event::ActionRequested {
+                action: Action::Window(Operation::CycleWidth),
+            });
+        harness.pump_frames(5);
+        assert_eq!(
+            harness.mock_state.actual_window_frame(0).unwrap().width(),
+            expected
+        );
     }
 }
 
@@ -1006,7 +1088,8 @@ fn unrepresentable_column_width_preserves_frames_and_maximize_state() {
         },
     ] {
         let options = crate::config::MainOptions {
-            preset_column_widths: vec![ratio],
+            window_resize_step: Some(f64::from(i32::MAX)),
+            window_width_presets: vec![1.0],
             ..Default::default()
         };
         let mut harness = TestHarness::new()
@@ -1023,12 +1106,20 @@ fn unrepresentable_column_width_preserves_frames_and_maximize_state() {
         harness
             .world()
             .write_message(crate::events::Event::action_requested(Action::Window(
-                operation,
+                operation.clone(),
             )));
         harness.pump_frames(5);
-        assert_eq!(harness.mock_state.actual_window_frame(0), Some(frame));
-        assert_eq!(harness.mock_state.frame_write_attempts(0), writes);
-        assert!(harness.world().get::<FullWidthMarker>(entity).is_some());
+        if matches!(operation, Operation::SetWidth(_)) {
+            assert_eq!(harness.mock_state.actual_window_frame(0), Some(frame));
+            assert_eq!(harness.mock_state.frame_write_attempts(0), writes);
+            assert!(harness.world().get::<FullWidthMarker>(entity).is_some());
+        } else {
+            assert_eq!(
+                harness.mock_state.actual_window_frame(0).unwrap().width(),
+                super::TEST_DISPLAY_WIDTH,
+                "a large step clamps at 100% instead of being unrepresentable"
+            );
+        }
     }
 }
 

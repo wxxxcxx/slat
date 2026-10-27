@@ -32,7 +32,7 @@ fn set_column_width_intent(harness: &mut TestHarness, entity: Entity, width: i32
 fn reconciliation_fixture_config() -> Config {
     (
         MainOptions {
-            preset_column_widths: vec![
+            window_width_presets: vec![
                 f64::from(TEST_WINDOW_WIDTH) / f64::from(TEST_DISPLAY_WIDTH),
             ],
             ..Default::default()
@@ -2805,7 +2805,7 @@ fn mouse_resize_gesture_does_not_cross_a_reused_window_id() {
     let config: Config = (
         MainOptions {
             mouse_resize_modifier: Some(crate::platform::Modifiers::CMD),
-            preset_column_widths: vec![0.5],
+            window_width_presets: vec![0.5],
             animation_speed: Some(10000.0),
             ..Default::default()
         },
@@ -2869,7 +2869,7 @@ fn mouse_resize_coalesces_one_frame_of_input_into_one_commit() {
     let config: Config = (
         MainOptions {
             mouse_resize_modifier: Some(crate::platform::Modifiers::CMD),
-            preset_column_widths: vec![0.5],
+            window_width_presets: vec![0.5],
             ..Default::default()
         },
         vec![],
@@ -2904,7 +2904,7 @@ fn mouse_resize_request_is_discarded_if_space_migration_starts_before_commit() {
     let config: Config = (
         MainOptions {
             mouse_resize_modifier: Some(crate::platform::Modifiers::CMD),
-            preset_column_widths: vec![0.5],
+            window_width_presets: vec![0.5],
             ..Default::default()
         },
         vec![],
@@ -2947,7 +2947,7 @@ fn mouse_resize_failed_readback_preserves_physical_truth_without_settling_intent
     let config: Config = (
         MainOptions {
             mouse_resize_modifier: Some(crate::platform::Modifiers::CMD),
-            preset_column_widths: vec![0.5],
+            window_width_presets: vec![0.5],
             ..Default::default()
         },
         vec![],
@@ -3007,7 +3007,7 @@ fn floating_mouse_resize_commits_confirmed_intent_without_replaying_it() {
     let config: Config = (
         MainOptions {
             mouse_resize_modifier: Some(crate::platform::Modifiers::CMD),
-            preset_column_widths: vec![0.5],
+            window_width_presets: vec![0.5],
             ..Default::default()
         },
         vec![],
@@ -3063,7 +3063,7 @@ fn configured_mouse_resize_updates_the_dragged_window_live_but_defers_its_neighb
         MainOptions {
             animation_speed: Some(10000.0),
             mouse_resize_modifier: Some(crate::platform::Modifiers::CMD),
-            preset_column_widths: vec![0.5],
+            window_width_presets: vec![0.5],
             ..Default::default()
         },
         vec![],

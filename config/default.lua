@@ -15,6 +15,11 @@ spool.setup {
     -- column_default_mode = "auto",
     -- Raw scroll delta that advances one Column Tabs item. Default: 1.0.
     -- tabs_scroll_threshold = 1.0,
+    -- Width ratios used by `window width cycle` and as grow/shrink bounds.
+    -- They are percentages of the usable viewport; no side chrome changes them.
+    -- window_width_presets = { 0.25, 0.33333, 0.5, 0.66667, 0.75, 1.0, 1.5, 2.0 },
+    -- One viewport-ratio step for `window width grow|shrink` and height resize. Default: 0.10.
+    -- window_resize_step = 0.10,
   },
   -- Column Tabs: a column whose content overflows shows one stack item at a
   -- time, with a clickable vertical bar of application icons beside it. Only
@@ -74,6 +79,9 @@ spool.setup {
 }
 
 -- spool.bind("alt+b", spool.action.window.balance)
+-- spool.bind("alt+equal", spool.action.window.grow_width)
+-- spool.bind("alt+minus", spool.action.window.shrink_width)
+-- spool.bind("alt+0", spool.action.window.cycle_width)
 -- spool.bind("alt+m", spool.action.mission_control)
 -- spool.bind("alt+d", spool.action.show_desktop)
 -- spool.on("window_focused", function(e) spool.log("focused " .. e.window_id) end)

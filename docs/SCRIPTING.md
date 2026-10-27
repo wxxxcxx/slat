@@ -103,6 +103,9 @@ spool.setup {
 spool.bind("alt+h", spool.action.window.focus_west)
 spool.bind({ "alt+k", "alt+pageup" }, spool.action.window.focus_north)
 spool.bind("alt+shift+minus", spool.action.window.shrink_height)
+spool.bind("alt+equal", spool.action.window.grow_width)
+spool.bind("alt+minus", spool.action.window.shrink_width)
+spool.bind("alt+0", spool.action.window.cycle_width)
 
 spool.bind("alt+3", function(ws)
   return ws:view(spool.query_spaces()[3].space_id)
