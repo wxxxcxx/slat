@@ -123,7 +123,7 @@ pub(super) fn execute(
             column,
             items,
             confirmed_focus.focused(),
-            &mut selection,
+            selection.bypass_change_detection(),
         )
     {
         selection.set_changed();

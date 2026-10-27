@@ -145,6 +145,146 @@ fn item_id(
         .id()
 }
 
+fn selection_change_tick(harness: &mut TestHarness) -> u32 {
+    harness
+        .world()
+        .get_resource_change_ticks::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
+        .expect("Tabs selection state")
+        .changed
+        .get()
+}
+
+/// A repeated pin with valid remembered selection must not touch the resource's
+/// change detector. Render reads exactly this signal to reproject every Tabs
+/// column, so a no-op command must leave it clear as well as preserving the
+/// selection revision.
+#[test]
+fn a_repeated_tabs_pin_with_valid_memory_is_a_change_detected_no_op() {
+    let mut harness = harness_with(ColumnDefaultMode::Stack);
+    harness.pump_frames(15);
+    let windows = [
+        find_window_entity(0, harness.world()),
+        find_window_entity(1, harness.world()),
+    ];
+    stack_all(&mut harness, &windows);
+    harness.pump_frames(10);
+    let strip = strip_of(&mut harness, windows[0]);
+    let column = harness
+        .world()
+        .get::<LayoutStrip>(strip)
+        .expect("strip")
+        .column_state(0)
+        .expect("first column")
+        .id;
+    let remembered = item_id(&mut harness, strip, 1);
+    focus(&mut harness, windows[1]);
+
+    dispatch_mode(&mut harness, ColumnModeCommand::Tabs);
+    harness.pump_frames(3);
+    assert_eq!(
+        harness
+            .world()
+            .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
+            .get(strip, column),
+        Some(remembered),
+        "fixture: the first pin establishes valid remembered selection"
+    );
+
+    harness.world().clear_trackers();
+    let revision = harness
+        .world()
+        .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
+        .revision();
+    let change_tick = selection_change_tick(&mut harness);
+
+    dispatch_mode(&mut harness, ColumnModeCommand::Tabs);
+
+    assert_eq!(
+        harness
+            .world()
+            .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
+            .revision(),
+        revision,
+        "a repeated pin must not edit selection"
+    );
+    assert_eq!(
+        selection_change_tick(&mut harness),
+        change_tick,
+        "a repeated pin must not mark TabsSelectionState changed"
+    );
+    assert!(
+        !harness
+            .world()
+            .resource_ref::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
+            .is_changed(),
+        "Render must not observe a selection change for the repeated pin"
+    );
+}
+
+/// The no-op fast path above must not suppress the one initialization a fresh
+/// Tabs selection needs. The revision advances once, and that single edit is the
+/// only reason the resource is observably changed.
+#[test]
+fn an_empty_tabs_selection_is_initialized_and_marked_changed_once() {
+    let mut harness = harness_with(ColumnDefaultMode::Stack);
+    harness.pump_frames(15);
+    let windows = [
+        find_window_entity(0, harness.world()),
+        find_window_entity(1, harness.world()),
+    ];
+    stack_all(&mut harness, &windows);
+    harness.pump_frames(10);
+    let strip = strip_of(&mut harness, windows[0]);
+    let column = harness
+        .world()
+        .get::<LayoutStrip>(strip)
+        .expect("strip")
+        .column_state(0)
+        .expect("first column")
+        .id;
+    let expected = item_id(&mut harness, strip, 1);
+    focus(&mut harness, windows[1]);
+    assert_eq!(
+        harness
+            .world()
+            .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
+            .get(strip, column),
+        None,
+        "fixture: the selection starts empty"
+    );
+
+    harness.world().clear_trackers();
+    let revision = harness
+        .world()
+        .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
+        .revision();
+    let change_tick = selection_change_tick(&mut harness);
+
+    dispatch_mode(&mut harness, ColumnModeCommand::Tabs);
+
+    let selection = harness
+        .world()
+        .resource::<crate::ecs::column_tabs_presentation::TabsSelectionState>();
+    assert_eq!(selection.get(strip, column), Some(expected));
+    assert_eq!(
+        selection.revision(),
+        revision + 1,
+        "initialization must make exactly one selection edit"
+    );
+    assert_ne!(
+        selection_change_tick(&mut harness),
+        change_tick,
+        "the real initialization must mark TabsSelectionState changed"
+    );
+    assert!(
+        harness
+            .world()
+            .resource_ref::<crate::ecs::column_tabs_presentation::TabsSelectionState>()
+            .is_changed(),
+        "Render must observe the one real initialization"
+    );
+}
+
 /// A fresh pin commits the confirmed focused item immediately, once, while valid
 /// remembered selection remains authoritative.
 #[test]
