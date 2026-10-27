@@ -93,7 +93,9 @@ Consequences in the adapter:
   place.
 - Toolbar symbols are re-derived in place at `toolbar_icon_scale` of the button's
   width, floored at an 11pt symbol and never larger than the button. The button's
-  view, frame and position are reused, so a reload cannot move it.
+  view is reused and a scale-only reload keeps its frame and position. A reload
+  that changes the Bar's layout, band height or toolbar visibility can still
+  recompute that frame.
 
 ### 4. Tooltip timing is runtime state, not a constant
 
@@ -112,14 +114,20 @@ one edit away for anyone who wants it.
 - Any of the pointer-visible values can be tuned against a given wallpaper and
   display without touching layout code, and every untouched configuration draws
   exactly the Bar it drew before.
-- A reload of appearance, timing or toolbar scale repaints the Bar without
-  changing its panel geometry: none of those drawing values is an input to the
-  panel's content width or band height.
-- Only inputs the layout really consumes — `icon_size`, the label width bounds,
-  `collapsed_icon_step`, spacing and toolbar visibility — can change the pill's
-  width or the panel's extent when a reload changes them. Even then only the
-  Bar's own chrome changes; no desktop window, column, or Column Tabs content is
-  moved or resized from a Bar option.
+- A reload of the purely painted values added here — the hover, press, focus-fill
+  and tooltip styling, tooltip timing, and `toolbar_icon_scale` — repaints the
+  Bar without changing its panel geometry. `label_font_size` is not in that set:
+  the native text measurement feeds the label lane that the layout consumes.
+- The Bar layout consumes `icon_size`, `vertical_padding`, `horizontal_padding`,
+  `workspace_spacing`, `window_spacing`, `show_workspace_labels`,
+  `label_font_size`, the label width bounds, `show_mission_control`,
+  `show_desktop`, `collapse_inactive_spaces`, `collapsed_icon_step` when a Space
+  is drawn as a deck, and `notch_side` for placement. A reload that changes them
+  can therefore change the content width, label reservation, icon and label
+  positions, pill width or position, and the toolbar group's origin and rects.
+  Even then only the Bar's own panel and chrome change: no desktop window,
+  column, or Column Tabs content is moved, resized, or given a different scroll
+  range or reveal target from a Bar option.
 - The `bar` table rejects unknown keys so a misspelled new option fails the
   whole candidate reload. The retired geometry keys (`height`, `handle_height`,
   `handle_radius`, `embed_in_menu_bar`, `top_offset`, `max_width` and

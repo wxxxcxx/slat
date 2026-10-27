@@ -469,12 +469,20 @@ outside its documented range is an error, not a silent clamp, so a typo cannot
 quietly leave the Bar at its default. Only the deprecated fields listed above
 are accepted without effect; all other unknown keys reject the candidate.
 
-A reload may resize the Bar panel when one of its layout inputs changes:
-`icon_size`, spacing, toolbar visibility, the label width bounds, or
-`collapsed_icon_step` for a Space drawn as a deck. It never moves or resizes a
-desktop window, a column, or Column Tabs content. Appearance values, tooltip
-timing and colours, and the toolbar scale reach the drawing code through the
-same frame the Bar already publishes; none of those touches a window.
+A reload may resize or reposition the Bar panel, its labels and icons, or its
+toolbar group when a layout input changes: `icon_size`, `vertical_padding`,
+`horizontal_padding`, `workspace_spacing`, `window_spacing`,
+`show_workspace_labels`, `label_font_size`, the label width bounds,
+`show_mission_control`, `show_desktop`, `collapse_inactive_spaces`,
+`collapsed_icon_step` for a Space drawn as a deck, or `notch_side` placement.
+`label_font_size` affects both the drawn text and AppKit's measured label lane,
+while `vertical_padding` constrains the auto-sized icon when `icon_size = 0`;
+both measurements feed the content-sized pill. It never moves or resizes a
+desktop window, a column, or Column Tabs content, and changes no window scroll
+range or reveal target. The purely painted values, tooltip timing and colours,
+and the toolbar scale reach the drawing code through the same frame the Bar
+already publishes. Changing only the toolbar scale re-derives the symbol
+without moving its button.
 
 ## Validation Boundary
 
