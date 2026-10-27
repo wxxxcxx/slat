@@ -791,6 +791,7 @@ mod tests {
             vec!["window", "shrink", "width"],
             vec!["window", "width"],
             vec!["window", "width", "resize"],
+            vec!["window", "width", "cycle", "extra"],
         ] {
             assert!(parse_action(&tokens).is_err(), "accepted {tokens:?}");
         }

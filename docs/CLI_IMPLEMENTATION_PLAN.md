@@ -41,7 +41,7 @@ one-based and uses the complete retained layout.
 
 | Family | Planned operations |
 | --- | --- |
-| `window` | `list`, `inspect <id>`, `focus <id\|direction\|step\|layer>` or `focus --nth <n>`, `move <direction>`, `center`, `grow <width\|height>`, `shrink <width\|height>`, `maximize`, `snap`, `toggle floating`, `toggle stack`, Space/display transfer, `reconcile` |
+| `window` | `list`, `inspect <id>`, `focus <id\|direction\|step\|layer>` or `focus --nth <n>`, `move <direction>`, `center`, `width <cycle\|grow\|shrink>`, `grow height`, `shrink height`, `maximize`, `snap`, `toggle floating`, `toggle stack`, Space/display transfer, `reconcile` |
 | `space` | `list`, `inspect <id>`, `focus <id>`, `create`, `delete <id>`, `layout` subgroup |
 | `space layout` | `inspect`, `equalize`, `balance`, `toggle tiled-visibility`; `--space <id>` selects the owner |
 | `display` | `list`, `inspect <id>`; this migration does not invent a new display-focus operation |
@@ -88,7 +88,9 @@ for combined focus and transfer commands below are proposed for final review.
 | `action window nextdisplay`, `nextdisplaysend` | proposed `window move-to-display next --follow`, `... --stay` |
 | `action space create <display-id>` | proposed `space create --display <id>` |
 | `action space focus/delete <id>` | same paths without `action` |
-| window move/center/grow/shrink/maximize/snap/toggle floating/stack | same verbs without `action`, plus optional `--window` |
+| window move/center/maximize/snap/toggle floating/stack | same verbs without `action`, plus optional `--window` |
+| width grow/shrink/cycle | `window width <grow\|shrink\|cycle>`, plus optional `--window` |
+| window height grow/shrink | `window grow height` / `window shrink height`, plus optional `--window` |
 | window balance/equalize/toggle tiled-visibility | corresponding `space layout` operations |
 | mouse/bar/overview/reconcile/printstate/script/migrate-state | mappings confirmed in the design's supplementary command table |
 | `action quit`, `action restart` | `service quit`, `service restart` |

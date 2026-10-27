@@ -15,10 +15,12 @@ spool.setup {
     -- column_default_mode = "auto",
     -- Raw scroll delta that advances one Column Tabs item. Default: 1.0.
     -- tabs_scroll_threshold = 1.0,
-    -- Width ratios used by `window width cycle` and as grow/shrink bounds.
+    -- Width ratios used by `window width cycle`. The first is also the floor for
+    -- non-cycling `window width shrink` on tiled columns; floating resize uses
+    -- native limits and a 100 px policy floor instead.
     -- They are percentages of the usable viewport; no side chrome changes them.
     -- window_width_presets = { 0.25, 0.33333, 0.5, 0.66667, 0.75, 1.0, 1.5, 2.0 },
-    -- One viewport-ratio step for `window width grow|shrink` and height resize. Default: 0.10.
+    -- One viewport-ratio step for width or height grow/shrink. Default: 0.10.
     -- window_resize_step = 0.10,
   },
   -- Column Tabs: a column whose content overflows shows one stack item at a
