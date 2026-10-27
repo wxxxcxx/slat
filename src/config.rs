@@ -1953,14 +1953,22 @@ mod lua_setup_tests {
     }
 
     #[test]
-    fn column_tabs_defaults_to_a_left_bar_28_wide_with_16_point_icons() {
+    fn column_tabs_defaults_to_a_floating_left_bar_28_thick_with_16_point_icons() {
         let preferences = Config::default().column_tabs();
         assert_eq!(
             preferences.bar_position,
             crate::config::column_tabs::TabsBarPosition::Left
         );
-        assert!((preferences.bar_width - 28.0).abs() < f64::EPSILON);
+        assert!((preferences.bar_thickness - 28.0).abs() < f64::EPSILON);
+        assert!((preferences.bar_length_ratio - 1.0).abs() < f64::EPSILON);
+        assert_eq!(
+            preferences.bar_alignment,
+            crate::config::column_tabs::TabsBarAlignment::Center
+        );
+        assert!((preferences.bar_offset - 0.0).abs() < f64::EPSILON);
         assert!((preferences.icon_size - 16.0).abs() < f64::EPSILON);
+        assert!((preferences.icon_spacing - 0.0).abs() < f64::EPSILON);
+        assert!((preferences.corner_radius - 6.0).abs() < f64::EPSILON);
         assert_eq!(
             config_from_source("return {}").column_tabs(),
             preferences,
@@ -1969,10 +1977,10 @@ mod lua_setup_tests {
     }
 
     #[test]
-    fn column_tabs_accepts_left_and_right_and_a_reload_changes_nothing_else() {
-        for spelling in ["left", "right"] {
+    fn column_tabs_accepts_all_four_sides_and_a_reload_changes_nothing_else() {
+        for spelling in ["left", "right", "top", "bottom"] {
             let config = config_from_source(&format!(
-                "return {{ column_tabs = {{ bar_position = \"{spelling}\", bar_width = 32, icon_size = 18 }} }}"
+                "return {{ column_tabs = {{ bar_position = \"{spelling}\", bar_thickness = 32, icon_size = 18 }} }}"
             ));
             let preferences = config.column_tabs();
             assert_eq!(
@@ -1980,7 +1988,7 @@ mod lua_setup_tests {
                 spelling,
                 "the configured bar side must survive the load"
             );
-            assert!((preferences.bar_width - 32.0).abs() < f64::EPSILON);
+            assert!((preferences.bar_thickness - 32.0).abs() < f64::EPSILON);
             assert!((preferences.icon_size - 18.0).abs() < f64::EPSILON);
         }
 
@@ -1990,34 +1998,37 @@ mod lua_setup_tests {
         // A hot update publishes the new table atomically; a reader that clones
         // between stores sees one complete configuration, never a mix.
         config.replace_inner_from(&config_from_source(
-            "return { column_tabs = { bar_position = 'right', bar_width = 40 } }",
+            "return { column_tabs = { bar_position = 'right', bar_thickness = 40, bar_length_ratio = 0.5, bar_alignment = 'start', bar_offset = -4 } }",
         ));
         let after = config.column_tabs();
         assert_eq!(after.bar_position.as_str(), "right");
-        assert!((after.bar_width - 40.0).abs() < f64::EPSILON);
+        assert!((after.bar_thickness - 40.0).abs() < f64::EPSILON);
+        assert!((after.bar_length_ratio - 0.5).abs() < f64::EPSILON);
+        assert_eq!(after.bar_alignment.as_str(), "start");
+        assert!((after.bar_offset + 4.0).abs() < f64::EPSILON);
         assert!((after.icon_size - 16.0).abs() < f64::EPSILON);
     }
 
     #[test]
-    fn the_removed_vertical_bar_keys_are_rejected_instead_of_ignored() {
+    fn the_removed_additive_bar_keys_are_rejected_instead_of_ignored() {
         let lua = Lua::new();
         for (source, expected) in [
             (
-                "return { column_tabs = { bar_position = 'bottom' } }",
-                "unknown variant `bottom`",
-            ),
-            (
-                "return { column_tabs = { bar_position = 'top' } }",
-                "unknown variant `top`",
+                "return { column_tabs = { bar_width = 28 } }",
+                "unknown field `bar_width`",
             ),
             (
                 "return { column_tabs = { bar_height = 28 } }",
                 "unknown field `bar_height`",
             ),
+            (
+                "return { column_tabs = { bar_position = 'left', bar_width = 40, bar_thickness = 40 } }",
+                "unknown field `bar_width`",
+            ),
         ] {
             let value: mlua::Value = lua.load(source).eval().expect("valid Lua");
             let error = config_from_lua(&lua, value)
-                .expect_err("a removed vertical bar key must be rejected by name");
+                .expect_err("a removed additive bar key must be rejected by name");
             assert!(
                 error.to_string().contains(expected),
                 "the error must name the rejected key ({expected}): {error}"
@@ -2029,16 +2040,16 @@ mod lua_setup_tests {
     fn a_column_tabs_bar_that_cannot_hold_its_icon_is_rejected() {
         let lua = Lua::new();
         for source in [
-            "return { column_tabs = { bar_width = 8 } }",
-            "return { column_tabs = { bar_width = 500 } }",
+            "return { column_tabs = { bar_thickness = 8 } }",
+            "return { column_tabs = { bar_thickness = 500 } }",
             "return { column_tabs = { icon_size = 2 } }",
-            "return { column_tabs = { bar_width = 20, icon_size = 20 } }",
+            "return { column_tabs = { bar_thickness = 20, icon_size = 20 } }",
+            "return { column_tabs = { bar_length_ratio = 0.05 } }",
             "return { column_tabs = { unknown_key = 1 } }",
         ] {
             let value: mlua::Value = lua.load(source).eval().expect("valid Lua");
             let error = config_from_lua(&lua, value)
                 .expect_err("a bar that cannot hold its icon must be rejected");
-            let _ = source;
             assert!(
                 error.to_string().contains("column_tabs")
                     || error.to_string().contains("unknown field"),

@@ -172,105 +172,25 @@ Column Tabs 只暴露离散 `TabsPrevious`/`TabsNext` 命令，以及按身份�
 - **Native Tabs** = macOS/App 自己的原生标签组，是**一个逻辑 item 的 backing 细节**，不是列类型、不是呈现模式、不是第三种 item。Spool 只呈现 App 当前选中的 representative；tab 切换只更新该 item 的 representative 与当前 facts（icon/title/native 约束），item 身份、数量、顺序、列宽 intent 和 Column Tabs selection 都不变。dormant tab 的 min/max 不并入 item 约束。
 - **Column Tabs** = 列内容溢出时，每个逻辑 item 占满同一块窗口区域、同一时刻只有一个是 active/front 的呈现方式（旧名 Deck，代码前缀 `Tabs`）。`ColumnKind` 由 item 数量派生（一项 = `single`，多项 = `stack`），从不驱动布局分支。
 
-**Tab Bar 几何契约。** 只有真正进入 Column Tabs 的列显示 Tab Bar；Stack 列（无论一项还是多项）没有 Bar。Bar 是**附加**的侧边 chrome：它不从窗口拿走任何宽度或高度，列在窗口内容旁边额外占用 Bar 宽度（[ADR 0045](adr/0045-column-tabs-bar-is-additive-side-chrome.md)）。宽度大于 viewport 只扩大列的横向 extent，不改变 Bar 的侧边、占满列高、图标带纵向滚动或点击语义（[ADR 0046](adr/0046-horizontal-overflow-does-not-float.md)）。
+**Tab Bar 几何契约。** 只有真正进入 Column Tabs 的列显示 Tab Bar；Stack 列（无论一项还是多项）没有 Bar。Bar 是**浮动组件**（[ADR 0049](adr/0049-column-tabs-bar-floats-outside-column-layout.md)）：它由列的 content 矩形推导出来，并**不给布局回写任何东西**——不占列宽、不占列高，不参与 column extent、百分比、grow/shrink/cycle、横向滚动范围和 focus reveal。Bar 因此可以覆盖别的窗口、padding、gap 或屏幕边缘；Spool 不做自动避让，需要留白是用户自己的 `window padding`、列间距或 `bar_offset` 决定。
 
-- `content_width` 只由列的宽度 intent 与窗口约束决定；`bar_width` 来自 `column_tabs.bar_width`，只在列呈现 Tabs 时占用，Stack 时为 0。两者之和 `column_extent = content_width + bar_width` 是列在 strip 上占用的宽度：列位置、strip 总宽度、横向滚动范围和 focus reveal 目标都按它计算；窗口 frame 只读 `content_width`。
-- `bar_position = "left"`（默认）时 Bar 在左、内容紧接其后；`"right"` 时内容在左、Bar 紧贴内容右侧。两种情况 Bar 都占满列的整个高度，图标组在 Bar 高度内垂直居中；图标组高于 Bar 时从顶部开始并可纵向滚动。
-- Bar 与窗口内容**不可能重叠**：两个矩形由同一个纯函数（`place_tabs_bar`）产生，内容是原样返回的矩形，Bar 是它旁边的一块。任何 frame 都不得画在 Bar 下面，任何 Bar 也不得压到相邻列的内容。
-- Tabs 的 active/front 与所有 inert item 都用**完整的**列 viewport 高度计算 size 与居中：Bar 不再扣减高度。
+- 列的宽度、位置、strip 总宽度、横向滚动范围和 focus reveal 目标都只读列的 `content_width`。不存在 `content_width + bar_width` 这种 extent：`column_extent` 与 `content_width` 是同一个数，`LayoutStrip` 也不再保存 bar 宽度或 bar 侧边，只保存 default column mode。
+- `bar_position` 有四个值：`"left"`（默认）与 `"right"` 是竖向 Bar，厚度为 `bar_thickness`（宽度），图标沿 y 轴排列；`"top"` 与 `"bottom"` 是横向 Bar，厚度为 `bar_thickness`（高度），图标沿 x 轴排列。
+- Bar 沿所贴的列边只有一段长度：`bar_length_ratio`（0.1–1.0）乘以该边长度；`bar_alignment`（`start`/`center`/`end`）决定这段长度贴在该边的哪一端；`bar_offset` 把它向外推（负值故意压到内容上）。
+- Bar 与窗口内容可能重叠，这是设计的一部分；但任何 frame 都不因 Bar 改变，任何列的 `content_left`/`content_width` 也不因 Bar 改变。
+- Tabs 的 active/front 与所有 inert item 都用**完整的**列 viewport 计算 size 与居中。
 - 整屏平铺资格按**完整 Display viewport** 判定，与 Bar 无关；只有最小高度溢出会形成 `TooLarge` / sticky floating，宽度溢出由列宽和 strip 横向滚动承接。
-- Stack ↔ Tabs 切换只增减 Bar 宽度：Stack → Tabs 时列变宽、后续列右移，窗口内容宽度不变；Tabs → Stack 时只去掉 Bar 宽度，窗口不缩窄。
-- `column_extent` 大于 viewport 是合法状态，由 strip 的横向滚动承载。focus/position-mode reveal 的目标是完整列 extent（[ADR 0047](adr/0047-focus-reveal-targets-column-extent.md)）；能放进视口时同时显示 content 与 Bar，放不下时按既有 `Visible` 边界规则选择可达边缘，不会生成不可能的全显位置。手动横向滚动仍可让 Bar 离屏，Bar 不享有“始终可见”的额外优先级；下一次 focus reveal 会把目标拉回整列。
-- 只有真正无法绘制的情况才不画 Bar（`TabsBarSuppressed`：`NoBarWidth` / `NoContentWidth` / `Unrepresentable`）。窗口的 native 最小高度不再能抑制 Bar：Bar 不占高度，不存在高度冲突。这些情况不得升级成 `TooLarge`、不得浮动该 item、不得改写 authored intent，也不得生成 macOS 会拒绝的 frame。宽度大于 viewport 时 Bar 随整列 extent 留在 strip 上，可由横向滚动到达。
-- Bar 位置/宽度热更新时，先重算列 extent 与窗口 frame，再呈现新 Bar；旧位置的 Bar 不得残留成可点击 overlay。新配置非法时保留旧配置（整份配置拒绝，不部分应用）。
+- Stack ↔ Tabs 切换不改变任何几何：窗口 frame、列宽、列位置、滚动范围都不变，只是该列是否发布 Bar 变了。
+- focus/position-mode reveal 的目标是列的 content（[ADR 0047](adr/0047-focus-reveal-targets-column-extent.md) 的 extent 目标被 0049 取代）；因此能显示的是内容，Bar 可能落在视口外或压在相邻列上。手动横向滚动同样只搬内容。
+- 只有真正无法绘制的情况才不画 Bar（`TabsBarSuppressed`：`NoBarThickness` / `NoBarLength` / `NoContentExtent` / `Unrepresentable`）。窗口的 native 最小尺寸、列的宽度都不再能抑制 Bar。这些情况不得升级成 `TooLarge`、不得浮动该 item、不得改写 authored intent，也不得生成 macOS 会拒绝的 frame。
+- Bar 配置热更新只重新排布 overlay：不重算列位置、不重算 frame、不重算滚动范围。旧位置的 Bar 不得残留成可点击 overlay。新配置非法时保留旧配置（整份配置拒绝，不部分应用）。
 
-**Bar 内图标带。** 图标纵向排列，每个槽是以 Bar 宽度为边长的方形单元；能容纳时整个图标组在 Bar 高度内居中，首尾留白相等；一项一个图标（Native Tabs 组只贡献其当前 representative 的一个图标）。当图标总高度超过 Bar 高度时，Bar 自己纵向滚动图标带：
+**Bar 内图标带。** 图标沿 Bar 自己的轴向排列：`left`/`right` 沿 y 向下，`top`/`bottom` 沿 x 向右；每个槽是以 Bar 厚度为边长的方形单元，`icon_spacing` 是相邻单元之间的间隙。能容纳时整个图标组在 Bar 的流动轴上居中，首尾留白相等；一项一个图标（Native Tabs 组只贡献其当前 representative 的一个图标）。当图标带长度超过 Bar 可见长度时，Bar 自己沿该轴滚动图标带，起点回到 Bar 的起点：
 
-- 滚轮在 Bar 上只滚动图标带，不切换 Tabs 项，也不产生 `TabsScroll`/`TabsSelect`。
-- 滚动偏移在发布 plan 前 clamp 到 `max(0, bar_width × items − bar_height)`；plan 项数变少时偏移随之收窄。
-- 绘制、tooltip 矩形、点击命中共用同一份纵向槽计算（`BarStack`），点击按滚动后的 y 坐标命中；滚出可见带的图标不可点击，最后一个图标之下的空白不是任何项。
-
-**Tab Bar 交互。** Bar 是 Spool 自己的 AppKit overlay，不是被管理 App 的窗口，也不是屏幕边缘输入层：
-
-- 每个"已展示且可见"的 Column Tabs 列一个无边框、非激活（`NonactivatingPanel`）、轻量半透明背景的 `NSPanel`；panel 只覆盖 Bar 矩形，因此 Bar 上的点击不会穿透到后面的窗口，Bar 之外的点击仍由 native window 接收。
-- 图标数量等于该列**逻辑窗口项**数量（native tab group 只算一项），按 item 顺序等分整列宽度；每个图标使用该 item 当前 representative 的 App 图标与标题，native tab 切换只换 icon/title，不新增/减少 item。高度与图标大小来自配置；active item 有高亮，悬停提供窗口/应用标题 tooltip。
-- 点击图标 = 直接选择该 Column Tabs item：更新 remembered selection、聚焦对应代表窗口并 raise，走既有 frame→focus 事务和 permit/stale generation 安全边界。普通点击不得只改 selection 而不 focus。
-- 点击从 overlay adapter 经 Action/EventSender 进入 command admission，携带 `space_id`、`column_id`、`item_id`、`generation`（strip structure revision），**不携带屏幕坐标**；admission 用当前状态重新解析目标，过期 generation、目标列已非 Column Tabs、item 已不参与、Space 不属于该 Display 时都 no-op。
-- Bar 只出现在对应 Display 当前可见、active 的 Space 上；Mission Control/Exposé、Space 不可见、列不再是 Column Tabs、窗口全部隐藏时移除或隐藏 panel。归属按 display id，不借用 `ActiveDisplayMarker` 猜另一块屏。
-- 点击 Bar 不激活 Spool（非激活 panel），滚动事件仍交给同一个 scroll admission。
-
-焦点与 raise 同样只作用于每个 item 的当前 representative：普通窗口和 native tab group 走同一条路径，不存在专门针对 native tabs 的分支。每列的稳定呈现状态与事务阶段正交：`Settled | Pending | Blocked` 描述最后呈现是否完整，`Selecting → Applying → AwaitingFrame → AwaitingFocus(optional) → Settled/Failed` 描述当前 generation 怎样执行。`Pending` 允许该 generation 的 bounded retry/readback 或 focus observation，但不启动新 target；只有 `Blocked` 统一冻结新的 frame、raise、focus 和 retry，并保留最后稳定的 native frames。每次 write 绑定 `PresentationGeneration`；viewport、constraint、participant、incarnation、selection 或 overview 变化会结束旧 generation，late readback/focus 不能完成新 generation。健康条件连续 250 ms 后才提交。
-
-frame 写完后，同一 generation 的**第一次** probe-indexed sample 只要所有相关 member 位置都匹配，就发布 quick stable；若有 focus handoff，此时允许一次 raise/focus，不能等待 1 s/最终 checkpoint。后续 1 s/最终 checkpoint 只在后台验证已发布 generation；失败不隐藏、不突然回滚、不自动重试，保留最后可用 frame 与 confirmed focus，并进入诊断 Blocked/Failed，等待用户操作或新 generation。focus submission 仍以 `FocusCoordinator` 的 confirmed observation 为成功证据：每次 generation 至多提交一次，250 ms/1 s/5 s focus probes 之后未确认才进入 `PresentationUnconfirmed`；late matching confirmation 仍可直接确认。当前 pure presentation first-match 已满足快速发布部分，probe-indexed runtime API 与 background final verification 仍是 planned。
-
-`ColumnSelection` 和每列 `Settled` 是列本地状态，可在没有全局 focus 时完成；`FocusedActive` 只由 confirmed native focus 决定。`IntentAuthority::Authored` 携带 owning edit/field，readback/retry 继续继承；`PresentationOnly` 只属于 Column Tabs 自动重排、selection、raise 或 constraint refresh，永远不得调用 width/height intent adoption、`align_column_width`、`align_stack_item_height`、`set_height_weight_for_alignment`、weight normalization 或 external adoption helper。真实 external resize/adopt 只能从稳定 observation ingress 建立新的 authored revision；Spool 自己的 write readback 不能伪造 external edit。Column Tabs 不改变 `LayoutStrip`、stack membership、native tabs、Balanced/Custom 或原始 weights。
-
-列宽只由当前获准 tiling 的 items 决定，没有隐藏旧 width intent：`lower = max(MIN_COLUMN_WIDTH, item merged min)`；所有 item 都有有限 max 时 content upper = `max(item merged max)`，任一 `KnownUnbounded` / `KnownMinUnboundedMax` 当作“可到 100%”。`cap = viewport width` 是 **soft cap**：`upper = max(lower, min(content_upper_or_cap, cap))`；当 `lower > viewport` 时 upper/full_width/actual 至少等于 lower，不报 ConstraintConflict。`actual = clamp(current_actual, lower, upper)`，full-width 命令设 `actual = upper`。例：viewport 900、min 1000/max 1100 → lower=upper=actual=full_width=1000；viewport 900、min 300/max 1200 → upper/full_width=900；viewport 900、min 300/max 600 → upper/full_width=600。current 被压到 600 后，约束放宽也不能自动恢复旧 900；item max 小于列 actual 时保持 max 并在列内水平居中。`Unknown`/`Conflict`/`Unrepresentable` 不产生猜测宽度。宽度溢出是合法列；strip 使用真实 `content_width`/`column_extent` 计算列位置与横向滚动范围，不静默钳到 viewport。
-
-透明窗口、Mission Control/Exposé、AX 枚举、命中测试与 z-order、多 Display Column Tabs routing 仍须真机验证；本文不把上述设计写成已部署行为。
-
-浮动 `grid` 需要完整几何操作：能力未知时等待，明确受限时不执行 grid，保留当前 frame。固定窗口也不执行浮动切换时的装饰性缩放。
-
-**无边框标准窗口默认浮动**（2026-09-18）。通过 subrole 门槛后，没有系统 chrome（既无关闭也无最小化按钮）的窗口起始就不占列——它是覆盖层或悬浮面板，把它放进一列会产生那种 63 像素高的"歌词条被平铺"的结果。`floating` 的三态在这里起作用：**不写** = 无边框则浮动；`floating = false` = 用户明确要求平铺，能力允许时照做（手动 `tile` 请求走的是能力判断，不受这条偏好否决）；`floating = true` 自然是浮动。读取失败（chrome 未知）不触发这条偏好，仍由能力决定。
-
-平铺与浮动生命周期（准入图保持原有策略；本图只细化准入后的规则/能力/尺寸判定）：
-
-```mermaid
-flowchart TD
-    M["窗口已纳入管理"] --> P0{"规则元数据读全了吗 ?<br/>rules.pending"}
-    P0 -->|"未读全"| DEF["先按浮动占位<br/>挂 RetilePending，稍后重试"]
-    P0 -->|是| P1{"floating：命中的规则写明了就用它，<br/>否则用准入给的默认偏好"}
-    P1 -->|"true"| FR["Float Rule<br/>规则要求浮动"]
-    P1 -->|"false（显式要求平铺）"| P2
-    P1 -->|"未写明"| SN{"subrole 是 AXStandardWindow 吗 ?"}
-    SN -->|"否"| FNS["Float NotStandard<br/>仍跟踪，但不自动入列"]
-    SN -->|"读不到"| DEF
-    SN -->|"是"| C0{"有系统 chrome 吗 ?<br/>（读不到 → 不适用，继续看能力）"}
-    C0 -->|"没有，且没人明确要求平铺"| FN0["Float NoChrome<br/>无边框窗口不占列"]
-    C0 -->|"有 / 读不到"| P2{"读能力：movable = AXPosition 可写，<br/>resizable = AXSize 可写"}
-    P2 -->|"读不到"| DEF
-    P2 -->|"movable 为假"| FN["Float NotMovable<br/>动不了"]
-    P2 -->|"resizable 为假"| FZ["Float NotResizable<br/>缩放不了"]
-    P2 -->|"两者都为真"| E0{"任一 member 局部 Conflict 或 Unrepresentable ?"}
-    E0 -->|"Conflict"| EC["Float ConstraintConflict<br/>sticky"]
-    E0 -->|"Unrepresentable"| EU["Blocked<br/>保留最后稳定布局"]
-    E0 -->|"否"| E1
-    E1{"任一 member 已确认 min_height > viewport.height 吗？<br/>即使 sibling 同轴 Unknown"}
-    E1 -->|"是"| FT["Float TooLarge(Height)<br/>sticky；宽度证据不参与拒绝<br/>不入列 / Stack / Column Tabs"]
-    E1 -->|"否"| E2{"任一轴仍 Unknown 吗？<br/>宽度溢出本身不算 Unknown"}
-    E2 -->|"是"| FP["Float PendingSize / ConstraintsUnknown<br/>临时浮动，等待可信证据"]
-    E2 -->|"否（Eligible）"| EW{"最小宽度 > viewport.width ?"}
-    EW -->|"是"| TI["Tile 平铺，不浮动<br/>content_width ≥ lower，可 > viewport<br/>strip 横向滚动承接<br/>稳定后 Stack / Column Tabs"]
-    EW -->|"否"| TN["Tile 平铺<br/>普通列宽 / Stack / Column Tabs"]
-
-    FR --> AP["落位：placement::apply_placement<br/>同一决策写 Floating 与条带成员关系"]
-    FNS --> AP
-    FN0 --> AP
-    FN --> AP
-    FZ --> AP
-    EC --> AP
-    EU --> AP
-    FT --> AP
-    FP --> AP
-    TI --> AP
-
-    AP --> TRG[/"再次判定：默认值事务、配置/规则变化、SetFloating、<br/>取消浮动、可见性、Space 变化或 explicit retile"/]
-    TRG --> L0{"本次判定与当前状态"}
-    L0 -->|"Unknown（原 Tiled）"| LK["保持 Tiled 与最后 confirmed state<br/>暂停依赖未知证据的新 effect"]
-    L0 -->|"Height TooLarge / Conflict（原 Tiled）"| FL["移除 Stack membership<br/>sticky Float；reflow 无 ghost slot<br/>焦点留在实际窗口"]
-    L0 -->|"Eligible（原 PendingSize）"| TI
-    L0 -->|"Eligible（原 TooLarge / Conflict 浮动）"| REC["FloatingFitRecovered<br/>可平铺但仍浮动"]
-    REC -->|"explicit retile 成功：新列"| TI
-    REC -->|"失败"| REC
-    LK --> TRG
-
-    style EU fill:#f8d7da,stroke:#842029
-    style FT fill:#fff3cd,stroke:#664d03
-    style EC fill:#fff3cd,stroke:#664d03
-    style FP fill:#e2e3e5,stroke:#41464b
-```
-
-落位只有一个写入者（`src/ecs/placement.rs::apply_placement`，[ADR 0041](adr/0041-placement-is-one-fact-and-one-writer.md)）：上面每个 `Float*` 节点和 `Tile` 节点都只陈述一个 `PlacementDecision`（`Float` / `Deferred` / `Tile`），由它写 `Floating` 并把窗口移出所有 `LayoutStrip`，或在 `Tile` 时清掉这两项；入列仍由 `layout::enter_layout` 完成，因为进入哪一列是结构决定（[ADR 0033](adr/0033-focused-column-insertion.md)）。sticky demote 之后，默认值事务再次跑到该窗口时也不得把它塞回条带：`Tiling` 记录存在时仍按浮动落位，直到 explicit retile 撤销记录（[ADR 0024](adr/0024-tiling-eligibility-floating-and-deck-commands.md)）。因此 `Floating` 与条带成员关系不会同时成立，`Tiling` 记录也不会脱离它的 placement 单独存在。
+- 滚轮在 Bar 上只滚动图标带，不切换 Tabs 项，也不产生 `TabsScroll`/`TabsSelect`；竖向 Bar 读 `scrollingDeltaY`，横向 Bar 读 `scrollingDeltaX`，另一个轴的手势被忽略而不做重新解释。
+- 滚动偏移在发布 plan 前 clamp 到 `max(0, stack_length − bar_length)`；plan 项数变少时偏移随之收窄。
+- 绘制、tooltip 矩形、点击命中测试共用同一个 `BarStack`：竖向 Bar 用指针 y、横向 Bar 用指针 x 解析槽位，落在单元之间的间隙上不算命中任何图标。
+- 悬浮/按下状态、hover 高亮与颜色属于后续任务；本 ADR 只规定几何与命中。
 
 ## 外部几何：位移与尺寸编辑（2026-10-26）
 

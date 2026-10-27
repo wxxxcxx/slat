@@ -342,37 +342,35 @@ fn a_reload_moves_unpinned_columns_and_leaves_a_pinned_one_alone() {
     assert_eq!(
         rendered(&harness.app, pinned),
         stacked_frame,
-        "the window content is the same size in both modes: the bar adds width only"
+        "the window content is the same size in both modes: a floating bar adds nothing"
     );
     assert_eq!(
         extent_of(&mut harness, strip, pinned_index),
-        stacked_extent + 28,
-        "clearing the pin returns the column to the Tabs default the reload set, so it reserves the bar width again"
+        stacked_extent,
+        "clearing the pin returns the column to the Tabs default the reload set, and the column keeps its content width"
     );
 }
 
-/// The column's reserved width: content width plus the bar it reserves.
+/// The column's width, which is its content width: a floating Column Tabs bar
+/// adds nothing to it.
 fn extent_of(harness: &mut TestHarness, strip: Entity, index: usize) -> i32 {
     let strip_row = harness.world().get::<LayoutStrip>(strip).expect("strip");
     strip_row
-        .column_extent(index, strip_row.height_viewport())
+        .effective_column_width(index)
         .expect("the column width resolves")
-        .extent()
-        .expect("the extent is representable")
+        .slot
 }
 
-/// The bar width the column reserves, which is the column extent's own answer to
-/// "which mode does this column present in?".
-fn bar_width_of(harness: &mut TestHarness, strip: Entity, index: usize) -> i32 {
+/// The mode the column presents in, which is the only thing a Column Tabs bar
+/// asks before it publishes.
+fn resolved_mode_of(harness: &mut TestHarness, strip: Entity, index: usize) -> ColumnMode {
     let strip_row = harness.world().get::<LayoutStrip>(strip).expect("strip");
-    strip_row
-        .column_extent(index, strip_row.height_viewport())
-        .expect("the column width resolves")
-        .bar_width()
+    strip_row.resolved_mode(index, strip_row.height_viewport())
 }
 
-/// `cycle` pins the mode the column presents, and the column's reserved bar width
-/// is the same answer: one command changes both, so the bar can never lag the pin.
+/// `cycle` pins the mode the column presents, and the resolved mode is the same
+/// answer the bar planner reads: one command changes both, so no bar can lag the
+/// pin.
 #[test]
 fn cycle_pins_the_mode_the_column_actually_presents() {
     let mut harness = harness_with(ColumnDefaultMode::Auto);
@@ -387,9 +385,9 @@ fn cycle_pins_the_mode_the_column_actually_presents() {
         "fixture: the column follows the default mode and states no pin"
     );
     assert_eq!(
-        bar_width_of(&mut harness, strip, index),
-        0,
-        "fixture: content that fits presents Stack, so the column reserves no bar"
+        resolved_mode_of(&mut harness, strip, index),
+        ColumnMode::Stack,
+        "fixture: content that fits presents Stack, so no bar is published"
     );
 
     dispatch_mode(&mut harness, ColumnModeCommand::Cycle);
@@ -400,9 +398,9 @@ fn cycle_pins_the_mode_the_column_actually_presents() {
         "cycle from a Stack-presenting column pins Tabs"
     );
     assert_eq!(
-        bar_width_of(&mut harness, strip, index),
-        28,
-        "the column now presents Tabs, so the same change reserves the bar width"
+        resolved_mode_of(&mut harness, strip, index),
+        ColumnMode::Tabs,
+        "the column now presents Tabs, so the same change publishes a bar"
     );
 
     dispatch_mode(&mut harness, ColumnModeCommand::Cycle);
@@ -413,9 +411,9 @@ fn cycle_pins_the_mode_the_column_actually_presents() {
         "cycle back from a Tabs-presenting column pins Stack"
     );
     assert_eq!(
-        bar_width_of(&mut harness, strip, index),
-        0,
-        "a Stack column reserves nothing, so the bar width goes away with the pin"
+        resolved_mode_of(&mut harness, strip, index),
+        ColumnMode::Stack,
+        "a Stack column publishes no bar, so the bar goes away with the pin"
     );
 }
 

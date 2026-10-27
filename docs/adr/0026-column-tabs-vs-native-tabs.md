@@ -2,7 +2,8 @@
 
 - Status: Accepted; identifier names superseded by
   [0027](0027-logical-window-items.md); bar geometry superseded by
-  [0045](0045-column-tabs-bar-is-additive-side-chrome.md)
+  [0045](0045-column-tabs-bar-is-additive-side-chrome.md) and then by
+  [0049](0049-column-tabs-bar-floats-outside-column-layout.md)
 - Date: 2026-10-26
 - Supersedes the naming, not the behaviour, of
   [0023](0023-axis-fit-and-stack-deck-presentation.md) and

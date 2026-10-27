@@ -434,28 +434,40 @@ objects stay on their owning threads.
 | `src/overlay.rs` | Native AppKit surfaces for transient on-screen Flash messages. |
 | `src/bar/` | The native AppKit Bar: one content-sized pill per display floating over the menu bar, drawn on a menu-material blur backdrop. `runtime.rs` owns the pure Bar decisions (per-display interaction state and the update/animate/collapse coordination) behind the `BarSurface` port; `appkit.rs` is the production `AppKitSurface` adapter for panels, gestures and drawing; `layout.rs` owns the Space strip and its per-Space slots, and `placement.rs` the pill rect, the notch and the sliver's geometry. |
 | `src/bar/preferences.rs` | Bar preferences parsed from `spool.setup{ bar = … }`; the band's height is resolved from the display's authoritative menu-bar band, never from configuration. |
-| `src/column_tabs.rs` | Pure Column Tabs geometry: the mode boundary (`resolve_column_mode`, ADR 0044), `column_extent(content_width, bar_width)`, and `place_tabs_bar(content, bar_width, side)` — the one function that turns a column's content rectangle into the disjoint content/bar pair (ADR 0045). |
-| `src/ecs/tabs_bar/` | The Column Tabs bar overlay. `mod.rs` owns the decisions (which columns get a bar, their icons and active item, the click identity, each bar's rectangle from the strip's own column placement, and each bar's own icon scroll) behind the `TabsBarSurface` port; `layout.rs` owns the vertical icon band (`BarStack`: centered fitting origin, cell size, clamped scroll, visible cells, y→index hit test); `appkit.rs` is the `NSPanel` adapter that draws and hit-tests the plans it is given. |
+| `src/column_tabs.rs` | Pure Column Tabs geometry: the mode boundary (`resolve_column_mode`, ADR 0044) and `place_tabs_bar(content, preferences)` — the one function that turns a column's content rectangle into a floating bar on any of four sides, returning the content unchanged (ADR 0049). |
+| `src/ecs/tabs_bar/` | The Column Tabs bar overlay. `mod.rs` owns the decisions (which columns get a bar, their icons and active item, the click identity, each bar's rectangle from the strip's own column placement plus the configured side, and each bar's own icon scroll) behind the `TabsBarSurface` port; `layout.rs` owns the orientation-aware icon band (`BarStack`: one flow axis, centered fitting origin, cell size, spacing, clamped scroll, visible cells, flow-axis→index hit test); `appkit.rs` is the `NSPanel` adapter that draws and hit-tests the plans it is given. |
 
 ### Column Tabs bar presentation
 
-A Column Tabs bar is **additive side chrome** ([ADR
-0045](adr/0045-column-tabs-bar-is-additive-side-chrome.md)). The strip stores the
-configured chrome (`bar_width`, side, default column mode) as layout state, and
-`LayoutStrip::column_extent` answers `content_width + bar_width` for a column that
-presents Tabs and `content_width` for one that presents Stack. Column positions,
-the strip's total width, its horizontal scroll bounds and focus reveal read that
-extent. Window frames read only the content width, so showing the bar never
-narrows or shortens a window. `ColumnPlacement::slot_left` is the extent's left
-edge; `content_left` remains the content's own edge. The bar's rectangle is the
-column's, never a window's: it comes from the same column placement that positions
-the windows (content edge plus the whole viewport height), so a window narrowed by
-a native maximum or shortened by one cannot pull the bar into the middle of its
-column or shorten it. The frame Render
-published for the window in front is readiness evidence only — a column with no
-published content has no bar. The bar's own rectangle goes through the same pure
-`place_tabs_bar`, which makes overlap impossible by construction: a `right` bar
-sits after the content and a `left` bar before it, both at full column height.
+A Column Tabs bar **floats** outside column layout ([ADR
+0049](adr/0049-column-tabs-bar-floats-outside-column-layout.md)). The strip stores
+only the default column mode (`ColumnModeConfig`); it stores no bar width and no bar
+side, and `LayoutStrip` has no `column_extent`: a column's extent is its content
+width. Column positions, the strip's total width, its horizontal scroll bounds and
+every focus reveal read that one rectangle. Window frames read the same rectangle,
+so a bar can neither narrow nor shorten a window, and a bar reload reprojects no
+column at all.
+
+`place_tabs_bar(content, preferences)` derives the bar from the column's content
+rectangle and the configuration only: `bar_position` picks the side (and therefore
+the icon flow axis), `bar_thickness` the thickness, `bar_length_ratio` and
+`bar_alignment` the span along that edge, and `bar_offset` the outward distance. The
+returned content rectangle is always the input, so the bar's rectangle can overlap
+another column's window, a padding band, a gap or the screen edge by design; nothing
+is moved out of its way.
+
+The bar's rectangle is the column's, never a window's: it comes from the same
+column placement that positions the windows (content edge plus the whole viewport
+height), so a window narrowed by a native maximum or shortened by one cannot pull the
+bar into the middle of its column or shorten it. The frame Render published for the
+window in front is readiness evidence only — a column with no published content has
+no bar.
+
+`BarStack` is orientation-aware: a `left`/`right` bar stacks square cells down y and
+a `top`/`bottom` bar stacks them across x, one cell of `bar_thickness` per item with
+`icon_spacing` between them. Drawing, tooltip rectangles and the click hit test all
+read it, and the click path resolves the pointer's y for a vertical bar and its x for
+a horizontal one.
 
 ### Bar presentation
 

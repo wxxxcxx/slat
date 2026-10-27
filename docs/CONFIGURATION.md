@@ -382,13 +382,14 @@ For complete documentation, event specifications, API reference, and examples, s
 ## 7. Column Tabs (`column_tabs`)
 
 A Column Tabs column (formerly called Deck) shows one logical window item filling
-the column's window viewport at a time, with a Spool-owned vertical bar of
-application icons beside that content. The bar is **additive**: it takes nothing
-from the window, and the column reserves its width next to the window instead. See
+the column's window viewport at a time, with a Spool-owned bar of application
+icons beside that content. The bar **floats**: it takes nothing from the window and
+nothing from the column, on any of its four sides, so the window content and every
+column position are exactly what they would be without a bar. See
 [WINDOW_POLICY.md](WINDOW_POLICY.md#column-tabs-与-native-tabsadr-0026) for the
 geometry and click contract,
-[ADR 0045](adr/0045-column-tabs-bar-is-additive-side-chrome.md) for why the bar is
-side chrome,
+[ADR 0049](adr/0049-column-tabs-bar-floats-outside-column-layout.md) for why the
+bar floats,
 [ADR 0026](adr/0026-column-tabs-vs-native-tabs.md) for why Column Tabs and Native
 Tabs are two different things, and
 [ADR 0027](adr/0027-logical-window-items.md) for why a native tab group is one
@@ -397,35 +398,50 @@ logical window item rather than a column mode.
 ```lua
 spool.setup {
   column_tabs = {
-    bar_position = "left", -- "left" (default) or "right"
-    bar_width = 28, -- points, 16-72; reserved beside the window content
-    icon_size = 16, -- points, 6-48; must fit inside bar_width
+    bar_position = "left", -- left (default), right, top, or bottom
+    bar_thickness = 28, -- points, 16-72; perpendicular to the column edge
+    bar_length_ratio = 1.0, -- 0.1-1.0 of the column edge the bar follows
+    bar_alignment = "center", -- start, center, or end along that edge
+    bar_offset = 0, -- points outward; negative overlaps the content
+    icon_size = 16, -- points, 6-48; must fit inside bar_thickness
+    icon_spacing = 0, -- points between two icon cells
+    corner_radius = 6, -- points
   },
 }
 ```
 
 | Field | Type | Default | Meaning |
 | :--- | :--- | :--- | :--- |
-| `bar_position` | String | `"left"` | Which side of the column's content the bar occupies. `"left"` puts the bar immediately before the window content; `"right"` puts it immediately after it. In both cases the bar spans the column's full height. |
-| `bar_width` | Float (points) | `28` | Bar width. Accepted range 16–72. Every Column Tabs column reserves this many points beside its window content, which widens the column and moves later columns right; the window itself keeps its full width and height. |
-| `icon_size` | Float (points) | `16` | One icon's edge length. Accepted range 6–48, and it must fit inside `bar_width` with 2pt of inset on both sides; otherwise the configuration is rejected. |
+| `bar_position` | String | `"left"` | Which side of the column's content the bar floats on. `"left"`/`"right"` place a vertical bar of `bar_thickness` width whose icons flow down; `"top"`/`"bottom"` place a horizontal bar of `bar_thickness` height whose icons flow across. The bar is outside the column's layout on every side: it takes no width and no height from the window or the column ([ADR 0049](adr/0049-column-tabs-bar-floats-outside-column-layout.md)). |
+| `bar_thickness` | Float (points) | `28` | The bar's thickness, perpendicular to the column edge. Accepted range 16-72. This is not reserved layout space: changing it moves the drawn bar and nothing else. |
+| `bar_length_ratio` | Float | `1.0` | Fraction of the column edge the bar covers. Accepted range 0.1-1.0. A `left`/`right` bar follows the column's height; a `top`/`bottom` bar follows its width. |
+| `bar_alignment` | String | `"center"` | Where the shortened bar sits along that edge: `"start"`, `"center"`, or `"end"`. |
+| `bar_offset` | Float (points) | `0` | Outward offset. Positive moves the bar away from the content; negative pulls it over the content on purpose. |
+| `icon_size` | Float (points) | `16` | One icon's edge length. Accepted range 6-48, and it must fit inside `bar_thickness` with 2pt of inset on both sides; otherwise the configuration is rejected. |
+| `icon_spacing` | Float (points) | `0` | Gap between two adjacent icon cells along the bar's flow axis. Must be non-negative. |
+| `corner_radius` | Float (points) | `6` | The bar plate's corner radius. Must be non-negative. |
 
-The table is strict: an unknown key is an error, so the removed `bar_height` key
-and the removed `"top"`/`"bottom"` positions are rejected at load time instead of
-being silently ignored. Invalid values reject the whole configuration and the last
-working configuration stays active. A successful reload with a different
-`bar_position` or `bar_width` recomputes the column extents, the window frames,
-and the bar rectangles together, so no clickable bar is left behind at the old
-position.
+The table is strict: an unknown key is an error, so the removed `bar_width` and
+`bar_height` keys are rejected at load time instead of being silently ignored.
+Invalid values reject the whole configuration and the last working configuration
+stays active. A successful reload rearranges the drawn bars only; it moves no
+window, resizes no column, and changes no scroll range or reveal target.
+
+Because the bar floats, it can overlap another column's window, a padding band, a
+gap, or the screen edge, and a focus reveal shows the column's content without
+promising the bar beside it is on screen. Making room for a bar is the user's
+decision: `window padding`, a column gap, or a positive `bar_offset`.
 
 Only Column Tabs columns get a bar: a column that presents Stack has none, whether
 it holds one item or several. The bar draws one icon per logical window item, so a
 native tab group contributes one icon that follows its currently selected tab. The
-icons stack top to bottom, one square cell per item; when the column holds more
-items than the bar can show, the bar scrolls its own icon band and a scroll on the
-bar never switches the column's item. A column's window content is never narrowed,
-never shortened, and never drawn under the bar, so a window's native minimum size
-can no longer hide a bar.
+icons flow along the bar's own axis — down y for `left`/`right`, across x for
+`top`/`bottom` — one square cell of `bar_thickness` per item, with `icon_spacing`
+between cells. A group that fits is centered; when the column holds more items than
+the bar can show, the bar scrolls its own icon band and a scroll on the bar never
+switches the column's item. A column's window content is never narrowed, never
+shortened, and never moved by a bar, so a window's native minimum size can neither
+hide a bar nor change where it is drawn.
 
 ## 8. Bar (`bar`)
 

@@ -13,7 +13,7 @@ use super::*;
 use crate::column_tabs::ColumnDefaultMode;
 use crate::config::MainOptions;
 use crate::config::column_tabs::ColumnTabsPreferences;
-use crate::ecs::layout::{Column, LayoutStrip, TabsChrome, WidthIntent, WindowItem};
+use crate::ecs::layout::{Column, ColumnModeConfig, LayoutStrip, WidthIntent, WindowItem};
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
 use crate::ecs::{Bounds, DesiredWindowFrame, LayoutPosition, NativeWindowSizeRange};
 use crate::events::{Event, EventSender};
@@ -61,6 +61,8 @@ fn plan(space: u64, column: u64, generation: u64, icons: Vec<TabsBarIcon>) -> Ta
         rect: BarRect::new(400.0, 0.0, 28.0, 900.0),
         position: crate::config::column_tabs::TabsBarPosition::Right,
         icon_size: 16.0,
+        spacing: 0.0,
+        corner_radius: 6.0,
         scroll: 0.0,
         icons,
     }
@@ -392,7 +394,7 @@ const DISPLAY_WIDTH: i32 = 1024;
 const DISPLAY_HEIGHT: i32 = 768;
 const MENUBAR_HEIGHT: i32 = 20;
 const COLUMN_WIDTH: i32 = 400;
-const BAR_WIDTH: i32 = 28;
+const BAR_THICKNESS: i32 = 28;
 
 /// Compares one bar coordinate with its exact expected value.
 ///
@@ -431,7 +433,7 @@ impl TabsBarSurface for RecordingSurface {
 /// One Tabs column on one display, planned by the live [`update_tabs_bars`].
 struct BarWorld {
     plans: Rc<RefCell<Vec<TabsBarPlan>>>,
-    /// The column's content rectangle: what the bar must sit beside.
+    /// The column's content rectangle: the whole column the bar floats beside.
     content: IRect,
     /// The frame Render published for the window in front.
     published: IRect,
@@ -444,11 +446,16 @@ impl BarWorld {
         assert_eq!(plans.len(), 1, "the fixture column publishes one bar");
         plans[0].clone()
     }
+
+    /// How many plans the fixture published.
+    fn plan_count(&self) -> usize {
+        self.plans.borrow().len()
+    }
 }
 
-/// Builds a one-column Tabs strip whose viewport is `DISPLAY_HEIGHT -
-/// MENUBAR_HEIGHT` tall, and publishes `published_frame(content)` as the frame of
-/// the window in front.
+/// Builds a one-column strip whose viewport is `DISPLAY_HEIGHT - MENUBAR_HEIGHT`
+/// tall, and publishes `published_frame(content)` as the frame of the window in
+/// front.
 ///
 /// The published frame is a fixture input on purpose: the bar's rectangle must
 /// come from the column, so a test can publish a frame that is narrower or
@@ -457,7 +464,26 @@ impl BarWorld {
     clippy::too_many_lines,
     reason = "one fixture builds the display, application, window, strip, and planner inputs the geometry tests share"
 )]
-fn bar_world(position: TabsBarPosition, published_frame: impl Fn(IRect) -> IRect) -> BarWorld {
+fn bar_world_with(
+    mode: ColumnDefaultMode,
+    preferences: ColumnTabsPreferences,
+    published_frame: impl Fn(IRect) -> IRect,
+) -> BarWorld {
+    bar_world_at(mode, preferences, 0, published_frame)
+}
+
+/// The same fixture with the strip parked `strip_dx` points right of the viewport
+/// origin, which is what a horizontal strip scroll produces.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one fixture builds the display, application, window, strip, and planner inputs the geometry tests share"
+)]
+fn bar_world_at(
+    mode: ColumnDefaultMode,
+    preferences: ColumnTabsPreferences,
+    strip_dx: i32,
+    published_frame: impl Fn(IRect) -> IRect,
+) -> BarWorld {
     let mut state = MockState::new();
     state.add_display(
         DISPLAY_ID,
@@ -469,13 +495,10 @@ fn bar_world(position: TabsBarPosition, published_frame: impl Fn(IRect) -> IRect
     let mut world = World::new();
     let config = Config::from_options_and_column_tabs(
         MainOptions {
-            column_default_mode: Some(ColumnDefaultMode::Tabs),
+            column_default_mode: Some(mode),
             ..Default::default()
         },
-        ColumnTabsPreferences {
-            bar_position: position,
-            ..ColumnTabsPreferences::default()
-        },
+        preferences,
     );
     let display = Display::new(
         DISPLAY_ID,
@@ -501,19 +524,21 @@ fn bar_world(position: TabsBarPosition, published_frame: impl Fn(IRect) -> IRect
     let display_entity = world.spawn(display).id();
     let app_entity = world.spawn(state.create_application(TEST_PROCESS_ID)).id();
 
-    let strip_origin = Origin::new(viewport.min.x, viewport.min.y);
-    let content_left = strip_origin
-        .x
-        .checked_add(if position == TabsBarPosition::Left {
-            BAR_WIDTH
-        } else {
-            0
-        })
-        .expect("the fixture content edge");
-    let content = IRect::new(
-        content_left,
+    let strip_origin = Origin::new(
+        viewport
+            .min
+            .x
+            .checked_add(strip_dx)
+            .expect("fixture strip x"),
         viewport.min.y,
-        content_left
+    );
+    // The column is its content width alone: no bar configuration moves its left
+    // edge, whatever side the bar takes.
+    let content = IRect::new(
+        strip_origin.x,
+        viewport.min.y,
+        strip_origin
+            .x
             .checked_add(COLUMN_WIDTH)
             .expect("fixture width"),
         viewport.max.y,
@@ -548,11 +573,7 @@ fn bar_world(position: TabsBarPosition, published_frame: impl Fn(IRect) -> IRect
         .initialize_height_policy(0, false)
         .expect("fixture column");
     strip.set_height_context(Some(viewport.height()));
-    strip.set_tabs_chrome(TabsChrome::new(
-        BAR_WIDTH,
-        position,
-        ColumnDefaultMode::Tabs,
-    ));
+    strip.set_column_mode_config(ColumnModeConfig::new(mode));
     world.spawn((
         strip,
         ChildOf(display_entity),
@@ -580,9 +601,26 @@ fn bar_world(position: TabsBarPosition, published_frame: impl Fn(IRect) -> IRect
     }
 }
 
+/// The default fixture: a Tabs column with the default floating preferences.
+fn bar_world(position: TabsBarPosition, published_frame: impl Fn(IRect) -> IRect) -> BarWorld {
+    bar_world_with(
+        ColumnDefaultMode::Tabs,
+        ColumnTabsPreferences {
+            bar_position: position,
+            ..ColumnTabsPreferences::default()
+        },
+        published_frame,
+    )
+}
+
 /// The viewport top and height the fixture lays its one column against.
 const fn viewport_top() -> f64 {
     MENUBAR_HEIGHT as f64
+}
+
+/// The fixture viewport's height: 768pt minus the 20pt menu bar.
+const fn viewport_height() -> f64 {
+    (DISPLAY_HEIGHT - MENUBAR_HEIGHT) as f64
 }
 
 /// A window narrowed by a native maximum is centred inside its column, and the
@@ -616,8 +654,8 @@ fn a_narrower_published_window_never_pulls_the_bar_off_the_content_edge() {
     );
     assert_points(
         plan.rect.width,
-        f64::from(BAR_WIDTH),
-        "the bar keeps its configured width whatever width the window has",
+        f64::from(BAR_THICKNESS),
+        "the bar keeps its configured thickness whatever width the window has",
     );
 }
 
@@ -658,36 +696,206 @@ fn a_shorter_published_window_never_shortens_the_bar() {
     );
     assert_points(
         plan.rect.height,
-        748.0,
+        viewport_height(),
         "the fixture viewport is 768pt minus the 20pt menu bar",
     );
 }
 
-/// The left side is the same geometry mirrored: the bar sits immediately before
-/// the content and still spans the whole viewport height.
+/// All four sides place the same rectangle relative to the same content, and the
+/// side decides whether the icons flow down y or across x.
 #[test]
-fn a_left_bar_sits_on_the_content_edge_at_the_full_viewport_height() {
-    let bar = bar_world(TabsBarPosition::Left, |content| {
-        IRect::new(
-            content.min.x + 50,
-            content.min.y + 174,
-            content.max.x - 50,
-            content.max.y - 174,
-        )
-    });
-    let plan = bar.plan();
+fn the_four_sides_float_outside_the_same_content_rectangle() {
+    for (position, expected, vertical) in [
+        (
+            TabsBarPosition::Left,
+            BarRect::new(-28.0, 20.0, 28.0, 748.0),
+            true,
+        ),
+        (
+            TabsBarPosition::Right,
+            BarRect::new(400.0, 20.0, 28.0, 748.0),
+            true,
+        ),
+        (
+            TabsBarPosition::Top,
+            BarRect::new(0.0, -8.0, 400.0, 28.0),
+            false,
+        ),
+        (
+            TabsBarPosition::Bottom,
+            BarRect::new(0.0, 768.0, 400.0, 28.0),
+            false,
+        ),
+    ] {
+        let bar = bar_world(position, |content| content);
+        let plan = bar.plan();
+        assert_eq!(
+            (bar.content.min.x, bar.content.max.x),
+            (0, COLUMN_WIDTH),
+            "{position:?}: the column is the same content rectangle on every side"
+        );
+        assert_eq!(plan.rect, expected, "{position:?} bar rectangle");
+        assert_eq!(
+            plan.orientation().is_vertical(),
+            vertical,
+            "{position:?}: a left/right bar flows down y and a top/bottom bar across x"
+        );
+        assert_eq!(
+            plan.stack().visible_slots().len(),
+            1,
+            "{position:?}: the one item is drawn"
+        );
+        let slot = plan.stack().visible_slots()[0].1;
+        assert_points(
+            if vertical { slot.width } else { slot.height },
+            f64::from(BAR_THICKNESS),
+            "{position:?}: one cell spans the bar's whole thickness",
+        );
+    }
+}
 
+/// The bar may leave the display entirely: a left bar on a column whose content
+/// starts at the display edge has a negative x, and nothing is moved to avoid it.
+#[test]
+fn a_left_bar_may_leave_the_display_and_the_content_stays_put() {
+    let bar = bar_world(TabsBarPosition::Left, |content| content);
+    let plan = bar.plan();
+    assert_points(plan.rect.x, -f64::from(BAR_THICKNESS), "the bar overhangs");
     assert_eq!(
-        bar.content.min.x, BAR_WIDTH,
-        "fixture: a left bar moves the content right by the bar width"
+        (bar.content.min.x, bar.published.min.x),
+        (0, 0),
+        "no window is pushed right to make room for the floating bar"
+    );
+}
+
+/// A strip scroll offset moves the bar exactly as far as it moves the column: the
+/// bar is derived from the column's placement plus the strip's own position, not
+/// from a second stored rectangle.
+#[test]
+fn the_bar_follows_the_strip_offset() {
+    let bar = bar_world_at(
+        ColumnDefaultMode::Tabs,
+        ColumnTabsPreferences {
+            bar_position: TabsBarPosition::Right,
+            ..ColumnTabsPreferences::default()
+        },
+        40,
+        |content| content,
+    );
+    let plan = bar.plan();
+    assert_eq!(
+        bar.content.min.x, 40,
+        "fixture: the strip is parked 40pt right of the viewport origin"
     );
     assert_eq!(
         plan.rect,
-        BarRect::new(0.0, viewport_top(), f64::from(BAR_WIDTH), 748.0),
-        "a left bar covers the column's leading edge over the whole viewport height"
+        BarRect::new(440.0, 20.0, 28.0, 748.0),
+        "the bar moved 40pt with its column and kept the same offset from it"
     );
-    assert!(
-        plan.rect.x + plan.rect.width <= f64::from(bar.content.min.x),
-        "the bar never overlaps the content it sits beside"
+    assert_points(
+        plan.rect.x - f64::from(bar.content.max.x),
+        0.0,
+        "the bar's position is still measured from the column's content edge",
+    );
+}
+
+/// Thickness, length ratio, alignment and offset move only the bar.
+#[test]
+fn the_configured_thickness_length_alignment_and_offset_move_only_the_bar() {
+    let preferences = ColumnTabsPreferences {
+        bar_position: TabsBarPosition::Right,
+        bar_thickness: 40.0,
+        bar_length_ratio: 0.5,
+        bar_alignment: crate::config::column_tabs::TabsBarAlignment::Start,
+        bar_offset: 10.0,
+        ..ColumnTabsPreferences::default()
+    };
+    let bar = bar_world_with(ColumnDefaultMode::Tabs, preferences, |content| content);
+    let plan = bar.plan();
+    assert_eq!(
+        plan.rect,
+        BarRect::new(410.0, 20.0, 40.0, 374.0),
+        "a right bar 40 thick, half the column tall, start-aligned and 10pt outward"
+    );
+    assert_eq!(
+        (bar.content.min.x, bar.content.max.x),
+        (0, COLUMN_WIDTH),
+        "the column keeps its own rectangle"
+    );
+    assert_eq!(
+        (bar.published.min.x, bar.published.max.x),
+        (0, COLUMN_WIDTH),
+        "the window keeps its own frame"
+    );
+
+    // The same preferences on the bottom edge: the flow axis is x, so the length
+    // ratio shortens the bar across the column's 400pt of width.
+    let bottom = bar_world_with(
+        ColumnDefaultMode::Tabs,
+        ColumnTabsPreferences {
+            bar_position: TabsBarPosition::Bottom,
+            ..preferences
+        },
+        |content| content,
+    );
+    assert_eq!(
+        bottom.plan().rect,
+        BarRect::new(0.0, 778.0, 200.0, 40.0),
+        "a bottom bar follows the column width, so half of it is 200pt from the start"
+    );
+}
+
+/// A Stack column publishes no bar at all, whatever the bar configuration says.
+#[test]
+fn a_stack_column_publishes_no_bar() {
+    let bar = bar_world_with(
+        ColumnDefaultMode::Stack,
+        ColumnTabsPreferences {
+            bar_position: TabsBarPosition::Left,
+            bar_thickness: 40.0,
+            ..ColumnTabsPreferences::default()
+        },
+        |content| content,
+    );
+    assert_eq!(bar.plan_count(), 0, "a Stack column has no bar to float");
+    assert_eq!(
+        (bar.content.min.x, bar.content.max.x),
+        (0, COLUMN_WIDTH),
+        "and its content is still the whole column"
+    );
+}
+
+/// The icon band's scroll range follows the bar's own flow axis, so a horizontal
+/// bar scrolls its icons across x and a vertical one down y.
+#[test]
+fn the_icon_band_scrolls_along_the_bar_own_axis() {
+    let vertical = bar_world(TabsBarPosition::Right, |content| content);
+    let horizontal = bar_world(TabsBarPosition::Top, |content| content);
+    let vertical_plan = vertical.plan();
+    let horizontal_plan = horizontal.plan();
+    assert_points(
+        stack_scroll_limit(
+            vertical_plan.rect,
+            vertical_plan.orientation(),
+            vertical_plan.spacing,
+            vertical_plan.icons.len(),
+        ),
+        0.0,
+        "one icon fits either band, so neither scrolls",
+    );
+    assert_eq!(
+        vertical_plan.orientation().is_vertical(),
+        !horizontal_plan.orientation().is_vertical(),
+        "the two fixtures take opposite flow axes"
+    );
+    assert_points(
+        horizontal_plan.spacing,
+        0.0,
+        "the plan carries the configured icon spacing to the surface",
+    );
+    assert_points(
+        horizontal_plan.corner_radius,
+        6.0,
+        "the plan carries the configured corner radius to the surface",
     );
 }

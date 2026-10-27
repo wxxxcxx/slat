@@ -3,10 +3,10 @@
 //! One borderless, non-activating `NSPanel` per (display, column). A panel covers
 //! exactly the bar rectangle and nothing else, so:
 //!
-//! * a click on the bar lands on Spool's own view and never reaches the window
-//!   behind it — the bar is outside the window viewport, not an overlay on top of
-//!   it;
-//! * a click anywhere else in the display is delivered to the window underneath,
+//! * a click on the bar lands on Spool's own view and never reaches whatever the
+//!   bar covers — the bar floats outside the column's layout, so it may cover
+//!   another window, a padding band, a gap, or a screen edge;
+//! * a click anywhere else in the display is delivered to whatever is underneath,
 //!   because no panel exists there;
 //! * `NonactivatingPanel` plus `setBecomesKeyOnlyIfNeeded` keeps clicking Spool's
 //!   chrome from activating Spool itself.
@@ -179,7 +179,7 @@ define_class!(
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, event: &NSEvent) {
             let point = self.convertPoint_fromView(event.locationInWindow(), None);
-            self.push_click(point.y);
+            self.push_click(point);
         }
 
         #[unsafe(method(scrollWheel:))]
@@ -187,10 +187,14 @@ define_class!(
             let Some(plan) = self.ivars().plan.borrow().clone() else {
                 return;
             };
-            // The band is vertical, so only a vertical scroll belongs to it. A
-            // horizontal gesture is ignored rather than reinterpreted, and the
-            // scroll never selects an item.
-            let delta = event.scrollingDeltaY();
+            // The band has one flow axis: y for a `left`/`right` bar, x for a
+            // `top`/`bottom` one. A gesture on the other axis is ignored rather
+            // than reinterpreted, and the scroll never selects an item.
+            let delta = if plan.position.is_vertical() {
+                event.scrollingDeltaY()
+            } else {
+                event.scrollingDeltaX()
+            };
             if delta == 0.0 || !delta.is_finite() {
                 return;
             }
@@ -234,7 +238,7 @@ define_class!(
             let plan = self.ivars().plan.borrow();
             let title = plan
                 .as_ref()
-                .and_then(|plan| hit_slot(plan, point.y).map(|i| (plan, i)))
+                .and_then(|plan| hit_slot(plan, flow_coordinate(plan, point)).map(|i| (plan, i)))
                 .and_then(|(plan, index)| plan.icons.get(index))
                 .map(|icon| icon.title.trim().to_owned());
             let Some(title) = title.filter(|title| !title.is_empty()) else {
@@ -292,14 +296,14 @@ impl TabsBarView {
         self.setNeedsDisplay(true);
     }
 
-    /// Records the item under a bar-local y coordinate, in the current plan's
-    /// own identity terms.
-    fn push_click(&self, local_y: f64) {
+    /// Records the item under a bar-local pointer, in the current plan's own
+    /// identity terms.
+    fn push_click(&self, point: NSPoint) {
         let plan = self.ivars().plan.borrow().clone();
         let Some(plan) = plan else {
             return;
         };
-        let Some(index) = hit_slot(&plan, local_y) else {
+        let Some(index) = hit_slot(&plan, flow_coordinate(&plan, point)) else {
             return;
         };
         let Some(icon) = plan.icons.get(index) else {
@@ -325,7 +329,8 @@ impl TabsBarView {
             NSPoint::new(0.0, 0.0),
             NSSize::new(bounds.size.width, bounds.size.height),
         );
-        let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(plate, 6.0, 6.0);
+        let radius = plan.corner_radius.max(0.0);
+        let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(plate, radius, radius);
         let background = NSColor::colorWithSRGBRed_green_blue_alpha(0.08, 0.08, 0.09, 0.55);
         let _ = &path;
         background.setFill();
@@ -340,8 +345,10 @@ impl TabsBarView {
                     NSPoint::new(slot.x + 1.0, slot.y + 1.0),
                     NSSize::new((slot.width - 2.0).max(1.0), (slot.height - 2.0).max(1.0)),
                 );
-                let active_path =
-                    NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(highlight, 5.0, 5.0);
+                let inner = (radius - 1.0).max(0.0);
+                let active_path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+                    highlight, inner, inner,
+                );
                 NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.22).setFill();
                 active_path.fill();
             }
@@ -439,10 +446,24 @@ fn panel_collection_behavior() -> NSWindowCollectionBehavior {
         | NSWindowCollectionBehavior::IgnoresCycle
 }
 
-/// Resolves a bar-local pointer y through the exact stack arithmetic used for
+/// Resolves a bar-local pointer through the exact stack arithmetic used for
 /// drawing and tooltip rectangles.
-fn hit_slot(plan: &TabsBarPlan, local_y: f64) -> Option<usize> {
-    plan.stack().slot_at(local_y)
+fn hit_slot(plan: &TabsBarPlan, local: f64) -> Option<usize> {
+    plan.stack().slot_at(local)
+}
+
+/// The pointer's coordinate on the bar's own flow axis.
+///
+/// A `left`/`right` bar stacks its icons down the y axis, so a click is resolved by
+/// y; a `top`/`bottom` bar stacks them across x, so the same click is resolved by
+/// x. One function keeps the click path, the tooltip path and the drawing in
+/// agreement about which axis matters.
+fn flow_coordinate(plan: &TabsBarPlan, point: NSPoint) -> f64 {
+    if plan.position.is_vertical() {
+        point.y
+    } else {
+        point.x
+    }
 }
 
 /// Moves and resizes a panel to a bar rectangle.
@@ -501,7 +522,18 @@ fn draw_image(image: &NSImage, rect: NSRect, opacity: f64) {
 mod tests {
     use objc2::{ClassType, sel};
 
-    use super::{BarRect, TabsBarPlan, TabsBarView, appkit_y, hit_slot};
+    use objc2_foundation::NSPoint;
+
+    use super::{BarRect, TabsBarPlan, TabsBarView, appkit_y, flow_coordinate, hit_slot};
+
+    /// Compares one bar coordinate with its exact expected value without a raw
+    /// float comparison.
+    fn assert_same(actual: f64, expected: f64, message: &str) {
+        assert!(
+            (actual - expected).abs() < f64::EPSILON,
+            "{message}: {actual} != {expected}"
+        );
+    }
     use crate::ecs::tabs_bar::TabsBarIcon;
     use crate::ecs::tabs_bar::layout::BarStack;
 
@@ -514,6 +546,8 @@ mod tests {
             rect: BarRect::new(10.0, 20.0, 28.0, 400.0),
             position: crate::config::column_tabs::TabsBarPosition::Left,
             icon_size: 16.0,
+            spacing: 0.0,
+            corner_radius: 6.0,
             scroll: 0.0,
             icons: (0..2)
                 .map(|index| TabsBarIcon {
@@ -531,7 +565,14 @@ mod tests {
     #[test]
     fn centered_stack_hit_testing_ignores_the_equal_outer_gaps() {
         let plan = centered_plan();
-        let slots = BarStack::new(plan.rect.local(), plan.icons.len(), plan.scroll).visible_slots();
+        let slots = BarStack::new(
+            plan.rect.local(),
+            plan.orientation(),
+            plan.icons.len(),
+            plan.spacing,
+            plan.scroll,
+        )
+        .visible_slots();
         assert!(
             (slots[0].1.y - 172.0).abs() < f64::EPSILON,
             "a two-icon group centers inside a 400pt bar"
@@ -543,6 +584,37 @@ mod tests {
         assert_eq!(hit_slot(&plan, 200.0), Some(1));
         assert_eq!(hit_slot(&plan, 227.9), Some(1));
         assert_eq!(hit_slot(&plan, 228.0), None);
+    }
+
+    /// A `top`/`bottom` bar stacks its icons across x, so the pointer's x — not
+    /// its y — is what the hit test reads.
+    #[test]
+    fn a_horizontal_bar_hit_tests_the_pointer_x_and_ignores_the_pointer_y() {
+        let mut plan = centered_plan();
+        plan.position = crate::config::column_tabs::TabsBarPosition::Top;
+        plan.rect = BarRect::new(10.0, 20.0, 400.0, 28.0);
+        let slots = plan.stack().visible_slots();
+        assert_eq!(slots.len(), 2);
+        assert!(
+            (slots[0].1.x - 172.0).abs() < f64::EPSILON,
+            "a two-icon group centers across a 400pt bar"
+        );
+        // Any y inside the short band hits the same icon; only x picks it.
+        assert_same(
+            flow_coordinate(&plan, NSPoint::new(200.0, 34.0)),
+            200.0,
+            "the flow coordinate is x for a horizontal bar",
+        );
+        assert_eq!(hit_slot(&plan, 200.0), Some(1));
+        assert_eq!(hit_slot(&plan, 172.0), Some(0));
+        assert_eq!(hit_slot(&plan, 228.0), None);
+        // The same numbers on a vertical bar read y instead.
+        let vertical = centered_plan();
+        assert_same(
+            flow_coordinate(&vertical, NSPoint::new(200.0, 34.0)),
+            34.0,
+            "the flow coordinate is y for a vertical bar",
+        );
     }
 
     #[test]

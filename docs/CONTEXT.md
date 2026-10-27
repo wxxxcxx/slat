@@ -262,34 +262,33 @@ _Avoid_: Deck (the retired name), Card
 
 **Column Tabs Bar**:
 The Spool-owned chrome beside a Column Tabs column's window content: one
-non-activating panel per shown column, one icon wide, with one application icon per
-logical window item stacked top to bottom. Its width is **additive**
-([ADR 0045](adr/0045-column-tabs-bar-is-additive-side-chrome.md)): the column
-reserves `bar_width` next to the window content instead of taking anything from the
-window, so the bar never narrows, shortens, or covers a window. It sits on the
-column's left by default and may be configured to the right ([ADR
-0048](adr/0048-column-tabs-bar-defaults-and-icon-centering.md)). A fitting icon
-group is centered vertically with equal space above and below it. When the column
-holds more items than the bar can show, the group starts at the top and the bar
-scrolls its own icon band; a scroll
-there never selects another item. Clicking an icon selects that item and focuses
-and raises its representative window. Not to be confused with the Bar (the
+non-activating panel per shown column, showing one application icon per logical
+window item. The bar **floats**
+([ADR 0049](adr/0049-column-tabs-bar-floats-outside-column-layout.md)): it is
+derived from the column's content rectangle and contributes nothing back to the
+layout, so it takes no width and no height from the window or the column and it may
+cover another window, a padding band, a gap, or the screen edge. It sits on the
+column's left by default, and `bar_position` also allows `right`, `top`, and
+`bottom`. A `left`/`right` bar is `bar_thickness` wide with icons flowing down; a
+`top`/`bottom` bar is `bar_thickness` tall with icons flowing across.
+`bar_length_ratio`, `bar_alignment`, and `bar_offset` place it along that edge, and
+a negative offset deliberately overlaps the content. A fitting icon group is
+centered on the bar's flow axis; when the column holds more items than the bar can
+show, the group starts at the bar's own start and the bar scrolls its icon band, and
+a scroll there never selects another item. Clicking an icon selects that item and
+focuses and raises its representative window. Not to be confused with the Bar (the
 menu-bar pill), which is a different overlay.
-_Avoid_: tab strip, deck bar
+_Avoid_: tab strip, deck bar, sidebar (the bar is not layout)
 
 **Column Extent**:
-The horizontal space one column occupies in its strip: `content_width +
-bar_width` for a column that presents Column Tabs, and `content_width` alone for a
-Stack column. Column positions, the strip's total width and its horizontal scroll
-bounds measure the extent, and every focus reveal targets that same extent.
-Window frames read the content rectangle only, but reveal must bring a fitting
-column's content and bar into view together
-([ADR 0045](adr/0045-column-tabs-bar-is-additive-side-chrome.md)). A column extent
-wider than the viewport is still legal: normal scrolling can move the bar out,
-and a reveal exposes the reachable edge selected by the existing position-mode
-rules rather than inventing a fully-visible position
-([ADR 0047](adr/0047-focus-reveal-targets-column-extent.md)).
-_Avoid_: slot width (that is the column's pre-bar width intent), column width
+The horizontal space one column occupies in its strip, which is exactly its
+`content_width`. There is no bar-inclusive extent: a floating Column Tabs bar
+contributes no width, so column positions, the strip's total width, its horizontal
+scroll bounds, and every focus reveal measure the content rectangle alone
+([ADR 0049](adr/0049-column-tabs-bar-floats-outside-column-layout.md)). A focus
+reveal therefore shows the column's content, not a content-plus-bar pair, and the
+bar beside it may then sit outside the viewport or over a neighbouring column.
+_Avoid_: slot width, column extent (as a sum), bar-inclusive width
 
 **Tabs Command Context**:
 The one answer a Column Tabs command needs before it acts: which Space, strip, and

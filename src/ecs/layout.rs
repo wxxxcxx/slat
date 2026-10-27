@@ -32,9 +32,8 @@ use std::collections::{HashMap, VecDeque};
 use stdext::function_name;
 use tracing::{Level, debug, info, instrument, trace, warn};
 
-use crate::column_tabs::{ColumnDefaultMode, ColumnMode, column_extent, resolve_column_mode};
+use crate::column_tabs::{ColumnDefaultMode, ColumnMode, resolve_column_mode};
 use crate::config::Config;
-use crate::config::column_tabs::TabsBarPosition;
 use crate::ecs::params::Windows;
 use crate::ecs::participation;
 use crate::ecs::window_frame::{
@@ -322,7 +321,7 @@ impl Plugin for LayoutEventsPlugin {
                     super::window_frame::apply_window_frame_requests,
                     super::tiled_visibility::release_detached,
                     refresh_native_window_size_ranges,
-                    sync_tabs_chrome,
+                    sync_column_mode_config,
                     sync_window_width_constraints,
                     sync_stack_height_constraints,
                     initialize_stack_height_policies,
@@ -830,24 +829,23 @@ fn clamp_column_scroll_offsets(
     }
 }
 
-/// Publishes the configured Column Tabs chrome to every strip.
+/// Publishes the configured default column mode to every strip.
 ///
-/// The chrome is layout state, not a render argument: frames, column positions,
-/// the scroll range, reveal and the bar overlay all read it from the strip, so a
-/// reload that moves or resizes the bar reprojects every strip macOS is showing
-/// once and every reader sees the same new geometry
-/// ([ADR 0045](../../docs/adr/0045-column-tabs-bar-is-additive-side-chrome.md)).
-/// An invisible Space keeps its stored layout unchanged until it is shown.
+/// Only the mode default is layout state. The Column Tabs bar's geometry is not:
+/// the bar floats outside the column
+/// ([ADR 0049](../../docs/adr/0049-column-tabs-bar-floats-outside-column-layout.md)),
+/// so a reload that moves, thickens, shortens or re-aligns the bar changes no
+/// column position, no column width, no scroll range and no reveal. Changing this
+/// value still reprojects the strips macOS is showing, because the mode itself
+/// decides which items fill the column.
 #[instrument(level = Level::DEBUG, skip_all)]
-pub(crate) fn sync_tabs_chrome(config: Res<Config>, mut strips: Query<&mut LayoutStrip>) {
-    let preferences = config.column_tabs();
-    let chrome = TabsChrome::new(
-        preferences.bar_width_points(),
-        preferences.bar_position,
-        config.column_default_mode(),
-    );
+pub(crate) fn sync_column_mode_config(config: Res<Config>, mut strips: Query<&mut LayoutStrip>) {
+    let column_mode = ColumnModeConfig::new(config.column_default_mode());
     for mut strip in &mut strips {
-        if strip.bypass_change_detection().set_tabs_chrome(chrome) {
+        if strip
+            .bypass_change_detection()
+            .set_column_mode_config(column_mode)
+        {
             strip.set_changed();
         }
     }
@@ -1432,52 +1430,34 @@ pub struct LayoutStrip {
     viewport_width: Option<i32>,
     viewport_height: Option<i32>,
     inherited_width: WidthIntent,
-    /// The horizontal chrome this strip's Tabs columns reserve beside their
-    /// content. Configuration state, written by [`Self::set_tabs_chrome`], so
-    /// every reader of a column's horizontal geometry reads one decision.
-    tabs_chrome: TabsChrome,
+    /// The mode defaults this strip's columns read.
+    ///
+    /// Configuration state, written by [`Self::set_column_mode_config`]. The
+    /// Column Tabs bar is deliberately absent: it floats outside the column
+    /// ([ADR 0049](../../docs/adr/0049-column-tabs-bar-floats-outside-column-layout.md)),
+    /// so its thickness, side, length, alignment and offset can never appear in a
+    /// column position, a column width, the strip's scroll range, or a reveal.
+    column_mode: ColumnModeConfig,
 }
 
-/// The horizontal chrome a strip's Tabs columns reserve beside their window
-/// content.
+/// The column presentation defaults a strip publishes to its columns.
 ///
-/// This is the *configuration* half of the column-extent rule
-/// ([ADR 0045](../../docs/adr/0045-column-tabs-bar-is-additive-side-chrome.md)):
-/// the mode half is [`LayoutStrip::mode_override`] plus [`resolve_column_mode`],
-/// read through [`LayoutStrip::resolved_mode`]. A strip with no bar configured
-/// keeps `bar_width` at zero, and then every column is its content width alone.
+/// This is the *layout* half of the mode rule only
+/// ([ADR 0044](../../docs/adr/0044-column-mode-is-one-decision-with-one-override.md)):
+/// which mode a column without an override starts in, read through
+/// [`LayoutStrip::resolved_mode`]. No bar geometry lives here — a floating bar
+/// contributes no width and no height to any column.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TabsChrome {
-    /// Bar width the column reserves when it presents in Tabs mode.
-    bar_width: i32,
-    /// Which side of the content the bar occupies.
-    side: TabsBarPosition,
+pub struct ColumnModeConfig {
     /// The mode a column without an override starts in.
     default_mode: ColumnDefaultMode,
 }
 
-impl TabsChrome {
-    /// The configured chrome: a bar width, the side it takes, and the mode a
-    /// column without an override starts in.
+impl ColumnModeConfig {
+    /// The configured default mode for columns without an override.
     #[must_use]
-    pub fn new(bar_width: i32, side: TabsBarPosition, default_mode: ColumnDefaultMode) -> Self {
-        Self {
-            bar_width: bar_width.max(0),
-            side,
-            default_mode,
-        }
-    }
-
-    /// The width a Tabs column reserves beside its content.
-    #[must_use]
-    pub const fn bar_width(self) -> i32 {
-        self.bar_width
-    }
-
-    /// Which side of the content the bar occupies.
-    #[must_use]
-    pub const fn side(self) -> TabsBarPosition {
-        self.side
+    pub fn new(default_mode: ColumnDefaultMode) -> Self {
+        Self { default_mode }
     }
 
     /// The mode a column without an override starts in.
@@ -1487,74 +1467,16 @@ impl TabsChrome {
     }
 }
 
-/// One column's horizontal geometry: the window content width and the bar width
-/// the column reserves beside it.
-///
-/// `content_width` is the column's resolved width intent; `bar_width` is the
-/// configured bar when the column presents in Tabs mode and zero otherwise. Their
-/// sum is the column's extent, which is what the strip lays columns out at and
-/// what its scroll range measures.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ColumnExtent {
-    content_width: i32,
-    bar_width: i32,
-    side: TabsBarPosition,
-}
-
-impl ColumnExtent {
-    /// The bar width this column reserves, or zero in Stack mode.
-    #[must_use]
-    pub const fn bar_width(self) -> i32 {
-        self.bar_width
-    }
-
-    /// The path a caller takes to build one: the content width, the bar width the
-    /// column reserves, and the configured side.
-    #[must_use]
-    pub const fn new(content_width: i32, bar_width: i32, side: TabsBarPosition) -> Self {
-        Self {
-            content_width,
-            bar_width,
-            side,
-        }
-    }
-
-    /// `content_width + bar_width`, or `None` when the sum is unrepresentable.
-    #[must_use]
-    pub fn extent(self) -> Option<i32> {
-        let extent = column_extent(i64::from(self.content_width), i64::from(self.bar_width))?;
-        i32::try_from(extent).ok()
-    }
-
-    /// The content's left edge inside the column, once the bar takes its side.
-    #[must_use]
-    pub fn content_offset(self) -> Option<i32> {
-        match self.bar_width {
-            0 => Some(0),
-            bar_width => match self.side {
-                TabsBarPosition::Right => Some(0),
-                TabsBarPosition::Left => 0_i32.checked_add(bar_width),
-            },
-        }
-    }
-}
-
 struct ColumnLayoutAnchor<'a> {
     index: usize,
     column: &'a Column,
-    /// The complete column slot's left edge in the strip's own coordinate space.
-    slot_left: i32,
-    /// The content's left edge in the strip's own coordinate space, with the bar's
-    /// side already applied.
+    /// The column's left edge in the strip's own coordinate space.
     content_left: i32,
-    /// The window content width.
+    /// The column's width, which is its content width: a floating Column Tabs
+    /// bar adds nothing to it.
     content_width: i32,
-    /// `content_width + bar_width`: the space this column occupies.
+    /// The space this column occupies, equal to `content_width`.
     extent: i32,
-    /// The bar width this column reserves, or zero in Stack mode.
-    bar_width: i32,
-    /// The configured side a reserved bar takes.
-    side: TabsBarPosition,
     width_ready: bool,
 }
 
@@ -1562,41 +1484,31 @@ impl<'a> ColumnLayoutAnchor<'a> {
     fn placement(self) -> ColumnPlacement<'a> {
         ColumnPlacement {
             column: self.column,
-            slot_left: self.slot_left,
             content_left: self.content_left,
             content_width: self.content_width,
             extent: self.extent,
-            bar_width: self.bar_width,
-            bar_side: (self.bar_width > 0).then_some(self.side),
         }
     }
 }
 
 /// One column's horizontal placement, as the strip lays columns out.
 ///
-/// [`Self::slot_left`] and [`Self::extent`] are the complete column rectangle:
-/// column positions, focus reveal and the strip's scroll range all measure that
-/// one slot. The content fields are what a window frame and the bar's own
-/// rectangle may read, and are deliberately separate so a left-side bar cannot
-/// make a caller mistake the content's left edge for the slot's.
+/// [`Self::content_left`] and [`Self::extent`] are the complete column
+/// rectangle: column positions, focus reveal and the strip's scroll range all
+/// measure that one rectangle. There is no separate bar rectangle, because a
+/// floating Column Tabs bar
+/// ([ADR 0049](../../docs/adr/0049-column-tabs-bar-floats-outside-column-layout.md))
+/// is derived from this rectangle and never edits it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColumnPlacement<'a> {
     /// The column itself.
     pub column: &'a Column,
-    /// The complete column slot's left edge in the strip's own coordinate space.
-    /// With a left-side Column Tabs bar this is the bar's left edge; otherwise it
-    /// equals [`Self::content_left`].
-    pub slot_left: i32,
-    /// The content's left edge in the strip's own coordinate space.
+    /// The column's left edge in the strip's own coordinate space.
     pub content_left: i32,
-    /// The window content width.
+    /// The column's width.
     pub content_width: i32,
-    /// The space the column occupies: content width plus its bar width.
+    /// The space the column occupies: equal to [`Self::content_width`].
     pub extent: i32,
-    /// The bar width this column reserves, or zero in Stack mode.
-    pub bar_width: i32,
-    /// Which side the bar takes when the column reserves one.
-    pub bar_side: Option<TabsBarPosition>,
 }
 
 impl LayoutStrip {
@@ -1853,26 +1765,30 @@ impl LayoutStrip {
         self.viewport_width
     }
 
-    /// Publishes the configured Column Tabs chrome this strip lays columns out
-    /// with, and reports whether it changed.
+    /// Publishes the default column mode this strip lays columns out with, and
+    /// reports whether it changed.
     ///
     /// The value is strip state rather than a per-caller argument so that frames,
-    /// column positions, the scroll range, reveal, and the bar overlay all read
-    /// one decision: a configuration reload that widens the bar moves every later
-    /// column exactly once, for every reader
-    /// ([ADR 0045](../../docs/adr/0045-column-tabs-bar-is-additive-side-chrome.md)).
-    pub fn set_tabs_chrome(&mut self, chrome: TabsChrome) -> bool {
-        if self.tabs_chrome == chrome {
+    /// column positions, the scroll range and reveal all read one decision. The
+    /// Column Tabs bar is not part of that decision: a bar reload never lands
+    /// here ([ADR
+    /// 0049](../../docs/adr/0049-column-tabs-bar-floats-outside-column-layout.md)).
+    pub fn set_column_mode_config(&mut self, config: ColumnModeConfig) -> bool {
+        if self.column_mode == config {
             return false;
         }
-        self.tabs_chrome = chrome;
+        self.column_mode = config;
         true
     }
 
-    /// The Column Tabs chrome this strip currently lays columns out with.
+    /// The default column mode this strip currently lays columns out with.
+    ///
+    /// Configuration read for tests and diagnostics: the layout itself reads the
+    /// field directly, and nothing in the render path needs the value back.
+    #[cfg(test)]
     #[must_use]
-    pub fn tabs_chrome(&self) -> TabsChrome {
-        self.tabs_chrome
+    pub fn column_mode_config(&self) -> ColumnModeConfig {
+        self.column_mode
     }
 
     /// Read projection of original width. Unknown viewport never invents a ratio.
@@ -1923,7 +1839,7 @@ impl LayoutStrip {
     /// and reserves no bar width until the viewport is known.
     #[must_use]
     pub fn resolved_mode(&self, index: usize, viewport_height: Option<i32>) -> ColumnMode {
-        let default = self.tabs_chrome.default_mode();
+        let default = self.column_mode.default_mode();
         if let Some(mode) = self.mode_override(index) {
             return mode;
         }
@@ -1943,44 +1859,6 @@ impl LayoutStrip {
             i64::from(content_height),
             i64::from(viewport_height),
         )
-    }
-
-    /// The bar width this column reserves beside its content, or zero.
-    ///
-    /// A column reserves the bar width exactly when it presents in Tabs mode. The
-    /// bar takes nothing from the window, so no window constraint can change this
-    /// answer.
-    #[must_use]
-    pub fn column_bar_width(&self, index: usize, viewport_height: Option<i32>) -> i32 {
-        let bar_width = self.tabs_chrome.bar_width();
-        if bar_width <= 0 {
-            return 0;
-        }
-        if self.resolved_mode(index, viewport_height) == ColumnMode::Tabs {
-            bar_width
-        } else {
-            0
-        }
-    }
-
-    /// One column's horizontal geometry: content width plus the bar width it
-    /// reserves.
-    ///
-    /// Fails when the column's width intent cannot be projected, which is the same
-    /// condition that withholds its frame. The extent itself may be
-    /// unrepresentable, which [`ColumnExtent::extent`] reports separately, because
-    /// a caller that only reads the content width does not care.
-    pub fn column_extent(
-        &self,
-        index: usize,
-        viewport_height: Option<i32>,
-    ) -> std::result::Result<ColumnExtent, WidthProjectionBlocked> {
-        let content_width = self.effective_column_width(index)?.slot;
-        Ok(ColumnExtent::new(
-            content_width,
-            self.column_bar_width(index, viewport_height),
-            self.tabs_chrome.side(),
-        ))
     }
 
     pub fn width_budget_is_valid(&self) -> bool {
@@ -2826,7 +2704,7 @@ impl LayoutStrip {
         &'a self,
         get_window_frame: &W,
         get_observed_frame: &O,
-        viewport_height: Option<i32>,
+        _viewport_height: Option<i32>,
     ) -> (Vec<ColumnLayoutAnchor<'a>>, Option<usize>)
     where
         W: Fn(Entity) -> Option<IRect>,
@@ -2873,34 +2751,17 @@ impl LayoutStrip {
                 };
                 (width, false)
             };
-            // The column occupies its content width plus the bar width it
-            // reserves; later columns start after the extent, never after the
-            // content width alone.
-            let extent_rule = ColumnExtent::new(
-                content_width,
-                self.column_bar_width(index, viewport_height),
-                self.tabs_chrome.side(),
-            );
-            let (Some(extent), Some(content_offset)) =
-                (extent_rule.extent(), extent_rule.content_offset())
-            else {
-                return (Vec::new(), Some(0));
-            };
-            let Some(content_left) = left.checked_add(content_offset) else {
-                return (Vec::new(), Some(0));
-            };
-            let Some(right) = left.checked_add(extent) else {
+            // The column occupies its content width alone: a floating Column Tabs
+            // bar adds nothing to the extent later columns start after.
+            let Some(right) = left.checked_add(content_width) else {
                 return (Vec::new(), Some(0));
             };
             positions.push(ColumnLayoutAnchor {
                 index,
                 column,
-                slot_left: left,
-                content_left,
+                content_left: left,
                 content_width,
-                extent,
-                bar_width: extent_rule.bar_width(),
-                side: self.tabs_chrome.side(),
+                extent: content_width,
                 width_ready,
             });
             left = right;
@@ -3080,7 +2941,10 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(Config::default());
         app.init_resource::<TabsSelectionState>();
-        app.add_systems(Update, (sync_tabs_chrome, position_layout_windows).chain());
+        app.add_systems(
+            Update,
+            (sync_column_mode_config, position_layout_windows).chain(),
+        );
         app
     }
 
@@ -3093,7 +2957,7 @@ mod tests {
         app.add_systems(
             Update,
             (
-                sync_tabs_chrome,
+                sync_column_mode_config,
                 position_layout_windows,
                 count_desired_frame_writes,
             )
@@ -3286,10 +3150,21 @@ mod tests {
         );
     }
 
+    /// Every laid-out column as its content origin and width, which is the whole
+    /// column: a floating Column Tabs bar adds nothing.
+    fn column_geometry(world: &World, strip: Entity) -> Vec<(i32, i32)> {
+        let strip_row = world.get::<LayoutStrip>(strip).expect("strip");
+        let get_frame =
+            |entity: Entity| world.get::<DesiredWindowFrame>(entity).map(|frame| frame.0);
+        strip_row
+            .column_positions(&get_frame, Some(VIEWPORT_HEIGHT))
+            .map(|placement| (placement.content_left, placement.content_width))
+            .collect()
+    }
+
     #[cfg(feature = "lua")]
     #[test]
-    fn a_column_tabs_bar_reload_reprojects_the_column_extent_in_the_same_frame() {
-        // The default table (left, 28pt) is the baseline.
+    fn a_column_tabs_bar_reload_changes_no_column_geometry() {
         let mut app = render_config_app(Config::try_from("{}").expect("default configuration"));
         let world = app.world_mut();
         let display = spawn_display(world, true);
@@ -3325,26 +3200,26 @@ mod tests {
         for window in windows {
             assert_eq!(
                 desired_frame(app.world_mut(), window),
-                IRect::new(28, 0, COLUMN_WIDTH + 28, VIEWPORT_HEIGHT),
-                "the default left bar shifts content without changing its size or height"
+                IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT),
+                "the default floating bar takes no width from the content"
             );
         }
+        let baseline_frames = windows
+            .iter()
+            .map(|window| desired_frame(app.world_mut(), *window))
+            .collect::<Vec<_>>();
+        let baseline_columns = column_geometry(app.world(), strip);
         assert_eq!(
-            app.world()
-                .get::<LayoutStrip>(strip)
-                .expect("strip")
-                .column_extent(0, Some(VIEWPORT_HEIGHT))
-                .expect("the column width resolves")
-                .extent(),
-            Some(COLUMN_WIDTH + 28),
-            "the default left bar reserves 28pt beside the content"
+            baseline_columns,
+            vec![(0, COLUMN_WIDTH)],
+            "one column, exactly its content width, starting at the strip origin"
         );
 
-        // A hot reload that moves the bar to the right with a new width must land
-        // the new extent and frame in the same frame the new configuration
-        // appears in, so no bar can be drawn against geometry it does not describe.
+        // A hot reload that moves the bar to the bottom, thickens it, shortens it,
+        // re-aligns it and pulls it inward must change no frame, no column origin
+        // and no column width: the bar floats outside the layout entirely.
         let reloaded = Config::try_from(
-            r#"{"column_tabs": {"bar_position": "right", "bar_width": 40, "icon_size": 18}}"#,
+            r#"{"column_tabs": {"bar_position": "bottom", "bar_thickness": 40, "bar_length_ratio": 0.5, "bar_alignment": "end", "bar_offset": -8, "icon_size": 18}}"#,
         )
         .expect("hot-reload configuration");
         app.world()
@@ -3354,29 +3229,20 @@ mod tests {
         app.update();
         let strip_row = app.world().get::<LayoutStrip>(strip).expect("strip");
         assert_eq!(
-            strip_row.tabs_chrome().side(),
-            crate::config::column_tabs::TabsBarPosition::Right,
-            "the reload publishes the new side"
+            strip_row.column_mode_config().default_mode(),
+            crate::column_tabs::ColumnDefaultMode::Auto,
+            "the reload publishes no new mode default"
         );
         assert_eq!(
-            strip_row
-                .column_extent(0, Some(VIEWPORT_HEIGHT))
-                .expect("width resolves")
-                .extent(),
-            Some(COLUMN_WIDTH + 40),
-            "the reload publishes the new reserved width"
+            column_geometry(app.world(), strip),
+            baseline_columns,
+            "the reloaded floating bar changes no column origin and no column width"
         );
-        for window in windows {
-            let frame = desired_frame(app.world_mut(), window);
+        for (window, baseline) in windows.iter().zip(baseline_frames) {
             assert_eq!(
-                frame.width(),
-                COLUMN_WIDTH,
-                "the reloaded bar never changes the window content width"
-            );
-            assert_eq!(
-                frame.height(),
-                VIEWPORT_HEIGHT,
-                "the reloaded bar never changes the window content height"
+                desired_frame(app.world_mut(), *window),
+                baseline,
+                "the reloaded floating bar changes no window frame"
             );
         }
     }

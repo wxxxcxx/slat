@@ -612,38 +612,23 @@ fn width_fixture(mode: crate::column_tabs::ColumnDefaultMode) -> (TestHarness, E
 }
 
 #[test]
-fn tabs_percentage_uses_the_viewport_and_the_bar_only_adds_extent() {
-    let (mut harness, strip_entity, _) = width_fixture(crate::column_tabs::ColumnDefaultMode::Tabs);
-    harness.pump_frames(10);
-    let strip = harness
-        .world()
-        .get::<LayoutStrip>(strip_entity)
-        .expect("strip");
-    let bar = strip.column_bar_width(0, strip.height_viewport());
-    let effective = strip.effective_column_width(0).expect("width");
-    let extent = strip
-        .column_extent(0, strip.height_viewport())
-        .expect("extent")
-        .extent()
-        .expect("representable");
-    assert_eq!(effective.slot, TEST_DISPLAY_WIDTH);
-    assert_eq!(extent, TEST_DISPLAY_WIDTH + bar);
-}
-
-#[test]
-fn stack_percentage_uses_the_full_viewport() {
-    let (mut harness, strip_entity, _) =
-        width_fixture(crate::column_tabs::ColumnDefaultMode::Stack);
-    harness.pump_frames(10);
-    let strip = harness
-        .world()
-        .get::<LayoutStrip>(strip_entity)
-        .expect("strip");
-    assert_eq!(strip.column_bar_width(0, strip.height_viewport()), 0);
-    assert_eq!(
-        strip.effective_column_width(0).expect("width").slot,
-        TEST_DISPLAY_WIDTH
-    );
+fn a_percentage_column_is_the_viewport_in_either_mode() {
+    for mode in [
+        crate::column_tabs::ColumnDefaultMode::Tabs,
+        crate::column_tabs::ColumnDefaultMode::Stack,
+    ] {
+        let (mut harness, strip_entity, _) = width_fixture(mode);
+        harness.pump_frames(10);
+        let strip = harness
+            .world()
+            .get::<LayoutStrip>(strip_entity)
+            .expect("strip");
+        assert_eq!(
+            strip.effective_column_width(0).expect("width").slot,
+            TEST_DISPLAY_WIDTH,
+            "{mode:?}: 100% of the viewport, with no bar width added"
+        );
+    }
 }
 
 #[test]
@@ -678,7 +663,7 @@ fn percentages_are_strictly_monotonic_below_one() {
 }
 
 #[test]
-fn absolute_width_keeps_content_constant_when_tabs_reserves_an_additive_bar() {
+fn an_absolute_width_is_the_content_width_in_both_modes() {
     let (mut harness, strip_entity, _) =
         width_fixture(crate::column_tabs::ColumnDefaultMode::Stack);
     let id = harness
@@ -694,26 +679,25 @@ fn absolute_width_keeps_content_constant_when_tabs_reserves_an_additive_bar() {
         .expect("strip")
         .set_width_intent(id, WidthIntent::Absolute(600.0))
         .expect("width intent");
-    let stack = harness
-        .world()
-        .get::<LayoutStrip>(strip_entity)
-        .expect("strip")
-        .column_extent(0, Some(748))
-        .expect("stack extent");
+    let width = |harness: &mut TestHarness| {
+        harness
+            .world()
+            .get::<LayoutStrip>(strip_entity)
+            .expect("strip")
+            .effective_column_width(0)
+            .expect("width")
+            .slot
+    };
+    assert_eq!(width(&mut harness), 600, "fixture: Stack column");
     harness
         .world()
         .get_mut::<LayoutStrip>(strip_entity)
         .expect("strip")
         .set_mode_override(id, Some(crate::column_tabs::ColumnMode::Tabs))
         .expect("mode");
-    let tabs = harness
-        .world()
-        .get::<LayoutStrip>(strip_entity)
-        .expect("strip")
-        .column_extent(0, Some(748))
-        .expect("tabs extent");
-    assert_eq!(stack.bar_width(), 0);
-    assert_eq!(tabs.bar_width(), 28);
-    assert_eq!(stack.extent(), Some(600));
-    assert_eq!(tabs.extent(), Some(628));
+    assert_eq!(
+        width(&mut harness),
+        600,
+        "an absolute width is the content width in Tabs mode too: the bar floats outside it"
+    );
 }
