@@ -21,8 +21,8 @@ use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::{ActiveDisplay, GlobalState, LayoutParticipants, WindowCtx, Windows};
 use crate::ecs::scroll;
 use crate::ecs::tabs_runtime::{
-    TabsFocusRequest, TabsOwned, TabsPresentationState, TabsRaisePermit, TabsRaiseState,
-    TabsSelectionState,
+    TabsAuthFacts, TabsFocusRequest, TabsOwned, TabsPresentationState, TabsRaisePermit,
+    TabsRaiseState, TabsSelectionState,
 };
 use crate::ecs::workspace::PendingSpaceDestruction;
 use crate::ecs::{
@@ -1157,29 +1157,31 @@ fn focus_window_trigger(
         // Explicit focus is a new Tabs selection intent. Commit it before
         // requesting the grant so the permit binds to the selection revision
         // and presentation generation produced by the next projection.
-        let changed =
-            tabs_selection
-                .bypass_change_detection()
-                .set(owned.strip, owned.column, owned.item);
+        let ownership = owned.ownership();
+        let changed = tabs_selection.bypass_change_detection().set(
+            ownership.strip,
+            ownership.column,
+            ownership.item,
+        );
         if changed {
             tabs_selection.set_changed();
         }
-        tabs_raise.queue(TabsFocusRequest {
-            target: entity,
+        tabs_raise.queue(TabsFocusRequest::new(
+            entity,
             owned,
-            incarnation: window.incarnation(),
-            selection_revision: tabs_selection.revision(),
-        });
+            window.incarnation(),
+            tabs_selection.revision(),
+        ));
         return;
     }
-    let tabs_raise_authorized = requested_tabs_raise.is_some_and(|permit| {
-        requested_raise
-            && current_owned == Some(permit.owned)
-            && permit.incarnation == window.incarnation()
-            && permit.selection_revision == tabs_selection.revision()
-            && permit.owned.presentation_generation == tabs_presentation.generation()
-            && tabs_raise.register(permit)
-    });
+    let facts = TabsAuthFacts::from_markers(
+        current_owned,
+        Some(window.incarnation()),
+        &tabs_selection,
+        &tabs_presentation,
+    );
+    let tabs_raise_authorized = requested_tabs_raise
+        .is_some_and(|permit| requested_raise && tabs_raise.register(permit, &facts).is_ok());
     if requested_tabs_raise.is_some() && !tabs_raise_authorized {
         // A stale or replayed token must not create a replacement request. The
         // passive activation record remains untouched.
@@ -1308,12 +1310,13 @@ fn prepare_tabs_submission(
 ) -> bool {
     let (tabs_selection, tabs_presentation, tabs_raise) = tabs;
     if let Some(TabsFocusPath::Raise(permit)) = request.tabs_focus {
-        let valid = current_tabs_owned == Some(permit.owned)
-            && permit.incarnation == window_incarnation
-            && permit.selection_revision == tabs_selection.revision()
-            && permit.owned.presentation_generation == tabs_presentation.generation()
-            && tabs_raise.can_submit(permit);
-        if !valid || !tabs_raise.consume_for_submission(permit) {
+        let facts = TabsAuthFacts::from_markers(
+            current_tabs_owned,
+            Some(window_incarnation),
+            tabs_selection,
+            tabs_presentation,
+        );
+        if tabs_raise.consume_for_submission(permit, &facts).is_err() {
             tabs_raise.clear();
             if let Some(current) = &mut focus.requested {
                 current.execution_grant = None;

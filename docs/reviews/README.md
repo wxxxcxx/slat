@@ -16,6 +16,7 @@ directories when an acceptance claim needs its raw measurements.
 - [Open documentation items — 2026-09-24](open-items-2026-09-24.md)
 - [Parallel test suite SIGABRT investigation](flaky-parallel-suite-abort-2026-10-10.md)
 - [Rule redundancy and simplification audit — 2026-10-27](rule-redundancy-audit-2026-10-27.md)
+- [A2 result: one Tabs raise-grant comparison — 2026-10-28](tabs-grant-authorization-a2-result-2026-10-28.md)
 - [Release readiness](release-readiness.md)
 
 ## Focus and Space Presentation

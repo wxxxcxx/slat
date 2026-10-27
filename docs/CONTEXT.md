@@ -238,6 +238,20 @@ context: the focused window, the pointer, or the Space and column a Bar click na
 ([ADR 0029](adr/0029-tabs-command-context.md)).
 _Avoid_: command gate, pre-check, tabs precondition list
 
+**Tabs Raise Grant**:
+The one authorization a Column Tabs selection has to focus and raise its
+representative window: a queued `TabsFocusRequest`, or the `TabsRaisePermit`
+issued from it, which names the ownership identity (`TabsOwnership`: strip,
+column, item), the native window incarnation, the remembered selection revision,
+and the presentation generation. Whether it is *still* current is one comparison,
+`TabsGrant::is_current(&TabsAuthFacts)`, and its failure is one named reason
+(`TabsStale`): ownership released or moved, the written ownership generation, the
+incarnation, the presentation generation, or the selection revision — plus
+`GrantReleased`/`GrantAdvanced` for the grant's own phase. Each decision point
+chooses only the consequence of a stale answer; it does not re-list the facts
+([ADR 0038](adr/0038-one-tabs-grant-comparison.md)).
+_Avoid_: permit check, tabs staleness tuple, grant token fields
+
 **Native Tabs**:
 A macOS/App-owned tab group: several native windows the App itself presents as
 tabs, of which the App shows its own selected member. This is a **backing detail**

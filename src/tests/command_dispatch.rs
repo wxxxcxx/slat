@@ -1526,7 +1526,7 @@ fn selection_revision_refreshes_every_tabs_member_generation() {
         .world()
         .query::<(Entity, &crate::ecs::tabs_runtime::TabsOwned)>()
         .iter(harness.world())
-        .map(|(entity, owned)| (entity, owned.presentation_generation))
+        .map(|(entity, owned)| (entity, owned.presentation_generation()))
         .collect::<Vec<_>>();
 
     assert!(
@@ -1543,7 +1543,8 @@ fn selection_revision_refreshes_every_tabs_member_generation() {
             .get::<crate::ecs::tabs_runtime::TabsOwned>(entity)
             .expect("membership is unchanged");
         assert_ne!(
-            owned.presentation_generation, old_generation,
+            owned.presentation_generation(),
+            old_generation,
             "every member must refresh even when ownership identity did not change"
         );
     }
@@ -1616,6 +1617,7 @@ fn failed_tabs_focus_submission_clears_the_one_shot_permit() {
 enum TabsStaleBeforeSubmit {
     Ownership,
     Generation,
+    MarkerGeneration,
     Incarnation,
     Selection,
 }
@@ -1629,6 +1631,7 @@ fn tabs_submit_revalidation_rejects_stale_ownership_generation_incarnation_and_s
     for stale in [
         TabsStaleBeforeSubmit::Ownership,
         TabsStaleBeforeSubmit::Generation,
+        TabsStaleBeforeSubmit::MarkerGeneration,
         TabsStaleBeforeSubmit::Incarnation,
         TabsStaleBeforeSubmit::Selection,
     ] {
@@ -1684,6 +1687,18 @@ fn tabs_submit_revalidation_rejects_stale_ownership_generation_incarnation_and_s
                     .world()
                     .resource_mut::<crate::ecs::tabs_runtime::TabsPresentationState>()
                     .invalidate_for_test();
+            }
+            TabsStaleBeforeSubmit::MarkerGeneration => {
+                let owned = *harness
+                    .world()
+                    .get::<crate::ecs::tabs_runtime::TabsOwned>(target)
+                    .expect("the fixture owns the target");
+                harness.world().entity_mut(target).insert(
+                    crate::ecs::tabs_runtime::TabsOwned::new(
+                        owned.ownership(),
+                        owned.presentation_generation().wrapping_add(1).max(1),
+                    ),
+                );
             }
             TabsStaleBeforeSubmit::Incarnation => {
                 let current = harness
@@ -2055,6 +2070,74 @@ fn tabs_grant_stales_on_selection_or_ownership_change() {
             .permit()
             .is_none(),
         "losing Tabs ownership revokes the grant"
+    );
+}
+
+/// The ownership projection judges the grant against the state it is about to
+/// publish, before the ownership markers and native incarnations are re-read.
+#[test]
+fn the_ownership_projection_clears_a_grant_it_no_longer_publishes() {
+    let (mut harness, _strip_entity, _entities, _column, _items) = tabs_fixture();
+    dispatch(
+        &mut harness,
+        [tabs_step(
+            crate::commands::FocusStep::Next,
+            spool_shared_types::commands::TabsCommandTarget::Focused,
+        )],
+    );
+    harness.world().run_schedule(Update);
+    assert!(
+        harness
+            .world()
+            .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+            .permit()
+            .is_some(),
+        "the requested focus leaves the grant active until confirmation"
+    );
+
+    harness
+        .world()
+        .resource_mut::<crate::ecs::tabs_runtime::TabsPresentationState>()
+        .invalidate_for_test();
+    harness
+        .world()
+        .run_system_once(crate::ecs::tabs_runtime::maintain_tabs_owned)
+        .unwrap();
+
+    assert!(
+        harness
+            .world()
+            .resource::<crate::ecs::tabs_runtime::TabsRaiseState>()
+            .permit()
+            .is_none(),
+        "a grant that names a superseded presentation generation is stale"
+    );
+}
+
+/// The Tabs grant decision points ask one predicate; none of them re-lists the
+/// grant's fields.
+///
+/// The grants' fields are private to `tabs_runtime`, so a hand-written
+/// comparison outside that module cannot compile. This assertion states the
+/// invariant and fails if the comparison is copied a second time inside it.
+#[test]
+fn the_grant_comparison_lives_in_one_implementation() {
+    let focus = include_str!("../ecs/focus.rs");
+    for field in [
+        "presentation_generation",
+        "selection_revision",
+        "can_submit",
+    ] {
+        assert!(
+            !focus.contains(field),
+            "focus.rs must ask the grant predicate instead of comparing `{field}`"
+        );
+    }
+    let runtime = include_str!("../ecs/tabs_runtime.rs");
+    assert_eq!(
+        runtime.matches("fn is_current").count(),
+        1,
+        "the grant comparison must have exactly one implementation"
     );
 }
 
