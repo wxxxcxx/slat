@@ -23,7 +23,7 @@ use crate::config::Config;
 use crate::ecs::focus::{FocusCoordinator, FocusSignal};
 use crate::ecs::layout::{EntryPlacement, LayoutStrip, WidthIntent, enter_layout};
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
-use crate::ecs::params::{GlobalState, WindowCtx, Windows};
+use crate::ecs::params::{WindowCtx, Windows};
 use crate::ecs::reconcile::{WindowStateSync, WindowUnavailable};
 use crate::ecs::tiling_state::{TilingDecision, write_decision};
 use crate::ecs::topology::ActiveDisplayRecheck;
@@ -204,15 +204,13 @@ pub(crate) fn apply_config_side_effects(
 /// * `processes` - A query for all processes with their children.
 /// * `applications` - A query for all applications.
 /// * `focused_window` - A query for the focused window.
-/// * `focus_follows_mouse_id` - The resource to track focus follows mouse window ID.
+/// * `focus` - The focus coordinator, which records the observation.
 /// * `commands` - Bevy commands to trigger events and manage components.
 pub(super) fn front_switched_trigger(
     mut messages: MessageReader<Event>,
     processes: Query<(&BProcess, &Children)>,
     applications: Query<(Entity, &Application)>,
-    window_manager: Res<WindowManager>,
     mut focus: ResMut<FocusCoordinator>,
-    mut config: GlobalState,
     mut commands: Commands,
 ) {
     const FRONT_SWITCH_RETRY_SEC: u64 = 2;
@@ -288,17 +286,13 @@ pub(super) fn front_switched_trigger(
         if let Ok(focused_id) = app.focused_window_id().inspect_err(|err| {
             log_focus_query_failure(err, app.pid(), &app_name);
         }) {
-            if front_switched
-                && let Some(point) = window_manager.cursor_position()
-                && window_manager
-                    .find_window_at_point(&point)
-                    .is_ok_and(|window_id| window_id != focused_id)
-            {
-                // Window got focus without mouse movement - probably with a Cmd-Tab.
-                // If so, bring it into view.
-                config.set_skip_reshuffle(false);
-                config.set_ffm_flag(None);
-            }
+            // A front switch that happened while the cursor sits on another
+            // window did not come from the pointer: it is a Cmd-Tab or an
+            // application taking activation. No Spool request names this window,
+            // so its source is `FocusRequestSource::Native` and the confirmation
+            // reveals and may warp the pointer like any ordinary focus change.
+            // Nothing is cleared here; the source is decided where the focus
+            // change is recorded.
             commands.trigger(SendMessageTrigger(Event::resolved_focus(
                 focused_id,
                 app.pid(),

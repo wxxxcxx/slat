@@ -11,6 +11,7 @@ mod display_commands;
 mod exit_restore;
 mod floating_windows;
 mod focus_read_path;
+mod focus_source;
 mod harness;
 mod height_intent;
 mod hidden_space_layout;

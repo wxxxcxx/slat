@@ -685,10 +685,15 @@ fn prescroll_follow_target(
     windows: &Windows,
     participants: &super::params::LayoutParticipants,
     global_state: &super::params::GlobalState,
+    focus: &super::focus::FocusCoordinator,
     config: &Config,
     commands: &mut Commands,
 ) {
-    if global_state.skip_reshuffle() || global_state.initializing() {
+    // The prescroll is a reveal: it moves a strip for a window the user did not
+    // point at. A confirmed focus the pointer produced by hovering leaves the
+    // strip alone here for the same reason it leaves it alone in
+    // `autocenter_window_on_focus` ([`super::focus::FocusRequestSource::allows_reveal`]).
+    if !focus.snapshot().confirmed_source().allows_reveal() || global_state.initializing() {
         return;
     }
     if !windows
@@ -907,7 +912,7 @@ fn focus_window_command(
     commands.trigger(super::focus::FocusWindow {
         entity,
         raise: true,
-        kind: super::focus::FocusRequestKind::Explicit,
+        source: super::focus::FocusRequestSource::Command,
         allow_native_activation: matches!(policy, FocusSpacePolicy::AllowNativeActivation),
         native_space,
         tabs_raise: None,
@@ -934,6 +939,7 @@ pub(crate) struct NativeSpaceCommandCtx<'w, 's> {
     displays: Query<'w, 's, (&'static Display, Option<&'static crate::ecs::DockPosition>)>,
     participants: super::params::LayoutParticipants<'w, 's>,
     global_state: super::params::GlobalState<'w>,
+    focus: Res<'w, super::focus::FocusCoordinator>,
     previous_strips: Query<'w, 's, &'static PreviousTiledStrip>,
     config: Res<'w, Config>,
     window_manager: Res<'w, WindowManager>,
@@ -973,6 +979,7 @@ pub(crate) fn execute_native_space_command(
         displays,
         participants,
         global_state,
+        focus,
     } = ctx;
     let run_id = lifecycle
         .as_ref()
@@ -1101,6 +1108,7 @@ pub(crate) fn execute_native_space_command(
                 &windows,
                 &participants,
                 &global_state,
+                &focus,
                 &config,
                 &mut commands,
             );
@@ -1721,7 +1729,7 @@ pub(crate) fn reconcile_native_space_transactions(ctx: NativeSpaceReconciliation
             commands.trigger(super::focus::FocusWindow {
                 entity: pending.member.entity,
                 raise: pending.visible_display.is_none() || pending.warp_pointer,
-                kind: super::focus::FocusRequestKind::Automatic,
+                source: super::focus::FocusRequestSource::AutomaticRestore,
                 allow_native_activation: false,
                 native_space: Some(pending.target_space_id),
                 tabs_raise: None,

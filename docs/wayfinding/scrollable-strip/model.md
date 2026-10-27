@@ -169,8 +169,11 @@ settled them as follows.
    new size, rather than being reset to the new origin.
 3. **Focus-follows-mouse hover does not scroll.** Decision 5 lists a click, a
    keyboard focus change, a new window, a native notification and an internal
-   restoration. Hover is not among them: `skip_reshuffle` still suppresses the
-   scroll for it, so the strip does not chase the pointer.
+   restoration. Hover is not among them: the focus change a hover produces carries
+   `FocusRequestSource::PointerHover` and `allows_reveal()` is `false` for it
+   ([ADR 0039](../../adr/0039-one-focus-source.md)), so the strip does not chase
+   the pointer. This note used to name `skip_reshuffle`, the flag that carried the
+   same fact before the source existed.
 4. **Two consequences the design implies, now pinned by tests:** an oversized
    focused column resized past the viewport sits with its right edge flush (the
    `visible` minimal-move rule), and a window resized partly off screen by a native

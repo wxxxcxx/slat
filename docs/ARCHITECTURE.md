@@ -270,6 +270,16 @@ request named it. A duplicate confirmation of the already-focused window is not 
 focus change and re-derives nothing. See
 [ADR 0036](adr/0036-active-visible-space-gates-reveal.md).
 
+The third filter is the pointer. A focus change a hover produced reveals nothing:
+the pointer is what moved and it is already on the window, so the strip stays where
+the user left it instead of scrolling under the cursor. `mouse_follows_focus` asks
+the same source for its own question — a hover must not warp the pointer onto the
+window it already sits on — while a click, a command and a native confirmation
+still reveal and still take the pointer with them. Both questions are named
+predicates on `FocusRequestSource` (`allows_reveal`, `allows_pointer_warp`), so a
+third consequence is a method rather than a third flag; see
+[ADR 0039](adr/0039-one-focus-source.md).
+
 A marked window that is *not* the focus is not exposed: a column outside the
 viewport is drawn as a sliver at the edge, so it is never invisible, and moving
 the strip to show it would carry the focused window off the position its mode
@@ -715,8 +725,11 @@ window updates its membership and remembered route without implicitly showing
 or focusing it.
 
 `FocusRequestKind` separates explicit interaction from automatic focus restoration.
-Space restoration, native-tab detection, keeping the previous focus for a
-`dont_focus` window, and native follow completion use the automatic path. They
+It is derived from the request's `FocusRequestSource` rather than stored beside it
+([ADR 0039](adr/0039-one-focus-source.md)), so one admitted request cannot be both
+an automatic restore and an explicit intent. Space restoration, native-tab
+detection, keeping the previous focus for a `dont_focus` window, and native follow
+completion use the automatic path. They
 must not cancel the explicit follow they may be helping to complete. Ordinary
 focus observations likewise do not act as a new command or advance cancellation.
 
