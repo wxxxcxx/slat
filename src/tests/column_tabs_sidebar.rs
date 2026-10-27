@@ -13,6 +13,8 @@
 //!   same in both modes.
 //! * The bar hugs the published content frame, so it can never overlap the
 //!   content; `left` puts it before the content and `right` after it.
+//! * A focus reveal targets the complete extent, so a fitting content/bar pair is
+//!   shown together; normal scrolling can still move an oversized column's bar out.
 
 use bevy::prelude::*;
 
@@ -25,9 +27,18 @@ use crate::ecs::layout::LayoutStrip;
 use crate::position::{ColumnSlot, PositionMode, scroll_range};
 
 fn config(mode: ColumnDefaultMode, column_tabs: ColumnTabsPreferences) -> Config {
+    config_with_position(mode, column_tabs, None)
+}
+
+fn config_with_position(
+    mode: ColumnDefaultMode,
+    column_tabs: ColumnTabsPreferences,
+    position_mode: Option<PositionMode>,
+) -> Config {
     Config::from_options_and_column_tabs(
         MainOptions {
             column_default_mode: Some(mode),
+            position_mode,
             ..Default::default()
         },
         column_tabs,
@@ -91,6 +102,28 @@ fn extent_of(harness: &mut TestHarness, strip: Entity, index: usize) -> (i32, i3
         extent.extent().expect("the extent is representable"),
         extent.bar_width(),
     )
+}
+
+fn set_width(harness: &mut TestHarness, strip: Entity, index: usize, width: f64) {
+    let id = harness
+        .world()
+        .get::<LayoutStrip>(strip)
+        .expect("strip")
+        .column_state(index)
+        .expect("column")
+        .id;
+    harness
+        .world()
+        .get_mut::<LayoutStrip>(strip)
+        .expect("strip")
+        .set_width_intent(id, crate::ecs::layout::WidthIntent::Absolute(width))
+        .expect("column identity");
+}
+
+/// Focuses window 1 under the fixed reveal mode and leaves the target published.
+fn focus_second_column(harness: &mut TestHarness) {
+    harness.mock_state.focus_window(1);
+    harness.pump_frames(20);
 }
 
 /// Two Columns, each in its own column, with the default chrome: a right bar of
@@ -355,7 +388,7 @@ fn a_narrow_column_with_a_wide_bar_is_legal_and_scrolls() {
     // The extent is what the strip's scroll range measures, so a strip whose
     // extents overflow the viewport still has a real range.
     let viewport = IRect::new(0, 0, 100, 768);
-    let columns = [ColumnSlot::new(0, 60, 132), ColumnSlot::new(132, 60, 132)];
+    let columns = [ColumnSlot::new(0, 132), ColumnSlot::new(132, 132)];
     let (low, high) = scroll_range(PositionMode::Visible, &columns, viewport);
     assert!(
         low < 0,
@@ -364,13 +397,15 @@ fn a_narrow_column_with_a_wide_bar_is_legal_and_scrolls() {
     assert_eq!(high, 0, "the strip's right edge stops at the viewport edge");
 }
 
-/// The reveal target is the window content, never the bar.
+/// A reveal target is the complete column extent, including its bar. When that
+/// extent is wider than the viewport, the reveal uses the existing edge-flush
+/// rule rather than pretending the whole column can fit.
 #[test]
-fn a_reveal_targets_the_content_width_not_the_column_extent() {
-    // 400pt of content in a column that reserves another 28pt: a reveal fits the
-    // content into the viewport, and the bar is allowed to leave it.
+fn a_reveal_targets_the_column_extent_and_keeps_oversized_edges_reachable() {
+    // 400pt of content plus a 28pt bar is a 428pt column in a 300pt viewport. Its
+    // right edge is reachable at -128; there is no offset that can show all 428.
     let viewport = IRect::new(0, 0, 300, 768);
-    let columns = [ColumnSlot::new(0, 400, 428)];
+    let columns = [ColumnSlot::new(0, 428)];
     let (low, high) = scroll_range(PositionMode::Right, &columns, viewport);
     assert_eq!(
         (low, high),
@@ -380,9 +415,100 @@ fn a_reveal_targets_the_content_width_not_the_column_extent() {
     let offset = crate::position::placement_offset(PositionMode::Right, &columns, 0, viewport, 0);
     assert_eq!(
         offset,
-        Some(300 - 400),
-        "the reveal presses the content's right edge to the viewport, ignoring the bar"
+        Some(300 - 428),
+        "the reveal presses the complete column slot's right edge to the viewport"
     );
+    assert_eq!(
+        crate::position::placement_offset(PositionMode::Left, &columns, 0, viewport, 0),
+        Some(0),
+        "the slot's left edge remains reachable from the other side"
+    );
+}
+
+#[test]
+fn a_right_bar_reveal_shows_the_content_and_bar_together() {
+    let mut harness = TestHarness::new()
+        .with_windows(2)
+        .with_config(config_with_position(
+            ColumnDefaultMode::Tabs,
+            side(TabsBarPosition::Right),
+            Some(PositionMode::Right),
+        ));
+    harness.pump_frames(15);
+    let second = find_window_entity(1, harness.world());
+    let strip = strip_of(&mut harness, second);
+    set_width(&mut harness, strip, 0, 700.0);
+    set_width(&mut harness, strip, 1, 700.0);
+    harness.pump_frames(10);
+
+    focus_second_column(&mut harness);
+
+    let content = rendered(&mut harness, second);
+    let (extent, bar_width) = extent_of(&mut harness, strip, 1);
+    assert_eq!((extent, bar_width), (728, 28), "fixture: Tabs extent");
+    assert!(
+        content.min.x >= 0 && content.max.x + bar_width <= TEST_DISPLAY_WIDTH,
+        "the reveal must show the right column's content {content:?} and its {bar_width}pt bar together"
+    );
+    assert_eq!(content.min.x + extent, TEST_DISPLAY_WIDTH);
+}
+
+#[test]
+fn a_left_bar_reveal_uses_the_slots_left_edge_not_the_content_edge() {
+    let mut harness = TestHarness::new()
+        .with_windows(2)
+        .with_config(config_with_position(
+            ColumnDefaultMode::Tabs,
+            side(TabsBarPosition::Left),
+            Some(PositionMode::Right),
+        ));
+    harness.pump_frames(15);
+    let second = find_window_entity(1, harness.world());
+    let strip = strip_of(&mut harness, second);
+    set_width(&mut harness, strip, 0, 700.0);
+    set_width(&mut harness, strip, 1, 700.0);
+    harness.pump_frames(10);
+
+    focus_second_column(&mut harness);
+
+    let content = rendered(&mut harness, second);
+    let (extent, bar_width) = extent_of(&mut harness, strip, 1);
+    assert_eq!((extent, bar_width), (728, 28), "fixture: Tabs extent");
+    assert_eq!(content.width(), 700, "fixture: the content keeps its width");
+    assert!(
+        content.min.x - bar_width >= 0 && content.max.x <= TEST_DISPLAY_WIDTH,
+        "the reveal must show the left bar and content together, with the bar starting at the slot edge"
+    );
+    assert_eq!(
+        content.min.x - bar_width + extent,
+        TEST_DISPLAY_WIDTH,
+        "the slot's right edge, not the content's left edge, completes at the viewport edge"
+    );
+}
+
+#[test]
+fn a_stack_reveal_keeps_content_only_geometry() {
+    let mut harness = TestHarness::new()
+        .with_windows(2)
+        .with_config(config_with_position(
+            ColumnDefaultMode::Stack,
+            side(TabsBarPosition::Right),
+            Some(PositionMode::Right),
+        ));
+    harness.pump_frames(15);
+    let second = find_window_entity(1, harness.world());
+    let strip = strip_of(&mut harness, second);
+    set_width(&mut harness, strip, 0, 700.0);
+    set_width(&mut harness, strip, 1, 700.0);
+    harness.pump_frames(10);
+
+    focus_second_column(&mut harness);
+
+    let content = rendered(&mut harness, second);
+    let (extent, bar_width) = extent_of(&mut harness, strip, 1);
+    assert_eq!((extent, bar_width), (700, 0), "fixture: Stack slot");
+    assert_eq!(content.max.x, TEST_DISPLAY_WIDTH);
+    assert_eq!(content.min.x + extent, TEST_DISPLAY_WIDTH);
 }
 
 /// Two columns each reserving a bar: later columns accumulate both extents.

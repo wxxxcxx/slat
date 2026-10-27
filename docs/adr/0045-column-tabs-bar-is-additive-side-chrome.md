@@ -110,9 +110,14 @@ rectangles, and clicks cannot disagree about where an icon is:
 - A click maps through the same offset: an icon scrolled out of the band is not
   hittable, and a click below the last cell is empty bar.
 
-Reveal deliberately ignores the bar: a reveal aims at the window content, and the
-bar is allowed to scroll out of the viewport like any other part of a column's
-extent.
+Reveal targets the complete column extent: a reveal of a fitting Tabs column
+brings its content and its bar into view together. This is the same reveal path
+and the same `ColumnSlot` used by the scroll range, not a bar-specific mode. A
+left-side bar's slot begins at the bar's left edge, so the reveal cannot use the
+content's left edge as the column's target. When the extent is wider than the
+viewport, the existing `Visible` edge-flush rule exposes a reachable edge rather
+than pretending the whole column fits; ordinary scrolling can still carry the bar
+out of view, but focus reveal does not deliberately ignore it.
 
 ### 5. Only undrawable chrome is suppressed
 
@@ -135,6 +140,10 @@ edit.
   Stack → Tabs widens the column by the bar width and pushes later columns right;
   switching back removes exactly the bar width. Both transitions leave the window
   content width untouched.
+- Focus reveal now uses the same complete column slot as layout and scrolling.
+  A fitting Tabs column shows both content and bar after the reveal; a left bar is
+  reached from its left edge. An oversized extent keeps the existing reachable
+  edge rule, and normal scrolling may still move the bar out of the viewport.
 - The dead height-suppression path is deleted: `place_tabs_bar` no longer takes a
   viewport rectangle or an item minimum list, `RenderWindow` no longer carries
   `vertical_min`, and `padded_vertical_min` is gone. A column is never kept out of

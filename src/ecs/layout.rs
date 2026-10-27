@@ -1542,6 +1542,8 @@ impl ColumnExtent {
 struct ColumnLayoutAnchor<'a> {
     index: usize,
     column: &'a Column,
+    /// The complete column slot's left edge in the strip's own coordinate space.
+    slot_left: i32,
     /// The content's left edge in the strip's own coordinate space, with the bar's
     /// side already applied.
     content_left: i32,
@@ -1560,6 +1562,7 @@ impl<'a> ColumnLayoutAnchor<'a> {
     fn placement(self) -> ColumnPlacement<'a> {
         ColumnPlacement {
             column: self.column,
+            slot_left: self.slot_left,
             content_left: self.content_left,
             content_width: self.content_width,
             extent: self.extent,
@@ -1571,14 +1574,19 @@ impl<'a> ColumnLayoutAnchor<'a> {
 
 /// One column's horizontal placement, as the strip lays columns out.
 ///
-/// The content fields are what a window frame may read; [`Self::extent`] is what
-/// column positions, the strip's total width and its scroll range measure. A
-/// caller that needs both — reveal picks the content, the range picks the extent —
-/// reads one value and cannot mix them up.
+/// [`Self::slot_left`] and [`Self::extent`] are the complete column rectangle:
+/// column positions, focus reveal and the strip's scroll range all measure that
+/// one slot. The content fields are what a window frame and the bar's own
+/// rectangle may read, and are deliberately separate so a left-side bar cannot
+/// make a caller mistake the content's left edge for the slot's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColumnPlacement<'a> {
     /// The column itself.
     pub column: &'a Column,
+    /// The complete column slot's left edge in the strip's own coordinate space.
+    /// With a left-side Column Tabs bar this is the bar's left edge; otherwise it
+    /// equals [`Self::content_left`].
+    pub slot_left: i32,
     /// The content's left edge in the strip's own coordinate space.
     pub content_left: i32,
     /// The window content width.
@@ -2884,6 +2892,7 @@ impl LayoutStrip {
             positions.push(ColumnLayoutAnchor {
                 index,
                 column,
+                slot_left: left,
                 content_left,
                 content_width,
                 extent,

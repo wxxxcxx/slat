@@ -1,6 +1,6 @@
 # 窗口准入与平铺规则
 
-决策日期：2026-09-06。更新日期：2026-10-27。本次重构的行为契约，不代表已部署或完成真实桌面验收。
+决策日期：2026-09-06。更新日期：2026-10-28。本次重构的行为契约，不代表已部署或完成真实桌面验收。
 
 ## 路线
 
@@ -174,13 +174,13 @@ Column Tabs 只暴露离散 `TabsPrevious`/`TabsNext` 命令，以及按身份�
 
 **Tab Bar 几何契约。** 只有真正进入 Column Tabs 的列显示 Tab Bar；Stack 列（无论一项还是多项）没有 Bar。Bar 是**附加**的侧边 chrome：它不从窗口拿走任何宽度或高度，列在窗口内容旁边额外占用 Bar 宽度（[ADR 0045](adr/0045-column-tabs-bar-is-additive-side-chrome.md)）。
 
-- `content_width` 只由列的宽度 intent 与窗口约束决定；`bar_width` 来自 `column_tabs.bar_width`，只在列呈现 Tabs 时占用，Stack 时为 0。两者之和 `column_extent = content_width + bar_width` 是列在 strip 上占用的宽度：列位置、strip 总宽度、横向滚动范围都按它计算；窗口 frame 只读 `content_width`。
+- `content_width` 只由列的宽度 intent 与窗口约束决定；`bar_width` 来自 `column_tabs.bar_width`，只在列呈现 Tabs 时占用，Stack 时为 0。两者之和 `column_extent = content_width + bar_width` 是列在 strip 上占用的宽度：列位置、strip 总宽度、横向滚动范围和 focus reveal 目标都按它计算；窗口 frame 只读 `content_width`。
 - `bar_position = "right"`（默认）时内容在左、Bar 紧贴内容右侧；`"left"` 时 Bar 在左、内容紧接其后。两种情况 Bar 都占满列的整个高度，图标在上到下排列。
 - Bar 与窗口内容**不可能重叠**：两个矩形由同一个纯函数（`place_tabs_bar`）产生，内容是原样返回的矩形，Bar 是它旁边的一块。任何 frame 都不得画在 Bar 下面，任何 Bar 也不得压到相邻列的内容。
 - Tabs 的 active/front 与所有 inert item 都用**完整的**列 viewport 高度计算 size 与居中：Bar 不再扣减高度。
 - 整屏平铺资格（`TooLarge`、sticky floating）仍按**完整 Display viewport** 判定，与 Bar 无关。
 - Stack ↔ Tabs 切换只增减 Bar 宽度：Stack → Tabs 时列变宽、后续列右移，窗口内容宽度不变；Tabs → Stack 时只去掉 Bar 宽度，窗口不缩窄。
-- `column_extent` 大于 viewport 是合法状态，由 strip 的横向滚动承载；reveal 的目标是窗口内容，Bar 可以随横向滚动离开视口，不额外保证 Bar 可见。
+- `column_extent` 大于 viewport 是合法状态，由 strip 的横向滚动承载。focus reveal 的目标是整列 extent（[ADR 0046](adr/0046-focus-reveal-targets-column-extent.md)）；能放进视口时同时显示 content 与 Bar，放不下时按既有 `Visible` 边界规则选择可达边缘，不会生成不可能的全显位置。Bar 仍可随普通横向滚动离开视口，不享有“始终可见”的额外优先级。
 - 只有真正无法绘制的情况才不画 Bar（`TabsBarSuppressed`：`NoBarWidth` / `NoContentWidth` / `Unrepresentable`）。窗口的 native 最小高度不再能抑制 Bar：Bar 不占高度，不存在高度冲突。这些情况不得升级成 `TooLarge`、不得浮动该 item、不得改写 authored intent，也不得生成 macOS 会拒绝的 frame。
 - Bar 位置/宽度热更新时，先重算列 extent 与窗口 frame，再呈现新 Bar；旧位置的 Bar 不得残留成可点击 overlay。新配置非法时保留旧配置（整份配置拒绝，不部分应用）。
 

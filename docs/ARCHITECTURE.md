@@ -157,18 +157,18 @@ Unlike `Position`, the retained offset is not animated, so the comparisons that
 decide whether to write it see the value a rule actually decided rather than a
 mid-animation frame.
 
-The scroll **range** is derived from the position mode. With content width `W`,
-viewport width `V`, last column width `w_last` and first column width `w_first`,
-the core is `(V - W, 0)` when `W >= V` and `(0, V - W)` otherwise; the flush ends
+The scroll **range** is derived from the position mode. With total column extent
+`W`, viewport width `V`, last column extent `w_last` and first column extent
+`w_first`, the core is `(V - W, 0)` when `W >= V` and `(0, V - W)` otherwise; the flush ends
 are `flush_low = w_last - W` (last column's left edge at the viewport's left) and
 `flush_high = V - w_first` (first column's right edge at the viewport's right);
 and the range is `(min(core_low, flush_low), max(core_high, flush_high))`.
 `packed` is the core only; `center` is each end moved halfway from its core end
 toward its flush end; all other modes use the full range. The min/max keeps the
 two ends from inverting — a single column wider than the viewport yields
-`(V - w, 0)`. So the content covers the viewport at every offset in the core, the
-flush ends place a single column's edge at the viewport edge, and `packed` is
-the strictest mode, the others relaxing its guarantee by buying the allowance.
+`(V - w, 0)`. So the column extents cover the viewport at every offset in the
+core, the flush ends place a single column's edge at the viewport edge, and
+`packed` is the strictest mode, the others relaxing its guarantee by buying the allowance.
 
 One state, one decision, one writer. `set_strip_offset` is the only function that
 writes `StripOffset`, and `set_strip_offset_clamped` is the only place the scroll
@@ -178,15 +178,21 @@ range is applied to a target. Above them sits one reveal entry,
 cross-Space follow, the `reveal` command, or an `EnsureVisibleMarker`), and **how**
 the resting place is chosen (`RevealMode`: `Position(mode)` for the configured
 mode, including its minimum-shortfall `visible` form, or `Anchor { screen_x }` for
-a command that named where the window's left edge belongs). No trigger, command
-or structural pass computes geometry, picks a viewport, or writes an offset
-itself; the reason records intent and is never read back.
+a command that named where the window content's left edge belongs). No trigger,
+command or structural pass computes geometry, picks a viewport, or writes an
+offset itself; the reason records intent and is never read back.
 
 A **mouse scroll** is the one movement that is not a reveal: it is an edit, so it
 adds its displacement and enters the same clamped write. `Snap` and `Center` are
 two anchors of the one reveal entry, not two writers — they differ in the
 `screen_x` they name, and both are clamped into the configured mode's range like
-any other reveal.
+any other reveal. A position-mode reveal targets the focused column's complete
+slot (`slot_left` plus `extent`), so a fitting Column Tabs column reveals its
+content and bar together. A left-side bar's slot begins at the bar, not at the
+content beneath it; a Stack column's slot is its content. When the slot is wider
+than the viewport, the existing `visible` edge-flush rule picks a reachable edge;
+normal scrolling may still carry the bar out of view.
+See [ADR 0046](adr/0046-focus-reveal-targets-column-extent.md).
 
 Four triggers. Any **observed focus change** — a click, a keyboard change, a
 newly focused window, a macOS notification, or Spool's own restoration — asks for
@@ -219,9 +225,12 @@ an observed-width fallback that stands in for a width nobody has declared.
 column, and a reveal that cannot find its focused column there writes nothing and
 leaves the strip where it is. The scroll **range** may still read the wider
 anchored projection: a bound is not a target, and the fallback width keeps an
-out-of-range guard close to the truth. Getting this wrong is visible as one intent
-animating twice — the fallback position first, the published one once the width
-lands.
+out-of-range guard close to the truth. Each placement supplies both `slot_left`
+and `extent`, the complete rectangle that reveal and scroll share; `content_left`
+and `content_width` remain available only to consumers that need the window
+content itself, such as the bar's own rectangle. Getting this wrong is visible as
+one intent animating twice — the fallback position first, the published one once
+the width lands.
 
 A target is also **stable under re-derivation**: running the same request twice
 must not move the strip. The anchor modes are absolute, so they are stable by
@@ -435,12 +444,14 @@ A Column Tabs bar is **additive side chrome** ([ADR
 configured chrome (`bar_width`, side, default column mode) as layout state, and
 `LayoutStrip::column_extent` answers `content_width + bar_width` for a column that
 presents Tabs and `content_width` for one that presents Stack. Column positions,
-the strip's total width and its horizontal scroll bounds read that extent; window
-frames read only the content width, so showing the bar never narrows or shortens a
-window. The bar's rectangle is the column's, never a window's: it comes from the
-same column placement that positions the windows (content edge plus the whole
-viewport height), so a window narrowed by a native maximum or shortened by one
-cannot pull the bar into the middle of its column or shorten it. The frame Render
+the strip's total width, its horizontal scroll bounds and focus reveal read that
+extent. Window frames read only the content width, so showing the bar never
+narrows or shortens a window. `ColumnPlacement::slot_left` is the extent's left
+edge; `content_left` remains the content's own edge. The bar's rectangle is the
+column's, never a window's: it comes from the same column placement that positions
+the windows (content edge plus the whole viewport height), so a window narrowed by
+a native maximum or shortened by one cannot pull the bar into the middle of its
+column or shorten it. The frame Render
 published for the window in front is readiness evidence only — a column with no
 published content has no bar. The bar's own rectangle goes through the same pure
 `place_tabs_bar`, which makes overlap impossible by construction: a `right` bar

@@ -65,10 +65,12 @@ the caller's purpose for tracing; it is never read back and it creates no state.
 
 - `Position(mode)` — the configured position mode decides, including the
   minimum-shortfall `visible` form a click and an `EnsureVisibleMarker` use.
-- `Anchor { screen_x }` — a command named the screen x the window's left edge
-  should take. `Snap` clamps the window into the viewport and anchors there;
-  `Center` anchors the centered window. They are two anchors of one writer, not
-  two writers, and neither may be rewritten into the shortfall form.
+- `Anchor { screen_x }` — a command named the screen x the window's content left
+  edge should take. `Snap` clamps the window into the viewport and anchors there;
+  `Center` anchors the centered window. The anchor subtracts the placement's
+  `content_left` (which already includes a left-side bar offset), while the
+  write is bounded by the complete column extent. They are two anchors of one
+  writer, not two writers, and neither may be rewritten into the shortfall form.
 
 ### 2. One target, from the published projection and one viewport
 

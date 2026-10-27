@@ -32,10 +32,12 @@ Design record: [ADR 0045](../adr/0045-column-tabs-bar-is-additive-side-chrome.md
   overlay and inspection.
 - `column_extent = content_width + bar_width` for a Tabs column and
   `content_width` for a Stack column. `column_layout_anchors` advances
-  `left += extent`, and a `left` bar shifts the content by `bar_width`.
-- Window frames and reveal targets use the content rectangle only; the strip's
-  range and total width use the extent. `ColumnSlot` in `src/position.rs` now
-  carries `layout_x`, `width` (content) and `extent`.
+  `left += extent`, writes `slot_left`, and a `left` bar shifts only
+  `content_left` by `bar_width`.
+- Window frames use the content rectangle. Focus reveal, column positions, the
+  strip's range and total width use the complete extent. `ColumnPlacement` keeps
+  `slot_left` separate from `content_left`, and `ColumnSlot` now carries only the
+  complete slot (`layout_x`, `width`) so reveal and scroll cannot split.
 - `place_tabs_bar(content, bar_width, side)` changed from a vertical function
   taking a viewport and item minimums to a horizontal one returning the content
   rectangle unchanged plus the bar beside it. `TabsBarSuppressed` lost the
@@ -175,14 +177,15 @@ New and updated coverage:
   Stack→Tabs→Stack leaves the window frame untouched, auto overflow alone
   reserves the bar, `left` shifts the content without narrowing it, a wider bar
   only widens the reserved space, a narrow column with a 72pt bar is legal and
-  scrolls, reveal targets the content width while the range measures the extent,
-  extents accumulate across columns, and a one-item Tabs column reserves the bar.
+  scrolls, right/left bar focus reveals show content and bar together, Stack keeps
+  content-only geometry, an oversized extent keeps both edges reachable, extents
+  accumulate across columns, and a one-item Tabs column reserves the bar.
 - Updated render/layout/presentation specs to the new geometry (a Tabs item fills
   the whole viewport; the bar sits beside the content), including the
   config-reload reprojection test, which now asserts the column extent and the
   unchanged window frame in the same frame the reload appears in.
 
-Results (all run in this worktree):
+Results from the implementation review (before the follow-up reveal fix):
 
 | Command | Result |
 | --- | --- |
@@ -196,6 +199,17 @@ The counts are from the review-fix commit; the pre-fix commit reported 2089 for
 `spool`, and the six tests added by the review fix account for the difference
 (three bar-geometry tests, one Tabs-permit test, `cycle` agreement, and the
 single-mode-owner guard).
+
+Follow-up `0046`: focus reveal now targets the complete column extent. This adds
+three mock-platform reveal tests (right bar, left bar, Stack), one pure
+position-mode test, and one placement test separating `slot_left` from a left
+bar's `content_left`. The original result table is retained as the historical
+implementation-run record rather than rewritten into a newer count.
+
+Follow-up validation on 2026-10-28: `cargo test -p spool` passed 2100 with 2
+ignored; `cargo test --workspace` passed 2100 / 24 / 9 / 103 / 7 with 0 failures;
+`cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check`, and
+`git diff --check` were clean. Real macOS behavior was not exercised.
 
 ## Residual risks and open items
 
@@ -215,6 +229,10 @@ single-mode-owner guard).
   bar's readiness evidence; until Render publishes one, the column has no bar. The
   bar's rectangle itself no longer depends on that frame's width, height, or
   horizontal position.
+- **Reveal and bar visibility are different guarantees.** Focus reveal now brings a
+  fitting complete slot into view. If the slot exceeds the viewport, the existing
+  edge-flush rule still cannot show all of it, and ordinary horizontal scrolling
+  may move the bar out of view. There is no permanent bar-visibility priority.
 - **Scroll direction on hardware.** The bar treats a positive `AppKit`
   `scrollingDeltaY` as "band moves down" (offset decreases), matching a flipped
   view; the feel is untested on hardware.

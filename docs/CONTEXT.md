@@ -278,8 +278,14 @@ _Avoid_: tab strip, deck bar
 The horizontal space one column occupies in its strip: `content_width +
 bar_width` for a column that presents Column Tabs, and `content_width` alone for a
 Stack column. Column positions, the strip's total width and its horizontal scroll
-bounds measure the extent; window frames and reveal targets read the content width
-only ([ADR 0045](adr/0045-column-tabs-bar-is-additive-side-chrome.md)).
+bounds measure the extent, and every focus reveal targets that same extent.
+Window frames read the content rectangle only, but reveal must bring a fitting
+column's content and bar into view together
+([ADR 0045](adr/0045-column-tabs-bar-is-additive-side-chrome.md)). A column extent
+wider than the viewport is still legal: normal scrolling can move the bar out,
+and a reveal exposes the reachable edge selected by the existing position-mode
+rules rather than inventing a fully-visible position
+([ADR 0046](adr/0046-focus-reveal-targets-column-extent.md)).
 _Avoid_: slot width (that is the column's pre-bar width intent), column width
 
 **Tabs Command Context**:
@@ -392,11 +398,11 @@ The one description of a reveal: which window, why it is being revealed (`Reveal
 _Avoid_: scroll-into-view (the retired name of the one writer it replaced), reveal state, pending reveal
 
 **Reveal Mode**:
-How a reveal chooses the strip's resting x. `Position(mode)` uses the configured position mode, including its minimum-shortfall `visible` semantics, which leaves a fully visible column exactly where it is; `Anchor { screen_x }` is a command that named the screen x the window's left edge should take, with the target computed from the published column position and still clamped into the mode's range. The modes are different questions, not different writers: `Snap` and `Center` are two anchors, and neither may be rewritten into the shortfall form.
+How a reveal chooses the strip's resting x. `Position(mode)` uses the configured position mode over the column's complete extent, including its minimum-shortfall `visible` semantics, which leaves a fully visible column exactly where it is; `Anchor { screen_x }` is a command that named the screen x the window content's left edge should take, with the target computed from the published content-left placement and still clamped into the mode's range. The modes are different questions, not different writers: `Snap` and `Center` are two anchors, and neither may be rewritten into the shortfall form.
 _Avoid_: position mode (that is the configured preference the `Position` variant carries), anchor mode (say anchored reveal)
 
 **Reveal Target**:
-The offset a reveal asks the strip to animate to, derived from one settled layout and one confirmed focus. It is only ever written on the Reveal Space, through the one clamped write, and it is stable under re-derivation: asking the same request again produces the same offset, so a second pass cannot move the strip a second time. The frame a Space becomes active writes none, and the pass that runs after the focus is confirmed writes the final one, once. See [ADR 0035](adr/0035-one-reveal-one-target.md), [ADR 0036](adr/0036-active-visible-space-gates-reveal.md) and [ADR 0037](adr/0037-one-reveal-request-one-target-one-writer.md).
+The offset a reveal asks the strip to animate to, derived from one settled layout and one confirmed focus. Its rectangle is the focused column's complete extent (`slot_left` through `slot_left + extent`), not merely its window content. It is only ever written on the Reveal Space, through the one clamped write, and it is stable under re-derivation: asking the same request again produces the same offset, so a second pass cannot move the strip a second time. The frame a Space becomes active writes none, and the pass that runs after the focus is confirmed writes the final one, once. See [ADR 0035](adr/0035-one-reveal-one-target.md), [ADR 0036](adr/0036-active-visible-space-gates-reveal.md), [ADR 0037](adr/0037-one-reveal-request-one-target-one-writer.md) and [ADR 0046](adr/0046-focus-reveal-targets-column-extent.md).
 _Avoid_: animation goal, provisional offset, scroll-into-view target
 
 **Strip Activation**:

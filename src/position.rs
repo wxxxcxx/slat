@@ -20,32 +20,30 @@ use bevy::math::IRect;
 /// naturally.
 pub use spool_shared_types::commands::PositionMode;
 
-/// The geometry of one column that a placement computation needs.
+/// The complete horizontal geometry of one column that a placement computation
+/// needs.
+///
+/// This is the column's occupied slot, not its window-content rectangle. A
+/// Column Tabs column's slot includes the bar it reserves; a Stack column's slot
+/// is exactly its content. Placement, focus reveal and the scroll range therefore
+/// all measure the same rectangle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ColumnSlot {
-    /// The window content's left edge in the strip's own coordinate space.
+    /// The column slot's left edge in the strip's own coordinate space. With a
+    /// left-side Column Tabs bar this is the bar's left edge; otherwise it is the
+    /// content's left edge.
     pub layout_x: i32,
-    /// The window content's width, in points, padding included — the width its
-    /// frames are projected into. A window's own frame is narrower by its
-    /// horizontal padding, so measuring it here would make the range too short.
+    /// The complete column extent in points: content width plus the Column Tabs
+    /// bar width when the column reserves one, and content width alone for a
+    /// Stack column. Both reveal placement and the scroll range use this value.
     pub width: i32,
-    /// The space the column occupies in the strip: the content width plus the
-    /// Column Tabs bar width it reserves, when it reserves one. Placement aims at
-    /// the content ([`Self::layout_x`] and [`Self::width`]); the strip's total
-    /// width and its scroll range measure this extent, so a bar widens the range
-    /// without ever becoming a reveal target.
-    pub extent: i32,
 }
 
 impl ColumnSlot {
-    /// A column with no horizontal chrome: content only.
+    /// One complete column slot at `layout_x` with `width` points of extent.
     #[must_use]
-    pub const fn new(layout_x: i32, width: i32, extent: i32) -> Self {
-        Self {
-            layout_x,
-            width,
-            extent,
-        }
+    pub const fn new(layout_x: i32, width: i32) -> Self {
+        Self { layout_x, width }
     }
 }
 
@@ -53,10 +51,10 @@ impl ColumnSlot {
 ///
 /// The values are offsets for the strip's own origin, in the same global
 /// coordinate space [`placement_offset`] returns, so `offset + layout_x` is the
-/// screen x of a column. Let `W` be the total column width, `V` the viewport
-/// width, and `min_x` its left edge.
+/// screen x of a column slot. Let `W` be the total column extent, `V` the
+/// viewport width, and `min_x` its left edge.
 ///
-/// The **core** range keeps the content covering the viewport:
+/// The **core** range keeps the column extents covering the viewport:
 ///
 /// * `W >= V`: `[min_x + V - W, min_x]` — the last column's right edge is flush
 ///   against `max_x`, or the first column's left edge against `min_x`.
@@ -85,7 +83,7 @@ pub fn scroll_range(mode: PositionMode, columns: &[ColumnSlot], viewport: IRect)
     let min_x = i64::from(viewport.min.x);
     let max_x = i64::from(viewport.max.x);
     let viewport_width = i64::from(viewport.width());
-    let strip_width: i64 = columns.iter().map(|column| i64::from(column.extent)).sum();
+    let strip_width: i64 = columns.iter().map(|column| i64::from(column.width)).sum();
 
     let (core_low, core_high) = if strip_width >= viewport_width {
         (min_x + viewport_width - strip_width, min_x)
@@ -96,11 +94,11 @@ pub fn scroll_range(mode: PositionMode, columns: &[ColumnSlot], viewport: IRect)
     // The edge column flush against the far viewport edge. With no columns the
     // allowance is empty and each end stays on its core value.
     let flush_low = columns.last().map_or(core_low, |column| {
-        min_x + i64::from(column.extent) - strip_width
+        min_x + i64::from(column.width) - strip_width
     });
     let flush_high = columns
         .first()
-        .map_or(core_high, |column| max_x - i64::from(column.extent));
+        .map_or(core_high, |column| max_x - i64::from(column.width));
 
     let (low, high) = match mode {
         PositionMode::Packed => (core_low, core_high),
@@ -127,7 +125,10 @@ fn saturating_offset(offset: i64) -> i32 {
     i32::try_from(offset).unwrap_or(if offset < 0 { i32::MIN } else { i32::MAX })
 }
 
-/// Computes the offset that places `focused` where `mode` wants it.
+/// Computes the offset that places the focused column slot where `mode` wants
+/// it. The slot is the complete column extent, so a fitting Column Tabs column
+/// brings both its content and its bar into view; a Stack column's slot is its
+/// content.
 ///
 /// Returns `None` when the computation is not defined: `focused` is out of
 /// bounds, the focused column has no representable screen extent, or the
@@ -140,8 +141,8 @@ pub fn placement_offset(
     current_offset: i32,
 ) -> Option<i32> {
     let column = *columns.get(focused)?;
-    // A column whose right edge does not fit an `i32` has no placeable screen
-    // extent, so every branch below is undefined for it.
+    // A column whose right slot edge does not fit an `i32` has no placeable
+    // screen extent, so every branch below is undefined for it.
     i32::try_from(i64::from(column.layout_x) + i64::from(column.width)).ok()?;
     let layout_x = i64::from(column.layout_x);
     let width = i64::from(column.width);
@@ -161,8 +162,8 @@ pub fn placement_offset(
     i32::try_from(offset).ok()
 }
 
-/// The minimal move that exposes `focused`; the offset is returned unchanged
-/// when the window is already fully on screen.
+/// The minimal move that exposes the focused column slot; the offset is returned
+/// unchanged when the complete slot is already on screen.
 fn visible_offset(
     layout_x: i64,
     width: i64,
@@ -186,8 +187,8 @@ fn visible_offset(
 ///
 /// 1. a side without a neighbour is pushed flush to that display edge — which
 ///    is also what gathers the empty space on the opposite side;
-/// 2. otherwise the focused window has neighbours on both sides and is centered,
-///    splitting the empty space rather than moving the window off-center.
+/// 2. otherwise the focused column slot has neighbours on both sides and is
+///    centered, splitting the empty space rather than moving the slot off-center.
 fn pack_offset(
     columns: &[ColumnSlot],
     focused: usize,
@@ -199,8 +200,8 @@ fn pack_offset(
     let layout_x = i64::from(column.layout_x);
     let width = i64::from(column.width);
 
-    // Rule 1: no neighbour on one side — push flush against that edge. Content
-    // narrower than the display keeps its empty space on the opposite side.
+    // Rule 1: no neighbour on one side — push flush against that edge. A column
+    // extent narrower than the display keeps its empty space on the opposite side.
     if focused == 0 {
         return min_x - layout_x;
     }
@@ -208,7 +209,7 @@ fn pack_offset(
         return max_x - (layout_x + width);
     }
 
-    // Rule 2: neighbours on both sides — center the focused window.
+    // Rule 2: neighbours on both sides — center the focused column slot.
     min_x + (viewport_width - width) / 2 - layout_x
 }
 
@@ -217,7 +218,7 @@ mod tests {
     use super::*;
 
     fn slot(layout_x: i32, width: i32) -> ColumnSlot {
-        ColumnSlot::new(layout_x, width, width)
+        ColumnSlot::new(layout_x, width)
     }
 
     fn viewport(width: i32) -> IRect {
@@ -257,14 +258,14 @@ mod tests {
     // --- Center -----------------------------------------------------------
 
     #[test]
-    fn center_places_focused_column_in_the_middle() {
+    fn center_places_the_focused_column_slot_in_the_middle() {
         let columns = [slot(0, 512), slot(512, 512)];
         let offset = placement_offset(PositionMode::Center, &columns, 0, viewport(1024), 0);
         assert_eq!(offset, Some(256));
     }
 
     #[test]
-    fn center_offsets_by_the_focused_column_layout_x() {
+    fn center_offsets_by_the_focused_column_slot_left() {
         let columns = [slot(0, 512), slot(512, 512)];
         let offset = placement_offset(PositionMode::Center, &columns, 1, viewport(1024), 0);
         assert_eq!(offset, Some(-256));
@@ -304,7 +305,7 @@ mod tests {
     // --- Left -------------------------------------------------------------
 
     #[test]
-    fn left_pins_the_focused_column_to_the_viewport_left() {
+    fn left_pins_the_focused_column_slot_to_the_viewport_left() {
         let columns = [slot(512, 512)];
         let offset = placement_offset(PositionMode::Left, &columns, 0, viewport(1024), 0);
         assert_eq!(offset, Some(-512));
@@ -350,14 +351,14 @@ mod tests {
     // --- Right ------------------------------------------------------------
 
     #[test]
-    fn right_pins_the_focused_column_to_the_viewport_right() {
+    fn right_pins_the_focused_column_slot_to_the_viewport_right() {
         let columns = [slot(0, 512)];
         let offset = placement_offset(PositionMode::Right, &columns, 0, viewport(1024), 0);
         assert_eq!(offset, Some(512));
     }
 
     #[test]
-    fn right_offsets_by_the_focused_column_layout_x() {
+    fn right_offsets_by_the_focused_column_slot_left() {
         let columns = [slot(0, 512), slot(512, 512)];
         let offset = placement_offset(PositionMode::Right, &columns, 1, viewport(1024), 0);
         assert_eq!(offset, Some(0));
@@ -397,7 +398,7 @@ mod tests {
     // --- Visible ----------------------------------------------------------
 
     #[test]
-    fn visible_keeps_the_current_offset_when_focused_is_fully_on_screen() {
+    fn visible_keeps_the_current_offset_when_the_focused_slot_is_fully_on_screen() {
         let columns = [slot(0, 512), slot(512, 512)];
         let offset = placement_offset(PositionMode::Visible, &columns, 1, viewport(1024), 0);
         assert_eq!(offset, Some(0));
@@ -406,7 +407,7 @@ mod tests {
     #[test]
     fn visible_returns_every_legal_offset_unchanged() {
         let columns = [slot(0, 512), slot(512, 512)];
-        // Each of these leaves the focused column (screen 512..1024) inside the
+        // Each of these leaves the focused slot (screen 512..1024) inside the
         // viewport, so the passed offset must come back verbatim.
         for current in [0, -512, -300, -1] {
             assert_eq!(
@@ -454,7 +455,7 @@ mod tests {
     // --- Packed -----------------------------------------------------------
 
     #[test]
-    fn packed_centers_a_focused_window_with_neighbours_on_both_sides() {
+    fn packed_centers_a_focused_slot_with_neighbours_on_both_sides() {
         // Three 512-wide columns = 1536 > 1024, so rule 2 does not fire and the
         // focused middle column centers.
         let columns = [slot(0, 512), slot(512, 512), slot(1024, 512)];
@@ -495,9 +496,9 @@ mod tests {
     }
 
     #[test]
-    fn packed_centers_a_focused_window_when_content_is_narrower() {
+    fn packed_centers_a_focused_slot_when_the_strip_is_narrower() {
         // Three 300-wide columns = 900 < 1024, focusing the middle one. The
-        // focused window is centered, so the 124 points of empty space split
+        // focused slot is centered, so the 124 points of empty space split
         // 62 to each side rather than gathering on the right.
         let columns = [slot(0, 300), slot(300, 300), slot(600, 300)];
         let offset = placement_offset(PositionMode::Packed, &columns, 1, viewport(1024), 0);
@@ -527,6 +528,47 @@ mod tests {
         let columns = [slot(0, 300)];
         let offset = placement_offset(PositionMode::Packed, &columns, 0, viewport(1024), 0);
         assert_eq!(offset, Some(0));
+    }
+
+    /// Every position mode reads the complete slot width. These slots represent
+    /// content plus a reserved Column Tabs bar; there is no separate content
+    /// rectangle for placement to fall back to.
+    #[test]
+    fn every_mode_targets_the_complete_column_slot() {
+        let columns = [ColumnSlot::new(0, 300), ColumnSlot::new(300, 500)];
+        let focused = 1;
+
+        assert_eq!(
+            placement_offset(PositionMode::Center, &columns, focused, viewport(1000), 0),
+            Some(-50),
+            "center uses the 500-point slot, not its narrower content"
+        );
+        assert_eq!(
+            placement_offset(PositionMode::Left, &columns, focused, viewport(1000), 0),
+            Some(-300),
+            "left starts the complete slot at the viewport edge"
+        );
+        assert_eq!(
+            placement_offset(PositionMode::Right, &columns, focused, viewport(1000), 0),
+            Some(200),
+            "right ends the complete slot at the viewport edge"
+        );
+        assert_eq!(
+            placement_offset(
+                PositionMode::Visible,
+                &columns,
+                focused,
+                viewport(1000),
+                500
+            ),
+            Some(200),
+            "visible closes the slot shortfall instead of the content shortfall"
+        );
+        assert_eq!(
+            placement_offset(PositionMode::Packed, &columns, focused, viewport(1000), 0),
+            Some(200),
+            "packed treats the complete slot as the edge column"
+        );
     }
 
     #[test]
@@ -567,7 +609,7 @@ mod tests {
     }
 
     #[test]
-    fn visible_content_wider_than_the_viewport_reaches_both_flush_ends() {
+    fn visible_extent_wider_than_the_viewport_reaches_both_flush_ends() {
         // Three 400-wide columns, W = 1200 on a 1000 viewport. Core (-200, 0);
         // flush (-800, 600). At -800 the last column renders [0, 400]; at 600
         // the first renders [600, 1000].
@@ -581,10 +623,11 @@ mod tests {
     }
 
     #[test]
-    fn packed_keeps_the_core_range_so_the_content_covers_the_viewport() {
+    fn packed_keeps_the_core_range_so_the_extents_cover_the_viewport() {
         let (low, high) = at(PositionMode::Packed, &[400, 400, 400], 1000);
         assert_eq!((low, high), (-200, 0));
-        // Both extremes still cover the viewport, so no blank can appear.
+        // Both extremes still cover the viewport with column extents, so no blank
+        // can appear.
         assert_eq!(low + 1200, 1000, "last right edge flush at max_x");
         assert_eq!(high, 0, "first left edge flush at min_x");
     }
@@ -601,7 +644,7 @@ mod tests {
     }
 
     #[test]
-    fn a_narrower_content_slides_inside_the_viewport() {
+    fn a_narrower_strip_slides_inside_the_viewport() {
         // W = 600 < V = 1000. Core (0, 400); flush (-300, 700).
         for mode in [
             PositionMode::Visible,
@@ -648,7 +691,7 @@ mod tests {
     }
 
     #[test]
-    fn content_exactly_as_wide_as_the_viewport_has_a_touching_core() {
+    fn total_extent_exactly_as_wide_as_the_viewport_has_a_touching_core() {
         // W == V == 1000. Core (0, 0); flush (-500, 500).
         assert_eq!(at(PositionMode::Packed, &[500, 500], 1000), (0, 0));
         assert_eq!(at(PositionMode::Visible, &[500, 500], 1000), (-500, 500));
