@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::commands::{Action, Direction, Operation};
+use crate::ecs::layout::WindowItem;
 use crate::ecs::{
     ColumnScrolling, Floating, FocusedMarker, FullWidthMarker, RepositionMarker, ResizeMarker,
     SpawnCommandsExt as _,
@@ -1227,7 +1228,7 @@ fn tabs_fixture() -> (
                 .column_height_items(0)
                 .unwrap()
                 .iter()
-                .map(|item| item.id)
+                .map(WindowItem::id)
                 .collect::<Vec<_>>(),
         )
     };
@@ -2103,7 +2104,7 @@ fn dispatched_tabs_tab_target_focuses_only_its_native_representative() {
             .get::<crate::ecs::layout::LayoutStrip>(strip_entity)
             .unwrap();
         let item = strip.column_height_items(0).unwrap()[1].clone();
-        (item.id, item.members[0])
+        (item.id(), item.members()[0])
     };
     let representative_id = harness
         .world()
@@ -2356,9 +2357,9 @@ fn minimized_and_hidden_tabs_members_are_identified_by_window_id_and_excluded() 
             .column_height_items(0)
             .unwrap()
             .iter()
-            .find(|item| item.members.contains(&target))
+            .find(|item| item.members().contains(&target))
             .unwrap()
-            .id;
+            .id();
         assert!(
             harness
                 .world()

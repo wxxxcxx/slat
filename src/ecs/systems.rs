@@ -25,7 +25,7 @@ use super::{
 
 use crate::config::Config;
 use crate::ecs::focus::{FocusCoordinator, FocusSignal};
-use crate::ecs::layout::LayoutStrip;
+use crate::ecs::layout::{LayoutStrip, WindowItem};
 use crate::ecs::native_space::NativeMoveOwner;
 use crate::ecs::params::{FrameActivity, Windows};
 use crate::ecs::reconcile::{WindowStateSync, WindowUnavailable};
@@ -1541,7 +1541,7 @@ fn commit_window_frames(ctx: WindowFrameCommitCtx, defaults_phase: bool) {
             if let Some(state) = strip.column_state(index) {
                 let item_revision = strip
                     .height_state(entity)
-                    .map_or(0, |item| item.intent_revision);
+                    .map_or(0, WindowItem::height_intent_revision);
                 let resolved_width = strip
                     .effective_column_width(index)
                     .ok()

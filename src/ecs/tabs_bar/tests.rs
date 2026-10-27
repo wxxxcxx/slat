@@ -4,7 +4,7 @@ use bevy::ecs::world::World;
 
 use super::layout::BarRect;
 use super::*;
-use crate::ecs::layout::{Column, LayoutStrip, StackItemState, WindowItem};
+use crate::ecs::layout::{Column, LayoutStrip, WindowItem};
 use crate::events::{Event, EventSender};
 
 /// A surface that records what it was given and replays prepared input.
@@ -202,20 +202,15 @@ fn a_bar_icon_keeps_stack_order_and_one_icon_per_native_tab_group() {
     let third = world.spawn_empty().id();
     let fourth = world.spawn_empty().id();
     let items = vec![
-        StackItemState::new(vec![first, second]),
-        StackItemState::new(vec![third]),
-        StackItemState::new(vec![fourth]),
-    ];
-    let stack_items = vec![
         WindowItem::group(&[first, second]).unwrap(),
         WindowItem::single(third),
         WindowItem::single(fourth),
     ];
-    let sources = icon_sources(&items, &stack_items, None, Some(items[1].id));
+    let sources = icon_sources(&items, None, Some(items[1].id()));
     assert_eq!(sources.len(), 3, "one icon per stack item, not per tab");
     assert_eq!(
         sources.iter().map(|source| source.item).collect::<Vec<_>>(),
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        items.iter().map(WindowItem::id).collect::<Vec<_>>(),
         "icons stay in the column's stack order"
     );
     assert_eq!(
@@ -232,9 +227,8 @@ fn a_native_tab_group_shows_the_focused_member_as_its_one_icon() {
     let mut world = World::new();
     let first = world.spawn_empty().id();
     let second = world.spawn_empty().id();
-    let items = vec![StackItemState::new(vec![first, second])];
-    let stack_items = vec![WindowItem::group(&[first, second]).unwrap()];
-    let sources = icon_sources(&items, &stack_items, Some(second), None);
+    let items = vec![WindowItem::group(&[first, second]).unwrap()];
+    let sources = icon_sources(&items, Some(second), None);
     assert_eq!(sources.len(), 1);
     assert_eq!(sources[0].window, second);
 }
@@ -245,16 +239,12 @@ fn every_logical_item_contributes_exactly_one_icon() {
     let first = world.spawn_empty().id();
     let second = world.spawn_empty().id();
     let third = world.spawn_empty().id();
-    let items = vec![
-        StackItemState::new(vec![first, second]),
-        StackItemState::new(vec![third]),
-    ];
     let logical = vec![
         WindowItem::group(&[first, second]).unwrap(),
         WindowItem::single(third),
     ];
 
-    let sources = icon_sources(&items, &logical, None, None);
+    let sources = icon_sources(&logical, None, None);
     assert_eq!(
         sources.len(),
         2,
@@ -288,23 +278,23 @@ fn the_active_item_follows_remembered_selection_then_focus_then_first() {
     // Nothing remembered and nothing focused: the first item is active.
     assert_eq!(
         active_item(strip_entity, id, &selection, None, &strip, 0),
-        Some(items[0].id)
+        Some(items[0].id())
     );
     // A confirmed focus inside the column wins over the first item.
     assert_eq!(
         active_item(strip_entity, id, &selection, Some(third), &strip, 0),
-        Some(items[2].id)
+        Some(items[2].id())
     );
     // A remembered selection wins over both.
-    selection.set(strip_entity, id, items[1].id);
+    selection.set(strip_entity, id, items[1].id());
     assert_eq!(
         active_item(strip_entity, id, &selection, Some(third), &strip, 0),
-        Some(items[1].id)
+        Some(items[1].id())
     );
     // A remembered selection naming an item that left the column is ignored.
     selection.set(strip_entity, id, StackItemId(999));
     assert_eq!(
         active_item(strip_entity, id, &selection, Some(third), &strip, 0),
-        Some(items[2].id)
+        Some(items[2].id())
     );
 }

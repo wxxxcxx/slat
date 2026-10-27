@@ -66,7 +66,7 @@ impl GeometryContext {
         let heights = strip
             .effective_stack_heights_for(index, strip.height_viewport(), eligible)
             .ok()?;
-        let effective_height = heights.iter().find(|(id, _)| *id == item.id)?.1.slot;
+        let effective_height = heights.iter().find(|(id, _)| *id == item.id())?.1.slot;
         Some(Self {
             column: state.id,
             intent_revision: state.intent_revision,
@@ -403,7 +403,7 @@ fn height_adoption_blocked(
         .map_or(true, |heights| {
             heights
                 .iter()
-                .find(|(id, _)| *id == item.id)
+                .find(|(id, _)| *id == item.id())
                 .is_none_or(|(_, height)| height.constrained)
         })
 }
@@ -423,7 +423,7 @@ fn adopt_external_height(
     let index = strip.index_of(entity)?;
     if strip
         .column_height_items(index)
-        .map_or(0, <[super::layout::StackItemState]>::len)
+        .map_or(0, <[super::layout::WindowItem]>::len)
         < 2
     {
         return Ok(());
@@ -444,7 +444,7 @@ fn adopt_external_height(
             .is_some_and(|(item, projection)| {
                 projection
                     .iter()
-                    .position(|(id, _)| *id == item.id)
+                    .position(|(id, _)| *id == item.id())
                     .is_some_and(|ordinal| ordinal > 0)
             });
     let target_points = f64::from(latest.height());
@@ -959,7 +959,7 @@ mod context_tests {
             .find(|strip| strip.contains(entity))
             .unwrap();
         assert_eq!(
-            strip.height_state(entity).unwrap().weight.to_bits(),
+            strip.height_state(entity).unwrap().weight().to_bits(),
             2.0_f64.to_bits()
         );
     }

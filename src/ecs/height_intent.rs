@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::errors::{Error, Result};
 
+use super::WindowItem;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct StackItemId(pub u64);
 
@@ -31,41 +33,9 @@ pub struct HeightConstraint {
     pub max: i32,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct StackItemState {
-    pub id: StackItemId,
-    /// Positive finite relative weight; 1 is the equal-share default.
-    pub weight: f64,
-    pub intent_revision: u64,
-    pub members: Vec<Entity>,
-    /// Native outer-frame height limits, already converted to padded slot
-    /// points. This is an observation used by projection, never authored intent.
-    pub native_height_constraint: Option<HeightConstraint>,
-}
-
-impl StackItemState {
-    #[cfg(test)]
-    pub(crate) fn new(members: Vec<Entity>) -> Self {
-        Self::with_id(StackItemId::allocate(), members)
-    }
-
-    pub(crate) fn with_id(id: StackItemId, members: Vec<Entity>) -> Self {
-        Self {
-            id,
-            weight: 1.0,
-            intent_revision: 0,
-            members,
-            native_height_constraint: None,
-        }
-    }
-
-    pub(crate) fn split(&self) -> Self {
-        Self {
-            id: StackItemId::allocate(),
-            ..self.clone()
-        }
-    }
-}
+// Per-item height state is not a second record: `StackItemId`, authored
+// weight, height intent revision, and the native height observation all live on
+// the `WindowItem` they describe (see `ecs::layout::WindowItem` and ADR 0028).
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeightProjectionBlocked {
@@ -464,83 +434,55 @@ fn round_to_bounded_total(
 }
 
 impl super::LayoutStrip {
-    /// Re-associate height metadata after a structural mutation.
-    ///
-    /// A logical item's identity is its own stable id, so a surviving item keeps
-    /// its height state even when its representative or membership changes. The
-    /// membership fallback only covers an item that was rebuilt from the same
-    /// backing windows (a native regroup), so its weight survives.
-    pub(super) fn sync_height_items(&mut self) {
-        let previous = self
-            .column_states
-            .iter()
-            .flat_map(|state| state.height_items.iter())
-            .cloned()
-            .collect::<Vec<_>>();
-        let mut used = std::collections::HashSet::new();
-        let items = self
-            .columns
-            .iter()
-            .map(|column| {
-                column
-                    .items()
-                    .iter()
-                    .map(|item| {
-                        let mut state = if let Some(previous) =
-                            previous.iter().find(|previous| previous.id == item.id())
-                        {
-                            previous.clone()
-                        } else if let Some(previous) = previous.iter().find(|previous| {
-                            item.members()
-                                .iter()
-                                .any(|member| previous.members.contains(member))
-                        }) {
-                            let mut state = previous.clone();
-                            state.id = item.id();
-                            state
-                        } else {
-                            StackItemState::with_id(item.id(), item.members().to_vec())
-                        };
-                        if !used.insert(state.id) {
-                            state = state.split();
-                            used.insert(state.id);
-                        }
-                        state.members = item.members().to_vec();
-                        state
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>();
-        for (items, state) in items.into_iter().zip(&mut self.column_states) {
-            state.height_items = items;
-        }
+    /// One column's intent state, for the height edits that resolved `index`
+    /// from `index_of` or a bounded loop first.
+    fn column_state_at(&self, index: usize) -> &super::ColumnState {
+        self.columns
+            .get(index)
+            .map(super::Column::state)
+            .expect("height state exists for a column the caller resolved")
     }
 
-    pub fn height_state(&self, entity: Entity) -> Option<&StackItemState> {
-        self.column_states
+    fn column_state_at_mut(&mut self, index: usize) -> &mut super::ColumnState {
+        self.columns
+            .get_mut(index)
+            .map(super::Column::state_mut)
+            .expect("height state exists for a column the caller resolved")
+    }
+
+    /// The logical item backing `entity`, with its authored height state. This
+    /// is the item itself, not a parallel record, so membership, weight, and
+    /// revision cannot disagree.
+    pub fn height_state(&self, entity: Entity) -> Option<&WindowItem> {
+        self.columns
             .get(self.index_of(entity).ok()?)?
-            .height_items
-            .iter()
-            .find(|item| item.members.contains(&entity))
+            .item_containing(entity)
     }
 
-    pub fn column_height_items(&self, index: usize) -> Option<&[StackItemState]> {
-        Some(&self.column_states.get(index)?.height_items)
+    /// One column's items in top-to-bottom order: the cohort height projection
+    /// walks. It is the same list the layout reads, because there is only one.
+    pub fn column_height_items(&self, index: usize) -> Option<&[WindowItem]> {
+        Some(self.columns.get(index)?.items())
     }
 
+    /// The frame-intent triple for `entity`: its item identity, that item's
+    /// height intent revision, and its column's height revision.
     pub fn height_context(&self, entity: Entity) -> Option<(StackItemId, u64, u64)> {
-        let column = self.column_states.get(self.index_of(entity).ok()?)?;
-        let item = column
-            .height_items
-            .iter()
-            .find(|item| item.members.contains(&entity))?;
-        Some((item.id, item.intent_revision, column.height_revision))
+        let index = self.index_of(entity).ok()?;
+        let column = self.columns.get(index)?;
+        let item = column.item_containing(entity)?;
+        Some((
+            item.id(),
+            item.height_intent_revision(),
+            column.state().height_revision,
+        ))
     }
 
     pub fn initialize_height_policy(&mut self, index: usize, balanced: bool) -> Result<bool> {
         let state = self
-            .column_states
+            .columns
             .get_mut(index)
+            .map(super::Column::state_mut)
             .ok_or_else(|| Error::NotFound("column identity no longer exists".into()))?;
         if state.height_policy_initialized {
             return Ok(false);
@@ -566,10 +508,10 @@ impl super::LayoutStrip {
         eligible: &impl Fn(Entity) -> bool,
     ) -> Result<bool> {
         let index = self.index_of(entity)?;
-        let current_policy = self.column_states[index].height_policy;
+        let current_policy = self.column_state_at(index).height_policy;
         let needs_content_height = policy == HeightPolicy::Custom
             && (current_policy != HeightPolicy::Custom
-                || self.column_states[index].custom_content_height.is_none());
+                || self.column_state_at(index).custom_content_height.is_none());
         let current_content_height = needs_content_height
             .then(|| {
                 self.effective_stack_heights_for(index, viewport_height, eligible)
@@ -577,7 +519,7 @@ impl super::LayoutStrip {
                     .map(|projection| projection.content_height)
             })
             .flatten();
-        let state = &mut self.column_states[index];
+        let state = self.column_state_at_mut(index);
         state.height_policy_initialized = true;
         match policy {
             HeightPolicy::Custom => {
@@ -600,31 +542,36 @@ impl super::LayoutStrip {
         constraint: Option<HeightConstraint>,
     ) -> Result<bool> {
         let index = self
-            .column_states
+            .columns
             .iter()
-            .position(|state| state.height_items.iter().any(|item| item.id == item_id))
+            .position(|column| column.items().iter().any(|item| item.id() == item_id))
             .ok_or_else(|| Error::NotFound("stack item identity no longer exists".into()))?;
-        let state = &mut self.column_states[index];
-        let item = state
-            .height_items
-            .iter_mut()
-            .find(|item| item.id == item_id)
+        let item = self
+            .columns
+            .get_mut(index)
+            .and_then(|column| {
+                column
+                    .items_mut()
+                    .iter_mut()
+                    .find(|item| item.id() == item_id)
+            })
             .ok_or_else(|| Error::NotFound("stack item identity no longer exists".into()))?;
-        if item.native_height_constraint == constraint {
+        if item.native_height_constraint() == constraint {
             return Ok(false);
         }
-        item.native_height_constraint = constraint;
+        item.set_native_height_constraint(constraint);
         self.bump_height_revision(index)
     }
 
     pub fn scroll_offset_y(&self, index: usize) -> Option<i32> {
-        Some(self.column_states.get(index)?.scroll_offset_y)
+        Some(self.columns.get(index)?.state().scroll_offset_y)
     }
 
     pub fn set_scroll_offset_y(&mut self, index: usize, offset: i32) -> Result<bool> {
         let state = self
-            .column_states
+            .columns
             .get_mut(index)
+            .map(super::Column::state_mut)
             .ok_or_else(|| Error::NotFound("column identity no longer exists".into()))?;
         if state.scroll_offset_y == offset {
             return Ok(false);
@@ -650,7 +597,7 @@ impl super::LayoutStrip {
         let item_id = self
             .height_state(entity)
             .ok_or_else(|| Error::NotFound("stack item identity no longer exists".into()))?
-            .id;
+            .id();
         let projection = self
             .effective_stack_heights_for(index, Some(viewport), eligible)
             .map_err(height_projection_error)?;
@@ -668,7 +615,7 @@ impl super::LayoutStrip {
         let max_scroll = i64::from(projection.content_height)
             .saturating_sub(i64::from(viewport))
             .max(0);
-        let current = i64::from(self.column_states[index].scroll_offset_y).clamp(0, max_scroll);
+        let current = i64::from(self.column_state_at(index).scroll_offset_y).clamp(0, max_scroll);
         let target = if center {
             item_top - (i64::from(viewport) - item_height) / 2
         } else if item_top < current {
@@ -699,14 +646,13 @@ impl super::LayoutStrip {
             .effective_stack_heights_for(index, Some(viewport), eligible)
             .map_err(height_projection_error)?;
         let max_scroll = projection.content_height.saturating_sub(viewport).max(0);
-        let current = self.column_states[index]
-            .scroll_offset_y
-            .clamp(0, max_scroll);
-        Ok((current != self.column_states[index].scroll_offset_y).then_some(current))
+        let stored = self.column_state_at(index).scroll_offset_y;
+        let current = stored.clamp(0, max_scroll);
+        Ok((current != stored).then_some(current))
     }
 
     fn bump_height_revision(&mut self, index: usize) -> Result<bool> {
-        let state = &mut self.column_states[index];
+        let state = self.column_state_at_mut(index);
         state.height_revision = state
             .height_revision
             .checked_add(1)
@@ -739,15 +685,15 @@ impl super::LayoutStrip {
             .column_height_items(index)
             .ok_or(HeightProjectionBlocked::InvalidIntent)?;
         project_stack_heights_with_custom_content(
-            &items.iter().map(|item| item.weight).collect::<Vec<_>>(),
+            &items.iter().map(WindowItem::weight).collect::<Vec<_>>(),
             viewport,
             &items
                 .iter()
-                .map(|item| item.native_height_constraint)
+                .map(WindowItem::native_height_constraint)
                 .collect::<Vec<_>>(),
-            self.column_states[index].height_policy,
+            self.column_state_at(index).height_policy,
             (items.len() > 1)
-                .then_some(self.column_states[index].custom_content_height)
+                .then_some(self.column_state_at(index).custom_content_height)
                 .flatten(),
         )
     }
@@ -762,25 +708,25 @@ impl super::LayoutStrip {
             .column_height_items(index)
             .ok_or(HeightProjectionBlocked::InvalidIntent)?
             .iter()
-            .filter(|item| item.members.iter().any(|entity| eligible(*entity)))
+            .filter(|item| item.members().iter().any(|entity| eligible(*entity)))
             .collect::<Vec<_>>();
         let projection = project_stack_heights_with_custom_content(
-            &items.iter().map(|item| item.weight).collect::<Vec<_>>(),
+            &items.iter().map(|item| item.weight()).collect::<Vec<_>>(),
             viewport,
             &items
                 .iter()
-                .map(|item| item.native_height_constraint)
+                .map(|item| item.native_height_constraint())
                 .collect::<Vec<_>>(),
-            self.column_states[index].height_policy,
+            self.column_state_at(index).height_policy,
             (items.len() > 1)
-                .then_some(self.column_states[index].custom_content_height)
+                .then_some(self.column_state_at(index).custom_content_height)
                 .flatten(),
         )?;
         Ok(ColumnHeightProjection {
             heights: items
                 .into_iter()
                 .zip(projection.heights)
-                .map(|(item, height)| (item.id, height))
+                .map(|(item, height)| (item.id(), height))
                 .collect(),
             content_height: projection.content_height,
             quality: projection.quality,
@@ -819,26 +765,21 @@ impl super::LayoutStrip {
     ) -> Result<bool> {
         validate_weight(weight)?;
         let index = self.index_of(entity)?;
-        let mut weights = self.column_states[index]
-            .height_items
+        let mut weights = self
+            .column_height_items(index)
+            .ok_or_else(|| Error::NotFound("column identity no longer exists".into()))?
             .iter()
-            .map(|item| item.weight)
+            .map(WindowItem::weight)
             .collect::<Vec<_>>();
-        let position = self.column_states[index]
-            .height_items
-            .iter()
-            .position(|item| item.members.contains(&entity))
-            .ok_or_else(|| Error::NotFound("stack item identity no longer exists".into()))?;
+        let position = self.height_position(index, entity)?;
         weights[position] = weight;
         self.replace_height_weights(index, &weights)
     }
 
     pub fn equalize_heights(&mut self, entity: Entity) -> Result<bool> {
         let index = self.index_of(entity)?;
-        let changed = self.replace_height_weights(
-            index,
-            &vec![1.0; self.column_states[index].height_items.len()],
-        )?;
+        let count = self.columns[index].items().len();
+        let changed = self.replace_height_weights(index, &vec![1.0; count])?;
         let policy_changed =
             self.set_height_policy_for_cohort(entity, HeightPolicy::Balanced, None, &|_| true)?;
         Ok(changed || policy_changed)
@@ -846,10 +787,8 @@ impl super::LayoutStrip {
 
     /// Position of the item owning `entity` inside its column cohort.
     fn height_position(&self, index: usize, entity: Entity) -> Result<usize> {
-        self.column_states[index]
-            .height_items
-            .iter()
-            .position(|item| item.members.contains(&entity))
+        self.columns[index]
+            .position_of(entity)
             .ok_or_else(|| Error::NotFound("stack item identity no longer exists".into()))
     }
 
@@ -857,11 +796,11 @@ impl super::LayoutStrip {
     /// least one member currently participates in projection, matching the
     /// filter documented by [`Self::effective_stack_heights_for`].
     fn eligible_positions(&self, index: usize, eligible: &impl Fn(Entity) -> bool) -> Vec<usize> {
-        self.column_states[index]
-            .height_items
+        self.columns[index]
+            .items()
             .iter()
             .enumerate()
-            .filter(|(_, item)| item.members.iter().any(|entity| eligible(*entity)))
+            .filter(|(_, item)| item.members().iter().any(|entity| eligible(*entity)))
             .map(|(position, _)| position)
             .collect()
     }
@@ -889,11 +828,11 @@ impl super::LayoutStrip {
             cohort.push(target);
             cohort
         };
-        let items = &self.column_states[index].height_items;
+        let items = self.columns[index].items();
         let normalized = normalized_weights(
             &cohort
                 .iter()
-                .map(|at| items[*at].weight)
+                .map(|at| items[*at].weight())
                 .collect::<Vec<_>>(),
         )?;
         let mut raw = vec![0.0_f64; items.len()];
@@ -911,7 +850,7 @@ impl super::LayoutStrip {
         // cohort's existing weight units therefore preserves that total, which
         // is what lets a default-1 item joining later resume its relative
         // share. Every excluded item keeps its exact raw weight.
-        let units = cohort.iter().map(|at| items[*at].weight).sum::<f64>();
+        let units = cohort.iter().map(|at| items[*at].weight()).sum::<f64>();
         if !units.is_finite() || units <= 0.0 {
             return Err(Error::InvalidInput(
                 "stack height weight units are not representable".into(),
@@ -927,7 +866,7 @@ impl super::LayoutStrip {
                 }
             })
             .collect::<Vec<_>>();
-        let mut next = items.iter().map(|item| item.weight).collect::<Vec<_>>();
+        let mut next = items.iter().map(WindowItem::weight).collect::<Vec<_>>();
         for (share, at) in shares.iter().zip(&cohort) {
             next[*at] = share * units;
         }
@@ -966,7 +905,7 @@ impl super::LayoutStrip {
         let item_id = self
             .height_state(entity)
             .ok_or_else(|| Error::NotFound("stack item identity no longer exists".into()))?
-            .id;
+            .id();
         let projection = self
             .effective_stack_heights_for(index, viewport_height, eligible)
             .map_err(height_projection_error)?;
@@ -1092,34 +1031,34 @@ impl super::LayoutStrip {
     )]
     fn replace_height_weights(&mut self, index: usize, weights: &[f64]) -> Result<bool> {
         normalized_weights(weights)?;
-        let state = &mut self.column_states[index];
-        if state
-            .height_items
+        let column = self
+            .columns
+            .get_mut(index)
+            .ok_or_else(|| Error::NotFound("column identity no longer exists".into()))?;
+        if column
+            .items()
             .iter()
             .zip(weights)
-            .all(|(item, weight)| item.weight == *weight)
+            .all(|(item, weight)| item.weight() == *weight)
         {
             return Ok(false);
         }
-        let next = state
+        let next = column
+            .state()
             .height_revision
             .checked_add(1)
             .ok_or_else(|| Error::InvalidInput("stack height revision exhausted".into()))?;
-        if state
-            .height_items
-            .iter()
-            .zip(weights)
-            .any(|(item, weight)| item.weight != *weight && item.intent_revision == u64::MAX)
-        {
+        if column.items().iter().zip(weights).any(|(item, weight)| {
+            item.weight() != *weight && item.height_intent_revision() == u64::MAX
+        }) {
             return Err(Error::InvalidInput("stack item revision exhausted".into()));
         }
-        for (item, weight) in state.height_items.iter_mut().zip(weights) {
-            if item.weight != *weight {
-                item.weight = *weight;
-                item.intent_revision += 1;
+        for (item, weight) in column.items_mut().iter_mut().zip(weights) {
+            if item.weight() != *weight {
+                item.set_authored_weight(*weight);
             }
         }
-        state.height_revision = next;
+        column.state_mut().height_revision = next;
         Ok(true)
     }
 }
@@ -1869,6 +1808,116 @@ mod tests {
                 .collect::<Vec<_>>(),
             [500, 250, 250]
         );
+    }
+
+    /// One logical item owns its membership, its authored weight, and its own
+    /// height intent revision. Every structural edit either moves that item
+    /// value or splits it; none of them rebuilds the height state from
+    /// membership, so the four facts cannot drift apart (ADR 0028).
+    #[test]
+    fn structural_edits_carry_an_items_identity_membership_weight_and_revision() {
+        let (mut strip, entities) = stacked(3);
+        strip.initialize_height_policy(0, false).unwrap();
+        strip.set_height_weight(entities[1], 3.0).unwrap();
+
+        let authored = strip.height_state(entities[1]).unwrap().clone();
+        let column_id = strip.column_state(0).unwrap().id;
+        let width_intent = strip.column_state(0).unwrap().width;
+        let width_revision = strip.column_state(0).unwrap().intent_revision;
+        let height_revision = strip.column_state(0).unwrap().height_revision;
+        let policy = strip.column_state(0).unwrap().height_policy;
+        assert_eq!(authored.weight(), 3.0);
+        assert_eq!(authored.height_intent_revision(), 1);
+
+        // split out, then merge back: the same item value moves both ways.
+        strip.unstack(entities[1]).unwrap();
+        assert_eq!(strip.height_state(entities[1]).unwrap(), &authored);
+        assert_eq!(strip.column_state(0).unwrap().id, column_id);
+        strip.stack(entities[1]).unwrap();
+        assert_eq!(strip.height_state(entities[1]).unwrap(), &authored);
+        assert_eq!(strip.column_state(0).unwrap().id, column_id);
+
+        // Reordering inside the column moves items, not height records.
+        strip.edit_column(0, |column| column.swap_items(0, 2));
+        assert_eq!(strip.height_state(entities[1]).unwrap(), &authored);
+
+        // Regrouping rewrites membership only; identity, weight, and revision
+        // stay with the item.
+        let follower = Entity::from_bits(4242);
+        strip.convert_to_tab_group(entities[1], follower).unwrap();
+        assert_eq!(strip.height_state(follower).unwrap().id(), authored.id());
+        assert_eq!(strip.height_state(follower).unwrap().weight(), 3.0);
+        assert_eq!(
+            strip
+                .height_state(follower)
+                .unwrap()
+                .height_intent_revision(),
+            1
+        );
+
+        // Losing a member leaves the same logical item behind.
+        strip.remove(entities[1]);
+        assert_eq!(strip.height_state(follower).unwrap().id(), authored.id());
+        assert_eq!(strip.height_state(follower).unwrap().weight(), 3.0);
+
+        // A window that comes back is a new logical item with default height
+        // intent, not a re-associated copy of the old one.
+        strip.insert_at(0, entities[1]);
+        assert_ne!(strip.height_state(entities[1]).unwrap().id(), authored.id());
+        assert_eq!(strip.height_state(entities[1]).unwrap().weight(), 1.0);
+
+        // Structural edits never reinterpret width intent or the height
+        // policy, and only authored height edits advance the height revision.
+        let column = strip
+            .column_state(0)
+            .filter(|state| state.id == column_id)
+            .or_else(|| strip.column_states().find(|state| state.id == column_id))
+            .expect("the first column keeps its identity");
+        assert_eq!(column.width, width_intent);
+        assert_eq!(column.intent_revision, width_revision);
+        assert_eq!(column.height_revision, height_revision);
+        assert_eq!(column.height_policy, policy);
+    }
+
+    /// The deleted `sync_height_items` had a membership fallback: an item whose
+    /// id did not match inherited the height state of any previous item that
+    /// shared a backing window. A rebuilt item is a new logical item, so it must
+    /// start at the default weight instead.
+    #[test]
+    fn a_rebuilt_item_does_not_inherit_a_shared_members_weight() {
+        let (mut strip, entities) = stacked(2);
+        strip.set_height_weight(entities[0], 4.0).unwrap();
+        let other = Entity::from_bits(77);
+        strip.edit_column(0, |column| {
+            *column.items_mut() = vec![WindowItem::group(&[entities[0], other]).unwrap()];
+        });
+        let item = strip.height_state(entities[0]).unwrap();
+        assert_eq!(item.weight(), 1.0, "membership is not an identity signal");
+        assert_eq!(item.height_intent_revision(), 0);
+        assert_eq!(item.native_height_constraint(), None);
+    }
+
+    /// The Lua layout operations move and exchange the item value itself, so
+    /// each item keeps its own authored weight with its own identity.
+    #[cfg(feature = "lua")]
+    #[test]
+    fn lua_layout_ops_move_the_item_value_with_its_height_state() {
+        let mut world = World::new();
+        let first = world.spawn_empty().id();
+        let second = world.spawn_empty().id();
+        let mut strip = LayoutStrip::new(7);
+        strip.append(first);
+        strip.append(second);
+        strip.set_height_weight(first, 2.0).unwrap();
+
+        assert!(strip.stack_onto(first, second).unwrap());
+        assert_eq!(strip.len(), 1);
+        assert_eq!(strip.height_state(first).unwrap().weight(), 2.0);
+        assert_eq!(strip.height_state(second).unwrap().weight(), 1.0);
+
+        assert!(strip.swap_items(first, second).unwrap());
+        assert_eq!(strip.height_state(first).unwrap().weight(), 2.0);
+        assert_eq!(strip.height_state(second).unwrap().weight(), 1.0);
     }
 
     #[test]

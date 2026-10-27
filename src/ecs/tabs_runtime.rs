@@ -35,9 +35,7 @@ use crate::column_tabs_input::{
 };
 use crate::config::{Config, TabsRuntimeModeOption};
 use crate::ecs::focus::{FocusRequestKind, FocusWindow};
-use crate::ecs::layout::{
-    ColumnId, LayoutStrip, StackItemId, StackItemState, WidthProjectionBlocked,
-};
+use crate::ecs::layout::{ColumnId, LayoutStrip, StackItemId, WidthProjectionBlocked, WindowItem};
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
 use crate::ecs::params::Windows;
 use crate::ecs::reconcile::WindowUnavailable;
@@ -579,8 +577,8 @@ fn resolve_tabs_column(
         strip
             .column_height_items(column_index)?
             .iter()
-            .find(|item| item.members.contains(&entity))
-            .map(|item| item.id)
+            .find(|item| item.members().contains(&entity))
+            .map(WindowItem::id)
     });
     let (column_id, participants) =
         tabs_participants(strip, column_index, viewport_size, command_windows)?;
@@ -1057,13 +1055,13 @@ pub(crate) fn maintain_tabs_owned(
             let Some(items) = strip.column_height_items(index) else {
                 continue;
             };
-            let Some(first_member) = items.first().and_then(|item| item.members.first()) else {
+            let Some(first_member) = items.first().and_then(|item| item.members().first()) else {
                 continue;
             };
             let Some(column) = strip.column_id(*first_member) else {
                 continue;
             };
-            valid_selections.extend(items.iter().map(|item| (column, item.id)));
+            valid_selections.extend(items.iter().map(|item| (column, item.id())));
         }
         if selection
             .bypass_change_detection()
@@ -1106,8 +1104,8 @@ pub(crate) fn maintain_tabs_owned(
             };
             active_scroll_columns.insert((strip_entity, column));
             for item in items {
-                let ownership = (strip_entity, column, item.id);
-                for &member in &item.members {
+                let ownership = (strip_entity, column, item.id());
+                for &member in item.members() {
                     desired.insert(member, ownership);
                 }
             }
@@ -1378,11 +1376,10 @@ fn tabs_item_representative(
     focused: Option<Entity>,
     column: ColumnId,
 ) -> Option<(Entity, (Entity, ColumnId, StackItemId))> {
-    let item_index = strip
+    let item = strip
         .column_height_items(column_index)?
         .iter()
-        .position(|item| item.id == item_id)?;
-    let item = strip.columns().nth(column_index)?.items().get(item_index)?;
+        .find(|item| item.id() == item_id)?;
     let item_focus = focused.filter(|entity| item.contains(*entity));
     let target = item.representative(item_focus)?;
     Some((target, (strip_entity, column, item_id)))
@@ -1407,11 +1404,11 @@ pub(crate) fn tabs_participants(
     windows: &TabsCommandWindows,
 ) -> Option<(ColumnId, Vec<TabsParticipant>)> {
     let height_items = strip.column_height_items(index)?;
-    let first_member = height_items.first()?.members.first().copied()?;
+    let first_member = height_items.first()?.members().first().copied()?;
     let column_id = strip.column_id(first_member)?;
     let item_eligible = height_items
         .iter()
-        .map(|item| (item.id, item_is_tabs_participant(item, viewport, windows)))
+        .map(|item| (item.id(), item_is_tabs_participant(item, viewport, windows)))
         .collect::<HashMap<_, _>>();
     if item_eligible.values().any(|eligible| !eligible) {
         return None;
@@ -1419,8 +1416,8 @@ pub(crate) fn tabs_participants(
     let eligible = |entity: Entity| {
         height_items
             .iter()
-            .find(|item| item.members.contains(&entity))
-            .is_some_and(|item| item_eligible.get(&item.id).copied().unwrap_or(false))
+            .find(|item| item.members().contains(&entity))
+            .is_some_and(|item| item_eligible.get(&item.id()).copied().unwrap_or(false))
     };
     let viewport_height = i32::try_from(viewport.height).ok()?;
     let projection = strip
@@ -1433,22 +1430,22 @@ pub(crate) fn tabs_participants(
     }
     let participants = height_items
         .iter()
-        .map(|item| TabsParticipant::new(selection_item(item.id), true))
+        .map(|item| TabsParticipant::new(selection_item(item.id()), true))
         .collect::<Vec<_>>();
     Some((column_id, participants))
 }
 
 fn item_is_tabs_participant(
-    item: &StackItemState,
+    item: &WindowItem,
     viewport: TilingViewport,
     windows: &TabsCommandWindows,
 ) -> bool {
-    if item.members.is_empty() {
+    if item.members().is_empty() {
         return false;
     }
-    let mut horizontal = Vec::with_capacity(item.members.len());
-    let mut vertical = Vec::with_capacity(item.members.len());
-    for entity in &item.members {
+    let mut horizontal = Vec::with_capacity(item.members().len());
+    let mut vertical = Vec::with_capacity(item.members().len());
+    for entity in item.members() {
         let Ok((_, window, range, visibility, floating, fullscreen, parked, ineligible)) =
             windows.get(*entity)
         else {
@@ -1694,20 +1691,20 @@ fn diagnose_column(
 
     let mut items = Vec::with_capacity(height_items.len());
     for item in height_items {
-        let key = (strip_entity, item.id);
+        let key = (strip_entity, item.id());
         let prior_state = diagnostics
             .item_states
             .get(&key)
             .copied()
             .unwrap_or(TilingState::NewWindow);
 
-        let mut members = Vec::with_capacity(item.members.len());
-        let mut horizontal_members = Vec::with_capacity(item.members.len());
-        let mut vertical_members = Vec::with_capacity(item.members.len());
-        for &member_entity in &item.members {
+        let mut members = Vec::with_capacity(item.members().len());
+        let mut horizontal_members = Vec::with_capacity(item.members().len());
+        let mut vertical_members = Vec::with_capacity(item.members().len());
+        for &member_entity in item.members() {
             let effective_tabs_participant = tabs_owned
                 .get(member_entity)
-                .is_ok_and(|owned| owned.strip == strip_entity && owned.item == item.id);
+                .is_ok_and(|owned| owned.strip == strip_entity && owned.item == item.id());
             let Ok((_, window, range, visibility, floating, fullscreen, parked, ineligible)) =
                 windows.get(member_entity)
             else {
@@ -1797,7 +1794,7 @@ fn diagnose_column(
         };
 
         items.push(TabsItemDiagnostic {
-            item: item.id,
+            item: item.id(),
             members,
             prior_state,
             sticky_state,
@@ -2415,7 +2412,7 @@ mod tests {
             .and_then(|strip| strip.column_height_items(column))
             .and_then(|items| items.get(item))
             .expect("stack item")
-            .id
+            .id()
     }
 
     fn configure_tabs_column(world: &mut World, strip: Entity, column: usize, item_count: usize) {
@@ -2426,7 +2423,7 @@ mod tests {
             .unwrap()
             .iter()
             .take(item_count)
-            .map(|item| item.id)
+            .map(WindowItem::id)
             .collect::<Vec<_>>();
         for (index, item) in ids.into_iter().enumerate() {
             strip
@@ -2496,7 +2493,7 @@ mod tests {
             .column_height_items(0)
             .unwrap()
             .iter()
-            .map(|item| item.id)
+            .map(WindowItem::id)
             .collect::<Vec<_>>();
         for (item, min) in item_ids.into_iter().zip([158, 448, 392]) {
             strip
@@ -2565,7 +2562,7 @@ mod tests {
         let selection = layout.tabs_columns()[0];
         assert_eq!(
             selection.active_item,
-            strip.column_height_items(0).unwrap()[0].id
+            strip.column_height_items(0).unwrap()[0].id()
         );
         // The 28pt default bar occupies the bottom of the column, so items get
         // the viewport above it rather than the whole viewport.
@@ -2661,7 +2658,7 @@ mod tests {
             .column_height_items(0)
             .unwrap()
             .iter()
-            .map(|item| item.id)
+            .map(WindowItem::id)
             .collect::<Vec<_>>();
 
         world
@@ -2752,7 +2749,7 @@ mod tests {
             .column_height_items(0)
             .unwrap()
             .iter()
-            .map(|item| item.id)
+            .map(WindowItem::id)
             .collect::<Vec<_>>();
 
         world
@@ -3118,7 +3115,7 @@ mod tests {
             .column_height_items(0)
             .unwrap()
             .iter()
-            .map(|item| item.id)
+            .map(WindowItem::id)
             .collect::<Vec<_>>();
         world
             .resource_mut::<TabsSelectionState>()
@@ -3191,7 +3188,7 @@ mod tests {
             .column_height_items(0)
             .unwrap()
             .iter()
-            .map(|item| item.id)
+            .map(WindowItem::id)
             .collect::<Vec<_>>();
         own_item(&mut world, windows[2], strip, column, items[2]);
         let generation = world
@@ -3257,7 +3254,7 @@ mod tests {
             .column_height_items(0)
             .unwrap()
             .iter()
-            .map(|item| item.id)
+            .map(WindowItem::id)
             .collect::<Vec<_>>();
         own_item(&mut world, windows[2], strip, column, items[2]);
         let generation = world
@@ -3317,7 +3314,7 @@ mod tests {
             .column_height_items(0)
             .unwrap()
             .iter()
-            .map(|item| item.id)
+            .map(WindowItem::id)
             .collect::<Vec<_>>();
         own_item(&mut world, windows[1], strip, first_column, items[1]);
         let generation = world
@@ -3420,7 +3417,7 @@ mod tests {
             .column_height_items(1)
             .unwrap()
             .iter()
-            .map(|item| item.id)
+            .map(WindowItem::id)
             .collect::<Vec<_>>();
 
         world
@@ -3849,7 +3846,7 @@ mod tests {
             .unwrap()
             .column_height_items(0)
             .unwrap()[1]
-            .weight;
+            .weight();
 
         world.entity_mut(too_large).insert(too_large_horizontal());
         run_diagnostic(&mut world);
@@ -3858,8 +3855,8 @@ mod tests {
         assert_eq!(strip_after.all_windows(), vec![normal]);
         let remaining = strip_after.column_height_items(0).unwrap();
         assert_eq!(remaining.len(), 1);
-        assert_eq!(remaining[0].id, normal_item);
-        assert!((remaining[0].weight - normal_weight).abs() < f64::EPSILON);
+        assert_eq!(remaining[0].id(), normal_item);
+        assert!((remaining[0].weight() - normal_weight).abs() < f64::EPSILON);
         assert!(world.get::<Floating>(too_large).is_some());
         assert!(world.get::<Floating>(normal).is_none());
     }

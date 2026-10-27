@@ -101,7 +101,7 @@ fn switching_the_native_tab_changes_facts_only() {
         .set_width_intent(column, WidthIntent::Absolute(900.0))
         .expect("fixture width intent");
     let mut selection = TabsSelectionState::default();
-    let item = strip.column_height_items(0).unwrap()[0].id;
+    let item = strip.column_height_items(0).unwrap()[0].id();
     assert!(selection.set(Entity::PLACEHOLDER, column, item));
 
     let before = member_sets(&strip);

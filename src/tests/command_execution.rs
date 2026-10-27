@@ -303,7 +303,10 @@ fn tiled_height_commands_accumulate_raw_intent_without_native_geometry() {
     let strip = world.query::<&LayoutStrip>().single(world).unwrap();
     let height = strip.effective_stack_heights(0, Some(viewport)).unwrap()[0].requested;
     assert!((height - (f64::from(viewport) / 2.0 + 2.0 * f64::from(step))).abs() < 0.001);
-    assert_eq!(strip.height_state(first).unwrap().intent_revision, 2);
+    assert_eq!(
+        strip.height_state(first).unwrap().height_intent_revision(),
+        2
+    );
     assert_eq!(
         world.get::<crate::ecs::ResizeMarker>(first).unwrap().0,
         Size::new(600, 211)
@@ -784,11 +787,11 @@ fn equalize_ignores_unavailable_or_unrepresentable_native_geometry() {
         world.run_system_once(dispatch_actions).unwrap();
         let strip = world.query::<&LayoutStrip>().single(world).unwrap();
         assert_eq!(
-            strip.height_state(first).unwrap().weight.to_bits(),
+            strip.height_state(first).unwrap().weight().to_bits(),
             1.0_f64.to_bits()
         );
         assert_eq!(
-            strip.height_state(second).unwrap().weight.to_bits(),
+            strip.height_state(second).unwrap().weight().to_bits(),
             1.0_f64.to_bits()
         );
         assert_eq!(

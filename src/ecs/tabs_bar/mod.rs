@@ -25,7 +25,7 @@ use crate::column_tabs::{TabsBarPlacement, place_tabs_bar};
 use crate::commands::Action;
 use crate::config::Config;
 use crate::config::column_tabs::TabsBarPosition;
-use crate::ecs::layout::{ColumnId, LayoutStrip, StackItemId};
+use crate::ecs::layout::{ColumnId, LayoutStrip, StackItemId, WindowItem};
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
 use crate::ecs::tabs_runtime::{
     TabsCommandWindows, TabsRuntimeMode, TabsSelectionState, tabs_participants,
@@ -367,9 +367,9 @@ pub(crate) fn update_tabs_bars(
                 .iter()
                 .map(|item| {
                     let minimum = item
-                        .native_height_constraint
+                        .native_height_constraint()
                         .map_or(0, |constraint| i64::from(constraint.min));
-                    (item.id, minimum)
+                    (item.id(), minimum)
                 })
                 .collect::<Vec<_>>();
             let column_slot = SlotRect {
@@ -395,7 +395,7 @@ pub(crate) fn update_tabs_bars(
                 continue;
             };
             let active = active_item(strip_entity, column, &selection, focused, strip, index);
-            let icons = icon_sources(items, layout_column.items(), focused, active)
+            let icons = icon_sources(layout_column.items(), focused, active)
                 .into_iter()
                 .filter_map(|source| {
                     let (window, _, app_entity) = windows.get_parent(source.window)?;
@@ -474,21 +474,19 @@ struct IconSource {
 /// the group. An item whose representative cannot be resolved contributes
 /// nothing, which is the same rule the frame projection uses.
 fn icon_sources(
-    states: &[crate::ecs::layout::StackItemState],
     items: &[crate::ecs::layout::WindowItem],
     focused: Option<Entity>,
     active: Option<StackItemId>,
 ) -> Vec<IconSource> {
-    states
+    items
         .iter()
-        .zip(items)
-        .filter_map(|(state, item)| {
+        .filter_map(|item| {
             let window =
-                item.representative(focused.filter(|focused| state.members.contains(focused)))?;
+                item.representative(focused.filter(|focused| item.members().contains(focused)))?;
             Some(IconSource {
-                item: state.id,
+                item: item.id(),
                 window,
-                active: active == Some(state.id),
+                active: active == Some(item.id()),
             })
         })
         .collect()
@@ -507,7 +505,7 @@ fn active_item(
     let items = strip.column_height_items(index)?;
     let remembered = selection
         .get(strip_entity, column)
-        .filter(|item| items.iter().any(|candidate| candidate.id == *item));
+        .filter(|item| items.iter().any(|candidate| candidate.id() == *item));
     if remembered.is_some() {
         return remembered;
     }
@@ -515,10 +513,10 @@ fn active_item(
         .and_then(|focused| {
             items
                 .iter()
-                .find(|item| item.members.contains(&focused))
-                .map(|item| item.id)
+                .find(|item| item.members().contains(&focused))
+                .map(WindowItem::id)
         })
-        .or_else(|| items.first().map(|item| item.id))
+        .or_else(|| items.first().map(WindowItem::id))
 }
 
 #[cfg(test)]

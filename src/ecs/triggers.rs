@@ -2131,8 +2131,8 @@ pub(super) fn refresh_column_width_defaults(
     for mut strip in &mut strips {
         let updates = strip
             .columns()
-            .zip(strip.column_states())
-            .filter_map(|(column, state)| {
+            .filter_map(|column| {
+                let state = column.state();
                 if state.config_source.is_some() && !config.is_changed() {
                     return None;
                 }

@@ -1,7 +1,7 @@
 use super::*;
 use crate::commands::{Action, Operation, ResizeAxis, ResizeDirection};
 use crate::config::Config;
-use crate::ecs::layout::LayoutStrip;
+use crate::ecs::layout::{LayoutStrip, WindowItem};
 use crate::events::Event;
 use bevy::prelude::*;
 use spool_shared_types::commands::SpaceLayoutOperation;
@@ -113,7 +113,7 @@ fn background_stack_and_last_item_height_realize_only_latest_intent() {
             .column_height_items(0)
             .unwrap()
             .iter()
-            .map(|item| item.weight)
+            .map(WindowItem::weight)
             .collect::<Vec<_>>(),
     );
     let expected = heights[1].slot;
@@ -139,8 +139,8 @@ fn background_stack_and_last_item_height_realize_only_latest_intent() {
         .unwrap()
         .height_state(window)
         .unwrap();
-    assert_eq!(current.id, latest.id);
-    assert_eq!(current.weight.to_bits(), latest.weight.to_bits());
+    assert_eq!(current.id(), latest.id());
+    assert_eq!(current.weight().to_bits(), latest.weight().to_bits());
 }
 
 #[test]
@@ -408,7 +408,7 @@ fn equalize_without_viewport_changes_only_raw_height_intent() {
             .column_height_items(0)
             .unwrap()
             .iter()
-            .all(|item| item.weight.to_bits() == 1.0_f64.to_bits())
+            .all(|item| item.weight().to_bits() == 1.0_f64.to_bits())
     );
     assert_eq!(
         strip.column_state(0).unwrap().height_policy,
@@ -487,7 +487,7 @@ fn external_height_adoption_ignores_an_ordered_out_middle_member() {
         .unwrap()
         .height_state(middle)
         .unwrap()
-        .weight;
+        .weight();
     let viewport = harness
         .world()
         .get::<LayoutStrip>(owner)
@@ -536,7 +536,7 @@ fn external_height_adoption_ignores_an_ordered_out_middle_member() {
 
     let strip = harness.world().get::<LayoutStrip>(owner).unwrap();
     assert_eq!(
-        strip.height_state(middle).unwrap().weight.to_bits(),
+        strip.height_state(middle).unwrap().weight().to_bits(),
         excluded_before.to_bits(),
         "an ordered-out member's raw height weight must survive an external drag"
     );
@@ -544,8 +544,8 @@ fn external_height_adoption_ignores_an_ordered_out_middle_member() {
         .column_height_items(0)
         .unwrap()
         .iter()
-        .filter(|item| item.id != strip.height_state(middle).unwrap().id)
-        .map(|item| item.weight)
+        .filter(|item| item.id() != strip.height_state(middle).unwrap().id())
+        .map(WindowItem::weight)
         .sum::<f64>();
     assert!(
         (total - 2.0).abs() < 0.000_001,
@@ -588,7 +588,7 @@ fn external_top_edge_adoption_donates_from_the_previous_participant() {
         .unwrap()
         .height_state(middle)
         .unwrap()
-        .weight;
+        .weight();
     let viewport = harness
         .world()
         .get::<LayoutStrip>(owner)
@@ -598,11 +598,14 @@ fn external_top_edge_adoption_donates_from_the_previous_participant() {
     let ordered_out = ordered_out_entities(&mut harness);
     let (weights_before, middle_before) = {
         let strip = harness.world().get::<LayoutStrip>(owner).unwrap();
-        let middle_id = strip.height_state(middle).unwrap().id;
+        let middle_id = strip.height_state(middle).unwrap().id();
         let items = strip.column_height_items(0).unwrap();
         (
-            items.iter().map(|item| item.weight).collect::<Vec<_>>(),
-            items.iter().position(|item| item.id == middle_id).unwrap(),
+            items.iter().map(WindowItem::weight).collect::<Vec<_>>(),
+            items
+                .iter()
+                .position(|item| item.id() == middle_id)
+                .unwrap(),
         )
     };
 
@@ -643,7 +646,7 @@ fn external_top_edge_adoption_donates_from_the_previous_participant() {
         .column_height_items(0)
         .unwrap()
         .iter()
-        .map(|item| item.weight)
+        .map(WindowItem::weight)
         .collect::<Vec<_>>();
     assert_eq!(
         after[middle_before].to_bits(),
@@ -725,7 +728,7 @@ fn a_constrained_height_edit_aligns_to_what_the_window_shows() {
         let strip = harness.world().get::<LayoutStrip>(owner).expect("strip");
         (
             strip.height_viewport().expect("a known viewport"),
-            strip.height_state(window).expect("item state").weight,
+            strip.height_state(window).expect("item state").weight(),
         )
     };
     let observed_height = harness
@@ -756,10 +759,10 @@ fn a_constrained_height_edit_aligns_to_what_the_window_shows() {
             .expect("a complete projection");
         let derived = heights
             .iter()
-            .find(|(id, _)| *id == item.id)
+            .find(|(id, _)| *id == item.id())
             .map(|(_, height)| height.slot)
             .expect("the item's derived height");
-        (item.weight, derived)
+        (item.weight(), derived)
     };
     assert!(
         (weight - prior_weight).abs() < 0.001,
@@ -782,7 +785,7 @@ fn a_constrained_height_edit_aligns_to_what_the_window_shows() {
             AlignedField::StackItemHeight {
                 item: {
                     let strip = harness.world().get::<LayoutStrip>(owner).expect("strip");
-                    strip.height_state(window).expect("item state").id
+                    strip.height_state(window).expect("item state").id()
                 },
                 prior: prior_weight * 4.0,
                 adopted: weight,
@@ -848,14 +851,14 @@ fn constrained_height_alignment_uses_projected_content_above_the_viewport() {
             .column_height_items(0)
             .expect("height items")
             .iter()
-            .find(|item| item.id != lower_state.id)
+            .find(|item| item.id() != lower_state.id())
             .expect("upper item");
         (
             strip.height_viewport().expect("viewport"),
             projection.content_height,
             observed_height,
-            upper.weight,
-            lower_state.weight,
+            upper.weight(),
+            lower_state.weight(),
         )
     };
     assert_eq!(content_height, 1680);
@@ -879,15 +882,15 @@ fn constrained_height_alignment_uses_projected_content_above_the_viewport() {
     let lower_state = strip.height_state(lower).expect("lower item");
     let derived = projection
         .iter()
-        .find(|(id, _)| *id == lower_state.id)
+        .find(|(id, _)| *id == lower_state.id())
         .map(|(_, height)| height.slot)
         .expect("lower projection");
     let expected_weight =
         upper_weight * f64::from(observed_height) / f64::from(content_height - observed_height);
     assert!(
-        (lower_state.weight - expected_weight).abs() < 0.001,
+        (lower_state.weight() - expected_weight).abs() < 0.001,
         "aligned weight {} should use content total {content_height}, expected {expected_weight}",
-        lower_state.weight
+        lower_state.weight()
     );
     assert!(
         derived.abs_diff(observed_height) <= 1,
@@ -967,14 +970,14 @@ fn constrained_height_alignment_uses_projected_content_below_the_viewport() {
             .column_height_items(0)
             .expect("height items")
             .iter()
-            .find(|item| item.id != lower_state.id)
+            .find(|item| item.id() != lower_state.id())
             .expect("upper item");
         (
             strip.height_viewport().expect("viewport"),
             projection.content_height,
             observed_height,
-            upper.weight,
-            lower_state.weight,
+            upper.weight(),
+            lower_state.weight(),
             projection
                 .iter()
                 .map(|height| height.slot)
@@ -1005,8 +1008,8 @@ fn constrained_height_alignment_uses_projected_content_below_the_viewport() {
         let column_state = strip.column_state(0).expect("column state");
         (
             projection,
-            lower_state.id,
-            lower_state.weight,
+            lower_state.id(),
+            lower_state.weight(),
             column_state.height_policy,
             column_state.custom_content_height,
         )
@@ -1119,7 +1122,7 @@ fn constrained_height_alignment_uses_only_the_eligible_cohort() {
             strip.height_viewport().expect("viewport"),
             projection.content_height,
             observed_height,
-            strip.height_state(middle).expect("middle item").weight,
+            strip.height_state(middle).expect("middle item").weight(),
         )
     };
     assert_eq!(content_height, 1680);
@@ -1146,19 +1149,19 @@ fn constrained_height_alignment_uses_only_the_eligible_cohort() {
         .expect("height items")
         .iter()
         .find(|item| {
-            item.id != lower_state.id && item.members.iter().any(|member| eligible(*member))
+            item.id() != lower_state.id() && item.members().iter().any(|member| eligible(*member))
         })
         .expect("upper item")
-        .weight;
+        .weight();
     let expected_weight =
         upper_weight * f64::from(observed_height) / f64::from(content_height - observed_height);
     assert!(
-        (lower_state.weight - expected_weight).abs() < 0.001,
+        (lower_state.weight() - expected_weight).abs() < 0.001,
         "aligned weight {} should exclude the ordered-out cohort, expected {expected_weight}",
-        lower_state.weight
+        lower_state.weight()
     );
     assert_eq!(
-        strip.height_state(middle).unwrap().weight.to_bits(),
+        strip.height_state(middle).unwrap().weight().to_bits(),
         excluded_before.to_bits()
     );
     assert_eq!(

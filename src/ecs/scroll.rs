@@ -426,10 +426,12 @@ fn focus_after_column_scroll(
     participants: &LayoutParticipants,
 ) -> Option<Entity> {
     let items = strip.column_height_items(index)?;
-    let focused_item = items.iter().find(|item| item.members.contains(&focused))?;
+    let focused_item = items
+        .iter()
+        .find(|item| item.members().contains(&focused))?;
     let focused_index = projection
         .iter()
-        .position(|(id, _)| *id == focused_item.id)?;
+        .position(|(id, _)| *id == focused_item.id())?;
     let mut top = 0_i32;
     let mut spans = Vec::with_capacity(projection.heights.len());
     for &(id, height) in projection.iter() {
@@ -458,8 +460,8 @@ fn focus_after_column_scroll(
     } else {
         None
     }?;
-    let item = items.iter().find(|item| item.id == candidate.0)?;
-    item.members.iter().copied().find(|candidate| {
+    let item = items.iter().find(|item| item.id() == candidate.0)?;
+    item.members().iter().copied().find(|candidate| {
         participants.contains(*candidate) && windows.target_frame(*candidate).is_some()
     })
 }

@@ -4,7 +4,7 @@ mod height;
 pub(crate) use height::HeightConstraint;
 #[cfg(test)]
 pub use height::HeightPolicy;
-pub use height::{ColumnHeightProjection, StackItemId, StackItemState};
+pub use height::{ColumnHeightProjection, StackItemId};
 
 #[path = "layout_intent.rs"]
 mod intent;
@@ -468,13 +468,10 @@ fn sync_stack_height_constraints(
 ) {
     for mut strip in &mut strips {
         let mut items = Vec::new();
-        for (index, column) in strip.columns().enumerate() {
-            let Some(height_items) = strip.column_height_items(index) else {
-                continue;
-            };
-            for (item, height) in column.items().iter().zip(height_items) {
+        for column in strip.columns() {
+            for item in column.items() {
                 if let Some(representative) = item.representative(None) {
-                    items.push((height.id, representative));
+                    items.push((item.id(), representative));
                 }
             }
         }
@@ -719,14 +716,33 @@ pub struct WindowItem {
     /// The backing windows, in their native order. `members[0]` is the
     /// remembered member; [`Self::representative`] resolves the current one.
     members: Vec<Entity>,
+    /// This item's authored share of its column's content height. It lives on
+    /// the item it measures, so moving, stacking, splitting, or regrouping the
+    /// item carries the authored value along instead of re-deriving which item
+    /// is which afterwards.
+    weight: f64,
+    /// Revision of this item's authored height intent. Advances only when the
+    /// weight is actually edited (ADR 0011).
+    height_intent_revision: u64,
+    /// Native outer-frame height limits, already converted to padded slot
+    /// points. An observation used by projection, never authored intent.
+    native_height_constraint: Option<height::HeightConstraint>,
 }
 
 impl WindowItem {
     /// One item backed by exactly one native window.
     pub fn single(entity: Entity) -> Self {
+        Self::with_members(vec![entity])
+    }
+
+    /// One item backed by `members`, in their given order.
+    fn with_members(members: Vec<Entity>) -> Self {
         Self {
             id: StackItemId::allocate(),
-            members: vec![entity],
+            members,
+            weight: 1.0,
+            height_intent_revision: 0,
+            native_height_constraint: None,
         }
     }
 
@@ -734,10 +750,7 @@ impl WindowItem {
     /// winning. `None` when there is no member.
     pub fn group(members: &[Entity]) -> Option<Self> {
         let members = dedup_entities(members);
-        (!members.is_empty()).then(|| Self {
-            id: StackItemId::allocate(),
-            members,
-        })
+        (!members.is_empty()).then(|| Self::with_members(members))
     }
 
     /// The stable identity of this item, independent of which backing window
@@ -750,6 +763,39 @@ impl WindowItem {
     /// platform tracking, never a per-mode branch for upper layers.
     pub fn members(&self) -> &[Entity] {
         &self.members
+    }
+
+    /// This item's authored share of its column's content height. `1.0` is the
+    /// equal-share default.
+    pub fn weight(&self) -> f64 {
+        self.weight
+    }
+
+    /// Revision of this item's authored height intent.
+    pub fn height_intent_revision(&self) -> u64 {
+        self.height_intent_revision
+    }
+
+    /// The native height interval observed for this item's representative, in
+    /// padded slot points. `None` when no trusted interval is known.
+    pub fn native_height_constraint(&self) -> Option<height::HeightConstraint> {
+        self.native_height_constraint
+    }
+
+    /// Records a new authored weight and advances the item's height intent
+    /// revision. Callers validate the weight and check for revision exhaustion
+    /// first, so a refused edit leaves the item untouched.
+    pub(crate) fn set_authored_weight(&mut self, weight: f64) {
+        self.weight = weight;
+        self.height_intent_revision = self.height_intent_revision.saturating_add(1);
+    }
+
+    /// Replaces the native height observation. Never touches authored intent.
+    pub(crate) fn set_native_height_constraint(
+        &mut self,
+        constraint: Option<height::HeightConstraint>,
+    ) {
+        self.native_height_constraint = constraint;
     }
 
     /// The window this item currently presents: the focused member when it
@@ -786,20 +832,14 @@ impl WindowItem {
         }
     }
 
-    /// Takes over an existing item's identity when the platform regroups the
-    /// same backing windows into a new item.
-    pub(crate) fn adopt_identity(&mut self, id: StackItemId) {
-        self.id = id;
-    }
-
     /// Gives the item a fresh identity after it was divided into two items.
     pub(crate) fn fresh_identity(&mut self) {
         self.id = StackItemId::allocate();
     }
 
     /// Replaces the backing membership while keeping the item's identity.
-    /// Used by the platform-backed regroup path; an empty list is ignored.
-    #[cfg(test)]
+    /// Used by the regroup paths, so the item keeps its authored height state
+    /// through the membership change; an empty list is ignored.
     pub(crate) fn rebind(&mut self, members: &[Entity]) {
         let members = dedup_entities(members);
         if !members.is_empty() {
@@ -833,30 +873,91 @@ pub(crate) fn representative_member(members: &[Entity], focused: Option<Entity>)
 /// one item too, so there is no separate single-window or native-tab column
 /// mode. Presentation (Stack versus Column Tabs) follows from the content, not
 /// from the type.
+///
+/// The column's identity and intent ([`ColumnState`]) live here, beside the
+/// items, so a structural edit that moves a column moves its intent in the same
+/// value. There is no parallel container aligned by position and therefore no
+/// pair of edits that must agree; see ADR 0028.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Column {
+    state: ColumnState,
     items: Vec<WindowItem>,
 }
 
 impl Column {
-    /// A column holding one single-window item.
+    /// A column holding one single-window item and fresh column intent.
     pub fn single(entity: Entity) -> Self {
         Self {
+            state: ColumnState::default(),
             items: vec![WindowItem::single(entity)],
         }
     }
 
-    /// A column from already-built items. An empty list is not a column.
-    pub(crate) fn from_items(items: Vec<WindowItem>) -> Option<Self> {
+    /// A column from an existing intent state and items. An empty list is not a
+    /// column, so the identity is refused rather than published itemless.
+    fn with_state(state: ColumnState, items: Vec<WindowItem>) -> Option<Self> {
         let mut items = items;
         items.retain(|item| !item.is_empty());
-        (!items.is_empty()).then_some(Self { items })
+        (!items.is_empty()).then_some(Self { state, items })
     }
 
     /// The column's items, top to bottom. This is the only item list the upper
-    /// layers read.
+    /// layers read, and the only place a logical item or its height intent is
+    /// stored.
     pub fn items(&self) -> &[WindowItem] {
         &self.items
+    }
+
+    /// This column's identity, width intent, height policy, and revisions.
+    pub fn state(&self) -> &ColumnState {
+        &self.state
+    }
+
+    pub(crate) fn state_mut(&mut self) -> &mut ColumnState {
+        &mut self.state
+    }
+
+    /// Appends items below this column's last item, keeping identity and intent.
+    fn append_items(&mut self, mut items: Vec<WindowItem>) {
+        self.items.append(&mut items);
+    }
+
+    /// Splits the item at `item_index` out into a column of its own. The
+    /// remainder keeps this column's identity and intent; the returned column
+    /// gets a fresh `ColumnId` with this column's width configuration. `None`
+    /// when the index names no item or the split would leave this column empty.
+    fn split_item(&mut self, item_index: usize) -> Option<Self> {
+        if self.items.len() < 2 || item_index >= self.items.len() {
+            return None;
+        }
+        let item = self.items.remove(item_index);
+        Some(Self {
+            state: self.state.split(),
+            items: vec![item],
+        })
+    }
+
+    /// Drops every backing occurrence of `entity`, keeping this column's
+    /// identity and intent. Returns whether the column has no item left.
+    fn remove_member(&mut self, entity: Entity) -> bool {
+        for item in &mut self.items {
+            item.without_member(entity);
+        }
+        self.items.retain(|item| !item.is_empty());
+        if self.items.is_empty() {
+            return true;
+        }
+        // A removed configuration source can no longer speak for this column.
+        if self.state.config_source == Some(entity) {
+            self.state.config_source = None;
+            self.state.configured_width = None;
+        }
+        false
+    }
+
+    /// Whether this column's windows are exactly `group`, in native order.
+    fn backs_exactly(&self, group: &[Entity]) -> bool {
+        self.window_iter().eq(group.iter().copied())
     }
 
     pub fn len(&self) -> usize {
@@ -898,6 +999,12 @@ impl Column {
     /// The item backed by `entity`, selected or dormant.
     pub(crate) fn item_containing(&self, entity: Entity) -> Option<&WindowItem> {
         self.items.iter().find(|item| item.contains(entity))
+    }
+
+    /// The item backed by `entity`, for a structural edit of that item.
+    #[cfg(test)]
+    pub(crate) fn item_containing_mut(&mut self, entity: Entity) -> Option<&mut WindowItem> {
+        self.items.iter_mut().find(|item| item.contains(entity))
     }
 
     /// Takes the item list out of this column, for a structural edit that
@@ -944,7 +1051,8 @@ impl Column {
     /// Test-only constructor: a column from items, panicking on an empty list.
     #[cfg(test)]
     pub(crate) fn of_items(items: Vec<WindowItem>) -> Self {
-        Self::from_items(items).expect("a test column needs at least one item")
+        Self::with_state(ColumnState::default(), items)
+            .expect("a test column needs at least one item")
     }
 
     /// Test-only structural view: each item's backing entities in order.
@@ -962,8 +1070,10 @@ impl Column {
 #[derive(Clone, Component, Debug, Default)]
 pub struct LayoutStrip {
     id: WorkspaceId,
+    /// The strip's columns, in order. Each column owns its own intent state, so
+    /// this is the only structural collection: there is no second container to
+    /// keep aligned by index (ADR 0028).
     columns: VecDeque<Column>,
-    column_states: VecDeque<ColumnState>,
     structure_revision: u64,
     viewport_width: Option<i32>,
     viewport_height: Option<i32>,
@@ -987,15 +1097,18 @@ impl LayoutStrip {
         }
     }
 
+    /// Every column's intent state, in column order.
     pub fn column_states(&self) -> impl Iterator<Item = &ColumnState> {
-        self.column_states.iter()
+        self.columns.iter().map(Column::state)
     }
+    /// The intent state of the column at `index`.
     pub fn column_state(&self, index: usize) -> Option<&ColumnState> {
-        self.column_states.get(index)
+        self.columns.get(index).map(Column::state)
     }
     pub fn column_id(&self, entity: Entity) -> Option<ColumnId> {
-        self.column_state(self.index_of(entity).ok()?)
-            .map(|state| state.id)
+        self.columns
+            .get(self.index_of(entity).ok()?)
+            .map(|column| column.state.id)
     }
     pub fn structure_revision(&self) -> u64 {
         self.structure_revision
@@ -1003,11 +1116,12 @@ impl LayoutStrip {
 
     pub fn set_width_intent(&mut self, id: ColumnId, width: WidthIntent) -> Result<bool> {
         width.validate()?;
-        let state = self
-            .column_states
+        let column = self
+            .columns
             .iter_mut()
-            .find(|state| state.id == id)
+            .find(|column| column.state.id == id)
             .ok_or_else(|| Error::NotFound("column identity no longer exists".into()))?;
+        let state = column.state_mut();
         if state.width == width {
             // An explicit inherit/reset before first projection is also an
             // initialization choice, even when its value matches the default.
@@ -1033,7 +1147,8 @@ impl LayoutStrip {
         initial_width: i32,
     ) -> Result<bool> {
         let mut changed = self.set_column_default(id, width)?;
-        if let Some(state) = self.column_states.iter_mut().find(|state| state.id == id) {
+        if let Some(column) = self.columns.iter_mut().find(|column| column.state.id == id) {
+            let state = column.state_mut();
             if !state.width_initialized {
                 if width.is_none()
                     && state.width == WidthIntent::InheritConfig
@@ -1054,11 +1169,12 @@ impl LayoutStrip {
         if let Some(width) = width {
             width.validate()?;
         }
-        let state = self
-            .column_states
+        let column = self
+            .columns
             .iter_mut()
-            .find(|state| state.id == id)
+            .find(|column| column.state.id == id)
             .ok_or_else(|| Error::NotFound("column identity no longer exists".into()))?;
+        let state = column.state_mut();
         if state.configured_width == width {
             return Ok(false);
         }
@@ -1073,11 +1189,12 @@ impl LayoutStrip {
         id: ColumnId,
         constraints: Vec<WidthConstraint>,
     ) -> Result<bool> {
-        let state = self
-            .column_states
+        let column = self
+            .columns
             .iter_mut()
-            .find(|state| state.id == id)
+            .find(|column| column.state.id == id)
             .ok_or_else(|| Error::NotFound("column identity no longer exists".into()))?;
+        let state = column.state_mut();
         if state.constraints == constraints {
             return Ok(false);
         }
@@ -1093,11 +1210,12 @@ impl LayoutStrip {
         id: ColumnId,
         constraints: Vec<WidthConstraint>,
     ) -> Result<bool> {
-        let state = self
-            .column_states
+        let column = self
+            .columns
             .iter_mut()
-            .find(|state| state.id == id)
+            .find(|column| column.state.id == id)
             .ok_or_else(|| Error::NotFound("column identity no longer exists".into()))?;
+        let state = column.state_mut();
         if state.native_constraints == constraints {
             return Ok(false);
         }
@@ -1106,17 +1224,17 @@ impl LayoutStrip {
     }
 
     pub fn toggle_full_width(&mut self, id: ColumnId) -> Result<bool> {
-        let state = self
-            .column_states
+        let column = self
+            .columns
             .iter()
-            .find(|state| state.id == id)
+            .find(|column| column.state.id == id)
             .ok_or_else(|| Error::NotFound("column identity no longer exists".into()))?;
-        let old = state.width;
-        let restored = state.restore_width;
+        let old = column.state.width;
+        let restored = column.state.restore_width;
         let next = restored.unwrap_or(WidthIntent::ViewportRatio(1.0));
         let changed = self.set_width_intent(id, next)?;
-        if let Some(state) = self.column_states.iter_mut().find(|state| state.id == id) {
-            state.restore_width = if restored.is_some() { None } else { Some(old) };
+        if let Some(column) = self.columns.iter_mut().find(|column| column.state.id == id) {
+            column.state_mut().restore_width = if restored.is_some() { None } else { Some(old) };
         }
         Ok(changed)
     }
@@ -1159,8 +1277,9 @@ impl LayoutStrip {
         index: usize,
     ) -> std::result::Result<EffectiveColumnWidth, WidthProjectionBlocked> {
         let state = self
-            .column_states
+            .columns
             .get(index)
+            .map(Column::state)
             .ok_or(WidthProjectionBlocked::InvalidIntent)?;
         let width = state.width;
         project_column_width(
@@ -1200,8 +1319,9 @@ impl LayoutStrip {
         viewport: Option<i32>,
     ) -> std::result::Result<EffectiveColumnWidth, WidthProjectionBlocked> {
         let state = self
-            .column_states
+            .columns
             .get(index)
+            .map(Column::state)
             .ok_or(WidthProjectionBlocked::InvalidIntent)?;
         project_column_width(
             state.width,
@@ -1215,8 +1335,10 @@ impl LayoutStrip {
         )
     }
 
+    /// Marks exactly one structural revision advance. Every structural edit
+    /// calls this once, and nothing else needs to follow it: item height state
+    /// moved with its item, so there is no second structure to repair.
     fn structure_changed(&mut self) {
-        self.sync_height_items();
         self.structure_revision = self
             .structure_revision
             .checked_add(1)
@@ -1259,13 +1381,8 @@ impl LayoutStrip {
     ///   the window is appended to the end.
     /// * `entity` - Entity of the window to insert.
     pub fn insert_at(&mut self, index: usize, entity: Entity) {
-        self.column_states
-            .insert(index.min(self.len()), ColumnState::default());
-        if index >= self.len() {
-            self.columns.push_back(Column::single(entity));
-        } else {
-            self.columns.insert(index, Column::single(entity));
-        }
+        self.columns
+            .insert(index.min(self.len()), Column::single(entity));
         self.structure_changed();
     }
 
@@ -1279,7 +1396,6 @@ impl LayoutStrip {
             return;
         }
         self.columns.push_back(Column::single(entity));
-        self.column_states.push_back(ColumnState::default());
         self.structure_changed();
     }
 
@@ -1301,14 +1417,12 @@ impl LayoutStrip {
         let Some(column) = self.columns.remove(source) else {
             return false;
         };
-        let state = self.column_states.remove(source).expect("column metadata");
         let anchor = if source < anchor { anchor - 1 } else { anchor };
         let destination = match placement {
             Placement::Before => anchor,
             Placement::After => anchor + 1,
         };
-        self.columns.insert(destination, column);
-        self.column_states.insert(destination, state);
+        self.columns.insert(destination.min(self.len()), column);
         if source != destination {
             self.structure_changed();
         }
@@ -1321,18 +1435,14 @@ impl LayoutStrip {
             .and_then(|index| self.columns.get(index).cloned())
     }
 
-    /// Appends an already grouped column.
-    #[cfg(test)]
+    /// Appends an already grouped column, keeping that column's identity and
+    /// intent: the state travels inside the column value, so no caller has to
+    /// remember to pass a matching one.
     pub(crate) fn append_column(&mut self, column: Column) {
-        self.append_column_with_state(column, ColumnState::default());
-    }
-
-    pub(crate) fn append_column_with_state(&mut self, column: Column, state: ColumnState) {
         for entity in column.window_iter().collect::<Vec<_>>() {
             self.remove(entity);
         }
         self.columns.push_back(column);
-        self.column_states.push_back(state);
         self.structure_changed();
     }
 
@@ -1341,7 +1451,6 @@ impl LayoutStrip {
             return;
         }
         self.columns.append(&mut other.columns);
-        self.column_states.append(&mut other.column_states);
         self.structure_changed();
         other.structure_changed();
     }
@@ -1356,29 +1465,32 @@ impl LayoutStrip {
         let mut extracted = Self {
             id: self.id,
             columns: self.columns.clone(),
-            column_states: self.column_states.clone(),
             ..self.clone()
         };
         let split_item_ids = self
-            .column_states
+            .columns
             .iter()
-            .flat_map(|state| &state.height_items)
+            .flat_map(Column::items)
             .filter(|item| {
-                item.members.iter().any(|member| selected.contains(member))
-                    && item.members.iter().any(|member| !selected.contains(member))
+                item.members()
+                    .iter()
+                    .any(|member| selected.contains(member))
+                    && item
+                        .members()
+                        .iter()
+                        .any(|member| !selected.contains(member))
             })
-            .map(|item| item.id)
+            .map(WindowItem::id)
             .collect::<std::collections::HashSet<_>>();
         let split_ids = self
             .columns
             .iter()
-            .zip(&self.column_states)
-            .filter(|(column, _)| {
+            .filter(|column| {
                 let members = column.window_iter().collect::<Vec<_>>();
                 members.iter().any(|e| selected.contains(e))
                     && members.iter().any(|e| !selected.contains(e))
             })
-            .map(|(_, state)| state.id)
+            .map(|column| column.state.id)
             .collect::<std::collections::HashSet<_>>();
         for entity in extracted.all_windows() {
             if !selected.contains(&entity) {
@@ -1388,19 +1500,15 @@ impl LayoutStrip {
         for entity in selected {
             self.remove(*entity);
         }
-        for state in self
-            .column_states
-            .iter_mut()
-            .chain(extracted.column_states.iter_mut())
-        {
-            if split_ids.contains(&state.id) {
-                *state = state.split();
+        for column in self.columns.iter_mut().chain(extracted.columns.iter_mut()) {
+            if split_ids.contains(&column.state.id) {
+                column.state = column.state.split();
             }
         }
         // A divided item must not keep its old identity on both sides of the
-        // move: each surviving half is its own logical item now. The height
-        // state follows the new id through the membership fallback in
-        // `sync_height_items`, so the authored weight survives.
+        // move: each surviving half is its own logical item now. The authored
+        // weight is already on the item, so each half keeps it without being
+        // re-derived from membership.
         for strip in [&mut *self, &mut extracted] {
             for column in &mut strip.columns {
                 for item in column.items_mut() {
@@ -1443,53 +1551,52 @@ impl LayoutStrip {
         if self
             .columns
             .get(index)
-            .is_some_and(|column| column.window_iter().eq(group.iter().copied()))
+            .is_some_and(|column| column.backs_exactly(&group))
         {
             return;
         }
-        let preserved_item = group
+        // The item that already backs the group keeps its identity *and* its
+        // authored height state; the regroup only rewrites its membership.
+        let Some(mut item) = group
             .iter()
-            .find_map(|e| self.item_backing(*e).map(WindowItem::id));
-        let preserved = group.iter().find_map(|e| {
-            self.index_of(*e)
+            .find_map(|entity| self.item_backing(*entity).cloned())
+            .or_else(|| WindowItem::group(&group))
+        else {
+            return;
+        };
+        let preserved = group.iter().find_map(|entity| {
+            self.index_of(*entity)
                 .ok()
-                .and_then(|i| self.column_states.get(i).cloned())
+                .and_then(|index| self.columns.get(index))
+                .map(|column| column.state.clone())
         });
         for entity in &group {
             self.remove(*entity);
         }
-        let preserved = preserved.map(|state| {
-            if self
-                .column_states
-                .iter()
-                .any(|existing| existing.id == state.id)
+        item.rebind(&group);
+        // A leftover half of the same item may still hold this identity
+        // elsewhere in the strip: the new item is its own logical item now, and
+        // keeps the height state it already carries.
+        if self.item_with_id(item.id()).is_some() {
+            item.fresh_identity();
+        }
+        let state = match preserved {
+            Some(state)
+                if self
+                    .columns
+                    .iter()
+                    .any(|column| column.state.id == state.id) =>
             {
                 state.split()
-            } else {
-                state
             }
-        });
-
-        let index = index.min(self.len());
-        let Some(column) = WindowItem::group(&group)
-            .map(|mut item| {
-                if let Some(id) = preserved_item {
-                    item.adopt_identity(id);
-                }
-                item
-            })
-            .and_then(|item| Column::from_items(vec![item]))
-        else {
+            Some(state) => state,
+            None => ColumnState::default(),
+        };
+        let Some(column) = Column::with_state(state, vec![item]) else {
             return;
         };
-        if index >= self.len() {
-            self.column_states.push_back(preserved.unwrap_or_default());
-            self.columns.push_back(column);
-        } else {
-            self.column_states
-                .insert(index, preserved.unwrap_or_default());
-            self.columns.insert(index, column);
-        }
+        let index = index.min(self.len());
+        self.columns.insert(index, column);
         self.structure_changed();
     }
 
@@ -1507,19 +1614,17 @@ impl LayoutStrip {
         }
         self.remove(follower);
         let index = self.index_of(leader)?;
-        let Some(mut column) = self.columns.remove(index) else {
-            return Err(Error::NotFound("column no longer exists".into()));
-        };
-        if let Some(item) = column
-            .items_mut()
-            .iter_mut()
-            .find(|item| item.contains(leader))
-        {
+        let members = {
+            let item = self.columns[index]
+                .item_containing(leader)
+                .ok_or_else(|| Error::NotFound("window item no longer exists".into()))?;
             let mut members = vec![follower];
             members.extend(item.members().iter().copied());
+            members
+        };
+        if let Some(item) = self.columns[index].item_containing_mut(leader) {
             item.rebind(&members);
         }
-        self.columns.insert(index, column);
         self.structure_changed();
         Ok(())
     }
@@ -1536,30 +1641,12 @@ impl LayoutStrip {
         let Ok(index) = self.index_of(entity) else {
             return;
         };
-        let Some(column) = self.columns.remove(index) else {
-            return;
-        };
-        let mut items = column.take_items();
-        for item in &mut items {
-            item.without_member(entity);
-        }
-        items.retain(|item| !item.is_empty());
-        let replaced = !items.is_empty();
-        if replaced {
-            self.columns.insert(
-                index,
-                Column::from_items(items).expect("items are nonempty"),
-            );
-            if self
-                .column_states
-                .get(index)
-                .is_some_and(|state| state.config_source == Some(entity))
-            {
-                self.column_states[index].config_source = None;
-                self.column_states[index].configured_width = None;
-            }
-        } else {
-            self.column_states.remove(index);
+        let emptied = self
+            .columns
+            .get_mut(index)
+            .is_some_and(|column| column.remove_member(entity));
+        if emptied {
+            self.columns.remove(index);
         }
         self.structure_changed();
     }
@@ -1590,11 +1677,10 @@ impl LayoutStrip {
     /// * `left` - The index of the first panel.
     /// * `right` - The index of the second panel.
     pub fn swap(&mut self, left: usize, right: usize) {
-        if left == right {
+        if left == right || left >= self.len() || right >= self.len() {
             return;
         }
         self.columns.swap(left, right);
-        self.column_states.swap(left, right);
         self.structure_changed();
     }
 
@@ -1667,16 +1753,17 @@ impl LayoutStrip {
             return Ok(false);
         }
 
-        let column_to_stack = self.columns.remove(index).unwrap();
-        let source_state = self.column_states.remove(index).expect("column metadata");
-        self.column_states[index - 1]
-            .height_items
-            .extend(source_state.height_items);
-        let target_column = self.columns.remove(index - 1).unwrap();
-        let mut items = target_column.take_items();
-        items.append(&mut column_to_stack.take_items());
-        let new_column = Column::from_items(items).expect("stacking keeps at least one item");
-        self.columns.insert(index - 1, new_column);
+        let Some(source) = self.columns.remove(index) else {
+            return Ok(false);
+        };
+        let Some(target) = self.columns.get_mut(index - 1) else {
+            // Unreachable: `index > 0` and only one column left the strip.
+            self.columns.insert(index, source);
+            return Ok(false);
+        };
+        // Each item keeps its own authored weight and native constraint, so
+        // stacking is just a move of item lists into the target column.
+        target.append_items(source.take_items());
         self.structure_changed();
         Ok(true)
     }
@@ -1693,15 +1780,11 @@ impl LayoutStrip {
             return Ok(false);
         };
 
-        let moved_height = self.height_state(entity).cloned();
         for member in item.window_iter() {
             self.remove(member);
         }
         // The target is in another column and cannot have been removed above.
         let target = self.index_of(onto)?;
-        if let Some(state) = moved_height {
-            self.column_states[target].height_items.push(state);
-        }
         self.columns[target].push_item(item);
         self.structure_changed();
         Ok(true)
@@ -1750,21 +1833,14 @@ impl LayoutStrip {
     /// the window is not found. All eligibility checks precede removal.
     pub fn unstack(&mut self, entity: Entity) -> Result<bool> {
         let index = self.index_of(entity)?;
-        if self.columns[index].len() < 2 {
+        let Some(item_index) = self.columns[index].position_of(entity) else {
+            return Err(Error::NotFound(format!("Entity {entity} not in stack")));
+        };
+        // A one-item column has nothing to split out, and `split_item` reports
+        // that rather than leaving a half behind.
+        let Some(unstacked) = self.columns[index].split_item(item_index) else {
             return Ok(false);
-        }
-        let item_index = self.columns[index]
-            .position_of(entity)
-            .ok_or_else(|| Error::NotFound(format!("Entity {entity} not in stack")))?;
-        let column = self.columns.remove(index).unwrap();
-        let new_state = self.column_states[index].split();
-        self.column_states.insert(index + 1, new_state);
-
-        let mut items = column.take_items();
-        let removed_item = items.remove(item_index);
-        let remaining = Column::from_items(items).expect("the column kept another item");
-        let unstacked = Column::from_items(vec![removed_item]).expect("one item remains");
-        self.columns.insert(index, remaining);
+        };
         self.columns.insert(index + 1, unstacked);
         self.structure_changed();
         Ok(true)
@@ -2082,6 +2158,16 @@ impl LayoutStrip {
         self.columns
             .iter()
             .find_map(|column| column.item_containing(entity))
+    }
+
+    /// The item carrying `id` anywhere in the strip. Identity uniqueness is
+    /// maintained by the structural edits themselves, so this is a lookup, not a
+    /// re-association pass.
+    fn item_with_id(&self, id: StackItemId) -> Option<&WindowItem> {
+        self.columns
+            .iter()
+            .flat_map(Column::items)
+            .find(|item| item.id() == id)
     }
 
     fn tab_group_members(&self, entity: Entity) -> Option<&[Entity]> {
@@ -3460,9 +3546,8 @@ impl LayoutStrip {
     /// those inputs to explicit intent so these tests continue testing
     /// positioning/height behavior without retaining a production writer.
     ///
-    /// This must stay in this module: it needs `sync_height_items`, which is
-    /// `pub(super)` in `src/ecs/height_intent.rs` and therefore invisible to
-    /// `crate::tests`. It is `#[cfg(test)]`, so no release build carries it.
+    /// This stays in this module because it edits the column's private intent
+    /// state directly. It is `#[cfg(test)]`, so no release build carries it.
     pub(crate) fn fixture_relative_positions<W>(
         &self,
         height: i32,
@@ -3472,21 +3557,18 @@ impl LayoutStrip {
         W: Fn(Entity) -> Option<IRect>,
     {
         let mut strip = self.clone();
-        while strip.column_states.len() < strip.columns.len() {
-            strip.column_states.push_back(ColumnState::default());
-        }
-        for (column, state) in strip.columns.iter().zip(&mut strip.column_states) {
-            if let Some(size) = column
+        for column in &mut strip.columns {
+            let width = if let Some(size) = column
                 .window_iter()
                 .filter_map(frame)
                 .find_map(checked_frame_size)
             {
-                state.width = WidthIntent::Absolute(f64::from(size.x));
+                WidthIntent::Absolute(f64::from(size.x))
             } else {
-                state.width = WidthIntent::Absolute(1.0);
-            }
+                WidthIntent::Absolute(1.0)
+            };
+            column.state_mut().width = width;
         }
-        strip.sync_height_items();
         strip
             .relative_positions(height, frame)
             .collect::<Vec<_>>()
