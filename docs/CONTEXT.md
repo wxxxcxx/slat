@@ -275,10 +275,27 @@ column's left by default, and `bar_position` also allows `right`, `top`, and
 a negative offset deliberately overlaps the content. A fitting icon group is
 centered on the bar's flow axis; when the column holds more items than the bar can
 show, the group starts at the bar's own start and the bar scrolls its icon band, and
-a scroll there never selects another item. Clicking an icon selects that item and
-focuses and raises its representative window. Not to be confused with the Bar (the
-menu-bar pill), which is a different overlay.
+a scroll there never selects another item. Appearance is configuration, not
+layout ([ADR 0050](adr/0050-column-tabs-bar-appearance-and-interaction.md)):
+`background_color` fills the plate, `active_color` the active item's cell,
+`hover_color` the icon under the pointer, and `pressed_color` the pressed one;
+`icon_padding` is the room kept on each side of an icon inside a cell of
+`bar_thickness`, and `tooltip = false` removes the title tooltip without changing
+the icons or the click path. Clicking an icon selects that item and focuses and
+raises its representative window. Not to be confused with the Bar (the menu-bar
+pill), which is a different overlay.
 _Avoid_: tab strip, deck bar, sidebar (the bar is not layout)
+
+**Column Tabs Bar Pointer State**:
+The hovered and pressed icon indexes one bar holds between pointer events, owned by
+the pure `BarInteraction` state machine and interpreted through that bar's
+`BarStack`. A cell's fill follows one precedence: pressed, then hovered, then
+active, then idle. A press followed by a release on the same cell is the only
+click; releasing elsewhere, on blank bar, or after leaving the bar is not. A plan
+replacement or a scroll checks both indexes against the newly visible cells and
+drops any index whose cell is no longer drawn, so no highlight can name a cell the
+bar does not show.
+_Avoid_: selection (the pointer state selects nothing), focus
 
 **Column Extent**:
 The horizontal space one column occupies in its strip, which is exactly its

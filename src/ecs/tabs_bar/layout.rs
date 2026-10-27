@@ -238,6 +238,18 @@ impl BarStack {
         slots
     }
 
+    /// Whether one item's cell is currently drawn inside the bar.
+    ///
+    /// This is the validity test a hover or pressed index is checked against
+    /// after a scroll or a plan replacement: an index that is no longer drawn
+    /// cannot keep a highlight, because the pointer would be over a card the
+    /// bar does not show.
+    pub(crate) fn contains_visible(&self, index: usize) -> bool {
+        self.visible_slots()
+            .iter()
+            .any(|(candidate, _)| *candidate == index)
+    }
+
     /// The rectangle of the cell starting at `position` on the flow axis.
     fn cell_rect(&self, position: f64, cell: f64, cross: f64) -> BarRect {
         if self.orientation.is_vertical() {

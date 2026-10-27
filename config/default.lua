@@ -33,8 +33,14 @@ spool.setup {
     bar_alignment = "center", -- "start", "center", or "end" along that edge.
     bar_offset = 0, -- points outward; negative overlaps the content on purpose.
     icon_size = 16, -- points; 6-48, and it must fit inside bar_thickness.
+    icon_padding = 2, -- points kept on each side of an icon; icon + 2*padding <= bar_thickness.
     icon_spacing = 0, -- points between two icon cells.
     corner_radius = 6, -- points.
+    background_color = "#0F0F0F8C", -- plate fill; #RRGGBB or #RRGGBBAA.
+    active_color = "#FFFFFF38", -- fill behind the active item's icon.
+    hover_color = "#FFFFFF24", -- fill behind the icon under the pointer.
+    pressed_color = "#FFFFFF40", -- fill behind the icon being pressed.
+    tooltip = true, -- show the window title on hover; false registers no tooltip.
   },
   -- Editable preferences, not built-in window classification. Higher priority
   -- wins per field; equal priorities use rule-name order. Omit a matcher to

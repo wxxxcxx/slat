@@ -384,8 +384,14 @@ fn tabs_bar_preferences(column_tabs: crate::config::column_tabs::ColumnTabsPrefe
         "bar_alignment":column_tabs.bar_alignment.as_str(),
         "bar_offset":column_tabs.bar_offset,
         "icon_size":column_tabs.icon_size,
+        "icon_padding":column_tabs.icon_padding,
         "icon_spacing":column_tabs.icon_spacing,
         "corner_radius":column_tabs.corner_radius,
+        "background_color":column_tabs.background_color.to_hex(),
+        "active_color":column_tabs.active_color.to_hex(),
+        "hover_color":column_tabs.hover_color.to_hex(),
+        "pressed_color":column_tabs.pressed_color.to_hex(),
+        "tooltip":column_tabs.tooltip,
         "occupies_layout":false,
     })
 }
@@ -999,6 +1005,13 @@ mod tests {
         assert_eq!(bar["bar_length_ratio"], 1.0);
         assert_eq!(bar["bar_alignment"], "center");
         assert_eq!(bar["bar_offset"], 0.0);
+        assert_eq!(bar["icon_padding"], 2.0);
+        assert_eq!(bar["corner_radius"], 6.0);
+        assert_eq!(bar["background_color"], "#0F0F0F8C");
+        assert_eq!(bar["active_color"], "#FFFFFF38");
+        assert_eq!(bar["hover_color"], "#FFFFFF24");
+        assert_eq!(bar["pressed_color"], "#FFFFFF40");
+        assert_eq!(bar["tooltip"], true);
         assert_eq!(bar["occupies_layout"], false);
         let column = &presentation["columns"][0];
         assert_eq!(column["index"], 0);

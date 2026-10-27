@@ -134,6 +134,44 @@ impl Color {
     pub const fn rgba_array(&self) -> [f64; 4] {
         [self.r, self.g, self.b, self.a]
     }
+
+    /// The color as an uppercase `#RRGGBBAA` string.
+    ///
+    /// This is the spelling configuration accepts, so diagnostics can report a
+    /// color in a form an operator can paste back into `spool.setup`.
+    #[must_use]
+    pub fn to_hex(self) -> String {
+        let component = |value: f64| {
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "the value is clamped to 0..=1 before scaling to 0..=255"
+            )]
+            let byte = (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+            byte
+        };
+        format!(
+            "#{:02X}{:02X}{:02X}{:02X}",
+            component(self.r),
+            component(self.g),
+            component(self.b),
+            component(self.a)
+        )
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Color {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = <String as serde::Deserialize>::deserialize(deserializer)?;
+        Self::parse_hex(&raw).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "expected a color as #RRGGBB or #RRGGBBAA, got {raw:?}"
+            ))
+        })
+    }
 }
 
 impl From<(f64, f64, f64)> for Color {
@@ -674,5 +712,39 @@ mod color_tests {
         assert_eq!(arr, [0.2, 0.4, 0.6, 0.8]);
         assert_eq!(Color::from((0.2, 0.4, 0.6)), Color::rgb(0.2, 0.4, 0.6));
         assert_eq!(Color::from([0.2, 0.4, 0.6, 0.8]), c);
+    }
+
+    #[test]
+    fn color_round_trips_through_the_hex_spelling_configuration_accepts() {
+        for (hex, color) in [
+            ("#0F0F0F8C", Color::from_u8(0x0F, 0x0F, 0x0F, 0x8C)),
+            ("#FFFFFF38", Color::from_u8(0xFF, 0xFF, 0xFF, 0x38)),
+            ("#00000000", Color::TRANSPARENT),
+        ] {
+            assert_eq!(Color::parse_hex(hex), Some(color));
+            assert_eq!(color.to_hex(), hex);
+        }
+        assert_eq!(
+            Color::rgba(2.0, -1.0, 0.5, 0.5).to_hex(),
+            "#FF008080",
+            "a value outside the unit range is clamped, never wrapped"
+        );
+    }
+
+    #[test]
+    fn a_color_deserializes_from_configuration_hex_and_rejects_anything_else() {
+        assert_eq!(
+            serde_json::from_str::<Color>("\"#FFFFFF38\"").expect("valid color"),
+            Color::from_u8(0xFF, 0xFF, 0xFF, 0x38)
+        );
+        assert_eq!(
+            serde_json::from_str::<Color>("\"000000\"").expect("a missing # and alpha"),
+            Color::BLACK
+        );
+        let error = serde_json::from_str::<Color>("\"broken\"").expect_err("invalid color");
+        assert!(
+            error.to_string().contains("#RRGGBB"),
+            "the error must state the accepted spellings: {error}"
+        );
     }
 }

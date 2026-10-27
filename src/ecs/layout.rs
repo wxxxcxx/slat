@@ -3216,10 +3216,11 @@ mod tests {
         );
 
         // A hot reload that moves the bar to the bottom, thickens it, shortens it,
-        // re-aligns it and pulls it inward must change no frame, no column origin
-        // and no column width: the bar floats outside the layout entirely.
+        // re-aligns it, pulls it inward, pads its icons and recolours it must
+        // change no frame, no column origin and no column width: the bar floats
+        // outside the layout entirely.
         let reloaded = Config::try_from(
-            r#"{"column_tabs": {"bar_position": "bottom", "bar_thickness": 40, "bar_length_ratio": 0.5, "bar_alignment": "end", "bar_offset": -8, "icon_size": 18}}"#,
+            r##"{"column_tabs": {"bar_position": "bottom", "bar_thickness": 40, "bar_length_ratio": 0.5, "bar_alignment": "end", "bar_offset": -8, "icon_size": 18, "icon_padding": 3, "corner_radius": 10, "background_color": "#10203040", "active_color": "#50607080", "hover_color": "#90A0B0C0", "pressed_color": "#D0E0F020", "tooltip": false}}"##,
         )
         .expect("hot-reload configuration");
         app.world()

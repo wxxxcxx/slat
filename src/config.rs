@@ -1967,8 +1967,29 @@ mod lua_setup_tests {
         );
         assert!((preferences.bar_offset - 0.0).abs() < f64::EPSILON);
         assert!((preferences.icon_size - 16.0).abs() < f64::EPSILON);
+        assert!((preferences.icon_padding - 2.0).abs() < f64::EPSILON);
         assert!((preferences.icon_spacing - 0.0).abs() < f64::EPSILON);
         assert!((preferences.corner_radius - 6.0).abs() < f64::EPSILON);
+        assert_eq!(
+            preferences.background_color,
+            crate::util::Color::from_u8(0x0F, 0x0F, 0x0F, 0x8C)
+        );
+        assert_eq!(
+            preferences.active_color,
+            crate::util::Color::from_u8(0xFF, 0xFF, 0xFF, 0x38)
+        );
+        assert_eq!(
+            preferences.hover_color,
+            crate::util::Color::from_u8(0xFF, 0xFF, 0xFF, 0x24)
+        );
+        assert_eq!(
+            preferences.pressed_color,
+            crate::util::Color::from_u8(0xFF, 0xFF, 0xFF, 0x40)
+        );
+        assert!(
+            preferences.tooltip,
+            "the title tooltip is on unless it is switched off"
+        );
         assert_eq!(
             config_from_source("return {}").column_tabs(),
             preferences,
@@ -2054,6 +2075,80 @@ mod lua_setup_tests {
                 error.to_string().contains("column_tabs")
                     || error.to_string().contains("unknown field"),
                 "the error must name the rejected table: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn column_tabs_accepts_colors_padding_and_the_tooltip_switch() {
+        let config = config_from_source(
+            r##"return { column_tabs = {
+                background_color = "#10203040",
+                active_color = "#506070",
+                hover_color = "#90A0B0C0",
+                pressed_color = "#D0E0F020",
+                icon_padding = 3,
+                tooltip = false,
+            } }"##,
+        );
+        let preferences = config.column_tabs();
+        assert_eq!(
+            preferences.background_color,
+            crate::util::Color::from_u8(0x10, 0x20, 0x30, 0x40)
+        );
+        assert_eq!(
+            preferences.active_color,
+            crate::util::Color::from_u8(0x50, 0x60, 0x70, 0xFF)
+        );
+        assert_eq!(
+            preferences.hover_color,
+            crate::util::Color::from_u8(0x90, 0xA0, 0xB0, 0xC0)
+        );
+        assert_eq!(
+            preferences.pressed_color,
+            crate::util::Color::from_u8(0xD0, 0xE0, 0xF0, 0x20)
+        );
+        assert!((preferences.icon_padding - 3.0).abs() < f64::EPSILON);
+        assert!(!preferences.tooltip);
+        // A reload republishes the appearance without touching anything layout
+        // owns: only the color, padding and tooltip fields change.
+        config.replace_inner_from(&config_from_source(
+            "return { column_tabs = { background_color = '#000000' } }",
+        ));
+        let after = config.column_tabs();
+        assert_eq!(after.background_color, crate::util::Color::BLACK);
+        assert!(
+            after.tooltip,
+            "an omitted tooltip returns to its default on reload"
+        );
+        assert!((after.icon_padding - 2.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_malformed_color_or_icon_padding_rejects_the_whole_column_tabs_table() {
+        let lua = Lua::new();
+        for source in [
+            "return { column_tabs = { background_color = \"broken\" } }",
+            "return { column_tabs = { active_color = \"#FFF\" } }",
+            "return { column_tabs = { hover_color = 42 } }",
+            "return { column_tabs = { pressed_color = \"#GGGGGG\" } }",
+            "return { column_tabs = { icon_padding = -1 } }",
+            "return { column_tabs = { icon_padding = 0/0 } }",
+            "return { column_tabs = { icon_padding = 3, bar_thickness = 20, icon_size = 16 } }",
+            "return { column_tabs = { tooltip = \"yes\" } }",
+            "return { column_tabs = { tooltip = 1 } }",
+        ] {
+            let value: mlua::Value = lua.load(source).eval().expect("valid Lua");
+            let error = config_from_lua(&lua, value)
+                .expect_err("a malformed appearance value must be rejected");
+            let message = error.to_string();
+            assert!(
+                message.contains("column_tabs")
+                    || message.contains("color")
+                    || message.contains("icon_padding")
+                    || message.contains("tooltip")
+                    || message.contains("deserialize error"),
+                "the error must reject the value: {message}"
             );
         }
     }

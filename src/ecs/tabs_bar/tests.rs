@@ -8,6 +8,7 @@ use bevy::ecs::system::RunSystemOnce;
 use bevy::ecs::world::World;
 use bevy::math::IRect;
 
+use super::interaction::{BarCellState, BarInteraction};
 use super::layout::BarRect;
 use super::*;
 use crate::column_tabs::ColumnDefaultMode;
@@ -61,8 +62,14 @@ fn plan(space: u64, column: u64, generation: u64, icons: Vec<TabsBarIcon>) -> Ta
         rect: BarRect::new(400.0, 0.0, 28.0, 900.0),
         position: crate::config::column_tabs::TabsBarPosition::Right,
         icon_size: 16.0,
+        icon_padding: 2.0,
         spacing: 0.0,
         corner_radius: 6.0,
+        background_color: crate::util::Color::from_u8(0x0F, 0x0F, 0x0F, 0x8C),
+        active_color: crate::util::Color::from_u8(0xFF, 0xFF, 0xFF, 0x38),
+        hover_color: crate::util::Color::from_u8(0xFF, 0xFF, 0xFF, 0x24),
+        pressed_color: crate::util::Color::from_u8(0xFF, 0xFF, 0xFF, 0x40),
+        tooltip: true,
         scroll: 0.0,
         icons,
     }
@@ -897,5 +904,117 @@ fn the_icon_band_scrolls_along_the_bar_own_axis() {
         horizontal_plan.corner_radius,
         6.0,
         "the plan carries the configured corner radius to the surface",
+    );
+}
+
+/// The plan carries the appearance values to the surface, and `tooltip` reaches
+/// it as one boolean rather than a per-draw decision.
+#[test]
+fn the_plan_carries_the_configured_style_and_the_tooltip_switch() {
+    let preferences = ColumnTabsPreferences {
+        bar_position: TabsBarPosition::Right,
+        icon_padding: 3.0,
+        corner_radius: 10.0,
+        background_color: crate::util::Color::from_u8(0x10, 0x20, 0x30, 0x40),
+        active_color: crate::util::Color::from_u8(0x50, 0x60, 0x70, 0x80),
+        hover_color: crate::util::Color::from_u8(0x90, 0xA0, 0xB0, 0xC0),
+        pressed_color: crate::util::Color::from_u8(0xD0, 0xE0, 0xF0, 0x20),
+        tooltip: false,
+        ..ColumnTabsPreferences::default()
+    };
+    let bar = bar_world_with(ColumnDefaultMode::Tabs, preferences, |content| content);
+    let plan = bar.plan();
+    assert_points(
+        plan.icon_padding,
+        3.0,
+        "the plan carries the configured icon padding",
+    );
+    assert_points(
+        plan.corner_radius,
+        10.0,
+        "the plan carries the configured corner radius",
+    );
+    assert_eq!(
+        plan.background_color,
+        crate::util::Color::from_u8(0x10, 0x20, 0x30, 0x40)
+    );
+    assert_eq!(
+        plan.active_color,
+        crate::util::Color::from_u8(0x50, 0x60, 0x70, 0x80)
+    );
+    assert_eq!(
+        plan.hover_color,
+        crate::util::Color::from_u8(0x90, 0xA0, 0xB0, 0xC0)
+    );
+    assert_eq!(
+        plan.pressed_color,
+        crate::util::Color::from_u8(0xD0, 0xE0, 0xF0, 0x20)
+    );
+    assert!(!plan.tooltip, "tooltip = false reaches the surface");
+    assert!(
+        ColumnTabsPreferences::default().tooltip,
+        "and the default keeps the title tooltip on"
+    );
+    // Every icon still fits: padding changes the drawn image, never the cell.
+    let slot = plan.stack().visible_slots()[0].1;
+    assert_points(
+        slot.width,
+        f64::from(BAR_THICKNESS),
+        "the cell is unchanged",
+    );
+    assert!(
+        plan.icon_size + 2.0 * plan.icon_padding <= slot.width,
+        "the validated padding leaves room for the icon inside the cell"
+    );
+}
+
+/// A republished plan is the only thing that can change which cells exist, so
+/// the pointer state is checked against the new stack: an index the new plan no
+/// longer draws stops being highlighted instead of naming a different item.
+#[test]
+fn a_plan_replacement_clamps_or_clears_pointer_state() {
+    let first = plan(
+        7,
+        3,
+        11,
+        vec![icon(1, 10, true), icon(2, 20, false), icon(3, 30, false)],
+    );
+    let mut interaction = BarInteraction::default();
+    interaction.pointer_moved(&first.stack(), 440.0);
+    assert_eq!(
+        interaction.hovered(),
+        Some(1),
+        "the fixture pointer sits on the second icon"
+    );
+    interaction.pointer_pressed(&first.stack(), 440.0);
+    assert_eq!(
+        interaction.cell_state(1, false),
+        BarCellState::Pressed,
+        "a press outranks the hover fill"
+    );
+
+    let shrunk = TabsBarPlan {
+        generation: 12,
+        icons: vec![icon(1, 10, true), icon(2, 20, false)],
+        ..first.clone()
+    };
+    assert!(
+        !interaction.reconcile(&shrunk.stack()),
+        "an index the new plan still draws keeps its state"
+    );
+    assert_eq!(interaction.pressed(), Some(1));
+
+    let one = TabsBarPlan {
+        generation: 13,
+        icons: vec![icon(1, 10, true)],
+        ..first
+    };
+    assert!(interaction.reconcile(&one.stack()));
+    assert_eq!(interaction.pressed(), None);
+    assert_eq!(interaction.hovered(), None);
+    assert_eq!(
+        interaction.cell_state(0, true),
+        BarCellState::Active,
+        "only the surviving active item keeps a fill"
     );
 }

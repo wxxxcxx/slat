@@ -19,6 +19,7 @@
 //! against current state before anything is selected, focused, or raised.
 
 mod appkit;
+mod interaction;
 pub(crate) mod layout;
 use std::collections::HashMap;
 
@@ -45,6 +46,7 @@ use crate::events::EventSender;
 use crate::manager::Display;
 use crate::platform::{Pid, WinID, WorkspaceId};
 use crate::presentation::{SlotPoint, SlotRect};
+use crate::util::Color;
 
 pub(crate) use appkit::AppKitTabsBarSurface;
 pub(crate) use layout::{BarOrientation, BarRect, stack_scroll_limit};
@@ -88,10 +90,22 @@ pub(crate) struct TabsBarPlan {
     pub position: TabsBarPosition,
     /// One icon's edge length in points.
     pub icon_size: f64,
+    /// Room kept on each side of an icon across the bar thickness, in points.
+    pub icon_padding: f64,
     /// Gap between two adjacent icon cells, along the bar's flow axis.
     pub spacing: f64,
     /// Visual corner radius in points.
     pub corner_radius: f64,
+    /// The plate's fill, parsed once when the plan is built.
+    pub background_color: Color,
+    /// The fill behind the active item's icon.
+    pub active_color: Color,
+    /// The fill behind the icon under the pointer.
+    pub hover_color: Color,
+    /// The fill behind the icon the pointer is pressing.
+    pub pressed_color: Color,
+    /// Whether hovering an icon may show its window title as a tooltip.
+    pub tooltip: bool,
     /// The bar's own icon scroll, already clamped into its range. The icons are
     /// stacked along the flow axis with one cell per item, so a column with more
     /// items than the bar can show scrolls this band instead of selecting another
@@ -404,8 +418,16 @@ pub(crate) fn update_tabs_bars(
 
     let preferences = config.column_tabs();
     let icon_size = f64::from(preferences.icon_size_points());
+    let icon_padding = f64::from(preferences.icon_padding_points());
     let spacing = f64::from(preferences.icon_spacing_points());
     let corner_radius = preferences.corner_radius;
+    // Parsed once for every plan this frame, not once per icon drawn: the colors
+    // are part of the plan, so a reload repaints and never re-parses a fill.
+    let background_color = preferences.background_color;
+    let active_color = preferences.active_color;
+    let hover_color = preferences.hover_color;
+    let pressed_color = preferences.pressed_color;
+    let tooltip = preferences.tooltip;
     let bar_position = preferences.bar_position;
     let orientation = BarOrientation::from_position(bar_position);
     let focused = windows.focused().map(|(_, entity)| entity);
@@ -546,8 +568,14 @@ pub(crate) fn update_tabs_bars(
                 rect,
                 position: bar_position,
                 icon_size,
+                icon_padding,
                 spacing,
                 corner_radius,
+                background_color,
+                active_color,
+                hover_color,
+                pressed_color,
+                tooltip,
                 scroll,
                 icons,
             });
