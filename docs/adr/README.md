@@ -54,3 +54,4 @@ wayfinding map.
 | [0045](0045-column-tabs-bar-is-additive-side-chrome.md) | The Column Tabs bar is additive side chrome | Accepted; supersedes the bar geometry of 0026 |
 | [0046](0046-horizontal-overflow-does-not-float.md) | Horizontal overflow does not float; the strip carries it | Accepted; amends the eligibility and width cap of 0024 |
 | [0047](0047-focus-reveal-targets-column-extent.md) | Focus reveal targets the complete column extent | Accepted; narrows 0045's reveal geometry |
+| [0048](0048-column-tabs-bar-defaults-and-icon-centering.md) | Column Tabs bars start on the left and center a fitting icon stack | Accepted; narrows 0045's default side and icon placement |

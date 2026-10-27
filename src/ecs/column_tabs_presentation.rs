@@ -3450,16 +3450,16 @@ mod tests {
             selection.active_item,
             strip.column_height_items(0).unwrap()[0].id()
         );
-        // The bar is additive side chrome: a Tabs item gets the column's whole
-        // viewport height, and the column reserves the 28pt bar beside it.
+        // The default bar is additive side chrome: a Tabs item gets the column's
+        // whole viewport height, and the column reserves the 28pt bar on its left.
         let content_height = VIEWPORT_HEIGHT;
         let active_frame = layout
             .get(windows[0])
             .expect("the active Tabs item must have a desired frame");
         assert_eq!(
             active_frame,
-            IRect::new(0, 0, COLUMN_WIDTH, content_height),
-            "the active item must request and receive the Tabs window viewport"
+            IRect::new(28, 0, COLUMN_WIDTH + 28, content_height),
+            "the active item must start after the default left bar and keep its width"
         );
         assert!(
             layout.entries().all(|(_, frame)| frame.min.y >= 0),
@@ -3468,7 +3468,7 @@ mod tests {
         for window in windows {
             assert_eq!(
                 layout.get(window),
-                Some(IRect::new(0, 0, COLUMN_WIDTH, content_height))
+                Some(IRect::new(28, 0, COLUMN_WIDTH + 28, content_height))
             );
         }
         let bars = layout.tabs_bars();
@@ -3476,17 +3476,12 @@ mod tests {
         let bar = bars[0];
         assert_eq!(
             bar.bar,
-            Some(IRect::new(
-                COLUMN_WIDTH,
-                0,
-                COLUMN_WIDTH + 28,
-                VIEWPORT_HEIGHT
-            )),
-            "the bar sits to the right of the content at the column's full height"
+            Some(IRect::new(0, 0, 28, VIEWPORT_HEIGHT)),
+            "the default bar sits to the left of the content at the column's full height"
         );
         assert_eq!(
             bar.content,
-            IRect::new(0, 0, COLUMN_WIDTH, content_height),
+            IRect::new(28, 0, COLUMN_WIDTH + 28, content_height),
             "the recorded window viewport is the one the frames were projected against"
         );
         assert!(bar.suppressed.is_none());

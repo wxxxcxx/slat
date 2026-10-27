@@ -3,7 +3,8 @@ use bevy::prelude::*;
 
 use crate::commands::*;
 use crate::config::{Config, MainOptions};
-use crate::ecs::layout::{Column, LayoutStrip};
+use crate::ecs::column_tabs_presentation::TabsSelectionState;
+use crate::ecs::layout::{Column, LayoutStrip, WindowItem};
 use crate::ecs::params::ActiveDisplay;
 use crate::ecs::window_frame::checked_window_frame;
 use crate::ecs::{Bounds, FocusedMarker, FullWidthMarker};
@@ -1433,5 +1434,133 @@ fn stack_first_item_bias_and_north_direction() {
     assert_eq!(
         get_window_in_direction(&Direction::North, y, &strip, Some(b)),
         Some(b)
+    );
+}
+
+#[test]
+fn remembered_tabs_selection_resolves_every_horizontal_and_absolute_direction() {
+    let mut world = World::new();
+    let entities = world.spawn_batch(vec![(); 6]).collect::<Vec<Entity>>();
+    let mut strip = LayoutStrip::default();
+    strip.append_column(Column::of_items(vec![
+        WindowItem::single(entities[0]),
+        WindowItem::single(entities[1]),
+    ]));
+    strip.append(entities[2]);
+    strip.append_column(Column::of_items(vec![
+        WindowItem::single(entities[3]),
+        WindowItem::single(entities[4]),
+    ]));
+    let strip_entity = world.spawn_empty().id();
+    let first_column = strip.column_id(entities[0]).unwrap();
+    let last_column = strip.column_id(entities[3]).unwrap();
+    let first_remembered = strip.height_state(entities[1]).unwrap().id();
+    let last_remembered = strip.height_state(entities[4]).unwrap().id();
+    let mut selection = TabsSelectionState::default();
+    selection.set(strip_entity, first_column, first_remembered);
+    selection.set(strip_entity, last_column, last_remembered);
+
+    for (direction, expected) in [
+        (Direction::East, entities[4]),
+        (Direction::West, entities[1]),
+        (Direction::First, entities[1]),
+        (Direction::Last, entities[4]),
+        (Direction::Nth(0), entities[1]),
+        (Direction::Nth(2), entities[4]),
+    ] {
+        assert_eq!(
+            get_window_in_direction_with_tabs_selection(
+                &direction,
+                entities[2],
+                strip_entity,
+                &strip,
+                None,
+                Some(&selection),
+            ),
+            Some(expected),
+            "{direction:?} must use the target column's remembered item"
+        );
+    }
+
+    for (direction, expected) in [
+        (Direction::East, entities[1]),
+        (Direction::First, entities[1]),
+        (Direction::West, entities[4]),
+        (Direction::Last, entities[4]),
+        (Direction::Nth(2), entities[4]),
+    ] {
+        assert_eq!(
+            entry_focus_target_with_tabs_selection(
+                &direction,
+                strip_entity,
+                &strip,
+                None,
+                Some(&selection),
+            ),
+            Some(expected),
+            "entry via {direction:?} must use the target column's remembered item"
+        );
+    }
+
+    // Invalid remembered identities are ignored rather than becoming a target.
+    selection.set(
+        strip_entity,
+        first_column,
+        crate::ecs::layout::StackItemId(999_999),
+    );
+    assert_eq!(
+        get_window_in_direction_with_tabs_selection(
+            &Direction::West,
+            entities[2],
+            strip_entity,
+            &strip,
+            None,
+            Some(&selection),
+        ),
+        Some(entities[0])
+    );
+}
+
+#[test]
+fn tabs_selection_does_not_override_north_or_south_item_navigation() {
+    let mut world = World::new();
+    let first = world.spawn_empty().id();
+    let second = world.spawn_empty().id();
+    let mut strip = LayoutStrip::default();
+    strip.append_column(Column::of_items(vec![
+        WindowItem::single(first),
+        WindowItem::single(second),
+    ]));
+    let strip_entity = world.spawn_empty().id();
+    let column = strip.column_id(first).unwrap();
+    let mut selection = TabsSelectionState::default();
+    selection.set(
+        strip_entity,
+        column,
+        strip.height_state(first).unwrap().id(),
+    );
+
+    assert_eq!(
+        get_window_in_direction_with_tabs_selection(
+            &Direction::South,
+            first,
+            strip_entity,
+            &strip,
+            None,
+            Some(&selection),
+        ),
+        Some(second),
+        "South moves to the next item even when the first item is remembered"
+    );
+    assert_eq!(
+        get_window_in_direction_with_tabs_selection(
+            &Direction::North,
+            second,
+            strip_entity,
+            &strip,
+            None,
+            Some(&selection),
+        ),
+        Some(first)
     );
 }

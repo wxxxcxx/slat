@@ -1,13 +1,15 @@
 use super::{TEST_DISPLAY_HEIGHT, TEST_DISPLAY_WIDTH, TestHarness, find_window_entity};
+use crate::column_tabs::ColumnMode;
 use crate::commands::{Action, Direction, FocusStep, Operation};
 use crate::ecs::FocusedMarker;
+use crate::ecs::column_tabs_presentation::TabsSelectionState;
 use crate::ecs::layout::{Column, LayoutStrip, WindowItem};
 use crate::ecs::params::Windows;
 use crate::ecs::reconcile::WindowUnavailable;
 use crate::events::Event;
 use crate::manager::Window;
 use bevy::ecs::system::RunSystemOnce as _;
-use bevy::prelude::With;
+use bevy::prelude::{Entity, With};
 
 #[test]
 fn directional_navigation_skips_retained_unavailable_middle_window() {
@@ -161,5 +163,143 @@ fn directional_focus_from_the_screen_centre_has_no_fallback_pick() {
     assert!(
         focused_ids(&mut harness).is_empty(),
         "nothing lies north of the screen centre, so nothing may be focused"
+    );
+}
+
+/// Two columns: a two-item Tabs column on the left and a single window on the
+/// right. The remembered Tabs item is the one direction focus must enter.
+fn tabs_column_focus_harness(
+    remembered_index: Option<usize>,
+    tabs_on_left: bool,
+) -> (
+    TestHarness,
+    Entity,
+    crate::ecs::layout::ColumnId,
+    Entity,
+    Entity,
+) {
+    let mut harness = TestHarness::new().with_windows(3).with_focused_window(1);
+    harness.pump_frames(30);
+    let first = find_window_entity(0, harness.world());
+    let remembered = find_window_entity(1, harness.world());
+    let neighbour = find_window_entity(2, harness.world());
+    let (strip_entity, column) = {
+        let world = harness.world();
+        let (entity, mut strip) = world
+            .query::<(Entity, &mut LayoutStrip)>()
+            .iter_mut(world)
+            .find(|(_, strip)| strip.contains(first))
+            .expect("window 0 belongs to a strip");
+        let tabs = Column::of_items(vec![
+            WindowItem::single(first),
+            WindowItem::single(remembered),
+        ]);
+        if tabs_on_left {
+            strip.append_column(tabs);
+            strip.append_column(Column::single(neighbour));
+        } else {
+            strip.append_column(Column::single(neighbour));
+            strip.append_column(tabs);
+        }
+        let column = strip.column_id(first).expect("Tabs column identity");
+        strip
+            .set_mode_override(column, Some(ColumnMode::Tabs))
+            .expect("Tabs column identity");
+        (entity, column)
+    };
+    if let Some(remembered_index) = remembered_index {
+        let item = harness
+            .world()
+            .get::<LayoutStrip>(strip_entity)
+            .expect("strip")
+            .column_height_items(usize::from(!tabs_on_left))
+            .expect("Tabs column")
+            .get(remembered_index)
+            .expect("remembered item")
+            .id();
+        harness
+            .world()
+            .resource_mut::<TabsSelectionState>()
+            .set(strip_entity, column, item);
+    }
+    harness.mock_state.focus_window(2);
+    harness.pump_frames(10);
+    harness.mock_state.take_focus_requests();
+    (harness, strip_entity, column, first, remembered)
+}
+
+fn focused_window_id(harness: &mut TestHarness) -> Option<i32> {
+    let world = harness.world();
+    world
+        .query_filtered::<&Window, With<FocusedMarker>>()
+        .iter(world)
+        .map(|window| window.id())
+        .next()
+}
+
+#[test]
+fn directional_focus_returns_to_the_remembered_tabs_item() {
+    let (mut harness, _strip, _column, _first, remembered) =
+        tabs_column_focus_harness(Some(1), true);
+    harness.mock_state.take_focus_requests();
+    harness
+        .world()
+        .write_message(Event::action_requested(Action::Window(Operation::Focus(
+            Direction::West,
+        ))));
+    harness.pump_frames(10);
+    assert!(
+        harness.world().get::<FocusedMarker>(remembered).is_some(),
+        "West must enter the Tabs column on its remembered second item"
+    );
+    assert_eq!(focused_window_id(&mut harness), Some(1));
+
+    // Leave with East, then return with West. The remembered item, not the
+    // column's first item, must still receive focus.
+    harness
+        .world()
+        .write_message(Event::action_requested(Action::Window(Operation::Focus(
+            Direction::East,
+        ))));
+    harness.pump_frames(10);
+    assert_eq!(focused_window_id(&mut harness), Some(2));
+    harness
+        .world()
+        .write_message(Event::action_requested(Action::Window(Operation::Focus(
+            Direction::West,
+        ))));
+    harness.pump_frames(10);
+    assert_eq!(focused_window_id(&mut harness), Some(1));
+}
+
+#[test]
+fn directional_focus_uses_the_remembered_tabs_item_from_the_east() {
+    let (mut harness, _strip, _column, _first, remembered) =
+        tabs_column_focus_harness(Some(1), false);
+    harness
+        .world()
+        .write_message(Event::action_requested(Action::Window(Operation::Focus(
+            Direction::East,
+        ))));
+    harness.pump_frames(10);
+    assert!(
+        harness.world().get::<FocusedMarker>(remembered).is_some(),
+        "East must enter the Tabs column on its remembered second item"
+    );
+    assert_eq!(focused_window_id(&mut harness), Some(1));
+}
+
+#[test]
+fn directional_focus_without_remembered_tabs_selection_falls_back_to_first_item() {
+    let (mut harness, _strip, _column, first, _remembered) = tabs_column_focus_harness(None, true);
+    harness
+        .world()
+        .write_message(Event::action_requested(Action::Window(Operation::Focus(
+            Direction::West,
+        ))));
+    harness.pump_frames(10);
+    assert!(
+        harness.world().get::<FocusedMarker>(first).is_some(),
+        "with no valid remembered item, West must fall back to the first item"
     );
 }

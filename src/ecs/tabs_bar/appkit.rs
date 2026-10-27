@@ -234,7 +234,7 @@ define_class!(
             let plan = self.ivars().plan.borrow();
             let title = plan
                 .as_ref()
-                .and_then(|plan| plan.stack().slot_at(point.y).map(|i| (plan, i)))
+                .and_then(|plan| hit_slot(plan, point.y).map(|i| (plan, i)))
                 .and_then(|(plan, index)| plan.icons.get(index))
                 .map(|icon| icon.title.trim().to_owned());
             let Some(title) = title.filter(|title| !title.is_empty()) else {
@@ -299,7 +299,7 @@ impl TabsBarView {
         let Some(plan) = plan else {
             return;
         };
-        let Some(index) = plan.stack().slot_at(local_y) else {
+        let Some(index) = hit_slot(&plan, local_y) else {
             return;
         };
         let Some(icon) = plan.icons.get(index) else {
@@ -439,6 +439,12 @@ fn panel_collection_behavior() -> NSWindowCollectionBehavior {
         | NSWindowCollectionBehavior::IgnoresCycle
 }
 
+/// Resolves a bar-local pointer y through the exact stack arithmetic used for
+/// drawing and tooltip rectangles.
+fn hit_slot(plan: &TabsBarPlan, local_y: f64) -> Option<usize> {
+    plan.stack().slot_at(local_y)
+}
+
 /// Moves and resizes a panel to a bar rectangle.
 ///
 /// `AppKit` window frames are bottom-left origin and y-up; the bar rectangles are
@@ -495,7 +501,49 @@ fn draw_image(image: &NSImage, rect: NSRect, opacity: f64) {
 mod tests {
     use objc2::{ClassType, sel};
 
-    use super::{TabsBarView, appkit_y};
+    use super::{BarRect, TabsBarPlan, TabsBarView, appkit_y, hit_slot};
+    use crate::ecs::tabs_bar::TabsBarIcon;
+    use crate::ecs::tabs_bar::layout::BarStack;
+
+    fn centered_plan() -> TabsBarPlan {
+        TabsBarPlan {
+            display_id: 1,
+            space: 2,
+            column: crate::ecs::layout::ColumnId(3),
+            generation: 4,
+            rect: BarRect::new(10.0, 20.0, 28.0, 400.0),
+            position: crate::config::column_tabs::TabsBarPosition::Left,
+            icon_size: 16.0,
+            scroll: 0.0,
+            icons: (0..2)
+                .map(|index| TabsBarIcon {
+                    item: crate::ecs::layout::StackItemId(index),
+                    window: 10 + i32::try_from(index).expect("two fixture icons"),
+                    pid: 1,
+                    bundle_id: "test".into(),
+                    title: format!("Window {index}"),
+                    active: index == 0,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn centered_stack_hit_testing_ignores_the_equal_outer_gaps() {
+        let plan = centered_plan();
+        let slots = BarStack::new(plan.rect.local(), plan.icons.len(), plan.scroll).visible_slots();
+        assert!(
+            (slots[0].1.y - 172.0).abs() < f64::EPSILON,
+            "a two-icon group centers inside a 400pt bar"
+        );
+        assert_eq!(hit_slot(&plan, 0.0), None);
+        assert_eq!(hit_slot(&plan, 171.9), None);
+        assert_eq!(hit_slot(&plan, 172.0), Some(0));
+        assert_eq!(hit_slot(&plan, 199.9), Some(0));
+        assert_eq!(hit_slot(&plan, 200.0), Some(1));
+        assert_eq!(hit_slot(&plan, 227.9), Some(1));
+        assert_eq!(hit_slot(&plan, 228.0), None);
+    }
 
     #[test]
     fn a_single_display_maps_top_left_to_appkit_bottom_left() {

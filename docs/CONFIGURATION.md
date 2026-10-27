@@ -397,7 +397,7 @@ logical window item rather than a column mode.
 ```lua
 spool.setup {
   column_tabs = {
-    bar_position = "right", -- "right" (default) or "left"
+    bar_position = "left", -- "left" (default) or "right"
     bar_width = 28, -- points, 16-72; reserved beside the window content
     icon_size = 16, -- points, 6-48; must fit inside bar_width
   },
@@ -406,7 +406,7 @@ spool.setup {
 
 | Field | Type | Default | Meaning |
 | :--- | :--- | :--- | :--- |
-| `bar_position` | String | `"right"` | Which side of the column's content the bar occupies. `"right"` puts the bar immediately after the window content; `"left"` puts it immediately before it. In both cases the bar spans the column's full height. |
+| `bar_position` | String | `"left"` | Which side of the column's content the bar occupies. `"left"` puts the bar immediately before the window content; `"right"` puts it immediately after it. In both cases the bar spans the column's full height. |
 | `bar_width` | Float (points) | `28` | Bar width. Accepted range 16–72. Every Column Tabs column reserves this many points beside its window content, which widens the column and moves later columns right; the window itself keeps its full width and height. |
 | `icon_size` | Float (points) | `16` | One icon's edge length. Accepted range 6–48, and it must fit inside `bar_width` with 2pt of inset on both sides; otherwise the configuration is rejected. |
 

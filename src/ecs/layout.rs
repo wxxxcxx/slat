@@ -2408,6 +2408,7 @@ impl LayoutStrip {
     /// # Returns
     ///
     /// `Ok(Panel)` with the first panel, otherwise `Err(Error)` if the pane is empty.
+    #[cfg(test)]
     pub fn first(&self) -> Result<Column> {
         self.columns.front().cloned().ok_or(Error::NotFound(format!(
             "{}: can not find first element.",
@@ -2420,6 +2421,7 @@ impl LayoutStrip {
     /// # Returns
     ///
     /// `Ok(Panel)` with the last panel, otherwise `Err(Error)` if the pane is empty.
+    #[cfg(test)]
     pub fn last(&self) -> Result<Column> {
         self.columns.back().cloned().ok_or(Error::NotFound(format!(
             "{}: can not find last element.",
@@ -2436,6 +2438,7 @@ impl LayoutStrip {
             .and_then(|col| col.representative_at_or_last(stack_pos, focused))
     }
 
+    #[cfg(test)]
     pub fn left_neighbour(&self, entity: Entity, focused: Option<Entity>) -> Option<Entity> {
         let index = self.index_of(entity).ok()?;
         let stack_pos = self.columns.get(index)?.position_of(entity)?;
@@ -3111,14 +3114,14 @@ mod tests {
     /// This is the same path a Lua hot reload takes: the configuration resource
     /// is swapped and marked changed, and Render decides what that means.
     fn set_default_mode(app: &mut App, mode: crate::column_tabs::ColumnDefaultMode) {
-        let replacement: Config = (
+        let column_tabs = app.world().resource::<Config>().column_tabs();
+        let replacement = Config::from_options_and_column_tabs(
             crate::config::MainOptions {
                 column_default_mode: Some(mode),
                 ..Default::default()
             },
-            Vec::new(),
-        )
-            .into();
+            column_tabs,
+        );
         let mut config = app.world_mut().resource_mut::<Config>();
         config.replace_inner_from(&replacement);
         config.set_changed();
@@ -3175,8 +3178,10 @@ mod tests {
     #[cfg(feature = "lua")]
     fn config_hot_reload_drives_column_default_mode_relayout_without_same_mode_churn() {
         let mut app = render_config_app(
-            Config::try_from(r#"{"options": {"column_default_mode": "stack"}}"#)
-                .expect("stack config should parse"),
+            Config::try_from(
+                r#"{"options": {"column_default_mode": "stack"}, "column_tabs": {"bar_position": "right"}}"#,
+            )
+            .expect("stack config should parse"),
         );
         let world = app.world_mut();
         let display = spawn_display(world, true);
@@ -3199,7 +3204,10 @@ mod tests {
             ("tabs", IRect::new(150, 0, 750, VIEWPORT_HEIGHT)),
         ] {
             let replacement = Config::try_from(
-                format!(r#"{{"options": {{"column_default_mode": "{configured}"}}}}"#).as_str(),
+                format!(
+                    r#"{{"options": {{"column_default_mode": "{configured}"}}, "column_tabs": {{"bar_position": "right"}}}}"#
+                )
+                .as_str(),
             )
             .expect("replacement config should parse");
             let mut config = app.world_mut().resource_mut::<Config>();
@@ -3214,8 +3222,10 @@ mod tests {
         }
 
         let writes_before_same_default = app.world().resource::<DesiredFrameWrites>().0;
-        let replacement = Config::try_from(r#"{"options": {"column_default_mode": "tabs"}}"#)
-            .expect("same-mode config should parse");
+        let replacement = Config::try_from(
+            r#"{"options": {"column_default_mode": "tabs"}, "column_tabs": {"bar_position": "right"}}"#,
+        )
+        .expect("same-mode config should parse");
         let mut config = app.world_mut().resource_mut::<Config>();
         config.replace_inner_from(&replacement);
         config.set_changed();
@@ -3231,8 +3241,10 @@ mod tests {
     #[cfg(feature = "lua")]
     fn a_config_change_does_not_render_an_inactive_display() {
         let mut app = render_config_app(
-            Config::try_from(r#"{"options": {"column_default_mode": "stack"}}"#)
-                .expect("stack config should parse"),
+            Config::try_from(
+                r#"{"options": {"column_default_mode": "stack"}, "column_tabs": {"bar_position": "right"}}"#,
+            )
+            .expect("stack config should parse"),
         );
         let world = app.world_mut();
         let active_display = spawn_display(world, true);
@@ -3259,7 +3271,7 @@ mod tests {
         assert_eq!(
             desired_frame(app.world_mut(), active_window),
             IRect::new(150, 0, 750, VIEWPORT_HEIGHT),
-            "a Tabs column fills the whole viewport; the bar adds width, not height"
+            "the explicit right-bar fixture keeps the content origin and height"
         );
         assert_eq!(
             desired_frame(app.world_mut(), inactive_window),
@@ -3277,7 +3289,7 @@ mod tests {
     #[cfg(feature = "lua")]
     #[test]
     fn a_column_tabs_bar_reload_reprojects_the_column_extent_in_the_same_frame() {
-        // The default table (right, 28pt) is the baseline.
+        // The default table (left, 28pt) is the baseline.
         let mut app = render_config_app(Config::try_from("{}").expect("default configuration"));
         let world = app.world_mut();
         let display = spawn_display(world, true);
@@ -3313,8 +3325,8 @@ mod tests {
         for window in windows {
             assert_eq!(
                 desired_frame(app.world_mut(), window),
-                IRect::new(0, 0, COLUMN_WIDTH, VIEWPORT_HEIGHT),
-                "the bar takes no height: a Tabs item fills the whole viewport"
+                IRect::new(28, 0, COLUMN_WIDTH + 28, VIEWPORT_HEIGHT),
+                "the default left bar shifts content without changing its size or height"
             );
         }
         assert_eq!(
@@ -3325,14 +3337,14 @@ mod tests {
                 .expect("the column width resolves")
                 .extent(),
             Some(COLUMN_WIDTH + 28),
-            "the default right bar reserves 28pt beside the content"
+            "the default left bar reserves 28pt beside the content"
         );
 
-        // A hot reload that moves the bar to the left with a new width must land
+        // A hot reload that moves the bar to the right with a new width must land
         // the new extent and frame in the same frame the new configuration
         // appears in, so no bar can be drawn against geometry it does not describe.
         let reloaded = Config::try_from(
-            r#"{"column_tabs": {"bar_position": "left", "bar_width": 40, "icon_size": 18}}"#,
+            r#"{"column_tabs": {"bar_position": "right", "bar_width": 40, "icon_size": 18}}"#,
         )
         .expect("hot-reload configuration");
         app.world()
@@ -3343,7 +3355,7 @@ mod tests {
         let strip_row = app.world().get::<LayoutStrip>(strip).expect("strip");
         assert_eq!(
             strip_row.tabs_chrome().side(),
-            crate::config::column_tabs::TabsBarPosition::Left,
+            crate::config::column_tabs::TabsBarPosition::Right,
             "the reload publishes the new side"
         );
         assert_eq!(
@@ -3376,6 +3388,10 @@ mod tests {
     )]
     fn stack_and_tabs_relayout_on_default_mode_and_constraint_changes_without_losing_intent() {
         let mut app = render_app();
+        app.world_mut().insert_resource(
+            Config::try_from(r#"{"column_tabs": {"bar_position": "right"}}"#)
+                .expect("explicit right-bar fixture"),
+        );
         let world = app.world_mut();
         let display = spawn_display(world, true);
         let windows = [
