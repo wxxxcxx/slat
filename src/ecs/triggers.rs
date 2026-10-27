@@ -21,7 +21,7 @@ use super::{
 };
 use crate::config::Config;
 use crate::ecs::focus::{FocusCoordinator, FocusSignal};
-use crate::ecs::layout::{LayoutStrip, WidthIntent, enter_layout};
+use crate::ecs::layout::{EntryPlacement, LayoutStrip, WidthIntent, enter_layout};
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
 use crate::ecs::params::{GlobalState, WindowCtx, Windows};
 use crate::ecs::reconcile::{WindowStateSync, WindowUnavailable};
@@ -1149,6 +1149,7 @@ pub(super) fn retile_window_trigger(
     mut workspaces: RetileWorkspaces,
     state: RetileState,
     initializing: Option<Res<Initializing>>,
+    focus: Res<FocusCoordinator>,
     mut ctx: WindowCtx,
 ) {
     let entity = trigger.event().0;
@@ -1187,12 +1188,21 @@ pub(super) fn retile_window_trigger(
         .find(|(_, strip, _, _)| strip.id() == workspace_id)
     {
         landed_in = Some((strip_entity, active));
-        // Coming back into the layout has no special place: the window takes the
-        // last column, the same way it takes the last column the first time it is
-        // admitted. Neither the slot it left nor where it currently sits decides
-        // — one would have to be recorded, and the other is not the layout's to
-        // read.
-        target_strip.append(entity);
+        // Coming back into the layout takes the same place as arriving for the
+        // first time: a new column after the column that held focus before this
+        // window entered. A window that was already the focus when it re-entered
+        // — the ordinary retile — has no displaced window, so it appends, and the
+        // slot it left and the frame it currently sits in never decide.
+        let placement = entry_placement(
+            entity,
+            false,
+            false,
+            &focus,
+            &ctx.windows,
+            &target_strip,
+            &mut HashMap::new(),
+        );
+        enter_layout(&mut target_strip, entity, placement);
     }
 
     if let Ok(mut entity_commands) = ctx.commands.get_entity(entity) {
@@ -1968,6 +1978,60 @@ fn finish_pending_window_defaults(entity: Entity, commands: &mut Commands) {
     }
 }
 
+/// Where one arriving window enters its Space's strip: after the column that
+/// held focus before this window arrived, or last when nothing anchors it.
+///
+/// The pre-arrival focus is read here and only here — the layout layer never
+/// consults the coordinator. The arriving window is never its own anchor even
+/// when the platform already focused it; [`FocusCoordinator::insertion_anchor`]
+/// explains how the Space's focus history answers that case.
+///
+/// `anchored` carries this batch's earlier arrivals. One batch often carries
+/// several windows macOS created in order, and the focus it recorded is the focus
+/// as it stood before the first of them: anchoring each one on that same column
+/// would place the second arrival *before* the first and invert the order. A
+/// later arrival in the same strip therefore anchors on the arrival the batch
+/// already placed, which is exactly the window it displaced.
+///
+/// Startup is the exception by design: it restores a whole batch in discovery
+/// order, so those windows append and a drifting focus cannot reorder them.
+fn entry_placement(
+    entity: Entity,
+    initial_window: bool,
+    initializing: bool,
+    focus: &FocusCoordinator,
+    windows: &Windows,
+    strip: &LayoutStrip,
+    anchored: &mut HashMap<WorkspaceId, Entity>,
+) -> EntryPlacement {
+    if initial_window || initializing {
+        return EntryPlacement::LastColumn;
+    }
+    let anchor = anchored
+        .get(&strip.id())
+        .copied()
+        .filter(|previous| strip.contains(*previous))
+        .or_else(|| {
+            let snapshot = focus.snapshot();
+            let current = snapshot
+                .confirmed_entity()
+                .or_else(|| snapshot.requested_entity())
+                .or_else(|| windows.focused().map(|(_, focused)| focused));
+            focus.insertion_anchor(strip.id(), entity, current)
+        });
+    let anchor = anchor
+        // A floating, unavailable, destroyed, or other-Space window holds no
+        // column in this strip, so it cannot anchor an insertion.
+        .filter(|anchor| *anchor != entity && strip.contains(*anchor));
+    match anchor {
+        Some(anchor) => {
+            anchored.insert(strip.id(), entity);
+            EntryPlacement::AfterColumn(anchor)
+        }
+        None => EntryPlacement::LastColumn,
+    }
+}
+
 #[instrument(level = Level::DEBUG, skip_all)]
 #[allow(
     clippy::too_many_lines,
@@ -1991,6 +2055,9 @@ pub(super) fn apply_window_positions(
         window: mut ctx,
     } = ctx;
     let mut memberships = None;
+    // The last arrival this batch placed in each strip, so a later arrival of the
+    // same batch follows it instead of jumping back in front of it.
+    let mut anchored = HashMap::new();
     for (entity, initial_window, fullscreen_return, observed) in added {
         if workspaces.iter().any(|(strip, _)| strip.tabbed(entity)) {
             debug!("Ignoring tabbed {entity} attributes.");
@@ -2055,8 +2122,17 @@ pub(super) fn apply_window_positions(
             else {
                 continue;
             };
+            let placement = entry_placement(
+                entity,
+                initial_window,
+                initializing.is_some(),
+                &focus,
+                &ctx.windows,
+                &strip,
+                &mut anchored,
+            );
             debug!("New window {entity} adding at {}", *strip);
-            let placed = enter_layout(&mut strip, entity);
+            let placed = enter_layout(&mut strip, entity, placement);
             // A fresh column starts at the default width; a window coming back
             // from fullscreen instead gets the width of the frame macOS
             // restored, as an absolute value. Only this path reads the frame.

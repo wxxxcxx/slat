@@ -544,6 +544,12 @@ _Avoid_: Client script
 An on-demand Lua program that queries or controls a running Spool instance and ends when that invocation completes. It cannot register configuration handlers or keybindings.
 _Avoid_: Configuration script
 
+## Insertion Anchor
+
+The window whose column a window that is entering a Space's strip sits directly behind. It is resolved at the moment of insertion from the focus Spool has already observed — confirmed focus, then a pending focus request, then the projected focus marker — never from a remembered column index, the column the window left, or the frame it occupies. The arriving window is never its own anchor: macOS usually focuses it before Spool places it, and because a tiled window enters the Space's focus history only once it holds a strip, the newest record is the window it displaced. A window that was already focused before it re-entered the strip is that newest record itself and therefore anchors nothing. An anchor that holds no column in this strip — floating, in another Space, destroyed, or unavailable — also anchors nothing, and the arrival appends to the last column.
+
+_Avoid_: saved index, focused column number, insertion position
+
 ## Stack Height Intent
 
 The positive relative share of vertical space desired by one stack item. A new item has share one. Shares belong to independent frame items, including a native tab group as one item's backing, and survive reordering or temporary absence. Equalizing gives each item the same share. Available space and layout limits determine effective heights without changing these original shares.
