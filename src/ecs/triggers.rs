@@ -24,7 +24,10 @@ use crate::ecs::focus::{FocusCoordinator, FocusSignal};
 use crate::ecs::layout::{EntryPlacement, LayoutStrip, WidthIntent, enter_layout};
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
 use crate::ecs::params::{WindowCtx, Windows};
-use crate::ecs::placement::{PlacementDecision, apply_placement};
+use crate::ecs::placement::{
+    LandingOutcome, LandingStage, PlacementDecision, apply_layout_decision, apply_placement,
+    finish_pending_window_defaults, lands_in_layout,
+};
 use crate::ecs::reconcile::{WindowStateSync, WindowUnavailable};
 use crate::ecs::tiling_state::{TilingDecision, write_decision};
 use crate::ecs::topology::ActiveDisplayRecheck;
@@ -1778,12 +1781,6 @@ fn invalidate_default_frame(entity: Entity, commands: &mut Commands) {
     }
 }
 
-fn mark_window_defaults_applied(entity: Entity, commands: &mut Commands) {
-    if let Ok(mut entity_commands) = commands.get_entity(entity) {
-        entity_commands.try_insert(WindowDefaultsApplied);
-    }
-}
-
 #[derive(SystemParam)]
 pub(super) struct DefaultGeometry<'w, 's> {
     topology: Res<'w, super::topology::NativeTopology>,
@@ -1870,105 +1867,114 @@ pub(super) fn apply_window_defaults(
 
         let initializing = initializing.is_some();
         let decision = properties.layout_decision(window);
-        if decision == LayoutDecision::Defer {
-            apply_placement(&mut commands, &[entity], PlacementDecision::Float);
-            continue;
-        }
-
-        // Do not add padding to floating windows.
-        if let LayoutDecision::Float(reason) = decision {
-            debug!(
-                window_id = window.id(),
-                ?reason,
-                "applying floating defaults"
-            );
-            // Rule placement remains transactional until defaults complete.
-            if reason != crate::window_policy::FloatReason::Rule {
-                apply_placement(&mut commands, &[entity], PlacementDecision::Float);
+        // The frame work below is the defaults transaction's own half, and
+        // whether it settled is what the landing needs before it may write the
+        // applied latch. The landing states the placement even when the frame is
+        // still pending: the placement half of a decision reads the same at both
+        // stages.
+        let mut frame_settled = false;
+        'settle: {
+            if decision == LayoutDecision::Defer {
+                break 'settle;
             }
-            let grid = properties.grid_ratios();
-            let grid_capability = if !initializing && grid.is_some() {
-                window.capability_decision()
-            } else {
-                decision
-            };
-            if grid_capability == LayoutDecision::Defer {
-                continue;
-            }
-            // Skip grid_ratios during init: we don't know this window's display.
-            let applied = if !initializing
-                && grid_capability == LayoutDecision::Tile
-                && let Some((rx, ry, rw, rh)) = grid
-            {
-                let Some(viewport) = geometry.viewport(window.id(), &config) else {
-                    continue;
+            // Do not add padding to floating windows.
+            if let LayoutDecision::Float(reason) = decision {
+                debug!(
+                    window_id = window.id(),
+                    ?reason,
+                    "applying floating defaults"
+                );
+                let grid = properties.grid_ratios();
+                let grid_capability = if !initializing && grid.is_some() {
+                    window.capability_decision()
+                } else {
+                    decision
                 };
-                let x = viewport.min.x + round_px(f64::from(viewport.width()) * rx);
-                let y = viewport.min.y + round_px(f64::from(viewport.height()) * ry);
-                let w = round_px(f64::from(viewport.width()) * rw);
-                let h = round_px(f64::from(viewport.height()) * rh);
-                let target = IRect::from_corners(Origin::new(x, y), Origin::new(x + w, y + h));
-                commands.entity(entity).insert(DefaultWindowFrame {
-                    target,
-                    incarnation: window.incarnation(),
-                });
-                false
-            } else if observed.is_none() {
-                match window.update_frame() {
-                    Ok(frame) => {
-                        commit_default_frame(
-                            entity,
-                            frame,
-                            (
-                                &mut position,
-                                &mut bounds,
-                                &mut desired,
-                                &mut presented,
-                                None,
-                            ),
-                            &mut commands,
-                        );
-                        true
-                    }
-                    Err(error) => {
-                        warn!(window_id = window.id(), %error, "unable to refresh floating window defaults");
-                        invalidate_default_frame(entity, &mut commands);
-                        false
-                    }
+                if grid_capability == LayoutDecision::Defer {
+                    break 'settle;
                 }
-            } else {
-                true
-            };
-            if applied {
-                mark_window_defaults_applied(entity, &mut commands);
+                // Skip grid_ratios during init: we don't know this window's display.
+                frame_settled = if !initializing
+                    && grid_capability == LayoutDecision::Tile
+                    && let Some((rx, ry, rw, rh)) = grid
+                {
+                    let Some(viewport) = geometry.viewport(window.id(), &config) else {
+                        break 'settle;
+                    };
+                    let x = viewport.min.x + round_px(f64::from(viewport.width()) * rx);
+                    let y = viewport.min.y + round_px(f64::from(viewport.height()) * ry);
+                    let w = round_px(f64::from(viewport.width()) * rw);
+                    let h = round_px(f64::from(viewport.height()) * rh);
+                    let target = IRect::from_corners(Origin::new(x, y), Origin::new(x + w, y + h));
+                    commands.entity(entity).insert(DefaultWindowFrame {
+                        target,
+                        incarnation: window.incarnation(),
+                    });
+                    false
+                } else if observed.is_none() {
+                    match window.update_frame() {
+                        Ok(frame) => {
+                            commit_default_frame(
+                                entity,
+                                frame,
+                                (
+                                    &mut position,
+                                    &mut bounds,
+                                    &mut desired,
+                                    &mut presented,
+                                    None,
+                                ),
+                                &mut commands,
+                            );
+                            true
+                        }
+                        Err(error) => {
+                            warn!(window_id = window.id(), %error, "unable to refresh floating window defaults");
+                            invalidate_default_frame(entity, &mut commands);
+                            false
+                        }
+                    }
+                } else {
+                    true
+                };
+                break 'settle;
             }
-            continue;
-        }
-        let padding = properties.padding();
-        window.set_padding(WindowPadding::new(
-            padding.horizontal.clamp(0, 50),
-            padding.vertical.clamp(0, 50),
-        ));
-        let Ok(frame) = window.update_frame() else {
-            invalidate_default_frame(entity, &mut commands);
-            continue;
-        };
-        commit_default_frame(
-            entity,
-            frame,
-            (
-                &mut position,
-                &mut bounds,
-                &mut desired,
-                &mut presented,
-                observed.as_deref_mut(),
-            ),
-            &mut commands,
-        );
+            let padding = properties.padding();
+            window.set_padding(WindowPadding::new(
+                padding.horizontal.clamp(0, 50),
+                padding.vertical.clamp(0, 50),
+            ));
+            let Ok(frame) = window.update_frame() else {
+                invalidate_default_frame(entity, &mut commands);
+                break 'settle;
+            };
+            commit_default_frame(
+                entity,
+                frame,
+                (
+                    &mut position,
+                    &mut bounds,
+                    &mut desired,
+                    &mut presented,
+                    observed.as_deref_mut(),
+                ),
+                &mut commands,
+            );
 
-        // Tiled width rules are inherited column intent. Projection applies
-        // them after placement, including on a background Space.
-        mark_window_defaults_applied(entity, &mut commands);
+            // Tiled width rules are inherited column intent. Projection applies
+            // them after placement, including on a background Space.
+            frame_settled = true;
+        }
+        // Both stages land the decision through one entry: it states the
+        // placement, and it is the only place that writes the defaults latch.
+        // This stage may leave the window pending for a retry, and it may not
+        // state a membership it cannot enter.
+        apply_layout_decision(
+            &mut commands,
+            &[entity],
+            decision,
+            LandingStage::Defaults { frame_settled },
+        );
     }
 }
 
@@ -1978,19 +1984,6 @@ pub(super) struct ApplyWindowPositionsCtx<'w, 's> {
     topology: Res<'w, super::topology::NativeTopology>,
     window_manager: Res<'w, WindowManager>,
     window: WindowCtx<'w, 's>,
-}
-
-fn finish_pending_window_defaults(entity: Entity, commands: &mut Commands) {
-    if let Ok(mut entity_commands) = commands.get_entity(entity) {
-        entity_commands.try_remove::<(
-            WindowDefaultsPending,
-            WindowDefaultsApplied,
-            FullscreenDefaultsDeferred,
-            InitialWindowMarker,
-            WindowOwnershipChanged,
-            FullscreenReturn,
-        )>();
-    }
 }
 
 /// Where one arriving window enters its Space's strip: after the column that
@@ -2076,7 +2069,7 @@ pub(super) fn apply_window_positions(
     for (entity, initial_window, fullscreen_return, sticky_policy, observed) in added {
         if workspaces.iter().any(|(strip, _)| strip.tabbed(entity)) {
             debug!("Ignoring tabbed {entity} attributes.");
-            finish_pending_window_defaults(entity, &mut ctx.commands);
+            finish_pending_window_defaults(&mut ctx.commands, &[entity]);
             continue;
         }
 
@@ -2093,37 +2086,20 @@ pub(super) fn apply_window_positions(
 
         let properties = WindowProperties::new(app, window, &ctx.config);
         let decision = properties.layout_decision(window);
-        if decision == LayoutDecision::Defer {
-            // The defaults latch is the defaults transaction's fact; only the
-            // placement half of this defer belongs to the placement writer.
-            apply_placement(&mut ctx.commands, &[entity], PlacementDecision::Float);
-            ctx.commands
-                .entity(entity)
-                .remove::<WindowDefaultsApplied>();
-            continue;
-        }
+        // Both stages land the decision through one entry, and this is the final
+        // one: it states the placement and retires the defaults latch. Tabs
+        // policy, not the rule or capability decision, owns a demoted item's
+        // placement (ADR 0024, ADR 0041), so the stage carries that fact.
+        let stage = LandingStage::Positions {
+            policy_owns_placement: sticky_policy,
+        };
 
-        // Sticky policy owns the placement of a demoted item: tabs policy keeps
-        // it outside the layout until an explicit retile clears the record
-        // (ADR 0024). Inserting it here would leave a member carrying a sticky
-        // record, the one combination placement and policy must never form.
-        if sticky_policy {
-            debug!(
-                ?entity,
-                "keeping a demoted item outside the layout after its defaults"
-            );
-            apply_placement(&mut ctx.commands, &[entity], PlacementDecision::Float);
-            finish_pending_window_defaults(entity, &mut ctx.commands);
-            continue;
-        }
-
-        if matches!(decision, LayoutDecision::Float(_)) {
-            apply_placement(&mut ctx.commands, &[entity], PlacementDecision::Float);
-            finish_pending_window_defaults(entity, &mut ctx.commands);
-            continue;
-        }
-
-        if !workspaces.iter().any(|(strip, _)| strip.contains(entity)) {
+        // Where the window enters is this caller's structural edit (ADR 0033),
+        // so it happens before the landing states the member placement. A
+        // non-member landing has no entry to make.
+        if lands_in_layout(decision, stage)
+            && !workspaces.iter().any(|(strip, _)| strip.contains(entity))
+        {
             // Capability retries can finish after startup or a Space switch.
             // Place on the observed owner, never on whichever Space is active now.
             let membership =
@@ -2162,9 +2138,14 @@ pub(super) fn apply_window_positions(
             }
         }
 
-        // The window is a layout member now; the writer is the single statement
-        // of that, and it is what tells the retile observer the placement moved.
-        apply_placement(&mut ctx.commands, &[entity], PlacementDecision::Tile);
+        // The one landing states the member placement now, and it is what retires
+        // the defaults latch. Anything else — a defer, a float, or a policy-held
+        // item — is already outside the layout, so this arrival is over.
+        if apply_layout_decision(&mut ctx.commands, &[entity], decision, stage)
+            != LandingOutcome::Member
+        {
+            continue;
+        }
 
         // During init, skip per-window reshuffles. finish_setup does a single
         // reshuffle after all windows are added.
@@ -2189,7 +2170,6 @@ pub(super) fn apply_window_positions(
                     .trigger(SendMessageTrigger(Event::window_focused(window.id())));
             }
         }
-        finish_pending_window_defaults(entity, &mut ctx.commands);
     }
 }
 

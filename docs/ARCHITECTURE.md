@@ -403,7 +403,7 @@ objects stay on their owning threads.
 | `src/ecs/systems.rs` | Bevy systems for lifecycle management, event pumping, and state syncing. |
 | `src/ecs/params.rs` | High-level Bevy `SystemParam` abstractions for querying the World. |
 | `src/ecs/participation.rs` | The one read of what a tracked window is participating in: tiled, floating with its sticky reason, pending on native size evidence, or excluded (parked, not visible, native fullscreen, unavailable). A read-only projection: it neither decides nor writes. |
-| `src/ecs/placement.rs` | The one writer of the placement fact: `apply_placement` states `Floating`, drops the window out of every strip that still holds it, and writes the retile latch together with the placement ([ADR 0041](adr/0041-placement-is-one-fact-and-one-writer.md)). |
+| `src/ecs/placement.rs` | The one landing of a layout decision and the one writer of the placement fact: `apply_layout_decision` reads `Tile` / `Float` / `Defer` once for both stages of an arrival ([ADR 0042](adr/0042-one-landing-for-a-layout-decision.md)), and `apply_placement` states `Floating`, drops the window out of every strip that still holds it, and writes the retile latch together with the placement ([ADR 0041](adr/0041-placement-is-one-fact-and-one-writer.md)). |
 | `src/ecs/tiling_state.rs` | The sticky tiling policy record `Tiling` — one whole `TilingState` per demoted logical item, with the strip and item identity it was demoted from — and `write_decision`, the only writer of that record; its placement half goes through `placement::apply_placement`. |
 | `src/ecs/triggers.rs` | Reactive event handlers (Observers) for OS and internal events. |
 | `src/ecs/native_space.rs` | Native Space topology, visibility, capability-gated commands, and post-operation reconciliation. |
@@ -1099,10 +1099,14 @@ derived `reason_of`/`axes_of`/`diagnostic_of` reads of that one state (ADR
 0031). The next slice gave the placement fact one writer: every entry — a
 command, a rule, a capability refusal, spawn defaults, a retile deferral, the
 sticky policy writer — states a `PlacementDecision` and `placement::apply_placement`
-writes `Floating` and the strip departure together (ADR 0041). This is still not
-"C3 done": `Floating` is not a derived query surface, and structural membership
-keeps its existing owners — the layout entry (`layout::enter_layout`, called by
-the arriving-window path and the retile path) inserts members, and a demotion now
+writes `Floating` and the strip departure together (ADR 0041). The slice after
+that gave the decision one landing as well: `placement::apply_layout_decision`
+reads `Tile` / `Float` / `Defer` once for both stages of an arrival, and
+`LandingStage` says only which side effects that moment allows, so the defaults
+latch is written there and nowhere else (ADR 0042). This is still not "C3 done":
+`Floating` is not a derived query surface, and structural membership keeps its
+existing owners — the layout entry (`layout::enter_layout`, called by the
+arriving-window path and the retile path) inserts members, and a demotion now
 leaves that to the placement writer instead of editing the strip itself. Do not
 add a third membership writer, and do not read the compatibility bit as if it
 were the sticky policy.

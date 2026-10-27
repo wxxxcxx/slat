@@ -19,7 +19,7 @@
   2. Tabs permit（A2）
   3. focus source（A3）
   4. height participation（A6）
-  5. Floating / structural membership（A12、A13、A14）
+  5. Floating / structural membership（A12、A13、A14）—— A12、A13 已实现（ADR 0041、ADR 0042）；A14 的结构命令面仍未做
 
 这 5 步没有点名表 A 里的 A5、A7、A8、A9、A11；它们不因这次排序而取消，仍按各自优先级单独处理。
 
@@ -379,6 +379,18 @@ demotion 的结构编辑 1 处一并迁移。剩余非本项内容（A13 的双�
 
 **建议优先级**：P2（在 A12 之后）。
 
+**已实现**：[ADR 0042](../adr/0042-one-landing-for-a-layout-decision.md) 把
+“决策如何落地”收成一个 `placement::apply_layout_decision(commands, members,
+decision, stage)`。三态只读一次；阶段差异放在显式的
+`LandingStage`（`Defaults { frame_settled }` / `Positions { policy_owns_placement }`）
+里，只表达“此刻允许哪些副作用”：defaults 阶段不写成员关系、rule 浮动保持
+事务性；positions 阶段写 placement 并结算 defaults latch。
+`WindowDefaultsApplied` 与 `finish_pending_window_defaults` 一并移入该入口，
+两处调用点不再直接调用 `apply_placement`（`src/tests/placement.rs::one_landing_applies_a_layout_decision`
+扫描固定这一点）。`Tiling` sticky 仍不进 `LayoutDecision`；policy 只作为 stage
+的输入。本项未改动顺序：positions 阶段先做结构入列再落决策，无法解析唯一
+Space 的窗口仍然保持 floating + pending。
+
 ---
 
 ### A14（P2）文档与代码在“结构成员写入者数量”上不一致
@@ -396,6 +408,14 @@ demotion 的结构编辑 1 处一并迁移。剩余非本项内容（A13 的双�
 **风险**：低（先只改文档）+ 高（改动本身）。
 
 **建议优先级**：P2（文档部分可以立刻做）。
+
+**部分完成**：ADR 0041 与本片（ADR 0042）之后，
+`docs/ARCHITECTURE.md` 的 “One read path for window participation” 一节已不再
+声称“两个结构所有者”，而是写明现状：`layout::enter_layout` 负责入列，撤出
+已交给 placement writer。**仍未完成**的是 A14 的后半段：`workspace.rs`、
+`native_space.rs`、`systems.rs` 与 retile 事务里的其余结构写入点没有迁移，
+也没有 `MembershipEdit` 单一命令面，所以“写入者数量”还不是可检查的数字。
+本片不碰这条路径。
 
 ---
 
