@@ -59,7 +59,7 @@ use crate::manager::{
     WindowManagerOS, WindowSizeRange,
 };
 use crate::overlay::FlashMessageManager;
-use crate::platform::{Modifiers, Pid, PlatformCallbacks, WinID, WorkspaceId};
+use crate::platform::{Modifiers, Pid, PlatformCallbacks, WorkspaceId};
 
 pub(crate) mod alignment;
 pub(crate) mod attention;
@@ -714,10 +714,6 @@ impl VerifyWindowPosition {
 #[derive(Deref, DerefMut, Resource)]
 pub struct LowPowerMode(pub bool);
 
-/// Resource to control whether window reshuffling should be skipped.
-#[derive(Resource)]
-pub struct SkipReshuffle(pub bool);
-
 /// Component recording that the pointer button is held on a window.
 ///
 /// It marks a native drag/resize gesture: while it exists, that window's
@@ -731,10 +727,6 @@ pub struct MouseHeldMarker(pub Entity);
 /// Resource indicating whether Mission Control is currently active.
 #[derive(Resource)]
 pub struct MissionControlActive(pub bool);
-
-/// Resource holding the `WinID` of a window that should gain focus when focus-follows-mouse is enabled.
-#[derive(Resource)]
-pub struct FocusFollowsMouse(pub Option<WinID>);
 
 #[derive(Resource)]
 pub struct Initializing;
@@ -803,11 +795,31 @@ pub trait SpawnCommandsExt {
 
     fn ensure_visible(&mut self, entity: Entity);
 
+    /// Requests focus as a command's intent: a keybinding's action, an IPC
+    /// command, a script, or a Tabs selection. The user or a program asked for
+    /// this window by name from somewhere other than the pointer's position.
     fn focus_entity(&mut self, entity: Entity, raise: bool);
 
-    /// Restores focus without superseding a pending native follow.
-    fn restore_focus_entity(&mut self, entity: Entity, raise: bool);
+    /// Requests focus because the pointer moved onto the window
+    /// (`focus_follows_mouse`).
+    ///
+    /// The source says the pointer caused this, so nothing reveals the window and
+    /// nothing warps the pointer: it is already there
+    /// ([`crate::ecs::focus::FocusRequestSource`]).
+    fn hover_focus_entity(&mut self, entity: Entity, raise: bool);
 
+    /// Requests focus because a pointer button went down on the window.
+    ///
+    /// A click is a location intent of its own
+    /// ([ADR 0034](../docs/adr/0034-click-intent-owns-reveal.md)); here it only
+    /// labels the focus request the click also makes.
+    fn click_focus_entity(&mut self, entity: Entity, raise: bool);
+
+    /// Restores focus without superseding a pending native follow.
+    ///
+    /// The source is an automatic restoration, so the confirmation changes state
+    /// and reveals nothing ([ADR 0036](../docs/adr/0036-active-visible-space-gates-reveal.md)).
+    fn restore_focus_entity(&mut self, entity: Entity, raise: bool);
     #[cfg(feature = "lua")]
     fn flash_message(&mut self, message: String, duration: Duration);
 
@@ -819,6 +831,29 @@ pub trait SpawnCommandsExt {
         display_entity: Entity,
         active: bool,
     ) -> EntityCommands<'_>;
+}
+
+/// The one place a focus request is triggered, whatever asked for it.
+///
+/// Every caller names its [`focus::FocusRequestSource`] instead of starting a request of
+/// its own, so the request carries one answer to "why did focus move onto this
+/// window" and admission derives the explicit/automatic classification from it.
+fn trigger_focus_request(
+    commands: &mut Commands,
+    entity: Entity,
+    raise: bool,
+    source: focus::FocusRequestSource,
+) {
+    if commands.get_entity(entity).is_ok() {
+        commands.trigger(focus::FocusWindow {
+            entity,
+            raise,
+            source,
+            allow_native_activation: false,
+            native_space: None,
+            tabs_raise: None,
+        });
+    }
 }
 
 impl SpawnCommandsExt for Commands<'_, '_> {
@@ -862,29 +897,27 @@ impl SpawnCommandsExt for Commands<'_, '_> {
 
     #[instrument(level = Level::TRACE, skip(self))]
     fn focus_entity(&mut self, entity: Entity, raise: bool) {
-        if self.get_entity(entity).is_ok() {
-            self.trigger(focus::FocusWindow {
-                entity,
-                raise,
-                kind: focus::FocusRequestKind::Explicit,
-                allow_native_activation: false,
-                native_space: None,
-                tabs_raise: None,
-            });
-        }
+        trigger_focus_request(self, entity, raise, focus::FocusRequestSource::Command);
     }
 
+    #[instrument(level = Level::TRACE, skip(self))]
+    fn hover_focus_entity(&mut self, entity: Entity, raise: bool) {
+        trigger_focus_request(self, entity, raise, focus::FocusRequestSource::PointerHover);
+    }
+
+    #[instrument(level = Level::TRACE, skip(self))]
+    fn click_focus_entity(&mut self, entity: Entity, raise: bool) {
+        trigger_focus_request(self, entity, raise, focus::FocusRequestSource::PointerClick);
+    }
+
+    #[instrument(level = Level::TRACE, skip(self))]
     fn restore_focus_entity(&mut self, entity: Entity, raise: bool) {
-        if self.get_entity(entity).is_ok() {
-            self.trigger(focus::FocusWindow {
-                entity,
-                raise,
-                kind: focus::FocusRequestKind::Automatic,
-                allow_native_activation: false,
-                native_space: None,
-                tabs_raise: None,
-            });
-        }
+        trigger_focus_request(
+            self,
+            entity,
+            raise,
+            focus::FocusRequestSource::AutomaticRestore,
+        );
     }
 
     #[cfg(feature = "lua")]
@@ -954,9 +987,7 @@ pub fn setup_bevy_app(
         .add_message::<Event>()
         .insert_resource(Time::<Virtual>::from_max_delta(Duration::from_secs(10)))
         .insert_resource(WindowManager(window_manager))
-        .insert_resource(SkipReshuffle(false))
         .insert_resource(MissionControlActive(false))
-        .insert_resource(FocusFollowsMouse(None))
         .insert_resource(Initializing)
         .add_plugins(mouse::MouseEventsPlugin)
         .add_plugins(scroll::ScrollEventsPlugin)

@@ -104,7 +104,10 @@ pub(super) struct FocusRequest {
     pub incarnation: WindowIncarnation,
     pub workspace: WorkspaceId,
     pub version: u64,
-    pub kind: FocusRequestKind,
+    /// Who asked for this focus change. It is the request's whole record of its
+    /// own origin; the intent classification is derived from it
+    /// ([`FocusRequestSource::request_kind`]).
+    pub source: FocusRequestSource,
     pub raise: bool,
     pub tabs_focus: Option<TabsFocusPath>,
     pub allow_native_activation: bool,
@@ -202,6 +205,11 @@ impl FocusRequest {
 pub(crate) struct FocusSnapshot {
     generation: u64,
     observed: ObservedFocus,
+    /// Who asked for the focus change that produced `observed`. It is separate
+    /// from `requested` because a confirmation outlives its request: a reader
+    /// that runs on the frame the focus marker moves asks about the *confirmed*
+    /// change, not about a request that may already have settled.
+    confirmed_source: FocusRequestSource,
     resolving: Option<FocusResolution>,
     requested: Option<FocusRequest>,
 }
@@ -212,6 +220,29 @@ impl FocusSnapshot {
             ObservedFocus::Tracked { entity, .. } => Some(entity),
             _ => None,
         }
+    }
+
+    /// Who asked for the focus change the coordinator has confirmed.
+    ///
+    /// This is the one answer to "why did focus move here". A reader that acts on
+    /// the confirmation — a reveal, a pointer warp — asks this instead of keeping
+    /// a flag of its own, and a consequence only some sources want is a named
+    /// predicate on [`FocusRequestSource`].
+    pub(crate) fn confirmed_source(self) -> FocusRequestSource {
+        self.confirmed_source
+    }
+
+    /// Whether a pointer-hover focus request is still awaiting its confirmation.
+    ///
+    /// `mouse_moved_trigger` asks this before it reads another pointer position as
+    /// a new request: the hover already in flight owns the cursor until it
+    /// settles, so a second one would only replace it. The 50 ms hit-test
+    /// throttle covers the frame the request is admitted on, where no request
+    /// exists yet.
+    pub(crate) fn hover_focus_in_flight(self) -> bool {
+        self.requested.is_some_and(|request| {
+            request.source == FocusRequestSource::PointerHover && request.pending()
+        })
     }
 
     #[cfg(test)]
@@ -370,6 +401,10 @@ pub struct FocusCoordinator {
     activation_version: u64,
     uncertain_effects: HashSet<(Pid, WinID, WindowIncarnation)>,
     observed: ObservedFocus,
+    /// Who asked for the focus change `observed` holds. Written once per
+    /// confirmed change, from the request that named that window, and `Native`
+    /// when no Spool request named it.
+    confirmed_source: FocusRequestSource,
     resolving: Option<FocusResolution>,
     requested: Option<FocusRequest>,
     by_workspace: HashMap<WorkspaceId, TierMemory>,
@@ -447,6 +482,10 @@ impl FocusCoordinator {
                 if !self.accepts(generation, None) {
                     return FocusUpdate::Stale;
                 }
+                self.confirmed_source = self
+                    .requested
+                    .filter(|request| request.entity == entity && request.window_id == window_id)
+                    .map_or(FocusRequestSource::Native, |request| request.source);
                 self.observed = ObservedFocus::Tracked { entity, window_id };
                 if let Some(request) = &mut self.requested
                     && request
@@ -567,7 +606,7 @@ impl FocusCoordinator {
             incarnation: 0,
             workspace: 1,
             version: 0,
-            kind: FocusRequestKind::Explicit,
+            source: FocusRequestSource::Command,
             raise: true,
             tabs_focus: None,
             allow_native_activation: false,
@@ -610,6 +649,7 @@ impl FocusCoordinator {
         FocusSnapshot {
             generation: self.generation,
             observed: self.observed,
+            confirmed_source: self.confirmed_source,
             resolving: self.resolving,
             requested: self.requested,
         }
@@ -733,8 +773,7 @@ impl Plugin for FocusEventsPlugin {
             )
                 .chain(),
         );
-        app.add_observer(maintain_focus_singleton)
-            .add_observer(stray_focus_observer)
+        app.add_observer(stray_focus_observer)
             .add_observer(focus_window_trigger)
             .add_observer(raise_window_trigger);
     }
@@ -744,26 +783,100 @@ impl Plugin for FocusEventsPlugin {
 pub(crate) struct FocusWindow {
     pub entity: Entity,
     pub raise: bool,
-    pub kind: FocusRequestKind,
+    pub source: FocusRequestSource,
     pub allow_native_activation: bool,
     pub native_space: Option<WorkspaceId>,
     pub tabs_raise: Option<TabsRaisePermit>,
 }
 
+/// Who asked for a focus change.
+///
+/// One value per request, decided where the request is made and carried through
+/// admission to the confirmation it produces. It is the single answer to "why did
+/// focus move onto this window", so a reader that used to consult a global flag
+/// asks this instead, and a consequence that only some sources want is a named
+/// predicate here rather than a boolean combination at the call site.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FocusRequestSource {
+    /// The pointer moved onto a window and `focus_follows_mouse` took focus
+    /// there. The pointer is already on the window, so neither an auto-reveal
+    /// nor a pointer warp may follow — the strip must not chase the cursor and
+    /// the cursor must not be moved onto itself.
+    PointerHover,
+    /// A pointer button went down on the window. A click is a location intent:
+    /// it reveals ([ADR 0034](../../docs/adr/0034-click-intent-owns-reveal.md))
+    /// and it may be answered with a pointer warp like any other confirmation.
+    PointerClick,
+    /// A Spool command named the window: a keybinding's action, an IPC command,
+    /// a script, a Tabs selection, or a native Space command. The user or a
+    /// program asked for this window by name, from somewhere other than the
+    /// pointer's current position.
+    Command,
+    /// The layout restored focus by itself: a Space returning its remembered
+    /// focus, a withdrawn window coming back, or focus inherited by scrolling.
+    /// It is state, not an intent, so it reveals nothing
+    /// ([ADR 0036](../../docs/adr/0036-active-visible-space-gates-reveal.md)).
+    AutomaticRestore,
+    /// The platform moved focus with no Spool request behind it: Cmd-Tab, an
+    /// application taking activation, or a click on a native surface Spool does
+    /// not manage. Nobody in Spool chose this window, so it is treated as an
+    /// ordinary confirmation rather than as pointer-driven.
+    #[default]
+    Native,
+}
+
+impl FocusRequestSource {
+    /// How admission classifies this source: an intent the user or a program
+    /// asked for, or the layout restoring focus by itself.
+    pub(crate) fn request_kind(self) -> FocusRequestKind {
+        match self {
+            Self::AutomaticRestore => FocusRequestKind::Automatic,
+            Self::PointerHover | Self::PointerClick | Self::Command | Self::Native => {
+                FocusRequestKind::Explicit
+            }
+        }
+    }
+
+    /// Whether a reveal may follow a confirmation from this source.
+    ///
+    /// Hover is the one source that must not: the user moved the pointer, not
+    /// the layout, so the strip stays where it is instead of scrolling under the
+    /// cursor.
+    pub(crate) fn allows_reveal(self) -> bool {
+        !matches!(self, Self::PointerHover)
+    }
+
+    /// Whether `mouse_follows_focus` may warp the pointer onto the window this
+    /// source just focused.
+    ///
+    /// Hover is the one source that must not: the pointer already is on that
+    /// window, and warping would move it away from where the user left it.
+    pub(crate) fn allows_pointer_warp(self) -> bool {
+        !matches!(self, Self::PointerHover)
+    }
+
+    /// The name this source is reported under in the activation diagnostics.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::PointerHover => "pointer_hover",
+            Self::PointerClick => "pointer_click",
+            Self::Command => "command",
+            Self::AutomaticRestore => "automatic_restore",
+            Self::Native => "native",
+        }
+    }
+}
+
+/// The intent classification of a focus request
+/// ([ADR 0036](../../docs/adr/0036-active-visible-space-gates-reveal.md)).
+///
+/// It is derived from [`FocusRequestSource`] rather than stored beside it,
+/// so a request cannot be an automatic restore and an explicit intent at the same
+/// time: `FocusRequestSource::request_kind` is the only place the mapping exists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FocusRequestKind {
     Explicit,
     Automatic,
-}
-
-#[instrument(level = Level::DEBUG, skip_all, fields(trigger))]
-fn maintain_focus_singleton(_trigger: On<Add, FocusedMarker>, mut config: GlobalState) {
-    // Check if the reshuffle was caused by a keyboard switch or mouse move.
-    // Skip reshuffle if caused by mouse - because then it won't center.
-    if config.ffm_flag().is_none() {
-        config.set_skip_reshuffle(false);
-    }
-    config.set_ffm_flag(None);
 }
 
 pub(crate) fn project_confirmed_focus(
@@ -887,8 +1000,8 @@ struct FocusReveal<'w, 's> {
 /// (`center`/`left`/`right` reposition; `visible` leaves it), which is why a
 /// manual scroll away from a window is undone when it is next focused.
 ///
-/// Two confirmations reveal nothing, and the coordinator's own record of what it
-/// is doing answers both
+/// Three confirmations reveal nothing, and the coordinator's own record of why
+/// focus moved answers all three
 /// ([ADR 0036](../../docs/adr/0036-active-visible-space-gates-reveal.md)):
 ///
 /// * a confirmation on another Space. The reveal is a native effect, so only the
@@ -899,8 +1012,12 @@ struct FocusReveal<'w, 's> {
 /// * a confirmation that is a *migration* — an `Automatic` request, or a window
 ///   the platform lit on its way to a request's own target. The user did not ask
 ///   for that window, so it changes state and nothing more.
+/// * a confirmation the pointer produced by hovering a window. The pointer is
+///   what moved, not the layout, and it is already on the window, so
+///   [`FocusRequestSource::allows_reveal`] says no and the strip stays where the user
+///   left it instead of scrolling under the cursor.
 ///
-/// The arrival of a Space is the third case, and it reveals: a confirmation that
+/// The arrival of a Space is a case of its own, and it reveals: a confirmation that
 /// landed while the Space was still hidden could not reveal then, so the frame
 /// the Space becomes the active one reveals the focus it arrived with, once, when
 /// an explicit request named that window.
@@ -910,7 +1027,15 @@ fn autocenter_window_on_focus(
     reveal: FocusReveal,
     mut ctx: WindowCtx,
 ) {
-    if reveal.global_state.skip_reshuffle() || reveal.global_state.initializing() {
+    if reveal.global_state.initializing() {
+        return;
+    }
+    let snapshot = reveal.coordinator.snapshot();
+    // A hover is the pointer's doing, not the layout's, and the pointer is
+    // already on the window: the strip stays where the user left it. Every other
+    // source is a reveal request ([`FocusRequestSource::allows_reveal`]).
+    if !snapshot.confirmed_source().allows_reveal() {
+        trace!("autocenter skipped: the confirmed focus came from a pointer hover");
         return;
     }
     // A reveal is a native effect, so only the Space the user is looking at may
@@ -924,7 +1049,6 @@ fn autocenter_window_on_focus(
     else {
         return;
     };
-    let snapshot = reveal.coordinator.snapshot();
     let confirmed = confirmed.map(|focused| *focused);
     let (entity, reason) = match confirmed {
         Some(entity) => {
@@ -1018,7 +1142,7 @@ fn autocenter_window_on_focus(
 /// it lights on the way there is the switch settling, not a new choice.
 fn settles_instead_of_intent(snapshot: &FocusSnapshot, entity: Entity) -> bool {
     match snapshot.request() {
-        Some(request) if request.kind == FocusRequestKind::Automatic => true,
+        Some(request) if request.source.request_kind() == FocusRequestKind::Automatic => true,
         Some(request) => request.pending() && request.entity != entity,
         None => false,
     }
@@ -1035,7 +1159,7 @@ fn settles_instead_of_intent(snapshot: &FocusSnapshot, entity: Entity) -> bool {
 fn arrival_intent(snapshot: &FocusSnapshot, strip: &LayoutStrip) -> Option<Entity> {
     let request = snapshot
         .request()
-        .filter(|request| request.kind == FocusRequestKind::Explicit)?;
+        .filter(|request| request.source.request_kind() == FocusRequestKind::Explicit)?;
     (snapshot.confirmed_entity() == Some(request.entity) && strip.contains(request.entity))
         .then_some(request.entity)
 }
@@ -1044,7 +1168,7 @@ fn arrival_intent(snapshot: &FocusSnapshot, strip: &LayoutStrip) -> Option<Entit
 fn mouse_follows_focus(
     focused: Single<Entity, Added<FocusedMarker>>,
     windows: Windows,
-    global_state: GlobalState,
+    focus: Res<FocusCoordinator>,
     config: Res<Config>,
     window_manager: Res<WindowManager>,
     displays: Query<&Display>,
@@ -1068,15 +1192,14 @@ fn mouse_follows_focus(
         return;
     }
 
-    trace!(
-        "window {}, skip_reshuffle {}, ffm flag {:?}.",
-        window.id(),
-        global_state.skip_reshuffle(),
-        global_state.ffm_flag()
-    );
+    let source = focus.snapshot().confirmed_source();
+    trace!("window {}, focus source {}.", window.id(), source.as_str());
+    // The pointer's own hover already put the cursor on this window: warping
+    // would move it away from where the user left it. Every other source asked
+    // for the window from somewhere else, so the pointer follows the focus
+    // ([`FocusRequestSource::allows_pointer_warp`]).
     if config.mouse_follows_focus()
-        && !global_state.skip_reshuffle()
-        && global_state.ffm_flag().is_none_or(|id| id != window.id())
+        && source.allows_pointer_warp()
         && let Some(frame) = windows.target_frame(entity)
         && let Some(display_bounds) = workspaces
             .into_iter()
@@ -1134,7 +1257,7 @@ fn focus_window_trigger(
     let FocusWindow {
         entity,
         raise: requested_raise,
-        kind,
+        source,
         allow_native_activation,
         native_space,
         tabs_raise: requested_tabs_raise,
@@ -1145,6 +1268,7 @@ fn focus_window_trigger(
     let Ok(app) = apps.get(parent) else {
         return;
     };
+    let kind = source.request_kind();
     // A Tabs window may only raise through the one-shot permit issued to the
     // activation request. Ordinary focus may still use the safe focus-only
     // path, but it must never fall through to `focus_with_raise`.
@@ -1220,7 +1344,7 @@ fn focus_window_trigger(
         // restoration that never happened.
         debug!(target: "spool::focus_diagnostics", ?entity, window_id = window.id(),
             incarnation = window.incarnation(), space_id = blocker.workspace,
-            outcome = ?blocker.outcome, source = ?blocker.kind,
+            outcome = ?blocker.outcome, source = ?blocker.source,
             "dropped an automatic focus restoration this instance already settled");
         return;
     }
@@ -1243,7 +1367,7 @@ fn focus_window_trigger(
         incarnation: window.incarnation(),
         workspace,
         version: 0,
-        kind,
+        source,
         tabs_focus: tabs_owned_request.then_some(match requested_tabs_raise {
             Some(permit) => TabsFocusPath::Raise(permit),
             None => TabsFocusPath::OwnedWithoutPermit,

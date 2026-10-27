@@ -16,8 +16,8 @@ use crate::ecs::mouse::MouseEventsPlugin;
 use crate::ecs::scroll::ScrollEventsPlugin;
 use crate::ecs::workspace::WorkspaceEventsPlugin;
 use crate::ecs::{
-    BProcess, ExistingMarker, FocusFollowsMouse, Initializing, MissionControlActive, SkipReshuffle,
-    SpawnWindowTrigger, register_systems, register_triggers,
+    BProcess, ExistingMarker, Initializing, MissionControlActive, SpawnWindowTrigger,
+    register_systems, register_triggers,
 };
 use crate::events::Event;
 use crate::manager::{Window, WindowManager};
@@ -251,9 +251,7 @@ fn setup_world() -> App {
     bevy_app
         .add_plugins(MinimalPlugins)
         .add_message::<Event>()
-        .insert_resource(SkipReshuffle(false))
         .insert_resource(MissionControlActive(false))
-        .insert_resource(FocusFollowsMouse(None))
         .insert_resource(Config::default())
         .insert_resource(Initializing)
         .add_plugins(MouseEventsPlugin)

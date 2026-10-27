@@ -35,7 +35,7 @@ use crate::column_tabs_input::{
     VerticalInputNormalizer, plan_tabs_selection,
 };
 use crate::config::{Config, TabsRuntimeModeOption};
-use crate::ecs::focus::{FocusRequestKind, FocusWindow};
+use crate::ecs::focus::{FocusRequestSource, FocusWindow};
 use crate::ecs::layout::{ColumnId, LayoutStrip, StackItemId, WidthProjectionBlocked, WindowItem};
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
 use crate::ecs::params::Windows;
@@ -1882,7 +1882,7 @@ pub(crate) fn request_tabs_focus(
     commands.trigger(FocusWindow {
         entity: request.target,
         raise: true,
-        kind: FocusRequestKind::Explicit,
+        source: FocusRequestSource::Command,
         allow_native_activation: false,
         native_space: None,
         tabs_raise: Some(permit),

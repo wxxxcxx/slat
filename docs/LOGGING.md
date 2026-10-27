@@ -83,7 +83,9 @@ up instead as the confirmed `focus_observation` above.
 emitted by `focus_window_trigger` (`src/ecs/focus.rs`): the restoration never
 reached the native call, because this window and incarnation already hold a
 non-`Confirmed` request for the same Space. It reports `entity`, `window_id`,
-`incarnation`, `space_id`, `outcome`, and `source`.
+`incarnation`, `space_id`, `outcome`, and `source` — the request's
+`FocusRequestSource` (`pointer_hover`, `pointer_click`, `command`,
+`automatic_restore`, `native`).
 
 A blocked request does **not** report its own end on this channel. A block — the
 target is withdrawn, the Space is not the displayed one, the application left
@@ -99,6 +101,12 @@ it is in the default selection too). A live wait shows `activation` present with
 {"focus":{"actual":{"kind":"tracked","window_id":86837},"activation":{
   "blocker":"window_withdrawn","attempted":false,"outcome":"blocked", ...}}}
 ```
+
+`source` names who asked for that focus change (`pointer_hover`, `pointer_click`,
+`command`, `automatic_restore`, `native`) and `intent` its classification
+(`explicit`/`automatic`). They are two fields because they answer two questions: a
+hover and a command are both `explicit` intent, and only the hover suppresses the
+reveal and the pointer warp ([ADR 0039](adr/0039-one-focus-source.md)).
 
 `blocked_since_ms` is a diagnosis stamp only — it is when the current wait
 began, and nothing expires on it. `attempted` is the part worth checking: a wait

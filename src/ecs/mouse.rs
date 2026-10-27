@@ -14,7 +14,7 @@ use super::{MouseHeldMarker, Timeout};
 use crate::config::Config;
 use crate::ecs::focus::{FocusCoordinator, FocusSignal};
 use crate::ecs::layout::LayoutStrip;
-use crate::ecs::params::{GlobalState, Windows};
+use crate::ecs::params::Windows;
 use crate::ecs::reconcile::WindowUnavailable;
 use crate::ecs::window_frame::InteractiveWindowFrame;
 use crate::ecs::workspace::WindowSpaceReassignmentPending;
@@ -122,7 +122,7 @@ fn mouse_moved_trigger(
     window_manager: Res<WindowManager>,
     config: Res<Config>,
     time: Res<Time>,
-    mut global_state: GlobalState,
+    focus: Res<FocusCoordinator>,
     mut commands: Commands,
     mut last_find_query: Local<Option<Duration>>,
 ) {
@@ -157,8 +157,11 @@ fn mouse_moved_trigger(
         if !config.focus_follows_mouse() {
             continue;
         }
-        if global_state.ffm_flag().is_some() {
-            trace!("ffm_window_id > 0");
+        // A hover focus that is still awaiting its confirmation owns the cursor:
+        // another position would only replace it. The 50 ms hit-test throttle
+        // below covers the frame the request is admitted on.
+        if focus.snapshot().hover_focus_in_flight() {
+            trace!("a pointer-hover focus is already in flight");
             continue;
         }
         let pointer = origin_from(*point);
@@ -212,10 +215,10 @@ fn mouse_moved_trigger(
             debug!("found child of {}: {}", child.id(), window.id());
         }
 
-        // Do not reshuffle windows due to moved mouse focus.
-        global_state.set_skip_reshuffle(true);
-        global_state.set_ffm_flag(Some(window.id()));
-        commands.focus_entity(entity, false);
+        // The pointer is what moved, so this focus is a hover: nothing reveals
+        // the window and nothing warps the pointer, which is already on it
+        // ([`crate::ecs::focus::FocusRequestSource`]).
+        commands.hover_focus_entity(entity, false);
     }
 }
 
@@ -465,7 +468,10 @@ fn mouse_down_trigger(
                 entity_commands.try_remove::<Scrolling>();
             }
         }
-        ctx.commands.focus_entity(entity, false);
+        // A pointer button went down on this window: the click is its own intent
+        // (ADR 0034), and the focus request it also makes says so
+        // ([`crate::ecs::focus::FocusRequestSource::PointerClick`]).
+        ctx.commands.click_focus_entity(entity, false);
         // Click intent owns reveal (ADR 0034): the user pointed at this column,
         // so it comes into view now, without waiting for the focus request above
         // to be confirmed — a sheet holding `AXFocusedWindow` can stop that

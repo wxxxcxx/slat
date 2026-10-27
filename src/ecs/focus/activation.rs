@@ -68,7 +68,8 @@ impl FocusCoordinator {
             "activation": self.requested.map(|request| json!({
                 "version":request.version,"window_id":request.window_id,"pid":request.pid,
                 "incarnation":request.incarnation,"space_id":request.workspace,
-                "source":match request.kind {FocusRequestKind::Explicit=>"explicit",FocusRequestKind::Automatic=>"automatic"},
+                "source":request.source.as_str(),
+                "intent":match request.source.request_kind() {FocusRequestKind::Explicit=>"explicit",FocusRequestKind::Automatic=>"automatic"},
                 "attempted":request.submitted.is_some(),"submission_failed":request.submission_failed,"blocker":request.blocker,
                 "blocked_since_ms":request.blocked_since.map(|since| since.as_millis()),
                 "outcome":match request.outcome {

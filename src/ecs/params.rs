@@ -3,13 +3,13 @@ use bevy::{
         entity::Entity,
         hierarchy::ChildOf,
         query::{Has, Or, With, Without},
-        system::{Commands, NonSend, Query, Res, ResMut, Single, SystemParam},
+        system::{Commands, NonSend, Query, Res, Single, SystemParam},
     },
     math::IRect,
 };
 use tracing::warn;
 
-use super::{ActiveDisplayMarker, FocusFollowsMouse, SkipReshuffle};
+use super::ActiveDisplayMarker;
 use crate::{
     config::Config,
     ecs::{
@@ -26,56 +26,19 @@ use crate::{
     platform::{WinID, WindowIncarnation},
 };
 
-/// A Bevy `SystemParam` that provides access to the application's configuration and related state.
-/// It allows systems to query various configuration options and modify flags like `FocusFollowsMouse` or `SkipReshuffle`.
+/// A Bevy `SystemParam` that answers the one startup question a system needs
+/// besides its own config: whether Spool is still gathering its initial state.
+///
+/// It is deliberately small. The two focused-window flags that used to live here
+/// were one fact — "the pointer produced this focus change" — with two names and
+/// two lifetimes; that fact is now the `FocusRequestSource` the focus request
+/// carries ([ADR 0039](../../docs/adr/0039-one-focus-source.md)).
 #[derive(SystemParam)]
 pub struct GlobalState<'w> {
-    /// Resource to manage the window ID for focus-follows-mouse behavior.
-    focus_follows_mouse_id: ResMut<'w, FocusFollowsMouse>,
-    /// Resource to determine if window reshuffling should be skipped.
-    skip_reshuffle: ResMut<'w, SkipReshuffle>,
-
     initializing: Option<Res<'w, Initializing>>,
 }
 
 impl GlobalState<'_> {
-    /// Returns the `WinID` of the window currently marked for focus-follows-mouse.
-    ///
-    /// # Returns
-    ///
-    /// An `Option<WinID>` if a window is marked, otherwise `None`.
-    pub fn ffm_flag(&self) -> Option<WinID> {
-        self.focus_follows_mouse_id.0
-    }
-
-    /// Sets the `WinID` for the focus-follows-mouse flag.
-    ///
-    /// # Arguments
-    ///
-    /// * `flag` - An `Option<WinID>` to set as the focus-follows-mouse target.
-    pub fn set_ffm_flag(&mut self, flag: Option<WinID>) {
-        self.focus_follows_mouse_id.as_mut().0 = flag;
-    }
-
-    /// Sets the `skip_reshuffle` flag.
-    /// When `true`, window reshuffling logic will be temporarily bypassed.
-    ///
-    /// # Arguments
-    ///
-    /// * `to` - A boolean value to set the `skip_reshuffle` flag to.
-    pub fn set_skip_reshuffle(&mut self, to: bool) {
-        self.skip_reshuffle.as_mut().0 = to;
-    }
-
-    /// Returns `true` if window reshuffling should be skipped.
-    ///
-    /// # Returns
-    ///
-    /// `true` if reshuffling is skipped, `false` otherwise.
-    pub fn skip_reshuffle(&self) -> bool {
-        self.skip_reshuffle.0
-    }
-
     pub fn initializing(&self) -> bool {
         self.initializing.is_some()
     }
