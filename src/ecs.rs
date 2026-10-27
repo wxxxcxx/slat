@@ -78,6 +78,7 @@ pub(crate) mod layout_snapshot;
 pub mod mouse;
 pub mod native_space;
 pub mod params;
+pub(crate) mod participation;
 pub(crate) mod present;
 pub(crate) mod reconcile;
 pub(crate) mod render;

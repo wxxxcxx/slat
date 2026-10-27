@@ -547,6 +547,26 @@ The continuing identity (`StackItemId`) of one `WindowItem` within a layout. Cha
 
 A stack item that currently contributes to layout projection because at least one of its members is available and not ordered out. Only participants reserve vertical space, receive or donate an external height edit, and count toward the stack minimum. A retained item that is not a participant keeps its identity and raw share for a later reappearance.
 
+## Participation
+
+The one read of what a tracked window is taking part in right now, from the
+components that already state it: `Windows::participation(entity)`. It reports
+one of four things — `Tiled`, `Floating` (with the recorded Floating Reason and
+whether that diagnosis still blocks tiling or has recovered), `Pending` (the
+native size answer is not usable yet, or a retile is waiting for one), or
+`Excluded` (parked, minimized/hidden, native fullscreen, or unavailable). The
+dimensions behind it stay independent: a window can be floating *and* minimized,
+so the class reports the strongest obstruction while each named question —
+tiled placement, visible, tiling-eligible, Tabs participant — keeps its own
+answer.
+
+Participation is a read projection, not a state. `Floating` is still the
+placement fact, `TilingIneligibleFloat` is still the sticky diagnosis, and no
+`Tiling` component or single structural membership writer exists yet; that is the
+next stage of the Tiling single-source refactor.
+
+_Avoid_: participation state, tiling component
+
 ## Unresolved Member Slot
 
 A retained member position within a stack item whose window identity could not be cached when intent was saved. It preserves the item's member count and order for a later validated binding; it is not an identity, and it never authorizes one.

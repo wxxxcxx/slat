@@ -34,6 +34,7 @@ use tracing::{Level, debug, instrument, trace, warn};
 
 use crate::config::Config;
 use crate::ecs::params::Windows;
+use crate::ecs::participation;
 use crate::ecs::window_frame::{
     WindowFrameProjectionHold, WindowFrameProjectionRevision, WindowFrameReprojectionRequested,
     checked_frame_size, checked_window_frame,
@@ -3569,7 +3570,7 @@ fn render_snapshot(
                 vertical_cap,
                 vertical_min: native_range
                     .and_then(|range| render::padded_vertical_min(*range, vertical_padding)),
-                tiling_eligible: !tiling_ineligible,
+                tiling_eligible: participation::tiling_eligible_of(tiling_ineligible),
                 parking: parked.map(|parked| parked.side),
             },
         );

@@ -38,6 +38,7 @@ use crate::ecs::focus::{FocusRequestKind, FocusWindow};
 use crate::ecs::layout::{ColumnId, LayoutStrip, StackItemId, WidthProjectionBlocked, WindowItem};
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
 use crate::ecs::params::Windows;
+use crate::ecs::participation::{Participation, ParticipationFacts, SizeEvidence};
 use crate::ecs::reconcile::WindowUnavailable;
 use crate::ecs::tiled_visibility::ParkedTile;
 use crate::ecs::{
@@ -505,7 +506,7 @@ pub(crate) type TabsCommandWindows<'w, 's> = Query<
         Has<Floating>,
         Has<NativeFullscreen>,
         Has<ParkedTile>,
-        Has<TilingIneligibleFloat>,
+        Option<&'static TilingIneligibleFloat>,
     ),
     (
         With<Window>,
@@ -1766,10 +1767,36 @@ const fn selection_item(item: StackItemId) -> SelectionItemId {
     SelectionItemId(item.0)
 }
 
+/// One read of the Tabs command query as participation facts.
+///
+/// The query filters `WindowUnavailable` out, so a window it can see is
+/// available; and the participant gate never consulted a retile request, so both
+/// facts are stated here rather than guessed at a call site.
+fn participation_of<'a>(
+    range: Option<&'a NativeWindowSizeRange>,
+    visibility: Option<&'a WindowVisibility>,
+    floating: bool,
+    native_fullscreen: bool,
+    parked: bool,
+    ineligible: Option<&'a TilingIneligibleFloat>,
+) -> Participation<'a> {
+    Participation::from_facts(ParticipationFacts {
+        floating,
+        ineligible,
+        visibility,
+        parked,
+        native_fullscreen,
+        unavailable: false,
+        size_evidence: SizeEvidence::read(range),
+        retile_pending: false,
+    })
+}
+
 fn command_window_is_switchable(entity: Entity, windows: &TabsCommandWindows) -> bool {
     windows.get(entity).is_ok_and(
-        |(_, _, _, visibility, floating, fullscreen, parked, ineligible)| {
-            visibility.is_none() && !floating && !fullscreen && !parked && !ineligible
+        |(_, _, range, visibility, floating, fullscreen, parked, ineligible)| {
+            participation_of(range, visibility, floating, fullscreen, parked, ineligible)
+                .is_tabs_participant()
         },
     )
 }
@@ -1836,7 +1863,9 @@ fn item_is_tabs_participant(
         else {
             return false;
         };
-        if visibility.is_some() || floating || fullscreen || parked || ineligible {
+        if !participation_of(range, visibility, floating, fullscreen, parked, ineligible)
+            .is_tabs_participant()
+        {
             return false;
         }
         let padding = window.padding();
