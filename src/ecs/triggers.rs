@@ -42,7 +42,7 @@ use crate::manager::{
     Application, Display, Origin, Process, Size, Window, WindowManager, WindowPadding,
     WindowSizeRangeObservation,
 };
-use crate::platform::{WinID, WindowIncarnation, WorkspaceId};
+use crate::platform::{Pid, WinID, WindowIncarnation, WorkspaceId};
 use crate::util::round_px;
 use crate::window_policy::LayoutDecision;
 
@@ -153,11 +153,22 @@ fn focus_query_failure_level(error: &crate::errors::Error) -> Level {
     }
 }
 
-fn log_focus_query_failure(error: &crate::errors::Error) {
+/// Reports one failed read of an application's focused window.
+///
+/// The process and the application name are part of the record, not decoration:
+/// without them a run of these lines cannot be attributed to any application,
+/// which is exactly what made the Chrome sheet report undecidable from its own
+/// log. `ax_window_id` failing on the focused element (`InvalidInput`) stays a
+/// WARN on purpose — it is the shape a sheet produces, and it must be visible.
+fn log_focus_query_failure(error: &crate::errors::Error, pid: Pid, application: &str) {
     if focus_query_failure_level(error) == Level::DEBUG {
-        debug!("focused window is not available yet: {error}");
+        debug!(
+            pid,
+            app = application,
+            "focused window is not available yet: {error}"
+        );
     } else {
-        warn!("can not get current focus: {error}");
+        warn!(pid, app = application, "can not get current focus: {error}");
     }
 }
 
@@ -275,7 +286,7 @@ pub(super) fn front_switched_trigger(
             .expect("starting focus resolution returns a generation");
 
         if let Ok(focused_id) = app.focused_window_id().inspect_err(|err| {
-            log_focus_query_failure(err);
+            log_focus_query_failure(err, app.pid(), &app_name);
         }) {
             if front_switched
                 && let Some(point) = window_manager.cursor_position()
@@ -2343,7 +2354,12 @@ where
 
 #[cfg(test)]
 mod focus_query_logging_tests {
+    use std::fmt::Write as _;
+    use std::sync::{Arc, Mutex};
+
     use accessibility_sys::{kAXErrorCannotComplete, kAXErrorNoValue};
+
+    use tracing_subscriber::prelude::*;
 
     use super::*;
     use crate::util::MacResult as _;
@@ -2359,5 +2375,69 @@ mod focus_query_logging_tests {
 
         assert_eq!(focus_query_failure_level(&no_value), Level::DEBUG);
         assert_eq!(focus_query_failure_level(&cannot_complete), Level::WARN);
+    }
+
+    /// One captured record: the level plus every field of the event.
+    #[derive(Clone, Default)]
+    struct Records(Arc<Mutex<Vec<String>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::layer::Layer<S> for Records {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct Fields(String);
+            impl tracing::field::Visit for Fields {
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    if !self.0.is_empty() {
+                        self.0.push(' ');
+                    }
+                    _ = write!(self.0, "{}={value:?}", field.name());
+                }
+            }
+            let mut fields = Fields(String::new());
+            event.record(&mut fields);
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("{} {}", event.metadata().level(), fields.0));
+        }
+    }
+
+    /// A run of "can not get current focus" lines is only attributable if the
+    /// process and the application are in the record. The live report that
+    /// motivated this could not say which application produced ten of them.
+    #[test]
+    fn an_unreadable_focused_element_names_the_process_and_application() {
+        let records = Records::default();
+        let error = crate::errors::Error::InvalidInput(
+            "ax_window_id: Unable to get window id from element 0x7569a08360.".into(),
+        );
+        tracing::subscriber::with_default(
+            tracing_subscriber::registry().with(records.clone()),
+            || {
+                log_focus_query_failure(&error, 52808, "Google Chrome");
+            },
+        );
+
+        let captured = records.0.lock().unwrap().clone();
+        assert_eq!(captured.len(), 1, "exactly one record: {captured:?}");
+        assert!(
+            captured[0].starts_with("WARN"),
+            "an element without a window number is evidence, not noise: {captured:?}"
+        );
+        assert!(
+            captured[0].contains("pid=52808"),
+            "the record must name the process: {captured:?}"
+        );
+        assert!(
+            captured[0].contains("Google Chrome"),
+            "the record must name the application: {captured:?}"
+        );
     }
 }

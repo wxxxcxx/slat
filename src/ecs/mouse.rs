@@ -221,19 +221,26 @@ fn mouse_moved_trigger(
 
 /// Handles mouse down events.
 ///
-/// This function finds the window at the click point. If the window is not fully visible,
-/// it triggers a reshuffle to expose it.
+/// This function finds the window at the click point and treats the click as
+/// reveal intent: a tracked tiled window is asked to come fully into view
+/// without waiting for its focus to be confirmed (ADR 0034). A click that lands
+/// on a native surface Spool does not manage — a sheet, a drawer, an
+/// application's own panel — is forwarded to the tracked window the platform
+/// says owns that surface, and to nothing else.
 ///
 /// # Arguments
 ///
 /// * `trigger` - The Bevy event trigger containing the mouse down event.
 /// * `windows` - A query for all windows.
-/// * `active_display` - A query for the active display.
+/// * `strips` - The Space strips, to tell an active Space from a hidden one.
 /// * `main_cid` - The main connection ID resource.
+/// * `untracked_surfaces` - The bounded record of untracked surfaces already
+///   reported, so a repeated click cannot repeat the diagnostic.
 /// * `commands` - Bevy commands to trigger a reshuffle.
 #[derive(SystemParam)]
 struct MouseDownCtx<'w, 's> {
     windows: Windows<'w, 's>,
+    strips: Query<'w, 's, (&'static LayoutStrip, Option<&'static ActiveWorkspaceMarker>)>,
     active_workspace:
         Query<'w, 's, (Entity, Option<&'static Scrolling>), With<ActiveWorkspaceMarker>>,
     window_manager: Res<'w, WindowManager>,
@@ -245,7 +252,143 @@ struct MouseDownCtx<'w, 's> {
     commands: Commands<'w, 's>,
 }
 
-fn mouse_down_trigger(mut messages: MessageReader<InputEvent>, mut ctx: MouseDownCtx) {
+/// Why a click on an untracked native surface could not be forwarded to a
+/// tracked window.
+///
+/// Each variant records a distinct absence of evidence, so one diagnostic says
+/// which read was missing instead of "nothing happened".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SurfaceOwnerGap {
+    /// The `WindowServer` inventory named no owning process for the surface, so
+    /// "same process" could not be checked at all.
+    OwnerUnknown,
+    /// No tracked window lists the surface among its associated windows.
+    NotAssociated,
+    /// Only windows of another process list the surface as associated.
+    OtherProcess,
+    /// The associated window is floating, unavailable, or otherwise not tiled.
+    NotTiled,
+    /// The associated window lives in a Space that is not the active one.
+    OtherSpace,
+    /// More than one tracked tiled window claims the surface.
+    Ambiguous,
+}
+
+/// What a click on an untracked native surface belongs to.
+enum ClickedSurfaceOwner {
+    /// The tracked window the platform named as the surface's owner.
+    Parent(Entity),
+    /// Nothing may move, because no single tracked window was evidenced.
+    Unresolved(SurfaceOwnerGap),
+}
+
+/// Attributes a clicked native surface to the tracked window that owns it.
+///
+/// A save sheet has its own window number and its own on-screen surface, so
+/// clicking it never resolves to the window underneath it. It is not a window
+/// Spool manages, and it must not become one (ADR 0034); the click is still
+/// reveal intent for the window it belongs to. The only evidence accepted here
+/// is the platform's own association list together with the surface's owning
+/// process: the surface must appear in `SLSCopyAssociatedWindows` of a tracked
+/// window, and that window must be in the same process, be tiled and available,
+/// and live in the active Space. Geometry, titles and the frontmost application
+/// are deliberately not evidence — a wrong guess scrolls a column the user did
+/// not click.
+///
+/// Only a click that resolved to no tracked window reaches this, and it costs one
+/// session owner inventory plus one association read per tracked window. That is
+/// the price of never guessing.
+fn resolve_clicked_surface_owner(
+    windows: &Windows,
+    strips: &Query<(&LayoutStrip, Option<&ActiveWorkspaceMarker>)>,
+    window_manager: &WindowManager,
+    surface_id: WinID,
+) -> ClickedSurfaceOwner {
+    let Some(owner_pid) = window_manager
+        .window_owners_in_session()
+        .and_then(|owners| owners.get(&surface_id).copied())
+    else {
+        return ClickedSurfaceOwner::Unresolved(SurfaceOwnerGap::OwnerUnknown);
+    };
+
+    let mut same_process = Vec::new();
+    let mut other_process = 0;
+    for (window, entity) in windows.iter() {
+        if !window_manager
+            .get_associated_windows(window.id())
+            .contains(&surface_id)
+        {
+            continue;
+        }
+        if window.pid().ok() == Some(owner_pid) {
+            same_process.push(entity);
+        } else {
+            other_process += 1;
+        }
+    }
+    if same_process.is_empty() {
+        return ClickedSurfaceOwner::Unresolved(if other_process > 0 {
+            SurfaceOwnerGap::OtherProcess
+        } else {
+            SurfaceOwnerGap::NotAssociated
+        });
+    }
+
+    let tiled = same_process
+        .into_iter()
+        .filter(|entity| {
+            windows
+                .get_tracked(*entity)
+                .is_some_and(|(_, _, state)| state.is_tiled())
+        })
+        .collect::<Vec<_>>();
+    if tiled.is_empty() {
+        return ClickedSurfaceOwner::Unresolved(SurfaceOwnerGap::NotTiled);
+    }
+
+    let mut in_active_space = tiled.into_iter().filter(|entity| {
+        strips
+            .iter()
+            .any(|(strip, active)| active.is_some() && strip.contains(*entity))
+    });
+    match (in_active_space.next(), in_active_space.next()) {
+        (Some(parent), None) => ClickedSurfaceOwner::Parent(parent),
+        (Some(_), Some(_)) => ClickedSurfaceOwner::Unresolved(SurfaceOwnerGap::Ambiguous),
+        (None, _) => ClickedSurfaceOwner::Unresolved(SurfaceOwnerGap::OtherSpace),
+    }
+}
+
+/// Native surfaces whose click already produced a diagnostic, most recent last.
+///
+/// Bounded on purpose: a click on an unmanaged surface is rare, a few of them
+/// are enough to attribute the next report, and a session-long log stream about
+/// the same panel is not worth the memory it would take to suppress.
+#[derive(Default)]
+struct UntrackedSurfaceDiagnostics {
+    reported: Vec<WinID>,
+}
+
+const UNTRACKED_SURFACE_DIAGNOSTIC_LIMIT: usize = 8;
+
+impl UntrackedSurfaceDiagnostics {
+    /// True the first time this surface is seen, and only while the bound has
+    /// room left.
+    fn record(&mut self, surface_id: WinID) -> bool {
+        if self.reported.contains(&surface_id)
+            || self.reported.len() >= UNTRACKED_SURFACE_DIAGNOSTIC_LIMIT
+        {
+            return false;
+        }
+        self.reported.push(surface_id);
+        true
+    }
+}
+
+fn mouse_down_trigger(
+    mut messages: MessageReader<InputEvent>,
+    mut ctx: MouseDownCtx,
+    mut untracked_surfaces: Local<UntrackedSurfaceDiagnostics>,
+) {
     for InputEvent(event) in messages.read() {
         let Event::MouseDown { point, .. } = event else {
             continue;
@@ -269,11 +412,43 @@ fn mouse_down_trigger(mut messages: MessageReader<InputEvent>, mut ctx: MouseDow
             continue;
         };
         let Some((window, entity)) = ctx.windows.find(window_id) else {
+            // The click landed on a native surface Spool does not manage: a
+            // save sheet, a drawer, an application's own panel. It is not a
+            // window and must not become one (ADR 0034). The click is still
+            // reveal intent for the window it belongs to, and the sheet that
+            // covers that window is exactly what stops a focus request from
+            // ever confirming — so this path must not wait for one.
             ctx.focus.observe(FocusSignal::Untracked {
                 generation: None,
                 pid: None,
                 window_id: Some(window_id),
             });
+            match resolve_clicked_surface_owner(
+                &ctx.windows,
+                &ctx.strips,
+                &ctx.window_manager,
+                window_id,
+            ) {
+                ClickedSurfaceOwner::Parent(parent) => {
+                    debug!(
+                        surface = window_id,
+                        "click on an untracked surface reveals the tracked window that owns it"
+                    );
+                    ctx.commands.ensure_visible(parent);
+                }
+                ClickedSurfaceOwner::Unresolved(gap) => {
+                    // Nothing is moved, because nothing was evidenced. One
+                    // bounded line per surface says which read was missing,
+                    // which is what the next live report needs.
+                    if untracked_surfaces.record(window_id) {
+                        debug!(
+                            surface = window_id,
+                            ?gap,
+                            "click on an untracked surface has no single tracked parent to reveal"
+                        );
+                    }
+                }
+            }
             continue;
         };
         ctx.focus.observe(FocusSignal::Resolve {
@@ -291,6 +466,19 @@ fn mouse_down_trigger(mut messages: MessageReader<InputEvent>, mut ctx: MouseDow
             }
         }
         ctx.commands.focus_entity(entity, false);
+        // Click intent owns reveal (ADR 0034): the user pointed at this column,
+        // so it comes into view now, without waiting for the focus request above
+        // to be confirmed — a sheet holding `AXFocusedWindow` can stop that
+        // confirmation for as long as the sheet is open. This is not a second
+        // focus request, and `ensure_visible_in_strip` moves the strip only by
+        // the shortfall, so a fully visible window moves nothing.
+        if ctx
+            .windows
+            .get_tracked(entity)
+            .is_some_and(|(_, _, state)| state.is_tiled())
+        {
+            ctx.commands.ensure_visible(entity);
+        }
 
         // Clean up any stale marker from a previous click.
         for held in &ctx.mouse_held {

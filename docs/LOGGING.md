@@ -108,6 +108,59 @@ The `spool::focus_diagnostics` filter already in the command enables the record
 above; the announcement itself is on `spool::ecs::workspace`, which that filter
 line does not enable — add `spool::ecs::workspace=debug` to see the whole chain.
 
+### Unreadable focus and clicked surfaces
+
+Two record families answer "why did that click do nothing", which is the question
+a save sheet leaves behind.
+
+**An unreadable focused window.** `can not get current focus: …` is emitted by
+`front_switched_trigger` (`src/ecs/triggers.rs`, target `spool::ecs::triggers`)
+and now carries `pid` and `app`:
+
+```
+WARN spool::ecs::triggers can not get current focus: Invalid input:
+  ax_window_id::{{closure}}: Unable to get window id from element 0x7569a09710.
+  pid=52808 app="Google Chrome"
+```
+
+The level says which shape it is. `kAXErrorNoValue` — the application answering
+that it has no focused window — is `DEBUG` (`focused window is not available
+yet`). Everything else stays `WARN`, including `axis_window_id`'s `InvalidInput`,
+because an element that carries no window number is exactly what an application
+with an open sheet reports; it is evidence, not noise. Without the pid and the
+application these lines cannot be attributed to anything, which is how ten of
+them accumulated in one report and settled nothing.
+
+The state-sync audit (`src/ecs/reconcile.rs`) treats the same three shapes —
+`kAXErrorNoValue`, `InvalidWindow`, and that `InvalidInput` — as one fact,
+"focused window unreadable", and emits `window-state audit found no focused
+window` (`DEBUG`, field `pid`) followed by one `FocusRevalidationRequested`. A
+different error keeps `window-state audit could not observe focus` with the
+error attached, and no revalidation.
+
+**A click on a surface Spool does not manage.** `src/ecs/mouse.rs` (target
+`spool::ecs::mouse`) records the outcome once per clicked surface:
+
+```
+DEBUG spool::ecs::mouse click on an untracked surface reveals the tracked window that owns it
+    surface=30755
+DEBUG spool::ecs::mouse click on an untracked surface has no single tracked parent to reveal
+    surface=30755 gap=OtherProcess
+```
+
+`gap` is the missing evidence, not a guess: `OwnerUnknown` (the `WindowServer`
+inventory did not name an owning process), `NotAssociated` (no tracked window
+lists the surface), `OtherProcess` (only another process's windows do),
+`NotTiled` (the associated window is floating or unavailable), `OtherSpace` (the
+associated window is not in the active Space), `Ambiguous` (more than one tracked
+window claims it). Nothing is moved for any of them.
+
+Both records are bounded: the "no single tracked parent" line appears at most
+once per surface and for at most eight surfaces per session, so a long-running
+session cannot turn a repeated click on one panel into a log stream. Enable them
+with `spool::ecs::mouse=debug`; the `can not get current focus` WARN is emitted
+at the default level.
+
 ### Native size evidence that never becomes usable
 
 A window can stay out of the tiled layout because its `WindowServer` size

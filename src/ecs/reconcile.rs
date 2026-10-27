@@ -87,6 +87,20 @@ fn is_transient_ax_failure(error: &Error) -> Option<i32> {
         .filter(|code| *code == kAXErrorCannotComplete || *code == kAXErrorAPIDisabled)
 }
 
+/// Whether a focus read's error means "the focused window could not be read".
+///
+/// Three shapes, one meaning. `kAXErrorNoValue` is the application answering
+/// that it has no focused window; `InvalidWindow` is the window going away;
+/// `InvalidInput` is `ax_window_id` failing on the element the application
+/// called its focused window — the shape a sheet produces, because a sheet's
+/// accessibility element carries no window number. All three are an absence of
+/// evidence, not evidence that focus moved somewhere else, so the audit asks
+/// for a revalidation instead of silently keeping a stale anchor.
+fn focus_read_is_unreadable(error: &Error) -> bool {
+    matches!(error, Error::InvalidWindow | Error::InvalidInput(_))
+        || error.macos_code() == Some(kAXErrorNoValue)
+}
+
 /// The realization budget and outcome of one window's frame round.
 ///
 /// The round's identity is [`IntentTicket`], which comes from `LayoutStrip` and
@@ -1290,10 +1304,7 @@ impl ReconcileState<'_, '_> {
                 sync.focus_absent.remove(&app_entity);
                 window_id
             }
-            Err(error)
-                if matches!(error, Error::InvalidWindow)
-                    || error.macos_code() == Some(kAXErrorNoValue) =>
-            {
+            Err(error) if focus_read_is_unreadable(&error) => {
                 let previous = sync.focus_absent.insert(app_entity, snapshot);
                 if previous != Some(snapshot)
                     && snapshot.confirmed_entity().is_some()
@@ -2406,6 +2417,31 @@ pub(super) fn confirm_unavailable_windows(
 
 #[cfg(test)]
 mod tests {
+
+    /// An application that answers its focused window with an element that has
+    /// no window number is unreadable evidence, exactly like "no value". A sheet
+    /// is the shape that produces it, and treating it as "some other error" is
+    /// what left the audit silent while a save panel was open.
+    #[test]
+    fn an_element_without_a_window_number_is_unreadable_focus() {
+        use accessibility_sys::{kAXErrorCannotComplete, kAXErrorNoValue};
+
+        assert!(focus_read_is_unreadable(&Error::InvalidInput(
+            "ax_window_id: Unable to get window id from element 0x7569a08360.".into()
+        )));
+        assert!(focus_read_is_unreadable(&Error::InvalidWindow));
+        assert!(focus_read_is_unreadable(&Error::macos(
+            "focused window",
+            kAXErrorNoValue
+        )));
+        assert!(
+            !focus_read_is_unreadable(&Error::macos("focused window", kAXErrorCannotComplete)),
+            "a slow application is a different fact and keeps its own path"
+        );
+        assert!(!focus_read_is_unreadable(&Error::NotFound(
+            "unrelated".into()
+        )));
+    }
 
     /// A suspended round records nothing to judge: no attempt is charged, no
     /// checkpoint advances, and the grace period measures only time during which
