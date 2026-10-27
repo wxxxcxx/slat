@@ -435,7 +435,7 @@ objects stay on their owning threads.
 | `src/bar/` | The native AppKit Bar: one content-sized pill per display floating over the menu bar, drawn on a menu-material blur backdrop. `runtime.rs` owns the pure Bar decisions (per-display interaction state and the update/animate/collapse coordination) behind the `BarSurface` port; `appkit.rs` is the production `AppKitSurface` adapter for panels, gestures and drawing; `layout.rs` owns the Space strip and its per-Space slots, and `placement.rs` the pill rect, the notch and the sliver's geometry. |
 | `src/bar/preferences.rs` | Bar preferences parsed from `spool.setup{ bar = … }`; the band's height is resolved from the display's authoritative menu-bar band, never from configuration. |
 | `src/column_tabs.rs` | Pure Column Tabs geometry: the mode boundary (`resolve_column_mode`, ADR 0044) and `place_tabs_bar(content, preferences)` — the one function that turns a column's content rectangle into a floating bar on any of four sides, returning the content unchanged (ADR 0049). |
-| `src/ecs/tabs_bar/` | The Column Tabs bar overlay. `mod.rs` owns the decisions (which columns get a bar, their icons and active item, the click identity, each bar's rectangle from the strip's own column placement plus the configured side, and each bar's own icon scroll) behind the `TabsBarSurface` port; `layout.rs` owns the orientation-aware icon band (`BarStack`: one flow axis, centered fitting origin, cell size, spacing, clamped scroll, visible cells, flow-axis→index hit test); `appkit.rs` is the `NSPanel` adapter that draws and hit-tests the plans it is given. |
+| `src/ecs/tabs_bar/` | The Column Tabs bar overlay. `mod.rs` owns the decisions (which columns get a bar, their icons and active item, the click identity, each bar's rectangle from the strip's own column placement plus the configured side, each bar's own icon scroll, and the appearance values a plan carries) behind the `TabsBarSurface` port; `layout.rs` owns the orientation-aware icon band (`BarStack`: one flow axis, centered fitting origin, cell size, spacing, clamped scroll, visible cells, flow-axis→index hit test, and the visible-cell check a pointer index is reconciled against); `interaction.rs` owns the pure hover/pressed state (`BarInteraction`: pressed > hovered > active precedence, press-then-release-on-the-same-cell click rule, reconcile against a new plan or scroll); `appkit.rs` is the non-activating `NSPanel` adapter that draws, tracks the pointer and hit-tests the plans it is given. |
 
 ### Column Tabs bar presentation
 
@@ -465,9 +465,21 @@ no bar.
 
 `BarStack` is orientation-aware: a `left`/`right` bar stacks square cells down y and
 a `top`/`bottom` bar stacks them across x, one cell of `bar_thickness` per item with
-`icon_spacing` between them. Drawing, tooltip rectangles and the click hit test all
-read it, and the click path resolves the pointer's y for a vertical bar and its x for
-a horizontal one.
+`icon_spacing` between them. Drawing, tooltip rectangles, the pointer hit test and
+the hover/pressed reconcile all read it, and the click path resolves the pointer's y
+for a vertical bar and its x for a horizontal one.
+
+Appearance is part of the plan, not of layout: the planner reads `icon_padding`,
+`corner_radius`, the four RGBA colours, and `tooltip` once per frame, so a reload
+that changes only a colour or padding repaints the bars without reprojecting a
+column. `BarInteraction` holds only the hovered and pressed item indexes; its cell
+fill follows `pressed > hovered > active`, and a click exists only when the release
+lands on the pressed cell. A plan replacement or a scroll checks both indexes
+against `BarStack`'s visible cells and drops any index whose cell is no longer
+drawn. The `NSPanel` stays non-activating and accepts the first mouse; one
+`NSTrackingArea` with `MouseMoved`, `MouseEnteredAndExited`, and `ActiveAlways`
+delivers movement, entry, and exit without Spool being the active application
+([ADR 0050](adr/0050-column-tabs-bar-appearance-and-interaction.md)).
 
 ### Bar presentation
 

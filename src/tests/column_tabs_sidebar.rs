@@ -61,6 +61,7 @@ fn flamboyant_bar(position: TabsBarPosition) -> ColumnTabsPreferences {
         icon_size: 24.0,
         icon_spacing: 6.0,
         corner_radius: 10.0,
+        ..ColumnTabsPreferences::default()
     }
 }
 

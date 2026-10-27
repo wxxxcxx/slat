@@ -390,6 +390,8 @@ column position are exactly what they would be without a bar. See
 geometry and click contract,
 [ADR 0049](adr/0049-column-tabs-bar-floats-outside-column-layout.md) for why the
 bar floats,
+[ADR 0050](adr/0050-column-tabs-bar-appearance-and-interaction.md) for its
+appearance and pointer interaction,
 [ADR 0026](adr/0026-column-tabs-vs-native-tabs.md) for why Column Tabs and Native
 Tabs are two different things, and
 [ADR 0027](adr/0027-logical-window-items.md) for why a native tab group is one
@@ -404,8 +406,14 @@ spool.setup {
     bar_alignment = "center", -- start, center, or end along that edge
     bar_offset = 0, -- points outward; negative overlaps the content
     icon_size = 16, -- points, 6-48; must fit inside bar_thickness
+    icon_padding = 2, -- points kept on each side of an icon
     icon_spacing = 0, -- points between two icon cells
     corner_radius = 6, -- points
+    background_color = "#0F0F0F8C", -- plate fill; #RRGGBB or #RRGGBBAA
+    active_color = "#FFFFFF38", -- fill behind the active item's icon
+    hover_color = "#FFFFFF24", -- fill behind the icon under the pointer
+    pressed_color = "#FFFFFF40", -- fill behind the icon being pressed
+    tooltip = true, -- show the window title on hover
   },
 }
 ```
@@ -417,15 +425,31 @@ spool.setup {
 | `bar_length_ratio` | Float | `1.0` | Fraction of the column edge the bar covers. Accepted range 0.1-1.0. A `left`/`right` bar follows the column's height; a `top`/`bottom` bar follows its width. |
 | `bar_alignment` | String | `"center"` | Where the shortened bar sits along that edge: `"start"`, `"center"`, or `"end"`. |
 | `bar_offset` | Float (points) | `0` | Outward offset. Positive moves the bar away from the content; negative pulls it over the content on purpose. |
-| `icon_size` | Float (points) | `16` | One icon's edge length. Accepted range 6-48, and it must fit inside `bar_thickness` with 2pt of inset on both sides; otherwise the configuration is rejected. |
+| `icon_size` | Float (points) | `16` | One icon's edge length. Accepted range 6-48, and `icon_size + 2 * icon_padding` must fit inside `bar_thickness`; otherwise the configuration is rejected. |
+| `icon_padding` | Float (points) | `2` | Room kept on each side of an icon inside its cell. Must be finite and non-negative, and it uses the same fit rule as `icon_size`. A cell stays `bar_thickness` wide; the padding shrinks only the drawn image. |
 | `icon_spacing` | Float (points) | `0` | Gap between two adjacent icon cells along the bar's flow axis. Must be non-negative. |
 | `corner_radius` | Float (points) | `6` | The bar plate's corner radius. Must be non-negative. |
+| `background_color` | Color | `"#0F0F0F8C"` | The plate fill. Accepts `#RRGGBB` or `#RRGGBBAA`; a malformed value rejects the whole table. |
+| `active_color` | Color | `"#FFFFFF38"` | The fill behind the column's active item. |
+| `hover_color` | Color | `"#FFFFFF24"` | The fill behind the icon under the pointer. |
+| `pressed_color` | Color | `"#FFFFFF40"` | The fill behind the icon the pointer is pressing. |
+| `tooltip` | Boolean | `true` | Whether hovering an icon may show its window title as a tooltip. `false` registers no tooltip and leaves icons and clicks unchanged. |
 
 The table is strict: an unknown key is an error, so the removed `bar_width` and
 `bar_height` keys are rejected at load time instead of being silently ignored.
-Invalid values reject the whole configuration and the last working configuration
-stays active. A successful reload rearranges the drawn bars only; it moves no
-window, resizes no column, and changes no scroll range or reveal target.
+Invalid values, including a malformed colour or an icon that no longer fits with
+its padding, reject the whole configuration and the last working configuration
+stays active. A successful reload repaints the bars only; it moves no window,
+resizes no column, and changes no scroll range or reveal target.
+
+Appearance and pointer feedback follow one deterministic precedence per icon:
+pressed, then hovered, then active. Moving the pointer over a visible icon shows
+`hover_color`; pressing it shows `pressed_color`; releasing on the pressed cell
+selects that item, while releasing on another icon, on blank bar, or after leaving
+the bar selects nothing. Leaving the bar, replacing the plan, or scrolling an icon
+out of the band clears the affected hover or press, so no highlight names a cell
+the bar no longer draws. Hover is presentation only: it never selects an item,
+focuses a window, or activates Spool.
 
 Because the bar floats, it can overlap another column's window, a padding band, a
 gap, or the screen edge, and a focus reveal shows the column's content without

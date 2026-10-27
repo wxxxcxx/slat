@@ -190,7 +190,14 @@ Column Tabs 只暴露离散 `TabsPrevious`/`TabsNext` 命令，以及按身份�
 - 滚轮在 Bar 上只滚动图标带，不切换 Tabs 项，也不产生 `TabsScroll`/`TabsSelect`；竖向 Bar 读 `scrollingDeltaY`，横向 Bar 读 `scrollingDeltaX`，另一个轴的手势被忽略而不做重新解释。
 - 滚动偏移在发布 plan 前 clamp 到 `max(0, stack_length − bar_length)`；plan 项数变少时偏移随之收窄。
 - 绘制、tooltip 矩形、点击命中测试共用同一个 `BarStack`：竖向 Bar 用指针 y、横向 Bar 用指针 x 解析槽位，落在单元之间的间隙上不算命中任何图标。
-- 悬浮/按下状态、hover 高亮与颜色属于后续任务；本 ADR 只规定几何与命中。
+- `icon_padding` 是单元格内图标四周的留白；合法条件为 `icon_size + 2 * icon_padding <= bar_thickness`。它只缩小绘制出的图标，不改变单元格矩形。
+
+**Bar 外观与指针状态**（[ADR 0050](adr/0050-column-tabs-bar-appearance-and-interaction.md)）。颜色、圆角、图标留白与 tooltip 开关都是配置，属于 plan，不属于布局：热更新只重绘 Bar，不移动窗口、不改变列位置、滚动范围或 reveal 目标。
+
+- `background_color` 画 Bar 底板，`active_color` 画 active 项的底色，`hover_color` 画指针下图标，`pressed_color` 画被按下的图标；四者都接受 `#RRGGBB` 或 `#RRGGBBAA`，非法颜色拒绝整份配置。
+- 单个图标的填充优先级固定为 pressed > hovered > active > idle。指针在可见图标上移动即更新 hover；按下标记该图标；只有松开仍落在同一个被按下的单元格才产生点击，松开在别的图标、空白 Bar 或离开 Bar 之后都不选任何项。
+- 鼠标离开 Bar、plan 被替换、或滚动使某个图标离开可见带时，hover/pressed 会按同一个 `BarStack` 的可见单元格重新校验并被清除，不会留下指向已不可见单元格的高亮。
+- `tooltip = false` 不注册任何 tooltip 矩形，tooltip owner 也不返回标题；图标与点击路径不变。
 
 ## 外部几何：位移与尺寸编辑（2026-10-26）
 

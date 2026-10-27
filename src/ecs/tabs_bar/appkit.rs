@@ -19,17 +19,20 @@ use std::collections::HashMap;
 
 use objc2::rc::Retained;
 use objc2::{
-    DefinedClass, Encode, Encoding, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    AnyThread, DefinedClass, Encode, Encoding, MainThreadMarker, MainThreadOnly, define_class,
+    msg_send,
 };
 use objc2_app_kit::{
     NSBackingStoreType, NSBezierPath, NSColor, NSCompositingOperation, NSEvent, NSImage,
-    NSMainMenuWindowLevel, NSPanel, NSRunningApplication, NSToolTipTag, NSView,
-    NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSMainMenuWindowLevel, NSPanel, NSRunningApplication, NSToolTipTag, NSTrackingArea,
+    NSTrackingAreaOptions, NSView, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
+use super::interaction::{BarCellState, BarInteraction};
 use super::layout::BarRect;
 use super::{TabsBarClick, TabsBarPlan, TabsBarScroll, TabsBarSurface};
+use crate::util::Color;
 
 /// The panels one Spool process runs, keyed by display and column.
 pub(crate) struct AppKitTabsBarSurface {
@@ -130,6 +133,12 @@ struct TabsBarViewIvars {
     scrolls: RefCell<Vec<TabsBarScroll>>,
     /// Bundle identity to application icon, resolved lazily.
     icons: RefCell<HashMap<String, Retained<NSImage>>>,
+    /// Which item the pointer is over and pressing. The plan owns the cells this
+    /// state is interpreted through; this only stores the item indexes.
+    interaction: RefCell<BarInteraction>,
+    /// The tracking area that delivers moved/entered/exited events. It is
+    /// replaced whenever the bar is resized, and dropped with the view.
+    tracking: RefCell<Option<Retained<NSTrackingArea>>>,
 }
 
 /// What a tooltip owner answers with: an autoreleased `NSString`, or null for
@@ -176,10 +185,78 @@ define_class!(
             true
         }
 
+        /// The pointer entered the bar: the topmost visible cell under it gains
+        /// the hover fill. Tracking is active always, so this arrives without
+        /// Spool being the active application.
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, event: &NSEvent) {
+            self.pointer_moved(self.local_point(event));
+        }
+
+        /// The pointer left the bar: the hover and any press are dropped, so a
+        /// button released outside cannot select the item it started on.
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            if self.ivars().interaction.borrow_mut().pointer_exited() {
+                self.setNeedsDisplay(true);
+            }
+        }
+
+        /// The pointer moved over the bar. Only the visible cells change, so
+        /// moving over blank bar clears the hover instead of holding an icon.
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: &NSEvent) {
+            self.pointer_moved(self.local_point(event));
+        }
+
+        /// A press marks the cell under the pointer, drawn with the pressed
+        /// fill until the button is released or leaves the bar.
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            let Some(plan) = self.current_plan() else {
+                return;
+            };
+            let stack = plan.stack();
+            let local = flow_coordinate(&plan, self.local_point(event));
+            let changed = self
+                .ivars()
+                .interaction
+                .borrow_mut()
+                .pointer_pressed(&stack, local);
+            if changed {
+                self.setNeedsDisplay(true);
+            }
+        }
+
+        /// A release clicks only the cell the press started on: a release on
+        /// another cell, on blank bar, or after leaving the bar selects nothing.
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, event: &NSEvent) {
-            let point = self.convertPoint_fromView(event.locationInWindow(), None);
-            self.push_click(point);
+            let Some(plan) = self.current_plan() else {
+                return;
+            };
+            let stack = plan.stack();
+            let local = flow_coordinate(&plan, self.local_point(event));
+            let clicked = self
+                .ivars()
+                .interaction
+                .borrow_mut()
+                .pointer_released(&stack, local);
+            self.setNeedsDisplay(true);
+            let Some(index) = clicked else {
+                return;
+            };
+            let Some(icon) = plan.icons.get(index) else {
+                return;
+            };
+            // The item identity, not the index: the manager re-validates it
+            // against the plan generation before anything is selected.
+            self.ivars().clicks.borrow_mut().push(TabsBarClick {
+                space: plan.space,
+                column: plan.column,
+                item: icon.item,
+                generation: plan.generation,
+            });
         }
 
         #[unsafe(method(scrollWheel:))]
@@ -238,6 +315,7 @@ define_class!(
             let plan = self.ivars().plan.borrow();
             let title = plan
                 .as_ref()
+                .filter(|plan| plan.tooltip)
                 .and_then(|plan| hit_slot(plan, flow_coordinate(plan, point)).map(|i| (plan, i)))
                 .and_then(|(plan, index)| plan.icons.get(index))
                 .map(|icon| icon.title.trim().to_owned());
@@ -257,6 +335,8 @@ impl TabsBarView {
             clicks: RefCell::new(Vec::new()),
             scrolls: RefCell::new(Vec::new()),
             icons: RefCell::new(HashMap::new()),
+            interaction: RefCell::new(BarInteraction::default()),
+            tracking: RefCell::new(None),
         });
         unsafe {
             msg_send![super(this), initWithFrame: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0))]
@@ -282,39 +362,80 @@ impl TabsBarView {
         self.setFrameSize(size);
         // The tooltip rectangles come from the same stack the drawing and the
         // click hit-test read, so a scrolled band cannot answer for an icon it
-        // does not draw.
+        // does not draw. With `tooltip = false` no rectangle is registered and
+        // the owner answers nothing either, so hovering shows no title.
         let stack = plan.stack();
-        for (_, slot) in stack.visible_slots() {
-            let rect = NSRect::new(
-                NSPoint::new(slot.x, slot.y),
-                NSSize::new(slot.width, slot.height),
-            );
-            unsafe {
-                self.addToolTipRect_owner_userData(rect, self, std::ptr::null_mut());
+        if plan.tooltip {
+            for (_, slot) in stack.visible_slots() {
+                let rect = NSRect::new(
+                    NSPoint::new(slot.x, slot.y),
+                    NSSize::new(slot.width, slot.height),
+                );
+                unsafe {
+                    self.addToolTipRect_owner_userData(rect, self, std::ptr::null_mut());
+                }
             }
         }
+        // A republished plan can remove items or scroll cells out of the band.
+        // The pointer state is checked against the new visible slots, so no
+        // highlight survives the cell it belonged to.
+        self.ivars().interaction.borrow_mut().reconcile(&stack);
+        self.sync_tracking_area(size);
         self.setNeedsDisplay(true);
     }
 
-    /// Records the item under a bar-local pointer, in the current plan's own
-    /// identity terms.
-    fn push_click(&self, point: NSPoint) {
-        let plan = self.ivars().plan.borrow().clone();
-        let Some(plan) = plan else {
+    /// The plan this view last adopted.
+    fn current_plan(&self) -> Option<TabsBarPlan> {
+        self.ivars().plan.borrow().clone()
+    }
+
+    /// The pointer in this view's flipped, bar-local coordinates.
+    fn local_point(&self, event: &NSEvent) -> NSPoint {
+        self.convertPoint_fromView(event.locationInWindow(), None)
+    }
+
+    /// Records a pointer position and repaints when the hovered cell changed.
+    fn pointer_moved(&self, point: NSPoint) {
+        let Some(plan) = self.current_plan() else {
             return;
         };
-        let Some(index) = hit_slot(&plan, flow_coordinate(&plan, point)) else {
-            return;
+        let stack = plan.stack();
+        let local = flow_coordinate(&plan, point);
+        let changed = self
+            .ivars()
+            .interaction
+            .borrow_mut()
+            .pointer_moved(&stack, local);
+        if changed {
+            self.setNeedsDisplay(true);
+        }
+    }
+
+    /// Registers the one tracking area that reports pointer movement over the
+    /// bar.
+    ///
+    /// The owner reference is unretained, like a tooltip owner's: `AppKit` keeps
+    /// a view's tracking areas with the view, so the area cannot outlive the
+    /// owner it names. The rectangle is the whole view, and the area is replaced
+    /// whenever the bar is resized, which is the only time the view's bounds
+    /// change.
+    fn sync_tracking_area(&self, size: NSSize) {
+        let mut tracking = self.ivars().tracking.borrow_mut();
+        if let Some(previous) = tracking.take() {
+            self.removeTrackingArea(&previous);
+        }
+        let rect = NSRect::new(NSPoint::new(0.0, 0.0), size);
+        let area = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(
+                NSTrackingArea::alloc(),
+                rect,
+                tracking_area_options(),
+                Some(self),
+                None,
+            )
         };
-        let Some(icon) = plan.icons.get(index) else {
-            return;
-        };
-        self.ivars().clicks.borrow_mut().push(TabsBarClick {
-            space: plan.space,
-            column: plan.column,
-            item: icon.item,
-            generation: plan.generation,
-        });
+        self.addTrackingArea(&area);
+        *tracking = Some(area);
     }
 
     fn draw_bar(&self) {
@@ -323,36 +444,48 @@ impl TabsBarView {
             return;
         };
         let bounds = self.bounds();
-        // A light translucent plate so the bar reads as Spool's chrome over
-        // whatever wallpaper is behind it, without hiding it.
         let plate = NSRect::new(
             NSPoint::new(0.0, 0.0),
             NSSize::new(bounds.size.width, bounds.size.height),
         );
         let radius = plan.corner_radius.max(0.0);
         let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(plate, radius, radius);
-        let background = NSColor::colorWithSRGBRed_green_blue_alpha(0.08, 0.08, 0.09, 0.55);
-        let _ = &path;
-        background.setFill();
+        ns_color(plan.background_color).setFill();
         path.fill();
 
+        let interaction = *self.ivars().interaction.borrow();
         for (index, slot) in plan.stack().visible_slots() {
             let Some(icon) = plan.icons.get(index) else {
                 continue;
             };
-            if icon.active {
+            // One cell fill per icon, chosen by the pure precedence rule:
+            // pressed, then hovered, then the column's active item. The three
+            // share the cell's own rounded geometry, so a fill can never change
+            // where a cell is or what a click hits.
+            let fill = match interaction.cell_state(index, icon.active) {
+                BarCellState::Pressed => Some(plan.pressed_color),
+                BarCellState::Hovered => Some(plan.hover_color),
+                BarCellState::Active => Some(plan.active_color),
+                BarCellState::Idle => None,
+            };
+            if let Some(fill) = fill {
                 let highlight = NSRect::new(
                     NSPoint::new(slot.x + 1.0, slot.y + 1.0),
                     NSSize::new((slot.width - 2.0).max(1.0), (slot.height - 2.0).max(1.0)),
                 );
                 let inner = (radius - 1.0).max(0.0);
-                let active_path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+                let highlight_path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
                     highlight, inner, inner,
                 );
-                NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.22).setFill();
-                active_path.fill();
+                ns_color(fill).setFill();
+                highlight_path.fill();
             }
-            let edge = slot.height.min(slot.width).min(plan.icon_size);
+            // `icon_padding` is the room kept on each side across the bar's
+            // thickness. Validation guarantees the icon still fits; the
+            // `max(0.0)` keeps a hand-built plan from drawing a negative rect.
+            let cell_edge = slot.height.min(slot.width);
+            let available = (cell_edge - 2.0 * plan.icon_padding).max(0.0);
+            let edge = available.min(plan.icon_size);
             if edge < 1.0 {
                 continue;
             }
@@ -369,7 +502,7 @@ impl TabsBarView {
                 // An application without a resolvable icon still gets a mark, so
                 // the item stays clickable and its position stays visible.
                 let dot = NSBezierPath::bezierPathWithOvalInRect(image_rect);
-                NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.45).setFill();
+                ns_color(Color::rgba(1.0, 1.0, 1.0, 0.45)).setFill();
                 dot.fill();
             }
         }
@@ -444,6 +577,32 @@ fn panel_collection_behavior() -> NSWindowCollectionBehavior {
         | NSWindowCollectionBehavior::Transient
         | NSWindowCollectionBehavior::FullScreenAuxiliary
         | NSWindowCollectionBehavior::IgnoresCycle
+}
+
+/// The tracking options one bar uses.
+///
+/// - `MouseMoved` is what lets a pointer move update the hover at all.
+/// - `MouseEnteredAndExited` reports the pointer crossing the bar's edge, which
+///   is the one event that can cancel a press before release.
+/// - `ActiveAlways` keeps that tracking alive while Spool is not the active
+///   application: the panel is non-activating, so `ActiveInKeyWindow` would
+///   silently disable every hover on the bar's own windows.
+/// - `EnabledDuringMouseDrag` keeps the exit event coming when a press drags out
+///   of the bar, so a button released outside cannot select the item it started
+///   on.
+fn tracking_area_options() -> NSTrackingAreaOptions {
+    NSTrackingAreaOptions::MouseEnteredAndExited
+        | NSTrackingAreaOptions::MouseMoved
+        | NSTrackingAreaOptions::ActiveAlways
+        | NSTrackingAreaOptions::EnabledDuringMouseDrag
+}
+
+/// The `AppKit` color for one configured RGBA value.
+///
+/// The configured value is already an `sRGB` component quadruple, so this is a
+/// conversion and never a color-space decision.
+fn ns_color(color: Color) -> Retained<NSColor> {
+    NSColor::colorWithSRGBRed_green_blue_alpha(color.r, color.g, color.b, color.a)
 }
 
 /// Resolves a bar-local pointer through the exact stack arithmetic used for
@@ -524,7 +683,10 @@ mod tests {
 
     use objc2_foundation::NSPoint;
 
-    use super::{BarRect, TabsBarPlan, TabsBarView, appkit_y, flow_coordinate, hit_slot};
+    use super::{
+        BarRect, TabsBarPlan, TabsBarView, appkit_y, flow_coordinate, hit_slot,
+        tracking_area_options,
+    };
 
     /// Compares one bar coordinate with its exact expected value without a raw
     /// float comparison.
@@ -536,6 +698,7 @@ mod tests {
     }
     use crate::ecs::tabs_bar::TabsBarIcon;
     use crate::ecs::tabs_bar::layout::BarStack;
+    use crate::util::Color;
 
     fn centered_plan() -> TabsBarPlan {
         TabsBarPlan {
@@ -546,8 +709,14 @@ mod tests {
             rect: BarRect::new(10.0, 20.0, 28.0, 400.0),
             position: crate::config::column_tabs::TabsBarPosition::Left,
             icon_size: 16.0,
+            icon_padding: 2.0,
             spacing: 0.0,
             corner_radius: 6.0,
+            background_color: Color::from_u8(0x0F, 0x0F, 0x0F, 0x8C),
+            active_color: Color::from_u8(0xFF, 0xFF, 0xFF, 0x38),
+            hover_color: Color::from_u8(0xFF, 0xFF, 0xFF, 0x24),
+            pressed_color: Color::from_u8(0xFF, 0xFF, 0xFF, 0x40),
+            tooltip: true,
             scroll: 0.0,
             icons: (0..2)
                 .map(|index| TabsBarIcon {
@@ -682,6 +851,112 @@ mod tests {
                 .expect("method type encodings are ASCII"),
             "@",
             "a tooltip owner answers with an autoreleased NSString"
+        );
+    }
+
+    /// The pointer selectors and their `AppKit` responder shape.
+    ///
+    /// Registering the class already asserts each selector's argument count.
+    /// `NSResponder`/`NSView` declare some of these, so the encodings are
+    /// asserted here as well: every one takes exactly one `NSEvent` and returns
+    /// nothing. A wrong return type would abort `define_class!` on the first
+    /// real view, which a headless test run cannot construct.
+    #[test]
+    fn the_pointer_selectors_match_the_appkit_responder_shape() {
+        let class = <TabsBarView as ClassType>::class();
+        for selector in [
+            sel!(mouseMoved:),
+            sel!(mouseEntered:),
+            sel!(mouseExited:),
+            sel!(mouseDown:),
+            sel!(mouseUp:),
+        ] {
+            let method = class
+                .instance_method(selector)
+                .unwrap_or_else(|| panic!("the view must implement -[{selector}]"));
+            assert_eq!(
+                method.arguments_count(),
+                3,
+                "-[{selector}] takes self, _cmd and one NSEvent"
+            );
+            let arguments = (0..method.arguments_count())
+                .map(|index| {
+                    method
+                        .argument_type(index)
+                        .unwrap_or_else(|| panic!("argument {index} must have a type"))
+                        .to_str()
+                        .expect("method type encodings are ASCII")
+                        .to_owned()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(arguments, ["@", ":", "@"], "-[{selector}] arguments");
+            assert_eq!(
+                method
+                    .return_type()
+                    .to_str()
+                    .expect("method type encodings are ASCII"),
+                "v",
+                "-[{selector}] returns nothing"
+            );
+        }
+    }
+
+    /// The first click must land on the bar without activating Spool, and the
+    /// tracking area must stay live independently of the key window.
+    #[test]
+    fn the_bar_accepts_the_first_mouse_with_always_active_tracking() {
+        let class = <TabsBarView as ClassType>::class();
+        let selector = sel!(acceptsFirstMouse:);
+        let method = class
+            .instance_method(selector)
+            .expect("the view must accept the first mouse");
+        assert_eq!(method.arguments_count(), 3);
+        let first_click_argument = method
+            .argument_type(2)
+            .expect("the first-click event must have a type");
+        assert_eq!(
+            first_click_argument.to_str().ok(),
+            Some("@"),
+            "-[acceptsFirstMouse:] takes the NSEvent that would be the first click"
+        );
+
+        let options = tracking_area_options();
+        assert!(
+            options.contains(objc2_app_kit::NSTrackingAreaOptions::MouseMoved),
+            "pointer movement has to reach the view"
+        );
+        assert!(
+            options.contains(objc2_app_kit::NSTrackingAreaOptions::MouseEnteredAndExited),
+            "entering and leaving the bar are the events that start and end a press"
+        );
+        assert!(
+            options.contains(objc2_app_kit::NSTrackingAreaOptions::ActiveAlways),
+            "a non-activating panel is never the key window, so the tracking must not require it"
+        );
+        assert!(
+            options.contains(objc2_app_kit::NSTrackingAreaOptions::EnabledDuringMouseDrag),
+            "a press dragged out of the bar must still report the exit"
+        );
+    }
+
+    /// The hit test a pointer event uses is the plan's own stack, so the view
+    /// and the pure interaction state cannot disagree about which item is under
+    /// the pointer.
+    #[test]
+    fn the_pointer_hit_test_reads_the_same_stack_the_drawing_does() {
+        let plan = centered_plan();
+        let stack = plan.stack();
+        for (index, slot) in stack.visible_slots() {
+            let center = flow_coordinate(
+                &plan,
+                NSPoint::new(slot.x + slot.width / 2.0, slot.y + slot.height / 2.0),
+            );
+            assert_eq!(hit_slot(&plan, center), Some(index));
+        }
+        assert_eq!(
+            hit_slot(&plan, 0.0),
+            None,
+            "the blank space above a centered group is nobody's cell"
         );
     }
 }
