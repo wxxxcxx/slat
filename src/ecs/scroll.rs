@@ -62,8 +62,23 @@ impl Plugin for ScrollEventsPlugin {
     }
 }
 
+/// Which column projection a placement reads.
+///
+/// The two differ only while a column's width intent is unresolved, and the
+/// difference is the whole point: a **bound** may use the observed-width fallback
+/// (it stays close to the truth and keeps a gesture from leaving the strip out of
+/// range), while a **target** may not, because a fallback width is not a
+/// published position and the ready width moves it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ColumnProjection {
+    /// Every anchored column, a blocked one included.
+    Anchored,
+    /// Only the columns the render has published.
+    Published,
+}
+
 /// The strip's columns as placement slots, plus the index of `focused` when it
-/// is one of them.
+/// is one of them, read from the whole anchored projection.
 ///
 /// The origin and the width both come from [`LayoutStrip::column_positions`],
 /// so a placement measures a column exactly as the render lays it out: the
@@ -74,6 +89,44 @@ impl Plugin for ScrollEventsPlugin {
 /// understates [`scroll_range`] and can leave the focused window that far off
 /// screen.
 pub(super) fn column_slots(
+    strip: &LayoutStrip,
+    windows: &Windows,
+    focused: Option<Entity>,
+    participants: &LayoutParticipants,
+) -> (Vec<ColumnSlot>, Option<usize>) {
+    column_slots_from(
+        ColumnProjection::Anchored,
+        strip,
+        windows,
+        focused,
+        participants,
+    )
+}
+
+/// The same slots read from only the columns the render has published, so every
+/// position in it is one the next ready width cannot move.
+///
+/// A reveal takes its target from this projection: past the first column the
+/// render withholds, an x coordinate is only anchored by an observed width, and
+/// aiming the strip there animates to a provisional place and again to the real
+/// one once the width lands.
+pub(super) fn published_column_slots(
+    strip: &LayoutStrip,
+    windows: &Windows,
+    focused: Option<Entity>,
+    participants: &LayoutParticipants,
+) -> (Vec<ColumnSlot>, Option<usize>) {
+    column_slots_from(
+        ColumnProjection::Published,
+        strip,
+        windows,
+        focused,
+        participants,
+    )
+}
+
+fn column_slots_from(
+    projection: ColumnProjection,
     strip: &LayoutStrip,
     windows: &Windows,
     focused: Option<Entity>,
@@ -91,19 +144,25 @@ pub(super) fn column_slots(
             .then(|| windows.observed_frame(entity))
             .flatten()
     };
-    let mut columns = Vec::new();
+    let columns = match projection {
+        ColumnProjection::Anchored => strip
+            .column_positions_with_observed(&get_window_frame, &get_observed_frame)
+            .collect::<Vec<_>>(),
+        ColumnProjection::Published => strip
+            .published_column_positions(&get_window_frame, &get_observed_frame)
+            .collect::<Vec<_>>(),
+    };
+    let mut slots = Vec::with_capacity(columns.len());
     let mut focused_index = None;
-    for (column, layout_x, width) in
-        strip.column_positions_with_observed(&get_window_frame, &get_observed_frame)
-    {
+    for (column, layout_x, width) in columns {
         if focused.is_some_and(|entity| {
             participants.contains(entity) && column.window_iter().any(|member| member == entity)
         }) {
-            focused_index = Some(columns.len());
+            focused_index = Some(slots.len());
         }
-        columns.push(ColumnSlot { layout_x, width });
+        slots.push(ColumnSlot { layout_x, width });
     }
-    (columns, focused_index)
+    (slots, focused_index)
 }
 
 /// One strip's resting offset and the geometry that bounds where it may go.
@@ -136,14 +195,31 @@ pub(super) fn scroll_into_view(
         viewport,
         current,
     } = target;
-    let (columns, focused_index) = column_slots(strip, windows, Some(focused), participants);
+    // The target comes from the published projection only. A column whose width
+    // the render has not published has no place on screen yet, and the columns
+    // after it are only anchored by an observed width, so any offset derived
+    // there would be replaced by a second one the moment the width lands. Until
+    // then the strip keeps the offset it has; the change that publishes the width
+    // re-enters this path with the final layout and animates once.
+    let (columns, focused_index) =
+        published_column_slots(strip, windows, Some(focused), participants);
     let Some(focused_index) = focused_index else {
+        trace!(
+            "scroll_into_view: strip {entity} has no published slot for the focused column; keeping offset {}",
+            current.x
+        );
         return;
     };
     let Some(offset) = placement_offset(mode, &columns, focused_index, viewport, current.x) else {
         return;
     };
-    let (low, high) = scroll_range(mode, &columns, viewport);
+    // The range is a bound, not a target, so it may keep reading the anchored
+    // projection: the observed-width fallback it uses there only limits how far
+    // the strip may rest and never chooses where it rests. Deriving the bound
+    // from the withheld prefix instead would clamp the strip inward while the
+    // render still shows the withheld columns.
+    let (bounds, _) = column_slots(strip, windows, None, participants);
+    let (low, high) = scroll_range(mode, &bounds, viewport);
     let offset = offset.clamp(low, high);
     if offset != current.x || target_y != current.y {
         trace!(

@@ -28,6 +28,7 @@ mod native_tabs;
 mod navigation;
 mod participation;
 mod presentation_hold;
+mod reveal_target;
 mod screen_id_mapping;
 mod selected_tab;
 mod space_handover_intake;
