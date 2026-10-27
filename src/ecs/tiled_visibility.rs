@@ -209,8 +209,16 @@ pub(crate) fn toggle(
     Ok(())
 }
 
-/// Focus only after the normal physical target has replaced the parking target.
-/// Otherwise focus's ensure-visible pass would scroll toward the old sliver.
+/// Ends a restore and requests the focus it may owe.
+///
+/// This used to be the last system in the layout chain because the reveal passes
+/// read a window's `LayoutPosition`: focusing before the physical target replaced
+/// the parking target made `ensure_visible_in_strip` scroll toward the old
+/// sliver. A reveal now derives its target from the strip's published column
+/// projection ([`crate::ecs::scroll::apply_reveal`]), so no pass reads that
+/// transient position and the ordering is no longer a correctness requirement.
+/// It still runs on the same frame, after the exposure passes that belong to the
+/// layout change it completes.
 pub(super) fn finish_restore(restoring: Query<(Entity, &RestoringTile)>, mut commands: Commands) {
     for (entity, restoring) in &restoring {
         commands.entity(entity).remove::<RestoringTile>();

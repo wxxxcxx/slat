@@ -525,7 +525,13 @@ pub(crate) enum NativeWindowSizeRange {
 /// restored on settle.
 ///
 /// One function writes this field ([`SpawnCommandsExt::set_strip_offset`]), so
-/// "what decides where the strip rests" has a single answer.
+/// "what decides where the strip rests" has a single answer: every reveal states
+/// a request to
+/// [`apply_reveal`](crate::ecs::scroll::apply_reveal), which derives one target
+/// from the published column projection and hands it to
+/// [`set_strip_offset_clamped`](crate::ecs::scroll::set_strip_offset_clamped).
+/// The clamped write is the only place the range is applied, and the write itself
+/// is gated on the value it would write, so a repeated target is a no-op.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Deref, DerefMut)]
 pub struct StripOffset(pub Origin);
 

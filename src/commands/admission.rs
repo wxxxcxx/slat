@@ -12,7 +12,7 @@ use crate::ecs::params::Windows;
 use crate::ecs::topology::{NativeTopology, WindowMemberships};
 use crate::ecs::workspace::PendingSpaceDestruction;
 use crate::ecs::{ActiveWorkspaceMarker, DockPosition};
-use crate::manager::{Display, Window, WindowManager};
+use crate::manager::{Display, Origin, Window, WindowManager};
 use crate::platform::{WinID, WorkspaceId};
 
 pub(crate) fn execute(world: &mut World, action: Action) -> crate::errors::Result<()> {
@@ -589,6 +589,7 @@ type AdmissionStrips<'w, 's> = Query<
         &'static LayoutStrip,
         Option<&'static ChildOf>,
         Has<ActiveWorkspaceMarker>,
+        &'static crate::ecs::StripOffset,
     ),
 >;
 
@@ -611,6 +612,8 @@ type FullscreenInclusiveStrips<'w, 's> = Query<
 pub(crate) struct SpaceView<'a> {
     pub(crate) strip: &'a LayoutStrip,
     pub(crate) strip_entity: Entity,
+    /// The offset the strip rests at, which a reveal compares its target with.
+    pub(crate) strip_offset: Origin,
     pub(crate) display: &'a Display,
     pub(crate) viewport: IRect,
 }
@@ -845,8 +848,9 @@ impl Admission<'_, '_> {
         let mut matches = self
             .strips
             .iter()
-            .filter(|(_, strip, _, _)| strip.id() == space);
-        let (strip_entity, strip, parent, _) = matches.next().ok_or(Rejection::LayoutNotFound)?;
+            .filter(|(_, strip, _, _, _)| strip.id() == space);
+        let (strip_entity, strip, parent, _, strip_offset) =
+            matches.next().ok_or(Rejection::LayoutNotFound)?;
         if matches.next().is_some() {
             return Err(Rejection::AmbiguousLayout);
         }
@@ -874,6 +878,7 @@ impl Admission<'_, '_> {
         Ok(SpaceView {
             strip,
             strip_entity,
+            strip_offset: strip_offset.0,
             display,
             viewport,
         })

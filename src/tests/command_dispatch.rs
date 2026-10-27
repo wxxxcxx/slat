@@ -972,11 +972,37 @@ fn a_bus_quit_stops_the_session_once() {
 /// `Center` and `Snap` reach the strip through the one admission table, and since
 /// ADR 0011 the table does not refuse them for the session's state: the same
 /// state edit lands whether Mission Control is open or not.
+///
+/// Both are *anchored* reveals: the command names the screen x the focused
+/// window's left edge should take, and the target is that x minus the column's
+/// layout x, clamped into the same range a gesture or a focus reveal uses. They
+/// are two modes of one writer, not two writers. The strip is displaced first,
+/// because at its resting offset both anchors are already satisfied and a reveal
+/// that changes nothing writes nothing.
 #[test]
-fn center_and_snap_reach_the_strip_under_mission_control_too() {
+fn center_and_snap_anchor_the_strip_within_its_clamped_range() {
     for operation in [Operation::Center, Operation::Snap] {
         for overview in [false, true] {
             let mut harness = harness();
+            let focused = find_window_entity(0, harness.world());
+            let strip_entity = {
+                let world = harness.world();
+                world
+                    .query::<(Entity, &crate::ecs::layout::LayoutStrip)>()
+                    .iter(world)
+                    .find(|(_, strip)| strip.contains(focused))
+                    .map(|(entity, _)| entity)
+                    .expect("the focused window has a strip")
+            };
+            let resting = crate::manager::Origin::new(-300, TEST_MENUBAR_HEIGHT);
+            harness
+                .world()
+                .entity_mut(strip_entity)
+                .insert(crate::ecs::StripOffset(resting));
+            harness
+                .world()
+                .entity_mut(strip_entity)
+                .remove::<RepositionMarker>();
             if overview {
                 harness
                     .world()
@@ -984,6 +1010,24 @@ fn center_and_snap_reach_the_strip_under_mission_control_too() {
                     .0 = true;
             }
             dispatch(&mut harness, [Action::Window(operation.clone())]);
+            // Four 400-point columns on the 1024-point display: the visible range
+            // is -1200..=624, so both anchors are inside it. `Snap` puts the first
+            // column's left edge at the viewport's left edge (offset 0), `Center`
+            // centers the 400-point window (offset 312).
+            let expected = if matches!(operation, Operation::Snap) {
+                0
+            } else {
+                312
+            };
+            assert_eq!(
+                harness
+                    .world()
+                    .get::<crate::ecs::StripOffset>(strip_entity)
+                    .expect("the strip retains an offset")
+                    .0,
+                crate::manager::Origin::new(expected, TEST_MENUBAR_HEIGHT),
+                "{operation:?} (Mission Control open: {overview})"
+            );
             assert!(
                 repositions(&mut harness) > 0,
                 "{operation:?} must reach the strip (Mission Control open: {overview})"

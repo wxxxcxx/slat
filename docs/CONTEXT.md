@@ -311,19 +311,31 @@ A retained request to tile after temporary capability or native-state uncertaint
 The Spool-owned arrangement of tiled windows, including strip membership, column structure, ordering, and logical sizes.
 
 **Strip Offset**:
-How far a Space's strip is scrolled inside its viewport. The strip is one surface — wider than the display whenever its columns do not fit — and the offset is its only state: rendering computes every window's position from it, so the position mode is not a render input. It is retained because a mouse scroll writes it as real state that stays where the gesture left it; a structural change or a focus change may overwrite it. It is its own component (`StripOffset`) on the strip entity; the strip's `Position` is the presented value, which animates toward it and carries a running gesture's displacement as an overlay.
+How far a Space's strip is scrolled inside its viewport. The strip is one surface — wider than the display whenever its columns do not fit — and the offset is its only state: rendering computes every window's position from it, so the position mode is not a render input. It is retained because a mouse scroll writes it as real state that stays where the gesture left it; a structural change or a focus change may overwrite it. It is its own component (`StripOffset`) on the strip entity; the strip's `Position` is the presented value, which animates toward it and carries a running gesture's displacement as an overlay. One function writes it (`set_strip_offset`), one function clamps a target into the mode's range (`set_strip_offset_clamped`), and one function decides a reveal target (`apply_reveal`); see Reveal Request.
 _Avoid_: strip position, offset (unqualified) — a column's own position is a `LayoutPosition`, a different thing
 
 **Position Mode**:
 The global preference for where the focused window sits on its display, applied on any observed focus change, and the source of the strip's scroll range. One of **Fixed** (a chosen screen side — center, left or right, placed at that anchor even when already visible), **Visible** (moved only when not fully on screen), or **Packed** (the core scroll range and nothing more: the content always covers the viewport, so at least one window stays on screen — the strictest mode, which the others relax by adding scroll allowance).
 _Avoid_: auto_center (the boolean option this replaces), alignment (already means Realization Alignment), anchoring
 
-**Scroll Into View**:
-The offset writer that puts a window where a position mode says and then writes the offset; a raw scroll, which writes the offset without asking where any window sits, is the other. Any observed focus change on the Reveal Space calls it with the configured mode, a structural change calls it for the focused window, and a click uses it. Its target is read from the Published Column Projection, so a focused window whose column the render has not published yet moves nothing.
-_Avoid_: reveal (an existing command), focus centering
+**Reveal Request**:
+The one description of a reveal: which window, why it is being revealed (`RevealReason` — confirmed focus, Space arrival, structural change, cross-Space follow, the `reveal` command, or an `EnsureVisibleMarker`), how its resting place is chosen (`RevealMode`), and the strip offset it replaces. It is a value, not state: nothing reads it back, and a reveal leaves no arrival state behind. Every caller states a request and no geometry — no trigger, command or structural pass picks a viewport or writes an offset itself — and `apply_reveal` derives the single target from the Published Column Projection and hands it to the one clamped write.
+_Avoid_: scroll-into-view (the retired name of the one writer it replaced), reveal state, pending reveal
+
+**Reveal Mode**:
+How a reveal chooses the strip's resting x. `Position(mode)` uses the configured position mode, including its minimum-shortfall `visible` semantics, which leaves a fully visible column exactly where it is; `Anchor { screen_x }` is a command that named the screen x the window's left edge should take, with the target computed from the published column position and still clamped into the mode's range. The modes are different questions, not different writers: `Snap` and `Center` are two anchors, and neither may be rewritten into the shortfall form.
+_Avoid_: position mode (that is the configured preference the `Position` variant carries), anchor mode (say anchored reveal)
+
+**Reveal Target**:
+The offset a reveal asks the strip to animate to, derived from one settled layout and one confirmed focus. It is only ever written on the Reveal Space, through the one clamped write, and it is stable under re-derivation: asking the same request again produces the same offset, so a second pass cannot move the strip a second time. The frame a Space becomes active writes none, and the pass that runs after the focus is confirmed writes the final one, once. See [ADR 0035](adr/0035-one-reveal-one-target.md), [ADR 0036](adr/0036-active-visible-space-gates-reveal.md) and [ADR 0037](adr/0037-one-reveal-request-one-target-one-writer.md).
+_Avoid_: animation goal, provisional offset, scroll-into-view target
+
+**Strip Activation**:
+Which of three situations a strip is in for a reveal pass: waiting (it is not the active Space, so an intent that answers the user keeps its marker and a pass editing a hidden Space's retained layout still writes), arrival (the strip became active this tick, so no pass writes — its focus and widths are the handover's), or settled (the pass owns its target). It is one predicate (`scroll::strip_activation`) because the structural, reshuffle and ensure-visible passes must not disagree about the same frame.
+_Avoid_: activation state, newly-active guard (the expression it replaced)
 
 **Click Reveal**:
-The reveal a mouse-down requests for the column it hit, recorded as `EnsureVisibleMarker` in the same input pass as the click's focus request. It does not wait for a confirmed focus and it is not a second focus request: the pointer named the target, which is why a sheet holding `AXFocusedWindow` cannot block it (ADR 0034). It is bounded by the shortfall rule, so a fully visible column still moves nothing and the position mode keeps its anchor.
+The reveal a mouse-down requests for the column it hit, recorded as `EnsureVisibleMarker` in the same input pass as the click's focus request. It does not wait for a confirmed focus and it is not a second focus request: the pointer named the target, which is why a sheet holding `AXfocusedWindow` cannot block it (ADR 0034). It is the `Position(visible)` reveal mode, so a fully visible column still moves nothing and the position mode keeps its anchor.
 _Avoid_: auto reveal, click focus, reveal intent (too vague — say whether it is the click's or the command's)
 
 **Sheet Reveal Proxy**:

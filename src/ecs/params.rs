@@ -22,7 +22,7 @@ use crate::{
         participation::{Participation, ParticipationFacts, SizeEvidence},
         reconcile::WindowUnavailable,
     },
-    manager::{Display, Origin, Size, Window},
+    manager::{Display, Origin, Window},
     platform::{WinID, WindowIncarnation},
 };
 
@@ -541,13 +541,6 @@ impl Windows<'_, '_> {
             .map(|(_, origin, _, _, _, _, _, _)| origin.0)
     }
 
-    pub fn size(&self, entity: Entity) -> Option<Size> {
-        self.positions
-            .get(entity)
-            .ok()
-            .map(|(_, _, size, _, _, _, _, _)| size.0)
-    }
-
     /// Physical facts never fall back to an animation sample or layout intent.
     pub(crate) fn observed_frame(&self, entity: Entity) -> Option<IRect> {
         let (_, _, _, observed, _, _, _, _) = self.positions.get(entity).ok()?;
@@ -589,13 +582,6 @@ impl Windows<'_, '_> {
             reposition.map_or(min, |request| request.0),
             resize.map_or(size, |request| request.0),
         )
-    }
-
-    pub fn layout_position(&self, entity: Entity) -> Option<&LayoutPosition> {
-        self.positions
-            .get(entity)
-            .ok()
-            .map(|(layout_position, _, _, _, _, _, _, _)| layout_position)
     }
 }
 

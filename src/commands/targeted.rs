@@ -7,7 +7,8 @@ use super::admission::Admission;
 use super::{Action, Direction, Operation};
 use crate::config::Config;
 use crate::ecs::layout::clamp_origin_to_viewport;
-use crate::ecs::params::Windows;
+use crate::ecs::params::{LayoutParticipants, Windows};
+use crate::ecs::scroll::{RevealMode, RevealReason, RevealRequest, ScrollTarget, apply_reveal};
 use crate::ecs::{Floating, FullWidthMarker, RetilePending, RetileWindow, SpawnCommandsExt};
 
 /// A floating frame the intent can hold: origin and size, both representable.
@@ -38,6 +39,7 @@ type BlockedWindows<'w, 's> = Query<
 pub(super) fn execute(
     In(action): In<Action>,
     windows: Windows,
+    participants: LayoutParticipants,
     pending_retiles: Query<(), With<RetilePending>>,
     blocked: BlockedWindows,
     mut admission: Admission,
@@ -131,19 +133,27 @@ pub(super) fn execute(
                 commands.reposition_entity(entity, origin);
             } else {
                 Admission::tiled_column(strip, entity)?;
-                let position = windows
-                    .layout_position(entity)
-                    .ok_or_else(|| crate::errors::Error::rejected("layout_position_unavailable"))?
-                    .0;
-                let x = origin
-                    .x
-                    .checked_sub(position.x)
-                    .ok_or_else(|| crate::errors::Error::rejected("invalid_geometry"))?;
-                let y = origin
-                    .y
-                    .checked_sub(position.y)
-                    .ok_or_else(|| crate::errors::Error::rejected("invalid_geometry"))?;
-                commands.set_strip_offset(strip_entity, IVec2::new(x, y));
+                // `Snap` anchors the column's left edge where the window itself
+                // was clamped to. It is an anchored reveal, not a minimum
+                // shortfall: the command named a place, so the strip takes it.
+                apply_reveal(
+                    RevealRequest {
+                        target: ScrollTarget {
+                            entity: strip_entity,
+                            strip,
+                            mode: config.position_mode(),
+                            viewport,
+                            current: view.strip_offset,
+                        },
+                        entity,
+                        reason: RevealReason::Command,
+                        mode: RevealMode::Anchor { screen_x: origin.x },
+                        target_y: view.strip_offset.y,
+                    },
+                    &windows,
+                    &participants,
+                    &mut commands,
+                );
             }
             Ok(())
         }
@@ -201,21 +211,29 @@ pub(super) fn execute(
                         "layout_membership_unresolved",
                     ));
                 }
-                let position = windows
-                    .layout_position(entity)
-                    .ok_or_else(|| crate::errors::Error::rejected("layout_position_unavailable"))?;
-                let origin = frame
-                    .min
-                    .with_x(display.screen_area().center().x - frame.width() / 2);
-                let x = origin
-                    .x
-                    .checked_sub(position.0.x)
-                    .ok_or_else(|| crate::errors::Error::rejected("invalid_geometry"))?;
-                let y = origin
-                    .y
-                    .checked_sub(position.0.y)
-                    .ok_or_else(|| crate::errors::Error::rejected("invalid_geometry"))?;
-                commands.set_strip_offset(strip_entity, IVec2::new(x, y));
+                // `Center` is the same anchored reveal as `Snap` with a different
+                // anchor x: the column's left edge goes where the centered window
+                // would start. The vertical offset is not part of the anchor, so
+                // the reveal keeps the strip's current y.
+                let screen_x = display.screen_area().center().x - frame.width() / 2;
+                apply_reveal(
+                    RevealRequest {
+                        target: ScrollTarget {
+                            entity: strip_entity,
+                            strip,
+                            mode: config.position_mode(),
+                            viewport,
+                            current: view.strip_offset,
+                        },
+                        entity,
+                        reason: RevealReason::Command,
+                        mode: RevealMode::Anchor { screen_x },
+                        target_y: view.strip_offset.y,
+                    },
+                    &windows,
+                    &participants,
+                    &mut commands,
+                );
             } else {
                 let origin = clamp_origin_to_viewport(
                     viewport.center() - frame.size() / 2,
