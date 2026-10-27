@@ -478,3 +478,29 @@ spool.setup {
   bar = { show_workspace_labels = false },
 }
 ```
+
+Appearance and interaction tuning live in the same table. Every default below is
+the value the Bar drew with before the key existed, so omitting them changes
+nothing:
+
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `collapsed_icon_step` | Float (points) | `5` | Exposure between two layers of a collapsed Space's deck; range 1-24. The deck lane is `(layers - 1) * step + icon_size` wide. |
+| `toolbar_icon_scale` | Float | `0.62` | Mission Control / Show Desktop symbol size as a fraction of the button width; range 0.3-1.0, floored at an 11pt symbol and never larger than the button. |
+| `hover_color` | Colour | `"#FFFFFF24"` | Wash behind the icon under the pointer. |
+| `hover_corner_radius` | Float (points) | `6` | Corner radius of that wash; range 0-20. |
+| `press_scale` | Float | `0.86` | Scale a held press shrinks a window icon to; range 0.5-1.0. |
+| `selection_fill_opacity` | Float | `0.35` | Share of `selection_color`'s alpha the moving focus fill keeps; range 0-1. The outline and indicator keep all of it. |
+| `tooltip_delay_ms` | Integer (ms) | `300` | Hover hold before the title tooltip appears; range 0-5000. `0` is immediate. |
+| `tooltip_background_color` | Colour | `"#000000C7"` | Tooltip panel fill. |
+| `tooltip_foreground_color` | Colour | `"#FFFFFF"` | Tooltip text colour. |
+| `tooltip_corner_radius` | Float (points) | `6` | Tooltip corner radius; range 0-20. |
+| `workspace_label_min_width` | Float (points) | `24` | Narrowest a Space label may be; range 0-200. |
+| `workspace_label_max_width` | Float (points) | `120` | Widest a Space label may be; range 0-400, and never below the floor. |
+
+Colours accept `#RRGGBB` or `#RRGGBBAA`. A malformed colour or an out-of-range
+number rejects the whole candidate configuration, so a failed edit keeps the
+configuration you were already running; `bar` never half-applies. A successful
+reload repaints the Bar without moving its panel. See
+[Bar Configuration](BAR.md#configuration) for the full inventory, including the
+retired keys an older `init.lua` may still contain.

@@ -35,10 +35,6 @@ const HIDE_DELAY: std::time::Duration = std::time::Duration::from_secs(3);
 /// not core truth — the core publishes every flap raw.
 const ATTENTION_SETTLE: std::time::Duration = std::time::Duration::from_millis(350);
 
-/// How long a hover must hold still before its tooltip appears: long enough
-/// to skip over on the way past, short enough to feel alive.
-const TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
-
 /// What the pointer can rest on in the strip: a window icon or a Space lane.
 /// Toolbar buttons track separately (`hover_button`): they are native buttons
 /// with their own highlight and tooltip.
@@ -711,12 +707,20 @@ impl ViewState {
         }
     }
 
+    /// The configured hover hold before a tooltip appears: long enough to skip
+    /// over on the way past, short enough to feel alive. Zero means the tooltip
+    /// shows on the first frame the pointer rests on its target.
+    fn tooltip_delay(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.preferences.tooltip_delay_ms)
+    }
+
     /// Decides the tooltip for this frame: held hover past the delay, and
     /// nothing else going on. Returns whether the frame's tooltip changed.
     pub(crate) fn poll_tooltip(&mut self, now: Instant) -> bool {
+        let delay = self.tooltip_delay();
         let held = self
             .hover_since
-            .is_some_and(|since| now.saturating_duration_since(since) >= TOOLTIP_DELAY);
+            .is_some_and(|since| now.saturating_duration_since(since) >= delay);
         let want = if self.collapsed
             || self.overview_active
             || !self.hovered
@@ -2071,6 +2075,166 @@ mod tests {
         state.press_at((4.0, 4.0));
         state.poll_attention(now + Duration::from_millis(900));
         assert!(state.collapsed, "the press stood the gate down");
+    }
+
+    /// A `ViewState` with the pill up and no gesture in flight, for tests that
+    /// only need appearance and one hover.
+    fn view_state(preferences: BarPreferences) -> ViewState {
+        let display = crate::bar::layout::tests::display();
+        let surface = BarSurfaceGeometry {
+            width: 1200.0,
+            notch: None,
+            bias: NotchSide::Balanced,
+        };
+        let metrics = preferences.metrics();
+        let mut state = ViewState::new(
+            display,
+            &Prepared {
+                surface,
+                metrics,
+                preferences,
+                panel_frame: Rect {
+                    x: 0.0,
+                    y: 100.0,
+                    width: 1200.0,
+                    height: 600.0,
+                },
+                screen_frame: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1200.0,
+                    height: 800.0,
+                },
+            },
+        );
+        state.can_focus_spaces = true;
+        state.can_move_windows = true;
+        state
+    }
+
+    fn up_with_labels_off() -> BarPreferences {
+        BarPreferences {
+            show_workspace_labels: false,
+            auto_hide: false,
+            ..BarPreferences::default()
+        }
+    }
+
+    #[test]
+    fn the_tooltip_appears_after_the_configured_hold() {
+        use std::time::Duration;
+
+        // Zero shows it on the frame the pointer lands: no hold at all.
+        let mut immediate = view_state(BarPreferences {
+            tooltip_delay_ms: 0,
+            ..up_with_labels_off()
+        });
+        let now = Instant::now();
+        immediate.update_hover(icon_centre(&immediate, 1), now);
+        assert!(immediate.poll_tooltip(now), "no wait is configured");
+        assert!(immediate.tooltip.is_some());
+
+        // A configured hold is the threshold, and nothing else is.
+        let mut slow = view_state(BarPreferences {
+            tooltip_delay_ms: 1200,
+            ..up_with_labels_off()
+        });
+        let now = Instant::now();
+        slow.update_hover(icon_centre(&slow, 1), now);
+        assert!(!slow.poll_tooltip(now + Duration::from_millis(1199)));
+        assert!(slow.tooltip.is_none());
+        assert!(slow.poll_tooltip(now + Duration::from_millis(1200)));
+        assert_eq!(
+            slow.tooltip.as_ref().map(|tip| tip.text.as_str()),
+            Some("App 1 \u{2014} Window 1")
+        );
+
+        // The shipped 300ms hold still applies to an untouched configuration.
+        let mut shipped = view_state(up_with_labels_off());
+        let now = Instant::now();
+        shipped.update_hover(icon_centre(&shipped, 1), now);
+        assert!(!shipped.poll_tooltip(now + Duration::from_millis(299)));
+        assert!(shipped.poll_tooltip(now + Duration::from_millis(300)));
+    }
+
+    #[test]
+    fn the_render_frame_carries_the_appearance_it_was_configured_with() {
+        let preferences = BarPreferences {
+            hover_color: crate::util::Color::from_u8(0x10, 0x20, 0x30, 0x40),
+            hover_corner_radius: 9.0,
+            press_scale: 0.7,
+            selection_fill_opacity: 0.8,
+            tooltip_background_color: crate::util::Color::from_u8(0x50, 0x60, 0x70, 0x80),
+            tooltip_foreground_color: crate::util::Color::from_u8(0x90, 0xA0, 0xB0, 0xFF),
+            tooltip_corner_radius: 12.0,
+            toolbar_icon_scale: 0.75,
+            tooltip_delay_ms: 0,
+            ..up_with_labels_off()
+        };
+        let mut state = view_state(preferences.clone());
+        let now = Instant::now();
+        state.update_hover(icon_centre(&state, 1), now);
+        state.poll_tooltip(now);
+        let frame = state.render_frame();
+        assert!(frame.hover_wash.is_some(), "the icon is hovered");
+        assert!(frame.tooltip.is_some(), "zero hold shows it at once");
+        assert_eq!(frame.preferences.hover_color, preferences.hover_color);
+        assert!((frame.preferences.hover_corner_radius - 9.0).abs() < f64::EPSILON);
+        assert!((frame.preferences.press_scale - 0.7).abs() < f64::EPSILON);
+        assert!((frame.preferences.selection_fill_opacity - 0.8).abs() < f64::EPSILON);
+        assert_eq!(
+            frame.preferences.tooltip_background_color,
+            preferences.tooltip_background_color
+        );
+        assert_eq!(
+            frame.preferences.tooltip_foreground_color,
+            preferences.tooltip_foreground_color
+        );
+        assert!((frame.preferences.tooltip_corner_radius - 12.0).abs() < f64::EPSILON);
+        assert!((frame.preferences.toolbar_icon_scale - 0.75).abs() < f64::EPSILON);
+
+        // The held press carries the configured shrink with the same frame.
+        let point = icon_centre(&state, 1);
+        state.press_at(point);
+        let frame = state.render_frame();
+        assert!(frame.press_shrink.is_some(), "the press is drawn shrunk");
+        assert!((frame.preferences.press_scale - 0.7).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_reloaded_appearance_repaints_without_moving_the_panel() {
+        let displays = vec![crate::bar::layout::tests::display()];
+        let mut bar = Bar::default();
+        let mut surface = recording(&displays);
+        bar.update(
+            snapshot(displays.clone()),
+            BarPreferences::default(),
+            &mut surface,
+        );
+        let before = window_frame(&surface, 1);
+
+        let appearance = BarPreferences {
+            hover_color: crate::util::Color::from_u8(0xFF, 0x00, 0x00, 0x50),
+            hover_corner_radius: 12.0,
+            press_scale: 0.6,
+            selection_fill_opacity: 0.9,
+            tooltip_delay_ms: 0,
+            tooltip_background_color: crate::util::Color::from_u8(0x00, 0xFF, 0x00, 0xC0),
+            tooltip_foreground_color: crate::util::Color::from_u8(0x00, 0x00, 0xFF, 0xFF),
+            tooltip_corner_radius: 14.0,
+            toolbar_icon_scale: 0.9,
+            ..BarPreferences::default()
+        };
+        bar.update(snapshot(displays.clone()), appearance.clone(), &mut surface);
+        assert_eq!(
+            window_frame(&surface, 1),
+            before,
+            "a reload repaints the Bar; it never resizes or moves its panel"
+        );
+        let frame = presented(&surface, 1);
+        // The band comes from the observed menu bar, never from configuration.
+        assert_eq!(frame.preferences, appearance.for_menu_height(24.0));
+        assert_eq!(frame.tooltip, None);
     }
 
     fn icon_centre(state: &ViewState, window_id: i32) -> (f64, f64) {

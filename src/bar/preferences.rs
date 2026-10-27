@@ -3,6 +3,62 @@ use serde::Deserialize;
 use super::layout::BarMetrics;
 use crate::util::Color;
 
+/// Default exposure step between the layers of a collapsed Space's deck, in
+/// points. The deck's lane is `(layers - 1) * step + icon_size` wide, so the
+/// default reproduces the shipped geometry: three visible steps of 5pt beside
+/// a 20pt icon.
+pub const DEFAULT_COLLAPSED_ICON_STEP: f64 = 5.0;
+/// Smallest accepted collapsed deck exposure step in points.
+pub const MIN_COLLAPSED_ICON_STEP: f64 = 1.0;
+/// Largest accepted collapsed deck exposure step in points.
+pub const MAX_COLLAPSED_ICON_STEP: f64 = 24.0;
+/// Smallest point size the toolbar symbol is drawn at, whatever the scale says:
+/// below this the SF Symbol reads as a smudge rather than a control.
+pub const MIN_TOOLBAR_SYMBOL_POINT_SIZE: f64 = 11.0;
+/// Default toolbar symbol size as a fraction of the button's own width.
+pub const DEFAULT_TOOLBAR_ICON_SCALE: f64 = 0.62;
+/// Smallest accepted toolbar icon scale.
+pub const MIN_TOOLBAR_ICON_SCALE: f64 = 0.3;
+/// Largest accepted toolbar icon scale.
+pub const MAX_TOOLBAR_ICON_SCALE: f64 = 1.0;
+/// Default wash drawn behind the icon under the pointer. The 8-bit spelling of
+/// the 14% white the prototype settled on.
+pub const DEFAULT_HOVER_COLOR: &str = "#FFFFFF24";
+/// Default corner radius of that wash in points.
+pub const DEFAULT_HOVER_CORNER_RADIUS: f64 = 6.0;
+/// Largest accepted wash corner radius, in points.
+pub const MAX_HOVER_CORNER_RADIUS: f64 = 20.0;
+/// Default scale a held press shrinks the icon to around its centre.
+pub const DEFAULT_PRESS_SCALE: f64 = 0.86;
+/// Smallest accepted press scale.
+pub const MIN_PRESS_SCALE: f64 = 0.5;
+/// Largest accepted press scale.
+pub const MAX_PRESS_SCALE: f64 = 1.0;
+/// Default fraction of `selection_color`'s alpha used by the focus fill. The
+/// outline and the indicator keep the full colour.
+pub const DEFAULT_SELECTION_FILL_OPACITY: f64 = 0.35;
+/// Default hover hold, in milliseconds, before the tooltip appears. Long enough
+/// to pass over an icon silently, short enough to feel alive.
+pub const DEFAULT_TOOLTIP_DELAY_MS: u64 = 300;
+/// Largest accepted tooltip delay, in milliseconds.
+pub const MAX_TOOLTIP_DELAY_MS: u64 = 5000;
+/// Default tooltip panel fill.
+pub const DEFAULT_TOOLTIP_BACKGROUND_COLOR: &str = "#000000C7";
+/// Default tooltip text colour.
+pub const DEFAULT_TOOLTIP_FOREGROUND_COLOR: &str = "#FFFFFF";
+/// Default tooltip corner radius, in points.
+pub const DEFAULT_TOOLTIP_CORNER_RADIUS: f64 = 6.0;
+/// Largest accepted tooltip corner radius, in points.
+pub const MAX_TOOLTIP_CORNER_RADIUS: f64 = 20.0;
+/// Default floor for a Space label's width, in points.
+pub const DEFAULT_WORKSPACE_LABEL_MIN_WIDTH: f64 = 24.0;
+/// Largest accepted Space label width floor, in points.
+pub const MAX_WORKSPACE_LABEL_MIN_WIDTH: f64 = 200.0;
+/// Default ceiling for a Space label's width, in points.
+pub const DEFAULT_WORKSPACE_LABEL_MAX_WIDTH: f64 = 120.0;
+/// Largest accepted Space label width ceiling, in points.
+pub const MAX_WORKSPACE_LABEL_MAX_WIDTH: f64 = 400.0;
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum NotchSide {
@@ -57,6 +113,39 @@ pub struct BarPreferences {
     /// Collapse the Spaces macOS is not showing into a compact deck. Off by
     /// default: every Space shows what it holds.
     pub collapse_inactive_spaces: bool,
+    /// Exposure step between the layers of a collapsed Space's deck, in points.
+    /// The deck lane is `(layers - 1) * step + icon_size` wide. Default: 5,
+    /// range 1-24. It changes what a collapsed Space draws, never a window.
+    pub collapsed_icon_step: f64,
+    /// Toolbar symbol size as a fraction of the button's own width. Default:
+    /// 0.62, range 0.3-1.0. The symbol is never drawn below 11pt or above the
+    /// button it sits in, so only the useful middle of the range has an effect.
+    pub toolbar_icon_scale: f64,
+    /// The wash drawn behind the icon under the pointer. Default: `#FFFFFF24`.
+    pub hover_color: Color,
+    /// Corner radius of that wash, in points. Default: 6, range 0-20.
+    pub hover_corner_radius: f64,
+    /// Scale a held press shrinks the icon to around its centre. Default: 0.86,
+    /// range 0.5-1.0.
+    pub press_scale: f64,
+    /// How much of `selection_color`'s alpha the focus fill keeps. Default:
+    /// 0.35, range 0-1. The focus outline and indicator keep the full colour.
+    pub selection_fill_opacity: f64,
+    /// Hover hold, in milliseconds, before the tooltip appears. Default: 300,
+    /// range 0-5000. Zero shows it on the first frame the pointer rests.
+    pub tooltip_delay_ms: u64,
+    /// The tooltip panel's fill. Default: `#000000C7`.
+    pub tooltip_background_color: Color,
+    /// The tooltip's text colour. Default: `#FFFFFF`.
+    pub tooltip_foreground_color: Color,
+    /// Corner radius of the tooltip panel, in points. Default: 6, range 0-20.
+    pub tooltip_corner_radius: f64,
+    /// Narrowest a Space label may be, in points. Default: 24, range 0-200.
+    /// This is also the width a label reserves before any text is measured.
+    pub workspace_label_min_width: f64,
+    /// Widest a Space label may be, in points. Default: 120, range 0-400, and
+    /// it is never below `workspace_label_min_width`.
+    pub workspace_label_max_width: f64,
 }
 
 impl Default for BarPreferences {
@@ -88,6 +177,18 @@ impl Default for BarPreferences {
             auto_hide: true,
             reveal_on_focus_change: true,
             collapse_inactive_spaces: false,
+            collapsed_icon_step: DEFAULT_COLLAPSED_ICON_STEP,
+            toolbar_icon_scale: DEFAULT_TOOLBAR_ICON_SCALE,
+            hover_color: default_color(DEFAULT_HOVER_COLOR),
+            hover_corner_radius: DEFAULT_HOVER_CORNER_RADIUS,
+            press_scale: DEFAULT_PRESS_SCALE,
+            selection_fill_opacity: DEFAULT_SELECTION_FILL_OPACITY,
+            tooltip_delay_ms: DEFAULT_TOOLTIP_DELAY_MS,
+            tooltip_background_color: default_color(DEFAULT_TOOLTIP_BACKGROUND_COLOR),
+            tooltip_foreground_color: default_color(DEFAULT_TOOLTIP_FOREGROUND_COLOR),
+            tooltip_corner_radius: DEFAULT_TOOLTIP_CORNER_RADIUS,
+            workspace_label_min_width: DEFAULT_WORKSPACE_LABEL_MIN_WIDTH,
+            workspace_label_max_width: DEFAULT_WORKSPACE_LABEL_MAX_WIDTH,
         }
     }
 }
@@ -106,10 +207,86 @@ impl BarPreferences {
             ("focus_ring_width", self.focus_ring_width),
             ("label_font_size", self.label_font_size),
             ("workspace_corner_radius", self.workspace_corner_radius),
+            ("collapsed_icon_step", self.collapsed_icon_step),
+            ("toolbar_icon_scale", self.toolbar_icon_scale),
+            ("hover_corner_radius", self.hover_corner_radius),
+            ("press_scale", self.press_scale),
+            ("selection_fill_opacity", self.selection_fill_opacity),
+            ("tooltip_corner_radius", self.tooltip_corner_radius),
+            ("workspace_label_min_width", self.workspace_label_min_width),
+            ("workspace_label_max_width", self.workspace_label_max_width),
         ] {
             if !value.is_finite() {
                 return Err(format!("bar.{name} must be finite"));
             }
+        }
+        // Ranges are rejected rather than clamped: a value the Bar cannot draw
+        // is an editing mistake, and taking the previous configuration out of
+        // service is the one outcome an operator can see.
+        for (name, value, low, high) in [
+            (
+                "collapsed_icon_step",
+                self.collapsed_icon_step,
+                MIN_COLLAPSED_ICON_STEP,
+                MAX_COLLAPSED_ICON_STEP,
+            ),
+            (
+                "toolbar_icon_scale",
+                self.toolbar_icon_scale,
+                MIN_TOOLBAR_ICON_SCALE,
+                MAX_TOOLBAR_ICON_SCALE,
+            ),
+            (
+                "hover_corner_radius",
+                self.hover_corner_radius,
+                0.0,
+                MAX_HOVER_CORNER_RADIUS,
+            ),
+            (
+                "press_scale",
+                self.press_scale,
+                MIN_PRESS_SCALE,
+                MAX_PRESS_SCALE,
+            ),
+            (
+                "selection_fill_opacity",
+                self.selection_fill_opacity,
+                0.0,
+                1.0,
+            ),
+            (
+                "tooltip_corner_radius",
+                self.tooltip_corner_radius,
+                0.0,
+                MAX_TOOLTIP_CORNER_RADIUS,
+            ),
+            (
+                "workspace_label_min_width",
+                self.workspace_label_min_width,
+                0.0,
+                MAX_WORKSPACE_LABEL_MIN_WIDTH,
+            ),
+            (
+                "workspace_label_max_width",
+                self.workspace_label_max_width,
+                0.0,
+                MAX_WORKSPACE_LABEL_MAX_WIDTH,
+            ),
+        ] {
+            if !(low..=high).contains(&value) {
+                return Err(format!("bar.{name} must be between {low} and {high}"));
+            }
+        }
+        if self.tooltip_delay_ms > MAX_TOOLTIP_DELAY_MS {
+            return Err(format!(
+                "bar.tooltip_delay_ms must be between 0 and {MAX_TOOLTIP_DELAY_MS}"
+            ));
+        }
+        if self.workspace_label_max_width < self.workspace_label_min_width {
+            return Err(
+                "bar.workspace_label_max_width must not be below bar.workspace_label_min_width"
+                    .into(),
+            );
         }
         Ok(())
     }
@@ -151,14 +328,36 @@ impl BarPreferences {
             vertical_padding: (height - icon_size) / 2.0,
             horizontal_padding: self.horizontal_padding.clamp(4.0, 20.0),
             label_width: if self.show_workspace_labels {
-                24.0
+                self.label_min_width()
             } else {
                 0.0
             },
-            collapsed_width: 38.0,
+            collapsed_step: self.collapsed_step(),
             toolbar_width: self.toolbar_width(),
+            toolbar_icon_scale: self
+                .toolbar_icon_scale
+                .clamp(MIN_TOOLBAR_ICON_SCALE, MAX_TOOLBAR_ICON_SCALE),
             collapse_inactive_spaces: self.collapse_inactive_spaces,
         }
+    }
+
+    /// The label width floor, clamped to the accepted range.
+    pub(crate) fn label_min_width(&self) -> f64 {
+        self.workspace_label_min_width
+            .clamp(0.0, MAX_WORKSPACE_LABEL_MIN_WIDTH)
+    }
+
+    /// The label width ceiling, clamped to the accepted range and never below
+    /// the floor: `f64::clamp` requires an ordered pair.
+    pub(crate) fn label_max_width(&self) -> f64 {
+        self.workspace_label_max_width
+            .clamp(self.label_min_width(), MAX_WORKSPACE_LABEL_MAX_WIDTH)
+    }
+
+    /// The collapsed deck's exposure step, clamped to the accepted range.
+    fn collapsed_step(&self) -> f64 {
+        self.collapsed_icon_step
+            .clamp(MIN_COLLAPSED_ICON_STEP, MAX_COLLAPSED_ICON_STEP)
     }
 
     #[must_use]
@@ -176,13 +375,20 @@ impl BarPreferences {
             + f64::from(u32::try_from(characters).unwrap_or(u32::MAX))
                 * self.label_font_size.clamp(8.0, 20.0)
                 * 0.64)
-            .clamp(24.0, 120.0)
+            .clamp(self.label_min_width(), self.label_max_width())
     }
 
     #[must_use]
     pub fn rgba(value: &str, fallback: [f64; 4]) -> [f64; 4] {
         Color::parse_hex(value).map_or(fallback, |color| color.rgba_array())
     }
+}
+
+/// A default colour spelled the way configuration spells it. A default that
+/// cannot be parsed is a compile-time typo, so it falls back to transparent
+/// rather than panicking in `Default`.
+fn default_color(spelling: &str) -> Color {
+    Color::parse_hex(spelling).unwrap_or(Color::TRANSPARENT)
 }
 
 #[cfg(test)]
@@ -271,6 +477,196 @@ mod tests {
         assert!(prefs.workspace_label_width(0).abs() < f64::EPSILON);
         assert!(prefs.metrics().label_width.abs() < f64::EPSILON);
         assert_eq!(BarPreferences::workspace_label(0), "1");
+    }
+
+    fn fine(left: f64, right: f64) -> bool {
+        (left - right).abs() < 1e-9
+    }
+
+    #[test]
+    fn appearance_defaults_reproduce_the_shipped_bar() {
+        let prefs = BarPreferences::default();
+        // The defaults are the constants the drawing code used to hard-code, so
+        // an untouched configuration draws the same Bar it always did.
+        assert!(fine(prefs.collapsed_icon_step, 5.0));
+        assert!(fine(prefs.toolbar_icon_scale, 0.62));
+        assert_eq!(prefs.hover_color, Color::from_u8(0xFF, 0xFF, 0xFF, 0x24));
+        assert!(fine(prefs.hover_corner_radius, 6.0));
+        assert!(fine(prefs.press_scale, 0.86));
+        assert!(fine(prefs.selection_fill_opacity, 0.35));
+        assert_eq!(prefs.tooltip_delay_ms, 300, "the shipped hover hold");
+        assert_eq!(
+            prefs.tooltip_background_color,
+            Color::from_u8(0x00, 0x00, 0x00, 0xC7)
+        );
+        assert_eq!(
+            prefs.tooltip_foreground_color,
+            Color::from_u8(0xFF, 0xFF, 0xFF, 0xFF)
+        );
+        assert!(fine(prefs.tooltip_corner_radius, 6.0));
+        assert!(fine(prefs.workspace_label_min_width, 24.0));
+        assert!(fine(prefs.workspace_label_max_width, 120.0));
+        // The 8-bit defaults are the closest spelling of the old fractional
+        // alphas: the hover wash was 14% white and the tooltip 78% black.
+        assert!(fine(prefs.hover_color.a, 36.0 / 255.0));
+        assert!(fine(
+            prefs.tooltip_background_color.a,
+            0.780_392_156_862_745_1
+        ));
+    }
+
+    #[test]
+    fn metrics_carry_the_deck_step_and_the_toolbar_icon_scale() {
+        let prefs = BarPreferences {
+            collapsed_icon_step: 9.0,
+            toolbar_icon_scale: 0.8,
+            ..BarPreferences::default()
+        };
+        let metrics = prefs.metrics();
+        assert!(fine(metrics.collapsed_step, 9.0));
+        assert!(fine(metrics.toolbar_icon_scale, 0.8));
+        let defaults = BarPreferences::default().metrics();
+        assert!(fine(defaults.collapsed_step, 5.0));
+        assert!(fine(defaults.toolbar_icon_scale, 0.62));
+    }
+
+    #[test]
+    fn label_width_bounds_move_with_configuration_and_never_cross() {
+        let narrow = BarPreferences {
+            workspace_label_min_width: 10.0,
+            workspace_label_max_width: 10.0,
+            ..BarPreferences::default()
+        };
+        assert!(fine(narrow.metrics().label_width, 10.0));
+        assert!(fine(narrow.workspace_label_width(0), 10.0));
+        // Every ordinal clamps to the ceiling too, not only the floor.
+        let wide = BarPreferences {
+            workspace_label_min_width: 24.0,
+            workspace_label_max_width: 30.0,
+            ..BarPreferences::default()
+        };
+        for ordinal in 0..40 {
+            let width = wide.workspace_label_width(ordinal);
+            assert!((24.0..=30.0).contains(&width), "{ordinal}: {width}");
+        }
+        // A ceiling below the floor collapses onto the floor instead of
+        // panicking inside `f64::clamp`.
+        let inverted = BarPreferences {
+            workspace_label_min_width: 40.0,
+            workspace_label_max_width: 10.0,
+            ..BarPreferences::default()
+        };
+        assert!(fine(inverted.label_max_width(), 40.0));
+        assert!(fine(inverted.workspace_label_width(0), 40.0));
+    }
+
+    #[test]
+    fn colors_are_parsed_once_and_a_malformed_one_rejects_the_table() {
+        let parsed: BarPreferences = serde_json::from_str(
+            r##"{
+                "hover_color": "#11223380",
+                "tooltip_background_color": "#112233",
+                "tooltip_foreground_color": "#AABBCC"
+            }"##,
+        )
+        .unwrap();
+        assert_eq!(parsed.hover_color, Color::from_u8(0x11, 0x22, 0x33, 0x80));
+        assert_eq!(
+            parsed.tooltip_background_color,
+            Color::from_u8(0x11, 0x22, 0x33, 0xFF)
+        );
+        for field in [
+            "hover_color",
+            "tooltip_background_color",
+            "tooltip_foreground_color",
+        ] {
+            for value in ["\"nope\"", "\"#12345\"", "5", "true"] {
+                let json = format!(r#"{{"{field}": {value}}}"#);
+                assert!(
+                    serde_json::from_str::<BarPreferences>(&json).is_err(),
+                    "{json} must be rejected, not silently defaulted"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn appearance_ranges_reject_a_whole_configuration() {
+        let valid = BarPreferences::default();
+        assert!(valid.validate().is_ok());
+        for invalid in [
+            BarPreferences {
+                collapsed_icon_step: 0.5,
+                ..valid.clone()
+            },
+            BarPreferences {
+                collapsed_icon_step: 30.0,
+                ..valid.clone()
+            },
+            BarPreferences {
+                toolbar_icon_scale: 0.2,
+                ..valid.clone()
+            },
+            BarPreferences {
+                toolbar_icon_scale: 1.5,
+                ..valid.clone()
+            },
+            BarPreferences {
+                hover_corner_radius: -1.0,
+                ..valid.clone()
+            },
+            BarPreferences {
+                hover_corner_radius: 21.0,
+                ..valid.clone()
+            },
+            BarPreferences {
+                press_scale: 0.4,
+                ..valid.clone()
+            },
+            BarPreferences {
+                press_scale: 1.2,
+                ..valid.clone()
+            },
+            BarPreferences {
+                selection_fill_opacity: -0.1,
+                ..valid.clone()
+            },
+            BarPreferences {
+                selection_fill_opacity: 1.1,
+                ..valid.clone()
+            },
+            BarPreferences {
+                tooltip_delay_ms: 5001,
+                ..valid.clone()
+            },
+            BarPreferences {
+                tooltip_corner_radius: 21.0,
+                ..valid.clone()
+            },
+            BarPreferences {
+                workspace_label_min_width: 20.0,
+                workspace_label_max_width: 10.0,
+                ..valid.clone()
+            },
+            BarPreferences {
+                collapsed_icon_step: f64::NAN,
+                ..valid.clone()
+            },
+        ] {
+            assert!(invalid.validate().is_err(), "{invalid:?} must be rejected");
+        }
+        // Zero is a real value on both ends of the ranges that allow it: an
+        // immediate tooltip, a square wash and a solid focus fill.
+        let edges = BarPreferences {
+            tooltip_delay_ms: 0,
+            hover_corner_radius: 0.0,
+            tooltip_corner_radius: 0.0,
+            selection_fill_opacity: 1.0,
+            toolbar_icon_scale: 1.0,
+            press_scale: 1.0,
+            ..valid
+        };
+        assert!(edges.validate().is_ok());
     }
 
     #[test]

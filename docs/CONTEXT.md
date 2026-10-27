@@ -783,3 +783,42 @@ strings. The parse reports failure rather than guessing; each caller owns its
 fallback.
 
 _Avoid_: colour tuple, RGB triple, (f64, f64, f64)
+
+## Bar Metrics
+
+The per-display resolved drawing numbers the Bar's layout consumes: icon size,
+icon and item gaps, vertical and horizontal padding, label width, the deck
+exposure step, the toolbar width, the toolbar icon scale, and whether inactive
+Spaces collapse. Resolved once per display update from `BarPreferences`, so no
+drawing path reads configuration itself and a reload cannot half-apply.
+
+_Avoid_: layout config, bar constants, BarPreferences (that is the input, not the
+resolved numbers)
+
+## Deck Exposure Step
+
+The number of points each layer of a collapsed Space's icon deck is offset from
+the one in front of it. `bar.collapsed_icon_step`, 5 by default; the deck's lane
+is `(layers - 1) * step + icon_size` wide. It decides what a collapsed Space
+draws and how wide its slot is, and it never moves a window.
+
+_Avoid_: collapsed width, deck width, stack overlap
+
+## Hover Wash
+
+The translucent rounded fill the Bar draws behind the strip icon under the
+pointer, from `bar.hover_color` at `bar.hover_corner_radius`. Hovering a Space
+lane draws none, and it is not the toolbar button's breathing highlight, which
+is a Core Animation layer of its own.
+
+_Avoid_: hover highlight, hover selection
+
+## Tooltip Hold
+
+The time the pointer must rest on one strip item before its tooltip appears:
+`bar.tooltip_delay_ms`, 300ms by default, and zero means the first frame the
+pointer lands. The hold restarts on every target change, so passing over stays
+silent. It is unrelated to the attention settle gate, which delays Space
+switches rather than tooltips.
+
+_Avoid_: tooltip delay, hover timeout

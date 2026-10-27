@@ -72,7 +72,16 @@ pub struct BarMetrics {
     pub vertical_padding: f64,
     pub horizontal_padding: f64,
     pub label_width: f64,
-    pub collapsed_width: f64,
+    /// Exposure step between the layers of a collapsed Space's deck, in points.
+    /// See [`BarPreferences::collapsed_icon_step`].
+    ///
+    /// [`BarPreferences::collapsed_icon_step`]: super::preferences::BarPreferences::collapsed_icon_step
+    pub collapsed_step: f64,
+    /// Toolbar symbol size as a fraction of the button's own width. See
+    /// [`BarPreferences::toolbar_icon_scale`].
+    ///
+    /// [`BarPreferences::toolbar_icon_scale`]: super::preferences::BarPreferences::toolbar_icon_scale
+    pub toolbar_icon_scale: f64,
     /// Whether Spaces macOS is not showing are drawn as a compact deck instead
     /// of showing their columns. See [`BarPreferences::collapse_inactive_spaces`].
     ///
@@ -90,7 +99,8 @@ impl Default for BarMetrics {
             vertical_padding: 6.0,
             horizontal_padding: 6.0,
             label_width: 24.0,
-            collapsed_width: 38.0,
+            collapsed_step: super::preferences::DEFAULT_COLLAPSED_ICON_STEP,
+            toolbar_icon_scale: super::preferences::DEFAULT_TOOLBAR_ICON_SCALE,
             collapse_inactive_spaces: false,
         }
     }
@@ -1037,7 +1047,7 @@ fn place_space_content(
 
 fn space_width(space: &BarSpace, metrics: &BarMetrics) -> f64 {
     if !shows_columns(space, metrics) {
-        let deck = collapsed_deck(space);
+        let deck = collapsed_deck(space, metrics);
         let deck = deck
             .last()
             .map_or(metrics.icon_size, |icon| icon.x + metrics.icon_size);
@@ -1100,9 +1110,10 @@ struct CollapsedIcon {
     x: f64,
 }
 
-fn collapsed_deck(space: &BarSpace) -> Vec<CollapsedIcon> {
+fn collapsed_deck(space: &BarSpace, metrics: &BarMetrics) -> Vec<CollapsedIcon> {
     // Column geometry belongs to expanded Spaces. Collapsed icons share one
-    // full-size horizontal lane, regardless of their original layout role.
+    // full-size horizontal lane, regardless of their original layout role, and
+    // each later layer steps out by the configured exposure.
     space
         .windows()
         .filter(|window| window.focused)
@@ -1112,7 +1123,7 @@ fn collapsed_deck(space: &BarSpace) -> Vec<CollapsedIcon> {
         .enumerate()
         .map(|(index, kind)| CollapsedIcon {
             kind,
-            x: count(index) * 5.0,
+            x: count(index) * metrics.collapsed_step,
         })
         .collect()
 }
@@ -1240,7 +1251,7 @@ fn place_collapsed(
     metrics: &BarMetrics,
     items: &mut Vec<PlacedItem>,
 ) {
-    let deck = collapsed_deck(space);
+    let deck = collapsed_deck(space, metrics);
     let content = content_rect(rect, metrics);
     let width = deck.last().map_or(0.0, |icon| icon.x + metrics.icon_size);
     // Paint back to front: the first logical window remains the front card.
@@ -1978,6 +1989,97 @@ pub(super) mod tests {
                 .unwrap();
             assert_eq!(painted.kind, card.kind);
         }
+    }
+
+    #[test]
+    fn the_deck_steps_by_the_configured_exposure_and_expanded_spaces_do_not_move() {
+        // The default is the shipped 5pt step: four layers expose three edges,
+        // and the lane is exactly `3 * 5 + icon_size` wide.
+        let shipped = collapsed_layout(&display(), 1200.0);
+        let shipped_deck = deck_rects(&shipped, 12);
+        let icon_size = BarMetrics::default().icon_size;
+        assert_eq!(shipped_deck.len(), 3);
+        for pair in shipped_deck.windows(2) {
+            let step = pair[0].x - pair[1].x;
+            assert!((step - 5.0).abs() < 1e-9, "shipped step is 5pt: {step}");
+        }
+        // The deck is `(layers - 1) * step + icon_size` wide, and the Space's
+        // slot is that deck plus its fixed parts.
+        let steps = f64::from(u32::try_from(shipped_deck.len() - 1).unwrap_or(u32::MAX));
+        let deck_width = shipped_deck
+            .first()
+            .zip(shipped_deck.last())
+            .map(|(back, front)| back.x - front.x + icon_size)
+            .expect("three drawn cards");
+        assert!((deck_width - (steps * 5.0 + icon_size)).abs() < 1e-9);
+        let lane = |layout: &BarLayout| {
+            layout
+                .items
+                .iter()
+                .find(|item| matches!(item.kind, ItemKind::Space { space_id: 12, .. }))
+                .expect("the inactive Space keeps a slot")
+                .rect
+        };
+        let shipped_lane = lane(&shipped).width;
+        assert!(shipped_lane >= deck_width);
+
+        // A wider exposure widens that lane by exactly the extra step and
+        // leaves the Space that draws its columns where it was.
+        let wide = BarLayout::resolve_with_metrics(
+            &display(),
+            1200.0,
+            &mut HashMap::new(),
+            BarMetrics {
+                collapsed_step: 8.0,
+                ..collapsed_metrics()
+            },
+            BarAlign::Center,
+        );
+        let wide_deck = deck_rects(&wide, 12);
+        for pair in wide_deck.windows(2) {
+            let step = pair[0].x - pair[1].x;
+            assert!((step - 8.0).abs() < 1e-9, "configured step: {step}");
+        }
+        assert!(
+            (lane(&wide).width - shipped_lane - steps * 3.0).abs() < 1e-9,
+            "every edge grew by 3pt: {} vs {shipped_lane}",
+            lane(&wide).width
+        );
+        // The pill is content-sized and centred, so a wider deck moves the
+        // whole group; what must not change is the expanded Space's own
+        // geometry, measured from its slot.
+        let expanded_item = |layout: &BarLayout, id: i32| {
+            let slot = layout
+                .items
+                .iter()
+                .find(|item| matches!(item.kind, ItemKind::Space { space_id: 11, .. }))
+                .expect("the visible Space keeps a slot")
+                .rect;
+            let rect = layout
+                .items
+                .iter()
+                .find(|item| {
+                    matches!(item.kind, ItemKind::Window { window_id, .. } if window_id == id)
+                })
+                .expect("the Space drawing its columns shows every window")
+                .rect;
+            (rect.x - slot.x, rect.y, rect.width, rect.height)
+        };
+        for id in [1, 2, 3, 4] {
+            assert_eq!(expanded_item(&wide, id), expanded_item(&shipped, id));
+        }
+    }
+
+    /// One collapsed Space's drawn deck, front card first.
+    fn deck_rects(layout: &BarLayout, space_id: u64) -> Vec<Rect> {
+        layout
+            .items
+            .iter()
+            .filter(
+                |item| matches!(item.kind, ItemKind::Window { space_id: id, .. } if id == space_id),
+            )
+            .map(|item| item.rect)
+            .collect()
     }
 
     #[test]

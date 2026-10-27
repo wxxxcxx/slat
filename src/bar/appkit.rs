@@ -69,13 +69,51 @@ struct BarViewIvars {
     /// Interactions the selectors translated; drained by `Bar::animate`.
     inputs: RefCell<Vec<BarInput>>,
     ghost: RefCell<Option<DragGhost>>,
-    toolbar_buttons: RefCell<Vec<(Action, Retained<NSButton>)>>,
+    toolbar_buttons: RefCell<Vec<ToolbarButtonRecord>>,
     /// One hover highlight per toolbar button, sitting under the button's own
     /// view so the symbol draws on top of it.
     highlights: RefCell<Vec<Retained<CALayer>>>,
     /// Bundle identity to application icon, resolved lazily and shared by every
     /// drawn window.
     icons: RefCell<HashMap<String, Retained<NSImage>>>,
+}
+
+/// One toolbar button: the native view, the symbol it was made from, and the
+/// icon scale that symbol is currently drawn at.
+#[derive(Debug)]
+struct ToolbarButtonRecord {
+    action: Action,
+    button: Retained<NSButton>,
+    /// The symbol at its unconfigured size, kept so a reloaded icon scale can
+    /// re-derive the drawn point size without recreating the button.
+    symbol: Retained<NSImage>,
+    scale: f64,
+}
+
+/// The point size one toolbar symbol is configured at: the button's own width
+/// times the configured scale, floored at a legible size and never drawn larger
+/// than the button it sits in.
+fn toolbar_point_size(button_width: f64, scale: f64) -> f64 {
+    let floor = super::preferences::MIN_TOOLBAR_SYMBOL_POINT_SIZE.min(button_width);
+    (button_width * scale).clamp(floor, button_width.max(floor))
+}
+
+/// Re-derives a system symbol at one point size. The symbol's own configuration
+/// is what gives the toolbar its menu-bar weight; stretching one image into the
+/// whole button is what made the old buttons look coarse.
+fn configured_symbol(
+    symbol: &Retained<NSImage>,
+    button_width: f64,
+    scale: f64,
+) -> Retained<NSImage> {
+    let configuration = NSImageSymbolConfiguration::configurationWithPointSize_weight(
+        toolbar_point_size(button_width, scale),
+        // NSFontWeightMedium; the constant needs a feature we do not enable.
+        0.23,
+    );
+    symbol
+        .imageWithSymbolConfiguration(&configuration)
+        .unwrap_or_else(|| symbol.clone())
 }
 
 define_class!(
@@ -164,7 +202,11 @@ define_class!(
 impl BarView {
     /// Creates the toolbar button for one control, or reports that `AppKit`
     /// could not resolve its symbol.
-    fn make_button(&self, control: &toolbar::ToolbarButton) -> Option<Retained<NSButton>> {
+    fn make_button(
+        &self,
+        control: &toolbar::ToolbarButton,
+        scale: f64,
+    ) -> Option<ToolbarButtonRecord> {
         let tooltip = NSString::from_str(control.tooltip);
         let Some(symbol) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
             &NSString::from_str(control.symbol),
@@ -176,15 +218,7 @@ impl BarView {
         // Menu-bar metrics: configure the symbol's own point size and
         // weight instead of stretching one image into the whole button,
         // which is what made the old buttons look coarse.
-        let point_size = (control.rect.width * 0.62).clamp(11.0, 16.0);
-        let configuration = NSImageSymbolConfiguration::configurationWithPointSize_weight(
-            point_size,
-            // NSFontWeightMedium; the constant needs a feature we do not enable.
-            0.23,
-        );
-        let image = symbol
-            .imageWithSymbolConfiguration(&configuration)
-            .unwrap_or(symbol);
+        let image = configured_symbol(&symbol, control.rect.width, scale);
         let action = match control.action {
             Action::MissionControl => sel!(openMissionControl:),
             Action::ShowDesktop => sel!(showDesktop:),
@@ -205,7 +239,12 @@ impl BarView {
         button.setRefusesFirstResponder(true);
         button.setToolTip(Some(&tooltip));
         button.setFrame(ns_rect(control.rect));
-        Some(button)
+        Some(ToolbarButtonRecord {
+            action: control.action.clone(),
+            button,
+            symbol,
+            scale,
+        })
     }
 
     fn sync_toolbar(
@@ -216,31 +255,50 @@ impl BarView {
         controls: &[toolbar::ToolbarButton],
         hidden: bool,
     ) {
+        let scale = preferences.toolbar_icon_scale.clamp(
+            super::preferences::MIN_TOOLBAR_ICON_SCALE,
+            super::preferences::MAX_TOOLBAR_ICON_SCALE,
+        );
         let mut buttons = self.ivars().toolbar_buttons.borrow_mut();
         for control in controls {
-            if buttons.iter().any(|(action, _)| *action == control.action) {
+            if buttons.iter().any(|record| record.action == control.action) {
                 continue;
             }
-            let Some(button) = self.make_button(control) else {
+            let Some(record) = self.make_button(control, scale) else {
                 continue;
             };
-            self.addSubview(&button);
-            buttons.push((control.action.clone(), button));
+            self.addSubview(&record.button);
+            buttons.push(record);
         }
         let tint = foreground_color(preferences, 1.0);
-        for (action, button) in buttons.iter() {
-            match controls.iter().find(|control| control.action == *action) {
+        for record in buttons.iter_mut() {
+            // A reloaded icon scale re-derives the drawn symbol in place: the
+            // button keeps its view, its frame and its position, so only the
+            // picture changes. The scale comes from a validated range, so an
+            // inexact comparison only ever costs one redundant re-derivation.
+            if (record.scale - scale).abs() > f64::EPSILON {
+                record.button.setImage(Some(&configured_symbol(
+                    &record.symbol,
+                    record.button.frame().size.width,
+                    scale,
+                )));
+                record.scale = scale;
+            }
+            match controls
+                .iter()
+                .find(|control| control.action == record.action)
+            {
                 // Buttons are subviews, so a Bar that has slid away would leave
                 // them floating over the desktop; a collapsed Bar has none.
-                None => button.setHidden(true),
+                None => record.button.setHidden(true),
                 Some(control) => {
-                    button.setHidden(hidden);
+                    record.button.setHidden(hidden);
                     // The buttons lead the Bar's group, so they ride out with it.
                     let mut rect = control.rect;
                     rect.x += origin;
                     rect.y += slide;
-                    button.setFrame(ns_rect(rect));
-                    button.setContentTintColor(Some(&tint));
+                    record.button.setFrame(ns_rect(rect));
+                    record.button.setContentTintColor(Some(&tint));
                 }
             }
         }
@@ -252,7 +310,7 @@ impl BarView {
     /// restart a running breath.
     fn sync_highlights(
         &self,
-        buttons: &[(Action, Retained<NSButton>)],
+        buttons: &[ToolbarButtonRecord],
         controls: &[toolbar::ToolbarButton],
         origin: f64,
         slide: f64,
@@ -271,11 +329,14 @@ impl BarView {
             highlights.push(layer);
         }
         for (index, layer) in highlights.iter().enumerate() {
-            let Some((action, _)) = buttons.get(index) else {
+            let Some(record) = buttons.get(index) else {
                 settle(layer);
                 continue;
             };
-            let Some(control) = controls.iter().find(|control| control.action == *action) else {
+            let Some(control) = controls
+                .iter()
+                .find(|control| control.action == record.action)
+            else {
                 // A disabled button keeps no highlight.
                 settle(layer);
                 continue;
@@ -296,8 +357,8 @@ impl BarView {
     fn set_button_highlight(&self, action: Option<Action>) {
         let buttons = self.ivars().toolbar_buttons.borrow();
         let highlights = self.ivars().highlights.borrow();
-        for ((button_action, _), layer) in buttons.iter().zip(highlights.iter()) {
-            if action.as_ref() == Some(button_action) {
+        for (record, layer) in buttons.iter().zip(highlights.iter()) {
+            if action.as_ref() == Some(&record.action) {
                 breathe(
                     layer,
                     PULSE_OPACITY,
@@ -437,11 +498,12 @@ impl BarView {
             Self::draw_space(frame, visual, presentation.viewport(visual.space_id()));
         }
         // The hover wash sits under the icons but above the lane backgrounds:
-        // the same translucent white the prototype picked, on the icon's own
-        // presented rect grown by a couple of points.
+        // the configured colour and radius, on the icon's own presented rect
+        // grown by a couple of points.
         if let Some(wash) = frame.hover_wash {
+            let (fill, radius) = hover_wash(&frame.preferences);
             NSGraphicsContext::saveGraphicsState_class();
-            rounded_fill(ns_rect(wash), 6.0, color(1.0, 1.0, 1.0, 0.14));
+            rounded_fill(ns_rect(wash), radius, rgba(fill));
             NSGraphicsContext::restoreGraphicsState_class();
         }
         // Keep the moving fill below icons and its indicator above opaque decks.
@@ -533,14 +595,14 @@ impl BarView {
         draw_window_visual(visual, self.icon(bundle_id).as_deref());
     }
 
-    /// A held press answers by shrinking the icon to 86% around its centre —
-    /// the prototype's pick — for exactly as long as the press is held.
+    /// A held press answers by shrinking the icon around its centre — the
+    /// prototype's 86% by default — for exactly as long as the press is held.
     fn draw_window_shrunk(&self, frame: &RenderFrame, visual: &VisualItem) {
-        const SHRINK: f64 = 0.86;
+        let shrink = press_shrink_scale(&frame.preferences);
         let rect = visual.item.rect;
         NSGraphicsContext::saveGraphicsState_class();
         translate(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
-        scale(SHRINK, SHRINK);
+        scale(shrink, shrink);
         translate(-(rect.x + rect.width / 2.0), -(rect.y + rect.height / 2.0));
         self.draw_window(frame, visual);
         NSGraphicsContext::restoreGraphicsState_class();
@@ -588,14 +650,12 @@ impl BarView {
     }
 
     fn draw_focus(frame: &RenderFrame, visual: &VisualItem) {
-        let preferences = &frame.preferences;
-        let mut selection =
-            BarPreferences::rgba(&preferences.selection_color, [0.04, 0.52, 1.0, 1.0]);
-        selection[3] *= visual.opacity;
-        let mut fill = selection;
-        fill[3] *= 0.35;
         let rect = ns_rect(visual.item.rect);
-        rounded_fill(rect, 5.0, rgba(fill));
+        rounded_fill(
+            rect,
+            5.0,
+            rgba(focus_fill(&frame.preferences, visual.opacity)),
+        );
     }
 
     fn draw_focus_indicator(frame: &RenderFrame, visual: &VisualItem) {
@@ -883,6 +943,9 @@ struct TooltipState {
     window: Retained<NSPanel>,
     label: Retained<NSTextField>,
     shown: Option<(String, Rect)>,
+    /// The look currently applied to the panel and its label, so a reloaded
+    /// colour or radius repaints once instead of on every frame.
+    appearance: Option<TooltipAppearance>,
 }
 
 impl TooltipState {
@@ -920,12 +983,35 @@ impl TooltipState {
             window,
             label,
             shown: None,
+            appearance: None,
+        }
+    }
+
+    /// Applies the configured fill, text colour and corner radius, if they are
+    /// not the ones already on screen. Called before the steady-hover check, so
+    /// a reloaded tooltip repaints while it stays where it is.
+    fn apply_appearance(&mut self, appearance: TooltipAppearance) {
+        if self.appearance == Some(appearance) {
+            return;
+        }
+        self.appearance = Some(appearance);
+        self.label.setTextColor(Some(&rgba(appearance.foreground)));
+        self.label
+            .setBackgroundColor(Some(&rgba(appearance.background)));
+        if let Some(layer) = self.label.layer() {
+            layer.setCornerRadius(appearance.corner_radius);
         }
     }
 
     /// Reconciles the panel to one frame: same text and anchor is a no-op, so
     /// a steady hover never re-fronts anything.
-    fn sync(&mut self, panel_frame: Rect, tooltip: Option<&TooltipPayload>) {
+    fn sync(
+        &mut self,
+        panel_frame: Rect,
+        tooltip: Option<&TooltipPayload>,
+        appearance: TooltipAppearance,
+    ) {
+        self.apply_appearance(appearance);
         let Some(payload) = tooltip else {
             self.hide();
             return;
@@ -937,7 +1023,7 @@ impl TooltipState {
         {
             return;
         }
-        let measured = attributed_text(&payload.text, 12.0, NSColor::whiteColor()).size();
+        let measured = attributed_text(&payload.text, 12.0, rgba(appearance.foreground)).size();
         let size = NSSize::new(measured.width + 16.0, measured.height + 10.0);
         // Viewport y grows down from the panel top; the window server's grows
         // up from the screen bottom. The tooltip hangs 6pt below the pill.
@@ -1076,7 +1162,11 @@ impl BarSurface for AppKitSurface {
             record.frame
         });
         if let Some(panel_frame) = panel_frame {
-            self.tooltip.sync(panel_frame, frame.tooltip.as_ref());
+            self.tooltip.sync(
+                panel_frame,
+                frame.tooltip.as_ref(),
+                tooltip_appearance(&frame.preferences),
+            );
         } else {
             self.tooltip.hide();
         }
@@ -1471,6 +1561,52 @@ fn rgba([red, green, blue, alpha]: [f64; 4]) -> Retained<NSColor> {
     color(red, green, blue, alpha)
 }
 
+/// The wash behind the hovered icon: the configured colour at the configured
+/// corner radius.
+fn hover_wash(preferences: &BarPreferences) -> ([f64; 4], f64) {
+    (
+        preferences.hover_color.rgba_array(),
+        preferences
+            .hover_corner_radius
+            .clamp(0.0, super::preferences::MAX_HOVER_CORNER_RADIUS),
+    )
+}
+
+/// The focus fill: `selection_color` with its alpha reduced to the configured
+/// fraction, then to the item's own opacity. The outline and the indicator keep
+/// the full colour.
+fn focus_fill(preferences: &BarPreferences, opacity: f64) -> [f64; 4] {
+    let mut fill = BarPreferences::rgba(&preferences.selection_color, [0.04, 0.52, 1.0, 1.0]);
+    fill[3] *= opacity * preferences.selection_fill_opacity.clamp(0.0, 1.0);
+    fill
+}
+
+/// The scale a held press shrinks an icon to around its centre.
+fn press_shrink_scale(preferences: &BarPreferences) -> f64 {
+    preferences.press_scale.clamp(
+        super::preferences::MIN_PRESS_SCALE,
+        super::preferences::MAX_PRESS_SCALE,
+    )
+}
+
+/// The tooltip panel's configured look: fill, text colour and corner radius.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TooltipAppearance {
+    background: [f64; 4],
+    foreground: [f64; 4],
+    corner_radius: f64,
+}
+
+fn tooltip_appearance(preferences: &BarPreferences) -> TooltipAppearance {
+    TooltipAppearance {
+        background: preferences.tooltip_background_color.rgba_array(),
+        foreground: preferences.tooltip_foreground_color.rgba_array(),
+        corner_radius: preferences
+            .tooltip_corner_radius
+            .clamp(0.0, super::preferences::MAX_TOOLTIP_CORNER_RADIUS),
+    }
+}
+
 fn foreground_color(preferences: &BarPreferences, opacity: f64) -> Retained<NSColor> {
     if preferences.foreground_color == "auto" {
         NSColor::labelColor().colorWithAlphaComponent(0.85 * opacity)
@@ -1571,7 +1707,10 @@ fn measured_label_width(display: &BarDisplay, preferences: &BarPreferences) -> f
                 preferences.label_font_size.clamp(8.0, 20.0),
                 NSColor::whiteColor(),
             );
-            (text.size().width + 12.0).clamp(24.0, 120.0)
+            // The same floor and ceiling the layout reserves, so a measured
+            // label never disagrees with the width its Space allocated.
+            (text.size().width + 12.0)
+                .clamp(preferences.label_min_width(), preferences.label_max_width())
         })
         .fold(0.0, f64::max)
 }
@@ -1728,6 +1867,86 @@ mod tests {
             behavior.contains(NSWindowCollectionBehavior::CanJoinAllSpaces),
             "the Bar belongs to every Space, which Transient used to provide"
         );
+    }
+
+    /// Two RGBA arrays are the same colour, channel for channel.
+    fn same_color(actual: [f64; 4], expected: crate::util::Color) -> bool {
+        actual
+            .into_iter()
+            .zip(expected.rgba_array())
+            .all(|(a, b)| (a - b).abs() < f64::EPSILON)
+    }
+
+    #[test]
+    fn every_configured_appearance_value_reaches_the_drawing_plan() {
+        let prefs = BarPreferences {
+            hover_color: crate::util::Color::from_u8(0x12, 0x34, 0x56, 0x78),
+            hover_corner_radius: 11.0,
+            press_scale: 0.6,
+            selection_fill_opacity: 0.5,
+            tooltip_background_color: crate::util::Color::from_u8(0x01, 0x02, 0x03, 0xC8),
+            tooltip_foreground_color: crate::util::Color::from_u8(0xFE, 0xDC, 0xBA, 0xFF),
+            tooltip_corner_radius: 13.0,
+            ..BarPreferences::default()
+        };
+        let (fill, radius) = hover_wash(&prefs);
+        assert!(same_color(
+            fill,
+            crate::util::Color::from_u8(0x12, 0x34, 0x56, 0x78)
+        ));
+        assert!((radius - 11.0).abs() < f64::EPSILON);
+        assert!((press_shrink_scale(&prefs) - 0.6).abs() < f64::EPSILON);
+        let focus = focus_fill(&prefs, 2.0);
+        let selection = BarPreferences::rgba(&prefs.selection_color, [0.0; 4]);
+        assert!((focus[3] - selection[3] * 0.5 * 2.0).abs() < 1e-9);
+        let style = tooltip_appearance(&prefs);
+        assert!(same_color(
+            style.background,
+            crate::util::Color::from_u8(0x01, 0x02, 0x03, 0xC8)
+        ));
+        assert!(same_color(
+            style.foreground,
+            crate::util::Color::from_u8(0xFE, 0xDC, 0xBA, 0xFF)
+        ));
+        assert!((style.corner_radius - 13.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn default_appearance_is_the_shipped_wash_fill_shrink_and_tooltip() {
+        let prefs = BarPreferences::default();
+        // The wash: 14% white, 6pt corners.
+        let (fill, radius) = hover_wash(&prefs);
+        assert!((fill[0] - 1.0).abs() < f64::EPSILON);
+        assert!((fill[3] - 36.0 / 255.0).abs() < 1e-9, "{}", fill[3]);
+        assert!((radius - 6.0).abs() < f64::EPSILON);
+        // The focus fill keeps 35% of the selection alpha.
+        let focus = focus_fill(&prefs, 1.0);
+        let selection = BarPreferences::rgba(&prefs.selection_color, [0.0; 4]);
+        assert!((focus[3] - selection[3] * 0.35).abs() < 1e-9);
+        // The held press shrinks to 86%.
+        assert!((press_shrink_scale(&prefs) - 0.86).abs() < f64::EPSILON);
+        // The tooltip: 78% black behind white text, 6pt corners.
+        let style = tooltip_appearance(&prefs);
+        assert!((style.background[3] - 199.0 / 255.0).abs() < 1e-9);
+        assert!((style.background[0]).abs() < f64::EPSILON);
+        assert!((style.foreground[3] - 1.0).abs() < f64::EPSILON);
+        assert!((style.corner_radius - 6.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn the_toolbar_symbol_follows_the_configured_scale() {
+        // The shipped scale on a 24pt button is the point size the Bar has
+        // always used.
+        assert!((toolbar_point_size(24.0, 0.62) - 14.88).abs() < 1e-9);
+        // Larger scales grow the symbol until it fills the button.
+        assert!((toolbar_point_size(24.0, 1.0) - 24.0).abs() < 1e-9);
+        assert!((toolbar_point_size(24.0, 0.8) - 19.2).abs() < 1e-9);
+        // Short menu bars keep the old floor: the symbol never gets smaller
+        // than 11pt, so the shipped look on an 18-21pt band is unchanged.
+        assert!((toolbar_point_size(14.0, 0.62) - 11.0).abs() < 1e-9);
+        assert!((toolbar_point_size(18.0, 0.3) - 11.0).abs() < 1e-9);
+        // A button narrower than the floor cannot clamp inward.
+        assert!((toolbar_point_size(8.0, 0.62) - 8.0).abs() < 1e-9);
     }
 
     #[test]

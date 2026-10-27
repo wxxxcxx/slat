@@ -85,7 +85,27 @@ spool.setup {
     collapse_inactive_spaces = false, -- false keeps Spaces you are not on at the
                                       -- width their columns need (one icon per
                                       -- window); true shrinks them into a compact
-                                      -- compact lane of up to four icons.
+                                      -- deck of up to four icons.
+    -- Appearance tuning. Every default below is the value the Bar drew with
+    -- before these keys existed, so leaving them alone changes nothing.
+    collapsed_icon_step = 5, -- points between two deck layers; 1-24.
+    toolbar_icon_scale = 0.62, -- toolbar symbol size / button width; 0.3-1.0.
+                              -- Never drawn below 11pt or above the button.
+    hover_color = "#FFFFFF24", -- wash behind the icon under the pointer.
+    hover_corner_radius = 6, -- points; 0-20.
+    press_scale = 0.86, -- a held press shrinks the icon to this scale; 0.5-1.0.
+    selection_fill_opacity = 0.35, -- focus fill keeps this much of
+                                   -- selection_color's alpha; 0-1. The outline
+                                   -- and the indicator keep all of it.
+    tooltip_delay_ms = 300, -- hover hold before the title tooltip; 0-5000.
+                            -- 0 shows it on the first frame.
+    tooltip_background_color = "#000000C7",
+    tooltip_foreground_color = "#FFFFFF",
+    tooltip_corner_radius = 6, -- points; 0-20.
+    workspace_label_min_width = 24, -- points a label reserves and never goes
+                                    -- below; 0-200.
+    workspace_label_max_width = 120, -- points a label never exceeds; 0-400, and
+                                     -- never below workspace_label_min_width.
   },
 }
 
