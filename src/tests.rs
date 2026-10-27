@@ -14,6 +14,7 @@ mod focus_read_path;
 mod focus_source;
 mod harness;
 mod height_intent;
+mod height_membership;
 mod hidden_space_layout;
 mod independent_windows;
 mod interaction;

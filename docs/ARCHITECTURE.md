@@ -1148,3 +1148,43 @@ initialization) belongs to the Tabs command context (ADR 0029), and
 otherwise current. Do not add a third level of evidence or a second field
 comparison: a new dimension is one `TabsStale` variant and one check inside
 `is_current`, and `focus.rs` cannot read a grant's fields at all.
+
+### One entry for height projection membership
+
+Which members of a column reserve projected height decides `content_height`,
+which decides `max_scroll`, which decides every vertical reveal target. One
+entry answers it — `LayoutPlacement::height_eligible(entity)` in
+`src/ecs/params.rs` — and one implementation stands behind it,
+`LayoutPlacement::height_member(entity, HeightMembership)` (ADR 0040). The
+`SystemParam` already pairs the two reads the answer needs (`Windows`, whose
+`target_frame` is the geometry, with `LayoutParticipants`), so no marker,
+resource, or extra parameter was added.
+
+| Membership | Membership rule | Who asks |
+| --- | --- | --- |
+| `Published` (= `height_eligible`) | layout participant **and** a locatable target frame | every path that derives a vertical *target*: `reveal_focused_window`, `ensure_focused_column_visible`, `scroll_strip_after_layout_change`, `reshuffle_layout_strip`, `column_scrolling_timeout`, `scroll_column_under_cursor`, `focus_after_column_scroll` |
+| `Retained` (= `height_member(.., Retained)`) | participant **or** a live window row, so only a confirmed ordered-out member is excluded | `clamp_column_scroll_offsets` only |
+
+The two memberships encode opposite jobs: **a target may only be aimed at what
+is projected now; a bound must not shrink because evidence is missing.**
+`Published ⊆ Retained` always, so with every fact present the two are the same
+set and all four paths agree exactly on `content_height` and `max_scroll`. With
+a fact missing — a member pending native Space reassignment, or a participant
+with no locatable frame — a reveal aims at the narrower set while the clamp is
+allowed to keep an offset the published set would zero. That zero is not
+recoverable: nothing re-derives a stored per-column offset, which is why the
+clamp reads the wider membership and why the detach/reattach tests require it.
+
+Availability alone (`Windows::get(entity).is_some()`) is not membership. It
+answers "does Spool track a live window here", stays true for a frozen member,
+and was the wider reading that made one column report two content heights. The
+presence gate at the top of `ensure_focused_column_visible` keeps using it for
+exactly that meaning.
+
+Eligibility that answers a different question stays where it is and must not be
+merged into this entry: gesture height adoption
+(`window_geometry::height_adoption_blocked`, `adopt_external_height`, which ask
+who may donate height), readback alignment (`reconcile.rs`), Column Tabs
+selection (`tabs_runtime::item_is_tabs_participant`), and the inspection surface
+(`inspection/spool.rs`). `src/tests/height_membership.rs` pins the rule, and its
+source assertion fails if any file reintroduces the old expressions.
