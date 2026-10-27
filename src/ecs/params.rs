@@ -15,8 +15,11 @@ use crate::{
     ecs::{
         ActiveWorkspaceMarker, Bounds, ColumnScrolling, DesiredWindowFrame, DockPosition,
         FlashMessage, Floating, FocusedMarker, FullWidthMarker, Initializing, LayoutPosition,
-        NativeFullscreen, ObservedWindowFrame, Position, PresentedWindowFrame, RepositionMarker,
-        ResizeMarker, Scrolling, WindowFrameMotion, WindowVisibility, layout::LayoutStrip,
+        NativeFullscreen, NativeWindowSizeRange, ObservedWindowFrame, Position,
+        PresentedWindowFrame, RepositionMarker, ResizeMarker, RetilePending, Scrolling,
+        TilingIneligibleFloat, WindowFrameMotion, WindowVisibility,
+        layout::LayoutStrip,
+        participation::{Participation, ParticipationFacts, SizeEvidence},
         reconcile::WindowUnavailable,
     },
     manager::{Display, Origin, Size, Window},
@@ -284,30 +287,36 @@ pub struct Windows<'w, 's> {
     reassigned: ReassignedWindows<'w, 's>,
     parked: Query<'w, 's, (), With<super::tiled_visibility::ParkedTile>>,
     native_fullscreen: Query<'w, 's, (), With<NativeFullscreen>>,
+    ineligible: Query<'w, 's, &'static TilingIneligibleFloat>,
+    size_range: Query<'w, 's, &'static NativeWindowSizeRange>,
+    retile_pending: Query<'w, 's, (), With<RetilePending>>,
 }
 
+/// One tracked window's participation, as [`Windows::participation`] reads it.
+///
+/// Every accessor is a definition over [`Participation`]: this type never
+/// combines facts itself, so the retired `!floating` / `visibility.is_none() &&
+/// !parked` answers live in exactly one place.
 #[derive(Clone, Copy, Debug)]
 pub struct TrackedWindowState<'a> {
-    floating: bool,
-    parked: bool,
-    visibility: Option<&'a WindowVisibility>,
+    participation: Participation<'a>,
 }
 
 impl<'a> TrackedWindowState<'a> {
     pub fn is_floating(self) -> bool {
-        self.floating
+        self.participation.is_floating()
     }
 
     pub fn is_tiled(self) -> bool {
-        !self.floating
+        self.participation.is_tiled()
     }
 
     pub fn is_visible(self) -> bool {
-        self.visibility.is_none() && !self.parked
+        self.participation.is_visible()
     }
 
     pub fn visibility(self) -> Option<&'a WindowVisibility> {
-        self.visibility
+        self.participation.visibility()
     }
 }
 
@@ -349,8 +358,29 @@ impl Windows<'_, '_> {
             })
     }
 
+    /// What this tracked window is participating in right now — the one read.
+    ///
+    /// Answers for every window Spool tracks, available or not: availability is
+    /// one of the facts ([`Participation::is_tabs_participant`] and
+    /// [`Participation::class`] report it), not a precondition. Callers that must
+    /// not see an unavailable window — every current caller — read
+    /// [`Self::get_tracked`], which keeps that filter.
+    pub(crate) fn participation(&self, entity: Entity) -> Option<Participation<'_>> {
+        let (_, _, _, floating, visibility) = self.all.get(entity).ok()?;
+        Some(Participation::from_facts(ParticipationFacts {
+            floating,
+            ineligible: self.ineligible.get(entity).ok(),
+            visibility,
+            parked: self.parked.contains(entity),
+            native_fullscreen: self.native_fullscreen.contains(entity),
+            unavailable: !self.available.contains(entity),
+            size_evidence: SizeEvidence::read(self.size_range.get(entity).ok()),
+            retile_pending: self.retile_pending.contains(entity),
+        }))
+    }
+
     pub fn get_tracked(&self, entity: Entity) -> Option<(&Window, Entity, TrackedWindowState<'_>)> {
-        let (window, entity, _, floating, visibility) = self
+        let (window, entity, _, _, _) = self
             .available
             .get(entity)
             .inspect_err(|error| {
@@ -363,9 +393,7 @@ impl Windows<'_, '_> {
             window,
             entity,
             TrackedWindowState {
-                floating,
-                parked: self.parked.contains(entity),
-                visibility,
+                participation: self.participation(entity)?,
             },
         ))
     }

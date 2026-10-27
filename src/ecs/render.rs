@@ -370,6 +370,12 @@ struct PlannedTabsColumn {
     items: Vec<PlannedTabsItem>,
 }
 
+/// Whether one item representative may be projected.
+///
+/// The flag is the layout stage's copy of
+/// [`super::participation::Participation::tiling_eligible`]; render never
+/// re-derives it from other components. Every eligible-set question in this
+/// stage goes through this function or the flag it reads.
 fn item_is_eligible(representative: Entity, windows: &EntityHashMap<RenderWindow>) -> bool {
     windows
         .get(&representative)
@@ -393,11 +399,7 @@ fn planned_tabs_columns(
     if viewport_height <= 0 {
         return Vec::new();
     }
-    let eligible = |entity: Entity| {
-        windows
-            .get(&entity)
-            .is_some_and(|window| window.tiling_eligible)
-    };
+    let eligible = |entity: Entity| item_is_eligible(entity, windows);
     let mut plans = Vec::new();
     for (index, column) in strip.columns().enumerate() {
         let items = column.items();

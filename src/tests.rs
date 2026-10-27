@@ -26,6 +26,7 @@ mod native_range_bootstrap;
 mod native_space_projection;
 mod native_tabs;
 mod navigation;
+mod participation;
 mod presentation_hold;
 mod screen_id_mapping;
 mod selected_tab;

@@ -291,6 +291,7 @@ objects stay on their owning threads.
 | `src/ecs/exit_restore.rs` | Session-local launch-frame restoration and on-screen placement of live tracked windows at exit. |
 | `src/ecs/systems.rs` | Bevy systems for lifecycle management, event pumping, and state syncing. |
 | `src/ecs/params.rs` | High-level Bevy `SystemParam` abstractions for querying the World. |
+| `src/ecs/participation.rs` | The one read of what a tracked window is participating in: tiled, floating with its sticky reason, pending on native size evidence, or excluded (parked, not visible, native fullscreen, unavailable). A read-only projection: it neither decides nor writes. |
 | `src/ecs/triggers.rs` | Reactive event handlers (Observers) for OS and internal events. |
 | `src/ecs/native_space.rs` | Native Space topology, visibility, capability-gated commands, and post-operation reconciliation. |
 | `src/ecs/workspace.rs` | Native Space/display lifecycle event handling. |
@@ -725,6 +726,7 @@ the shared visible-Space predicate also gates follow completion.
 - **`FullscreenReturn`:** Marks the one admission that is a native-fullscreen exit, whose column width comes from the frame macOS restored.
 - **`Floating`:** Marks a tracked window that is outside the tiling layout but remains focusable and operable.
 - **`WindowVisibility`:** Records why a tracked window is temporarily unavailable (`Minimized` or `Hidden`) without changing whether it is tiled or floating.
+- **`Participation`:** Not a component: the read-only projection `Windows::participation(entity)` builds from the components above plus `ParkedTile`, `WindowUnavailable`, `RetilePending`, and `NativeWindowSizeRange`. It is the one answer to "what is this window participating in" — tiled, floating with its sticky reason and diagnostic phase, pending on unusable native size evidence, or excluded by parking/visibility/native fullscreen/unavailability. The components stay orthogonal and remain the state; C3's `Tiling` component and its single membership writer are still future work (see [One read path for window participation](#one-read-path-for-window-participation)).
 - **`RepositionMarker` / `ResizeMarker`**: Command requests. For windows they are consumed into layout state; for layout strips they continue to drive strip animation.
 - **`WindowFrameMotion`**: Marks a presented frame that has not converged to its desired frame.
 
@@ -889,3 +891,53 @@ question is what macOS has confirmed, not what the user asked for:
 `reconcile.rs`'s frontmost-focus audit also reads requested-first
 (`requested_entity().or_else(confirmed_entity())`), but it is a reconciliation
 heuristic over native state, not a command target, and it is unchanged.
+
+### One read path for window participation
+
+Every gate that asks "does this window currently participate in the tiling view?"
+reads `Windows::participation(entity)`. The projection lives in
+`src/ecs/participation.rs`; it classifies one fact set once and derives each
+answer by name, so adding a dimension to the question is one edit, not three.
+`Windows::get_tracked` and its `TrackedWindowState` accessors are definitions
+over the same value, so no caller changes.
+
+| Retired reader | Read it replaced | Now |
+| --- | --- | --- |
+| `layout.rs::render_snapshot` → `render.rs::item_is_eligible` | `!Has<TilingIneligibleFloat>` per member | `Participation::tiling_eligible()`, or the shared `participation::tiling_eligible_of` when only the sticky marker is observable |
+| `tabs_runtime.rs::item_is_tabs_participant` | `visibility.is_some() \|\| floating \|\| fullscreen \|\| parked \|\| ineligible` per member | `Participation::is_tabs_participant()`; the axis-fit half stays in the Tabs runtime |
+| `tabs_runtime.rs::command_window_is_switchable` | the same five booleans | `Participation::is_tabs_participant()` |
+| `params.rs::TrackedWindowState::is_tiled` | `!Floating` | `Participation::is_tiled()` |
+| `params.rs::TrackedWindowState::is_visible` | `visibility.is_none() && !parked` | `Participation::is_visible()` |
+
+`Participation::class()` reports the coarse answer for diagnostics: `Tiled`,
+`Floating { reason, diagnostic }`, `Pending { retile }`, or `Excluded(..)`. It is
+reported classification, not a gate — a minimized floating window is `Excluded`
+while `is_floating()` stays true, because the dimensions are orthogonal and both
+answers are needed.
+
+The semantics this read must keep:
+
+- `Floating` is the placement fact and still the only place a demotion writes
+  membership intent. A sticky `TilingIneligibleFloat` carries the reason
+  (`TooLarge(axes)` or `ConstraintConflict`) and its phase; `FitRecovered` keeps
+  the window floating until an explicit retile (ADR 0024), so recovery alone never
+  makes an item a participant again.
+- `NativeWindowSizeRange::Unknown` — and a missing record — stay `Unknown` and
+  `Unrecorded` evidence from the read; neither is ever read as unbounded
+  (`KnownUnbounded` is `Unbounded`, ADR 0023). An unusable answer reports
+  `Pending` and changes no gate.
+- Parked, minimized/hidden, native-fullscreen, and unavailable windows remain
+  outside Tabs participation and outside the current tiling view, while a parked
+  or minimized tiled window keeps its `LayoutStrip` membership.
+- Ordinary stacks, one-window columns, and Column Tabs answer exactly as before:
+  `src/tests/participation.rs` pins every retired expression against the
+  projection on the tiled, floating, TooLarge, ConstraintConflict, FitRecovered,
+  pending-unknown, parked, minimized, hidden, native-fullscreen, and native-tab
+  group fixtures.
+
+This is the read-only first slice of the C3 refactor (`docs/reviews/
+architecture-refactor-review-2026-10-26.md`). `Floating` is not yet a derived
+query surface, there is no `Tiling` component holding one `TilingState`, and
+structural membership still has two writers (`triggers.rs`'s retile path and
+`tabs_runtime::demote_ineligible_items`). Those are the second slice; do not
+"finish" C3 by deleting the compatibility marker before that writer exists.
