@@ -158,6 +158,51 @@ unsafe impl Encode for AutoreleasedString {
     const ENCODING: Encoding = Encoding::Object;
 }
 
+/// One tick's expected tooltip registration for a bar.
+///
+/// The pure snapshot is part of the production path: `publish` renders exactly
+/// these entries into `addToolTipRect:owner:userData:`. A test can therefore
+/// assert enable/disable, geometry, and title replacement without pretending to
+/// open an `AppKit` tooltip window on a worker thread.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct TooltipRegistration {
+    /// Visible rectangles in drawing order. Each entry carries the global icon
+    /// index `BarStack::slot_at` returns, never a compact visible-cell ordinal.
+    entries: Vec<(usize, BarRect)>,
+    /// Titles aligned to the plan's full icon list. Hidden cells keep `None`, so
+    /// a scrolled band can never shift title 7 onto title 14.
+    titles: Vec<Option<String>>,
+    enabled: bool,
+}
+
+impl TooltipRegistration {
+    fn from_plan(plan: &TabsBarPlan) -> Self {
+        if !plan.tooltip {
+            return Self::default();
+        }
+        let entries = plan.stack().visible_slots();
+        let mut titles = vec![None; plan.icons.len()];
+        for (index, _) in &entries {
+            if let Some(icon) = plan.icons.get(*index) {
+                titles[*index] = Some(icon.title.trim().to_owned());
+            }
+        }
+        Self {
+            entries,
+            titles,
+            enabled: true,
+        }
+    }
+
+    fn title_at(&self, plan: &TabsBarPlan, point: NSPoint) -> Option<&str> {
+        if !self.enabled {
+            return None;
+        }
+        let index = hit_slot(plan, flow_coordinate(plan, point))?;
+        self.titles.get(index)?.as_deref()
+    }
+}
+
 define_class!(
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
@@ -313,16 +358,17 @@ define_class!(
             _user_data: *mut std::ffi::c_void,
         ) -> AutoreleasedString {
             let plan = self.ivars().plan.borrow();
-            let title = plan
-                .as_ref()
-                .filter(|plan| plan.tooltip)
-                .and_then(|plan| hit_slot(plan, flow_coordinate(plan, point)).map(|i| (plan, i)))
-                .and_then(|(plan, index)| plan.icons.get(index))
-                .map(|icon| icon.title.trim().to_owned());
-            let Some(title) = title.filter(|title| !title.is_empty()) else {
+            let Some(plan) = plan.as_ref() else {
                 return AutoreleasedString(std::ptr::null_mut());
             };
-            AutoreleasedString(Retained::autorelease_return(NSString::from_str(&title)))
+            let registration = TooltipRegistration::from_plan(plan);
+            let Some(title) = registration
+                .title_at(plan, point)
+                .filter(|title| !title.is_empty())
+            else {
+                return AutoreleasedString(std::ptr::null_mut());
+            };
+            AutoreleasedString(Retained::autorelease_return(NSString::from_str(title)))
         }
     }
 );
@@ -365,15 +411,14 @@ impl TabsBarView {
         // does not draw. With `tooltip = false` no rectangle is registered and
         // the owner answers nothing either, so hovering shows no title.
         let stack = plan.stack();
-        if plan.tooltip {
-            for (_, slot) in stack.visible_slots() {
-                let rect = NSRect::new(
-                    NSPoint::new(slot.x, slot.y),
-                    NSSize::new(slot.width, slot.height),
-                );
-                unsafe {
-                    self.addToolTipRect_owner_userData(rect, self, std::ptr::null_mut());
-                }
+        let registration = TooltipRegistration::from_plan(plan);
+        for (_, slot) in &registration.entries {
+            let rect = NSRect::new(
+                NSPoint::new(slot.x, slot.y),
+                NSSize::new(slot.width, slot.height),
+            );
+            unsafe {
+                self.addToolTipRect_owner_userData(rect, self, std::ptr::null_mut());
             }
         }
         // A republished plan can remove items or scroll cells out of the band.
@@ -553,6 +598,12 @@ fn make_panel(mtm: MainThreadMarker, view: &TabsBarView, rect: BarRect) -> Retai
     window.setHidesOnDeactivate(false);
     window.setMovableByWindowBackground(false);
     window.setAcceptsMouseMovedEvents(true);
+    // The bar panel is non-activating and Spool is an accessory application, so
+    // hovering it normally leaves the application inactive. AppKit suppresses
+    // window tooltips in that state by default; without this opt-in the tooltip
+    // rectangles can be registered and still never show a bubble. Pointer
+    // tracking already opts into ActiveAlways for the same reason.
+    window.setAllowsToolTipsWhenApplicationIsInactive(true);
     window.setFloatingPanel(true);
     window.setBecomesKeyOnlyIfNeeded(true);
     window.setIgnoresMouseEvents(false);
@@ -684,8 +735,8 @@ mod tests {
     use objc2_foundation::NSPoint;
 
     use super::{
-        BarRect, TabsBarPlan, TabsBarView, appkit_y, flow_coordinate, hit_slot,
-        tracking_area_options,
+        BarRect, TabsBarPlan, TabsBarView, TooltipRegistration, appkit_y, flow_coordinate,
+        hit_slot, tracking_area_options,
     };
 
     /// Compares one bar coordinate with its exact expected value without a raw
@@ -729,6 +780,150 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    /// Registration is disabled cleanly and otherwise follows the visible cells.
+    #[test]
+    fn tooltip_registration_covers_switch_visibility_and_geometry() {
+        let plan = centered_plan();
+        let enabled = TooltipRegistration::from_plan(&plan);
+        assert!(enabled.enabled);
+        assert_eq!(
+            enabled.entries,
+            plan.stack().visible_slots(),
+            "one registered rectangle per visible icon, carrying its global index"
+        );
+        assert_eq!(
+            enabled.titles,
+            vec![Some("Window 0".to_owned()), Some("Window 1".to_owned())]
+        );
+        let first = plan.stack().visible_slots()[0].1;
+        let second = plan.stack().visible_slots()[1].1;
+        assert_eq!(
+            enabled.title_at(
+                &plan,
+                NSPoint::new(first.x + first.width / 2.0, first.y + first.height / 2.0)
+            ),
+            Some("Window 0")
+        );
+        assert_eq!(
+            enabled.title_at(
+                &plan,
+                NSPoint::new(
+                    second.x + second.width / 2.0,
+                    second.y + second.height / 2.0
+                )
+            ),
+            Some("Window 1")
+        );
+
+        let disabled = TabsBarPlan {
+            tooltip: false,
+            ..plan
+        };
+        assert_eq!(
+            TooltipRegistration::from_plan(&disabled),
+            TooltipRegistration::default(),
+            "tooltip = false must register no rectangle and answer no title"
+        );
+    }
+
+    /// A scrolled plan keeps tooltip titles matched to the stack's global icon
+    /// indexes, not to a compact list of only the visible cells.
+    #[test]
+    fn tooltip_registration_keeps_global_indices_for_a_scrolled_band() {
+        let plan = centered_plan();
+        let overflowing = TabsBarPlan {
+            icons: (0..30)
+                .map(|index| TabsBarIcon {
+                    title: format!("Window {index}"),
+                    ..plan.icons[0].clone()
+                })
+                .collect(),
+            ..plan
+        };
+        let scrolled = TabsBarPlan {
+            // Thirty 20pt cells overflow the 400pt band; the maximum scroll
+            // hides the leading cells and moves the visible tooltip window.
+            scroll: 200.0,
+            ..overflowing
+        };
+        let registration = TooltipRegistration::from_plan(&scrolled);
+        assert_eq!(
+            registration.entries,
+            scrolled.stack().visible_slots(),
+            "only visible cells keep tooltip rectangles"
+        );
+        let slot = registration.entries[0];
+        assert_eq!(slot.0, 7);
+        assert_eq!(
+            registration.title_at(
+                &scrolled,
+                NSPoint::new(
+                    slot.1.x + slot.1.width / 2.0,
+                    slot.1.y + slot.1.height / 2.0,
+                )
+            ),
+            Some("Window 7"),
+            "the global index must not select a later icon's title"
+        );
+        assert_eq!(registration.titles[6], None);
+        assert_eq!(registration.titles[7].as_deref(), Some("Window 7"));
+    }
+
+    /// Republishing replaces both title text and an empty title at the same slot.
+    #[test]
+    fn tooltip_registration_replaces_titles_on_plan_rebuild() {
+        let plan = centered_plan();
+        let second = plan.stack().visible_slots()[1].1;
+        let retitled = TabsBarPlan {
+            icons: vec![
+                TabsBarIcon {
+                    title: "  Orca  ".into(),
+                    window: 30,
+                    ..plan.icons[0].clone()
+                },
+                TabsBarIcon {
+                    title: "Telegram".into(),
+                    window: 40,
+                    ..plan.icons[1].clone()
+                },
+            ],
+            ..plan
+        };
+        let rebuild = TooltipRegistration::from_plan(&retitled);
+        assert_eq!(
+            rebuild.titles,
+            vec![Some("Orca".to_owned()), Some("Telegram".to_owned())]
+        );
+        let second_center = NSPoint::new(
+            second.x + second.width / 2.0,
+            second.y + second.height / 2.0,
+        );
+        assert_eq!(
+            rebuild.title_at(&retitled, second_center),
+            Some("Telegram"),
+            "the rebuilt plan replaces the old second title"
+        );
+
+        let untitled = TabsBarPlan {
+            icons: retitled
+                .icons
+                .iter()
+                .cloned()
+                .map(|mut icon| {
+                    icon.title.clear();
+                    icon
+                })
+                .collect(),
+            ..retitled
+        };
+        let empty = TooltipRegistration::from_plan(&untitled);
+        assert_eq!(
+            empty.title_at(&untitled, second_center),
+            Some(""),
+            "an empty rebuilt title cannot fall through to a stale one"
+        );
     }
 
     #[test]

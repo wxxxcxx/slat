@@ -108,6 +108,14 @@ crosses into the ECS, and a click still arrives as the same
 owner answer nothing; the click path and the icons are unaffected. The plate and
 the three fills use the configured RGBA values with the existing corner geometry.
 
+An enabled tooltip also opts its non-activating `NSPanel` into
+`allowsToolTipsWhenApplicationIsInactive`. Spool runs as an accessory
+application, and hovering a bar does not activate it; AppKit otherwise suppresses
+window tooltips in the background even though the rectangles are registered.
+The panel and view are still never brought forward or made key. Every plan
+publication removes and re-registers the visible cells' rectangles from the same
+`BarStack`, so a title follows its icon and cannot survive a removal or scroll.
+
 ## Consequences
 
 - The bar can be made readable against any wallpaper without changing its
@@ -121,5 +129,7 @@ the three fills use the configured RGBA values with the existing corner geometry
 - Nothing in the floating contract moves: a reload of any appearance value
   changes no window frame, column position, scroll range, or reveal target.
 - Hover state is presentation only. It cannot select an item, focus a window, or
-  survive a plan that no longer draws its cell. Real-machine feel (tracking-area
-  timing, tooltip delay) remains an unverified manual check.
+  survive a plan that no longer draws its cell. Registration, title replacement,
+  inactive-application policy, and rect lifetime are covered by unit tests;
+  the actual tooltip bubble's appearance and AppKit delay still require a manual
+  real-machine check.

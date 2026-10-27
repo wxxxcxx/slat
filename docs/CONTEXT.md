@@ -195,9 +195,14 @@ does not create an oversized Column Tabs mode.
 
 **Column Selection**:
 A column-local remembered stack item chosen by confirmed focus, Column Tabs
-input, a Column Tabs bar click, or a first-eligible fallback. It can be updated and settled while the column has no
-global focus; it does not claim keyboard focus and does not make another column
-wait.
+input, a Column Tabs bar click, or a first-eligible fallback. When a column first
+presents as Tabs and has no valid remembered entry, the ownership reconciliation
+commits the current confirmed focused item as the first authoritative selection
+before publishing that frame's ownership and bar plan; an existing valid selection
+is never overwritten by that initialization. A `TabsStep` that clamps at an edge
+moves nothing and keeps the existing selection. It can be updated and settled
+while the column has no global focus; it does not claim keyboard focus and does not
+make another column wait.
 
 **Active Presentation**:
 The selected Column Tabs item for one column and whether that item's own

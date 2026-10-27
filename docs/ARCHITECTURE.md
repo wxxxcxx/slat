@@ -478,7 +478,10 @@ lands on the pressed cell. A plan replacement or a scroll checks both indexes
 against `BarStack`'s visible cells and drops any index whose cell is no longer
 drawn. The `NSPanel` stays non-activating and accepts the first mouse; one
 `NSTrackingArea` with `MouseMoved`, `MouseEnteredAndExited`, and `ActiveAlways`
-delivers movement, entry, and exit without Spool being the active application
+delivers movement, entry, and exit without Spool being the active application.
+Its panel also enables AppKit tooltips while the application is inactive, because
+the bar deliberately never activates Spool; tooltip rectangles are rebuilt from
+the visible `BarStack` cells on every plan publication
 ([ADR 0050](adr/0050-column-tabs-bar-appearance-and-interaction.md)).
 
 ### Bar presentation
