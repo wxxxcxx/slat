@@ -85,10 +85,9 @@ pub(super) enum ColumnProjection {
 /// so a placement measures a column exactly as the render lays it out: the
 /// projection's eligibility (a member of an in-flight Space reassignment or a
 /// retained window whose absence is confirmed holds no slot) and the column's
-/// slot width, padding included. Measuring the width from the window's own
-/// frame instead reports it a few points per side narrower than its slot, which
-/// understates [`scroll_range`] and can leave the focused window that far off
-/// screen.
+/// complete slot, padding and Column Tabs bar included. Measuring the width from
+/// the window's own frame instead reports it a few points per side narrower than
+/// its slot and would understate [`scroll_range`].
 pub(super) fn column_slots(
     strip: &LayoutStrip,
     windows: &Windows,
@@ -96,38 +95,15 @@ pub(super) fn column_slots(
     participants: &LayoutParticipants,
     viewport_height: i32,
 ) -> (Vec<ColumnSlot>, Option<usize>) {
-    column_slots_from(
+    let (slots, focused_index, _) = column_slots_from(
         ColumnProjection::Anchored,
         strip,
         windows,
         focused,
         participants,
         viewport_height,
-    )
-}
-
-/// The same slots read from only the columns the render has published, so every
-/// position in it is one the next ready width cannot move.
-///
-/// A reveal takes its target from this projection: past the first column the
-/// render withholds, an x coordinate is only anchored by an observed width, and
-/// aiming the strip there animates to a provisional place and again to the real
-/// one once the width lands.
-pub(super) fn published_column_slots(
-    strip: &LayoutStrip,
-    windows: &Windows,
-    focused: Option<Entity>,
-    participants: &LayoutParticipants,
-    viewport_height: i32,
-) -> (Vec<ColumnSlot>, Option<usize>) {
-    column_slots_from(
-        ColumnProjection::Published,
-        strip,
-        windows,
-        focused,
-        participants,
-        viewport_height,
-    )
+    );
+    (slots, focused_index)
 }
 
 fn column_slots_from(
@@ -137,7 +113,7 @@ fn column_slots_from(
     focused: Option<Entity>,
     participants: &LayoutParticipants,
     viewport_height: i32,
-) -> (Vec<ColumnSlot>, Option<usize>) {
+) -> (Vec<ColumnSlot>, Option<usize>, Option<i32>) {
     let get_window_frame = |entity| {
         participants
             .contains(entity)
@@ -168,6 +144,7 @@ fn column_slots_from(
     };
     let mut slots = Vec::with_capacity(columns.len());
     let mut focused_index = None;
+    let mut focused_content_left = None;
     for placement in columns {
         if focused.is_some_and(|entity| {
             participants.contains(entity)
@@ -177,17 +154,14 @@ fn column_slots_from(
                     .any(|member| member == entity)
         }) {
             focused_index = Some(slots.len());
+            focused_content_left = Some(placement.content_left);
         }
-        // The slot a reveal aims at is the window content; the extent is what the
-        // strip's range measures, so the bar's width widens the range without
-        // becoming a reveal target.
-        slots.push(ColumnSlot::new(
-            placement.content_left,
-            placement.content_width,
-            placement.extent,
-        ));
+        // Reveal placement and the scroll range both measure the same complete
+        // column slot. `slot_left` is written by the column layout, so a
+        // left-side bar's left edge cannot be replaced by the content's left edge.
+        slots.push(ColumnSlot::new(placement.slot_left, placement.extent));
     }
-    (slots, focused_index)
+    (slots, focused_index, focused_content_left)
 }
 
 /// One strip's resting offset and the geometry that bounds where it may go.
@@ -291,10 +265,11 @@ pub(crate) enum RevealMode {
     /// /`packed`) and the minimum-shortfall [`PositionMode::Visible`], which
     /// leaves a fully visible column exactly where it is.
     Position(PositionMode),
-    /// A command named the screen x this window's left edge should land on.
-    /// `Snap` and `Center` differ in that x, not in how it is written: the
-    /// target is `screen_x` minus the column's published layout x, so the column
-    /// lands where the command asked instead of at a shortfall.
+    /// A command named the screen x this window's content left edge should land
+    /// on. `Snap` and `Center` differ in that x, not in how it is written: the
+    /// target subtracts the placement's `content_left`, which already includes a
+    /// left-side bar's offset. The complete column extent is still what bounds the
+    /// write; only the named anchor remains the content edge.
     Anchor { screen_x: i32 },
 }
 
@@ -377,7 +352,8 @@ pub(crate) fn apply_reveal(
         current,
         ..
     } = scroll;
-    let (columns, focused_index) = published_column_slots(
+    let (columns, focused_index, focused_content_left) = column_slots_from(
+        ColumnProjection::Published,
         strip,
         windows,
         Some(entity),
@@ -398,10 +374,9 @@ pub(crate) fn apply_reveal(
         RevealMode::Position(mode) => {
             placement_offset(mode, &columns, focused_index, viewport, current.x)
         }
-        RevealMode::Anchor { screen_x } => {
-            let layout_x = i64::from(columns[focused_index].layout_x);
-            i32::try_from(i64::from(screen_x) - layout_x).ok()
-        }
+        RevealMode::Anchor { screen_x } => focused_content_left.and_then(|content_left| {
+            i32::try_from(i64::from(screen_x) - i64::from(content_left)).ok()
+        }),
     };
     let Some(desired_x) = desired_x else {
         trace!(
@@ -1077,13 +1052,13 @@ mod tests {
         );
     }
 
-    /// A `visible` reveal of a column that cannot fit the viewport keeps an
+    /// A `visible` reveal of a column slot that cannot fit the viewport keeps an
     /// offset that already presses one of its edges against the viewport: both
     /// are as visible as that column can be, so a second pass finds the strip
     /// where the first put it instead of writing a second target.
     #[test]
     fn a_visible_reveal_keeps_an_oversized_column_edge_flush() {
-        let columns = [ColumnSlot::new(0, 1600, 1600)];
+        let columns = [ColumnSlot::new(0, 1600)];
         let viewport = IRect::new(0, 20, 1024, 768);
         let right_flush = 1024 - 1600;
         let left_flush = 0;
@@ -1106,7 +1081,7 @@ mod tests {
     /// stable once the column is fully visible.
     #[test]
     fn a_visible_reveal_of_a_fitting_column_closes_the_shortfall_once() {
-        let columns = [ColumnSlot::new(0, 400, 400), ColumnSlot::new(400, 400, 400)];
+        let columns = [ColumnSlot::new(0, 400), ColumnSlot::new(400, 400)];
         let viewport = IRect::new(0, 20, 1024, 768);
         let closed = settled_visible_offset(&columns, 1, viewport, 400);
         assert_eq!(closed, Some(224));

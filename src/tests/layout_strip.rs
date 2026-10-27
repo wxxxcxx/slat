@@ -701,6 +701,29 @@ fn setup_world_and_strip() -> (World, LayoutStrip, Vec<Entity>) {
 }
 
 #[test]
+fn column_placement_separates_the_bar_side_slot_edge_from_the_content_edge() {
+    let (_, mut strip, entities) = setup_world_and_strip();
+    strip.set_width_context(Some(1200), WidthIntent::Absolute(400.0));
+    strip.set_tabs_chrome(TabsChrome::new(
+        28,
+        crate::config::column_tabs::TabsBarPosition::Left,
+        crate::column_tabs::ColumnDefaultMode::Tabs,
+    ));
+    let frame = |_| Some(IRect::new(0, 0, 400, 600));
+    let placements = strip
+        .column_positions(&frame, Some(600))
+        .collect::<Vec<_>>();
+    assert_eq!(placements.len(), 3);
+    assert_eq!(placements[0].slot_left, 0);
+    assert_eq!(placements[0].content_left, 28);
+    assert_eq!(placements[0].content_width, 400);
+    assert_eq!(placements[0].extent, 428);
+    assert_eq!(placements[1].slot_left, 428);
+    assert_eq!(placements[1].content_left, 456);
+    assert_eq!(entities.len(), placements.len());
+}
+
+#[test]
 fn column_width_budget_checks_explicit_intents_without_observed_frames() {
     let (_, mut strip, entities) = setup_world_and_strip();
     strip.set_width_context(None, WidthIntent::Absolute(400.0));

@@ -78,8 +78,11 @@ range is `[-176, 0]`: offset `-176` reaches the right edge and offset `0`
 reaches the left edge. Additional columns extend the range normally.
 
 The Column Tabs bar stays additive side chrome on the same real extent. Its
-side, scrolling, and reveal behavior are unchanged. Focus and reveal keep their
-existing semantics: reveal targets window content, not the bar.
+side and scrolling behavior are unchanged. Focus/position-mode reveal targets the
+complete column extent, so a fitting column brings its content and bar into view
+together ([ADR 0047](0047-focus-reveal-targets-column-extent.md)). Manual horizontal
+scrolling can still move the bar out of the viewport; only the next focus reveal
+brings the full extent back into reach.
 
 ## Consequences
 

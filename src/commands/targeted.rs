@@ -135,9 +135,10 @@ pub(super) fn execute(
                 commands.reposition_entity(entity, origin);
             } else {
                 Admission::tiled_column(strip, entity)?;
-                // `Snap` anchors the column's left edge where the window itself
-                // was clamped to. It is an anchored reveal, not a minimum
-                // shortfall: the command named a place, so the strip takes it.
+                // `Snap` anchors the content's left edge where the window itself
+                // was clamped to; the reveal applies the column slot's content
+                // offset, which includes a left-side bar. It is an anchored
+                // reveal, not a minimum shortfall: the command named a place.
                 apply_reveal(
                     RevealRequest {
                         target: ScrollTarget {
@@ -214,9 +215,8 @@ pub(super) fn execute(
                     ));
                 }
                 // `Center` is the same anchored reveal as `Snap` with a different
-                // anchor x: the column's left edge goes where the centered window
-                // would start. The vertical offset is not part of the anchor, so
-                // the reveal keeps the strip's current y.
+                // content-edge anchor x. The vertical offset is not part of the
+                // anchor, so the reveal keeps the strip's current y.
                 let screen_x = display.screen_area().center().x - frame.width() / 2;
                 apply_reveal(
                     RevealRequest {

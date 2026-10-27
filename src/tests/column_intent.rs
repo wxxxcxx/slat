@@ -511,7 +511,7 @@ fn wider_than_viewport_native_minimum_tiles_and_scrolls_both_edges() {
     );
 
     let viewport = IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT);
-    let columns = [ColumnSlot::new(0, minimum_width, minimum_width)];
+    let columns = [ColumnSlot::new(0, minimum_width)];
     let (low, high) = scroll_range(PositionMode::Visible, &columns, viewport);
     assert_eq!(
         (low, high),

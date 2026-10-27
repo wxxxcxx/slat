@@ -1359,7 +1359,7 @@ fn resolve_active_column(
                     // pointer over the bar still names the column that bar belongs
                     // to. The bar's own clicks never reach here: they arrive as a
                     // bar click, not as a column position.
-                    let min_x = offset.0.x.checked_add(placement.content_left)?;
+                    let min_x = offset.0.x.checked_add(placement.slot_left)?;
                     let max_x = min_x.checked_add(placement.extent)?;
                     (point.x >= min_x && point.x < max_x)
                         .then(|| {
