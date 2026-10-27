@@ -741,11 +741,11 @@ fn ensure_focused_column_visible(
     focused: Single<Entity, Added<crate::ecs::FocusedMarker>>,
     mut strips: RevealColumnStrips,
     displays: Query<(&Display, Option<&DockPosition>)>,
-    windows: Windows,
+    placement: super::params::LayoutPlacement,
     config: Res<Config>,
 ) {
     let entity = *focused;
-    if windows.get(entity).is_none() {
+    if placement.windows.get(entity).is_none() {
         return;
     }
     let Some((mut strip, parent, column_scrolling)) = strips
@@ -765,7 +765,7 @@ fn ensure_focused_column_visible(
     let target = strip.column_scroll_target(
         entity,
         Some(viewport_height),
-        &|candidate| windows.get(candidate).is_some(),
+        &|candidate| placement.height_eligible(candidate),
         center,
     );
     let offset = match target {
@@ -792,7 +792,7 @@ fn ensure_focused_column_visible(
 fn clamp_column_scroll_offsets(
     mut strips: MutableColumnStrips,
     displays: Query<(&Display, Option<&DockPosition>)>,
-    windows: Windows,
+    placement: super::params::LayoutPlacement,
     config: Res<Config>,
 ) {
     for (mut strip, parent) in &mut strips {
@@ -802,8 +802,12 @@ fn clamp_column_scroll_offsets(
         let viewport = display.viewport(dock, &config).height();
         let mut changed = false;
         for index in 0..strip.len() {
+            // A clamp bounds a stored offset; it never aims a target. So it
+            // reads the retained membership: while a member's native Space
+            // membership is frozen, the published set is empty, and clamping to
+            // it would zero an offset nothing could re-derive afterwards.
             let target = strip.clamped_scroll_offset(index, Some(viewport), &|candidate| {
-                windows.get(candidate).is_some()
+                placement.height_member(candidate, super::params::HeightMembership::Retained)
             });
             match target {
                 Ok(Some(offset)) => match strip
@@ -3595,10 +3599,7 @@ pub(crate) fn scroll_strip_after_layout_change(
                 entity,
                 viewport.height(),
                 mode,
-                &|candidate| {
-                    placement.participants.contains(candidate)
-                        && placement.windows.target_frame(candidate).is_some()
-                },
+                &|candidate| placement.height_eligible(candidate),
                 &mut commands,
             );
         }
@@ -3675,10 +3676,7 @@ pub(crate) fn reshuffle_layout_strip(
                 entity,
                 display_bounds.height(),
                 config.position_mode(),
-                &|candidate| {
-                    placement.participants.contains(candidate)
-                        && placement.windows.target_frame(candidate).is_some()
-                },
+                &|candidate| placement.height_eligible(candidate),
                 &mut commands,
             );
         }

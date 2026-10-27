@@ -46,3 +46,4 @@ wayfinding map.
 | [0037](0037-one-reveal-request-one-target-one-writer.md) | One reveal request, one target, one clamped write | Accepted |
 | [0038](0038-one-tabs-grant-comparison.md) | One comparison says whether a Tabs raise grant is still current | Accepted |
 | [0039](0039-one-focus-source.md) | One focus source says why focus moved | Accepted |
+| [0040](0040-height-projection-membership.md) | Height projection membership has one entry, and one named wider bound | Accepted |

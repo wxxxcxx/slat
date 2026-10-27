@@ -625,7 +625,9 @@ The continuing identity (`StackItemId`) of one `WindowItem` within a layout. Cha
 
 ## Stack Projection Participant
 
-A stack item that currently contributes to layout projection because at least one of its members is available and not ordered out. Only participants reserve vertical space, receive or donate an external height edit, and count toward the stack minimum. A retained item that is not a participant keeps its identity and raw share for a later reappearance.
+A stack item that currently contributes to layout projection because at least one of its members reserves projected height. Only participants reserve vertical space, receive or donate an external height edit, and count toward the stack minimum. A retained item that is not a participant keeps its identity and raw share for a later reappearance.
+
+The question has one entry, `LayoutPlacement::height_eligible(entity)` (ADR 0040), and two named answers. A member is a **published** participant when it is a layout participant *and* has a locatable target frame; that is the set every vertical target may aim at. It is a **retained** bound when it is a layout participant *or* still has a live window row, which excludes only a confirmed ordered-out member; the clamp of a stored per-column offset reads that wider set, because an offset clamped to zero while native Space membership is frozen is never re-derived. Availability alone is neither answer: it says Spool tracks a live window, which stays true for a window whose membership or frame is momentarily unknown.
 
 ## Participation
 

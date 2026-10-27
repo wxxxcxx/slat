@@ -489,10 +489,7 @@ pub(crate) fn reveal_focused_window(
         entity,
         viewport.height(),
         selected_mode,
-        &|candidate| {
-            placement.participants.contains(candidate)
-                && placement.windows.target_frame(candidate).is_some()
-        },
+        &|candidate| placement.height_eligible(candidate),
         &mut commands,
     );
     Ok(())
@@ -596,8 +593,7 @@ fn read_gesture_input(
 #[allow(clippy::too_many_arguments)]
 fn scroll_column_under_cursor(
     strip: &LayoutStrip,
-    windows: &Windows,
-    participants: &LayoutParticipants,
+    placement: &LayoutPlacement,
     window_manager: &WindowManager,
     viewport: IRect,
     delta: f64,
@@ -611,7 +607,7 @@ fn scroll_column_under_cursor(
     let Ok(window_id) = window_manager.find_window_at_point(&point) else {
         return (false, None, None);
     };
-    let Some((_, entity)) = windows.find_any(window_id) else {
+    let Some((_, entity)) = placement.windows.find_any(window_id) else {
         return (false, None, None);
     };
     let Ok(index) = strip.index_of(entity) else {
@@ -619,7 +615,7 @@ fn scroll_column_under_cursor(
     };
     let projection =
         strip.effective_stack_heights_for(index, Some(viewport.height()), &|candidate| {
-            participants.contains(candidate) && windows.target_frame(candidate).is_some()
+            placement.height_eligible(candidate)
         });
     let Ok(projection) = projection else {
         return (false, None, None);
@@ -644,8 +640,7 @@ fn scroll_column_under_cursor(
             target > current,
             target,
             viewport,
-            windows,
-            participants,
+            placement,
         )
     });
     (
@@ -664,8 +659,7 @@ fn focus_after_column_scroll(
     scroll_down: bool,
     target: i32,
     viewport: IRect,
-    windows: &Windows,
-    participants: &LayoutParticipants,
+    placement: &LayoutPlacement,
 ) -> Option<Entity> {
     let items = strip.column_height_items(index)?;
     let focused_item = items
@@ -703,9 +697,10 @@ fn focus_after_column_scroll(
         None
     }?;
     let item = items.iter().find(|item| item.id() == candidate.0)?;
-    item.members().iter().copied().find(|candidate| {
-        participants.contains(*candidate) && windows.target_frame(*candidate).is_some()
-    })
+    item.members()
+        .iter()
+        .copied()
+        .find(|candidate| placement.height_eligible(*candidate))
 }
 
 /// Applies scroll wheel and swipe events to the strip's offset, and carries the
@@ -764,8 +759,7 @@ fn scroll_strip(
     let (vertical_handled, vertical_update, focus_target) = if vertical_delta.abs() > f64::EPSILON {
         scroll_column_under_cursor(
             strip,
-            &placement.windows,
-            &placement.participants,
+            &placement,
             &window_manager,
             viewport,
             vertical_delta,
@@ -952,10 +946,7 @@ pub(super) fn column_scrolling_timeout(
                 focused,
                 viewport_height,
                 config.position_mode(),
-                &|candidate| {
-                    placement.participants.contains(candidate)
-                        && placement.windows.target_frame(candidate).is_some()
-                },
+                &|candidate| placement.height_eligible(candidate),
                 &mut commands,
             );
         }

@@ -582,3 +582,71 @@ pub(crate) struct LayoutPlacement<'w, 's> {
     pub windows: Windows<'w, 's>,
     pub participants: LayoutParticipants<'w, 's>,
 }
+
+/// Which membership question a column's height projection asks.
+///
+/// Both variants answer the same question — "does this member contribute a
+/// slot to the column's content height?" — over the same two facts (the
+/// retained `LayoutStrip` slot and the window row). They differ in what they do
+/// with a fact that is missing right now, and the difference is a decision
+/// about *aiming* versus *bounding* (ADR 0040):
+///
+/// * a target may only be aimed at a member that is projected *now*;
+/// * a bound must not shrink because evidence is temporarily missing, or the
+///   state it bounds would be destroyed and could not be re-derived.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HeightMembership {
+    /// The published projection: a layout participant with a locatable target
+    /// frame. Every path that derives a vertical *target* — focus reveal,
+    /// command reveal, structural reveal, wheel gesture — asks this.
+    Published,
+    /// The retained bound: every member Spool still tracks in the column,
+    /// including one whose native Space membership is frozen
+    /// (`WindowSpaceReassignmentPending`) and one whose frame is not locatable
+    /// yet. Only a confirmed ordered-out member is excluded. The clamp of a
+    /// stored offset asks this, because an offset that the published set would
+    /// clamp to zero is never restored afterwards.
+    Retained,
+}
+
+impl LayoutPlacement<'_, '_> {
+    /// Whether this member reserves projected height — the one entry for "is
+    /// this entity part of the column's height projection?", asked in the
+    /// [`HeightMembership::Published`] sense.
+    ///
+    /// Two facts, both required, and neither implies the other:
+    ///
+    /// * `participants.contains` — a retained `LayoutStrip` slot is not
+    ///   membership in the projection. A `WindowSpaceReassignmentPending`
+    ///   window keeps its slot while native Space membership is frozen, and an
+    ///   ordered-out (`WindowUnavailable` reports the absent phase) window
+    ///   keeps its slot for a later reappearance; neither reserves height.
+    /// * `windows.target_frame` — a participant without a locatable frame (no
+    ///   positive extent, or no frame inputs at all) has no slot to contribute,
+    ///   so it may not take room from its siblings.
+    ///
+    /// Availability alone — `Windows::get(entity).is_some()` — is not this
+    /// question: it stays true for a member pending Space reassignment and for
+    /// one whose frame is not locatable yet. Reading it here is what made one
+    /// column report two content heights, two `max_scroll` bounds, and two
+    /// vertical reveal targets depending on which caller asked. The one caller
+    /// that needs that wider set says so by name:
+    /// [`HeightMembership::Retained`], read through
+    /// [`Self::height_member`].
+    pub(crate) fn height_eligible(&self, entity: Entity) -> bool {
+        self.height_member(entity, HeightMembership::Published)
+    }
+
+    /// The one implementation behind both memberships. Callers name the
+    /// membership they mean; there is no anonymous closure left to copy.
+    pub(crate) fn height_member(&self, entity: Entity, membership: HeightMembership) -> bool {
+        match membership {
+            HeightMembership::Published => {
+                self.participants.contains(entity) && self.windows.target_frame(entity).is_some()
+            }
+            HeightMembership::Retained => {
+                self.participants.contains(entity) || self.windows.get(entity).is_some()
+            }
+        }
+    }
+}
