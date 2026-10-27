@@ -44,3 +44,4 @@ wayfinding map.
 | [0035](0035-one-reveal-one-target.md) | One visual animation, one final target | Accepted |
 | [0036](0036-active-visible-space-gates-reveal.md) | A confirmed focus reveals in the Space you can see; a Space switch's own focus migration does not | Accepted |
 | [0037](0037-one-reveal-request-one-target-one-writer.md) | One reveal request, one target, one clamped write | Accepted |
+| [0038](0038-one-tabs-grant-comparison.md) | One comparison says whether a Tabs raise grant is still current | Accepted |

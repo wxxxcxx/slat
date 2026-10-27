@@ -91,6 +91,20 @@ pub(crate) fn sync_tabs_runtime_mode(config: Res<Config>, mut mode: ResMut<TabsR
     }
 }
 
+/// The `(strip, column, item)` identity one Tabs ownership names.
+///
+/// `TabsOwned` is this identity plus the presentation generation the ownership
+/// projection held when the marker was written. The identity answers *which*
+/// item is owned; the generation answers *whether the marker still belongs to
+/// the projection the caller is judging against*. Both comparisons live on
+/// these two types, so no call site compares the fields by hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TabsOwnership {
+    pub(crate) strip: Entity,
+    pub(crate) column: ColumnId,
+    pub(crate) item: StackItemId,
+}
+
 /// A window currently owned by an Enabled, visible `TabsFill` column.
 ///
 /// The marker is the queryable ownership fact used by every raise path. It is
@@ -98,10 +112,48 @@ pub(crate) fn sync_tabs_runtime_mode(config: Res<Config>, mut mode: ResMut<TabsR
 /// `LayoutStrip` members but never carry this marker.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TabsOwned {
-    pub(crate) strip: Entity,
-    pub(crate) column: ColumnId,
-    pub(crate) item: StackItemId,
-    pub(crate) presentation_generation: u64,
+    strip: Entity,
+    column: ColumnId,
+    item: StackItemId,
+    presentation_generation: u64,
+}
+
+impl TabsOwned {
+    /// The marker this frame's ownership projection writes for `ownership`.
+    pub(crate) fn new(ownership: TabsOwnership, presentation_generation: u64) -> Self {
+        Self {
+            strip: ownership.strip,
+            column: ownership.column,
+            item: ownership.item,
+            presentation_generation,
+        }
+    }
+
+    /// The ownership identity this marker states, without its generation.
+    pub(crate) fn ownership(&self) -> TabsOwnership {
+        TabsOwnership {
+            strip: self.strip,
+            column: self.column,
+            item: self.item,
+        }
+    }
+
+    /// The presentation generation the projection held when this marker was
+    /// written.
+    pub(crate) fn presentation_generation(&self) -> u64 {
+        self.presentation_generation
+    }
+
+    /// Whether this marker already states `ownership` at
+    /// `presentation_generation`, so the ownership projection has nothing to
+    /// write for it this frame.
+    pub(crate) fn is_projection_of(
+        &self,
+        ownership: TabsOwnership,
+        presentation_generation: u64,
+    ) -> bool {
+        self.ownership() == ownership && self.presentation_generation == presentation_generation
+    }
 }
 
 #[derive(Resource, Debug, Default)]
@@ -142,11 +194,11 @@ impl TabsPresentationState {
 /// window incarnation changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TabsRaisePermit {
-    pub(crate) target: Entity,
-    pub(crate) owned: TabsOwned,
-    pub(crate) incarnation: WindowIncarnation,
-    pub(crate) selection_revision: u64,
-    pub(crate) generation: u64,
+    target: Entity,
+    owned: TabsOwned,
+    incarnation: WindowIncarnation,
+    selection_revision: u64,
+    generation: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,12 +215,227 @@ struct TabsRaiseRecord {
     order_repair_attempted: bool,
 }
 
+/// A queued Tabs focus/raise request, before it becomes a permit.
+///
+/// The fields are private so the grant comparison can only be asked, never
+/// re-listed, from another module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TabsFocusRequest {
-    pub(crate) target: Entity,
-    pub(crate) owned: TabsOwned,
-    pub(crate) incarnation: WindowIncarnation,
-    pub(crate) selection_revision: u64,
+    target: Entity,
+    owned: TabsOwned,
+    incarnation: WindowIncarnation,
+    selection_revision: u64,
+}
+
+impl TabsFocusRequest {
+    pub(crate) fn new(
+        target: Entity,
+        owned: TabsOwned,
+        incarnation: WindowIncarnation,
+        selection_revision: u64,
+    ) -> Self {
+        Self {
+            target,
+            owned,
+            incarnation,
+            selection_revision,
+        }
+    }
+}
+
+/// Which state a Tabs grant is judged against.
+///
+/// The two variants are the two strictness levels that genuinely exist; neither
+/// is an escape hatch. The ownership projection pass runs before this frame's
+/// markers and native reads are written, so it can only judge the projection it
+/// just computed. Every other decision point re-reads the ownership markers and
+/// the native window. A stricter level is added here, once, and gets its own
+/// [`TabsStale`] name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TabsAuthEvidence {
+    /// The target's `TabsOwned` marker and its native incarnation.
+    Markers {
+        owned: Option<TabsOwned>,
+        incarnation: Option<WindowIncarnation>,
+    },
+    /// The ownership this frame's ownership projection states for the target.
+    Projection { owned: Option<TabsOwnership> },
+}
+
+/// Everything a Tabs grant is judged against, observed once per decision point.
+///
+/// The two counters are read from their owners here, so a caller cannot pair
+/// the selection revision with the presentation generation in the wrong order,
+/// and the comparison itself lives once, in [`TabsGrant::is_current`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TabsAuthFacts {
+    evidence: TabsAuthEvidence,
+    selection_revision: u64,
+    presentation_generation: u64,
+}
+
+impl TabsAuthFacts {
+    /// Facts read from the ownership markers. `None` for either observation
+    /// means the state does not currently state it — the target is not
+    /// Tabs-owned, or its native window is unknown — and a grant bound to it is
+    /// stale.
+    pub(crate) fn from_markers(
+        owned: Option<TabsOwned>,
+        incarnation: Option<WindowIncarnation>,
+        selection: &TabsSelectionState,
+        presentation: &TabsPresentationState,
+    ) -> Self {
+        Self::observed(
+            TabsAuthEvidence::Markers { owned, incarnation },
+            selection,
+            presentation,
+        )
+    }
+
+    /// Facts read from this frame's ownership projection, before markers and
+    /// native state are re-written.
+    pub(crate) fn from_projection(
+        owned: Option<TabsOwnership>,
+        selection: &TabsSelectionState,
+        presentation: &TabsPresentationState,
+    ) -> Self {
+        Self::observed(
+            TabsAuthEvidence::Projection { owned },
+            selection,
+            presentation,
+        )
+    }
+
+    fn observed(
+        evidence: TabsAuthEvidence,
+        selection: &TabsSelectionState,
+        presentation: &TabsPresentationState,
+    ) -> Self {
+        Self {
+            evidence,
+            selection_revision: selection.revision(),
+            presentation_generation: presentation.generation(),
+        }
+    }
+}
+
+/// Why a Tabs grant no longer authorizes the effect it was issued for.
+///
+/// Every variant is one dimension of the same comparison. [`TabsGrant::is_current`]
+/// returns the first dimension that fails, in this order:
+///
+/// 1. `OwnershipReleased`
+/// 2. `OwnershipMoved`
+/// 3. `OwnershipRewritten` (marker evidence only)
+/// 4. `IncarnationChanged` (marker evidence only)
+/// 5. `PresentationAdvanced`
+/// 6. `SelectionAdvanced`
+///
+/// A call site chooses only the consequence of a stale grant — clear it, block
+/// the focus request, or return silently — never the dimensions it checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TabsStale {
+    /// Nothing owns the target now, or its ownership is not observable.
+    OwnershipReleased,
+    /// A different `(strip, column, item)` owns the target now.
+    OwnershipMoved {
+        granted: TabsOwnership,
+        current: TabsOwnership,
+    },
+    /// The ownership marker carries a different presentation generation than the
+    /// grant, so the grant is no longer bound to what the marker states.
+    OwnershipRewritten,
+    /// The native window behind the target is a different incarnation, or is
+    /// unknown.
+    IncarnationChanged,
+    /// The presentation projection moved past the generation the grant names.
+    PresentationAdvanced,
+    /// The remembered selection moved past the revision the grant names.
+    SelectionAdvanced,
+    /// The raise state no longer holds this grant at all.
+    GrantReleased,
+    /// The grant already advanced past the phase this decision consumes.
+    GrantAdvanced,
+}
+
+/// A Tabs grant: the ownership, native window, and selection one focus/raise
+/// request authorizes.
+///
+/// A queued [`TabsFocusRequest`] and an issued [`TabsRaisePermit`] name exactly
+/// these facts, so both answer "is this still the current grant?" through this
+/// one implementation. The grants' fields stay private to this module, so no
+/// call site can re-list the comparison.
+pub(crate) trait TabsGrant: Copy {
+    fn owned(&self) -> TabsOwned;
+    fn incarnation(&self) -> WindowIncarnation;
+    fn selection_revision(&self) -> u64;
+
+    /// The one staleness comparison, in the order documented on [`TabsStale`].
+    fn is_current(&self, facts: &TabsAuthFacts) -> Result<(), TabsStale> {
+        let granted = self.owned();
+        match facts.evidence {
+            TabsAuthEvidence::Markers { owned, incarnation } => {
+                let marker = owned.ok_or(TabsStale::OwnershipReleased)?;
+                if marker.ownership() != granted.ownership() {
+                    return Err(ownership_moved(granted, marker.ownership()));
+                }
+                if marker.presentation_generation() != granted.presentation_generation() {
+                    return Err(TabsStale::OwnershipRewritten);
+                }
+                if incarnation != Some(self.incarnation()) {
+                    return Err(TabsStale::IncarnationChanged);
+                }
+            }
+            TabsAuthEvidence::Projection { owned } => {
+                let projected = owned.ok_or(TabsStale::OwnershipReleased)?;
+                if projected != granted.ownership() {
+                    return Err(ownership_moved(granted, projected));
+                }
+            }
+        }
+        if granted.presentation_generation() != facts.presentation_generation {
+            return Err(TabsStale::PresentationAdvanced);
+        }
+        if self.selection_revision() != facts.selection_revision {
+            return Err(TabsStale::SelectionAdvanced);
+        }
+        Ok(())
+    }
+}
+
+fn ownership_moved(granted: TabsOwned, current: TabsOwnership) -> TabsStale {
+    TabsStale::OwnershipMoved {
+        granted: granted.ownership(),
+        current,
+    }
+}
+
+impl TabsGrant for TabsRaisePermit {
+    fn owned(&self) -> TabsOwned {
+        self.owned
+    }
+
+    fn incarnation(&self) -> WindowIncarnation {
+        self.incarnation
+    }
+
+    fn selection_revision(&self) -> u64 {
+        self.selection_revision
+    }
+}
+
+impl TabsGrant for TabsFocusRequest {
+    fn owned(&self) -> TabsOwned {
+        self.owned
+    }
+
+    fn incarnation(&self) -> WindowIncarnation {
+        self.incarnation
+    }
+
+    fn selection_revision(&self) -> u64 {
+        self.selection_revision
+    }
 }
 
 #[derive(Resource, Debug, Default)]
@@ -215,32 +482,50 @@ impl TabsRaiseState {
         permit
     }
 
-    pub(crate) fn register(&mut self, permit: TabsRaisePermit) -> bool {
-        let Some(record) = &mut self.permit else {
-            return false;
-        };
-        if record.permit != permit || record.phase != TabsRaisePhase::Issued {
-            return false;
-        }
-        record.phase = TabsRaisePhase::Registered;
-        true
+    /// Admits the issued grant for its one effect.
+    ///
+    /// The grant must still be the live one, still describe the state it was
+    /// issued for, and still be in the phase this decision consumes.
+    pub(crate) fn register(
+        &mut self,
+        permit: TabsRaisePermit,
+        facts: &TabsAuthFacts,
+    ) -> Result<(), TabsStale> {
+        permit.is_current(facts)?;
+        self.advance(permit, TabsRaisePhase::Issued, TabsRaisePhase::Registered)
     }
 
-    pub(crate) fn can_submit(&self, permit: TabsRaisePermit) -> bool {
-        self.permit.is_some_and(|record| {
-            record.permit == permit && record.phase == TabsRaisePhase::Registered
-        })
+    /// Spends the registered grant on the native focus submission.
+    pub(crate) fn consume_for_submission(
+        &mut self,
+        permit: TabsRaisePermit,
+        facts: &TabsAuthFacts,
+    ) -> Result<(), TabsStale> {
+        permit.is_current(facts)?;
+        self.advance(
+            permit,
+            TabsRaisePhase::Registered,
+            TabsRaisePhase::Submitted,
+        )
     }
 
-    pub(crate) fn consume_for_submission(&mut self, permit: TabsRaisePermit) -> bool {
+    fn advance(
+        &mut self,
+        permit: TabsRaisePermit,
+        from: TabsRaisePhase,
+        to: TabsRaisePhase,
+    ) -> Result<(), TabsStale> {
         let Some(record) = &mut self.permit else {
-            return false;
+            return Err(TabsStale::GrantReleased);
         };
-        if record.permit != permit || record.phase != TabsRaisePhase::Registered {
-            return false;
+        if record.permit != permit {
+            return Err(TabsStale::GrantReleased);
         }
-        record.phase = TabsRaisePhase::Submitted;
-        true
+        if record.phase != from {
+            return Err(TabsStale::GrantAdvanced);
+        }
+        record.phase = to;
+        Ok(())
     }
 
     fn order_repair_attempted(&self, permit: TabsRaisePermit) -> bool {
@@ -1166,16 +1451,14 @@ fn queue_raise(
         return;
     };
     if let Ok(owned) = tabs_owned.get(target)
-        && owned.strip == ownership.0
-        && owned.column == ownership.1
-        && owned.item == ownership.2
+        && owned.ownership() == ownership
     {
-        raise.queue(TabsFocusRequest {
+        raise.queue(TabsFocusRequest::new(
             target,
-            owned: *owned,
-            incarnation: window.incarnation(),
+            *owned,
+            window.incarnation(),
             selection_revision,
-        });
+        ));
     } else {
         raise.clear();
     }
@@ -1424,7 +1707,7 @@ pub(crate) fn maintain_tabs_owned(
     mut raise: ResMut<TabsRaiseState>,
     mut commands: Commands,
 ) {
-    let mut desired = HashMap::new();
+    let mut desired: HashMap<Entity, TabsOwnership> = HashMap::new();
     let mut active_scroll_columns = HashSet::new();
     if let Ok((display_entity, _, _)) = displays.single()
         && let Ok((strip_entity, strip, parent, visible)) = strips.single()
@@ -1485,7 +1768,11 @@ pub(crate) fn maintain_tabs_owned(
             };
             active_scroll_columns.insert((strip_entity, column));
             for item in items {
-                let ownership = (strip_entity, column, item.id());
+                let ownership = TabsOwnership {
+                    strip: strip_entity,
+                    column,
+                    item: item.id(),
+                };
                 for &member in item.members() {
                     desired.insert(member, ownership);
                 }
@@ -1499,8 +1786,7 @@ pub(crate) fn maintain_tabs_owned(
     }
 
     let ownership_changed = owned_windows.iter().any(|(entity, current)| {
-        let current = current.map(|owned| (owned.strip, owned.column, owned.item));
-        current != desired.get(&entity).copied()
+        current.map(TabsOwned::ownership) != desired.get(&entity).copied()
     }) || desired
         .keys()
         .any(|entity| owned_windows.get(*entity).is_err());
@@ -1516,23 +1802,17 @@ pub(crate) fn maintain_tabs_owned(
         if current.is_none() && next.is_none() {
             continue;
         }
-        if current.is_some_and(|owned| {
-            Some((owned.strip, owned.column, owned.item)) == next
-                && owned.presentation_generation == generation
-        }) {
+        if current
+            .is_some_and(|owned| next.is_some_and(|next| owned.is_projection_of(next, generation)))
+        {
             continue;
         }
         let Ok(mut entity_commands) = commands.get_entity(entity) else {
             continue;
         };
         match next {
-            Some((strip, column, item)) => {
-                entity_commands.insert(TabsOwned {
-                    strip,
-                    column,
-                    item,
-                    presentation_generation: generation,
-                });
+            Some(ownership) => {
+                entity_commands.insert(TabsOwned::new(ownership, generation));
             }
             None => {
                 entity_commands.remove::<TabsOwned>();
@@ -1540,14 +1820,19 @@ pub(crate) fn maintain_tabs_owned(
         }
     }
 
-    let permit_invalid = !effects_allowed
-        || raise.permit().is_some_and(|permit| {
-            desired.get(&permit.target)
-                != Some(&(permit.owned.strip, permit.owned.column, permit.owned.item))
-                || permit.owned.presentation_generation != presentation.generation()
-                || permit.selection_revision != selection.revision()
-        });
-    if permit_invalid {
+    // The grant is bound to the projection this frame publishes: an ownership
+    // move, a new generation, or a new selection makes it stale. The markers and
+    // native incarnations are re-written later in this frame, so this pass judges
+    // the projection alone and the strict comparison runs before submission.
+    let stale_grant = raise.permit().is_some_and(|permit| {
+        let facts = TabsAuthFacts::from_projection(
+            desired.get(&permit.target).copied(),
+            &selection,
+            &presentation,
+        );
+        permit.is_current(&facts).is_err()
+    });
+    if !effects_allowed || stale_grant {
         raise.clear();
     }
 }
@@ -1569,9 +1854,7 @@ pub(crate) fn request_tabs_focus(
     };
     let current_owned = owned_windows.get(request.target).ok().copied();
     if let Some(current) = current_owned
-        && current.strip == request.owned.strip
-        && current.column == request.owned.column
-        && current.item == request.owned.item
+        && current.ownership() == request.owned.ownership()
     {
         // Selection advances before the ownership projection refreshes its
         // generation. Adopt the refreshed marker only after confirming the same
@@ -1579,14 +1862,19 @@ pub(crate) fn request_tabs_focus(
         // authorized against.
         request.owned = current;
     }
-    let valid = *mode == TabsRuntimeMode::Enabled
-        && request.selection_revision == selection.revision()
-        && request.owned.presentation_generation == presentation.generation()
-        && current_owned == Some(request.owned)
-        && command_windows
+    // Effects gating is the session's answer, not the grant's: a mode that may
+    // not act clears the queued request before a permit could be issued for it.
+    let effects_allowed = *mode == TabsRuntimeMode::Enabled;
+    let facts = TabsAuthFacts::from_markers(
+        current_owned,
+        command_windows
             .get(request.target)
-            .is_ok_and(|(_, window, _, _, _, _, _, _)| window.incarnation() == request.incarnation);
-    if !valid {
+            .ok()
+            .map(|(_, window, _, _, _, _, _, _)| window.incarnation()),
+        &selection,
+        &presentation,
+    );
+    if !effects_allowed || request.is_current(&facts).is_err() {
         raise.clear();
         return;
     }
@@ -1640,15 +1928,18 @@ pub(crate) fn maintain_tabs_raise_permit(
         }
         return;
     }
-    let valid = selection.revision() == permit.selection_revision
-        && permit.owned.presentation_generation == presentation.generation()
-        && owned_windows
+    let facts = TabsAuthFacts::from_markers(
+        owned_windows
             .get(permit.target)
-            .is_ok_and(|(_, owned)| *owned == permit.owned)
-        && windows
+            .ok()
+            .map(|(_, owned)| *owned),
+        windows
             .get(permit.target)
-            .is_some_and(|window| window.incarnation() == permit.incarnation);
-    if !valid {
+            .map(|window| window.incarnation()),
+        &selection,
+        &presentation,
+    );
+    if permit.is_current(&facts).is_err() {
         raise.clear();
         return;
     }
@@ -1756,14 +2047,21 @@ fn tabs_item_representative(
     item_id: StackItemId,
     focused: Option<Entity>,
     column: ColumnId,
-) -> Option<(Entity, (Entity, ColumnId, StackItemId))> {
+) -> Option<(Entity, TabsOwnership)> {
     let item = strip
         .column_height_items(column_index)?
         .iter()
         .find(|item| item.id() == item_id)?;
     let item_focus = focused.filter(|entity| item.contains(*entity));
     let target = item.representative(item_focus)?;
-    Some((target, (strip_entity, column, item_id)))
+    Some((
+        target,
+        TabsOwnership {
+            strip: strip_entity,
+            column,
+            item: item_id,
+        },
+    ))
 }
 
 const fn selection_item(item: StackItemId) -> SelectionItemId {
@@ -2536,6 +2834,280 @@ mod tests {
     use crate::position::PositionMode;
     use crate::tiling_core::FloatingReason;
 
+    // ---- Tabs grant authorization (audit A2) --------------------------------
+
+    /// An entity a test can name without spawning a World.
+    fn grant_entity(id: u32) -> Entity {
+        Entity::from_raw_u32(id).expect("a test entity id")
+    }
+
+    fn ownership(strip: u32, column: u64, item: u64) -> TabsOwnership {
+        TabsOwnership {
+            strip: grant_entity(strip),
+            column: ColumnId(column),
+            item: StackItemId(item),
+        }
+    }
+
+    /// The two counters a decision point observes, without a World to own them.
+    fn counters(
+        selection_revision: u64,
+        presentation_generation: u64,
+    ) -> (TabsSelectionState, TabsPresentationState) {
+        (
+            TabsSelectionState {
+                selections: HashMap::new(),
+                revision: selection_revision,
+            },
+            TabsPresentationState {
+                generation: presentation_generation,
+                selection_revision,
+                effects_allowed: true,
+            },
+        )
+    }
+
+    fn marker_facts(
+        owned: Option<TabsOwned>,
+        incarnation: Option<WindowIncarnation>,
+        selection_revision: u64,
+        presentation_generation: u64,
+    ) -> TabsAuthFacts {
+        let (selection, presentation) = counters(selection_revision, presentation_generation);
+        TabsAuthFacts::from_markers(owned, incarnation, &selection, &presentation)
+    }
+
+    fn projection_facts(
+        owned: Option<TabsOwnership>,
+        selection_revision: u64,
+        presentation_generation: u64,
+    ) -> TabsAuthFacts {
+        let (selection, presentation) = counters(selection_revision, presentation_generation);
+        TabsAuthFacts::from_projection(owned, &selection, &presentation)
+    }
+
+    fn permit_for(
+        owned: TabsOwned,
+        incarnation: WindowIncarnation,
+        selection_revision: u64,
+    ) -> TabsRaisePermit {
+        TabsRaisePermit {
+            target: grant_entity(90),
+            owned,
+            incarnation,
+            selection_revision,
+            generation: 7,
+        }
+    }
+
+    #[test]
+    fn a_grant_is_current_only_while_every_observed_dimension_holds() {
+        let granted = ownership(1, 2, 3);
+        let marker = TabsOwned::new(granted, 5);
+        let incarnation = 4;
+        let grant = permit_for(marker, incarnation, 6);
+
+        assert_eq!(
+            grant.is_current(&marker_facts(Some(marker), Some(incarnation), 6, 5)),
+            Ok(()),
+            "the state the grant was issued against is current"
+        );
+        assert_eq!(
+            grant.is_current(&marker_facts(None, Some(incarnation), 6, 5)),
+            Err(TabsStale::OwnershipReleased)
+        );
+        let moved = ownership(1, 2, 9);
+        assert_eq!(
+            grant.is_current(&marker_facts(
+                Some(TabsOwned::new(moved, 5)),
+                Some(incarnation),
+                6,
+                5
+            )),
+            Err(TabsStale::OwnershipMoved {
+                granted,
+                current: moved
+            })
+        );
+        assert_eq!(
+            grant.is_current(&marker_facts(
+                Some(TabsOwned::new(granted, 8)),
+                Some(incarnation),
+                6,
+                5
+            )),
+            Err(TabsStale::OwnershipRewritten),
+            "the marker no longer carries the grant's generation"
+        );
+        assert_eq!(
+            grant.is_current(&marker_facts(Some(marker), Some(incarnation + 1), 6, 5)),
+            Err(TabsStale::IncarnationChanged)
+        );
+        assert_eq!(
+            grant.is_current(&marker_facts(Some(marker), None, 6, 5)),
+            Err(TabsStale::IncarnationChanged),
+            "an unknown native window is not the granted one"
+        );
+        assert_eq!(
+            grant.is_current(&marker_facts(Some(marker), Some(incarnation), 6, 7)),
+            Err(TabsStale::PresentationAdvanced)
+        );
+        assert_eq!(
+            grant.is_current(&marker_facts(Some(marker), Some(incarnation), 8, 5)),
+            Err(TabsStale::SelectionAdvanced)
+        );
+    }
+
+    #[test]
+    fn the_projection_judges_only_the_dimensions_it_can_observe() {
+        let granted = ownership(1, 2, 3);
+        let grant = permit_for(TabsOwned::new(granted, 5), 4, 6);
+
+        assert_eq!(
+            grant.is_current(&projection_facts(Some(granted), 6, 5)),
+            Ok(()),
+            "the projection pass has no marker generation or incarnation to judge"
+        );
+        assert_eq!(
+            grant.is_current(&projection_facts(None, 6, 5)),
+            Err(TabsStale::OwnershipReleased)
+        );
+        let moved = ownership(1, 2, 9);
+        assert_eq!(
+            grant.is_current(&projection_facts(Some(moved), 6, 5)),
+            Err(TabsStale::OwnershipMoved {
+                granted,
+                current: moved
+            })
+        );
+        assert_eq!(
+            grant.is_current(&projection_facts(Some(granted), 6, 7)),
+            Err(TabsStale::PresentationAdvanced)
+        );
+        assert_eq!(
+            grant.is_current(&projection_facts(Some(granted), 8, 5)),
+            Err(TabsStale::SelectionAdvanced)
+        );
+    }
+
+    #[test]
+    fn the_first_failing_dimension_decides_the_reported_reason() {
+        let granted = ownership(1, 2, 3);
+        let marker = TabsOwned::new(granted, 5);
+        let grant = permit_for(marker, 4, 6);
+        let moved = ownership(7, 8, 9);
+
+        assert_eq!(
+            grant.is_current(&marker_facts(Some(TabsOwned::new(moved, 9)), Some(5), 9, 9)),
+            Err(TabsStale::OwnershipMoved {
+                granted,
+                current: moved
+            }),
+            "ownership identity outranks every other dimension"
+        );
+        assert_eq!(
+            grant.is_current(&marker_facts(
+                Some(TabsOwned::new(granted, 9)),
+                Some(5),
+                9,
+                9
+            )),
+            Err(TabsStale::OwnershipRewritten),
+            "the marker generation outranks incarnation, presentation and selection"
+        );
+        assert_eq!(
+            grant.is_current(&marker_facts(Some(marker), Some(5), 9, 9)),
+            Err(TabsStale::IncarnationChanged),
+            "the incarnation outranks the counters"
+        );
+        assert_eq!(
+            grant.is_current(&marker_facts(Some(marker), Some(4), 9, 9)),
+            Err(TabsStale::PresentationAdvanced),
+            "the presentation generation outranks the selection revision"
+        );
+    }
+
+    #[test]
+    fn a_queued_request_and_an_issued_permit_are_judged_the_same() {
+        let granted = ownership(1, 2, 3);
+        let marker = TabsOwned::new(granted, 5);
+        let permit = permit_for(marker, 4, 6);
+        let request = TabsFocusRequest::new(grant_entity(90), marker, 4, 6);
+
+        for facts in [
+            marker_facts(Some(marker), Some(4), 6, 5),
+            marker_facts(None, Some(4), 6, 5),
+            marker_facts(Some(TabsOwned::new(ownership(1, 2, 9), 5)), Some(4), 6, 5),
+            marker_facts(Some(TabsOwned::new(granted, 9)), Some(4), 6, 5),
+            marker_facts(Some(marker), Some(5), 6, 5),
+            marker_facts(Some(marker), None, 6, 5),
+            marker_facts(Some(marker), Some(4), 7, 5),
+            marker_facts(Some(marker), Some(4), 6, 7),
+            projection_facts(Some(granted), 6, 5),
+            projection_facts(None, 6, 5),
+        ] {
+            assert_eq!(
+                permit.is_current(&facts),
+                request.is_current(&facts),
+                "both grant shapes answer the same question: {facts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_raise_state_advances_only_the_grant_it_still_holds() {
+        let granted = ownership(1, 2, 3);
+        let marker = TabsOwned::new(granted, 5);
+        let current = marker_facts(Some(marker), Some(4), 6, 5);
+        let superseded = marker_facts(Some(marker), Some(4), 6, 7);
+        let mut state = TabsRaiseState::default();
+        state.queue(TabsFocusRequest::new(grant_entity(90), marker, 4, 6));
+        let request = state.take_pending().expect("a queued request");
+        let permit = state.issue(request);
+
+        assert_eq!(
+            state.register(permit, &superseded),
+            Err(TabsStale::PresentationAdvanced)
+        );
+        assert_eq!(
+            state.register(permit, &current),
+            Ok(()),
+            "a refused look-up must leave the grant in its issued phase"
+        );
+        assert_eq!(
+            state.register(permit, &current),
+            Err(TabsStale::GrantAdvanced),
+            "one grant admits exactly one effect"
+        );
+        assert_eq!(state.consume_for_submission(permit, &current), Ok(()));
+        assert_eq!(
+            state.consume_for_submission(permit, &current),
+            Err(TabsStale::GrantAdvanced)
+        );
+        state.clear();
+        assert_eq!(
+            state.register(permit, &current),
+            Err(TabsStale::GrantReleased)
+        );
+    }
+
+    #[test]
+    fn a_marker_states_a_projection_only_at_the_same_identity_and_generation() {
+        let granted = ownership(1, 2, 3);
+        let marker = TabsOwned::new(granted, 5);
+
+        assert!(marker.is_projection_of(granted, 5));
+        assert!(
+            !marker.is_projection_of(granted, 6),
+            "a new generation must be written"
+        );
+        assert!(
+            !marker.is_projection_of(ownership(1, 2, 9), 5),
+            "a new item must be written"
+        );
+        assert!(!marker.is_projection_of(ownership(1, 3, 3), 5));
+        assert!(!marker.is_projection_of(ownership(9, 2, 3), 5));
+    }
     #[derive(Default, Resource)]
     struct TabsModeChanged(bool);
 

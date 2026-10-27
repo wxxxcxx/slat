@@ -1088,3 +1088,50 @@ membership still has two owners — `tabs_runtime::demote_ineligible_items`
 removes the item's members and `triggers.rs`'s retile path inserts them. Do not
 add a third membership writer, and do not read the compatibility bit as if it
 were the sticky policy.
+
+### One comparison for a Tabs raise grant
+
+A Column Tabs raise is authorized by one `TabsRaisePermit`, issued from one
+queued `TabsFocusRequest`. Both name the same four facts — the ownership marker,
+the native window incarnation, the remembered selection revision, and the
+presentation generation — so both answer "is this grant still current?" through
+one predicate, `TabsGrant::is_current(&TabsAuthFacts) -> Result<(), TabsStale>`
+(`src/ecs/tabs_runtime.rs`, ADR 0038).
+
+`TabsAuthFacts` is built by a constructor that reads the two counters from their
+owners (`TabsSelectionState::revision`, `TabsPresentationState::generation`), so
+no call site pairs them by hand, and its evidence is one of two named levels:
+
+- `TabsAuthEvidence::Markers { owned, incarnation }` — the strict level, used by
+  the admission, submission and post-confirmation decisions, which re-read the
+  `TabsOwned` marker and the native window.
+- `TabsAuthEvidence::Projection { owned }` — the level the ownership projection
+  pass can observe, because it runs before this frame's markers and native reads
+  are written.
+
+`TabsOwned` carries the ownership identity (`TabsOwnership`: strip, column,
+item) plus the presentation generation the projection held when the marker was
+written. Its fields are private: the three questions are named methods —
+`ownership()`, `presentation_generation()`, and `is_projection_of(ownership,
+generation)`, which is the ownership projection's "nothing to write this frame"
+answer.
+
+A stale grant is a named reason, returned in a fixed order: `OwnershipReleased`,
+`OwnershipMoved { granted, current }`, `OwnershipRewritten` (markers only),
+`IncarnationChanged` (markers only), `PresentationAdvanced`,
+`SelectionAdvanced`. The grant's own phase is asked by the same entry —
+`TabsRaiseState::register` and `consume_for_submission` take the facts, run the
+comparison, then advance `Issued → Registered → Submitted`, and report
+`GrantReleased` or `GrantAdvanced` — so a caller cannot check the permit and
+then forget to spend it. `can_submit` is retired.
+
+Each decision point chooses only the consequence: a silent return at admission,
+`tabs_raise.clear()` where a grant can no longer act, and
+`focus.requested.block("tabs_raise_stale")` before the native submission. Two
+conditions stay beside the predicate because they are not grant facts: the
+session gate (`mode == Enabled`, and `effects_allowed` with Mission Control and
+initialization) belongs to the Tabs command context (ADR 0029), and
+`order_repair_attempted` is one bounded native repair of a grant that is
+otherwise current. Do not add a third level of evidence or a second field
+comparison: a new dimension is one `TabsStale` variant and one check inside
+`is_current`, and `focus.rs` cannot read a grant's fields at all.
