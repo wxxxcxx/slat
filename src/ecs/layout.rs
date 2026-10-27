@@ -44,8 +44,7 @@ use crate::ecs::{
     ActiveDisplayMarker, ActiveWorkspaceMarker, Bounds, ColumnScrolling, DesiredWindowFrame,
     DockPosition, EnsureVisibleMarker, Floating, Initializing, LayoutPosition,
     NativeWindowSizeRange, ObservedWindowFrame, Position, PresentedWindowFrame,
-    ReshuffleAroundMarker, Scrolling, SpawnCommandsExt, StripOffset, TilingIneligibleFloat,
-    WindowFrameMotion,
+    ReshuffleAroundMarker, Scrolling, SpawnCommandsExt, StripOffset, Tiling, WindowFrameMotion,
 };
 use crate::errors::{Error, Result};
 use crate::manager::{Display, Origin, Size, Window, WindowManager, WindowSizeRangeObservation};
@@ -172,7 +171,7 @@ type ProjectedWindows<'w, 's> = Query<
         Option<&'static mut PresentedWindowFrame>,
         Option<&'static ObservedWindowFrame>,
         Option<&'static mut WindowFrameProjectionRevision>,
-        Has<TilingIneligibleFloat>,
+        Has<Tiling>,
         Option<&'static super::tiled_visibility::ParkedTile>,
         Option<&'static WindowUnavailable>,
         Has<Floating>,

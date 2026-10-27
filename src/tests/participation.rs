@@ -22,19 +22,20 @@ use crate::ecs::layout::{Column, LayoutStrip, StackItemId, WindowItem};
 use crate::ecs::params::Windows;
 use crate::ecs::participation::{ParticipationClass, ParticipationExclusion, SizeEvidence};
 use crate::ecs::tiled_visibility::ParkedTile;
+use crate::ecs::tiling_state::{Tiling, TilingDiagnostic};
 use crate::ecs::{
     ActiveWorkspaceMarker, Floating, NativeFullscreen, NativeWindowSizeRange, RetilePending,
-    TilingIneligibleDiagnostic, TilingIneligibleFloat, WindowVisibility,
+    WindowVisibility,
 };
 use crate::events::Event;
 use crate::manager::WindowSizeRange;
-use crate::tiling_core::{FloatingReason, TooLargeAxes};
+use crate::tiling_core::{FloatingReason, TilingState, TooLargeAxes};
 
 /// The render reader this slice replaced: `layout::render_snapshot` wrote
 /// `tiling_eligible: !has_sticky_demotion` and `render::item_is_eligible` read
 /// that flag.
 fn retired_tiling_eligible(world: &World, entity: Entity) -> bool {
-    world.get::<TilingIneligibleFloat>(entity).is_none()
+    world.get::<Tiling>(entity).is_none()
 }
 
 /// The `TrackedWindowState::is_tiled` reader: `!floating`.
@@ -55,7 +56,7 @@ fn retired_is_tabs_participant(world: &World, entity: Entity) -> bool {
         && world.get::<Floating>(entity).is_none()
         && world.get::<NativeFullscreen>(entity).is_none()
         && world.get::<ParkedTile>(entity).is_none()
-        && world.get::<TilingIneligibleFloat>(entity).is_none()
+        && world.get::<Tiling>(entity).is_none()
 }
 
 /// The projection's answers, owned so the world borrow ends with the read.
@@ -133,12 +134,9 @@ fn entity(harness: &mut TestHarness, id: crate::platform::WinID) -> Entity {
     find_window_entity(id, harness.world())
 }
 
-fn sticky_marker(
-    world: &mut World,
-    window: Entity,
-    reason: FloatingReason,
-    diagnostic: TilingIneligibleDiagnostic,
-) {
+/// The sticky record one demotion leaves behind, built the way the Tiling
+/// writer builds it.
+fn sticky_record(world: &mut World, window: Entity, state: TilingState) {
     let strip = world
         .query_filtered::<Entity, With<ActiveWorkspaceMarker>>()
         .single(world)
@@ -153,16 +151,8 @@ fn sticky_marker(
                 .map(WindowItem::id)
         })
         .unwrap_or(StackItemId(1));
-    world.entity_mut(window).insert(TilingIneligibleFloat {
-        strip,
-        item,
-        reason,
-        axes: match reason {
-            FloatingReason::TooLarge(axes) => Some(axes),
-            FloatingReason::ConstraintConflict => None,
-        },
-        diagnostic,
-    });
+    let tiling = Tiling::sticky(strip, item, state).expect("fixture state is sticky floating");
+    world.entity_mut(window).insert(tiling);
 }
 
 fn too_large_horizontal() -> TooLargeAxes {
@@ -212,19 +202,14 @@ fn a_too_large_sticky_float_keeps_its_reason_and_blocks_participation() {
     let window = entity(&mut harness, 0);
     let axes = too_large_horizontal();
     harness.world().entity_mut(window).insert(Floating);
-    sticky_marker(
-        harness.world(),
-        window,
-        FloatingReason::TooLarge(axes),
-        TilingIneligibleDiagnostic::Unfit,
-    );
+    sticky_record(harness.world(), window, TilingState::FloatingTooLarge(axes));
 
     let read = assert_answers(
         harness.world(),
         window,
         ParticipationClass::Floating {
             reason: Some(FloatingReason::TooLarge(axes)),
-            diagnostic: Some(TilingIneligibleDiagnostic::Unfit),
+            diagnostic: Some(TilingDiagnostic::Unfit),
         },
     );
     assert!(!read.tiling_eligible && !read.is_tabs_participant);
@@ -235,11 +220,10 @@ fn a_constraint_conflict_sticky_float_keeps_its_reason() {
     let mut harness = tiled_harness(1);
     let window = entity(&mut harness, 0);
     harness.world().entity_mut(window).insert(Floating);
-    sticky_marker(
+    sticky_record(
         harness.world(),
         window,
-        FloatingReason::ConstraintConflict,
-        TilingIneligibleDiagnostic::Unfit,
+        TilingState::FloatingConstraintConflict,
     );
 
     let read = assert_answers(
@@ -247,7 +231,7 @@ fn a_constraint_conflict_sticky_float_keeps_its_reason() {
         window,
         ParticipationClass::Floating {
             reason: Some(FloatingReason::ConstraintConflict),
-            diagnostic: Some(TilingIneligibleDiagnostic::Unfit),
+            diagnostic: Some(TilingDiagnostic::Unfit),
         },
     );
     assert!(!read.tiling_eligible && !read.is_tabs_participant);
@@ -259,11 +243,10 @@ fn a_fit_recovered_float_stays_out_until_an_explicit_retile() {
     let window = entity(&mut harness, 0);
     let reason = FloatingReason::TooLarge(too_large_horizontal());
     harness.world().entity_mut(window).insert(Floating);
-    sticky_marker(
+    sticky_record(
         harness.world(),
         window,
-        reason,
-        TilingIneligibleDiagnostic::FitRecovered,
+        TilingState::FloatingFitRecovered(reason),
     );
 
     let read = assert_answers(
@@ -271,7 +254,7 @@ fn a_fit_recovered_float_stays_out_until_an_explicit_retile() {
         window,
         ParticipationClass::Floating {
             reason: Some(reason),
-            diagnostic: Some(TilingIneligibleDiagnostic::FitRecovered),
+            diagnostic: Some(TilingDiagnostic::FitRecovered),
         },
     );
     assert!(
@@ -480,19 +463,14 @@ fn one_demoted_member_removes_the_whole_item_from_participation() {
 
     let axes = too_large_horizontal();
     harness.world().entity_mut(second).insert(Floating);
-    sticky_marker(
-        harness.world(),
-        second,
-        FloatingReason::TooLarge(axes),
-        TilingIneligibleDiagnostic::Unfit,
-    );
+    sticky_record(harness.world(), second, TilingState::FloatingTooLarge(axes));
 
     let demoted = assert_answers(
         harness.world(),
         second,
         ParticipationClass::Floating {
             reason: Some(FloatingReason::TooLarge(axes)),
-            diagnostic: Some(TilingIneligibleDiagnostic::Unfit),
+            diagnostic: Some(TilingDiagnostic::Unfit),
         },
     );
     let intact = assert_answers(harness.world(), first, ParticipationClass::Tiled);
