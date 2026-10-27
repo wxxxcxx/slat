@@ -70,7 +70,6 @@ type StripPlacements<'w, 's> = Query<
         &'static ChildOf,
         Option<Ref<'static, ActiveWorkspaceMarker>>,
         Option<&'static ColumnScrolling>,
-        Has<crate::ecs::focus::ArrivalFocusSettling>,
     ),
     Without<PendingSpaceDestruction>,
 >;
@@ -3617,22 +3616,13 @@ pub(crate) fn reshuffle_layout_strip(
         if let Ok(mut cmd) = commands.get_entity(entity) {
             cmd.try_remove::<ReshuffleAroundMarker>();
         }
-        let Some((
-            strip,
-            strip_entity,
-            strip_offset,
-            child,
-            active_marker,
-            column_scrolling,
-            arriving,
-        )) = strips.into_iter().find(|strip| strip.0.contains(entity))
+        let Some((strip, strip_entity, strip_offset, child, active_marker, column_scrolling)) =
+            strips.into_iter().find(|strip| strip.0.contains(entity))
         else {
             return;
         };
 
-        // The focus a Space arrives with is state, not a reveal request, so this
-        // pass stands down with the structural one (ADR 0036).
-        if active_marker.is_some_and(|m| m.is_added()) || arriving {
+        if active_marker.is_some_and(|m| m.is_added()) {
             trace!("reshuffle_layout_strip: skipping newly active workspace {strip_entity}");
             return;
         }
@@ -3704,18 +3694,35 @@ pub(crate) fn ensure_visible_in_strip(
     mut commands: Commands,
 ) {
     for (entity, layout_position) in markers {
-        if let Ok(mut cmd) = commands.get_entity(entity) {
-            cmd.try_remove::<EnsureVisibleMarker>();
-        }
-        let Some((_, strip_entity, strip_position, child, active_marker, _, _)) =
+        let Some((_, strip_entity, strip_position, child, active_marker, _)) =
             strips.into_iter().find(|s| s.0.contains(entity))
         else {
+            // A window in no strip has no column to reveal.
+            if let Ok(mut cmd) = commands.get_entity(entity) {
+                cmd.try_remove::<EnsureVisibleMarker>();
+            }
             continue;
         };
-
+        // The marker is the intent, and the intent belongs to the Space that owns
+        // the window: a click or a command that names a window in a Space the user
+        // is not looking at keeps its marker until that Space is the active one.
+        // Writing it now would scroll a surface nobody can see, and the arrival
+        // would correct it a frame later
+        // ([ADR 0036](../../docs/adr/0036-active-visible-space-gates-reveal.md)).
+        if active_marker.is_none() {
+            trace!("ensure_visible_in_strip: waiting for its Space {strip_entity}");
+            continue;
+        }
+        // The activation frame itself writes nothing: the arrival's own reveal is
+        // the focus path's, which runs after the confirmed focus in `PostUpdate`
+        // ([ADR 0035](../../docs/adr/0035-one-reveal-one-target.md)).
         if active_marker.is_some_and(|m| m.is_added()) {
             trace!("ensure_visible_in_strip: skipping newly active workspace {strip_entity}");
             continue;
+        }
+        // From here the intent is consumed, whether or not it moves anything.
+        if let Ok(mut cmd) = commands.get_entity(entity) {
+            cmd.try_remove::<EnsureVisibleMarker>();
         }
         let Ok((display, dock)) = displays.get(child.parent()) else {
             continue;

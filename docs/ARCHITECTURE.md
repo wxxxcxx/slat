@@ -179,8 +179,8 @@ newly focused window, a macOS notification, or Spool's own restoration — calls
 scroll-into-view with the configured mode, so `center`, `left` and `right` place
 the window at that anchor even when it is already fully visible, and `visible`
 moves it only when it is not. A focus change only moves a strip when that strip
-is the active display's active, visible Space, and only when an explicit intent
-asked for it — the focus a Space arrives with does not; see
+is the active display's active, visible Space, and only when the change is a
+focus intent rather than a migration a Space switch caused; see
 [ADR 0036](adr/0036-active-visible-space-gates-reveal.md). A **structural change**
 (a column added, removed or resized) scrolls the focused window into view; the old
 offset is not preserved — there is no **continuity** compensation — and with
@@ -225,17 +225,18 @@ window" and never "is that Space on screen", which is how a hidden Space used to
 scroll itself before the visible Space's final focus scrolled it back — the
 `-1087 -> 4 -> -1087` twitch.
 
-The Space that just became the active one is **settling** its focus, and settling
-reveals nothing: `reconcile_display_space_projections` writes
-`ArrivalFocusSettling` together with `ActiveWorkspaceMarker`, and while it is
-present `autocenter_window_on_focus` and `reshuffle_layout_strip` stand down, so
-the offset the user left the Space at is exactly what they come back to. It ends
-on the first explicit reveal intent that names no window of its own
-(`EnsureVisibleMarker` from a keyboard change or a command), on the confirmation
-of the window a click named, or when the Space stops being active. A click on a
-window in another Space parks `PendingReveal` on that Space's strip and is handed
-to the same shortfall reveal once the Space is active, so a click still reveals
-exactly its own column, once. The structural pass keeps 0035's rules. See
+The second filter is intent, and `FocusCoordinator` already records it: the
+request it most recently admitted, with its target, its kind and its outcome
+(`FocusSnapshot::request`). An `Automatic` request is a migration the layout
+asked for — a Space restoring its remembered focus — so its confirmation changes
+state and nothing else; so does a confirmation that only lights a window while
+the request it belongs to is still awaited. Everything else reveals: an
+`Explicit` request naming the confirmed window, and a confirmed focus change with
+no request at all. No arrival state of its own is kept: a confirmation that
+landed while its Space was hidden could not reveal then, so the frame the Space
+becomes the active one reveals the focus it arrived with, when an explicit
+request named it. A duplicate confirmation of the already-focused window is not a
+focus change and re-derives nothing. See
 [ADR 0036](adr/0036-active-visible-space-gates-reveal.md).
 
 A marked window that is *not* the focus is not exposed: a column outside the

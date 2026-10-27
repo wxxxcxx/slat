@@ -3173,8 +3173,13 @@ fn focus_query_timeout_never_focuses_an_arbitrary_window() {
         .run(commands);
 }
 
+/// A repeated confirmation of the already-focused window is not a focus change:
+/// the marker already names that window and its reveal already ran, so the pass
+/// re-derives nothing and the strip keeps the offset it rests at
+/// ([ADR 0036](../../docs/adr/0036-active-visible-space-gates-reveal.md)). This
+/// is the pass the captured Space-return log named as its third writer.
 #[test]
-fn test_repeated_external_focus_reshuffles_already_focused_window() {
+fn test_repeated_external_focus_keeps_the_focused_window_where_the_strip_rests() {
     let commands = vec![
         Event::MenuOpened { window_id: 0 },
         Event::ActionRequested {
@@ -3214,7 +3219,20 @@ fn test_repeated_external_focus_reshuffles_already_focused_window() {
         })
         .on_iteration(4, |world, _state| {
             assert_focused!(world, 0);
-            assert_window_at!(world, 0, 0, TEST_MENUBAR_HEIGHT);
+            let mut query = world.query::<(
+                &LayoutStrip,
+                Option<&StripOffset>,
+                Has<ActiveWorkspaceMarker>,
+            )>();
+            let (_, offset, _) = query
+                .iter(world)
+                .find(|(_, _, active)| *active)
+                .expect("active strip");
+            assert_eq!(
+                offset.map(|offset| offset.0),
+                Some(Origin::new(-TEST_DISPLAY_WIDTH, 0)),
+                "a repeated confirmation may not re-derive the strip it already rests on"
+            );
         })
         .run(commands);
 }
