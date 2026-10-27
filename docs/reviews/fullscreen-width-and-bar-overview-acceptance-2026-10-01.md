@@ -87,10 +87,10 @@ AX 设 `AXFullScreen` 进出原生全屏。两种形态各测一次：
 | `Absolute(777.0)` | col2 整列消失 | col2 = `Absolute(777.0)` |
 | `ViewportRatio(0.75)`（= `alt+=` 形态） | col2 整列消失 | col2 = `ViewportRatio(0.75)` |
 
-第二行为用户报告的确切场景：`window grow width` 产出 `ViewportRatio`，且 config
+第二行为用户报告的确切场景：`window width grow` 产出 `ViewportRatio`，且 config
 规则 0.66 在场，退出后仍是 0.75 而非 0.66，证明显式意图压过规则。
 
-> 探测方式：`spool window grow width --window <id>` 等价于 `alt+=`
+> 探测方式：`spool window width grow --window <id>` 等价于 `alt+=`
 > （同一 `grow_width` 动作）。**不**用 `spool space layout width <n>`——那个把数值
 > 解析成 `Absolute` 点数，与 `alt+=` 的 `ViewportRatio` 不同形态。
 

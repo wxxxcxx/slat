@@ -252,7 +252,7 @@ Gate         : {SLOT_ENV}=<root-approved built sha256> required
                 ps eww -p <pid> contains {FIXTURE_CONFIG}  -> ownership proof
  3. history     launch a SECOND owned Ghostty (own config dir) and focus it
                 -> DIFFERENT source-Space focus history, with NO user window touched
- 4. start frame spool window grow width (x3)       -> restored frame distinguishable
+ 4. start frame spool window width grow (x3)       -> restored frame distinguishable
                                                      from the ordinary layout target
  5. sampler     hfsample <pid> <secs> <cg-wid> 240 > samples-<phase>.jsonl  (background)
                   fields: n,t,present,id,x,y,w,h,onscreen,alpha,layer,

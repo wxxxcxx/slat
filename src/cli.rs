@@ -123,8 +123,59 @@ pub(crate) fn command() -> Command {
     ))
     .subcommand(target(Command::new("move").arg(positional("direction"))))
     .subcommand(target(Command::new("center")))
-    .subcommand(target(Command::new("grow").arg(positional("axis"))))
-    .subcommand(target(Command::new("shrink").arg(positional("axis"))))
+    .subcommand(target(
+        Command::new("grow")
+            .about("Grow height by the configured viewport ratio; width uses `window width grow`")
+            .arg(positional("axis").value_parser(["height"])),
+    ))
+    .subcommand(target(
+        Command::new("shrink")
+            .about(
+                "Shrink height by the configured viewport ratio; width uses `window width shrink`",
+            )
+            .arg(positional("axis").value_parser(["height"])),
+    ))
+    .subcommand(
+        Command::new("width")
+            .display_order(0)
+            .about("Adjust tiled column or floating window width in viewport-ratio terms")
+            .long_about(
+                "Adjust tiled column or floating window width in viewport-ratio terms. \
+                 `cycle` selects the next preset; `grow` and `shrink` use the configured \
+                 viewport-ratio step and do not cycle. \
+                 A column's width is its window content area, excluding the Column Tabs bar; \
+                 100% is the usable display viewport.",
+            )
+            .subcommand(target(
+                Command::new("cycle")
+                    .about("Select the next configured width preset, wrapping at the end")
+                    .long_about(
+                        "Select the next configured width preset, wrapping after the last one. \
+                         Presets are ratios of the usable display viewport; a column's window \
+                         content excludes the Column Tabs bar.",
+                    ),
+            ))
+            .subcommand(target(
+                Command::new("grow")
+                    .about("Grow width by the configured viewport ratio without cycling")
+                    .long_about(
+                        "Grow width by the configured viewport ratio without cycling. The step \
+                         is options.window_resize_step of the usable viewport, and growth stops \
+                         at 100%; it does not wrap to a preset. A column's window content \
+                         excludes the Column Tabs bar.",
+                    ),
+            ))
+            .subcommand(target(
+                Command::new("shrink")
+                    .about("Shrink width by the configured viewport ratio without cycling")
+                    .long_about(
+                        "Shrink width by the configured viewport ratio without cycling. The step \
+                         is options.window_resize_step of the usable viewport, bounded by the \
+                         first configured width preset; it does not wrap. A column's window \
+                         content excludes the Column Tabs bar.",
+                    ),
+            )),
+    )
     .subcommand(target(Command::new("maximize")))
     .subcommand(target(Command::new("snap")))
     .subcommand(
@@ -503,6 +554,138 @@ mod tests {
             )
         );
         assert!(parse_from(["spool", "action", "window", "focus", "42"]).is_err());
+    }
+
+    #[test]
+    fn window_width_commands_preserve_action_target_and_controls() {
+        use spool_shared_types::commands::{Action, Operation, ResizeAxis, ResizeDirection};
+
+        for (verb, operation) in [
+            ("cycle", Operation::CycleWidth),
+            (
+                "grow",
+                Operation::Resize {
+                    axis: ResizeAxis::Width,
+                    direction: ResizeDirection::Grow,
+                },
+            ),
+            (
+                "shrink",
+                Operation::Resize {
+                    axis: ResizeAxis::Width,
+                    direction: ResizeDirection::Shrink,
+                },
+            ),
+        ] {
+            let Invocation::Action {
+                action,
+                timeout_ms,
+                json,
+            } = parse_from(["spool", "window", "width", verb]).unwrap()
+            else {
+                panic!("untargeted window width action")
+            };
+            assert_eq!(action, Action::Window(operation.clone()));
+            assert_eq!(timeout_ms, 5000);
+            assert!(!json);
+
+            let Invocation::Action {
+                action,
+                timeout_ms,
+                json,
+            } = parse_from([
+                "spool",
+                "window",
+                "width",
+                verb,
+                "--window",
+                "42",
+                "--timeout=250ms",
+                "--json",
+            ])
+            .unwrap()
+            else {
+                panic!("window width action")
+            };
+            assert_eq!(
+                action,
+                Action::TargetedWindow {
+                    window_id: 42,
+                    operation,
+                }
+            );
+            assert_eq!(timeout_ms, 250);
+            assert!(json);
+        }
+
+        for args in [
+            vec!["spool", "window", "width"],
+            vec!["spool", "window", "width", "grow", "--window", "0"],
+            vec!["spool", "window", "width", "shrink", "--timeout", "0s"],
+            vec!["spool", "window", "width", "resize"],
+        ] {
+            let result = parse_from(args.clone());
+            assert!(
+                if args == ["spool", "window", "width"] {
+                    matches!(result, Ok(Invocation::Help(_)))
+                } else {
+                    result.is_err()
+                },
+                "unexpected result for {args:?}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn width_help_names_viewport_ratio_and_no_cycle_axes() {
+        let mut command = command();
+        let window = command.find_subcommand_mut("window").unwrap();
+        let width = window.find_subcommand_mut("width").unwrap();
+        let width_help = width.render_long_help().to_string();
+        assert!(width_help.contains("window content"));
+        assert!(width_help.contains("excluding the Column Tabs bar"));
+        assert!(width_help.contains("100% is the usable display viewport"));
+        let grow_help = width
+            .find_subcommand_mut("grow")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+        assert!(grow_help.contains("options.window_resize_step"));
+        assert!(grow_help.contains("does not wrap"));
+
+        for args in [
+            vec!["spool", "window", "grow", "width"],
+            vec!["spool", "window", "shrink", "width"],
+        ] {
+            let error = parse_from(args).unwrap_err();
+            assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
+        }
+    }
+
+    #[test]
+    fn height_grow_and_shrink_remain_targetable() {
+        use spool_shared_types::commands::{Action, Operation, ResizeAxis, ResizeDirection};
+
+        for (verb, direction) in [
+            ("grow", ResizeDirection::Grow),
+            ("shrink", ResizeDirection::Shrink),
+        ] {
+            let Invocation::Action { action, .. } =
+                parse_from(["spool", "window", verb, "height", "--window", "42"]).unwrap()
+            else {
+                panic!("window {verb} height action")
+            };
+            assert_eq!(
+                action,
+                Action::TargetedWindow {
+                    window_id: 42,
+                    operation: Operation::Resize {
+                        axis: ResizeAxis::Height,
+                        direction,
+                    },
+                }
+            );
+        }
     }
 
     #[test]

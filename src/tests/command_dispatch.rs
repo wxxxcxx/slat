@@ -270,6 +270,64 @@ fn explicit_resize_does_not_resize_the_focused_window() {
 }
 
 #[test]
+fn canonical_width_commands_reach_the_typed_dispatch_paths() {
+    use crate::cli::{Invocation, parse_from};
+    use crate::commands::{ResizeAxis, ResizeDirection};
+    use crate::events::Event;
+
+    for (verb, operation) in [
+        (
+            "grow",
+            Operation::Resize {
+                axis: ResizeAxis::Width,
+                direction: ResizeDirection::Grow,
+            },
+        ),
+        (
+            "shrink",
+            Operation::Resize {
+                axis: ResizeAxis::Width,
+                direction: ResizeDirection::Shrink,
+            },
+        ),
+        ("cycle", Operation::CycleWidth),
+    ] {
+        let Invocation::Action {
+            action,
+            timeout_ms,
+            json,
+        } = parse_from(["spool", "window", "width", verb, "--window", "1"]).unwrap()
+        else {
+            panic!("window width {verb} action")
+        };
+        assert_eq!(
+            action,
+            Action::TargetedWindow {
+                window_id: 1,
+                operation,
+            }
+        );
+        assert_eq!(timeout_ms, 5000);
+        assert!(!json);
+
+        let mut harness = harness();
+        let selected = float(&mut harness, 1);
+        let focused = find_window_entity(0, harness.world());
+        harness
+            .world()
+            .write_message(Event::action_requested(action));
+        harness.world().run_schedule(PreUpdate);
+        assert!(
+            harness.world().get::<ResizeMarker>(selected).is_some(),
+            "window width {verb} reaches the selected floating window"
+        );
+        assert!(harness.world().get::<ResizeMarker>(focused).is_none());
+        assert!(harness.world().get::<FocusedMarker>(focused).is_some());
+        assert!(harness.mock_state.take_focus_requests().is_empty());
+    }
+}
+
+#[test]
 fn explicit_maximize_restores_selected_floating_window_without_focus() {
     let mut harness = harness();
     let selected = float(&mut harness, 1);

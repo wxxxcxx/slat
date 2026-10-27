@@ -109,7 +109,7 @@ XDG_CONFIG_HOME=/tmp/spool-fslive/cfg-sibling open -na Ghostty.app \
     --args --config-file=/tmp/spool-fslive/cfg-sibling/config
 spool window focus <sibling-owned-wid>
 # 4. distinguishable restored start frame (not the ordinary target)
-spool window grow width        # x3, real CLI, on the OWNED window only
+spool window width grow        # x3, real CLI, on the OWNED window only
 # 5. high-frequency sampler (background)
 hfsample <pid> <secs> <cg-wid> 240 > samples-entry.jsonl
 # 6. entry

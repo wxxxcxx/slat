@@ -4,7 +4,8 @@
 
 > 实施状态（2026-09-04）：后续设计评审已经收敛为统一的窗口语义 action，
 > 本文下方的候选命名和兼容别名仅保留为调研过程，不再代表当前接口。
-> 当前接口使用 `window move <direction>`、`window grow|shrink width|height`、
+> 当前接口使用 `window move <direction>`、`window width cycle|grow|shrink`、
+> `window grow|shrink height`、
 > `window maximize`、`window toggle floating|stack` 和 `window focus other-layer`；
 > Lua 对应入口统一位于单数命名空间 `spool.action`，旧命令不保留别名。
 
@@ -136,7 +137,7 @@ Hyprland 的 `pin` 和 special workspace 建立在 Wayland 合成器对所有表
 - 浮动窗口获得焦点后，方向 focus 按几何中心寻找同方向最近浮动窗口；
 - `window raise floating`；
 - `window togglefloatlayer`；
-- `window center`、preset width grow/shrink、`window snap`；
+- `window center`、`window width grow|shrink|cycle`、`window snap`；
 - `window nextdisplay` / `nextdisplaysend`；
 - `window move-to-space <window-id> <space-id> stay|follow`。
 
