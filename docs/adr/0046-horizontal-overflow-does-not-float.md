@@ -5,8 +5,12 @@
 - Amends the eligibility, column-width, and overflow consequences of
   [0024](0024-tiling-eligibility-floating-and-deck-commands.md).
 - Preserves the single sticky-policy owner of
-  [0031](0031-tiling-is-the-sticky-policy-owner.md) and the additive Column Tabs
-  bar of [0045](0045-column-tabs-bar-is-additive-side-chrome.md).
+  [0031](0031-tiling-is-the-sticky-policy-owner.md) and the Column Tabs bar of
+  [0045](0045-column-tabs-bar-is-additive-side-chrome.md).
+- Superseded in part by
+  [0049](0049-column-tabs-bar-floats-outside-column-layout.md): the bar floats, so
+  the strip's real extent is every column's content width. Eligibility, width caps
+  and the "overflow is carried, not floated" rule are unchanged.
 
 ## Context
 

@@ -3,10 +3,13 @@
 //! A Column Tabs column shows one stack item filling the column's window
 //! viewport at a time. The bar is Spool's own chrome, drawn in its own
 //! non-activating panel beside that content, and it is the only clickable
-//! surface Spool owns inside a display's usable area. Its width is additive: the
-//! column reserves it next to the window content instead of taking anything from
-//! the window, so a bar never narrows or shortens a window
-//! ([ADR 0045](../../../docs/adr/0045-column-tabs-bar-is-additive-side-chrome.md)).
+//! surface Spool owns inside a display's usable area. The bar **floats**: it is
+//! derived from the column's content rectangle and contributes nothing back to
+//! it, so a bar never narrows, shortens, moves or rescales a window, never widens
+//! the strip's scroll range, and is never part of a focus reveal. It may overlap
+//! another window, a padding band, a gap, or a screen edge; nothing is moved out
+//! of its way ([ADR
+//! 0049](../../../docs/adr/0049-column-tabs-bar-floats-outside-column-layout.md)).
 //!
 //! The split follows the Bar's: this module owns the decisions — which columns
 //! get a bar, which icons it shows, which item is active, and what a click means
@@ -44,7 +47,7 @@ use crate::platform::{Pid, WinID, WorkspaceId};
 use crate::presentation::{SlotPoint, SlotRect};
 
 pub(crate) use appkit::AppKitTabsBarSurface;
-pub(crate) use layout::{BarRect, stack_scroll_limit};
+pub(crate) use layout::{BarOrientation, BarRect, stack_scroll_limit};
 
 /// One icon in a Column Tabs bar: one stack item's representative window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,28 +80,47 @@ pub(crate) struct TabsBarPlan {
     /// carries an older revision is refused, because the column it names may
     /// hold different items now.
     pub generation: u64,
-    /// The bar's rectangle in global slot points.
+    /// The bar's rectangle in global slot points. It is outside the column's
+    /// layout, so it is not part of any frame, extent, scroll range or reveal.
     pub rect: BarRect,
-    /// Which side of the column the bar occupies.
+    /// Which side of the column the bar floats on. It also decides whether the
+    /// icons flow down the y axis (`left`/`right`) or across x (`top`/`bottom`).
     pub position: TabsBarPosition,
     /// One icon's edge length in points.
     pub icon_size: f64,
-    /// The bar's own vertical icon scroll, already clamped into its range. The
-    /// icons are stacked top to bottom with one cell per item, so a column with
-    /// more items than the bar can show scrolls this band instead of selecting
-    /// another item.
+    /// Gap between two adjacent icon cells, along the bar's flow axis.
+    pub spacing: f64,
+    /// Visual corner radius in points.
+    pub corner_radius: f64,
+    /// The bar's own icon scroll, already clamped into its range. The icons are
+    /// stacked along the flow axis with one cell per item, so a column with more
+    /// items than the bar can show scrolls this band instead of selecting another
+    /// item.
     pub scroll: f64,
     /// The column's icons in stack order.
     pub icons: Vec<TabsBarIcon>,
 }
 
 impl TabsBarPlan {
-    /// The bar's vertical icon band, in bar-local coordinates.
+    /// The axis the bar's icons flow along: y for `left`/`right`, x for
+    /// `top`/`bottom`.
+    pub(crate) fn orientation(&self) -> BarOrientation {
+        BarOrientation::from_position(self.position)
+    }
+
+    /// The bar's icon band, in bar-local coordinates.
     ///
     /// Drawing, tooltip rectangles and click hit-testing all read this, so the
-    /// three share one cell size and one scroll offset.
+    /// three share one orientation, one cell size, one spacing and one scroll
+    /// offset.
     pub(crate) fn stack(&self) -> layout::BarStack {
-        layout::BarStack::new(self.rect.local(), self.icons.len(), self.scroll)
+        layout::BarStack::new(
+            self.rect.local(),
+            self.orientation(),
+            self.icons.len(),
+            self.spacing,
+            self.scroll,
+        )
     }
 }
 
@@ -115,11 +137,11 @@ pub(crate) struct TabsBarClick {
     pub generation: u64,
 }
 
-/// A raw scroll on one bar's vertical icon band.
+/// A raw scroll on one bar's icon band.
 ///
-/// A bar scroll moves that bar's icons; it never selects another item, so this
-/// never becomes an `Action`. The planner folds the delta into the bar's own
-/// clamped scroll offset.
+/// A bar scroll moves that bar's icons along its own flow axis; it never selects
+/// another item, so this never becomes an `Action`. The planner folds the delta
+/// into the bar's own clamped scroll offset.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TabsBarScroll {
     /// The Space whose bar was scrolled.
@@ -381,9 +403,11 @@ pub(crate) fn update_tabs_bars(
     }
 
     let preferences = config.column_tabs();
-    let bar_width = i64::from(preferences.bar_width_points());
     let icon_size = f64::from(preferences.icon_size_points());
+    let spacing = f64::from(preferences.icon_spacing_points());
+    let corner_radius = preferences.corner_radius;
     let bar_position = preferences.bar_position;
+    let orientation = BarOrientation::from_position(bar_position);
     let focused = windows.focused().map(|(_, entity)| entity);
     let mut plans = Vec::new();
     // A bar scroll moves that bar's own icon band; it is never an Action, so it
@@ -458,10 +482,12 @@ pub(crate) fn update_tabs_bars(
             else {
                 continue;
             };
+            // The bar floats: its rectangle is derived from the column's own
+            // content placement plus the strip's position, and from nothing the
+            // column reserved for it. No column width, frame, scroll range or
+            // reveal depends on the answer.
             let content_slot = bar_content_slot(strip_position.0, placement, viewport);
-            let TabsBarPlacement::Placed(slot) =
-                place_tabs_bar(content_slot, bar_width, bar_position)
-            else {
+            let TabsBarPlacement::Placed(slot) = place_tabs_bar(content_slot, preferences) else {
                 // The bar cannot be drawn at all for this column; the content
                 // stays exactly as the layout placed it.
                 continue;
@@ -491,20 +517,24 @@ pub(crate) fn update_tabs_bars(
                 continue;
             }
             // The icon band's own scroll: one square cell per item, clamped to the
-            // band the bar can show. A column with more items than the bar is tall
-            // scrolls its icons instead of selecting another item.
+            // band the bar can show along its own flow axis. A column with more
+            // items than the bar can show scrolls its icons instead of selecting
+            // another item.
             let scroll = bars.scroll_offset(
                 strip.id(),
                 column,
-                stack_scroll_limit(rect.width, rect.height, icons.len()),
+                stack_scroll_limit(rect, orientation, spacing, icons.len()),
             );
             tracing::trace!(
                 display_id,
                 space = strip.id(),
                 column = column.0,
-                bar_side = bar_position.as_str(),
+                bar_position = bar_position.as_str(),
+                bar_thickness = preferences.bar_thickness_points(),
                 bar_x = slot.bar.origin.x,
+                bar_y = slot.bar.origin.y,
                 content_width = slot.content.width,
+                content_height = slot.content.height,
                 icon_scroll = scroll,
                 "column_tabs_bar_planned"
             );
@@ -516,6 +546,8 @@ pub(crate) fn update_tabs_bars(
                 rect,
                 position: bar_position,
                 icon_size,
+                spacing,
+                corner_radius,
                 scroll,
                 icons,
             });
@@ -527,12 +559,13 @@ pub(crate) fn update_tabs_bars(
 
 /// One column's content rectangle, in the strip's own coordinate space.
 ///
-/// This is the rectangle the bar is placed beside, and it is the *column's*: the
-/// whole content edge the column reserved plus the whole viewport height. It is
-/// deliberately not the frame of the window in front, because a window can be
-/// narrower than its column (a native maximum) or shorter, and a bar that
-/// followed such a frame would sit in the middle of the column and stop short of
-/// its full height.
+/// This is the rectangle the floating bar is derived from, and it is the
+/// *column's* whole rectangle: the column's content width and the whole viewport
+/// height, offset by the strip's own position. It is deliberately not the frame of
+/// the window in front, because a window can be narrower than its column (a native
+/// maximum) or shorter, and a bar that followed such a frame would sit in the
+/// middle of the column and stop short of its full height. It also never includes
+/// anything the bar might reserve, because a floating bar reserves nothing.
 fn bar_content_slot(
     strip_origin: crate::manager::Origin,
     placement: &ColumnPlacement<'_>,

@@ -701,12 +701,13 @@ fn setup_world_and_strip() -> (World, LayoutStrip, Vec<Entity>) {
 }
 
 #[test]
-fn column_placement_separates_the_bar_side_slot_edge_from_the_content_edge() {
+fn column_placement_is_the_content_itself_on_every_column() {
     let (_, mut strip, entities) = setup_world_and_strip();
     strip.set_width_context(Some(1200), WidthIntent::Absolute(400.0));
-    strip.set_tabs_chrome(TabsChrome::new(
-        28,
-        crate::config::column_tabs::TabsBarPosition::Left,
+    // A Tabs default with a left-side floating bar: the mode changes what the
+    // column's items do, never where the column is or how wide it is, because the
+    // bar floats outside the layout.
+    strip.set_column_mode_config(ColumnModeConfig::new(
         crate::column_tabs::ColumnDefaultMode::Tabs,
     ));
     let frame = |_| Some(IRect::new(0, 0, 400, 600));
@@ -714,12 +715,18 @@ fn column_placement_separates_the_bar_side_slot_edge_from_the_content_edge() {
         .column_positions(&frame, Some(600))
         .collect::<Vec<_>>();
     assert_eq!(placements.len(), 3);
-    assert_eq!(placements[0].slot_left, 0);
-    assert_eq!(placements[0].content_left, 28);
-    assert_eq!(placements[0].content_width, 400);
-    assert_eq!(placements[0].extent, 428);
-    assert_eq!(placements[1].slot_left, 428);
-    assert_eq!(placements[1].content_left, 456);
+    for (index, placement) in placements.iter().enumerate() {
+        assert_eq!(placement.content_width, 400);
+        assert_eq!(
+            placement.extent, 400,
+            "a column occupies its content width alone"
+        );
+        assert_eq!(
+            placement.content_left,
+            400 * i32::try_from(index).expect("three columns"),
+            "columns are adjacent with no gap reserved for a bar"
+        );
+    }
     assert_eq!(entities.len(), placements.len());
 }
 

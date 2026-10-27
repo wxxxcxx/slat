@@ -17,9 +17,8 @@ use bevy::ecs::entity::{Entity, EntityHashMap, EntityHashSet};
 use bevy::math::IRect;
 use tracing::{Level, instrument, trace};
 
-use crate::column_tabs::{ColumnMode, TabsBarPlacement, TabsBarSuppressed, place_tabs_bar};
+use crate::column_tabs::ColumnMode;
 use crate::config::Config;
-use crate::config::column_tabs::TabsBarPosition;
 use crate::ecs::NativeWindowSizeRange;
 use crate::ecs::column_tabs_presentation::TabsSelectionState;
 use crate::ecs::layout::{
@@ -164,24 +163,19 @@ pub(crate) struct TabsColumnSelection {
 /// The swiping flag and vertical-move threshold ride along because the Diff
 /// stage owns the snap decision and must stay a two-input function; they are not
 /// part of the window map.
-/// One Column Tabs column's bar and the window content it sits beside, in global
-/// slot coordinates.
+/// One Column Tabs column's content rectangle in global slot coordinates.
 ///
-/// This is geometry evidence, not the overlay itself: the `AppKit` bar is built
-/// from the same [`place_tabs_bar`] inputs in `ecs::tabs_bar`, so a bar can never
-/// disagree with the frames its column was given.
+/// This is the whole column, and it is exactly what the Column Tabs bar is placed
+/// around: the floating bar in `ecs::tabs_bar` derives its own rectangle from this
+/// one plus the configured side, so a bar never changes a frame and a frame never
+/// reserves room for a bar
+/// ([ADR 0049](../../docs/adr/0049-column-tabs-bar-floats-outside-column-layout.md)).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TabsBarRecord {
-    /// The column the bar belongs to.
+    /// The column the record belongs to.
     pub column: ColumnId,
-    /// The bar rectangle, absent when the bar cannot be drawn at all.
-    pub bar: Option<IRect>,
     /// The window content rectangle this column's items were projected into.
     pub content: IRect,
-    /// Why the bar is hidden, when it is.
-    pub suppressed: Option<TabsBarSuppressed>,
-    /// Which side of the column the bar occupies.
-    pub position: TabsBarPosition,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -579,12 +573,6 @@ pub(crate) fn render_desktop_layout(
     } else {
         Vec::new()
     };
-    // The strip owns the Column Tabs chrome, so a frame and the bar beside it are
-    // derived from one decision (ADR 0045). Render never re-derives the bar width
-    // from configuration on its own.
-    let chrome = strip.tabs_chrome();
-    let bar_width = i64::from(chrome.bar_width());
-    let bar_position = chrome.side();
     let tabs_entities = tabs_plans
         .iter()
         .flat_map(|column| &column.items)
@@ -623,27 +611,9 @@ pub(crate) fn render_desktop_layout(
         else {
             continue;
         };
-        // The bar is additive chrome beside the content: the content keeps the
-        // whole column viewport, and the bar takes its own width next to it. The
-        // column's extent — reserved by the strip's column positions — is exactly
-        // content plus bar, so the bar can never overlap another column.
-        let content_slot = SlotRect {
-            origin: SlotPoint {
-                x: i64::from(column_rect.min.x),
-                y: 0,
-            },
-            width: i64::from(column_rect.width()),
-            height: i64::from(viewport_size.y),
-        };
-        let (bar, suppressed) = match place_tabs_bar(content_slot, bar_width, bar_position) {
-            TabsBarPlacement::Placed(slot) => {
-                let Some(bar) = offset_slot_rect(slot.bar, offset) else {
-                    continue;
-                };
-                (Some(bar), None)
-            }
-            TabsBarPlacement::Suppressed(reason) => (None, Some(reason)),
-        };
+        // The whole column viewport is the content: a floating Column Tabs bar
+        // takes no width and no height from it, so no frame below reserves room
+        // for a bar.
         let content_top: i32 = 0;
         let content_height = viewport_size.y;
         let mut rendered_any = false;
@@ -691,10 +661,7 @@ pub(crate) fn render_desktop_layout(
             };
             layout.tabs_bars.push(TabsBarRecord {
                 column: column.id,
-                bar,
                 content,
-                suppressed,
-                position: bar_position,
             });
             layout.tabs_columns.push(TabsColumnSelection {
                 column: column.id,
@@ -721,7 +688,7 @@ fn offset_slot_rect(rect: SlotRect, offset: Origin) -> Option<IRect> {
 mod tests {
     use super::*;
     use crate::ecs::layout::{
-        Column, HeightConstraint, TabsChrome, WidthConstraint, WidthIntent, WindowItem,
+        Column, ColumnModeConfig, HeightConstraint, WidthConstraint, WidthIntent, WindowItem,
     };
     use crate::ecs::window_frame::checked_window_frame;
     use crate::manager::Size;
@@ -811,14 +778,9 @@ mod tests {
     /// Publishes the configuration and viewport a strip owns in a running app, so
     /// a hand-built fixture lays out exactly as the live schedule would.
     fn prepared(strip: &LayoutStrip, config: &Config, viewport: IRect) -> LayoutStrip {
-        let preferences = config.column_tabs();
         let mut strip = strip.clone();
         strip.set_height_context(Some(viewport.height()));
-        strip.set_tabs_chrome(TabsChrome::new(
-            preferences.bar_width_points(),
-            preferences.bar_position,
-            config.column_default_mode(),
-        ));
+        strip.set_column_mode_config(ColumnModeConfig::new(config.column_default_mode()));
         strip
     }
 
@@ -1847,113 +1809,84 @@ mod tests {
         (strip, entities, windows)
     }
 
-    /// A Tabs column with the default chrome: the three items overflow the
-    /// viewport, so the column presents Tabs and reserves a bar.
+    /// A Tabs column with the published mode default: the three items overflow the
+    /// viewport, so the column presents Tabs.
     fn tabs_column_with_config(column_tabs: &str) -> (LayoutStrip, Vec<Entity>, IRect) {
         let (strip, entities, _) = overflowing_column();
         let config = Config::try_from(column_tabs).expect("test configuration");
         let mut strip = strip;
-        // The chrome and the viewport are strip state, exactly as the live
-        // schedule publishes them, so render and the column positions read one
-        // decision.
+        // The mode default and the viewport are strip state, exactly as the live
+        // schedule publishes them. The bar's own geometry is not strip state: it
+        // floats outside the layout, so nothing here carries a bar thickness.
         strip.set_height_context(Some(900));
-        let preferences = config.column_tabs();
-        strip.set_tabs_chrome(TabsChrome::new(
-            preferences.bar_width_points(),
-            preferences.bar_position,
-            config.column_default_mode(),
-        ));
+        strip.set_column_mode_config(ColumnModeConfig::new(config.column_default_mode()));
         (strip, entities, IRect::new(0, 0, 900, 900))
     }
 
     #[test]
-    fn a_right_bar_is_additive_and_never_narrows_or_shortens_a_window() {
-        let (strip, entities, content) = tabs_column_with_config(
-            r#"{"column_tabs": {"bar_position": "right", "bar_width": 40, "icon_size": 20}}"#,
-        );
-        let windows = tabs_snapshot(
-            &entities,
-            &[(VerticalCap::Unbounded, HorizontalCap::Unbounded); 3],
-        );
-        let layout = render_with_columns_config(
-            &strip,
-            IRect::new(0, 0, 1_000, 900),
-            &windows,
-            r#"{"column_tabs": {"bar_position": "right", "bar_width": 40, "icon_size": 20}}"#,
-        );
-        let bars = layout.tabs_bars();
-        assert_eq!(bars.len(), 1);
-        assert_eq!(
-            bars[0].bar,
-            Some(IRect::new(900, 0, 940, 900)),
-            "a right bar sits after the content at the content's full height"
-        );
-        assert_eq!(bars[0].content, content);
-        assert_eq!(bars[0].position.as_str(), "right");
-        for entity in &entities {
-            assert_eq!(
-                layout.get(*entity),
-                Some(content),
-                "every item keeps the whole column viewport; the bar takes nothing"
+    fn a_column_tabs_bar_changes_no_frame_on_any_of_the_four_sides() {
+        for column_tabs in [
+            r#"{"column_tabs": {"bar_position": "left", "bar_thickness": 40, "icon_size": 20}}"#,
+            r#"{"column_tabs": {"bar_position": "right", "bar_thickness": 40, "icon_size": 20}}"#,
+            r#"{"column_tabs": {"bar_position": "top", "bar_thickness": 40, "icon_size": 20}}"#,
+            r#"{"column_tabs": {"bar_position": "bottom", "bar_thickness": 40, "bar_offset": -8}}"#,
+        ] {
+            let (strip, entities, content) = tabs_column_with_config(column_tabs);
+            let windows = tabs_snapshot(
+                &entities,
+                &[(VerticalCap::Unbounded, HorizontalCap::Unbounded); 3],
             );
+            let layout = render_with_columns_config(
+                &strip,
+                IRect::new(0, 0, 1_000, 900),
+                &windows,
+                column_tabs,
+            );
+            let bars = layout.tabs_bars();
+            assert_eq!(bars.len(), 1, "{column_tabs} publishes one Tabs column");
+            assert_eq!(
+                bars[0].content, content,
+                "{column_tabs}: the recorded content rectangle is the whole column"
+            );
+            assert_eq!(
+                content,
+                IRect::new(0, 0, 900, 900),
+                "{column_tabs}: the column is its content width and the full viewport"
+            );
+            for entity in &entities {
+                assert_eq!(
+                    layout.get(*entity),
+                    Some(content),
+                    "{column_tabs}: every item keeps the whole column; the bar takes nothing"
+                );
+            }
         }
     }
 
     #[test]
-    fn a_left_bar_is_additive_and_the_content_starts_after_it() {
-        let (strip, entities, _) = tabs_column_with_config(
-            r#"{"column_tabs": {"bar_position": "left", "bar_width": 40, "icon_size": 20}}"#,
-        );
-        let windows = tabs_snapshot(
-            &entities,
-            &[(VerticalCap::Unbounded, HorizontalCap::Unbounded); 3],
-        );
-        let layout = render_with_columns_config(
-            &strip,
-            IRect::new(0, 0, 1_000, 900),
-            &windows,
-            r#"{"column_tabs": {"bar_position": "left", "bar_width": 40, "icon_size": 20}}"#,
-        );
-        let bars = layout.tabs_bars();
-        assert_eq!(bars.len(), 1);
-        assert_eq!(
-            bars[0].bar,
-            Some(IRect::new(0, 0, 40, 900)),
-            "a left bar takes the column's first 40 points"
-        );
-        let content = IRect::new(40, 0, 940, 900);
-        assert_eq!(bars[0].content, content);
-        for entity in &entities {
-            assert_eq!(
-                layout.get(*entity),
-                Some(content),
-                "the content keeps its width and starts after the bar"
-            );
-        }
-    }
-
-    #[test]
-    fn a_stack_column_reserves_no_bar_width_and_shows_no_bar() {
+    fn a_stack_column_shows_no_bar_and_keeps_its_own_item_heights() {
         let (strip, entities, windows) = overflowing_column();
         // The pinned Stack mode wins over the overflowing content, so the column
-        // renders as a stack and reserves nothing extra.
+        // renders as a stack and publishes no bar record.
         let mut strip = strip;
         let id = strip.column_id(entities[0]).unwrap();
         strip
             .set_mode_override(id, Some(crate::column_tabs::ColumnMode::Stack))
             .unwrap();
-        strip.set_tabs_chrome(TabsChrome::new(
-            40,
-            crate::config::column_tabs::TabsBarPosition::Right,
+        strip.set_column_mode_config(ColumnModeConfig::new(
             crate::column_tabs::ColumnDefaultMode::Auto,
         ));
-        let layout =
-            render_with_columns_config(&strip, IRect::new(0, 0, 1_000, 900), &windows, "{}");
+        let layout = render_with_columns_config(
+            &strip,
+            IRect::new(0, 0, 1_000, 900),
+            &windows,
+            r#"{"column_tabs": {"bar_position": "right", "bar_thickness": 40}}"#,
+        );
         assert!(layout.tabs_bars().is_empty(), "a Stack column shows no bar");
         assert_eq!(
-            strip.column_bar_width(0, Some(900)),
-            0,
-            "a Stack column reserves no bar width"
+            strip.resolved_mode(0, Some(900)),
+            crate::column_tabs::ColumnMode::Stack,
+            "a Stack column presents Stack whatever the bar configuration says"
         );
         let heights = entities
             .iter()
@@ -1974,41 +1907,6 @@ mod tests {
             Some(0),
             "the first Stack item starts at the viewport top"
         );
-    }
-
-    #[test]
-    fn the_rendered_content_and_bar_are_disjoint_and_add_up_to_the_column_extent() {
-        let (strip, entities, _) = tabs_column_with_config(
-            r#"{"column_tabs": {"bar_position": "right", "bar_width": 40, "icon_size": 20}}"#,
-        );
-        let windows = tabs_snapshot(
-            &entities,
-            &[(VerticalCap::Unbounded, HorizontalCap::Unbounded); 3],
-        );
-        let layout = render_with_columns_config(
-            &strip,
-            IRect::new(0, 0, 1_000, 900),
-            &windows,
-            r#"{"column_tabs": {"bar_position": "right", "bar_width": 40, "icon_size": 20}}"#,
-        );
-        let record = &layout.tabs_bars()[0];
-        let bar = record.bar.expect("a Tabs column shows its bar");
-        assert_eq!(
-            record.content.max.x, bar.min.x,
-            "the bar starts exactly where the content ends"
-        );
-        assert_eq!(record.content.min.y, bar.min.y);
-        assert_eq!(record.content.height(), bar.height());
-        let extent = strip
-            .column_extent(0, Some(900))
-            .expect("the column width is resolved")
-            .extent();
-        assert_eq!(
-            extent,
-            Some(bar.max.x - record.content.min.x),
-            "content plus bar is the column extent"
-        );
-        assert_eq!(extent, Some(940), "900pt of content plus a 40pt bar");
     }
 
     #[test]

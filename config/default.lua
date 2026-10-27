@@ -22,14 +22,19 @@ spool.setup {
     -- window_resize_step = 0.10,
   },
   -- Column Tabs: a column whose content overflows shows one stack item at a
-  -- time, with a clickable vertical bar of application icons beside it. Only
-  -- that column gets a bar, and the bar is additive: the column reserves its
-  -- width next to the window, so a window is never narrowed, shortened, or
-  -- drawn under the bar.
+  -- time, with a clickable floating bar of application icons. The bar takes no
+  -- width and no height from any column: it is drawn outside the column's
+  -- layout, so it can cover another window, a padding band, a gap, or a screen
+  -- edge. Reserve your own gap or padding if you want the bar to have room.
   column_tabs = {
-    bar_position = "left", -- "left" or "right"
-    bar_width = 28, -- points; 16-72. Reserved beside the window content.
-    icon_size = 16, -- points; 6-48, and it must fit inside bar_width.
+    bar_position = "left", -- "left", "right", "top", or "bottom"
+    bar_thickness = 28, -- points; 16-72. The bar's thickness, not column width.
+    bar_length_ratio = 1.0, -- 0.1-1.0 of the column edge the bar follows.
+    bar_alignment = "center", -- "start", "center", or "end" along that edge.
+    bar_offset = 0, -- points outward; negative overlaps the content on purpose.
+    icon_size = 16, -- points; 6-48, and it must fit inside bar_thickness.
+    icon_spacing = 0, -- points between two icon cells.
+    corner_radius = 6, -- points.
   },
   -- Editable preferences, not built-in window classification. Higher priority
   -- wins per field; equal priorities use rule-name order. Omit a matcher to

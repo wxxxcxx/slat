@@ -727,12 +727,13 @@ impl super::LayoutStrip {
 
     /// The column's stack content height over every retained item.
     ///
-    /// This is the number the column-extent rule compares against the viewport to
-    /// decide whether the column presents in Tabs mode and therefore reserves its
-    /// bar width ([ADR
-    /// 0045](../../docs/adr/0045-column-tabs-bar-is-additive-side-chrome.md)). It
-    /// is deliberately not filtered by this frame's participants: the horizontal
-    /// geometry is derived from the same strip state on every read, so it cannot
+    /// This is the number the mode rule compares against the viewport to decide
+    /// whether the column presents in Tabs mode ([ADR
+    /// 0044](../../docs/adr/0044-column-mode-is-one-decision-with-one-override.md)).
+    /// It drives no horizontal geometry: a floating Column Tabs bar reserves no
+    /// width ([ADR
+    /// 0049](../../docs/adr/0049-column-tabs-bar-floats-outside-column-layout.md)).
+    /// It is deliberately not filtered by this frame's participants, so it cannot
     /// drift from one caller's view of who participates.
     pub fn retained_stack_content_height(
         &self,

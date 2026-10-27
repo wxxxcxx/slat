@@ -51,7 +51,8 @@ wayfinding map.
 | [0042](0042-one-landing-for-a-layout-decision.md) | One landing applies a layout decision at both stages | Accepted |
 | [0043](0043-membership-has-one-command-surface.md) | Structural membership has one command surface | Accepted |
 | [0044](0044-column-mode-is-one-decision-with-one-override.md) | Column mode is one decision with one override, not a runtime mode | Accepted |
-| [0045](0045-column-tabs-bar-is-additive-side-chrome.md) | The Column Tabs bar is additive side chrome | Accepted; supersedes the bar geometry of 0026 |
+| [0045](0045-column-tabs-bar-is-additive-side-chrome.md) | The Column Tabs bar is additive side chrome | Superseded by 0049 (bar geometry); supersedes the bar geometry of 0026 |
 | [0046](0046-horizontal-overflow-does-not-float.md) | Horizontal overflow does not float; the strip carries it | Accepted; amends the eligibility and width cap of 0024 |
-| [0047](0047-focus-reveal-targets-column-extent.md) | Focus reveal targets the complete column extent | Accepted; narrows 0045's reveal geometry |
-| [0048](0048-column-tabs-bar-defaults-and-icon-centering.md) | Column Tabs bars start on the left and center a fitting icon stack | Accepted; narrows 0045's default side and icon placement |
+| [0047](0047-focus-reveal-targets-column-extent.md) | Focus reveal targets the complete column extent | Superseded by 0049 (reveal geometry); narrows 0045's reveal geometry |
+| [0048](0048-column-tabs-bar-defaults-and-icon-centering.md) | Column Tabs bars start on the left and center a fitting icon stack | Accepted; icon centering retained, bar geometry superseded by 0049 |
+| [0049](0049-column-tabs-bar-floats-outside-column-layout.md) | The Column Tabs bar floats outside column layout | Accepted; supersedes the bar geometry of 0045, the reveal geometry of 0047, and the vertical-only bar of 0048 |

@@ -365,15 +365,34 @@ fn tabs_column(column: &TabsColumnDiagnostic) -> Value {
         "mode_override":column.mode_override.map(super::super::column_tabs::ColumnMode::as_str),
         "floating_items":column.floating_items.iter().map(|id|id.0).collect::<Vec<_>>(),
         "current_width":column.current_width,
-        "bar_width":column.bar_width,
-        "column_extent":column.column_extent,
         "width_status":tabs_width_status(&column.width_status),
         "items":column.items.iter().map(tabs_item).collect::<Vec<_>>(),
     })
 }
 
+/// The floating Column Tabs bar's configuration, reported next to the columns it
+/// floats beside.
+///
+/// A bar is not layout: `occupies_layout` is always false and no column width in
+/// this presentation includes it
+/// ([ADR 0049](../../docs/adr/0049-column-tabs-bar-floats-outside-column-layout.md)).
+fn tabs_bar_preferences(column_tabs: crate::config::column_tabs::ColumnTabsPreferences) -> Value {
+    json!({
+        "bar_position":column_tabs.bar_position.as_str(),
+        "bar_thickness":column_tabs.bar_thickness,
+        "bar_length_ratio":column_tabs.bar_length_ratio,
+        "bar_alignment":column_tabs.bar_alignment.as_str(),
+        "bar_offset":column_tabs.bar_offset,
+        "icon_size":column_tabs.icon_size,
+        "icon_spacing":column_tabs.icon_spacing,
+        "corner_radius":column_tabs.corner_radius,
+        "occupies_layout":false,
+    })
+}
+
 fn tabs_snapshot_presentation(
     default_mode: crate::column_tabs::ColumnDefaultMode,
+    column_tabs: crate::config::column_tabs::ColumnTabsPreferences,
     snapshot: &ColumnTabsSnapshot,
     display_id: Option<u32>,
     strip_id: Option<u64>,
@@ -386,6 +405,7 @@ fn tabs_snapshot_presentation(
         "display_id":display_id,
         "strip_id":strip_id,
         "viewport":tabs_viewport(snapshot.viewport),
+        "bar":tabs_bar_preferences(column_tabs),
         "columns":snapshot.columns.iter().map(tabs_column).collect::<Vec<_>>(),
     })
 }
@@ -496,6 +516,7 @@ impl Projection<'_, '_> {
         active: bool,
     ) -> Value {
         let default_mode = self.config.column_default_mode();
+        let column_tabs = self.config.column_tabs();
         let display_id = self.displays.get(display).ok().map(|row| row.1.id());
 
         let Some(snapshot) = self.tabs_diagnostics.snapshot.as_ref() else {
@@ -509,6 +530,7 @@ impl Projection<'_, '_> {
                 "display_id":display_id,
                 "strip_id":strip_id,
                 "viewport":Value::Null,
+                "bar":tabs_bar_preferences(self.config.column_tabs()),
                 "columns":[],
             });
         };
@@ -532,6 +554,7 @@ impl Projection<'_, '_> {
             .map(|row| row.1.id());
         tabs_snapshot_presentation(
             default_mode,
+            column_tabs,
             snapshot,
             snapshot_display_id,
             snapshot_strip_id,
@@ -968,6 +991,15 @@ mod tests {
         assert_eq!(presentation["strip_id"], TEST_WORKSPACE_ID);
         assert!(presentation["viewport"]["width"].as_i64().is_some());
         assert!(presentation["viewport"]["height"].as_i64().is_some());
+        // The bar is reported as configuration, never as layout: these five
+        // values place the overlay and change nothing below.
+        let bar = &presentation["bar"];
+        assert_eq!(bar["bar_position"], "left");
+        assert_eq!(bar["bar_thickness"], 28.0);
+        assert_eq!(bar["bar_length_ratio"], 1.0);
+        assert_eq!(bar["bar_alignment"], "center");
+        assert_eq!(bar["bar_offset"], 0.0);
+        assert_eq!(bar["occupies_layout"], false);
         let column = &presentation["columns"][0];
         assert_eq!(column["index"], 0);
         assert!(column["eligibility_ok"].is_boolean());
@@ -975,6 +1007,14 @@ mod tests {
         assert!(column["blocked_items"].is_array());
         assert!(column["floating_items"].is_array());
         assert!(column["current_width"].is_number());
+        assert!(
+            column.get("bar_width").is_none(),
+            "a floating bar adds no column width"
+        );
+        assert!(
+            column.get("column_extent").is_none(),
+            "a column's extent is its content width"
+        );
         assert!(column["width_status"]["kind"].is_string());
         let item = &column["items"][0];
         assert_eq!(item["view"], "raw_layout_item");

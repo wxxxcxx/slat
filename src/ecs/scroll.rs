@@ -156,10 +156,12 @@ fn column_slots_from(
             focused_index = Some(slots.len());
             focused_content_left = Some(placement.content_left);
         }
-        // Reveal placement and the scroll range both measure the same complete
-        // column slot. `slot_left` is written by the column layout, so a
-        // left-side bar's left edge cannot be replaced by the content's left edge.
-        slots.push(ColumnSlot::new(placement.slot_left, placement.extent));
+        // Reveal placement and the scroll range both measure the column's content
+        // rectangle, which is the whole column: a floating Column Tabs bar adds no
+        // width, so it can neither widen the scroll range nor be required by a
+        // reveal ([ADR
+        // 0049](../../docs/adr/0049-column-tabs-bar-floats-outside-column-layout.md)).
+        slots.push(ColumnSlot::new(placement.content_left, placement.extent));
     }
     (slots, focused_index, focused_content_left)
 }
@@ -267,9 +269,9 @@ pub(crate) enum RevealMode {
     Position(PositionMode),
     /// A command named the screen x this window's content left edge should land
     /// on. `Snap` and `Center` differ in that x, not in how it is written: the
-    /// target subtracts the placement's `content_left`, which already includes a
-    /// left-side bar's offset. The complete column extent is still what bounds the
-    /// write; only the named anchor remains the content edge.
+    /// target subtracts the placement's `content_left`. The column's content
+    /// extent is still what bounds the write, and a floating Column Tabs bar never
+    /// widens it.
     Anchor { screen_x: i32 },
 }
 
