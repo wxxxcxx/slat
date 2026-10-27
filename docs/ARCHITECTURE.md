@@ -187,6 +187,28 @@ change overwrites it. A **display change** treats only the strips whose viewport
 actually changed as structurally changed, so strips on untouched displays do not
 move.
 
+Every reveal target is derived from the **published** column projection, not from
+the projection that merely bounds the strip. A column whose width intent does not
+resolve is published by the render as no frame at all
+(`relative_positions_with_observed`), and the columns after it are placed only by
+an observed-width fallback that stands in for a width nobody has declared.
+`LayoutStrip::published_column_positions` therefore stops at that first withheld
+column, and a reveal that cannot find its focused column there writes nothing and
+leaves the strip where it is. The scroll **range** may still read the wider
+anchored projection: a bound is not a target, and the fallback width keeps an
+out-of-range guard close to the truth. Getting this wrong is visible as one intent
+animating twice — the fallback position first, the published one once the width
+lands.
+
+The frame a Space becomes active is not a reveal frame. Its structural change is
+the handover itself, and neither input a structural pass reads has settled: the
+projected focus is still the Space that was left, and the returning columns may
+not have their widths yet. `scroll_strip_after_layout_change` therefore stands
+down on that frame, exactly as `reshuffle_layout_strip` and
+`ensure_visible_in_strip` already do, so the arrival's one reveal is the one the
+confirmed focus drives in `PostUpdate`. See
+[ADR 0035](adr/0035-one-reveal-one-target.md).
+
 A marked window that is *not* the focus is not exposed: a column outside the
 viewport is drawn as a sliver at the edge, so it is never invisible, and moving
 the strip to show it would carry the focused window off the position its mode

@@ -319,7 +319,7 @@ The global preference for where the focused window sits on its display, applied 
 _Avoid_: auto_center (the boolean option this replaces), alignment (already means Realization Alignment), anchoring
 
 **Scroll Into View**:
-The offset writer that puts a window where a position mode says and then writes the offset; a raw scroll, which writes the offset without asking where any window sits, is the other. Any observed focus change calls it with the configured mode, a structural change calls it for the focused window, and a click uses it.
+The offset writer that puts a window where a position mode says and then writes the offset; a raw scroll, which writes the offset without asking where any window sits, is the other. Any observed focus change calls it with the configured mode, a structural change calls it for the focused window, and a click uses it. Its target is read from the Published Column Projection, so a focused window whose column the render has not published yet moves nothing.
 _Avoid_: reveal (an existing command), focus centering
 
 **Click Reveal**:
@@ -333,6 +333,14 @@ _Avoid_: child window, sheet entity, focus proxy
 **Unreadable Focus**:
 The state in which the frontmost application cannot say which window it has focused. Three shapes carry it, and they are one fact: `kAXErrorNoValue` (no focused window), `InvalidWindow` (the window is gone), and `ax_window_id`'s `InvalidInput` (the element the application named carries no window number — the shape a sheet produces). None of them is evidence that focus moved elsewhere, so the state-sync audit asks for one revalidation instead of keeping a stale anchor.
 _Avoid_: no focus (a sheet usually does have focus), focus lost
+
+**Published Column Projection**:
+The columns whose layout the render has actually published: every column up to the first one whose width intent does not resolve. A reveal target comes only from this projection, because past that point a column's x coordinate rests on an observed-width fallback standing in for a width nobody has declared, and the first ready width moves it. A reveal that cannot find its focused column there writes nothing and leaves the offset as it is; the change that publishes the width re-derives the one final target. The scroll range may still read the wider anchored projection, because a bound is not a target.
+_Avoid_: observed projection (that is the bounded view, not the published one), fallback width (a withheld column's stand-in, which never decides a target)
+
+**Reveal Target**:
+The offset a reveal asks the strip to animate to. One settled layout and one confirmed focus produce one target: the frame a Space becomes active writes none, and the pass that runs after the focus is confirmed writes the final one, once. See [ADR 0035](adr/0035-one-reveal-one-target.md).
+_Avoid_: animation goal, provisional offset
 
 **Desktop Layout**:
 One Space's target geometry as a value: a map from each tiled member to the rectangle it should have, tagged with a monotonic version and the snap policy that produced it. It is the currency between pipeline stages, not a module: Render returns it, Diff compares two of them.

@@ -193,6 +193,7 @@ type ChangedLayoutStrips<'w, 's> = Populated<
         &'static ChildOf,
         &'static StripOffset,
         Option<&'static ColumnScrolling>,
+        Option<Ref<'static, ActiveWorkspaceMarker>>,
     ),
     (Changed<LayoutStrip>, Without<PendingSpaceDestruction>),
 >;
@@ -2471,6 +2472,38 @@ impl LayoutStrip {
             .map(|anchor| (anchor.column, anchor.left, anchor.width))
     }
 
+    /// The columns whose placement the render has actually published, as slot
+    /// origin and slot width.
+    ///
+    /// [`Self::column_positions_with_observed`] answers a **bounding** question:
+    /// a column whose width intent is unresolved still contributes its observed
+    /// width, so the columns after it keep a real x coordinate and a scroll range
+    /// stays close to the truth. It may not answer a **target** question. While a
+    /// width is unresolved the render publishes no frame for that column (see
+    /// [`Self::relative_positions_with_observed`]) and every later column's x
+    /// rests on the observed-width fallback, so a target computed from it points
+    /// at a position that a ready width then moves: one animation, two targets.
+    ///
+    /// This projection therefore stops at the first column the render withholds.
+    /// A caller that needs a column past that point gets no slot for it and must
+    /// leave the strip where it is; the next structural change, after the width
+    /// lands, re-derives the one final target.
+    pub(crate) fn published_column_positions<W, O>(
+        &self,
+        get_window_frame: &W,
+        get_observed_frame: &O,
+    ) -> impl Iterator<Item = (&Column, i32, i32)>
+    where
+        W: Fn(Entity) -> Option<IRect>,
+        O: Fn(Entity) -> Option<IRect>,
+    {
+        self.column_layout_anchors(get_window_frame, get_observed_frame)
+            .0
+            .into_iter()
+            .take_while(|anchor| anchor.width_ready)
+            .map(|anchor| (anchor.column, anchor.left, anchor.width))
+    }
+
     /// One column's placement anchor. `width_ready` distinguishes a projected
     /// slot width from a stable observed-width fallback used only to keep later
     /// columns aligned while this column's intent is unresolved.
@@ -3439,7 +3472,7 @@ fn layout_strip_changed(
 
     let changed = changed_strips
         .into_iter()
-        .filter_map(|(_, layout_strip, child_of, _, _)| {
+        .filter_map(|(_, layout_strip, child_of, _, _, _)| {
             displays
                 .get(child_of.parent())
                 .map(|(display, dock)| {
@@ -3480,8 +3513,19 @@ type WindowPlacementPending<'w, 's> =
 /// with no focused window only has its offset clamped into the mode's range, so
 /// no stale offset can strand it. The old offset is *not* preserved: the mode
 /// decides, which is why a column width change moves the screen.
+///
+/// The frame a Space becomes active is not one of those frames. The structural
+/// change it carries is the handover itself (windows returning to the strip, a
+/// retained column releasing a hold), and neither input this pass reads has
+/// settled yet: the focus it projects is still the Space that was left, and the
+/// column widths it measures may still be unresolved. A target derived from them
+/// is provisional — the arrival publishes the real layout and the confirmed focus
+/// a moment later, so the strip would animate twice for one intent. The reveal
+/// for that arrival belongs to the focus path, which runs after the confirmation
+/// in `PostUpdate` and writes one final target. This is the same rule
+/// `reshuffle_layout_strip` and `ensure_visible_in_strip` already apply.
 #[instrument(level = Level::DEBUG, skip_all)]
-fn scroll_strip_after_layout_change(
+pub(crate) fn scroll_strip_after_layout_change(
     changed_strips: ChangedLayoutStrips,
     displays: DisplayViewports,
     placement: super::params::LayoutPlacement,
@@ -3491,7 +3535,15 @@ fn scroll_strip_after_layout_change(
 ) {
     let focused = placement.windows.focused().map(|(_, entity)| entity);
     let mode = config.position_mode();
-    for (strip_entity, strip, child_of, strip_offset, column_scrolling) in changed_strips {
+    for (strip_entity, strip, child_of, strip_offset, column_scrolling, active_marker) in
+        changed_strips
+    {
+        if active_marker.is_some_and(|m| m.is_added()) {
+            trace!(
+                "scroll_strip_after_layout_change: skipping newly active workspace {strip_entity}"
+            );
+            continue;
+        }
         let Ok((display, dock)) = displays.get(child_of.parent()) else {
             continue;
         };

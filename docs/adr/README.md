@@ -41,3 +41,4 @@ wayfinding map.
 | [0032](0032-unknown-and-undeclared-native-size-evidence.md) | A window that declares no size constraints is not unbounded | Accepted |
 | [0033](0033-focused-column-insertion.md) | An arriving window opens a column behind the column that had focus | Accepted |
 | [0034](0034-click-intent-owns-reveal.md) | A click owns reveal; a sheet is a reveal proxy for its window | Accepted |
+| [0035](0035-one-reveal-one-target.md) | One visual animation, one final target | Accepted |
