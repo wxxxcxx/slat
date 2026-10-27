@@ -44,7 +44,9 @@ use crate::tiling_core::FloatingReason;
 ///
 /// A missing or `Unknown` answer is its own variant and is never collapsed into
 /// `Unbounded`: no projection may assume an unbounded window from a read it does
-/// not have (ADR 0023).
+/// not have (ADR 0023). `Undeclared` is separate again: the platform answered,
+/// but the answer states no bound, so it is reported and never promoted to
+/// `Unbounded` (ADR 0032).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SizeEvidence {
     /// No [`NativeWindowSizeRange`] component has been recorded yet.
@@ -56,6 +58,10 @@ pub(crate) enum SizeEvidence {
     /// macOS stated a bounded interval; the interval itself belongs to the axis
     /// projections, not to participation.
     Bounded,
+    /// macOS reported that the window declares no constraint package at all
+    /// (`Undeclared`). It is an answer, so it is not `Unknown`, but it states no
+    /// bound, so it is not usable evidence either (ADR 0032).
+    Undeclared,
 }
 
 impl SizeEvidence {
@@ -66,11 +72,14 @@ impl SizeEvidence {
             Some(NativeWindowSizeRange::Unknown) => Self::Unknown,
             Some(NativeWindowSizeRange::KnownUnbounded) => Self::Unbounded,
             Some(NativeWindowSizeRange::Known(_)) => Self::Bounded,
+            Some(NativeWindowSizeRange::Undeclared) => Self::Undeclared,
         }
     }
 
     /// Whether the answer can support a tiling decision at all. Both `Unknown`
-    /// and a missing record keep the item pending; neither is a bound.
+    /// and a missing record keep the item pending; neither is a bound. An
+    /// undeclared record is an answer but still states no bound, so it stays
+    /// unusable as evidence.
     #[allow(
         dead_code,
         reason = "the only reader is Participation::class, whose caller is the participation fixture suite; no production gate asks whether the evidence is usable yet"

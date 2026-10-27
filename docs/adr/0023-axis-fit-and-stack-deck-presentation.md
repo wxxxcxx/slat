@@ -11,7 +11,7 @@ Status note: clickable edge input described below was removed by
 [ADR 0025](0025-visible-sliver-parking.md). Deck navigation is command-driven;
 screen-edge clicks always belong to native windows.
 
-Status: Accepted design, 2026-10-25（第三次审查修订）；部分被 [ADR 0024](0024-tiling-eligibility-floating-and-deck-commands.md) 收窄/取代。本文只确定设计与实现边界；尚未实现，也未经完整真机验收。它部分收窄 [ADR 0022](0022-columns-are-vertically-scrollable-content-surfaces.md) 对“稳定溢出 stack 仍以纵向滚动呈现”的假设，但不删除其 Stack 内容面、offset 或焦点连续性模型。第三次修订把列内 selection、全局 confirmed focus、写入权限、稳定呈现状态和写事务阶段分开；这些是本次设计的一部分，不是已实现事实。**Superseded in part:** ADR 0024 取代 `Deck-Oversized`、oversized item 进入 Deck/借横向滚动查看、所有 Deck item 共用 top-left，以及未配置修饰键的垂直 roll 自动切换 Deck；它保留 AxisFit、Unknown/Conflict/Slack、PresentationOnly、合法内容溢出的 Deck-Fill、focus transaction、先 frame 后 focus 和不伪造身份/不隐藏等规则。
+Status: Accepted design, 2026-10-25（第三次审查修订）；部分被 [ADR 0024](0024-tiling-eligibility-floating-and-deck-commands.md) 收窄/取代。本文只确定设计与实现边界；尚未实现，也未经完整真机验收。它部分收窄 [ADR 0022](0022-columns-are-vertically-scrollable-content-surfaces.md) 对“稳定溢出 stack 仍以纵向滚动呈现”的假设，但不删除其 Stack 内容面、offset 或焦点连续性模型。第三次修订把列内 selection、全局 confirmed focus、写入权限、稳定呈现状态和写事务阶段分开；这些是本次设计的一部分，不是已实现事实。**Amended:** [ADR 0032](0032-unknown-and-undeclared-native-size-evidence.md) adds a third answer, `Undeclared` (the WindowServer's all-zero record), beside `Unknown` and `KnownUnbounded`; this document's rule that `Unknown` never becomes a bound is unchanged. **Superseded in part:** ADR 0024 取代 `Deck-Oversized`、oversized item 进入 Deck/借横向滚动查看、所有 Deck item 共用 top-left，以及未配置修饰键的垂直 roll 自动切换 Deck；它保留 AxisFit、Unknown/Conflict/Slack、PresentationOnly、合法内容溢出的 Deck-Fill、focus transaction、先 frame 后 focus 和不伪造身份/不隐藏等规则。
 
 ## Context
 

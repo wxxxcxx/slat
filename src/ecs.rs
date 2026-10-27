@@ -501,14 +501,19 @@ pub struct Bounds(pub Size);
 /// This is a native observation, not layout intent. `Unknown` means no usable
 /// answer has been accepted yet and must block projections that would otherwise
 /// assume an unbounded window; `KnownUnbounded` is a valid native declaration
-/// with no bounds. Missing, malformed, or failed reads never become
-/// `KnownUnbounded`.
+/// with no bounds. `Undeclared` is the `WindowServer`'s "this window declares no
+/// constraint package" answer: it is not a gap and it is not a bound, so the
+/// only size the projector may trust for that window is its own current size.
+/// Missing, malformed, or failed reads never become `KnownUnbounded`.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum NativeWindowSizeRange {
     #[default]
     Unknown,
     KnownUnbounded,
     Known(WindowSizeRange),
+    /// The window declares no outer-frame constraint package at all. No bound is
+    /// stated and none may be inferred; see ADR 0032.
+    Undeclared,
 }
 
 /// Where a Space's strip rests, in global coordinates: the one value every

@@ -243,6 +243,7 @@ fn tabs_native_range(range: Option<NativeWindowSizeRange>) -> Value {
     };
     match range {
         NativeWindowSizeRange::Unknown => json!({"kind":"unknown"}),
+        NativeWindowSizeRange::Undeclared => json!({"kind":"undeclared"}),
         NativeWindowSizeRange::KnownUnbounded => json!({"kind":"known_unbounded"}),
         NativeWindowSizeRange::Known(WindowSizeRange { min, max }) => json!({
             "kind":"known",

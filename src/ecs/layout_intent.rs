@@ -171,6 +171,24 @@ pub fn native_width_constraint(min: f64, max: f64, padding: f64) -> WidthConstra
     WidthConstraint::Interval { min, max }
 }
 
+/// Pin a column's slot width to the width its member already presents.
+///
+/// The `WindowServer` answers "this window declares no constraint package" for
+/// some windows, and that answer is permanent while nothing resizes the window.
+/// It states no bound, so the projection may not choose a width from it; the only
+/// size the column can then claim is the size the window already has. Pinning the
+/// interval to that size makes the published slot reproduce the window, and the
+/// step that commits it is a reposition rather than a resize (ADR 0032).
+///
+/// `None` means the observed size is unusable (`0` or negative), which leaves the
+/// caller to keep the constraint unsupported rather than invent a pin.
+pub fn pinned_width_constraint(points: i32) -> Option<WidthConstraint> {
+    (points > 0).then(|| WidthConstraint::Interval {
+        min: f64::from(points),
+        max: f64::from(points),
+    })
+}
+
 #[allow(
     clippy::cast_possible_truncation,
     clippy::float_cmp,

@@ -117,11 +117,16 @@ not `Unknown` and is never silently saturated.
 _Avoid_: blocked, unsupported, oversized window
 
 **Native Axis Evidence**:
-The per-axis native answer `Unknown`, `KnownUnbounded`, or a known `i64`
-`min/max` interval. `KnownUnbounded` is an explicit variant, never an integer
-sentinel. Only a missing, malformed, or unusable observation may produce
-`Unknown`; arithmetic overflow is `Unrepresentable`. Evidence is valid only for
-the native surface and incarnation that produced it.
+The per-axis native answer `Unknown`, `KnownUnbounded`, `Undeclared`, or a known
+`i64` `min/max` interval. `KnownUnbounded` is an explicit variant, never an
+integer sentinel. `Undeclared` is the `WindowServer`'s all-zero record: the
+window declares no constraint package, which is an answer and still no bound, so
+the column may only keep the window's own size (ADR 0032). Only a missing,
+malformed, or unusable observation may produce `Unknown`; arithmetic overflow is
+`Unrepresentable`. Evidence is valid only for the native surface and incarnation
+that produced it.
+_Avoid_: treating `Undeclared` as `Unknown` (it is a stable answer) or as
+`KnownUnbounded` (it states nothing).
 
 **Oversized Axes**:
 The independent horizontal and vertical record of which dimensions are

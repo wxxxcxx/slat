@@ -108,6 +108,40 @@ The `spool::focus_diagnostics` filter already in the command enables the record
 above; the announcement itself is on `spool::ecs::workspace`, which that filter
 line does not enable — add `spool::ecs::workspace=debug` to see the whole chain.
 
+### Native size evidence that never becomes usable
+
+A window can stay out of the tiled layout because its `WindowServer` size
+constraints are not an answer. The three causes are different and are reported
+separately, on target `spool::ecs::layout`
+([ADR 0032](adr/0032-unknown-and-undeclared-native-size-evidence.md)):
+
+- `still no usable native size constraint` (`INFO`, field `kind`) — the reason a
+  window has no answer: `Missing` (the query returned no record for it),
+  `Unusable` (the record was present but malformed), or `QueryFailed` (the whole
+  batched read failed, so no window was read). It repeats on a bounded ladder —
+  2, 10, 60 and 600 refreshes, that is roughly 4s, 20s, 2min and 20min at the 2s
+  refresh interval — and then stays silent for that streak. The first refresh of
+  a streak is not logged: one miss is ordinary.
+- `the window declares no native size constraints; the column keeps the window's
+  own size` (`INFO`) — the `WindowServer` reports an all-zero record, which means
+  the window declares no constraint package at all. This is an answer, it is not
+  `Unknown`, and it is reported once per window per transition. The column pins
+  its slot to the window's own size and repositions it there.
+- `native size constraints recovered` / `the window now declares native size
+  constraints` (`INFO`, field `answer`) — the stuck state ended, with the
+  interval that ended it.
+- `updated native window size range` (`DEBUG`, field `next`) — unchanged: every
+  accepted change, however small.
+
+`DEBUG` records for the admission read name the same causes once per new window:
+`the native record declares no size constraints`, `the native size-constraint
+record is malformed` and `the native size-constraint record is missing`.
+
+Reading a stuck window does not require the logs. `space layout inspect --source
+spool --show presentation` reports `native_range.kind` as `known`,
+`known_unbounded`, `undeclared` or `unknown`, next to
+`width_status.kind`, and `window inspect --show tabs` carries the same kind.
+
 ### Capture steps
 
 For overlapping edge windows, the focus diagnostic category emits

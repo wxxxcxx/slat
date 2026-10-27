@@ -12,7 +12,7 @@ Status note: the edge-input portions below are superseded by
 uses explicit commands or key bindings; screen-edge clicks always go to the
 native window.
 
-Status: Accepted design（产品已确认），2026-10-25。本文记录已确认的运行时规则，但**尚未实现，也尚未完成真机验收**。它收窄并部分取代 [ADR 0023](0023-axis-fit-and-stack-deck-presentation.md) 中的 Deck-Oversized、oversized 入 Deck、列宽回退、Deck 对齐和输入默认值，具体包括 §5 的旧 width merge/列槽扩宽/strip-offset fallback，以及 §8 的“阈值首版不暴露给用户”。ADR 0023 的 AxisFit、Unknown/Conflict/Slack、PresentationOnly、合法内容溢出的 Deck-Fill、focus transaction 与“先 frame 后 focus”继续有效。
+Amended: [ADR 0032](0032-unknown-and-undeclared-native-size-evidence.md) adds the `Undeclared` native answer beside `Unknown`; the pending rule below keeps applying to `Unknown` only. Status: Accepted design（产品已确认），2026-10-25。本文记录已确认的运行时规则，但**尚未实现，也尚未完成真机验收**。它收窄并部分取代 [ADR 0023](0023-axis-fit-and-stack-deck-presentation.md) 中的 Deck-Oversized、oversized 入 Deck、列宽回退、Deck 对齐和输入默认值，具体包括 §5 的旧 width merge/列槽扩宽/strip-offset fallback，以及 §8 的“阈值首版不暴露给用户”。ADR 0023 的 AxisFit、Unknown/Conflict/Slack、PresentationOnly、合法内容溢出的 Deck-Fill、focus transaction 与“先 frame 后 focus”继续有效。
 
 ## Context
 

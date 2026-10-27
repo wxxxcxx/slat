@@ -89,15 +89,21 @@ pub struct WindowSizeRange {
 ///
 /// A missing map entry or an `Err` from [`WindowManagerApi::window_size_ranges`]
 /// is not represented here: those mean the native record was absent or the query
-/// failed, not that the platform declared an unusable record. Callers must keep
-/// their previous accepted observation for both cases.
+/// failed, not that the platform declared an unusable or an undeclared record.
+/// Callers must keep their previous accepted observation for both cases.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WindowSizeRangeObservation {
     /// A usable declaration. An unbounded axis uses `i32::MAX`.
     Bounded(WindowSizeRange),
     /// A usable record that declares no lower or upper bounds on either axis.
     Unbounded,
-    /// A present but malformed record, including all-zero or conflicting axes.
+    /// A record that declares no constraint package at all: every field is zero.
+    ///
+    /// This is an answer, not a gap and not a bound. The window states nothing
+    /// about its size limits, the state can persist for the window's whole life,
+    /// and it must never be read as `Unbounded`. See ADR 0032.
+    Undeclared,
+    /// A present but malformed record, including conflicting axes.
     Unusable,
 }
 
@@ -469,8 +475,9 @@ pub trait WindowManagerApi: Send + Sync {
 
     /// Reads the owning applications' declared outer-frame size limits from
     /// `WindowServer` in one query. A present [`WindowSizeRangeObservation`]
-    /// distinguishes a usable declaration, a valid unbounded declaration, and
-    /// a malformed record. A missing key means the native record was absent.
+    /// distinguishes a usable declaration, a valid unbounded declaration, a
+    /// record that declares no constraints at all, and a malformed record. A
+    /// missing key means the native record was absent.
     /// `Err` means the platform could not answer. Callers must keep previous
     /// accepted observations for both missing records and errors.
     fn window_size_ranges(
@@ -1067,13 +1074,22 @@ impl WindowManagerApi for WindowManagerOS {
 /// The API has no error channel, so every present record must be classified
 /// conservatively. A finite, non-negative minimum and a positive maximum are
 /// required on both axes; 100000 on a maximum axis is the unbounded sentinel.
-/// All-zero and conflicting records are [`WindowSizeRangeObservation::Unusable`],
-/// never an unbounded declaration. A record with zero minima and sentinel maxima
-/// on both axes is the valid no-constraint declaration.
+/// An all-zero record is [`WindowSizeRangeObservation::Undeclared`]: the
+/// window declares no constraint package, which is an answer and never an
+/// unbounded declaration. Conflicting records are
+/// [`WindowSizeRangeObservation::Unusable`]. A record with zero minima and
+/// sentinel maxima on both axes is the valid no-bound declaration.
 fn size_range_from_native(min: CGSize, max: CGSize) -> WindowSizeRangeObservation {
     const UNBOUNDED: f64 = 100_000.0;
 
     let values = [min.width, min.height, max.width, max.height];
+    // The WindowServer writes an all-zero record when the window declares no
+    // constraint package. Chrome's freshly created windows do this, and the
+    // state can last for the window's whole life because a window only gets a
+    // package once something resizes it (ADR 0032).
+    if values.iter().all(|value| *value == 0.0) {
+        return WindowSizeRangeObservation::Undeclared;
+    }
     if !values.iter().all(|value| value.is_finite())
         || min.width < 0.0
         || min.height < 0.0
@@ -1710,9 +1726,24 @@ mod window_size_range_tests {
     }
 
     #[test]
+    fn an_all_zero_record_declares_no_constraints_and_is_not_unbounded() {
+        assert_eq!(
+            size_range_from_native(CGSize::ZERO, CGSize::ZERO),
+            WindowSizeRangeObservation::Undeclared,
+            "the WindowServer's all-zero record means the window declares no \
+             constraint package; it is neither malformed nor unbounded"
+        );
+        assert_ne!(
+            size_range_from_native(CGSize::ZERO, CGSize::ZERO),
+            WindowSizeRangeObservation::Unbounded,
+            "an undeclared record may never become an unbounded declaration"
+        );
+    }
+
+    #[test]
     fn malformed_and_conflicting_records_are_unusable() {
         for (min, max) in [
-            (CGSize::ZERO, CGSize::ZERO),
+            (CGSize::new(0.0, 100.0), CGSize::new(0.0, 0.0)),
             (CGSize::new(f64::NAN, 100.0), CGSize::new(800.0, 600.0)),
             (CGSize::new(-10.0, 100.0), CGSize::new(800.0, 600.0)),
             (CGSize::new(0.0, 100.0), CGSize::new(800.0, 0.0)),

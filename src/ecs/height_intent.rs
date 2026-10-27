@@ -136,6 +136,20 @@ pub(crate) fn native_height_constraint(
     })
 }
 
+/// Pin a stack item's slot height to the height its window already presents.
+///
+/// This is the height twin of [`crate::ecs::layout_intent::pinned_width_constraint`],
+/// used when the `WindowServer` reports that the window declares no constraint
+/// package. The only height the layout may then claim is the one the window
+/// currently has, so the projection reproduces it instead of inferring a bound
+/// (ADR 0032).
+pub(crate) fn pinned_height_constraint(points: i32) -> Option<HeightConstraint> {
+    (points > 0).then_some(HeightConstraint {
+        min: points,
+        max: points,
+    })
+}
+
 pub(crate) fn normalized_weights(weights: &[f64]) -> Result<Vec<f64>> {
     for weight in weights {
         validate_weight(*weight)?;

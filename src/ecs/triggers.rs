@@ -1564,10 +1564,24 @@ fn observe_native_size_range(manager: &WindowManager, window_id: WinID) -> Nativ
         Ok(mut ranges) => match ranges.remove(&window_id) {
             Some(WindowSizeRangeObservation::Bounded(range)) => NativeWindowSizeRange::Known(range),
             Some(WindowSizeRangeObservation::Unbounded) => NativeWindowSizeRange::KnownUnbounded,
-            Some(WindowSizeRangeObservation::Unusable) | None => {
+            Some(WindowSizeRangeObservation::Undeclared) => {
                 debug!(
                     window_id,
-                    "native size constraints are not usable yet; keeping them unknown"
+                    "the native record declares no size constraints; the column keeps the window's own size"
+                );
+                NativeWindowSizeRange::Undeclared
+            }
+            Some(WindowSizeRangeObservation::Unusable) => {
+                debug!(
+                    window_id,
+                    "the native size-constraint record is malformed; keeping the window's constraints unknown"
+                );
+                NativeWindowSizeRange::Unknown
+            }
+            None => {
+                debug!(
+                    window_id,
+                    "the native size-constraint record is missing; keeping the window's constraints unknown"
                 );
                 NativeWindowSizeRange::Unknown
             }

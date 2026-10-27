@@ -66,7 +66,11 @@ pub(crate) fn padded_horizontal_cap(
     let NativeWindowSizeRange::Known(range) = range else {
         return match range {
             NativeWindowSizeRange::KnownUnbounded => HorizontalCap::Unbounded,
-            NativeWindowSizeRange::Unknown => HorizontalCap::Unknown,
+            // A record that declares no constraints states no width bound, so
+            // this path may not narrow the frame from it (ADR 0032).
+            NativeWindowSizeRange::Unknown | NativeWindowSizeRange::Undeclared => {
+                HorizontalCap::Unknown
+            }
             NativeWindowSizeRange::Known(_) => unreachable!("Known is handled above"),
         };
     };
@@ -95,7 +99,9 @@ pub(crate) fn padded_vertical_cap(
     let NativeWindowSizeRange::Known(range) = range else {
         return match range {
             NativeWindowSizeRange::KnownUnbounded => VerticalCap::Unbounded,
-            NativeWindowSizeRange::Unknown => VerticalCap::Unknown,
+            NativeWindowSizeRange::Unknown | NativeWindowSizeRange::Undeclared => {
+                VerticalCap::Unknown
+            }
             NativeWindowSizeRange::Known(_) => unreachable!("Known is handled above"),
         };
     };
