@@ -52,4 +52,5 @@ wayfinding map.
 | [0043](0043-membership-has-one-command-surface.md) | Structural membership has one command surface | Accepted |
 | [0044](0044-column-mode-is-one-decision-with-one-override.md) | Column mode is one decision with one override, not a runtime mode | Accepted |
 | [0045](0045-column-tabs-bar-is-additive-side-chrome.md) | The Column Tabs bar is additive side chrome | Accepted; supersedes the bar geometry of 0026 |
-| [0046](0046-focus-reveal-targets-column-extent.md) | Focus reveal targets the complete column extent | Accepted; narrows 0045's reveal geometry |
+| [0046](0046-horizontal-overflow-does-not-float.md) | Horizontal overflow does not float; the strip carries it | Accepted; amends the eligibility and width cap of 0024 |
+| [0047](0047-focus-reveal-targets-column-extent.md) | Focus reveal targets the complete column extent | Accepted; narrows 0045's reveal geometry |

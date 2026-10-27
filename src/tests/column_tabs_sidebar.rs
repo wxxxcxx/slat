@@ -426,6 +426,60 @@ fn a_reveal_targets_the_column_extent_and_keeps_oversized_edges_reachable() {
 }
 
 #[test]
+fn manual_scroll_can_move_the_bar_off_screen_and_reveal_brings_it_back() {
+    let mut harness = TestHarness::new()
+        .with_windows(2)
+        .with_config(config_with_position(
+            ColumnDefaultMode::Tabs,
+            side(TabsBarPosition::Right),
+            Some(PositionMode::Right),
+        ));
+    harness.pump_frames(15);
+    let second = find_window_entity(1, harness.world());
+    let strip = strip_of(&mut harness, second);
+    set_width(&mut harness, strip, 0, 700.0);
+    set_width(&mut harness, strip, 1, 700.0);
+    harness.pump_frames(10);
+    focus_second_column(&mut harness);
+
+    let revealed = rendered(&mut harness, second);
+    let (extent, bar_width) = extent_of(&mut harness, strip, 1);
+    assert_eq!((extent, bar_width), (728, 28), "fixture: Tabs extent");
+    assert_eq!(revealed.min.x + extent, TEST_DISPLAY_WIDTH);
+
+    // A manual horizontal scroll owns the offset even when it carries the bar
+    // beyond the right edge. Focus and layout have not changed, so no reveal
+    // overwrites the gesture.
+    harness
+        .world()
+        .write_message(crate::events::InputEvent(crate::events::Event::Scroll {
+            delta: -20.0,
+            axis: crate::events::ScrollAxis::Horizontal,
+        }));
+    harness.pump_frames(2);
+    let scrolled = rendered(&mut harness, second);
+    assert!(
+        scrolled.min.x + extent > TEST_DISPLAY_WIDTH,
+        "manual scrolling must be allowed to move the complete bar off screen"
+    );
+
+    harness
+        .world()
+        .write_message(crate::events::Event::action_requested(
+            crate::commands::Action::Window(crate::commands::Operation::Reveal {
+                mode: Some(PositionMode::Right),
+            }),
+        ));
+    harness.pump_frames(5);
+    let restored = rendered(&mut harness, second);
+    assert_eq!(
+        restored.min.x + extent,
+        TEST_DISPLAY_WIDTH,
+        "the next reveal must bring the complete column extent back to the right edge"
+    );
+}
+
+#[test]
 fn a_right_bar_reveal_shows_the_content_and_bar_together() {
     let mut harness = TestHarness::new()
         .with_windows(2)

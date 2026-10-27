@@ -454,3 +454,123 @@ fn unavailable_identity_accepts_width_without_a_native_write() {
     );
     assert_eq!(harness.mock_state.frame_write_attempts(0), writes);
 }
+
+#[test]
+fn wider_than_viewport_native_minimum_tiles_and_scrolls_both_edges() {
+    use crate::ecs::Floating;
+    use crate::ecs::layout::WidthIntent;
+    use crate::position::{ColumnSlot, PositionMode, scroll_range};
+
+    let minimum_width = TEST_DISPLAY_WIDTH + 200;
+    let maximum_width = TEST_DISPLAY_WIDTH + 400;
+    let mut harness = TestHarness::new().with_window(1, |window| {
+        window.native_size_range = Some(crate::manager::WindowSizeRangeObservation::Bounded(
+            crate::manager::WindowSizeRange {
+                min: crate::manager::Size::new(minimum_width, 100),
+                max: crate::manager::Size::new(maximum_width, 500),
+            },
+        ));
+    });
+    harness.pump_frames(60);
+
+    let entity = find_window_entity(1, harness.world());
+    assert!(
+        harness.world().get::<Floating>(entity).is_none(),
+        "width overflow must not demote the window"
+    );
+    assert!(
+        harness.world().get::<crate::ecs::Tiling>(entity).is_none(),
+        "width overflow must not create a sticky floating record"
+    );
+    let strip = {
+        let world = harness.world();
+        world
+            .query::<&LayoutStrip>()
+            .iter(world)
+            .find(|strip| strip.contains(entity))
+            .expect("the wide window remains a strip member")
+    };
+    assert_eq!(
+        strip.column_state(0).unwrap().width,
+        WidthIntent::Absolute(400.0)
+    );
+    assert_eq!(
+        strip.effective_column_width(0).unwrap().slot,
+        minimum_width,
+        "the native minimum raises content_width above the viewport"
+    );
+
+    let frame = harness
+        .mock_state
+        .actual_window_frame(1)
+        .expect("the wide window has a native frame");
+    assert_eq!(
+        frame.width(),
+        minimum_width,
+        "the frame honours the column's content width"
+    );
+
+    let viewport = IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT);
+    let columns = [ColumnSlot::new(0, minimum_width)];
+    let (low, high) = scroll_range(PositionMode::Visible, &columns, viewport);
+    assert_eq!(
+        (low, high),
+        (TEST_DISPLAY_WIDTH - minimum_width, 0),
+        "the offset range exposes both the left and right edge"
+    );
+    assert_eq!(
+        low + columns[0].layout_x,
+        TEST_DISPLAY_WIDTH - minimum_width,
+        "the left edge can be reached"
+    );
+    assert_eq!(
+        high + columns[0].layout_x,
+        0,
+        "the right edge can also rest exactly at the viewport edge"
+    );
+    assert_eq!(
+        high + columns[0].layout_x + columns[0].width,
+        minimum_width,
+        "the right edge can be reached"
+    );
+}
+
+#[test]
+fn full_width_command_uses_the_soft_cap_and_its_native_floor() {
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.pump_frames(30);
+    let entity = find_window_entity(0, harness.world());
+    let column_id = {
+        let world = harness.world();
+        let strip = world.query::<&LayoutStrip>().single(world).unwrap();
+        strip.column_id(entity).unwrap()
+    };
+    {
+        let world = harness.world();
+        let mut strip = world.query::<&mut LayoutStrip>().single_mut(world).unwrap();
+        strip
+            .set_column_constraints(
+                column_id,
+                vec![WidthConstraint::Interval {
+                    min: f64::from(TEST_DISPLAY_WIDTH + 100),
+                    max: f64::from(TEST_DISPLAY_WIDTH + 200),
+                }],
+            )
+            .unwrap();
+        strip.toggle_full_width(column_id).unwrap();
+    }
+    harness.pump_frames(30);
+
+    let world = harness.world();
+    let strip = world.query::<&LayoutStrip>().single(world).unwrap();
+    assert_eq!(
+        strip.column_state(0).unwrap().width,
+        WidthIntent::ViewportRatio(1.0),
+        "full width is the 100% intent; the soft cap raises its effective width"
+    );
+    assert_eq!(
+        strip.effective_column_width(0).unwrap().slot,
+        TEST_DISPLAY_WIDTH + 100,
+        "a native floor above the viewport raises the 100% target"
+    );
+}

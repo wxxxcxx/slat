@@ -12,8 +12,8 @@
 //! had to be reconstructed from the marker's `diagnostic` field.
 //!
 //! [`Tiling`] is now the single owner of that state. It stores the whole
-//! [`TilingState`], so the reason (`TooLarge(axes)` / `ConstraintConflict`), the
-//! oversized axes and the diagnostic phase are all read from the state itself
+//! [`TilingState`], so the reason (`TooLarge(axis)` / `ConstraintConflict`), the
+//! oversized axis and the diagnostic phase are all read from the state itself
 //! instead of being re-derived or converted. Presence of the component means
 //! "tabs policy holds a sticky decision for this item"; a tiled item has no
 //! record, which is why [`Tiling::sticky`] refuses a non-floating state.
@@ -33,7 +33,7 @@ use bevy::prelude::Component;
 
 use crate::ecs::layout::StackItemId;
 use crate::ecs::placement::{PlacementDecision, apply_placement};
-use crate::tiling_core::{FloatingReason, TilingState, TooLargeAxes};
+use crate::tiling_core::{FloatingReason, TilingState, TooLargeAxis};
 
 /// The sticky tiling policy record of one logical layout item.
 ///
@@ -100,15 +100,15 @@ impl Tiling {
     }
 }
 
-/// The oversized axes a sticky state records, if its reason is `TooLarge`.
+/// The oversized axis a sticky state records, if its reason is `TooLarge`.
 ///
-/// The one derivation: the Tabs diagnostic names the blocked axes from it, and
+/// The one derivation: the Tabs diagnostic names the blocked axis from it, and
 /// the reason and phase below are read the same way instead of from stored
 /// copies beside the state.
-pub(crate) const fn axes_of(state: TilingState) -> Option<TooLargeAxes> {
+pub(crate) const fn too_large_axis_of(state: TilingState) -> Option<TooLargeAxis> {
     match state {
-        TilingState::FloatingTooLarge(axes)
-        | TilingState::FloatingFitRecovered(FloatingReason::TooLarge(axes)) => Some(axes),
+        TilingState::FloatingTooLarge(axis)
+        | TilingState::FloatingFitRecovered(FloatingReason::TooLarge(axis)) => Some(axis),
         TilingState::NewWindow
         | TilingState::PendingSize
         | TilingState::Tiled
@@ -133,7 +133,7 @@ pub(crate) const fn is_sticky_floating(state: TilingState) -> bool {
 /// The Floating Reason a sticky state records, if any.
 pub(crate) const fn reason_of(state: TilingState) -> Option<FloatingReason> {
     match state {
-        TilingState::FloatingTooLarge(axes) => Some(FloatingReason::TooLarge(axes)),
+        TilingState::FloatingTooLarge(axis) => Some(FloatingReason::TooLarge(axis)),
         TilingState::FloatingConstraintConflict => Some(FloatingReason::ConstraintConflict),
         TilingState::FloatingFitRecovered(reason) => Some(reason),
         TilingState::NewWindow | TilingState::PendingSize | TilingState::Tiled => None,
@@ -236,11 +236,8 @@ mod tests {
     use super::*;
     use crate::ecs::{Floating, RetilePending};
 
-    fn too_large_horizontal() -> TooLargeAxes {
-        TooLargeAxes {
-            horizontal: true,
-            vertical: false,
-        }
+    fn too_large_height() -> TooLargeAxis {
+        TooLargeAxis::Height
     }
 
     fn strip() -> Entity {
@@ -262,18 +259,18 @@ mod tests {
     }
 
     #[test]
-    fn a_sticky_record_reports_its_reason_axes_and_phase_from_the_state() {
+    fn a_sticky_record_reports_its_reason_axis_and_phase_from_the_state() {
         let demoted = Tiling::sticky(
             strip(),
             item(),
-            TilingState::FloatingTooLarge(too_large_horizontal()),
+            TilingState::FloatingTooLarge(too_large_height()),
         )
         .expect("a too-large state is sticky");
         assert_eq!(
             demoted.reason(),
-            Some(FloatingReason::TooLarge(too_large_horizontal()))
+            Some(FloatingReason::TooLarge(too_large_height()))
         );
-        assert_eq!(axes_of(demoted.state()), Some(too_large_horizontal()));
+        assert_eq!(too_large_axis_of(demoted.state()), Some(too_large_height()));
         assert_eq!(demoted.diagnostic(), Some(TilingDiagnostic::Unfit));
         assert_eq!(demoted.strip(), strip());
         assert_eq!(demoted.item(), item());
@@ -285,7 +282,7 @@ mod tests {
         )
         .expect("a recovered state is still sticky");
         assert_eq!(recovered.reason(), Some(FloatingReason::ConstraintConflict));
-        assert_eq!(axes_of(recovered.state()), None);
+        assert_eq!(too_large_axis_of(recovered.state()), None);
         assert_eq!(recovered.diagnostic(), Some(TilingDiagnostic::FitRecovered));
     }
 
@@ -300,7 +297,7 @@ mod tests {
             assert!(!is_sticky_floating(state));
             assert_eq!(reason_of(state), None);
             assert_eq!(diagnostic_of(state), None);
-            assert_eq!(axes_of(state), None);
+            assert_eq!(too_large_axis_of(state), None);
         }
     }
 
@@ -311,7 +308,7 @@ mod tests {
         let tiling = Tiling::sticky(
             strip(),
             item(),
-            TilingState::FloatingTooLarge(too_large_horizontal()),
+            TilingState::FloatingTooLarge(too_large_height()),
         )
         .expect("sticky");
 
@@ -329,7 +326,7 @@ mod tests {
         let demoted = Tiling::sticky(
             strip(),
             item(),
-            TilingState::FloatingTooLarge(too_large_horizontal()),
+            TilingState::FloatingTooLarge(too_large_height()),
         )
         .expect("sticky");
         apply(&mut world, &[member], TilingDecision::Demote(demoted));
@@ -337,7 +334,7 @@ mod tests {
         let recovered = Tiling::sticky(
             strip(),
             item(),
-            TilingState::FloatingFitRecovered(FloatingReason::TooLarge(too_large_horizontal())),
+            TilingState::FloatingFitRecovered(FloatingReason::TooLarge(too_large_height())),
         )
         .expect("sticky");
         apply(&mut world, &[member], TilingDecision::Diagnose(recovered));
@@ -362,7 +359,7 @@ mod tests {
         let tiling = Tiling::sticky(
             strip(),
             item(),
-            TilingState::FloatingTooLarge(too_large_horizontal()),
+            TilingState::FloatingTooLarge(too_large_height()),
         )
         .expect("sticky");
         apply(&mut world, &[member], TilingDecision::Demote(tiling));
@@ -380,7 +377,7 @@ mod tests {
         let tiling = Tiling::sticky(
             strip(),
             item(),
-            TilingState::FloatingTooLarge(too_large_horizontal()),
+            TilingState::FloatingTooLarge(too_large_height()),
         )
         .expect("sticky");
         apply(&mut world, &[member], TilingDecision::Demote(tiling));

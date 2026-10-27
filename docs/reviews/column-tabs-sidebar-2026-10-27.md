@@ -200,7 +200,7 @@ The counts are from the review-fix commit; the pre-fix commit reported 2089 for
 (three bar-geometry tests, one Tabs-permit test, `cycle` agreement, and the
 single-mode-owner guard).
 
-Follow-up `0046`: focus reveal now targets the complete column extent. This adds
+Follow-up `0047`: focus reveal now targets the complete column extent. This adds
 three mock-platform reveal tests (right bar, left bar, Stack), one pure
 position-mode test, and one placement test separating `slot_left` from a left
 bar's `content_left`. The original result table is retained as the historical

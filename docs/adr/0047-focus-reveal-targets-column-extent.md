@@ -1,4 +1,4 @@
-# 0046. Focus reveal targets the complete column extent
+# 0047. Focus reveal targets the complete column extent
 
 - Status: Accepted
 - Date: 2026-10-28

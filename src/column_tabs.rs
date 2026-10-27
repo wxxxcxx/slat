@@ -23,7 +23,7 @@ use crate::presentation::{
 };
 use crate::tiling_core::{
     AxisAlignmentOutcome, ColumnWidth, ColumnWidthOutcome, ItemTilingEvidence, TilingEligibility,
-    TilingViewport, TooLargeAxes, align_axis, classify_tiling_eligibility, resolve_column_width,
+    TilingViewport, TooLargeAxis, align_axis, classify_tiling_eligibility, resolve_column_width,
 };
 
 /// The presentation mode selected for one column.
@@ -478,8 +478,8 @@ pub enum GeometryInputError {
     IneligibleItem {
         /// Stable identity of the ineligible item.
         id: StackItemId,
-        /// Axes on which the item's native minimum exceeds the viewport.
-        axes: TooLargeAxes,
+        /// Native minimum axis that makes the item ineligible.
+        axis: TooLargeAxis,
     },
 }
 
@@ -580,9 +580,9 @@ fn validate_tiling_eligibility(input: &ColumnGeometryInput) -> Result<(), Column
             },
         ) {
             TilingEligibility::Eligible => {}
-            TilingEligibility::TooLarge(axes) => {
+            TilingEligibility::TooLarge(axis) => {
                 return Err(ColumnGeometryOutcome::InvalidInput(
-                    GeometryInputError::IneligibleItem { id: item.id, axes },
+                    GeometryInputError::IneligibleItem { id: item.id, axis },
                 ));
             }
             TilingEligibility::PendingUnknown => pending_unknown = true,
@@ -849,8 +849,8 @@ fn non_conflicting_projection(
     }
 }
 
-fn ineligible_item(id: StackItemId, axes: TooLargeAxes) -> ColumnGeometryOutcome {
-    ColumnGeometryOutcome::InvalidInput(GeometryInputError::IneligibleItem { id, axes })
+fn ineligible_item(id: StackItemId, axis: TooLargeAxis) -> ColumnGeometryOutcome {
+    ColumnGeometryOutcome::InvalidInput(GeometryInputError::IneligibleItem { id, axis })
 }
 
 fn centered_offset(frame_extent: i64, available_extent: i64) -> Result<i64, ColumnGeometryOutcome> {
@@ -964,13 +964,10 @@ mod tests {
         }
     }
 
-    fn ineligible(id: StackItemId, horizontal: bool, vertical: bool) -> ColumnGeometryOutcome {
+    fn ineligible(id: StackItemId) -> ColumnGeometryOutcome {
         ColumnGeometryOutcome::InvalidInput(GeometryInputError::IneligibleItem {
             id,
-            axes: TooLargeAxes {
-                horizontal,
-                vertical,
-            },
+            axis: TooLargeAxis::Height,
         })
     }
 
@@ -1058,42 +1055,30 @@ mod tests {
         let mut geometry_input = input(vec![item(ITEM_A, 100, known(600, 700))], Some(ITEM_A));
         geometry_input.viewport.height = 500;
 
-        assert_eq!(
-            derive_column_geometry(&geometry_input),
-            ineligible(ITEM_A, false, true)
-        );
+        assert_eq!(derive_column_geometry(&geometry_input), ineligible(ITEM_A));
     }
 
     #[test]
-    fn horizontal_too_large_uses_strip_width_and_is_an_explicit_ineligible_item() {
+    fn horizontal_overflow_is_eligible_and_raises_the_column_width() {
         let mut geometry_input = input(vec![item(ITEM_A, 100, known(1, 500))], Some(ITEM_A));
         geometry_input.viewport.strip_width = 700;
         geometry_input.items[0].horizontal_evidence = known(800, 900);
 
-        assert_eq!(
-            derive_column_geometry(&geometry_input),
-            ineligible(ITEM_A, true, false)
-        );
-        assert!(!matches!(
-            derive_column_geometry(&geometry_input),
-            ColumnGeometryOutcome::Derived(ColumnGeometry {
-                mode: ColumnPresentationMode::TabsFill,
-                ..
-            })
-        ));
+        let geometry = derived(&geometry_input);
+        assert_eq!(geometry.column_width.lower, 800);
+        assert_eq!(geometry.column_width.actual, 800);
+        assert_eq!(geometry.column_width.full_width, 800);
+        assert_eq!(geometry.items[0].frame.width, 800);
     }
 
     #[test]
-    fn too_large_on_both_axes_reports_both_axes() {
+    fn too_large_on_both_axes_reports_only_height() {
         let mut geometry_input = input(vec![item(ITEM_A, 100, known(600, 700))], Some(ITEM_A));
         geometry_input.viewport.height = 500;
         geometry_input.viewport.strip_width = 700;
         geometry_input.items[0].horizontal_evidence = known(800, 900);
 
-        assert_eq!(
-            derive_column_geometry(&geometry_input),
-            ineligible(ITEM_A, true, true)
-        );
+        assert_eq!(derive_column_geometry(&geometry_input), ineligible(ITEM_A));
     }
 
     #[test]
@@ -1102,10 +1087,7 @@ mod tests {
         geometry_input.viewport.height = 500;
         geometry_input.items[0].horizontal_evidence = MergedAxisEvidence::Unknown;
 
-        assert_eq!(
-            derive_column_geometry(&geometry_input),
-            ineligible(ITEM_A, false, true)
-        );
+        assert_eq!(derive_column_geometry(&geometry_input), ineligible(ITEM_A));
     }
 
     #[test]

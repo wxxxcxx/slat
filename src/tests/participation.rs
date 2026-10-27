@@ -29,7 +29,7 @@ use crate::ecs::{
 };
 use crate::events::Event;
 use crate::manager::WindowSizeRange;
-use crate::tiling_core::{FloatingReason, TilingState, TooLargeAxes};
+use crate::tiling_core::{FloatingReason, TilingState, TooLargeAxis};
 
 /// The render reader this slice replaced: `layout::render_snapshot` wrote
 /// `tiling_eligible: !has_sticky_demotion` and `render::item_is_eligible` read
@@ -155,11 +155,8 @@ fn sticky_record(world: &mut World, window: Entity, state: TilingState) {
     world.entity_mut(window).insert(tiling);
 }
 
-fn too_large_horizontal() -> TooLargeAxes {
-    TooLargeAxes {
-        horizontal: true,
-        vertical: false,
-    }
+fn too_large_axis() -> TooLargeAxis {
+    TooLargeAxis::Height
 }
 
 #[test]
@@ -200,15 +197,15 @@ fn a_plain_floating_window_keeps_the_floating_placement() {
 fn a_too_large_sticky_float_keeps_its_reason_and_blocks_participation() {
     let mut harness = tiled_harness(1);
     let window = entity(&mut harness, 0);
-    let axes = too_large_horizontal();
+    let axis = too_large_axis();
     harness.world().entity_mut(window).insert(Floating);
-    sticky_record(harness.world(), window, TilingState::FloatingTooLarge(axes));
+    sticky_record(harness.world(), window, TilingState::FloatingTooLarge(axis));
 
     let read = assert_answers(
         harness.world(),
         window,
         ParticipationClass::Floating {
-            reason: Some(FloatingReason::TooLarge(axes)),
+            reason: Some(FloatingReason::TooLarge(axis)),
             diagnostic: Some(TilingDiagnostic::Unfit),
         },
     );
@@ -241,7 +238,7 @@ fn a_constraint_conflict_sticky_float_keeps_its_reason() {
 fn a_fit_recovered_float_stays_out_until_an_explicit_retile() {
     let mut harness = tiled_harness(1);
     let window = entity(&mut harness, 0);
-    let reason = FloatingReason::TooLarge(too_large_horizontal());
+    let reason = FloatingReason::TooLarge(too_large_axis());
     harness.world().entity_mut(window).insert(Floating);
     sticky_record(
         harness.world(),
@@ -490,15 +487,15 @@ fn one_demoted_member_removes_the_whole_item_from_participation() {
         ]));
     }
 
-    let axes = too_large_horizontal();
+    let axis = too_large_axis();
     harness.world().entity_mut(second).insert(Floating);
-    sticky_record(harness.world(), second, TilingState::FloatingTooLarge(axes));
+    sticky_record(harness.world(), second, TilingState::FloatingTooLarge(axis));
 
     let demoted = assert_answers(
         harness.world(),
         second,
         ParticipationClass::Floating {
-            reason: Some(FloatingReason::TooLarge(axes)),
+            reason: Some(FloatingReason::TooLarge(axis)),
             diagnostic: Some(TilingDiagnostic::Unfit),
         },
     );
