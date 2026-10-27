@@ -3,8 +3,10 @@
 //! This module is deliberately independent of ECS, `AppKit`, `Bevy`, and native
 //! window effects. Native membership must stay explicit: callers provide each
 //! member's own axis padding to native eligibility classification rather than
-//! merging raw native points under one shared padding. In particular, an item is
-//! too large when any member's own padded extent exceeds the viewport.
+//! merging raw native points under one shared padding. Only a native minimum
+//! height that cannot fit the viewport makes an item too large: horizontal
+//! overflow is carried by the strip's scrollable extent, not used to reject a
+//! window from tiling.
 //!
 //! Native evidence is never interpreted as layout intent. Unknown or unusable
 //! evidence remains pending, while [`MergedAxisEvidence::KnownUnbounded`] is an
@@ -52,22 +54,23 @@ pub struct ItemTilingEvidence {
     pub vertical: MergedAxisEvidence,
 }
 
-/// The axes on which an item's native minimum exceeds the viewport.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TooLargeAxes {
-    /// Whether the horizontal minimum exceeds the viewport width.
-    pub horizontal: bool,
-    /// Whether the vertical minimum exceeds the viewport height.
-    pub vertical: bool,
+/// The one native minimum that can make an item ineligible for tiling.
+///
+/// Width is deliberately absent. A column may be wider than the display
+/// viewport, and the strip's horizontal scroll carries that overflow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TooLargeAxis {
+    /// The native minimum height exceeds the display viewport height.
+    Height,
 }
 
 /// The pure tiling qualification of one merged item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TilingEligibility {
-    /// Every axis has usable evidence and no minimum exceeds the viewport.
+    /// Evidence is usable and the native minimum height fits the viewport.
     Eligible,
-    /// At least one known minimum exceeds the viewport on the reported axes.
-    TooLarge(TooLargeAxes),
+    /// The known native minimum height exceeds the viewport height.
+    TooLarge(TooLargeAxis),
     /// No axis is known to be oversized, but an axis still lacks usable evidence.
     PendingUnknown,
     /// A known axis interval is inverted (`min > max`).
@@ -79,8 +82,8 @@ pub enum TilingEligibility {
 /// A sticky diagnosis explaining why an item remains floating.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FloatingReason {
-    /// The item was diagnosed as exceeding the viewport on these axes.
-    TooLarge(TooLargeAxes),
+    /// The item was diagnosed as having an unshrinkable height.
+    TooLarge(TooLargeAxis),
     /// The item's own native constraint interval was contradictory.
     ConstraintConflict,
 }
@@ -94,8 +97,8 @@ pub enum TilingState {
     PendingSize,
     /// The item is tiled.
     Tiled,
-    /// The item floats because a native minimum exceeds the viewport.
-    FloatingTooLarge(TooLargeAxes),
+    /// The item floats because its native minimum height exceeds the viewport.
+    FloatingTooLarge(TooLargeAxis),
     /// The item floats because its native size interval is contradictory.
     FloatingConstraintConflict,
     /// The item previously floated and is now size-eligible, but remains floating
@@ -126,7 +129,8 @@ pub struct ColumnWidth {
     pub full_width: i64,
     /// The inclusive lower bound.
     pub lower: i64,
-    /// The inclusive upper bound, already capped to the viewport.
+    /// The inclusive upper bound: a viewport-height soft cap for width, raised
+    /// when content's native minimum is wider than the viewport.
     pub upper: i64,
 }
 
@@ -137,7 +141,7 @@ pub enum ColumnWidthOutcome {
     Resolved(ColumnWidth),
     /// At least one item still lacks usable width evidence.
     PendingUnknown,
-    /// An item interval is inverted or the resolved bounds are invalid.
+    /// At least one item interval is inverted (`min > max`).
     ConstraintConflict,
     /// An input is non-positive or a checked calculation cannot be represented.
     Unrepresentable,
@@ -184,10 +188,12 @@ enum NativeAxisState {
 
 /// Classifies one merged item against the whole usable screen viewport.
 ///
-/// A known oversized axis wins over pending evidence on the other axis. Known
-/// constraint conflicts are checked first, so an inverted interval is never
-/// used to guess a frame. Equality with the viewport is eligible; only a strict
-/// minimum above the viewport is too large.
+/// A known oversized height wins over pending width evidence. Width overflow is
+/// not ineligible: the strip carries a column wider than the viewport with its
+/// existing horizontal scroll. Known conflicts and unrepresentable inputs are
+/// still checked first, so an inverted interval is never used to guess a frame.
+/// Equality with the viewport is eligible; only a strict minimum height above
+/// the viewport is too large.
 #[must_use]
 pub fn classify_tiling_eligibility(
     viewport: TilingViewport,
@@ -197,8 +203,8 @@ pub fn classify_tiling_eligibility(
         return TilingEligibility::Unrepresentable;
     }
 
-    let horizontal = classify_axis(evidence.horizontal, viewport.width);
-    let vertical = classify_axis(evidence.vertical, viewport.height);
+    let horizontal = classify_axis(evidence.horizontal, viewport.width, false);
+    let vertical = classify_axis(evidence.vertical, viewport.height, true);
 
     if matches!(horizontal, AxisFact::Conflict) || matches!(vertical, AxisFact::Conflict) {
         return TilingEligibility::ConstraintConflict;
@@ -209,12 +215,8 @@ pub fn classify_tiling_eligibility(
         return TilingEligibility::Unrepresentable;
     }
 
-    let axes = TooLargeAxes {
-        horizontal: matches!(horizontal, AxisFact::TooLarge),
-        vertical: matches!(vertical, AxisFact::TooLarge),
-    };
-    if axes.horizontal || axes.vertical {
-        return TilingEligibility::TooLarge(axes);
+    if matches!(vertical, AxisFact::TooLarge) {
+        return TilingEligibility::TooLarge(TooLargeAxis::Height);
     }
     if matches!(horizontal, AxisFact::Unknown) || matches!(vertical, AxisFact::Unknown) {
         return TilingEligibility::PendingUnknown;
@@ -228,7 +230,9 @@ pub fn classify_tiling_eligibility(
 /// Each axis converts each member once with its own padding, then preserves
 /// member-local conflicts and confirmed overflow while merging only usable
 /// evidence. The result priority is unrepresentable, constraint conflict,
-/// confirmed too-large, pending unknown, then the merged usable evidence.
+/// confirmed height-too-large, pending unknown, then the merged usable evidence.
+/// Horizontal overflow never produces too-large, while horizontal conflicts,
+/// unrepresentable inputs, and unknown evidence keep their existing priority.
 #[must_use]
 pub fn classify_native_item_eligibility(
     viewport: TilingViewport,
@@ -239,8 +243,8 @@ pub fn classify_native_item_eligibility(
         return TilingEligibility::Unrepresentable;
     }
 
-    let horizontal = classify_native_axis(horizontal_members, viewport.width);
-    let vertical = classify_native_axis(vertical_members, viewport.height);
+    let horizontal = classify_native_axis(horizontal_members, viewport.width, false);
+    let vertical = classify_native_axis(vertical_members, viewport.height, true);
 
     if matches!(horizontal.state, NativeAxisState::Unrepresentable)
         || matches!(vertical.state, NativeAxisState::Unrepresentable)
@@ -253,12 +257,8 @@ pub fn classify_native_item_eligibility(
         return TilingEligibility::ConstraintConflict;
     }
 
-    let axes = TooLargeAxes {
-        horizontal: matches!(horizontal.state, NativeAxisState::TooLarge),
-        vertical: matches!(vertical.state, NativeAxisState::TooLarge),
-    };
-    if axes.horizontal || axes.vertical {
-        return TilingEligibility::TooLarge(axes);
+    if matches!(vertical.state, NativeAxisState::TooLarge) {
+        return TilingEligibility::TooLarge(TooLargeAxis::Height);
     }
     if matches!(horizontal.state, NativeAxisState::Unknown)
         || matches!(vertical.state, NativeAxisState::Unknown)
@@ -292,24 +292,24 @@ pub fn observe_tiling_state(current: TilingState, observed: TilingEligibility) -
     match current {
         TilingState::NewWindow | TilingState::PendingSize => match observed {
             TilingEligibility::Eligible => TilingState::Tiled,
-            TilingEligibility::TooLarge(axes) => TilingState::FloatingTooLarge(axes),
+            TilingEligibility::TooLarge(axis) => TilingState::FloatingTooLarge(axis),
             TilingEligibility::PendingUnknown | TilingEligibility::Unrepresentable => {
                 TilingState::PendingSize
             }
             TilingEligibility::ConstraintConflict => TilingState::FloatingConstraintConflict,
         },
         TilingState::Tiled => match observed {
-            TilingEligibility::TooLarge(axes) => TilingState::FloatingTooLarge(axes),
+            TilingEligibility::TooLarge(axis) => TilingState::FloatingTooLarge(axis),
             TilingEligibility::ConstraintConflict => TilingState::FloatingConstraintConflict,
             TilingEligibility::Eligible
             | TilingEligibility::PendingUnknown
             | TilingEligibility::Unrepresentable => TilingState::Tiled,
         },
-        TilingState::FloatingTooLarge(axes) => match observed {
+        TilingState::FloatingTooLarge(axis) => match observed {
             TilingEligibility::Eligible => {
-                TilingState::FloatingFitRecovered(FloatingReason::TooLarge(axes))
+                TilingState::FloatingFitRecovered(FloatingReason::TooLarge(axis))
             }
-            TilingEligibility::TooLarge(new_axes) => TilingState::FloatingTooLarge(new_axes),
+            TilingEligibility::TooLarge(axis) => TilingState::FloatingTooLarge(axis),
             TilingEligibility::ConstraintConflict => TilingState::FloatingConstraintConflict,
             TilingEligibility::PendingUnknown | TilingEligibility::Unrepresentable => current,
         },
@@ -317,13 +317,13 @@ pub fn observe_tiling_state(current: TilingState, observed: TilingEligibility) -
             TilingEligibility::Eligible => {
                 TilingState::FloatingFitRecovered(FloatingReason::ConstraintConflict)
             }
-            TilingEligibility::TooLarge(axes) => TilingState::FloatingTooLarge(axes),
+            TilingEligibility::TooLarge(axis) => TilingState::FloatingTooLarge(axis),
             TilingEligibility::ConstraintConflict => TilingState::FloatingConstraintConflict,
             TilingEligibility::PendingUnknown | TilingEligibility::Unrepresentable => current,
         },
         TilingState::FloatingFitRecovered(reason) => match observed {
             TilingEligibility::Eligible => TilingState::FloatingFitRecovered(reason),
-            TilingEligibility::TooLarge(axes) => TilingState::FloatingTooLarge(axes),
+            TilingEligibility::TooLarge(axis) => TilingState::FloatingTooLarge(axis),
             TilingEligibility::ConstraintConflict => TilingState::FloatingConstraintConflict,
             TilingEligibility::PendingUnknown | TilingEligibility::Unrepresentable => current,
         },
@@ -352,14 +352,16 @@ pub fn request_retile(current: TilingState, observed: TilingEligibility) -> Reti
 /// Every item must already have passed [`classify_tiling_eligibility`]; this
 /// function does not silently discard ineligible items. The lower bound is at
 /// least [`MIN_COLUMN_WIDTH`], and the upper bound is the largest finite content
-/// ceiling when every item is bounded. An explicit unbounded item raises the
-/// pre-cap ceiling to the viewport. The final ceiling is always capped to the
-/// viewport.
+/// ceiling when every item is bounded. An item without a finite maximum raises
+/// the pre-cap ceiling to the viewport. The viewport is a soft cap: if the
+/// content's lower bound is wider, the upper bound is raised to that lower
+/// bound rather than reporting a conflict. Width above the viewport is legal and
+/// carried by the strip's horizontal scroll.
 ///
 /// `current_width` is an input only. The returned target is its clamp into the
 /// current range, so a value previously clamped lower is not restored when the
 /// range later widens. `full_width` is the final upper bound, which can be a
-/// content ceiling below the viewport.
+/// content ceiling below the viewport or the content lower bound above it.
 #[must_use]
 pub fn resolve_column_width(
     current_width: i64,
@@ -409,15 +411,12 @@ pub fn resolve_column_width(
         }
     }
 
-    let uncapped_upper = if saw_unbounded {
+    let content_or_cap = if saw_unbounded {
         viewport_width
     } else {
         content_upper.unwrap_or(viewport_width)
     };
-    let upper = uncapped_upper.min(viewport_width);
-    if lower > upper {
-        return ColumnWidthOutcome::ConstraintConflict;
-    }
+    let upper = lower.max(content_or_cap.min(viewport_width));
 
     ColumnWidthOutcome::Resolved(ColumnWidth {
         actual: current_width.clamp(lower, upper),
@@ -452,14 +451,18 @@ pub fn align_axis(frame_extent: i64, available_extent: i64) -> AxisAlignmentOutc
 /// The minimum representable width of a column.
 pub const MIN_COLUMN_WIDTH: i64 = 1;
 
-fn classify_axis(evidence: MergedAxisEvidence, viewport_extent: i64) -> AxisFact {
+fn classify_axis(
+    evidence: MergedAxisEvidence,
+    viewport_extent: i64,
+    viewport_can_reject: bool,
+) -> AxisFact {
     match evidence {
         MergedAxisEvidence::Unknown => AxisFact::Unknown,
         MergedAxisEvidence::KnownUnbounded => AxisFact::Usable,
         MergedAxisEvidence::KnownMinUnboundedMax { min } => {
             if min <= 0 {
                 AxisFact::Unrepresentable
-            } else if min > viewport_extent {
+            } else if viewport_can_reject && min > viewport_extent {
                 AxisFact::TooLarge
             } else {
                 AxisFact::Usable
@@ -470,7 +473,7 @@ fn classify_axis(evidence: MergedAxisEvidence, viewport_extent: i64) -> AxisFact
                 AxisFact::Conflict
             } else if min <= 0 || max <= 0 {
                 AxisFact::Unrepresentable
-            } else if min > viewport_extent {
+            } else if viewport_can_reject && min > viewport_extent {
                 AxisFact::TooLarge
             } else {
                 AxisFact::Usable
@@ -482,6 +485,7 @@ fn classify_axis(evidence: MergedAxisEvidence, viewport_extent: i64) -> AxisFact
 fn classify_native_axis(
     members: &[NativeAxisMemberObservation],
     viewport_extent: i64,
+    viewport_can_reject: bool,
 ) -> NativeAxisFacts {
     let mut facts = NativeAxisFacts {
         state: NativeAxisState::Usable,
@@ -508,7 +512,7 @@ fn classify_native_axis(
                 }
             }
             NativeAxisConversion::Evidence(NativeAxisEvidence::KnownMinUnboundedMax { min }) => {
-                if min > viewport_extent {
+                if viewport_can_reject && min > viewport_extent {
                     if matches!(
                         facts.state,
                         NativeAxisState::Usable | NativeAxisState::Unknown
@@ -526,7 +530,7 @@ fn classify_native_axis(
                     if !matches!(facts.state, NativeAxisState::Unrepresentable) {
                         facts.state = NativeAxisState::Conflict;
                     }
-                } else if min > viewport_extent {
+                } else if viewport_can_reject && min > viewport_extent {
                     if matches!(
                         facts.state,
                         NativeAxisState::Usable | NativeAxisState::Unknown
@@ -575,11 +579,8 @@ mod tests {
         }
     }
 
-    fn too_large(horizontal: bool, vertical: bool) -> TilingEligibility {
-        TilingEligibility::TooLarge(TooLargeAxes {
-            horizontal,
-            vertical,
-        })
+    fn too_large_height() -> TilingEligibility {
+        TilingEligibility::TooLarge(TooLargeAxis::Height)
     }
 
     fn viewport_700_by_500() -> TilingViewport {
@@ -600,55 +601,97 @@ mod tests {
     }
 
     #[test]
-    fn item_wider_than_viewport_is_too_large_horizontally() {
+    fn item_wider_than_viewport_is_eligible() {
         assert_eq!(
             classify_tiling_eligibility(
                 viewport_700_by_500(),
                 evidence(known(800, 900), known(300, 400))
             ),
-            too_large(true, false),
-            "an 800-point minimum must not fit a 700-point viewport"
+            TilingEligibility::Eligible,
+            "horizontal overflow is carried by the strip, not used to float"
         );
     }
 
     #[test]
-    fn item_taller_than_viewport_is_too_large_vertically() {
+    fn item_taller_than_viewport_is_too_large_by_height() {
         assert_eq!(
             classify_tiling_eligibility(
                 viewport_700_by_500(),
                 evidence(known(650, 700), known(600, 700))
             ),
-            too_large(false, true),
+            too_large_height(),
             "a 600-point minimum must not fit a 500-point viewport"
         );
     }
 
     #[test]
-    fn item_too_large_on_both_axes_reports_both() {
+    fn item_too_large_on_both_axes_reports_only_height() {
         assert_eq!(
             classify_tiling_eligibility(
                 viewport_700_by_500(),
                 evidence(known(800, 900), known(600, 700))
             ),
-            too_large(true, true),
-            "both oversized minima must be diagnosed"
+            too_large_height(),
+            "width overflow stays eligible; only height can float"
         );
     }
 
     #[test]
-    fn known_oversized_axis_wins_over_unknown_axis() {
+    fn horizontal_unknown_with_vertical_overflow_is_still_too_large_height() {
+        assert_eq!(
+            classify_tiling_eligibility(
+                viewport_700_by_500(),
+                evidence(MergedAxisEvidence::Unknown, known(600, 700))
+            ),
+            too_large_height(),
+            "confirmed height overflow outranks pending width evidence"
+        );
+    }
+
+    #[test]
+    fn horizontal_unknown_without_vertical_overflow_remains_pending() {
+        assert_eq!(
+            classify_tiling_eligibility(
+                viewport_700_by_500(),
+                evidence(MergedAxisEvidence::Unknown, known(400, 500))
+            ),
+            TilingEligibility::PendingUnknown,
+            "width overflow is legal, but unknown width evidence is not evidence"
+        );
+    }
+
+    #[test]
+    fn horizontal_conflict_and_unrepresentable_still_take_priority() {
+        assert_eq!(
+            classify_tiling_eligibility(
+                viewport_700_by_500(),
+                evidence(known(900, 800), known(200, 300))
+            ),
+            TilingEligibility::ConstraintConflict
+        );
+        assert_eq!(
+            classify_tiling_eligibility(
+                viewport_700_by_500(),
+                evidence(known(0, 100), known(200, 300))
+            ),
+            TilingEligibility::Unrepresentable
+        );
+    }
+
+    #[test]
+    fn known_height_overflow_wins_over_unknown_width() {
         assert_eq!(
             classify_tiling_eligibility(
                 viewport_700_by_500(),
                 evidence(MergedAxisEvidence::Unknown, known(600, 700)),
             ),
-            too_large(false, true),
+            too_large_height(),
             "known vertical overflow is enough to reject without waiting for width"
         );
     }
 
     #[test]
-    fn unknown_axis_without_known_overflow_is_pending() {
+    fn unknown_height_without_known_overflow_is_pending() {
         assert_eq!(
             classify_tiling_eligibility(
                 viewport_700_by_500(),
@@ -679,7 +722,7 @@ mod tests {
                 evidence(known(700, 700), known(500, 500))
             ),
             TilingEligibility::Eligible,
-            "strictly greater, not equal, is too large"
+            "equality with the viewport is eligible on both axes"
         );
         assert_eq!(
             classify_tiling_eligibility(
@@ -702,72 +745,72 @@ mod tests {
                 &[native_member(NativeAxisObservation::Unknown, 0)],
                 &[native_member(native_known(600, 700), 0)],
             ),
-            too_large(false, true),
+            too_large_height(),
             "a confirmed vertical overflow must not wait for horizontal evidence"
         );
     }
 
     #[test]
-    fn native_confirmed_overflow_survives_unknown_member_on_same_axis() {
+    fn native_horizontal_overflow_with_unknown_sibling_is_pending() {
         assert_eq!(
             classify_native_item_eligibility(
                 viewport_700_by_500(),
                 &[
-                    native_member(native_known(681, 681), 10),
+                    native_member(native_known(681, 800), 10),
                     native_member(NativeAxisObservation::Unknown, 0),
                 ],
                 &[native_member(native_known(100, 200), 0)],
             ),
-            too_large(true, false),
-            "one member's padded overflow must not be masked by an unknown sibling"
+            TilingEligibility::PendingUnknown,
+            "a width overflow does not supply the missing sibling evidence"
         );
     }
 
     #[test]
-    fn native_confirmed_overflow_survives_usable_member_on_same_axis() {
+    fn native_horizontal_overflow_with_usable_member_is_eligible() {
         assert_eq!(
             classify_native_item_eligibility(
                 viewport_700_by_500(),
                 &[
-                    native_member(native_known(800, 900), 0),
-                    native_member(native_known(600, 650), 0),
+                    native_member(native_known(680, 800), 10),
+                    native_member(native_known(680, 900), 0),
                 ],
                 &[native_member(native_known(100, 200), 0)],
             ),
-            too_large(true, false),
-            "a usable member must not erase another member's confirmed overflow"
+            TilingEligibility::Eligible,
+            "a usable member does not turn horizontal overflow into a constraint conflict"
         );
     }
 
     #[test]
-    fn native_later_member_padding_overflow_beats_usable_sibling() {
+    fn native_separately_padded_widths_can_still_intersect() {
         assert_eq!(
             classify_native_item_eligibility(
                 viewport_700_by_500(),
                 &[
-                    native_member(native_known(680, 680), 10),
-                    native_member(native_known(680, 680), 11),
+                    native_member(native_known(680, 800), 10),
+                    native_member(native_known(680, 800), 11),
                 ],
                 &[native_member(native_known(100, 200), 0)],
             ),
-            too_large(true, false),
-            "each member must use its own padding; a later padded minimum can be too large"
+            TilingEligibility::Eligible,
+            "horizontal padded minima do not reject an otherwise eligible item"
         );
     }
 
     #[test]
-    fn native_first_member_has_no_overflow_and_second_member_padding_does() {
+    fn native_second_member_width_overflow_does_not_reject() {
         assert_eq!(
             classify_native_item_eligibility(
                 viewport_700_by_500(),
                 &[
-                    native_member(native_known(100, 200), 0),
-                    native_member(native_known(681, 681), 10),
+                    native_member(native_known(680, 700), 10),
+                    native_member(native_known(681, 800), 10),
                 ],
                 &[native_member(native_known(100, 200), 0)],
             ),
-            too_large(true, false),
-            "a no-padding usable member must not hide a sibling's own padded overflow"
+            TilingEligibility::Eligible,
+            "a sibling's horizontal overflow is carried by the strip"
         );
     }
 
@@ -804,21 +847,21 @@ mod tests {
                 &[native_member(native_known(681, 681), 10)],
                 &[native_member(native_known(100, 200), 0)],
             ),
-            too_large(true, false),
+            TilingEligibility::Eligible,
             "padding is not doubled and the horizontal padding does not enlarge height"
         );
     }
 
     #[test]
-    fn native_both_oversized_axes_are_reported_together() {
+    fn native_both_oversized_axes_report_only_height() {
         assert_eq!(
             classify_native_item_eligibility(
                 viewport_700_by_500(),
                 &[native_member(native_known(701, 800), 0)],
                 &[native_member(native_known(501, 600), 0)],
             ),
-            too_large(true, true),
-            "both confirmed oversized axes belong in the result"
+            too_large_height(),
+            "both oversized minima produce only the height rejection"
         );
     }
 
@@ -923,7 +966,7 @@ mod tests {
                     native_member(native_known(480, 480), 11),
                 ],
             ),
-            too_large(false, true),
+            too_large_height(),
             "one member's vertical padding can independently confirm vertical overflow"
         );
     }
@@ -936,7 +979,7 @@ mod tests {
                 &[native_member(native_known(681, 681), 10)],
                 &[native_member(native_known(490, 490), 0)],
             ),
-            too_large(true, false),
+            TilingEligibility::Eligible,
             "horizontal padding causes width overflow without changing height"
         );
     }
@@ -988,22 +1031,16 @@ mod tests {
 
     #[test]
     fn too_large_floating_window_recovers_but_does_not_auto_retile() {
-        let floating = observe_tiling_state(TilingState::PendingSize, too_large(false, true));
+        let floating = observe_tiling_state(TilingState::PendingSize, too_large_height());
         assert_eq!(
             floating,
-            TilingState::FloatingTooLarge(TooLargeAxes {
-                horizontal: false,
-                vertical: true,
-            }),
+            TilingState::FloatingTooLarge(TooLargeAxis::Height),
             "the initial oversized diagnosis floats the window"
         );
         let recovered = observe_tiling_state(floating, TilingEligibility::Eligible);
         assert_eq!(
             recovered,
-            TilingState::FloatingFitRecovered(FloatingReason::TooLarge(TooLargeAxes {
-                horizontal: false,
-                vertical: true,
-            })),
+            TilingState::FloatingFitRecovered(FloatingReason::TooLarge(TooLargeAxis::Height)),
             "recovery records fit but keeps the item floating"
         );
     }
@@ -1019,13 +1056,9 @@ mod tests {
 
     #[test]
     fn tiled_window_moves_to_the_corresponding_floating_state() {
-        let axes = TooLargeAxes {
-            horizontal: true,
-            vertical: false,
-        };
         assert_eq!(
-            observe_tiling_state(TilingState::Tiled, too_large(true, false)),
-            TilingState::FloatingTooLarge(axes),
+            observe_tiling_state(TilingState::Tiled, too_large_height()),
+            TilingState::FloatingTooLarge(TooLargeAxis::Height),
             "a confirmed oversized tiled window floats"
         );
         assert_eq!(
@@ -1037,10 +1070,8 @@ mod tests {
 
     #[test]
     fn explicit_retile_requires_current_eligibility() {
-        let recovered = TilingState::FloatingFitRecovered(FloatingReason::TooLarge(TooLargeAxes {
-            horizontal: true,
-            vertical: false,
-        }));
+        let recovered =
+            TilingState::FloatingFitRecovered(FloatingReason::TooLarge(TooLargeAxis::Height));
         assert_eq!(
             request_retile(recovered, TilingEligibility::Eligible),
             RetileOutcome::Retiled(TilingState::Tiled),
@@ -1048,7 +1079,6 @@ mod tests {
         );
 
         for observed in [
-            too_large(true, false),
             TilingEligibility::PendingUnknown,
             TilingEligibility::ConstraintConflict,
         ] {
@@ -1153,6 +1183,48 @@ mod tests {
     }
 
     #[test]
+    fn soft_cap_examples_cover_floor_cap_and_content_ceiling() {
+        for (viewport, item, expected) in [
+            (
+                900,
+                known(1_000, 1_100),
+                ColumnWidth {
+                    actual: 1_000,
+                    full_width: 1_000,
+                    lower: 1_000,
+                    upper: 1_000,
+                },
+            ),
+            (
+                900,
+                known(300, 1_200),
+                ColumnWidth {
+                    actual: 500,
+                    full_width: 900,
+                    lower: 300,
+                    upper: 900,
+                },
+            ),
+            (
+                900,
+                known(300, 600),
+                ColumnWidth {
+                    actual: 500,
+                    full_width: 600,
+                    lower: 300,
+                    upper: 600,
+                },
+            ),
+        ] {
+            assert_eq!(
+                resolve_column_width(500, viewport, &[item]),
+                ColumnWidthOutcome::Resolved(expected),
+                "viewport={viewport}, item={item:?}"
+            );
+        }
+    }
+
+    #[test]
     fn column_width_reports_unknown_conflict_and_invalid_inputs() {
         assert_eq!(
             resolve_column_width(500, 900, &[known(300, 600), MergedAxisEvidence::Unknown]),
@@ -1166,8 +1238,13 @@ mod tests {
         );
         assert_eq!(
             resolve_column_width(500, 900, &[known(1_000, 1_100)]),
-            ColumnWidthOutcome::ConstraintConflict,
-            "a lower bound above the viewport is an invalid range"
+            ColumnWidthOutcome::Resolved(ColumnWidth {
+                actual: 1_000,
+                full_width: 1_000,
+                lower: 1_000,
+                upper: 1_000,
+            }),
+            "the viewport is a soft cap raised by the content's lower bound"
         );
         for (current, viewport) in [(0, 900), (-1, 900), (500, 0), (500, -1)] {
             assert_eq!(
@@ -1211,8 +1288,8 @@ mod tests {
         let vertical = [native_member(native_known(100, 200), 0)];
         assert_eq!(
             classify_native_item_eligibility(viewport_700_by_500(), &horizontal, &vertical),
-            too_large(true, false),
-            "padding raises the retained floor to 701 points"
+            TilingEligibility::Eligible,
+            "a retained width floor above the viewport remains eligible"
         );
 
         let width = expect_resolved(resolve_column_width(

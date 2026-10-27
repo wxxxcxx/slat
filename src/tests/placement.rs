@@ -26,7 +26,7 @@ use crate::ecs::{
 };
 use crate::events::Event;
 use crate::manager::{Size, WindowSizeRange, WindowSizeRangeObservation};
-use crate::tiling_core::{FloatingReason, TilingState, TooLargeAxes};
+use crate::tiling_core::{FloatingReason, TilingState, TooLargeAxis};
 
 /// Every placement fact one window states, read in one pass so no frame can
 /// change them between two answers.
@@ -130,25 +130,22 @@ fn dispatch(harness: &mut TestHarness, action: Action) {
     harness.world().run_schedule(PreUpdate);
 }
 
-fn too_large_both_axes() -> WindowSizeRange {
+fn too_large_height() -> WindowSizeRange {
     WindowSizeRange {
-        min: Size::new(TEST_DISPLAY_WIDTH + 400, TEST_DISPLAY_HEIGHT + 400),
+        min: Size::new(100, TEST_DISPLAY_HEIGHT + 400),
         max: Size::new(i32::MAX, i32::MAX),
     }
 }
 
-fn too_large_horizontal() -> TooLargeAxes {
-    TooLargeAxes {
-        horizontal: true,
-        vertical: false,
-    }
+fn too_large_axis() -> TooLargeAxis {
+    TooLargeAxis::Height
 }
 
 fn sticky_record(strip: Entity) -> Tiling {
     Tiling::sticky(
         strip,
         StackItemId(999),
-        TilingState::FloatingTooLarge(too_large_horizontal()),
+        TilingState::FloatingTooLarge(too_large_axis()),
     )
     .expect("a too-large state is sticky floating")
 }
@@ -264,12 +261,12 @@ fn a_spawn_time_float_is_outside_the_layout_from_the_start() {
     assert_outside_layout(&mut harness, entity);
 }
 
-/// Entry 5 — tabs policy: a window whose native minimum does not fit any
-/// orientation of the viewport is demoted. The record and the placement appear
-/// together, and the item leaves its column in the same transaction.
+/// Entry 5 — tabs policy: a window whose native minimum height cannot fit the
+/// viewport is demoted. The record and the placement appear together, and the
+/// item leaves its column in the same transaction.
 #[test]
 fn a_sticky_demotion_states_the_record_and_the_placement_together() {
-    let too_large = too_large_both_axes();
+    let too_large = too_large_height();
     let mut harness = TestHarness::new().with_window(1, |window| {
         window.native_size_range = Some(WindowSizeRangeObservation::Bounded(too_large));
     });
@@ -317,7 +314,7 @@ fn an_accepted_retile_withdraws_the_placement_and_enters_the_strip() {
 #[test]
 fn a_space_move_never_re_tiles_a_demoted_item() {
     let other = TEST_WORKSPACE_ID + 1;
-    let too_large = too_large_both_axes();
+    let too_large = too_large_height();
     let mut harness = TestHarness::new()
         .with_display(
             TEST_DISPLAY_ID,
@@ -477,7 +474,7 @@ fn the_runtime_only_produces_allowed_placement_combinations() {
         .with_config(config_rule_float())
         .with_window(1, |window| window.title = "Floating".into());
     harness = harness.with_window(2, |window| {
-        window.native_size_range = Some(WindowSizeRangeObservation::Bounded(too_large_both_axes()));
+        window.native_size_range = Some(WindowSizeRangeObservation::Bounded(too_large_height()));
     });
     harness = harness.with_window(3, |_| {});
     harness.pump_frames(40);
@@ -569,7 +566,7 @@ fn the_demotion_fixture_records_its_reason() {
     let strip = world.spawn_empty().id();
     assert_eq!(
         sticky_record(strip).reason(),
-        Some(FloatingReason::TooLarge(too_large_horizontal()))
+        Some(FloatingReason::TooLarge(too_large_axis()))
     );
 }
 

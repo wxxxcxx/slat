@@ -16,7 +16,7 @@ use crate::ecs::{
 use crate::events::Event;
 use crate::manager::Application;
 use crate::platform::WinID;
-use crate::tiling_core::{FloatingReason, TilingState, TooLargeAxes};
+use crate::tiling_core::{FloatingReason, TilingState, TooLargeAxis};
 
 fn assert_outside_layout(harness: &mut TestHarness, id: WinID) -> Entity {
     let world = harness.world();
@@ -48,11 +48,8 @@ fn active_strip(world: &mut World) -> Entity {
         .expect("one active strip")
 }
 
-fn too_large_horizontal() -> TooLargeAxes {
-    TooLargeAxes {
-        horizontal: true,
-        vertical: false,
-    }
+fn too_large_axis() -> TooLargeAxis {
+    TooLargeAxis::Height
 }
 
 /// The sticky record tabs policy leaves behind, built the way the Tiling writer
@@ -61,7 +58,7 @@ fn policy_record(strip: Entity) -> Tiling {
     Tiling::sticky(
         strip,
         StackItemId(999),
-        TilingState::FloatingTooLarge(too_large_horizontal()),
+        TilingState::FloatingTooLarge(too_large_axis()),
     )
     .expect("a too-large state is sticky floating")
 }
@@ -120,7 +117,7 @@ fn policy_floating_rejects_retile_without_scheduling_retry() {
         world
             .get::<Tiling>(entity)
             .and_then(|tiling| tiling.reason()),
-        Some(FloatingReason::TooLarge(too_large_horizontal())),
+        Some(FloatingReason::TooLarge(too_large_axis())),
         "a refusal changes no recorded reason"
     );
     assert!(world.get::<RetilePending>(entity).is_none());

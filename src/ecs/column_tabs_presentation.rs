@@ -49,7 +49,7 @@ use crate::ecs::participation::{Participation, ParticipationFacts, SizeEvidence}
 use crate::ecs::reconcile::WindowUnavailable;
 use crate::ecs::tiled_visibility::ParkedTile;
 use crate::ecs::tiling_state::{
-    Tiling, TilingDecision, axes_of, is_sticky_floating, write_decision,
+    Tiling, TilingDecision, is_sticky_floating, too_large_axis_of, write_decision,
 };
 use crate::ecs::{
     ActiveDisplayMarker, ActiveWorkspaceMarker, DockPosition, Floating, Initializing,
@@ -60,7 +60,7 @@ use crate::platform::WindowIncarnation;
 use crate::presentation::{ColumnSelection, SelectionReason, StackItemId as SelectionItemId};
 use crate::tiling_core::{
     ColumnWidth, ColumnWidthOutcome, NativeAxisMemberObservation, TilingEligibility, TilingState,
-    TilingViewport, TooLargeAxes, classify_native_item_eligibility, observe_tiling_state,
+    TilingViewport, TooLargeAxis, classify_native_item_eligibility, observe_tiling_state,
     resolve_column_width,
 };
 
@@ -711,7 +711,7 @@ pub(crate) struct TabsItemDiagnostic {
     pub(crate) prior_state: TilingState,
     pub(crate) sticky_state: TilingState,
     pub(crate) eligibility: TilingEligibility,
-    pub(crate) too_large_axes: Option<TooLargeAxes>,
+    pub(crate) too_large_axis: Option<TooLargeAxis>,
     pub(crate) evidence_pending: bool,
     pub(crate) horizontal_evidence: Option<MergedAxisEvidence>,
     pub(crate) vertical_evidence: Option<MergedAxisEvidence>,
@@ -2485,12 +2485,12 @@ fn diagnose_column(
             eligibility,
             TilingEligibility::PendingUnknown | TilingEligibility::Unrepresentable
         );
-        let too_large_axes = match eligibility {
-            TilingEligibility::TooLarge(axes) => Some(axes),
+        let too_large_axis = match eligibility {
+            TilingEligibility::TooLarge(axis) => Some(axis),
             TilingEligibility::Eligible
             | TilingEligibility::PendingUnknown
             | TilingEligibility::ConstraintConflict
-            | TilingEligibility::Unrepresentable => axes_of(sticky_state),
+            | TilingEligibility::Unrepresentable => too_large_axis_of(sticky_state),
         };
 
         items.push(TabsItemDiagnostic {
@@ -2499,7 +2499,7 @@ fn diagnose_column(
             prior_state,
             sticky_state,
             eligibility,
-            too_large_axes,
+            too_large_axis,
             evidence_pending,
             horizontal_evidence,
             vertical_evidence,
@@ -5033,8 +5033,8 @@ mod tests {
         assert_eq!(world.resource::<TabsSelectionState>().revision(), 0);
     }
 
-    fn too_large_horizontal() -> NativeWindowSizeRange {
-        known(size(800, 100), size(900, 500))
+    fn too_large_height() -> NativeWindowSizeRange {
+        known(size(100, DISPLAY_HEIGHT), size(500, DISPLAY_HEIGHT + 100))
     }
 
     fn assert_window_unchanged(
@@ -5087,7 +5087,7 @@ mod tests {
             .unwrap()
             .structure_revision();
 
-        world.entity_mut(window).insert(too_large_horizontal());
+        world.entity_mut(window).insert(too_large_height());
         world.clear_trackers();
         run_diagnostic(&mut world);
 
@@ -5105,24 +5105,15 @@ mod tests {
         assert_eq!(tiling.strip(), strip);
         assert_eq!(
             tiling.state(),
-            TilingState::FloatingTooLarge(TooLargeAxes {
-                horizontal: true,
-                vertical: false,
-            })
+            TilingState::FloatingTooLarge(TooLargeAxis::Height)
         );
         assert_eq!(
             tiling.reason(),
-            Some(FloatingReason::TooLarge(TooLargeAxes {
-                horizontal: true,
-                vertical: false,
-            }))
+            Some(FloatingReason::TooLarge(TooLargeAxis::Height))
         );
         assert_eq!(
-            axes_of(tiling.state()),
-            Some(TooLargeAxes {
-                horizontal: true,
-                vertical: false
-            })
+            too_large_axis_of(tiling.state()),
+            Some(TooLargeAxis::Height)
         );
         assert_eq!(tiling.diagnostic(), Some(TilingDiagnostic::Unfit));
         assert_record_implies_placement(&world, &[window]);
@@ -5159,14 +5150,46 @@ mod tests {
     }
 
     #[test]
-    fn an_invisible_space_publishes_diagnostics_without_demoting_items() {
-        let (mut world, _display, strip) = spawn_observation_fixture();
+    fn wide_native_minimum_remains_tiled_and_reports_its_resolved_width() {
+        let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let window = spawn_window(
             &mut world,
             WindowPadding::NONE,
-            too_large_horizontal(),
+            known(
+                size(DISPLAY_WIDTH + 100, 100),
+                size(DISPLAY_WIDTH + 200, 500),
+            ),
             true,
         );
+        append_single(&mut world, strip, window);
+
+        run_diagnostic(&mut world);
+
+        let item = &snapshot(&world).columns[0].items[0];
+        assert_eq!(item.eligibility, TilingEligibility::Eligible);
+        assert_eq!(item.sticky_state, TilingState::Tiled);
+        assert!(item.too_large_axis.is_none());
+        assert!(
+            world.get::<LayoutStrip>(strip).unwrap().contains(window),
+            "width overflow must not remove strip membership"
+        );
+        assert!(world.get::<Floating>(window).is_none());
+        assert!(world.get::<Tiling>(window).is_none());
+        match snapshot(&world).columns[0].width_status {
+            TabsColumnWidthStatus::Resolved { width, .. } => {
+                assert_eq!(width.lower, i64::from(DISPLAY_WIDTH + 100));
+                assert_eq!(width.actual, i64::from(DISPLAY_WIDTH + 100));
+                assert_eq!(width.full_width, i64::from(DISPLAY_WIDTH + 100));
+                assert!(width.full_width > i64::from(DISPLAY_WIDTH));
+            }
+            ref other => panic!("expected a wide resolved column, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_invisible_space_publishes_diagnostics_without_demoting_items() {
+        let (mut world, _display, strip) = spawn_observation_fixture();
+        let window = spawn_window(&mut world, WindowPadding::NONE, too_large_height(), true);
         append_single(&mut world, strip, window);
         let revision = world
             .get::<LayoutStrip>(strip)
@@ -5216,7 +5239,7 @@ mod tests {
     }
 
     #[test]
-    fn enabled_demotes_constraint_conflict_without_inventing_too_large_axes() {
+    fn enabled_demotes_constraint_conflict_without_inventing_too_large_axis() {
         let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let window = spawn_window(
             &mut world,
@@ -5235,7 +5258,7 @@ mod tests {
         assert!(world.get::<Floating>(window).is_some());
         let tiling = world.get::<Tiling>(window).unwrap();
         assert_eq!(tiling.reason(), Some(FloatingReason::ConstraintConflict));
-        assert_eq!(axes_of(tiling.state()), None);
+        assert_eq!(too_large_axis_of(tiling.state()), None);
         assert_eq!(tiling.diagnostic(), Some(TilingDiagnostic::Unfit));
         assert_record_implies_placement(&world, &[window]);
     }
@@ -5265,7 +5288,7 @@ mod tests {
             .unwrap()[1]
             .weight();
 
-        world.entity_mut(too_large).insert(too_large_horizontal());
+        world.entity_mut(too_large).insert(too_large_height());
         run_diagnostic(&mut world);
 
         let strip_after = world.get::<LayoutStrip>(strip).unwrap();
@@ -5296,7 +5319,7 @@ mod tests {
         );
         append_stack(&mut world, strip, &[first, second]);
         run_diagnostic(&mut world);
-        world.entity_mut(first).insert(too_large_horizontal());
+        world.entity_mut(first).insert(too_large_height());
 
         run_diagnostic(&mut world);
 
@@ -5322,7 +5345,7 @@ mod tests {
         );
         append_single(&mut world, strip, window);
         run_diagnostic(&mut world);
-        world.entity_mut(window).insert(too_large_horizontal());
+        world.entity_mut(window).insert(too_large_height());
         run_diagnostic(&mut world);
         let demoted_revision = world
             .get::<LayoutStrip>(strip)
@@ -5338,17 +5361,11 @@ mod tests {
         assert_eq!(tiling.diagnostic(), Some(TilingDiagnostic::FitRecovered));
         assert_eq!(
             tiling.state(),
-            TilingState::FloatingFitRecovered(FloatingReason::TooLarge(TooLargeAxes {
-                horizontal: true,
-                vertical: false,
-            }))
+            TilingState::FloatingFitRecovered(FloatingReason::TooLarge(TooLargeAxis::Height))
         );
         assert_eq!(
             tiling.reason(),
-            Some(FloatingReason::TooLarge(TooLargeAxes {
-                horizontal: true,
-                vertical: false,
-            }))
+            Some(FloatingReason::TooLarge(TooLargeAxis::Height))
         );
         assert!(world.get::<Floating>(window).is_some());
         assert_eq!(
@@ -5382,7 +5399,7 @@ mod tests {
             );
             append_single(&mut world, strip, window);
             run_diagnostic(&mut world);
-            world.entity_mut(window).insert(too_large_horizontal());
+            world.entity_mut(window).insert(too_large_height());
             match scenario {
                 "invisible strip" => {
                     world.entity_mut(strip).remove::<VisibleNativeSpaceMarker>();
@@ -5412,12 +5429,7 @@ mod tests {
         let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let other_display = world.spawn(display()).id();
         world.entity_mut(strip).insert(ChildOf(other_display));
-        let window = spawn_window(
-            &mut world,
-            WindowPadding::NONE,
-            too_large_horizontal(),
-            true,
-        );
+        let window = spawn_window(&mut world, WindowPadding::NONE, too_large_height(), true);
         append_single(&mut world, strip, window);
 
         run_diagnostic(&mut world);
@@ -5466,7 +5478,7 @@ mod tests {
         assert_eq!(item.eligibility, TilingEligibility::Eligible);
         assert_eq!(item.prior_state, TilingState::NewWindow);
         assert_eq!(item.sticky_state, TilingState::Tiled);
-        assert!(item.too_large_axes.is_none());
+        assert!(item.too_large_axis.is_none());
         assert!(!item.evidence_pending);
         match column.width_status {
             TabsColumnWidthStatus::Resolved {
@@ -5482,7 +5494,7 @@ mod tests {
     }
 
     #[test]
-    fn padded_native_minima_above_viewport_are_too_large_on_both_axes() {
+    fn padded_native_height_above_viewport_reports_only_height() {
         let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let window = spawn_window(
             &mut world,
@@ -5497,34 +5509,22 @@ mod tests {
         let item = &snapshot(&world).columns[0].items[0];
         assert_eq!(
             item.eligibility,
-            TilingEligibility::TooLarge(TooLargeAxes {
-                horizontal: true,
-                vertical: true,
-            })
+            TilingEligibility::TooLarge(TooLargeAxis::Height)
         );
-        assert_eq!(
-            item.too_large_axes,
-            Some(TooLargeAxes {
-                horizontal: true,
-                vertical: true,
-            })
-        );
+        assert_eq!(item.too_large_axis, Some(TooLargeAxis::Height));
         assert_eq!(
             item.sticky_state,
-            TilingState::FloatingTooLarge(TooLargeAxes {
-                horizontal: true,
-                vertical: true,
-            })
+            TilingState::FloatingTooLarge(TooLargeAxis::Height)
         );
     }
 
     #[test]
-    fn multi_member_overflow_survives_unknown_sibling_and_keeps_each_padding() {
+    fn multi_member_height_overflow_survives_unknown_sibling_and_keeps_each_padding() {
         let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let too_large = spawn_window(
             &mut world,
             WindowPadding::new(5, 0),
-            known(size(691, 100), size(900, 200)),
+            known(size(100, 790), size(200, 900)),
             false,
         );
         let unknown = spawn_window(
@@ -5540,23 +5540,20 @@ mod tests {
         let item = &snapshot(&world).columns[0].items[0];
         assert_eq!(
             item.eligibility,
-            TilingEligibility::TooLarge(TooLargeAxes {
-                horizontal: true,
-                vertical: false,
-            })
+            TilingEligibility::TooLarge(TooLargeAxis::Height)
         );
         assert_eq!(item.members.len(), 2);
         assert_eq!(
             item.members[0].padding,
             Some(WindowPadding::new(5, 0)),
-            "the first member's own padding contributes to its 701-point minimum"
+            "the first member's own vertical padding contributes to its overflow"
         );
         assert_eq!(item.members[1].padding, Some(WindowPadding::new(40, 0)));
         assert_eq!(item.members[1].horizontal, NativeAxisObservation::Unknown);
     }
 
     #[test]
-    fn finite_min_unbounded_max_keeps_its_floor_for_eligibility() {
+    fn finite_min_unbounded_width_remains_eligible_with_its_floor() {
         let (mut world, _display, strip) = spawn_fixture(Some(DockPosition::Hidden));
         let window = spawn_window(
             &mut world,
@@ -5575,11 +5572,8 @@ mod tests {
         );
         assert_eq!(
             item.eligibility,
-            TilingEligibility::TooLarge(TooLargeAxes {
-                horizontal: true,
-                vertical: false,
-            }),
-            "the unbounded upper sentinel must not erase the 701-point lower bound"
+            TilingEligibility::Eligible,
+            "a width floor above the viewport is carried by the strip"
         );
     }
 
@@ -5612,16 +5606,13 @@ mod tests {
 
         world
             .entity_mut(window)
-            .insert(known(size(800, 100), size(900, 500)));
+            .insert(known(size(800, 790), size(900, 900)));
         run_diagnostic(&mut world);
         let floating = &snapshot(&world).columns[0].items[0];
         assert_eq!(floating.prior_state, TilingState::Tiled);
         assert_eq!(
             floating.sticky_state,
-            TilingState::FloatingTooLarge(TooLargeAxes {
-                horizontal: true,
-                vertical: false,
-            })
+            TilingState::FloatingTooLarge(TooLargeAxis::Height)
         );
 
         world
@@ -5642,23 +5633,14 @@ mod tests {
         assert_eq!(
             recovered.sticky_state,
             TilingState::FloatingFitRecovered(crate::tiling_core::FloatingReason::TooLarge(
-                TooLargeAxes {
-                    horizontal: true,
-                    vertical: false,
-                }
+                TooLargeAxis::Height
             ))
         );
 
         run_diagnostic(&mut world);
         let still_recovered = &snapshot(&world).columns[0].items[0];
         assert_eq!(still_recovered.sticky_state, recovered.sticky_state);
-        assert_eq!(
-            still_recovered.too_large_axes,
-            Some(TooLargeAxes {
-                horizontal: true,
-                vertical: false,
-            })
-        );
+        assert_eq!(still_recovered.too_large_axis, Some(TooLargeAxis::Height));
         assert!(
             world
                 .resource::<ColumnTabsDiagnostics>()

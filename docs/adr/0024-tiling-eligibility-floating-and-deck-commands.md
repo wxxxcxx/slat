@@ -10,7 +10,9 @@
 Status note: the edge-input portions below are superseded by
 [ADR 0025](0025-visible-sliver-parking.md). Column, Stack, and Deck navigation
 uses explicit commands or key bindings; screen-edge clicks always go to the
-native window.
+native window. The two-axis TooLarge rule and hard 100% width cap below are
+amended by [ADR 0046](0046-horizontal-overflow-does-not-float.md): only minimum
+height can float, and width overflow is carried by the strip.
 
 Amended: [ADR 0032](0032-unknown-and-undeclared-native-size-evidence.md) adds the `Undeclared` native answer beside `Unknown`; the pending rule below keeps applying to `Unknown` only. Status: Accepted design（产品已确认），2026-10-25。本文记录已确认的运行时规则，但**尚未实现，也尚未完成真机验收**。它收窄并部分取代 [ADR 0023](0023-axis-fit-and-stack-deck-presentation.md) 中的 Deck-Oversized、oversized 入 Deck、列宽回退、Deck 对齐和输入默认值，具体包括 §5 的旧 width merge/列槽扩宽/strip-offset fallback，以及 §8 的“阈值首版不暴露给用户”。ADR 0023 的 AxisFit、Unknown/Conflict/Slack、PresentationOnly、合法内容溢出的 Deck-Fill、focus transaction 与“先 frame 后 focus”继续有效。
 
@@ -41,13 +43,13 @@ ADR 0023 把“窗口相对当前槽位放不下”和“窗口放不进整块�
 ```text
 TilingEligibility =
   Eligible
-  | TooLargeForViewport { horizontal: bool, vertical: bool }
+  | TooLarge(TooLargeAxis::Height)  // amended by ADR 0046
   | ConstraintConflict
   | ConstraintsUnknown
   | Unrepresentable
 
 FloatingReason =
-  TooLargeForViewport { horizontal: bool, vertical: bool }
+  TooLarge(TooLargeAxis::Height)  // amended by ADR 0046
   | ConstraintConflict
   | ConstraintsUnknown
   | OtherExistingFloatingReason
@@ -59,18 +61,20 @@ FloatingReason =
 
 ### 2. 太大窗口按完整 Display viewport 直接浮动
 
+> **Amended by ADR 0046:** “too large” now means minimum **height** only;
+> minimum width overflow stays tiled in a wider, horizontally scrollable column.
+
 tiling 判定的 available region 是窗口所属 Display 的整个可用 viewport，即扣除菜单栏和 Dock 后的区域；不是当前列槽宽、不是当前列高、也不是 Stack 内容区域。`TilingViewport { width, height }` 的现有纯定义见 `src/tiling_core.rs:20-27`。
 
 对每个 `StackItem`：
 
-1. 调用方先对每个当前 native member/tab 做 checked padding 换算，并在可能返回 Unknown 的跨成员 merge 之前逐 member、逐轴检查已知 `min > viewport`。任一 member 已确认超过 viewport 时，整个 item 直接 TooLarge；同轴 sibling 仍为 Unknown 也必须保留这条已知证据，不能把它吞成 Pending。
+1. 调用方先对每个当前 native member/tab 做 checked padding 换算，并在可能返回 Unknown 的跨成员 merge 之前逐 member 检查已知 `min_height > viewport.height`。任一 member 已确认高度超过 viewport 时，整个 item 直接 `TooLarge(TooLargeAxis::Height)`；同轴 sibling 仍为 Unknown 也必须保留这条已知证据，不能把它吞成 Pending。宽度不参与这条 TooLarge 判定（ADR 0046）。
 2. 上述前置扫描必须在局部 `min > max`/Unrepresentable 判定之后执行，保持 Conflict/Unrepresentable 的优先级；通过后才合并剩余证据。任一成员可容纳不能放行一个已确认超大的 sibling。
-3. 已知任一轴 TooLarge 时，即使另一轴 Unknown，也可确定 TooLarge；报告只标记已知超大的轴。另一轴 Unknown 不改变已确认 TooLarge 的结论。
-4. 没有已知超大、但任一轴 Unknown 时才是 `ConstraintsUnknown`/pending；不得把 Unknown 猜成 unbounded。
-5. 只有没有成员局部 Conflict/Unrepresentable 和已知超大证据时，才使用跨成员 merge 分类正常范围与 Unknown。
-6. **当前代码缺口：** 现有 `merge_axis_evidence`/`merge_axis_observations` 遇到任一 Unknown 会先返回 Unknown（`src/axis_fit.rs:205-216`, `:268-275`），因此同轴 known-too-large + sibling Unknown 目前会被吞成 Pending；`classify_tiling_eligibility` 的已知 TooLarge 优先级本身正确（`src/tiling_core.rs:154-193`），但输入前必须补上述逐 member short-circuit。该修复属于 Slice A 的后续代码任务，本文不声称它已实现。
+3. 确认已知高度 TooLarge 时，即使宽度轴 Unknown，也可确定 `TooLarge(TooLargeAxis::Height)`。宽度轴 Unknown 不改变已确认的高度结论。
+4. 没有已知高度超大、但任一轴 Unknown 时才是 `ConstraintsUnknown`/pending；不得把 Unknown 猜成 unbounded。
+5. 只有没有成员局部 Conflict/Unrepresentable 和已知高度超大证据时，才使用跨成员 merge 分类正常范围与 Unknown。逐 member 的已知高度检查已经实现，sibling Unknown 不再吞掉高度溢出。
 
-TooLarge item 不进入任何列、Stack 或 Deck，不扩宽列来承接它，不创建横向滚动或裁切假 frame，也不以 screenshot、minimize、order-out、隐藏 parking 等方式伪装可见。原列只含当前获准 tiling 的 items；该窗口由平台和用户作为浮动窗口管理。浮动原因必须可供诊断和未来 Bar/UI 使用：`TooLargeForViewport { horizontal, vertical }`、`ConstraintConflict`、`ConstraintsUnknown`，并与其他既有浮动原因保持区分。
+高度 TooLarge item 不进入任何列、Stack 或 Deck，也不以 screenshot、minimize、order-out、隐藏 parking 等方式伪装可见。宽度 Overflow 不同：item 保持 tiled，列使用真实 `content_width` 并允许大于 viewport，由 strip 的横向滚动承接（ADR 0046）。浮动原因必须可供诊断和未来 Bar/UI 使用：`TooLarge(TooLargeAxis::Height)`、`ConstraintConflict`、`ConstraintsUnknown`，并与其他既有浮动原因保持区分。
 
 ### 3. 生命周期是 sticky floating，而不是每次证据变化自动重新入列
 
@@ -78,21 +82,21 @@ TooLarge item 不进入任何列、Stack 或 Deck，不扩宽列来承接它，�
 
 - 没有可信 size evidence 时，新窗口临时浮动并处于 `PendingSize`；不得立刻猜一个 frame 或先放入 Stack。
 - 首次确认 `Eligible` 后，默认自动进入 Tiled。
-- 首次确认 TooLarge 后进入 sticky `FloatingTooLarge { horizontal, vertical }`。以后即使 Display 变大、native 限制变小或证据恢复 Eligible，也不自动回 tiling。
+- 首次确认高度 TooLarge 后进入 sticky `FloatingTooLarge(TooLargeAxis::Height)`。以后即使 Display 变大、native 限制变小或证据恢复 Eligible，也不自动回 tiling。宽度 Overflow 不进入这条 sticky 生命周期。
 - 首次确认 Conflict 后进入 sticky `FloatingConstraintConflict`。
 
 #### 3.2 已 Tiled 窗口
 
 - 暂时变成 Unknown 时保持 Tiled 和最后一次 confirmed state；暂停依赖未知证据的新 effect，但不能因为缺信息把窗口踢出。
-- 确认 TooLarge 或 Conflict 后退出 tiled membership，转为浮动。必须移除原 Stack membership，不制造 ghost slot 或保留占位；同列其他窗口正常 reflow。
+- 确认高度 TooLarge 或 Conflict 后退出 tiled membership，转为浮动。必须移除原 Stack membership，不制造 ghost slot 或保留占位；同列其他窗口正常 reflow。
 - 如果该窗口是当前焦点窗口，强制转浮动后键盘焦点继续留在该实际窗口；列内 selection fallback、reflow 或其他列的 remembered selection 不得抢走 focus。之后的普通 raise/focus 仍需服从 FocusCoordinator 和各 ADR 的写权限。
 
 #### 3.3 已浮动后的恢复
 
-- TooLarge/Conflict 后尺寸恢复 Eligible，状态变为 `FloatingFitRecovered`，语义是“现在可平铺但仍浮动”；这不是 Tiled。
+- 高度 TooLarge/Conflict 后尺寸恢复 Eligible，状态变为 `FloatingFitRecovered`，语义是“现在可平铺但仍浮动”；这不是 Tiled。
 - 只有用户明确 retile 才尝试重新入列。
 - explicit retile 成功时默认作为**新列**加入，不恢复旧 Stack 或旧成员顺序；失败时保留浮动原因和实际窗口，不造临时 frame。
-- 当前纯模型已表达自动 eligible 新项、Tiled 遇 Unknown 保持、确认 TooLarge/Conflict 转 floating、恢复后只经 retile 入列以及失败保留状态，见 `src/tiling_core.rs:195-258`。membership 删除、焦点保持和 runtime reconcile 尚未实现。
+- 当前纯模型已表达自动 eligible 新项、Tiled 遇 Unknown 保持、确认高度 TooLarge/Conflict 转 floating、恢复后只经 retile 入列以及失败保留状态，见 `src/tiling_core.rs:195-258`。membership 删除、焦点保持和 runtime reconcile 尚未实现。
 
 ### 4. 列宽只由当前获准 tiling 的内容决定
 
@@ -110,14 +114,19 @@ else if any item is KnownUnbounded:
 else:
   no guessed width
 
-upper = min(upper, viewport width)       // viewport width = 100%
+upper = max(lower, min(upper, viewport width))  // ADR 0046 soft cap
 actual = clamp(current_actual, lower, upper)
 full_width = upper
 ```
 
-Unknown、Conflict 或 Unrepresentable 不产生猜测宽度；保留最后稳定布局并标记原因，不启动依赖该猜测的新 native effect。TooLarge item 已在资格阶段排除，因此正常 tiled item 不应出现宽度大于列 actual 的情况。
+Unknown、Conflict 或 Unrepresentable 不产生猜测宽度；保留最后稳定布局并标记原因，不启动依赖该猜测的新 native effect。ADR 0046 后，宽度大于 viewport 的 eligible item 可以产生大于 viewport 的列 actual。
 
 Alt+Enter/全宽命令把 actual 设为 `upper`，不是无条件 100%。例如 item max width 600、viewport 900 时，`full_width = 600`。单窗口 native max width 小于 column actual 时，窗口保持 max width 并在列内水平居中；等于可用宽度时铺满。
+
+> **Amended by ADR 0046:** the final `upper = min(upper, viewport)` is now a
+> soft cap, `upper = max(lower, min(content_or_cap, viewport))`. A native lower
+> bound above the viewport raises `upper`/`full_width`/`actual`; it is not a
+> conflict.
 
 Stack 与 Deck 使用同一列宽规则。当前纯实现正是从 eligible item 的 horizontal evidence 计算 lower/upper 和 `actual = clamp(current, lower, upper)`，并把 `full_width` 固定为 upper，见 `src/tiling_core.rs:261-336`；`:338-358` 提供小于可用区域时居中的纯对齐。
 
@@ -186,7 +195,7 @@ constraint settle 仍为 250 ms。选择窗口或切 Deck item 后，先等待�
 - TooLarge 判定使用窗口所属 Display 的 viewport；不能拿另一个 Display 或 active strip 的 viewport 代算。
 - 第一版不承诺多 Display Deck 路由。
 - 换 Display、Space 或 viewport 后重新评估资格和几何。
-- 已经确认 TooLarge 的 sticky floating 规则仍适用：换到更大的 Display 也不自动 retile。
+- 已经确认高度 TooLarge 的 sticky floating 规则仍适用：换到更大的 Display 也不自动 retile。
 - 多 Display 的 pointer routing、per-display normalizer、layout query 和焦点策略是后续独立 slice，不在本 ADR 假装完成。
 
 ### 10. Supersedes / Relationship：与 ADR 0023 的关系
@@ -196,7 +205,7 @@ ADR 0024 明确收窄或取代 ADR 0023 的以下内容：
 - `Deck-Oversized` 模式及“oversized item 仍进入 Deck、从顶部锚定”；
 - ADR 0023 §5“横向回退不是第二种布局”中的旧 width aggregation/merge、把有效列槽扩宽到 item min、再用 `StripOffset` 查看 oversized item 的 fallback（原 `:196-201`）；
 - ADR 0023 §8 中“Deck 进入/退出阈值属于内部边界，首版不暴露给用户”（原 `:375-380`）；Deck command threshold 改为可配置的全局默认 + per-binding override；
-- “单列/Stack 可超过 100% 并通过横向 scroll 查看超大 item”的一般回退；
+- ~~“单列/Stack 可超过 100% 并通过横向 scroll 查看超大 item”的一般回退~~（此条由 ADR 0046 恢复并收窄为**宽度**溢出：合法列宽可超过 viewport，由 strip 横向 scroll 查看）；
 - “所有 Deck item 共享同一个 top-left”；
 - 未配置修饰键的垂直 roll 自动切换 Deck；
 - 把“相对当前槽 oversized”当成可继续 tiling presentation 的理由。
@@ -207,8 +216,8 @@ ADR 0023 继续有效：AxisFit 的 Fill/Slack/Oversized/Conflict 分类、Unkno
 
 以下是设计落点，不是已实现事实；所有 AppKit/CoreGraphics effect 仍必须经主线程 `WindowApi`/existing manager seam，纯规则先测。
 
-1. **Tiling eligibility/floating ingestion（pure + ECS adapter）。** 在合并证据前新增逐 member、逐轴的 confirmed `min > viewport` short-circuit（保留 known-overflow 轴，即使 sibling 同轴 Unknown），再对剩余证据调用现有 merge/`classify_tiling_eligibility` 与 `observe_tiling_state`；新增 `FloatingReason::{TooLargeForViewport, ConstraintConflict, ConstraintsUnknown}` 的 runtime diagnostic mapping，并验证 TooLarge 不创建列/Stack membership。测试矩阵必须覆盖：同轴 known-too-large + sibling Unknown → TooLarge；另一轴 Unknown 不改变已知 TooLarge；没有已知超大时才 Pending；Unknown/Unbounded/Conflict；sticky floating、Tiled unknown 保持、焦点不抢、移除 membership 后无 ghost slot、explicit retile 成功即新列、失败保留实际窗口。
-2. **Column width 与 Stack Flex。** 只从当前 eligible items 解析 lower/upper；清除 hidden old intent；实现 actual clamp、全宽 upper、max-width 居中、Flex remaining-space redistribution 与底部 Slack。验收：压到 600 后不回到 900；全宽 600<viewport 900；Unknown/Conflict/Unrepresentable 不产生猜测 target；Stack/Deck 共用列宽；所有 item 到 max 后仍从上到下排列。
+1. **Tiling eligibility/floating ingestion（pure + ECS adapter）。** ADR 0046 将这条规则收窄为高度轴：在合并证据前逐 member 检查 confirmed `min_height > viewport.height` short-circuit（保留 known height overflow，即使 sibling 同轴 Unknown），再由 `classify_tiling_eligibility` 与 `observe_tiling_state` 处理剩余证据；`FloatingReason::{TooLarge(TooLargeAxis::Height), ConstraintConflict, ConstraintsUnknown}` 的 runtime diagnostic mapping 已验证 TooLarge 不创建列/Stack membership。测试矩阵覆盖：同轴 known-too-large height + sibling Unknown → TooLarge；宽度 Unknown 不改变已知 height TooLarge；没有已知高度超大时才 Pending；Unknown/Unbounded/Conflict；sticky floating、Tiled unknown 保持、焦点不抢、移除 membership 后无 ghost slot、explicit retile 成功即新列、失败保留实际窗口。宽度 Overflow 保持 tiled，由 strip 横向滚动承接。
+2. **Column width 与 Stack Flex。** 只从当前 eligible items 解析 lower/upper；清除 hidden old intent；实现 actual clamp、soft-cap upper、max-width 居中、Flex remaining-space redistribution 与底部 Slack。验收：压到 600 后不回到 900；全宽 600<viewport 900，lower>viewport 时 full width 至少为 lower；Unknown/Conflict/Unrepresentable 不产生猜测 target；Stack/Deck 共用列宽；所有 item 到 max 后仍从上到下排列。
 3. **Deck geometry 与 presentation authority。** 仅在所有 item 各自 fit 且 content height 严格大于 viewport 时进入 `DeckFill`；所有 item 请求 viewport/max，width/height 独立居中；保留 StackItem authored state。验收：content==viewport 仍 Stack；TooLarge 被排除而不是进 Deck；max Slack 不越过；无 screenshot/minimize/order-out；Deck failure 的 frame/readback 不进入 alignment/adoption。
 4. **命令绑定与输入生命周期。** 以 `DeckPrevious`/`DeckNext` 为唯一切换命令；配置层提供全局 + per-binding threshold 覆盖并校验 finite>0；运行时绑定 pointer/focus column target、方向反转、列移动、快捷键 release、惯性隔离和 no-op 不排队。验收：未绑定普通滚动不切 Deck；一次阈值最多一命令；屏幕边缘点击不触发 Deck 命令；pointer-target 成功后置前/聚焦；Mission Control/transaction active/边界 no-op；active Display 以外零 Deck effect。
 5. **快速确认/final checkpoint 与真机验收。** 实现 probe-indexed 快速确认 API、后台 1 s/final checkpoint、late readback generation fence、失败保持 last usable frame + confirmed focus、不隐藏/不自动回滚/不自动 retry；再在真实桌面验收透明窗口、Mission Control、AX/z-order、native tabs、Space/Display 切换和 user-minimized/fullscreen。未完成这些证据前，ADR 与 runtime 文档必须继续标注“未实现、未真机验收”。
