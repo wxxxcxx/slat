@@ -502,8 +502,13 @@ Colours accept `#RRGGBB` or `#RRGGBBAA`. A malformed colour or an out-of-range
 number rejects the whole candidate configuration, so a failed edit keeps the
 configuration you were already running; `bar` never half-applies. Unknown keys
 also reject the whole candidate. A successful reload may change the Bar panel's
-own size when a Bar-layout input changes, including `collapsed_icon_step`, the
-workspace label width bounds, `icon_size`, spacing, or toolbar visibility, but
-it never moves or resizes any desktop window, column, or Column Tabs content.
+own size or placement when a Bar-layout input changes, including `icon_size`,
+`vertical_padding`, `horizontal_padding`, `workspace_spacing`,
+`window_spacing`, `show_workspace_labels`, `label_font_size`, the workspace
+label width bounds, `show_mission_control`, `show_desktop`,
+`collapse_inactive_spaces`, `collapsed_icon_step`, or `notch_side`; it may also
+move the toolbar group with the Bar. It never moves or resizes any desktop
+window, column, or Column Tabs content, and changes no window scroll range or
+reveal target.
 See [Bar Configuration](BAR.md#configuration) for the full inventory, including
 the explicitly deprecated keys an older `init.lua` may still contain.
