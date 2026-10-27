@@ -29,8 +29,12 @@ A tracked window that belongs to a native Space but does not occupy a position i
 _Avoid_: Unmanaged window
 
 **Placement Fact**:
-Whether a tracked window occupies a position in its Space's layout strip — the `Floating` component. One fact has one writer (`placement::apply_placement`), which states the marker and the strip membership together, so a floating window is never also a member. It is not a mode: the Tiling Record (why tabs policy keeps an item out), Window Visibility and parking stay independent facts about the same window. It is not Window Placement Intent, which is a desired Space association.
+Whether a tracked window occupies a position in its Space's layout strip — the `Floating` component. One fact has one writer (`placement::apply_placement`), which states the marker and the strip membership together, so a floating window is never also a member. It is stated by a Layout Decision Landing, never by its callers. It is not a mode: the Tiling Record (why tabs policy keeps an item out), Window Visibility and parking stay independent facts about the same window. It is not Window Placement Intent, which is a desired Space association.
 _Avoid_: window mode, layout state, placement intent
+
+**Layout Decision Landing**:
+The one application of a Layout Decision. Both stages of one arrival — the defaults transaction that prepares the window's frame, and the final placement that enters it into a strip or leaves it outside — land `Tile`, `Float(reason)` and `Defer` through `placement::apply_layout_decision`, so the three decisions have one implementation (ADR 0042). Each stage names only what this moment allows: the defaults stage may not state a membership it cannot enter and keeps a rule float transactional, and the final stage states the placement and retires the defaults latch. The placement half is still the Placement Fact's one writer.
+_Avoid_: decision handler, stage logic, apply decision
 
 **Floating Reason**:
 A sticky diagnosis explaining why a tracked item is floating: native minimum greater than the whole Display viewport on one or both axes, contradictory native constraints, unknown constraints, or another existing non-tiling reason. A too-large or unknown item is not a tiling participant; it is not a column, Stack, Column Tabs, or synthetic frame. It is recorded inside the item's Tiling Record, not beside it.

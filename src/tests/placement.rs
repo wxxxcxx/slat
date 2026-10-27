@@ -20,7 +20,10 @@ use crate::commands::{Action, Operation};
 use crate::ecs::layout::{LayoutStrip, StackItemId};
 use crate::ecs::tiling_state::{Tiling, TilingDecision, write_decision};
 use crate::ecs::workspace::WindowSpaceReassignmentPending;
-use crate::ecs::{ActiveWorkspaceMarker, Floating, RetilePending, RetileWindow, WindowVisibility};
+use crate::ecs::{
+    ActiveWorkspaceMarker, Floating, RetilePending, RetileWindow, WindowDefaultsApplied,
+    WindowDefaultsPending, WindowVisibility,
+};
 use crate::events::Event;
 use crate::manager::{Size, WindowSizeRange, WindowSizeRangeObservation};
 use crate::tiling_core::{FloatingReason, TilingState, TooLargeAxes};
@@ -91,6 +94,20 @@ fn assert_outside_layout(harness: &mut TestHarness, entity: Entity) -> Placement
         "{entity} must hold no column: {facts:?}"
     );
     facts
+}
+
+/// A landed window owes nothing to the defaults transaction: the pending and
+/// applied halves are both retired by the stage that placed it.
+fn assert_finished_defaults(harness: &mut TestHarness, entity: Entity) {
+    let world = harness.world();
+    assert!(
+        world.get::<WindowDefaultsPending>(entity).is_none(),
+        "{entity} still owes a defaults retry"
+    );
+    assert!(
+        world.get::<WindowDefaultsApplied>(entity).is_none(),
+        "{entity} is placed, so its applied latch is retired too"
+    );
 }
 
 fn assert_member(harness: &mut TestHarness, entity: Entity) -> Placement {
@@ -211,6 +228,7 @@ fn a_config_rule_float_holds_no_column() {
 
     let entity = find_window_entity(1, harness.world());
     assert_outside_layout(&mut harness, entity);
+    assert_finished_defaults(&mut harness, entity);
 }
 
 /// Entry 3 — a capability refusal: the window's subrole excludes it from tiling
@@ -229,6 +247,7 @@ fn a_capability_float_holds_no_column() {
         !facts.sticky,
         "a capability refusal is not a size-policy demotion"
     );
+    assert_finished_defaults(&mut harness, entity);
 }
 
 /// Entry 4 — spawn-time defaults: a window admitted as floating holds no column
@@ -551,5 +570,109 @@ fn the_demotion_fixture_records_its_reason() {
     assert_eq!(
         sticky_record(strip).reason(),
         Some(FloatingReason::TooLarge(too_large_horizontal()))
+    );
+}
+
+/// Entry 12 — a deferred decision is applied by both stages and is not a
+/// placement in either: the window stays outside the layout, the defaults
+/// transaction keeps retrying, and no frame write happens on its behalf.
+#[test]
+fn a_deferred_window_stays_pending_through_both_stages() {
+    let mut harness = TestHarness::new().with_window(1, |window| {
+        window.capabilities_available = false;
+    });
+    harness.pump_frames(20);
+
+    let entity = find_window_entity(1, harness.world());
+    assert_outside_layout(&mut harness, entity);
+    let world = harness.world();
+    assert!(
+        world.get::<WindowDefaultsPending>(entity).is_some(),
+        "the defaults transaction still retries"
+    );
+    assert!(
+        world.get::<WindowDefaultsApplied>(entity).is_none(),
+        "a defer is never a landing"
+    );
+    assert_eq!(
+        harness.mock_state.frame_write_attempts(1),
+        0,
+        "a deferred window gets no frame of its own"
+    );
+
+    harness
+        .mock_state
+        .update_window(1, |window| window.capabilities_available = true);
+    harness.pump_frames(70);
+
+    assert_member(&mut harness, entity);
+    let world = harness.world();
+    assert!(
+        world.get::<WindowDefaultsPending>(entity).is_none(),
+        "the settled arrival finishes the transaction"
+    );
+    assert!(
+        world.get::<WindowDefaultsApplied>(entity).is_none(),
+        "the final stage retires both halves of the latch"
+    );
+}
+
+/// One landing per decision. The scan is textual because the property is
+/// structural: a second copy of "what Tile / Float / Defer mean" would pass every
+/// behavioural test above until the two copies drifted, which is what audit A13
+/// found. `layout_decision` stays a queryable question; this pins how an answer
+/// is *applied*.
+#[test]
+fn one_landing_applies_a_layout_decision() {
+    fn between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
+        let from = source
+            .find(start)
+            .unwrap_or_else(|| panic!("the source contains {start:?}"))
+            + start.len();
+        let to = source[from..]
+            .find(end)
+            .unwrap_or_else(|| panic!("{end:?} follows {start:?}"))
+            + from;
+        &source[from..to]
+    }
+
+    let placement = include_str!("../ecs/placement.rs");
+    let triggers = include_str!("../ecs/triggers.rs");
+    let defaults = between(
+        triggers,
+        "fn apply_window_defaults(",
+        "fn apply_window_positions(",
+    );
+    let positions = between(
+        triggers,
+        "fn apply_window_positions(",
+        "fn window_removal_trigger(",
+    );
+
+    for (name, body) in [
+        ("apply_window_defaults", defaults),
+        ("apply_window_positions", positions),
+    ] {
+        assert_eq!(
+            body.matches("apply_layout_decision(").count(),
+            1,
+            "{name} must land its decision through the one entry"
+        );
+        assert!(
+            !body.contains("apply_placement("),
+            "{name} must not state the placement itself; the landing does"
+        );
+    }
+    assert_eq!(
+        triggers.matches("apply_layout_decision(").count(),
+        2,
+        "only the two stages may land a decision"
+    );
+    assert_eq!(
+        placement
+            .matches("pub(crate) fn apply_layout_decision(")
+            .count(),
+        1,
+        "the landing itself has one implementation"
     );
 }
