@@ -56,9 +56,13 @@ Design record: [ADR 0045](../adr/0045-column-tabs-bar-is-additive-side-chrome.md
   being published. A scroll on the bar never becomes a `TabsScroll`/`TabsSelect`
   action.
 - `TabsBarScroll` now names `space` and `column`; `TabsBarPlan` carries `scroll`.
-- The bar rectangle is derived from the published content frame of the active
-  item (`windows.target_frame`), so it hugs the content the user sees and cannot
-  overlap it or a neighbouring column.
+- The bar rectangle is the **column's**: `bar_content_slot` takes the column's
+  content edge and the whole viewport height from the strip's own column placement
+  (`LayoutStrip::column_positions_with_observed`, the projection that positions the
+  windows) plus the strip's resting offset, then goes through `place_tabs_bar`. The
+  published frame of the window in front (`windows.target_frame`) is readiness
+  evidence only. (This replaced an earlier version that hugged that frame; see
+  "Review fixes" below.)
 
 ### Diagnostics and docs
 
@@ -70,6 +74,80 @@ Design record: [ADR 0045](../adr/0045-column-tabs-bar-is-additive-side-chrome.md
   `docs/ARCHITECTURE.md` (module map rows for `src/column_tabs.rs` and
   `src/ecs/tabs_bar/`, plus a Column Tabs bar presentation section),
   `docs/adr/README.md`, and ADR 0026 (bar geometry marked superseded by 0045).
+
+
+## Review fixes (2026-10-27)
+
+Two review findings, both about an invariant that two readers could answer
+differently. Both are fixed in a third commit on this branch.
+
+### 1. The mode decision has exactly one production entry point
+
+`LayoutStrip::resolved_mode(index, Some(viewport_height))` is now the only place
+production code asks which mode a column presents in. It keeps
+`resolve_column_mode` (the pure boundary rule) as its own implementation detail, so
+`resolve_column_mode` has exactly one production caller. Removed:
+
+- `ecs/column_tabs_presentation.rs::tabs_participants` lost its
+  `default_mode: ColumnDefaultMode` parameter and no longer recomputes the mode
+  from this frame's `effective_stack_heights_for` content height. It still checks
+  the height projection (a blocked projection refuses with
+  `ProjectionUnavailable`) and still refuses pinned Stack columns with
+  `PresentsAsStack`, but the mode answer comes from the strip.
+- `commands/column_mode.rs`'s `Cycle` arm reads the current mode from
+  `strip.resolved_mode`, not from `placement.height_eligible` plus a second
+  `resolve_column_mode` call. It still refuses a blocked projection with
+  `ColumnUnavailable`, so a blocked projection is never treated as Stack and
+  flipped to Tabs.
+
+Effect: the column extent (which reserves the bar width), Render's planned Tabs
+columns, the Tabs permit, and `column-mode cycle` read one mode. A column that
+reserved the bar width is exactly the column the permit permits. A guard test
+(`only_the_strip_resolves_a_column_mode`) fails if any of those modules calls
+`resolve_column_mode(` again.
+
+### 2. The bar rectangle comes from the column, not from the window in front
+
+`ecs/tabs_bar/mod.rs::update_tabs_bars` no longer uses the active item's
+`target_frame()` as the bar's `content_slot`. It collects one column placement for
+the strip (`LayoutStrip::column_positions_with_observed`, with the strip's viewport
+height) and derives the slot through the new `bar_content_slot`:
+
+```text
+content_slot.x      = strip_origin.x + placement.content_left
+content_slot.width  = placement.content_width
+content_slot.y      = viewport.min.y
+content_slot.height = viewport.height()
+```
+
+`windows.target_frame(content_window)` remains, but only as readiness evidence: a
+column Render has not published gets no bar. The strip origin is the strip's
+presented `Position` — the same value `render_desktop_layout` adds to
+`content_left` — so a bar tracks a scrolling strip exactly as its windows do.
+
+Effect: a window narrowed by a native maximum (centred inside its column) can no
+longer pull the bar into the middle of the column, and a window shortened by one
+can no longer shorten the bar below the viewport height. Left and right bars both
+sit on the column's whole content edge at the whole viewport height.
+
+### New and changed tests
+
+- `ecs/tabs_bar/tests.rs`: a recording `TabsBarSurface` plus a one-column world
+  fixture that runs the live `update_tabs_bars`. `a_narrower_published_window_never_pulls_the_bar_off_the_content_edge`,
+  `a_shorter_published_window_never_shortens_the_bar`, and
+  `a_left_bar_sits_on_the_content_edge_at_the_full_viewport_height` publish a
+  frame that is narrower and shorter than its column and assert the bar keeps the
+  column's content edge, the configured width, and the whole viewport height. All
+  three fail against the previous frame-following geometry (checked by temporarily
+  restoring it: bar x 350 instead of 400, y 194 instead of 20, height 400 instead
+  of 748).
+- `ecs/column_tabs_presentation.rs::tests::the_tabs_permit_agrees_with_the_bar_width_the_column_reserved`:
+  the permit and `column_bar_width` are asked on the same column in three states
+  (auto overflow, pinned Stack, pinned Tabs on fitting content) and must agree.
+- `tests/column_mode.rs::cycle_pins_the_mode_the_column_actually_presents`:
+  `cycle` flips the reserved bar width in the same change that flips the pin.
+- `tests/column_mode.rs::only_the_strip_resolves_a_column_mode`: the source-level
+  guard described above.
 
 ## Tests
 
@@ -89,7 +167,9 @@ New and updated coverage:
   visible-only cells, y→index hit test at edges, after a scroll, with more icons
   than fit, and degenerate bars.
 - `src/ecs/tabs_bar/tests.rs`: a scroll moves the band and dispatches no action,
-  clamping and re-clamping, and a returning bar starting at the top.
+  clamping and re-clamping, a returning bar starting at the top, and — from the
+  review fix — the live planner's bar rectangle against a narrower, shorter, and
+  left-side published window.
 - `src/tests/column_tabs_sidebar.rs` (system tests on the mock platform): Tabs
   column reserves the bar and pushes later columns right, Stack reserves nothing,
   Stack→Tabs→Stack leaves the window frame untouched, auto overflow alone
@@ -106,26 +186,35 @@ Results (all run in this worktree):
 
 | Command | Result |
 | --- | --- |
-| `cargo fmt --check` | clean |
-| `cargo test -p spool` | 2089 passed, 0 failed, 2 ignored |
-| `cargo test --workspace` | 2089 / 24 / 9 / 103 / 7 passed, 0 failed |
+| `cargo fmt` | applied, `cargo fmt --check` clean |
+| `cargo test -p spool` | 2095 passed, 0 failed, 2 ignored |
+| `cargo test --workspace` | 2095 / 24 / 9 / 103 / 7 passed, 0 failed |
 | `cargo clippy --workspace --all-targets -- -D warnings` | clean |
 | `git diff --check` | clean |
+
+The counts are from the review-fix commit; the pre-fix commit reported 2089 for
+`spool`, and the six tests added by the review fix account for the difference
+(three bar-geometry tests, one Tabs-permit test, `cycle` agreement, and the
+single-mode-owner guard).
 
 ## Residual risks and open items
 
 - **Not verified on a real machine.** Icon drawing at 28pt, scroll feel,
   click-after-scroll hit accuracy, multi-display placement and Mission Control
   hiding are covered only by pure-layout tests and mock-platform system tests.
-- **Predicate divergence in rare participation states.** The extent decision uses
-  the strip's retained stack content height, while the Tabs command gate
-  (`tabs_participants`) and Render's per-item eligibility use participation
-  predicates. When those disagree for a column (a member that is not a Tabs
-  participant), the column can reserve bar width without a bar being drawn: a
-  gap, never an overlap, because the bar rectangle comes from the published
-  content frame.
-- **First frame after a Space becomes visible.** The bar rectangle needs a
-  published content frame; until Render publishes one there is no bar.
+- **Member eligibility, not mode.** The mode question now has one answer: the
+  column extent that reserves the bar width, Render's planned Tabs columns, the
+  Tabs permit, and `column-mode cycle` all read `LayoutStrip::resolved_mode`, so
+  they cannot disagree about whether a column is a Tabs column. One narrower gap
+  remains: the extent reserves the bar width from the strip's retained stack
+  content, while the permit and Render's per-item eligibility additionally require
+  every member to be a Tabs participant. A column holding a member that is not one
+  can therefore reserve bar width without a bar being drawn — a gap, never an
+  overlap, because the bar rectangle is measured from the column's content edge.
+- **First frame after a Space becomes visible.** The published window frame is the
+  bar's readiness evidence; until Render publishes one, the column has no bar. The
+  bar's rectangle itself no longer depends on that frame's width, height, or
+  horizontal position.
 - **Scroll direction on hardware.** The bar treats a positive `AppKit`
   `scrollingDeltaY` as "band moves down" (offset decreases), matching a flipped
   view; the feel is untested on hardware.

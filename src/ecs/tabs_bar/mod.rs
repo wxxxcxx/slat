@@ -32,11 +32,11 @@ use crate::config::column_tabs::TabsBarPosition;
 use crate::ecs::column_tabs_presentation::{
     TabsCommandWindows, TabsSelectionState, tabs_participants,
 };
-use crate::ecs::layout::{ColumnId, LayoutStrip, StackItemId, WindowItem};
+use crate::ecs::layout::{ColumnId, ColumnPlacement, LayoutStrip, StackItemId, WindowItem};
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
 use crate::ecs::topology::NativeTopology;
 use crate::ecs::{
-    ActiveWorkspaceMarker, DockPosition, Initializing, MissionControlActive, StripOffset,
+    ActiveWorkspaceMarker, DockPosition, Initializing, MissionControlActive, Position,
 };
 use crate::events::EventSender;
 use crate::manager::Display;
@@ -336,7 +336,7 @@ pub(crate) struct TabsBarDisplayParams<'w, 's> {
             Entity,
             &'static LayoutStrip,
             &'static ChildOf,
-            Option<&'static StripOffset>,
+            &'static Position,
             Has<VisibleNativeSpaceMarker>,
             Has<ActiveWorkspaceMarker>,
         ),
@@ -395,7 +395,7 @@ pub(crate) fn update_tabs_bars(
         let Some(visible_space) = topology.visible_space(display_id) else {
             continue;
         };
-        let Some((strip_entity, strip, _, _strip_offset, visible, _active)) =
+        let Some((strip_entity, strip, _, strip_position, visible, _active)) =
             params.strips.iter().find(|(_, strip, parent, _, _, _)| {
                 parent.parent() == display_entity && strip.id() == visible_space
             })
@@ -409,28 +409,31 @@ pub(crate) fn update_tabs_bars(
             continue;
         };
         let viewport_width = i64::from(viewport.width());
-        let viewport_height = i64::from(viewport.height());
+        let viewport_height = viewport.height();
         if viewport_width <= 0 || viewport_height <= 0 {
             continue;
         }
         let viewport_size = crate::tiling_core::TilingViewport {
             width: viewport_width,
-            height: viewport_height,
+            height: i64::from(viewport_height),
         };
+        // One projection for every bar in this strip: the same column placement
+        // window frames, column positions and reveal read. A bar's rectangle is
+        // the column's, never the frame of whichever window is in front: a window
+        // may be narrower than its column (a native maximum) or shorter, and
+        // following that frame would put the bar in the middle of the column and
+        // shorten it to a window's own height.
+        let get_frame = |entity: Entity| windows.target_frame(entity);
+        let get_observed = |entity: Entity| windows.observed_frame(entity);
+        let placements = strip
+            .column_positions_with_observed(&get_frame, &get_observed, Some(viewport_height))
+            .collect::<Vec<_>>();
         for (index, layout_column) in strip.columns().enumerate() {
-            let Ok((column, _participants)) = tabs_participants(
-                strip,
-                index,
-                viewport_size,
-                config.column_default_mode(),
-                &command_windows,
-            ) else {
+            let Ok((column, _participants)) =
+                tabs_participants(strip, index, viewport_size, &command_windows)
+            else {
                 continue;
             };
-            // The bar hugs the window content Render actually publishes: its
-            // frame, not a second derivation of the column's x. The column
-            // reserved content plus bar width, so a bar placed against this
-            // frame can never overlap the content or the next column.
             let active = active_item(strip_entity, column, &selection, focused, strip, index);
             let sources = icon_sources(layout_column.items(), focused, active);
             let Some(content_window) = sources
@@ -441,17 +444,21 @@ pub(crate) fn update_tabs_bars(
             else {
                 continue;
             };
-            let Some(content_frame) = windows.target_frame(content_window) else {
+            // Readiness evidence only: Render has published this column's content,
+            // so the column has a content edge a bar can sit beside. The frame's
+            // own x, width and height are never the bar's rectangle — a window
+            // narrowed by a native maximum or shortened by one must not move the
+            // bar into the middle of the column or shorten it.
+            if windows.target_frame(content_window).is_none() {
+                continue;
+            }
+            let Some(placement) = placements
+                .iter()
+                .find(|placement| std::ptr::eq(placement.column, layout_column))
+            else {
                 continue;
             };
-            let content_slot = SlotRect {
-                origin: SlotPoint {
-                    x: i64::from(content_frame.min.x),
-                    y: i64::from(content_frame.min.y),
-                },
-                width: i64::from(content_frame.width()),
-                height: i64::from(content_frame.height()),
-            };
+            let content_slot = bar_content_slot(strip_position.0, placement, viewport);
             let TabsBarPlacement::Placed(slot) =
                 place_tabs_bar(content_slot, bar_width, bar_position)
             else {
@@ -459,8 +466,7 @@ pub(crate) fn update_tabs_bars(
                 // stays exactly as the layout placed it.
                 continue;
             };
-            let active = active_item(strip_entity, column, &selection, focused, strip, index);
-            let icons = icon_sources(layout_column.items(), focused, active)
+            let icons = sources
                 .into_iter()
                 .filter_map(|source| {
                     let (window, _, app_entity) = windows.get_parent(source.window)?;
@@ -519,9 +525,32 @@ pub(crate) fn update_tabs_bars(
     bars.update(plans);
 }
 
+/// One column's content rectangle, in the strip's own coordinate space.
+///
+/// This is the rectangle the bar is placed beside, and it is the *column's*: the
+/// whole content edge the column reserved plus the whole viewport height. It is
+/// deliberately not the frame of the window in front, because a window can be
+/// narrower than its column (a native maximum) or shorter, and a bar that
+/// followed such a frame would sit in the middle of the column and stop short of
+/// its full height.
+fn bar_content_slot(
+    strip_origin: crate::manager::Origin,
+    placement: &ColumnPlacement<'_>,
+    viewport: bevy::math::IRect,
+) -> SlotRect {
+    SlotRect {
+        origin: SlotPoint {
+            x: i64::from(strip_origin.x) + i64::from(placement.content_left),
+            y: i64::from(viewport.min.y),
+        },
+        width: i64::from(placement.content_width),
+        height: i64::from(viewport.height()),
+    }
+}
+
 /// Converts one bar rectangle into the global points an `AppKit` panel is placed
-/// with. The rectangle already comes from published frames, so no strip offset is
-/// added here.
+/// with. The rectangle already carries the strip's origin, so no offset is added
+/// here.
 fn bar_rect(bar: SlotRect) -> Option<BarRect> {
     let point = |value: i64| i32::try_from(value).ok().map(f64::from);
     Some(BarRect::new(

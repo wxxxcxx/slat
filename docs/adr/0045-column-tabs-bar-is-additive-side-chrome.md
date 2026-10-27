@@ -80,6 +80,16 @@ viewport height. Because the two rectangles come from one function, they are
 disjoint by construction: no window is ever drawn under the bar, and no bar can
 overlap a neighbouring column.
 
+The bar's rectangle is the **column's**, taken from the same column placement that
+positions the windows: its x is the column's content edge plus the strip's resting
+offset, its width is the configured bar width, and its y and height are the strip
+viewport's own. It is deliberately not the frame of the window in front. A window
+narrowed by a native maximum is centred inside its column and a window shortened by
+one is centred vertically, and a bar that followed such a frame would sit in the
+middle of the column and stop short of the viewport height. The published frame is
+readiness evidence only — proof that Render has published this column's content; a
+column with no published content shows no bar.
+
 ### 4. Icons stack, and the band scrolls
 
 The bar is narrower than any window content it accompanies, so the icons stack

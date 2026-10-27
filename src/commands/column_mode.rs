@@ -13,7 +13,7 @@ use bevy::prelude::*;
 use tracing::{Level, instrument};
 
 use super::admission::Rejection;
-use crate::column_tabs::{ColumnMode, resolve_column_mode};
+use crate::column_tabs::ColumnMode;
 use crate::config::Config;
 use crate::ecs::DockPosition;
 use crate::ecs::focus::FocusCoordinator;
@@ -71,33 +71,31 @@ pub(super) fn execute(
         .column_state(index)
         .ok_or(Rejection::LayoutNotFound)?
         .id;
-    let pinned = strip.mode_override(index);
     let next = match command {
         ColumnModeCommand::Stack => Some(ColumnMode::Stack),
         ColumnModeCommand::Tabs => Some(ColumnMode::Tabs),
         ColumnModeCommand::Clear => None,
         ColumnModeCommand::Cycle => {
-            // Cycle pins the opposite of what the column presents *now*, so it
-            // asks the same resolver Render asks instead of guessing from the
-            // override or from the content alone.
+            // Cycle pins the opposite of the mode the column presents *now*.
+            // That mode has one owner — `LayoutStrip::resolved_mode` — the same
+            // answer the column extent and Render read, so cycle can never pin
+            // Tabs on a column whose width reserved no bar for Stack, or the
+            // other way round.
             let viewport_height = displays
                 .get(parent.parent())
                 .ok()
                 .and_then(|(display, dock)| display.checked_viewport(dock, &config))
                 .map(|bounds| bounds.height())
                 .ok_or(Rejection::DisplayGeometryStale)?;
-            let projection = strip
+            // A column whose stack cannot be projected for this viewport is not
+            // one this command may edit. A blocked projection is not "Stack", so
+            // it must never be treated as one and flipped to Tabs.
+            strip
                 .effective_stack_heights_for(index, Some(viewport_height), &|candidate| {
                     placement.height_eligible(candidate)
                 })
                 .map_err(|_| Rejection::ColumnUnavailable)?;
-            let effective = resolve_column_mode(
-                pinned,
-                config.column_default_mode(),
-                i64::from(projection.content_height),
-                i64::from(viewport_height),
-            );
-            Some(effective.toggled())
+            Some(strip.resolved_mode(index, Some(viewport_height)).toggled())
         }
     };
     if !strip.set_mode_override(column, next)? {

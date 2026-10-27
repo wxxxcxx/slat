@@ -61,10 +61,13 @@ created by a split starts again at the default, exactly like a newly created
 column.
 
 `resolve_column_mode(mode_override, default, stack_content_height, viewport_height)`
-in `src/column_tabs.rs` is the single owner of the decision. Every consumer —
-Render's column planning, the Tabs permit that decides whether a Tabs command may
-act on a column, and the bar planner — asks it, so the three can no longer
-disagree about which columns are Tabs columns.
+in `src/column_tabs.rs` is the single owner of the decision. Its one production
+entry point is `LayoutStrip::resolved_mode(index, viewport_height)`, which reads
+the strip's own override, configured default, and retained stack content height.
+Every consumer — Render's column planning, the column-extent rule that reserves a
+column's bar width, the Tabs permit that decides whether a Tabs command may act on
+a column, and the bar planner — asks `LayoutStrip::resolved_mode`, so none of them
+can disagree about which columns are Tabs columns.
 
 The command surface is one operation, `spool space layout column-mode
 stack|tabs|clear|cycle`, which addresses the focused column of the active Space:

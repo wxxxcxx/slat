@@ -366,10 +366,12 @@ fn item_is_eligible(representative: Entity, windows: &EntityHashMap<RenderWindow
 /// columns. A one-item column is eligible exactly like a multi-item one: the
 /// presentation follows the resolved mode, never a column kind.
 ///
-/// Which mode a column presents in comes from [`resolve_column_mode`] alone: an
-/// explicit override, the configured default, or — under `auto` — the column's
-/// own content. A column told Stack is never planned here, however tall its
-/// content is, and a column told Tabs is planned here even when its content fits.
+/// Which mode a column presents in comes from [`LayoutStrip::resolved_mode`]
+/// alone — the one production entry point of
+/// `crate::column_tabs::resolve_column_mode`: an explicit
+/// override, the configured default, or — under `auto` — the column's own
+/// content. A column told Stack is never planned here, however tall its content
+/// is, and a column told Tabs is planned here even when its content fits.
 fn planned_tabs_columns(
     strip_entity: Entity,
     strip: &LayoutStrip,
