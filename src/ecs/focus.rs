@@ -1,5 +1,5 @@
 use bevy::app::{App, Plugin, PostUpdate};
-use bevy::ecs::change_detection::{DetectChanges as _, DetectChangesMut as _};
+use bevy::ecs::change_detection::{DetectChanges as _, DetectChangesMut as _, Ref};
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::lifecycle::Add;
@@ -224,6 +224,18 @@ impl FocusSnapshot {
         self.requested
             .filter(|request| request.pending())
             .map(|request| request.entity)
+    }
+
+    /// The focus request the coordinator most recently admitted, still holding
+    /// its outcome.
+    ///
+    /// This is the record of *why* focus is moving: a click, a keyboard change or
+    /// a command asks `Explicit`ly, while a Space switch restoring its remembered
+    /// focus asks `Automatic`ly. The request stays here after it settles, so a
+    /// reader can tell an intent's own confirmation from a focus change that has
+    /// nothing to do with it.
+    pub(super) fn request(self) -> Option<FocusRequest> {
+        self.requested
     }
 
     pub(super) fn requested_outcome(self) -> Option<ActivationOutcome> {
@@ -841,27 +853,94 @@ fn enforce_focus_singleton(
     }
 }
 
-/// Any observed focus change brings the focused window to place under the
-/// configured mode — a click, a keyboard change, a macOS notification, and
-/// Spool's own restorations alike. The mode decides even when the window is
-/// already fully visible (`center`/`left`/`right` reposition; `visible` leaves
-/// it), which is why a manual scroll away from a window is undone when it is
-/// next focused.
-#[instrument(level = Level::DEBUG, skip_all, fields(trigger))]
+/// A confirmed focus change reveals the window under the configured mode — a
+/// click, a keyboard change, a macOS notification, and Spool's own restorations
+/// alike. The mode decides even when the window is already fully visible
+/// (`center`/`left`/`right` reposition; `visible` leaves it), which is why a
+/// manual scroll away from a window is undone when it is next focused.
+///
+/// Two confirmations reveal nothing, and the coordinator's own record of what it
+/// is doing answers both
+/// ([ADR 0036](../../docs/adr/0036-active-visible-space-gates-reveal.md)):
+///
+/// * a confirmation on another Space. The reveal is a native effect, so only the
+///   active display's active strip answers it; a hidden Space keeps its state
+///   change and writes no offset.
+/// * a confirmation that is a *migration* — an `Automatic` request, or a window
+///   the platform lit on its way to a request's own target. The user did not ask
+///   for that window, so it changes state and nothing more.
+///
+/// The arrival of a Space is the third case, and it reveals: a confirmation that
+/// landed while the Space was still hidden could not reveal then, so the frame
+/// the Space becomes the active one reveals the focus it arrived with, once, when
+/// an explicit request named that window.
+#[instrument(level = Level::DEBUG, skip_all)]
 fn autocenter_window_on_focus(
-    focused: Single<Entity, Added<FocusedMarker>>,
+    confirmed: Option<Single<Entity, Added<FocusedMarker>>>,
+    coordinator: Res<FocusCoordinator>,
     global_state: GlobalState,
     active_display: ActiveDisplay,
-    strips: Query<(Entity, &LayoutStrip, &StripOffset)>,
+    strips: Query<(
+        Entity,
+        &LayoutStrip,
+        &StripOffset,
+        Option<Ref<ActiveWorkspaceMarker>>,
+    )>,
     participants: LayoutParticipants,
     mut ctx: WindowCtx,
 ) {
-    let entity = *focused;
-
     if global_state.skip_reshuffle() || global_state.initializing() {
         return;
     }
-    if active_display.active_strip().tabbed(entity) {
+    // A reveal is a native effect, so only the Space the user is looking at may
+    // receive one: the active display's active strip. The strip is matched by
+    // entity, not by `contains(entity)` over every strip — searching all Spaces
+    // for the one holding the window is exactly how a hidden Space answered a
+    // focus change it should not have answered, which is what made a Space
+    // return twitch.
+    let strip_entity = active_display.active_strip_entity();
+    let Ok((_, strip, strip_offset, active_marker)) = strips.get(strip_entity) else {
+        return;
+    };
+    let snapshot = coordinator.snapshot();
+    let entity = match confirmed.map(|focused| *focused) {
+        Some(entity) => {
+            if settles_instead_of_intent(&snapshot, entity) {
+                trace!(
+                    ?entity,
+                    space_id = ?strip.id(),
+                    "autocenter skipped: the confirmed focus is a migration, not an intent"
+                );
+                return;
+            }
+            entity
+        }
+        // The Space just became the active one. The focus it arrived with is a
+        // fact that was confirmed while the Space was hidden, so its own frame
+        // could not reveal it; an explicit request that named it is the user
+        // asking to see that window, and the arrival makes that one reveal now.
+        None if active_marker.is_some_and(|marker| marker.is_added()) => {
+            let Some(entity) = arrival_intent(&snapshot, strip) else {
+                return;
+            };
+            trace!(
+                ?entity,
+                space_id = ?strip.id(),
+                "autocenter: the arriving Space reveals the focus an explicit intent named"
+            );
+            entity
+        }
+        None => return,
+    };
+    if !strip.contains(entity) {
+        trace!(
+            ?entity,
+            space_id = ?strip.id(),
+            "autocenter skipped: the focused window is not on the active strip"
+        );
+        return;
+    }
+    if strip.tabbed(entity) {
         return;
     }
     if !ctx
@@ -871,11 +950,6 @@ fn autocenter_window_on_focus(
     {
         return;
     }
-    let Some((strip_entity, strip, strip_offset)) =
-        strips.iter().find(|(_, strip, _)| strip.contains(entity))
-    else {
-        return;
-    };
     // A cross-Space follow owns this Space until its target confirms: scrolling
     // for the arrival flicker of an intermediate focus would move the strip a
     // first time, and the target's own scroll a second time. The prescroll at
@@ -900,6 +974,39 @@ fn autocenter_window_on_focus(
         &participants,
         &mut ctx.commands,
     );
+}
+
+/// Whether the coordinator's current focus request explains this confirmation as
+/// something other than a focus intent for `entity`
+/// ([ADR 0036](../../docs/adr/0036-active-visible-space-gates-reveal.md)).
+///
+/// Two shapes are not intent. An `Automatic` request is a migration the layout
+/// asked for — a Space switch restoring its remembered focus — and the user
+/// chose neither that window nor the move. A request that is still awaited and
+/// names another window is an intent the platform has not reached yet: the window
+/// it lights on the way there is the switch settling, not a new choice.
+fn settles_instead_of_intent(snapshot: &FocusSnapshot, entity: Entity) -> bool {
+    match snapshot.request() {
+        Some(request) if request.kind == FocusRequestKind::Automatic => true,
+        Some(request) => request.pending() && request.entity != entity,
+        None => false,
+    }
+}
+
+/// The window an arriving Space reveals: the focus it already confirmed, when an
+/// explicit request named it
+/// ([ADR 0036](../../docs/adr/0036-active-visible-space-gates-reveal.md)).
+///
+/// An `Automatic` request never qualifies — that is the Space restoring its own
+/// remembered focus, which is a state change only. The reveal itself is the same
+/// one the confirmation's own frame would have made, so a Space that arrives with
+/// its focus already placed writes nothing.
+fn arrival_intent(snapshot: &FocusSnapshot, strip: &LayoutStrip) -> Option<Entity> {
+    let request = snapshot
+        .request()
+        .filter(|request| request.kind == FocusRequestKind::Explicit)?;
+    (snapshot.confirmed_entity() == Some(request.entity) && strip.contains(request.entity))
+        .then_some(request.entity)
 }
 
 #[instrument(level = Level::DEBUG, skip_all, fields(trigger))]

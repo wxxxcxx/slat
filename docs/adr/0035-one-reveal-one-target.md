@@ -8,7 +8,8 @@
   a Space becomes active is not a structural reveal frame, and a reveal target may
   only be read from the columns the render has published. It changes no animation
   parameter, no position-mode semantics, no Stack/Tabs presentation, and no
-  window-insertion rule.
+  window-insertion rule. The third target, the one a focus change on a hidden
+  Space writes, is removed by [0036](0036-active-visible-space-gates-reveal.md).
 
 ## Context
 

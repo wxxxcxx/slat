@@ -412,7 +412,6 @@ pub(super) fn window_focused_trigger(
     displays: Query<Entity, With<ActiveDisplayMarker>>,
     mut recheck: ResMut<ActiveDisplayRecheck>,
     mut focus: ResMut<FocusCoordinator>,
-    global_state: GlobalState,
     mut ctx: WindowCtx,
 ) {
     for event in messages.read() {
@@ -457,7 +456,6 @@ pub(super) fn window_focused_trigger(
             .windows
             .focused()
             .is_some_and(|(_, focused_entity)| focused_entity == entity);
-        let confirms_request = focus.snapshot().requested_entity() == Some(entity);
 
         // Delayed cross-app and same-app events must not overwrite a newer
         // focus observation or its passthrough configuration.
@@ -530,10 +528,11 @@ pub(super) fn window_focused_trigger(
             focus.record_navigation(workspace_id, entity, state.is_visible());
         }
 
+        // A duplicate confirmation is not a focus change: the marker already
+        // names this window and the reveal for it already ran. Re-deriving the
+        // strip here is what turned one Space arrival into several targets
+        // ([ADR 0036](../../docs/adr/0036-active-visible-space-gates-reveal.md)).
         if already_focused {
-            if !confirms_request && !global_state.skip_reshuffle() && !global_state.initializing() {
-                ctx.commands.reshuffle_around(entity);
-            }
             continue;
         }
 
