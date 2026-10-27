@@ -17,13 +17,14 @@ spool.setup {
     -- tabs_scroll_threshold = 1.0,
   },
   -- Column Tabs: a column whose content overflows shows one stack item at a
-  -- time, with a clickable bar of application icons. Only that column gets a
-  -- bar, and the bar's height comes out of the window viewport, so windows are
-  -- never drawn under it.
+  -- time, with a clickable vertical bar of application icons beside it. Only
+  -- that column gets a bar, and the bar is additive: the column reserves its
+  -- width next to the window, so a window is never narrowed, shortened, or
+  -- drawn under the bar.
   column_tabs = {
-    bar_position = "bottom", -- "bottom" or "top"
-    bar_height = 28, -- points; 16-72. Subtracted from the window viewport.
-    icon_size = 16, -- points; 6-48, and it must fit inside bar_height.
+    bar_position = "right", -- "right" or "left"
+    bar_width = 28, -- points; 16-72. Reserved beside the window content.
+    icon_size = 16, -- points; 6-48, and it must fit inside bar_width.
   },
   -- Editable preferences, not built-in window classification. Higher priority
   -- wins per field; equal priorities use rule-name order. Omit a matcher to

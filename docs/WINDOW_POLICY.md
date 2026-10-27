@@ -172,14 +172,23 @@ Column Tabs 只暴露离散 `TabsPrevious`/`TabsNext` 命令，以及按身份�
 - **Native Tabs** = macOS/App 自己的原生标签组，是**一个逻辑 item 的 backing 细节**，不是列类型、不是呈现模式、不是第三种 item。Spool 只呈现 App 当前选中的 representative；tab 切换只更新该 item 的 representative 与当前 facts（icon/title/native 约束），item 身份、数量、顺序、列宽 intent 和 Column Tabs selection 都不变。dormant tab 的 min/max 不并入 item 约束。
 - **Column Tabs** = 列内容溢出时，每个逻辑 item 占满同一块窗口区域、同一时刻只有一个是 active/front 的呈现方式（旧名 Deck，代码前缀 `Tabs`）。`ColumnKind` 由 item 数量派生（一项 = `single`，多项 = `stack`），从不驱动布局分支。
 
-**Tab Bar 几何契约。** 只有内容溢出、真正进入 Column Tabs 的列显示 Tab Bar；未溢出的列（无论一项还是多项）没有 Bar。
+**Tab Bar 几何契约。** 只有真正进入 Column Tabs 的列显示 Tab Bar；Stack 列（无论一项还是多项）没有 Bar。Bar 是**附加**的侧边 chrome：它不从窗口拿走任何宽度或高度，列在窗口内容旁边额外占用 Bar 宽度（[ADR 0045](adr/0045-column-tabs-bar-is-additive-side-chrome.md)）。
 
-- Bar 的 x 与 width 完全等于该列 slot（同一套 edge padding 与列几何），高度来自 `column_tabs.bar_height`，位于列窗口 viewport 的底部（默认）或顶部（`bar_position = "top"`）。
-- 窗口 viewport 是**扣除 Bar 高度之后**的剩余区域：`bottom` 时窗口在上、Bar 在视口底部；`top` 时相反。Bar 与窗口内容不重叠，任何 frame 都不得画在 Bar 下面。
-- Column Tabs 的 active/front 与所有 inert item 都用**同一个**扣除后的窗口 viewport 计算 size 与居中；不得继续使用完整 Display viewport 高度。
-- 整屏平铺资格（`TooLarge`、sticky floating）仍按**完整 Display viewport** 判定，扣除 Bar 只改变呈现区域，不改变资格。
-- 边界 fallback：若某 item 的 padded native **min** 大于扣除后的窗口区域，该列**保留当前安全的 full-height Column Tabs、对该列隐藏 Tab Bar** 并记录原因（`TabsBarSuppressed::NativeMinimumExceedsContent`）。这种情况不得升级成 `TooLarge`、不得浮动该 item、不得改写 authored intent，也不得生成 macOS 会拒绝的 frame。
-- Bar 位置/高度热更新时，先重算窗口 frame 与新 Bar rect，再呈现新 Bar；旧位置的 Bar 不得残留成可点击 overlay。新配置非法时保留旧配置（整份配置拒绝，不部分应用）。
+- `content_width` 只由列的宽度 intent 与窗口约束决定；`bar_width` 来自 `column_tabs.bar_width`，只在列呈现 Tabs 时占用，Stack 时为 0。两者之和 `column_extent = content_width + bar_width` 是列在 strip 上占用的宽度：列位置、strip 总宽度、横向滚动范围都按它计算；窗口 frame 只读 `content_width`。
+- `bar_position = "right"`（默认）时内容在左、Bar 紧贴内容右侧；`"left"` 时 Bar 在左、内容紧接其后。两种情况 Bar 都占满列的整个高度，图标在上到下排列。
+- Bar 与窗口内容**不可能重叠**：两个矩形由同一个纯函数（`place_tabs_bar`）产生，内容是原样返回的矩形，Bar 是它旁边的一块。任何 frame 都不得画在 Bar 下面，任何 Bar 也不得压到相邻列的内容。
+- Tabs 的 active/front 与所有 inert item 都用**完整的**列 viewport 高度计算 size 与居中：Bar 不再扣减高度。
+- 整屏平铺资格（`TooLarge`、sticky floating）仍按**完整 Display viewport** 判定，与 Bar 无关。
+- Stack ↔ Tabs 切换只增减 Bar 宽度：Stack → Tabs 时列变宽、后续列右移，窗口内容宽度不变；Tabs → Stack 时只去掉 Bar 宽度，窗口不缩窄。
+- `column_extent` 大于 viewport 是合法状态，由 strip 的横向滚动承载；reveal 的目标是窗口内容，Bar 可以随横向滚动离开视口，不额外保证 Bar 可见。
+- 只有真正无法绘制的情况才不画 Bar（`TabsBarSuppressed`：`NoBarWidth` / `NoContentWidth` / `Unrepresentable`）。窗口的 native 最小高度不再能抑制 Bar：Bar 不占高度，不存在高度冲突。这些情况不得升级成 `TooLarge`、不得浮动该 item、不得改写 authored intent，也不得生成 macOS 会拒绝的 frame。
+- Bar 位置/宽度热更新时，先重算列 extent 与窗口 frame，再呈现新 Bar；旧位置的 Bar 不得残留成可点击 overlay。新配置非法时保留旧配置（整份配置拒绝，不部分应用）。
+
+**Bar 内图标带。** 图标纵向排列，每个槽是以 Bar 宽度为边长的方形单元；一项一个图标（Native Tabs 组只贡献其当前 representative 的一个图标）。当图标总高度超过 Bar 高度时，Bar 自己纵向滚动图标带：
+
+- 滚轮在 Bar 上只滚动图标带，不切换 Tabs 项，也不产生 `TabsScroll`/`TabsSelect`。
+- 滚动偏移在发布 plan 前 clamp 到 `max(0, bar_width × items − bar_height)`；plan 项数变少时偏移随之收窄。
+- 绘制、tooltip 矩形、点击命中共用同一份纵向槽计算（`BarStack`），点击按滚动后的 y 坐标命中；滚出可见带的图标不可点击，最后一个图标之下的空白不是任何项。
 
 **Tab Bar 交互。** Bar 是 Spool 自己的 AppKit overlay，不是被管理 App 的窗口，也不是屏幕边缘输入层：
 

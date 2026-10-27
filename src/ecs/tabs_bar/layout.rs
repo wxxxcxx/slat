@@ -1,9 +1,15 @@
-//! Pure layout for one Column Tabs bar: equal icon slots and hit testing.
+//! Pure layout for one Column Tabs bar: a vertical icon stack and hit testing.
 //!
-//! The bar is exactly as wide as its column, so every item gets an equal share
-//! of that width. Nothing here touches `AppKit`: the surface converts these
-//! rectangles into panel coordinates and the click path turns an index back into
-//! an item identity.
+//! The bar is a narrow vertical band beside its column's window content, so the
+//! icons are stacked top to bottom and each one gets a cell as wide as the bar.
+//! When the stack is taller than the bar, the bar scrolls its own band instead of
+//! selecting another item.
+//!
+//! [`BarStack`] is the one owner of that arithmetic: drawing, tooltip rectangles
+//! and click hit-testing all read it, so the three cannot disagree about where an
+//! icon is. Nothing here touches `AppKit`: the surface converts these rectangles
+//! into panel coordinates and the click path turns an index back into an item
+//! identity.
 
 /// A rectangle in global slot points (the same space window frames use).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -38,145 +44,279 @@ impl BarRect {
             && self.width.is_finite()
             && self.height.is_finite()
     }
+
+    /// The same rectangle in a bar's own local space, whose origin is `(0, 0)`.
+    pub(crate) fn local(self) -> Self {
+        Self::new(0.0, 0.0, self.width, self.height)
+    }
 }
 
-/// The width one item gets when `count` items share `width` points.
+/// One column's vertical icon band: square cells, a scroll offset, and hit
+/// testing that agrees with what is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BarStack {
+    /// The visible band, in bar-local coordinates.
+    viewport: BarRect,
+    /// How many items the column holds.
+    count: usize,
+    /// The requested scroll offset; [`Self::clamped_scroll`] is the one drawn.
+    requested_scroll: f64,
+}
+
+impl BarStack {
+    pub(crate) fn new(viewport: BarRect, count: usize, requested_scroll: f64) -> Self {
+        Self {
+            viewport,
+            count,
+            requested_scroll,
+        }
+    }
+
+    /// One cell's edge length. A cell is as wide as the bar, so icons line up in
+    /// a single column and a wider bar gives taller cells.
+    pub(crate) fn slot_height(&self) -> f64 {
+        if self.viewport.width.is_finite() && self.viewport.width > 0.0 {
+            self.viewport.width
+        } else {
+            0.0
+        }
+    }
+
+    /// The full height of the icon band, visible or not.
+    pub(crate) fn stack_height(&self) -> f64 {
+        let slot = self.slot_height();
+        if self.count == 0 {
+            return 0.0;
+        }
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "the item count per column is far below f64's exact integer range"
+        )]
+        let count = self.count as f64;
+        slot * count
+    }
+
+    /// The largest scroll offset that still shows the band's bottom edge.
+    pub(crate) fn max_scroll(&self) -> f64 {
+        let stack = self.stack_height();
+        if !stack.is_finite() || !self.viewport.height.is_finite() {
+            return 0.0;
+        }
+        (stack - self.viewport.height).max(0.0)
+    }
+
+    /// The scroll offset the band is drawn at: the request, clamped into range.
+    pub(crate) fn clamped_scroll(&self) -> f64 {
+        if !self.requested_scroll.is_finite() {
+            return 0.0;
+        }
+        self.requested_scroll.clamp(0.0, self.max_scroll())
+    }
+
+    /// Every cell that is at least partly visible, in draw order.
+    ///
+    /// A cell that is scrolled out of the band is not returned, so neither the
+    /// drawing loop nor the tooltip loop can paint an icon outside the bar.
+    pub(crate) fn visible_slots(&self) -> Vec<(usize, BarRect)> {
+        let slot = self.slot_height();
+        if slot <= 0.0 || self.count == 0 || !self.viewport.height.is_finite() {
+            return Vec::new();
+        }
+        let scroll = self.clamped_scroll();
+        let mut slots = Vec::new();
+        for index in 0..self.count {
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "the item count per column is far below f64's exact integer range"
+            )]
+            let top = index as f64 * slot - scroll;
+            let bottom = top + slot;
+            if bottom <= 0.0 || top >= self.viewport.height {
+                continue;
+            }
+            slots.push((
+                index,
+                BarRect::new(
+                    self.viewport.x,
+                    self.viewport.y + top,
+                    self.viewport.width,
+                    slot,
+                ),
+            ));
+        }
+        slots
+    }
+
+    /// The index of the icon under a bar-local y coordinate, if any.
+    ///
+    /// The hit test reads the same scroll offset and cell size the drawing does,
+    /// so a click after a scroll lands on the icon the user actually sees. A y
+    /// below the last cell is empty bar, not the last item, and a cell that is
+    /// scrolled out of the band is nobody's click.
+    pub(crate) fn slot_at(&self, local_y: f64) -> Option<usize> {
+        let slot = self.slot_height();
+        if slot <= 0.0
+            || self.count == 0
+            || !local_y.is_finite()
+            || local_y < 0.0
+            || local_y > self.viewport.height
+        {
+            return None;
+        }
+        let content_y = local_y + self.clamped_scroll();
+        if content_y < 0.0 {
+            return None;
+        }
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the value is non-negative and the index is bounds-checked next"
+        )]
+        let index = (content_y / slot).floor() as usize;
+        (index < self.count).then_some(index)
+    }
+}
+
+/// The largest scroll offset a bar of this size allows for `count` icons.
 ///
-/// Integer division is avoided on purpose: points are fractional in `AppKit`, and
-/// rounding each slot independently would leave a gap at the right edge.
-pub(crate) fn slot_width(width: f64, count: usize) -> f64 {
-    if count == 0 || !width.is_finite() || width <= 0.0 {
-        return 0.0;
-    }
-    // `count` is a small in-memory item count; the cast cannot lose a value that
-    // a point coordinate could express.
-    #[allow(
-        clippy::cast_precision_loss,
-        reason = "the item count per column is far below f64's exact integer range"
-    )]
-    let slots = count as f64;
-    width / slots
-}
-
-/// Each item's slot rectangle, left to right, in the order the items are drawn.
-pub(crate) fn icon_slots(bar: BarRect, count: usize) -> Vec<BarRect> {
-    let width = slot_width(bar.width, count);
-    if count == 0 || width <= 0.0 {
-        return Vec::new();
-    }
-    let mut slots = Vec::with_capacity(count);
-    let mut x = bar.x;
-    for _ in 0..count {
-        slots.push(BarRect {
-            x,
-            y: bar.y,
-            width,
-            height: bar.height,
-        });
-        x += width;
-    }
-    slots
-}
-
-/// The index of the item under a bar-local x coordinate, if any.
-///
-/// A local coordinate is relative to the bar's own left edge, which is what an
-/// `AppKit` view covering exactly the bar reports. Positions at or past the last
-/// slot's start still answer the last item, so a one-point rounding difference
-/// cannot turn a click on the rightmost icon into a no-op.
-pub(crate) fn slot_at(local_x: f64, bar: BarRect, count: usize) -> Option<usize> {
-    if count == 0 || !local_x.is_finite() {
-        return None;
-    }
-    let width = slot_width(bar.width, count);
-    if width <= 0.0 {
-        return None;
-    }
-    if local_x < 0.0 || local_x > bar.width {
-        return None;
-    }
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "the value is clamped into the bar's own non-negative extent"
-    )]
-    let index = (local_x / width).floor() as usize;
-    Some(index.min(count - 1))
+/// The planner clamps the stored offset with this before publishing a plan, so a
+/// plan that loses items narrows an old offset instead of drawing a blank band.
+pub(crate) fn stack_scroll_limit(bar_width: f64, bar_height: f64, count: usize) -> f64 {
+    BarStack::new(BarRect::new(0.0, 0.0, bar_width, bar_height), count, 0.0).max_scroll()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// A 28pt wide, 400pt tall bar: 14 cells fit, and the cells are 28pt tall.
     fn bar() -> BarRect {
-        BarRect::new(100.0, 200.0, 400.0, 28.0)
+        BarRect::new(0.0, 0.0, 28.0, 400.0)
+    }
+
+    fn stack(count: usize, scroll: f64) -> BarStack {
+        BarStack::new(bar().local(), count, scroll)
     }
 
     #[test]
-    fn every_item_gets_an_equal_share_of_the_whole_column_width() {
-        let slots = icon_slots(bar(), 4);
-        assert_eq!(slots.len(), 4);
-        for slot in &slots {
-            assert!((slot.width - 100.0).abs() < f64::EPSILON);
+    fn every_icon_gets_a_square_cell_as_wide_as_the_bar() {
+        let stack = stack(3, 0.0);
+        let slots = stack.visible_slots();
+        assert_eq!(slots.len(), 3);
+        for (_, slot) in &slots {
+            assert!((slot.width - 28.0).abs() < f64::EPSILON);
             assert!((slot.height - 28.0).abs() < f64::EPSILON);
-            assert!((slot.y - 200.0).abs() < f64::EPSILON);
+            assert!((slot.x - 0.0).abs() < f64::EPSILON);
         }
-        assert!((slots[0].x - 100.0).abs() < f64::EPSILON);
-        assert!((slots[3].x - 400.0).abs() < f64::EPSILON);
-        // The slots tile the bar exactly: no gap, no overlap, no overflow.
-        let last = slots.last().expect("four slots");
-        assert!((last.x + last.width - (bar().x + bar().width)).abs() < f64::EPSILON);
-        for pair in slots.windows(2) {
-            assert!((pair[0].x + pair[0].width - pair[1].x).abs() < f64::EPSILON);
+        assert!((slots[0].1.y - 0.0).abs() < f64::EPSILON);
+        assert!((slots[1].1.y - 28.0).abs() < f64::EPSILON);
+        assert!((slots[2].1.y - 56.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_stack_that_fits_never_scrolls() {
+        let stack = stack(5, 120.0);
+        assert!((stack.stack_height() - 140.0).abs() < f64::EPSILON);
+        assert!((stack.max_scroll() - 0.0).abs() < f64::EPSILON);
+        assert!((stack.clamped_scroll() - 0.0).abs() < f64::EPSILON);
+        assert_eq!(
+            stack.visible_slots().len(),
+            5,
+            "a request past the range is clamped, not honoured"
+        );
+    }
+
+    #[test]
+    fn an_overflowing_stack_scrolls_and_clamps_its_offset() {
+        // 20 cells of 28pt = 560pt of band in a 400pt bar: 160pt of scroll.
+        let stack = stack(20, 1_000.0);
+        assert!((stack.stack_height() - 560.0).abs() < f64::EPSILON);
+        assert!((stack.max_scroll() - 160.0).abs() < f64::EPSILON);
+        assert!((stack.clamped_scroll() - 160.0).abs() < f64::EPSILON);
+        assert!(
+            (stack_scroll_limit(28.0, 400.0, 20) - stack.max_scroll()).abs() < f64::EPSILON,
+            "the planner and the drawing read one limit"
+        );
+        // A negative request is clamped to the top of the band.
+        assert!((stack_with(-50.0).clamped_scroll() - 0.0).abs() < f64::EPSILON);
+    }
+
+    fn stack_with(scroll: f64) -> BarStack {
+        stack(20, scroll)
+    }
+
+    #[test]
+    fn a_scrolled_band_draws_only_the_cells_inside_the_bar() {
+        let stack = stack(20, 100.0);
+        let slots = stack.visible_slots();
+        // Scroll 100 with 28pt cells: cell 3 starts at 84-100 = -16 and is still
+        // partly visible; the bottom cell 19 ends at 560-100 = 460, past 400.
+        assert_eq!(slots.first().map(|(index, _)| *index), Some(3));
+        assert_eq!(slots.last().map(|(index, _)| *index), Some(17));
+        for (_, slot) in &slots {
+            assert!(slot.y + slot.height > 0.0, "no cell is drawn above the bar");
+            assert!(slot.y < 400.0, "no cell is drawn below the bar");
         }
     }
 
     #[test]
-    fn a_third_of_a_bar_that_does_not_divide_evenly_still_tiles() {
-        let slots = icon_slots(BarRect::new(0.0, 0.0, 100.0, 20.0), 3);
-        assert!((slots[0].width - 100.0 / 3.0).abs() < f64::EPSILON);
-        let last = slots.last().expect("three slots");
-        assert!((last.x + last.width - 100.0).abs() < 1e-9);
+    fn a_click_maps_to_the_icon_drawn_under_it() {
+        let stack = stack(3, 0.0);
+        assert_eq!(stack.slot_at(0.0), Some(0));
+        assert_eq!(stack.slot_at(27.9), Some(0));
+        assert_eq!(stack.slot_at(28.0), Some(1));
+        assert_eq!(stack.slot_at(56.0), Some(2));
+        assert_eq!(stack.slot_at(83.9), Some(2));
+        assert_eq!(
+            stack.slot_at(84.0),
+            None,
+            "below the last icon is empty bar"
+        );
+        assert_eq!(stack.slot_at(-1.0), None);
+        assert_eq!(stack.slot_at(400.1), None);
+    }
+
+    #[test]
+    fn a_click_after_a_scroll_uses_the_scrolled_position() {
+        let stack = stack(20, 100.0);
+        // Cell 3 is drawn from -16 to 12; a click at y = 5 is inside it.
+        assert_eq!(stack.slot_at(5.0), Some(3));
+        // Cell 4 is drawn from 12 to 40.
+        assert_eq!(stack.slot_at(12.0), Some(4));
+        // Cell 0 is scrolled out of the band and can no longer be clicked.
+        assert_ne!(stack.slot_at(1.0), Some(0));
+    }
+
+    #[test]
+    fn too_many_icons_never_make_a_click_select_an_invisible_one() {
+        let stack = stack(100, 0.0);
+        for y in [0.0, 27.0, 200.0, 399.0] {
+            let index = stack.slot_at(y).expect("every visible cell answers");
+            let drawn = stack
+                .visible_slots()
+                .iter()
+                .any(|(candidate, _)| *candidate == index);
+            assert!(drawn, "a click at {y} selected an undrawn icon {index}");
+        }
+        // Far below the short bar's band there is no icon at all.
+        assert_eq!(stack.slot_at(1_000.0), None);
     }
 
     #[test]
     fn an_empty_or_degenerate_bar_has_no_slots() {
-        assert!(icon_slots(bar(), 0).is_empty());
-        assert!(icon_slots(BarRect::new(0.0, 0.0, 0.0, 28.0), 3).is_empty());
-        assert_eq!(slot_at(0.0, BarRect::new(0.0, 0.0, 0.0, 28.0), 3), None);
+        assert!(stack(0, 0.0).visible_slots().is_empty());
+        assert_eq!(stack(0, 0.0).slot_at(0.0), None);
+        let flat = BarStack::new(BarRect::new(0.0, 0.0, 0.0, 400.0), 3, 0.0);
+        assert!(flat.visible_slots().is_empty());
+        assert_eq!(flat.slot_at(0.0), None);
+        assert!(stack(3, 0.0).visible_slots().len() == 3);
     }
 
     #[test]
-    fn a_click_maps_to_the_item_drawn_under_it() {
-        let bar = bar();
-        let width = slot_width(bar.width, 4);
-        let mut local = width / 2.0;
-        for index in 0..4 {
-            assert_eq!(
-                slot_at(local, bar, 4),
-                Some(index),
-                "centre of slot {index}"
-            );
-            local += width;
-        }
-        // Edges belong to the slot they start.
-        assert_eq!(slot_at(0.0, bar, 4), Some(0));
-        assert_eq!(slot_at(width, bar, 4), Some(1));
-        // Past the bar, or before it, is nobody's click.
-        assert_eq!(slot_at(-1.0, bar, 4), None);
-        assert_eq!(slot_at(bar.width + 1.0, bar, 4), None);
-        // A rounding difference at the right edge still answers the last item.
-        assert_eq!(slot_at(bar.width, bar, 4), Some(3));
-    }
-
-    #[test]
-    fn a_click_on_one_column_never_maps_to_another_columns_bar() {
-        let left = BarRect::new(0.0, 500.0, 400.0, 28.0);
-        let right = BarRect::new(400.0, 500.0, 600.0, 28.0);
-        // A click one point inside the right bar is local x = 1 for that bar.
-        assert_eq!(slot_at(1.0, right, 2), Some(0));
-        // The same global click point is outside the left bar's own frame, so a
-        // bar only ever answers for its own column.
-        assert_eq!(slot_at(401.0, left, 2), None);
+    fn a_bar_rect_maps_to_its_own_local_space() {
+        let global = BarRect::new(120.0, 340.0, 28.0, 400.0);
+        assert_eq!(global.local(), BarRect::new(0.0, 0.0, 28.0, 400.0));
+        assert!(global.is_drawable());
+        assert!(!BarRect::new(0.0, 0.0, 0.0, 10.0).is_drawable());
     }
 }

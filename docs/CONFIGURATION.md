@@ -382,11 +382,13 @@ For complete documentation, event specifications, API reference, and examples, s
 ## 7. Column Tabs (`column_tabs`)
 
 A Column Tabs column (formerly called Deck) shows one logical window item filling
-the column's window viewport at a time, with a Spool-owned bar of application icons
-beside that viewport. The bar's height is taken **out of** the window viewport, so
-windows are never drawn underneath it. See
+the column's window viewport at a time, with a Spool-owned vertical bar of
+application icons beside that content. The bar is **additive**: it takes nothing
+from the window, and the column reserves its width next to the window instead. See
 [WINDOW_POLICY.md](WINDOW_POLICY.md#column-tabs-与-native-tabsadr-0026) for the
-geometry and click contract, and
+geometry and click contract,
+[ADR 0045](adr/0045-column-tabs-bar-is-additive-side-chrome.md) for why the bar is
+side chrome,
 [ADR 0026](adr/0026-column-tabs-vs-native-tabs.md) for why Column Tabs and Native
 Tabs are two different things, and
 [ADR 0027](adr/0027-logical-window-items.md) for why a native tab group is one
@@ -395,31 +397,35 @@ logical window item rather than a column mode.
 ```lua
 spool.setup {
   column_tabs = {
-    bar_position = "bottom", -- "bottom" (default) or "top"
-    bar_height = 28, -- points, 16-72; subtracted from the window viewport
-    icon_size = 16, -- points, 6-48; must fit inside bar_height
+    bar_position = "right", -- "right" (default) or "left"
+    bar_width = 28, -- points, 16-72; reserved beside the window content
+    icon_size = 16, -- points, 6-48; must fit inside bar_width
   },
 }
 ```
 
 | Field | Type | Default | Meaning |
 | :--- | :--- | :--- | :--- |
-| `bar_position` | String | `"bottom"` | Which side of the column the bar occupies. `"bottom"` puts the bar at the viewport's bottom edge and windows above it; `"top"` is the mirror image. |
-| `bar_height` | Float (points) | `28` | Bar height. Accepted range 16–72. This many points are subtracted from the window viewport of every Column Tabs column. |
-| `icon_size` | Float (points) | `16` | One icon's edge length. Accepted range 6–48, and it must fit inside `bar_height` with 2pt of inset on both sides; otherwise the configuration is rejected. |
+| `bar_position` | String | `"right"` | Which side of the column's content the bar occupies. `"right"` puts the bar immediately after the window content; `"left"` puts it immediately before it. In both cases the bar spans the column's full height. |
+| `bar_width` | Float (points) | `28` | Bar width. Accepted range 16–72. Every Column Tabs column reserves this many points beside its window content, which widens the column and moves later columns right; the window itself keeps its full width and height. |
+| `icon_size` | Float (points) | `16` | One icon's edge length. Accepted range 6–48, and it must fit inside `bar_width` with 2pt of inset on both sides; otherwise the configuration is rejected. |
 
-Invalid values reject the whole configuration and the last working configuration
-stays active. A successful reload with a different `bar_position` or
-`bar_height` recomputes the window frames and the bar rectangles together, so no
-clickable bar is left behind at the old position.
+The table is strict: an unknown key is an error, so the removed `bar_height` key
+and the removed `"top"`/`"bottom"` positions are rejected at load time instead of
+being silently ignored. Invalid values reject the whole configuration and the last
+working configuration stays active. A successful reload with a different
+`bar_position` or `bar_width` recomputes the column extents, the window frames,
+and the bar rectangles together, so no clickable bar is left behind at the old
+position.
 
-Only Column Tabs columns get a bar: a column whose content fits its viewport has
-none, whether it holds one item or several. The bar draws one icon per logical
-window item, so a native tab group contributes one icon that follows its currently
-selected tab. If an item's native minimum height is taller than the height left
-after the bar, that column keeps the safe full-height presentation and hides its
-bar instead of writing a frame macOS would refuse; only the current
-representative's native limits are considered, never a dormant tab's.
+Only Column Tabs columns get a bar: a column that presents Stack has none, whether
+it holds one item or several. The bar draws one icon per logical window item, so a
+native tab group contributes one icon that follows its currently selected tab. The
+icons stack top to bottom, one square cell per item; when the column holds more
+items than the bar can show, the bar scrolls its own icon band and a scroll on the
+bar never switches the column's item. A column's window content is never narrowed,
+never shortened, and never drawn under the bar, so a window's native minimum size
+can no longer hide a bar.
 
 ## 8. Bar (`bar`)
 

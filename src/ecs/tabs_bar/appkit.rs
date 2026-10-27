@@ -28,7 +28,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
-use super::layout::{BarRect, icon_slots, slot_at};
+use super::layout::BarRect;
 use super::{TabsBarClick, TabsBarPlan, TabsBarScroll, TabsBarSurface};
 
 /// The panels one Spool process runs, keyed by display and column.
@@ -179,7 +179,7 @@ define_class!(
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, event: &NSEvent) {
             let point = self.convertPoint_fromView(event.locationInWindow(), None);
-            self.push_click(point.x);
+            self.push_click(point.y);
         }
 
         #[unsafe(method(scrollWheel:))]
@@ -187,12 +187,11 @@ define_class!(
             let Some(plan) = self.ivars().plan.borrow().clone() else {
                 return;
             };
-            let delta = if event.scrollingDeltaX().abs() > event.scrollingDeltaY().abs() {
-                event.scrollingDeltaX()
-            } else {
-                event.scrollingDeltaY()
-            };
-            if delta == 0.0 {
+            // The band is vertical, so only a vertical scroll belongs to it. A
+            // horizontal gesture is ignored rather than reinterpreted, and the
+            // scroll never selects an item.
+            let delta = event.scrollingDeltaY();
+            if delta == 0.0 || !delta.is_finite() {
                 return;
             }
             self.ivars()
@@ -200,6 +199,7 @@ define_class!(
                 .borrow_mut()
                 .push(TabsBarScroll {
                     space: plan.space,
+                    column: plan.column,
                     delta,
                 });
         }
@@ -234,7 +234,7 @@ define_class!(
             let plan = self.ivars().plan.borrow();
             let title = plan
                 .as_ref()
-                .and_then(|plan| slot_at(point.x, plan.rect, plan.icons.len()).map(|i| (plan, i)))
+                .and_then(|plan| plan.stack().slot_at(point.y).map(|i| (plan, i)))
                 .and_then(|(plan, index)| plan.icons.get(index))
                 .map(|icon| icon.title.trim().to_owned());
             let Some(title) = title.filter(|title| !title.is_empty()) else {
@@ -276,8 +276,11 @@ impl TabsBarView {
         self.removeAllToolTips();
         let size = NSSize::new(plan.rect.width, plan.rect.height);
         self.setFrameSize(size);
-        let local = BarRect::new(0.0, 0.0, plan.rect.width, plan.rect.height);
-        for slot in icon_slots(local, plan.icons.len()) {
+        // The tooltip rectangles come from the same stack the drawing and the
+        // click hit-test read, so a scrolled band cannot answer for an icon it
+        // does not draw.
+        let stack = plan.stack();
+        for (_, slot) in stack.visible_slots() {
             let rect = NSRect::new(
                 NSPoint::new(slot.x, slot.y),
                 NSSize::new(slot.width, slot.height),
@@ -289,14 +292,14 @@ impl TabsBarView {
         self.setNeedsDisplay(true);
     }
 
-    /// Records the item under a bar-local x coordinate, in the current plan's
+    /// Records the item under a bar-local y coordinate, in the current plan's
     /// own identity terms.
-    fn push_click(&self, local_x: f64) {
+    fn push_click(&self, local_y: f64) {
         let plan = self.ivars().plan.borrow().clone();
         let Some(plan) = plan else {
             return;
         };
-        let Some(index) = slot_at(local_x, plan.rect, plan.icons.len()) else {
+        let Some(index) = plan.stack().slot_at(local_y) else {
             return;
         };
         let Some(icon) = plan.icons.get(index) else {
@@ -328,14 +331,13 @@ impl TabsBarView {
         background.setFill();
         path.fill();
 
-        let local = BarRect::new(0.0, 0.0, plan.rect.width, plan.rect.height);
-        for (index, slot) in icon_slots(local, plan.icons.len()).into_iter().enumerate() {
+        for (index, slot) in plan.stack().visible_slots() {
             let Some(icon) = plan.icons.get(index) else {
                 continue;
             };
             if icon.active {
                 let highlight = NSRect::new(
-                    NSPoint::new(slot.x + 1.0, 1.0),
+                    NSPoint::new(slot.x + 1.0, slot.y + 1.0),
                     NSSize::new((slot.width - 2.0).max(1.0), (slot.height - 2.0).max(1.0)),
                 );
                 let active_path =

@@ -45,9 +45,10 @@ fn plan(space: u64, column: u64, generation: u64, icons: Vec<TabsBarIcon>) -> Ta
         space,
         column: ColumnId(column),
         generation,
-        rect: BarRect::new(0.0, 572.0, 400.0, 28.0),
-        position: crate::config::column_tabs::TabsBarPosition::Bottom,
+        rect: BarRect::new(400.0, 0.0, 28.0, 900.0),
+        position: crate::config::column_tabs::TabsBarPosition::Right,
         icon_size: 16.0,
+        scroll: 0.0,
         icons,
     }
 }
@@ -173,24 +174,95 @@ fn two_columns_produce_two_independent_clicks() {
 }
 
 #[test]
-fn a_scroll_on_a_live_bar_becomes_one_pointer_scroll_action() {
+fn a_scroll_on_a_bar_moves_its_icon_band_and_never_selects_an_item() {
     let (sender, receiver) = EventSender::new();
     let surface = FakeSurface {
         scrolls: vec![TabsBarScroll {
             space: 7,
-            delta: 12.0,
+            column: ColumnId(3),
+            delta: 40.0,
         }],
         ..FakeSurface::default()
     };
     let mut manager = TabsBarManager::with_surface(Box::new(surface), sender);
-    manager.update(vec![plan(7, 3, 11, vec![icon(2, 20, true)])]);
-    assert_eq!(
-        dispatched(&receiver),
-        vec![Action::TabsScroll {
-            delta: 12.0,
-            target: spool_shared_types::commands::TabsCommandTarget::Pointer,
-            threshold: None,
-        }]
+    manager.begin_frame();
+    let scroll = manager.scroll_offset(7, ColumnId(3), 200.0);
+    manager.update(vec![TabsBarPlan {
+        scroll,
+        ..plan(7, 3, 11, vec![icon(2, 20, true)])
+    }]);
+    assert!(
+        scroll.abs() < f64::EPSILON,
+        "a positive delta scrolls the band toward its top"
+    );
+    assert!(
+        dispatched(&receiver).is_empty(),
+        "a bar scroll never becomes a Tabs scroll or a Tabs select action"
+    );
+}
+
+#[test]
+fn a_bar_scroll_is_clamped_to_the_band_it_can_show() {
+    let (sender, _receiver) = EventSender::new();
+    let surface = FakeSurface {
+        scrolls: vec![
+            TabsBarScroll {
+                space: 7,
+                column: ColumnId(3),
+                delta: -50.0,
+            },
+            // Two samples in one frame add up.
+            TabsBarScroll {
+                space: 7,
+                column: ColumnId(3),
+                delta: -50.0,
+            },
+        ],
+        ..FakeSurface::default()
+    };
+    let mut manager = TabsBarManager::with_surface(Box::new(surface), sender);
+    manager.begin_frame();
+    let clamped = manager.scroll_offset(7, ColumnId(3), 60.0);
+    assert!(
+        (clamped - 60.0).abs() < f64::EPSILON,
+        "a scroll past the band's limit is clamped to it"
+    );
+    // A later frame with no input keeps the clamped offset, and a re-published
+    // plan with fewer icons narrows it again.
+    let kept = manager.scroll_offset(7, ColumnId(3), 60.0);
+    assert!((kept - 60.0).abs() < f64::EPSILON);
+    let narrowed = manager.scroll_offset(7, ColumnId(3), 20.0);
+    assert!(
+        (narrowed - 20.0).abs() < f64::EPSILON,
+        "a shorter band re-clamps the stored offset"
+    );
+}
+
+#[test]
+fn a_bar_that_disappears_forgets_its_scroll() {
+    let (sender, _receiver) = EventSender::new();
+    let surface = FakeSurface {
+        scrolls: vec![TabsBarScroll {
+            space: 7,
+            column: ColumnId(3),
+            delta: -80.0,
+        }],
+        ..FakeSurface::default()
+    };
+    let mut manager = TabsBarManager::with_surface(Box::new(surface), sender);
+    manager.begin_frame();
+    let scroll = manager.scroll_offset(7, ColumnId(3), 100.0);
+    assert!((scroll - 80.0).abs() < f64::EPSILON);
+    manager.update(vec![TabsBarPlan {
+        scroll,
+        ..plan(7, 3, 11, vec![icon(2, 20, true)])
+    }]);
+    // The column stops presenting Tabs, so its bar is not published.
+    manager.update(Vec::new());
+    let restarted = manager.scroll_offset(7, ColumnId(3), 100.0);
+    assert!(
+        restarted.abs() < f64::EPSILON,
+        "a bar that comes back starts at the top of its band"
     );
 }
 

@@ -94,6 +94,7 @@ pub(super) fn column_slots(
     windows: &Windows,
     focused: Option<Entity>,
     participants: &LayoutParticipants,
+    viewport_height: i32,
 ) -> (Vec<ColumnSlot>, Option<usize>) {
     column_slots_from(
         ColumnProjection::Anchored,
@@ -101,6 +102,7 @@ pub(super) fn column_slots(
         windows,
         focused,
         participants,
+        viewport_height,
     )
 }
 
@@ -116,6 +118,7 @@ pub(super) fn published_column_slots(
     windows: &Windows,
     focused: Option<Entity>,
     participants: &LayoutParticipants,
+    viewport_height: i32,
 ) -> (Vec<ColumnSlot>, Option<usize>) {
     column_slots_from(
         ColumnProjection::Published,
@@ -123,6 +126,7 @@ pub(super) fn published_column_slots(
         windows,
         focused,
         participants,
+        viewport_height,
     )
 }
 
@@ -132,6 +136,7 @@ fn column_slots_from(
     windows: &Windows,
     focused: Option<Entity>,
     participants: &LayoutParticipants,
+    viewport_height: i32,
 ) -> (Vec<ColumnSlot>, Option<usize>) {
     let get_window_frame = |entity| {
         participants
@@ -147,21 +152,40 @@ fn column_slots_from(
     };
     let columns = match projection {
         ColumnProjection::Anchored => strip
-            .column_positions_with_observed(&get_window_frame, &get_observed_frame)
+            .column_positions_with_observed(
+                &get_window_frame,
+                &get_observed_frame,
+                Some(viewport_height),
+            )
             .collect::<Vec<_>>(),
         ColumnProjection::Published => strip
-            .published_column_positions(&get_window_frame, &get_observed_frame)
+            .published_column_positions(
+                &get_window_frame,
+                &get_observed_frame,
+                Some(viewport_height),
+            )
             .collect::<Vec<_>>(),
     };
     let mut slots = Vec::with_capacity(columns.len());
     let mut focused_index = None;
-    for (column, layout_x, width) in columns {
+    for placement in columns {
         if focused.is_some_and(|entity| {
-            participants.contains(entity) && column.window_iter().any(|member| member == entity)
+            participants.contains(entity)
+                && placement
+                    .column
+                    .window_iter()
+                    .any(|member| member == entity)
         }) {
             focused_index = Some(slots.len());
         }
-        slots.push(ColumnSlot { layout_x, width });
+        // The slot a reveal aims at is the window content; the extent is what the
+        // strip's range measures, so the bar's width widens the range without
+        // becoming a reveal target.
+        slots.push(ColumnSlot::new(
+            placement.content_left,
+            placement.content_width,
+            placement.extent,
+        ));
     }
     (slots, focused_index)
 }
@@ -353,8 +377,13 @@ pub(crate) fn apply_reveal(
         current,
         ..
     } = scroll;
-    let (columns, focused_index) =
-        published_column_slots(strip, windows, Some(entity), participants);
+    let (columns, focused_index) = published_column_slots(
+        strip,
+        windows,
+        Some(entity),
+        participants,
+        viewport.height(),
+    );
     let Some(focused_index) = focused_index else {
         trace!(
             "reveal: strip {strip_entity} has no published slot for {entity:?} ({reason:?}); keeping offset {}",
@@ -518,7 +547,7 @@ pub(super) fn set_strip_offset_clamped(
         viewport,
         current,
     } = target;
-    let (columns, _) = column_slots(strip, windows, None, participants);
+    let (columns, _) = column_slots(strip, windows, None, participants, viewport.height());
     let (low, high) = scroll_range(mode, &columns, viewport);
     let offset = desired.x.clamp(low, high);
     if offset != current.x || desired.y != current.y {
@@ -958,7 +987,7 @@ mod tests {
     use super::*;
     use crate::config::{MainOptions, WindowParams};
     use crate::ecs::{Bounds, DesiredWindowFrame, FocusedMarker};
-    use crate::tests::{TEST_WORKSPACE_ID, TestHarness, find_window_entity};
+    use crate::tests::{TEST_DISPLAY_HEIGHT, TEST_WORKSPACE_ID, TestHarness, find_window_entity};
     use bevy::ecs::system::RunSystemOnce as _;
     use bevy::prelude::Query;
 
@@ -967,11 +996,12 @@ mod tests {
         windows: Windows,
         participants: LayoutParticipants,
         strips: Query<&LayoutStrip>,
+        viewport_height: i32,
     ) -> (Vec<i32>, Vec<i32>) {
         let mut slots = Vec::new();
         let mut frames = Vec::new();
         for strip in &strips {
-            let (columns, _) = column_slots(strip, &windows, None, &participants);
+            let (columns, _) = column_slots(strip, &windows, None, &participants, viewport_height);
             slots.extend(columns.iter().map(|column| column.width));
             for entity in strip.all_windows() {
                 frames.push(
@@ -1029,7 +1059,13 @@ mod tests {
 
         let (measured, frames) = harness
             .world()
-            .run_system_once(widths)
+            .run_system_once(
+                |windows: Windows,
+                 participants: LayoutParticipants,
+                 strips: Query<&LayoutStrip>| {
+                    widths(windows, participants, strips, TEST_DISPLAY_HEIGHT)
+                },
+            )
             .expect("placement widths");
         assert_eq!(
             frames, reported,
@@ -1047,10 +1083,7 @@ mod tests {
     /// where the first put it instead of writing a second target.
     #[test]
     fn a_visible_reveal_keeps_an_oversized_column_edge_flush() {
-        let columns = [ColumnSlot {
-            layout_x: 0,
-            width: 1600,
-        }];
+        let columns = [ColumnSlot::new(0, 1600, 1600)];
         let viewport = IRect::new(0, 20, 1024, 768);
         let right_flush = 1024 - 1600;
         let left_flush = 0;
@@ -1073,16 +1106,7 @@ mod tests {
     /// stable once the column is fully visible.
     #[test]
     fn a_visible_reveal_of_a_fitting_column_closes_the_shortfall_once() {
-        let columns = [
-            ColumnSlot {
-                layout_x: 0,
-                width: 400,
-            },
-            ColumnSlot {
-                layout_x: 400,
-                width: 400,
-            },
-        ];
+        let columns = [ColumnSlot::new(0, 400, 400), ColumnSlot::new(400, 400, 400)];
         let viewport = IRect::new(0, 20, 1024, 768);
         let closed = settled_visible_offset(&columns, 1, viewport, 400);
         assert_eq!(closed, Some(224));

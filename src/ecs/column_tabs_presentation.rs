@@ -730,6 +730,13 @@ pub(crate) struct TabsColumnDiagnostic {
     pub(crate) blocked_items: Vec<StackItemId>,
     pub(crate) floating_items: Vec<StackItemId>,
     pub(crate) current_width: Option<i64>,
+    /// The bar width this column reserves beside its content, or zero when it
+    /// presents Stack. The bar is additive: it never comes out of
+    /// `current_width` ([ADR
+    /// 0045](../../docs/adr/0045-column-tabs-bar-is-additive-side-chrome.md)).
+    pub(crate) bar_width: i32,
+    /// `current_width + bar_width`: the space the column occupies in the strip.
+    pub(crate) column_extent: Option<i64>,
     pub(crate) width_status: TabsColumnWidthStatus,
 }
 
@@ -1353,15 +1360,19 @@ fn resolve_active_column(
                     .flatten()
             };
             strip
-                .column_positions_with_observed(&frame, &observed_frame)
-                .find_map(|(column, left, width)| {
-                    let min_x = offset.0.x.checked_add(left)?;
-                    let max_x = min_x.checked_add(width)?;
+                .column_positions_with_observed(&frame, &observed_frame, Some(viewport.height()))
+                .find_map(|placement| {
+                    // The pointer names a column anywhere inside its extent, so a
+                    // pointer over the bar still names the column that bar belongs
+                    // to. The bar's own clicks never reach here: they arrive as a
+                    // bar click, not as a column position.
+                    let min_x = offset.0.x.checked_add(placement.content_left)?;
+                    let max_x = min_x.checked_add(placement.extent)?;
                     (point.x >= min_x && point.x < max_x)
                         .then(|| {
                             strip
                                 .columns()
-                                .position(|candidate| std::ptr::eq(candidate, column))
+                                .position(|candidate| std::ptr::eq(candidate, placement.column))
                         })
                         .flatten()
                 })
@@ -2394,6 +2405,12 @@ fn diagnose_column(
                 .effective_column_width(index)
                 .ok()
                 .map(|width| i64::from(width.slot)),
+            bar_width: strip.column_bar_width(index, i32::try_from(viewport.height).ok()),
+            column_extent: strip
+                .column_extent(index, i32::try_from(viewport.height).ok())
+                .ok()
+                .and_then(crate::ecs::layout::ColumnExtent::extent)
+                .map(i64::from),
             width_status: TabsColumnWidthStatus::MissingHeightState,
         };
     };
@@ -2601,6 +2618,12 @@ fn diagnose_column(
         blocked_items,
         floating_items,
         current_width,
+        bar_width: strip.column_bar_width(index, i32::try_from(viewport.height).ok()),
+        column_extent: strip
+            .column_extent(index, i32::try_from(viewport.height).ok())
+            .ok()
+            .and_then(crate::ecs::layout::ColumnExtent::extent)
+            .map(i64::from),
         width_status,
     }
 }
@@ -3408,13 +3431,21 @@ mod tests {
                         horizontal_padding: 0,
                         horizontal_cap: HorizontalCap::Unbounded,
                         vertical_cap: VerticalCap::Unbounded,
-                        vertical_min: None,
                         tiling_eligible: true,
                         parking: None,
                     },
                 )
             })
             .collect::<EntityHashMap<_>>();
+        // Publish the chrome and viewport the live schedule publishes, so this
+        // fixture lays the column out exactly as a running app does.
+        let preferences = config.column_tabs();
+        strip.set_height_context(Some(VIEWPORT_HEIGHT));
+        strip.set_tabs_chrome(crate::ecs::layout::TabsChrome::new(
+            preferences.bar_width_points(),
+            preferences.bar_position,
+            config.column_default_mode(),
+        ));
         let layout = render_desktop_layout(
             Entity::PLACEHOLDER,
             &strip,
@@ -3436,9 +3467,9 @@ mod tests {
             selection.active_item,
             strip.column_height_items(0).unwrap()[0].id()
         );
-        // The 28pt default bar occupies the bottom of the column, so items get
-        // the viewport above it rather than the whole viewport.
-        let content_height = VIEWPORT_HEIGHT - 28;
+        // The bar is additive side chrome: a Tabs item gets the column's whole
+        // viewport height, and the column reserves the 28pt bar beside it.
+        let content_height = VIEWPORT_HEIGHT;
         let active_frame = layout
             .get(windows[0])
             .expect("the active Tabs item must have a desired frame");
@@ -3463,12 +3494,12 @@ mod tests {
         assert_eq!(
             bar.bar,
             Some(IRect::new(
-                0,
-                VIEWPORT_HEIGHT - 28,
                 COLUMN_WIDTH,
+                0,
+                COLUMN_WIDTH + 28,
                 VIEWPORT_HEIGHT
             )),
-            "the bar sits at the bottom of the column, exactly as wide as it"
+            "the bar sits to the right of the content at the column's full height"
         );
         assert_eq!(
             bar.content,

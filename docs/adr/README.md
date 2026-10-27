@@ -51,3 +51,4 @@ wayfinding map.
 | [0042](0042-one-landing-for-a-layout-decision.md) | One landing applies a layout decision at both stages | Accepted |
 | [0043](0043-membership-has-one-command-surface.md) | Structural membership has one command surface | Accepted |
 | [0044](0044-column-mode-is-one-decision-with-one-override.md) | Column mode is one decision with one override, not a runtime mode | Accepted |
+| [0045](0045-column-tabs-bar-is-additive-side-chrome.md) | The Column Tabs bar is additive side chrome | Accepted; supersedes the bar geometry of 0026 |

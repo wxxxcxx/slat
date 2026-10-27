@@ -251,7 +251,7 @@ fn a_blocked_focused_column_leaves_the_offset_alone_until_its_width_lands() {
     let published = world
         .get::<LayoutStrip>(a)
         .expect("strip")
-        .column_positions_with_observed(&|_| Some(authored), &|_| Some(observed))
+        .column_positions_with_observed(&|_| Some(authored), &|_| Some(observed), None)
         .count();
     assert_eq!(
         published, 3,

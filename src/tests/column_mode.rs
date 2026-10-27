@@ -279,8 +279,8 @@ fn a_forced_tabs_column_stays_tabs_even_when_its_content_fits() {
     );
     assert_eq!(
         rendered(&harness.app, window).height(),
-        viewport - Config::default().column_tabs().bar_height_points(),
-        "a forced Tabs column fills the viewport the bar leaves"
+        viewport,
+        "a forced Tabs column fills the whole viewport: the bar is beside the content"
     );
 }
 
@@ -327,7 +327,8 @@ fn a_reload_moves_unpinned_columns_and_leaves_a_pinned_one_alone() {
 
     dispatch_mode(&mut harness, ColumnModeCommand::Stack);
     harness.pump_frames(10);
-    let stacked = rendered(&harness.app, pinned);
+    let stacked_frame = rendered(&harness.app, pinned);
+    let stacked_extent = extent_of(&mut harness, strip, pinned_index);
     dispatch_mode(&mut harness, ColumnModeCommand::Clear);
     harness.pump_frames(10);
     assert_eq!(
@@ -335,11 +336,26 @@ fn a_reload_moves_unpinned_columns_and_leaves_a_pinned_one_alone() {
         None,
         "clear removes the pin"
     );
-    assert_ne!(
+    assert_eq!(
         rendered(&harness.app, pinned),
-        stacked,
-        "clearing the pin returns the column to the Tabs default the reload set"
+        stacked_frame,
+        "the window content is the same size in both modes: the bar adds width only"
     );
+    assert_eq!(
+        extent_of(&mut harness, strip, pinned_index),
+        stacked_extent + 28,
+        "clearing the pin returns the column to the Tabs default the reload set, so it reserves the bar width again"
+    );
+}
+
+/// The column's reserved width: content width plus the bar it reserves.
+fn extent_of(harness: &mut TestHarness, strip: Entity, index: usize) -> i32 {
+    let strip_row = harness.world().get::<LayoutStrip>(strip).expect("strip");
+    strip_row
+        .column_extent(index, strip_row.height_viewport())
+        .expect("the column width resolves")
+        .extent()
+        .expect("the extent is representable")
 }
 
 /// The override is column state: a reorder moves the whole column, and a Space

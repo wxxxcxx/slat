@@ -686,11 +686,15 @@ impl super::LayoutStrip {
         self.viewport_height
     }
 
-    /// Projection over every retained item. Runtime and diagnostics must use
-    /// [`Self::effective_stack_heights_for`]; this retained view exists only to
-    /// assert that an ordered-out item keeps intent without reserving space.
-    #[cfg(test)]
-    pub fn effective_stack_heights(
+    /// Projection over every retained item, with no participation filter.
+    ///
+    /// This is the retained view: an ordered-out item keeps intent without
+    /// reserving space, and a member in flight keeps its slot. Runtime members
+    /// project through [`Self::effective_stack_heights_for`]; the retained view
+    /// answers two questions that must not depend on this frame's participants:
+    /// diagnostics, and the stack content height the column-extent rule compares
+    /// against the viewport.
+    fn retained_stack_projection(
         &self,
         index: usize,
         viewport: Option<i32>,
@@ -710,6 +714,34 @@ impl super::LayoutStrip {
                 .then_some(self.column_state_at(index).custom_content_height)
                 .flatten(),
         )
+    }
+
+    #[cfg(test)]
+    pub fn effective_stack_heights(
+        &self,
+        index: usize,
+        viewport: Option<i32>,
+    ) -> std::result::Result<StackProjection, HeightProjectionBlocked> {
+        self.retained_stack_projection(index, viewport)
+    }
+
+    /// The column's stack content height over every retained item.
+    ///
+    /// This is the number the column-extent rule compares against the viewport to
+    /// decide whether the column presents in Tabs mode and therefore reserves its
+    /// bar width ([ADR
+    /// 0045](../../docs/adr/0045-column-tabs-bar-is-additive-side-chrome.md)). It
+    /// is deliberately not filtered by this frame's participants: the horizontal
+    /// geometry is derived from the same strip state on every read, so it cannot
+    /// drift from one caller's view of who participates.
+    pub fn retained_stack_content_height(
+        &self,
+        index: usize,
+        viewport: Option<i32>,
+    ) -> Option<i32> {
+        self.retained_stack_projection(index, viewport)
+            .ok()
+            .map(|projection| projection.content_height)
     }
 
     pub fn effective_stack_heights_for(

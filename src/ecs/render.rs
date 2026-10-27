@@ -17,10 +17,7 @@ use bevy::ecs::entity::{Entity, EntityHashMap, EntityHashSet};
 use bevy::math::IRect;
 use tracing::{Level, instrument, trace};
 
-use crate::column_tabs::{
-    ColumnDefaultMode, ColumnMode, TabsBarPlacement, TabsBarSuppressed, place_tabs_bar,
-    resolve_column_mode,
-};
+use crate::column_tabs::{ColumnMode, TabsBarPlacement, TabsBarSuppressed, place_tabs_bar};
 use crate::config::Config;
 use crate::config::column_tabs::TabsBarPosition;
 use crate::ecs::NativeWindowSizeRange;
@@ -124,24 +121,6 @@ pub(crate) fn padded_vertical_cap(
     }
 }
 
-/// Converts one observed native range into its padded slot-space vertical
-/// minimum, or `None` when the evidence cannot state one.
-///
-/// This is only used to decide whether a Column Tabs bar leaves enough room for
-/// every item. Unusable evidence answers `None`, which never suppresses a bar.
-pub(crate) fn padded_vertical_min(
-    range: NativeWindowSizeRange,
-    vertical_padding: i32,
-) -> Option<i32> {
-    let NativeWindowSizeRange::Known(range) = range else {
-        return None;
-    };
-    if vertical_padding < 0 || range.min.y <= 0 || range.max.y < range.min.y {
-        return None;
-    }
-    range.min.y.checked_add(vertical_padding.checked_mul(2)?)
-}
-
 /// One strip member's geometry as Render sees it, by value.
 ///
 /// The frame is the member's checked current frame (its `Bounds` supply the size
@@ -160,11 +139,6 @@ pub(crate) struct RenderWindow {
     pub horizontal_cap: HorizontalCap,
     /// The member's padded native maximum, used only by Enabled Tabs height.
     pub vertical_cap: VerticalCap,
-    /// The member's padded native minimum height, absent when the native range is
-    /// unknown or unusable. Only the Column Tabs bar fallback reads it: a bar
-    /// that would leave less than this height is hidden rather than writing a
-    /// frame macOS refuses.
-    pub vertical_min: Option<i32>,
     /// Tiling eligibility has not demoted this member from its current item.
     pub tiling_eligible: bool,
     /// Parking when the member is a detached tile.
@@ -190,7 +164,7 @@ pub(crate) struct TabsColumnSelection {
 /// The swiping flag and vertical-move threshold ride along because the Diff
 /// stage owns the snap decision and must stay a two-input function; they are not
 /// part of the window map.
-/// One Column Tabs column's bar and the window viewport it leaves, in global
+/// One Column Tabs column's bar and the window content it sits beside, in global
 /// slot coordinates.
 ///
 /// This is geometry evidence, not the overlay itself: the `AppKit` bar is built
@@ -200,12 +174,12 @@ pub(crate) struct TabsColumnSelection {
 pub(crate) struct TabsBarRecord {
     /// The column the bar belongs to.
     pub column: ColumnId,
-    /// The bar rectangle, absent when the bar is suppressed for this column.
+    /// The bar rectangle, absent when the bar cannot be drawn at all.
     pub bar: Option<IRect>,
-    /// The window viewport this column's items were projected against.
+    /// The window content rectangle this column's items were projected into.
     pub content: IRect,
     /// Why the bar is hidden, when it is.
-    pub suppressed: Option<TabsBarSuppressed<StackItemId>>,
+    pub suppressed: Option<TabsBarSuppressed>,
     /// Which side of the column the bar occupies.
     pub position: TabsBarPosition,
 }
@@ -358,14 +332,11 @@ fn tabs_item_height(viewport_height: i32, cap: VerticalCap) -> i32 {
 
 #[derive(Clone, Debug)]
 struct PlannedTabsItem {
-    id: StackItemId,
     /// The item's current representative: the only surface that supplies caps.
     representative: Entity,
     /// Every backing window, so a dormant native tab is still positioned behind
     /// the representative.
     members: Vec<Entity>,
-    /// The item's padded native minimum height, when the evidence states one.
-    vertical_min: Option<i32>,
 }
 
 #[derive(Clone, Debug)]
@@ -405,13 +376,11 @@ fn planned_tabs_columns(
     focus: Option<Entity>,
     remembered: &TabsSelectionState,
     viewport_height: i32,
-    default_mode: ColumnDefaultMode,
     windows: &EntityHashMap<RenderWindow>,
 ) -> Vec<PlannedTabsColumn> {
     if viewport_height <= 0 {
         return Vec::new();
     }
-    let eligible = |entity: Entity| item_is_eligible(entity, windows);
     let mut plans = Vec::new();
     for (index, column) in strip.columns().enumerate() {
         let items = column.items();
@@ -426,20 +395,10 @@ fn planned_tabs_columns(
         {
             continue;
         }
-        let Ok(projection) =
-            strip.effective_stack_heights_for(index, Some(viewport_height), &eligible)
-        else {
-            continue;
-        };
-        if resolve_column_mode(
-            strip
-                .column_state(index)
-                .and_then(|state| state.mode_override),
-            default_mode,
-            i64::from(projection.content_height),
-            i64::from(viewport_height),
-        ) == ColumnMode::Stack
-        {
+        // The mode comes from the strip, the same resolution the column-extent
+        // rule reads, so the frames Render writes and the bar width the column
+        // reserved can never disagree about which mode the column is in.
+        if strip.resolved_mode(index, Some(viewport_height)) == ColumnMode::Stack {
             continue;
         }
         let Some(first_representative) = representatives.first().copied() else {
@@ -468,11 +427,7 @@ fn planned_tabs_columns(
                 .iter()
                 .zip(representatives)
                 .map(|(item, representative)| PlannedTabsItem {
-                    id: item.id(),
                     representative,
-                    vertical_min: windows
-                        .get(&representative)
-                        .and_then(|window| window.vertical_min),
                     members: item.members().to_vec(),
                 })
                 .collect(),
@@ -617,20 +572,17 @@ pub(crate) fn render_desktop_layout(
             focus,
             remembered,
             viewport_size.y,
-            config.column_default_mode(),
             windows,
         )
     } else {
         Vec::new()
     };
-    let column_tabs = config.column_tabs();
-    let bar_height = column_tabs.bar_height_points();
-    let bar_position = column_tabs.bar_position;
-    let viewport_slot = SlotRect {
-        origin: SlotPoint { x: 0, y: 0 },
-        width: i64::from(viewport_size.x),
-        height: i64::from(viewport_size.y),
-    };
+    // The strip owns the Column Tabs chrome, so a frame and the bar beside it are
+    // derived from one decision (ADR 0045). Render never re-derives the bar width
+    // from configuration on its own.
+    let chrome = strip.tabs_chrome();
+    let bar_width = i64::from(chrome.bar_width());
+    let bar_position = chrome.side();
     let tabs_entities = tabs_plans
         .iter()
         .flat_map(|column| &column.items)
@@ -669,11 +621,11 @@ pub(crate) fn render_desktop_layout(
         else {
             continue;
         };
-        // The bar is Spool-owned chrome outside the window viewport: place it
-        // first, then size every item against the height it leaves. A column
-        // whose item cannot fit that height keeps the full-height viewport and
-        // shows no bar, which is reported rather than silently resized.
-        let column_slot = SlotRect {
+        // The bar is additive chrome beside the content: the content keeps the
+        // whole column viewport, and the bar takes its own width next to it. The
+        // column's extent — reserved by the strip's column positions — is exactly
+        // content plus bar, so the bar can never overlap another column.
+        let content_slot = SlotRect {
             origin: SlotPoint {
                 x: i64::from(column_rect.min.x),
                 y: 0,
@@ -681,36 +633,17 @@ pub(crate) fn render_desktop_layout(
             width: i64::from(column_rect.width()),
             height: i64::from(viewport_size.y),
         };
-        let minimums = column
-            .items
-            .iter()
-            .filter_map(|item| {
-                item.vertical_min
-                    .map(|minimum| (item.id, i64::from(minimum)))
-            })
-            .collect::<Vec<_>>();
-        let placement = place_tabs_bar(
-            column_slot,
-            viewport_slot,
-            i64::from(bar_height),
-            bar_position,
-            minimums.as_slice(),
-        );
-        let (content_top, content_height, bar, suppressed) = match placement {
+        let (bar, suppressed) = match place_tabs_bar(content_slot, bar_width, bar_position) {
             TabsBarPlacement::Placed(slot) => {
-                let Ok(content_top) = i32::try_from(slot.content.origin.y) else {
-                    continue;
-                };
-                let Ok(content_height) = i32::try_from(slot.content.height) else {
-                    continue;
-                };
                 let Some(bar) = offset_slot_rect(slot.bar, offset) else {
                     continue;
                 };
-                (content_top, content_height, Some(bar), None)
+                (Some(bar), None)
             }
-            TabsBarPlacement::Suppressed(reason) => (0, viewport_size.y, None, Some(reason)),
+            TabsBarPlacement::Suppressed(reason) => (None, Some(reason)),
         };
+        let content_top: i32 = 0;
+        let content_height = viewport_size.y;
         let mut rendered_any = false;
         for item in &column.items {
             let entity = item.representative;
@@ -785,7 +718,9 @@ fn offset_slot_rect(rect: SlotRect, offset: Origin) -> Option<IRect> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::layout::{Column, HeightConstraint, WidthConstraint, WidthIntent, WindowItem};
+    use crate::ecs::layout::{
+        Column, HeightConstraint, TabsChrome, WidthConstraint, WidthIntent, WindowItem,
+    };
     use crate::ecs::window_frame::checked_window_frame;
     use crate::manager::Size;
     use bevy::math::IVec2;
@@ -831,7 +766,6 @@ mod tests {
                         horizontal_padding: 0,
                         horizontal_cap: *horizontal_cap,
                         vertical_cap: VerticalCap::Unbounded,
-                        vertical_min: None,
                         tiling_eligible: true,
                         parking: None,
                     },
@@ -847,9 +781,11 @@ mod tests {
         windows: &EntityHashMap<RenderWindow>,
         center_narrow_items: bool,
     ) -> DesktopLayout {
+        let config = Config::default();
+        let strip = prepared(strip, &config, viewport);
         render_desktop_layout(
             Entity::PLACEHOLDER,
-            strip,
+            &strip,
             None,
             &TabsSelectionState::default(),
             offset,
@@ -863,6 +799,20 @@ mod tests {
         )
     }
 
+    /// Publishes the configuration and viewport a strip owns in a running app, so
+    /// a hand-built fixture lays out exactly as the live schedule would.
+    fn prepared(strip: &LayoutStrip, config: &Config, viewport: IRect) -> LayoutStrip {
+        let preferences = config.column_tabs();
+        let mut strip = strip.clone();
+        strip.set_height_context(Some(viewport.height()));
+        strip.set_tabs_chrome(TabsChrome::new(
+            preferences.bar_width_points(),
+            preferences.bar_position,
+            config.column_default_mode(),
+        ));
+        strip
+    }
+
     fn render_with_focus(
         strip: &LayoutStrip,
         focus: Option<Entity>,
@@ -870,9 +820,11 @@ mod tests {
         windows: &EntityHashMap<RenderWindow>,
         center_narrow_items: bool,
     ) -> DesktopLayout {
+        let config = Config::default();
+        let strip = prepared(strip, &config, viewport);
         render_desktop_layout(
             Entity::PLACEHOLDER,
-            strip,
+            &strip,
             focus,
             &TabsSelectionState::default(),
             Origin::new(0, 0),
@@ -881,11 +833,13 @@ mod tests {
             false,
             center_narrow_items,
             windows,
-            &Config::default(),
+            &config,
             0,
         )
     }
 
+    /// Renders with a configuration, publishing its Column Tabs chrome to the
+    /// strip exactly as the configuration sync system does.
     fn render_with_columns_config(
         strip: &LayoutStrip,
         viewport: IRect,
@@ -893,9 +847,10 @@ mod tests {
         column_tabs: &str,
     ) -> DesktopLayout {
         let config = Config::try_from(column_tabs).expect("test configuration");
+        let strip = prepared(strip, &config, viewport);
         render_desktop_layout(
             Entity::PLACEHOLDER,
-            strip,
+            &strip,
             None,
             &TabsSelectionState::default(),
             Origin::new(0, 0),
@@ -960,27 +915,12 @@ mod tests {
                         horizontal_padding: 0,
                         horizontal_cap,
                         vertical_cap,
-                        vertical_min: None,
                         tiling_eligible: true,
                         parking: None,
                     },
                 )
             })
             .collect()
-    }
-
-    fn tabs_snapshot_with_minima(
-        entities: &[Entity],
-        caps: &[(VerticalCap, HorizontalCap)],
-        minima: &[Option<i32>],
-    ) -> EntityHashMap<RenderWindow> {
-        let mut snapshot = tabs_snapshot(entities, caps);
-        for (entity, minimum) in entities.iter().zip(minima.iter().copied()) {
-            if let Some(window) = snapshot.get_mut(entity) {
-                window.vertical_min = minimum;
-            }
-        }
-        snapshot
     }
 
     fn single_column(entity: Entity, width: i32) -> LayoutStrip {
@@ -1778,11 +1718,11 @@ mod tests {
 
         let layout = render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
 
-        // Every item is centred in the 872pt window viewport the 28pt bar
-        // leaves, and capped at its own native maximum.
-        assert_eq!(layout.get(entities[0]), Some(IRect::new(0, 136, 900, 736)));
-        assert_eq!(layout.get(entities[1]), Some(IRect::new(0, 286, 900, 586)));
-        assert_eq!(layout.get(entities[2]), Some(IRect::new(0, 0, 900, 872)));
+        // Every item is centred in the column's full 900pt window viewport — the
+        // bar takes no height — and capped at its own native maximum.
+        assert_eq!(layout.get(entities[0]), Some(IRect::new(0, 150, 900, 750)));
+        assert_eq!(layout.get(entities[1]), Some(IRect::new(0, 300, 900, 600)));
+        assert_eq!(layout.get(entities[2]), Some(IRect::new(0, 0, 900, 900)));
         let selection = layout
             .tabs_column(strip.column_id(entities[0]).unwrap())
             .unwrap();
@@ -1821,6 +1761,8 @@ mod tests {
             ],
         );
 
+        let config = Config::default();
+        let strip = prepared(&strip, &config, IRect::new(0, 0, 1200, 900));
         let layout = render_desktop_layout(
             strip_entity,
             &strip,
@@ -1832,7 +1774,7 @@ mod tests {
             false,
             true,
             &windows,
-            &Config::default(),
+            &config,
             0,
         );
         let selection = layout.tabs_column(column).unwrap();
@@ -1896,96 +1838,168 @@ mod tests {
         (strip, entities, windows)
     }
 
-    #[test]
-    fn a_bottom_bar_takes_its_height_off_the_window_viewport() {
-        let (strip, entities, windows) = overflowing_column();
-        let layout = render_with_columns_config(
-            &strip,
-            IRect::new(0, 0, 1_000, 900),
-            &windows,
-            r#"{"column_tabs": {"bar_position": "bottom", "bar_height": 40, "icon_size": 20}}"#,
-        );
-        let bars = layout.tabs_bars();
-        assert_eq!(bars.len(), 1);
-        assert_eq!(
-            bars[0].bar,
-            Some(IRect::new(0, 860, 900, 900)),
-            "a bottom bar sits on the viewport's bottom edge, as wide as its column"
-        );
-        assert_eq!(bars[0].content, IRect::new(0, 0, 900, 860));
-        assert_eq!(bars[0].position.as_str(), "bottom");
-        for entity in &entities {
-            assert_eq!(
-                layout.get(*entity),
-                Some(IRect::new(0, 0, 900, 860)),
-                "every item fills the window viewport, never the bar's rows"
-            );
-        }
-    }
-
-    #[test]
-    fn a_top_bar_takes_the_same_height_off_the_top_of_the_window_viewport() {
-        let (strip, entities, windows) = overflowing_column();
-        let layout = render_with_columns_config(
-            &strip,
-            IRect::new(0, 0, 1_000, 900),
-            &windows,
-            r#"{"column_tabs": {"bar_position": "top", "bar_height": 40, "icon_size": 20}}"#,
-        );
-        let bars = layout.tabs_bars();
-        assert_eq!(bars.len(), 1);
-        assert_eq!(
-            bars[0].bar,
-            Some(IRect::new(0, 0, 900, 40)),
-            "a top bar sits on the viewport's top edge"
-        );
-        assert_eq!(bars[0].content, IRect::new(0, 40, 900, 900));
-        assert_eq!(bars[0].position.as_str(), "top");
-        for entity in &entities {
-            assert_eq!(
-                layout.get(*entity),
-                Some(IRect::new(0, 40, 900, 900)),
-                "the window viewport starts below the bar"
-            );
-        }
-    }
-
-    #[test]
-    fn an_item_too_tall_for_the_reduced_viewport_keeps_full_height_and_hides_the_bar() {
+    /// A Tabs column with the default chrome: the three items overflow the
+    /// viewport, so the column presents Tabs and reserves a bar.
+    fn tabs_column_with_config(column_tabs: &str) -> (LayoutStrip, Vec<Entity>, IRect) {
         let (strip, entities, _) = overflowing_column();
-        // Every item can be 880pt tall natively, but the 28pt default bar over
-        // this 900pt viewport would leave only 872pt.
-        let windows = tabs_snapshot_with_minima(
+        let config = Config::try_from(column_tabs).expect("test configuration");
+        let mut strip = strip;
+        // The chrome and the viewport are strip state, exactly as the live
+        // schedule publishes them, so render and the column positions read one
+        // decision.
+        strip.set_height_context(Some(900));
+        let preferences = config.column_tabs();
+        strip.set_tabs_chrome(TabsChrome::new(
+            preferences.bar_width_points(),
+            preferences.bar_position,
+            config.column_default_mode(),
+        ));
+        (strip, entities, IRect::new(0, 0, 900, 900))
+    }
+
+    #[test]
+    fn a_right_bar_is_additive_and_never_narrows_or_shortens_a_window() {
+        let (strip, entities, content) = tabs_column_with_config(
+            r#"{"column_tabs": {"bar_position": "right", "bar_width": 40, "icon_size": 20}}"#,
+        );
+        let windows = tabs_snapshot(
             &entities,
             &[(VerticalCap::Unbounded, HorizontalCap::Unbounded); 3],
-            &[Some(880), Some(880), Some(880)],
         );
-        let layout =
-            render_with_columns_config(&strip, IRect::new(0, 0, 1_000, 900), &windows, "{}");
+        let layout = render_with_columns_config(
+            &strip,
+            IRect::new(0, 0, 1_000, 900),
+            &windows,
+            r#"{"column_tabs": {"bar_position": "right", "bar_width": 40, "icon_size": 20}}"#,
+        );
         let bars = layout.tabs_bars();
         assert_eq!(bars.len(), 1);
         assert_eq!(
-            bars[0].bar, None,
-            "a bar that would leave an item less than its native minimum is hidden"
+            bars[0].bar,
+            Some(IRect::new(900, 0, 940, 900)),
+            "a right bar sits after the content at the content's full height"
         );
-        assert!(matches!(
-            bars[0].suppressed,
-            Some(
-                crate::column_tabs::TabsBarSuppressed::NativeMinimumExceedsContent {
-                    minimum: 880,
-                    content_height: 872,
-                    ..
-                }
-            )
-        ));
-        assert_eq!(bars[0].content, IRect::new(0, 0, 900, 900));
+        assert_eq!(bars[0].content, content);
+        assert_eq!(bars[0].position.as_str(), "right");
         for entity in &entities {
             assert_eq!(
                 layout.get(*entity),
-                Some(IRect::new(0, 0, 900, 900)),
-                "the fallback keeps the safe full-height presentation"
+                Some(content),
+                "every item keeps the whole column viewport; the bar takes nothing"
             );
         }
+    }
+
+    #[test]
+    fn a_left_bar_is_additive_and_the_content_starts_after_it() {
+        let (strip, entities, _) = tabs_column_with_config(
+            r#"{"column_tabs": {"bar_position": "left", "bar_width": 40, "icon_size": 20}}"#,
+        );
+        let windows = tabs_snapshot(
+            &entities,
+            &[(VerticalCap::Unbounded, HorizontalCap::Unbounded); 3],
+        );
+        let layout = render_with_columns_config(
+            &strip,
+            IRect::new(0, 0, 1_000, 900),
+            &windows,
+            r#"{"column_tabs": {"bar_position": "left", "bar_width": 40, "icon_size": 20}}"#,
+        );
+        let bars = layout.tabs_bars();
+        assert_eq!(bars.len(), 1);
+        assert_eq!(
+            bars[0].bar,
+            Some(IRect::new(0, 0, 40, 900)),
+            "a left bar takes the column's first 40 points"
+        );
+        let content = IRect::new(40, 0, 940, 900);
+        assert_eq!(bars[0].content, content);
+        for entity in &entities {
+            assert_eq!(
+                layout.get(*entity),
+                Some(content),
+                "the content keeps its width and starts after the bar"
+            );
+        }
+    }
+
+    #[test]
+    fn a_stack_column_reserves_no_bar_width_and_shows_no_bar() {
+        let (strip, entities, windows) = overflowing_column();
+        // The pinned Stack mode wins over the overflowing content, so the column
+        // renders as a stack and reserves nothing extra.
+        let mut strip = strip;
+        let id = strip.column_id(entities[0]).unwrap();
+        strip
+            .set_mode_override(id, Some(crate::column_tabs::ColumnMode::Stack))
+            .unwrap();
+        strip.set_tabs_chrome(TabsChrome::new(
+            40,
+            crate::config::column_tabs::TabsBarPosition::Right,
+            crate::column_tabs::ColumnDefaultMode::Auto,
+        ));
+        let layout =
+            render_with_columns_config(&strip, IRect::new(0, 0, 1_000, 900), &windows, "{}");
+        assert!(layout.tabs_bars().is_empty(), "a Stack column shows no bar");
+        assert_eq!(
+            strip.column_bar_width(0, Some(900)),
+            0,
+            "a Stack column reserves no bar width"
+        );
+        let heights = entities
+            .iter()
+            .map(|entity| {
+                layout
+                    .get(*entity)
+                    .expect("a Stack column publishes every item")
+                    .height()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            heights,
+            vec![400, 400, 400],
+            "a Stack column keeps its own item heights"
+        );
+        assert_eq!(
+            layout.get(entities[0]).map(|frame| frame.min.y),
+            Some(0),
+            "the first Stack item starts at the viewport top"
+        );
+    }
+
+    #[test]
+    fn the_rendered_content_and_bar_are_disjoint_and_add_up_to_the_column_extent() {
+        let (strip, entities, _) = tabs_column_with_config(
+            r#"{"column_tabs": {"bar_position": "right", "bar_width": 40, "icon_size": 20}}"#,
+        );
+        let windows = tabs_snapshot(
+            &entities,
+            &[(VerticalCap::Unbounded, HorizontalCap::Unbounded); 3],
+        );
+        let layout = render_with_columns_config(
+            &strip,
+            IRect::new(0, 0, 1_000, 900),
+            &windows,
+            r#"{"column_tabs": {"bar_position": "right", "bar_width": 40, "icon_size": 20}}"#,
+        );
+        let record = &layout.tabs_bars()[0];
+        let bar = record.bar.expect("a Tabs column shows its bar");
+        assert_eq!(
+            record.content.max.x, bar.min.x,
+            "the bar starts exactly where the content ends"
+        );
+        assert_eq!(record.content.min.y, bar.min.y);
+        assert_eq!(record.content.height(), bar.height());
+        let extent = strip
+            .column_extent(0, Some(900))
+            .expect("the column width is resolved")
+            .extent();
+        assert_eq!(
+            extent,
+            Some(bar.max.x - record.content.min.x),
+            "content plus bar is the column extent"
+        );
+        assert_eq!(extent, Some(940), "900pt of content plus a 40pt bar");
     }
 
     #[test]
@@ -2014,11 +2028,11 @@ mod tests {
             );
             let layout =
                 render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
-            // The Column Tabs bar takes 28pt off the bottom of the 900pt
-            // viewport, so an item with no usable cap fills 872pt.
+            // The bar takes no height, so an item with no usable cap fills the
+            // column's whole 900pt viewport.
             assert_eq!(
                 layout.get(entities[0]),
-                Some(IRect::new(0, 0, 900, 872)),
+                Some(IRect::new(0, 0, 900, 900)),
                 "unexpected frame for {cap:?}"
             );
         }
@@ -2044,11 +2058,11 @@ mod tests {
 
         let layout = render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
 
-        // 600pt tall item, 300pt wide, centred in the 872pt window viewport
-        // that the 28pt bar leaves below a 900pt display viewport.
+        // 600pt tall item, 300pt wide, centred in the column's full 900pt window
+        // viewport: the bar is beside the content and takes no height.
         assert_eq!(
             layout.get(entities[0]),
-            Some(IRect::new(150, 136, 750, 736))
+            Some(IRect::new(150, 150, 750, 750))
         );
     }
 
@@ -2183,13 +2197,13 @@ mod tests {
             ],
         );
         let layout = render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
-        assert_eq!(layout.get(first), Some(IRect::new(0, 286, 900, 586)));
+        assert_eq!(layout.get(first), Some(IRect::new(0, 300, 900, 600)));
         assert_eq!(layout.get(second), layout.get(first));
 
         // A dormant tab's own cap never reaches the item.
         windows.get_mut(&second).unwrap().vertical_cap = VerticalCap::Unbounded;
         let dormant = render_with_focus(&strip, None, IRect::new(0, 0, 1200, 900), &windows, true);
-        assert_eq!(dormant.get(first), Some(IRect::new(0, 286, 900, 586)));
+        assert_eq!(dormant.get(first), Some(IRect::new(0, 300, 900, 600)));
 
         // Confirming it makes it the representative, and only then may the item
         // grow to that surface's cap.
@@ -2200,7 +2214,7 @@ mod tests {
             &windows,
             true,
         );
-        assert_eq!(switched.get(first), Some(IRect::new(0, 0, 900, 872)));
+        assert_eq!(switched.get(first), Some(IRect::new(0, 0, 900, 900)));
         assert_eq!(switched.get(second), switched.get(first));
     }
 
@@ -2249,6 +2263,8 @@ mod tests {
             ],
         );
 
+        let config = Config::default();
+        let strip = prepared(&strip, &config, IRect::new(0, 0, 1200, 900));
         let layout = render_desktop_layout(
             Entity::PLACEHOLDER,
             &strip,
@@ -2260,11 +2276,15 @@ mod tests {
             false,
             true,
             &windows,
-            &Config::default(),
+            &config,
             0,
         );
 
-        assert_eq!(layout.get(entities[0]), Some(IRect::new(40, 0, 940, 872)));
+        assert_eq!(
+            layout.get(entities[0]),
+            Some(IRect::new(40, 0, 940, 900)),
+            "a Tabs item ignores the column scroll and fills the whole viewport"
+        );
         assert_eq!(strip.scroll_offset_y(0), Some(420));
     }
 }
