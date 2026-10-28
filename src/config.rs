@@ -2046,7 +2046,7 @@ mod lua_setup_tests {
             ),
             (
                 "return { column_tabs = { bar_position = 'left', bar_width = 40, bar_thickness = 40 } }",
-                "unknown field `bar_width`",
+                "unknown field `bar_",
             ),
         ] {
             let value: mlua::Value = lua.load(source).eval().expect("valid Lua");

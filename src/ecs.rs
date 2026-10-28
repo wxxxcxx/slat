@@ -250,6 +250,7 @@ pub fn register_systems(app: &mut bevy::app::App) {
                 systems::commit_default_window_frames,
                 triggers::apply_window_positions,
                 triggers::retry_pending_retiles,
+                triggers::retry_pending_size_entries,
             )
                 .chain()
                 .run_if(not(resource_exists::<exit_restore::ExitInProgress>)),
@@ -515,6 +516,21 @@ pub(crate) enum NativeWindowSizeRange {
     /// The window declares no outer-frame constraint package at all. No bound is
     /// stated and none may be inferred; see ADR 0032.
     Undeclared,
+}
+
+impl NativeWindowSizeRange {
+    /// Whether this answer and the window's current bounds are stable evidence
+    /// that a first layout admission may use. `Unknown` (including an unusable
+    /// native record) is a gap, not a size answer. `Undeclared` is an answer, but
+    /// the column can pin itself only to a current frame with positive extent;
+    /// without one it must be held exactly like `Unknown` (ADR 0032).
+    pub(crate) const fn confirms_layout_entry(self, bounds: Option<Size>) -> bool {
+        match (self, bounds) {
+            (Self::Unknown, _) | (Self::Undeclared, None) => false,
+            (Self::Undeclared, Some(size)) => size.x > 0 && size.y > 0,
+            (Self::KnownUnbounded | Self::Known(_), _) => true,
+        }
+    }
 }
 
 /// Where a Space's strip rests, in global coordinates: the one value every

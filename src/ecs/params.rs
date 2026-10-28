@@ -253,6 +253,7 @@ pub struct Windows<'w, 's> {
     tiling: Query<'w, 's, &'static Tiling>,
     size_range: Query<'w, 's, &'static NativeWindowSizeRange>,
     retile_pending: Query<'w, 's, (), With<RetilePending>>,
+    defaults_pending: Query<'w, 's, (), With<super::WindowDefaultsPending>>,
 }
 
 /// One tracked window's participation, as [`Windows::participation`] reads it.
@@ -284,15 +285,35 @@ impl<'a> TrackedWindowState<'a> {
 }
 
 impl Windows<'_, '_> {
+    /// Whether the retained native answer and current bounds are stable enough
+    /// to create a first column. A confirmed tiled window can keep its column
+    /// when a later read is unknown; this question is therefore only a
+    /// first-entry gate. `Undeclared` additionally requires a current positive
+    /// frame because that frame is the only size its column may pin (ADR 0032).
+    pub(crate) fn has_first_entry_size_evidence(&self, entity: Entity) -> bool {
+        let Ok(range) = self.size_range.get(entity) else {
+            return false;
+        };
+        range.confirms_layout_entry(self.input_frame(entity).map(|frame| frame.size()))
+    }
+
     /// Navigation is a projection of retained layout, not raw membership.
     /// Removing ineligible members from a copy preserves stacks and tab order.
+    ///
+    /// A window still in its first defaults transaction has no confirmed size
+    /// evidence yet, so it must not become a navigable pseudo-column even if a
+    /// structural writer left it in the strip. Removing the member also removes
+    /// an emptied column, so navigation never keeps a positional hole.
     pub(crate) fn navigable_strip(&self, strip: &LayoutStrip) -> LayoutStrip {
         let mut projected = strip.clone();
         for entity in strip.all_windows() {
-            if !self
-                .get_tracked(entity)
-                .is_some_and(|(_, _, state)| state.is_tiled() && state.is_visible())
-            {
+            let navigable = self.get_tracked(entity).is_some_and(|(_, _, state)| {
+                let unresolved_first_entry = !self.has_first_entry_size_evidence(entity)
+                    && (self.defaults_pending.contains(entity)
+                        || self.retile_pending.contains(entity));
+                state.is_tiled() && state.is_visible() && !unresolved_first_entry
+            });
+            if !navigable {
                 projected.remove(entity);
             }
         }

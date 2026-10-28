@@ -34,6 +34,7 @@ mod native_space_projection;
 mod native_tabs;
 mod navigation;
 mod participation;
+mod pending_navigation;
 mod placement;
 mod presentation_hold;
 mod reveal_target;

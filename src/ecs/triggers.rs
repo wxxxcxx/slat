@@ -5,6 +5,7 @@ use bevy::ecs::hierarchy::{ChildOf, Children};
 use bevy::ecs::lifecycle::{Add, Remove, RemovedComponents};
 use bevy::ecs::message::{MessageReader, MessageWriter};
 use bevy::ecs::observer::On;
+use bevy::ecs::query::Changed;
 use bevy::ecs::query::{Has, With, Without};
 use bevy::ecs::system::{Commands, Populated, Query, Res, ResMut, Single, SystemParam};
 use bevy::math::IRect;
@@ -1065,9 +1066,41 @@ pub(super) fn retry_pending_retiles(
     }
 }
 
+type PendingSizeEntries<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static NativeWindowSizeRange,
+        &'static super::Bounds,
+    ),
+    (
+        Changed<NativeWindowSizeRange>,
+        With<RetilePending>,
+        With<Window>,
+        Without<Tiling>,
+        Without<WindowDefaultsPending>,
+        Without<WindowUnavailable>,
+        Without<WindowSpaceReassignmentPending>,
+        Without<WindowVisibility>,
+    ),
+>;
+
+/// A first-entry retry should not wait for the timer after the exact evidence it
+/// was waiting for arrives. This observes only a committed native-size answer;
+/// an unresolved answer leaves the existing retile latch and cadence alone.
+pub(super) fn retry_pending_size_entries(changed: PendingSizeEntries, mut commands: Commands) {
+    for (entity, range, bounds) in &changed {
+        if range.confirms_layout_entry(Some(bounds.0)) {
+            commands.trigger(RetileWindow(entity));
+        }
+    }
+}
+
 fn prepare_retile(
     entity: Entity,
     destination_ready: bool,
+    already_member: bool,
     state: &RetileState,
     ctx: &mut WindowCtx,
 ) -> bool {
@@ -1117,6 +1150,26 @@ fn prepare_retile(
     let Some(window) = ctx.windows.get(entity) else {
         return false;
     };
+    // Size evidence gates only the first structural entry. A confirmed member
+    // remains in its column while the native answer is temporarily unknown;
+    // retiling it would leave every strip and re-enter as a new column.
+    if !ctx.windows.has_first_entry_size_evidence(entity) {
+        if already_member {
+            debug!(
+                ?entity,
+                "preserving layout membership while native size evidence is unresolved"
+            );
+            return false;
+        }
+        apply_placement(
+            &mut ctx.commands,
+            &[entity],
+            PlacementDecision::Deferred {
+                retry_at: time.elapsed() + std::time::Duration::from_secs(5),
+            },
+        );
+        return false;
+    }
     let decision = if !destination_ready
         || window.role().is_err()
         || !matches!(window.try_is_full_screen(), Ok(false))
@@ -1185,7 +1238,16 @@ pub(super) fn retile_window_trigger(
                 .iter()
                 .any(|(_, strip, _, _)| strip.id() == *space)
         });
-    if !prepare_retile(entity, destination.is_some(), &state, &mut ctx) {
+    let already_member = workspaces
+        .iter()
+        .any(|(_, strip, _, _)| strip.contains(entity));
+    if !prepare_retile(
+        entity,
+        destination.is_some(),
+        already_member,
+        &state,
+        &mut ctx,
+    ) {
         return;
     }
     let Some((workspace_id, _display_bounds)) = destination else {
@@ -1631,6 +1693,10 @@ fn observe_native_size_range(manager: &WindowManager, window_id: WinID) -> Nativ
 /// * `main_cid` - The main connection ID resource.
 /// * `commands` - Bevy commands to manage components and trigger events.
 #[instrument(level = Level::DEBUG, skip_all)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "window spawn is one identity admission transaction covering AX, placement, and event publication"
+)]
 pub(super) fn spawn_window_trigger(mut trigger: On<SpawnWindowTrigger>, mut ctx: SpawnWindowCtx) {
     let admission_ready = trigger.event().admission_ready;
     let target_application = trigger.event().application;
@@ -1674,8 +1740,8 @@ pub(super) fn spawn_window_trigger(mut trigger: On<SpawnWindowTrigger>, mut ctx:
         // Pending capability/rule reads retain identity without reserving a
         // column. The defaults transaction will retry and decide placement.
         let properties = WindowProperties::new(&app, &window, &ctx.config);
-        // Native capability and current rules govern initial placement.
-        let starts_floating = properties.pending
+        let native_size_range = observe_native_size_range(&ctx.window_manager, window_id);
+        let placement_is_floating = properties.pending
             || window.layout_decision(
                 properties.spawn_preference(&window),
                 properties.standard_window(),
@@ -1690,10 +1756,18 @@ pub(super) fn spawn_window_trigger(mut trigger: On<SpawnWindowTrigger>, mut ctx:
         }
 
         // Seed the observed projection immediately. `apply_window_defaults`
-        // refreshes it again after applying padding or frame rules.
+        // refreshes it again after applying padding or frame rules. This read is
+        // also first-entry evidence for an undeclared native range, whose column
+        // may pin only to a current positive frame.
         let Ok(frame) = window.update_frame().inspect_err(|err| error!("{err}")) else {
             continue;
         };
+        // Native capability, current rules, and stable size evidence govern
+        // initial placement. Unknown evidence is a gap, not a size: retain the
+        // identity outside the strip until the defaults transaction can decide
+        // whether the window has a real column.
+        let starts_floating =
+            placement_is_floating || !native_size_range.confirms_layout_entry(Some(frame.size()));
         let position = Position(frame.min);
         let bounds = Bounds(frame.size());
         let launch_snapshot = ctx
@@ -1725,7 +1799,7 @@ pub(super) fn spawn_window_trigger(mut trigger: On<SpawnWindowTrigger>, mut ctx:
         ));
         let entity = entity_commands.id();
         super::window_frame::seed_observed_window_frame(&mut entity_commands, frame);
-        entity_commands.insert(observe_native_size_range(&ctx.window_manager, window_id));
+        entity_commands.insert(native_size_range);
         if ctx.initializing.is_some() {
             entity_commands.insert(InitialWindowMarker);
         }
@@ -1985,6 +2059,7 @@ pub(super) struct ApplyWindowPositionsCtx<'w, 's> {
     focus: Res<'w, FocusCoordinator>,
     topology: Res<'w, super::topology::NativeTopology>,
     window_manager: Res<'w, WindowManager>,
+    time: Res<'w, Time>,
     window: WindowCtx<'w, 's>,
 }
 
@@ -2062,6 +2137,7 @@ pub(super) fn apply_window_positions(
         focus,
         topology,
         window_manager,
+        time,
         window: mut ctx,
     } = ctx;
     let mut memberships = None;
@@ -2092,16 +2168,36 @@ pub(super) fn apply_window_positions(
         // one: it states the placement and retires the defaults latch. Tabs
         // policy, not the rule or capability decision, owns a demoted item's
         // placement (ADR 0024, ADR 0041), so the stage carries that fact.
-        let stage = LandingStage::Positions {
-            policy_owns_placement: sticky_policy,
+        let already_member = workspaces.iter().any(|(strip, _)| strip.contains(entity));
+        // A first entry needs a stable native size answer. A confirmed window
+        // that later becomes unknown already holds its column and keeps it, so
+        // this gate deliberately applies only to windows outside every strip.
+        // Unknown lands through the ordinary one-decision entry with the shared
+        // retile latch, rather than staying in the bounded defaults transaction.
+        let awaiting_first_size = !sticky_policy
+            && decision == LayoutDecision::Tile
+            && !already_member
+            && !ctx.windows.has_first_entry_size_evidence(entity);
+        let stage = if awaiting_first_size {
+            debug!(
+                ?entity,
+                "deferring first layout entry until native size evidence is stable"
+            );
+            LandingStage::Positions {
+                policy_owns_placement: false,
+                awaiting_size_retry_at: Some(time.elapsed() + std::time::Duration::from_secs(5)),
+            }
+        } else {
+            LandingStage::Positions {
+                policy_owns_placement: sticky_policy,
+                awaiting_size_retry_at: None,
+            }
         };
 
         // Where the window enters is this caller's structural edit (ADR 0033),
         // so it happens before the landing states the member placement. A
         // non-member landing has no entry to make.
-        if lands_in_layout(decision, stage)
-            && !workspaces.iter().any(|(strip, _)| strip.contains(entity))
-        {
+        if lands_in_layout(decision, stage) && !already_member {
             // Capability retries can finish after startup or a Space switch.
             // Place on the observed owner, never on whichever Space is active now.
             let membership =

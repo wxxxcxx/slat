@@ -136,8 +136,12 @@ fn a_blocked_column_anchors_later_columns_by_observed_width_not_origin() {
 }
 
 #[test]
-fn a_new_unknown_column_moves_no_ready_column_and_keeps_its_own_frame() {
-    let mut harness = two_ready_columns();
+fn a_new_unknown_window_keeps_its_frame_without_reserving_a_column() {
+    let mut harness = TestHarness::new()
+        .with_window(0, known)
+        .with_window(1, known)
+        .with_focused_window(0);
+    harness.pump_frames(20);
     let first_before = frame_of(&mut harness, 0).expect("first column target");
     let second_before = frame_of(&mut harness, 1).expect("second column target");
     assert_eq!(
@@ -146,7 +150,8 @@ fn a_new_unknown_column_moves_no_ready_column_and_keeps_its_own_frame() {
     );
 
     // macOS hands the new window a cascaded frame far from any slot, and its
-    // size-constraint record is missing, so the column stays `Unknown`.
+    // size-constraint record is missing: identity remains, but no column is
+    // admitted until stable evidence arrives.
     harness = harness.with_window(2, |window| {
         window.native_size_range = None;
     });
@@ -180,25 +185,29 @@ fn a_new_unknown_column_moves_no_ready_column_and_keeps_its_own_frame() {
         harness.mock_state.requested_frame_series(2).is_empty(),
         "unknown evidence must not authorize a native geometry write"
     );
-    let blocked = {
-        let world = harness.world();
-        let mut strips = world.query::<&LayoutStrip>();
-        let strip = strips
-            .iter(world)
-            .find(|strip| strip.len() == 3)
-            .expect("the strip now has three columns");
-        strip.effective_column_width(2).map(|width| width.slot)
-    };
-    assert_eq!(
-        blocked,
-        Err(crate::ecs::layout::WidthProjectionBlocked::UnsupportedConstraint),
-        "the new column reports blocked width instead of a guessed one"
+    let entity = find_window_entity(2, harness.world());
+    let world = harness.world();
+    assert!(world.get::<crate::ecs::Floating>(entity).is_some());
+    assert!(
+        world.get::<crate::ecs::RetilePending>(entity).is_some(),
+        "the pending first entry is retried without a layout column"
     );
+    let mut strips = world.query::<&LayoutStrip>();
+    let strip = strips
+        .iter(world)
+        .find(|strip| strip.id() == TEST_WORKSPACE_ID)
+        .expect("the active strip");
+    assert_eq!(strip.len(), 2, "the pending window reserves no column");
+    assert!(!strip.contains(entity));
 }
 
 #[test]
-fn unknown_evidence_that_becomes_known_enters_the_tiled_slot() {
-    let mut harness = two_ready_columns();
+fn unknown_evidence_that_becomes_known_enters_the_tiled_slot_once() {
+    let mut harness = TestHarness::new()
+        .with_window(0, known)
+        .with_window(1, known)
+        .with_focused_window(0);
+    harness.pump_frames(20);
     let first_before = frame_of(&mut harness, 0).expect("first column target");
     let second_before = frame_of(&mut harness, 1).expect("second column target");
     harness = harness.with_window(2, |window| {
@@ -209,20 +218,16 @@ fn unknown_evidence_that_becomes_known_enters_the_tiled_slot() {
         .os_set_window_frame_silently(2, IRect::new(5000, 0, 5400, 1000));
     harness.pump_frames(20);
 
-    // The WindowServer answer finally arrives.
-    let entity = find_window_entity(2, harness.world());
-    harness
-        .world()
-        .entity_mut(entity)
-        .insert(NativeWindowSizeRange::Known(range(100, i32::MAX)));
+    // The WindowServer answer finally arrives. The defaults retry admits the
+    // window through the ordinary arrival path, exactly once.
     harness.mock_state.update_window(2, known);
-    harness.pump_frames(20);
+    harness.pump_frames(70);
 
     let recovered = frame_of(&mut harness, 2).expect("the recovered column projects");
     assert_eq!(
         recovered.min.x,
-        second_before.min.x + second_before.width(),
-        "recovery places the window in the next slot after the last ready column"
+        first_before.width(),
+        "recovery uses the ordinary arrival anchor after the previously focused column"
     );
     assert_eq!(
         recovered.width(),
@@ -230,7 +235,20 @@ fn unknown_evidence_that_becomes_known_enters_the_tiled_slot() {
         "a known interval lets the column use its slot width"
     );
     assert_eq!(frame_of(&mut harness, 0), Some(first_before));
-    assert_eq!(frame_of(&mut harness, 1), Some(second_before));
+    assert_eq!(
+        frame_of(&mut harness, 1).map(|frame| frame.min.x),
+        Some(second_before.width() * 2),
+        "the confirmed second column reflows exactly once behind the recovered arrival"
+    );
+    let entity = find_window_entity(2, harness.world());
+    let world = harness.world();
+    assert!(world.get::<crate::ecs::Floating>(entity).is_none());
+    let mut strips = world.query::<&LayoutStrip>();
+    let owners = strips
+        .iter(world)
+        .filter(|strip| strip.contains(entity))
+        .count();
+    assert_eq!(owners, 1, "recovery must not duplicate strip membership");
 }
 
 #[test]
@@ -313,11 +331,12 @@ fn a_pinned_slot_is_the_window_own_width_and_never_a_bound() {
 }
 
 #[test]
-fn more_columns_than_fit_keep_their_slots_when_an_unknown_column_arrives() {
+fn unknown_tail_windows_do_not_disturb_columns_that_already_fit() {
     let mut harness = TestHarness::new();
     for id in 0..5 {
         harness = harness.with_window(id, known);
     }
+    harness = harness.with_focused_window(0);
     harness.pump_frames(20);
     let before = (0..5)
         .map(|id| frame_of(&mut harness, id).expect("settled column target"))
@@ -325,12 +344,14 @@ fn more_columns_than_fit_keep_their_slots_when_an_unknown_column_arrives() {
     let anchors_before = column_anchors(&mut harness);
     assert_eq!(anchors_before.len(), 5);
 
-    let mut harness = harness.with_window(5, |window| {
-        window.native_size_range = None;
-    });
-    harness
-        .mock_state
-        .os_set_window_frame_silently(5, IRect::new(1700, 0, 2100, 1000));
+    for id in 5..7 {
+        harness = harness.with_window(id, |window| {
+            window.native_size_range = None;
+        });
+        harness
+            .mock_state
+            .os_set_window_frame_silently(id, IRect::new(1700, 0, 2100, 1000));
+    }
     harness.pump_frames(40);
 
     let after = (0..5)
@@ -338,27 +359,20 @@ fn more_columns_than_fit_keep_their_slots_when_an_unknown_column_arrives() {
         .collect::<Vec<_>>();
     assert_eq!(
         before, after,
-        "windows whose evidence is ready keep their slots even when the strip is \
-         wider than the viewport and a new column's width is unknown"
-    );
-    let anchors_after = column_anchors(&mut harness);
-    assert_eq!(
-        &anchors_after[..5],
-        anchors_before.as_slice(),
-        "the ready columns' anchors must not shift when the next column's width \
-         is unknown"
+        "unknown tail windows cannot shift ready columns"
     );
     assert_eq!(
-        anchors_after[5],
-        (1600 + TEST_WINDOW_WIDTH, TEST_WINDOW_WIDTH),
-        "the pending column only contributes its observed width as the anchor for \
-         whatever follows it; it publishes no slot of its own"
+        column_anchors(&mut harness),
+        anchors_before,
+        "they reserve no anchor or positional hole either"
     );
-    assert_eq!(
-        frame_of(&mut harness, 5),
-        Some(IRect::new(1700, 0, 2100, 1000)),
-        "the pending window keeps its own frame"
-    );
+    for id in 5..7 {
+        assert_eq!(
+            frame_of(&mut harness, id),
+            Some(IRect::new(1700, 0, 2100, 1000)),
+            "pending window {id} keeps its own frame"
+        );
+    }
 }
 
 fn column_anchors(harness: &mut TestHarness) -> Vec<(i32, i32)> {
@@ -500,16 +514,21 @@ fn a_pending_column_whose_observed_frame_is_gone_anchors_nothing() {
         harness
             .world()
             .get::<ObservedWindowFrame>(pending)
-            .is_none(),
-        "the failing read must withdraw the pending column's observation"
+            .is_some(),
+        "the pending first arrival retains its own native frame"
     );
     let withheld = {
         let world = harness.world();
         let mut strips = world.query::<&LayoutStrip>();
         let strip = strips
             .iter(world)
-            .find(|strip| strip.len() == 3)
-            .expect("the strip now has three columns");
+            .find(|strip| strip.id() == TEST_WORKSPACE_ID)
+            .expect("the active strip");
+        assert_eq!(
+            strip.len(),
+            2,
+            "a pending first entry reserves no column to withhold"
+        );
         strip
             .projection_withheld_members(
                 &|entity| {
@@ -529,8 +548,8 @@ fn a_pending_column_whose_observed_frame_is_gone_anchors_nothing() {
             .len()
     };
     assert_eq!(
-        withheld, 1,
-        "only the column without any trusted width anchor is withheld"
+        withheld, 0,
+        "the pending window is outside layout, so no published column is withheld"
     );
     assert_eq!(
         frame_of(&mut harness, 1),
