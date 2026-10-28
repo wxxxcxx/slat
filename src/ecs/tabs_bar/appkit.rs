@@ -32,7 +32,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use super::interaction::{BarCellState, BarInteraction};
 use super::layout::BarRect;
 use super::{TabsBarClick, TabsBarPlan, TabsBarScroll, TabsBarSurface};
-use crate::util::Color;
+use crate::util::{Color, appkit_rect_y_from_cg, primary_screen_height};
 
 /// The panels one Spool process runs, keyed by display and column.
 pub(crate) struct AppKitTabsBarSurface {
@@ -695,28 +695,20 @@ fn set_panel_frame(window: &NSPanel, rect: BarRect) {
 /// bottom-left (y-up) window origin.
 ///
 /// The two coordinate systems share one vertical axis: `AppKit` measures from the
-/// bottom of the primary display, which is the top of the union of all displays
-/// only when a single display exists. The surface therefore asks `NSScreen` for
-/// the union height instead of assuming it.
+/// bottom of the primary display. `NSScreen::mainScreen` is the display holding
+/// the key window, not necessarily the display at the global origin, so the
+/// shared primary-screen anchor is found by its `(0, 0)` Cocoa frame.
 fn screen_y_to_appkit(top_y: f64, height: f64) -> f64 {
-    appkit_y(top_y, height, union_screen_height())
+    appkit_y(
+        top_y,
+        height,
+        primary_screen_height(MainThreadMarker::new().expect("main thread")),
+    )
 }
 
-/// The conversion itself, with the union height supplied.
-fn appkit_y(top_y: f64, height: f64, union_height: f64) -> f64 {
-    union_height - (top_y + height)
-}
-
-/// The height of the union of every screen, in points.
-fn union_screen_height() -> f64 {
-    let screens = objc2_app_kit::NSScreen::screens(MainThreadMarker::new().expect("main thread"));
-    screens
-        .iter()
-        .map(|screen| {
-            let frame = screen.frame();
-            frame.origin.y + frame.size.height
-        })
-        .fold(0.0_f64, f64::max)
+/// The conversion itself, with the primary-screen height supplied.
+fn appkit_y(top_y: f64, height: f64, primary_screen_height: f64) -> f64 {
+    appkit_rect_y_from_cg(top_y, height, primary_screen_height)
 }
 
 fn draw_image(image: &NSImage, rect: NSRect, opacity: f64) {
@@ -982,9 +974,9 @@ mod tests {
     }
 
     #[test]
-    fn a_single_display_maps_top_left_to_appkit_bottom_left() {
-        // Anchored at the bottom of a 1000pt union, a 28pt bar whose top edge is
-        // 900pt from the union top starts at y = 72 in AppKit coordinates.
+    fn bar_rectangles_use_the_primary_screen_as_the_y_axis_anchor() {
+        // A 28pt bar whose top edge is 900pt from the CG origin starts at y =
+        // 72 in AppKit coordinates on a 1000pt main display.
         assert!((appkit_y(900.0, 28.0, 1_000.0) - 72.0).abs() < f64::EPSILON);
         assert!((appkit_y(0.0, 28.0, 1_000.0) - 972.0).abs() < f64::EPSILON);
     }

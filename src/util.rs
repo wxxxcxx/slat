@@ -5,12 +5,13 @@ use accessibility_sys::{
 use core::ptr::NonNull;
 use objc2::rc::Retained;
 use objc2_app_kit::NSScreen;
+use objc2_core_foundation::CGPoint;
 use objc2_core_foundation::{
     CFArray, CFBoolean, CFNumber, CFNumberType, CFRetained, CFRunLoop, CFRunLoopMode,
     CFRunLoopSource, CFString, CFType, Type, kCFTypeArrayCallBacks,
 };
 use objc2_core_graphics::{CGDirectDisplayID, CGError};
-use objc2_foundation::{NSNumber, NSString, ns_string};
+use objc2_foundation::{NSNumber, NSPoint, NSRect, NSString, ns_string};
 use std::{
     ffi::{CStr, OsStr, c_int, c_void},
     os::unix::ffi::OsStrExt,
@@ -25,6 +26,107 @@ use crate::{
     manager::{AXUIElementCopyAttributeValue, ax_window_id},
     platform::{OSStatus, WinID},
 };
+
+/// Height of the display at the global origin.
+///
+/// The main display's Cocoa frame starts at `(0, 0)`, and its top edge is the
+/// origin macOS uses for global top-left (`CGPoint`) coordinates. The CG↔Cocoa
+/// Y-flip is therefore anchored to this one height; it is neither the union
+/// height nor necessarily `NSScreen::screens()[0]`.
+pub(crate) fn primary_screen_height(mtm: objc2::MainThreadMarker) -> f64 {
+    primary_screen_height_from_frames(NSScreen::screens(mtm).iter().map(|screen| screen.frame()))
+}
+
+/// Picks the screen at Cocoa's global origin from an arbitrary display order.
+fn primary_screen_height_from_frames(frames: impl IntoIterator<Item = NSRect>) -> f64 {
+    let mut fallback = 0.0;
+    let mut first = true;
+    for frame in frames {
+        if first {
+            fallback = frame.size.height;
+            first = false;
+        }
+        if frame.origin.x == 0.0 && frame.origin.y == 0.0 {
+            return frame.size.height;
+        }
+    }
+    fallback
+}
+
+/// Converts a global top-left y coordinate into Cocoa's global bottom-left y.
+///
+/// `primary_screen_height` is supplied rather than read here so callers can
+/// share the exact anchor and tests can cover negative (above) and positive
+/// (below) display origins without a window server.
+pub(crate) fn appkit_y_from_cg(cg_y: f64, primary_screen_height: f64) -> f64 {
+    primary_screen_height - cg_y
+}
+
+/// Converts a top-left rectangle's y origin into Cocoa's bottom-left y.
+pub(crate) fn appkit_rect_y_from_cg(cg_top: f64, height: f64, primary_screen_height: f64) -> f64 {
+    appkit_y_from_cg(cg_top + height, primary_screen_height)
+}
+
+/// Converts a global top-left point into Cocoa's global bottom-left space.
+pub(crate) fn appkit_point_from_cg(point: CGPoint, primary_screen_height: f64) -> NSPoint {
+    NSPoint::new(point.x, appkit_y_from_cg(point.y, primary_screen_height))
+}
+
+#[cfg(test)]
+#[allow(clippy::float_cmp)]
+mod appkit_coordinate_tests {
+    use super::*;
+    use objc2_foundation::NSSize;
+
+    /// A display whose Cocoa frame is above the primary display has a negative
+    /// origin and contributes y values greater than the primary height here.
+    #[test]
+    fn appkit_y_uses_only_the_primary_screen_as_its_origin() {
+        let primary_height = 1_000.0;
+        for (cg_y, expected) in [
+            (0.0, 1_000.0),
+            (100.0, 900.0),
+            (1_000.0, 0.0),
+            (1_200.0, -200.0),
+            (-300.0, 1_300.0),
+        ] {
+            assert_eq!(appkit_y_from_cg(cg_y, primary_height), expected);
+        }
+    }
+
+    #[test]
+    fn appkit_points_keep_x_and_flip_y_around_the_primary_screen() {
+        let point = appkit_point_from_cg(CGPoint::new(250.0, 1_200.0), 1_000.0);
+        assert_eq!(point.x, 250.0);
+        assert_eq!(point.y, -200.0);
+    }
+
+    #[test]
+    fn display_order_above_below_or_beside_never_replaces_the_primary_anchor() {
+        let primary = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1_440.0, 900.0));
+        let above = NSRect::new(NSPoint::new(0.0, 900.0), NSSize::new(1_920.0, 1_080.0));
+        let below = NSRect::new(NSPoint::new(0.0, -1_200.0), NSSize::new(1_920.0, 1_080.0));
+        let beside = NSRect::new(NSPoint::new(1_440.0, 0.0), NSSize::new(1_920.0, 1_080.0));
+
+        for arrangement in [
+            vec![primary, above, below, beside],
+            vec![above, below, beside, primary],
+            vec![below, beside, primary, above],
+        ] {
+            let anchor = primary_screen_height_from_frames(arrangement);
+            assert_eq!(anchor, 900.0);
+            assert_eq!(appkit_y_from_cg(-1_080.0, anchor), 1_980.0);
+            assert_eq!(appkit_y_from_cg(1_500.0, anchor), -600.0);
+            assert_eq!(appkit_y_from_cg(450.0, anchor), 450.0);
+        }
+    }
+
+    #[test]
+    fn appkit_rectangles_convert_their_bottom_edge() {
+        assert_eq!(appkit_rect_y_from_cg(100.0, 40.0, 1_000.0), 860.0);
+        assert_eq!(appkit_rect_y_from_cg(1_200.0, 60.0, 1_000.0), -260.0);
+    }
+}
 
 /// Collect the application's published window endpoints through one shared
 /// seam for startup, reconciliation and ownership checks.

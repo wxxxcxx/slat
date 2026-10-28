@@ -181,9 +181,6 @@ pub(crate) trait BarSurface {
     /// Drain queued interactions and read the pointer this frame.
     fn poll(&mut self) -> BarPoll;
 
-    /// Whether the pointer is on some Bar panel's own chrome.
-    fn pointer_is_on_chrome(&self) -> bool;
-
     /// Create or reconcile the panel for a display.
     fn ensure_panel(&mut self, display_id: u32, preferences: &BarPreferences, frame: Rect);
 
@@ -2801,7 +2798,6 @@ mod tests {
         pointer: (f64, f64),
         mouse_button_down: bool,
         inputs: Vec<BarInput>,
-        on_chrome: bool,
     }
 
     impl BarSurface for RecordingSurface {
@@ -2819,10 +2815,6 @@ mod tests {
                 mouse_button_down: self.mouse_button_down,
                 inputs: std::mem::take(&mut self.inputs),
             }
-        }
-
-        fn pointer_is_on_chrome(&self) -> bool {
-            self.on_chrome
         }
 
         fn ensure_panel(&mut self, display_id: u32, _preferences: &BarPreferences, frame: Rect) {

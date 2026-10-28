@@ -22,7 +22,7 @@ use crate::ecs::{
     SendMessageTrigger, SpawnCommandsExt, StripOffset,
 };
 use crate::events::{Event, InputEvent};
-use crate::manager::{Display, Origin, WindowManager};
+use crate::manager::{Display, HitSurface, Origin, WindowManager};
 use crate::platform::Modifiers;
 use crate::position::{ColumnSlot, PositionMode, placement_offset, scroll_range};
 use crate::util::round_px;
@@ -593,9 +593,28 @@ fn read_gesture_input(
     input
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ColumnScroll {
+    consumed: bool,
+    update: Option<(usize, i32)>,
+    focus_target: Option<Entity>,
+}
+
+/// The ownership of a vertical wheel gesture at the pointer.
+///
+/// Chrome consumes the gesture before the strip sees it. A missing platform
+/// target consumes nothing and must not fall through to a different surface.
+/// Only a foreign window retains the old vertical-to-horizontal fallback when
+/// its column has no vertical overflow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ColumnScrollOutcome {
+    ConsumedByChrome,
+    NoTarget,
+    ForeignWindow(ColumnScroll),
+}
+
 /// Scroll the column immediately under the pointer when it has vertical
-/// overflow. Returns whether the scroll gesture was consumed by that column; an
-/// ordinary column falls back to the pre-existing horizontal strip behavior.
+/// overflow.
 #[allow(clippy::too_many_arguments)]
 fn scroll_column_under_cursor(
     strip: &LayoutStrip,
@@ -606,28 +625,33 @@ fn scroll_column_under_cursor(
     direction_modifier: f64,
     sensitivity: f64,
     focused: Option<Entity>,
-) -> (bool, Option<(usize, i32)>, Option<Entity>) {
+) -> ColumnScrollOutcome {
     let Some(point) = window_manager.cursor_position() else {
-        return (false, None, None);
+        return ColumnScrollOutcome::NoTarget;
     };
-    let Ok(window_id) = window_manager.find_window_at_point(&point) else {
-        return (false, None, None);
+    let Ok(hit) = window_manager.find_window_at_point(&point) else {
+        return ColumnScrollOutcome::NoTarget;
+    };
+    let window_id = match hit {
+        HitSurface::SpoolChrome(_) => return ColumnScrollOutcome::ConsumedByChrome,
+        HitSurface::NoTarget => return ColumnScrollOutcome::NoTarget,
+        HitSurface::ForeignWindow(window_id) => window_id,
     };
     let Some((_, entity)) = placement.windows.find_any(window_id) else {
-        return (false, None, None);
+        return ColumnScrollOutcome::ForeignWindow(ColumnScroll::default());
     };
     let Ok(index) = strip.index_of(entity) else {
-        return (false, None, None);
+        return ColumnScrollOutcome::ForeignWindow(ColumnScroll::default());
     };
     let projection =
         strip.effective_stack_heights_for(index, Some(viewport.height()), &|candidate| {
             placement.height_eligible(candidate)
         });
     let Ok(projection) = projection else {
-        return (false, None, None);
+        return ColumnScrollOutcome::ForeignWindow(ColumnScroll::default());
     };
     if projection.content_height <= viewport.height() {
-        return (false, None, None);
+        return ColumnScrollOutcome::ForeignWindow(ColumnScroll::default());
     }
     let max_scroll = projection.content_height - viewport.height();
     let current = strip
@@ -649,11 +673,11 @@ fn scroll_column_under_cursor(
             placement,
         )
     });
-    (
-        true,
-        (target != current).then_some((index, target)),
+    ColumnScrollOutcome::ForeignWindow(ColumnScroll {
+        consumed: true,
+        update: (target != current).then_some((index, target)),
         focus_target,
-    )
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -762,7 +786,7 @@ fn scroll_strip(
         SwipeGestureDirection::Natural => -1.0,
         SwipeGestureDirection::Reversed => 1.0,
     };
-    let (vertical_handled, vertical_update, focus_target) = if vertical_delta.abs() > f64::EPSILON {
+    let column_scroll = (vertical_delta.abs() > f64::EPSILON).then(|| {
         scroll_column_under_cursor(
             strip,
             &placement,
@@ -773,10 +797,28 @@ fn scroll_strip(
             swipe_sensitivity,
             focus.snapshot().confirmed_entity(),
         )
-    } else {
-        (false, None, None)
-    };
-    if vertical_handled && let Ok(mut entity_commands) = commands.get_entity(*entity) {
+    });
+    let (column_scroll_owned, vertical_update, focus_target, vertical_falls_through) =
+        match column_scroll {
+            Some(ColumnScrollOutcome::ConsumedByChrome) => {
+                // The Bar receives its own wheel event. Keep the gesture away
+                // from the outer strip, including when no column overflows.
+                (false, None, None, false)
+            }
+            Some(ColumnScrollOutcome::NoTarget) => {
+                // No surface owns this wheel. It is not consumed by Spool, but
+                // it must not be reinterpreted as horizontal navigation either.
+                (false, None, None, false)
+            }
+            Some(ColumnScrollOutcome::ForeignWindow(scroll)) => (
+                scroll.consumed,
+                scroll.update,
+                scroll.focus_target,
+                !scroll.consumed,
+            ),
+            None => (false, None, None, true),
+        };
+    if column_scroll_owned && let Ok(mut entity_commands) = commands.get_entity(*entity) {
         entity_commands.insert(ColumnScrolling {
             last_event: time.elapsed(),
         });
@@ -797,7 +839,7 @@ fn scroll_strip(
         // focus intent. Keep manual column ownership until the gesture settles.
         commands.restore_focus_entity(target, true);
     }
-    if !vertical_handled {
+    if vertical_falls_through {
         horizontal_delta += vertical_delta;
     }
     let has_horizontal_input = horizontal_delta.abs() > f64::EPSILON || has_gesture_event;
@@ -966,6 +1008,7 @@ mod tests {
     use crate::ecs::{Bounds, DesiredWindowFrame, FocusedMarker};
     use crate::tests::{TEST_DISPLAY_HEIGHT, TEST_WORKSPACE_ID, TestHarness, find_window_entity};
     use bevy::ecs::system::RunSystemOnce as _;
+    use bevy::math::IVec2;
     use bevy::prelude::Query;
 
     /// Reads the placement's column widths and the frame each window reports.
@@ -1354,6 +1397,148 @@ mod tests {
                 .scroll_offset_y(0),
             Some(y_before_horizontal),
             "horizontal strip input must not move the manual column offset"
+        );
+    }
+
+    #[test]
+    fn vertical_wheel_over_chrome_is_consumed_without_moving_the_strip() {
+        let mut harness = TestHarness::new().with_windows(2);
+        harness.pump_frames(15);
+        let frame = harness.mock_state.actual_window_frame(0).unwrap();
+        let point = frame.center();
+        harness.mock_state.set_cursor_position(point);
+        harness
+            .mock_state
+            .set_spool_chrome_hit_region(IRect::from_center_size(point, IVec2::splat(16)));
+        let strip_entity = {
+            let world = harness.world();
+            world
+                .query::<(Entity, &LayoutStrip)>()
+                .single(world)
+                .expect("the fixture strip")
+                .0
+        };
+        let before = harness
+            .world()
+            .get::<StripOffset>(strip_entity)
+            .expect("the fixture offset")
+            .0;
+
+        harness.world().write_message(InputEvent(Event::Scroll {
+            delta: -10.0,
+            axis: crate::events::ScrollAxis::Vertical,
+        }));
+        harness.pump_frames(3);
+
+        assert_eq!(
+            harness
+                .world()
+                .get::<StripOffset>(strip_entity)
+                .expect("the fixture offset")
+                .0,
+            before,
+            "chrome owns its vertical wheel event, so the outer strip must not move"
+        );
+        assert!(
+            harness
+                .world()
+                .get::<ColumnScrolling>(strip_entity)
+                .is_none(),
+            "chrome must not acquire column-scroll ownership"
+        );
+    }
+
+    #[test]
+    fn vertical_wheel_over_a_foreign_non_overflowing_column_still_moves_the_strip() {
+        let mut harness = TestHarness::new().with_windows(4);
+        harness.pump_frames(15);
+        let strip_entity = {
+            let world = harness.world();
+            world
+                .query::<(Entity, &LayoutStrip)>()
+                .single(world)
+                .expect("the fixture strip")
+                .0
+        };
+        let frame = harness.mock_state.actual_window_frame(0).unwrap();
+        harness.mock_state.set_cursor_position(frame.center());
+        let before = harness
+            .world()
+            .get::<StripOffset>(strip_entity)
+            .expect("the fixture offset")
+            .0;
+
+        harness.world().write_message(InputEvent(Event::Scroll {
+            delta: -10.0,
+            axis: crate::events::ScrollAxis::Vertical,
+        }));
+        harness.pump_frames(3);
+
+        assert_ne!(
+            harness
+                .world()
+                .get::<StripOffset>(strip_entity)
+                .expect("the fixture offset")
+                .0,
+            before,
+            "a foreign column without vertical overflow keeps the existing horizontal fallback"
+        );
+    }
+
+    #[test]
+    fn vertical_wheel_without_a_target_is_not_consumed_by_the_strip() {
+        let mut harness = TestHarness::new().with_windows(2);
+        harness.pump_frames(15);
+        let frame = harness.mock_state.actual_window_frame(0).unwrap();
+        let point = frame.center();
+        harness.mock_state.set_cursor_position(point);
+        harness
+            .mock_state
+            .set_no_target_hit_region(IRect::from_center_size(point, IVec2::splat(16)));
+        let strip_entity = {
+            let world = harness.world();
+            world
+                .query::<(Entity, &LayoutStrip)>()
+                .single(world)
+                .expect("the fixture strip")
+                .0
+        };
+        let before = harness
+            .world()
+            .get::<StripOffset>(strip_entity)
+            .expect("the fixture offset")
+            .0;
+
+        harness.world().write_message(InputEvent(Event::Scroll {
+            delta: -10.0,
+            axis: crate::events::ScrollAxis::Vertical,
+        }));
+        harness.pump_frames(3);
+
+        assert_eq!(
+            harness
+                .world()
+                .get::<StripOffset>(strip_entity)
+                .expect("the fixture offset")
+                .0,
+            before,
+            "a wheel with no target must neither move the strip nor invent a target"
+        );
+    }
+
+    #[test]
+    fn chrome_and_missing_targets_have_distinct_scroll_ownership() {
+        assert_eq!(
+            ColumnScrollOutcome::ConsumedByChrome,
+            ColumnScrollOutcome::ConsumedByChrome
+        );
+        assert_ne!(
+            ColumnScrollOutcome::ConsumedByChrome,
+            ColumnScrollOutcome::NoTarget
+        );
+        assert_ne!(
+            ColumnScrollOutcome::NoTarget,
+            ColumnScrollOutcome::ForeignWindow(ColumnScroll::default())
         );
     }
 
