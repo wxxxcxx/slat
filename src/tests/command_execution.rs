@@ -1655,3 +1655,57 @@ fn tabs_selection_does_not_override_north_or_south_item_navigation() {
         Some(first)
     );
 }
+
+/// A width edit must change a column whose window declares no size package.
+///
+/// The reported symptom: `alt+minus` / `alt+equal` do nothing on a window that
+/// just opened, then work a few seconds later. The `WindowServer` reports an
+/// all-zero record for a fresh window (ADR 0032), the column pins its slot to the
+/// size the window already presents, and that pin clamped every explicit edit
+/// back to the same width — so the edit was accepted into state and produced no
+/// geometry change (ADR 0057).
+#[test]
+fn a_width_edit_outranks_a_pinned_undeclared_column() {
+    use crate::manager::WindowSizeRangeObservation;
+    use crate::tests::{TestHarness, find_window_entity};
+
+    let mut harness = TestHarness::new().with_windows(2);
+    harness.pump_frames(10);
+
+    let mut harness = harness.with_window(2, |window| {
+        window.native_size_range = Some(WindowSizeRangeObservation::Undeclared);
+    });
+    harness
+        .mock_state
+        .os_set_window_frame_silently(2, IRect::new(5000, 0, 5300, 700));
+    harness.pump_frames(10);
+
+    let entity = find_window_entity(2, harness.world());
+    assert!(
+        harness.world().get::<FocusedMarker>(entity).is_some(),
+        "fixture: the arriving window takes focus"
+    );
+    let width_before = harness
+        .mock_state
+        .actual_window_frame(2)
+        .expect("the arriving window is placed")
+        .width();
+    harness
+        .world()
+        .write_message(Event::action_requested(Action::Window(Operation::Resize {
+            axis: ResizeAxis::Width,
+            direction: ResizeDirection::Grow,
+        })));
+    harness.pump_frames(2);
+
+    let width_after = harness
+        .mock_state
+        .actual_window_frame(2)
+        .expect("the arriving window is still placed")
+        .width();
+    assert!(
+        width_after > width_before,
+        "an explicit width edit must resize a window that declares no package: \
+         {width_before} -> {width_after}"
+    );
+}

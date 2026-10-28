@@ -305,10 +305,7 @@ fn an_undeclared_record_places_the_window_at_its_column_without_resizing_it() {
 fn a_pinned_slot_is_the_window_own_width_and_never_a_bound() {
     assert_eq!(
         pinned_width_constraint(1262),
-        Some(WidthConstraint::Interval {
-            min: 1262.0,
-            max: 1262.0
-        })
+        Some(WidthConstraint::Pinned(1262.0))
     );
     assert_eq!(
         pinned_width_constraint(0),
@@ -316,18 +313,37 @@ fn a_pinned_slot_is_the_window_own_width_and_never_a_bound() {
         "an unusable observed size leaves the constraint unsupported"
     );
     let pinned = pinned_width_constraint(1262).unwrap();
-    let width = project_column_width(
+    // A column that states no width of its own keeps the size the window already
+    // presents: the placeholder fills the gap and the inherited intent is
+    // untouched.
+    let inherited = project_column_width(
+        WidthIntent::InheritConfig,
+        WidthIntent::Absolute(458.0),
+        Some(1912),
+        [pinned],
+    )
+    .expect("a pinned placeholder still projects");
+    assert_eq!(
+        inherited.slot, 1262,
+        "with nothing stated, the placeholder is the only width available"
+    );
+    assert!(inherited.constrained);
+
+    // A width the column states for itself replaces the placeholder. That is what
+    // makes `alt+minus` / `alt+equal` reach a window that declares no package
+    // (ADR 0057); a declared native interval still has the last word.
+    let stated = project_column_width(
         WidthIntent::Absolute(458.0),
         WidthIntent::Absolute(458.0),
         Some(1912),
         [pinned],
     )
-    .expect("a pinned interval still projects");
+    .expect("a stated width still projects through the placeholder");
     assert_eq!(
-        width.slot, 1262,
-        "the pin wins over the intent for the slot only; the intent is untouched"
+        stated.slot, 458,
+        "the stated width replaces the placeholder, and the intent is untouched"
     );
-    assert!(width.constrained);
+    assert!(!stated.constrained);
 }
 
 #[test]

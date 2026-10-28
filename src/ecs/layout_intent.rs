@@ -144,7 +144,16 @@ impl ColumnState {
     reason = "trusted constraint adapter seam; unknown native capabilities contribute no interval"
 )]
 pub enum WidthConstraint {
-    Interval { min: f64, max: f64 },
+    Interval {
+        min: f64,
+        max: f64,
+    },
+    /// The window declares no size package, so the only width its column may
+    /// claim is the one the window already presents (ADR 0032).
+    ///
+    /// It is a placeholder, not a bound: an explicit width statement for the
+    /// column outranks it (ADR 0057). A declared [`Self::Interval`] never does.
+    Pinned(f64),
     Unsupported,
 }
 
@@ -195,10 +204,7 @@ pub fn native_width_constraint(min: f64, max: f64, padding: f64) -> WidthConstra
 /// `None` means the observed size is unusable (`0` or negative), which leaves the
 /// caller to keep the constraint unsupported rather than invent a pin.
 pub fn pinned_width_constraint(points: i32) -> Option<WidthConstraint> {
-    (points > 0).then(|| WidthConstraint::Interval {
-        min: f64::from(points),
-        max: f64::from(points),
-    })
+    (points > 0).then(|| WidthConstraint::Pinned(f64::from(points)))
 }
 
 #[allow(
@@ -213,11 +219,11 @@ pub fn project_column_width(
     constraints: impl IntoIterator<Item = WidthConstraint>,
 ) -> std::result::Result<EffectiveColumnWidth, WidthProjectionBlocked> {
     use WidthProjectionBlocked as Blocked;
-    let intent = if intent == WidthIntent::InheritConfig {
-        inherited
-    } else {
-        intent
-    };
+    // Whether the column itself states a width, rather than falling back to what
+    // its configuration inherited. A statement outranks a pinned placeholder; a
+    // configuration default does not (ADR 0057).
+    let stated = intent != WidthIntent::InheritConfig;
+    let intent = if stated { intent } else { inherited };
     intent.validate().map_err(|_| Blocked::InvalidIntent)?;
     let requested = match intent {
         WidthIntent::InheritConfig => return Err(Blocked::UnknownConfiguration),
@@ -240,6 +246,19 @@ pub fn project_column_width(
     for constraint in constraints {
         match constraint {
             WidthConstraint::Unsupported => return Err(Blocked::UnsupportedConstraint),
+            WidthConstraint::Pinned(points) => {
+                if !points.is_finite() || points <= 0.0 {
+                    return Err(Blocked::InvalidConstraint);
+                }
+                // The pin only says "reproduce the size this window already
+                // presents", so a width the column states for itself replaces
+                // it. A declared interval below still has the last word.
+                if stated {
+                    continue;
+                }
+                lower = lower.max(points.ceil());
+                upper = upper.min(points.floor());
+            }
             WidthConstraint::Interval { min, max } => {
                 if !min.is_finite() || !max.is_finite() || min <= 0.0 || max < min {
                     return Err(Blocked::InvalidConstraint);

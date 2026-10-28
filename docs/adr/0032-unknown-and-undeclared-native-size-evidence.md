@@ -5,6 +5,11 @@
 - Amended: 2026-10-28, to recognize `DBL_MAX` as an unbounded maximum on
   either axis without changing the undeclared-record or tiling-eligibility
   rules.
+- Amended by
+  [0057](0057-a-stated-column-width-outranks-a-pinned-placeholder.md): the pin is
+  a placeholder, so a column that states a width for itself outranks it. The
+  undeclared answer, the placement rule, and the refusal to read "undeclared" as
+  "unbounded" are unchanged.
 - Narrows the *evidence* vocabulary of
   [0023](0023-axis-fit-and-stack-deck-presentation.md) and the *pending* rule of
   [0024](0024-tiling-eligibility-floating-and-deck-commands.md) without changing
