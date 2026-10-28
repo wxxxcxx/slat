@@ -141,21 +141,6 @@ fn resize_staging_origin(
     })
 }
 
-/// Whether a focus-without-raise request would change the native key window.
-///
-/// A click can arrive on the window that is already focused. Re-sending the
-/// private key-window event sequence in that case interrupts `AppKit`'s mouse
-/// tracking, so a drag inside the window looks like a failed click and some
-/// applications briefly flash their window controls.
-fn focus_without_raise_changes_focus(
-    target_id: WinID,
-    target_psn: ProcessSerialNumber,
-    focused_id: WinID,
-    focused_psn: ProcessSerialNumber,
-) -> bool {
-    target_id != focused_id || target_psn != focused_psn
-}
-
 fn observe_geometry_write_result(
     operation: &'static str,
     write_result: Result<()>,
@@ -1472,11 +1457,6 @@ impl WindowApi for WindowOS {
 
     /// Focuses the window without raising it. This involves sending specific events to the process.
     ///
-    /// A request for the window that is already the focused window of the
-    /// focused application is a no-op. Re-sending the private key-window events
-    /// interrupts `AppKit` mouse tracking and can visibly reactivate the window
-    /// during an ordinary click.
-    ///
     /// # Arguments
     ///
     /// * `currently_focused` - A reference to the currently focused window.
@@ -1488,10 +1468,6 @@ impl WindowApi for WindowOS {
         focused_psn: ProcessSerialNumber,
     ) -> Result<()> {
         let window_id = self.id();
-        if !focus_without_raise_changes_focus(window_id, psn, currently_focused.id(), focused_psn) {
-            trace!(window_id, "focus-without-raise already current");
-            return Ok(());
-        }
         debug!("{window_id}");
         if focused_psn == psn {
             let mut event_bytes = [0u8; 0xf8];
@@ -1937,16 +1913,6 @@ mod tests {
         }
         assert_eq!(restores.load(Ordering::SeqCst), 2);
         assert!(states.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn focus_without_raise_is_a_noop_for_the_current_window() {
-        let psn = ProcessSerialNumber { high: 1, low: 2 };
-        let other_psn = ProcessSerialNumber { high: 1, low: 3 };
-
-        assert!(!focus_without_raise_changes_focus(42, psn, 42, psn));
-        assert!(focus_without_raise_changes_focus(42, psn, 43, psn));
-        assert!(focus_without_raise_changes_focus(42, psn, 42, other_psn));
     }
 
     #[test]
