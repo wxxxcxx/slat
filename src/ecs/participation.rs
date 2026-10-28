@@ -87,6 +87,13 @@ impl SizeEvidence {
     pub(crate) const fn is_usable(self) -> bool {
         matches!(self, Self::Unbounded | Self::Bounded)
     }
+
+    /// Whether native evidence is a stable answer instead of an unresolved read.
+    /// `Undeclared` is stable even though it supplies no interval: a column can
+    /// pin to the window's current frame without guessing (ADR 0032).
+    pub(crate) const fn confirms_layout_entry(self) -> bool {
+        matches!(self, Self::Unbounded | Self::Bounded | Self::Undeclared)
+    }
 }
 
 /// Why a tracked window is outside the current tiling view for a platform or

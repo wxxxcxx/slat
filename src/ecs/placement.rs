@@ -175,7 +175,14 @@ pub(crate) enum LandingStage {
     /// `apply_window_positions`, the final placement. `policy_owns_placement` is
     /// tabs policy holding the item outside the layout (ADR 0024, ADR 0031):
     /// that fact, not the rule or capability decision, then decides placement.
-    Positions { policy_owns_placement: bool },
+    Positions {
+        policy_owns_placement: bool,
+        /// A first tiled entry whose native size answer is still unresolved.
+        /// It lands outside the strip with the retile latch at `retry_at`; the
+        /// first-arrival transaction itself is complete, so the defaults latch
+        /// retires exactly as it does for every other final placement.
+        awaiting_size_retry_at: Option<Duration>,
+    },
 }
 
 /// What one landing decided, so a caller knows which stage-specific work is
@@ -214,12 +221,12 @@ pub(crate) fn apply_layout_decision(
         LayoutDecision::Defer => (Some(PlacementDecision::Float), LandingOutcome::Deferred),
         LayoutDecision::Float(reason) => (stage.float_placement(reason), LandingOutcome::Floating),
         LayoutDecision::Tile => match stage.tile_placement() {
-            // Tabs policy owns a demoted item's placement, so the tiling
-            // decision lands outside the layout (ADR 0024).
-            Some(placement @ PlacementDecision::Float) => {
+            // Tabs policy owns a demoted item's placement, and unresolved size
+            // evidence owns a first entry until its retry: both land outside.
+            Some(placement @ (PlacementDecision::Float | PlacementDecision::Deferred { .. })) => {
                 (Some(placement), LandingOutcome::Floating)
             }
-            Some(placement) => (Some(placement), LandingOutcome::Member),
+            Some(_) => (Some(PlacementDecision::Tile), LandingOutcome::Member),
             // The defaults stage cannot enter a strip, so it states no
             // membership; the entry itself is the positions stage's structural
             // edit (ADR 0033).
@@ -237,7 +244,8 @@ pub(crate) fn apply_layout_decision(
         && matches!(
             stage,
             LandingStage::Positions {
-                policy_owns_placement: true
+                policy_owns_placement: true,
+                ..
             }
         )
     {
@@ -276,7 +284,12 @@ impl LandingStage {
             // Tabs policy owns the placement of a demoted item: the decision
             // does not re-enter the layout (ADR 0024, ADR 0041).
             LandingStage::Positions {
+                awaiting_size_retry_at: Some(retry_at),
+                ..
+            } => Some(PlacementDecision::Deferred { retry_at }),
+            LandingStage::Positions {
                 policy_owns_placement: true,
+                ..
             } => Some(PlacementDecision::Float),
             LandingStage::Positions { .. } => Some(PlacementDecision::Tile),
         }
@@ -678,6 +691,7 @@ mod tests {
             LayoutDecision::Defer,
             LandingStage::Positions {
                 policy_owns_placement: false,
+                awaiting_size_retry_at: None,
             },
         );
 
@@ -713,6 +727,7 @@ mod tests {
                 decision,
                 LandingStage::Positions {
                     policy_owns_placement: false,
+                    awaiting_size_retry_at: None,
                 },
             );
 
@@ -738,6 +753,39 @@ mod tests {
     }
 
     #[test]
+    fn an_unresolved_first_size_lands_deferred_and_finishes_defaults() {
+        let mut world = World::new();
+        let window = world.spawn_empty().id();
+        in_defaults(&mut world, window);
+        world.spawn(strip_with(window));
+        let retry_at = Duration::from_secs(11);
+
+        let outcome = land(
+            &mut world,
+            &[window],
+            LayoutDecision::Tile,
+            LandingStage::Positions {
+                policy_owns_placement: false,
+                awaiting_size_retry_at: Some(retry_at),
+            },
+        );
+
+        assert_eq!(outcome, LandingOutcome::Floating);
+        let state = landing_of(&mut world, window);
+        assert!(state.floating, "pending size lands outside the layout");
+        assert_eq!(state.members, 0, "it reserves no column");
+        assert!(state.retile_pending, "the shared retry owns re-entry");
+        assert!(
+            !state.pending && !state.applied && !state.arrival,
+            "the first-arrival transaction is complete: {state:?}"
+        );
+        assert_eq!(
+            world.get::<RetilePending>(window).map(|retry| retry.0),
+            Some(retry_at)
+        );
+    }
+
+    #[test]
     fn a_policy_held_item_is_not_re_entered_by_its_decision() {
         let mut world = World::new();
         let window = world.spawn_empty().id();
@@ -750,6 +798,7 @@ mod tests {
             LayoutDecision::Tile,
             LandingStage::Positions {
                 policy_owns_placement: true,
+                awaiting_size_retry_at: None,
             },
         );
 
@@ -780,9 +829,11 @@ mod tests {
             },
             LandingStage::Positions {
                 policy_owns_placement: false,
+                awaiting_size_retry_at: None,
             },
             LandingStage::Positions {
                 policy_owns_placement: true,
+                awaiting_size_retry_at: None,
             },
         ] {
             for decision in [
@@ -828,6 +879,7 @@ mod tests {
             (
                 LandingStage::Positions {
                     policy_owns_placement: false,
+                    awaiting_size_retry_at: None,
                 },
                 true,
                 true,
@@ -835,6 +887,7 @@ mod tests {
             (
                 LandingStage::Positions {
                     policy_owns_placement: true,
+                    awaiting_size_retry_at: None,
                 },
                 false,
                 false,

@@ -253,6 +253,7 @@ pub struct Windows<'w, 's> {
     tiling: Query<'w, 's, &'static Tiling>,
     size_range: Query<'w, 's, &'static NativeWindowSizeRange>,
     retile_pending: Query<'w, 's, (), With<RetilePending>>,
+    defaults_pending: Query<'w, 's, (), With<super::WindowDefaultsPending>>,
 }
 
 /// One tracked window's participation, as [`Windows::participation`] reads it.
@@ -281,18 +282,33 @@ impl<'a> TrackedWindowState<'a> {
     pub fn visibility(self) -> Option<&'a WindowVisibility> {
         self.participation.visibility()
     }
+
+    /// Whether the retained native observation is stable enough to create a
+    /// first column. A confirmed tiled window can keep its column when a later
+    /// read is unknown; this question is therefore only a first-entry gate.
+    pub(crate) fn has_confirmed_size_evidence(self) -> bool {
+        self.participation.size_evidence().confirms_layout_entry()
+    }
 }
 
 impl Windows<'_, '_> {
     /// Navigation is a projection of retained layout, not raw membership.
     /// Removing ineligible members from a copy preserves stacks and tab order.
+    ///
+    /// A window still in its first defaults transaction has no confirmed size
+    /// evidence yet, so it must not become a navigable pseudo-column even if a
+    /// structural writer left it in the strip. Removing the member also removes
+    /// an emptied column, so navigation never keeps a positional hole.
     pub(crate) fn navigable_strip(&self, strip: &LayoutStrip) -> LayoutStrip {
         let mut projected = strip.clone();
         for entity in strip.all_windows() {
-            if !self
-                .get_tracked(entity)
-                .is_some_and(|(_, _, state)| state.is_tiled() && state.is_visible())
-            {
+            let navigable = self.get_tracked(entity).is_some_and(|(_, _, state)| {
+                let unresolved_first_entry = !state.has_confirmed_size_evidence()
+                    && (self.defaults_pending.contains(entity)
+                        || self.retile_pending.contains(entity));
+                state.is_tiled() && state.is_visible() && !unresolved_first_entry
+            });
+            if !navigable {
                 projected.remove(entity);
             }
         }

@@ -1151,6 +1151,13 @@ The semantics this read must keep:
   `Unrecorded` evidence from the read; neither is ever read as unbounded
   (`KnownUnbounded` is `Unbounded`, ADR 0023). An unusable answer reports
   `Pending` and changes no gate.
+- First structural entry is a separate gate from retained participation. A
+  window outside every strip is admitted only after a stable
+  `NativeWindowSizeRange` answer (`Known`, `KnownUnbounded`, or `Undeclared`);
+  a first pending answer lands outside through the placement/retile latch.
+  A confirmed member that later reads `Unknown` keeps its column. Navigation
+  also removes a residual first-entry member without stable evidence, so an
+  emptied column cannot become a directional target.
 - Parked, minimized/hidden, native-fullscreen, and unavailable windows remain
   outside Tabs participation and outside the current tiling view, while a parked
   or minimized tiled window keeps its `LayoutStrip` membership.
