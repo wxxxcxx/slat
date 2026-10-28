@@ -288,9 +288,9 @@ pub fn origin_to(point: Origin) -> CGPoint {
 /// surfaces: `SkyLight` may name a click-through helper while `AppKit` walks past it
 /// to the window below. Asking `AppKit` for its own target keeps the classification
 /// aligned with where the event will actually go.
-fn appkit_pointer_target(x: f64, y: f64, union_height: f64) -> Option<WinID> {
+fn appkit_pointer_target(point: &CGPoint, union_height: f64) -> Option<WinID> {
     let mtm = MainThreadMarker::new()?;
-    let point = NSPoint::new(x, union_height - y);
+    let point = NSPoint::new(point.x, union_height - point.y);
     let window_number = NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(point, 0, mtm);
     i32::try_from(window_number).ok().filter(|id| *id > 0)
 }
@@ -1029,7 +1029,7 @@ impl WindowManagerApi for WindowManagerOS {
             window_id,
             true,
             &spool_windows,
-            appkit_pointer_target(point.x, point.y, union_height),
+            appkit_pointer_target(point, union_height),
         ))
     }
 
