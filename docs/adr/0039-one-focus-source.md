@@ -19,6 +19,11 @@
   adds one more consequence of the source, on the native focus path rather than
   on a confirmation reader: a request the pointer itself started posts no
   synthesized click.
+- Amended by
+  [0056](0056-an-arrivals-focus-is-a-request-not-an-observation.md), which adds
+  `Arrival` as a sixth source: a window that arrives with focus intent submits a
+  request instead of synthesizing the platform observation that would be dropped
+  when the platform has not answered yet.
 
 ## Context
 

@@ -654,7 +654,15 @@ fn cross_display_retired_tab_member_cancels_the_captured_transfer() {
             .unwrap()
             .contains(replacement)
     );
-    assert!(harness.mock_state.take_focus_requests().is_empty());
+    // ADR 0056: the replacement arrives while the platform names a different
+    // window as focused, so its arrival carries a focus request. What this test
+    // owns is the cancelled transfer, so the guard is that no request names the
+    // transferred window — the arrival may ask for itself and nothing else.
+    let requests = harness.mock_state.take_focus_requests();
+    assert!(
+        requests.iter().all(|id| *id == 1),
+        "only the arriving replacement may ask for focus: {requests:?}"
+    );
 }
 
 #[test]

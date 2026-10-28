@@ -832,6 +832,13 @@ pub trait SpawnCommandsExt {
     /// labels the focus request the click also makes.
     fn click_focus_entity(&mut self, entity: Entity, raise: bool);
 
+    /// Requests focus for a window that just arrived (ADR 0056).
+    ///
+    /// The arrival is Spool's intent, not a platform observation: it owns the
+    /// commands aimed at that window even while the platform has not reported it
+    /// as focused yet.
+    fn arrival_focus_entity(&mut self, entity: Entity, raise: bool);
+
     /// Restores focus without superseding a pending native follow.
     ///
     /// The source is an automatic restoration, so the confirmation changes state
@@ -925,6 +932,11 @@ impl SpawnCommandsExt for Commands<'_, '_> {
     #[instrument(level = Level::TRACE, skip(self))]
     fn click_focus_entity(&mut self, entity: Entity, raise: bool) {
         trigger_focus_request(self, entity, raise, focus::FocusRequestSource::PointerClick);
+    }
+
+    #[instrument(level = Level::TRACE, skip(self))]
+    fn arrival_focus_entity(&mut self, entity: Entity, raise: bool) {
+        trigger_focus_request(self, entity, raise, focus::FocusRequestSource::Arrival);
     }
 
     #[instrument(level = Level::TRACE, skip(self))]

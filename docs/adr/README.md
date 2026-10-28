@@ -62,4 +62,5 @@ wayfinding map.
 | [0053](0053-column-tabs-bar-is-content-sized-inside-column.md) | The Column Tabs bar is content-sized inside its column | Accepted; supersedes the outside placement and fixed dimensions of 0049 |
 | [0054](0054-pending-size-does-not-create-a-column.md) | Pending native size evidence does not create a navigable column | Accepted; narrows the first-entry application of 0024 and 0032 |
 | [0055](0055-a-pointer-press-is-not-answered-with-a-synthesized-click.md) | A pointer press is not answered with a synthesized click | Accepted; narrows the per-source consequences of 0039 |
+| [0056](0056-an-arrivals-focus-is-a-request-not-an-observation.md) | An arriving window's focus is a request, not an observation | Accepted; adds a source to 0039, keeps 0033 and 0055 |
 | [0057](0057-a-stated-column-width-outranks-a-pinned-placeholder.md) | A stated column width outranks a pinned placeholder | Accepted; amends 0032's pinning rule, keeps its evidence vocabulary |

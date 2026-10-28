@@ -1656,6 +1656,160 @@ fn tabs_selection_does_not_override_north_or_south_item_navigation() {
     );
 }
 
+/// A window opened while Spool runs must answer a width edit immediately.
+///
+/// The reported symptom: `alt+minus` / `alt+equal` do nothing on a freshly opened
+/// window, and start working after focus leaves it and comes back. The width edit
+/// itself is state-only (the module that owns it says so), so the newcomer has to
+/// be the command target before the platform has answered (ADR 0056).
+///
+/// The reported symptom: `alt+minus` / `alt+equal` do nothing on a freshly opened
+/// window, and start working after focus leaves it and comes back. The width edit
+/// itself is state-only (the module that owns it says so), so the newcomer has to
+/// be the command target before the platform has answered (ADR 0056).
+#[test]
+fn a_window_opened_while_spool_runs_can_be_grown_immediately() {
+    use crate::tests::{
+        TEST_PROCESS_ID, TEST_WINDOW_HEIGHT, TEST_WINDOW_WIDTH, TEST_WORKSPACE_ID, TestHarness,
+        find_window_entity,
+    };
+
+    let mut harness = TestHarness::new().with_windows(2);
+    harness.pump_frames(10);
+
+    drop(harness.mock_state.spawn_window(
+        TEST_PROCESS_ID,
+        TEST_WORKSPACE_ID,
+        2,
+        IRect::new(
+            1400,
+            100,
+            1400 + TEST_WINDOW_WIDTH,
+            100 + TEST_WINDOW_HEIGHT,
+        ),
+    ));
+    harness.pump_frames(10);
+
+    let entity = find_window_entity(2, harness.world());
+
+    let column_width = |world: &mut World| {
+        let strip = world.query::<&LayoutStrip>().single(world).unwrap();
+        let index = strip.index_of(entity).unwrap();
+        strip.effective_column_width(index).unwrap().slot
+    };
+    let before = column_width(harness.world());
+
+    harness
+        .world()
+        .write_message(Event::action_requested(Action::Window(Operation::Resize {
+            axis: ResizeAxis::Width,
+            direction: ResizeDirection::Grow,
+        })));
+    harness.pump_frames(2);
+
+    let after = column_width(harness.world());
+    eprintln!(
+        "DIAG width {before} -> {after}; frame={:?}",
+        harness.mock_state.actual_window_frame(2)
+    );
+    assert!(
+        after > before,
+        "a width edit on a freshly opened window must be accepted: {before} -> {after}"
+    );
+}
+
+/// The other half of ADR 0056: when the application has already made its new
+/// window key, the arrival confirms through the ordinary observation and submits
+/// nothing. Re-asking an application that already agrees is the redundant native
+/// focus write that ADR 0055 exists to remove.
+#[test]
+fn an_arrival_the_platform_already_answered_submits_no_focus() {
+    use crate::tests::{
+        TEST_PROCESS_ID, TEST_WINDOW_HEIGHT, TEST_WINDOW_WIDTH, TEST_WORKSPACE_ID, TestHarness,
+        find_window_entity,
+    };
+
+    let mut harness = TestHarness::new().with_windows(2);
+    harness.pump_frames(10);
+    let writes_before = harness.mock_state.focus_write_attempts();
+
+    drop(harness.mock_state.spawn_window(
+        TEST_PROCESS_ID,
+        TEST_WORKSPACE_ID,
+        2,
+        IRect::new(
+            1400,
+            100,
+            1400 + TEST_WINDOW_WIDTH,
+            100 + TEST_WINDOW_HEIGHT,
+        ),
+    ));
+    // The application made its new window key, which is what a frontmost
+    // application does before Spool can discover the window.
+    harness
+        .mock_state
+        .update_app(TEST_PROCESS_ID, |app| app.focused_window_id = Some(2));
+    harness.pump_frames(10);
+
+    let entity = find_window_entity(2, harness.world());
+    assert!(
+        harness.world().get::<FocusedMarker>(entity).is_some(),
+        "the platform's own answer confirms the arrival"
+    );
+    assert_eq!(
+        harness
+            .world()
+            .resource::<crate::ecs::focus::FocusCoordinator>()
+            .snapshot()
+            .requested_entity(),
+        None,
+        "an arrival the platform already answered needs no request"
+    );
+    assert_eq!(
+        harness.mock_state.focus_write_attempts(),
+        writes_before,
+        "the arrival must not re-ask an application that already shows this window as key"
+    );
+}
+
+/// An arrival in an application that is not frontmost carries no focus intent:
+/// the front-switch path owns focus when that application comes forward.
+#[test]
+fn an_arrival_in_a_background_application_requests_no_focus() {
+    use crate::tests::{
+        TEST_PROCESS_ID, TEST_WINDOW_HEIGHT, TEST_WINDOW_WIDTH, TEST_WORKSPACE_ID, TestHarness,
+    };
+
+    let mut harness = TestHarness::new().with_windows(2);
+    harness.pump_frames(10);
+    harness
+        .mock_state
+        .update_app(TEST_PROCESS_ID, |app| app.is_frontmost = false);
+
+    drop(harness.mock_state.spawn_window(
+        TEST_PROCESS_ID,
+        TEST_WORKSPACE_ID,
+        2,
+        IRect::new(
+            1400,
+            100,
+            1400 + TEST_WINDOW_WIDTH,
+            100 + TEST_WINDOW_HEIGHT,
+        ),
+    ));
+    harness.pump_frames(10);
+
+    assert_eq!(
+        harness
+            .world()
+            .resource::<crate::ecs::focus::FocusCoordinator>()
+            .snapshot()
+            .requested_entity(),
+        None,
+        "a background arrival must not create a request that can never be confirmed"
+    );
+}
+
 /// A width edit must change a column whose window declares no size package.
 ///
 /// The reported symptom: `alt+minus` / `alt+equal` do nothing on a window that

@@ -2291,6 +2291,26 @@ pub(super) fn apply_window_positions(
                     );
                     ctx.commands.restore_focus_entity(prev, true);
                 }
+            } else if app.is_frontmost()
+                && app
+                    .focused_window_id()
+                    .is_ok_and(|focused| focused != window.id())
+            {
+                // The arrival intends focus (ADR 0056), and this is the case the
+                // synthesized observation below cannot serve: the frontmost
+                // application answers with a different window, so the observation
+                // would be dropped and nothing would retry it. Submitting the
+                // request makes the arriving window the target of the commands
+                // aimed at it, before the native effect lands (ADR 0006).
+                //
+                // An unreadable answer is not this case. Claiming focus while the
+                // platform cannot say who has it would create a request that may
+                // never be confirmed, so the failure keeps the observation path.
+                debug!(
+                    window_id = window.id(),
+                    "Requesting focus for newly spawned window {entity}"
+                );
+                ctx.commands.arrival_focus_entity(entity, false);
             } else {
                 debug!("Synthesizing WindowFocused for newly spawned window {entity}");
                 ctx.commands

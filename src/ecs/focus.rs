@@ -824,6 +824,14 @@ pub(crate) enum FocusRequestSource {
     /// ordinary confirmation rather than as pointer-driven.
     #[default]
     Native,
+    /// A window arrived and Spool intends it to take focus (ADR 0056).
+    ///
+    /// The application makes a new window key before Spool discovers it, so the
+    /// platform usually answers this request on its own. The request exists for the case
+    /// where it has not answered yet: the intent must own commands
+    /// ([`FocusRequestSource::Command`]'s rule) even while the native effect is
+    /// still ahead, and it must not be re-synthesized once the platform agrees.
+    Arrival,
 }
 
 impl FocusRequestSource {
@@ -832,9 +840,11 @@ impl FocusRequestSource {
     pub(crate) fn request_kind(self) -> FocusRequestKind {
         match self {
             Self::AutomaticRestore => FocusRequestKind::Automatic,
-            Self::PointerHover | Self::PointerClick | Self::Command | Self::Native => {
-                FocusRequestKind::Explicit
-            }
+            Self::PointerHover
+            | Self::PointerClick
+            | Self::Command
+            | Self::Native
+            | Self::Arrival => FocusRequestKind::Explicit,
         }
     }
 
@@ -864,6 +874,7 @@ impl FocusRequestSource {
             Self::Command => "command",
             Self::AutomaticRestore => "automatic_restore",
             Self::Native => "native",
+            Self::Arrival => "arrival",
         }
     }
 }

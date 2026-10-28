@@ -342,6 +342,12 @@ fn every_source_answers_the_former_flags_once() {
             true,
             FocusRequestKind::Explicit,
         ),
+        (
+            FocusRequestSource::Arrival,
+            true,
+            true,
+            FocusRequestKind::Explicit,
+        ),
     ];
     for (source, reveals, warps, kind) in table {
         assert_eq!(
