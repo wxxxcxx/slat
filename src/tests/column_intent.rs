@@ -698,6 +698,6 @@ fn an_absolute_width_is_the_content_width_in_both_modes() {
     assert_eq!(
         width(&mut harness),
         600,
-        "an absolute width is the content width in Tabs mode too: the bar floats outside it"
+        "an absolute width is the content width in Tabs mode too: the bar takes no layout space"
     );
 }

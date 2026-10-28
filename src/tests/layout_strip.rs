@@ -706,7 +706,7 @@ fn column_placement_is_the_content_itself_on_every_column() {
     strip.set_width_context(Some(1200), WidthIntent::Absolute(400.0));
     // A Tabs default with a left-side floating bar: the mode changes what the
     // column's items do, never where the column is or how wide it is, because the
-    // bar floats outside the layout.
+    // bar reserves no layout space.
     strip.set_column_mode_config(ColumnModeConfig::new(
         crate::column_tabs::ColumnDefaultMode::Tabs,
     ));

@@ -1,7 +1,7 @@
-//! The Column Tabs bar floats outside column layout, end to end.
+//! The Column Tabs bar floats inside column content without taking layout, end to end.
 //!
 //! The model these tests pin ([ADR
-//! 0049](../../docs/adr/0049-column-tabs-bar-floats-outside-column-layout.md)):
+//! 0053](../../docs/adr/0053-column-tabs-bar-is-content-sized-inside-column.md)):
 //!
 //! * A column's width is its content width on every side, in both modes. The bar
 //!   reserves no space, so `left` never pushes the content right, `right` never
@@ -9,8 +9,8 @@
 //!   never move because of a bar.
 //! * The bar contributes nothing to the strip's horizontal scroll range and
 //!   nothing to a focus reveal: both measure the column's content rectangle only.
-//! * A bar may cover another window, a padding band, a gap, or a screen edge.
-//!   Nothing is moved out of its way.
+//! * A bar is drawn inside its column content but reserves no width or height.
+//!   It may cover the column window itself and nothing in layout moves for it.
 //! * The bar follows its column: a strip scroll offset or a column reorder moves
 //!   it exactly as far as it moves the content.
 
@@ -50,16 +50,16 @@ fn preferences(position: TabsBarPosition) -> ColumnTabsPreferences {
     }
 }
 
-/// A deliberately extreme floating bar: thick, short, end-aligned, pulled inward.
+/// A deliberately extreme content-sized floating bar.
 fn flamboyant_bar(position: TabsBarPosition) -> ColumnTabsPreferences {
     ColumnTabsPreferences {
         bar_position: position,
-        bar_thickness: 72.0,
-        bar_length_ratio: 0.4,
         bar_alignment: TabsBarAlignment::End,
-        bar_offset: -20.0,
+        bar_inset: 20.0,
         icon_size: 24.0,
+        icon_padding: 6.0,
         icon_spacing: 6.0,
+        bar_padding: 6.0,
         corner_radius: 10.0,
         ..ColumnTabsPreferences::default()
     }
@@ -363,14 +363,16 @@ fn a_bar_follows_its_column_through_a_reorder() {
     );
 }
 
-/// A narrow column with a thick bar remains legal: the content keeps its width and
-/// the scroll range measures the content alone, so the bar simply overhangs.
+/// A narrow column with a large content-derived plate remains legal: the content
+/// keeps its width and the scroll range measures the content alone.
 #[test]
-fn a_narrow_column_with_a_thick_bar_keeps_content_only_geometry() {
+fn a_narrow_column_with_a_large_plate_keeps_content_only_geometry() {
     let mut harness = harness_with(
         ColumnDefaultMode::Stack,
         ColumnTabsPreferences {
-            bar_thickness: 72.0,
+            icon_size: 48.0,
+            icon_padding: 3.0,
+            bar_padding: 3.0,
             ..preferences(TabsBarPosition::Right)
         },
     );
