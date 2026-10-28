@@ -487,10 +487,12 @@ the visible `BarStack` cells on every plan publication
 The global input tap classifies the hit surface before interpreting a pointer
 event. `find_window_at_point` returns `HitSurface::SpoolChrome` for an
 interactive Spool-owned window that AppKit would hand the press to, and
-`HitSurface::ForeignWindow` otherwise. Only the latter enters focus, reveal,
-resize, or column-scroll paths; chrome's own AppKit control reports the
-subsequent action. A click-through helper is not treated as interactive merely
-because it is on Spool's WindowServer connection
+`HitSurface::ForeignWindow` for another application's window. `NoTarget` means
+AppKit named no window that would receive the press. Only `ForeignWindow`
+enters focus, reveal, resize, or column-scroll paths; chrome's own AppKit control
+reports the subsequent action, and a vertical wheel over chrome cannot fall
+through to horizontal strip scrolling. A click-through helper is not treated as
+interactive merely because it is on Spool's WindowServer connection
 ([ADR 0052](adr/0052-pointer-hit-classifies-spool-chrome.md)).
 
 ### Bar presentation

@@ -1124,13 +1124,6 @@ impl BarSurface for AppKitSurface {
         }
     }
 
-    fn pointer_is_on_chrome(&self) -> bool {
-        self.panels
-            .values()
-            .filter(|record| !record.overview_hidden)
-            .any(|record| !record.window.ignoresMouseEvents())
-    }
-
     fn ensure_panel(&mut self, display_id: u32, preferences: &BarPreferences, frame: Rect) {
         if let Some(record) = self.panels.get_mut(&display_id) {
             let size = NSSize::new(frame.width, frame.height);
@@ -1303,17 +1296,6 @@ impl BarManager {
 
     pub fn is_animating(&self) -> bool {
         self.bar.is_animating()
-    }
-
-    /// Whether the pointer is on some Bar panel's own chrome.
-    ///
-    /// [`BarSurface::set_interactive`] gives a panel mouse events exactly while
-    /// the pointer is on the Bar's pill or sliver — the same test `AppKit`
-    /// applies before it hands the click to the Bar rather than to the window
-    /// underneath. The global event tap sees the click either way, so this is
-    /// how the focus path tells a Bar click from a desktop click.
-    pub fn pointer_is_on_chrome(&self) -> bool {
-        self.surface.pointer_is_on_chrome()
     }
 
     pub fn animate(&mut self) {

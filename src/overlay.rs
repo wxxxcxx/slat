@@ -3,33 +3,14 @@ use objc2::runtime::AnyObject;
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSBackingStoreType, NSBezierPath, NSColor, NSFloatingWindowLevel, NSFont, NSParagraphStyle,
-    NSScreen, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSView, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_core_foundation::CGFloat;
 use objc2_foundation::{
     NSAttributedString, NSDictionary, NSMutableCopying, NSPoint, NSRect, NSSize, NSString,
 };
 
-/// Height of the display at the global origin (the main display, whose Cocoa
-/// frame origin is `(0, 0)`). The CG↔Cocoa Y-flip is anchored to this display,
-/// so it must be *that* screen — `NSScreen::screens()[0]` is NOT reliably the
-/// main display.
-fn primary_screen_height(mtm: MainThreadMarker) -> f64 {
-    let screens = NSScreen::screens(mtm);
-    let mut fallback = 0.0;
-    let mut first = true;
-    for screen in &screens {
-        let frame = screen.frame();
-        if first {
-            fallback = frame.size.height;
-            first = false;
-        }
-        if frame.origin.x == 0.0 && frame.origin.y == 0.0 {
-            return frame.size.height;
-        }
-    }
-    fallback
-}
+use crate::util::{appkit_rect_y_from_cg, primary_screen_height};
 
 fn overlay_collection_behavior() -> NSWindowCollectionBehavior {
     NSWindowCollectionBehavior::IgnoresCycle
@@ -233,7 +214,8 @@ impl FlashMessageManager {
         let padding = 20.0;
 
         let cocoa_origin_x = top_right_abs_cg.x - size.width - padding;
-        let cocoa_origin_y = screen_h - (top_right_abs_cg.y + size.height + padding);
+        let cocoa_origin_y =
+            appkit_rect_y_from_cg(top_right_abs_cg.y + padding, size.height, screen_h);
 
         let frame = NSRect::new(NSPoint::new(cocoa_origin_x, cocoa_origin_y), size);
 

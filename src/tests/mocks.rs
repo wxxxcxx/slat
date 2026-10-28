@@ -138,6 +138,8 @@ struct MockStateInner {
     cursor_position: Origin,
     /// Point overrides that classify as Spool chrome instead of a tracked window.
     spool_chrome_hits: Vec<IRect>,
+    /// Regions where `AppKit` has no target, e.g. a click-through helper.
+    no_target_hits: Vec<IRect>,
     quit_requests: usize,
     event_queue: VecDeque<Event>,
     /// Windows that are gone but which the app's AX window list still reports,
@@ -276,6 +278,7 @@ impl MockState {
                 active_display_id: 0,
                 cursor_position: Origin::ZERO,
                 spool_chrome_hits: Vec::new(),
+                no_target_hits: Vec::new(),
                 quit_requests: 0,
                 event_queue: VecDeque::new(),
                 stale_window_ids: HashMap::new(),
@@ -1201,6 +1204,11 @@ impl MockState {
         self.inner.force_write().spool_chrome_hits.push(rect);
     }
 
+    /// Makes every point in `rect` have no `AppKit` target at the hit-test seam.
+    pub(crate) fn set_no_target_hit_region(&self, rect: IRect) {
+        self.inner.force_write().no_target_hits.push(rect);
+    }
+
     #[allow(unused)]
     pub fn simulate_window_click(&self, id: WinID) {
         let inner = self.inner.force_read();
@@ -2078,6 +2086,9 @@ impl MockState {
                 .any(|rect| rect.contains(point))
             {
                 return Ok(HitSurface::SpoolChrome(10_000));
+            }
+            if inner.no_target_hits.iter().any(|rect| rect.contains(point)) {
+                return Ok(HitSurface::NoTarget);
             }
             inner
                 .windows

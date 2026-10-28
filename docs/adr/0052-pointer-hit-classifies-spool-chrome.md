@@ -33,6 +33,7 @@ The window-manager hit-test seam returns a surface classification:
 enum HitSurface {
     SpoolChrome(WinID),
     ForeignWindow(WinID),
+    NoTarget,
 }
 ```
 
@@ -43,7 +44,9 @@ front-to-back window list and
 `windowNumberAtPoint:belowWindowWithWindowNumber:`. Agreement between SkyLight
 and AppKit, or an AppKit target that is also one of Spool's windows, is
 `SpoolChrome`. If SkyLight names a Spool surface but AppKit names a foreign
-window, the press belongs to that foreign window.
+window, the press belongs to that foreign window. If AppKit names no target at
+all, the result is `NoTarget`: an own-connection click-through ghost or tooltip
+does not become interactive chrome merely because SkyLight saw it.
 
 Every caller treats the classification explicitly:
 
@@ -51,7 +54,10 @@ Every caller treats the classification explicitly:
   scrolling only continue for `ForeignWindow`;
 - `SpoolChrome` stops before `FocusSignal`, scroll ownership, `EnsureVisible`,
   focus requests, or layout edits. The chrome's own AppKit control produces its
-  normal action afterward;
+  normal action afterward. A vertical wheel over chrome is consumed there and
+  cannot fall through into horizontal strip scrolling;
+- `NoTarget` stops input processing without consuming a wheel gesture or
+  inventing a window below it;
 - an ordinary `ForeignWindow` hit keeps the existing ADR 0034 click semantics:
   one focus request and one reveal.
 
@@ -66,7 +72,8 @@ evidence. ADR 0013 remains intact.
 - The top Bar and Column Tabs bar share one ownership rule. Callers no longer
   need a panel-specific geometry patch to protect the focus path.
 - Click-through helpers correctly fall through, while an interactive Spool panel
-  in front of them still owns its pixels.
+  in front of them still owns its pixels. A helper with no AppKit target is
+  classified separately and cannot consume an ordinary click.
 - The real WindowManager call now performs an AppKit hit query in addition to
   the SkyLight query, on input paths that were already platform reads. The
   classification helper is pure and tested independently.

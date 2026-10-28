@@ -22,7 +22,6 @@ use objc2_core_graphics::{
     CGWarpMouseCursorPosition, CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID,
     kCGWindowAlpha, kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerPID,
 };
-use objc2_foundation::NSPoint;
 use std::collections::{HashMap, HashSet};
 #[cfg(feature = "lua")]
 use std::path::Path;
@@ -38,7 +37,9 @@ use crate::events::{Event, EventSender};
 use crate::platform::{ConnID, Pid, ProcessSerialNumber, WinID, WorkspaceId};
 #[cfg(feature = "lua")]
 use crate::util::symlink_target;
-use crate::util::{AXUIWrapper, MacResult, create_array, round_px};
+use crate::util::{
+    AXUIWrapper, MacResult, appkit_point_from_cg, create_array, primary_screen_height, round_px,
+};
 use app::ApplicationOS;
 pub use app::{Application, ApplicationApi};
 pub use band::{BandObservation, menu_band_points};
@@ -288,9 +289,9 @@ pub fn origin_to(point: Origin) -> CGPoint {
 /// surfaces: `SkyLight` may name a click-through helper while `AppKit` walks past it
 /// to the window below. Asking `AppKit` for its own target keeps the classification
 /// aligned with where the event will actually go.
-fn appkit_pointer_target(point: &CGPoint, union_height: f64) -> Option<WinID> {
+fn appkit_pointer_target(point: &CGPoint) -> Option<WinID> {
     let mtm = MainThreadMarker::new()?;
-    let point = NSPoint::new(point.x, union_height - point.y);
+    let point = appkit_point_from_cg(*point, primary_screen_height(mtm));
     let window_number = NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(point, 0, mtm);
     i32::try_from(window_number).ok().filter(|id| *id > 0)
 }
@@ -318,8 +319,9 @@ fn appkit_spool_window_numbers() -> Option<Vec<WinID>> {
 /// `spool_windows` is `AppKit`'s front-to-back list of Spool's own visible
 /// windows. The `SkyLight` hit is only a candidate: a click-through helper may be
 /// the topmost native surface while `AppKit` delivers the event to an interactive
-/// panel above it or to the foreign window below. The first of those that would
-/// receive a mouse-down owns the press.
+/// panel above it or to the foreign window below. Only an `AppKit` target that
+/// agrees with the candidate or is itself one of Spool's windows is interactive
+/// chrome; no target is [`HitSurface::NoTarget`].
 ///
 /// This is a pure function over platform evidence so tests can cover the two
 /// ways the sources disagree without opening a window server. It never promotes
@@ -337,15 +339,13 @@ fn classify_pointer_target(
     // it) receives the press, this is interactive chrome. If AppKit names a
     // foreign window instead, the SkyLight surface ignored the mouse and the
     // press belongs below it.
-    if appkit_target.is_none_or(|target| target == skylight_id) {
+    if appkit_target == Some(skylight_id) {
         return HitSurface::SpoolChrome(skylight_id);
     }
     if let Some(target) = appkit_target.filter(|target| spool_windows.contains(target)) {
         return HitSurface::SpoolChrome(target);
     }
-    HitSurface::ForeignWindow(
-        appkit_target.expect("the branches above handled agreement and Spool ownership"),
-    )
+    appkit_target.map_or(HitSurface::NoTarget, HitSurface::ForeignWindow)
 }
 
 pub fn size_from(size: CGSize) -> Size {
@@ -583,13 +583,17 @@ pub enum HitSurface {
     SpoolChrome(WinID),
     /// A window owned by another process, eligible for the ordinary focus path.
     ForeignWindow(WinID),
+    /// `AppKit` named no window that would receive the press. This is distinct
+    /// from Spool chrome: an unowned or click-through surface must not become an
+    /// interactive target by assumption.
+    NoTarget,
 }
 
 impl HitSurface {
     /// The window id only when the hit belongs to another process.
     pub fn foreign_window(self) -> Option<WinID> {
         match self {
-            Self::SpoolChrome(_) => None,
+            Self::SpoolChrome(_) | Self::NoTarget => None,
             Self::ForeignWindow(window_id) => Some(window_id),
         }
     }
@@ -1018,18 +1022,15 @@ impl WindowManagerApi for WindowManagerOS {
         // tooltip, or an inactive panel) while AppKit would deliver the
         // mouse-down to another owner. The AppKit-owned window list tells us
         // whether any interactive Spool chrome sits at the hit; otherwise use
-        // AppKit's target, which may be the foreign window below.
-        let union_height =
-            objc2_app_kit::NSScreen::screens(MainThreadMarker::new().expect("main thread"))
-                .iter()
-                .map(|screen| screen.frame().origin.y + screen.frame().size.height)
-                .fold(0.0_f64, f64::max);
+        // AppKit's target, which may be the foreign window below. AppKit names
+        // no target for a click-through helper, and that must remain distinct
+        // from confirmed interactive chrome.
         let spool_windows = appkit_spool_window_numbers().unwrap_or_default();
         Ok(classify_pointer_target(
             window_id,
             true,
             &spool_windows,
-            appkit_pointer_target(point, union_height),
+            appkit_pointer_target(point),
         ))
     }
 
@@ -1902,10 +1903,14 @@ mod pointer_hit_tests {
             HitSurface::SpoolChrome(80),
             "a click-through helper below the interactive panel cannot hide it"
         );
+    }
+
+    #[test]
+    fn appkit_none_is_not_promoted_to_spool_chrome() {
         assert_eq!(
             classify_pointer_target(81, true, &[81], None),
-            HitSurface::SpoolChrome(81),
-            "AppKit may decline to name a non-activating panel, but ownership still stops the tap"
+            HitSurface::NoTarget,
+            "a click-through ghost or tooltip must not consume the click"
         );
     }
 
@@ -1923,11 +1928,20 @@ mod pointer_hit_tests {
     }
 
     #[test]
-    fn an_unlisted_spool_surface_still_never_becomes_a_foreign_window() {
+    fn an_appkit_confirmed_unlisted_spool_surface_is_chrome() {
         assert_eq!(
             classify_pointer_target(90, true, &[], Some(90)),
             HitSurface::SpoolChrome(90),
             "AppKit confirmed this is our interactive surface"
+        );
+    }
+
+    #[test]
+    fn a_spool_surface_without_an_appkit_target_is_not_interactive_chrome() {
+        assert_eq!(
+            classify_pointer_target(90, true, &[], None),
+            HitSurface::NoTarget,
+            "click-through ghosts and tooltips do not own the press below them"
         );
     }
 }

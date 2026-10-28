@@ -99,6 +99,51 @@ fn a_spool_chrome_press_does_not_focus_or_reveal_the_window_below() {
     assert_eq!(offset(&mut harness), offset_before);
 }
 
+/// A top Bar is classified by the same hit seam as a Column Tabs bar, so its
+/// press cannot fall through to the window behind it.
+#[test]
+fn a_top_bar_press_is_owned_by_spool_chrome() {
+    let mut harness = settled();
+    let point = harness.mock_state.actual_window_frame(1).unwrap().center();
+    harness
+        .mock_state
+        .set_spool_chrome_hit_region(IRect::from_center_size(point, IVec2::splat(16)));
+    let focus_before = harness.mock_state.focus_write_attempts();
+
+    harness
+        .world()
+        .write_message(crate::events::InputEvent(Event::MouseDown {
+            point: crate::manager::origin_to(point),
+            modifiers: Modifiers::empty(),
+        }));
+    harness.pump_frames(3);
+
+    assert_eq!(harness.mock_state.focus_write_attempts(), focus_before);
+    assert!(harness.mock_state.take_focus_requests().is_empty());
+}
+
+/// A click-through helper has no `AppKit` target and therefore no Spool owner.
+/// Its click must not become a synthetic focus/reveal for whatever it overlays.
+#[test]
+fn a_click_through_none_target_does_not_focus_or_reveal() {
+    let mut harness = settled();
+    let point = harness.mock_state.actual_window_frame(1).unwrap().center();
+    harness
+        .mock_state
+        .set_no_target_hit_region(IRect::from_center_size(point, IVec2::splat(16)));
+    let focus_before = harness.mock_state.focus_write_attempts();
+
+    harness
+        .world()
+        .write_message(crate::events::InputEvent(Event::MouseDown {
+            point: crate::manager::origin_to(point),
+            modifiers: Modifiers::empty(),
+        }));
+    harness.pump_frames(3);
+
+    assert_eq!(harness.mock_state.focus_write_attempts(), focus_before);
+}
+
 /// The same point with a foreign-window classification keeps the one-request,
 /// one-reveal click contract from ADR 0034. A tall stack item needs a vertical
 /// reveal, which proves the ordinary pointer-click path reached the normal
@@ -177,6 +222,17 @@ fn spool_chrome_and_foreign_window_are_distinct_at_the_hit_seam() {
         .expect("the hit is classified");
     assert_eq!(hit, HitSurface::ForeignWindow(42));
     assert_eq!(hit.foreign_window(), Some(42));
+
+    let mut manager = crate::manager::MockWindowManagerApi::new();
+    manager
+        .expect_find_window_at_point()
+        .returning(|_| Ok(HitSurface::NoTarget));
+    let manager = WindowManager(Box::new(manager));
+    let hit = manager
+        .find_window_at_point(&crate::manager::origin_to(Origin::new(10, 10)))
+        .expect("the hit is classified");
+    assert_eq!(hit, HitSurface::NoTarget);
+    assert_eq!(hit.foreign_window(), None);
 }
 
 /// The validated action produced by the bar's `mouseUp` becomes the only focus
