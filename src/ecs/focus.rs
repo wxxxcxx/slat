@@ -1141,7 +1141,7 @@ fn autocenter_window_on_focus(
 /// chose neither that window nor the move. A request that is still awaited and
 /// names another window is an intent the platform has not reached yet: the window
 /// it lights on the way there is the switch settling, not a new choice.
-fn settles_instead_of_intent(snapshot: &FocusSnapshot, entity: Entity) -> bool {
+pub(super) fn settles_instead_of_intent(snapshot: &FocusSnapshot, entity: Entity) -> bool {
     match snapshot.request() {
         Some(request) if request.source.request_kind() == FocusRequestKind::Automatic => true,
         Some(request) => request.pending() && request.entity != entity,
