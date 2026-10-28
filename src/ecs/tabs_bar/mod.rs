@@ -2,14 +2,14 @@
 //!
 //! A Column Tabs column shows one stack item filling the column's window
 //! viewport at a time. The bar is Spool's own chrome, drawn in its own
-//! non-activating panel beside that content, and it is the only clickable
+//! non-activating panel inside that content, and it is the only clickable
 //! surface Spool owns inside a display's usable area. The bar **floats**: it is
 //! derived from the column's content rectangle and contributes nothing back to
 //! it, so a bar never narrows, shortens, moves or rescales a window, never widens
-//! the strip's scroll range, and is never part of a focus reveal. It may overlap
-//! another window, a padding band, a gap, or a screen edge; nothing is moved out
-//! of its way ([ADR
-//! 0049](../../../docs/adr/0049-column-tabs-bar-floats-outside-column-layout.md)).
+//! the strip's scroll range, and is never part of a focus reveal. It may cover
+//! the selected column's own window content; nothing is moved out of its way
+//! ([ADR
+//! 0053](../../../docs/adr/0053-column-tabs-bar-is-content-sized-inside-column.md)).
 //!
 //! The split follows the Bar's: this module owns the decisions — which columns
 //! get a bar, which icons it shows, which item is active, and what a click means
@@ -82,8 +82,9 @@ pub(crate) struct TabsBarPlan {
     /// carries an older revision is refused, because the column it names may
     /// hold different items now.
     pub generation: u64,
-    /// The bar's rectangle in global slot points. It is outside the column's
-    /// layout, so it is not part of any frame, extent, scroll range or reveal.
+    /// The bar's rectangle in global slot points. It is inside the column's
+    /// content but outside its layout, so it is not part of any frame, extent,
+    /// scroll range or reveal.
     pub rect: BarRect,
     /// Which side of the column the bar floats on. It also decides whether the
     /// icons flow down the y axis (`left`/`right`) or across x (`top`/`bottom`).
@@ -94,6 +95,8 @@ pub(crate) struct TabsBarPlan {
     pub icon_padding: f64,
     /// Gap between two adjacent icon cells, along the bar's flow axis.
     pub spacing: f64,
+    /// Room between the icon band and the bar plate.
+    pub bar_padding: f64,
     /// Visual corner radius in points.
     pub corner_radius: f64,
     /// The plate's fill, parsed once when the plan is built.
@@ -128,8 +131,15 @@ impl TabsBarPlan {
     /// three share one orientation, one cell size, one spacing and one scroll
     /// offset.
     pub(crate) fn stack(&self) -> layout::BarStack {
+        let padding = self.bar_padding.max(0.0);
+        let inner = BarRect::new(
+            padding,
+            padding,
+            (self.rect.width - 2.0 * padding).max(0.0),
+            (self.rect.height - 2.0 * padding).max(0.0),
+        );
         layout::BarStack::new(
-            self.rect.local(),
+            inner,
             self.orientation(),
             self.icons.len(),
             self.spacing,
@@ -420,6 +430,7 @@ pub(crate) fn update_tabs_bars(
     let icon_size = f64::from(preferences.icon_size_points());
     let icon_padding = f64::from(preferences.icon_padding_points());
     let spacing = f64::from(preferences.icon_spacing_points());
+    let bar_padding = f64::from(preferences.bar_padding_points());
     let corner_radius = preferences.corner_radius;
     // Parsed once for every plan this frame, not once per icon drawn: the colors
     // are part of the plan, so a reload repaints and never re-parses a fill.
@@ -504,16 +515,9 @@ pub(crate) fn update_tabs_bars(
             else {
                 continue;
             };
-            // The bar floats: its rectangle is derived from the column's own
-            // content placement plus the strip's position, and from nothing the
-            // column reserved for it. No column width, frame, scroll range or
-            // reveal depends on the answer.
-            let content_slot = bar_content_slot(strip_position.0, placement, viewport);
-            let TabsBarPlacement::Placed(slot) = place_tabs_bar(content_slot, preferences) else {
-                // The bar cannot be drawn at all for this column; the content
-                // stays exactly as the layout placed it.
-                continue;
-            };
+            // Resolve the final icon band before measuring the plate: entries
+            // whose representative/app cannot be resolved contribute neither a
+            // cell nor a gap to the content-sized bar.
             let icons = sources
                 .into_iter()
                 .filter_map(|source| {
@@ -532,6 +536,16 @@ pub(crate) fn update_tabs_bars(
             if icons.is_empty() {
                 continue;
             }
+            // The bar floats inside the column's content but remains absent from
+            // column layout: the same column placement that windows and reveal
+            // read is passed through unchanged while the plate is sized from the
+            // final icon band.
+            let content_slot = bar_content_slot(strip_position.0, placement, viewport);
+            let TabsBarPlacement::Placed(slot) =
+                place_tabs_bar(content_slot, preferences, icons.len())
+            else {
+                continue;
+            };
             let Some(rect) = bar_rect(slot.bar) else {
                 continue;
             };
@@ -545,7 +559,7 @@ pub(crate) fn update_tabs_bars(
             let scroll = bars.scroll_offset(
                 strip.id(),
                 column,
-                stack_scroll_limit(rect, orientation, spacing, icons.len()),
+                stack_scroll_limit(rect, orientation, spacing, icons.len(), bar_padding),
             );
             tracing::trace!(
                 display_id,
@@ -570,6 +584,7 @@ pub(crate) fn update_tabs_bars(
                 icon_size,
                 icon_padding,
                 spacing,
+                bar_padding,
                 corner_radius,
                 background_color,
                 active_color,

@@ -3,9 +3,8 @@
 //! One borderless, non-activating `NSPanel` per (display, column). A panel covers
 //! exactly the bar rectangle and nothing else, so:
 //!
-//! * a click on the bar lands on Spool's own view and never reaches whatever the
-//!   bar covers — the bar floats outside the column's layout, so it may cover
-//!   another window, a padding band, a gap, or a screen edge;
+//! * a click on the bar lands on Spool's own view and never reaches whatever it
+//!   covers; the bar is inside the column content but takes no layout space;
 //! * a click anywhere else in the display is delivered to whatever is underneath,
 //!   because no panel exists there;
 //! * `NonactivatingPanel` plus `setBecomesKeyOnlyIfNeeded` keeps clicking Spool's
@@ -754,6 +753,7 @@ mod tests {
             icon_size: 16.0,
             icon_padding: 2.0,
             spacing: 0.0,
+            bar_padding: 0.0,
             corner_radius: 6.0,
             background_color: Color::from_u8(0x0F, 0x0F, 0x0F, 0x8C),
             active_color: Color::from_u8(0xFF, 0xFF, 0xFF, 0x38),

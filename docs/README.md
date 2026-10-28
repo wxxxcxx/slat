@@ -11,6 +11,7 @@ historical evidence or design context.
 | Goal | Document |
 | --- | --- |
 | Build, test, and iterate | [Development loop](DEVELOPMENT.md) |
+| Plan and validate changes | [Engineering workflow](ENGINEERING_WORKFLOW.md) |
 | Configure Spool | [Configuration](CONFIGURATION.md) |
 | Write Lua bindings and handlers | [Lua scripting](SCRIPTING.md) |
 | Understand window admission and layout rules | [Window policy](WINDOW_POLICY.md) |

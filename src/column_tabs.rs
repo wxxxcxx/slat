@@ -148,13 +148,11 @@ pub fn resolve_column_mode(
 
 /// One Column Tabs bar's rectangle and the column content it belongs to.
 ///
-/// The bar is a **floating** component outside the column
-/// ([ADR 0049](../../docs/adr/0049-column-tabs-bar-floats-outside-column-layout.md)):
+/// The bar is a **floating** component inside the column
+/// ([ADR 0053](../../docs/adr/0053-column-tabs-bar-is-content-sized-inside-column.md)):
 /// the column's content rectangle is the whole column, so the bar takes no width
 /// and no height from it and contributes nothing to the column's extent, to the
-/// strip's horizontal scroll range, or to a focus reveal. A floating bar may
-/// therefore cover another window, a padding band, a gap, or extend past a screen
-/// edge; Spool deliberately moves nothing out of its way.
+/// strip's horizontal scroll range, or to a focus reveal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TabsBarSlot {
     /// The bar's own rectangle, in the same slot space as the column.
@@ -166,18 +164,14 @@ pub struct TabsBarSlot {
 /// Why a Column Tabs column shows no bar. Reported as a diagnostic; it never
 /// changes authored layout intent, never demotes an item to floating, and never
 /// resizes a window.
-///
-/// Only genuinely undrawable states are here: a floating bar takes nothing from
-/// the column, so no window constraint and no column width can suppress it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabsBarSuppressed {
-    /// The configured bar thickness is not positive, so there is nothing to draw.
+    /// The derived bar thickness is not positive, so there is nothing to draw.
     NoBarThickness {
-        /// Configured thickness in slot points.
+        /// Derived thickness in slot points.
         bar_thickness: i64,
     },
-    /// The bar's length along the column edge rounds to zero, so there is nothing
-    /// to draw.
+    /// The bar's content-sized length has no room on the selected edge.
     NoBarLength {
         /// The column edge's length in slot points.
         content_length: i64,
@@ -195,41 +189,46 @@ pub enum TabsBarSuppressed {
     Unrepresentable {
         /// The content's origin in slot points.
         content_origin: SlotPoint,
-        /// The configured bar thickness in slot points.
+        /// The derived bar thickness in slot points.
         bar_thickness: i64,
-        /// The configured outward bar offset in slot points.
-        bar_offset: i64,
+        /// The configured inward inset in slot points.
+        bar_inset: i64,
     },
 }
 
 /// The result of placing one Column Tabs bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabsBarPlacement {
-    /// The bar has a rectangle of its own, outside the column's layout.
+    /// The bar has a rectangle of its own, inside the column's content.
     Placed(TabsBarSlot),
     /// The bar is not shown; the content keeps the whole column.
     Suppressed(TabsBarSuppressed),
 }
 
-/// Places one Column Tabs bar beside its column's window content.
+/// Places one content-sized Column Tabs bar inside its column's window content.
 ///
 /// `content` is the column's own content rectangle, in the same slot space the
-/// window frames use. The bar is derived from that rectangle and the
-/// preferences, and from nothing else:
+/// window frames use. The bar is derived from that rectangle, the preferences,
+/// and the final icon count:
 ///
-/// * `bar_position` picks the side: `left`/`right` place a vertical bar
-///   `bar_thickness` wide, `top`/`bottom` a horizontal bar `bar_thickness` tall;
-/// * `bar_length_ratio` scales the bar along that edge (a left bar follows the
-///   column's height, a top bar its width);
-/// * `bar_alignment` places the shortened bar along the edge;
-/// * `bar_offset` moves it outward by that many points, and a negative offset
-///   deliberately overlaps the content.
+/// * `bar_position` picks the inside edge: `left`/`right` place a vertical bar,
+///   `top`/`bottom` a horizontal one;
+/// * the bar plate's thickness is `icon_size + 2 * icon_padding +
+///   2 * bar_padding`;
+/// * its natural length is the icon band plus the same plate padding at both
+///   ends, capped by the available column edge;
+/// * `bar_alignment` places a capped bar along the edge;
+/// * `bar_inset` moves it inward from the selected content edge.
 ///
 /// The returned [`TabsBarSlot::content`] is always the argument unchanged: this
 /// function is the whole proof that a bar cannot resize, move, or rescale a
 /// column.
 #[must_use]
-pub fn place_tabs_bar(content: SlotRect, preferences: ColumnTabsPreferences) -> TabsBarPlacement {
+pub fn place_tabs_bar(
+    content: SlotRect,
+    preferences: ColumnTabsPreferences,
+    icon_count: usize,
+) -> TabsBarPlacement {
     let position = preferences.bar_position;
     let thickness = i64::from(preferences.bar_thickness_points());
     if thickness <= 0 {
@@ -244,23 +243,45 @@ pub fn place_tabs_bar(content: SlotRect, preferences: ColumnTabsPreferences) -> 
             height: content.height,
         });
     }
+    if thickness
+        > if position.is_vertical() {
+            content.width
+        } else {
+            content.height
+        }
+    {
+        return TabsBarPlacement::Suppressed(TabsBarSuppressed::Unrepresentable {
+            content_origin: content.origin,
+            bar_thickness: thickness,
+            bar_inset: i64::from(preferences.bar_inset_points()),
+        });
+    }
     let vertical = position.is_vertical();
     let edge_length = if vertical {
         content.height
     } else {
         content.width
     };
-    let Some(bar_length) = scaled_bar_length(edge_length, preferences.bar_length_ratio) else {
+    let cell = i64::from(preferences.cell_size_points());
+    let spacing = i64::from(preferences.icon_spacing_points());
+    let padding = i64::from(preferences.bar_padding_points());
+    let Some(natural_length) = natural_bar_length(icon_count, cell, spacing, padding) else {
         return TabsBarPlacement::Suppressed(TabsBarSuppressed::NoBarLength {
             content_length: edge_length,
         });
     };
-    let offset = i64::from(preferences.bar_offset_points());
+    let bar_length = natural_length.min(edge_length);
+    if bar_length <= 0 {
+        return TabsBarPlacement::Suppressed(TabsBarSuppressed::NoBarLength {
+            content_length: edge_length,
+        });
+    }
+    let inset = i64::from(preferences.bar_inset_points());
     let suppressed = || {
         TabsBarPlacement::Suppressed(TabsBarSuppressed::Unrepresentable {
             content_origin: content.origin,
             bar_thickness: thickness,
-            bar_offset: offset,
+            bar_inset: inset,
         })
     };
     let Some(along_start) = alignment_offset(edge_length, bar_length, preferences.bar_alignment)
@@ -268,26 +289,20 @@ pub fn place_tabs_bar(content: SlotRect, preferences: ColumnTabsPreferences) -> 
         return suppressed();
     };
     let across = match position {
-        TabsBarPosition::Left => content
-            .origin
-            .x
-            .checked_sub(thickness)
-            .and_then(|x| x.checked_sub(offset)),
+        TabsBarPosition::Left => content.origin.x.checked_add(inset),
         TabsBarPosition::Right => content
             .origin
             .x
             .checked_add(content.width)
-            .and_then(|x| x.checked_add(offset)),
-        TabsBarPosition::Top => content
-            .origin
-            .y
-            .checked_sub(thickness)
-            .and_then(|y| y.checked_sub(offset)),
+            .and_then(|x| x.checked_sub(thickness))
+            .and_then(|x| x.checked_sub(inset)),
+        TabsBarPosition::Top => content.origin.y.checked_add(inset),
         TabsBarPosition::Bottom => content
             .origin
             .y
             .checked_add(content.height)
-            .and_then(|y| y.checked_add(offset)),
+            .and_then(|y| y.checked_sub(thickness))
+            .and_then(|y| y.checked_sub(inset)),
     };
     let Some(across) = across else {
         return suppressed();
@@ -313,34 +328,17 @@ pub fn place_tabs_bar(content: SlotRect, preferences: ColumnTabsPreferences) -> 
     })
 }
 
-/// The bar's length along its column edge: `ratio` of `edge_length`, rounded, and
-/// never longer than the edge it follows. `None` when nothing visible is left.
-fn scaled_bar_length(edge_length: i64, ratio: f64) -> Option<i64> {
-    if edge_length <= 0 || !ratio.is_finite() || ratio <= 0.0 {
+/// The plate's content-sized length before capping it to the column edge.
+fn natural_bar_length(icon_count: usize, cell: i64, spacing: i64, padding: i64) -> Option<i64> {
+    if icon_count == 0 || cell <= 0 || spacing < 0 || padding < 0 {
         return None;
     }
-    #[allow(
-        clippy::cast_precision_loss,
-        reason = "the length is rounded in points and clamped against the edge first"
-    )]
-    let rounded = (edge_length as f64 * ratio).round();
-    #[allow(
-        clippy::cast_precision_loss,
-        reason = "the edge length is compared as f64 only to bound the rounding result"
-    )]
-    let edge = edge_length as f64;
-    if rounded < 1.0 {
-        return None;
-    }
-    if rounded >= edge {
-        return Some(edge_length);
-    }
-    #[allow(
-        clippy::cast_possible_truncation,
-        reason = "the value is finite, at least 1.0, and strictly below the edge length"
-    )]
-    let length = rounded as i64;
-    Some(length)
+    let count = i64::try_from(icon_count).ok()?;
+    let icons = count.checked_mul(cell)?;
+    let gaps = count.checked_sub(1)?.checked_mul(spacing)?;
+    icons
+        .checked_add(gaps)?
+        .checked_add(padding.checked_mul(2)?)
 }
 
 /// How far the bar starts from the column edge's own start, on the flow axis.
@@ -349,270 +347,6 @@ fn alignment_offset(edge_length: i64, bar_length: i64, alignment: TabsBarAlignme
         TabsBarAlignment::Start => Some(0),
         TabsBarAlignment::Center => edge_length.checked_sub(bar_length).map(|rest| rest / 2),
         TabsBarAlignment::End => edge_length.checked_sub(bar_length),
-    }
-}
-
-#[cfg(test)]
-mod floating_bar_tests {
-    use super::*;
-
-    const CONTENT: SlotRect = SlotRect {
-        origin: SlotPoint { x: 400, y: 100 },
-        width: 300,
-        height: 800,
-    };
-
-    fn preferences() -> ColumnTabsPreferences {
-        ColumnTabsPreferences::default()
-    }
-
-    fn placed(content: SlotRect, preferences: ColumnTabsPreferences) -> TabsBarSlot {
-        match place_tabs_bar(content, preferences) {
-            TabsBarPlacement::Placed(slot) => slot,
-            other @ TabsBarPlacement::Suppressed(_) => {
-                panic!("expected a placed bar, got {other:?}")
-            }
-        }
-    }
-
-    fn bar(preferences: ColumnTabsPreferences) -> SlotRect {
-        placed(CONTENT, preferences).bar
-    }
-
-    fn rect(x: i64, y: i64, width: i64, height: i64) -> SlotRect {
-        SlotRect {
-            origin: SlotPoint { x, y },
-            width,
-            height,
-        }
-    }
-
-    #[test]
-    fn the_default_bar_sits_outside_each_of_the_four_edges() {
-        for (position, expected) in [
-            (TabsBarPosition::Left, rect(372, 100, 28, 800)),
-            (TabsBarPosition::Right, rect(700, 100, 28, 800)),
-            (TabsBarPosition::Top, rect(400, 72, 300, 28)),
-            (TabsBarPosition::Bottom, rect(400, 900, 300, 28)),
-        ] {
-            let preferences = ColumnTabsPreferences {
-                bar_position: position,
-                ..preferences()
-            };
-            let slot = placed(CONTENT, preferences);
-            assert_eq!(slot.bar, expected, "{position:?} bar rectangle");
-            assert_eq!(
-                slot.content, CONTENT,
-                "{position:?} bar never changes the content rectangle"
-            );
-        }
-    }
-
-    #[test]
-    fn a_left_and_right_bar_follow_the_column_height_and_a_top_and_bottom_bar_its_width() {
-        for position in [TabsBarPosition::Left, TabsBarPosition::Right] {
-            let slot = bar(ColumnTabsPreferences {
-                bar_position: position,
-                ..preferences()
-            });
-            assert_eq!((slot.width, slot.height), (28, CONTENT.height));
-        }
-        for position in [TabsBarPosition::Top, TabsBarPosition::Bottom] {
-            let slot = bar(ColumnTabsPreferences {
-                bar_position: position,
-                ..preferences()
-            });
-            assert_eq!((slot.width, slot.height), (CONTENT.width, 28));
-        }
-    }
-
-    #[test]
-    fn thickness_moves_only_the_bar_and_never_the_content() {
-        let mut rects = Vec::new();
-        for thickness in [16.0, 28.0, 72.0] {
-            let slot = placed(
-                CONTENT,
-                ColumnTabsPreferences {
-                    bar_thickness: thickness,
-                    bar_position: TabsBarPosition::Left,
-                    ..preferences()
-                },
-            );
-            assert_eq!(slot.content, CONTENT);
-            rects.push((slot.bar.origin.x, slot.bar.width));
-        }
-        assert_eq!(rects, vec![(384, 16), (372, 28), (328, 72)]);
-    }
-
-    #[test]
-    fn the_length_ratio_shortens_the_bar_along_the_column_edge() {
-        let left = bar(ColumnTabsPreferences {
-            bar_length_ratio: 0.5,
-            ..preferences()
-        });
-        assert_eq!(
-            left,
-            rect(372, 300, 28, 400),
-            "half of 800pt, centered: 200pt of blank edge above and below"
-        );
-        let top = bar(ColumnTabsPreferences {
-            bar_position: TabsBarPosition::Top,
-            bar_length_ratio: 0.5,
-            ..preferences()
-        });
-        assert_eq!(top, rect(475, 72, 150, 28), "half of 300pt, centered");
-        let whole = bar(ColumnTabsPreferences {
-            bar_length_ratio: 1.0,
-            ..preferences()
-        });
-        assert_eq!(whole.height, CONTENT.height);
-    }
-
-    #[test]
-    fn alignment_places_the_shortened_bar_along_the_edge() {
-        for (alignment, left_y, top_x) in [
-            (TabsBarAlignment::Start, 100, 400),
-            (TabsBarAlignment::Center, 300, 475),
-            (TabsBarAlignment::End, 500, 550),
-        ] {
-            let vertical = bar(ColumnTabsPreferences {
-                bar_length_ratio: 0.5,
-                bar_alignment: alignment,
-                ..preferences()
-            });
-            assert_eq!(vertical.origin.y, left_y, "{alignment:?} left bar y");
-            let horizontal = bar(ColumnTabsPreferences {
-                bar_position: TabsBarPosition::Top,
-                bar_length_ratio: 0.5,
-                bar_alignment: alignment,
-                ..preferences()
-            });
-            assert_eq!(horizontal.origin.x, top_x, "{alignment:?} top bar x");
-        }
-    }
-
-    #[test]
-    fn the_offset_moves_the_bar_outward_and_a_negative_offset_overlaps_the_content() {
-        for (offset, left_x, right_x, top_y, bottom_y) in [
-            (0.0, 372, 700, 72, 900),
-            (10.0, 362, 710, 62, 910),
-            (-6.0, 378, 694, 78, 894),
-        ] {
-            let slot = |position| {
-                bar(ColumnTabsPreferences {
-                    bar_position: position,
-                    bar_offset: offset,
-                    ..preferences()
-                })
-            };
-            assert_eq!(
-                slot(TabsBarPosition::Left).origin.x,
-                left_x,
-                "left {offset}"
-            );
-            assert_eq!(
-                slot(TabsBarPosition::Right).origin.x,
-                right_x,
-                "right {offset}"
-            );
-            assert_eq!(slot(TabsBarPosition::Top).origin.y, top_y, "top {offset}");
-            assert_eq!(
-                slot(TabsBarPosition::Bottom).origin.y,
-                bottom_y,
-                "bottom {offset}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_bar_may_be_wider_than_the_content_and_never_counter_scales_it() {
-        // 28pt of content with the maximum thickness and a negative offset: the
-        // bar covers the content completely and that is a legal, drawable bar.
-        let sliver = rect(0, 0, 28, 40);
-        let slot = placed(
-            sliver,
-            ColumnTabsPreferences {
-                bar_thickness: 72.0,
-                bar_offset: -72.0,
-                ..preferences()
-            },
-        );
-        assert_eq!(slot.content, sliver);
-        assert_eq!(slot.bar, rect(0, 0, 72, 40));
-    }
-
-    #[test]
-    fn an_undrawable_bar_is_suppressed_and_the_content_is_unchanged() {
-        assert_eq!(
-            place_tabs_bar(
-                CONTENT,
-                ColumnTabsPreferences {
-                    bar_thickness: 0.0,
-                    ..preferences()
-                }
-            ),
-            TabsBarPlacement::Suppressed(TabsBarSuppressed::NoBarThickness { bar_thickness: 0 })
-        );
-        assert_eq!(
-            place_tabs_bar(
-                CONTENT,
-                ColumnTabsPreferences {
-                    bar_length_ratio: 0.000_1,
-                    ..preferences()
-                }
-            ),
-            TabsBarPlacement::Suppressed(TabsBarSuppressed::NoBarLength {
-                content_length: 800
-            })
-        );
-        assert_eq!(
-            place_tabs_bar(
-                rect(0, 0, 300, 0),
-                ColumnTabsPreferences {
-                    bar_position: TabsBarPosition::Top,
-                    ..preferences()
-                }
-            ),
-            TabsBarPlacement::Suppressed(TabsBarSuppressed::NoContentExtent {
-                position: TabsBarPosition::Top,
-                width: 300,
-                height: 0,
-            })
-        );
-    }
-
-    #[test]
-    fn an_unrepresentable_bar_is_suppressed_instead_of_wrapping() {
-        let right_edge = rect(i64::MAX - 10, 0, 300, 800);
-        assert!(matches!(
-            place_tabs_bar(
-                right_edge,
-                ColumnTabsPreferences {
-                    bar_position: TabsBarPosition::Right,
-                    ..preferences()
-                }
-            ),
-            TabsBarPlacement::Suppressed(TabsBarSuppressed::Unrepresentable { .. })
-        ));
-        let left_edge = rect(i64::MIN + 10, 0, 300, 800);
-        assert!(matches!(
-            place_tabs_bar(left_edge, preferences()),
-            TabsBarPlacement::Suppressed(TabsBarSuppressed::Unrepresentable { .. })
-        ));
-    }
-
-    #[test]
-    fn the_scaled_length_never_exceeds_the_edge_it_follows() {
-        assert_eq!(scaled_bar_length(800, 1.0), Some(800));
-        assert_eq!(scaled_bar_length(800, 0.1), Some(80));
-        assert_eq!(scaled_bar_length(800, 0.000_1), None);
-        assert_eq!(
-            scaled_bar_length(800, 4.0),
-            Some(800),
-            "an unvalidated ratio cannot make the bar overhang its edge"
-        );
-        assert_eq!(scaled_bar_length(0, 1.0), None);
-        assert_eq!(scaled_bar_length(800, f64::NAN), None);
     }
 }
 

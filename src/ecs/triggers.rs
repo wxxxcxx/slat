@@ -20,7 +20,7 @@ use super::{
     WindowVisibility,
 };
 use crate::config::Config;
-use crate::ecs::focus::{FocusCoordinator, FocusSignal};
+use crate::ecs::focus::{FocusCoordinator, FocusRequestKind, FocusSignal};
 use crate::ecs::layout::{EntryPlacement, LayoutStrip, WidthIntent, enter_layout};
 use crate::ecs::membership::{self, Departure};
 use crate::ecs::native_space::VisibleNativeSpaceMarker;
@@ -529,9 +529,12 @@ pub(super) fn window_focused_trigger(
         }
 
         // A duplicate confirmation is not a focus change: the marker already
-        // names this window and the reveal for it already ran. Re-deriving the
-        // strip here is what turned one Space arrival into several targets
+        // names this window, so re-deriving the strip here is what turned one
+        // Space arrival into several targets
         // ([ADR 0036](../../docs/adr/0036-active-visible-space-gates-reveal.md)).
+        // A first confirmation may have preceded layout membership and therefore
+        // had no column to reveal; the final landing compensates for that one
+        // gap when it enters the active strip.
         if already_focused {
             continue;
         }
@@ -2095,6 +2098,7 @@ pub(super) fn apply_window_positions(
         let stage = LandingStage::Positions {
             policy_owns_placement: sticky_policy,
         };
+        let mut entered_active_strip = false;
 
         // Where the window enters is this caller's structural edit (ADR 0033),
         // so it happens before the landing states the member placement. A
@@ -2114,10 +2118,9 @@ pub(super) fn apply_window_positions(
             else {
                 continue;
             };
-            let Some(mut strip) = workspaces
-                .iter_mut()
-                .find_map(|(strip, _)| (strip.id() == workspace_id).then_some(strip))
-            else {
+            let Some((mut strip, active)) = workspaces.iter_mut().find_map(|(strip, active)| {
+                (strip.id() == workspace_id).then_some((strip, active))
+            }) else {
                 continue;
             };
             let placement = entry_placement(
@@ -2131,6 +2134,7 @@ pub(super) fn apply_window_positions(
             );
             debug!("New window {entity} adding at {}", *strip);
             let placed = enter_layout(&mut strip, entity, placement);
+            entered_active_strip = placed.is_some() && active;
             // A fresh column starts at the default width; a window coming back
             // from fullscreen instead gets the width of the frame macOS
             // restored, as an absolute value. Only this path reads the frame.
@@ -2147,6 +2151,28 @@ pub(super) fn apply_window_positions(
             != LandingOutcome::Member
         {
             continue;
+        }
+
+        // A native confirmation can arrive before this window has a column, so
+        // the focus reveal ran while `contains(entity)` was still false. Once the
+        // final landing makes it a member of the visible strip, give that already
+        // confirmed focus the same one-shot reveal a later focus change would use.
+        // This adds an intent only: it never asks for focus or a raise, and it is
+        // confined to the structural entry above rather than repeated per frame.
+        if entered_active_strip && initializing.is_none() {
+            let snapshot = focus.snapshot();
+            let source = snapshot.confirmed_source();
+            let is_reveal_intent = snapshot.confirmed_entity() == Some(entity)
+                && source.allows_reveal()
+                && source.request_kind() == FocusRequestKind::Explicit
+                && !super::focus::settles_instead_of_intent(&snapshot, entity)
+                && ctx
+                    .windows
+                    .get_tracked(entity)
+                    .is_some_and(|(_, _, state)| state.is_tiled() && state.is_visible());
+            if is_reveal_intent {
+                ctx.commands.ensure_visible(entity);
+            }
         }
 
         // During init, skip per-window reshuffles. finish_setup does a single
@@ -2344,15 +2370,23 @@ where
 }
 
 #[cfg(test)]
-mod focus_query_logging_tests {
+mod tests {
     use std::fmt::Write as _;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     use accessibility_sys::{kAXErrorCannotComplete, kAXErrorNoValue};
+    use bevy::ecs::system::RunSystemOnce as _;
+    use bevy::prelude::World;
 
     use tracing_subscriber::prelude::*;
 
     use super::*;
+    use crate::ecs::{EnsureVisibleMarker, FocusedMarker, StripOffset};
+    use crate::tests::{
+        TEST_DISPLAY_WIDTH, TEST_PROCESS_ID, TEST_WINDOW_HEIGHT, TEST_WINDOW_WIDTH,
+        TEST_WORKSPACE_ID, TestHarness, find_window_entity,
+    };
     use crate::util::MacResult as _;
 
     #[test]
@@ -2398,6 +2432,262 @@ mod focus_query_logging_tests {
                 .unwrap()
                 .push(format!("{} {}", event.metadata().level(), fields.0));
         }
+    }
+
+    /// A native focus confirmation can precede the window's first layout
+    /// membership. The confirmation's own reveal then has no strip slot to
+    /// target, and the later duplicate focus observation is a no-op because the
+    /// marker is already present. The final landing must therefore supply that
+    /// reveal intent once, without asking the platform to focus or raise again.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the regression follows one ordered native-focus and layout-landing transaction"
+    )]
+    fn a_confirmed_focus_that_lands_after_its_window_reveals_once() {
+        const TARGET: WinID = 4;
+        const WIDTH: f64 = 500.0;
+
+        fn strip_for(harness: &mut TestHarness, space: WorkspaceId) -> Entity {
+            harness
+                .world()
+                .query::<(Entity, &LayoutStrip)>()
+                .iter(harness.world())
+                .find_map(|(entity, strip)| (strip.id() == space).then_some(entity))
+                .expect("the test Space has a strip")
+        }
+
+        fn pin_widths(world: &mut World, strip: Entity) {
+            let mut layout = world.get_mut::<LayoutStrip>(strip).expect("strip");
+            let ids = (0..layout.len())
+                .map(|index| layout.column_state(index).expect("column state").id)
+                .collect::<Vec<_>>();
+            let width = WidthIntent::Absolute(WIDTH);
+            for id in ids {
+                layout.set_width_intent(id, width).expect("width intent");
+            }
+            layout.set_width_context(Some(TEST_DISPLAY_WIDTH), width);
+        }
+
+        let mut harness = TestHarness::new().with_windows(3);
+        harness.pump_frames(30);
+        let strip = strip_for(&mut harness, TEST_WORKSPACE_ID);
+        pin_widths(harness.world(), strip);
+        // Make the startup third column the pre-arrival anchor, so the new
+        // column enters after it at x=1500 and is beyond the viewport edge.
+        harness.mock_state.focus_window(2);
+        harness.pump_frames(10);
+        harness.mock_state.take_focus_requests();
+        harness.mock_state.take_raise_requests();
+        let focus_writes = harness.mock_state.focus_write_attempts();
+
+        let window = harness.mock_state.spawn_window(
+            TEST_PROCESS_ID,
+            TEST_WORKSPACE_ID,
+            TARGET,
+            IRect::new(0, 0, TEST_WINDOW_WIDTH, TEST_WINDOW_HEIGHT),
+        );
+        harness
+            .mock_state
+            .update_window(TARGET, |window| window.is_full_screen = true);
+        harness
+            .world()
+            .trigger(SpawnWindowTrigger::new(vec![window]));
+        harness.pump_frames(2);
+        let target = find_window_entity(TARGET, harness.world());
+        assert!(
+            !harness
+                .world()
+                .get::<LayoutStrip>(strip)
+                .expect("strip")
+                .contains(target),
+            "precondition: the window has not entered the strip yet"
+        );
+
+        // The platform confirms focus while the window is still waiting for its
+        // fullscreen hold to clear. This observation has no Spool request behind
+        // it, so its source is Native. Projecting it leaves the marker present
+        // but cannot reveal a window with no published column.
+        harness.mock_state.focus_window(TARGET);
+        harness.pump_frames(5);
+        assert_eq!(
+            harness
+                .world()
+                .resource::<FocusCoordinator>()
+                .snapshot()
+                .confirmed_entity(),
+            Some(target),
+            "precondition: focus is confirmed before layout membership"
+        );
+        assert!(
+            harness.world().get::<FocusedMarker>(target).is_some(),
+            "precondition: the focus marker moved while the window had no column"
+        );
+        assert!(
+            !harness
+                .world()
+                .get::<LayoutStrip>(strip)
+                .expect("strip")
+                .contains(target),
+            "precondition: the focus confirmation still precedes layout membership"
+        );
+
+        let intents = Arc::new(AtomicUsize::new(0));
+        let observed = intents.clone();
+        harness
+            .app
+            .add_observer(move |_: On<Add, EnsureVisibleMarker>| {
+                observed.fetch_add(1, Ordering::Relaxed);
+            });
+
+        // The horizontal consumer only runs on a settled strip. Deliver the
+        // startup hold release through the event path so the active marker is
+        // no longer the newly-added one before the final placement.
+        harness
+            .world()
+            .run_system_once(crate::ecs::native_space::reconcile_native_spaces)
+            .expect("native Space projection runs");
+        harness.world().flush();
+
+        // Clear the startup hold and complete the real defaults and final
+        // landing. The landing is the first moment this active strip holds the
+        // already-confirmed window.
+        harness
+            .mock_state
+            .update_window(TARGET, |window| window.is_full_screen = false);
+        harness
+            .world()
+            .entity_mut(target)
+            .remove::<FullscreenDefaultsDeferred>();
+        // Let defaults settle first; on this pass the window is still outside
+        // every strip and therefore has nowhere for a reveal to aim.
+        harness
+            .world()
+            .run_system_once(apply_window_defaults)
+            .expect("defaults run");
+        harness.world().flush();
+        assert!(
+            !harness
+                .world()
+                .get::<LayoutStrip>(strip)
+                .expect("strip")
+                .contains(target),
+            "precondition: defaults leave the window outside the strip"
+        );
+        harness
+            .world()
+            .run_system_once(apply_window_positions)
+            .expect("positions run");
+        harness.world().flush();
+
+        {
+            let world = harness.world();
+            assert!(
+                world
+                    .get::<LayoutStrip>(strip)
+                    .expect("strip")
+                    .contains(target),
+                "the window entered its active strip"
+            );
+            assert!(
+                world.get::<EnsureVisibleMarker>(target).is_some(),
+                "the final landing supplies the missed reveal intent"
+            );
+        }
+        assert_eq!(
+            intents.load(Ordering::Relaxed),
+            1,
+            "the landing adds exactly one reveal intent"
+        );
+        assert_eq!(
+            harness.mock_state.focus_write_attempts(),
+            focus_writes,
+            "the compensating reveal may not write native focus"
+        );
+        assert!(
+            harness.mock_state.take_focus_requests().is_empty(),
+            "the compensating reveal may not request focus"
+        );
+        assert!(
+            harness.mock_state.take_raise_requests().is_empty(),
+            "the compensating reveal may not raise"
+        );
+
+        // Put the strip at its left rest. The window is the fourth column at
+        // 500 points wide, so its slot begins at x=1500, outside the viewport.
+        harness
+            .world()
+            .entity_mut(strip)
+            .insert((
+                StripOffset(Origin::new(0, 20)),
+                Position(Origin::new(0, 20)),
+            ))
+            .remove::<RepositionMarker>();
+        let before_reveal = Origin::new(0, 20);
+        let (arrival_index, arrival_width) = {
+            let world = harness.world();
+            let layout = world.get::<LayoutStrip>(strip).expect("strip");
+            let index = layout.index_of(target).expect("the arrival is a member");
+            let width = layout.column_state(index).expect("column state").width;
+            (index, width)
+        };
+        assert_eq!(
+            (arrival_index, arrival_width),
+            (3, WidthIntent::InheritConfig),
+            "fixture: the arriving fourth column inherits the configured width"
+        );
+
+        // Let the existing consumer run through the real frame schedule. It
+        // removes the landing's intent and derives the target from the now
+        // published column projection.
+        harness.pump_frames(20);
+        let world = harness.world();
+        assert!(
+            world.get::<EnsureVisibleMarker>(target).is_none(),
+            "the existing one-shot consumer owns the intent"
+        );
+        let revealed = world.get::<StripOffset>(strip).expect("strip offset").0;
+        assert_ne!(
+            revealed, before_reveal,
+            "the arrival's one-shot intent moved the strip into view"
+        );
+        let strip_position = world.get::<Position>(strip).expect("strip position").0;
+        let target_position = world
+            .get::<LayoutPosition>(target)
+            .expect("layout position")
+            .0;
+        let target_width = world.get::<Bounds>(target).expect("bounds").0.x;
+        let left = strip_position.x + target_position.x;
+        let right = left + target_width;
+        assert!(
+            left >= 0 && right <= TEST_DISPLAY_WIDTH,
+            "the confirmed arrival's column is fully revealed at {left}..{right}"
+        );
+
+        harness.pump_frames(20);
+        assert_eq!(
+            harness
+                .world()
+                .get::<StripOffset>(strip)
+                .expect("strip offset")
+                .0,
+            revealed,
+            "later pumps do not repeat the reveal"
+        );
+        assert_eq!(
+            intents.load(Ordering::Relaxed),
+            1,
+            "the reveal intent remains a one-shot landing fact"
+        );
+        assert_eq!(
+            harness.mock_state.focus_write_attempts(),
+            focus_writes,
+            "repeat pumps write no new focus"
+        );
+        assert!(
+            harness.mock_state.take_focus_requests().is_empty(),
+            "repeat pumps request no new focus"
+        );
     }
 
     /// A run of "can not get current focus" lines is only attributable if the

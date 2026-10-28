@@ -434,27 +434,27 @@ objects stay on their owning threads.
 | `src/overlay.rs` | Native AppKit surfaces for transient on-screen Flash messages. |
 | `src/bar/` | The native AppKit Bar: one content-sized pill per display floating over the menu bar, drawn on a menu-material blur backdrop. `runtime.rs` owns the pure Bar decisions (per-display interaction state and the update/animate/collapse coordination) behind the `BarSurface` port; `appkit.rs` is the production `AppKitSurface` adapter for panels, gestures and drawing; `layout.rs` owns the Space strip and its per-Space slots, and `placement.rs` the pill rect, the notch and the sliver's geometry. |
 | `src/bar/preferences.rs` | Bar preferences parsed from `spool.setup{ bar = … }`; the band's height is resolved from the display's authoritative menu-bar band, never from configuration. |
-| `src/column_tabs.rs` | Pure Column Tabs geometry: the mode boundary (`resolve_column_mode`, ADR 0044) and `place_tabs_bar(content, preferences)` — the one function that turns a column's content rectangle into a floating bar on any of four sides, returning the content unchanged (ADR 0049). |
+| `src/column_tabs.rs` | Pure Column Tabs geometry: the mode boundary (`resolve_column_mode`, ADR 0044) and `place_tabs_bar(content, preferences, icon_count)` — the one function that turns a column's content rectangle and final icon band into a content-sized floating bar inside any of four sides, returning the content unchanged (ADR 0053). |
 | `src/ecs/tabs_bar/` | The Column Tabs bar overlay. `mod.rs` owns the decisions (which columns get a bar, their icons and active item, the click identity, each bar's rectangle from the strip's own column placement plus the configured side, each bar's own icon scroll, and the appearance values a plan carries) behind the `TabsBarSurface` port; `layout.rs` owns the orientation-aware icon band (`BarStack`: one flow axis, centered fitting origin, cell size, spacing, clamped scroll, visible cells, flow-axis→index hit test, and the visible-cell check a pointer index is reconciled against); `interaction.rs` owns the pure hover/pressed state (`BarInteraction`: pressed > hovered > active precedence, press-then-release-on-the-same-cell click rule, reconcile against a new plan or scroll); `appkit.rs` is the non-activating `NSPanel` adapter that draws, tracks the pointer and hit-tests the plans it is given. |
 
 ### Column Tabs bar presentation
 
-A Column Tabs bar **floats** outside column layout ([ADR
-0049](adr/0049-column-tabs-bar-floats-outside-column-layout.md)). The strip stores
-only the default column mode (`ColumnModeConfig`); it stores no bar width and no bar
-side, and `LayoutStrip` has no `column_extent`: a column's extent is its content
-width. Column positions, the strip's total width, its horizontal scroll bounds and
-every focus reveal read that one rectangle. Window frames read the same rectangle,
-so a bar can neither narrow nor shorten a window, and a bar reload reprojects no
-column at all.
+A Column Tabs bar floats **inside** column content without taking layout space
+([ADR 0053](adr/0053-column-tabs-bar-is-content-sized-inside-column.md)). The
+strip stores only the default column mode (`ColumnModeConfig`); it stores no bar
+width and no bar side, and `LayoutStrip` has no `column_extent`: a column's extent
+is its content width. Column positions, the strip's total width, its horizontal
+scroll bounds and every focus reveal read that one rectangle. Window frames read
+the same rectangle, so a bar can neither narrow nor shorten a window, and a bar
+reload reprojects no column at all.
 
-`place_tabs_bar(content, preferences)` derives the bar from the column's content
-rectangle and the configuration only: `bar_position` picks the side (and therefore
-the icon flow axis), `bar_thickness` the thickness, `bar_length_ratio` and
-`bar_alignment` the span along that edge, and `bar_offset` the outward distance. The
-returned content rectangle is always the input, so the bar's rectangle can overlap
-another column's window, a padding band, a gap or the screen edge by design; nothing
-is moved out of its way.
+`place_tabs_bar(content, preferences, icon_count)` derives the bar from the
+column's content rectangle, the final icon count, and the configuration:
+`bar_position` picks the inside edge (and therefore the icon flow axis), each
+icon's clickable cell is `icon_size + 2 * icon_padding`, `bar_padding` surrounds
+the icon band, and `bar_alignment` plus `bar_inset` place the plate. Nothing is
+removed from column layout; the plate may cover the column's own content but
+cannot change its width, height, scroll range, or reveal target.
 
 The bar's rectangle is the column's, never a window's: it comes from the same
 column placement that positions the windows (content edge plus the whole viewport
@@ -463,16 +463,17 @@ bar into the middle of its column or shorten it. The frame Render published for 
 window in front is readiness evidence only — a column with no published content has
 no bar.
 
-`BarStack` is orientation-aware: a `left`/`right` bar stacks square cells down y and
-a `top`/`bottom` bar stacks them across x, one cell of `bar_thickness` per item with
-`icon_spacing` between them. Drawing, tooltip rectangles, the pointer hit test and
-the hover/pressed reconcile all read it, and the click path resolves the pointer's y
-for a vertical bar and its x for a horizontal one.
+`BarStack` is orientation-aware: a `left`/`right` bar stacks square clickable
+cells down y and a `top`/`bottom` bar stacks them across x, one
+`icon_size + 2 * icon_padding` cell per item with `icon_spacing` between them.
+Drawing, tooltip rectangles, the pointer hit test and the hover/pressed reconcile
+all read it, and the click path resolves the pointer's y for a vertical bar and
+its x for a horizontal one.
 
-Appearance is part of the plan, not of layout: the planner reads `icon_padding`,
-`corner_radius`, the four RGBA colours, and `tooltip` once per frame, so a reload
-that changes only a colour or padding repaints the bars without reprojecting a
-column. `BarInteraction` holds only the hovered and pressed item indexes; its cell
+Appearance is part of the plan, not of layout: the planner reads
+`icon_padding`, `bar_padding`, `corner_radius`, the four RGBA colours, and
+`tooltip` once per frame, so a reload that changes only a colour or padding
+repaints the bars without reprojecting a column. `BarInteraction` holds only the hovered and pressed item indexes; its cell
 fill follows `pressed > hovered > active`, and a click exists only when the release
 lands on the pressed cell. A plan replacement or a scroll checks both indexes
 against `BarStack`'s visible cells and drops any index whose cell is no longer

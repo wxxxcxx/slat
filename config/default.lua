@@ -24,19 +24,17 @@ spool.setup {
     -- window_resize_step = 0.10,
   },
   -- Column Tabs: a column whose content overflows shows one stack item at a
-  -- time, with a clickable floating bar of application icons. The bar takes no
-  -- width and no height from any column: it is drawn outside the column's
-  -- layout, so it can cover another window, a padding band, a gap, or a screen
-  -- edge. Reserve your own gap or padding if you want the bar to have room.
+  -- time, with a clickable floating bar of application icons. The bar is drawn
+  -- inside the column's content but takes no width or height from layout. Its
+  -- plate is sized from the final icon band.
   column_tabs = {
-    bar_position = "left", -- "left", "right", "top", or "bottom"
-    bar_thickness = 28, -- points; 16-72. The bar's thickness, not column width.
-    bar_length_ratio = 1.0, -- 0.1-1.0 of the column edge the bar follows.
+    bar_position = "right", -- "left", "right", "top", or "bottom", inside content
     bar_alignment = "center", -- "start", "center", or "end" along that edge.
-    bar_offset = 0, -- points outward; negative overlaps the content on purpose.
-    icon_size = 16, -- points; 6-48, and it must fit inside bar_thickness.
-    icon_padding = 2, -- points kept on each side of an icon; icon + 2*padding <= bar_thickness.
-    icon_spacing = 0, -- points between two icon cells.
+    bar_inset = 2, -- points inward from that content edge.
+    icon_size = 16, -- points; 6-48.
+    icon_padding = 4, -- clickable room on each side of the icon.
+    icon_spacing = 2, -- points between two icon cells.
+    bar_padding = 3, -- points between the icon band and the plate.
     corner_radius = 6, -- points.
     background_color = "#0F0F0F8C", -- plate fill; #RRGGBB or #RRGGBBAA.
     active_color = "#FFFFFF38", -- fill behind the active item's icon.

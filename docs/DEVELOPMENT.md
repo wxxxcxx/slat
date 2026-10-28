@@ -2,7 +2,9 @@
 
 How long the verification steps actually take in this repository, and how to run
 the smallest one that answers the question you have. The instructions in
-[AGENTS.md](../AGENTS.md) assume this document.
+[AGENTS.md](../AGENTS.md) assume this document. For risk classification, review
+depth, stopping conditions, and real-machine ownership, see the
+[engineering workflow](ENGINEERING_WORKFLOW.md).
 
 ## Measured costs
 

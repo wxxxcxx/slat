@@ -1,11 +1,13 @@
 # 0050. The Column Tabs bar has its own appearance and pointer interaction
 
-- Status: Accepted
+- Status: Accepted; geometry and plate sizing amended by [0053](0053-column-tabs-bar-is-content-sized-inside-column.md)
 - Date: 2026-10-28
-- Amends the configuration surface of
-  [0049](0049-column-tabs-bar-floats-outside-column-layout.md) and keeps its
-  floating rule; keeps the centering and hit-test ownership of
-  [0048](0048-column-tabs-bar-defaults-and-icon-centering.md).
+- Historical: amended the configuration surface of
+  [0049](0049-column-tabs-bar-floats-outside-column-layout.md) while that outside
+  placement was current. Its appearance and pointer-interaction rules remain;
+  [0053](0053-column-tabs-bar-is-content-sized-inside-column.md) supersedes the
+  outside geometry and plate sizing. It also keeps the centering and hit-test
+  ownership of [0048](0048-column-tabs-bar-defaults-and-icon-centering.md).
 
 ## Context
 

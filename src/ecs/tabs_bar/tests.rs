@@ -64,6 +64,7 @@ fn plan(space: u64, column: u64, generation: u64, icons: Vec<TabsBarIcon>) -> Ta
         icon_size: 16.0,
         icon_padding: 2.0,
         spacing: 0.0,
+        bar_padding: 0.0,
         corner_radius: 6.0,
         background_color: crate::util::Color::from_u8(0x0F, 0x0F, 0x0F, 0x8C),
         active_color: crate::util::Color::from_u8(0xFF, 0xFF, 0xFF, 0x38),
@@ -401,7 +402,7 @@ const DISPLAY_WIDTH: i32 = 1024;
 const DISPLAY_HEIGHT: i32 = 768;
 const MENUBAR_HEIGHT: i32 = 20;
 const COLUMN_WIDTH: i32 = 400;
-const BAR_THICKNESS: i32 = 28;
+const CELL_SIZE: i32 = 24;
 
 /// Compares one bar coordinate with its exact expected value.
 ///
@@ -656,20 +657,20 @@ fn a_narrower_published_window_never_pulls_the_bar_off_the_content_edge() {
     );
     assert_points(
         plan.rect.x,
-        f64::from(bar.content.max.x),
-        "a right bar starts at the column's content edge, not at the narrower window's edge",
+        f64::from(bar.content.max.x) - plan.rect.width - 2.0,
+        "a right bar keeps its default 2pt inset from the column's content edge",
     );
     assert_points(
         plan.rect.width,
-        f64::from(BAR_THICKNESS),
-        "the bar keeps its configured thickness whatever width the window has",
+        30.0,
+        "the content-derived bar keeps its thickness whatever width the window has",
     );
 }
 
 /// A window shortened by a native maximum is centred inside its column, and the
-/// bar must still span the whole viewport height.
+/// content-sized bar stays aligned to the column rather than the window.
 #[test]
-fn a_shorter_published_window_never_shortens_the_bar() {
+fn a_shorter_published_window_never_repositions_the_bar() {
     let bar = bar_world(TabsBarPosition::Right, |content| {
         // 400pt of window centred in the column's full viewport height.
         let inset = (content.height() - 400) / 2;
@@ -693,44 +694,39 @@ fn a_shorter_published_window_never_shortens_the_bar() {
     );
     assert_points(
         plan.rect.y,
-        viewport_top(),
-        "the bar starts at the viewport top, not at the shorter window's top",
+        viewport_top() + (viewport_height() - plan.rect.height) / 2.0,
+        "the centered content-sized bar follows the column, not the shorter window",
     );
     assert_points(
         plan.rect.height,
-        f64::from(bar.content.height()),
-        "the bar spans the whole viewport height, not the window's height",
-    );
-    assert_points(
-        plan.rect.height,
-        viewport_height(),
-        "the fixture viewport is 768pt minus the 20pt menu bar",
+        30.0,
+        "one icon produces a 24pt cell plus 3pt of plate padding on each end",
     );
 }
 
 /// All four sides place the same rectangle relative to the same content, and the
 /// side decides whether the icons flow down y or across x.
 #[test]
-fn the_four_sides_float_outside_the_same_content_rectangle() {
+fn the_four_sides_share_the_same_inside_content_rectangle() {
     for (position, expected, vertical) in [
         (
             TabsBarPosition::Left,
-            BarRect::new(-28.0, 20.0, 28.0, 748.0),
+            BarRect::new(2.0, 379.0, 30.0, 30.0),
             true,
         ),
         (
             TabsBarPosition::Right,
-            BarRect::new(400.0, 20.0, 28.0, 748.0),
+            BarRect::new(368.0, 379.0, 30.0, 30.0),
             true,
         ),
         (
             TabsBarPosition::Top,
-            BarRect::new(0.0, -8.0, 400.0, 28.0),
+            BarRect::new(185.0, 22.0, 30.0, 30.0),
             false,
         ),
         (
             TabsBarPosition::Bottom,
-            BarRect::new(0.0, 768.0, 400.0, 28.0),
+            BarRect::new(185.0, 736.0, 30.0, 30.0),
             false,
         ),
     ] {
@@ -755,19 +751,22 @@ fn the_four_sides_float_outside_the_same_content_rectangle() {
         let slot = plan.stack().visible_slots()[0].1;
         assert_points(
             if vertical { slot.width } else { slot.height },
-            f64::from(BAR_THICKNESS),
-            "{position:?}: one cell spans the bar's whole thickness",
+            f64::from(CELL_SIZE),
+            "{position:?}: one clickable cell is icon_size plus twice icon_padding",
         );
     }
 }
 
-/// The bar may leave the display entirely: a left bar on a column whose content
-/// starts at the display edge has a negative x, and nothing is moved to avoid it.
+/// A left bar stays inside the content and no window is moved to make room.
 #[test]
-fn a_left_bar_may_leave_the_display_and_the_content_stays_put() {
+fn a_left_bar_stays_inside_the_content_rectangle() {
     let bar = bar_world(TabsBarPosition::Left, |content| content);
     let plan = bar.plan();
-    assert_points(plan.rect.x, -f64::from(BAR_THICKNESS), "the bar overhangs");
+    assert_points(
+        plan.rect.x,
+        2.0,
+        "the bar starts 2pt inside the content edge",
+    );
     assert_eq!(
         (bar.content.min.x, bar.published.min.x),
         (0, 0),
@@ -796,33 +795,35 @@ fn the_bar_follows_the_strip_offset() {
     );
     assert_eq!(
         plan.rect,
-        BarRect::new(440.0, 20.0, 28.0, 748.0),
-        "the bar moved 40pt with its column and kept the same offset from it"
+        BarRect::new(408.0, 379.0, 30.0, 30.0),
+        "the bar moved 40pt with its column and kept the same 2pt inside offset"
     );
     assert_points(
-        plan.rect.x - f64::from(bar.content.max.x),
-        0.0,
-        "the bar's position is still measured from the column's content edge",
+        f64::from(bar.content.max.x) - (plan.rect.x + plan.rect.width),
+        2.0,
+        "the right bar keeps the default inset",
     );
 }
 
-/// Thickness, length ratio, alignment and offset move only the bar.
+/// Content-derived dimensions, alignment, and inset move only the bar.
 #[test]
-fn the_configured_thickness_length_alignment_and_offset_move_only_the_bar() {
+fn the_content_sized_bar_moves_only_itself() {
     let preferences = ColumnTabsPreferences {
         bar_position: TabsBarPosition::Right,
-        bar_thickness: 40.0,
-        bar_length_ratio: 0.5,
         bar_alignment: crate::config::column_tabs::TabsBarAlignment::Start,
-        bar_offset: 10.0,
+        bar_inset: 10.0,
+        icon_size: 16.0,
+        icon_padding: 4.0,
+        icon_spacing: 2.0,
+        bar_padding: 3.0,
         ..ColumnTabsPreferences::default()
     };
     let bar = bar_world_with(ColumnDefaultMode::Tabs, preferences, |content| content);
     let plan = bar.plan();
     assert_eq!(
         plan.rect,
-        BarRect::new(410.0, 20.0, 40.0, 374.0),
-        "a right bar 40 thick, half the column tall, start-aligned and 10pt outward"
+        BarRect::new(360.0, 20.0, 30.0, 30.0),
+        "one 24pt cell plus 3pt plate padding, inset 10pt from the right edge"
     );
     assert_eq!(
         (bar.content.min.x, bar.content.max.x),
@@ -835,8 +836,6 @@ fn the_configured_thickness_length_alignment_and_offset_move_only_the_bar() {
         "the window keeps its own frame"
     );
 
-    // The same preferences on the bottom edge: the flow axis is x, so the length
-    // ratio shortens the bar across the column's 400pt of width.
     let bottom = bar_world_with(
         ColumnDefaultMode::Tabs,
         ColumnTabsPreferences {
@@ -847,8 +846,8 @@ fn the_configured_thickness_length_alignment_and_offset_move_only_the_bar() {
     );
     assert_eq!(
         bottom.plan().rect,
-        BarRect::new(0.0, 778.0, 200.0, 40.0),
-        "a bottom bar follows the column width, so half of it is 200pt from the start"
+        BarRect::new(0.0, 728.0, 30.0, 30.0),
+        "the bottom bar is start-aligned along x and inset from the bottom"
     );
 }
 
@@ -859,7 +858,6 @@ fn a_stack_column_publishes_no_bar() {
         ColumnDefaultMode::Stack,
         ColumnTabsPreferences {
             bar_position: TabsBarPosition::Left,
-            bar_thickness: 40.0,
             ..ColumnTabsPreferences::default()
         },
         |content| content,
@@ -886,6 +884,7 @@ fn the_icon_band_scrolls_along_the_bar_own_axis() {
             vertical_plan.orientation(),
             vertical_plan.spacing,
             vertical_plan.icons.len(),
+            vertical_plan.bar_padding,
         ),
         0.0,
         "one icon fits either band, so neither scrolls",
@@ -897,7 +896,7 @@ fn the_icon_band_scrolls_along_the_bar_own_axis() {
     );
     assert_points(
         horizontal_plan.spacing,
-        0.0,
+        2.0,
         "the plan carries the configured icon spacing to the surface",
     );
     assert_points(
@@ -930,6 +929,11 @@ fn the_plan_carries_the_configured_style_and_the_tooltip_switch() {
         "the plan carries the configured icon padding",
     );
     assert_points(
+        plan.bar_padding,
+        3.0,
+        "the plan carries the configured plate padding",
+    );
+    assert_points(
         plan.corner_radius,
         10.0,
         "the plan carries the configured corner radius",
@@ -955,16 +959,13 @@ fn the_plan_carries_the_configured_style_and_the_tooltip_switch() {
         ColumnTabsPreferences::default().tooltip,
         "and the default keeps the title tooltip on"
     );
-    // Every icon still fits: padding changes the drawn image, never the cell.
+    // The inner cell is exactly the icon plus its click padding; plate padding
+    // surrounds the whole band and belongs to no item.
     let slot = plan.stack().visible_slots()[0].1;
     assert_points(
         slot.width,
-        f64::from(BAR_THICKNESS),
-        "the cell is unchanged",
-    );
-    assert!(
-        plan.icon_size + 2.0 * plan.icon_padding <= slot.width,
-        "the validated padding leaves room for the icon inside the cell"
+        plan.icon_size + 2.0 * plan.icon_padding,
+        "the clickable cell follows its content padding",
     );
 }
 

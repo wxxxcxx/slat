@@ -59,3 +59,4 @@ wayfinding map.
 | [0050](0050-column-tabs-bar-appearance-and-interaction.md) | The Column Tabs bar has its own appearance and pointer interaction | Accepted; amends 0049's configuration surface, keeps its floating rule |
 | [0051](0051-bar-appearance-and-interaction-options.md) | The top Bar's appearance and hover interaction are configuration | Accepted; narrows 0018's drawing constants and 0003's collapse geometry, keeps 0008's seam |
 | [0052](0052-pointer-hit-classifies-spool-chrome.md) | Pointer hit-testing classifies Spool chrome before window identity | Accepted |
+| [0053](0053-column-tabs-bar-is-content-sized-inside-column.md) | The Column Tabs bar is content-sized inside its column | Accepted; supersedes the outside placement and fixed dimensions of 0049 |

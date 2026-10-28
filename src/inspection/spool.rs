@@ -370,22 +370,22 @@ fn tabs_column(column: &TabsColumnDiagnostic) -> Value {
     })
 }
 
-/// The floating Column Tabs bar's configuration, reported next to the columns it
-/// floats beside.
+/// The content-sized Column Tabs bar's configuration, reported next to the
+/// columns it floats inside.
 ///
 /// A bar is not layout: `occupies_layout` is always false and no column width in
 /// this presentation includes it
-/// ([ADR 0049](../../docs/adr/0049-column-tabs-bar-floats-outside-column-layout.md)).
+/// ([ADR 0053](../../docs/adr/0053-column-tabs-bar-is-content-sized-inside-column.md)).
 fn tabs_bar_preferences(column_tabs: crate::config::column_tabs::ColumnTabsPreferences) -> Value {
     json!({
         "bar_position":column_tabs.bar_position.as_str(),
-        "bar_thickness":column_tabs.bar_thickness,
-        "bar_length_ratio":column_tabs.bar_length_ratio,
         "bar_alignment":column_tabs.bar_alignment.as_str(),
-        "bar_offset":column_tabs.bar_offset,
+        "bar_inset":column_tabs.bar_inset,
+        "bar_thickness":column_tabs.bar_thickness(),
         "icon_size":column_tabs.icon_size,
         "icon_padding":column_tabs.icon_padding,
         "icon_spacing":column_tabs.icon_spacing,
+        "bar_padding":column_tabs.bar_padding,
         "corner_radius":column_tabs.corner_radius,
         "background_color":column_tabs.background_color.to_hex(),
         "active_color":column_tabs.active_color.to_hex(),
@@ -1000,12 +1000,12 @@ mod tests {
         // The bar is reported as configuration, never as layout: these five
         // values place the overlay and change nothing below.
         let bar = &presentation["bar"];
-        assert_eq!(bar["bar_position"], "left");
-        assert_eq!(bar["bar_thickness"], 28.0);
-        assert_eq!(bar["bar_length_ratio"], 1.0);
+        assert_eq!(bar["bar_position"], "right");
         assert_eq!(bar["bar_alignment"], "center");
-        assert_eq!(bar["bar_offset"], 0.0);
-        assert_eq!(bar["icon_padding"], 2.0);
+        assert_eq!(bar["bar_inset"], 2.0);
+        assert_eq!(bar["bar_thickness"], 30.0);
+        assert_eq!(bar["icon_padding"], 4.0);
+        assert_eq!(bar["bar_padding"], 3.0);
         assert_eq!(bar["corner_radius"], 6.0);
         assert_eq!(bar["background_color"], "#0F0F0F8C");
         assert_eq!(bar["active_color"], "#FFFFFF38");

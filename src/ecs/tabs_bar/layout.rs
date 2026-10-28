@@ -1,15 +1,16 @@
 //! Pure layout for one Column Tabs bar: an icon stack along the bar's own axis.
 //!
-//! A `left`/`right` bar is a narrow vertical band outside its column's content
+//! A `left`/`right` bar is a narrow vertical band inside its column's content
 //! edge, so its icons flow top to bottom. A `top`/`bottom` bar is a short
 //! horizontal band, so the same icons flow left to right. Both cases are the same
 //! arithmetic on one flow axis; [`BarOrientation`] is the only thing that decides
 //! which axis that is.
 //!
-//! Every icon gets one square cell whose edge is the bar's thickness, so the icons
-//! line up along the bar's centre line however thick the bar is. A group that fits
-//! is centered on the flow axis; when the cells overflow, the bar scrolls its own
-//! band instead of selecting another item.
+//! The bar plate is sized from its content: every icon gets one square clickable
+//! cell (`icon_size + 2 * icon_padding`), with `icon_spacing` between cells and
+//! `bar_padding` around the whole icon band. A group that fits is centered on
+//! the flow axis; when the cells overflow, the bar scrolls its own band instead
+//! of selecting another item.
 //!
 //! [`BarStack`] is the one owner of that arithmetic: drawing, tooltip rectangles
 //! and click hit-testing all read it, so the three cannot disagree about where an
@@ -43,6 +44,12 @@ impl BarRect {
         }
     }
 
+    /// The same rectangle in a bar's own local space, whose origin is `(0, 0)`.
+    #[cfg(test)]
+    pub(crate) fn local(self) -> Self {
+        Self::new(0.0, 0.0, self.width, self.height)
+    }
+
     /// Whether the rectangle has a positive, finite extent.
     pub(crate) fn is_drawable(self) -> bool {
         self.width > 0.0
@@ -51,11 +58,6 @@ impl BarRect {
             && self.y.is_finite()
             && self.width.is_finite()
             && self.height.is_finite()
-    }
-
-    /// The same rectangle in a bar's own local space, whose origin is `(0, 0)`.
-    pub(crate) fn local(self) -> Self {
-        Self::new(0.0, 0.0, self.width, self.height)
     }
 }
 
@@ -132,7 +134,7 @@ impl BarStack {
         .max(0.0)
     }
 
-    /// The bar's extent across the flow axis, which is its configured thickness.
+    /// The clickable cell's edge, which is the icon band's cross-axis extent.
     fn cross_length(&self) -> f64 {
         if self.orientation.is_vertical() {
             self.viewport.width
@@ -269,6 +271,12 @@ impl BarStack {
     pub(crate) fn slot_at(&self, local: f64) -> Option<usize> {
         let cell = self.cell_size();
         let flow = self.flow_length();
+        let flow_origin = if self.orientation.is_vertical() {
+            self.viewport.y
+        } else {
+            self.viewport.x
+        };
+        let local = local - flow_origin;
         if cell <= 0.0 || self.count == 0 || !local.is_finite() || local < 0.0 || local > flow {
             return None;
         }
@@ -314,8 +322,16 @@ pub(crate) fn stack_scroll_limit(
     orientation: BarOrientation,
     spacing: f64,
     count: usize,
+    bar_padding: f64,
 ) -> f64 {
-    BarStack::new(bar.local(), orientation, count, spacing, 0.0).max_scroll()
+    let padding = bar_padding.max(0.0);
+    let inner = BarRect::new(
+        padding,
+        padding,
+        (bar.width - 2.0 * padding).max(0.0),
+        (bar.height - 2.0 * padding).max(0.0),
+    );
+    BarStack::new(inner, orientation, count, spacing, 0.0).max_scroll()
 }
 
 #[cfg(test)]
@@ -440,12 +456,13 @@ mod tests {
             );
         }
         assert!(
-            (stack_scroll_limit(bar(), BarOrientation::Vertical, 0.0, 20) - 160.0).abs()
+            (stack_scroll_limit(bar(), BarOrientation::Vertical, 0.0, 20, 0.0) - 160.0).abs()
                 < f64::EPSILON,
             "the planner and the drawing read one limit"
         );
         assert!(
-            (stack_scroll_limit(horizontal_bar(), BarOrientation::Horizontal, 0.0, 20) - 160.0)
+            (stack_scroll_limit(horizontal_bar(), BarOrientation::Horizontal, 0.0, 20, 0.0)
+                - 160.0)
                 .abs()
                 < f64::EPSILON,
             "the horizontal limit is the same arithmetic on x"
