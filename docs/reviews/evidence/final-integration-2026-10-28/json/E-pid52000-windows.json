@@ -1,0 +1,42 @@
+["kCGWindowStoreType": 1, "kCGWindowAlpha": 1, "kCGWindowOwnerPID": 52000, "kCGWindowSharingState": 1, "kCGWindowLayer": 4, "kCGWindowOwnerName": spool, "kCGWindowName": , "kCGWindowNumber": 37971, "kCGWindowMemoryUsage": 2432, "kCGWindowBounds": {
+    Height = 64;
+    Width = 216;
+    X = 1684;
+    Y = 51;
+}]
+["kCGWindowOwnerPID": 52000, "kCGWindowName": , "kCGWindowNumber": 37964, "kCGWindowLayer": 4, "kCGWindowStoreType": 1, "kCGWindowOwnerName": spool, "kCGWindowAlpha": 1, "kCGWindowBounds": {
+    Height = 64;
+    Width = 216;
+    X = 1684;
+    Y = 51;
+}, "kCGWindowMemoryUsage": 2432, "kCGWindowSharingState": 1]
+["kCGWindowMemoryUsage": 2432, "kCGWindowBounds": {
+    Height = 64;
+    Width = 216;
+    X = 1684;
+    Y = 51;
+}, "kCGWindowLayer": 4, "kCGWindowNumber": 37950, "kCGWindowAlpha": 1, "kCGWindowSharingState": 1, "kCGWindowOwnerPID": 52000, "kCGWindowName": , "kCGWindowOwnerName": spool, "kCGWindowStoreType": 1]
+["kCGWindowLayer": 23, "kCGWindowName": , "kCGWindowOwnerPID": 52000, "kCGWindowSharingState": 1, "kCGWindowAlpha": 1, "kCGWindowMemoryUsage": 2432, "kCGWindowBounds": {
+    Height = 1041;
+    Width = 28;
+    X = "-24";
+    Y = 35;
+}, "kCGWindowOwnerName": spool, "kCGWindowStoreType": 1, "kCGWindowNumber": 37942, "kCGWindowIsOnscreen": 1]
+["kCGWindowOwnerName": spool, "kCGWindowStoreType": 1, "kCGWindowBounds": {
+    Height = 31;
+    Width = 252;
+    X = 834;
+    Y = 0;
+}, "kCGWindowMemoryUsage": 2432, "kCGWindowName": , "kCGWindowLayer": 25, "kCGWindowIsOnscreen": 1, "kCGWindowAlpha": 1, "kCGWindowNumber": 37938, "kCGWindowSharingState": 1, "kCGWindowOwnerPID": 52000]
+["kCGWindowNumber": 37937, "kCGWindowOwnerPID": 52000, "kCGWindowLayer": 26, "kCGWindowIsOnscreen": 1, "kCGWindowSharingState": 1, "kCGWindowName": , "kCGWindowMemoryUsage": 2432, "kCGWindowStoreType": 1, "kCGWindowAlpha": 1, "kCGWindowOwnerName": spool, "kCGWindowBounds": {
+    Height = 25;
+    Width = 167;
+    X = 871;
+    Y = 34;
+}]
+["kCGWindowBounds": {
+    Height = 20;
+    Width = 96;
+    X = 1285;
+    Y = 584;
+}, "kCGWindowStoreType": 1, "kCGWindowSharingState": 1, "kCGWindowName": , "kCGWindowOwnerName": spool, "kCGWindowNumber": 37953, "kCGWindowLayer": 103, "kCGWindowMemoryUsage": 2432, "kCGWindowOwnerPID": 52000, "kCGWindowAlpha": 1]

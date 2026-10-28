@@ -1,0 +1,38 @@
+51912 /bin/zsh -c set -euo pipefail
+EVID=/tmp/spool-final-integration-2026-10-28
+ps -p 67150 -o pid=,ppid=,lstart=,command= > "$EVID/json/service-pid67150-before-term.txt"
+kill -TERM 67150
+for i in {1..100}; do
+  if ! kill -0 67150 2>/dev/null; then break; fi
+  sleep 0.1
+done
+if kill -0 67150 2>/dev/null; then
+  printf 'PID 67150 still alive after 10s\n' >&2
+  exit 1
+fi
+printf 'pid_67150_stopped_at=%s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" | tee "$EVID/json/service-restart-direct.txt"
+(
+  cd /Users/W/Workspace/Personal/spool
+  exec ./target/debug/spool service run
+) > "$EVID/logs/service-direct.stdout.log" 2> "$EVID/logs/service-direct.stderr.log" &
+launcher_pid=$!
+printf 'launcher_pid=%s launched_at=%s\n' "$launcher_pid" "$(date '+%Y-%m-%dT%H:%M:%S%z')" | tee -a "$EVID/json/service-restart-direct.txt"
+for i in {1..100}; do
+  if ./target/debug/spool space layout inspect --json > "$EVID/json/post-restart-layout.json" 2> "$EVID/logs/post-restart-layout.err"; then
+    break
+  fi
+  sleep 0.2
+done
+sleep 2
+pgrep -alf 'target/debug/spool service run' > "$EVID/json/service-after-direct-restart-processes.txt" || true
+cat "$EVID/json/service-after-direct-restart-processes.txt"
+printf '\n== direct stdout ==\n'; tail -n 120 "$EVID/logs/service-direct.stdout.log"
+printf '\n== direct stderr ==\n'; tail -n 120 "$EVID/logs/service-direct.stderr.log"
+printf '\n== state digest ==\n'; python3 - "$EVID/json/post-restart-layout.json" <<'PY'
+import json,sys
+j=json.load(open(sys.argv[1])); d=j['data']
+print('status', j['status'], 'identity', d['identity'], 'state', d['state'])
+for c in d['columns']:
+ print('column', c['ordinal'], 'id', c['id'], 'kind', c['kind'], 'width', c['width_projection']['effective'], 'windows', c['windows'])
+PY
+51918 ./target/debug/spool service run

@@ -1,0 +1,5 @@
+37937 26 ["Width": 184, "X": 874, "Y": 32, "Height": 25]
+37938 25 ["Width": 162, "X": 879, "Y": 0, "Height": 31]
+37942 23 ["Width": 28, "X": -24, "Y": 35, "Height": 1041]
+37997 4 ["Width": 216, "X": 1684, "Y": 51, "Height": 64]
+baseline_bar_bounds=["Width": 162, "X": 879,

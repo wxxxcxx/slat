@@ -1,0 +1,1 @@
+59379 50505 Wed Oct 28 08:13:28 2026     ./target/debug/spool service run

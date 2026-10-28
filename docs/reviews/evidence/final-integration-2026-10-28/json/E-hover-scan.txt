@@ -1,0 +1,13 @@
+x=840 tooltip_window=none
+x=860 tooltip_window=none
+x=880 tooltip_window=none
+x=900 tooltip_window=none
+x=920 tooltip_window=none
+x=940 tooltip_window=none
+x=960 tooltip_window=none
+x=980 tooltip_window=none
+x=1000 tooltip_window=none
+x=1020 tooltip_window=none
+x=1040 tooltip_window=none
+x=1060 tooltip_window=none
+x=1080 tooltip_window=none

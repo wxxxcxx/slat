@@ -1,0 +1,9 @@
+Select the next item in a Tabs column
+
+Usage: spool tabs next [OPTIONS]
+
+Options:
+      --target <target>    [default: focused] [possible values: focused, pointer]
+      --json               
+      --timeout <timeout>  [default: 5s]
+  -h, --help               Print help

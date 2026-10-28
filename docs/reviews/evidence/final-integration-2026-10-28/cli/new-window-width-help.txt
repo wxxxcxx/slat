@@ -1,0 +1,13 @@
+Adjust tiled column or floating window width in viewport-ratio terms. `cycle` selects the next preset; `grow` and `shrink` use the configured viewport-ratio step and do not cycle. A column's width is its window content area, excluding the Column Tabs bar; 100% is the usable display viewport.
+
+Usage: spool window width [COMMAND]
+
+Commands:
+  cycle   Select the next configured width preset, wrapping at the end
+  grow    Grow width by the configured viewport ratio without cycling
+  shrink  Shrink width by the configured viewport ratio without cycling
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
