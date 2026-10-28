@@ -282,16 +282,21 @@ impl<'a> TrackedWindowState<'a> {
     pub fn visibility(self) -> Option<&'a WindowVisibility> {
         self.participation.visibility()
     }
-
-    /// Whether the retained native observation is stable enough to create a
-    /// first column. A confirmed tiled window can keep its column when a later
-    /// read is unknown; this question is therefore only a first-entry gate.
-    pub(crate) fn has_confirmed_size_evidence(self) -> bool {
-        self.participation.size_evidence().confirms_layout_entry()
-    }
 }
 
 impl Windows<'_, '_> {
+    /// Whether the retained native answer and current bounds are stable enough
+    /// to create a first column. A confirmed tiled window can keep its column
+    /// when a later read is unknown; this question is therefore only a
+    /// first-entry gate. `Undeclared` additionally requires a current positive
+    /// frame because that frame is the only size its column may pin (ADR 0032).
+    pub(crate) fn has_first_entry_size_evidence(&self, entity: Entity) -> bool {
+        let Ok(range) = self.size_range.get(entity) else {
+            return false;
+        };
+        range.confirms_layout_entry(self.input_frame(entity).map(|frame| frame.size()))
+    }
+
     /// Navigation is a projection of retained layout, not raw membership.
     /// Removing ineligible members from a copy preserves stacks and tab order.
     ///
@@ -303,7 +308,7 @@ impl Windows<'_, '_> {
         let mut projected = strip.clone();
         for entity in strip.all_windows() {
             let navigable = self.get_tracked(entity).is_some_and(|(_, _, state)| {
-                let unresolved_first_entry = !state.has_confirmed_size_evidence()
+                let unresolved_first_entry = !self.has_first_entry_size_evidence(entity)
                     && (self.defaults_pending.contains(entity)
                         || self.retile_pending.contains(entity));
                 state.is_tiled() && state.is_visible() && !unresolved_first_entry

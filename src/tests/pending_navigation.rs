@@ -5,13 +5,17 @@
 //! also defensive: a legacy/racy member with unresolved first-entry evidence is
 //! removed, which removes its column rather than leaving a positional hole.
 
+use bevy::math::IRect;
 use bevy::prelude::*;
 
 use super::{MockWindowData, TestHarness, find_window_entity};
 use crate::commands::{Action, Direction, Operation};
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::Windows;
-use crate::ecs::{Floating, FocusedMarker, NativeWindowSizeRange, WindowDefaultsPending};
+use crate::ecs::{
+    Floating, FocusedMarker, NativeWindowSizeRange, RetilePending, RetileWindow,
+    WindowDefaultsPending,
+};
 use crate::events::Event;
 use crate::manager::{Size, WindowSizeRange, WindowSizeRangeObservation};
 use bevy::ecs::system::RunSystemOnce as _;
@@ -25,6 +29,10 @@ fn known(window: &mut MockWindowData) {
 
 fn pending(window: &mut MockWindowData) {
     window.native_size_range = None;
+}
+
+fn undeclared(window: &mut MockWindowData) {
+    window.native_size_range = Some(WindowSizeRangeObservation::Undeclared);
 }
 
 fn active_strip(harness: &mut TestHarness) -> LayoutStrip {
@@ -198,6 +206,103 @@ fn a_confirmed_window_keeps_its_column_when_evidence_becomes_unknown() {
     harness.mock_state.take_focus_requests();
     request_focus(&mut harness, Direction::East);
     assert_eq!(harness.mock_state.take_focus_requests(), vec![1]);
+}
+
+#[test]
+fn undeclared_layout_entry_requires_a_positive_frame() {
+    let undeclared = NativeWindowSizeRange::Undeclared;
+    assert!(!undeclared.confirms_layout_entry(None));
+    assert!(!undeclared.confirms_layout_entry(Some(Size::new(0, 500))));
+    assert!(!undeclared.confirms_layout_entry(Some(Size::new(500, 0))));
+    assert!(!undeclared.confirms_layout_entry(Some(Size::new(-1, 500))));
+    assert!(!undeclared.confirms_layout_entry(Some(Size::new(500, -1))));
+    assert!(undeclared.confirms_layout_entry(Some(Size::new(1, 1))));
+
+    assert!(!NativeWindowSizeRange::Unknown.confirms_layout_entry(Some(Size::new(500, 500))));
+    assert!(NativeWindowSizeRange::KnownUnbounded.confirms_layout_entry(None));
+}
+
+#[test]
+fn explicit_retile_keeps_a_confirmed_column_when_evidence_becomes_unknown() {
+    let mut harness = TestHarness::new()
+        .with_window(0, known)
+        .with_window(1, known)
+        .with_focused_window(0);
+    harness.pump_frames(20);
+    let confirmed = find_window_entity(1, harness.world());
+    let (column, index) = {
+        let strip = active_strip(&mut harness);
+        (
+            strip
+                .column_id(confirmed)
+                .expect("confirmed column identity"),
+            strip.index_of(confirmed).expect("confirmed column index"),
+        )
+    };
+
+    harness
+        .world()
+        .entity_mut(confirmed)
+        .insert(NativeWindowSizeRange::Unknown);
+    harness.world().trigger(RetileWindow(confirmed));
+    harness.world().flush();
+    harness.pump_frames(5);
+
+    let strip = active_strip(&mut harness);
+    assert!(strip.contains(confirmed));
+    assert_eq!(
+        strip.column_id(confirmed),
+        Some(column),
+        "a temporary Unknown answer must preserve the existing column identity"
+    );
+    assert_eq!(
+        strip.index_of(confirmed).ok(),
+        Some(index),
+        "a temporary Unknown answer must not move the confirmed column"
+    );
+    assert!(
+        harness.world().get::<Floating>(confirmed).is_none(),
+        "an already-confirmed member must not be sent through Deferred"
+    );
+    assert!(
+        harness.world().get::<RetilePending>(confirmed).is_none(),
+        "preserving membership must not arm an automatic re-entry"
+    );
+}
+
+#[test]
+fn undeclared_zero_frame_does_not_form_a_column() {
+    let mut harness = TestHarness::new()
+        .with_window(0, |window| {
+            undeclared(window);
+            window.frame = IRect::new(100, 100, 100, 500);
+        })
+        .with_window(1, |window| {
+            undeclared(window);
+            window.frame = IRect::new(500, 100, 800, 700);
+        });
+    harness.pump_frames(30);
+
+    let strip = active_strip(&mut harness);
+    let rejected = find_window_entity(0, harness.world());
+    assert!(
+        !strip.contains(rejected),
+        "Undeclared with a zero-width frame must not form a column"
+    );
+    assert!(
+        harness.world().get::<Floating>(rejected).is_some(),
+        "the rejected undeclared window stays outside layout"
+    );
+    assert!(
+        harness.world().get::<RetilePending>(rejected).is_some(),
+        "the rejected first entry remains retryable"
+    );
+    let admitted = find_window_entity(1, harness.world());
+    assert!(
+        strip.contains(admitted),
+        "Undeclared with a positive frame is stable first-entry evidence"
+    );
+    assert!(harness.world().get::<Floating>(admitted).is_none());
 }
 
 #[test]

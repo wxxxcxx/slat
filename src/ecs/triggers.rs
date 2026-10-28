@@ -1069,7 +1069,11 @@ pub(super) fn retry_pending_retiles(
 type PendingSizeEntries<'w, 's> = Query<
     'w,
     's,
-    (Entity, &'static NativeWindowSizeRange),
+    (
+        Entity,
+        &'static NativeWindowSizeRange,
+        &'static super::Bounds,
+    ),
     (
         Changed<NativeWindowSizeRange>,
         With<RetilePending>,
@@ -1086,8 +1090,8 @@ type PendingSizeEntries<'w, 's> = Query<
 /// was waiting for arrives. This observes only a committed native-size answer;
 /// an unresolved answer leaves the existing retile latch and cadence alone.
 pub(super) fn retry_pending_size_entries(changed: PendingSizeEntries, mut commands: Commands) {
-    for (entity, range) in &changed {
-        if range.confirms_layout_entry() {
+    for (entity, range, bounds) in &changed {
+        if range.confirms_layout_entry(Some(bounds.0)) {
             commands.trigger(RetileWindow(entity));
         }
     }
@@ -1096,6 +1100,7 @@ pub(super) fn retry_pending_size_entries(changed: PendingSizeEntries, mut comman
 fn prepare_retile(
     entity: Entity,
     destination_ready: bool,
+    already_member: bool,
     state: &RetileState,
     ctx: &mut WindowCtx,
 ) -> bool {
@@ -1145,13 +1150,29 @@ fn prepare_retile(
     let Some(window) = ctx.windows.get(entity) else {
         return false;
     };
+    // Size evidence gates only the first structural entry. A confirmed member
+    // remains in its column while the native answer is temporarily unknown;
+    // retiling it would leave every strip and re-enter as a new column.
+    if !ctx.windows.has_first_entry_size_evidence(entity) {
+        if already_member {
+            debug!(
+                ?entity,
+                "preserving layout membership while native size evidence is unresolved"
+            );
+            return false;
+        }
+        apply_placement(
+            &mut ctx.commands,
+            &[entity],
+            PlacementDecision::Deferred {
+                retry_at: time.elapsed() + std::time::Duration::from_secs(5),
+            },
+        );
+        return false;
+    }
     let decision = if !destination_ready
         || window.role().is_err()
         || !matches!(window.try_is_full_screen(), Ok(false))
-        || !ctx
-            .windows
-            .get_tracked(entity)
-            .is_some_and(|(_, _, state)| state.has_confirmed_size_evidence())
     {
         LayoutDecision::Defer
     } else {
@@ -1217,7 +1238,16 @@ pub(super) fn retile_window_trigger(
                 .iter()
                 .any(|(_, strip, _, _)| strip.id() == *space)
         });
-    if !prepare_retile(entity, destination.is_some(), &state, &mut ctx) {
+    let already_member = workspaces
+        .iter()
+        .any(|(_, strip, _, _)| strip.contains(entity));
+    if !prepare_retile(
+        entity,
+        destination.is_some(),
+        already_member,
+        &state,
+        &mut ctx,
+    ) {
         return;
     }
     let Some((workspace_id, _display_bounds)) = destination else {
@@ -1711,12 +1741,7 @@ pub(super) fn spawn_window_trigger(mut trigger: On<SpawnWindowTrigger>, mut ctx:
         // column. The defaults transaction will retry and decide placement.
         let properties = WindowProperties::new(&app, &window, &ctx.config);
         let native_size_range = observe_native_size_range(&ctx.window_manager, window_id);
-        // Native capability, current rules, and stable size evidence govern
-        // initial placement. Unknown evidence is a gap, not a size: retain the
-        // identity outside the strip until the defaults transaction can decide
-        // whether the window has a real column.
-        let starts_floating = properties.pending
-            || !native_size_range.confirms_layout_entry()
+        let placement_is_floating = properties.pending
             || window.layout_decision(
                 properties.spawn_preference(&window),
                 properties.standard_window(),
@@ -1731,10 +1756,18 @@ pub(super) fn spawn_window_trigger(mut trigger: On<SpawnWindowTrigger>, mut ctx:
         }
 
         // Seed the observed projection immediately. `apply_window_defaults`
-        // refreshes it again after applying padding or frame rules.
+        // refreshes it again after applying padding or frame rules. This read is
+        // also first-entry evidence for an undeclared native range, whose column
+        // may pin only to a current positive frame.
         let Ok(frame) = window.update_frame().inspect_err(|err| error!("{err}")) else {
             continue;
         };
+        // Native capability, current rules, and stable size evidence govern
+        // initial placement. Unknown evidence is a gap, not a size: retain the
+        // identity outside the strip until the defaults transaction can decide
+        // whether the window has a real column.
+        let starts_floating =
+            placement_is_floating || !native_size_range.confirms_layout_entry(Some(frame.size()));
         let position = Position(frame.min);
         let bounds = Bounds(frame.size());
         let launch_snapshot = ctx
@@ -2144,10 +2177,7 @@ pub(super) fn apply_window_positions(
         let awaiting_first_size = !sticky_policy
             && decision == LayoutDecision::Tile
             && !already_member
-            && !ctx
-                .windows
-                .get_tracked(entity)
-                .is_some_and(|(_, _, state)| state.has_confirmed_size_evidence());
+            && !ctx.windows.has_first_entry_size_evidence(entity);
         let stage = if awaiting_first_size {
             debug!(
                 ?entity,

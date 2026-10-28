@@ -519,12 +519,17 @@ pub(crate) enum NativeWindowSizeRange {
 }
 
 impl NativeWindowSizeRange {
-    /// Whether this answer is stable evidence that a first layout admission may
-    /// use. `Unknown` (including an unusable native record) is a gap, not a size
-    /// answer; `Undeclared` is still an answer because the column can pin itself
-    /// to the window's current frame without inventing a bound.
-    pub(crate) const fn confirms_layout_entry(self) -> bool {
-        !matches!(self, Self::Unknown)
+    /// Whether this answer and the window's current bounds are stable evidence
+    /// that a first layout admission may use. `Unknown` (including an unusable
+    /// native record) is a gap, not a size answer. `Undeclared` is an answer, but
+    /// the column can pin itself only to a current frame with positive extent;
+    /// without one it must be held exactly like `Unknown` (ADR 0032).
+    pub(crate) const fn confirms_layout_entry(self, bounds: Option<Size>) -> bool {
+        match (self, bounds) {
+            (Self::Unknown, _) | (Self::Undeclared, None) => false,
+            (Self::Undeclared, Some(size)) => size.x > 0 && size.y > 0,
+            (Self::KnownUnbounded | Self::Known(_), _) => true,
+        }
     }
 }
 
