@@ -2159,6 +2159,9 @@ pub(super) fn apply_window_positions(
         // confirmed focus the same one-shot reveal a later focus change would use.
         // This adds an intent only: it never asks for focus or a raise, and it is
         // confined to the structural entry above rather than repeated per frame.
+        // The landing already established membership; `Floating` is removed by a
+        // deferred command and still describes the pre-landing world here, so it
+        // must not veto this one-shot reveal.
         if entered_active_strip && initializing.is_none() {
             let snapshot = focus.snapshot();
             let source = snapshot.confirmed_source();
@@ -2169,7 +2172,7 @@ pub(super) fn apply_window_positions(
                 && ctx
                     .windows
                     .get_tracked(entity)
-                    .is_some_and(|(_, _, state)| state.is_tiled() && state.is_visible());
+                    .is_some_and(|(_, _, state)| state.is_visible());
             if is_reveal_intent {
                 ctx.commands.ensure_visible(entity);
             }
@@ -2687,6 +2690,218 @@ mod tests {
         assert!(
             harness.mock_state.take_focus_requests().is_empty(),
             "repeat pumps request no new focus"
+        );
+    }
+
+    /// Entering the layout removes `Floating` through deferred commands. The
+    /// landing is already a member when it decides whether to compensate for a
+    /// focus confirmed before membership, so it must not read the stale placement
+    /// marker from the pre-flush world and skip the reveal.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the regression follows one ordered floating-focus-retile transaction"
+    )]
+    fn a_retiled_floating_window_reveals_its_confirmed_focus_once() {
+        const TARGET: WinID = 4;
+        const WIDTH: f64 = 500.0;
+
+        let mut harness = TestHarness::new().with_windows(3);
+        harness.pump_frames(30);
+        let strip = harness
+            .world()
+            .query::<(Entity, &LayoutStrip)>()
+            .iter(harness.world())
+            .find_map(|(entity, strip)| (strip.id() == TEST_WORKSPACE_ID).then_some(entity))
+            .expect("the test Space has a strip");
+        {
+            let mut layout = harness
+                .world()
+                .get_mut::<LayoutStrip>(strip)
+                .expect("strip");
+            let ids = (0..layout.len())
+                .map(|index| layout.column_state(index).expect("column state").id)
+                .collect::<Vec<_>>();
+            let width = WidthIntent::Absolute(WIDTH);
+            for id in ids {
+                layout.set_width_intent(id, width).expect("width intent");
+            }
+            layout.set_width_context(Some(TEST_DISPLAY_WIDTH), width);
+        }
+        // The third startup column is the insertion anchor, so the arriving
+        // fourth column rests beyond the viewport edge.
+        harness.mock_state.focus_window(2);
+        harness.pump_frames(10);
+
+        let window = harness.mock_state.spawn_window(
+            TEST_PROCESS_ID,
+            TEST_WORKSPACE_ID,
+            TARGET,
+            IRect::new(0, 0, TEST_WINDOW_WIDTH, TEST_WINDOW_HEIGHT),
+        );
+        harness
+            .mock_state
+            .update_window(TARGET, |window| window.capabilities_available = false);
+        harness
+            .world()
+            .trigger(SpawnWindowTrigger::new(vec![window]));
+        harness.pump_frames(1);
+        let target = find_window_entity(TARGET, harness.world());
+        assert!(
+            harness.world().get::<Floating>(target).is_some(),
+            "precondition: the undecided window is floating"
+        );
+        assert!(
+            !harness
+                .world()
+                .get::<LayoutStrip>(strip)
+                .expect("strip")
+                .contains(target),
+            "precondition: the floating window is outside the strip"
+        );
+
+        harness
+            .world()
+            .run_system_once(move |mut commands: Commands| {
+                commands.focus_entity(target, false);
+            })
+            .expect("the explicit focus request runs");
+        harness.pump_frames(10);
+        let snapshot = harness.world().resource::<FocusCoordinator>().snapshot();
+        assert_eq!(
+            snapshot.confirmed_entity(),
+            Some(target),
+            "precondition: the explicit focus is confirmed before membership"
+        );
+        assert_eq!(
+            snapshot.confirmed_source().request_kind(),
+            FocusRequestKind::Explicit,
+            "precondition: the confirmation carries explicit intent"
+        );
+        harness.mock_state.take_focus_requests();
+        harness.mock_state.take_raise_requests();
+        let focus_writes = harness.mock_state.focus_write_attempts();
+
+        let intents = Arc::new(AtomicUsize::new(0));
+        let observed = intents.clone();
+        harness
+            .app
+            .add_observer(move |_: On<Add, EnsureVisibleMarker>| {
+                observed.fetch_add(1, Ordering::Relaxed);
+            });
+
+        // Capability settles between the two real landing stages. Defaults states
+        // the tile decision without entering; positions performs the first entry.
+        harness
+            .mock_state
+            .update_window(TARGET, |window| window.capabilities_available = true);
+        harness
+            .world()
+            .insert_resource(crate::ecs::defaults::DefaultRetries::default());
+        harness
+            .world()
+            .run_system_once(apply_window_defaults)
+            .expect("defaults run");
+        harness.world().flush();
+        assert!(
+            harness.world().get::<Floating>(target).is_some(),
+            "precondition: the deferred tile removal has not flushed yet"
+        );
+        assert!(
+            !harness
+                .world()
+                .get::<LayoutStrip>(strip)
+                .expect("strip")
+                .contains(target),
+            "precondition: defaults leave the window outside the strip"
+        );
+
+        harness
+            .world()
+            .run_system_once(apply_window_positions)
+            .expect("positions run");
+        harness.world().flush();
+        assert!(
+            harness
+                .world()
+                .get::<LayoutStrip>(strip)
+                .expect("strip")
+                .contains(target),
+            "the retiled window entered its active strip"
+        );
+        assert_eq!(
+            intents.load(Ordering::Relaxed),
+            1,
+            "the first tile landing adds exactly one reveal intent"
+        );
+        assert_eq!(
+            harness.mock_state.focus_write_attempts(),
+            focus_writes,
+            "the compensating reveal may not write native focus"
+        );
+        assert!(
+            harness.mock_state.take_focus_requests().is_empty(),
+            "the compensating reveal may not request focus"
+        );
+        assert!(
+            harness.mock_state.take_raise_requests().is_empty(),
+            "the compensating reveal may not raise"
+        );
+
+        // Keep unrelated tiled-stacking maintenance out of this reveal fixture;
+        // it has its own tests and otherwise rewrites native order after focus.
+        harness.world().insert_resource(MissionControlActive(true));
+        harness
+            .world()
+            .entity_mut(strip)
+            .insert((
+                StripOffset(Origin::new(0, 20)),
+                Position(Origin::new(0, 20)),
+            ))
+            .remove::<RepositionMarker>();
+        harness.pump_frames(20);
+        let revealed = harness
+            .world()
+            .get::<StripOffset>(strip)
+            .expect("strip offset")
+            .0;
+        assert_ne!(
+            revealed,
+            Origin::new(0, 20),
+            "the landing reveal moved the strip"
+        );
+        assert!(
+            harness.world().get::<EnsureVisibleMarker>(target).is_none(),
+            "the one-shot consumer removed the landing intent"
+        );
+
+        harness.pump_frames(20);
+        assert_eq!(
+            harness
+                .world()
+                .get::<StripOffset>(strip)
+                .expect("strip offset")
+                .0,
+            revealed,
+            "later pumps do not repeat the reveal"
+        );
+        assert_eq!(
+            intents.load(Ordering::Relaxed),
+            1,
+            "the reveal intent remains a one-shot landing fact"
+        );
+        assert_eq!(
+            harness.mock_state.focus_write_attempts(),
+            focus_writes,
+            "repeat pumps write no new focus"
+        );
+        assert!(
+            harness.mock_state.take_focus_requests().is_empty(),
+            "repeat pumps request no new focus"
+        );
+        assert!(
+            harness.mock_state.take_raise_requests().is_empty(),
+            "repeat pumps raise nothing"
         );
     }
 
