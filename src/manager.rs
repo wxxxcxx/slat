@@ -1173,10 +1173,11 @@ impl WindowManagerApi for WindowManagerOS {
 ///
 /// The API has no error channel, so every present record must be classified
 /// conservatively. A finite, non-negative minimum and a positive maximum are
-/// required on both axes; 100000 on a maximum axis is the unbounded sentinel.
-/// An all-zero record is [`WindowSizeRangeObservation::Undeclared`]: the
-/// window declares no constraint package, which is an answer and never an
-/// unbounded declaration. Conflicting records are
+/// required on both axes. A maximum of exactly 100000 or [`f64::MAX`]
+/// (`DBL_MAX` at the C boundary) declares that axis unbounded. An all-zero
+/// record is [`WindowSizeRangeObservation::Undeclared`]: the window declares no
+/// constraint package, which is an answer and never an unbounded declaration.
+/// Conflicting records are
 /// [`WindowSizeRangeObservation::Unusable`]. A record with zero minima and
 /// sentinel maxima on both axes is the valid no-bound declaration.
 fn size_range_from_native(min: CGSize, max: CGSize) -> WindowSizeRangeObservation {
@@ -1195,20 +1196,20 @@ fn size_range_from_native(min: CGSize, max: CGSize) -> WindowSizeRangeObservatio
         || min.height < 0.0
         || max.width <= 0.0
         || max.height <= 0.0
-        || max.width > UNBOUNDED
-        || max.height > UNBOUNDED
+        || (!max_axis_is_unbounded(max.width) && max.width > UNBOUNDED)
+        || (!max_axis_is_unbounded(max.height) && max.height > UNBOUNDED)
     {
         return WindowSizeRangeObservation::Unusable;
     }
 
     let min_width = round_px(min.width);
     let min_height = round_px(min.height);
-    let max_width = if max.width == UNBOUNDED {
+    let max_width = if max_axis_is_unbounded(max.width) {
         i32::MAX
     } else {
         round_px(max.width)
     };
-    let max_height = if max.height == UNBOUNDED {
+    let max_height = if max_axis_is_unbounded(max.height) {
         i32::MAX
     } else {
         round_px(max.height)
@@ -1229,6 +1230,17 @@ fn size_range_from_native(min: CGSize, max: CGSize) -> WindowSizeRangeObservatio
         min: Size::new(min_width, min_height),
         max: Size::new(max_width, max_height),
     })
+}
+
+/// The exact maximum values that mean "no upper bound on this axis".
+///
+/// `100000` is the observed Spool-era sentinel, while `f64::MAX` is the C
+/// `DBL_MAX` that Finder returns. The comparison is exact, never tolerant: one
+/// representable step below `f64::MAX` is not a sentinel, and because it is
+/// above `100000` it is `Unusable`; every other unrecognized value above
+/// `100000` is `Unusable` too instead of growing a real cap.
+fn max_axis_is_unbounded(max: f64) -> bool {
+    max.to_bits() == 100_000.0_f64.to_bits() || max.to_bits() == f64::MAX.to_bits()
 }
 
 fn window_owners_matching(options: CGWindowListOption) -> Option<HashMap<WinID, Pid>> {
@@ -1823,6 +1835,55 @@ mod window_size_range_tests {
             size_range_from_native(CGSize::ZERO, CGSize::new(100_000.0, 100_000.0)),
             WindowSizeRangeObservation::Unbounded
         );
+    }
+
+    #[test]
+    fn dbl_max_on_both_axes_declares_an_unbounded_maximum_on_each_axis() {
+        assert_eq!(
+            size_range_from_native(CGSize::new(316.0, 200.0), CGSize::new(f64::MAX, f64::MAX),),
+            WindowSizeRangeObservation::Bounded(WindowSizeRange {
+                min: Size::new(316, 200),
+                max: Size::new(i32::MAX, i32::MAX),
+            }),
+            "Finder reports its real minimum with DBL_MAX for both maxima"
+        );
+    }
+
+    #[test]
+    fn dbl_max_is_unbounded_independently_on_each_axis() {
+        assert_eq!(
+            size_range_from_native(CGSize::new(316.0, 200.0), CGSize::new(f64::MAX, 600.0),),
+            WindowSizeRangeObservation::Bounded(WindowSizeRange {
+                min: Size::new(316, 200),
+                max: Size::new(i32::MAX, 600),
+            })
+        );
+        assert_eq!(
+            size_range_from_native(CGSize::new(316.0, 200.0), CGSize::new(800.0, f64::MAX),),
+            WindowSizeRangeObservation::Bounded(WindowSizeRange {
+                min: Size::new(316, 200),
+                max: Size::new(800, i32::MAX),
+            })
+        );
+    }
+
+    #[test]
+    fn zero_minima_with_dbl_max_maxima_is_unbounded() {
+        assert_eq!(
+            size_range_from_native(CGSize::ZERO, CGSize::new(f64::MAX, f64::MAX)),
+            WindowSizeRangeObservation::Unbounded
+        );
+    }
+
+    #[test]
+    fn only_exact_native_sentinels_are_unbounded() {
+        for max in [f64::MAX.next_down(), f64::INFINITY, 100_000.5, 200_000.0] {
+            assert_eq!(
+                size_range_from_native(CGSize::ZERO, CGSize::new(max, 600.0)),
+                WindowSizeRangeObservation::Unusable,
+                "near-sentinel, infinite, and unrecognized large maxima stay Unusable, never unbounded"
+            );
+        }
     }
 
     #[test]
