@@ -172,25 +172,26 @@ Column Tabs 只暴露离散 `TabsPrevious`/`TabsNext` 命令，以及按身份�
 - **Native Tabs** = macOS/App 自己的原生标签组，是**一个逻辑 item 的 backing 细节**，不是列类型、不是呈现模式、不是第三种 item。Spool 只呈现 App 当前选中的 representative；tab 切换只更新该 item 的 representative 与当前 facts（icon/title/native 约束），item 身份、数量、顺序、列宽 intent 和 Column Tabs selection 都不变。dormant tab 的 min/max 不并入 item 约束。
 - **Column Tabs** = 列内容溢出时，每个逻辑 item 占满同一块窗口区域、同一时刻只有一个是 active/front 的呈现方式（旧名 Deck，代码前缀 `Tabs`）。`ColumnKind` 由 item 数量派生（一项 = `single`，多项 = `stack`），从不驱动布局分支。
 
-**Tab Bar 几何契约。** 只有真正进入 Column Tabs 的列显示 Tab Bar；Stack 列（无论一项还是多项）没有 Bar。Bar 是**浮动组件**（[ADR 0049](adr/0049-column-tabs-bar-floats-outside-column-layout.md)）：它由列的 content 矩形推导出来，并**不给布局回写任何东西**——不占列宽、不占列高，不参与 column extent、百分比、grow/shrink/cycle、横向滚动范围和 focus reveal。Bar 因此可以覆盖别的窗口、padding、gap 或屏幕边缘；Spool 不做自动避让，需要留白是用户自己的 `window padding`、列间距或 `bar_offset` 决定。
+**Tab Bar 几何契约。** 只有真正进入 Column Tabs 的列显示 Tab Bar；Stack 列（无论一项还是多项）没有 Bar。Bar 是**列内浮动组件**（[ADR 0053](adr/0053-column-tabs-bar-is-content-sized-inside-column.md)）：它绘制在列的 content 矩形内部，但**不给布局回写任何东西**——不占列宽、不占列高，不参与 column extent、百分比、grow/shrink/cycle、横向滚动范围和 focus reveal。
 
 - 列的宽度、位置、strip 总宽度、横向滚动范围和 focus reveal 目标都只读列的 `content_width`。不存在 `content_width + bar_width` 这种 extent：`column_extent` 与 `content_width` 是同一个数，`LayoutStrip` 也不再保存 bar 宽度或 bar 侧边，只保存 default column mode。
-- `bar_position` 有四个值：`"left"`（默认）与 `"right"` 是竖向 Bar，厚度为 `bar_thickness`（宽度），图标沿 y 轴排列；`"top"` 与 `"bottom"` 是横向 Bar，厚度为 `bar_thickness`（高度），图标沿 x 轴排列。
-- Bar 沿所贴的列边只有一段长度：`bar_length_ratio`（0.1–1.0）乘以该边长度；`bar_alignment`（`start`/`center`/`end`）决定这段长度贴在该边的哪一端；`bar_offset` 把它向外推（负值故意压到内容上）。
+- `bar_position` 有四个值：默认 `"right"`，以及 `"left"`、`"top"`、`"bottom"`。左右为竖向 Bar，图标沿 y 轴排列；上下为横向 Bar，图标沿 x 轴排列。Bar 从所选列内容内侧边开始，`bar_inset` 再向列中心缩进。
+- 不再有固定的 Bar 厚度和长度比例。每个图标有一个 `icon_size + 2 * icon_padding` 的可点击方形 cell；整个图标带外加两侧 `bar_padding`，得到 Bar 厚度。Bar 的自然长度是全部 cell、`icon_spacing` 和两端 `bar_padding` 的总和。
+- 自然长度超过列可用边时，Bar 长度封顶，图标带在 Bar 内滚动；`bar_alignment`（`start`/`center`/`end`）决定缩短后的 Bar 靠近该边的起点、中间还是末端。
 - Bar 与窗口内容可能重叠，这是设计的一部分；但任何 frame 都不因 Bar 改变，任何列的 `content_left`/`content_width` 也不因 Bar 改变。
 - Tabs 的 active/front 与所有 inert item 都用**完整的**列 viewport 计算 size 与居中。
 - 整屏平铺资格按**完整 Display viewport** 判定，与 Bar 无关；只有最小高度溢出会形成 `TooLarge` / sticky floating，宽度溢出由列宽和 strip 横向滚动承接。
 - Stack ↔ Tabs 切换不改变任何几何：窗口 frame、列宽、列位置、滚动范围都不变，只是该列是否发布 Bar 变了。
-- focus/position-mode reveal 的目标是列的 content（[ADR 0047](adr/0047-focus-reveal-targets-column-extent.md) 的 extent 目标被 0049 取代）；因此能显示的是内容，Bar 可能落在视口外或压在相邻列上。手动横向滚动同样只搬内容。
+- focus/position-mode reveal 的目标是列的 content；Bar 本身不参与 reveal。列比视口宽时，内侧右边缘的 Bar 也可能暂时落在视口外，直到列被横向滚到该侧。
 - 只有真正无法绘制的情况才不画 Bar（`TabsBarSuppressed`：`NoBarThickness` / `NoBarLength` / `NoContentExtent` / `Unrepresentable`）。窗口的 native 最小尺寸、列的宽度都不再能抑制 Bar。这些情况不得升级成 `TooLarge`、不得浮动该 item、不得改写 authored intent，也不得生成 macOS 会拒绝的 frame。
 - Bar 配置热更新只重新排布 overlay：不重算列位置、不重算 frame、不重算滚动范围。旧位置的 Bar 不得残留成可点击 overlay。新配置非法时保留旧配置（整份配置拒绝，不部分应用）。
 
-**Bar 内图标带。** 图标沿 Bar 自己的轴向排列：`left`/`right` 沿 y 向下，`top`/`bottom` 沿 x 向右；每个槽是以 Bar 厚度为边长的方形单元，`icon_spacing` 是相邻单元之间的间隙。能容纳时整个图标组在 Bar 的流动轴上居中，首尾留白相等；一项一个图标（Native Tabs 组只贡献其当前 representative 的一个图标）。当图标带长度超过 Bar 可见长度时，Bar 自己沿该轴滚动图标带，起点回到 Bar 的起点：
+**Bar 内图标带。** 图标沿 Bar 自己的轴向排列：`left`/`right` 沿 y 向下，`top`/`bottom` 沿 x 向右；每个槽是以 `icon_size + 2 * icon_padding` 为边长的可点击方形单元，`icon_spacing` 是相邻单元之间的间隙，`bar_padding` 是图标带与 Bar 底板之间的留白。能容纳时整个图标组在 Bar 的流动轴上居中，首尾留白相等；一项一个图标（Native Tabs 组只贡献其当前 representative 的一个图标）。当图标带长度超过 Bar 可见长度时，Bar 自己沿该轴滚动图标带，起点回到 Bar 的起点：
 
 - 滚轮在 Bar 上只滚动图标带，不切换 Tabs 项，也不产生 `TabsScroll`/`TabsSelect`；竖向 Bar 读 `scrollingDeltaY`，横向 Bar 读 `scrollingDeltaX`，另一个轴的手势被忽略而不做重新解释。
 - 滚动偏移在发布 plan 前 clamp 到 `max(0, stack_length − bar_length)`；plan 项数变少时偏移随之收窄。
 - 绘制、tooltip 矩形、点击命中测试共用同一个 `BarStack`：竖向 Bar 用指针 y、横向 Bar 用指针 x 解析槽位，落在单元之间的间隙上不算命中任何图标。
-- `icon_padding` 是单元格内图标四周的留白；合法条件为 `icon_size + 2 * icon_padding <= bar_thickness`。它只缩小绘制出的图标，不改变单元格矩形。
+- `icon_padding` 同时定义单元格大小和点击面积；图标绘制在该 cell 中央。整个可点击 cell 至少 16pt，推导出的 Bar 厚度最多 72pt。
 
 **Bar 外观与指针状态**（[ADR 0050](adr/0050-column-tabs-bar-appearance-and-interaction.md)）。颜色、圆角、图标留白与 tooltip 开关都是配置，属于 plan，不属于布局：热更新只重绘 Bar，不移动窗口、不改变列位置、滚动范围或 reveal 目标。
 

@@ -1955,22 +1955,23 @@ mod lua_setup_tests {
     }
 
     #[test]
-    fn column_tabs_defaults_to_a_floating_left_bar_28_thick_with_16_point_icons() {
+    fn column_tabs_defaults_to_an_inside_right_bar_sized_from_its_icons() {
         let preferences = Config::default().column_tabs();
         assert_eq!(
             preferences.bar_position,
-            crate::config::column_tabs::TabsBarPosition::Left
+            crate::config::column_tabs::TabsBarPosition::Right
         );
-        assert!((preferences.bar_thickness - 28.0).abs() < f64::EPSILON);
-        assert!((preferences.bar_length_ratio - 1.0).abs() < f64::EPSILON);
         assert_eq!(
             preferences.bar_alignment,
             crate::config::column_tabs::TabsBarAlignment::Center
         );
-        assert!((preferences.bar_offset - 0.0).abs() < f64::EPSILON);
+        assert!((preferences.bar_inset - 2.0).abs() < f64::EPSILON);
         assert!((preferences.icon_size - 16.0).abs() < f64::EPSILON);
-        assert!((preferences.icon_padding - 2.0).abs() < f64::EPSILON);
-        assert!((preferences.icon_spacing - 0.0).abs() < f64::EPSILON);
+        assert!((preferences.icon_padding - 4.0).abs() < f64::EPSILON);
+        assert!((preferences.icon_spacing - 2.0).abs() < f64::EPSILON);
+        assert!((preferences.bar_padding - 3.0).abs() < f64::EPSILON);
+        assert!((preferences.cell_size() - 24.0).abs() < f64::EPSILON);
+        assert!((preferences.bar_thickness() - 30.0).abs() < f64::EPSILON);
         assert!((preferences.corner_radius - 6.0).abs() < f64::EPSILON);
         assert_eq!(
             preferences.background_color,
@@ -2003,7 +2004,7 @@ mod lua_setup_tests {
     fn column_tabs_accepts_all_four_sides_and_a_reload_changes_nothing_else() {
         for spelling in ["left", "right", "top", "bottom"] {
             let config = config_from_source(&format!(
-                "return {{ column_tabs = {{ bar_position = \"{spelling}\", bar_thickness = 32, icon_size = 18 }} }}"
+                "return {{ column_tabs = {{ bar_position = \"{spelling}\", icon_size = 18 }} }}"
             ));
             let preferences = config.column_tabs();
             assert_eq!(
@@ -2011,8 +2012,8 @@ mod lua_setup_tests {
                 spelling,
                 "the configured bar side must survive the load"
             );
-            assert!((preferences.bar_thickness - 32.0).abs() < f64::EPSILON);
             assert!((preferences.icon_size - 18.0).abs() < f64::EPSILON);
+            assert!((preferences.cell_size() - 26.0).abs() < f64::EPSILON);
         }
 
         let config = config_from_source("return { column_tabs = { bar_position = 'left' } }");
@@ -2021,15 +2022,14 @@ mod lua_setup_tests {
         // A hot update publishes the new table atomically; a reader that clones
         // between stores sees one complete configuration, never a mix.
         config.replace_inner_from(&config_from_source(
-            "return { column_tabs = { bar_position = 'right', bar_thickness = 40, bar_length_ratio = 0.5, bar_alignment = 'start', bar_offset = -4 } }",
+            "return { column_tabs = { bar_position = 'right', bar_alignment = 'start', bar_inset = 4, icon_size = 18 } }",
         ));
         let after = config.column_tabs();
         assert_eq!(after.bar_position.as_str(), "right");
-        assert!((after.bar_thickness - 40.0).abs() < f64::EPSILON);
-        assert!((after.bar_length_ratio - 0.5).abs() < f64::EPSILON);
         assert_eq!(after.bar_alignment.as_str(), "start");
-        assert!((after.bar_offset + 4.0).abs() < f64::EPSILON);
-        assert!((after.icon_size - 16.0).abs() < f64::EPSILON);
+        assert!((after.bar_inset - 4.0).abs() < f64::EPSILON);
+        assert!((after.icon_size - 18.0).abs() < f64::EPSILON);
+        assert!((after.cell_size() - 26.0).abs() < f64::EPSILON);
     }
 
     #[test]
@@ -2060,14 +2060,14 @@ mod lua_setup_tests {
     }
 
     #[test]
-    fn a_column_tabs_bar_that_cannot_hold_its_icon_is_rejected() {
+    fn a_column_tabs_bar_with_an_unusable_icon_cell_or_plate_is_rejected() {
         let lua = Lua::new();
         for source in [
-            "return { column_tabs = { bar_thickness = 8 } }",
-            "return { column_tabs = { bar_thickness = 500 } }",
+            "return { column_tabs = { icon_size = 6, icon_padding = 0 } }",
+            "return { column_tabs = { icon_size = 48, icon_padding = 14 } }",
             "return { column_tabs = { icon_size = 2 } }",
-            "return { column_tabs = { bar_thickness = 20, icon_size = 20 } }",
-            "return { column_tabs = { bar_length_ratio = 0.05 } }",
+            "return { column_tabs = { icon_size = 6, icon_padding = 0 } }",
+            "return { column_tabs = { icon_size = 48, icon_padding = 13 } }",
             "return { column_tabs = { unknown_key = 1 } }",
         ] {
             let value: mlua::Value = lua.load(source).eval().expect("valid Lua");
@@ -2123,7 +2123,7 @@ mod lua_setup_tests {
             after.tooltip,
             "an omitted tooltip returns to its default on reload"
         );
-        assert!((after.icon_padding - 2.0).abs() < f64::EPSILON);
+        assert!((after.icon_padding - 4.0).abs() < f64::EPSILON);
     }
 
     #[test]
@@ -2136,7 +2136,7 @@ mod lua_setup_tests {
             "return { column_tabs = { pressed_color = \"#GGGGGG\" } }",
             "return { column_tabs = { icon_padding = -1 } }",
             "return { column_tabs = { icon_padding = 0/0 } }",
-            "return { column_tabs = { icon_padding = 3, bar_thickness = 20, icon_size = 16 } }",
+            "return { column_tabs = { icon_padding = -3 } }",
             "return { column_tabs = { tooltip = \"yes\" } }",
             "return { column_tabs = { tooltip = 1 } }",
         ] {

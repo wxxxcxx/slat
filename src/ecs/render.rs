@@ -1817,7 +1817,7 @@ mod tests {
         let mut strip = strip;
         // The mode default and the viewport are strip state, exactly as the live
         // schedule publishes them. The bar's own geometry is not strip state: it
-        // floats outside the layout, so nothing here carries a bar thickness.
+        // is content-sized inside the column, so nothing here carries its plate dimensions.
         strip.set_height_context(Some(900));
         strip.set_column_mode_config(ColumnModeConfig::new(config.column_default_mode()));
         (strip, entities, IRect::new(0, 0, 900, 900))
@@ -1826,10 +1826,10 @@ mod tests {
     #[test]
     fn a_column_tabs_bar_changes_no_frame_on_any_of_the_four_sides() {
         for column_tabs in [
-            r#"{"column_tabs": {"bar_position": "left", "bar_thickness": 40, "icon_size": 20}}"#,
-            r#"{"column_tabs": {"bar_position": "right", "bar_thickness": 40, "icon_size": 20}}"#,
-            r#"{"column_tabs": {"bar_position": "top", "bar_thickness": 40, "icon_size": 20}}"#,
-            r#"{"column_tabs": {"bar_position": "bottom", "bar_thickness": 40, "bar_offset": -8}}"#,
+            r#"{"column_tabs": {"bar_position": "left", "icon_size": 20, "icon_padding": 4, "bar_padding": 3}}"#,
+            r#"{"column_tabs": {"bar_position": "right", "icon_size": 20, "icon_padding": 4, "bar_padding": 3}}"#,
+            r#"{"column_tabs": {"bar_position": "top", "icon_size": 20, "icon_padding": 4, "bar_padding": 3}}"#,
+            r#"{"column_tabs": {"bar_position": "bottom", "icon_size": 20, "icon_padding": 4, "bar_padding": 3, "bar_inset": 8}}"#,
         ] {
             let (strip, entities, content) = tabs_column_with_config(column_tabs);
             let windows = tabs_snapshot(
@@ -1880,7 +1880,7 @@ mod tests {
             &strip,
             IRect::new(0, 0, 1_000, 900),
             &windows,
-            r#"{"column_tabs": {"bar_position": "right", "bar_thickness": 40}}"#,
+            r#"{"column_tabs": {"bar_position": "right", "icon_size": 20, "icon_padding": 4, "bar_padding": 3}}"#,
         );
         assert!(layout.tabs_bars().is_empty(), "a Stack column shows no bar");
         assert_eq!(

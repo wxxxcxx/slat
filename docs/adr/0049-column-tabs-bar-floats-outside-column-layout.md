@@ -1,6 +1,6 @@
 # 0049. The Column Tabs bar floats outside column layout
 
-- Status: Accepted
+- Status: Superseded by [0053](0053-column-tabs-bar-is-content-sized-inside-column.md)
 - Date: 2026-10-29
 - Supersedes the bar geometry of
   [0045](0045-column-tabs-bar-is-additive-side-chrome.md) (a side bar that

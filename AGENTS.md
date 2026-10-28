@@ -77,5 +77,7 @@ the tree: that throws away the incremental caches the ~9s rebuild depends on.
 ## 6. Contribution Workflow
 
 *   **Research:** Before implementing, check `src/ecs/systems.rs` to see if a similar system already exists.
+*   **Process:** Follow [docs/ENGINEERING_WORKFLOW.md](docs/ENGINEERING_WORKFLOW.md). Classify risk before choosing review and validation depth; do not impose a full multi-agent/review chain on every change.
 *   **Implementation:** Follow the **Plan -> Act -> Validate** cycle.
 *   **Verification:** Run `cargo fmt`, `cargo test -p spool`, and `cargo clippy` before calling a work item done. Use the targeted filters from [Fast feedback](#fast-feedback) while iterating; the full suite is for the end of the item, not for every edit. If the change affects layout, verify it doesn't break existing tiling behavior.
+*   **Real-machine checks:** Do not operate the user's real windows, applications, mouse, keyboard, Spaces, or display layout unless the user explicitly asks. Otherwise provide concrete verification steps for the user.

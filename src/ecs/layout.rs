@@ -832,8 +832,8 @@ fn clamp_column_scroll_offsets(
 /// Publishes the configured default column mode to every strip.
 ///
 /// Only the mode default is layout state. The Column Tabs bar's geometry is not:
-/// the bar floats outside the column
-/// ([ADR 0049](../../docs/adr/0049-column-tabs-bar-floats-outside-column-layout.md)),
+/// the bar is inside the column but takes no layout space
+/// ([ADR 0053](../../docs/adr/0053-column-tabs-bar-is-content-sized-inside-column.md)),
 /// so a reload that moves, thickens, shortens or re-aligns the bar changes no
 /// column position, no column width, no scroll range and no reveal. Changing this
 /// value still reprojects the strips macOS is showing, because the mode itself
@@ -1433,8 +1433,8 @@ pub struct LayoutStrip {
     /// The mode defaults this strip's columns read.
     ///
     /// Configuration state, written by [`Self::set_column_mode_config`]. The
-    /// Column Tabs bar is deliberately absent: it floats outside the column
-    /// ([ADR 0049](../../docs/adr/0049-column-tabs-bar-floats-outside-column-layout.md)),
+    /// Column Tabs bar is deliberately absent: it is inside the column but takes no layout space
+    /// ([ADR 0053](../../docs/adr/0053-column-tabs-bar-is-content-sized-inside-column.md)),
     /// so its thickness, side, length, alignment and offset can never appear in a
     /// column position, a column width, the strip's scroll range, or a reveal.
     column_mode: ColumnModeConfig,
@@ -1497,7 +1497,7 @@ impl<'a> ColumnLayoutAnchor<'a> {
 /// rectangle: column positions, focus reveal and the strip's scroll range all
 /// measure that one rectangle. There is no separate bar rectangle, because a
 /// floating Column Tabs bar
-/// ([ADR 0049](../../docs/adr/0049-column-tabs-bar-floats-outside-column-layout.md))
+/// ([ADR 0053](../../docs/adr/0053-column-tabs-bar-is-content-sized-inside-column.md))
 /// is derived from this rectangle and never edits it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColumnPlacement<'a> {
@@ -3220,7 +3220,7 @@ mod tests {
         // change no frame, no column origin and no column width: the bar floats
         // outside the layout entirely.
         let reloaded = Config::try_from(
-            r##"{"column_tabs": {"bar_position": "bottom", "bar_thickness": 40, "bar_length_ratio": 0.5, "bar_alignment": "end", "bar_offset": -8, "icon_size": 18, "icon_padding": 3, "corner_radius": 10, "background_color": "#10203040", "active_color": "#50607080", "hover_color": "#90A0B0C0", "pressed_color": "#D0E0F020", "tooltip": false}}"##,
+            r##"{"column_tabs": {"bar_position": "bottom", "bar_alignment": "end", "bar_inset": 8, "icon_size": 18, "icon_padding": 3, "bar_padding": 3, "corner_radius": 10, "background_color": "#10203040", "active_color": "#50607080", "hover_color": "#90A0B0C0", "pressed_color": "#D0E0F020", "tooltip": false}}"##,
         )
         .expect("hot-reload configuration");
         app.world()
