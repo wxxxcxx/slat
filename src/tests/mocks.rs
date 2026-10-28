@@ -11,9 +11,9 @@ use crate::events::{DestroySource, Event};
 use crate::manager::app::MockApplicationApi;
 use crate::manager::padding::{native_frame, native_origin, padded_frame};
 use crate::manager::{
-    Application, Display, DisplayObservation, HitSurface, MockProcessApi, MockWindowApi,
-    MockWindowManagerApi, Origin, Size, Window, WindowPadding, WindowSizeRangeObservation,
-    origin_from, origin_to,
+    Application, Display, DisplayObservation, FocusDelivery, HitSurface, MockProcessApi,
+    MockWindowApi, MockWindowManagerApi, Origin, Size, Window, WindowPadding,
+    WindowSizeRangeObservation, origin_from, origin_to,
 };
 use crate::platform::{Modifiers, Pid, ProcessSerialNumber, WinID, WorkspaceId};
 
@@ -167,6 +167,10 @@ struct MockStateInner {
     focus_write_attempts: usize,
     focus_with_raise_attempts: usize,
     focus_without_raise_attempts: usize,
+    /// How many focus submissions declared that the user's own pointer press
+    /// delivers the key-window change. Those are the ones that must not be
+    /// answered with a synthesized click.
+    pointer_press_focus_attempts: usize,
     fail_focus_requests: bool,
     raise_requests: Vec<WinID>,
     order_raise_requests: Vec<WinID>,
@@ -294,6 +298,7 @@ impl MockState {
                 focus_write_attempts: 0,
                 focus_with_raise_attempts: 0,
                 focus_without_raise_attempts: 0,
+                pointer_press_focus_attempts: 0,
                 fail_focus_requests: false,
                 raise_requests: Vec::new(),
                 order_raise_requests: Vec::new(),
@@ -506,6 +511,12 @@ impl MockState {
         self.inner.force_read().focus_with_raise_attempts
     }
 
+    /// How many focus submissions named the user's own pointer press as the
+    /// author of the key-window change.
+    pub(crate) fn pointer_press_focus_attempts(&self) -> usize {
+        self.inner.force_read().pointer_press_focus_attempts
+    }
+
     pub(crate) fn take_raise_requests(&self) -> Vec<WinID> {
         std::mem::take(&mut self.inner.force_write().raise_requests)
     }
@@ -526,10 +537,18 @@ impl MockState {
         self.inner.force_write().fail_focus_requests = fail;
     }
 
-    fn request_focus(&self, id: WinID, with_raise: bool) -> crate::errors::Result<()> {
+    fn request_focus(
+        &self,
+        id: WinID,
+        with_raise: bool,
+        delivery: FocusDelivery,
+    ) -> crate::errors::Result<()> {
         let mut inner = self.inner.force_write();
         inner.focus_requests.push(id);
         inner.focus_write_attempts += 1;
+        if delivery == FocusDelivery::PointerPress {
+            inner.pointer_press_focus_attempts += 1;
+        }
         if with_raise {
             inner.focus_with_raise_attempts += 1;
             if inner.focus_with_raise_reorders {
@@ -1439,7 +1458,7 @@ impl MockState {
 
         let s = self.clone();
         mw.expect_focus_with_raise()
-            .returning(move |_psn| s.request_focus(id, true));
+            .returning(move |_psn, delivery| s.request_focus(id, true, delivery));
 
         let s = self.clone();
         mw.expect_title().returning(move || {
@@ -1576,8 +1595,11 @@ impl MockState {
             Ok(())
         });
         let s = self.clone();
-        mw.expect_focus_without_raise()
-            .returning(move |_psn, _focused_window, _focused_psn| s.request_focus(id, false));
+        mw.expect_focus_without_raise().returning(
+            move |_psn, _focused_window, _focused_psn, delivery| {
+                s.request_focus(id, false, delivery)
+            },
+        );
         let s = self.clone();
         mw.expect_set_padding().returning(move |padding| {
             let mut inner = s.inner.force_write();

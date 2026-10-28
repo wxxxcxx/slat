@@ -175,6 +175,33 @@ fn observe_geometry_write_result(
     }
 }
 
+/// What is already delivering a focus change to the application.
+///
+/// Making one specific window key inside a running application takes a
+/// synthesized left-click posted into that application's event stream
+/// ([`WindowOS::make_key_window`]). The synthesized click stands in for a click
+/// the user did not make, so it must never be added to one the user did make:
+/// two presses and one release leave the application holding a button it never
+/// saw released, and the next pointer movement is then a drag
+/// ([ADR 0055](../../docs/adr/0055-a-pointer-press-is-not-answered-with-a-synthesized-click.md)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FocusDelivery {
+    /// The user's own pointer press lands on the target window, so `AppKit` turns
+    /// that press into the key-window change by itself.
+    PointerPress,
+    /// Nothing outside Spool delivers this focus: a command, an automatic
+    /// restoration, or a hover asked for it, so only the synthesized click can
+    /// make the target window key.
+    NoPointerPress,
+}
+
+impl FocusDelivery {
+    /// Whether the synthesized click still has to be posted.
+    fn needs_synthesized_click(self) -> bool {
+        matches!(self, Self::NoPointerPress)
+    }
+}
+
 #[automock]
 pub trait WindowApi: Send + Sync {
     fn default_floating(&self) -> bool;
@@ -235,8 +262,9 @@ pub trait WindowApi: Send + Sync {
         psn: ProcessSerialNumber,
         currently_focused: &Window,
         focused_psn: ProcessSerialNumber,
+        delivery: FocusDelivery,
     ) -> Result<()>;
-    fn focus_with_raise(&self, psn: ProcessSerialNumber) -> Result<()>;
+    fn focus_with_raise(&self, psn: ProcessSerialNumber, delivery: FocusDelivery) -> Result<()>;
     /// Orders this exact window in front at the `WindowServer` compositor level.
     ///
     /// Unlike [`Self::focus_with_raise`], this neither activates the owning
@@ -1486,6 +1514,7 @@ impl WindowApi for WindowOS {
         psn: ProcessSerialNumber,
         currently_focused: &Window,
         focused_psn: ProcessSerialNumber,
+        delivery: FocusDelivery,
     ) -> Result<()> {
         let window_id = self.id();
         if !focus_without_raise_changes_focus(window_id, psn, currently_focused.id(), focused_psn) {
@@ -1521,18 +1550,27 @@ impl WindowApi for WindowOS {
             _SLPSSetFrontProcessWithOptions(&psn, window_id, CPS_USER_GENERATED)
                 .to_result(function_name!())?;
         }
-        self.make_key_window(&psn)
+        if delivery.needs_synthesized_click() {
+            self.make_key_window(&psn)
+        } else {
+            trace!(window_id, "the pointer press itself makes this window key");
+            Ok(())
+        }
     }
 
     /// Focuses the window and raises it to the front.
     #[instrument(level = Level::DEBUG)]
-    fn focus_with_raise(&self, psn: ProcessSerialNumber) -> Result<()> {
+    fn focus_with_raise(&self, psn: ProcessSerialNumber, delivery: FocusDelivery) -> Result<()> {
         let window_id = self.id();
         unsafe {
             _SLPSSetFrontProcessWithOptions(&psn, window_id, CPS_USER_GENERATED)
                 .to_result(function_name!())?;
         }
-        self.make_key_window(&psn)?;
+        if delivery.needs_synthesized_click() {
+            self.make_key_window(&psn)?;
+        } else {
+            trace!(window_id, "the pointer press itself makes this window key");
+        }
         let element_ref = self.ax_element.as_ptr();
         let action = CFString::from_static_str(kAXRaiseAction);
         unsafe { AXUIElementPerformAction(element_ref, &action) }.to_result(function_name!())
@@ -1947,6 +1985,14 @@ mod tests {
         assert!(!focus_without_raise_changes_focus(42, psn, 42, psn));
         assert!(focus_without_raise_changes_focus(42, psn, 43, psn));
         assert!(focus_without_raise_changes_focus(42, psn, 42, other_psn));
+    }
+
+    #[test]
+    fn only_a_focus_without_a_pointer_press_synthesizes_a_click() {
+        // The synthesized click is a substitute for a click that did not happen.
+        // A request the pointer itself started already has one.
+        assert!(!FocusDelivery::PointerPress.needs_synthesized_click());
+        assert!(FocusDelivery::NoPointerPress.needs_synthesized_click());
     }
 
     #[test]

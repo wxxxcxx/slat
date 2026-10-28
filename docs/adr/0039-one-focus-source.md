@@ -14,6 +14,11 @@
   can see, and a migration still reveals nothing. It changes no animation
   parameter, no position-mode semantics, no Stack/Tabs presentation, and no
   focus-confirmation rule.
+- Amended by
+  [0055](0055-a-pointer-press-is-not-answered-with-a-synthesized-click.md), which
+  adds one more consequence of the source, on the native focus path rather than
+  on a confirmation reader: a request the pointer itself started posts no
+  synthesized click.
 
 ## Context
 

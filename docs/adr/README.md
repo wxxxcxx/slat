@@ -61,3 +61,4 @@ wayfinding map.
 | [0052](0052-pointer-hit-classifies-spool-chrome.md) | Pointer hit-testing classifies Spool chrome before window identity | Accepted |
 | [0053](0053-column-tabs-bar-is-content-sized-inside-column.md) | The Column Tabs bar is content-sized inside its column | Accepted; supersedes the outside placement and fixed dimensions of 0049 |
 | [0054](0054-pending-size-does-not-create-a-column.md) | Pending native size evidence does not create a navigable column | Accepted; narrows the first-entry application of 0024 and 0032 |
+| [0055](0055-a-pointer-press-is-not-answered-with-a-synthesized-click.md) | A pointer press is not answered with a synthesized click | Accepted; narrows the per-source consequences of 0039 |

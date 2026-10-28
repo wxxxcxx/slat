@@ -30,7 +30,7 @@ use crate::ecs::{
     StrayFocusEvent, StripOffset,
 };
 use crate::events::{Event, FocusObservation};
-use crate::manager::{Application, Display, Window, WindowManager};
+use crate::manager::{Application, Display, FocusDelivery, Window, WindowManager};
 use crate::platform::{Pid, ProcessSerialNumber, WinID, WindowIncarnation, WorkspaceId};
 
 pub(crate) mod activation;
@@ -1683,10 +1683,20 @@ pub(crate) fn reconcile_activation(
         current.outcome = ActivationOutcome::Unconfirmed;
     }
     let psn = app.psn();
-    let result = if let Some((focused_window, focused_psn)) = focused_context {
-        window.focus_without_raise(psn, focused_window, focused_psn)
+    // The key-window change has one other possible author: the user's own
+    // pointer press. When the press is what asked for this focus, `AppKit` is
+    // already turning it into the key-window change, and the synthesized click
+    // that makes the same thing happen programmatically would arrive as a second
+    // press — with no release of its own — inside the application's event stream.
+    let delivery = if request.source == FocusRequestSource::PointerClick {
+        FocusDelivery::PointerPress
     } else {
-        window.focus_with_raise(psn)
+        FocusDelivery::NoPointerPress
+    };
+    let result = if let Some((focused_window, focused_psn)) = focused_context {
+        window.focus_without_raise(psn, focused_window, focused_psn, delivery)
+    } else {
+        window.focus_with_raise(psn, delivery)
     };
     match result {
         Ok(()) => activation_failures.recover(request.window_id),

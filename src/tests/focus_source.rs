@@ -197,6 +197,32 @@ fn a_click_reveals_its_column_like_a_command() {
     );
 }
 
+/// The synthesized click that makes a window key inside its application stands in
+/// for a click that did not happen. A request the pointer itself started already
+/// has one, so it must not be answered with a second press: two presses and one
+/// release leave the application holding a button it never saw released, and the
+/// next pointer movement becomes a drag.
+#[test]
+fn a_pointer_press_is_not_answered_with_a_synthesized_click() {
+    let mut click = settled();
+    focus_by(&mut click, 1, Trigger::Click);
+    assert_focused!(click.world(), 1);
+    assert_eq!(
+        click.mock_state.pointer_press_focus_attempts(),
+        1,
+        "the click's own focus names the pointer press as the key-window author"
+    );
+
+    let mut command = settled();
+    focus_by(&mut command, 1, Trigger::Command);
+    assert_focused!(command.world(), 1);
+    assert_eq!(
+        command.mock_state.pointer_press_focus_attempts(),
+        0,
+        "a command has no press behind it, so the synthesized click is still the only author"
+    );
+}
+
 /// A command focuses by name from somewhere other than the pointer, so it
 /// reveals and the pointer follows the focus.
 #[test]

@@ -56,7 +56,7 @@ use skylight::{
     SLSWindowIteratorGetParentID, SLSWindowIteratorGetTags, SLSWindowIteratorGetWindowID,
     SLSWindowQueryResultCopyWindows, SLSWindowQueryWindows,
 };
-pub use windows::{Window, WindowApi, WindowOS, ax_window_id};
+pub use windows::{FocusDelivery, Window, WindowApi, WindowOS, ax_window_id};
 
 #[cfg(test)]
 pub use process::MockProcessApi;
