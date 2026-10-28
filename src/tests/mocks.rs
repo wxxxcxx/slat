@@ -11,8 +11,9 @@ use crate::events::{DestroySource, Event};
 use crate::manager::app::MockApplicationApi;
 use crate::manager::padding::{native_frame, native_origin, padded_frame};
 use crate::manager::{
-    Application, Display, DisplayObservation, MockProcessApi, MockWindowApi, MockWindowManagerApi,
-    Origin, Size, Window, WindowPadding, WindowSizeRangeObservation, origin_from, origin_to,
+    Application, Display, DisplayObservation, HitSurface, MockProcessApi, MockWindowApi,
+    MockWindowManagerApi, Origin, Size, Window, WindowPadding, WindowSizeRangeObservation,
+    origin_from, origin_to,
 };
 use crate::platform::{Modifiers, Pid, ProcessSerialNumber, WinID, WorkspaceId};
 
@@ -135,6 +136,8 @@ struct MockStateInner {
     fullscreen_spaces: HashSet<WorkspaceId>,
     active_display_id: u32,
     cursor_position: Origin,
+    /// Point overrides that classify as Spool chrome instead of a tracked window.
+    spool_chrome_hits: Vec<IRect>,
     quit_requests: usize,
     event_queue: VecDeque<Event>,
     /// Windows that are gone but which the app's AX window list still reports,
@@ -272,6 +275,7 @@ impl MockState {
                 fullscreen_spaces: HashSet::new(),
                 active_display_id: 0,
                 cursor_position: Origin::ZERO,
+                spool_chrome_hits: Vec::new(),
                 quit_requests: 0,
                 event_queue: VecDeque::new(),
                 stale_window_ids: HashMap::new(),
@@ -1188,6 +1192,15 @@ impl MockState {
         });
     }
 
+    /// Makes every point in `rect` a Spool-owned surface at the hit-test seam.
+    ///
+    /// This models the float Bar where it covers a foreign window: `AppKit` hands
+    /// the click to the panel, while the tracked window is still visible in the
+    /// mock inventory beneath it.
+    pub(crate) fn set_spool_chrome_hit_region(&self, rect: IRect) {
+        self.inner.force_write().spool_chrome_hits.push(rect);
+    }
+
     #[allow(unused)]
     pub fn simulate_window_click(&self, id: WinID) {
         let inner = self.inner.force_read();
@@ -2058,13 +2071,20 @@ impl MockState {
         let s = self.clone();
         wm.expect_find_window_at_point().returning(move |at_point| {
             let point = origin_from(*at_point);
-            s.inner
-                .force_read()
+            let inner = s.inner.force_read();
+            if inner
+                .spool_chrome_hits
+                .iter()
+                .any(|rect| rect.contains(point))
+            {
+                return Ok(HitSurface::SpoolChrome(10_000));
+            }
+            inner
                 .windows
                 .iter()
                 .find_map(|(id, window)| window.frame.contains(point).then_some(id))
+                .map(|id| HitSurface::ForeignWindow(*id))
                 .ok_or(Error::NotFound(format!("no window found at point {point}")))
-                .copied()
         });
 
         wm

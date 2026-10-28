@@ -3,6 +3,7 @@ mod active_workspace_owner;
 mod click_reveal;
 mod column_intent;
 mod column_mode;
+mod column_tabs_click;
 mod column_tabs_sidebar;
 mod command_admission;
 mod command_dispatch;

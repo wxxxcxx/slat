@@ -11,6 +11,7 @@ use mockall::automock;
 use notify::{RecursiveMode, Watcher};
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{MainThreadMarker, msg_send, sel};
+use objc2_app_kit::NSWindow;
 use objc2_core_foundation::{
     CFArray, CFDictionary, CFNumber, CFNumberType, CFRetained, CFString, CFType, CGPoint, CGRect,
     CGSize, kCFBooleanTrue,
@@ -21,6 +22,7 @@ use objc2_core_graphics::{
     CGWarpMouseCursorPosition, CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID,
     kCGWindowAlpha, kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerPID,
 };
+use objc2_foundation::NSPoint;
 use std::collections::{HashMap, HashSet};
 #[cfg(feature = "lua")]
 use std::path::Path;
@@ -280,6 +282,72 @@ pub fn origin_to(point: Origin) -> CGPoint {
     CGPoint::new(point.x.into(), point.y.into())
 }
 
+/// The window number `AppKit` would hand a mouse-down to at one global point.
+///
+/// `SLSFindWindowAndOwner` and `AppKit` can disagree about auxiliary Spool
+/// surfaces: `SkyLight` may name a click-through helper while `AppKit` walks past it
+/// to the window below. Asking `AppKit` for its own target keeps the classification
+/// aligned with where the event will actually go.
+fn appkit_pointer_target(x: f64, y: f64, union_height: f64) -> Option<WinID> {
+    let mtm = MainThreadMarker::new()?;
+    let point = NSPoint::new(x, union_height - y);
+    let window_number = NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(point, 0, mtm);
+    i32::try_from(window_number).ok().filter(|id| *id > 0)
+}
+
+/// Spool's own visible windows, from `AppKit`'s active-space z-order.
+///
+/// This is the chrome registry used to keep a click-through helper from hiding
+/// the interactive panel above it. It records window numbers only; it never
+/// promotes one to managed-window identity.
+fn appkit_spool_window_numbers() -> Option<Vec<WinID>> {
+    let mtm = MainThreadMarker::new()?;
+    let numbers =
+        NSWindow::windowNumbersWithOptions(objc2_app_kit::NSWindowNumberListOptions::empty(), mtm)?;
+    Some(
+        numbers
+            .iter()
+            .map(|number| number.as_i32())
+            .filter(|id| *id > 0)
+            .collect(),
+    )
+}
+
+/// The window `AppKit` would hand a mouse-down to, classified by ownership.
+///
+/// `spool_windows` is `AppKit`'s front-to-back list of Spool's own visible
+/// windows. The `SkyLight` hit is only a candidate: a click-through helper may be
+/// the topmost native surface while `AppKit` delivers the event to an interactive
+/// panel above it or to the foreign window below. The first of those that would
+/// receive a mouse-down owns the press.
+///
+/// This is a pure function over platform evidence so tests can cover the two
+/// ways the sources disagree without opening a window server. It never promotes
+/// a Spool window into managed-window identity (ADR 0013).
+fn classify_pointer_target(
+    skylight_id: WinID,
+    skylight_owned: bool,
+    spool_windows: &[WinID],
+    appkit_target: Option<WinID>,
+) -> HitSurface {
+    if !skylight_owned {
+        return HitSurface::ForeignWindow(skylight_id);
+    }
+    // If AppKit confirms the SkyLight candidate (or a Spool window in front of
+    // it) receives the press, this is interactive chrome. If AppKit names a
+    // foreign window instead, the SkyLight surface ignored the mouse and the
+    // press belongs below it.
+    if appkit_target.is_none_or(|target| target == skylight_id) {
+        return HitSurface::SpoolChrome(skylight_id);
+    }
+    if let Some(target) = appkit_target.filter(|target| spool_windows.contains(target)) {
+        return HitSurface::SpoolChrome(target);
+    }
+    HitSurface::ForeignWindow(
+        appkit_target.expect("the branches above handled agreement and Spool ownership"),
+    )
+}
+
 pub fn size_from(size: CGSize) -> Size {
     Size::new(round_px(size.width), round_px(size.height))
 }
@@ -408,7 +476,7 @@ pub trait WindowManagerApi: Send + Sync {
         spaces: &[WorkspaceId],
         config: &Config,
     ) -> Result<(Vec<Window>, Vec<WinID>)>;
-    /// Finds the `WinID` of a window at a given screen point.
+    /// Classifies the topmost surface at a given screen point.
     ///
     /// # Arguments
     ///
@@ -416,8 +484,9 @@ pub trait WindowManagerApi: Send + Sync {
     ///
     /// # Returns
     ///
-    /// `Ok(WinID)` with the found window's ID if successful, otherwise `Err(Error)`.
-    fn find_window_at_point(&self, point: &CGPoint) -> Result<WinID>;
+    /// `Ok(HitSurface)` when a window would receive the press, otherwise
+    /// `Err(Error)`. A Spool chrome hit is returned, not skipped.
+    fn find_window_at_point(&self, point: &CGPoint) -> Result<HitSurface>;
     /// Returns a list of `WinID`s for all windows in a given workspace (space).
     ///
     /// # Arguments
@@ -500,6 +569,31 @@ pub trait WindowManagerApi: Send + Sync {
 /// It allows for dynamic dispatch to the OS-specific window management implementation.
 #[derive(Deref, DerefMut, Resource)]
 pub struct WindowManager(pub Box<dyn WindowManagerApi>);
+
+/// What a pointer hit belongs to at the platform hit-test seam.
+///
+/// This classifies the surface that would receive the press; it does not
+/// establish window identity. A Spool chrome hit never enters focus, layout,
+/// reveal, or identity evidence ([ADR
+/// 0013](../docs/adr/0013-space-handover-only-native-identity.md)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HitSurface {
+    /// A Spool-owned surface that would receive the press. Its own `AppKit`
+    /// control handles the click; the covered window must not.
+    SpoolChrome(WinID),
+    /// A window owned by another process, eligible for the ordinary focus path.
+    ForeignWindow(WinID),
+}
+
+impl HitSurface {
+    /// The window id only when the hit belongs to another process.
+    pub fn foreign_window(self) -> Option<WinID> {
+        match self {
+            Self::SpoolChrome(_) => None,
+            Self::ForeignWindow(window_id) => Some(window_id),
+        }
+    }
+}
 
 /// `WindowManagerOS` is the macOS-specific implementation of the `WindowManagerApi` trait.
 /// It directly interacts with the macOS `SkyLight` and Accessibility APIs to manage windows.
@@ -884,7 +978,7 @@ impl WindowManagerApi for WindowManagerOS {
         Ok((found_windows, offscreen_windows))
     }
 
-    /// Finds a window at a given screen point using `SkyLight` API.
+    /// Classifies the topmost window at a given screen point.
     ///
     /// # Arguments
     ///
@@ -892,8 +986,9 @@ impl WindowManagerApi for WindowManagerOS {
     ///
     /// # Returns
     ///
-    /// `Ok(WinID)` with the found window's ID if successful, otherwise `Err(Error)`.
-    fn find_window_at_point(&self, point: &CGPoint) -> Result<WinID> {
+    /// `Ok(HitSurface)` when a window would receive the press, otherwise
+    /// `Err(Error)`.
+    fn find_window_at_point(&self, point: &CGPoint) -> Result<HitSurface> {
         let mut window_id: WinID = 0;
         let mut window_conn_id: ConnID = 0;
         let mut window_point = CGPoint { x: 0f64, y: 0f64 };
@@ -910,28 +1005,32 @@ impl WindowManagerApi for WindowManagerOS {
             )
         }
         .to_result(function_name!())?;
-        if self.main_cid == window_conn_id {
-            unsafe {
-                SLSFindWindowAndOwner(
-                    self.main_cid,
-                    window_id,
-                    -1,
-                    0,
-                    point,
-                    &mut window_point,
-                    &mut window_id,
-                    &mut window_conn_id,
-                )
-            }
-            .to_result(function_name!())?;
-        }
         if window_id == 0 {
-            Err(Error::invalid_window(&format!(
+            return Err(Error::invalid_window(&format!(
                 "could not find a window at {point:?}",
-            )))
-        } else {
-            Ok(window_id)
+            )));
         }
+        if self.main_cid != window_conn_id {
+            return Ok(HitSurface::ForeignWindow(window_id));
+        }
+
+        // SkyLight can name an auxiliary Spool surface (a click-through ghost,
+        // tooltip, or an inactive panel) while AppKit would deliver the
+        // mouse-down to another owner. The AppKit-owned window list tells us
+        // whether any interactive Spool chrome sits at the hit; otherwise use
+        // AppKit's target, which may be the foreign window below.
+        let union_height =
+            objc2_app_kit::NSScreen::screens(MainThreadMarker::new().expect("main thread"))
+                .iter()
+                .map(|screen| screen.frame().origin.y + screen.frame().size.height)
+                .fold(0.0_f64, f64::max);
+        let spool_windows = appkit_spool_window_numbers().unwrap_or_default();
+        Ok(classify_pointer_target(
+            window_id,
+            true,
+            &spool_windows,
+            appkit_pointer_target(point.x, point.y, union_height),
+        ))
     }
 
     /// Returns a list of windows in a given workspace.
@@ -1775,6 +1874,60 @@ mod window_size_range_tests {
                 min: Size::ZERO,
                 max: Size::new(1, 1),
             })
+        );
+    }
+}
+
+#[cfg(test)]
+mod pointer_hit_tests {
+    use super::{HitSurface, classify_pointer_target};
+
+    #[test]
+    fn a_foreign_skylight_hit_stays_a_foreign_window() {
+        assert_eq!(
+            classify_pointer_target(40, false, &[80], Some(40)),
+            HitSurface::ForeignWindow(40)
+        );
+    }
+
+    #[test]
+    fn an_interactive_spool_panel_claims_its_press() {
+        assert_eq!(
+            classify_pointer_target(80, true, &[80, 81], Some(80)),
+            HitSurface::SpoolChrome(80),
+            "SkyLight and AppKit agree that the panel is interactive"
+        );
+        assert_eq!(
+            classify_pointer_target(81, true, &[80, 81], Some(80)),
+            HitSurface::SpoolChrome(80),
+            "a click-through helper below the interactive panel cannot hide it"
+        );
+        assert_eq!(
+            classify_pointer_target(81, true, &[81], None),
+            HitSurface::SpoolChrome(81),
+            "AppKit may decline to name a non-activating panel, but ownership still stops the tap"
+        );
+    }
+
+    #[test]
+    fn a_click_through_spool_helper_falls_through_to_the_foreign_window() {
+        assert_eq!(
+            classify_pointer_target(81, true, &[80, 81], Some(40)),
+            HitSurface::ForeignWindow(40),
+            "AppKit names a foreign window below the ignored helper"
+        );
+        assert_eq!(
+            classify_pointer_target(81, true, &[81], Some(40)),
+            HitSurface::ForeignWindow(40)
+        );
+    }
+
+    #[test]
+    fn an_unlisted_spool_surface_still_never_becomes_a_foreign_window() {
+        assert_eq!(
+            classify_pointer_target(90, true, &[], Some(90)),
+            HitSurface::SpoolChrome(90),
+            "AppKit confirmed this is our interactive surface"
         );
     }
 }

@@ -610,7 +610,10 @@ fn scroll_column_under_cursor(
     let Some(point) = window_manager.cursor_position() else {
         return (false, None, None);
     };
-    let Ok(window_id) = window_manager.find_window_at_point(&point) else {
+    let Ok(hit) = window_manager.find_window_at_point(&point) else {
+        return (false, None, None);
+    };
+    let Some(window_id) = hit.foreign_window() else {
         return (false, None, None);
     };
     let Some((_, entity)) = placement.windows.find_any(window_id) else {

@@ -181,8 +181,12 @@ fn mouse_moved_trigger(
         }
         *last_find_query = Some(now);
 
-        let Ok(window_id) = window_manager.find_window_at_point(point) else {
+        let Ok(hit) = window_manager.find_window_at_point(point) else {
             debug!("can not find window at point {point:?}");
+            continue;
+        };
+        let Some(window_id) = hit.foreign_window() else {
+            trace!(?hit, "pointer is over Spool chrome, not a window hover");
             continue;
         };
         if windows
@@ -411,9 +415,19 @@ fn mouse_down_trigger(
             continue;
         }
 
-        let Ok(window_id) = ctx.window_manager.find_window_at_point(point) else {
+        let Ok(hit) = ctx.window_manager.find_window_at_point(point) else {
             continue;
         };
+        let Some(window_id) = hit.foreign_window() else {
+            trace!(
+                ?hit,
+                "Spool chrome owns the press; no window focus or reveal"
+            );
+            continue;
+        };
+        // A chrome surface owns its own pixels but not a permanent region.
+        // Once the platform hit says this point is a foreign window again, an
+        // ordinary focus change may reveal it exactly as before.
         let Some((window, entity)) = ctx.windows.find(window_id) else {
             // The click landed on a native surface Spool does not manage: a
             // save sheet, a drawer, an application's own panel. It is not a
@@ -596,7 +610,10 @@ fn mouse_resize_trigger(
         let window_id = if let Some(window_id) = state.window_id {
             window_id
         } else {
-            let Ok(window_id) = window_manager.find_window_at_point(point) else {
+            let Ok(hit) = window_manager.find_window_at_point(point) else {
+                continue;
+            };
+            let Some(window_id) = hit.foreign_window() else {
                 continue;
             };
             state.window_id = Some(window_id);
