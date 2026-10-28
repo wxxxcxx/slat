@@ -1,0 +1,13 @@
+Set column slot width in points, a viewport percentage, or inherit
+
+Usage: spool space layout width [OPTIONS] --column <column> <value>
+
+Arguments:
+  <value>  
+
+Options:
+      --column <column>    
+      --space <space>      
+      --json               
+      --timeout <timeout>  [default: 5s]
+  -h, --help               Print help

@@ -1,0 +1,13 @@
+Inspect a resource; --show replaces the default fields
+
+Usage: spool window inspect [OPTIONS] <id>
+
+Arguments:
+  <id>  
+
+Options:
+      --json               
+      --timeout <timeout>  [default: 5s]
+      --source <source>    [default: spool] [possible values: spool, native]
+      --show <show>        
+  -h, --help               Print help

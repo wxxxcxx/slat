@@ -1,0 +1,5 @@
+error: unrecognized subcommand 'width'
+
+Usage: spool window [COMMAND]
+
+For more information, try '--help'.

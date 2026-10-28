@@ -1,0 +1,16 @@
+Grow width by the configured viewport ratio without cycling. The step is options.window_resize_step of the usable viewport, and growth stops at 100%; it does not wrap to a preset. A column's window content excludes the Column Tabs bar.
+
+Usage: spool window width grow [OPTIONS]
+
+Options:
+      --window <window>
+          
+
+      --json
+          
+
+      --timeout <timeout>
+          [default: 5s]
+
+  -h, --help
+          Print help (see a summary with '-h')

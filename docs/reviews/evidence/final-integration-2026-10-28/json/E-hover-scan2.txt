@@ -1,0 +1,17 @@
+x=840 tooltip_window=none
+x=855 tooltip_window=none
+x=870 tooltip_window=none
+x=885 tooltip_window=none
+x=900 tooltip_window=none
+x=915 tooltip_window=37937 26 871.0 34.0 167.0 25.0 1
+x=930 tooltip_window=37937 26 871.0 34.0 167.0 25.0 1
+x=945 tooltip_window=37937 26 871.0 34.0 167.0 25.0 1
+x=960 tooltip_window=37937 26 874.0 32.0 184.0 25.0 1
+x=975 tooltip_window=37937 26 871.0 34.0 167.0 25.0 1
+x=990 tooltip_window=37937 26 763.0 32.0 448.0 25.0 1
+x=1005 tooltip_window=37937 26 956.0 34.0 168.0 25.0 1
+x=1020 tooltip_window=37937 26 956.0 34.0 168.0 25.0 1
+x=1035 tooltip_window=37937 26 956.0 34.0 168.0 25.0 1
+x=1050 tooltip_window=37937 26 956.0 34.0 168.0 25.0 1
+x=1065 tooltip_window=37937 26 956.0 34.0 168.0 25.0 1
+x=1080 tooltip_window=none

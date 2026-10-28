@@ -1,0 +1,2 @@
+first_hover_point=(1285,540)
+second_hover_point=(1285,565)

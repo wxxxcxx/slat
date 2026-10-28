@@ -1,0 +1,4 @@
+Usage: spool service start
+
+Options:
+  -h, --help  Print help

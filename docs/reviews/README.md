@@ -4,6 +4,10 @@ Reviews, implementation results, and acceptance runs are historical records.
 Use the active guides and ADRs for current behavior, and the linked evidence
 directories when an acceptance claim needs its raw measurements.
 
+## Final Acceptances
+
+- [Final integration live acceptance — 2026-10-28](final-integration-live-acceptance-2026-10-28.md)
+
 ## Code Health and Refactors
 
 - [Full code review and refactor recommendations — 2026-09-05](2026-09-05-full-code-review.md)
