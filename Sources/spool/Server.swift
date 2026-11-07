@@ -141,6 +141,10 @@ public final class SpoolServer: @unchecked Sendable {
                 coordinator.focusParent()
             case "child", "c":
                 coordinator.focusChild()
+            case "next", "n":
+                coordinator.focusNext()
+            case "prev":
+                coordinator.focusPrev()
             default:
                 return RPCResponse.failure(id: request.id, message: "Unknown focus direction '\(dirStr)'")
             }

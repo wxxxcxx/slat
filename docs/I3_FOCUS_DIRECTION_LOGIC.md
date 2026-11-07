@@ -402,71 +402,67 @@ void tree_next(Con *con, direction_t direction) {
 
 ---
 
-## 9. 和 Spool 当前实现的对比
+### 9. 和 Spool 当前实现的对比
 
-Spool 走的是**几何中心算法**，不是 i3 的树遍历。
+Spool 已全面废弃旧有的几何中心与屏幕坐标判定算法，完全重写为 **i3wm 容器树遍历算法（`get_tree_next` + 焦点栈 `con_descend_focused`）**。
 
 ### 9.1 Spool 的实际代码路径
 
 | 层 | 位置 | 行为 |
 | :--- | :--- | :--- |
-| IPC 分发 | `Sources/spool/Server.swift:129-148` | `focus` 方法接受 `left/right/up/down/parent/child`（同时接受 `h/j/k/l/p/c` 别名），转调 coordinator |
-| 菜单/快捷键 | `Sources/SpoolApp/AppDelegate.swift:89-120`、`163-192` | `⌥⌘H/J/K/L` → `focusLeft/Right/Up/Down`（守护进程在跑时走 IPC `focus`，否则直接调 coordinator），`⌥⌘P` → `focusParent`，`⌥⌘C` → `focusChild` |
-| 协调器 | `Sources/SpoolCore/TilingCoordinator.swift:683-722` | 调 `tree.focusDirection(...)`，然后 `recordManualFocus` → `updateFocusBackdrop` → `focusSystemWindow` |
-| 算法本体 | `Sources/SpoolCore/Tree/ContainerTree.swift:388-476` | 见 9.2 |
+| IPC 分发 | `Sources/spool/Server.swift:129-155` | `focus` 方法接受 `left/right/up/down/parent/child/next/prev`（同时接受 `h/j/k/l/p/c/n` 别名），转调 coordinator |
+| 菜单/快捷键 | `Sources/SpoolApp/AppDelegate.swift:89-120`、`163-210` | `⌥⌘H/J/K/L` → `focusLeft/Right/Up/Down`（守护进程在跑时走 IPC `focus`，否则直接调 coordinator），`⌥⌘P` → `focusParent`，`⌥⌘C` → `focusChild` |
+| 协调器 | `Sources/SpoolCore/TilingCoordinator.swift:705-755` | 调 `tree.focusDirection(...)` / `tree.focusNext()` / `tree.focusPrev()`，彻底移除 `screenBounds` 参数，然后 `recordManualFocus` → `updateFocusBackdrop` → `focusSystemWindow` |
+| 算法本体 | `Sources/SpoolCore/Tree/ContainerTree.swift` | 实现 `getTreeNext`、`descendFocused`、`recordFocus`、`focusDirection`、`focusParent`、`focusChild`、`focusNext`、`focusPrev` |
+| 配置模型 | `Sources/SpoolKit/Models/LayoutConfig.swift` | 引入 `FocusWrapping` 枚举（`off`, `on`, `force`, `workspace`），默认值为 `.on` |
 
-### 9.2 算法本体（`ContainerTree.swift:388-476`）
+### 9.2 算法本体与核心实现（`ContainerTree.swift`）
 
-```swift
-let layouts = computeLayout(in: screenBounds)   // 先算出每个节点的目标矩形
-let leaves  = allLeaves()
-guard leaves.count > 1 else { return focusedNodeID }
+Spool 的方向导航完全基于树结构，不依赖任何像素坐标与公差判定：
 
-// 焦点若停在 split 容器上，解析成它的第一个叶子
-if case .split = node { resolvedCurrentID = node.allLeaves().first?.id ?? ... }
+1. **起点判定**：以 `focusedNode`（叶子容器或父级 Split 容器）为起点，**不进行任何首叶预解析**，Split 容器作为其父容器的子节点直接参与兄弟查找。
+2. **向上冒泡与兄弟查找**：
+   - 方向轴映射：`left`/`right` 映射为 `.horizontal`，`up`/`down` 映射为 `.vertical`。
+   - 兄弟位置：`left`/`up` 为前一个（BEFORE），`right`/`down` 为后一个（AFTER）。
+   - 层级匹配：向上爬升时，检查 `parent.children.count > 1 && parent.orientation == targetOrientation`。若满足且存在直系兄弟，直接返回该兄弟节点；若不存在则计算该层回环候选 `wrap`。
+3. **四档 `focus_wrapping` 策略**：
+   - `force`：在首个匹配的父容器层级若无直系兄弟，直接返回本层 `wrap`，焦点绝不脱离该父容器。
+   - `on`（默认）/ `workspace`：记录最内层回环候选 `first_wrap`（后续层级不覆盖）；遍历至根节点仍无直系兄弟时返回 `first_wrap`。
+   - `off`：边界不回环，遍历至根节点仍无匹配时返回 `nil`，焦点保持不变。
+4. **焦点栈维护与下沉（`focus_head` / `descendFocused`）**：
+   - `ContainerTree.focusStack: [UUID: [UUID]]` 存储每个 Split 容器的子节点 MRU 焦点历史。
+   - 在任何焦点转移时（方向键、`focusParent`、`focusChild`、鼠标点击、新窗口插入、窗口关闭），递归更新祖先链的焦点栈。
+   - 方向导航命中目标容器后，若目标为 Split 容器，调用 `descendFocused` 顺着焦点栈下沉至活跃叶子容器，确保焦点永远落在叶子窗口。
+   - `focusChild()` 同样通过 `descendFocused` 下沉至焦点栈顶叶子（而非旧实现的子树固定第一个叶子）。
+5. **`focus next` / `focus prev`**：
+   - 依父容器朝向自动转换方向：水平时 `next`=`right`，`prev`=`left`；垂直时 `next`=`down`，`prev`=`up`，完全遵循 i3 `src/commands.c:1299-1317`。
 
-// 候选：半平面判据（带 5px 容差）
-case .left:  isCandidate = rect.maxX <= currentRect.minX + 5 || center.x < currentCenter.x - 5
-case .right: isCandidate = rect.minX >= currentRect.maxX - 5 || center.x > currentCenter.x + 5
-case .up:    isCandidate = rect.maxY <= currentRect.minY + 5 || center.y < currentCenter.y - 5
-case .down:  isCandidate = rect.minY >= currentRect.maxY - 5 || center.y > currentCenter.y + 5
+### 9.3 现状对照清单
 
-// 打分：正交方向偏差 ×2 惩罚，取最小
-case .left, .right: distance = abs(dx) + abs(dy) * 2.0
-case .up, .down:    distance = abs(dy) + abs(dx) * 2.0
-```
-
-无候选时执行**全局回环**（`ContainerTree.swift:440-468`）：`left` 取所有叶子中 `midX` 最大的（最右），`right` 取最小的（最左），`up` 取 `midY` 最大的（最下），`down` 取最小的（最上）。
-
-### 9.3 差异清单
-
-| 维度 | i3wm | Spool 现状 |
+| 维度 | i3wm | Spool 当前实现 |
 | :--- | :--- | :--- |
-| 判据来源 | 树结构（`nodes_head` 顺序 + 父容器朝向） | 几何矩形（中心点 + 半平面 + 加权距离） |
-| 方向语义 | 轴 + 前后，由父容器 layout 决定（stacked 用上下切、tabbed 用左右切） | 纯屏幕坐标方向，与 layout 无关 |
-| 回环 | 四档 `focus_wrapping`（`no`/`yes`/`force`/`workspace`），默认先跨屏再回环 | 无条件全局回环到最右/最左/最下/最上 |
-| 跨屏 | `get_output_next` 按投影重叠 + 最近距离找相邻显示器工作区 | 无：`currentScreenBounds` 只取 `NSScreen.main ?? NSScreen.screens.first`（`TilingCoordinator.swift:164-181`），单屏模型 |
-| 悬浮窗口 | 有独立分支（只左右、按创建顺序、无条件回环） | 无悬浮窗口概念，全部是叶容器 |
-| 全屏 | `CF_OUTPUT` / `CF_GLOBAL` 两处短路 + `con_fullscreen_permits_focusing` 放行检查 | 无方向聚焦层面的全屏限制（全屏窗口只在 backdrop 渲染时特判） |
-| 焦点栈 | `focus_head` 焦点栈驱动 `focus child` / `focus next` / workspace 落地 | 无焦点栈；`focusChild` 固定取子树第一个叶子（`ContainerTree.swift:373-383`）；无 `focus next/prev` |
-| 焦点停在 split 上 | 参与第 2 节兄弟查找（`con->type` 是普通容器也会命中父层规则） | 先解析成"第一个叶子"再算（`ContainerTree.swift:393-397`） |
-| 命名对齐 | `direction_from_orientation_position` 等工具函数 | 无对应抽象，方向直接是 `Direction` 枚举（`ContainerNode.swift:18-27`） |
-| 容差 | 无（结构判定） | 5px（`+ 5` / `- 5`），用于吸收 gap 与浮点误差 |
+| 判定来源 | 树结构（`children` 链表顺序 + 父容器朝向） | **完全一致**：严格按树结构向上爬升遍历 |
+| 几何坐标与公差 | 树内查找完全不用坐标，无公差 | **完全一致**：彻底删除 `5px` 公差、`distance` 权重、`abs(dx)` 与 `midX/midY` |
+| API 签名 | `tree_next(con, direction)`（无屏幕坐标） | **完全一致**：`focusDirection(_ direction: Direction)`，移除 `screenBounds` 参数 |
+| 回环机制 | 四档 `focus_wrapping`（`off`/`on`/`force`/`workspace`） | **完全一致**：`LayoutConfig.focusWrapping` 提供完整四档策略，默认 `.on` |
+| 焦点栈 | 每容器 `focus_head` 驱动 `con_descend_focused` / `focus child` | **完全一致**：`focusStack` 动态记录 MRU 焦点栈，`focusChild` 下沉至栈顶叶子 |
+| 起点非叶容器 | 停在 Split 上时作为子节点直接参与查找 | **完全一致**：移除了首叶预解析，Split 容器直接参与兄弟查找 |
+| `focus next/prev` | 依父容器朝向自动转换为具体方向导航 | **完全一致**：新增 `focusNext()` / `focusPrev()` 及 CLI/IPC 支持 |
+| 跨屏跨输出 | `get_output_next` 找物理相邻显示器 | **单屏降级无操作**：Spool 当前为单屏 Space 模型，单屏跨屏搜索为 safe no-op，直接回退到 `first_wrap` |
+| 悬浮窗口 | `CT_FLOATING_CON` 独立左右循环 | **未引入**：Spool 为纯平铺平铺窗口模型，macOS 独立对话框由系统浮动管理 |
+| Tabbed / Stacked | tabbed 按水平、stacked 按垂直处理 | **未引入**：Spool 仅支持水平与垂直分割（SplitOrientation） |
 
-### 9.4 差异带来的可观察后果
+### 9.4 仍未引入的 i3 特性及原因
 
-1. **在 `splith` 工作区里按 `up/down`**：i3 可能直接跨屏或回环（因为 workspace 层不匹配垂直轴，一路冒泡）；Spool 会在几何上找"上方最近的那一行"，跨行也能命中。Spool 更符合直觉，但会出现 i3 中不存在的"跨分支跳跃"。
-2. **5px 容差的实际作用**：`+5` / `-5` 把「边缘紧贴或轻微重叠 ±5px」的容器也算作该方向候选。要想让同一对容器在 `left` 与 `right` 两个方向上同时被判为候选，需要当前容器宽（或高）≤ 10px，Spool 的 `80 x 80` 容器下限使这种情况不会出现；真正的影响是边缘情况下的选择结果与 i3 的"严格链表顺序"不一致。
-3. **回环不区分层级**：Spool 的全局回环会跳到"最右的任意叶子"，不保证是同一行；i3 的 `first_wrap` 保证回环发生在**被卡住的那一层**。
-4. **无 `focus next/prev`**：向 IPC 客户端暴露的命令面比 i3 窄（`Sources/spool/Server.swift:129-148` 只有方向 + parent/child）。
-
-### 9.5 如果要向 i3 靠拢，最小改动顺序
-
-1. **给容器树补焦点栈**（每个节点维护一个 `focusOrder: [UUID]`，聚焦时把路径上的节点挪到队首），先把 `focusChild` 从"第一个叶子"改成"焦点栈顶叶子"，再谈 `focus next/prev`。
-2. **把方向判定从几何切到结构**：在 `ContainerNode` 上加 `orientation`（已有）后，实现与 `get_tree_next` 等价的向上冒泡循环，返回"下一个节点"而不是"最近的矩形"。
-3. **引入 `FocusWrapping` 配置项**（`no`/`yes`/`force`/`workspace`）到 `LayoutConfig`（`Sources/SpoolKit/Models/LayoutConfig.swift`），替换当前的强制回环。
-4. **多显示器支持**前，`workspace` 与跨屏两档只能等价于 `force`，需要在文档里写明这是"单屏降级语义"。
-5. **几何算法不必删除**：可作为 `focusDirection` 的 fallback，用于 i3 结构判定返回 `NULL` 的场景（例如布局出现非对齐的奇特结构时）。但要写成显式配置项，避免两套语义静默混用。
+1. **多显示器跨屏聚焦（Multi-Monitor / Cross-Output Hop）**：
+   - i3 在遍历至 workspace 根节点后，会通过 `get_tree_next_workspace` 查找相邻物理显示器上的可见工作区。
+   - Spool 当前技术栈中，`ContainerTree` 依 macOS Space 独立管理，且主要聚焦于单显示器平铺架构。单显示器环境下跨屏查找天然返回 `nil`，依 i3 规则自动回退至 `first_wrap`。因此目前作为确定性单屏 no-op，未添加多余的多屏探测代码。
+2. **悬浮窗口链表（Floating Containers / `floating_head`）**：
+   - i3 拥有专属的 `CT_FLOATING_CON` 容器层，支持 `focus floating` 与悬浮窗口左右轮转。
+   - Spool 的窗口模型完全基于平铺叶子容器管理，macOS 系统的 Panel、固定小窗口、保存对话框等天然由 WindowServer 浮动在上方，不进入平铺树，因此无需实现 i3 的 `floating_head`。
+3. **Tabbed / Stacked 容器布局**：
+   - i3 支持将容器设置为标签页或折叠堆叠模式。
+   - Spool 目前专注于 i3 风格的 N 叉树水平/垂直二元分割，不包含 tab 渲染组件。代码中已预留注释说明 `con_orientation` 的对应映射关系。
 
 ---
 

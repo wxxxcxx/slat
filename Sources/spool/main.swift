@@ -74,7 +74,7 @@ func handleStatus() {
 
 func handleFocus(args: [String]) {
     guard let direction = args.first else {
-        print("Error: Missing direction. Expected: left, right, up, down, parent, child")
+        print("Error: Missing direction. Expected: left, right, up, down, parent, child, next, prev")
         exit(1)
     }
 

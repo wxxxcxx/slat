@@ -10,7 +10,17 @@ public final class ContainerTree: @unchecked Sendable, CustomStringConvertible {
     public private(set) var root: ContainerNode?
 
     /// The currently focused container node ID (can be a leaf or a parent split container).
-    public var focusedNodeID: UUID?
+    public var focusedNodeID: UUID? {
+        didSet {
+            if let focusedNodeID {
+                recordFocus(focusedNodeID)
+            }
+        }
+    }
+
+    /// Focus history stack per split container ID, ordered from most-recently focused child to least-recently focused.
+    /// Matches i3's `focus_head` TAILQ per container (data.h:742-746, con.c:250-274).
+    public private(set) var focusStack: [UUID: [UUID]] = [:]
 
     /// Layout configuration (padding, gap, spread, thresholds).
     public var config: LayoutConfig
@@ -19,6 +29,7 @@ public final class ContainerTree: @unchecked Sendable, CustomStringConvertible {
         self.config = config
         self.root = nil
         self.focusedNodeID = nil
+        self.focusStack = [:]
     }
 
     // MARK: - Layout Computation
@@ -109,8 +120,11 @@ public final class ContainerTree: @unchecked Sendable, CustomStringConvertible {
     /// Sets the root container node directly.
     public func setRoot(_ newRoot: ContainerNode?) {
         self.root = newRoot
+        cleanupFocusStack()
         if let newRoot, focusedNodeID == nil || findNode(by: focusedNodeID!) == nil {
             focusedNodeID = newRoot.allLeaves().first?.id ?? newRoot.id
+        } else if let focusedNodeID {
+            recordFocus(focusedNodeID)
         }
     }
 
@@ -118,6 +132,7 @@ public final class ContainerTree: @unchecked Sendable, CustomStringConvertible {
     public func clear() {
         self.root = nil
         self.focusedNodeID = nil
+        self.focusStack.removeAll()
     }
 
     /// Builds the tree using the Active Z-Order Spiral / Dwindle strategy from DESIGN_SPEC.md §5.3.
@@ -270,8 +285,9 @@ public final class ContainerTree: @unchecked Sendable, CustomStringConvertible {
         }
 
         self.root = prune(node: currentRoot)
+        cleanupFocusStack()
 
-        if focusedNodeID == nodeID {
+        if focusedNodeID == nodeID || (focusedNodeID != nil && findNode(by: focusedNodeID!) == nil) {
             focusedNodeID = root?.allLeaves().first?.id ?? root?.id
         }
     }
@@ -286,6 +302,7 @@ public final class ContainerTree: @unchecked Sendable, CustomStringConvertible {
         }
 
         self.root = root.swappingNodes(idA: idA, idB: idB, nodeA: nodeA, nodeB: nodeB)
+        cleanupFocusStack()
     }
 
     /// Swaps two windows by their WindowIDs.
@@ -336,9 +353,73 @@ public final class ContainerTree: @unchecked Sendable, CustomStringConvertible {
         self.root = root.replacingNode(id: id, with: newSplit)
     }
 
+    // MARK: - Focus History & Stack (i3 focus_head semantics)
+
+    /// Prunes stale split container keys and removed child node IDs from the focus stack.
+    private func cleanupFocusStack() {
+        guard let root = root else {
+            focusStack.removeAll()
+            return
+        }
+        func collectNodeIDs(from node: ContainerNode, into set: inout Set<UUID>) {
+            set.insert(node.id)
+            for child in node.children {
+                collectNodeIDs(from: child, into: &set)
+            }
+        }
+        var liveIDs = Set<UUID>()
+        collectNodeIDs(from: root, into: &liveIDs)
+
+        focusStack = focusStack.filter { liveIDs.contains($0.key) }
+        for (k, v) in focusStack {
+            focusStack[k] = v.filter { liveIDs.contains($0) }
+        }
+    }
+
+    /// Updates the focus history stack for all ancestors of `nodeID` up to the root container.
+    /// Equivalent to i3's `con_focus` (src/con.c:250-274) which moves the active container to the head of
+    /// its parent's `focus_head` list recursively.
+    public func recordFocus(_ nodeID: UUID) {
+        guard let root = root, root.contains(id: nodeID) else { return }
+        var currentID = nodeID
+        while let parent = findParent(of: currentID) {
+            guard case .split(let parentID, _, let children, _) = parent else { break }
+            var currentList = focusStack[parentID] ?? []
+            currentList.removeAll(where: { $0 == currentID })
+            currentList.insert(currentID, at: 0)
+            for child in children {
+                if !currentList.contains(child.id) {
+                    currentList.append(child.id)
+                }
+            }
+            let childIDs = Set(children.map { $0.id })
+            currentList = currentList.filter { childIDs.contains($0) }
+            focusStack[parentID] = currentList
+            currentID = parentID
+        }
+    }
+
+    /// Descends along the focus stack starting from `node` until reaching a leaf container.
+    /// Matches i3's `con_descend_focused` (src/con.c:1693-1699).
+    public func descendFocused(_ node: ContainerNode) -> ContainerNode {
+        var current = node
+        while case .split(let splitID, _, let children, _) = current {
+            guard !children.isEmpty else { break }
+            let order = focusStack[splitID] ?? []
+            if let topID = order.first(where: { id in children.contains(where: { $0.id == id }) }),
+               let next = children.first(where: { $0.id == topID }) {
+                current = next
+            } else {
+                current = children[0]
+            }
+        }
+        return current
+    }
+
     // MARK: - Focus Navigation
 
     /// Moves focus up to the parent split container (expanding backdrop bubble around all children).
+    /// Updates the focus stack for all ancestors above the parent.
     @discardableResult
     public func focusParent() -> UUID? {
         guard let currentID = focusedNodeID,
@@ -349,111 +430,158 @@ public final class ContainerTree: @unchecked Sendable, CustomStringConvertible {
         return parent.id
     }
 
-    /// Moves focus down into the first leaf child of the current container.
+    /// Moves focus down into the focus-stack top leaf of the current container.
+    /// Matches i3's `level_down` (src/tree.c:409-429) using `con_descend_focused`.
     @discardableResult
     public func focusChild() -> UUID? {
         guard let currentID = focusedNodeID,
               let currentNode = findNode(by: currentID) else {
             return focusedNodeID
         }
-        if let firstLeaf = currentNode.allLeaves().first {
-            self.focusedNodeID = firstLeaf.id
-            return firstLeaf.id
+        guard currentNode.isSplit else {
+            return currentID
         }
-        return currentID
+        let leaf = descendFocused(currentNode)
+        self.focusedNodeID = leaf.id
+        return leaf.id
     }
 
-    /// Navigates focus in the specified direction among leaf containers based on geometric centers,
-    /// with wrap-around fallback when reaching boundaries.
+    /// Finds the next container node in the given direction according to i3's tree-walking algorithm.
+    /// Matches `get_tree_next` from i3's `src/tree.c:503-587`.
+    ///
+    /// - Loops upward along the container hierarchy towards root.
+    /// - Evaluates parents where `parent.children.count > 1` and `parent.orientation == orientation_from_direction`.
+    ///   Orientation mapping:
+    ///   - .horizontal -> HORIZ (i3 also maps tabbed -> HORIZ; Spool has neither stacked nor tabbed, so horizontal split is HORIZ)
+    ///   - .vertical -> VERT (i3 also maps stacked -> VERT)
+    /// - Checks previous (BEFORE, for left/up) or next (AFTER, for right/down) sibling in `children` order.
+    /// - If no immediate sibling exists, records `first_wrap` (lowest level / innermost) and continues upward.
+    /// - Evaluates `focus_wrapping`:
+    ///   - .force: returns wrap immediately from the first matching parent (ensures focus never escapes the parent).
+    ///   - .on / .workspace: records lowest-level wrap candidate; returns it if no sibling found upon reaching root.
+    ///   - .off: does not wrap; returns nil if no sibling exists along the path.
+    /// - Cross-monitor output hop (`get_tree_next_workspace`) in i3 is a documented no-op for single monitor.
+    public func getTreeNext(from startNode: ContainerNode, direction: Direction) -> ContainerNode? {
+        guard let root = root else { return nil }
+
+        // con_orientation(parent): .horizontal -> HORIZ, .vertical -> VERT.
+        // orientation_from_direction: left/right -> HORIZ, up/down -> VERT.
+        let targetOrientation: SplitOrientation = (direction == .left || direction == .right) ? .horizontal : .vertical
+        // position_from_direction: left/up -> BEFORE, right/down -> AFTER.
+        let isBefore = (direction == .left || direction == .up)
+
+        var current = startNode
+        var firstWrap: ContainerNode? = nil
+
+        // Loop upward while current node is not the root (workspace equivalent in single-monitor Spool).
+        while current.id != root.id {
+            guard let parent = findParent(of: current.id) else { break }
+
+            if parent.children.count > 1, parent.orientation == targetOrientation {
+                let siblings = parent.children
+                guard let currentIndex = siblings.firstIndex(where: { $0.id == current.id }) else {
+                    break
+                }
+
+                let next: ContainerNode?
+                if isBefore {
+                    next = (currentIndex > 0) ? siblings[currentIndex - 1] : nil
+                } else {
+                    next = (currentIndex + 1 < siblings.count) ? siblings[currentIndex + 1] : nil
+                }
+
+                if let next {
+                    return next
+                }
+
+                // Sibling not found in this direction; compute wrap candidate.
+                // BEFORE (left/up) wraps to the last child; AFTER (right/down) wraps to the first child.
+                let wrap: ContainerNode? = isBefore ? siblings.last : siblings.first
+
+                switch config.focusWrapping {
+                case .force:
+                    // i3 src/tree.c:566-573:
+                    // 'force' should always return to ensure focus doesn't leave the parent.
+                    // If next exists (e.g. blocked by fullscreen in i3), returns nil; otherwise returns wrap.
+                    // In Spool without fullscreen restrictions, next was nil so return wrap.
+                    return wrap
+                case .workspace, .on:
+                    // Record lowest-level (first encountered) wrap candidate and never overwrite it.
+                    if firstWrap == nil {
+                        firstWrap = wrap
+                    }
+                case .off:
+                    // In 'off' mode, do not record wrap candidate; continue climbing.
+                    break
+                }
+            }
+
+            current = parent
+        }
+
+        // Reached the root without an immediate sibling.
+        // In i3, when reaching workspace level:
+        // - FOCUS_WRAPPING_WORKSPACE: returns first_wrap (never hops outputs).
+        // - FOCUS_WRAPPING_ON (default): attempts get_tree_next_workspace;
+        //   on single-monitor setup (or if cross-output hop fails), it falls back to first_wrap.
+        //   Spool is single-monitor, so cross-output search is a documented no-op.
+        // - FOCUS_WRAPPING_OFF: returns nil (no focus change).
+        // - FOCUS_WRAPPING_FORCE: already returned inside the loop.
+        switch config.focusWrapping {
+        case .on, .workspace:
+            return firstWrap
+        case .off, .force:
+            return nil
+        }
+    }
+
+    /// Navigates focus in the specified direction according to i3wm's tree-walking algorithm.
+    ///
+    /// Replaces the previous geometric algorithm entirely.
+    /// Sibling order follows the `children` array directly without coordinates, distances, or tolerance.
+    /// After finding the target node, calls `descendFocused` to ensure focus always lands on a leaf.
     @discardableResult
-    public func focusDirection(_ direction: Direction, in screenBounds: Rect) -> UUID? {
-        let layouts = computeLayout(in: screenBounds)
-        let leaves = allLeaves()
-        guard leaves.count > 1 else { return focusedNodeID }
-
-        // If currently focused node is a split container, resolve to its first leaf
-        var resolvedCurrentID = focusedNodeID ?? leaves.first?.node.id ?? UUID()
-        if let focused = focusedNodeID, let node = findNode(by: focused), case .split = node {
-            resolvedCurrentID = node.allLeaves().first?.id ?? resolvedCurrentID
+    public func focusDirection(_ direction: Direction) -> UUID? {
+        guard let currentID = focusedNodeID,
+              let currentNode = findNode(by: currentID) else {
+            return focusedNodeID
         }
 
-        guard let currentRect = layouts[resolvedCurrentID] else { return focusedNodeID }
-        let currentCenter = Point(currentRect.midX, currentRect.midY)
-
-        var bestNodeID: UUID? = nil
-        var bestDistance: Double = .infinity
-
-        for (leaf, _) in leaves where leaf.id != resolvedCurrentID {
-            guard let rect = layouts[leaf.id] else { continue }
-            let center = Point(rect.midX, rect.midY)
-
-            let isCandidate: Bool
-            switch direction {
-            case .left:
-                isCandidate = rect.maxX <= currentRect.minX + 5 || center.x < currentCenter.x - 5
-            case .right:
-                isCandidate = rect.minX >= currentRect.maxX - 5 || center.x > currentCenter.x + 5
-            case .up:
-                isCandidate = rect.maxY <= currentRect.minY + 5 || center.y < currentCenter.y - 5
-            case .down:
-                isCandidate = rect.minY >= currentRect.maxY - 5 || center.y > currentCenter.y + 5
-            }
-
-            guard isCandidate else { continue }
-
-            let dx = center.x - currentCenter.x
-            let dy = center.y - currentCenter.y
-            // Weight orthogonal deviation to prefer direct horizontal/vertical neighbors
-            let distance: Double
-            switch direction {
-            case .left, .right:
-                distance = abs(dx) + abs(dy) * 2.0
-            case .up, .down:
-                distance = abs(dy) + abs(dx) * 2.0
-            }
-
-            if distance < bestDistance {
-                bestDistance = distance
-                bestNodeID = leaf.id
-            }
+        guard let targetNode = getTreeNext(from: currentNode, direction: direction) else {
+            // Target not found (or wrapping disabled); focus remains unchanged.
+            return focusedNodeID
         }
 
-        // Wrap-around fallback when reaching the edge of the layout
-        if bestNodeID == nil {
-            switch direction {
-            case .left:
-                // Wrap to rightmost leaf
-                bestNodeID = leaves
-                    .filter { $0.node.id != resolvedCurrentID }
-                    .max(by: { (layouts[$0.node.id]?.midX ?? 0) < (layouts[$1.node.id]?.midX ?? 0) })?
-                    .node.id
-            case .right:
-                // Wrap to leftmost leaf
-                bestNodeID = leaves
-                    .filter { $0.node.id != resolvedCurrentID }
-                    .min(by: { (layouts[$0.node.id]?.midX ?? 0) < (layouts[$1.node.id]?.midX ?? 0) })?
-                    .node.id
-            case .up:
-                // Wrap to bottommost leaf
-                bestNodeID = leaves
-                    .filter { $0.node.id != resolvedCurrentID }
-                    .max(by: { (layouts[$0.node.id]?.midY ?? 0) < (layouts[$1.node.id]?.midY ?? 0) })?
-                    .node.id
-            case .down:
-                // Wrap to topmost leaf
-                bestNodeID = leaves
-                    .filter { $0.node.id != resolvedCurrentID }
-                    .min(by: { (layouts[$0.node.id]?.midY ?? 0) < (layouts[$1.node.id]?.midY ?? 0) })?
-                    .node.id
-            }
-        }
+        // con_activate(con_descend_focused(next)): descend along focus stack to active leaf.
+        let targetLeaf = descendFocused(targetNode)
+        self.focusedNodeID = targetLeaf.id
+        return targetLeaf.id
+    }
 
-        if let bestNodeID {
-            self.focusedNodeID = bestNodeID
-            return bestNodeID
+    /// Moves focus to the next sibling in the parent container's orientation.
+    /// Matches i3's `focus next` (`src/commands.c:1299-1317`).
+    @discardableResult
+    public func focusNext() -> UUID? {
+        guard let currentID = focusedNodeID,
+              let parent = findParent(of: currentID),
+              let orientation = parent.orientation else {
+            return focusedNodeID
         }
+        let dir: Direction = (orientation == .horizontal) ? .right : .down
+        return focusDirection(dir)
+    }
 
-        return focusedNodeID
+    /// Moves focus to the previous sibling in the parent container's orientation.
+    /// Matches i3's `focus prev` (`src/commands.c:1299-1317`).
+    @discardableResult
+    public func focusPrev() -> UUID? {
+        guard let currentID = focusedNodeID,
+              let parent = findParent(of: currentID),
+              let orientation = parent.orientation else {
+            return focusedNodeID
+        }
+        let dir: Direction = (orientation == .horizontal) ? .left : .up
+        return focusDirection(dir)
     }
 
     public var description: String {

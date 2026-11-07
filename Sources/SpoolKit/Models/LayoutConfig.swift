@@ -61,6 +61,56 @@ public enum OffscreenCorner: String, Equatable, Hashable, Codable, Sendable, Cus
     }
 }
 
+/// Focus wrapping mode determining behavior when a directional focus navigation reaches an edge.
+/// Matches i3wm's `focus_wrapping` options (`include/data.h:168-173`, `src/config.c:229`).
+public enum FocusWrapping: String, Equatable, Hashable, Codable, Sendable, CustomStringConvertible {
+    case off
+    case on
+    case force
+    case workspace
+
+    public var description: String {
+        rawValue
+    }
+
+    /// Parses string values matching i3's `focus_wrapping` config syntax:
+    /// `yes` / `on` -> `.on`
+    /// `no` / `off` -> `.off`
+    /// `force` -> `.force`
+    /// `workspace` -> `.workspace`
+    public init?(i3String: String) {
+        switch i3String.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "yes", "on", "true":
+            self = .on
+        case "no", "off", "false":
+            self = .off
+        case "force":
+            self = .force
+        case "workspace":
+            self = .workspace
+        default:
+            return nil
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let boolVal = try? container.decode(Bool.self) {
+            self = boolVal ? .on : .off
+            return
+        }
+        let str = try container.decode(String.self)
+        if let mode = FocusWrapping(i3String: str) {
+            self = mode
+            return
+        }
+        throw DecodingError.dataCorruptedError(
+            in: container,
+            debugDescription: "Invalid FocusWrapping value: '\(str)'"
+        )
+    }
+}
+
 /// Global visual and geometric configuration for tiling layout and proxy rendering.
 public struct LayoutConfig: Equatable, Hashable, Codable, Sendable, CustomStringConvertible {
     /// Screen outer margins inset from visible screen bounds.
@@ -87,6 +137,9 @@ public struct LayoutConfig: Equatable, Hashable, Codable, Sendable, CustomString
     /// Corner radius applied to managed windows and focus backdrop bubbles.
     public var windowCornerRadius: Double
 
+    /// Focus wrapping policy when directional navigation hits a boundary.
+    public var focusWrapping: FocusWrapping
+
     public init(
         padding: LayoutPadding = LayoutPadding(),
         gap: Double = 12.0,
@@ -95,7 +148,8 @@ public struct LayoutConfig: Equatable, Hashable, Codable, Sendable, CustomString
         iconOnlyThreshold: Size = Size(width: 200, height: 150),
         snapshotRefreshIntervalMs: Int = 500,
         minContainerSize: Size = Size(width: 80, height: 80),
-        windowCornerRadius: Double = 10.0
+        windowCornerRadius: Double = 10.0,
+        focusWrapping: FocusWrapping = .on
     ) {
         self.padding = padding
         self.gap = gap
@@ -105,11 +159,12 @@ public struct LayoutConfig: Equatable, Hashable, Codable, Sendable, CustomString
         self.snapshotRefreshIntervalMs = snapshotRefreshIntervalMs
         self.minContainerSize = minContainerSize
         self.windowCornerRadius = windowCornerRadius
+        self.focusWrapping = focusWrapping
     }
 
     public static let `default` = LayoutConfig()
 
     public var description: String {
-        "LayoutConfig(padding: \(padding), gap: \(gap), spread: \(backdropSpread), corner: \(offscreenCorner))"
+        "LayoutConfig(padding: \(padding), gap: \(gap), spread: \(backdropSpread), corner: \(offscreenCorner), focusWrapping: \(focusWrapping))"
     }
 }

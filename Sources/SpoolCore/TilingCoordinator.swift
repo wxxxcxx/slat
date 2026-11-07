@@ -706,28 +706,42 @@ public final class TilingCoordinator {
     // MARK: - Focus Navigation Commands
 
     public func focusLeft() {
-        tree.focusDirection(.left, in: currentScreenBounds)
+        tree.focusDirection(.left)
         recordManualFocus(targetWinID: tree.focusedWindowID)
         updateFocusBackdrop()
         focusSystemWindow()
     }
 
     public func focusRight() {
-        tree.focusDirection(.right, in: currentScreenBounds)
+        tree.focusDirection(.right)
         recordManualFocus(targetWinID: tree.focusedWindowID)
         updateFocusBackdrop()
         focusSystemWindow()
     }
 
     public func focusUp() {
-        tree.focusDirection(.up, in: currentScreenBounds)
+        tree.focusDirection(.up)
         recordManualFocus(targetWinID: tree.focusedWindowID)
         updateFocusBackdrop()
         focusSystemWindow()
     }
 
     public func focusDown() {
-        tree.focusDirection(.down, in: currentScreenBounds)
+        tree.focusDirection(.down)
+        recordManualFocus(targetWinID: tree.focusedWindowID)
+        updateFocusBackdrop()
+        focusSystemWindow()
+    }
+
+    public func focusNext() {
+        tree.focusNext()
+        recordManualFocus(targetWinID: tree.focusedWindowID)
+        updateFocusBackdrop()
+        focusSystemWindow()
+    }
+
+    public func focusPrev() {
+        tree.focusPrev()
         recordManualFocus(targetWinID: tree.focusedWindowID)
         updateFocusBackdrop()
         focusSystemWindow()
