@@ -2,22 +2,19 @@ import SpoolKit
 import AppKit
 import QuartzCore
 
-/// Focus: which layer holds it, how a command moves it, and what the user sees once it moved.
+/// Which layer holds focus, and how a command moves it.
 ///
-/// Both focus paths end here. The command path (`focusLeft`, `focusTiling`, …) moves focus with the
-/// tree or the floating layer. The observation path (`checkAndUpdateFocus`) reacts to what macOS
-/// reports after an app switch or a click. They share one tail — record the winner, repaint the
-/// bubble, tell the OS whose window is focused — because that tail is the part that has to stay
-/// consistent between the two.
+/// Both focus paths end here. The command path (`focusLeft`, `focusTiling`, …) moves focus with the tree or
+/// the floating layer; the observation path (`checkAndUpdateFocus`) reacts to what macOS reports after an app
+/// switch or a click. They share one tail — record the winner, repaint the bubble, tell the OS whose window is
+/// focused — because that tail has to stay consistent between the two.
 ///
-/// It owns the focus owner, the manual-focus cooldown and the backdrop window. That grouping is not
-/// arbitrary: the bubble is a picture *of* the focus owner, and the cooldown exists to stop the OS
-/// from contradicting it, so all three change together when focus policy changes. Nothing else here
-/// is state — the trees and the managed set arrive as collaborators, and the enabled flag arrives as
-/// an argument.
+/// It owns the focus owner and the manual-focus cooldown, which exist for the same reason: the cooldown stops
+/// a stale OS reading from contradicting the owner. The bubble is `FocusBackdrop`, a drawing rule rather than
+/// a focus rule, and this type only asks it to repaint.
 ///
-/// `ContainerTree.focusedNodeID` keeps tracking focus *inside the tiling tree* and is left untouched
-/// when focus moves to a float, so returning with `focusTiling()` lands back where the user left off.
+/// `ContainerTree.focusedNodeID` keeps tracking focus *inside the tiling tree* and is left untouched when
+/// focus moves to a float, so returning with `focusTiling()` lands back where the user left off.
 ///
 /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.3, §9.5, §9.6, §9.7.3.
 @MainActor
@@ -26,7 +23,7 @@ final class FocusController {
     private let trees: SpaceTrees
     private let managed: ManagedWindows
 
-    private let backdropWindow = FocusBackdropWindow()
+    private let backdrop: FocusBackdrop
 
     /// Who holds focus right now. The single source of truth for "which layer has focus".
     private(set) var owner: FocusOwner = .none
@@ -40,9 +37,17 @@ final class FocusController {
     /// How long a manual focus command outranks the OS focus reading.
     private static let manualFocusCooldown: CFTimeInterval = 0.6
 
+    /// Whether the engine is driving windows.
+    ///
+    /// A copy of the coordinator's flag, written only by `setEnabled`. It lives here because every repaint
+    /// needs it and the nine focus paths that repaint must not each take another argument for it. There is
+    /// exactly one writer, so the copy cannot drift.
+    private(set) var isEnabled = true
+
     init(trees: SpaceTrees, managed: ManagedWindows) {
         self.trees = trees
         self.managed = managed
+        self.backdrop = FocusBackdrop(trees: trees)
     }
 
     // MARK: - Reading focus
@@ -51,10 +56,8 @@ final class FocusController {
 
     var floatingWindowID: WindowID? { owner.floatingWindowID }
 
-    /// The window that currently holds focus, whichever layer it lives in.
-    ///
-    /// Callers that mean "the current focus" must use this rather than `tree.focusedWindowID`, which
-    /// only ever answers for the tiling tree.
+    /// The window that holds focus, whichever layer it lives in. Use this rather than `tree.focusedWindowID`,
+    /// which only answers for the tiling tree.
     var focusedWindowID: WindowID? {
         switch owner {
         case .tiling:
@@ -68,25 +71,24 @@ final class FocusController {
 
     // MARK: - Writing focus
 
-    /// Stores the focus owner verbatim.
-    ///
-    /// The pre-split property was a plain stored `FocusOwner`, so this setter must accept every case
-    /// — including `.none` and `.floating` — rather than inferring one from the tree.
+    /// Mirrors the coordinator's enabled flag. Single writer.
+    func setEnabled(_ enabled: Bool) {
+        isEnabled = enabled
+    }
+
+    /// Stores the focus owner verbatim: the coordinator's `focusOwner` was a plain stored property, so this
+    /// setter must accept every case — including `.none` and `.floating` — rather than inferring one.
     func setOwner(_ newOwner: FocusOwner) {
         owner = newOwner
     }
 
-    /// Records that a floating window holds focus, without touching the recency order.
-    ///
-    /// Used when the layer itself just changed the order (an insertion already marks the window most
-    /// recent), so repeating that here would be a second, redundant write.
+    /// Records that a floating window holds focus, without touching the recency order: an insertion already
+    /// marked it most recent, so repeating that here would be a redundant write.
     func setFloatingOwner(_ windowID: WindowID) {
         owner = .floating(windowID)
     }
 
-    /// Records that the tiling tree owns focus.
-    ///
-    /// `nodeID` is passed in rather than read from the tree so a caller can claim focus for a node it
+    /// Records that the tiling tree owns focus. `nodeID` is passed in so a caller can claim focus for a node it
     /// has just installed, which is what the layer toggle does.
     func claimTilingFocus(nodeID: UUID?) {
         owner = nodeID.map(FocusOwner.tiling) ?? .none
@@ -105,12 +107,10 @@ final class FocusController {
     func focusUp(config: LayoutConfig) { directional(.up, config: config) }
     func focusDown(config: LayoutConfig) { directional(.down, config: config) }
 
-    /// Directional focus across the current layer.
+    /// Directional focus across the current layer (§9.3).
     ///
-    /// The layers never cross: on a float, only left/right move (and wrap unconditionally); up/down are
-    /// no-ops. On tiling focus the tree decides, untouched by the floating layer.
-    ///
-    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.3.
+    /// The layers never cross: on a float only left/right move, wrapping unconditionally, and up/down are
+    /// no-ops; on tiling focus the tree decides, untouched by the floating layer.
     private func directional(_ direction: Direction, config: LayoutConfig) {
         if case .floating(let currentID) = owner {
             guard let next = managed.floatingLayer.neighbour(of: currentID, direction: direction) else {
@@ -142,12 +142,10 @@ final class FocusController {
         finishTilingMove(config: config)
     }
 
-    /// `focus parent` from a float leaves the layer and returns to the tiling tree.
+    /// `focus parent` from a float leaves the layer and returns to the tiling tree (§9.3).
     ///
-    /// i3 jumps to the enclosing workspace because its floats are wrapped in a container; the flat
-    /// layer has no wrapper, so the nearest equivalent is the tiling tree itself.
-    ///
-    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.3.
+    /// i3 jumps to the enclosing workspace because its floats are wrapped in a container; the flat layer has
+    /// no wrapper, so the nearest equivalent is the tiling tree itself.
     func focusParent(config: LayoutConfig) {
         if case .floating = owner {
             focusTiling(config: config)
@@ -196,24 +194,19 @@ final class FocusController {
 
     // MARK: - Focus arriving from outside
 
-    /// Runs a focus check after the click has settled.
-    ///
-    /// The OS focus change follows the mouse-up rather than preceding it, so an immediate check reads the
-    /// *old* focused window. The delay is this type's business: it is part of observing focus, not part of
-    /// installing event monitors.
+    /// Runs a focus check after the click has settled: the OS focus change follows the mouse-up, so an
+    /// immediate check would read the *old* focused window.
     func checkAndUpdateFocusAfterClick(config: LayoutConfig) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
             self?.checkAndUpdateFocus(fromClick: true, config: config)
         }
     }
 
-    /// Handles a focus change the OS reported.
+    /// Handles a focus change the OS reported (§9.7.3).
     ///
-    /// `fromClick` means the user pressed the mouse: the clicked container is resolved against the
-    /// tree's rectangles, because the click lands on whichever window the application raised while the
-    /// user meant the container they hit.
-    ///
-    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.7.3.
+    /// `fromClick` means the user pressed the mouse: the clicked container is resolved against the tree's
+    /// rectangles, because the click lands on whichever window the application raised while the user meant the
+    /// container they hit.
     func checkAndUpdateFocus(fromClick: Bool, config: LayoutConfig) {
         // If the user recently navigated focus manually, do not let a stale AX focused window reading
         // override the user's manual focus unless the OS has caught up to the target.
@@ -291,12 +284,10 @@ final class FocusController {
         }
     }
 
-    /// Records a click on a tiled window's proxy.
+    /// Records a click on a tiled window's proxy. Returns `false` when the window is not in the current tree.
     ///
-    /// Returns `false` when the window is not in the current tree, so the caller can leave the click
-    /// unhandled. The caller raises the proxy between this call and `presentAdopted`, because only
-    /// `ManagedWindows` may order a proxy window and the raise belongs after focus is recorded but
-    /// before the bubble is redrawn.
+    /// The caller raises the proxy between this and `presentAdopted`: only `ManagedWindows` may order a proxy,
+    /// and the raise belongs after focus is recorded but before the bubble is redrawn.
     @discardableResult
     func adoptProxyClick(_ windowID: WindowID) -> Bool {
         let tree = trees.currentTree
@@ -353,18 +344,19 @@ final class FocusController {
         return true
     }
 
-    /// Repairs focus after a float left the layer.
+    /// Repairs focus when the focused float is no longer in the layer (§9.7.3).
     ///
-    /// `survivorsRemain` is passed in rather than looked up here, so this type does not have to know how the
-    /// layer decides what is still in it — only that a survivor means "enter the layer" and none means
-    /// "return to the tree".
-    ///
-    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.7.3.
-    func recoverFromLostFloat(survivorsRemain: Bool, config: LayoutConfig) {
-        if survivorsRemain {
-            focusFloating(config: config)
-        } else {
+    /// A float leaves the layer by being closed, minimised, made fullscreen or hidden, so focus can be sitting
+    /// on a window that is not managed. Fall back to a surviving float, or to the tiling tree when none is left.
+    func recoverFocusIfFloatLost(config: LayoutConfig) {
+        guard let lost = owner.floatingWindowID,
+              !managed.floatingLayer.order.contains(lost) else {
+            return
+        }
+        if managed.floatingLayer.isEmpty {
             focusTiling(config: config)
+        } else {
+            focusFloating(config: config)
         }
     }
 
@@ -379,13 +371,10 @@ final class FocusController {
         }
     }
 
-    /// Re-raises the floating windows so the stacking matches the layer order.
+    /// Re-raises the floating windows so the stacking matches the layer order (§9.5).
     ///
-    /// `raiseSequence` is bottom-to-top. `AXRaise` puts its target directly below the frontmost
-    /// application's window, so the *last* window raised ends up highest. To leave `order.last` on top,
-    /// the list must be raised in its natural order: bottom first, top last.
-    ///
-    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.5.
+    /// `raiseSequence` is bottom-to-top and `AXRaise` puts its target directly below the frontmost window, so
+    /// the last one raised ends up highest: raise in that order and `order.last` stays on top.
     func raiseFloatingWindows() {
         for id in managed.floatingLayer.raiseSequence {
             guard let window = SpoolKit.findWindow(by: id) else { continue }
@@ -395,92 +384,14 @@ final class FocusController {
 
     // MARK: - The bubble
 
-    /// Draws the bubble around the focused tiling container, or hides it.
-    ///
-    /// The rules are not cosmetic: they encode the three "no bubble here" cases (focus on a float, a
-    /// native fullscreen Space, a window that fills the screen), which is why they live beside the
-    /// window that draws it.
-    ///
-    /// Spec: `docs/DESIGN_SPEC.md` §4.2, `docs/I3_FLOATING_WINDOWS.md` §9.6.
+    /// Repaints the bubble for the current focus owner.
     func updateBackdrop(config: LayoutConfig) {
-        // The backdrop belongs to tiling containers only. Focus on a float has no container to wrap,
-        // and `tree.focusedNode` does not become nil on its own — `focusedNodeID` still points at the
-        // last tiled container — so this has to be an explicit branch rather than a guard that falls
-        // out naturally.
-        if owner.isFloating {
-            backdropWindow.hide()
-            return
-        }
-
-        let tree = trees.currentTree
-        guard let focusedNode = tree.focusedNode else {
-            backdropWindow.hide()
-            return
-        }
-
-        // No window-count rule: a single tiled window still gets its bubble. The spread is `gap / 2`,
-        // so with the default padding of 12 and gap of 12 the bubble sits at 6px inside the screen edge
-        // and is never clipped.
-
-        // Rule 2: No backdrop if the current Space is a macOS native FullScreen Space
-        if isCurrentSpaceFullScreen {
-            backdropWindow.hide()
-            return
-        }
-
-        // Rule 3: No backdrop if the focused window is FullScreen or covers the full screen
-        let screenBounds = ScreenBounds.current
-        if let windowID = focusedNode.windowID ?? focusedNode.allLeaves().first?.windowID,
-           let focusedWindow = SpoolKit.findWindow(by: windowID) {
-            if focusedWindow.isFullScreen {
-                backdropWindow.hide()
-                return
-            }
-            if focusedNode.isLeaf,
-               let frame = focusedWindow.frame,
-               frame.width >= screenBounds.width - 10 &&
-               frame.height >= screenBounds.height - 10 {
-                backdropWindow.hide()
-                return
-            }
-        }
-
-        let layouts = tree.computeLayout(in: screenBounds)
-        guard let focusedRect = layouts[focusedNode.id] else {
-            backdropWindow.hide()
-            return
-        }
-
-        // FocusBackdropWindow runs natively at Layer -1 (strictly below all Layer 0 content and proxy
-        // windows).
-        backdropWindow.update(containerRect: focusedRect, config: config)
+        backdrop.update(owner: owner, config: config, isEnabled: isEnabled)
     }
 
     func hideBackdrop() {
-        backdropWindow.hide()
+        backdrop.hide()
     }
 
-    /// Checks if current active space or frontmost application is in native macOS fullscreen mode.
-    var isCurrentSpaceFullScreen: Bool {
-        // 1. Check focused window
-        if let focused = SpoolKit.focusedWindow(), focused.isFullScreen {
-            return true
-        }
-        // 2. Check frontmost application's main window
-        if let frontApp = NSWorkspace.shared.frontmostApplication {
-            let appElem = AXUIElementCreateApplication(frontApp.processIdentifier)
-            var winVal: AnyObject?
-            if AXUIElementCopyAttributeValue(appElem, kAXFocusedWindowAttribute as CFString, &winVal) == .success,
-               let winElem = winVal,
-               CFGetTypeID(winElem) == AXUIElementGetTypeID() {
-                // The attribute is declared to return an AXUIElement and `CFGetTypeID` above already
-                // proved it, so the downcast cannot fail at runtime.
-                let element = unsafeDowncast(winElem, to: AXUIElement.self)
-                if AccessibilityBridge.getBoolAttribute("AXFullScreen" as CFString, from: element) == true {
-                    return true
-                }
-            }
-        }
-        return false
-    }
+    var isCurrentSpaceFullScreen: Bool { backdrop.isCurrentSpaceFullScreen }
 }

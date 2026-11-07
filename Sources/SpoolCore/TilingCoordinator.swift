@@ -54,7 +54,8 @@ public final class TilingCoordinator {
             self?.handleProxyEvent(event)
         }
         managed.onForget = { [weak self] _ in
-            self?.fallBackFromLostFloat()
+            guard let self else { return }
+            self.focus.recoverFocusIfFloatLost(config: self.config)
         }
         splitHandles.onRatioDelta = { [weak self] splitID, index, delta, parentRect in
             self?.adjustSplitRatio(splitNodeID: splitID, leftIndex: index, delta: delta, parentRect: parentRect)
@@ -135,19 +136,6 @@ public final class TilingCoordinator {
 
     public var isCurrentSpaceFullScreen: Bool { focus.isCurrentSpaceFullScreen }
 
-    /// Hands focus to a surviving float, or back to the tiling tree, when the focused float left the layer
-    /// (§9.7.3).
-    private func fallBackFromLostFloat() {
-        guard let lost = focus.floatingWindowID,
-              !managed.floatingLayer.order.contains(lost) else {
-            return
-        }
-        focus.recoverFromLostFloat(
-            survivorsRemain: !managed.floatingLayer.isEmpty,
-            config: config
-        )
-    }
-
     // MARK: - Overlay callbacks
 
     /// Translates a proxy interaction into the command the user meant.
@@ -195,24 +183,17 @@ public final class TilingCoordinator {
     public func start() {
         guard isEnabled else { return }
 
-        // 1. Orphan Rescue (DESIGN_SPEC.md §5.5): pull back any windows left offscreen from previous runs
-        orphanRescue()
+        orphanRescue()                      // pull back windows parked by a previous run (§5.5)
+        retileAll()                         // initial dwindle layout (§5.3)
+        managed.startProxyCapture()         // background snapshot worker
 
-        // 2. Initial Active Z-Order Spiral / Dwindle Layout (DESIGN_SPEC.md §5.3)
-        retileAll()
-
-        // 3. Start the background snapshot worker
-        managed.startProxyCapture()
-
-        // 4. Start periodic sync for window state detection
         syncTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.syncWindows()
             }
         }
 
-        // 5. Setup immediate focus observation (app switch and window click)
-        events.start()
+        events.start()                      // app switch and window click
     }
 
     /// Stops gracefully, restoring parked windows to visible screen bounds.
@@ -227,10 +208,7 @@ public final class TilingCoordinator {
 
         managed.stopProxyCapture()
 
-        // Graceful Restore (DESIGN_SPEC.md §5.5)
-        safety.gracefulRestore()
-
-        // Hide all UI overlays
+        safety.gracefulRestore()            // graceful restore (§5.5)
         focus.hideBackdrop()
         dragToSwap.hideOverlay()
 
@@ -240,6 +218,7 @@ public final class TilingCoordinator {
 
     public func toggleEnabled() {
         isEnabled.toggle()
+        focus.setEnabled(isEnabled)
         if isEnabled {
             retileAll()
         } else {
@@ -252,7 +231,7 @@ public final class TilingCoordinator {
 
     // MARK: - Window management
 
-    /// Re-scans visible windows and rebuilds the active Space's tree from scratch.
+    /// Rebuilds the active Space's tree from scratch.
     public func retileAll() {
         guard isEnabled else { return }
         model.retile()
@@ -273,6 +252,7 @@ public final class TilingCoordinator {
         syncWindows()
     }
 
+    /// The 0.3s tick: Space switch, membership reconciliation, then layout or focus re-check.
     private func syncWindows() {
         guard isEnabled, !dragToSwap.isDragging, !geometry.isSettling else { return }
 
@@ -285,9 +265,8 @@ public final class TilingCoordinator {
         // 2. Reconcile membership, then either lay out or just re-check who has focus.
         let membershipChanged = model.reconcileMembership()
 
-        // If the focused float just became unmanageable or no longer exists in the layer, fall back to
-        // a surviving float if available, otherwise hand focus back to the tiling tree.
-        fallBackFromLostFloat()
+        // A float can leave the layer mid-tick; focus must not stay on a window that is no longer managed.
+        focus.recoverFocusIfFloatLost(config: config)
 
         if membershipChanged {
             applyLayout()
@@ -296,8 +275,12 @@ public final class TilingCoordinator {
         }
     }
 
-    /// Applies container geometry to all managed windows, then redraws the overlays that depend on it (§9.7.5).
+    /// Applies container geometry, then redraws the overlays that depend on it (§9.7.5).
+    ///
+    /// Guarded here, not in `LayoutApplier`: a paused engine must move nothing, and `spool swap` reaches this
+    /// while paused.
     public func applyLayout() {
+        guard isEnabled else { return }
         let layouts = LayoutApplier.apply(tree: model.tree, managed: managed, config: config)
         focus.updateBackdrop(config: config)
         splitHandles.update(layouts: layouts, root: model.tree.root, config: config)
@@ -309,9 +292,8 @@ public final class TilingCoordinator {
             geometry.deferFocusCheck(fromClick: fromClick)
             return
         }
-        // Whatever was deferred is answered by this run, so clear it before the enabled guard. The
-        // pre-split code cleared the flags at exactly this point, before returning early on a paused
-        // engine.
+        // Whatever was deferred is answered by this run, so clear it before the enabled guard, exactly where
+        // the pre-split code cleared it.
         geometry.acknowledgeDeferredFocusCheck()
 
         guard isEnabled else { return }
