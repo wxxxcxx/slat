@@ -14,6 +14,25 @@ public final class TilingCoordinator {
     private var treesBySpace: [UInt64: ContainerTree] = [:]
     private var currentSpaceID: UInt64 = 1
 
+    /// The floating layer for the active Space.
+    ///
+    /// Kept beside the tiling tree rather than inside it: floating windows have no
+    /// parent, no children and no ratios, so they cannot join `ContainerNode`
+    /// without breaking `computeLayout`'s promise to lay out every node.
+    ///
+    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.1, §9.7.3.
+    public private(set) var floatingLayer = FloatingLayer()
+
+    /// Cached classification for every window the coordinator manages.
+    ///
+    /// Stage two of `WindowClassifier` costs a cross-process Accessibility round
+    /// trip, so its answer is kept here and reused: `syncWindows` runs every 0.3s
+    /// and must not re-probe. An entry is dropped only when the window leaves.
+    ///
+    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.2 细则 2.
+    private var classCache: [WindowID: WindowClass] = [:]
+    private var sizeSettableCache: [WindowID: Bool] = [:]
+
     public var tree: ContainerTree {
         get {
             if let existing = treesBySpace[currentSpaceID] {
@@ -812,20 +831,50 @@ public final class TilingCoordinator {
 
     // MARK: - Managed Window Filter Whitelist (DESIGN_SPEC.md §5.6)
 
-    private func isManagedWindow(_ window: Window) -> Bool {
-        guard window.layer == .normal else { return false }
-        guard window.isStandardWindow else { return false }
-        if window.isMinimized || window.isFullScreen { return false }
+    /// Classifies a window into tiled / floating / ignored, reusing cached answers.
+    ///
+    /// Stage one is free, so it runs every time. Stage two costs one Accessibility
+    /// round trip per window and therefore runs once: its answer is cached and only
+    /// dropped when the window is forgotten. This is the rule that keeps a 0.3s
+    /// sync tick from turning into one AX probe per window per tick.
+    ///
+    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.2, §9.7.6.
+    private func classify(_ window: Window) -> WindowClass {
+        let facts = WindowFacts(window)
 
+        // A locally settled answer needs no probe and no cache read.
+        if let settled = WindowClassifier.localClassify(facts) {
+            classCache[window.id] = settled
+            return settled
+        }
+
+        // Stage two is required. Reuse the previous answer when we have one.
+        if let cached = classCache[window.id], cached != .ignored {
+            return cached
+        }
+
+        let sizeIsSettable = sizeSettableCache[window.id] ?? window.isResizable
+        sizeSettableCache[window.id] = sizeIsSettable
+
+        let resolved = WindowClassifier.resolve(facts, sizeIsSettable: sizeIsSettable)
+        classCache[window.id] = resolved
+        return resolved
+    }
+
+    /// Whether the window is managed at all (tiled or floating).
+    private func isManagedWindow(_ window: Window) -> Bool {
+        guard classify(window) != .ignored else { return false }
+        if window.isMinimized || window.isFullScreen { return false }
         if let app = NSRunningApplication(processIdentifier: window.pid.rawValue), app.isHidden {
             return false
         }
-
-        // Filter out non-resizable tiny dialogs
-        if !window.isResizable, let size = window.size, size.width < 350 && size.height < 350 {
-            return false
-        }
-
         return true
+    }
+
+    /// Forgets every cached classification for a window that is gone.
+    private func forget(_ windowID: WindowID) {
+        classCache.removeValue(forKey: windowID)
+        sizeSettableCache.removeValue(forKey: windowID)
+        floatingLayer.remove(windowID)
     }
 }
