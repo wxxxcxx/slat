@@ -950,6 +950,70 @@ public final class TilingCoordinator {
         }
     }
 
+    // MARK: - Floating Geometry Commands
+
+    /// Moves the focused float by one step. Silent when nothing can move.
+    ///
+    /// Three stages, per §9.4: ask whether the window accepts a position write;
+    /// write; then read back over a settle window to learn what actually happened.
+    /// The return code alone cannot answer that — macOS reports success for a
+    /// write it ignores — so the outcome is judged from the readings.
+    @discardableResult
+    public func moveFloating(_ direction: Direction) -> GeometryOutcome? {
+        guard let id = focusOwner.floatingWindowID else { return nil }
+        guard let window = SpoolKit.findWindow(by: id) else { return nil }
+        // Probing AXPosition, not AXSize: a window can accept one and refuse the
+        // other, and asking the wrong question would block a move that works.
+        guard window.isMovable else { return .refused }
+        guard let before = window.frame else { return nil }
+
+        let target = FloatingGeometry.moveTarget(from: before, direction: direction)
+        try? window.move(to: target.origin)
+
+        guard let observed = settledFrame(of: window, differingFrom: before) else {
+            return GeometryOutcome.refused
+        }
+        return FloatingGeometry.outcome(before: before, requested: target, observed: observed)
+    }
+
+    /// Resizes the focused float by one step. Silent when nothing can resize.
+    @discardableResult
+    public func resizeFloating(_ direction: Direction) -> GeometryOutcome? {
+        guard let id = focusOwner.floatingWindowID else { return nil }
+        guard let window = SpoolKit.findWindow(by: id) else { return nil }
+        guard window.isResizable else { return .refused }
+        guard let before = window.frame else { return nil }
+
+        let target = FloatingGeometry.resizeTarget(from: before, direction: direction)
+        let newSize = Size(width: max(1, target.size.width), height: max(1, target.size.height))
+        try? window.resize(to: newSize)
+
+        guard let observed = settledFrame(of: window, differingFrom: before) else {
+            return GeometryOutcome.refused
+        }
+        return FloatingGeometry.outcome(before: before, requested: target, observed: observed)
+    }
+
+    /// Polls the window's geometry until it differs from `before`, or gives up.
+    ///
+    /// The write lands 50–55ms later on this machine, so a single immediate read
+    /// reports the old geometry and would make every write look refused. Returns
+    /// `nil` when nothing changed within the settle window, which the caller turns
+    /// into `.refused`.
+    private func settledFrame(of window: Window, differingFrom before: Rect) -> Rect? {
+        let deadline = Date().addingTimeInterval(FloatingGeometry.settleTimeout)
+        var observed: Rect?
+        while Date() < deadline {
+            Thread.sleep(forTimeInterval: FloatingGeometry.settlePollInterval)
+            guard let current = window.frame else { continue }
+            if !FloatingGeometry.rectsEqual(current, before) {
+                observed = current
+                break
+            }
+        }
+        return observed
+    }
+
     /// Re-raises the floating windows so the stacking matches the layer order.
     ///
     /// Each `AXRaise` puts its target immediately below the frontmost application's

@@ -150,6 +150,10 @@ public final class SpoolServer: @unchecked Sendable {
                 coordinator.focusNext()
             case "prev":
                 coordinator.focusPrev()
+            case "floating", "float":
+                coordinator.focusFloating()
+            case "tiling", "tile":
+                coordinator.focusTiling()
             default:
                 return RPCResponse.failure(id: request.id, message: "Unknown focus direction '\(dirStr)'")
             }
@@ -157,6 +161,30 @@ public final class SpoolServer: @unchecked Sendable {
             // hold focus, and the tree knows nothing about it.
             let focusedStr = coordinator.focusedWindowID.map { String($0.rawValue) } ?? "none"
             return RPCResponse.ok(id: request.id, data: ["focusedWindow": focusedStr])
+
+        case RPCMethod.moveWindow.rawValue:
+            let dirStr = request.params?["direction"] ?? "right"
+            guard let direction = Self.parseDirection(dirStr) else {
+                return RPCResponse.failure(id: request.id, message: "Unknown move direction '\(dirStr)'")
+            }
+            let outcome = coordinator.moveFloating(direction)
+            // A refused write is reported as success with outcome "refused": the
+            // command was accepted, the window simply would not move. Turning that
+            // into an error would make "my dialog cannot move" look like a bug in
+            // the daemon.
+            return RPCResponse.ok(id: request.id, data: [
+                "outcome": outcome.map { String(describing: $0) } ?? "noFloatingFocus"
+            ])
+
+        case RPCMethod.resizeWindow.rawValue:
+            let dirStr = request.params?["direction"] ?? "right"
+            guard let direction = Self.parseDirection(dirStr) else {
+                return RPCResponse.failure(id: request.id, message: "Unknown resize direction '\(dirStr)'")
+            }
+            let outcome = coordinator.resizeFloating(direction)
+            return RPCResponse.ok(id: request.id, data: [
+                "outcome": outcome.map { String(describing: $0) } ?? "noFloatingFocus"
+            ])
 
         case RPCMethod.rescue.rawValue:
             coordinator.orphanRescue()
@@ -185,6 +213,17 @@ public final class SpoolServer: @unchecked Sendable {
     }
 
     // MARK: - Signal Handlers
+
+    /// Maps the CLI/RPC spellings onto a navigation direction.
+    private static func parseDirection(_ raw: String) -> Direction? {
+        switch raw.lowercased() {
+        case "left", "h": return .left
+        case "right", "l": return .right
+        case "up", "k": return .up
+        case "down", "j": return .down
+        default: return nil
+        }
+    }
 
     private func setupSignalHandlers() {
         signal(SIGINT, SIG_IGN)

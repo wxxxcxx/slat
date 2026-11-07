@@ -57,4 +57,6 @@ public enum RPCMethod: String, CaseIterable, Sendable {
     case rescue = "rescue"
     case swap = "swap"
     case quit = "quit"
+    case moveWindow = "moveWindow"
+    case resizeWindow = "resizeWindow"
 }

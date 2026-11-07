@@ -13,7 +13,11 @@ func printUsage() {
 
     CLI -> LPC / RPC Commands (interacts with running daemon):
       status            Check daemon status, system permissions, and managed window constraints
-      focus <dir>       Move focus: left | right | up | down | parent | child
+      focus <dir>       Move focus: left | right | up | down | parent | child | next | prev
+      focus floating    Move focus into the floating layer (most recently used float)
+      focus tiling      Move focus back to the tiling layer
+      move <dir>        Nudge the focused floating window 20px: left | right | up | down
+      resize <dir>      Grow/shrink the focused floating window 20px: left | right | up | down
       retile            Recompute active Z-order Dwindle layout on screen
       toggle            Toggle tiling on/off (enable / pause)
       rescue            Recall all offscreen windows back to screen center
@@ -146,6 +150,43 @@ func handleSwap(args: [String]) {
     }
 }
 
+func handleMove(args: [String]) {
+    guard let direction = args.first else {
+        print("Error: Missing direction. Expected: left, right, up, down")
+        exit(1)
+    }
+    do {
+        let resp = try IPCClient.call(method: "moveWindow", params: ["direction": direction])
+        if resp.success {
+            // A refused write is not an error: the window simply would not move.
+            let outcome = resp.data?["outcome"] ?? "unknown"
+            print("↔️  Move \(direction): \(outcome)")
+        } else {
+            print("❌ Failed: \(resp.error ?? "Unknown error")")
+        }
+    } catch {
+        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+    }
+}
+
+func handleResize(args: [String]) {
+    guard let direction = args.first else {
+        print("Error: Missing direction. Expected: left, right, up, down")
+        exit(1)
+    }
+    do {
+        let resp = try IPCClient.call(method: "resizeWindow", params: ["direction": direction])
+        if resp.success {
+            let outcome = resp.data?["outcome"] ?? "unknown"
+            print("⤢  Resize \(direction): \(outcome)")
+        } else {
+            print("❌ Failed: \(resp.error ?? "Unknown error")")
+        }
+    } catch {
+        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+    }
+}
+
 func handleQuitDaemon() {
     do {
         let resp = try IPCClient.call(method: "quit")
@@ -202,6 +243,12 @@ case "focus":
 
 case "retile":
     handleRetile()
+
+case "move":
+    handleMove(args: commandArgs)
+
+case "resize":
+    handleResize(args: commandArgs)
 
 case "toggle":
     handleToggle()

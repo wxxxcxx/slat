@@ -158,6 +158,18 @@ public final class Window: @unchecked Sendable, Identifiable, Hashable, CustomSt
         return AccessibilityBridge.isSettable(kAXSizeAttribute as CFString, on: element)
     }
 
+    /// Whether this window allows being repositioned.
+    ///
+    /// A separate question from `isResizable`: measured on this machine, some
+    /// windows accept `AXPosition` writes and refuse `AXSize` ones. Move commands
+    /// must ask this, not the resize question, or they block moves that would work.
+    ///
+    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.4.
+    public var isMovable: Bool {
+        guard let element = resolveAXElement() else { return false }
+        return AccessibilityBridge.isSettable(kAXPositionAttribute as CFString, on: element)
+    }
+
     /// Size constraints for the window (minimum and maximum dimensions).
     ///
     /// Retrieved non-intrusively via WindowServer internal constraint descriptors
