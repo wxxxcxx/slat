@@ -1,0 +1,309 @@
+import SpoolKit
+import AppKit
+
+/// The windows the runtime manages, and what stands in for each one while it is parked offscreen.
+///
+/// This type owns the state that answers "what is managed, and where does it live": the floating
+/// layer, the three classification caches, the proxy window table, and the background snapshot worker
+/// that feeds those proxies. On the pre-split coordinator those were six separate fields written from
+/// five different sections, so any change to membership policy meant editing a class with seven other
+/// reasons to change.
+///
+/// The proxies stay beside the membership because a proxy exists exactly while a managed window is
+/// parked: whoever removes the window must remove its proxy in the same breath. Splitting them would
+/// put that pairing back in the coordinator.
+///
+/// Nothing here probes Accessibility: `WindowClassifier`'s stage-two probe arrives as the
+/// `querySizeSettable` argument, so this type is testable without a real window. The caches exist
+/// because that probe costs one cross-process round trip while the sync tick runs every 0.3s.
+///
+/// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.1, §9.2, §9.5, §9.7.3, §9.7.6.
+@MainActor
+final class ManagedWindows {
+
+    /// Something the user did to a proxy window.
+    enum ProxyEvent {
+        /// The user clicked the proxy: focus the real window.
+        case clicked(WindowID)
+        /// The proxy moved under a drag.
+        case dragged(WindowID, cursor: Point)
+        /// The drag ended.
+        case dropRequested(WindowID, cursor: Point)
+    }
+
+    /// Where a window ended up after a layer toggle.
+    enum LayerMove: Equatable {
+        /// It left the layer and joined the tree at `nodeID`.
+        case becameTiled(nodeID: UUID?)
+        /// It left the tree and joined the layer.
+        case becameFloating(WindowID)
+    }
+
+    /// The floating layer for the active Space.
+    ///
+    /// Kept beside the tiling tree rather than inside it: floating windows have no parent, no children
+    /// and no ratios, so they cannot join `ContainerNode` without breaking `computeLayout`'s promise
+    /// to lay out every node.
+    let floatingLayer = FloatingLayer()
+
+    /// Where proxy interaction is reported.
+    ///
+    /// One closure rather than three, because a proxy can be clicked or dragged and both are the same
+    /// "the user touched a stand-in" fact.
+    var onProxyEvent: ((ProxyEvent) -> Void)?
+
+    /// Called at the end of `forget`, so the runtime can repair focus.
+    ///
+    /// This type cannot do it — it does not know who holds focus — but the pre-split `forget` always
+    /// re-checked the focus fallback right after removing the window, so the removal is reported and
+    /// the owner of focus answers it.
+    var onForget: ((WindowID) -> Void)?
+
+    /// Cached classification for every window the runtime manages.
+    private(set) var classCache: [WindowID: WindowClass] = [:]
+
+    /// Cached answer to "does this window accept a size write", the stage-two probe.
+    private(set) var sizeSettableCache: [WindowID: Bool] = [:]
+
+    /// Last observed AX subrole per window, used to detect a runtime subrole change.
+    private(set) var subroleCache: [WindowID: String?] = [:]
+
+    /// Proxy windows keyed by the real window they stand in for.
+    private var proxies: [WindowID: OverflowProxyWindow] = [:]
+
+    /// Background capture loop feeding the proxies.
+    private let snapshotWorker: OffscreenSnapshotWorker
+
+    init(snapshotRefreshIntervalMilliseconds: Int) {
+        self.snapshotWorker = OffscreenSnapshotWorker(
+            refreshIntervalMs: snapshotRefreshIntervalMilliseconds
+        )
+        // Bound at construction, exactly where the pre-split coordinator bound it: the worker is only
+        // *started* later, but a proxy created before that must already be reachable by the snapshot
+        // callback.
+        snapshotWorker.onSnapshotReady = { [weak self] windowID, screenshot in
+            Task { @MainActor [weak self] in
+                self?.proxies[windowID]?.updateSnapshot(screenshot)
+            }
+        }
+    }
+
+    // MARK: - Classification
+
+    /// Classifies a window into tiled / floating / ignored, reusing cached answers.
+    ///
+    /// Stage one is free, so it runs every time. Stage two costs one Accessibility round trip per
+    /// window and therefore runs once: its answer is cached and only dropped when the window is
+    /// forgotten or its subrole changes. This is the rule that keeps a 0.3s sync tick from turning
+    /// into one AX probe per window per tick.
+    ///
+    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.2, §9.7.6.
+    func classify(
+        id: WindowID,
+        facts: WindowFacts,
+        querySizeSettable: () -> Bool
+    ) -> WindowClass {
+        // Detect runtime subrole change: invalidate the cache only when both old and new are non-nil
+        // and differ (or when going from an initial nil to a concrete non-nil subrole). A transient
+        // nil reading (AX hiccup) on an already-classified window is NOT a subrole change.
+        if let newSubrole = facts.subrole {
+            if let previousSubrole = subroleCache[id] {
+                if let prev = previousSubrole {
+                    if prev != newSubrole {
+                        invalidate(id)
+                        subroleCache[id] = newSubrole
+                    }
+                } else {
+                    // Transitioned from initial nil to concrete subrole
+                    invalidate(id)
+                    subroleCache[id] = newSubrole
+                }
+            } else {
+                subroleCache[id] = newSubrole
+            }
+        } else {
+            // facts.subrole is nil: record .some(nil) only if the window was not recorded before
+            if !subroleCache.keys.contains(id) {
+                subroleCache.updateValue(nil, forKey: id)
+            }
+        }
+
+        // A locally settled answer needs no probe and no cache read.
+        if let settled = WindowClassifier.localClassify(facts) {
+            classCache[id] = settled
+            return settled
+        }
+
+        // Stage two is required. Reuse the previous answer when we have one.
+        if let cached = classCache[id], cached != .ignored {
+            return cached
+        }
+
+        let sizeIsSettable = sizeSettableCache[id] ?? querySizeSettable()
+        sizeSettableCache[id] = sizeIsSettable
+
+        let resolved = WindowClassifier.resolve(facts, sizeIsSettable: sizeIsSettable)
+        classCache[id] = resolved
+        return resolved
+    }
+
+    func classify(_ window: Window) -> WindowClass {
+        classify(id: window.id, facts: WindowFacts(window), querySizeSettable: { window.isResizable })
+    }
+
+    /// Whether the window is managed at all (tiled or floating).
+    func isManaged(_ window: Window) -> Bool {
+        guard classify(window) != .ignored else { return false }
+        if window.isMinimized || window.isFullScreen { return false }
+        if let app = NSRunningApplication(processIdentifier: window.pid.rawValue), app.isHidden {
+            return false
+        }
+        return true
+    }
+
+    // MARK: - Membership
+
+    /// Records that a window became tiled.
+    ///
+    /// The subrole entry is written only when the live window could be read, and is written with a nil
+    /// value when the read succeeded but the subrole is nil. The next classification therefore
+    /// re-probes in exactly the cases it did before the split.
+    func recordTiled(_ windowID: WindowID, liveWindow: Window?) {
+        classCache[windowID] = .tiled
+        if let liveWindow {
+            subroleCache[windowID] = liveWindow.subrole
+        }
+    }
+
+    /// Records that a window became floating, including the size-settability answer the caller already
+    /// had to read in order to move the window.
+    func recordFloating(_ windowID: WindowID, sizeIsSettable: Bool, liveWindow: Window?) {
+        floatingLayer.cache(windowID, as: .floating, sizeIsSettable: sizeIsSettable)
+        classCache[windowID] = .floating
+        sizeSettableCache[windowID] = sizeIsSettable
+        if let liveWindow {
+            subroleCache[windowID] = liveWindow.subrole
+        }
+    }
+
+    /// Drops every cached classification and the layer membership for a window that is gone.
+    func forget(_ windowID: WindowID) {
+        classCache.removeValue(forKey: windowID)
+        sizeSettableCache.removeValue(forKey: windowID)
+        subroleCache.removeValue(forKey: windowID)
+        floatingLayer.remove(windowID)
+        onForget?(windowID)
+    }
+
+    /// Drops cache entries for windows that no longer exist anywhere in the OS.
+    func pruneCaches(toLive liveIDs: Set<WindowID>) {
+        classCache = classCache.filter { liveIDs.contains($0.key) }
+        sizeSettableCache = sizeSettableCache.filter { liveIDs.contains($0.key) }
+        subroleCache = subroleCache.filter { liveIDs.contains($0.key) }
+    }
+
+    /// Drops floats that are no longer manageable.
+    ///
+    /// Pruned against "still manageable", not merely "still open": a float that the user minimised, made
+    /// fullscreen, or whose application hid stays open forever, so pruning on "open" alone would leave
+    /// it in the navigation order and the raise sequence with no way to reach it.
+    ///
+    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.7.6.
+    func pruneFloats(toManageable manageable: Set<WindowID>) {
+        floatingLayer.prune(toLive: manageable)
+    }
+
+    private func invalidate(_ windowID: WindowID) {
+        classCache.removeValue(forKey: windowID)
+        sizeSettableCache.removeValue(forKey: windowID)
+        floatingLayer.invalidate(windowID)
+    }
+
+    // MARK: - Proxy windows
+
+    /// Starts the background snapshot loop.
+    func startProxyCapture() {
+        snapshotWorker.start()
+    }
+
+    func stopProxyCapture() {
+        snapshotWorker.stop()
+    }
+
+    /// The proxy for a window, created on first use and wired to `onProxyEvent`.
+    func proxy(for window: Window) -> OverflowProxyWindow {
+        if let existing = proxies[window.id] {
+            return existing
+        }
+
+        let proxy = OverflowProxyWindow(windowID: window.id, pid: window.pid)
+
+        proxy.onClicked = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.onProxyEvent?(.clicked(window.id))
+            }
+        }
+        proxy.onDragChanged = { [weak self] cursorPoint in
+            Task { @MainActor [weak self] in
+                self?.onProxyEvent?(.dragged(window.id, cursor: cursorPoint))
+            }
+        }
+        proxy.onDragEnded = { [weak self] cursorPoint in
+            Task { @MainActor [weak self] in
+                self?.onProxyEvent?(.dropRequested(window.id, cursor: cursorPoint))
+            }
+        }
+
+        proxies[window.id] = proxy
+        return proxy
+    }
+
+    /// The proxy for a window, if it has one. Never creates.
+    func existingProxy(for windowID: WindowID) -> OverflowProxyWindow? {
+        proxies[windowID]
+    }
+
+    /// Orders a proxy out of the display and drops it.
+    ///
+    /// Safe for a window with no proxy: the migration and removal paths clean up unconditionally, and a
+    /// tiled window never has one.
+    func discardProxy(_ windowID: WindowID) {
+        proxies[windowID]?.orderOut(nil)
+        proxies.removeValue(forKey: windowID)
+    }
+
+    /// Orders every proxy out of the display but keeps it, which is what the paused path does:
+    /// re-enabling must reuse the same proxies rather than build new ones.
+    func hideAllProxies() {
+        for proxy in proxies.values {
+            proxy.orderOut(nil)
+        }
+    }
+
+    /// Orders out and forgets every proxy, used by `stop()`.
+    func discardAllProxies() {
+        for proxy in proxies.values {
+            proxy.orderOut(nil)
+        }
+        proxies.removeAll()
+    }
+
+    /// The windows that currently have a proxy: exactly the ones parked offscreen.
+    var proxiedWindowIDs: [WindowID] {
+        Array(proxies.keys)
+    }
+
+    // MARK: - Snapshot registration
+
+    func registerSnapshot(windowID: WindowID, targetAspectRatio: Double, bestCaptureSize: Size) {
+        snapshotWorker.registerOrUpdate(
+            windowID: windowID,
+            targetAspectRatio: targetAspectRatio,
+            bestCaptureSize: bestCaptureSize
+        )
+    }
+
+    func unregisterSnapshot(_ windowID: WindowID) {
+        snapshotWorker.unregister(windowID: windowID)
+    }
+}
