@@ -30,7 +30,7 @@ public final class TilingCoordinator {
     /// `focusTiling()` lands back where the user left off.
     ///
     /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.7.3.
-    private var focusOwner: FocusOwner = .none
+    public internal(set) var focusOwner: FocusOwner = .none
 
     /// Cached classification for every window the coordinator manages.
     ///
@@ -39,8 +39,9 @@ public final class TilingCoordinator {
     /// and must not re-probe. An entry is dropped only when the window leaves.
     ///
     /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.2 细则 2.
-    private var classCache: [WindowID: WindowClass] = [:]
-    private var sizeSettableCache: [WindowID: Bool] = [:]
+    internal var classCache: [WindowID: WindowClass] = [:]
+    internal var sizeSettableCache: [WindowID: Bool] = [:]
+    internal var subroleCache: [WindowID: String?] = [:]
 
     public var tree: ContainerTree {
         get {
@@ -76,7 +77,8 @@ public final class TilingCoordinator {
     /// The poll pumps the run loop, which means the sync timer can fire mid-command.
     /// `syncWindows` must not run then: it could classify, insert or remove windows
     /// before the command has read its verdict.
-    private var isApplyingFloatingGeometry = false
+    internal var isApplyingFloatingGeometry = false
+    internal var pendingFocusCheck = false
 
     // Focus Tracking Observers & Monitors
     private var appActivationObserver: Any?
@@ -379,10 +381,11 @@ public final class TilingCoordinator {
         floatingLayer.prune(toLive: stillManageable)
         classCache = classCache.filter { allOpenIDs.contains($0.key) }
         sizeSettableCache = sizeSettableCache.filter { allOpenIDs.contains($0.key) }
+        subroleCache = subroleCache.filter { allOpenIDs.contains($0.key) }
 
-        // If the focused float just became unmanageable, hand focus back to the
-        // tiling tree so the next key press acts on something the user can see.
-        if let lost = focusOwner.floatingWindowID, !stillManageable.contains(lost) {
+        // If the focused float just became unmanageable or no longer exists in the layer,
+        // hand focus back to the tiling tree so the next key press acts on something the user can see.
+        if let lost = focusOwner.floatingWindowID, !floatingLayer.order.contains(lost) {
             focusTiling()
         }
 
@@ -434,6 +437,12 @@ public final class TilingCoordinator {
 
     /// Checks the currently focused system window and updates container tree focus if changed.
     public func checkAndUpdateFocus(fromClick: Bool = false) {
+        if isApplyingFloatingGeometry {
+            pendingFocusCheck = true
+            return
+        }
+        pendingFocusCheck = false
+
         guard isEnabled else { return }
 
         // If user recently navigated focus manually (within last 0.6 seconds),
@@ -957,7 +966,12 @@ public final class TilingCoordinator {
     ///
     /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.3.
     public func focusFloating() {
-        guard let entry = floatingLayer.entryPoint else { return }
+        guard let entry = floatingLayer.entryPoint, floatingLayer.order.contains(entry) else {
+            if focusOwner.isFloating {
+                focusTiling()
+            }
+            return
+        }
         focusOwner = .floating(entry)
         floatingLayer.touchRecency(entry)
         recordManualFocus(targetWinID: entry)
@@ -1000,6 +1014,9 @@ public final class TilingCoordinator {
             floatingLayer.remove(windowID)
             tree.insert(windowID: windowID, in: currentScreenBounds)
             classCache[windowID] = .tiled
+            if let win = SpoolKit.findWindow(by: windowID) {
+                subroleCache[windowID] = win.subrole
+            }
             claimTilingFocus()
             applyLayout()
             updateFocusBackdrop()
@@ -1013,11 +1030,15 @@ public final class TilingCoordinator {
         // A tiled window that becomes a float must be able to accept geometry
         // writes, otherwise its size is not ours to keep; record the real answer
         // rather than assuming.
-        let sizeIsSettable = SpoolKit.findWindow(by: windowID)?.isResizable ?? false
+        let liveWindow = SpoolKit.findWindow(by: windowID)
+        let sizeIsSettable = liveWindow?.isResizable ?? false
         floatingLayer.add(windowID)
         floatingLayer.cache(windowID, as: .floating, sizeIsSettable: sizeIsSettable)
         classCache[windowID] = .floating
         sizeSettableCache[windowID] = sizeIsSettable
+        if let liveWindow {
+            subroleCache[windowID] = liveWindow.subrole
+        }
         focusOwner = .floating(windowID)
 
         applyLayout()
@@ -1037,6 +1058,7 @@ public final class TilingCoordinator {
     /// write it ignores — so the outcome is judged from the readings.
     @discardableResult
     public func moveFloating(_ direction: Direction) -> GeometryOutcome? {
+        guard !isApplyingFloatingGeometry else { return nil }
         guard let id = focusOwner.floatingWindowID else { return nil }
         guard let window = SpoolKit.findWindow(by: id) else { return nil }
         // Probing AXPosition, not AXSize: a window can accept one and refuse the
@@ -1056,6 +1078,7 @@ public final class TilingCoordinator {
     /// Resizes the focused float by one step. Silent when nothing can resize.
     @discardableResult
     public func resizeFloating(_ direction: Direction) -> GeometryOutcome? {
+        guard !isApplyingFloatingGeometry else { return nil }
         guard let id = focusOwner.floatingWindowID else { return nil }
         guard let window = SpoolKit.findWindow(by: id) else { return nil }
         guard window.isResizable else { return .refused }
@@ -1095,7 +1118,13 @@ public final class TilingCoordinator {
         // whole settle window. Pumping the run loop keeps the app responsive while
         // still returning the verdict synchronously, which the IPC reply needs.
         isApplyingFloatingGeometry = true
-        defer { isApplyingFloatingGeometry = false }
+        defer {
+            isApplyingFloatingGeometry = false
+            if pendingFocusCheck {
+                pendingFocusCheck = false
+                checkAndUpdateFocus()
+            }
+        }
 
         while Date() < deadline {
             RunLoop.current.run(
@@ -1174,30 +1203,44 @@ public final class TilingCoordinator {
     ///
     /// Stage one is free, so it runs every time. Stage two costs one Accessibility
     /// round trip per window and therefore runs once: its answer is cached and only
-    /// dropped when the window is forgotten. This is the rule that keeps a 0.3s
-    /// sync tick from turning into one AX probe per window per tick.
+    /// dropped when the window is forgotten or its subrole changes. This is the rule
+    /// that keeps a 0.3s sync tick from turning into one AX probe per window per tick.
     ///
     /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.2, §9.7.6.
-    private func classify(_ window: Window) -> WindowClass {
-        let facts = WindowFacts(window)
+    internal func classify(
+        id: WindowID,
+        facts: WindowFacts,
+        querySizeSettable: () -> Bool
+    ) -> WindowClass {
+        // Detect runtime subrole change: invalidate cache if subrole changed.
+        if let previousSubrole = subroleCache[id], previousSubrole != facts.subrole {
+            classCache.removeValue(forKey: id)
+            sizeSettableCache.removeValue(forKey: id)
+            floatingLayer.invalidate(id)
+        }
+        subroleCache[id] = facts.subrole
 
         // A locally settled answer needs no probe and no cache read.
         if let settled = WindowClassifier.localClassify(facts) {
-            classCache[window.id] = settled
+            classCache[id] = settled
             return settled
         }
 
         // Stage two is required. Reuse the previous answer when we have one.
-        if let cached = classCache[window.id], cached != .ignored {
+        if let cached = classCache[id], cached != .ignored {
             return cached
         }
 
-        let sizeIsSettable = sizeSettableCache[window.id] ?? window.isResizable
-        sizeSettableCache[window.id] = sizeIsSettable
+        let sizeIsSettable = sizeSettableCache[id] ?? querySizeSettable()
+        sizeSettableCache[id] = sizeIsSettable
 
         let resolved = WindowClassifier.resolve(facts, sizeIsSettable: sizeIsSettable)
-        classCache[window.id] = resolved
+        classCache[id] = resolved
         return resolved
+    }
+
+    internal func classify(_ window: Window) -> WindowClass {
+        classify(id: window.id, facts: WindowFacts(window), querySizeSettable: { window.isResizable })
     }
 
     /// Whether the window is managed at all (tiled or floating).
@@ -1211,9 +1254,13 @@ public final class TilingCoordinator {
     }
 
     /// Forgets every cached classification for a window that is gone.
-    private func forget(_ windowID: WindowID) {
+    internal func forget(_ windowID: WindowID) {
         classCache.removeValue(forKey: windowID)
         sizeSettableCache.removeValue(forKey: windowID)
+        subroleCache.removeValue(forKey: windowID)
         floatingLayer.remove(windowID)
+        if let focused = focusOwner.floatingWindowID, !floatingLayer.order.contains(focused) {
+            focusTiling()
+        }
     }
 }

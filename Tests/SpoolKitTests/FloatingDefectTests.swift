@@ -1,0 +1,183 @@
+import Testing
+import Foundation
+import SpoolKit
+@testable import SpoolCore
+
+/// Tests for the D1-D5 defect fixes in the floating layer and coordinator.
+///
+/// Tracing:
+/// - D1: `docs/I3_FLOATING_WINDOWS.md` §9.2 细则 2, §9.7.6, 任务书 D1
+/// - D2: `docs/I3_FLOATING_WINDOWS.md` §9.3, §9.7.3, 任务书 D2
+/// - D4: `docs/I3_FLOATING_WINDOWS.md` §9.7.3, §9.7.6, 任务书 D4
+/// - D5: `docs/I3_FLOATING_WINDOWS.md` §9.4, 任务书 D5
+@Suite("Floating window defect fixes D1-D5")
+struct FloatingDefectTests {
+
+    // MARK: - D1: Subrole change invalidates cache (§9.2 细则 2, §9.7.6, 任务书 D1)
+
+    @Test("D1: runtime subrole change invalidates classification cache")
+    @MainActor
+    func subroleChangeInvalidatesCache() {
+        let coordinator = TilingCoordinator()
+        let id: WindowID = 100
+
+        // 1. Initial appearance as AXStandardWindow (resizable)
+        let factsStd = WindowFacts(layer: .normal, isOnScreen: true, subrole: "AXStandardWindow")
+        var probed = false
+        let firstClass = coordinator.classify(id: id, facts: factsStd, querySizeSettable: {
+            probed = true
+            return true
+        })
+        #expect(firstClass == .tiled)
+        #expect(probed == true)
+        #expect(coordinator.classCache[id] == .tiled)
+        #expect(coordinator.subroleCache[id] == "AXStandardWindow")
+
+        // 2. Unchanged subrole must reuse cache and avoid AX probe (§9.2 细则 2)
+        probed = false
+        let reusedClass = coordinator.classify(id: id, facts: factsStd, querySizeSettable: {
+            probed = true
+            return true
+        })
+        #expect(reusedClass == .tiled)
+        #expect(probed == false, "unchanged subrole must not trigger stage two probe")
+
+        // 3. Subrole changes at runtime to AXDialog (e.g. main window converted to panel)
+        let factsDialog = WindowFacts(layer: .normal, isOnScreen: true, subrole: "AXDialog")
+        let dialogClass = coordinator.classify(id: id, facts: factsDialog, querySizeSettable: {
+            probed = true
+            return true
+        })
+        #expect(dialogClass == .floating, "subrole change to AXDialog must reclassify as floating")
+        #expect(coordinator.classCache[id] == .floating)
+        #expect(coordinator.subroleCache[id] == "AXDialog")
+
+        // 4. Subrole changes from AXDialog back to AXStandardWindow (not resizable)
+        probed = false
+        let nonResizableClass = coordinator.classify(id: id, facts: factsStd, querySizeSettable: {
+            probed = true
+            return false
+        })
+        #expect(probed == true, "subrole change back to AXStandardWindow must re-run stage two probe")
+        #expect(nonResizableClass == .floating)
+        #expect(coordinator.classCache[id] == .floating)
+
+        // 5. Subrole changes to nil/empty (must resolve to floating per §9.2 细则 1)
+        let factsNil = WindowFacts(layer: .normal, isOnScreen: true, subrole: nil)
+        let nilSubroleClass = coordinator.classify(id: id, facts: factsNil, querySizeSettable: {
+            probed = true
+            return true
+        })
+        #expect(nilSubroleClass == .floating, "subrole change to nil must resolve to floating")
+        #expect(coordinator.classCache[id] == .floating)
+    }
+
+    // MARK: - D2: Floating focus fallback when layer becomes empty (§9.3, §9.7.3, 任务书 D2)
+
+    @Test("D2: forget focused float falls back to tiling focus")
+    @MainActor
+    func forgetFocusedFloatFallsBack() {
+        let coordinator = TilingCoordinator()
+        let tiledID: WindowID = 10
+        let floatID: WindowID = 20
+
+        coordinator.tree.insert(windowID: tiledID, in: Rect(x: 0, y: 0, width: 800, height: 600))
+        coordinator.focusTiling()
+        #expect(coordinator.focusedWindowID == tiledID)
+
+        coordinator.floatingLayer.add(floatID)
+        coordinator.focusFloating()
+        #expect(coordinator.focusOwner == .floating(floatID))
+        #expect(coordinator.focusedWindowID == floatID)
+
+        // Dropping the focused float via forget must fall back to the tiling tree
+        coordinator.forget(floatID)
+        #expect(coordinator.floatingLayer.isEmpty)
+        #expect(!coordinator.isFocusFloating)
+        #expect(coordinator.focusedWindowID == tiledID, "focus must fall back to the surviving tiled window")
+    }
+
+    @Test("D2: focusFloating on an empty layer does not get trapped")
+    @MainActor
+    func focusFloatingEmptyLayerDoesNotTrap() {
+        let coordinator = TilingCoordinator()
+        let tiledID: WindowID = 15
+
+        coordinator.tree.insert(windowID: tiledID, in: Rect(x: 0, y: 0, width: 800, height: 600))
+        coordinator.focusTiling()
+
+        // Layer is empty, entryPoint is nil
+        #expect(coordinator.floatingLayer.isEmpty)
+        coordinator.focusFloating()
+        #expect(!coordinator.isFocusFloating)
+        #expect(coordinator.focusedWindowID == tiledID)
+    }
+
+    // MARK: - D4: toggleFloating removing the last leaf (§9.7.3, §9.7.6, 任务书 D4)
+
+    @Test("D4: toggleFloating single leaf leaves coherent focus state")
+    @MainActor
+    func toggleFloatingSingleLeaf() {
+        let coordinator = TilingCoordinator()
+        let winID: WindowID = 55
+
+        coordinator.tree.insert(windowID: winID, in: Rect(x: 0, y: 0, width: 800, height: 600))
+        coordinator.focusTiling()
+        #expect(coordinator.tree.allWindowIDs == [winID])
+        #expect(coordinator.focusedWindowID == winID)
+        #expect(!coordinator.isFocusFloating)
+
+        // 1. Tiling -> floating (removes the ONLY leaf in tree)
+        let outcome = coordinator.toggleFloating()
+        #expect(outcome == .floating)
+        #expect(coordinator.tree.allWindowIDs.isEmpty, "tree must be empty after removing the only leaf")
+        #expect(coordinator.tree.focusedNodeID == nil)
+        #expect(coordinator.focusOwner == .floating(winID), "focusOwner must unambiguously be .floating(winID)")
+        #expect(coordinator.focusedWindowID == winID)
+        #expect(coordinator.isFocusFloating == true)
+        #expect(coordinator.floatingLayer.order == [winID])
+
+        // 2. Floating -> tiling (restores the window back into empty tree)
+        let backOutcome = coordinator.toggleFloating()
+        #expect(backOutcome == .tiled)
+        #expect(coordinator.tree.allWindowIDs == [winID])
+        #expect(coordinator.tree.focusedNodeID != nil)
+        #expect(coordinator.focusOwner == .tiling(coordinator.tree.focusedNodeID!))
+        #expect(coordinator.focusedWindowID == winID)
+        #expect(coordinator.isFocusFloating == false)
+        #expect(coordinator.floatingLayer.isEmpty)
+    }
+
+    // MARK: - D5: Re-entrancy guards during isApplyingFloatingGeometry (§9.4, 任务书 D5)
+
+    @Test("D5: geometry command re-entrancy is rejected during active settle")
+    @MainActor
+    func geometryReentrancyGuarded() {
+        let coordinator = TilingCoordinator()
+        let floatID: WindowID = 70
+        coordinator.floatingLayer.add(floatID)
+        coordinator.focusFloating()
+        #expect(coordinator.focusOwner == .floating(floatID))
+
+        #expect(!coordinator.isApplyingFloatingGeometry)
+        #expect(!coordinator.pendingFocusCheck)
+
+        // Simulate active settle run loop by setting isApplyingFloatingGeometry = true
+        coordinator.isApplyingFloatingGeometry = true
+
+        // 1. Re-entrant geometry commands must be rejected immediately (return nil)
+        let moveResult = coordinator.moveFloating(.right)
+        #expect(moveResult == nil, "moveFloating must be rejected while already applying geometry")
+
+        let resizeResult = coordinator.resizeFloating(.right)
+        #expect(resizeResult == nil, "resizeFloating must be rejected while already applying geometry")
+
+        // 2. Incoming focus check during settle must be suppressed and marked pending
+        coordinator.checkAndUpdateFocus()
+        #expect(coordinator.pendingFocusCheck == true, "focus check must be recorded as pending")
+        #expect(coordinator.focusOwner == .floating(floatID), "focusOwner must not change during active settle")
+
+        // 3. Resetting isApplyingFloatingGeometry allows normal operations
+        coordinator.isApplyingFloatingGeometry = false
+    }
+}
