@@ -254,17 +254,32 @@ public final class TilingCoordinator {
             return
         }
 
-        // 2. Query visible windows on the active space
-        let currentWindows = SpoolKit.visibleWindows().filter { isManagedWindow($0) }
+        // 2. Query on-screen windows on the active space.
+        //
+        // This uses the wider enumeration on purpose: `visibleWindows()` drops every
+        // non-standard window, so dialogs and panels never reached the coordinator.
+        // The floating layer needs to see them for navigation to have a target.
+        //
+        // Spec: docs/I3_FLOATING_WINDOWS.md §9.7.2.
+        let currentWindows = SpoolKit.onScreenWindows().filter { isManagedWindow($0) }
         let currentIDs = Set(currentWindows.map { $0.id })
-        let managedIDs = Set(tree.allWindowIDs)
+
+        // Both layers count as "already known". Using the tiling tree alone would
+        // make every floating window look new on every tick, and the loop below
+        // would re-insert it into the tiling tree 0.3s later, forever.
+        //
+        // Spec: docs/I3_FLOATING_WINDOWS.md §9.7.1.
+        let managedIDs = Set(tree.allWindowIDs).union(floatingLayer.order)
 
         // 3. Query all open windows across the entire operating system
         let allOpenIDs = Set(SpoolKit.windows(filter: .all).map { $0.id })
 
-        // Detect newly opened or cross-space moved windows -> insert them with auto longer-edge split
+        // Split on classification: tiling windows join the tree, floating windows
+        // join the layer, ignored ones are left alone.
         let newIDs = currentIDs.subtracting(managedIDs)
-        for id in newIDs {
+        for window in currentWindows where newIDs.contains(window.id) {
+            let id = window.id
+
             // If this window was previously tracked in another Space's tree,
             // migrate it out of that Space because it is now on the active Space!
             for (sID, otherTree) in treesBySpace where sID != currentSpaceID {
@@ -275,16 +290,28 @@ public final class TilingCoordinator {
                     proxyWindows.removeValue(forKey: id)
                 }
             }
-            tree.insert(windowID: id, in: currentScreenBounds)
+
+            switch classify(window) {
+            case .tiled:
+                tree.insert(windowID: id, in: currentScreenBounds)
+            case .floating:
+                floatingLayer.add(id)
+            case .ignored:
+                break
+            }
         }
 
-        // Detect closed or departed (moved to other Space) windows from current Space
+        // Detect closed or departed (moved to other Space) windows from current Space.
+        // The removal path must clear both layers: a window can be tiled, floating,
+        // or neither, and leaving it in one while dropping it from the other is the
+        // failure mode §9.7.1 warns about.
         var removedAny = false
         let unconfirmedIDs = managedIDs.subtracting(currentIDs)
         for id in unconfirmedIDs {
             if !allOpenIDs.contains(id) {
                 // Window is completely closed / terminated in the OS
                 tree.remove(windowID: id)
+                forget(id)
                 snapshotWorker.unregister(windowID: id)
                 proxyWindows[id]?.orderOut(nil)
                 proxyWindows.removeValue(forKey: id)
@@ -297,6 +324,7 @@ public final class TilingCoordinator {
                 if isWindowFullScreen || (!spaces.isEmpty && !spaces.contains(currentSpaceID)) {
                     // Window has gone fullscreen or moved away from this Space! Remove from current Space tree
                     tree.remove(windowID: id)
+                    forget(id)
                     snapshotWorker.unregister(windowID: id)
                     proxyWindows[id]?.orderOut(nil)
                     proxyWindows.removeValue(forKey: id)
@@ -323,6 +351,12 @@ public final class TilingCoordinator {
                 proxyWindows.removeValue(forKey: id)
             }
         }
+
+        // Prune the floating layer against what still exists, so a float that
+        // vanished without a close event cannot linger in the navigation order.
+        floatingLayer.prune(toLive: allOpenIDs)
+        classCache = classCache.filter { allOpenIDs.contains($0.key) }
+        sizeSettableCache = sizeSettableCache.filter { allOpenIDs.contains($0.key) }
 
         if !newIDs.isEmpty || removedAny {
             applyLayout()
