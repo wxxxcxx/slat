@@ -1,0 +1,327 @@
+# Spool 项目交接文档
+
+**交接时间**：2026-11-07
+**main HEAD**：`dd2b983`
+**测试**：108 passed / 12 suites
+**构建**：干净，工作区 clean
+
+---
+
+## 1. 项目是什么
+
+Spool 是一个 macOS 平铺窗口管理器，正在从早期的 Rust（PaperWM 风格横向条带）重构为 **Swift 6 + i3wm 容器树风格**。旧 Rust 代码完整归档在 `archive/`（**只读，不要改**）。
+
+技术栈：
+
+```text
+Package.swift
+Sources/
+  SpoolKit/     macOS 基础设施（窗口枚举、AX/SkyLight 桥接、几何模型、IPC 客户端）
+  SpoolCore/    核心引擎（容器树、四态布局、浮层、浮动层、焦点、同步、IPC 服务端）
+  spool/        守护进程 + CLI
+  SpoolApp/     菜单栏 app
+Tests/SpoolKitTests/   108 个测试
+```
+
+规模：59 个 Swift 文件，源码 7699 行，测试 2093 行。
+
+**必读文档**（`AGENTS.md` 里有完整索引）：
+
+| 文档 | 内容 |
+| :--- | :--- |
+| `docs/DESIGN_SPEC.md` | 核心蓝图：容器树、四态渲染、气泡底板、分割把手、配置项 |
+| `docs/I3_FOCUS_DIRECTION_LOGIC.md` | i3 方向聚焦算法逐行拆解；§9 记录 Spool 现状 |
+| `docs/I3_FLOATING_WINDOWS.md` | i3 浮动窗口机制；§9 是 Spool 的定稿规格 |
+| `docs/WINDOW_CONSTRAINTS.md` | SkyLight 零闪烁尺寸约束探测 |
+| `docs/BACKLOG.md` | 已确认未开工的需求（跨屏 / 跨 Space） |
+| `AGENTS.md` **§1.1** | **写重构任务书的规矩：判据必须可追溯** |
+
+---
+
+## 2. 我的角色与工作方式（重要，请沿用）
+
+我是**协调者 / 项目经理**，不是实现者。
+
+### 分工铁律
+
+| 角色 | 谁 | 做什么 |
+| :--- | :--- | :--- |
+| 协调者 | 我（现交接给你） | 拆任务、写任务书、派发、**验证**、裁决、合并 |
+| 实现 | agy（antigravity） | 读规格、写代码、写测试、提交、写报告 |
+| 实现/审核 | pi | 同上；也用于 A/B 的另一条车道 |
+
+**协调者尽量不写业务代码。** 只做：`swift build` / `swift test` 验证、`git diff` 核对越界、读报告裁决。
+
+### A/B 并行铁律（操作者明确要求）
+
+**所有改动都派给两个 agent，在两个 worktree 里做同一份任务，然后我对比裁决。**
+
+- 两边任务书**内容完全相同**，只有报告路径不同
+- 两边**互相不知道对方存在**（避免趋同）
+- 粒度要细：一个任务只做一件事，积少成多
+- 能并行的并行，但**文件有重叠的不能并行**
+
+### 裁决标准（事先固定，避免事后挑对自己有利的）
+
+- **重构类**：用 `AGENTS.md §1.1` 的判据（Fowler 的 Extract Class 机制 / Feature Envy / Divergent Change；Martin 的 SRP）。**禁止用行数或依赖数当硬指标** —— Chidamber & Kemerer 的 Ce 指标没有经典阈值。
+- **功能类**：测试是否覆盖关键边界、是否守住了不该退化的场景
+- **我自己跑** `swift build` + `swift test`，不采信报告里的自述
+
+### 派活命令模板
+
+```bash
+# 建 worktree
+orca worktree create --name <name> --no-parent --setup skip --json
+cd /Users/W/.orca/workspaces/spool/<name> && git reset --hard <base-sha>
+
+# 派 agy（必须带 high effort）
+orca orchestration worker-start \
+  --spec-file /tmp/task-xxx-a.md \
+  --worktree path:/Users/W/.orca/workspaces/spool/<name> \
+  --agent antigravity --model gemini-3.8-flash --effort high \
+  --task-title "<title> - <lane>" --json
+
+# 派 pi（不能带 --model/--effort，它拒绝；思考等级来自 PI_REASONING_LEVEL=high 环境变量）
+orca orchestration worker-start \
+  --spec-file /tmp/task-xxx-b.md \
+  --worktree path:/Users/W/.orca/workspaces/spool/<name> \
+  --agent pi --task-title "<title> - <lane>" --json
+
+# 合并胜者
+git cherry-pick <sha>
+# 清理
+orca worktree rm --worktree name:<name> --force --json
+git branch -D wxxxcxx/<name>
+```
+
+**已踩过的坑**：
+
+- `--agent claude` 是 `agent_unconfigured`（未启用）
+- `--agent pi --model ...` 被拒："Agent pi does not support launch-time model selection"
+- pi 遇到 503 之类的 provider 错误会中断，**用 `orca orchestration send --to dispatch:<id>` 让它续跑**，不要重新派（历史会丢）
+- 消息里带反引号会被 bash 当命令替换，**用 python 写文件再 `cat` 传入**
+
+### 任务书必写的六项
+
+1. 背景（为什么做这个）
+2. 精确的行为要求（含边界）
+3. 禁止清单（不许动哪些文件）
+4. 必须新增的测试（逐条列出断言）
+5. 报告要求（写到 `/tmp/report-xxx-<lane>.md`，贴 build/test 原始输出尾部、commit SHA）
+6. **每条约束标注出处**（AGENTS.md §1.1 的要求）
+
+---
+
+## 3. 已完成的工作（按时间顺序）
+
+### 3.1 方向聚焦改成 i3 树遍历
+
+旧的几何中心算法（半平面 5px 容差 + `abs(dx)+abs(dy)*2` 加权距离）已**整段删除**，改为 i3 的 `get_tree_next` 语义：
+
+- 向上冒泡 + 兄弟链表首尾回环
+- 四档 `focus_wrapping`（`off` / `on` / `force` / `workspace`）
+- 每容器 `focusStack` 焦点栈
+- 命中后 `descendFocused` 下沉到叶子
+
+文档：`docs/I3_FOCUS_DIRECTION_LOGIC.md` §9。
+
+### 3.2 浮动窗口层
+
+规格在 `docs/I3_FLOATING_WINDOWS.md` §9。核心结构：
+
+```text
+ContainerTree（零改动，纯平铺）
+  + FloatingLayer（扁平 [WindowID] 列表，不进树，无 parent/child）
+  + FocusOwner（单一真相源的枚举：.tiling(UUID) | .floating(WindowID) | .none）
+```
+
+关键实现：
+
+| 文件 | 职责 |
+| :--- | :--- |
+| `Sources/SpoolCore/Floating/WindowClassifier.swift` | 两级分类（本地判定 + AX 探测），`subrole == nil` 永不判 tiled |
+| `Sources/SpoolCore/Floating/FloatingLayer.swift` | 双序（`order` 栈序 + `recency` MRU）+ 分类缓存 |
+| `Sources/SpoolCore/Floating/ManagedWindows.swift` | 三个分类缓存、代理窗口池、截图注册 |
+| `Sources/SpoolCore/Floating/FloatingGeometry.swift` | move/resize 纯算术 + 三层判定（applied / clamped / refused） |
+| `Sources/SpoolCore/Floating/FloatingGeometryCommands.swift` | settle 标志 + 几何命令 |
+
+**实测过的关键事实**（不要再怀疑，也不要重复测）：
+
+- `AXUIElementSetAttributeValue` 会返回 `rc=0` 而窗口完全没变（Finder 桌面窗口：1470×956 请求改 1410×896，1 秒 20 次轮询一次没变）
+- 静默夹取：DBX 请求 `(800,2000)` 得 `(900,922)`；请求 `(5000,5000)` 得 `(5000,922)`，`rc` 都是 0
+- 生效延迟 **50–55ms**，必须轮询不能立刻读
+- `AXRaise` 能重排**后台 App 之间**的窗口层级（实测 index 7→6、5→1），但**越不过前台 App**（停在 index 1）
+- `SLSOrderWindow` 对第三方窗口一律 `rc=1000`，**不要用它**
+- **同 App 情形下**，聚焦平铺窗口会让浮动窗口掉到下面（10/10 复现），5 种 AX 操作顺序都无法同时满足「浮动在上 + 焦点在平铺」→ 已登记为已知缺口
+
+### 3.3 其他修复
+
+| 修复 | 说明 |
+| :--- | :--- |
+| 固定尺寸窗口永远卡在代理 | `minW == maxW` 时容器 732 以上就进 State2（之前只有精确 740 才行）。改的是 `TilingEvaluator.swift` |
+| JSON 配置 + `focusWrapping` 默认 off | `~/.config/spool/config.json`，部分字段解码、未知字段忽略、非法值报错回退整份默认 |
+| `SpaceID` 强类型 | `RawRepresentable` + `UInt64`，编码成裸数字 |
+| `swapDirection(_:)` | 按方向交换窗口，复用 `getTreeNext` + `descendFocused` + `swapNodes` |
+| `setOrientation(_:)` | 翻转从「焦点最近祖先 split」到根的整条链（AeroSpace 语义） |
+
+### 3.4 拆分 `TilingCoordinator`（1310 → 394 行）
+
+拆成 12 个类型，**全部 0 个注入闭包**（构造时传对象引用，不是传闭包）：
+
+```text
+TilingCoordinator   394  只做接线和排序
+FocusController     397  焦点 owner、命令、气泡、OS 焦点
+ManagedWindows      309  缓存 + 代理池 + 截图注册
+WindowModel         245  Space、树、成员、协调、层切换
+FloatingGeometryCommands 137
+FocusBackdrop       114
+SplitHandles        107
+LayoutApplier       100  无状态
+SystemEventSources   80
+DragToSwap           69
+SpaceTrees           65
+SafetyRestorer       61
+ScreenBounds         32  无状态
+```
+
+**已知遗留**（上一轮的 lane B 自己承认的）：
+
+- `WindowModel`（245 行）和 `FocusController`（397 行）仍是两个大类型，按 Fowler 的 Divergent Change 可能还能再拆
+- `LayoutApplier` 是无状态命名空间，只能从调用点发现
+- 拆分时的五条边界条件是从控制流论证的，**没有测试**
+
+---
+
+## 4. 正在进行的工作（4 条车道）
+
+**基线全部是 `dd2b983`。**
+
+| 车道 | 任务 | agent | dispatch | 状态 |
+| :--- | :--- | :--- | :--- | :--- |
+| `redraw-a` | 切 Space 跳过无变化的代理窗口 | agy high | `ctx_ac575aa0071e` | 🔄 未提交（1 dirty） |
+| `redraw-b` | 同上 | pi | `ctx_0bf948b45bd5` | 🔄 未提交（clean） |
+| `flip-orient` | `setOrientation` 树操作 | agy high | `ctx_2d9e135ef9d7` | 🔄 未提交（1 dirty） |
+| `flip-orient-b` | 同上 | pi | `ctx_a61a631ec6d9` | ✅ **完成 `effef4e`**，115 tests |
+
+**任务书**：
+
+- `/tmp/task-space-redraw-a.md` / `-b.md`
+- `/tmp/task-flip-orient-a.md` / `-b.md`
+
+### 4.1 「切 Space 时代理窗口重绘」的根因（已定位）
+
+`TilingCoordinator.handleSpaceChanged()` 里：
+
+```swift
+model.adoptSpace(newSpaceID, config: config)
+applyLayout()        // ← 完整布局
+syncWindows()        // ← 内部若 membershipChanged 再调一次
+```
+
+`LayoutApplier.apply` 对**每个** `tree.allLeaves()` 无条件调 `apply(state:to:)`，代理分支无条件做四件事：
+
+1. `proxy.update(state:config:)` — 内部无条件 `setFrame` + 重排 3 个 subview
+2. `proxy.orderFront(nil)`
+3. `window.setFrame(offscreenRect)` — 把真实窗口移到离屏
+4. `managed.registerSnapshot(...)`
+
+**没有任何「状态没变就跳过」的判断。**
+
+任务书要求修的三个关键点：
+
+- **什么算相等**：按 state 类型比较影响副作用的字段（`.normal` 比 frame；`.blurSnapshotProxy` 比 proxyRect/offscreenRect/ratio/captureSize 四项）
+- **真实窗口可能被外力移动**：跳过条件必须加「真实窗口当前 frame == 上次的 offscreenRect」，否则窗口被拖走后永远拉不回来
+- **不许为了可测性过度抽象**（不要为此搞出协议层）
+
+### 4.2 `setOrientation` 的一个真实命名问题（未解决）
+
+`setOrientation(.horizontal)` 听起来像「把目标设成 horizontal」，但实际会**翻转整条祖先链**，可能导致祖先的朝向变得**不是**参数指定的值。
+
+举例：`hsplit[A, vsplit[B, C]]` 焦点 B，`setOrientation(.horizontal)`：
+- 目标是 vsplit（vertical）→ 变 horizontal
+- **根 hsplit → 变 vertical** ← 不是参数说的 horizontal
+
+`flip-orient-b` 在报告里也指出了这个（`Bool` 返回值无法区分「已经是目标朝向」和「没有可翻转的东西」）。
+
+**这是下一个接手者要考虑的：API 名字是否该改成 `flipOrientationChain()` 或返回更丰富的类型。**
+
+### 4.3 一个我已经答过的测试设计问题
+
+`flip-orient` 车道问：测试 7（焦点在 split 上）该用 `.horizontal` 还是 `.vertical`？
+
+**答案：`.vertical`。** 理由：
+
+- 目标 = 焦点 split 的**最近祖先 split** = 根 hsplit
+- 根 hsplit 已经是 horizontal，用 `.horizontal` 会命中 noop，测试就白写了
+- 用 `.vertical` → 根翻成 vertical，**内部那个 vsplit 不动**（链是从 target 往上，不是从 focused 往上）
+
+预期结果：`vsplit[ A, vsplit[B, C] ]`，`focusedNodeID` 仍是内部 vsplit。
+
+**这个「链的起点是 target 不是 focused」是容易搞错的点，要写进实现注释。**
+
+---
+
+## 5. 待办队列
+
+| 序 | 任务 | 依赖 | 备注 |
+| :--- | :--- | :--- | :--- |
+| 1 | 合并 `setOrientation`（选 flip-orient-b 或 flip-orient 胜者） | 等 flip-orient 交付 | 已有 `effef4e` |
+| 2 | 合并切 Space 重绘修复 | 等 redraw A/B 都交付 | |
+| 3 | `swap` 的 RPC + CLI 接线 | `swapDirection` 已合并 | `main.swift` 要能区分 `swap <dir>` 和 `swap <id1> <id2>` |
+| 4 | `layout` 的 RPC + CLI 接线 | `setOrientation` 合并后 | |
+| 5 | `Display` / `DisplayID` 类型 | `SpaceID` 已合并 | 数据来自 `SLSCopyManagedDisplaySpaces` |
+| 6 | `SpaceTrees` 按 Display 分组 | 步 5 | 现在 `[SpaceID: Tree]` 把不同屏的 Space 混在一起 |
+| 7 | `adoptSpace` 播种逻辑修复 | 步 6 | **多屏下会抢别的屏的窗口**（现在假设「可见窗口都属于新 Space」） |
+| 8 | `FocusController` 再拆（可选） | — | 397 行、8 个 MARK，可能还有 Divergent Change |
+| 9 | 跨屏 / 跨 Space 移动窗口 | 步 6、7 | 见 `docs/BACKLOG.md` 第 1 条 |
+
+### 已实测的平台事实（省得重新查）
+
+`SLSCopyManagedDisplaySpaces` 本机实测返回：
+
+```text
+Display Identifier: 37D8832A-2D66-02CA-B9F7-8F30A301B230   (__NSCFString, UUID 形式)
+Current Space id64: 368
+Spaces: id64=1 (type=0, uuid 为空), id64=368 (type=4, uuid=1144E751-...)
+```
+
+- `DisplayID` 该包 `String`（那个 UUID）
+- `SpaceID` 该包 `UInt64`（用 `id64` / `ManagedSpaceID`，**不要用 `uuid`** —— 全屏 Space 的 uuid 是空字符串）
+- **只测过单屏**。多屏结构**未验证**，做步 5 前应该先实测一次
+
+---
+
+## 6. 尚未验证的行为（操作者要求「全部功能完成后一次性实测」）
+
+以下功能**代码写了、测试过了，但没有在真实桌面上手动验证**：
+
+1. **配置文件四种情况**：不存在 / 部分字段 / 非法值 / 完整
+2. **方向键到边停住**（`focusWrapping` 默认改成 `off` 后的行为）
+3. **固定尺寸窗口拖宽后真实窗口回来**（System Settings 是典型例子）
+4. **浮动窗口**：`⌥⌘F` 进浮动层、`⌥⌘G` 回平铺、`⌥⌘V` 切换、`⌥⌘M`/`⌥⌘R` 移动缩放
+5. **气泡底板、分割把手、拖拽交换**在拆分重构后是否还正常
+6. **切 Space 不再重绘代理窗口**（本轮的修复）
+
+**操作者明确说：等全部功能完成之后再一起实测。**
+
+---
+
+## 7. 我踩过的坑（避免重复）
+
+1. **任务书里的「≤ 2 个注入闭包」是我拍的，判错了。** 391 行 3 依赖的类型是健康的，194 行 12 依赖的才不健康。**数量不是判据，形态才是。** 已写进 `AGENTS.md §1.1`。
+2. **让 agent 自己审自己的实现** —— 违反实现/审核分离。有一次 agy 审 agy，报告没被质疑。
+3. **任务书背景和测试要求冲突时**：`SpaceID` 那次我写「照抄 `WindowID`」，但 `WindowID` 的 Codable 是对象而测试要求裸数字。**测试要求优先于背景描述**，以后要明确写这个优先级。
+4. **`flip-orient` 的测试 7 我写错了参数**（应该是 `.vertical` 不是 `.horizontal`），agent 问出来了。
+5. **一口气把两个功能塞进一个任务书**（swap + layout 全塞），被操作者批评粒度太粗，已重拆。
+
+---
+
+## 8. 你的第一步
+
+1. 读 `AGENTS.md`（尤其 §1.1）、`docs/DESIGN_SPEC.md`、`docs/I3_FLOATING_WINDOWS.md §9`
+2. `git log --oneline -20` 看最近的提交
+3. 检查还有哪几条车道在跑：`orca orchestration worker-list --json`
+4. 等 `redraw-a` / `redraw-b` / `flip-orient` 交付，用 A/B 判据裁决
+5. 按第 5 节的待办队列推进
+
+**所有改动都要 A/B，粒度要细，判据要有出处。**
