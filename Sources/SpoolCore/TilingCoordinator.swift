@@ -71,6 +71,13 @@ public final class TilingCoordinator {
     private var syncTimer: Timer?
     private var activeDraggedProxy: WindowID?
 
+    /// Set while a floating geometry command is polling for its read-back.
+    ///
+    /// The poll pumps the run loop, which means the sync timer can fire mid-command.
+    /// `syncWindows` must not run then: it could classify, insert or remove windows
+    /// before the command has read its verdict.
+    private var isApplyingFloatingGeometry = false
+
     // Focus Tracking Observers & Monitors
     private var appActivationObserver: Any?
     private var mouseClickMonitor: Any?
@@ -254,7 +261,7 @@ public final class TilingCoordinator {
 
     /// Periodic sync checking for newly opened or closed windows.
     private func syncWindows() {
-        guard isEnabled, activeDraggedProxy == nil else { return }
+        guard isEnabled, activeDraggedProxy == nil, !isApplyingFloatingGeometry else { return }
 
         // 1. Detect if active Space changed
         let spaceID = SkyLightBridge.activeSpaceID
@@ -432,8 +439,27 @@ public final class TilingCoordinator {
             }
         }
 
-        guard let focused = SpoolKit.focusedWindow(),
-              let leaf = tree.findLeaf(by: focused.id) else {
+        guard let focused = SpoolKit.focusedWindow() else {
+            updateFocusBackdrop()
+            return
+        }
+
+        // A float is never in the tree, so it has to be recognised BEFORE the
+        // tree lookup below: that lookup fails for every floating window and its
+        // early return would make this branch unreachable.
+        //
+        // Spec: docs/I3_FLOATING_WINDOWS.md §9.7.3.
+        if floatingLayer.contains(focused.id) {
+            if focusOwner != .floating(focused.id) {
+                focusOwner = .floating(focused.id)
+                floatingLayer.touchRecency(focused.id)
+                updateFocusBackdrop()
+                raiseFloatingWindows()
+            }
+            return
+        }
+
+        guard let leaf = tree.findLeaf(by: focused.id) else {
             updateFocusBackdrop()
             return
         }
@@ -454,21 +480,6 @@ public final class TilingCoordinator {
                     }
                     return
                 }
-            }
-            return
-        }
-
-        // If the OS-lit window is a float, the floating layer owns focus and the
-        // tiling tree keeps its own focus untouched, so returning with
-        // `focusTiling()` lands back where the user left off.
-        //
-        // Spec: docs/I3_FLOATING_WINDOWS.md §9.7.3.
-        if floatingLayer.contains(focused.id) {
-            if focusOwner != .floating(focused.id) {
-                focusOwner = .floating(focused.id)
-                floatingLayer.touchRecency(focused.id)
-                updateFocusBackdrop()
-                raiseFloatingWindows()
             }
             return
         }
@@ -1040,6 +1051,15 @@ public final class TilingCoordinator {
         let newSize = Size(width: max(1, target.size.width), height: max(1, target.size.height))
         try? window.resize(to: newSize)
 
+        // Resizing to the left / up moves the origin as well as changing the size:
+        // the opposite edge has to stay put, and a size write alone leaves the
+        // window anchored at its old origin.
+        let originMoved = abs(target.origin.x - before.origin.x) >= 1
+            || abs(target.origin.y - before.origin.y) >= 1
+        if originMoved {
+            try? window.move(to: target.origin)
+        }
+
         guard let observed = settledFrame(of: window, differingFrom: before) else {
             return GeometryOutcome.refused
         }
@@ -1055,8 +1075,19 @@ public final class TilingCoordinator {
     private func settledFrame(of window: Window, differingFrom before: Rect) -> Rect? {
         let deadline = Date().addingTimeInterval(FloatingGeometry.settleTimeout)
         var observed: Rect?
+
+        // This runs on the main actor, so it must not sleep: `Thread.sleep` here
+        // would freeze the menu bar and stall the 0.3s sync timer for up to the
+        // whole settle window. Pumping the run loop keeps the app responsive while
+        // still returning the verdict synchronously, which the IPC reply needs.
+        isApplyingFloatingGeometry = true
+        defer { isApplyingFloatingGeometry = false }
+
         while Date() < deadline {
-            Thread.sleep(forTimeInterval: FloatingGeometry.settlePollInterval)
+            RunLoop.current.run(
+                mode: .default,
+                before: Date().addingTimeInterval(FloatingGeometry.settlePollInterval)
+            )
             guard let current = window.frame else { continue }
             if !FloatingGeometry.rectsEqual(current, before) {
                 observed = current
@@ -1068,14 +1099,14 @@ public final class TilingCoordinator {
 
     /// Re-raises the floating windows so the stacking matches the layer order.
     ///
-    /// Each `AXRaise` puts its target immediately below the frontmost application's
-    /// window, so raising from the top of the list down leaves the bottom-most
-    /// float frontmost. Walking the list backwards — bottom first — ends with the
-    /// intended topmost float raised last.
+    /// `raiseSequence` is bottom-to-top. `AXRaise` puts its target directly below
+    /// the frontmost application's window, so the *last* window raised ends up
+    /// highest. To leave `order.last` on top, the list must be raised in its
+    /// natural order: bottom first, top last.
     ///
     /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.5.
     private func raiseFloatingWindows() {
-        for id in floatingLayer.raiseSequence.reversed() {
+        for id in floatingLayer.raiseSequence {
             guard let window = SpoolKit.findWindow(by: id) else { continue }
             try? window.raise()
         }
