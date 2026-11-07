@@ -384,9 +384,13 @@ public final class TilingCoordinator {
         subroleCache = subroleCache.filter { allOpenIDs.contains($0.key) }
 
         // If the focused float just became unmanageable or no longer exists in the layer,
-        // hand focus back to the tiling tree so the next key press acts on something the user can see.
+        // fall back to surviving float if available, otherwise hand focus back to the tiling tree.
         if let lost = focusOwner.floatingWindowID, !floatingLayer.order.contains(lost) {
-            focusTiling()
+            if !floatingLayer.isEmpty {
+                focusFloating()
+            } else {
+                focusTiling()
+            }
         }
 
         if !newIDs.isEmpty || removedAny {
@@ -1260,7 +1264,11 @@ public final class TilingCoordinator {
         subroleCache.removeValue(forKey: windowID)
         floatingLayer.remove(windowID)
         if let focused = focusOwner.floatingWindowID, !floatingLayer.order.contains(focused) {
-            focusTiling()
+            if !floatingLayer.isEmpty {
+                focusFloating()
+            } else {
+                focusTiling()
+            }
         }
     }
 }

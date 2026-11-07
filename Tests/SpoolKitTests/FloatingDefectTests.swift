@@ -113,6 +113,40 @@ struct FloatingDefectTests {
         #expect(coordinator.focusedWindowID == tiledID)
     }
 
+    /// Traceability: `/tmp/review-d1-d5.md` Section 3 Bug 1 & Section 1 (P4/P5/P6); `docs/I3_FLOATING_WINDOWS.md` §9.3.
+    /// When tiling tree is empty and floating layer has multiple windows, closing the focused float
+    /// must preserve floating focus on the surviving float rather than dropping to .none.
+    @Test("R1 (Bug 1): forget focused float falls back to surviving float when tree is empty")
+    @MainActor
+    func forgetFocusedFloatFallsBackToSurvivingFloatWhenTreeEmpty() {
+        let coordinator = TilingCoordinator()
+        let float1: WindowID = 4_000_201
+        let float2: WindowID = 4_000_202
+
+        // Tiling tree is empty
+        #expect(coordinator.tree.allWindowIDs.isEmpty)
+
+        coordinator.floatingLayer.add(float1)
+        coordinator.floatingLayer.add(float2)
+        coordinator.focusFloating()
+        #expect(coordinator.focusOwner == .floating(float2))
+        #expect(coordinator.focusedWindowID == float2)
+
+        // Dropping the currently focused float2 must fall back to surviving float1
+        coordinator.forget(float2)
+        #expect(!coordinator.floatingLayer.isEmpty)
+        #expect(coordinator.floatingLayer.order == [float1])
+        #expect(coordinator.focusOwner == .floating(float1), "focusOwner must be .floating(float1), not .none")
+        #expect(coordinator.focusedWindowID == float1)
+        #expect(coordinator.isFocusFloating == true)
+
+        // Directional navigation must remain valid (not no-op / dead state)
+        coordinator.focusRight()
+        #expect(coordinator.focusOwner == .floating(float1), "directional navigation must remain active on surviving float")
+        coordinator.focusLeft()
+        #expect(coordinator.focusOwner == .floating(float1), "directional navigation must remain active on surviving float")
+    }
+
     // MARK: - D4: toggleFloating removing the last leaf (§9.7.3, §9.7.6, 任务书 D4)
 
     @Test("D4: toggleFloating single leaf leaves coherent focus state")
