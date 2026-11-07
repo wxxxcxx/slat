@@ -414,7 +414,7 @@ Spool 已全面废弃旧有的几何中心与屏幕坐标判定算法，完全�
 | 菜单/快捷键 | `Sources/SpoolApp/AppDelegate.swift:89-120`、`163-209` | `⌥⌘H/J/K/L` → `focusLeft/Right/Up/Down`（守护进程在跑时走 IPC `focus`，否则直接调 coordinator），`⌥⌘P` → `focusParent`，`⌥⌘C` → `focusChild` |
 | 协调器 | `Sources/SpoolCore/TilingCoordinator.swift:708-761` | 调 `tree.focusDirection(...)` / `tree.focusNext()` / `tree.focusPrev()`，彻底移除 `screenBounds` 参数，然后 `recordManualFocus` → `updateFocusBackdrop` → `focusSystemWindow` |
 | 算法本体 | `Sources/SpoolCore/Tree/ContainerTree.swift` | 实现 `getTreeNext`、`descendFocused`、`recordFocus`、`focusDirection`、`focusParent`、`focusChild`、`focusNext`、`focusPrev` |
-| 配置模型 | `Sources/SpoolKit/Models/LayoutConfig.swift` | 引入 `FocusWrapping` 枚举（`off`, `on`, `force`, `workspace`），默认值为 `.on` |
+| 配置模型 | `Sources/SpoolKit/Models/LayoutConfig.swift` | 引入 `FocusWrapping` 枚举（`off`, `on`, `force`, `workspace`），**Spool 默认值为 `.off`**（有意偏离 i3 的 `on`），并支持从 `~/.config/spool/config.json` 加载部分字段 |
 
 ### 9.2 算法本体与核心实现（`ContainerTree.swift`）
 
@@ -444,7 +444,7 @@ Spool 的方向导航完全基于树结构，不依赖任何像素坐标与公�
 | 判定来源 | 树结构（`children` 链表顺序 + 父容器朝向） | **完全一致**：严格按树结构向上爬升遍历 |
 | 几何坐标与公差 | 树内查找完全不用坐标，无公差 | **完全一致**：彻底删除 `5px` 公差、`distance` 权重、`abs(dx)` 与 `midX/midY` |
 | API 签名 | `tree_next(con, direction)`（无屏幕坐标） | **完全一致**：`focusDirection(_ direction: Direction)`，移除 `screenBounds` 参数 |
-| 回环机制 | 四档 `focus_wrapping`（`off`/`on`/`force`/`workspace`） | **完全一致**：`LayoutConfig.focusWrapping` 提供完整四档策略，默认 `.on` |
+| 回环机制 | 四档 `focus_wrapping`（`off`/`on`/`force`/`workspace`），编译默认 `on` | **算法一致，默认值有意不同**：`LayoutConfig.focusWrapping` 提供完整四档策略，**默认 `.off`**（用户要求的到边即停）；可在 `~/.config/spool/config.json` 改回 `"on"` / `"force"` / `"workspace"` |
 | 焦点栈 | 每容器 `focus_head` 驱动 `con_descend_focused` / `focus child` | **完全一致**：`focusStack` 动态记录 MRU 焦点栈，`focusChild` 下沉至栈顶叶子 |
 | 起点非叶容器 | 停在 Split 上时作为子节点直接参与查找 | **完全一致**：移除了首叶预解析，Split 容器直接参与兄弟查找 |
 | `focus next/prev` | 依父容器朝向自动转换为具体方向导航 | **完全一致**：新增 `focusNext()` / `focusPrev()` 及 CLI/IPC 支持 |

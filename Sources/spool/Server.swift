@@ -48,7 +48,8 @@ public final class SpoolServer: @unchecked Sendable {
 
         // 4. Initialize Core Tiling Coordinator on MainActor
         Task { @MainActor in
-            let coord = TilingCoordinator()
+            // Read ~/.config/spool/config.json once at startup; no hot reload.
+            let coord = TilingCoordinator(config: LayoutConfig.load())
             self.coordinator = coord
             coord.start()
             print("🌲 Core TilingCoordinator initialized and running.")

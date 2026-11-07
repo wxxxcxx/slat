@@ -36,6 +36,26 @@ public struct LayoutPadding: Equatable, Hashable, Codable, Sendable, CustomStrin
     public static let `default` = LayoutPadding()
     public static let zero = LayoutPadding(top: 0, bottom: 0, left: 0, right: 0)
 
+    private enum CodingKeys: String, CodingKey {
+        case top
+        case bottom
+        case left
+        case right
+    }
+
+    /// Decodes a *partial* padding block: an omitted side keeps its built-in 12pt value,
+    /// so `{"padding": {"top": 4}}` is a valid config fragment instead of a decode error.
+    public init(from decoder: Decoder) throws {
+        let builtIn = LayoutPadding()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            top: try container.decodeIfPresent(Double.self, forKey: .top) ?? builtIn.top,
+            bottom: try container.decodeIfPresent(Double.self, forKey: .bottom) ?? builtIn.bottom,
+            left: try container.decodeIfPresent(Double.self, forKey: .left) ?? builtIn.left,
+            right: try container.decodeIfPresent(Double.self, forKey: .right) ?? builtIn.right
+        )
+    }
+
     public var horizontalTotal: Double {
         left + right
     }
@@ -138,6 +158,14 @@ public struct LayoutConfig: Equatable, Hashable, Codable, Sendable, CustomString
     public var windowCornerRadius: Double
 
     /// Focus wrapping policy when directional navigation hits a boundary.
+    ///
+    /// The default is `.off` (a boundary is a dead end), which deliberately diverges from
+    /// i3's compiled-in default of `focus_wrapping yes` (`include/data.h:168-173`,
+    /// `src/config.c:229`). i3 ships `on` mainly so that "focus parent" has a visible
+    /// purpose: pressing a direction at the outermost edge jumps to the far end. That
+    /// jump-back is surprising if you never use `focus parent`, so Spool defaults to the
+    /// more intuitive `off`; `on` / `force` / `workspace` stay reachable through
+    /// `~/.config/spool/config.json` (see `LayoutConfig.load(from:)`).
     public var focusWrapping: FocusWrapping
 
     public init(
@@ -149,7 +177,7 @@ public struct LayoutConfig: Equatable, Hashable, Codable, Sendable, CustomString
         snapshotRefreshIntervalMs: Int = 500,
         minContainerSize: Size = Size(width: 80, height: 80),
         windowCornerRadius: Double = 10.0,
-        focusWrapping: FocusWrapping = .on
+        focusWrapping: FocusWrapping = .off
     ) {
         self.padding = padding
         self.gap = gap
@@ -166,5 +194,86 @@ public struct LayoutConfig: Equatable, Hashable, Codable, Sendable, CustomString
 
     public var description: String {
         "LayoutConfig(padding: \(padding), gap: \(gap), spread: \(backdropSpread), corner: \(offscreenCorner), focusWrapping: \(focusWrapping))"
+    }
+
+    // MARK: - Decoding (partial config support)
+
+    private enum CodingKeys: String, CodingKey {
+        case padding
+        case gap
+        case backdropSpread
+        case offscreenCorner
+        case iconOnlyThreshold
+        case snapshotRefreshIntervalMs
+        case minContainerSize
+        case windowCornerRadius
+        case focusWrapping
+    }
+
+    /// Decodes a user config file that only needs to mention the keys it wants to change.
+    ///
+    /// Three deliberate behaviours:
+    /// 1. **Partial**: every key is read with `decodeIfPresent` and falls back to the
+    ///    built-in default, so `{"focusWrapping": "off"}` is a complete, valid file.
+    /// 2. **Unknown keys ignored**: `CodingKeys` lists only the supported fields and the
+    ///    decoder never asks for anything else, so `{"futureField": 1}` decodes fine.
+    ///    This keeps old Spool binaries usable with newer config files.
+    /// 3. **Illegal values rejected**: a present-but-wrong value throws instead of silently
+    ///    degrading to the default. `FocusWrapping.init(from:)` throws `.dataCorrupted`
+    ///    for an unknown spelling, and a type mismatch (e.g. `"gap": "wide"`) throws too.
+    public init(from decoder: Decoder) throws {
+        let builtIn = LayoutConfig()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedGap = try container.decodeIfPresent(Double.self, forKey: .gap) ?? builtIn.gap
+        self.init(
+            padding: try container.decodeIfPresent(LayoutPadding.self, forKey: .padding) ?? builtIn.padding,
+            gap: decodedGap,
+            // `backdropSpread` is derived from `gap` when the file does not set it, which is
+            // exactly what the memberwise initializer does with a `nil` argument.
+            backdropSpread: try container.decodeIfPresent(Double.self, forKey: .backdropSpread),
+            offscreenCorner: try container.decodeIfPresent(OffscreenCorner.self, forKey: .offscreenCorner) ?? builtIn.offscreenCorner,
+            iconOnlyThreshold: try container.decodeIfPresent(Size.self, forKey: .iconOnlyThreshold) ?? builtIn.iconOnlyThreshold,
+            snapshotRefreshIntervalMs: try container.decodeIfPresent(Int.self, forKey: .snapshotRefreshIntervalMs) ?? builtIn.snapshotRefreshIntervalMs,
+            minContainerSize: try container.decodeIfPresent(Size.self, forKey: .minContainerSize) ?? builtIn.minContainerSize,
+            windowCornerRadius: try container.decodeIfPresent(Double.self, forKey: .windowCornerRadius) ?? builtIn.windowCornerRadius,
+            focusWrapping: try container.decodeIfPresent(FocusWrapping.self, forKey: .focusWrapping) ?? builtIn.focusWrapping
+        )
+    }
+}
+
+// MARK: - Config File Loading
+
+extension LayoutConfig {
+    /// Absolute path of the user config file: `~/.config/spool/config.json`.
+    public static var defaultConfigPath: String {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config/spool/config.json")
+            .path
+    }
+
+    /// Loads the user config file, falling back to `LayoutConfig.default` when it is unusable.
+    ///
+    /// Behaviour, in order:
+    /// - File missing: return the default config silently. Never creates the file, never errors.
+    /// - File unreadable / invalid UTF-8 / invalid JSON / invalid field value: write one line to
+    ///   `stderr` naming the path and the reason, then return the default config. Starting the
+    ///   window manager with no configuration beats refusing to start.
+    /// - File valid: return the decoded config, with unmentioned fields at their defaults.
+    ///
+    /// This is read once at construction time; there is no hot reload, so editing the file
+    /// requires restarting the daemon.
+    public static func load(from path: String = LayoutConfig.defaultConfigPath) -> LayoutConfig {
+        guard FileManager.default.fileExists(atPath: path) else {
+            return .default
+        }
+        do {
+            let data = try Data(contentsOf: URL(fileURLWithPath: path))
+            return try JSONDecoder().decode(LayoutConfig.self, from: data)
+        } catch {
+            FileHandle.standardError.write(
+                Data("spool: config error at \(path): \(error); using built-in defaults.\n".utf8)
+            )
+            return .default
+        }
     }
 }

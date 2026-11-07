@@ -27,6 +27,33 @@
 | **`offscreenCorner`** | `.bottomLeft`<br>`.bottomRight`<br>`.left`<br>`.right` | `.bottomRight` | 当窗口无法被容器完整容纳时，真实窗口被移出屏幕外停放的方位（保留 macOS 强制要求的 `1px` 屏幕内锚点）。 |
 | **`iconOnlyThreshold`** | `Size(width, height)` | `200 x 150` | **极小容器免截图阈值**：当容器宽或高低于此值时，不再执行同比例缩放和截图，直接显示毛玻璃背景 + 居中应用图标。 |
 | **`snapshotRefreshIntervalMs`** | `Int` (毫秒) | `500ms` (可调) | **离屏窗口后台巡检与截图刷新周期**：独立后台截图线程定期同步离屏窗口比例并刷新截图（保证离屏窗口内容变化、以及容器尺寸变化后自动更新画面）。 |
+| **`minContainerSize`** | `Size(width, height)` | `80 x 80` | 拖拽分割把手时允许压缩到的绝对最小容器尺寸（任何轴低于此值就不再继续缩小）。 |
+| **`windowCornerRadius`** | `Double` | `10px` | 托管窗口与聚焦气泡底板的圆角半径。 |
+| **`focusWrapping`** | `"off"`<br>`"on"`<br>`"force"`<br>`"workspace"`（也接受 i3 的 `"no"`/`"yes"`） | `"off"` | 方向聚焦到达边界后的回环策略。注意：i3 上游默认是 `on`，Spool 有意改为 `off`（到边即停），理由见下文「配置文件」小节与 `docs/I3_FOCUS_DIRECTION_LOGIC.md` §9。 |
+
+### 配置文件（`~/.config/spool/config.json`）
+
+上表所有字段都通过一个 JSON 文件配置，键名与 `LayoutConfig` 的属性名完全一致（`Sources/SpoolKit/Models/LayoutConfig.swift`）：
+
+```json
+{
+  "padding": { "top": 12, "bottom": 12, "left": 12, "right": 12 },
+  "gap": 12,
+  "backdropSpread": 6,
+  "offscreenCorner": "bottomRight",
+  "iconOnlyThreshold": { "width": 200, "height": 150 },
+  "snapshotRefreshIntervalMs": 500,
+  "minContainerSize": { "width": 80, "height": 80 },
+  "windowCornerRadius": 10,
+  "focusWrapping": "off"
+}
+```
+
+- **每个字段都可省略**：省略的字段取内置默认值，因此 `{"focusWrapping": "off"}` 就是一个合法且完整的配置文件。
+- **未知字段被忽略**，方便新版本配置文件配上旧二进制时仍能启动。
+- **非法值直接报错回退**：字段值拼错（例如 `"focusWrapping": "bogus"`）或类型不符（例如 `"gap": "wide"`）时，daemon 会在 `stderr` 打印一行 `spool: config error at <路径>: ...; using built-in defaults.`，然后用**全部内置默认值**继续启动。注意这里回退的是整份配置，而不是只忽略那一个字段。
+- 文件不存在属于正常情况：静默使用默认配置，且**不会**创建该文件。
+- 加载只发生在 `TilingCoordinator` 构造时一次（`Sources/spool/Server.swift`、`Sources/SpoolApp/AppDelegate.swift` 均调用 `LayoutConfig.load()`）；**没有热重载**，改完配置需要重启 daemon。
 
 ---
 
@@ -102,8 +129,8 @@ sequenceDiagram
     - 快捷键映射：`⌥⌘H`（左）、`⌥⌘L`（右）、`⌥⌘K`（上）、`⌥⌘J`（下）。
     - **i3wm 树遍历算法（Tree Walking & Bubbling）**：基于当前容器树层级结构向上爬升遍历（完全不看坐标几何）。在首个朝向匹配（水平对应 left/right，垂直对应 up/down）且子容器数 > 1 的父级层级上，按 `children` 数组顺序选取前一个（BEFORE）或后一个（AFTER）兄弟节点；若当前分支无直系兄弟则沿树向上冒泡。
     - **四档 `focus_wrapping` 回环策略（`off` / `on` / `force` / `workspace`）**：
-      - `on`（默认）：到达当前层级边缘后记录最低层回环候选（`first_wrap`），冒泡至顶层后回环至该候选；
-      - `off`：边界不回环，焦点保持在当前窗口；
+      - `off`（默认，可通过 `~/.config/spool/config.json` 的 `focusWrapping` 修改）：边界不回环，焦点保持在当前窗口。i3 上游的编译默认值是 `on`，Spool 有意改为 `off`——到边再按一次就「跳回另一端」不符合直觉；
+      - `on`：到达当前层级边缘后记录最低层回环候选（`first_wrap`），冒泡至顶层后回环至该候选；
       - `force`：强制焦点绝不脱离当前父容器，在当前层级直接首尾回环（跨父容器需显式调用 `focusParent`）；
       - `workspace`：单屏等价于 `on`，回环至 `first_wrap`。
     - **焦点栈下沉与无首叶预解析（Focus Stack Descent & No Pre-resolution）**：方向聚焦起点直接为当前聚焦容器（若焦点停留在 Split 容器，直接作为父容器的子节点参与兄弟查找，严禁预解析为首个叶子）。查找到目标容器后，若目标为 Split 容器，沿其 `focus_head` 焦点栈（MRU 历史）下沉至最活跃叶子容器，保证方向按键永远不会停留在 Split 容器上。
