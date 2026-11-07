@@ -23,6 +23,9 @@ public final class GlobalHotkeyManager {
         case focusParent
         case focusChild
         case toggleTiling
+        case focusFloating
+        case focusTiling
+        case toggleFloating
         case quit
     }
 
@@ -122,6 +125,9 @@ public final class GlobalHotkeyManager {
         case kVK_ANSI_P: return .focusParent
         case kVK_ANSI_C: return .focusChild
         case kVK_ANSI_T: return .toggleTiling
+        case kVK_ANSI_F: return .focusFloating
+        case kVK_ANSI_G: return .focusTiling
+        case kVK_ANSI_V: return .toggleFloating
         case kVK_ANSI_Q: return .quit
         default: return nil
         }

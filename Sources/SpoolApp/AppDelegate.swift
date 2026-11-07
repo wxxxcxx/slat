@@ -227,6 +227,30 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Global Hotkeys Dispatcher
 
+    /// Runs a command against the daemon when one is running, else in-process.
+    ///
+    /// The menu and hotkeys both go through this, so the two paths cannot drift.
+    private func callDaemonOrCoordinator(
+        method: String,
+        params: [String: String],
+        local: @escaping (TilingCoordinator) -> Void
+    ) {
+        if IPCClient.isDaemonRunning() {
+            _ = try? IPCClient.call(method: method, params: params)
+        } else if let coordinator = coordinator {
+            local(coordinator)
+        }
+    }
+
+    /// Moves the focused window between the tiling tree and the floating layer.
+    private func toggleFloatingWindow() {
+        if IPCClient.isDaemonRunning() {
+            _ = try? IPCClient.call(method: "toggleFloating")
+        } else {
+            coordinator?.toggleFloating()
+        }
+    }
+
     private func setupGlobalHotkeys() {
         let hotkeys = GlobalHotkeyManager.shared
         hotkeys.onAction = { [weak self] action in
@@ -252,6 +276,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 } else {
                     self.coordinator?.toggleEnabled()
                 }
+            case .focusFloating:
+                self.callDaemonOrCoordinator(method: "focus", params: ["direction": "floating"]) { coordinator in
+                    coordinator.focusFloating()
+                }
+            case .focusTiling:
+                self.callDaemonOrCoordinator(method: "focus", params: ["direction": "tiling"]) { coordinator in
+                    coordinator.focusTiling()
+                }
+            case .toggleFloating:
+                self.toggleFloatingWindow()
             case .quit:
                 self.quitApp()
             }

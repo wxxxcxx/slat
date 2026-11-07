@@ -952,6 +952,49 @@ public final class TilingCoordinator {
         }
     }
 
+    // MARK: - Toggling Between Layers
+
+    /// Moves the focused window between the tiling tree and the floating layer.
+    ///
+    /// This is the operation that makes the layer worth having: without it a window
+    /// is either always tiled or always floating, decided once at classification
+    /// time.
+    ///
+    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.7.6.
+    @discardableResult
+    public func toggleFloating() -> WindowClass? {
+        // Floating -> tiling.
+        if let windowID = focusOwner.floatingWindowID {
+            floatingLayer.remove(windowID)
+            tree.insert(windowID: windowID, in: currentScreenBounds)
+            classCache[windowID] = .tiled
+            claimTilingFocus()
+            applyLayout()
+            updateFocusBackdrop()
+            focusSystemWindow()
+            return .tiled
+        }
+
+        // Tiling -> floating.
+        guard let windowID = tree.focusedWindowID else { return nil }
+        tree.remove(windowID: windowID)
+        // A tiled window that becomes a float must be able to accept geometry
+        // writes, otherwise its size is not ours to keep; record the real answer
+        // rather than assuming.
+        let sizeIsSettable = SpoolKit.findWindow(by: windowID)?.isResizable ?? false
+        floatingLayer.add(windowID)
+        floatingLayer.cache(windowID, as: .floating, sizeIsSettable: sizeIsSettable)
+        classCache[windowID] = .floating
+        sizeSettableCache[windowID] = sizeIsSettable
+        focusOwner = .floating(windowID)
+
+        applyLayout()
+        updateFocusBackdrop()
+        focusSystemWindow()
+        raiseFloatingWindows()
+        return .floating
+    }
+
     // MARK: - Floating Geometry Commands
 
     /// Moves the focused float by one step. Silent when nothing can move.

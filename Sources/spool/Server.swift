@@ -186,6 +186,12 @@ public final class SpoolServer: @unchecked Sendable {
                 "outcome": outcome.map { String(describing: $0) } ?? "noFloatingFocus"
             ])
 
+        case RPCMethod.toggleFloating.rawValue:
+            let klass = coordinator.toggleFloating()
+            return RPCResponse.ok(id: request.id, data: [
+                "layer": klass.map { String(describing: $0) } ?? "none"
+            ])
+
         case RPCMethod.rescue.rawValue:
             coordinator.orphanRescue()
             return RPCResponse.ok(id: request.id, data: ["status": "rescued"])
