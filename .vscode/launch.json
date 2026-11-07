@@ -1,0 +1,64 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:spool}",
+            "name": "Debug OrcaLimitsExample",
+            "target": "OrcaLimitsExample",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug OrcaLimitsExample"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:spool}",
+            "name": "Release OrcaLimitsExample",
+            "target": "OrcaLimitsExample",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release OrcaLimitsExample"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:spool}",
+            "name": "Debug spool",
+            "target": "spool",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug spool"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:spool}",
+            "name": "Release spool",
+            "target": "spool",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release spool"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:spool}",
+            "name": "Debug SpoolApp",
+            "target": "SpoolApp",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug SpoolApp"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:spool}",
+            "name": "Release SpoolApp",
+            "target": "SpoolApp",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release SpoolApp"
+        }
+    ]
+}

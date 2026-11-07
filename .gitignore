@@ -1,6 +1,11 @@
+/.build
 /target
 /.tools
 /bar/.build
+
+# Build artifacts of the archived Rust implementation
+/archive/target
+/archive/.tools
 
 # Outputs from `nix build`
 /result

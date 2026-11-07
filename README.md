@@ -2,17 +2,16 @@
   <img src="./images/spool.png" alt="Spool" width="600"/>
 </div>
 
-# Spool
+# Spool (Swift Refactoring)
 
-A sliding, tiling window manager for macOS, built around a continuous strip of
-windows that moves like film through a camera.
+> [!NOTE]
+> **重构进行中**：本项目正在由原 Rust + PaperWM 风格全面重构为 **Swift + i3wm 风格平铺窗口管理器**。
+> 原有 Rust 实现已完整归档至 [`archive/`](./archive/) 目录中。
+> 
+> - 核心基础库：`SpoolKit` (Swift Package)
+> - 技术调研文档：[macOS 窗口尺寸限制与零闪烁探测机制](./docs/WINDOW_CONSTRAINTS.md)
 
-Spool is an independent project. It began from
-[Paneru](https://github.com/karinushka/paneru), and keeps that project's core
-idea: windows live on an infinite horizontal strip, and opening a new window
-never resizes the existing layout. The name reflects the film-spool motion of
-that strip. Paneru's MIT copyright notice is kept in
-[LICENSE.txt](./LICENSE.txt).
+---
 
 ## About
 

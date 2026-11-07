@@ -1,0 +1,194 @@
+import Foundation
+import AppKit
+import SpoolKit
+import SpoolCore
+
+/// Core runtime daemon for the Spool window manager (runs in the `spool` binary).
+///
+/// Features:
+/// - Full TilingCoordinator managing ContainerTree, 4-state engine, and visual overlays.
+/// - LPC / Local IPC server listening on Unix Domain Socket (`/tmp/spool.sock`).
+/// - JSON-RPC request dispatcher handling CLI and App remote procedure calls.
+public final class SpoolServer: @unchecked Sendable {
+    public static let shared = SpoolServer()
+
+    private var isRunning = false
+    private let ipcServer = IPCServer()
+    public private(set) var coordinator: TilingCoordinator?
+
+    private init() {}
+
+    /// Starts the Spool window management service with LPC / RPC server.
+    public func start() {
+        guard !isRunning else { return }
+        isRunning = true
+
+        print("🚀 Starting \(SpoolVersion.buildName) Daemon...")
+        print("Version: \(SpoolVersion.current)")
+
+        // 1. Check Accessibility permissions
+        if !SpoolKit.isAccessibilityAuthorized {
+            print("⚠️ Accessibility permission is not granted!")
+            print("   Requesting permission dialog...")
+            SpoolKit.requestAccessibilityPermission()
+            print("   Please grant Accessibility in System Settings -> Privacy & Security -> Accessibility, then re-launch.")
+            return
+        }
+        print("✅ Accessibility permission verified.")
+
+        // 2. Check Screen Capture permissions (optional)
+        if SpoolKit.isScreenCaptureAuthorized {
+            print("✅ Screen capture permission verified.")
+        } else {
+            print("ℹ️ Screen capture permission not granted (optional, needed for window previews/screenshots).")
+        }
+
+        // 3. Register system exit signal handlers (SIGINT, SIGTERM)
+        setupSignalHandlers()
+
+        // 4. Initialize Core Tiling Coordinator on MainActor
+        Task { @MainActor in
+            let coord = TilingCoordinator()
+            self.coordinator = coord
+            coord.start()
+            print("🌲 Core TilingCoordinator initialized and running.")
+        }
+
+        // 5. Start LPC / RPC Unix Domain Socket Server
+        setupIPCServer()
+
+        print("📡 LPC Socket Server listening on \(ipcServer.socketPath)")
+        print("✨ Spool Daemon is active. Ready for CLI and App interactions via LPC / RPC.")
+        print("   Press Ctrl+C to terminate.")
+
+        // 6. Enter main run loop
+        RunLoop.main.run()
+    }
+
+    /// Stops the server and gracefully restores windows and cleans up the socket.
+    public func stop() {
+        guard isRunning else { return }
+        print("\n🛑 Shutting down Spool Daemon...")
+        isRunning = false
+
+        Task { @MainActor in
+            self.coordinator?.stop()
+        }
+
+        ipcServer.stop()
+        exit(0)
+    }
+
+    // MARK: - LPC / RPC Server Setup
+
+    private func setupIPCServer() {
+        ipcServer.onRPCRequest = { [weak self] request in
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated {
+                    self?.handleRPCRequest(request) ?? RPCResponse.failure(id: request.id, message: "Server shutting down")
+                }
+            }
+        }
+
+        do {
+            try ipcServer.start()
+        } catch {
+            print("⚠️ Failed to bind IPC socket at \(ipcServer.socketPath): \(error)")
+        }
+    }
+
+    @MainActor
+    private func handleRPCRequest(_ request: RPCRequest) -> RPCResponse {
+        guard let coordinator = self.coordinator else {
+            return RPCResponse.failure(id: request.id, message: "Coordinator not initialized")
+        }
+
+        switch request.method {
+        case RPCMethod.status.rawValue:
+            let managedCount = coordinator.tree.allWindowIDs.count
+            let focusedIDStr = coordinator.tree.focusedWindowID.map { String($0.rawValue) } ?? "none"
+            let enabledStr = coordinator.isEnabled ? "true" : "false"
+
+            return RPCResponse.ok(id: request.id, data: [
+                "daemon": "running",
+                "version": SpoolVersion.current,
+                "tilingEnabled": enabledStr,
+                "managedWindows": "\(managedCount)",
+                "focusedWindowID": focusedIDStr
+            ])
+
+        case RPCMethod.retile.rawValue:
+            coordinator.retileAll()
+            return RPCResponse.ok(id: request.id, data: ["status": "retiled"])
+
+        case RPCMethod.toggle.rawValue:
+            coordinator.toggleEnabled()
+            let enabledStr = coordinator.isEnabled ? "enabled" : "paused"
+            return RPCResponse.ok(id: request.id, data: ["tiling": enabledStr])
+
+        case RPCMethod.focus.rawValue:
+            let dirStr = request.params?["direction"] ?? "right"
+            switch dirStr.lowercased() {
+            case "left", "h":
+                coordinator.focusLeft()
+            case "right", "l":
+                coordinator.focusRight()
+            case "up", "k":
+                coordinator.focusUp()
+            case "down", "j":
+                coordinator.focusDown()
+            case "parent", "p":
+                coordinator.focusParent()
+            case "child", "c":
+                coordinator.focusChild()
+            default:
+                return RPCResponse.failure(id: request.id, message: "Unknown focus direction '\(dirStr)'")
+            }
+            let focusedStr = coordinator.tree.focusedWindowID.map { String($0.rawValue) } ?? "none"
+            return RPCResponse.ok(id: request.id, data: ["focusedWindow": focusedStr])
+
+        case RPCMethod.rescue.rawValue:
+            coordinator.orphanRescue()
+            return RPCResponse.ok(id: request.id, data: ["status": "rescued"])
+
+        case RPCMethod.swap.rawValue:
+            guard let wAStr = request.params?["windowA"],
+                  let wBStr = request.params?["windowB"],
+                  let wAUInt = UInt32(wAStr),
+                  let wBUInt = UInt32(wBStr) else {
+                return RPCResponse.failure(id: request.id, message: "Missing or invalid windowA / windowB parameters")
+            }
+            coordinator.tree.swapWindows(WindowID(wAUInt), WindowID(wBUInt))
+            coordinator.applyLayout()
+            return RPCResponse.ok(id: request.id, data: ["status": "swapped"])
+
+        case RPCMethod.quit.rawValue:
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                self?.stop()
+            }
+            return RPCResponse.ok(id: request.id, data: ["status": "shutting_down"])
+
+        default:
+            return RPCResponse.failure(id: request.id, message: "Unknown RPC method '\(request.method)'")
+        }
+    }
+
+    // MARK: - Signal Handlers
+
+    private func setupSignalHandlers() {
+        signal(SIGINT, SIG_IGN)
+        signal(SIGTERM, SIG_IGN)
+
+        let sigintSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+        sigintSource.setEventHandler { [weak self] in
+            self?.stop()
+        }
+        sigintSource.resume()
+
+        let sigtermSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        sigtermSource.setEventHandler { [weak self] in
+            self?.stop()
+        }
+        sigtermSource.resume()
+    }
+}

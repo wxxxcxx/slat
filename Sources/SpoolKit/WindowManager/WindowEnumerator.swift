@@ -1,0 +1,155 @@
+import Foundation
+import ApplicationServices
+import CoreGraphics
+import AppKit
+
+/// Options for filtering and querying system windows.
+public struct WindowFilterOptions: Sendable {
+    /// Only include windows currently drawn on screen.
+    public var onScreenOnly: Bool
+
+    /// Only include standard application windows (normal layer, non-dock, non-menubar).
+    public var standardWindowsOnly: Bool
+
+    /// Minimum window dimensions to filter out zero-sized/hidden helper windows.
+    public var minimumSize: Size?
+
+    public init(
+        onScreenOnly: Bool = true,
+        standardWindowsOnly: Bool = true,
+        minimumSize: Size? = Size(width: 50, height: 50)
+    ) {
+        self.onScreenOnly = onScreenOnly
+        self.standardWindowsOnly = standardWindowsOnly
+        self.minimumSize = minimumSize
+    }
+
+    public static let all = WindowFilterOptions(onScreenOnly: false, standardWindowsOnly: false, minimumSize: nil)
+    public static let standardVisible = WindowFilterOptions(onScreenOnly: true, standardWindowsOnly: true, minimumSize: Size(width: 50, height: 50))
+}
+
+/// Provides window enumeration APIs returning unified `Window` objects.
+enum WindowEnumerator {
+
+    /// Enumerates all windows matching the provided filter criteria.
+    /// - Parameter filter: Window filtering criteria.
+    /// - Returns: An array of unified `Window` objects.
+    static func enumerateWindows(
+        filter: WindowFilterOptions = .all
+    ) -> [Window] {
+        guard let infoList = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[CFString: Any]] else {
+            return []
+        }
+
+        return infoList.compactMap { dict in
+            guard let window = makeWindow(from: dict) else { return nil }
+
+            if filter.onScreenOnly && !window.isOnScreen {
+                return nil
+            }
+            if filter.standardWindowsOnly && !window.isStandardWindow {
+                return nil
+            }
+            if let minSize = filter.minimumSize, let frame = window.frame {
+                if frame.width < minSize.width || frame.height < minSize.height {
+                    return nil
+                }
+            }
+            return window
+        }
+    }
+
+    /// Convenience method to enumerate all standard, visible, interactive user windows.
+    public static func enumerateVisibleWindows() -> [Window] {
+        guard let infoList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] else {
+            return []
+        }
+
+        let filter = WindowFilterOptions.standardVisible
+        return infoList.compactMap { dict in
+            guard let window = makeWindow(from: dict) else { return nil }
+            if !window.isOnScreen || !window.isStandardWindow {
+                return nil
+            }
+            if let minSize = filter.minimumSize, let frame = window.frame {
+                if frame.width < minSize.width || frame.height < minSize.height {
+                    return nil
+                }
+            }
+            return window
+        }
+    }
+
+    /// Retrieves the window that currently has keyboard and user focus.
+    public static func focusedWindow() -> Window? {
+        let systemWide = AXUIElementCreateSystemWide()
+        var focusedAppValue: AnyObject?
+        let appResult = AXUIElementCopyAttributeValue(systemWide, kAXFocusedApplicationAttribute as CFString, &focusedAppValue)
+        guard appResult == .success, let focusedApp = focusedAppValue else {
+            return nil
+        }
+        let appElement = focusedApp as! AXUIElement
+
+        var focusedWindowValue: AnyObject?
+        let winResult = AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &focusedWindowValue)
+        guard winResult == .success, let focusedWin = focusedWindowValue else {
+            return nil
+        }
+        let winElement = focusedWin as! AXUIElement
+
+        var rawPid: pid_t = 0
+        AXUIElementGetPid(winElement, &rawPid)
+        let pid = ProcessID(rawPid)
+
+        guard let wid = AccessibilityBridge.getWindowID(from: winElement) else {
+            return nil
+        }
+
+        return Window(
+            id: WindowID(wid),
+            pid: pid,
+            layer: .normal,
+            isOnScreen: true,
+            snapshot: nil,
+            axElement: winElement
+        )
+    }
+
+    /// Finds the unified `Window` matching the specified `WindowID`.
+    public static func findWindow(by id: WindowID) -> Window? {
+        enumerateWindows().first { $0.id == id }
+    }
+
+    // MARK: - Private Helper
+
+    private static func makeWindow(from dict: [CFString: Any]) -> Window? {
+        guard let windowNumber = dict[kCGWindowNumber] as? NSNumber else {
+            return nil
+        }
+        let windowID = WindowID(windowNumber.uint32Value)
+        let rawPid = (dict[kCGWindowOwnerPID] as? NSNumber)?.int32Value ?? 0
+        let pid = ProcessID(rawPid)
+        let ownerName = dict[kCGWindowOwnerName] as? String
+        let rawLayer = (dict[kCGWindowLayer] as? NSNumber)?.intValue ?? 0
+        let layer = WindowLayer(rawLayer: rawLayer)
+        let alpha = (dict[kCGWindowAlpha] as? NSNumber)?.doubleValue ?? 1.0
+        let isOnScreen = (dict[kCGWindowIsOnscreen] as? NSNumber)?.boolValue ?? false
+        let sharingState = (dict[kCGWindowSharingState] as? NSNumber)?.intValue ?? 0
+
+        let snapshot = Window.Snapshot(
+            alpha: alpha,
+            sharingState: sharingState,
+            rawLayer: rawLayer
+        )
+
+        return Window(
+            id: windowID,
+            pid: pid,
+            appName: ownerName,
+            layer: layer,
+            isOnScreen: isOnScreen,
+            snapshot: snapshot,
+            axElement: nil
+        )
+    }
+}

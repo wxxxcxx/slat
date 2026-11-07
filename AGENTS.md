@@ -1,83 +1,80 @@
-# Agent Instructions: Spool macOS Window Manager (Bevy-based)
+# Agent Instructions: Spool (Swift + i3wm Refactoring)
 
-This document provides project-specific guidance for AI agents contributing to Spool. It builds upon the core philosophy and technical architecture of the codebase.
+本文档为参与 Spool 项目的 AI Agent 提供开发规范与架构指引。
 
-## Documentation Location
+> [!IMPORTANT]
+> **当前重构状态**：
+> 本项目已由早期的 Rust (PaperWM 风格) 全面转向 **Swift 6 + i3wm 容器树风格** 重构。
+> - 旧版 Rust 代码与历史文档已全部归档在 [`archive/`](./archive/) 目录中，**请勿修改 `archive/` 下的代码**（仅作历史参考）。
+> - 当前核心技术栈为 **Swift Package Manager (`Package.swift`)**，包含核心库 `SpoolKit` 与主程序 `spool`。
 
-Keep project documentation in `docs/`; use [docs/README.md](docs/README.md) as the index.
-The domain glossary is [docs/CONTEXT.md](docs/CONTEXT.md), and architecture guidance
-is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). When a skill refers to root-level
-`CONTEXT.md`, read and update `docs/CONTEXT.md` instead. Keep research in
-`docs/research/`, reviews in `docs/reviews/`, and decisions in `docs/adr/`.
-Only the repository entry point (`README.md`), agent instructions (`AGENTS.md`),
-license, and tool-owned skill files stay outside `docs/`.
-The two mermaid decision-path diagrams (whether a window is managed at all, and
-tile-versus-float) live in `docs/WINDOW_POLICY.md`, next to the contract they
-draw; a change to those rules or their order updates the matching diagram in the
-same change.
+---
 
-## 1. Bevy ECS Architecture & Patterns
+## 1. 核心设计文档索引（必读）
 
-Spool is built on Bevy and follows a strict Data-Driven Design (ECS).
+在编写任何新功能或修改架构前，请务必先阅读以下三份规范文档：
 
-*   **Marker Components:** Use markers extensively for filtering and state tracking (e.g., `ActiveWorkspaceMarker`, `FocusedMarker`, `FreshMarker`, `Floating`, `WindowVisibility`). Most markers are found in `src/ecs.rs` or `src/ecs/mod.rs`.
-*   **Triggers & Observers:** Prefer Bevy's observer pattern for reactive logic. See `src/ecs/triggers.rs` and `src/ecs/workspace.rs` for examples like `SpawnWindowTrigger` and `WMEventTrigger`.
-*   **System Grouping:** Systems are registered in `src/ecs.rs` via `register_systems`. Follow the existing schedule-based organization (`PreUpdate`, `Update`, `PostUpdate`).
-*   **System Params:** Use custom system parameters like `Windows` and `ActiveDisplay` (defined in `src/ecs/params.rs`) to simplify queries.
+1. **[`docs/DESIGN_SPEC.md`](docs/DESIGN_SPEC.md)**：**Spool 架构与交互设计规范（核心蓝图）**
+   - 包含容器树（i3wm N-ary Container Tree）设计、Padding/Gap 配置、四态窗口渲染机制、超限同比例缩放截图代理窗口（Overflow Proxy Window）、极小尺寸纯图标代理、Gap 悬浮分割把手（Split Handle）、容器树焦点导航 + Gap 半透明背景高亮底板（Focus Backdrop Aura）、禁止手动拉伸边框及拖拽标题栏交换位置等全部核心规则。
+2. **[`docs/WINDOW_CONSTRAINTS.md`](docs/WINDOW_CONSTRAINTS.md)**：**macOS 窗口尺寸限制与零闪烁探测机制**
+   - 详述了如何通过 SkyLight 私有只读接口 `SLSWindowIteratorGetConstraints` 实现 0 闪烁、0 抖动的窗口最小/最大尺寸约束获取，以及按轴解耦（Per-Axis Constraints）处理逻辑。
+3. **[`docs/I3_FOCUS_DIRECTION_LOGIC.md`](docs/I3_FOCUS_DIRECTION_LOGIC.md)**：**i3wm 方向聚焦（focus left/right/up/down）判断逻辑**
+   - 逐行拆解上游 i3 `get_tree_next` / `tree_next` 的"沿树向父节点冒泡 + 兄弟链表首尾回环"算法、`focus_wrapping` 四档策略、全屏与悬浮窗口分支、跨显示器 `get_output_next` 判据；并对照 Spool 当前的几何中心加权算法列出 10 项差异与向 i3 靠拢的改动顺序。
 
-## 2. macOS & AppKit Integration (The Bridge)
+---
 
-*   **Main Thread Constraint:** All AppKit/CoreGraphics calls MUST happen on the main thread.
-*   **NonSend Resources:** Use `NonSend` and `NonSendMut` for resources that are not thread-safe (e.g., `WindowManager`, `OverlayManager`).
-*   **FFI Wrappers:** Interact with macOS via the abstractions in `src/manager/` and `src/platform/`. Avoid direct `objc2` or `icrate` calls in ECS systems; use the `WindowManager` API.
-*   **Change Detection:** Use `Changed<T>` to trigger expensive macOS API updates (like window repositioning) only when the ECS state actually changes.
-*   **The Lua Worker:** The scripting runtime (`src/lua/worker.rs`, `lua` feature) runs on its own thread — handlers are user code of unbounded duration and must never stall `pump_events`. Anything crossing that boundary must be plain `Send` data, never a Lua value or an ECS borrow; world access from a script goes through the `serve_lua_queries` round-trip. If you add a main-thread-only FFI call to a path a script can reach (`resolve_chord` is the existing example), compute it on the main thread and cache it — see `config::prime_virtual_keymap`.
+## 2. 项目结构与模块划分
 
-## 3. Layout & Workspace Logic
+```text
+.
+├── Package.swift                 # Swift 6 Package 定义
+├── Sources/
+│   ├── SpoolKit/                 # macOS 基础基础设施库（无感窗口枚举、移动、缩放、0闪烁约束、IPCClient）
+│   │   ├── SpoolKit.swift        # 顶层门面 API (Facade)
+│   │   ├── OS/                   # 操作系统与底层系统桥接: AccessibilityBridge, SkyLightBridge, Permissions, RPCProtocol, IPCClient
+│   │   ├── Models/               # 领域模型: Window, WindowLimits, Geometry, WindowScreenshot, LayoutConfig
+│   │   └── WindowManager/        # 窗口枚举与截图: WindowEnumerator, WindowCapture
+│   ├── SpoolCore/                # 窗口管理器核心引擎库 (ContainerTree, TilingEvaluator, Overlays, Worker, IPCServer)
+│   │   ├── Tree/                 # i3wm 风格 N-ary 容器树 (ContainerNode, ContainerTree)
+│   │   ├── Layout/               # 四态评估计算 (WindowTileState, TilingEvaluator)
+│   │   ├── UI/                   # 交互与视觉浮层 (FocusBackdropWindow, OverflowProxyWindow, SplitHandleOverlay, DragToSwapOverlay)
+│   │   ├── Worker/               # 后台独立截图巡检 (OffscreenSnapshotWorker)
+│   │   ├── TilingCoordinator.swift # 桌面平铺核心调度器
+│   │   └── IPCServer.swift       # Unix Domain Socket 本地 IPC 服务端
+│   ├── spool/                    # 核心守护进程与命令行交互工具 (CLI & Daemon Server)
+│   │   ├── main.swift            # CLI 入口与 LPC/RPC 客户端分发
+│   │   ├── Server.swift          # 后台 Daemon 运行服务
+│   │   └── Version.swift
+│   └── SpoolApp/                 # 独立的 macOS 菜单栏状态栏应用程序 (包装 spool / SpoolCore)
+│       ├── main.swift            # NSApplication 启动入口
+│       └── AppDelegate.swift     # 状态栏菜单 (Status Item) 与通过 LPC/RPC 驱动守护进程
+├── Examples/
+│   └── OrcaLimitsExample/        # 窗口尺寸限制无感探测示例
+└── Tests/
+    └── SpoolKitTests/            # 完整单元测试套件 (窗口模型、容器树、四态、LPC/RPC)
+```
 
-*   **Declarative State-Driven Goal:** Spool's long-term architecture is fully state-driven declarative window management; follow [ADR 0006](docs/adr/0006-declarative-state-driven-window-management.md) in future designs, implementations, and reviews. Commands/configuration/scripts express state transitions, and platform effects reconcile explicit intent with native observations. Separate valid state edits from whether a macOS effect can execute now: invisible Spaces should ultimately accept desired-layout edits without implicit focus or Space switching. Current visible-only mutation restrictions are temporary implementation limitations, not permanent domain rules. Preserve existing native identity/transition/write protections until that separation is implemented, and distinguish accepted state from native completion.
-*   **LayoutStrip:** The core layout data structure is `LayoutStrip` (in `src/ecs/layout.rs`). It manages columns, stacks, and tabs.
-*   **Native window identity:** Follow [ADR 0013](docs/adr/0013-space-handover-only-native-identity.md): only Space leave/join handover events establish continuity across different native surfaces. Do not reintroduce AX-anchor identity matching, geometric matching or publication-withdrawal fallbacks. Improve the single handover path; unknown evidence must not authorize a merge. AX chrome may only guard safe writes/raises, never select identity.
-*   **Native Spaces:** Spool owns exactly one `LayoutStrip` per macOS Space. macOS owns topology and visibility; see `src/ecs/native_space.rs` for observation, optional private commands, and reconciliation.
-*   **Coordinate Systems:** Be aware of the difference between Bevy's coordinate system (often Y-up) and macOS/AppKit (Y-down). Use the `Position` and `Size` abstractions to handle conversions.
+---
 
-## 4. Coding Standards & Idioms
+## 3. 核心编码与架构铁律
 
-*   **Clippy:** Spool enforces strict Clippy lints. Run `cargo clippy` before finalizing changes.
-*   **Formatting:** All code must be formatted using `cargo fmt`.
-*   **Tracing:** Use the `tracing` crate for logging. Use `#[instrument(level = Level::DEBUG, skip_all, fields(...))]` for complex systems.
-*   **Error Handling:** Use the project's `Result` type and `Error` enum in `src/errors.rs`. Avoid `unwrap()` in systems; log errors or use `inspect_err`.
+### 3.1 领域模型纯净性（严禁泄露系统原生类型）
+- `SpoolKit` 对外暴露的所有 `public` 接口必须使用封装后的纯 Swift 领域类型：
+  - 使用 `Point`、`Size`、`Rect`，严禁在 `public` API 中直接暴露 `CGPoint`、`CGSize`、`CGRect`。
+  - 使用 `WindowID`、`ProcessID`、`WindowLayer`，严禁直接暴露 `CGWindowID`、`pid_t`。
+  - 统一使用唯一的 `Window` 领域对象，严禁将底层 `AXUIElement` 或 C 指针暴露为 `public`。
+  - 底层桥接（如 `AccessibilityBridge`、`SkyLightBridge`）必须保持 `internal`。
 
-## 5. Testing Strategy
+### 3.2 零闪烁窗口约束读取
+- 获取窗口 `minSize` / `maxSize` 必须走 `SkyLightBridge.queryConstraints` 只读通道，**严禁在获取限制时通过 `AXUIElementSetAttributeValue` 去缩放试探用户窗口**（会导致肉眼可见的窗口抖动）。
+- 宽度约束（`minWidth`/`maxWidth`）与高度约束（`minHeight`/`maxHeight`）必须按轴独立判断，正确过滤 `inf` 和 `>= 50000` 的 AppKit 哨兵值。
 
-*   **Mocking:** When adding features that interact with macOS, ensure the logic is separable so it can be tested with a mock `WindowManager`.
-*   **System Tests:** Add tests to `src/tests.rs` or new files in `src/tests/` that drive a mock Bevy `World`.
-*   **Pure Functions:** Extract complex layout math into pure functions (e.g., in `src/ecs/layout.rs`) and add unit tests.
+### 3.3 坐标系约定
+- 全局统一使用 **Screen Top-Left（左上角为原点，X 向右递增，Y 向下递增）** 坐标系（与 CoreGraphics / Accessibility 坐标系一致）。
+- 若在主程序中使用 `NSWindow`（AppKit 默认左下角原点，Y 向上递增）绘制高亮底板、分割把手或代理窗口，必须在内部视图层做好翻转转换，不要污染领域层的 `Rect`。
 
-### Fast feedback
-
-The test suite is one target (the `spool` bin), so any edit costs a fixed ~9s
-rebuild plus whatever you run. Run the cheapest step that can answer your
-question; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) has the measurements.
-
-| When | Command | Cost |
-| --- | --- | --- |
-| Type/borrow check | `cargo check -p spool --tests` | ~5s |
-| The module you changed | `cargo test -p spool -- <module>::` | ~10s |
-| Finishing a work item | `cargo test -p spool` | ~32s |
-| Handoff or release | `cargo test --workspace` | ~35s |
-
-**Never pass `--test-threads=1` in a routine run.** The suite isolates its own
-state (per-test Bevy `App` and mock `WindowManager`, pid+nonce temp files,
-temporary IPC sockets) and passes in parallel; serial execution costs 4x the
-wall clock for no isolation benefit. It is a debugging tool for order-dependent
-flakes only — keep it out of scripts and CI. Do not `cargo clean` to "freshen"
-the tree: that throws away the incremental caches the ~9s rebuild depends on.
-
-## 6. Contribution Workflow
-
-*   **Research:** Before implementing, check `src/ecs/systems.rs` to see if a similar system already exists.
-*   **Process:** Follow [docs/ENGINEERING_WORKFLOW.md](docs/ENGINEERING_WORKFLOW.md). Classify risk before choosing review and validation depth; do not impose a full multi-agent/review chain on every change.
-*   **Implementation:** Follow the **Plan -> Act -> Validate** cycle.
-*   **Verification:** Run `cargo fmt`, `cargo test -p spool`, and `cargo clippy` before calling a work item done. Use the targeted filters from [Fast feedback](#fast-feedback) while iterating; the full suite is for the end of the item, not for every edit. If the change affects layout, verify it doesn't break existing tiling behavior.
-*   **Real-machine checks:** Do not operate the user's real windows, applications, mouse, keyboard, Spaces, or display layout unless the user explicitly asks. Otherwise provide concrete verification steps for the user.
+### 3.4 构建与测试命令
+- 编译项目：`swift build`
+- 运行测试：`swift test`
+- 运行主程序状态检查：`swift run spool status`
+- 运行窗口限制检查示例：`swift run OrcaLimitsExample`

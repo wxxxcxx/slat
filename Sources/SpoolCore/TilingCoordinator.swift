@@ -1,0 +1,817 @@
+import SpoolKit
+import AppKit
+
+/// Main runtime coordinator for the Spool window manager application.
+///
+/// Implements DESIGN_SPEC.md architecture:
+/// - Manages ContainerTree and recalculates geometries on screen/window changes.
+/// - Drives Four-State window evaluation (Normal, Centered, Blur Snapshot Proxy, Icon-Only Proxy).
+/// - Manages UI Overlays (Focus Bubble Backdrop, Split Handles, Proxy Windows, Drag-to-Swap).
+/// - Enforces Crash Safety (Orphan Rescue on startup, Graceful Restore on quit).
+@MainActor
+public final class TilingCoordinator {
+
+    private var treesBySpace: [UInt64: ContainerTree] = [:]
+    private var currentSpaceID: UInt64 = 1
+
+    public var tree: ContainerTree {
+        get {
+            if let existing = treesBySpace[currentSpaceID] {
+                return existing
+            }
+            let newTree = ContainerTree(config: config)
+            treesBySpace[currentSpaceID] = newTree
+            return newTree
+        }
+        set {
+            treesBySpace[currentSpaceID] = newValue
+        }
+    }
+    public var config: LayoutConfig
+    public private(set) var isEnabled: Bool = true
+
+    // UI Overlays
+    private let backdropWindow: FocusBackdropWindow
+    private let dragToSwapOverlay: DragToSwapOverlay
+    private var proxyWindows: [WindowID: OverflowProxyWindow] = [:]
+    private var splitHandles: [UUID: SplitHandleOverlay] = [:]
+
+    // Background Snapshot Worker
+    private let snapshotWorker: OffscreenSnapshotWorker
+
+    // Window Observation Timer
+    private var syncTimer: Timer?
+    private var activeDraggedProxy: WindowID?
+
+    // Focus Tracking Observers & Monitors
+    private var appActivationObserver: Any?
+    private var mouseClickMonitor: Any?
+    private var localClickMonitor: Any?
+    private var spaceChangeObserver: Any?
+
+    // Manual Focus Cooldown (prevents async OS focus latency from reverting tree focus)
+    private var lastManualFocusTime: CFTimeInterval = 0
+    private var manualFocusTargetWinID: WindowID? = nil
+
+    private func recordManualFocus(targetWinID: WindowID?) {
+        lastManualFocusTime = CACurrentMediaTime()
+        manualFocusTargetWinID = targetWinID
+    }
+
+    public init(config: LayoutConfig = .default) {
+        self.config = config
+        self.currentSpaceID = SkyLightBridge.activeSpaceID
+        let initialTree = ContainerTree(config: config)
+        self.treesBySpace[currentSpaceID] = initialTree
+        self.backdropWindow = FocusBackdropWindow()
+        self.dragToSwapOverlay = DragToSwapOverlay()
+        self.snapshotWorker = OffscreenSnapshotWorker(refreshIntervalMs: config.snapshotRefreshIntervalMs)
+
+        setupSnapshotWorker()
+    }
+
+    private func setupSnapshotWorker() {
+        snapshotWorker.onSnapshotReady = { [weak self] windowID, screenshot in
+            Task { @MainActor [weak self] in
+                self?.proxyWindows[windowID]?.updateSnapshot(screenshot)
+            }
+        }
+    }
+
+    // MARK: - Lifecycle (Start, Stop, Safety)
+
+    /// Starts the tiling coordinator: rescues orphan windows, constructs initial tree, and begins event loop.
+    public func start() {
+        guard isEnabled else { return }
+
+        // 1. Orphan Rescue (DESIGN_SPEC.md §5.5): Pull back any windows left offscreen from previous runs
+        orphanRescue()
+
+        // 2. Initial Active Z-Order Spiral / Dwindle Layout (DESIGN_SPEC.md §5.3)
+        retileAll()
+
+        // 3. Start Background Snapshot Worker
+        snapshotWorker.start()
+
+        // 4. Start periodic sync for window state detection
+        syncTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.syncWindows()
+            }
+        }
+
+        // 5. Setup immediate focus observation (app switch and window click)
+        setupFocusObservation()
+    }
+
+    /// Stops the tiling coordinator gracefully, restoring all windows to visible screen bounds.
+    public func stop() {
+        syncTimer?.invalidate()
+        syncTimer = nil
+
+        if let obs = appActivationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            appActivationObserver = nil
+        }
+        if let monitor = mouseClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            mouseClickMonitor = nil
+        }
+        if let monitor = localClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            localClickMonitor = nil
+        }
+        if let obs = spaceChangeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            spaceChangeObserver = nil
+        }
+
+        snapshotWorker.stop()
+
+        // Graceful Restore (DESIGN_SPEC.md §5.5)
+        gracefulRestore()
+
+        // Hide all UI overlays
+        backdropWindow.hide()
+        dragToSwapOverlay.hide()
+
+        for proxy in proxyWindows.values {
+            proxy.orderOut(nil)
+        }
+        proxyWindows.removeAll()
+
+        for handle in splitHandles.values {
+            handle.orderOut(nil)
+        }
+        splitHandles.removeAll()
+    }
+
+    public func toggleEnabled() {
+        isEnabled.toggle()
+        if isEnabled {
+            retileAll()
+        } else {
+            gracefulRestore()
+            backdropWindow.hide()
+            for proxy in proxyWindows.values { proxy.orderOut(nil) }
+            for handle in splitHandles.values { handle.orderOut(nil) }
+        }
+    }
+
+    // MARK: - Screen Bounds Helper
+
+    /// Retrieves the usable desktop area (in Screen Top-Left coordinates) excluding Dock and Menu Bar.
+    public var currentScreenBounds: Rect {
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else {
+            return Rect(x: 0, y: 0, width: 1920, height: 1080)
+        }
+
+        let frame = screen.frame
+        let visibleFrame = screen.visibleFrame
+
+        // Convert AppKit visibleFrame to Top-Left screen coordinates
+        let topY = frame.height - (visibleFrame.origin.y + visibleFrame.height)
+
+        return Rect(
+            x: visibleFrame.origin.x,
+            y: topY,
+            width: visibleFrame.width,
+            height: visibleFrame.height
+        )
+    }
+
+    // MARK: - Window Management & Tiling
+
+    /// Re-scans visible windows and builds the active Z-order spiral tree from scratch.
+    public func retileAll() {
+        guard isEnabled else { return }
+
+        let windows = SpoolKit.visibleWindows().filter { isManagedWindow($0) }
+        let windowIDs = windows.map { $0.id }
+
+        let screenBounds = currentScreenBounds
+        tree.insertDwindle(windowIDs: windowIDs, in: screenBounds)
+
+        applyLayout()
+    }
+
+    /// Handles switching between macOS Spaces, preserving layouts independently per space.
+    public func handleSpaceChanged() {
+        guard isEnabled else { return }
+
+        let newSpaceID = SkyLightBridge.activeSpaceID
+        guard newSpaceID != currentSpaceID else { return }
+
+        // Hide focus backdrop on space transition
+        backdropWindow.hide()
+
+        currentSpaceID = newSpaceID
+
+        // If tree for this space does not have windows yet, initialize it with dwindle layout
+        if tree.allWindowIDs.isEmpty {
+            let visible = SpoolKit.visibleWindows().filter { isManagedWindow($0) }
+            if !visible.isEmpty {
+                for w in visible {
+                    for (sID, otherTree) in treesBySpace where sID != currentSpaceID {
+                        otherTree.remove(windowID: w.id)
+                    }
+                }
+                tree.insertDwindle(windowIDs: visible.map { $0.id }, in: currentScreenBounds)
+            }
+        }
+
+        applyLayout()
+        syncWindows()
+    }
+
+    /// Periodic sync checking for newly opened or closed windows.
+    private func syncWindows() {
+        guard isEnabled, activeDraggedProxy == nil else { return }
+
+        // 1. Detect if active Space changed
+        let spaceID = SkyLightBridge.activeSpaceID
+        if spaceID != currentSpaceID {
+            handleSpaceChanged()
+            return
+        }
+
+        // 2. Query visible windows on the active space
+        let currentWindows = SpoolKit.visibleWindows().filter { isManagedWindow($0) }
+        let currentIDs = Set(currentWindows.map { $0.id })
+        let managedIDs = Set(tree.allWindowIDs)
+
+        // 3. Query all open windows across the entire operating system
+        let allOpenIDs = Set(SpoolKit.windows(filter: .all).map { $0.id })
+
+        // Detect newly opened or cross-space moved windows -> insert them with auto longer-edge split
+        let newIDs = currentIDs.subtracting(managedIDs)
+        for id in newIDs {
+            // If this window was previously tracked in another Space's tree,
+            // migrate it out of that Space because it is now on the active Space!
+            for (sID, otherTree) in treesBySpace where sID != currentSpaceID {
+                if otherTree.contains(windowID: id) {
+                    otherTree.remove(windowID: id)
+                    snapshotWorker.unregister(windowID: id)
+                    proxyWindows[id]?.orderOut(nil)
+                    proxyWindows.removeValue(forKey: id)
+                }
+            }
+            tree.insert(windowID: id, in: currentScreenBounds)
+        }
+
+        // Detect closed or departed (moved to other Space) windows from current Space
+        var removedAny = false
+        let unconfirmedIDs = managedIDs.subtracting(currentIDs)
+        for id in unconfirmedIDs {
+            if !allOpenIDs.contains(id) {
+                // Window is completely closed / terminated in the OS
+                tree.remove(windowID: id)
+                snapshotWorker.unregister(windowID: id)
+                proxyWindows[id]?.orderOut(nil)
+                proxyWindows.removeValue(forKey: id)
+                removedAny = true
+            } else {
+                // Window is still open in OS: check whether it moved away to another Space or entered native fullscreen
+                let spaces = SkyLightBridge.spacesForWindow(windowID: id)
+                let isWindowFullScreen = SpoolKit.findWindow(by: id)?.isFullScreen ?? false
+
+                if isWindowFullScreen || (!spaces.isEmpty && !spaces.contains(currentSpaceID)) {
+                    // Window has gone fullscreen or moved away from this Space! Remove from current Space tree
+                    tree.remove(windowID: id)
+                    snapshotWorker.unregister(windowID: id)
+                    proxyWindows[id]?.orderOut(nil)
+                    proxyWindows.removeValue(forKey: id)
+                    removedAny = true
+
+                    // Preemptively add to target Space tree if that tree is already initialized AND window is not fullscreen
+                    if !isWindowFullScreen,
+                       let targetSpace = spaces.first,
+                       let targetTree = treesBySpace[targetSpace],
+                       !targetTree.contains(windowID: id) {
+                        targetTree.insert(windowID: id, in: currentScreenBounds)
+                    }
+                }
+            }
+        }
+
+        // Also clean up any other space trees for closed windows
+        for (sID, otherTree) in treesBySpace where sID != currentSpaceID {
+            let otherClosed = Set(otherTree.allWindowIDs).subtracting(allOpenIDs)
+            for id in otherClosed {
+                otherTree.remove(windowID: id)
+                snapshotWorker.unregister(windowID: id)
+                proxyWindows[id]?.orderOut(nil)
+                proxyWindows.removeValue(forKey: id)
+            }
+        }
+
+        if !newIDs.isEmpty || removedAny {
+            applyLayout()
+        } else {
+            checkAndUpdateFocus()
+        }
+    }
+
+    // MARK: - Focus Observation & Click Tracking
+
+    private func setupFocusObservation() {
+        appActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.checkAndUpdateFocus()
+            }
+        }
+
+        spaceChangeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleSpaceChanged()
+            }
+        }
+
+        mouseClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
+            self?.scheduleFocusCheckAfterClick()
+        }
+
+        localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
+            self?.scheduleFocusCheckAfterClick()
+            return event
+        }
+    }
+
+    private func scheduleFocusCheckAfterClick() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            self?.checkAndUpdateFocus(fromClick: true)
+        }
+    }
+
+    /// Checks the currently focused system window and updates container tree focus if changed.
+    public func checkAndUpdateFocus(fromClick: Bool = false) {
+        guard isEnabled else { return }
+
+        // If user recently navigated focus manually (within last 0.6 seconds),
+        // do not let a stale AX focused window reading override the user's manual focus
+        // unless the OS has caught up to the target window.
+        let timeSinceManual = CACurrentMediaTime() - lastManualFocusTime
+        if timeSinceManual < 0.6 && !fromClick {
+            if let currentOSFocused = SpoolKit.focusedWindow(),
+               let target = manualFocusTargetWinID,
+               currentOSFocused.id == target {
+                lastManualFocusTime = 0
+            } else {
+                updateFocusBackdrop()
+                return
+            }
+        }
+
+        guard let focused = SpoolKit.focusedWindow(),
+              let leaf = tree.findLeaf(by: focused.id) else {
+            updateFocusBackdrop()
+            return
+        }
+
+        // If fromClick is true, user explicitly clicked with mouse
+        if fromClick {
+            let mouseLoc = NSEvent.mouseLocation
+            guard let primary = NSScreen.screens.first else { return }
+            let clickPoint = Point(x: Double(mouseLoc.x), y: Double(primary.frame.height - mouseLoc.y))
+            let layouts = tree.computeLayout(in: currentScreenBounds)
+
+            for (leafNode, winID) in tree.allLeaves() {
+                if let rect = layouts[leafNode.id], rect.contains(clickPoint) {
+                    if tree.focusedNodeID != leafNode.id {
+                        tree.focusedNodeID = leafNode.id
+                        recordManualFocus(targetWinID: winID)
+                        updateFocusBackdrop()
+                    }
+                    return
+                }
+            }
+            return
+        }
+
+        // Rule: If currently focused container is a split container (e.g. selected via focusParent),
+        // and the OS focused window is one of the child windows inside this container,
+        // PRESERVE the parent container focus! The OS focused window is simply the active leaf within this parent.
+        if let currentFocusedNode = tree.focusedNode, currentFocusedNode.isSplit {
+            if currentFocusedNode.contains(windowID: focused.id) {
+                updateFocusBackdrop()
+                return
+            }
+        }
+
+        // External focus change (e.g. user switched apps via Cmd+Tab to a window outside the current container)
+        if tree.focusedNodeID != leaf.id {
+            tree.focusedNodeID = leaf.id
+            updateFocusBackdrop()
+        }
+    }
+
+    /// Computes and applies container geometry to all managed windows and overlay components.
+    public func applyLayout() {
+        guard isEnabled else { return }
+
+        let screenBounds = currentScreenBounds
+        let layouts = tree.computeLayout(in: screenBounds)
+        let leaves = tree.allLeaves()
+
+        for (leafNode, winID) in leaves {
+            guard let containerRect = layouts[leafNode.id] else { continue }
+            guard let window = SpoolKit.findWindow(by: winID) else { continue }
+
+            // Evaluate Four-State Window Rendering Mechanism
+            let state = TilingEvaluator.evaluate(
+                limits: window.limits,
+                containerRect: containerRect,
+                screenBounds: screenBounds,
+                config: config
+            )
+
+            applyState(state, to: window, containerRect: containerRect)
+        }
+
+        updateFocusBackdrop()
+        updateSplitHandles(layouts: layouts)
+    }
+
+    private func applyState(
+        _ state: WindowTileState,
+        to window: Window,
+        containerRect: Rect
+    ) {
+        switch state {
+        case .normal(let frame), .centered(let frame, _):
+            // Destroy / hide proxy window
+            if let proxy = proxyWindows[window.id] {
+                proxy.orderOut(nil)
+                proxyWindows.removeValue(forKey: window.id)
+            }
+            snapshotWorker.unregister(windowID: window.id)
+
+            // Position real window on screen
+            try? window.setFrame(frame, clampToLimits: false)
+
+        case .blurSnapshotProxy(_, let offscreenRect, let ratio, let captureSize):
+            // 1. 先盖后移 (Cover First, Then Move): 先在原容器位置显示并置顶代理窗口，遮挡真实窗口
+            let proxy = getOrCreateProxyWindow(for: window)
+            proxy.update(state: state, config: config)
+            proxy.orderFront(nil)
+
+            // 2. 在代理窗口遮挡下，将真实窗口移至离屏位置 (保留 1px 锚点)
+            try? window.setFrame(offscreenRect, clampToLimits: false)
+
+            // 3. 注册后台截图轮询更新
+            snapshotWorker.registerOrUpdate(
+                windowID: window.id,
+                targetAspectRatio: ratio,
+                bestCaptureSize: captureSize
+            )
+
+        case .iconOnlyProxy(_, let offscreenRect):
+            // 1. 先盖后移: 先在原容器位置显示图标代理窗口
+            let proxy = getOrCreateProxyWindow(for: window)
+            proxy.update(state: state, config: config)
+            proxy.orderFront(nil)
+
+            // 2. 将真实窗口移至离屏位置
+            try? window.setFrame(offscreenRect, clampToLimits: false)
+
+            // 3. 从截图队列解绑
+            snapshotWorker.unregister(windowID: window.id)
+        }
+    }
+
+    private func getOrCreateProxyWindow(for window: Window) -> OverflowProxyWindow {
+        if let existing = proxyWindows[window.id] {
+            return existing
+        }
+
+        let proxy = OverflowProxyWindow(windowID: window.id, pid: window.pid)
+
+        proxy.onClicked = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                if let leaf = self.tree.findLeaf(by: window.id) {
+                    self.tree.focusedNodeID = leaf.id
+                    self.recordManualFocus(targetWinID: window.id)
+                    proxy.orderFront(nil)
+                    self.updateFocusBackdrop()
+                    self.focusSystemWindow()
+                }
+            }
+        }
+
+        proxy.onDragChanged = { [weak self] cursorPoint in
+            Task { @MainActor [weak self] in
+                self?.handleProxyDragChanged(sourceWinID: window.id, cursor: cursorPoint)
+            }
+        }
+
+        proxy.onDragEnded = { [weak self] cursorPoint in
+            Task { @MainActor [weak self] in
+                self?.handleProxyDragEnded(sourceWinID: window.id, cursor: cursorPoint)
+            }
+        }
+
+        proxyWindows[window.id] = proxy
+        return proxy
+    }
+
+    // MARK: - Focus Bubble Backdrop (DESIGN_SPEC.md §4.2)
+
+    public func updateFocusBackdrop() {
+        guard isEnabled, let focusedNode = tree.focusedNode else {
+            backdropWindow.hide()
+            return
+        }
+
+        // Rule 1: No backdrop if only 1 window is managed (occupies entire screen)
+        if tree.allWindowIDs.count <= 1 {
+            backdropWindow.hide()
+            return
+        }
+
+        // Rule 2: No backdrop if current Space is a macOS native FullScreen Space
+        if isCurrentSpaceFullScreen {
+            backdropWindow.hide()
+            return
+        }
+
+        // Rule 3: No backdrop if the focused window is FullScreen or covers full screen
+        if let wID = focusedNode.windowID ?? focusedNode.allLeaves().first?.windowID,
+           let win = SpoolKit.findWindow(by: wID) {
+            if win.isFullScreen {
+                backdropWindow.hide()
+                return
+            }
+            if focusedNode.isLeaf,
+               let frame = win.frame,
+               frame.width >= currentScreenBounds.width - 10 &&
+               frame.height >= currentScreenBounds.height - 10 {
+                backdropWindow.hide()
+                return
+            }
+        }
+
+        let layouts = tree.computeLayout(in: currentScreenBounds)
+        guard let focusedRect = layouts[focusedNode.id] else {
+            backdropWindow.hide()
+            return
+        }
+
+        // FocusBackdropWindow runs natively at Layer -1 (strictly below all Layer 0 content & proxy windows)
+        backdropWindow.update(
+            containerRect: focusedRect,
+            config: config
+        )
+    }
+
+    /// Checks if current active space or frontmost application is in native macOS fullscreen mode.
+    public var isCurrentSpaceFullScreen: Bool {
+        // 1. Check focused window
+        if let focused = SpoolKit.focusedWindow(), focused.isFullScreen {
+            return true
+        }
+        // 2. Check frontmost application's main window
+        if let frontApp = NSWorkspace.shared.frontmostApplication {
+            let appElem = AXUIElementCreateApplication(frontApp.processIdentifier)
+            var winVal: AnyObject?
+            if AXUIElementCopyAttributeValue(appElem, kAXFocusedWindowAttribute as CFString, &winVal) == .success,
+               let winElem = winVal {
+                if AccessibilityBridge.getBoolAttribute("AXFullScreen" as CFString, from: winElem as! AXUIElement) == true {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    // MARK: - Gap Hover Split Handles (DESIGN_SPEC.md §4.3)
+
+    private func updateSplitHandles(layouts: [UUID: Rect]) {
+        guard let root = tree.root else { return }
+
+        var activeSplitIDs = Set<UUID>()
+
+        func inspectNode(_ node: ContainerNode) {
+            switch node {
+            case .leaf:
+                break
+            case .split(let sID, let orientation, let children, _):
+                guard children.count > 1, let parentRect = layouts[sID] else { return }
+                activeSplitIDs.insert(sID)
+
+                for i in 0..<(children.count - 1) {
+                    let leftChild = children[i]
+                    let rightChild = children[i + 1]
+
+                    guard let leftRect = layouts[leftChild.id],
+                          layouts[rightChild.id] != nil else { continue }
+
+                    let gapRect: Rect
+                    if orientation == .horizontal {
+                        gapRect = Rect(
+                            x: leftRect.maxX,
+                            y: leftRect.y,
+                            width: config.gap,
+                            height: leftRect.height
+                        )
+                    } else {
+                        gapRect = Rect(
+                            x: leftRect.x,
+                            y: leftRect.maxY,
+                            width: leftRect.width,
+                            height: config.gap
+                        )
+                    }
+
+                    let handle = splitHandles[sID] ?? SplitHandleOverlay(
+                        splitNodeID: sID,
+                        leftChildIndex: i,
+                        orientation: orientation
+                    )
+
+                    handle.onRatioDelta = { [weak self] splitID, index, delta in
+                        Task { @MainActor [weak self] in
+                            guard let self else { return }
+                            self.tree.adjustRatio(
+                                splitNodeID: splitID,
+                                leftIndex: index,
+                                delta: delta,
+                                minSize: self.config.minContainerSize,
+                                parentRect: parentRect
+                            )
+                            self.applyLayout()
+                        }
+                    }
+
+                    handle.update(gapRect: gapRect)
+                    splitHandles[sID] = handle
+                }
+
+                for child in children {
+                    inspectNode(child)
+                }
+            }
+        }
+
+        inspectNode(root)
+
+        // Clean up unused handles
+        for (sID, handle) in splitHandles where !activeSplitIDs.contains(sID) {
+            handle.orderOut(nil)
+            splitHandles.removeValue(forKey: sID)
+        }
+    }
+
+    // MARK: - Drag to Swap (DESIGN_SPEC.md §4.4)
+
+    private func handleProxyDragChanged(sourceWinID: WindowID, cursor: Point) {
+        activeDraggedProxy = sourceWinID
+        let layouts = tree.computeLayout(in: currentScreenBounds)
+
+        // Find container under cursor
+        for (leaf, winID) in tree.allLeaves() where winID != sourceWinID {
+            guard let rect = layouts[leaf.id] else { continue }
+            if rect.contains(cursor) {
+                dragToSwapOverlay.highlight(containerRect: rect)
+                return
+            }
+        }
+        dragToSwapOverlay.hide()
+    }
+
+    private func handleProxyDragEnded(sourceWinID: WindowID, cursor: Point) {
+        dragToSwapOverlay.hide()
+        activeDraggedProxy = nil
+
+        let layouts = tree.computeLayout(in: currentScreenBounds)
+        for (leaf, targetWinID) in tree.allLeaves() where targetWinID != sourceWinID {
+            guard let rect = layouts[leaf.id] else { continue }
+            if rect.contains(cursor) {
+                // Swap windows in container tree
+                tree.swapWindows(sourceWinID, targetWinID)
+                applyLayout()
+                return
+            }
+        }
+    }
+
+    // MARK: - Focus Navigation Commands
+
+    public func focusLeft() {
+        tree.focusDirection(.left, in: currentScreenBounds)
+        recordManualFocus(targetWinID: tree.focusedWindowID)
+        updateFocusBackdrop()
+        focusSystemWindow()
+    }
+
+    public func focusRight() {
+        tree.focusDirection(.right, in: currentScreenBounds)
+        recordManualFocus(targetWinID: tree.focusedWindowID)
+        updateFocusBackdrop()
+        focusSystemWindow()
+    }
+
+    public func focusUp() {
+        tree.focusDirection(.up, in: currentScreenBounds)
+        recordManualFocus(targetWinID: tree.focusedWindowID)
+        updateFocusBackdrop()
+        focusSystemWindow()
+    }
+
+    public func focusDown() {
+        tree.focusDirection(.down, in: currentScreenBounds)
+        recordManualFocus(targetWinID: tree.focusedWindowID)
+        updateFocusBackdrop()
+        focusSystemWindow()
+    }
+
+    public func focusParent() {
+        tree.focusParent()
+        recordManualFocus(targetWinID: tree.focusedWindowID)
+        updateFocusBackdrop()
+    }
+
+    public func focusChild() {
+        tree.focusChild()
+        recordManualFocus(targetWinID: tree.focusedWindowID)
+        updateFocusBackdrop()
+        focusSystemWindow()
+    }
+
+    private func focusSystemWindow() {
+        guard let winID = tree.focusedWindowID else { return }
+        // Focus real window even if parked offscreen as requested
+        if let win = SpoolKit.findWindow(by: winID) {
+            try? win.focus()
+        }
+    }
+
+    // MARK: - Safety Mechanisms (DESIGN_SPEC.md §5.5)
+
+    /// Orphan Rescue: On startup, restores windows located offscreen from previous abnormal shutdowns.
+    public func orphanRescue() {
+        let screenBounds = currentScreenBounds
+        let allWindows = SpoolKit.visibleWindows()
+
+        for win in allWindows {
+            guard let frame = win.frame else { continue }
+            let isOffscreen = (frame.x >= screenBounds.maxX - 5) ||
+                              (frame.y >= screenBounds.maxY - 5) ||
+                              (frame.maxX <= screenBounds.minX + 5)
+
+            if isOffscreen {
+                // Restore onto center of screen
+                let rescueRect = Rect(
+                    x: screenBounds.midX - 300,
+                    y: screenBounds.midY - 200,
+                    width: 600,
+                    height: 400
+                )
+                try? win.setFrame(rescueRect, clampToLimits: true)
+            }
+        }
+    }
+
+    /// Graceful Restore: Moves all parked offscreen windows back into visible screen bounds on shutdown.
+    public func gracefulRestore() {
+        let screenBounds = currentScreenBounds
+        for (winID, _) in proxyWindows {
+            if let win = SpoolKit.findWindow(by: winID) {
+                let restoreRect = Rect(
+                    x: screenBounds.midX - 350,
+                    y: screenBounds.midY - 250,
+                    width: 700,
+                    height: 500
+                )
+                try? win.setFrame(restoreRect, clampToLimits: true)
+            }
+        }
+    }
+
+    // MARK: - Managed Window Filter Whitelist (DESIGN_SPEC.md §5.6)
+
+    private func isManagedWindow(_ window: Window) -> Bool {
+        guard window.layer == .normal else { return false }
+        guard window.isStandardWindow else { return false }
+        if window.isMinimized || window.isFullScreen { return false }
+
+        if let app = NSRunningApplication(processIdentifier: window.pid.rawValue), app.isHidden {
+            return false
+        }
+
+        // Filter out non-resizable tiny dialogs
+        if !window.isResizable, let size = window.size, size.width < 350 && size.height < 350 {
+            return false
+        }
+
+        return true
+    }
+}

@@ -1,0 +1,228 @@
+import Foundation
+import AppKit
+import SpoolKit
+
+func printUsage() {
+    print("""
+    Spool - Modern macOS Tiling Window Manager (Swift + i3wm)
+
+    Usage: spool <command> [arguments]
+
+    Daemon Commands:
+      run               Start the Spool core daemon with LPC / RPC server (default)
+
+    CLI -> LPC / RPC Commands (interacts with running daemon):
+      status            Check daemon status, system permissions, and managed window constraints
+      focus <dir>       Move focus: left | right | up | down | parent | child
+      retile            Recompute active Z-order Dwindle layout on screen
+      toggle            Toggle tiling on/off (enable / pause)
+      rescue            Recall all offscreen windows back to screen center
+      swap <id1> <id2>  Swap positions of two windows in the container tree
+      quit              Gracefully terminate the running daemon
+      rpc <method> [k:v] Send a custom JSON-RPC request over the local IPC socket
+
+    Application:
+      SpoolApp          Run MenuBar status item GUI application:
+                        $ swift run SpoolApp
+    """)
+}
+
+func handleStatus() {
+    print("========================================")
+    print("  Spool System & Daemon Status          ")
+    print("========================================")
+
+    let axGranted = SpoolKit.isAccessibilityAuthorized
+    let scGranted = SpoolKit.isScreenCaptureAuthorized
+    print("Accessibility Permission:    \(axGranted ? "✅ Granted" : "❌ Denied")")
+    print("Screen Recording Permission: \(scGranted ? "✅ Granted" : "⚠️ Optional (Previews)")")
+
+    // Check daemon state via LPC
+    if IPCClient.isDaemonRunning() {
+        print("Daemon State (via LPC):      🟢 Active (/tmp/spool.sock)")
+        if let response = try? IPCClient.call(method: "status"), response.success, let data = response.data {
+            print("  - Version:         \(data["version"] ?? "?")")
+            print("  - Tiling State:    \(data["tilingEnabled"] == "true" ? "Enabled" : "Paused")")
+            print("  - Managed Windows: \(data["managedWindows"] ?? "0")")
+            print("  - Focused Window:  #\(data["focusedWindowID"] ?? "none")")
+        }
+    } else {
+        print("Daemon State (via LPC):      ⚪️ Not Running (start with 'spool run')")
+    }
+
+    print("\nActive System Windows:")
+    let windows = SpoolKit.visibleWindows().filter { $0.isStandardWindow }
+    if windows.isEmpty {
+        print("  (No visible application windows detected)")
+    } else {
+        for win in windows {
+            let app = win.appName ?? "Unknown"
+            let title = win.title ?? "<untitled>"
+            let frameStr = win.frame.map { "\(Int($0.width))x\(Int($0.height)) at (\(Int($0.x)), \(Int($0.y)))" } ?? "unknown"
+            let limits = win.limits
+            let minW = limits.minWidth.map { "\(Int($0))" } ?? "none"
+            let minH = limits.minHeight.map { "\(Int($0))" } ?? "none"
+            let maxW = limits.maxWidth.map { "\(Int($0))" } ?? "none"
+            let maxH = limits.maxHeight.map { "\(Int($0))" } ?? "none"
+
+            print("  - [#\(win.id.rawValue)] \(app): \"\(title)\"")
+            print("    Frame: \(frameStr) | Min: \(minW)x\(minH) | Max: \(maxW)x\(maxH)")
+        }
+    }
+    print("========================================\n")
+}
+
+func handleFocus(args: [String]) {
+    guard let direction = args.first else {
+        print("Error: Missing direction. Expected: left, right, up, down, parent, child")
+        exit(1)
+    }
+
+    do {
+        let resp = try IPCClient.call(method: "focus", params: ["direction": direction])
+        if resp.success {
+            print("✅ Focus shifted \(direction). Current focused window: #\(resp.data?["focusedWindow"] ?? "none")")
+        } else {
+            print("❌ Failed: \(resp.error ?? "Unknown error")")
+        }
+    } catch {
+        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+    }
+}
+
+func handleRetile() {
+    do {
+        let resp = try IPCClient.call(method: "retile")
+        if resp.success {
+            print("✅ Desktop layout recomputed and applied.")
+        } else {
+            print("❌ Failed: \(resp.error ?? "Unknown error")")
+        }
+    } catch {
+        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+    }
+}
+
+func handleToggle() {
+    do {
+        let resp = try IPCClient.call(method: "toggle")
+        if resp.success {
+            print("✅ Tiling state toggled: \(resp.data?["tiling"] ?? "unknown")")
+        } else {
+            print("❌ Failed: \(resp.error ?? "Unknown error")")
+        }
+    } catch {
+        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+    }
+}
+
+func handleRescue() {
+    do {
+        let resp = try IPCClient.call(method: "rescue")
+        if resp.success {
+            print("✅ Rescued all offscreen parked windows to visible screen area.")
+        } else {
+            print("❌ Failed: \(resp.error ?? "Unknown error")")
+        }
+    } catch {
+        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+    }
+}
+
+func handleSwap(args: [String]) {
+    guard args.count >= 2 else {
+        print("Usage: spool swap <windowID_A> <windowID_B>")
+        exit(1)
+    }
+    do {
+        let resp = try IPCClient.call(method: "swap", params: ["windowA": args[0], "windowB": args[1]])
+        if resp.success {
+            print("✅ Swapped windows #\(args[0]) and #\(args[1]).")
+        } else {
+            print("❌ Failed: \(resp.error ?? "Unknown error")")
+        }
+    } catch {
+        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+    }
+}
+
+func handleQuitDaemon() {
+    do {
+        let resp = try IPCClient.call(method: "quit")
+        if resp.success {
+            print("✅ Spool daemon terminated.")
+        } else {
+            print("❌ Failed: \(resp.error ?? "Unknown error")")
+        }
+    } catch {
+        print("❌ Spool daemon is not running.")
+    }
+}
+
+func handleGenericRPC(args: [String]) {
+    guard let method = args.first else {
+        print("Usage: spool rpc <method> [key:value ...]")
+        exit(1)
+    }
+
+    var params: [String: String] = [:]
+    for param in args.dropFirst() {
+        let parts = param.split(separator: ":", maxSplits: 1).map(String.init)
+        if parts.count == 2 {
+            params[parts[0]] = parts[1]
+        }
+    }
+
+    do {
+        let resp = try IPCClient.call(method: method, params: params.isEmpty ? nil : params)
+        if let json = try? JSONEncoder().encode(resp), let jsonStr = String(data: json, encoding: .utf8) {
+            print(jsonStr)
+        }
+    } catch {
+        print("❌ RPC call failed: \(error)")
+    }
+}
+
+let args = Array(CommandLine.arguments.dropFirst())
+let command = args.first ?? "run"
+let commandArgs = Array(args.dropFirst())
+
+switch command {
+case "--version", "-v", "version":
+    print("\(SpoolVersion.buildName) \(SpoolVersion.current)")
+
+case "--help", "-h", "help":
+    printUsage()
+
+case "status":
+    handleStatus()
+
+case "focus":
+    handleFocus(args: commandArgs)
+
+case "retile":
+    handleRetile()
+
+case "toggle":
+    handleToggle()
+
+case "rescue":
+    handleRescue()
+
+case "swap":
+    handleSwap(args: commandArgs)
+
+case "quit":
+    handleQuitDaemon()
+
+case "rpc":
+    handleGenericRPC(args: commandArgs)
+
+case "run":
+    SpoolServer.shared.start()
+
+default:
+    print("Unknown command: '\(command)'\n")
+    printUsage()
+    exit(1)
+}
