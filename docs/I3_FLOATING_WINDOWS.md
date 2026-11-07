@@ -273,18 +273,72 @@ FocusOwner（单一真相源的枚举：.tiling(UUID) | .floating(WindowID)）
 **实测事实记录**：`SpoolKit.visibleWindows()`（`Sources/SpoolKit/SpoolKit.swift:37-39`）内部调用 `WindowEnumerator.enumerateVisibleWindows()`（`Sources/SpoolKit/WindowManager/WindowEnumerator.swift:63-81`），此处硬编码了 `WindowFilterOptions.standardVisible`，其判定条件包含 `!window.isStandardWindow`（底层校验 Accessibility 属性 `subrole == "AXStandardWindow"`）。
 因此，**系统对话框和浮动面板在窗口枚举入口处就已经被物理过滤丢弃了**，并非在协调器策略层决定不管理。必须在 `WindowEnumerator` 中新建包含"在屏上 + 非标准普通窗口"的过滤档位。
 
-#### 新的窗口分级过滤规则
+#### 分级函数的唯一裁决顺序
 
-1. **仍然丢弃（系统层过滤，不进平铺也不进浮动）**：
-   - 窗口层级异常：`window.layer != .normal`（系统级桌面、屏幕保护、状态栏、菜单等）；
-   - 状态失效：最小化窗口（`window.isMinimized == true`）、macOS 原生全屏窗口（`window.isFullScreen == true`）；
-   - 进程隐藏：所属应用程序已隐藏（`NSRunningApplication.isHidden == true`）。
-2. **纳入浮动层（进入 `FloatingLayer`）**：
-   - 对话框窗口：`subrole == "AXDialog"` 或 `subrole == "AXSystemDialog"`；
-   - 固定尺寸窗口：不可调整大小（`window.isResizable == false`，底层 `AXUIElementIsAttributeSettable(kAXSizeAttribute)` 为 false）；
-   - 其他非 `AXStandardWindow` 但属于正常普通交互层（`layer == .normal`）且在屏上（`isOnScreen == true`）的窗口。
-3. **保持平铺层（进入 `ContainerTree`）**：
-   - 标准且可调整大小的应用窗口：`subrole == "AXStandardWindow"` 且 `window.isResizable == true`。
+**这是规范，不是示意。实现必须与此逐行一致；任何偏差都要在审查中拦下。**
+
+判定分两级。第一级只看不产生跨进程往返的属性（`layer`、`subrole`、`size`、`isOnScreen`、`isMinimized`），第二级才问 AX。
+
+```swift
+enum WindowClass {
+    case ignored      // 不纳管：既不进平铺也不进浮动
+    case tiled        // 进 ContainerTree
+    case floating     // 进 FloatingLayer
+}
+
+// 第一级：纯本地判定，可每 tick 调用，零 AX 往返。
+// 返回 nil 表示"还判断不了，需要第二级问一次 AX"。
+func classify(_ w: Window) -> WindowClass? {   // nil = 还判断不了，需要第二级
+    // ① 层级：只接受 .normal(= CG layer 0)。
+    //    Finder 桌面是 .desktop，菜单是 .mainMenu，dock 是 .dock —— 全部在这里挡掉。
+    guard w.layer == .normal else { return .ignored }
+
+    // ② 状态失效
+    if w.isMinimized || w.isFullScreen { return .ignored }
+    if let app = NSRunningApplication(processIdentifier: w.pid.rawValue), app.isHidden { return .ignored }
+    guard w.isOnScreen else { return .ignored }
+
+    // ③ 按 subrole 分流。注意：subrole == nil 与 subrole == "" 视为同一情形，
+    //    不得沿用 Window.isStandardWindow 的 fallback（见下方细则第 1 条）。
+    switch w.subrole {
+    case "AXStandardWindow":
+        return nil                    // 候选平铺，需要第二级确认可调整大小
+    case "AXDialog", "AXSystemDialog":
+        return .floating              // 对话框直接浮动，不需要第二级
+    case nil, "":
+        return nil                    // 未知 subrole：交给第二级，默认按浮动处理
+    default:
+        return .floating              // AXUnknown / AXSheet / AXFloatingWindow 等一律浮动
+    }
+}
+```
+
+```swift
+// 第二级：只有第一级返回 nil 时才进来，需要一次 AX 往返。
+// 结果必须缓存，不得每 tick 重算（见下方"性能红线"）。
+func resolve(_ recorded: CachedWindow) -> WindowClass {
+    if let settled = classify(recorded.window) { return settled }
+
+    // 走到这里说明 subrole 是 AXStandardWindow 或 nil/空。
+    let sizeIsSettable = recorded.isResizableCached   // AXUIElementIsAttributeSettable(kAXSizeAttribute)
+
+    // 硬性规定：subrole 为空一律浮动，无论 AX 怎么说。
+    if recorded.window.subrole == "AXStandardWindow", sizeIsSettable {
+        return .tiled
+    }
+    return .floating
+}
+```
+
+#### 三条必须遵守的细则
+
+1. **`subrole == nil` 一律不得判为 `.tiled`。** 这是硬性规定。理由：`Window.isStandardWindow`（`Sources/SpoolKit/Models/Window.swift:101-107`）在 `subrole == nil` 时会回退到 `layer == .normal && 宽高 > 50`，任何大尺寸的无 subrole 窗口都会因此被判成"标准窗口"。实测确认这个回退会把 Finder 一类窗口误判（`Finder.(nil) std=true`）。**实现时不要调用 `isStandardWindow` 做分类判断**，只调用上面的 `classify`。
+
+2. **`isResizable` 每次调用都是一次跨进程 AX 往返。** `Window.isResizable`（`Window.swift:156-159`）内部走 `resolveAXElement()`（`Window.swift:68-81`）遍历该 App 的全部 AX 窗口做 ID 匹配，最后发一次 `AXUIElementIsAttributeSettable`。它**不是**廉价谓词。
+   - **性能红线**：分类结果必须缓存到 `FloatingLayer` / 平铺树的旁挂表里，按 `WindowID` 索引，只在窗口首次出现、`subrole` 变化、或 `AXSize` 可写性变化时重算。
+   - **禁止**在 `syncWindows`（每 0.3 秒）里对每个窗口重算。
+
+3. **AX 解析失败时按 `.floating` 处理，不要按 `.tiled`。** 现有 `Window.isResizable` 在 `resolveAXElement()` 返回 nil 时 `return true`（`Window.swift:157`），这个默认值对"能不能平铺"是危险的反向默认：AX 不可达的窗口会被判成可调整 → 塞进平铺树 → 之后所有几何写入都失败。分类函数必须显式区分"AX 说可写"和"AX 没回答"，后者归浮动层（浮动层不做几何接管，失败无害）。
 
 ---
 
@@ -301,8 +355,8 @@ FocusOwner（单一真相源的枚举：.tiling(UUID) | .floating(WindowID)）
   - 平铺窗口导航严格按平铺容器树的 `nodes_head` 算法走，浮动窗口导航严格按 `order` 走，两者互不可达、无交叉穿透。
 - **显式层级切换命令（`focusFloating()` / `focusTiling()`）**：
   - 提供显式切层控制（对齐 i3 的 `focus floating` / `focus tiling`，`src/commands.c:1365-1399`）：
-    - `focusFloating()`：若浮动层非空，将焦点转移至 `FloatingLayer.order` 中的首个（或最近使用的）浮动窗口；
-    - `focusTiling()`：若平铺树非空，将焦点转移至平铺树的 `focusedNode`。
+    - `focusFloating()`：若浮动层非空，焦点转移到 `FloatingLayer.order[0]`，即**最近使用（MRU）**的那个浮动窗口。语义与 i3 一致：`cmd_focus_window_mode`（`src/commands.c:1380-1389`）遍历工作区的 `focus_head` 取**第一个**类型匹配的容器，而 `focus_head` 的队首就是 MRU。**不是"列表里的第一个"，也不是"最左边那个"。**
+    - `focusTiling()`：若平铺树非空，焦点转移到平铺树当前的 `focusedNodeID`；若它为空则取 `root.allLeaves().first`。语义同样与 i3 `src/commands.c:1380-1389` 对齐（取平铺层 `focus_head` 队首）。
 - **跳出浮动层（`focusParent`）**：
   - 焦点在浮动窗口上时，执行 `focusParent` 会**直接跳回平铺树根节点**（`focusOwner = .tiling(tree.root.id)`）。
   - **与 i3 的差异说明**：i3 中浮动窗口外包裹着 `CT_FLOATING_CON` 容器，其 `focus parent` 是跳到祖先工作区 workspace（`src/tree.c:386-429`）；Spool 采用无包装层的扁平 `FloatingLayer`，因此将 `focusParent` 赋予"从浮动层脱离、回到平铺树根"的直接语义。
@@ -314,12 +368,33 @@ FocusOwner（单一真相源的枚举：.tiling(UUID) | .floating(WindowID)）
 为浮动窗口新增的键盘几何移动与缩放命令规范：
 
 #### 一次性增量语义（Atomic Increments）
-- 每次按键读取当前窗口实时的 `AXPosition` / `AXSize`，加上或减去固定步进像素（如 move 20px / resize 20px），然后写回。连按三次即执行三次独立步进。符合 ultra 键控用户"按一下动一下"的确定性预期。
+
+每次按键读当前 `AXPosition` / `AXSize`，加/减固定步进，写回。连按三次 = 三次独立步进。
+
+**定值（不留选择余地）：**
+
+| 项 | 值 |
+| :--- | :--- |
+| move 步进 | **20 px**，每次按键在对应轴上 ±20 |
+| resize 步进 | **20 px**，每次按键把宽/高 ±20（左上方向为 −20，右下方向为 +20） |
+| 坐标系 | **AX 屏幕左上原点**（X 右增、Y 下增），与 `AGENTS.md` §3.3 的坐标系约定一致。`Window.move(to:)` / `Window.resize(to:)` 已经按这个坐标系工作 |
+| 基准值 | 每次按键**重新读**当前几何作为基准，不用缓存值。这是"按一下动一下"成立的前提 |
 
 #### 三层严谨判定流程（实测提炼）
-macOS Accessibility 属性写入存在静默假成功与异步延迟，必须实施严格的三层检验：
-1. **入口先探 `isResizable`**：
-   - 缩放前底层调用 `AXUIElementIsAttributeSettable(element, kAXSizeAttribute)`。若该属性不可写，直接静默退出，不发起无意义写入。
+
+macOS Accessibility 属性写入存在静默假成功与异步延迟，必须实施严格的三层检验。
+
+**注意 move 与 resize 探的是两个不同属性，不能混用：**
+
+| 命令 | 必须探的属性 | 依据 |
+| :--- | :--- | :--- |
+| move | `AXPosition` | 实测有窗口 `AXPosition` 可写但 `AXSize` 不可写（Chrome 细条：pos=✅ size=❌）。若 move 去探 `AXSize`，会把本来能移动的窗口挡掉 |
+| resize | `AXSize` | 同上表反向，也存在只能 resize 不能 move 的窗口 |
+
+1. **入口先探对应属性是否可写**：
+   - move 探 `AXUIElementIsAttributeSettable(element, kAXPositionAttribute)`；
+   - resize 探 `AXUIElementIsAttributeSettable(element, kAXSizeAttribute)`；
+   - 不可写则**静默退出**，不发起写入。
 2. **写入后必须读回校验**：
    - `AXUIElementSetAttributeValue` 即使返回 `rc = 0`（`kAXErrorSuccess`），窗口物理尺寸也可能完全未动！
    - **实测证据**：针对 Finder 桌面窗口执行尺寸修改，API 返回 `rc = 0`，请求从 `1470×956` 改为 `1410×896`；后续在 1 秒内执行 20 次密集轮询，窗口尺寸**一次都没有改变**，恒定为 `1470×956`。
@@ -383,13 +458,115 @@ macOS WindowServer 的窗口栈存在严格的**两层结构**：
 - **保留的遮罩隐藏规则**：
   - 全屏 Space 时隐藏（`isCurrentSpaceFullScreen == true`）；
   - 全屏窗口时隐藏；
-- **天然满足"Backdrop 只对平铺生效"**：
-  - 当焦点归属于浮动窗口时，`tree.focusedNode` 为 `nil`，`updateFocusBackdrop()` 天然命中退出分支执行 `backdropWindow.hide()`（`TilingCoordinator.swift:529-532`），无需增加任何特殊判断分支，优雅保证"Backdrop 只对平铺生效"；
+- **"Backdrop 只对平铺生效"必须显式实现，不是天然成立的**：
+  - `tree.focusedNode` 是从 `focusedNodeID` 派生出来的（`Sources/SpoolCore/Tree/ContainerTree.swift:56-59`：`guard let focusedNodeID else { return nil }; return root?.findNode(by: focusedNodeID)`）。它**不会**因为焦点切到浮动层就自己变成 `nil`——`focusedNodeID` 仍然指着上一个平铺容器。
+  - 因此必须显式加一层判断：**焦点归属为 `.floating` 时直接 `backdropWindow.hide()` 并返回**，放在现有 `guard let focusedNode = tree.focusedNode`（`TilingCoordinator.swift:529-532`）**之前**。
+  - 换句话说，"焦点在浮动时 `focusedNode` 为 nil"是一个需要靠代码保证的前提，不是一个可以依赖的既有事实。按"天然成立"去实现，会看到气泡停在旧平铺窗口上不动。
 - **几何实测澄清：气泡绝不会被屏幕边缘裁切**：
   - 依据 `LayoutConfig.swift:156`，扩散配置为 `backdropSpread = gap / 2.0`。
   - 在默认配置 `padding = 12, gap = 12` 下，扩散宽度 `spread = 6`。
   - 平铺窗口容器分布区间为 `[12, 1458]`，外扩后的气泡绘制区间为 `[6, 1464]`，屏幕物理边界为 `[0, 1470]`，**四周均留有 6px 的安全余量**。
   - 只有在用户自定义了极端配置 `gap > 2 * padding` 时气泡才会贴边。默认及常规配置下绝无屏幕裁切问题。
+
+---
+
+### 9.7 与现有代码的接缝（实现者必读）
+
+这一节列出"改哪里、必须一起改什么、哪些地方碰到了会出事"。**跳过任何一条都会导致可观察的故障**，不是可选优化。
+
+#### 9.7.1 第一个炸弹：`syncWindows` 会把浮动窗口反复插回平铺树
+
+`Sources/SpoolCore/TilingCoordinator.swift:239-260`：
+
+```swift
+let currentWindows = SpoolKit.visibleWindows().filter { isManagedWindow($0) }
+let currentIDs = Set(currentWindows.map { $0.id })
+let managedIDs = Set(tree.allWindowIDs)              // ← 只包含平铺树里的窗口
+...
+let newIDs = currentIDs.subtracting(managedIDs)      // ← 浮动窗口永远落在这个集合里
+for id in newIDs {
+    ...
+    tree.insert(windowID: id, in: currentScreenBounds)   // ← 每 0.3 秒插回平铺
+}
+```
+
+`syncTimer` 的周期是 **0.3 秒**（`TilingCoordinator.swift:97`）。一旦枚举放宽到能看见对话框，浮动窗口就会**每 0.3 秒被当作"新窗口"插进平铺树一次**。表现是对话框被反复拉到平铺位置、树里堆出重复节点。
+
+**必须的改法**（三处一起改，缺一不可）：
+
+1. `managedIDs` 改为"平铺窗口 ∪ 浮动窗口"的并集，这样浮动窗口不会被 `subtracting` 挑出来；
+2. `newIDs` 的循环里改成 `switch classify(id)` 分流：`.tiled` 走 `tree.insert`，`.floating` 走 `floatingLayer.append`，`.ignored` 直接跳过；
+3. 同一段下方的"移除"分支（`TilingCoordinator.swift:262-300`）也要按类别分流，否则浮动窗口关闭时清理不干净。
+
+#### 9.7.2 第二个炸弹：枚举入口看不见对话框
+
+`Sources/SpoolKit/WindowManager/WindowEnumerator.swift:63-81` 的 `enumerateVisibleWindows()` 硬编码 `WindowFilterOptions.standardVisible`（同文件 `:28`），其中 `standardWindowsOnly: true` 会调用 `Window.isStandardWindow`，把 `subrole != "AXStandardWindow"` 的窗口全部丢弃。
+
+**因此放宽过滤是 9.7.1 的前置条件，两者必须在同一个提交里完成**——单独放宽枚举会立刻引爆 9.7.1。
+
+需要的过滤档（新增，不要改动既有 `.all` / `.standardVisible` 的语义）：
+
+```swift
+// 在屏上 + 不做 standardWindow 过滤 + 仍有最小尺寸下限（挡掉零尺寸辅助窗口）
+public static let onScreenAnyWindow = WindowFilterOptions(
+    onScreenOnly: true,
+    standardWindowsOnly: false,
+    minimumSize: Size(width: 50, height: 50)
+)
+```
+
+#### 9.7.3 `FocusOwner` 放在哪里
+
+**放在 `TilingCoordinator`，不放在 `ContainerTree`。**
+
+理由：`ContainerTree` 的职责是"平铺容器树"，它现在已经有自己的 `focusedNodeID`（`ContainerTree.swift:13-19`）。如果把 `FocusOwner` 放进 `ContainerTree`，那棵树就要同时知道浮动层，等于把 `FloatingLayer` 塞回树里——正是 §9.1 明确否掉的形态。
+
+放在 `TilingCoordinator` 时，两者的职责是：
+
+| 类型 | 负责 | 不管 |
+| :--- | :--- | :--- |
+| `ContainerTree.focusedNodeID` | 平铺层内部"哪个容器聚焦" | 浮动层、层级归属 |
+| `TilingCoordinator.focusOwner` | **唯一的层级归属真相**（`.tiling(UUID)` / `.floating(WindowID)`） | 树内部结构 |
+
+**不变式**：`focusOwner == .tiling(id)` 时 `tree.focusedNodeID == id`；`focusOwner == .floating` 时 `tree.focusedNodeID` 保留上一次的平铺焦点（不主动清空），这样 `focusTiling()` 才能回到原处。
+
+#### 9.7.4 十八处焦点读点怎么处理
+
+全仓有 18 处读 `tree.focusedNode` / `tree.focusedWindowID` / `tree.focusedNodeID`：
+
+| 位置 | 数量 | 处理 |
+| :--- | :--- | :--- |
+| `Sources/spool/Server.swift:109, 151` | 2 | 改为读 coordinator 的统一访问器，让 IPC 在焦点是浮动窗口时也能正确报出 `focusedWindow` |
+| `Sources/SpoolCore/TilingCoordinator.swift` | 16 | 逐个判断语义：**问"平铺焦点"的保持读 `tree`；问"当前焦点"的改读 `focusOwner`** |
+
+必须新增两个语义明确的访问器，禁止各处直接用 `tree.focusedWindowID` 猜：
+
+```swift
+// "当前焦点是谁" —— 可能是平铺也可能是浮动
+var focusedWindowID: WindowID?      // .tiling → tree 里该容器的 windowID；.floating → 该 WindowID
+
+// "平铺层焦点是谁" —— 只在需要画气泡、算布局时用
+var focusedTiledNode: ContainerNode?
+```
+
+#### 9.7.5 `applyLayout` 不需要跳过浮动
+
+`applyLayout`（`TilingCoordinator.swift:417-441`）遍历 `tree.allLeaves()`。因为浮动窗口**不在树里**，天然不会被遍历到，**不需要加任何跳过逻辑**。
+
+这一点要明确写下来，否则实现者容易以为"必须加个 if 跳过浮动"，反而在 `applyLayout` 里引入对 `FloatingLayer` 的依赖，破坏 §9.1 的解耦。
+
+#### 9.7.6 分类状态迁移
+
+一个窗口的分类不是永恒的。必须处理以下迁移：
+
+| 迁移 | 触发 | 处理 |
+| :--- | :--- | :--- |
+| `.tiled → .floating` | 用户显式 `toggleFloating` | 从树里 `remove`，追加到 `FloatingLayer.order` 末尾；若它原来是焦点，焦点转移给 `FloatingLayer` |
+| `.floating → .tiled` | 用户显式 `toggleFloating` | 从 `FloatingLayer` 移除，`tree.insert` 到当前平铺焦点旁；焦点转回平铺 |
+| 任何 → `.ignored` | 窗口最小化 / 全屏 / 关闭 / App 隐藏 | 从所属层移除；若是焦点则按 `con_next_focused` 语义就近转移 |
+| `nil（待定）→ 任一` | 首次出现 / `subrole` 变化 / `AXSize` 可写性变化 | 重算并缓存；这是唯一允许发起 AX 探测的时机 |
+
+**未定义的行为**：`subrole` 在生命周期中途从 `AXStandardWindow` 变成别的值（例如某些 App 把主窗口转成面板）。本规格**不要求**处理这种翻转，实现时按"分类在窗口首次出现时确定，之后只在显式 `toggleFloating` 时改变"处理即可。这属于已知缺口，不是遗漏。
 
 ---
 
