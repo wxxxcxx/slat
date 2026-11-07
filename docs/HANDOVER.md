@@ -42,15 +42,68 @@ Tests/SpoolKitTests/   108 个测试
 
 我是**协调者 / 项目经理**，不是实现者。
 
-### 分工铁律
+### 分工铁律（三角分离，不要自己 review 代码）
 
 | 角色 | 谁 | 做什么 |
 | :--- | :--- | :--- |
-| 协调者 | 我（现交接给你） | 拆任务、写任务书、派发、**验证**、裁决、合并 |
-| 实现 | agy（antigravity） | 读规格、写代码、写测试、提交、写报告 |
-| 实现/审核 | pi | 同上；也用于 A/B 的另一条车道 |
+| **协调者** | 我（现交接给你） | 拆任务、写任务书、派发、跑 build/test、看 diff 越界、按判据裁决、合并 |
+| **实现** | agy（antigravity）/ pi | 读规格、写代码、写测试、提交、写报告 |
+| **审核** | **另一个独立 agent** | 读代码找缺陷、判断合并是否安全 |
 
-**协调者尽量不写业务代码。** 只做：`swift build` / `swift test` 验证、`git diff` 核对越界、读报告裁决。
+### 核心规则：协调者不要自己 review 代码
+
+**协调者只做机械验证**：`swift build`、`swift test`、`git diff --stat` 看有没有越界改文件、`git log` 确认提交存在。
+
+**代码层面的 review 必须开一个专用 agent 做**，理由有三条：
+
+1. **协调者已经看过任务书和自己的裁决，会带着确认偏误读代码。** 我这几轮确实漏过问题 —— 比如 `checkAndUpdateFocus` 里那段浮动分支是死代码，我自己写完之后还给它加了 `Spec: §9.7.3` 的注释，看起来很有条理，实际永远执行不到。是独立审核者用变异测试找出来的。
+2. **A/B 两条车道由同一个协调者裁决时，容易变成「谁的风格我熟就选谁」。** 开独立审核 agent 审两份，它能给出我没想到的角度。
+3. **合并前的最后一道检查不能和写任务书的是同一个人。**
+
+### 审核 agent 该怎么开
+
+和派实现一样，但**只读、不许改文件、不许提交**：
+
+```bash
+orca worktree create --name review-xxx --no-parent --setup skip --json
+cd /Users/W/.orca/workspaces/spool/review-xxx && git reset --hard <target-sha>
+
+orca orchestration worker-start   --spec-file /tmp/task-review-xxx.md   --worktree path:/Users/W/.orca/workspaces/spool/review-xxx   --agent pi   --task-title "Review xxx" --json
+```
+
+审核任务书必须写明：
+
+- **只读，不改文件，不提交**（写进第一段）
+- 要审的 commit 范围和基线 SHA
+- 实现者的报告路径（`/tmp/report-xxx.md`），并说明**报告可能不准确，必须自己验证**
+- 具体要攻击的点（不要泛泛地「看一下」）
+- 报告写到 `/tmp/review-xxx.md`，给协调者发一句摘要 + 路径
+
+审核 agent 划得来，因为**它挖出来的问题都是真问题**。本项目的例子：
+
+| 审核是用什么方法挖出问题的 | 挖出了什么 |
+| :--- | :--- |
+| **变异测试**（删掉实现代码，重跑测试看是否变红） | 有 3 个测试是「空转」的 —— 删掉被测代码它们依然绿 |
+| **真实窗口实测** | 实现者说「同 App 场景不会发生」，实测 10/10 复现 |
+| **逐条核对行号** | 报告里 9 处文件:行引用是错的 |
+| **读报告里的「已修复」声明并去代码找证据** | 一处「天然成立」的说法是错的，实际需要显式代码 |
+
+**审核 agent 也可能失败**（pi 遇到 503 会中断）。中断就 `orca orchestration send --to dispatch:<id>` 续跑，不要重新派。
+
+### 协调者可以自己做的事
+
+- 派活、写任务书
+- 跑 `swift build` / `swift test`
+- `git diff --stat` / `git diff --name-only` 检查越界
+- `git cherry-pick` 合并
+- 读实现报告和审核报告，做 A/B 裁决
+- 改文档（`docs/`、`AGENTS.md`）
+
+### 协调者不要做的事
+
+- 写业务代码（除非是紧急修复且已告知操作者）
+- **自己 review 代码并代替审核 agent**
+- 自己裁决自己写的实现
 
 ### A/B 并行铁律（操作者明确要求）
 
@@ -321,7 +374,47 @@ Spaces: id64=1 (type=0, uuid 为空), id64=368 (type=4, uuid=1144E751-...)
 1. 读 `AGENTS.md`（尤其 §1.1）、`docs/DESIGN_SPEC.md`、`docs/I3_FLOATING_WINDOWS.md §9`
 2. `git log --oneline -20` 看最近的提交
 3. 检查还有哪几条车道在跑：`orca orchestration worker-list --json`
-4. 等 `redraw-a` / `redraw-b` / `flip-orient` 交付，用 A/B 判据裁决
+4. 按第 4 节的现状接手正在进行的工作
 5. 按第 5 节的待办队列推进
 
-**所有改动都要 A/B，粒度要细，判据要有出处。**
+**三条铁律，缺一条都算没接手：**
+
+1. **所有改动都要 A/B**（两个 agent、两个 worktree、同一份任务书）
+2. **粒度要细**（一个任务只做一件事，不许把两个功能塞进一份任务书）
+3. **判据要有出处**（`AGENTS.md §1.1`；禁止拍数字）
+4. **代码 review 必须开独立 agent，协调者自己不做 review**
+
+---
+
+## 9. 交接时的即时状态（2026-11-07 最后一次更新）
+
+### 已完成但未合并
+
+| 车道 | commit | 测试 | 状态 |
+| :--- | :--- | :--- | :--- |
+| `flip-orient`（agy） | `3a0fefb` | 115 | ✅ 完成，未合并 |
+| `flip-orient-b`（pi） | `effef4e` | 115 | ✅ 完成，未合并 |
+
+**我的初步判断（未提交给独立审核）**：倾向 `flip-orient-b`。它的三处更细：
+
+1. 注释写明「用 raw enum case 而不是 `ContainerNode.split()` 工厂，否则 ratios 会被重新归一化」
+2. 测试 7 写成两次调用：先验 `.horizontal` 返回 `false`（noop），再验 `.vertical` 返回 `true` 且**内部 vsplit 不翻转** —— 直接证明「链的起点是 target 不是 focused」
+3. `flipped()` / `rebuilding()` 抽成 `private static`，职责更清
+
+**但按第 2 节的新规则，这个判断要交给独立审核 agent 复核后才能合并。**
+
+### 仍在跑
+
+| 车道 | agent | dispatch |
+| :--- | :--- | :--- |
+| `redraw-a`（切 Space 跳过无变化代理） | agy | `ctx_ac575aa0071e` |
+| `redraw-b` | pi | `ctx_0bf948b45bd5` |
+
+### 交接者的第一个动作建议
+
+1. **等 `redraw-a` / `redraw-b` 交付**
+2. **开一个独立的审核 agent**，任务是审这三份产出（`3a0fefb` / `effef4e` / redraw 的胜者），只读不改
+3. 审核通过后按审核意见合并
+4. 清理 worktree
+
+**不要跳过审核直接合并。** 我这几轮的经验是：审核挖出来的问题都是真问题，而我自己看过的代码里确实有漏。
