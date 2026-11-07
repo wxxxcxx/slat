@@ -118,6 +118,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         childItem.target = self
         navMenu.addItem(childItem)
 
+        navMenu.addItem(NSMenuItem.separator())
+
+        let focusFloatItem = NSMenuItem(title: "Focus Floating Window", action: #selector(focusFloatingWindow), keyEquivalent: "f")
+        focusFloatItem.keyEquivalentModifierMask = [.option, .command]
+        focusFloatItem.target = self
+        navMenu.addItem(focusFloatItem)
+
+        let focusTileItem = NSMenuItem(title: "Focus Tiling Window", action: #selector(focusTilingWindow), keyEquivalent: "g")
+        focusTileItem.keyEquivalentModifierMask = [.option, .command]
+        focusTileItem.target = self
+        navMenu.addItem(focusTileItem)
+
+        let toggleFloatItem = NSMenuItem(title: "Toggle Floating", action: #selector(toggleFloatingWindowAction), keyEquivalent: "v")
+        toggleFloatItem.keyEquivalentModifierMask = [.option, .command]
+        toggleFloatItem.target = self
+        navMenu.addItem(toggleFloatItem)
+
         let navSubmenuItem = NSMenuItem(title: "Tree Navigation", action: nil, keyEquivalent: "")
         navSubmenuItem.submenu = navMenu
         menu.addItem(navSubmenuItem)
@@ -240,6 +257,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if let coordinator = coordinator {
             local(coordinator)
         }
+    }
+
+    @objc private func focusFloatingWindow() {
+        callDaemonOrCoordinator(method: "focus", params: ["direction": "floating"]) { coordinator in
+            coordinator.focusFloating()
+        }
+    }
+
+    @objc private func focusTilingWindow() {
+        callDaemonOrCoordinator(method: "focus", params: ["direction": "tiling"]) { coordinator in
+            coordinator.focusTiling()
+        }
+    }
+
+    @objc private func toggleFloatingWindowAction() {
+        toggleFloatingWindow()
     }
 
     /// Moves the focused window between the tiling tree and the floating layer.
