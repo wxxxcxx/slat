@@ -430,8 +430,14 @@ public final class ContainerTree: @unchecked Sendable, CustomStringConvertible {
         return parent.id
     }
 
-    /// Moves focus down into the focus-stack top leaf of the current container.
-    /// Matches i3's `level_down` (src/tree.c:409-429) using `con_descend_focused`.
+    /// Moves focus to the focus-stack top child of the current container, then
+    /// descends to a leaf.
+    ///
+    /// i3's `level_down` (src/tree.c:409-429) stops at that child even when it is
+    /// a split container, because i3 can put X input focus on the split's frame
+    /// (src/x.c:1398-1401). macOS has no focusable frame for a container, so
+    /// Spool continues along the same focus stack to a leaf. The focus-stack
+    /// path is identical; only the final resting node differs.
     @discardableResult
     public func focusChild() -> UUID? {
         guard let currentID = focusedNodeID,

@@ -19,7 +19,7 @@
 2. **[`docs/WINDOW_CONSTRAINTS.md`](docs/WINDOW_CONSTRAINTS.md)**：**macOS 窗口尺寸限制与零闪烁探测机制**
    - 详述了如何通过 SkyLight 私有只读接口 `SLSWindowIteratorGetConstraints` 实现 0 闪烁、0 抖动的窗口最小/最大尺寸约束获取，以及按轴解耦（Per-Axis Constraints）处理逻辑。
 3. **[`docs/I3_FOCUS_DIRECTION_LOGIC.md`](docs/I3_FOCUS_DIRECTION_LOGIC.md)**：**i3wm 方向聚焦（focus left/right/up/down）判断逻辑**
-   - 逐行拆解上游 i3 `get_tree_next` / `tree_next` 的"沿树向父节点冒泡 + 兄弟链表首尾回环"算法、`focus_wrapping` 四档策略、全屏与悬浮窗口分支、跨显示器 `get_output_next` 判据；并对照 Spool 当前的几何中心加权算法列出 10 项差异与向 i3 靠拢的改动顺序。
+   - 逐行拆解上游 i3 `get_tree_next` / `tree_next` 的"沿树向父节点冒泡 + 兄弟链表首尾回环"算法、`focus_wrapping` 四档策略、全屏与悬浮窗口分支、跨显示器 `get_output_next` 判据；第 9 节记录 Spool 已按该算法重写方向聚焦后的现状与仍未引入的特性（多显示器、浮动窗口、tabbed/stacked）。
 
 ---
 

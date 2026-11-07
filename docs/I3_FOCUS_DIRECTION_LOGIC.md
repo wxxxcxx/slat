@@ -402,7 +402,7 @@ void tree_next(Con *con, direction_t direction) {
 
 ---
 
-### 9. 和 Spool 当前实现的对比
+## 9. 和 Spool 当前实现的对比
 
 Spool 已全面废弃旧有的几何中心与屏幕坐标判定算法，完全重写为 **i3wm 容器树遍历算法（`get_tree_next` + 焦点栈 `con_descend_focused`）**。
 
@@ -410,9 +410,9 @@ Spool 已全面废弃旧有的几何中心与屏幕坐标判定算法，完全�
 
 | 层 | 位置 | 行为 |
 | :--- | :--- | :--- |
-| IPC 分发 | `Sources/spool/Server.swift:129-155` | `focus` 方法接受 `left/right/up/down/parent/child/next/prev`（同时接受 `h/j/k/l/p/c/n` 别名），转调 coordinator |
-| 菜单/快捷键 | `Sources/SpoolApp/AppDelegate.swift:89-120`、`163-210` | `⌥⌘H/J/K/L` → `focusLeft/Right/Up/Down`（守护进程在跑时走 IPC `focus`，否则直接调 coordinator），`⌥⌘P` → `focusParent`，`⌥⌘C` → `focusChild` |
-| 协调器 | `Sources/SpoolCore/TilingCoordinator.swift:705-755` | 调 `tree.focusDirection(...)` / `tree.focusNext()` / `tree.focusPrev()`，彻底移除 `screenBounds` 参数，然后 `recordManualFocus` → `updateFocusBackdrop` → `focusSystemWindow` |
+| IPC 分发 | `Sources/spool/Server.swift:129-152` | `focus` 方法接受 `left/right/up/down/parent/child/next/prev`（同时接受 `h/j/k/l/p/c/n` 别名），转调 coordinator |
+| 菜单/快捷键 | `Sources/SpoolApp/AppDelegate.swift:89-120`、`163-209` | `⌥⌘H/J/K/L` → `focusLeft/Right/Up/Down`（守护进程在跑时走 IPC `focus`，否则直接调 coordinator），`⌥⌘P` → `focusParent`，`⌥⌘C` → `focusChild` |
+| 协调器 | `Sources/SpoolCore/TilingCoordinator.swift:708-761` | 调 `tree.focusDirection(...)` / `tree.focusNext()` / `tree.focusPrev()`，彻底移除 `screenBounds` 参数，然后 `recordManualFocus` → `updateFocusBackdrop` → `focusSystemWindow` |
 | 算法本体 | `Sources/SpoolCore/Tree/ContainerTree.swift` | 实现 `getTreeNext`、`descendFocused`、`recordFocus`、`focusDirection`、`focusParent`、`focusChild`、`focusNext`、`focusPrev` |
 | 配置模型 | `Sources/SpoolKit/Models/LayoutConfig.swift` | 引入 `FocusWrapping` 枚举（`off`, `on`, `force`, `workspace`），默认值为 `.on` |
 
