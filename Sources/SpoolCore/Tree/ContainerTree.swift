@@ -311,6 +311,53 @@ public final class ContainerTree: @unchecked Sendable, CustomStringConvertible {
         swapNodes(idA: leafA.id, idB: leafB.id)
     }
 
+    /// Swaps the focused window with the nearest window in `direction`.
+    ///
+    /// Returns the two window IDs that were exchanged, or nil when nothing moved.
+    ///
+    /// Traceability: this task book (the `swapDirection` contract) plus AeroSpace's
+    /// `SwapCommand.swift` and `moveWithMouse.swift:85-96`.
+    ///
+    /// - The directional search reuses `getTreeNext(from:direction:)`, so
+    ///   `focusWrapping` needs no second implementation here: `.off` returns nil at an
+    ///   edge (tree untouched), while `.on` / `.workspace` / `.force` already return the
+    ///   wrap candidate (`firstWrap`) from that method.
+    /// - The target is resolved to a leaf with `descendFocused`, and the exchange is
+    ///   done by `swapNodes(idA:idB:)`, which already calls `cleanupFocusStack()`.
+    /// - `focusedNodeID` is deliberately left unchanged: focus follows the window, so
+    ///   after A moves into B's slot the focus still names A's node ID.
+    /// - `ratios` stay bound to slots, not windows: `ContainerNode.swappingNodes`
+    ///   rebuilds the split with the original `ratios` array, matching AeroSpace's
+    ///   `adaptiveWeight`-follows-slot semantics.
+    @discardableResult
+    public func swapDirection(_ direction: Direction) -> (WindowID, WindowID)? {
+        guard let focusedID = focusedNodeID,
+              let focusedNode = findNode(by: focusedID) else {
+            return nil
+        }
+
+        guard let targetNode = getTreeNext(from: focusedNode, direction: direction) else {
+            // Edge of the tree with wrapping disabled (or no neighbour on this axis).
+            return nil
+        }
+
+        // con_activate(con_descend_focused(next)): a split target exchanges with its focused leaf.
+        let targetLeaf = descendFocused(targetNode)
+        // A split source (focusParent state) exchanges through its own focused leaf so the
+        // returned pair is always window IDs.
+        let sourceLeaf = descendFocused(focusedNode)
+
+        guard sourceLeaf.id != targetLeaf.id,
+              let sourceWindow = sourceLeaf.windowID,
+              let targetWindow = targetLeaf.windowID else {
+            return nil
+        }
+
+        swapNodes(idA: sourceLeaf.id, idB: targetLeaf.id)
+        // `swapNodes` already ran `cleanupFocusStack()`; calling it again would be a no-op.
+        return (sourceWindow, targetWindow)
+    }
+
     /// Adjusts the ratio between adjacent children in a split container.
     public func adjustRatio(
         splitNodeID: UUID,

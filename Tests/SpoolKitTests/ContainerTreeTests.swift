@@ -389,4 +389,144 @@ struct ContainerTreeTests {
         #expect(newLayouts[leaf3.id]?.width == 500)
         #expect(newLayouts[leaf3.id]?.height == 400)
     }
+
+    // MARK: - Directional Swap (`ContainerTree.swapDirection`)
+    //
+    // Traceability: this task's task book (the `swapDirection` behaviour contract) plus
+    // AeroSpace's `SwapCommand.swift` and `moveWithMouse.swift:85-96`.
+
+    @Test("swapDirection: horizontal siblings exchange slots, focus stays on the moved window")
+    func testSwapDirectionHorizontalSiblings() {
+        let tree = ContainerTree(config: .default)
+        let leafA = ContainerNode.leaf(windowID: 1)
+        let leafB = ContainerNode.leaf(windowID: 2)
+        tree.setRoot(ContainerNode.split(orientation: .horizontal, children: [leafA, leafB]))
+        tree.focusedNodeID = leafA.id
+
+        let swapped = tree.swapDirection(.right)
+
+        // Returned pair is the source window first, the partner window second.
+        #expect(swapped?.0 == WindowID(1))
+        #expect(swapped?.1 == WindowID(2))
+        // Children order in the root split flips: [A, B] -> [B, A].
+        #expect(tree.root?.children.map { $0.windowID } == [WindowID(2), WindowID(1)])
+        // Focus follows the window: it still names A's node ID.
+        #expect(tree.focusedNodeID == leafA.id)
+        #expect(tree.focusedWindowID == WindowID(1))
+    }
+
+    @Test("swapDirection: vertical siblings exchange slots")
+    func testSwapDirectionVerticalSiblings() {
+        let tree = ContainerTree(config: .default)
+        let leafA = ContainerNode.leaf(windowID: 1)
+        let leafB = ContainerNode.leaf(windowID: 2)
+        tree.setRoot(ContainerNode.split(orientation: .vertical, children: [leafA, leafB]))
+        tree.focusedNodeID = leafA.id
+
+        let swapped = tree.swapDirection(.down)
+
+        #expect(swapped?.0 == WindowID(1))
+        #expect(swapped?.1 == WindowID(2))
+        #expect(tree.root?.children.map { $0.windowID } == [WindowID(2), WindowID(1)])
+        #expect(tree.focusedNodeID == leafA.id)
+    }
+
+    @Test("swapDirection: split target descends along focus stack (hsplit[ A, vsplit[ B, C ] ])")
+    func testSwapDirectionCrossLevel() {
+        let tree = ContainerTree(config: .default)
+        let leafA = ContainerNode.leaf(windowID: 1)
+        let leafB = ContainerNode.leaf(windowID: 2)
+        let leafC = ContainerNode.leaf(windowID: 3)
+        let vsplit = ContainerNode.split(orientation: .vertical, children: [leafB, leafC])
+        tree.setRoot(ContainerNode.split(orientation: .horizontal, children: [leafA, vsplit]))
+        tree.focusedNodeID = leafA.id
+
+        let swapped = tree.swapDirection(.right)
+
+        // The neighbour is the vsplit; `descendFocused` picks its focus-stack head, which is
+        // the first child B by default.
+        #expect(swapped?.0 == WindowID(1))
+        #expect(swapped?.1 == WindowID(2))
+        // B now sits in the root split's first slot...
+        #expect(tree.root?.children.first?.windowID == WindowID(2))
+        // ...and A lives inside the vsplit, as its first child.
+        let newVSplit = tree.root?.children.last
+        #expect(newVSplit?.orientation == .vertical)
+        #expect(newVSplit?.children.first?.windowID == WindowID(1))
+        #expect(newVSplit?.children.first?.id == leafA.id)
+        #expect(newVSplit?.children.last?.windowID == WindowID(3))
+        // Focus still names A's node ID, now located inside the vsplit.
+        #expect(tree.focusedNodeID == leafA.id)
+    }
+
+    @Test("swapDirection: at the edge with focusWrapping .off nothing moves")
+    func testSwapDirectionEdgeWithWrappingOff() {
+        let tree = ContainerTree(config: LayoutConfig(focusWrapping: .off))
+        let leafA = ContainerNode.leaf(windowID: 1)
+        let leafB = ContainerNode.leaf(windowID: 2)
+        let root = ContainerNode.split(orientation: .horizontal, children: [leafA, leafB])
+        tree.setRoot(root)
+        tree.focusedNodeID = leafB.id
+
+        let swapped = tree.swapDirection(.right)
+
+        #expect(swapped == nil)
+        // The whole tree is unchanged.
+        #expect(tree.root == root)
+        #expect(tree.root?.children.map { $0.windowID } == [WindowID(1), WindowID(2)])
+        #expect(tree.focusedNodeID == leafB.id)
+    }
+
+    @Test("swapDirection: at the edge with focusWrapping .on wraps to the other end")
+    func testSwapDirectionEdgeWithWrappingOn() {
+        let tree = ContainerTree(config: LayoutConfig(focusWrapping: .on))
+        let leafA = ContainerNode.leaf(windowID: 1)
+        let leafB = ContainerNode.leaf(windowID: 2)
+        tree.setRoot(ContainerNode.split(orientation: .horizontal, children: [leafA, leafB]))
+        tree.focusedNodeID = leafB.id
+
+        let swapped = tree.swapDirection(.right)
+
+        // `getTreeNext` already returns the wrap candidate, so the partner is A.
+        #expect(swapped?.0 == WindowID(2))
+        #expect(swapped?.1 == WindowID(1))
+        #expect(tree.root?.children.map { $0.windowID } == [WindowID(2), WindowID(1)])
+        #expect(tree.focusedNodeID == leafB.id)
+    }
+
+    @Test("swapDirection: ratios stay bound to slots, not to windows")
+    func testSwapDirectionRatiosFollowSlots() {
+        let tree = ContainerTree(config: .default)
+        let leafA = ContainerNode.leaf(windowID: 1)
+        let leafB = ContainerNode.leaf(windowID: 2)
+        tree.setRoot(ContainerNode.split(orientation: .horizontal,
+                                        children: [leafA, leafB],
+                                        ratios: [0.7, 0.3]))
+        tree.focusedNodeID = leafA.id
+
+        _ = tree.swapDirection(.right)
+
+        // AeroSpace `SwapCommand.swift`: `adaptiveWeight` follows the slot, not the window.
+        #expect(tree.root?.ratios == [0.7, 0.3])
+        // A moved into slot index 1 (which still owns 0.3), B into slot index 0 (0.7).
+        #expect(tree.root?.children.map { $0.windowID } == [WindowID(2), WindowID(1)])
+        #expect(tree.root?.children[1].id == leafA.id)
+        #expect(tree.root?.children[0].id == leafB.id)
+    }
+
+    @Test("swapDirection: direction that matches no axis has no neighbour")
+    func testSwapDirectionAxisMismatch() {
+        let tree = ContainerTree(config: .default)
+        let leafA = ContainerNode.leaf(windowID: 1)
+        let leafB = ContainerNode.leaf(windowID: 2)
+        let root = ContainerNode.split(orientation: .horizontal, children: [leafA, leafB])
+        tree.setRoot(root)
+        tree.focusedNodeID = leafA.id
+
+        let swapped = tree.swapDirection(.up)
+
+        // Inside a horizontal split there is no vertical sibling, and no vertical ancestor.
+        #expect(swapped == nil)
+        #expect(tree.root == root)
+    }
 }
