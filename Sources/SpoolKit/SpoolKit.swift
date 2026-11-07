@@ -38,6 +38,16 @@ public enum SpoolKit {
         WindowEnumerator.enumerateVisibleWindows()
     }
 
+    /// Enumerates on-screen windows of any subrole, including dialogs and panels.
+    ///
+    /// `visibleWindows()` is standard-window-only, which is why dialogs never reach
+    /// the coordinator. The floating layer needs this wider view.
+    ///
+    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.7.2.
+    public static func onScreenWindows() -> [Window] {
+        WindowEnumerator.enumerateOnScreenWindows()
+    }
+
     /// Retrieves the window that currently has keyboard and user focus.
     public static func focusedWindow() -> Window? {
         WindowEnumerator.focusedWindow()

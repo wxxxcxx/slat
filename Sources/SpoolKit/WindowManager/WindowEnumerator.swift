@@ -26,6 +26,21 @@ public struct WindowFilterOptions: Sendable {
 
     public static let all = WindowFilterOptions(onScreenOnly: false, standardWindowsOnly: false, minimumSize: nil)
     public static let standardVisible = WindowFilterOptions(onScreenOnly: true, standardWindowsOnly: true, minimumSize: Size(width: 50, height: 50))
+
+    /// On-screen windows **without** the standard-window restriction.
+    ///
+    /// This is what the floating layer needs: `standardVisible` drops every window
+    /// whose subrole is not `AXStandardWindow`, so dialogs and panels never reach
+    /// the coordinator at all. The 50x50 floor stays, because it is what filters
+    /// out zero-sized helper surfaces; `standardWindowsOnly: false` is the only
+    /// difference from `standardVisible`.
+    ///
+    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.7.2.
+    public static let onScreenAnyWindow = WindowFilterOptions(
+        onScreenOnly: true,
+        standardWindowsOnly: false,
+        minimumSize: Size(width: 50, height: 50)
+    )
 }
 
 /// Provides window enumeration APIs returning unified `Window` objects.
@@ -69,6 +84,32 @@ enum WindowEnumerator {
         return infoList.compactMap { dict in
             guard let window = makeWindow(from: dict) else { return nil }
             if !window.isOnScreen || !window.isStandardWindow {
+                return nil
+            }
+            if let minSize = filter.minimumSize, let frame = window.frame {
+                if frame.width < minSize.width || frame.height < minSize.height {
+                    return nil
+                }
+            }
+            return window
+        }
+    }
+
+    /// Convenience method to enumerate on-screen windows of any subrole.
+    ///
+    /// Mirrors `enumerateVisibleWindows()` but keeps non-standard windows, which is
+    /// what the floating layer needs to see dialogs at all.
+    ///
+    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.7.2.
+    public static func enumerateOnScreenWindows() -> [Window] {
+        guard let infoList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] else {
+            return []
+        }
+
+        let filter = WindowFilterOptions.onScreenAnyWindow
+        return infoList.compactMap { dict in
+            guard let window = makeWindow(from: dict) else { return nil }
+            if !window.isOnScreen {
                 return nil
             }
             if let minSize = filter.minimumSize, let frame = window.frame {
