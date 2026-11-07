@@ -92,11 +92,11 @@ CGDisplayIsMain(ids[i]);
 
 ---
 
-## 2. 浮动窗口管理（已确认要做，参照 `docs/I3_FLOATING_WINDOWS.md`）
+## 2. 浮动窗口管理（规格已定稿，见 `docs/I3_FLOATING_WINDOWS.md` §9）
 
 需求原话：**需要复刻 i3 管理浮动窗口的行为**；tabbed 与 stacked **不做**。
 
-i3 的完整机制见 [`I3_FLOATING_WINDOWS.md`](./I3_FLOATING_WINDOWS.md)，其中第 9.2 节给出了"登记制 vs 接管制"的取舍，建议先做登记制。落地清单见该文 9.3 节的 7 条。
+详细设计与实现规格已定稿，见 [`I3_FLOATING_WINDOWS.md`](./I3_FLOATING_WINDOWS.md) 第 9 节（§9.1–§9.6）。包含扁平 `FloatingLayer` 架构、窗口判定过滤规则、层内与跨层导航语义、带 50ms 轮询与防静默夹取的 move/resize 几何命令、基于 `AXRaise` 的倒序 Z 序管理策略，以及 Backdrop 边界规则。
 
 ### 2.1 与本文件第 1 条的交叠点
 

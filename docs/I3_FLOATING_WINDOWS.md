@@ -1,7 +1,7 @@
 # i3wm 浮动窗口管理机制（参考实现）
 
 本文档整理上游 i3wm 如何管理浮动窗口（floating window）与浮动窗口上的导航，作为 Spool 复刻的参照。
-最后一节给出 Spool 现状与必须做的设计取舍。
+第九节给出已定稿的 Spool 浮动窗口规格与设计结论（架构、判定、导航、几何、Z 序与 Backdrop）。
 
 - 上游版本：i3 `next` 分支，commit `8a97b0feaf1aefc1a3a9828c29df8d540344f741`。
 - 行号均指该 commit。`src/`、`include/` 是 i3 源码目录，**不是**本仓库的 `Sources/`。
@@ -235,49 +235,161 @@ bool floating_maybe_reassign_ws(Con *con) {
 
 ---
 
-## 9. Spool 现状与必须做的取舍
+## 9. 定稿规格：Spool 浮动窗口架构设计与实现规范
 
-### 9.1 Spool 今天的做法（对照表）
+经过多轮实测验证与技术选型，Spool 浮动窗口机制正式放弃早先的"接管全套装饰层"或"侵入平铺树"方案，定稿为**独立浮动层 + 统一焦点所有权 + Accessibility 精确控制**的轻量健壮架构。实现者应严格对照本规格实现，不得引入未经实测检验的额外抽象。
 
-| 维度 | i3 | Spool 现状 |
-| :--- | :--- | :--- |
-| 对话框/浮层 | 包进 `CT_FLOATING_CON`，进 `floating_head`，可聚焦可拖动可缩放 | **完全不管**：`isManagedWindow`（`Sources/SpoolCore/TilingCoordinator.swift:815-830`）把 `subrole != AXStandardWindow`、不可调整的小窗口、全屏、最小化统统过滤掉，它们由 WindowServer 自由浮动 |
-| 浮动容器链表 | `workspace->floating_head` | 无 |
-| 浮动窗口导航 | 左右按链表、上下不响应 | 无（浮动窗口不在树里，方向键够不到） |
-| 浮动窗口置顶 | `floating_raise_con` | 无（系统 Z 序自作主张） |
-| 浮动窗口改属跨屏 | `floating_maybe_reassign_ws` | 无 |
-| Scratchpad | `__i3_scratch` + 三态 | 无 |
-| Sticky | `sticky` 标志 + `output_push_sticky_windows` | 无 |
+### 9.1 最终形态
 
-### 9.2 必须做的第一个决定：接管还是登记
+系统核心架构定稿为正交解耦的三元组：
 
-macOS 上没有"给别人的窗口加 decoration"这回事。i3 的浮动窗口有自己画的标题栏，所以它能靠"点标题栏拖动"实现移动。Spool 只有两条路：
+```text
+ContainerTree（零改动，纯平铺）
+    +
+FloatingLayer（扁平 [WindowID] 列表，不进树，无 parent/child）
+    +
+FocusOwner（单一真相源的枚举：.tiling(UUID) | .floating(WindowID)）
+```
 
-**A. 登记制（track-only）** — 推荐
-- 把符合浮动条件的窗口**纳入容器树的浮动链表**，参与焦点导航、参与 `focus floating/tiling` 的切换、按 `floating_head` 顺序轮转；
-- 位置与尺寸**不接管**（用户拖它，Spool 只记录最终 `Rect` 以便跨屏改属）；
-- 不做 decoration，不加边框；
-- 收益：方向键够得到它、`⌥⌘P`/`⌥⌘C` 语义正确、跨屏改属能做；
-- 代价：无法像 i3 那样保证"浮动窗口一定在平铺窗口之上"（macOS Z 序由 App 决定，只能用 `SLSOrderWindow` 抬一次）。
+#### 架构裁决：为什么不做以下三件事
 
-**B. 接管制（takeover）** — 工作量大得多
-- 真的给浮动窗口加一层 Spool 自己的标题栏与边框，接管其 `Rect` 写入；
-- 收益：视觉与行为最接近 i3；
-- 代价：macOS 上非平铺窗口的 `AXPosition`/`AXSize` 写入并不总是被尊重（尤其带 sheet 的 App），且与 App 自己的窗口管理打架；Backdrop/Proxy 的层叠逻辑需要重做。
+1. **浮动窗口绝不进入 `ContainerNode`**
+   - **依据**：`ContainerNode`（`Sources/SpoolCore/Tree/ContainerNode.swift`）为带关联值的递归枚举（`.leaf` 与 `.split`）。全仓在 `Sources/` 下共有 **35 处**针对 `ContainerNode` 的模式匹配解构（16 处 `case .leaf`、19 处 `case .split`；按文件分布：`ContainerNode.swift` 26 处、`ContainerTree.swift` 7 处、`TilingCoordinator.swift` 2 处）。
+   - 若引入第三种枚举值（如 `case .floating`），则核心几何运算纯函数 `computeLayout(in:gap:)`（`ContainerNode.swift:216-278`）必须长出"此节点不算几何 / 不占空间"的例外分支。这直接破坏了 `computeLayout` 必须为树中全部容器计算几何、返回完备 `[UUID: Rect]` 的不可变契约。
+2. **浮动链绝不做成平铺树根的特殊子节点**
+   - **依据**：实测表明，若将浮动窗口集合包装为一个特殊节点挂在根节点下（例如 `hsplit[平铺A, 浮动组[浮动99]]`），在执行方向键焦点切换时会发生**致命的跨层穿透**——当屏幕上仅存在**唯一的**平铺窗口 A 时，用户按下 `right` 键焦点会强行跳出平铺层落到浮动窗口 99 上。
+   - 即使为浮动组指定权重 `ratio = 0` 也无法阻止跨层穿透，因为在焦点树导航算法中，拓扑结构的父子/兄弟可达性与几何布局占位是完全独立的。
+   - 同时，i3 自身的树遍历也是绝对不跨层的：在 `src/tree.c:548-557` 中，平铺同级遍历只严格沿 `nodes_head` 链表检索；而在 `src/tree.c:528-546` 中，浮动遍历只沿 `floating_head` 链表检索，两者结构完全隔离。
+3. **不做 tabbed / stacked 布局**
+   - **依据**：`SplitOrientation`（`Sources/SpoolCore/Tree/ContainerNode.swift:6-17`）只有 `.horizontal` 与 `.vertical` 两个取值，`computeLayout`（`ContainerNode.swift:216-278`）也只实现这两种分支，仓库里不存在 tab 渲染组件。这是操作者明确决定不做的范围，不是待补的缺口。
 
-建议先做 **A**，把"能不能被方向键够到、能不能跨屏改属、能不能切换浮动/平铺"这三件事做对；decoration 留给以后单独评估。
+---
 
-### 9.3 若做 A，最小改动面
+### 9.2 浮动窗口判定规则
 
-1. `ContainerNode` 增加第三种节点或 `ContainerTree` 增加旁挂的 `floatingIDs: [UUID]` + `floatingHead: [UUID]`（顺序即 Z 序与导航顺序）。
-2. `isManagedWindow` 放宽：把 `AXDialog`/`AXSystemDialog`、`transient`、固定尺寸窗口**判为浮动并纳入**，而不是丢弃。
-3. `getTreeNext` 增加第 4.1 节的分支：当前在浮动链表中时，只处理水平轴，按链表先后，无条件回环。
-4. `focusDirection` 命中浮动节点时**不做 `descendFocused` 下沉**（浮动容器只有一个子窗口，下沉是恒等操作，但要走对分支）。
-5. `focusParent`/`focusChild` 按 5.3 节跳过/穿透浮动包装层。
-6. `TilingCoordinator.syncWindows` 里，浮动窗口的 `Rect` 变化要重新判定它落在哪个 `NSScreen`，变化时把它迁到该屏的树（对应 7 节）。
-7. `applyLayout` 必须**跳过**浮动窗口，否则会把用户拖好的位置又平铺回去。
+当前 `TilingCoordinator.swift:815-830` 中的 `isManagedWindow` 采取了激进的过滤：`guard window.isStandardWindow else { return false }`，并将不可调整尺寸的小窗口全部丢弃。
 
-第 7 条是最容易踩的坑：现在 `applyLayout` 对所有树成员一视同仁。
+#### 实测入口缺陷
+**实测事实记录**：`SpoolKit.visibleWindows()`（`Sources/SpoolKit/SpoolKit.swift:37-39`）内部调用 `WindowEnumerator.enumerateVisibleWindows()`（`Sources/SpoolKit/WindowManager/WindowEnumerator.swift:63-81`），此处硬编码了 `WindowFilterOptions.standardVisible`，其判定条件包含 `!window.isStandardWindow`（底层校验 Accessibility 属性 `subrole == "AXStandardWindow"`）。
+因此，**系统对话框和浮动面板在窗口枚举入口处就已经被物理过滤丢弃了**，并非在协调器策略层决定不管理。必须在 `WindowEnumerator` 中新建包含"在屏上 + 非标准普通窗口"的过滤档位。
+
+#### 新的窗口分级过滤规则
+
+1. **仍然丢弃（系统层过滤，不进平铺也不进浮动）**：
+   - 窗口层级异常：`window.layer != .normal`（系统级桌面、屏幕保护、状态栏、菜单等）；
+   - 状态失效：最小化窗口（`window.isMinimized == true`）、macOS 原生全屏窗口（`window.isFullScreen == true`）；
+   - 进程隐藏：所属应用程序已隐藏（`NSRunningApplication.isHidden == true`）。
+2. **纳入浮动层（进入 `FloatingLayer`）**：
+   - 对话框窗口：`subrole == "AXDialog"` 或 `subrole == "AXSystemDialog"`；
+   - 固定尺寸窗口：不可调整大小（`window.isResizable == false`，底层 `AXUIElementIsAttributeSettable(kAXSizeAttribute)` 为 false）；
+   - 其他非 `AXStandardWindow` 但属于正常普通交互层（`layer == .normal`）且在屏上（`isOnScreen == true`）的窗口。
+3. **保持平铺层（进入 `ContainerTree`）**：
+   - 标准且可调整大小的应用窗口：`subrole == "AXStandardWindow"` 且 `window.isResizable == true`。
+
+---
+
+### 9.3 导航语义规范
+
+导航规则严格对齐 i3wm，同时体现 Spool 扁平架构下的语义裁决：
+
+- **浮动层内左右导航（`focus left / right`）**：
+  - 当当前焦点属于浮动窗口时，`focus left` / `focus right` 仅沿 `FloatingLayer.order` 顺序向前或向后循环。
+  - 到达首尾边界时**无条件回环（Unconditional Wrapping）**，不受全局 `focus_wrapping` 开关的影响（完全对齐 i3 上游实现 `src/tree.c:528-546`：边界处直接取 `TAILQ_FIRST` 或 `TAILQ_LAST`）。
+- **浮动层内上下导航（`focus up / down`）**：
+  - 当当前焦点属于浮动窗口时，触发 `focus up` / `focus down` **一律不响应（no-op，静默返回）**。对齐 i3wm 原生行为（`src/tree.c:530-532` 中 `if (orientation != HORIZ) return NULL;`）。浮动层是扁平线性列表，没有二维空间拓扑，绝不根据屏幕坐标猜测上下。
+- **方向键绝对不跨层（No Cross-Layer Traversal via Directional Keys）**：
+  - 平铺窗口导航严格按平铺容器树的 `nodes_head` 算法走，浮动窗口导航严格按 `order` 走，两者互不可达、无交叉穿透。
+- **显式层级切换命令（`focusFloating()` / `focusTiling()`）**：
+  - 提供显式切层控制（对齐 i3 的 `focus floating` / `focus tiling`，`src/commands.c:1365-1399`）：
+    - `focusFloating()`：若浮动层非空，将焦点转移至 `FloatingLayer.order` 中的首个（或最近使用的）浮动窗口；
+    - `focusTiling()`：若平铺树非空，将焦点转移至平铺树的 `focusedNode`。
+- **跳出浮动层（`focusParent`）**：
+  - 焦点在浮动窗口上时，执行 `focusParent` 会**直接跳回平铺树根节点**（`focusOwner = .tiling(tree.root.id)`）。
+  - **与 i3 的差异说明**：i3 中浮动窗口外包裹着 `CT_FLOATING_CON` 容器，其 `focus parent` 是跳到祖先工作区 workspace（`src/tree.c:386-429`）；Spool 采用无包装层的扁平 `FloatingLayer`，因此将 `focusParent` 赋予"从浮动层脱离、回到平铺树根"的直接语义。
+
+---
+
+### 9.4 几何命令（move / resize）
+
+为浮动窗口新增的键盘几何移动与缩放命令规范：
+
+#### 一次性增量语义（Atomic Increments）
+- 每次按键读取当前窗口实时的 `AXPosition` / `AXSize`，加上或减去固定步进像素（如 move 20px / resize 20px），然后写回。连按三次即执行三次独立步进。符合 ultra 键控用户"按一下动一下"的确定性预期。
+
+#### 三层严谨判定流程（实测提炼）
+macOS Accessibility 属性写入存在静默假成功与异步延迟，必须实施严格的三层检验：
+1. **入口先探 `isResizable`**：
+   - 缩放前底层调用 `AXUIElementIsAttributeSettable(element, kAXSizeAttribute)`。若该属性不可写，直接静默退出，不发起无意义写入。
+2. **写入后必须读回校验**：
+   - `AXUIElementSetAttributeValue` 即使返回 `rc = 0`（`kAXErrorSuccess`），窗口物理尺寸也可能完全未动！
+   - **实测证据**：针对 Finder 桌面窗口执行尺寸修改，API 返回 `rc = 0`，请求从 `1470×956` 改为 `1410×896`；后续在 1 秒内执行 20 次密集轮询，窗口尺寸**一次都没有改变**，恒定为 `1470×956`。
+3. **三种结局明确分支处理**：
+   - **完全未动（静默）**：读回数值与原数值相同，视为系统锁定或只读，静默放弃并恢复状态；
+   - **受限夹取（Clamped）**：数值发生变化但未达到目标值（被 App 自身 `minSize`/`maxSize` 截断），将内部记录更新为夹取后的实际生效值；
+   - **精确生效（Exact Match）**：读回数值与请求目标值完全一致。
+
+#### 读回必须轮询（异步生效延迟）
+- **实测生效延迟在 50ms – 55ms 之间**。写入后若立即同步执行单次读回，会读到旧坐标而误判为写入失败。必须设置一个带超时（如 100ms）的短暂轻量轮询检测实际生效。
+
+#### 静默夹取陷阱（Silent Clamping）
+- macOS WindowServer 对尺寸的夹取具有单轴静默性：
+  - **实测证据 1**：对 DBX 窗口请求 `(800, 2000)`，返回 `rc = 0`，实际生效为 `(900, 922)`——宽度被自身最小宽度限制截断在 900（完全未动），高度被屏幕工作区夹取在 922；
+  - **实测证据 2**：对 DBX 窗口请求 `(5000, 5000)`，返回 `rc = 0`，实际生效为 `(5000, 922)`——宽度生效（允许超屏延伸至 5000），高度被可用高度截断在 922。
+  - **铁律**：同一请求中一个轴精确生效、另一个轴被静默夹取，`rc` 依然返回 0。因此绝对不能信任 `rc == 0`，必须以轮询读回的几何数值为准。
+
+#### 窗口能力分级实测表
+
+| 窗口 | `AXPosition` | `AXSize` | 实测结果 |
+| :--- | :---: | :---: | :--- |
+| TextEdit `AXDialog` | ✅ | ✅ | move 到 `(186, 112)` 精确成功；resize 到 `(646, 548)` 精确成功 |
+| Chrome `AXUnknown` 细条 | ✅ | ❌ | （未复现该窗口；通过 `AXUIElementIsAttributeSettable` 预测为不可写） |
+| Finder 桌面 | ❌ | ❌ | API 返回 `rc = 0` 但几何完全未变 |
+
+---
+
+### 9.5 Z 序管理（更正历史错误结论）
+
+> [!CAUTION]
+> **重要更正声明**：
+> **必须明确指出：本文档早先关于"macOS 浮动窗口无法压在平铺窗口之上"的结论是完全错误的！**
+> 早先错误的原因在于当时仅仅测试了私有接口 `SLSOrderWindow`。在 macOS 上控制窗口 Z 序的正确做法是调用 Accessibility API 的 **`AXRaise`（`kAXRaiseAction`）**。
+
+#### macOS 窗口分层的物理结构
+macOS WindowServer 的窗口栈存在严格的**两层结构**：
+- **第 1 层：前台 App 窗口层**：当前活跃的前台应用程序（`NSWorkspace.shared.frontmostApplication`）的所有窗口，整体在所有后台 App 之上；
+- **第 2 层：后台 App 窗口层**：所有后台应用程序的窗口，在后台栈内部可以自由调整 Z 序，但**永远无法超越第 1 层的前台 App**。
+- **关键概念辨析**：必须严格区分 **前台 App（Frontmost Application）** 与 **焦点窗口（Focused Window）**。焦点窗口必定属于前台 App，但前台 App 可以同时打开多个窗口（其中仅有一个获取当前键盘焦点）。
+
+#### 实测证据（三次独立实验）
+1. **跨 App 后台窗口抬升真实生效**：对处于后台的窗口 DBX 执行 `AXRaise`，其在后台栈中的位置从第 5 位跳至第 1 位，API 返回 `rc = 0`，物理层级真实改变；
+2. **操作可重复且具有持久性**：交替执行 `raise TextEdit` → `raise DBX` → `raise TextEdit`，每次均能稳定互换二者的上下覆盖顺序；调用后休眠 3 秒再次观察，层叠顺序稳定不变，未被系统自动回退；
+3. **同 App 内部精准指定窗口**：TextEdit 同时打开两个窗口，仅对位于后台的那个 TextEdit 窗口执行 `AXRaise`，只有该窗口提升至 index 1，同 App 的另一个窗口依然保持在 index 4。
+- **硬边界实测记录**：在前台应用为 "System Settings" 时对后台应用 TextEdit 执行 `AXRaise`，TextEdit 窗口最高提升至 **index 1**（后台窗口最顶层），**绝不可能达到 index 0**（越过当前前台应用窗口）。
+
+#### Spool 实现策略
+- 维护 `FloatingLayer.order` 作为用户意图的 Z 序拓扑；
+- **倒序抬升机制**：每次焦点变化后，对 `FloatingLayer.order` 列表**倒序**遍历调用 `AXRaise`。因为每次 `AXRaise` 都会将目标窗口插入到最前方（index 1），倒序遍历抬升后，能确保最终视觉呈现出正确的正序层叠关系；
+- 统一使用现有的 `Window.raise()` 方法（`Sources/SpoolKit/Models/Window.swift:297-302`，底层执行 `AccessibilityBridge.performAction(kAXRaiseAction as CFString, on: element)`）；
+- **坚决弃用 `SkyLightBridge.orderWindow`**：
+  - 实测证明 `SkyLightBridge.orderWindow`（`Sources/SpoolKit/OS/SkyLightBridge.swift:177-190`，底层调用 `SLSOrderWindow`）对第三方进程窗口调用一律返回拒绝错误 `rc = 1000`，对自有进程窗口是静默 no-op。
+  - 该函数目前在全仓中为**零调用方**，应在文档中明确标注"仅限自有窗口可用（第三方窗口无效）"，并在后续重构中直接废弃。
+
+---
+
+### 9.6 Backdrop 聚焦气泡规则
+
+- **移除过时的隐藏判断**：
+  - 彻底移除 `TilingCoordinator.swift:535` 中的「窗口数 ≤ 1 时隐藏」（`if tree.allWindowIDs.count <= 1 { backdropWindow.hide(); return }`）。单平铺窗口场景下同样需要 Backdrop 衬底以保持视觉一致性；
+- **保留的遮罩隐藏规则**：
+  - 全屏 Space 时隐藏（`isCurrentSpaceFullScreen == true`）；
+  - 全屏窗口时隐藏；
+- **天然满足"Backdrop 只对平铺生效"**：
+  - 当焦点归属于浮动窗口时，`tree.focusedNode` 为 `nil`，`updateFocusBackdrop()` 天然命中退出分支执行 `backdropWindow.hide()`（`TilingCoordinator.swift:529-532`），无需增加任何特殊判断分支，优雅保证"Backdrop 只对平铺生效"；
+- **几何实测澄清：气泡绝不会被屏幕边缘裁切**：
+  - 依据 `LayoutConfig.swift:156`，扩散配置为 `backdropSpread = gap / 2.0`。
+  - 在默认配置 `padding = 12, gap = 12` 下，扩散宽度 `spread = 6`。
+  - 平铺窗口容器分布区间为 `[12, 1458]`，外扩后的气泡绘制区间为 `[6, 1464]`，屏幕物理边界为 `[0, 1470]`，**四周均留有 6px 的安全余量**。
+  - 只有在用户自定义了极端配置 `gap > 2 * padding` 时气泡才会贴边。默认及常规配置下绝无屏幕裁切问题。
 
 ---
 

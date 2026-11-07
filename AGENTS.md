@@ -21,7 +21,7 @@
 3. **[`docs/I3_FOCUS_DIRECTION_LOGIC.md`](docs/I3_FOCUS_DIRECTION_LOGIC.md)**：**i3wm 方向聚焦（focus left/right/up/down）判断逻辑**
    - 逐行拆解上游 i3 `get_tree_next` / `tree_next` 的"沿树向父节点冒泡 + 兄弟链表首尾回环"算法、`focus_wrapping` 四档策略、全屏与悬浮窗口分支、跨显示器 `get_output_next` 判据；第 9 节记录 Spool 已按该算法重写方向聚焦后的现状与仍未引入的特性（多显示器、浮动窗口、tabbed/stacked）。
 4. **[`docs/I3_FLOATING_WINDOWS.md`](docs/I3_FLOATING_WINDOWS.md)**：**i3wm 浮动窗口管理机制**
-   - 浮动标志四态、进/出浮动的九步流程、尺寸约束链、浮动窗口上的方向导航（只响应左右、按 `floating_head` 顺序、无条件回环）、聚焦即置顶、拖动/缩放、跨屏自动改属、sticky 与 scratchpad；第 9 节给出 Spool 复刻时的"登记制 vs 接管制"取舍与最小改动面。
+   - 浮动标志四态、进/出浮动的九步流程、尺寸约束链、浮动窗口上的方向导航（只响应左右、按 `floating_head` 顺序、无条件回环）、聚焦即置顶、拖动/缩放、跨屏自动改属、sticky 与 scratchpad；第 9 节给出已定稿的 Spool 浮动窗口规格（架构三元组、判定、导航、带轮询与防夹取的几何命令、基于 AXRaise 的倒序 Z 序与 Backdrop 规则）。
 5. **[`docs/BACKLOG.md`](docs/BACKLOG.md)**：**已确认但未开工的需求登记**
    - 目前登记：跨屏 / 跨 Space 的窗口迁移（含 macOS `SLSCopyManagedDisplaySpaces` / `SLSMoveWindowsToManagedSpace` 的实测结果与实施顺序）、浮动窗口管理复刻。开工前先读对应条目。
 
