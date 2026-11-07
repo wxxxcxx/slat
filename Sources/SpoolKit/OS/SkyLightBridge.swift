@@ -173,7 +173,18 @@ public enum SkyLightBridge {
         case out = 0
     }
 
-    /// Orders a window relative to another window in the system, across processes.
+    /// Orders a window relative to another window in the system.
+    ///
+    /// - Warning: Only effective for windows this process owns.
+    ///   Measured on this machine: for a window owned by another application the
+    ///   call returns `kCGErrorFailure` (1000) and changes nothing, on every
+    ///   ordering mode; for our own windows it returns success. Cross-application
+    ///   stacking is not available here — use `AXRaise` (`Window.raise()`) instead,
+    ///   which reorders another application's windows within the background layer.
+    ///   No caller uses this today; it is kept for our own overlays only, where the
+    ///   public `NSWindow.order(_:relativeTo:)` is the better tool.
+    ///
+    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.5.
     public static func orderWindow(
         windowID: WindowID,
         mode: WindowOrderMode,

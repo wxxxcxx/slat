@@ -468,6 +468,7 @@ public final class TilingCoordinator {
                 focusOwner = .floating(focused.id)
                 floatingLayer.touchRecency(focused.id)
                 updateFocusBackdrop()
+                raiseFloatingWindows()
             }
             return
         }
@@ -854,6 +855,7 @@ public final class TilingCoordinator {
             recordManualFocus(targetWinID: next)
             updateFocusBackdrop()
             focusSystemWindow()
+            raiseFloatingWindows()
             return
         }
 
