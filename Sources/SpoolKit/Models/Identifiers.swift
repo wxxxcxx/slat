@@ -27,6 +27,27 @@ public struct WindowID: Equatable, Hashable, Codable, Sendable, CustomStringConv
     }
 }
 
+/// A strongly-typed, platform-independent identifier for a macOS Space.
+public struct SpaceID: RawRepresentable, Equatable, Hashable, Codable, Sendable, CustomStringConvertible, ExpressibleByIntegerLiteral {
+    public let rawValue: UInt64
+
+    public init(rawValue: UInt64) {
+        self.rawValue = rawValue
+    }
+
+    public init(_ rawValue: UInt64) {
+        self.rawValue = rawValue
+    }
+
+    public init(integerLiteral value: UInt64) {
+        self.rawValue = value
+    }
+
+    public var description: String {
+        "\(rawValue)"
+    }
+}
+
 /// A strongly-typed, platform-independent identifier for an application process.
 public struct ProcessID: Equatable, Hashable, Codable, Sendable, CustomStringConvertible, ExpressibleByIntegerLiteral {
     public let rawValue: Int32

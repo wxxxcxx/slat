@@ -33,12 +33,12 @@ public enum SkyLightBridge {
     }()
 
     /// Returns the unique 64-bit ID of the currently active macOS Space.
-    public static var activeSpaceID: UInt64 {
+    public static var activeSpaceID: SpaceID {
         guard let mainCID = p_SLSMainConnectionID,
               let getSpace = p_SLSGetActiveSpace else {
-            return 1
+            return SpaceID(1)
         }
-        return getSpace(mainCID())
+        return SpaceID(getSpace(mainCID()))
     }
 
     private typealias SLSCopySpacesForWindowsFunc = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
@@ -49,7 +49,7 @@ public enum SkyLightBridge {
     }()
 
     /// Returns the space IDs that a window currently resides on.
-    public static func spacesForWindow(windowID: WindowID) -> [UInt64] {
+    public static func spacesForWindow(windowID: WindowID) -> [SpaceID] {
         guard let mainCID = p_SLSMainConnectionID,
               let copySpaces = p_SLSCopySpacesForWindows else {
             return []
@@ -63,11 +63,11 @@ public enum SkyLightBridge {
             return []
         }
         let spaces = spacesArr.takeRetainedValue() as! [NSNumber]
-        return spaces.map { $0.uint64Value }
+        return spaces.map { SpaceID($0.uint64Value) }
     }
 
     /// Returns whether a window belongs to the specified Space.
-    public static func isWindow(_ windowID: WindowID, onSpace spaceID: UInt64) -> Bool {
+    public static func isWindow(_ windowID: WindowID, onSpace spaceID: SpaceID) -> Bool {
         let spaces = spacesForWindow(windowID: windowID)
         return spaces.contains(spaceID)
     }

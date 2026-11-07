@@ -15,15 +15,15 @@ import Foundation
 @MainActor
 final class SpaceTrees {
 
-    private var treesBySpace: [UInt64: ContainerTree] = [:]
+    private var treesBySpace: [SpaceID: ContainerTree] = [:]
 
     /// The Space whose tree is the current one.
-    private(set) var currentSpaceID: UInt64
+    private(set) var currentSpaceID: SpaceID
 
     /// The tree for the active Space.
     private(set) var currentTree: ContainerTree
 
-    init(spaceID: UInt64, config: LayoutConfig) {
+    init(spaceID: SpaceID, config: LayoutConfig) {
         let tree = ContainerTree(config: config)
         self.currentSpaceID = spaceID
         self.currentTree = tree
@@ -37,7 +37,7 @@ final class SpaceTrees {
     }
 
     /// The tree of another Space, if that Space has been visited already.
-    func tree(forSpace spaceID: UInt64) -> ContainerTree? {
+    func tree(forSpace spaceID: SpaceID) -> ContainerTree? {
         treesBySpace[spaceID]
     }
 
@@ -45,14 +45,14 @@ final class SpaceTrees {
     ///
     /// Used to migrate a window out of the Space it left, and to prune windows that closed while
     /// another Space was showing.
-    func otherSpaces() -> [(spaceID: UInt64, tree: ContainerTree)] {
+    func otherSpaces() -> [(spaceID: SpaceID, tree: ContainerTree)] {
         treesBySpace
             .filter { $0.key != currentSpaceID }
             .map { (spaceID: $0.key, tree: $0.value) }
     }
 
     /// Switches the active Space, creating its tree on first visit.
-    func switchTo(spaceID: UInt64, config: LayoutConfig) {
+    func switchTo(spaceID: SpaceID, config: LayoutConfig) {
         currentSpaceID = spaceID
         if let existing = treesBySpace[spaceID] {
             currentTree = existing

@@ -61,14 +61,14 @@ final class WindowModel {
     ///
     /// Separated from `adoptSpace` so the caller can hide the backdrop *before* the switch, which is the
     /// order the pre-split code used.
-    func pendingSpaceChange() -> UInt64? {
+    func pendingSpaceChange() -> SpaceID? {
         let spaceID = SkyLightBridge.activeSpaceID
         return spaceID == spaces.currentSpaceID ? nil : spaceID
     }
 
     /// Parks the old Space's tree and adopts the new one, seeding it from the visible windows if this is
     /// the first visit.
-    func adoptSpace(_ spaceID: UInt64, config: LayoutConfig) {
+    func adoptSpace(_ spaceID: SpaceID, config: LayoutConfig) {
         spaces.switchTo(spaceID: spaceID, config: config)
 
         let tree = spaces.currentTree
