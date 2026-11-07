@@ -68,6 +68,19 @@ final class ManagedWindows {
     /// Last observed AX subrole per window, used to detect a runtime subrole change.
     private(set) var subroleCache: [WindowID: String?] = [:]
 
+    /// The last `LayoutEffect` a layout pass actually carried out, per window.
+    ///
+    /// The record is what lets a pass leave a window alone: an effect that is unchanged and whose real
+    /// window still sits where it was put needs no proxy update, no `orderFront`, no frame write and no
+    /// snapshot registration. It lives here rather than in `LayoutApplier` because the applier holds
+    /// nothing between passes — its writes are this type's proxies and this type's membership — and
+    /// because anything that removes a window has to drop its record in the same breath, which is the
+    /// rule `ManagedWindows` already follows for the proxy table.
+    ///
+    /// The record is a claim about the past, not a constraint: `LayoutApplier.needsApply` re-reads the
+    /// real window's frame before it trusts it.
+    private var lastAppliedEffects: [WindowID: LayoutEffect] = [:]
+
     /// Proxy windows keyed by the real window they stand in for.
     private var proxies: [WindowID: OverflowProxyWindow] = [:]
 
@@ -191,6 +204,7 @@ final class ManagedWindows {
         classCache.removeValue(forKey: windowID)
         sizeSettableCache.removeValue(forKey: windowID)
         subroleCache.removeValue(forKey: windowID)
+        lastAppliedEffects.removeValue(forKey: windowID)
         floatingLayer.remove(windowID)
         onForget?(windowID)
     }
@@ -200,6 +214,7 @@ final class ManagedWindows {
         classCache = classCache.filter { liveIDs.contains($0.key) }
         sizeSettableCache = sizeSettableCache.filter { liveIDs.contains($0.key) }
         subroleCache = subroleCache.filter { liveIDs.contains($0.key) }
+        lastAppliedEffects = lastAppliedEffects.filter { liveIDs.contains($0.key) }
     }
 
     /// Drops floats that are no longer manageable.
@@ -217,6 +232,26 @@ final class ManagedWindows {
         classCache.removeValue(forKey: windowID)
         sizeSettableCache.removeValue(forKey: windowID)
         floatingLayer.invalidate(windowID)
+    }
+
+    // MARK: - Applied layout state
+
+    /// What the last layout pass carried out for this window, or `nil` if no pass has applied it yet.
+    ///
+    /// `nil` is the answer for every window the first time a pass sees it, which is exactly what the
+    /// first visit to a Space needs: with no record, nothing is skipped and the whole Space is laid out.
+    func lastAppliedEffect(for windowID: WindowID) -> LayoutEffect? {
+        lastAppliedEffects[windowID]
+    }
+
+    /// Records that a layout pass has just carried out `effect` for this window.
+    func recordAppliedEffect(_ effect: LayoutEffect, for windowID: WindowID) {
+        lastAppliedEffects[windowID] = effect
+    }
+
+    /// Drops the record, so the next pass applies this window unconditionally.
+    func forgetAppliedEffect(_ windowID: WindowID) {
+        lastAppliedEffects.removeValue(forKey: windowID)
     }
 
     // MARK: - Proxy windows
@@ -267,17 +302,29 @@ final class ManagedWindows {
     ///
     /// Safe for a window with no proxy: the migration and removal paths clean up unconditionally, and a
     /// tiled window never has one.
+    ///
+    /// The window's layout record goes with the proxy, for the same reason the proxy table is written in
+    /// the same breath as membership: a record that survives a proxy it describes is a record that lies.
+    /// A `LayoutEffect` carries no visibility — it says which proxy rect and parking rect were written —
+    /// so it cannot notice that the proxy it describes has just been ordered out.
     func discardProxy(_ windowID: WindowID) {
         proxies[windowID]?.orderOut(nil)
         proxies.removeValue(forKey: windowID)
+        lastAppliedEffects.removeValue(forKey: windowID)
     }
 
     /// Orders every proxy out of the display but keeps it, which is what the paused path does:
     /// re-enabling must reuse the same proxies rather than build new ones.
+    ///
+    /// The layout records go, though the proxies stay. A hidden proxy is not "the last pass's state still
+    /// on screen", so leaving the records would let the pass that follows re-enabling skip windows whose
+    /// proxies it has just ordered out — and nothing else would notice, because a `LayoutEffect` has no
+    /// visibility in it.
     func hideAllProxies() {
         for proxy in proxies.values {
             proxy.orderOut(nil)
         }
+        lastAppliedEffects.removeAll()
     }
 
     /// Orders out and forgets every proxy, used by `stop()`.
@@ -286,6 +333,7 @@ final class ManagedWindows {
             proxy.orderOut(nil)
         }
         proxies.removeAll()
+        lastAppliedEffects.removeAll()
     }
 
     /// The windows that currently have a proxy: exactly the ones parked offscreen.

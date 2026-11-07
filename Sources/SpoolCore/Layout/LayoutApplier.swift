@@ -1,6 +1,79 @@
 import SpoolKit
 import AppKit
 
+/// What one layout pass writes for one window, reduced to exactly the values those writes read.
+///
+/// The pass has three kinds of side effect — place the real window, show a proxy over it and park it
+/// offscreen, and register or unregister the background snapshot — and each one reads a small, fixed
+/// set of values. This type is that set. Two states that produce equal `LayoutEffect`s produce the
+/// same writes, so a pass that finds the recorded effect still equal has nothing left to do.
+///
+/// Reducing to the effect rather than comparing whole `WindowTileState`s matters in one case: State 2
+/// carries the `containerRect` it is centred in, but the pass never writes that rect — it writes the
+/// real window's frame, which already encodes the centring. A container that moved under a centred
+/// window it still centres at the same place is not a reason to touch the window again.
+///
+/// Spec: `docs/DESIGN_SPEC.md` §3.
+enum LayoutEffect: Equatable {
+
+    /// State 1 / 2: the real window is placed on screen, any proxy is dropped and the snapshot target
+    /// is unregistered.
+    case placeRealWindow(frame: Rect)
+
+    /// State 3: the proxy is shown at `proxyRect`, the real window is parked at `offscreenRect`, and
+    /// the background worker is registered to feed the proxy at `targetAspectRatio` / `bestCaptureSize`.
+    case snapshotProxy(
+        proxyRect: Rect,
+        offscreenRect: Rect,
+        targetAspectRatio: Double,
+        bestCaptureSize: Size
+    )
+
+    /// State 4: the proxy is shown at `proxyRect`, the real window is parked at `offscreenRect`, and
+    /// the snapshot target is unregistered.
+    case iconProxy(proxyRect: Rect, offscreenRect: Rect)
+
+    init(_ state: WindowTileState) {
+        switch state {
+        case .normal(let frame):
+            self = .placeRealWindow(frame: frame)
+        case .centered(let frame, _):
+            // The container rect deliberately drops out: State 2's only write is the centred frame.
+            self = .placeRealWindow(frame: frame)
+        case .blurSnapshotProxy(let proxyRect, let offscreenRect, let ratio, let captureSize):
+            self = .snapshotProxy(
+                proxyRect: proxyRect,
+                offscreenRect: offscreenRect,
+                targetAspectRatio: ratio,
+                bestCaptureSize: captureSize
+            )
+        case .iconOnlyProxy(let proxyRect, let offscreenRect):
+            self = .iconProxy(proxyRect: proxyRect, offscreenRect: offscreenRect)
+        }
+    }
+
+    /// Where the effect puts the real window: the parking rect when it is parked, the visible frame
+    /// otherwise.
+    var realWindowFrame: Rect {
+        switch self {
+        case .placeRealWindow(let frame):
+            return frame
+        case .snapshotProxy(_, let offscreenRect, _, _), .iconProxy(_, let offscreenRect):
+            return offscreenRect
+        }
+    }
+
+    /// Whether the effect parks the real window offscreen and stands a proxy in for it.
+    var parksRealWindow: Bool {
+        switch self {
+        case .placeRealWindow:
+            return false
+        case .snapshotProxy, .iconProxy:
+            return true
+        }
+    }
+}
+
 /// The four-state evaluation turned into real geometry on screen.
 ///
 /// This is a pass, not an owner: it holds no state of its own, and the two things it writes — the
@@ -11,6 +84,13 @@ import AppKit
 /// It returns the layout of the pass so the caller can draw the overlays that depend on it. The
 /// applier does not know the backdrop or the split handles exist.
 ///
+/// A pass only repeats a window's side effects when that window actually needs them. The pass runs far
+/// more often than the geometry changes — on every reconciliation tick, on every split drag, and twice
+/// on every Space switch — and its writes are visible: an `orderFront` on a proxy and an `AXPosition`
+/// write on a parked window both make WindowServer repaint. `needsApply` decides whether a window can
+/// be left alone, and it never trusts the recorded effect alone: it also asks Accessibility where the
+/// real window is now.
+///
 /// Floating windows are deliberately absent: they are not in `ContainerTree`, so `allLeaves()` never
 /// yields one, and their geometry stays whatever the user and the application put it at. This is why
 /// the layer is kept beside the tree rather than inside it — a layout pass cannot flatten a float by
@@ -19,6 +99,15 @@ import AppKit
 /// Spec: `docs/DESIGN_SPEC.md` §3, `docs/I3_FLOATING_WINDOWS.md` §9.7.5.
 @MainActor
 enum LayoutApplier {
+
+    /// Tolerance, in points, for "the real window still sits where the last pass put it".
+    ///
+    /// Accessibility reports frames WindowServer has already rounded, while `computeLayout` produces
+    /// fractional container rects, so an exact comparison would never match and the skip would never
+    /// fire. One point absorbs the rounding and is still small enough that a window the user or the
+    /// application genuinely moved counts as moved. It is tighter than the 2.0-point tolerance
+    /// `Window.setFrame` already uses for its own size verification.
+    static let frameTolerance: Double = 1.0
 
     /// Applies container geometry to all managed tiled windows and returns the layout of the pass.
     @discardableResult
@@ -43,10 +132,78 @@ enum LayoutApplier {
                 config: config
             )
 
+            let effect = LayoutEffect(state)
+            let lastApplied = managed.lastAppliedEffect(for: winID)
+
+            // The live frame is only worth reading when the recorded effect already matches: on every
+            // other path this window is applied regardless, and the read would be a wasted round trip.
+            let liveFrame = lastApplied == effect ? liveFrame(of: window, against: effect) : nil
+
+            guard needsApply(effect: effect, lastApplied: lastApplied, liveFrame: liveFrame) else {
+                continue
+            }
+
             apply(state, to: window, managed: managed, config: config)
+            managed.recordAppliedEffect(effect, for: winID)
         }
 
         return layouts
+    }
+
+    /// Reads the part of the real window's frame that `effect` has to verify.
+    ///
+    /// A parking effect compares the origin only (`liveWindowIsInPlace`), so it reads the position and
+    /// skips the size: a parked window's size belongs to the snapshot worker, which resizes it to the
+    /// capture size on its own schedule. Every other effect compares the whole frame and pays for it.
+    private static func liveFrame(of window: Window, against effect: LayoutEffect) -> Rect? {
+        guard effect.parksRealWindow else { return window.frame }
+        guard let origin = window.position else { return nil }
+        return Rect(origin: origin, size: effect.realWindowFrame.size)
+    }
+
+    /// Whether this pass has to repeat `effect`'s side effects for a window.
+    ///
+    /// Three questions, and the pass skips only when all three answer "still correct":
+    ///
+    /// 1. Did what the pass writes change? `LayoutEffect` equality, see that type.
+    /// 2. Could the real window's frame be read? An unreadable frame is not evidence that the window
+    ///    is in place, so it re-applies.
+    /// 3. Is the real window still where the effect says it should be? See `liveWindowIsInPlace`.
+    ///
+    /// Question 3 is what makes the skip safe against a window that moved on its own: the record is a
+    /// claim about the past, and only Accessibility can answer about the present.
+    static func needsApply(
+        effect: LayoutEffect,
+        lastApplied: LayoutEffect?,
+        liveFrame: Rect?
+    ) -> Bool {
+        guard lastApplied == effect else { return true }
+        return !liveWindowIsInPlace(effect, liveFrame: liveFrame)
+    }
+
+    /// Whether a real window is still where `effect` expects it, within `frameTolerance`.
+    ///
+    /// A parking effect compares the origin only. The pass parks the window at `offscreenRect` and the
+    /// snapshot worker then keeps resizing that same parked window to `bestCaptureSize`, so the size of
+    /// a parked window is the worker's business: a size that disagrees is not evidence of a moved
+    /// window and must not cost an `AXPosition` write on every pass.
+    ///
+    /// A placed effect compares the whole frame. The user can see that window, so a size the
+    /// application changed underneath it has to be undone.
+    static func liveWindowIsInPlace(_ effect: LayoutEffect, liveFrame: Rect?) -> Bool {
+        guard let liveFrame else { return false }
+
+        let expected = effect.realWindowFrame
+        guard sameOrigin(liveFrame, expected) else { return false }
+        guard effect.parksRealWindow else {
+            return abs(liveFrame.width - expected.width) <= frameTolerance
+                && abs(liveFrame.height - expected.height) <= frameTolerance
+        }
+        return true
+    }
+
+    private static func sameOrigin(_ lhs: Rect, _ rhs: Rect) -> Bool {
+        abs(lhs.x - rhs.x) <= frameTolerance && abs(lhs.y - rhs.y) <= frameTolerance
     }
 
     /// Drives one window into the state the evaluator chose.
