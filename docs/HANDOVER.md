@@ -62,14 +62,35 @@ Tests/SpoolKitTests/   108 个测试
 
 ### 审核 agent 该怎么开
 
-和派实现一样，但**只读、不许改文件、不许提交**：
+**不要用「临时工作代理」那种会自己关闭会话的形态。** 审核发现问题时**必须能把问题发回给它重审**，会话一关就做不到这一点。
+
+具体要求：
+
+1. **用 `orchestration worker-start` 派到 worktree，不要用会自关的一次性代理。**
+2. **派的时候加 `--keep-open`**，否则它交付后会自动关闭（worker 状态变 `released`，之后无法续聊）。
+3. 如果它已经关闭了，用 `orca orchestration worker-keep-open --dispatch <id>` 重新打开，**不要重新派一个新的**（历史会丢）。
+4. 每次审核都是「派 → 等 → 协调者判断是否合格 → 不合格就打回让它重审」的循环，直到没有真问题为止。
 
 ```bash
+# 建只读审核 worktree
 orca worktree create --name review-xxx --no-parent --setup skip --json
 cd /Users/W/.orca/workspaces/spool/review-xxx && git reset --hard <target-sha>
 
-orca orchestration worker-start   --spec-file /tmp/task-review-xxx.md   --worktree path:/Users/W/.orca/workspaces/spool/review-xxx   --agent pi   --task-title "Review xxx" --json
+# 派审核者：必须 --keep-open，否则交付后自关，问题就打不回去了
+orca orchestration worker-start \
+  --spec-file /tmp/task-review-xxx.md \
+  --worktree path:/Users/W/.orca/workspaces/spool/review-xxx \
+  --agent pi \
+  --keep-open \
+  --task-title "Review xxx" --json
+
+# 发现问题打回重审（不重新派，历史保留）
+orca orchestration send --to dispatch:<id> \
+  --subject "Round 2: these findings are wrong or incomplete" \
+  --body "<逐条说明哪里错了、要它重审什么>" --json
 ```
+
+**实现车道也一样要 `--keep-open`。** 本项目的真实教训：`setOrientation` 那条车道交付后自动关闭，当我想让它补一条改进（落选方案里的优点）时，只能重开或重派 —— 而重派就丢了任务书上下文。
 
 审核任务书必须写明：
 
@@ -78,6 +99,12 @@ orca orchestration worker-start   --spec-file /tmp/task-review-xxx.md   --worktr
 - 实现者的报告路径（`/tmp/report-xxx.md`），并说明**报告可能不准确，必须自己验证**
 - 具体要攻击的点（不要泛泛地「看一下」）
 - 报告写到 `/tmp/review-xxx.md`，给协调者发一句摘要 + 路径
+
+**审核 A/B 两份时要额外要求它做「交叉比对」**：
+
+- 逐维度列出两份的做法差异
+- 判断哪份更好，并给出**可追溯的依据**（不是「我觉得」）
+- **落选那份里做对了什么，胜出那份缺了什么** —— 这是回灌清单的来源（见下一节）
 
 审核 agent 划得来，因为**它挖出来的问题都是真问题**。本项目的例子：
 
@@ -89,6 +116,35 @@ orca orchestration worker-start   --spec-file /tmp/task-review-xxx.md   --worktr
 | **读报告里的「已修复」声明并去代码找证据** | 一处「天然成立」的说法是错的，实际需要显式代码 |
 
 **审核 agent 也可能失败**（pi 遇到 503 会中断）。中断就 `orca orchestration send --to dispatch:<id>` 续跑，不要重新派。
+
+### 裁决之后的规则：落选方案里的优点要回灌给胜出方
+
+A/B 不是「选一个、丢掉另一个」。**赢的那份也需要吸收输的那份里做对的地方。**
+
+流程：
+
+1. 出 **A/B 对比表**（我这两轮用的格式：逐维度列出两边的做法 + 谁更好 + 依据）
+2. **选出胜者**
+3. **写一份「落选方案的优点清单」**，逐条说明：
+   - 落选方做对了什么（贴代码或测试断言）
+   - 胜出方缺这一点会造成什么后果（具体到「哪个场景会错」）
+   - 建议怎么补进胜出方
+4. **把清单派回给胜出方的 agent**（它还在线的原会话，用 `orca orchestration send`），让它改完再提交
+5. 改完后再走一次审核
+
+**为什么要有这一步**：胜负通常是「关键行为」上的胜负，不是全盘碾压。本项目的实例：
+
+| 轮次 | 胜者 | 落选方的优点 | 后果 |
+| :--- | :--- | :--- | :--- |
+| `swapDirection` | pi（处理了 focus 在 split 上） | agy 的版本更短、guard 更早 | 无实质损失，可不回灌 |
+| `SpaceID` | agy（`RawRepresentable` 自动 Codable） | pi 主动发现 `isWindow` 零调用点并写进报告 | **应该回灌**：胜者报告里没提这个发现 |
+| `setOrientation` | 待审 | agy 用了 `Set<UUID>` 收集链，pi 用 while + `findNode` | agy 更直观但要多一次 `findParent` |
+
+**回灌的对象是「胜出方的会话」，不是新开一个。** 原会话有任务书和实现细节的完整上下文，重开等于让它重新读一遍。
+
+**所以派活时必须加 `--keep-open`。** 不加的话 worker 交付后自动 `released`，会话关闭，既打不回改进也打不回问题。
+
+如果已经关闭了：先试 `orca orchestration worker-keep-open --dispatch <id>` 重开。真的开不回来，才重新派一个带「只做这一条改进」的小任务书 —— 那会丢掉原来的任务书上下文，能避免就避免。
 
 ### 协调者可以自己做的事
 
@@ -127,18 +183,21 @@ orca orchestration worker-start   --spec-file /tmp/task-review-xxx.md   --worktr
 orca worktree create --name <name> --no-parent --setup skip --json
 cd /Users/W/.orca/workspaces/spool/<name> && git reset --hard <base-sha>
 
-# 派 agy（必须带 high effort）
+# 派 agy（必须带 high effort；--keep-open 让交付后会话仍在，能打回重改）
 orca orchestration worker-start \
   --spec-file /tmp/task-xxx-a.md \
   --worktree path:/Users/W/.orca/workspaces/spool/<name> \
   --agent antigravity --model gemini-3.8-flash --effort high \
+  --keep-open \
   --task-title "<title> - <lane>" --json
 
 # 派 pi（不能带 --model/--effort，它拒绝；思考等级来自 PI_REASONING_LEVEL=high 环境变量）
 orca orchestration worker-start \
   --spec-file /tmp/task-xxx-b.md \
   --worktree path:/Users/W/.orca/workspaces/spool/<name> \
-  --agent pi --task-title "<title> - <lane>" --json
+  --agent pi \
+  --keep-open \
+  --task-title "<title> - <lane>" --json
 
 # 合并胜者
 git cherry-pick <sha>
@@ -153,6 +212,7 @@ git branch -D wxxxcxx/<name>
 - `--agent pi --model ...` 被拒："Agent pi does not support launch-time model selection"
 - pi 遇到 503 之类的 provider 错误会中断，**用 `orca orchestration send --to dispatch:<id>` 让它续跑**，不要重新派（历史会丢）
 - 消息里带反引号会被 bash 当命令替换，**用 python 写文件再 `cat` 传入**
+- **不加 `--keep-open` 的 worker 交付后自动 `released`，会话关闭。** 此时既不能打回重改，也不能回灌落选方案的优点。`--keep-open` 是默认必加的。已关闭的用 `worker-keep-open --dispatch <id>` 重开，不要重派
 
 ### 任务书必写的六项
 
