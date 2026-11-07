@@ -4,11 +4,6 @@ import Foundation
 /// The classification of a managed window: does it belong to the tiling tree,
 /// to the floating layer, or neither?
 ///
-/// This type and `WindowClassifier` are the only place that decides. Everything
-/// else asks them; nothing re-derives the answer from `Window.isStandardWindow`,
-/// because that property falls back to a size heuristic when `subrole` is absent
-/// and would classify large subrole-less windows as standard.
-///
 /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.2.
 public enum WindowClass: Equatable, Hashable, Sendable, CustomStringConvertible {
     /// Not managed at all: neither tiled nor floating.
@@ -29,37 +24,62 @@ public enum WindowClass: Equatable, Hashable, Sendable, CustomStringConvertible 
     }
 }
 
+/// The facts classification needs, separated from `Window` so the decision is pure.
+///
+/// Reading these four values from a live `Window` is cheap once its Accessibility
+/// element is cached, but keeping them as a plain value is what lets the classifier
+/// be tested without any real window, and what keeps an implementer from reaching
+/// for `Window.isStandardWindow` (whose size fallback misclassifies large
+/// subrole-less windows).
+public struct WindowFacts: Equatable, Hashable, Sendable {
+    public var layer: WindowLayer
+    public var isOnScreen: Bool
+    public var subrole: String?
+
+    public init(layer: WindowLayer, isOnScreen: Bool, subrole: String?) {
+        self.layer = layer
+        self.isOnScreen = isOnScreen
+        self.subrole = subrole
+    }
+
+    /// Reads the facts a live window reports.
+    public init(_ window: Window) {
+        self.layer = window.layer
+        self.isOnScreen = window.isOnScreen
+        self.subrole = window.subrole
+    }
+}
+
 /// Classifies a window into `.tiled` / `.floating` / `.ignored`.
 ///
 /// Two stages, in this order and for this reason:
 ///
-/// 1. `localClassify` answers from properties that cost nothing to read
-///    (`layer`, `subrole`, `isOnScreen`). It runs on every sync tick, so it must
-///    never touch Accessibility.
+/// 1. `localClassify` answers from `WindowFacts` alone. It runs on every sync
+///    tick, so it must never touch Accessibility.
 /// 2. `resolve` only runs when the local stage cannot decide, and it is the only
-///    place allowed to ask the window whether it accepts a size write. That ask
-///    is a cross-process round trip (see `Window.isResizable`), so callers must
-///    cache the result — see `FloatingLayer.classification(for:)`.
+///    place allowed to weigh whether the window accepts a size write. That
+///    question is a cross-process round trip, so callers cache the answer — see
+///    `FloatingLayer.cache(_:as:sizeIsSettable:)`.
 ///
 /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.2.
 public enum WindowClassifier {
 
-    /// Stage one. Returns `nil` when the local properties cannot decide.
+    /// Stage one. Returns `nil` when the facts cannot decide.
     ///
-    /// `subrole == nil` deliberately returns `nil` rather than falling back to a
-    /// size heuristic, and stage two deliberately resolves that case to
-    /// `.floating`: a window that will not tell us what it is must not be given
-    /// a tiling slot it may refuse to fill.
-    public static func localClassify(_ window: Window) -> WindowClass? {
+    /// A nil or empty subrole deliberately returns `nil` rather than falling back
+    /// to a size heuristic, and stage two deliberately resolves that case to
+    /// `.floating`: a window that will not say what it is must not be handed a
+    /// tiling slot it may refuse to fill.
+    public static func localClassify(_ facts: WindowFacts) -> WindowClass? {
         // ① Layer: only CG layer 0 (`.normal`) is a managed window.
         //    Finder's desktop is `.desktop`, menus `.mainMenu`, the dock `.dock`.
-        guard window.layer == .normal else { return .ignored }
+        guard facts.layer == .normal else { return .ignored }
 
-        // ② State that disqualifies a window entirely.
-        guard window.isOnScreen else { return .ignored }
+        // ② Off-screen windows are not managed either.
+        guard facts.isOnScreen else { return .ignored }
 
         // ③ Subrole decides the rest, without touching Accessibility.
-        switch window.subrole {
+        switch facts.subrole {
         case "AXStandardWindow":
             // Candidate tiling window; stage two confirms it accepts a size write.
             return nil
@@ -76,27 +96,24 @@ public enum WindowClassifier {
 
     /// Stage two. Resolves a window the local stage could not decide.
     ///
-    /// `sizeIsSettable` is passed in rather than queried here so the caller owns
-    /// the caching decision, and so this function stays pure and testable.
-    ///
     /// - Parameters:
-    ///   - window: The window being classified.
+    ///   - facts: The window's facts.
     ///   - sizeIsSettable: Whether the window accepts `AXSize` writes. Computed
     ///     once per window and cached; must not be re-queried per sync tick.
-    public static func resolve(_ window: Window, sizeIsSettable: Bool) -> WindowClass {
-        if let settled = localClassify(window) { return settled }
+    public static func resolve(_ facts: WindowFacts, sizeIsSettable: Bool) -> WindowClass {
+        if let settled = localClassify(facts) { return settled }
 
-        // Only `AXStandardWindow` can become tiled, and only if it accepts a
-        // size write. A subrole-less window stays floating even when it accepts
-        // one: we do not know what it is, so we do not hand it a tiling slot.
-        if window.subrole == "AXStandardWindow", sizeIsSettable {
+        // Only `AXStandardWindow` can become tiled, and only when it accepts a
+        // size write. A subrole-less window stays floating even if it does accept
+        // one: we do not know what it is, so we do not give it a tiling slot.
+        if facts.subrole == "AXStandardWindow", sizeIsSettable {
             return .tiled
         }
         return .floating
     }
 
-    /// Whether resolving this window needs the stage-two Accessibility probe.
-    public static func needsSizeProbe(_ window: Window) -> Bool {
-        localClassify(window) == nil
+    /// Whether resolving these facts needs the stage-two Accessibility probe.
+    public static func needsSizeProbe(_ facts: WindowFacts) -> Bool {
+        localClassify(facts) == nil
     }
 }
