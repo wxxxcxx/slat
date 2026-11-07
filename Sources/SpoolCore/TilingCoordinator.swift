@@ -368,11 +368,23 @@ public final class TilingCoordinator {
             }
         }
 
-        // Prune the floating layer against what still exists, so a float that
-        // vanished without a close event cannot linger in the navigation order.
-        floatingLayer.prune(toLive: allOpenIDs)
+        // Prune the floating layer against what is still manageable, not merely
+        // still open. A float that the user minimised, made fullscreen, or whose
+        // application hid stays in `allOpenIDs` forever, so pruning on that set
+        // alone would leave it in the navigation order and the raise sequence with
+        // no way to reach it.
+        //
+        // Spec: docs/I3_FLOATING_WINDOWS.md §9.7.6.
+        let stillManageable = Set(currentWindows.map { $0.id })
+        floatingLayer.prune(toLive: stillManageable)
         classCache = classCache.filter { allOpenIDs.contains($0.key) }
         sizeSettableCache = sizeSettableCache.filter { allOpenIDs.contains($0.key) }
+
+        // If the focused float just became unmanageable, hand focus back to the
+        // tiling tree so the next key press acts on something the user can see.
+        if let lost = focusOwner.floatingWindowID, !stillManageable.contains(lost) {
+            focusTiling()
+        }
 
         if !newIDs.isEmpty || removedAny {
             applyLayout()
