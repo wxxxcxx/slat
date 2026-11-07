@@ -169,15 +169,18 @@ struct FloatingLayerTests {
         #expect(layer.cachedSizeIsSettable(1) == nil)
     }
 
-    @Test("raise sequence follows the stacking order")
+    @Test("raise sequence is bottom-to-top, which is the order to raise them in")
     func raiseSequence() {
         let layer = FloatingLayer()
         layer.add(1)
         layer.add(2)
         layer.add(3)
+        // Each AXRaise puts its target just below the frontmost app's window, so
+        // the last one raised ends up highest. Raising bottom-first therefore
+        // leaves order.last on top, which is what the layer means by "top".
         #expect(layer.raiseSequence == [1, 2, 3])
-        #expect(layer.raiseSequence.reversed() == [3, 2, 1],
-                "the coordinator raises bottom-up-last, i.e. reversed")
+        #expect(layer.raiseSequence.last == layer.order.last,
+                "the last window raised must be the top of the stack")
     }
 }
 

@@ -487,6 +487,7 @@ public final class TilingCoordinator {
                 if let rect = layouts[leafNode.id], rect.contains(clickPoint) {
                     if tree.focusedNodeID != leafNode.id {
                         tree.focusedNodeID = leafNode.id
+                        claimTilingFocus()
                         recordManualFocus(targetWinID: winID)
                         updateFocusBackdrop()
                     }
@@ -607,6 +608,7 @@ public final class TilingCoordinator {
                 guard let self = self else { return }
                 if let leaf = self.tree.findLeaf(by: window.id) {
                     self.tree.focusedNodeID = leaf.id
+                    self.claimTilingFocus()
                     self.recordManualFocus(targetWinID: window.id)
                     proxy.orderFront(nil)
                     self.updateFocusBackdrop()
