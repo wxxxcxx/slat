@@ -105,15 +105,20 @@ public final class SpoolServer: @unchecked Sendable {
 
         switch request.method {
         case RPCMethod.status.rawValue:
-            let managedCount = coordinator.tree.allWindowIDs.count
-            let focusedIDStr = coordinator.tree.focusedWindowID.map { String($0.rawValue) } ?? "none"
+            // Counts cover both layers so `spool status` does not under-report
+            // whatever the user can see managed on screen.
+            let tiledCount = coordinator.tree.allWindowIDs.count
+            let floatingCount = coordinator.floatingLayer.count
+            let focusedIDStr = coordinator.focusedWindowID.map { String($0.rawValue) } ?? "none"
             let enabledStr = coordinator.isEnabled ? "true" : "false"
 
             return RPCResponse.ok(id: request.id, data: [
                 "daemon": "running",
                 "version": SpoolVersion.current,
                 "tilingEnabled": enabledStr,
-                "managedWindows": "\(managedCount)",
+                "managedWindows": "\(tiledCount + floatingCount)",
+                "tiledWindows": "\(tiledCount)",
+                "floatingWindows": "\(floatingCount)",
                 "focusedWindowID": focusedIDStr
             ])
 
@@ -148,7 +153,9 @@ public final class SpoolServer: @unchecked Sendable {
             default:
                 return RPCResponse.failure(id: request.id, message: "Unknown focus direction '\(dirStr)'")
             }
-            let focusedStr = coordinator.tree.focusedWindowID.map { String($0.rawValue) } ?? "none"
+            // The reported focus is the coordinator's, not the tree's: a float can
+            // hold focus, and the tree knows nothing about it.
+            let focusedStr = coordinator.focusedWindowID.map { String($0.rawValue) } ?? "none"
             return RPCResponse.ok(id: request.id, data: ["focusedWindow": focusedStr])
 
         case RPCMethod.rescue.rawValue:

@@ -23,6 +23,15 @@ public final class TilingCoordinator {
     /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.1, §9.7.3.
     public private(set) var floatingLayer = FloatingLayer()
 
+    /// The single source of truth for which layer holds focus.
+    ///
+    /// `ContainerTree.focusedNodeID` keeps tracking focus *inside the tiling tree*
+    /// and is left untouched when focus moves to a float, so returning with
+    /// `focusTiling()` lands back where the user left off.
+    ///
+    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.7.3.
+    private var focusOwner: FocusOwner = .none
+
     /// Cached classification for every window the coordinator manages.
     ///
     /// Stage two of `WindowClassifier` costs a cross-process Accessibility round
@@ -449,6 +458,20 @@ public final class TilingCoordinator {
             return
         }
 
+        // If the OS-lit window is a float, the floating layer owns focus and the
+        // tiling tree keeps its own focus untouched, so returning with
+        // `focusTiling()` lands back where the user left off.
+        //
+        // Spec: docs/I3_FLOATING_WINDOWS.md §9.7.3.
+        if floatingLayer.contains(focused.id) {
+            if focusOwner != .floating(focused.id) {
+                focusOwner = .floating(focused.id)
+                floatingLayer.touchRecency(focused.id)
+                updateFocusBackdrop()
+            }
+            return
+        }
+
         // Rule: If currently focused container is a split container (e.g. selected via focusParent),
         // and the OS focused window is one of the child windows inside this container,
         // PRESERVE the parent container focus! The OS focused window is simply the active leaf within this parent.
@@ -462,6 +485,7 @@ public final class TilingCoordinator {
         // External focus change (e.g. user switched apps via Cmd+Tab to a window outside the current container)
         if tree.focusedNodeID != leaf.id {
             tree.focusedNodeID = leaf.id
+            claimTilingFocus()
             updateFocusBackdrop()
         }
     }
@@ -579,16 +603,27 @@ public final class TilingCoordinator {
     // MARK: - Focus Bubble Backdrop (DESIGN_SPEC.md §4.2)
 
     public func updateFocusBackdrop() {
+        // The backdrop belongs to tiling containers only. Focus on a float has no
+        // container to wrap, and `tree.focusedNode` does not become nil on its own
+        // — `focusedNodeID` still points at the last tiled container — so this has
+        // to be an explicit branch rather than a guard that falls out naturally.
+        //
+        // Spec: docs/I3_FLOATING_WINDOWS.md §9.6.
+        if focusOwner.isFloating {
+            backdropWindow.hide()
+            return
+        }
+
         guard isEnabled, let focusedNode = tree.focusedNode else {
             backdropWindow.hide()
             return
         }
 
-        // Rule 1: No backdrop if only 1 window is managed (occupies entire screen)
-        if tree.allWindowIDs.count <= 1 {
-            backdropWindow.hide()
-            return
-        }
+        // No window-count rule: a single tiled window still gets its bubble. The
+        // spread is `gap / 2`, so with the default padding of 12 and gap of 12 the
+        // bubble sits at 6px inside the screen edge and is never clipped.
+        //
+        // Spec: docs/I3_FLOATING_WINDOWS.md §9.6.
 
         // Rule 2: No backdrop if current Space is a macOS native FullScreen Space
         if isCurrentSpaceFullScreen {
@@ -756,68 +791,177 @@ public final class TilingCoordinator {
         }
     }
 
+    // MARK: - Focus Ownership
+
+    /// The window that currently holds focus, whichever layer it lives in.
+    ///
+    /// Callers that mean "the current focus" must use this rather than
+    /// `tree.focusedWindowID`, which only ever answers for the tiling tree.
+    public var focusedWindowID: WindowID? {
+        switch focusOwner {
+        case .tiling:
+            return tree.focusedWindowID
+        case .floating(let id):
+            return id
+        case .none:
+            return tree.focusedWindowID
+        }
+    }
+
+    /// The tiling container that holds focus, ignoring the floating layer.
+    ///
+    /// This is what draws the backdrop and what `applyLayout` reasons about; the
+    /// floating layer has no container to point at.
+    public var focusedTiledNode: ContainerNode? {
+        tree.focusedNode
+    }
+
+    /// Whether focus currently rests on a floating window.
+    public var isFocusFloating: Bool {
+        focusOwner.isFloating
+    }
+
+    /// Records that the tiling tree owns focus, keeping the two layers consistent.
+    private func claimTilingFocus() {
+        if let id = tree.focusedNodeID {
+            focusOwner = .tiling(id)
+        } else {
+            focusOwner = .none
+        }
+    }
+
     // MARK: - Focus Navigation Commands
 
-    public func focusLeft() {
-        tree.focusDirection(.left)
-        recordManualFocus(targetWinID: tree.focusedWindowID)
-        updateFocusBackdrop()
-        focusSystemWindow()
-    }
+    public func focusLeft() { focusDirectional(.left) }
+    public func focusRight() { focusDirectional(.right) }
+    public func focusUp() { focusDirectional(.up) }
+    public func focusDown() { focusDirectional(.down) }
 
-    public func focusRight() {
-        tree.focusDirection(.right)
-        recordManualFocus(targetWinID: tree.focusedWindowID)
-        updateFocusBackdrop()
-        focusSystemWindow()
-    }
+    /// Directional focus across the current layer.
+    ///
+    /// The layers never cross: on a float, only left/right move (and wrap
+    /// unconditionally); up/down are no-ops. On tiling focus the tree decides,
+    /// untouched by the floating layer.
+    ///
+    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.3.
+    private func focusDirectional(_ direction: Direction) {
+        if case .floating(let currentID) = focusOwner {
+            guard let next = floatingLayer.neighbour(of: currentID, direction: direction) else {
+                return   // up/down on a float: i3 returns NULL, so nothing happens.
+            }
+            focusOwner = .floating(next)
+            floatingLayer.touchRecency(next)
+            recordManualFocus(targetWinID: next)
+            updateFocusBackdrop()
+            focusSystemWindow()
+            return
+        }
 
-    public func focusUp() {
-        tree.focusDirection(.up)
-        recordManualFocus(targetWinID: tree.focusedWindowID)
-        updateFocusBackdrop()
-        focusSystemWindow()
-    }
-
-    public func focusDown() {
-        tree.focusDirection(.down)
-        recordManualFocus(targetWinID: tree.focusedWindowID)
+        tree.focusDirection(direction)
+        claimTilingFocus()
+        recordManualFocus(targetWinID: focusedWindowID)
         updateFocusBackdrop()
         focusSystemWindow()
     }
 
     public func focusNext() {
+        if case .floating = focusOwner {
+            focusDirectional(.right)
+            return
+        }
         tree.focusNext()
-        recordManualFocus(targetWinID: tree.focusedWindowID)
+        claimTilingFocus()
+        recordManualFocus(targetWinID: focusedWindowID)
         updateFocusBackdrop()
         focusSystemWindow()
     }
 
     public func focusPrev() {
+        if case .floating = focusOwner {
+            focusDirectional(.left)
+            return
+        }
         tree.focusPrev()
-        recordManualFocus(targetWinID: tree.focusedWindowID)
+        claimTilingFocus()
+        recordManualFocus(targetWinID: focusedWindowID)
         updateFocusBackdrop()
         focusSystemWindow()
     }
 
+    /// `focus parent` from a float leaves the layer and returns to the tiling tree.
+    ///
+    /// i3 jumps to the enclosing workspace because its floats are wrapped in a
+    /// container; the flat layer has no wrapper, so the nearest equivalent is the
+    /// tiling tree itself.
+    ///
+    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.3.
     public func focusParent() {
+        if case .floating = focusOwner {
+            focusTiling()
+            return
+        }
         tree.focusParent()
-        recordManualFocus(targetWinID: tree.focusedWindowID)
+        claimTilingFocus()
+        recordManualFocus(targetWinID: focusedWindowID)
         updateFocusBackdrop()
     }
 
     public func focusChild() {
+        if case .floating = focusOwner {
+            // A float has no children; descend into the tiling tree instead.
+            focusTiling()
+            return
+        }
         tree.focusChild()
-        recordManualFocus(targetWinID: tree.focusedWindowID)
+        claimTilingFocus()
+        recordManualFocus(targetWinID: focusedWindowID)
+        updateFocusBackdrop()
+        focusSystemWindow()
+    }
+
+    /// Moves focus to the floating layer, targeting the most recently used float.
+    ///
+    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.3.
+    public func focusFloating() {
+        guard let entry = floatingLayer.entryPoint else { return }
+        focusOwner = .floating(entry)
+        floatingLayer.touchRecency(entry)
+        recordManualFocus(targetWinID: entry)
+        updateFocusBackdrop()
+        focusSystemWindow()
+        raiseFloatingWindows()
+    }
+
+    /// Moves focus back to the tiling tree, at the container that last held it.
+    ///
+    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.3.
+    public func focusTiling() {
+        claimTilingFocus()
+        recordManualFocus(targetWinID: focusedWindowID)
         updateFocusBackdrop()
         focusSystemWindow()
     }
 
     private func focusSystemWindow() {
-        guard let winID = tree.focusedWindowID else { return }
+        guard let winID = focusedWindowID else { return }
         // Focus real window even if parked offscreen as requested
         if let win = SpoolKit.findWindow(by: winID) {
             try? win.focus()
+        }
+    }
+
+    /// Re-raises the floating windows so the stacking matches the layer order.
+    ///
+    /// Each `AXRaise` puts its target immediately below the frontmost application's
+    /// window, so raising from the top of the list down leaves the bottom-most
+    /// float frontmost. Walking the list backwards — bottom first — ends with the
+    /// intended topmost float raised last.
+    ///
+    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.5.
+    private func raiseFloatingWindows() {
+        for id in floatingLayer.raiseSequence.reversed() {
+            guard let window = SpoolKit.findWindow(by: id) else { continue }
+            try? window.raise()
         }
     }
 
