@@ -529,4 +529,166 @@ struct ContainerTreeTests {
         #expect(swapped == nil)
         #expect(tree.root == root)
     }
+    // MARK: - setOrientation (orientation flip)
+    //
+    // Traceability: this task book (the `setOrientation` contract) plus AeroSpace's
+    // `LayoutCommand.swift` (target resolution / `changeTilingLayout`),
+    // `Sources/AppBundle/tree/TilingContainer.swift:46-57` (`changeOrientation`: early return
+    // on equal orientation, otherwise flip `parentsWithSelf`), and
+    // `docs/guide.adoc#normalization` ("Containers that nest into each other must have
+    // opposite orientations").
+
+    @Test("setOrientation: single level flips the root, keeping child order and ratios")
+    func testSetOrientationSingleLevel() {
+        let tree = ContainerTree(config: .default)
+        let leafA = ContainerNode.leaf(windowID: 1)
+        let leafB = ContainerNode.leaf(windowID: 2)
+        tree.setRoot(ContainerNode.split(orientation: .horizontal,
+                                        children: [leafA, leafB],
+                                        ratios: [0.7, 0.3]))
+        tree.focusedNodeID = leafA.id
+
+        let changed = tree.setOrientation(.vertical)
+
+        #expect(changed == true)
+        #expect(tree.root?.orientation == .vertical)
+        // Children order and ratios are untouched: only the orientation field changed.
+        #expect(tree.root?.children.map { $0.windowID } == [WindowID(1), WindowID(2)])
+        #expect(tree.root?.children.map { $0.id } == [leafA.id, leafB.id])
+        #expect(tree.root?.ratios == [0.7, 0.3])
+    }
+
+    @Test("setOrientation: noop on an already-matching target leaves the tree untouched")
+    func testSetOrientationNoopLeavesTreeUntouched() {
+        let tree = ContainerTree(config: .default)
+        let leafA = ContainerNode.leaf(windowID: 1)
+        let leafB = ContainerNode.leaf(windowID: 2)
+        let root = ContainerNode.split(orientation: .horizontal, children: [leafA, leafB])
+        tree.setRoot(root)
+        tree.focusedNodeID = leafA.id
+
+        let changed = tree.setOrientation(.horizontal)
+
+        // AeroSpace `TilingContainer.swift:47-48` returns before touching anything; this is
+        // an early return, not a double flip.
+        #expect(changed == false)
+        #expect(tree.root?.id == root.id)
+        #expect(tree.root == root)
+        #expect(tree.root?.orientation == .horizontal)
+        #expect(tree.focusedNodeID == leafA.id)
+    }
+
+    @Test("setOrientation: flips the whole ancestor chain, not just the nearest split")
+    func testSetOrientationFlipsWholeChain() {
+        let tree = ContainerTree(config: .default)
+        let leafA = ContainerNode.leaf(windowID: 1)
+        let leafB = ContainerNode.leaf(windowID: 2)
+        let leafC = ContainerNode.leaf(windowID: 3)
+        let inner = ContainerNode.split(orientation: .vertical, children: [leafB, leafC])
+        tree.setRoot(ContainerNode.split(orientation: .horizontal, children: [leafA, inner]))
+        tree.focusedNodeID = leafB.id
+
+        let changed = tree.setOrientation(.horizontal)
+
+        #expect(changed == true)
+        // Target (the nearest split above B) was vertical, requested horizontal -> flip.
+        #expect(tree.root?.orientation == .vertical)
+        // Every ancestor above the target flips too: hsplit -> vsplit, vsplit -> hsplit.
+        #expect(tree.root?.children[1].orientation == .horizontal)
+        // Invariant: adjacent levels still have opposite orientations
+        // (AeroSpace `docs/guide.adoc#normalization`).
+        #expect(tree.root?.orientation != tree.root?.children[1].orientation)
+        // Structure (node identities, children order) is untouched.
+        #expect(tree.root?.children.map { $0.id } == [leafA.id, inner.id])
+        #expect(tree.root?.children[1].children.map { $0.id } == [leafB.id, leafC.id])
+    }
+
+    @Test("setOrientation: focusedNodeID keeps the same node identity")
+    func testSetOrientationPreservesFocus() {
+        let tree = ContainerTree(config: .default)
+        let leafA = ContainerNode.leaf(windowID: 1)
+        let leafB = ContainerNode.leaf(windowID: 2)
+        let leafC = ContainerNode.leaf(windowID: 3)
+        let inner = ContainerNode.split(orientation: .vertical, children: [leafB, leafC])
+        tree.setRoot(ContainerNode.split(orientation: .horizontal, children: [leafA, inner]))
+        tree.focusedNodeID = leafC.id
+        let focusBefore = tree.focusedNodeID
+
+        _ = tree.setOrientation(.horizontal)
+
+        // Focus must name the exact same node identity before and after the flip.
+        #expect(tree.focusedNodeID == focusBefore)
+        #expect(tree.focusedNodeID == leafC.id)
+        #expect(tree.findNode(by: leafC.id) != nil)
+    }
+
+    @Test("setOrientation: a single-leaf tree has no parent container to flip")
+    func testSetOrientationSingleLeafTreeIsNoop() {
+        let tree = ContainerTree(config: .default)
+        let onlyLeaf = ContainerNode.leaf(windowID: 1)
+        tree.setRoot(onlyLeaf)
+        tree.focusedNodeID = onlyLeaf.id
+
+        let changed = tree.setOrientation(.vertical)
+
+        #expect(changed == false)
+        #expect(tree.root == onlyLeaf)
+        #expect(tree.root?.orientation == nil)
+        #expect(tree.focusedNodeID == onlyLeaf.id)
+    }
+
+    @Test("setOrientation: three-level chain flips every level")
+    func testSetOrientationThreeLevelChain() {
+        let tree = ContainerTree(config: .default)
+        let leafA = ContainerNode.leaf(windowID: 1)
+        let leafB = ContainerNode.leaf(windowID: 2)
+        let leafC = ContainerNode.leaf(windowID: 3)
+        let leafD = ContainerNode.leaf(windowID: 4)
+        let innerH = ContainerNode.split(orientation: .horizontal, children: [leafC, leafD])
+        let middleV = ContainerNode.split(orientation: .vertical, children: [leafB, innerH])
+        tree.setRoot(ContainerNode.split(orientation: .horizontal, children: [leafA, middleV]))
+        tree.focusedNodeID = leafC.id
+
+        let changed = tree.setOrientation(.vertical)
+
+        #expect(changed == true)
+        // Root hsplit -> vsplit.
+        #expect(tree.root?.orientation == .vertical)
+        // Middle vsplit -> hsplit.
+        #expect(tree.root?.children[1].orientation == .horizontal)
+        // Target (nearest split above C, the inner hsplit) -> vsplit.
+        #expect(tree.root?.children[1].children[1].orientation == .vertical)
+        // Every adjacent pair is still opposite.
+        #expect(tree.root?.orientation != tree.root?.children[1].orientation)
+        #expect(tree.root?.children[1].orientation != tree.root?.children[1].children[1].orientation)
+        // No child order / ratio drift.
+        #expect(tree.root?.children[1].children[1].children.map { $0.id } == [leafC.id, leafD.id])
+    }
+
+    @Test("setOrientation: focus on a split resolves the target to that split's parent")
+    func testSetOrientationFocusOnSplitResolvesParentAsTarget() {
+        let tree = ContainerTree(config: .default)
+        let leafA = ContainerNode.leaf(windowID: 1)
+        let leafB = ContainerNode.leaf(windowID: 2)
+        let leafC = ContainerNode.leaf(windowID: 3)
+        let middleV = ContainerNode.split(orientation: .vertical, children: [leafB, leafC])
+        tree.setRoot(ContainerNode.split(orientation: .horizontal, children: [leafA, middleV]))
+        // The user pressed `focus parent`; focus now rests on the split container itself.
+        tree.focusedNodeID = middleV.id
+
+        // The root hsplit is already horizontal, so the call is a noop. This is the
+        // discriminating assertion: had the code used the *focused* split as the target,
+        // the target would be vertical, differ from the requested horizontal, and return true.
+        #expect(tree.setOrientation(.horizontal) == false)
+        #expect(tree.root?.orientation == .horizontal)
+        #expect(tree.root?.children[1].orientation == .vertical)
+
+        // Now ask for the orientation the root does not have: only the target (= root hsplit)
+        // and its ancestors flip, so the focused vsplit keeps its orientation.
+        #expect(tree.setOrientation(.vertical) == true)
+        #expect(tree.root?.orientation == .vertical)
+        // Proof that the chain started at the root, not at the focused vsplit.
+        #expect(tree.root?.children[1].orientation == .vertical)
+        #expect(tree.focusedNodeID == middleV.id)
+    }
 }

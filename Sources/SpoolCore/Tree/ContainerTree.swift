@@ -358,6 +358,94 @@ public final class ContainerTree: @unchecked Sendable, CustomStringConvertible {
         return (sourceWindow, targetWindow)
     }
 
+
+    /// Flips the orientation of the nearest tiling ancestor of the focused node,
+    /// and of every ancestor above it, up to the root.
+    ///
+    /// Returns true when something changed, false when the target already had the
+    /// requested orientation (or there was nothing to flip).
+    ///
+    /// Traceability: this task book (the `setOrientation` contract) plus AeroSpace's
+    /// `LayoutCommand.swift` (`changeTilingLayout` resolves the node and calls
+    /// `parent.changeOrientation(...)`) and `TilingContainer.swift:46-57`
+    /// (`changeOrientation`: early return on equal orientation, then
+    /// `parentsWithSelf.filterIsInstance(of: TilingContainer.self).forEach { $0._orientation.flip() }`),
+    /// and `docs/guide.adoc#normalization`
+    /// ("Containers that nest into each other must have opposite orientations").
+    ///
+    /// - Target resolution: `window.nearestAliveTilingParent()` in AeroSpace equals
+    ///   `findParent(of: focusedNodeID)` here. A leaf has no orientation of its own,
+    ///   and the target is never the focused node itself: when the user pressed
+    ///   `focus parent` and focus rests on a split container, the target is that
+    ///   split's *parent*, exactly like AeroSpace, which only ever resolves the
+    ///   parent of a window.
+    /// - Noop safety: when the target already has the requested orientation the
+    ///   method returns `false` before touching the tree. It does not "flip twice",
+    ///   so ratios, children order and node identities are untouched.
+    /// - Why the whole ancestor chain flips instead of just the target: the tree is
+    ///   `hsplit[ A, vsplit[ B, C ] ]`. Flipping only the inner level yields
+    ///   `hsplit[ A, hsplit[ B, C ] ]`, a horizontal split nested in a horizontal
+    ///   split, which degenerates geometrically. Flipping the chain yields
+    ///   `vsplit[ A, hsplit[ B, C ] ]`. Flipping every level preserves one
+    ///   invariant: the orientation relation between two adjacent levels stays the
+    ///   same (opposite stays opposite, equal stays equal), which is exactly
+    ///   AeroSpace's normalization rule quoted above.
+    /// - Only the `orientation` field changes: children order and `ratios` are
+    ///   rebuilt verbatim (the raw `.split` case is used instead of the
+    ///   `ContainerNode.split` factory, so ratios are not re-normalized), and
+    ///   `focusedNodeID` keeps pointing at the same node identity.
+    @discardableResult
+    public func setOrientation(_ orientation: SplitOrientation) -> Bool {
+        guard let focusedID = focusedNodeID,
+              let target = findParent(of: focusedID) else {
+            // No focus, focus not in the tree, or a single-leaf tree: there is no
+            // split container above the focused node to flip.
+            return false
+        }
+
+        // AeroSpace `TilingContainer.swift:47-48`: `if orientation == targetOrientation { return }`.
+        // Deliberately an early return: the tree is not modified at all.
+        guard target.orientation != orientation else {
+            return false
+        }
+
+        // Collect the target and every split ancestor above it, up to the root.
+        var chain: Set<UUID> = []
+        var cursor: UUID? = target.id
+        while let currentID = cursor {
+            guard let current = findNode(by: currentID), current.isSplit else { break }
+            chain.insert(currentID)
+            cursor = findParent(of: currentID)?.id
+        }
+
+        guard let currentRoot = root, !chain.isEmpty else { return false }
+
+        // Same pattern as `swapNodes`: rebuild the tree, then call `cleanupFocusStack()`.
+        self.root = ContainerTree.rebuilding(currentRoot, flippingOrientationOf: chain)
+        cleanupFocusStack()
+        return true
+    }
+
+    /// Rebuilds `node`, flipping `orientation` on every split whose ID is in `flipping`,
+    /// and returning leaves untouched.
+    private static func rebuilding(_ node: ContainerNode, flippingOrientationOf flipping: Set<UUID>) -> ContainerNode {
+        switch node {
+        case .leaf:
+            return node
+        case .split(let id, let orientation, let children, let ratios):
+            let newChildren = children.map { rebuilding($0, flippingOrientationOf: flipping) }
+            let newOrientation = flipping.contains(id) ? flipped(orientation) : orientation
+            // Raw enum case (not `ContainerNode.split(...)`) so `ratios` are kept byte-for-byte
+            // instead of being re-normalized by the factory.
+            return .split(id: id, orientation: newOrientation, children: newChildren, ratios: ratios)
+        }
+    }
+
+    /// `horizontal <-> vertical`.
+    private static func flipped(_ orientation: SplitOrientation) -> SplitOrientation {
+        orientation == .horizontal ? .vertical : .horizontal
+    }
+
     /// Adjusts the ratio between adjacent children in a split container.
     public func adjustRatio(
         splitNodeID: UUID,
