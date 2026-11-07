@@ -103,6 +103,15 @@ public final class SpoolServer: @unchecked Sendable {
             return RPCResponse.failure(id: request.id, message: "Coordinator not initialized")
         }
 
+        if coordinator.isApplyingFloatingGeometry {
+            if request.method == RPCMethod.moveWindow.rawValue || request.method == RPCMethod.resizeWindow.rawValue {
+                return RPCResponse.ok(id: request.id, data: ["outcome": "busy"])
+            }
+            if request.method != RPCMethod.status.rawValue {
+                return RPCResponse.failure(id: request.id, message: "Server is busy applying floating geometry")
+            }
+        }
+
         switch request.method {
         case RPCMethod.status.rawValue:
             // Counts cover both layers so `spool status` does not under-report

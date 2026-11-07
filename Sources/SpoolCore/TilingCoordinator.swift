@@ -77,8 +77,9 @@ public final class TilingCoordinator {
     /// The poll pumps the run loop, which means the sync timer can fire mid-command.
     /// `syncWindows` must not run then: it could classify, insert or remove windows
     /// before the command has read its verdict.
-    internal var isApplyingFloatingGeometry = false
+    public internal(set) var isApplyingFloatingGeometry = false
     internal var pendingFocusCheck = false
+    internal var pendingFocusCheckFromClick = false
 
     // Focus Tracking Observers & Monitors
     private var appActivationObserver: Any?
@@ -443,9 +444,13 @@ public final class TilingCoordinator {
     public func checkAndUpdateFocus(fromClick: Bool = false) {
         if isApplyingFloatingGeometry {
             pendingFocusCheck = true
+            if fromClick {
+                pendingFocusCheckFromClick = true
+            }
             return
         }
         pendingFocusCheck = false
+        pendingFocusCheckFromClick = false
 
         guard isEnabled else { return }
 
@@ -891,6 +896,7 @@ public final class TilingCoordinator {
     ///
     /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.3.
     private func focusDirectional(_ direction: Direction) {
+        guard !isApplyingFloatingGeometry else { return }
         if case .floating(let currentID) = focusOwner {
             guard let next = floatingLayer.neighbour(of: currentID, direction: direction) else {
                 return   // up/down on a float: i3 returns NULL, so nothing happens.
@@ -912,6 +918,7 @@ public final class TilingCoordinator {
     }
 
     public func focusNext() {
+        guard !isApplyingFloatingGeometry else { return }
         if case .floating = focusOwner {
             focusDirectional(.right)
             return
@@ -924,6 +931,7 @@ public final class TilingCoordinator {
     }
 
     public func focusPrev() {
+        guard !isApplyingFloatingGeometry else { return }
         if case .floating = focusOwner {
             focusDirectional(.left)
             return
@@ -943,6 +951,7 @@ public final class TilingCoordinator {
     ///
     /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.3.
     public func focusParent() {
+        guard !isApplyingFloatingGeometry else { return }
         if case .floating = focusOwner {
             focusTiling()
             return
@@ -954,6 +963,7 @@ public final class TilingCoordinator {
     }
 
     public func focusChild() {
+        guard !isApplyingFloatingGeometry else { return }
         if case .floating = focusOwner {
             // A float has no children; descend into the tiling tree instead.
             focusTiling()
@@ -970,6 +980,7 @@ public final class TilingCoordinator {
     ///
     /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.3.
     public func focusFloating() {
+        guard !isApplyingFloatingGeometry else { return }
         guard let entry = floatingLayer.entryPoint, floatingLayer.order.contains(entry) else {
             if focusOwner.isFloating {
                 focusTiling()
@@ -988,6 +999,7 @@ public final class TilingCoordinator {
     ///
     /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.3.
     public func focusTiling() {
+        guard !isApplyingFloatingGeometry else { return }
         claimTilingFocus()
         recordManualFocus(targetWinID: focusedWindowID)
         updateFocusBackdrop()
@@ -1013,6 +1025,7 @@ public final class TilingCoordinator {
     /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.7.6.
     @discardableResult
     public func toggleFloating() -> WindowClass? {
+        guard !isApplyingFloatingGeometry else { return nil }
         // Floating -> tiling.
         if let windowID = focusOwner.floatingWindowID {
             floatingLayer.remove(windowID)
@@ -1125,8 +1138,10 @@ public final class TilingCoordinator {
         defer {
             isApplyingFloatingGeometry = false
             if pendingFocusCheck {
+                let fromClick = pendingFocusCheckFromClick
                 pendingFocusCheck = false
-                checkAndUpdateFocus()
+                pendingFocusCheckFromClick = false
+                checkAndUpdateFocus(fromClick: fromClick)
             }
         }
 

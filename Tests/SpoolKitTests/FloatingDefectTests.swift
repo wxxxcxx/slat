@@ -214,4 +214,67 @@ struct FloatingDefectTests {
         // 3. Resetting isApplyingFloatingGeometry allows normal operations
         coordinator.isApplyingFloatingGeometry = false
     }
+
+    /// Traceability: `/tmp/review-d1-d5.md` Section 3 Bug 2 (P7), Bug 7, Bug 8; `docs/I3_FLOATING_WINDOWS.md` §9.4.
+    /// During isApplyingFloatingGeometry (settle window), all entry points that could alter focusOwner
+    /// or mutate tree/floatingLayer membership must reject re-entrancy without side effects.
+    @Test("R2 (Bug 2, P7): all focus and layer mutating entry points are guarded against re-entrancy during active settle")
+    @MainActor
+    func reentrancyGuardedAcrossAllFocusAndMutationEntries() {
+        let coordinator = TilingCoordinator()
+        let tiledID: WindowID = 4_000_601
+        let float1: WindowID = 4_000_602
+        let float2: WindowID = 4_000_603
+
+        coordinator.tree.insert(windowID: tiledID, in: Rect(x: 0, y: 0, width: 800, height: 600))
+        coordinator.floatingLayer.add(float1)
+        coordinator.floatingLayer.add(float2)
+        coordinator.focusFloating() // Focuses float2
+        #expect(coordinator.focusOwner == .floating(float2))
+
+        // Enter active settle window
+        coordinator.isApplyingFloatingGeometry = true
+
+        // 1. Directional focus (focusRight / focusLeft / focusUp / focusDown) must NOT change focusOwner (Review P7)
+        coordinator.focusRight()
+        #expect(coordinator.focusOwner == .floating(float2), "focusRight must not change focusOwner during settle")
+        coordinator.focusLeft()
+        #expect(coordinator.focusOwner == .floating(float2), "focusLeft must not change focusOwner during settle")
+        coordinator.focusUp()
+        #expect(coordinator.focusOwner == .floating(float2), "focusUp must not change focusOwner during settle")
+        coordinator.focusDown()
+        #expect(coordinator.focusOwner == .floating(float2), "focusDown must not change focusOwner during settle")
+
+        // 2. focusNext / focusPrev must be guarded
+        coordinator.focusNext()
+        #expect(coordinator.focusOwner == .floating(float2), "focusNext must not change focusOwner during settle")
+        coordinator.focusPrev()
+        #expect(coordinator.focusOwner == .floating(float2), "focusPrev must not change focusOwner during settle")
+
+        // 3. focusParent / focusChild must be guarded
+        coordinator.focusParent()
+        #expect(coordinator.focusOwner == .floating(float2), "focusParent must not change focusOwner during settle")
+        coordinator.focusChild()
+        #expect(coordinator.focusOwner == .floating(float2), "focusChild must not change focusOwner during settle")
+
+        // 4. focusFloating / focusTiling must be guarded
+        coordinator.focusTiling()
+        #expect(coordinator.focusOwner == .floating(float2), "focusTiling must not change focusOwner during settle")
+        coordinator.focusFloating()
+        #expect(coordinator.focusOwner == .floating(float2), "focusFloating must not change focusOwner during settle")
+
+        // 5. toggleFloating must be rejected immediately (returns nil) and not mutate tree/floatingLayer (Review P7)
+        let toggleOutcome = coordinator.toggleFloating()
+        #expect(toggleOutcome == nil, "toggleFloating must return nil during active settle")
+        #expect(coordinator.focusOwner == .floating(float2), "focusOwner must remain unchanged after blocked toggleFloating")
+        #expect(coordinator.floatingLayer.order == [float1, float2], "floatingLayer must not be modified during active settle")
+        #expect(coordinator.tree.allWindowIDs == [tiledID], "tree must not be modified during active settle")
+
+        // 6. Bug 8: checkAndUpdateFocus with fromClick: true must preserve fromClick when deferred
+        coordinator.checkAndUpdateFocus(fromClick: true)
+        #expect(coordinator.pendingFocusCheck == true)
+        #expect(coordinator.pendingFocusCheckFromClick == true, "fromClick semantics must be preserved when deferred")
+
+        coordinator.isApplyingFloatingGeometry = false
+    }
 }
