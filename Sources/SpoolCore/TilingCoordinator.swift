@@ -492,6 +492,13 @@ public final class TilingCoordinator {
     }
 
     /// Computes and applies container geometry to all managed windows and overlay components.
+    ///
+    /// Floating windows are deliberately absent here: they are not in `ContainerTree`,
+    /// so `allLeaves()` never yields one, and their geometry stays whatever the user
+    /// and the application put it at. This is why the layer is kept beside the tree
+    /// rather than inside it — a layout pass cannot flatten a float by accident.
+    ///
+    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.7.5.
     public func applyLayout() {
         guard isEnabled else { return }
 
