@@ -72,6 +72,72 @@ struct FloatingDefectTests {
         #expect(coordinator.classCache[id] == .floating)
     }
 
+    /// Traceability: `/tmp/review-d1-d5.md` Section 3 Bug 4 & Section 2 (P2); `docs/I3_FLOATING_WINDOWS.md` §9.2 细则 2, §9.7.6.
+    /// A transient nil subrole reading (AX hiccup) must NOT be treated as a subrole change:
+    /// it must neither invalidate classCache nor downgrade an already-tiled window to .floating.
+    @Test("R4 (Bug 4, P2): AX hiccup (nil subrole) does not downgrade cached tiled classification")
+    @MainActor
+    func axHiccupDoesNotDowngradeTiledClassification() {
+        let coordinator = TilingCoordinator()
+        let id: WindowID = 4_000_101
+
+        // 1. Initial classification as AXStandardWindow -> tiled (probed = 1)
+        let factsStd = WindowFacts(layer: .normal, isOnScreen: true, subrole: "AXStandardWindow")
+        var probeCount = 0
+        let firstClass = coordinator.classify(id: id, facts: factsStd, querySizeSettable: {
+            probeCount += 1
+            return true
+        })
+        #expect(firstClass == .tiled)
+        #expect(probeCount == 1)
+        #expect(coordinator.classCache[id] == .tiled)
+        #expect(coordinator.subroleCache[id] == "AXStandardWindow")
+
+        // 2. Transient AX hiccup: subrole momentarily reads nil (Review P2)
+        // Must NOT invalidate cache, must NOT re-probe, must retain .tiled classification
+        let factsHiccup = WindowFacts(layer: .normal, isOnScreen: true, subrole: nil)
+        let hiccupClass = coordinator.classify(id: id, facts: factsHiccup, querySizeSettable: {
+            probeCount += 1
+            return true
+        })
+        #expect(hiccupClass == .tiled, "AX hiccup must not downgrade tiled window to floating")
+        #expect(probeCount == 1, "AX hiccup must not trigger stage two probe")
+        #expect(coordinator.classCache[id] == .tiled, "cached class must remain .tiled")
+        #expect(coordinator.subroleCache[id] == "AXStandardWindow", "confirmed subrole must not be overwritten by nil hiccup")
+
+        // 3. AX recovers on subsequent tick: subrole reads AXStandardWindow again
+        let recoveredClass = coordinator.classify(id: id, facts: factsStd, querySizeSettable: {
+            probeCount += 1
+            return true
+        })
+        #expect(recoveredClass == .tiled)
+        #expect(probeCount == 1, "recovery must not require extra stage two probes")
+        #expect(coordinator.classCache[id] == .tiled)
+
+        // 4. Initial launch transition: nil subrole -> non-nil subrole (Review P1)
+        let uninitID: WindowID = 4_000_102
+        let initialNilFacts = WindowFacts(layer: .normal, isOnScreen: true, subrole: nil)
+        var uninitProbes = 0
+        let uninitClass = coordinator.classify(id: uninitID, facts: initialNilFacts, querySizeSettable: {
+            uninitProbes += 1
+            return true
+        })
+        #expect(uninitClass == .floating, "initial uninitialized subrole resolves to floating")
+        #expect(uninitProbes == 1)
+        #expect(coordinator.classCache[uninitID] == .floating)
+
+        // When window finishes initializing and reports AXStandardWindow, cache invalidates and upgrades to tiled
+        let initializedFacts = WindowFacts(layer: .normal, isOnScreen: true, subrole: "AXStandardWindow")
+        let initClass = coordinator.classify(id: uninitID, facts: initializedFacts, querySizeSettable: {
+            uninitProbes += 1
+            return true
+        })
+        #expect(initClass == .tiled, "transition from initial nil to AXStandardWindow must reclassify as tiled")
+        #expect(uninitProbes == 2, "transition from nil to non-nil triggers stage two probe")
+        #expect(coordinator.classCache[uninitID] == .tiled)
+        #expect(coordinator.subroleCache[uninitID] == "AXStandardWindow")
+    }
+
     // MARK: - D2: Floating focus fallback when layer becomes empty (§9.3, §9.7.3, 任务书 D2)
 
     @Test("D2: forget focused float falls back to tiling focus")

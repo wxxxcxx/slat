@@ -1231,13 +1231,34 @@ public final class TilingCoordinator {
         facts: WindowFacts,
         querySizeSettable: () -> Bool
     ) -> WindowClass {
-        // Detect runtime subrole change: invalidate cache if subrole changed.
-        if let previousSubrole = subroleCache[id], previousSubrole != facts.subrole {
-            classCache.removeValue(forKey: id)
-            sizeSettableCache.removeValue(forKey: id)
-            floatingLayer.invalidate(id)
+        // Detect runtime subrole change: invalidate cache only when both old and new are non-nil and differ
+        // (or when transitioning from an initial nil/uninitialized state to a concrete non-nil subrole).
+        // A transient nil reading (AX hiccup) on an already-classified window is NOT treated as a subrole change.
+        if let newSubrole = facts.subrole {
+            if let previousSubrole = subroleCache[id] {
+                if let prev = previousSubrole {
+                    if prev != newSubrole {
+                        classCache.removeValue(forKey: id)
+                        sizeSettableCache.removeValue(forKey: id)
+                        floatingLayer.invalidate(id)
+                        subroleCache[id] = newSubrole
+                    }
+                } else {
+                    // Transitioned from initial nil to concrete subrole
+                    classCache.removeValue(forKey: id)
+                    sizeSettableCache.removeValue(forKey: id)
+                    floatingLayer.invalidate(id)
+                    subroleCache[id] = newSubrole
+                }
+            } else {
+                subroleCache[id] = newSubrole
+            }
+        } else {
+            // facts.subrole is nil: record .some(nil) only if window was not previously recorded
+            if !subroleCache.keys.contains(id) {
+                subroleCache.updateValue(nil, forKey: id)
+            }
         }
-        subroleCache[id] = facts.subrole
 
         // A locally settled answer needs no probe and no cache read.
         if let settled = WindowClassifier.localClassify(facts) {
