@@ -1,0 +1,115 @@
+# Spool 后续功能登记（备忘）
+
+本文件记录已与操作者确认、但尚未开工的需求。每条都写清楚"要做什么"和"为什么现在不做"。
+
+---
+
+## 1. 跨屏 / 跨 Space 的窗口迁移（已确认要做）
+
+### 1.1 目标行为
+
+按优先级：
+
+1. **把窗口移到其他 Space**（同屏不同 Space）。
+2. **把窗口移到其他屏幕**（跨显示器；目标屏上落到"当前可见的那个 Space"）。
+3. 两者组合：移到"其他屏的其他 Space"。
+
+### 1.2 与 i3 的对应关系
+
+i3 里这三件事分别由不同函数完成，Spool 需要一一对应：
+
+| i3 能力 | i3 实现 | Spool 需要什么 |
+| :--- | :--- | :--- |
+| 移到另一个 workspace | `con_move_to_workspace`（`src/con.c:1569-1580`）→ `_con_move_to_con`（`src/con.c:1311-1520`） | `workspaceID` 作为一等概念 + 窗口归属迁移 |
+| 移到另一个 output（显示器） | `con_move_to_output_name`（`src/con.c:1602-1612`）→ `con_move_to_output`（`src/con.c:1587-1593`） | 显示器枚举 + "目标显示器上当前可见 workspace" 的解析 |
+| 按方向移到相邻显示器 | `get_output_next_wrap`（`src/randr.c:225-256`） | 用显示器几何决定相邻关系 |
+| 浮动窗口跨屏自动改属 | `floating_maybe_reassign_ws`（`src/floating.c:489-526`） | 浮动窗口矩形变化后重算所属显示器 |
+
+`_con_move_to_con` 里值得照抄的几个细节：
+
+- **移动前先算好"移走之后该聚焦谁"**（`src/con.c:1357-1365`）：`con_descend_focused(source_ws)`，如果它就是要被移走的容器或其后代，改用 `con_next_focused(con)`。
+- **跨 output 且是浮动窗口时，要按相对比例搬坐标**（`src/con.c:1388-1396` + `floating_fix_coordinates`），否则窗口会跑到屏幕外。
+- **目标 workspace 不可见时不抢焦点**（`src/con.c:1427-1448`）：先记住原焦点，移动后把焦点还原到原 workspace。
+- **移动完必须 `tree_flatten` + `ewmh_update_wm_desktop`**（`src/con.c` 尾部）。
+
+### 1.3 平台上必须做的探测（已实测确认可用）
+
+在本机 macOS 上实测（SkyLight 私有符号，`dlopen` + `dlsym` 全部 FOUND）：
+
+| 符号 | 用途 | 实测 |
+| :--- | :--- | :--- |
+| `SLSMainConnectionID` | 拿主连接 | FOUND |
+| `SLSGetActiveSpace` | 当前活动 Space ID | FOUND，返回 `336` |
+| `SLSCopySpacesForWindows` | 某窗口所属的 Space 列表 | FOUND |
+| `SLSCopyManagedDisplaySpaces` | **每个显示器 → 其所有 Space 及当前 Space** | FOUND，返回结构见下 |
+| `SLSMoveWindowsToManagedSpace` | **把窗口移到指定 Space** | FOUND |
+| `SLSAddWindowsToSpaces` / `SLSRemoveWindowsFromSpaces` | 增减窗口与 Space 的关联 | FOUND |
+| `SLSCopyManagedDisplays` | 显示器列表 | FOUND |
+| `SLSManagedDisplayGetCurrentSpace` / `SetCurrentSpace` | 某显示器当前 Space | FOUND |
+| `SLSShowSpaces` / `SLSHideSpaces` | 显示/隐藏 Space | FOUND |
+
+`SLSCopyManagedDisplaySpaces` 的实际返回（本机实测，单显示器）：
+
+```text
+displays: 1
+ display '37D8832A-2D66-02CA-B9F7-8F30A301B230' currentSpace={...ManagedSpaceID = 336; ...}
+   space id=1   type=0  (全屏/系统 Space)
+   space id=303 type=4  (普通桌面)
+   space id=336 type=4  (普通桌面，当前)
+```
+
+**关键结论**：`Space` 与 `Display` 的归属关系可以直接从这个字典里读出，**不需要**再靠窗口坐标去猜。这比 i3 的 `get_output_for_con`（沿容器树向上找 `CT_OUTPUT`）更直接，因为 macOS 的 Space 是系统级实体，不属于任何 App 的窗口树。
+
+显示器本身用公开 API 枚举即可（实测本机 1 块内置屏，1470×956）：
+
+```c
+CGGetActiveDisplayList(16, ids, &n);
+CGDisplayBounds(ids[i]);   /* 全局坐标系，左上原点 */
+CGDisplayIsMain(ids[i]);
+```
+
+### 1.4 一旦开始做，需要先定的事
+
+1. **Space 的身份**：用 `ManagedSpaceID`（`UInt64`，实测稳定）。不要用序号，序号会随 Space 增删变化。
+2. **Spool 的"workspace"概念**：现在只有 `treesBySpace: [UInt64: ContainerTree]`（`TilingCoordinator.swift:14`），没有任何命名/持久化。要支持"移到其他 Space"，至少需要一个 `SpaceID → 名称` 的映射，否则 CLI/IPC 无法指名目标。
+3. **"移到其他屏"的目标解析**：是"目标屏当前可见的 Space"（i3 语义，`con_move_to_output`），还是"目标屏上某个指定 Space"？二者都要有，前者是默认。
+4. **移动后焦点归属**：i3 的规则是"焦点留在原 workspace"（`src/con.c:1450-1458`）。Spool 要不要一致，需要明确。
+5. **隐藏 Space 上的写入是否可行**：i3 可以直接往不可见的 workspace 里塞窗口，因为 X11 窗口一直都在。macOS 上被移到别的 Space 的窗口是否还能被 `AXPosition`/`AXSize` 写入，**未验证**——这是动手前必须先做的最小实验。
+
+### 1.5 现状（为什么现在不做）
+
+- `SpoolCore` 里只有"当前 Space 的树"，跨 Space 的树靠 `treesBySpace` 惰性维护（`TilingCoordinator.swift:14, 19-27`），且**没有**任何把窗口主动搬走的能力。
+- `SkyLightBridge` 已经暴露了 `activeSpaceID` / `spacesForWindow` / `isWindow(_:onSpace:)`（`Sources/SpoolKit/OS/SkyLightBridge.swift:36-72`），但**没有**暴露上面 1.3 表里的写入类符号。
+- 窗口模型 `Window` 没有 space / display 字段（`Sources/SpoolKit/Models/Window.swift` 全文无 `space`）。
+
+### 1.6 建议的实施顺序
+
+1. 只读层：`SkyLightBridge` 增加 `managedDisplaySpaces()`、`currentSpace(forDisplay:)`、`spaces(forDisplay:)`；`Window` 增加 `spaceIDs`。
+2. 显示的抽象：新增 `Display` 领域模型（`DisplayID` + `Rect` + 其所有 `SpaceID` + 当前 `SpaceID`），遵守 AGENTS.md 的"不泄露 `CGRect`/`CGDirectDisplayID`"铁律。
+3. 单屏多 Space：`spool move space <id|name>`，只做"把焦点窗口移到另一个 Space 的树里"，暂不动几何。
+4. 跨屏：`spool move display <left|right|up|down|name>`，复用 1.2 表里的 `get_output_next_wrap` 逻辑（用显示器矩形判相邻，投影必须重叠）。
+5. 最后才做"隐藏 Space 上的几何写入"，并且要先验证 1.4 第 5 条。
+
+---
+
+## 2. 浮动窗口管理（已确认要做，参照 `docs/I3_FLOATING_WINDOWS.md`）
+
+需求原话：**需要复刻 i3 管理浮动窗口的行为**；tabbed 与 stacked **不做**。
+
+i3 的完整机制见 [`I3_FLOATING_WINDOWS.md`](./I3_FLOATING_WINDOWS.md)，其中第 9.2 节给出了"登记制 vs 接管制"的取舍，建议先做登记制。落地清单见该文 9.3 节的 7 条。
+
+### 2.1 与本文件第 1 条的交叠点
+
+**浮动窗口跨屏自动改属**（i3 `floating_maybe_reassign_ws`）同时属于两件事：
+
+- 属于浮动窗口管理：窗口被拖出屏幕边界时要改属；
+- 属于跨屏迁移：改属的目标是"目标屏当前可见的 Space"。
+
+所以这条应该在第 1 条（跨屏基础能力）完成之后再做，否则要先造一遍同样的目标解析。
+
+---
+
+## 3. 已完成，仅作记录
+
+- **方向聚焦改为 i3 树遍历**（commit `5714920`、`263ac83`）：几何中心算法已整段删除，改为向上冒泡 + 焦点栈 + 四档 `focus_wrapping`。分析文档见 [`I3_FOCUS_DIRECTION_LOGIC.md`](./I3_FOCUS_DIRECTION_LOGIC.md)。
+- **明确不做**：tabbed / stacked 布局。

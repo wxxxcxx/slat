@@ -12,7 +12,7 @@
 
 ## 1. 核心设计文档索引（必读）
 
-在编写任何新功能或修改架构前，请务必先阅读以下三份规范文档：
+在编写任何新功能或修改架构前，请务必先阅读以下五份文档（其中第 5 份是开工前的需求登记）：
 
 1. **[`docs/DESIGN_SPEC.md`](docs/DESIGN_SPEC.md)**：**Spool 架构与交互设计规范（核心蓝图）**
    - 包含容器树（i3wm N-ary Container Tree）设计、Padding/Gap 配置、四态窗口渲染机制、超限同比例缩放截图代理窗口（Overflow Proxy Window）、极小尺寸纯图标代理、Gap 悬浮分割把手（Split Handle）、容器树焦点导航 + Gap 半透明背景高亮底板（Focus Backdrop Aura）、禁止手动拉伸边框及拖拽标题栏交换位置等全部核心规则。
@@ -20,6 +20,10 @@
    - 详述了如何通过 SkyLight 私有只读接口 `SLSWindowIteratorGetConstraints` 实现 0 闪烁、0 抖动的窗口最小/最大尺寸约束获取，以及按轴解耦（Per-Axis Constraints）处理逻辑。
 3. **[`docs/I3_FOCUS_DIRECTION_LOGIC.md`](docs/I3_FOCUS_DIRECTION_LOGIC.md)**：**i3wm 方向聚焦（focus left/right/up/down）判断逻辑**
    - 逐行拆解上游 i3 `get_tree_next` / `tree_next` 的"沿树向父节点冒泡 + 兄弟链表首尾回环"算法、`focus_wrapping` 四档策略、全屏与悬浮窗口分支、跨显示器 `get_output_next` 判据；第 9 节记录 Spool 已按该算法重写方向聚焦后的现状与仍未引入的特性（多显示器、浮动窗口、tabbed/stacked）。
+4. **[`docs/I3_FLOATING_WINDOWS.md`](docs/I3_FLOATING_WINDOWS.md)**：**i3wm 浮动窗口管理机制**
+   - 浮动标志四态、进/出浮动的九步流程、尺寸约束链、浮动窗口上的方向导航（只响应左右、按 `floating_head` 顺序、无条件回环）、聚焦即置顶、拖动/缩放、跨屏自动改属、sticky 与 scratchpad；第 9 节给出 Spool 复刻时的"登记制 vs 接管制"取舍与最小改动面。
+5. **[`docs/BACKLOG.md`](docs/BACKLOG.md)**：**已确认但未开工的需求登记**
+   - 目前登记：跨屏 / 跨 Space 的窗口迁移（含 macOS `SLSCopyManagedDisplaySpaces` / `SLSMoveWindowsToManagedSpace` 的实测结果与实施顺序）、浮动窗口管理复刻。开工前先读对应条目。
 
 ---
 
