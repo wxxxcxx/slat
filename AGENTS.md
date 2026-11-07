@@ -16,6 +16,7 @@
 
 1. **[`docs/DESIGN_SPEC.md`](docs/DESIGN_SPEC.md)**：**Spool 架构与交互设计规范（核心蓝图）**
    - 包含容器树（i3wm N-ary Container Tree）设计、Padding/Gap 配置、四态窗口渲染机制、超限同比例缩放截图代理窗口（Overflow Proxy Window）、极小尺寸纯图标代理、Gap 悬浮分割把手（Split Handle）、容器树焦点导航 + Gap 半透明背景高亮底板（Focus Backdrop Aura）、禁止手动拉伸边框及拖拽标题栏交换位置等全部核心规则。
+   - **用户配置**：全部 `LayoutConfig` 字段可通过 `~/.config/spool/config.json` 覆盖（每个字段均可省略，未知字段忽略，非法值报错并回退整份默认配置）。加载只发生一次，无热重载。`focusWrapping` 默认 `.off`（有意偏离 i3 的 `on`）。
 2. **[`docs/WINDOW_CONSTRAINTS.md`](docs/WINDOW_CONSTRAINTS.md)**：**macOS 窗口尺寸限制与零闪烁探测机制**
    - 详述了如何通过 SkyLight 私有只读接口 `SLSWindowIteratorGetConstraints` 实现 0 闪烁、0 抖动的窗口最小/最大尺寸约束获取，以及按轴解耦（Per-Axis Constraints）处理逻辑。
 3. **[`docs/I3_FOCUS_DIRECTION_LOGIC.md`](docs/I3_FOCUS_DIRECTION_LOGIC.md)**：**i3wm 方向聚焦（focus left/right/up/down）判断逻辑**
