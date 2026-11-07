@@ -19,7 +19,8 @@ struct FloatingDefectTests {
     @MainActor
     func subroleChangeInvalidatesCache() {
         let coordinator = TilingCoordinator()
-        let id: WindowID = 100
+        // Use non-existent high ID to guarantee test isolation from live windows (Review Bug 3)
+        let id: WindowID = 4_000_100
 
         // 1. Initial appearance as AXStandardWindow (resizable)
         let factsStd = WindowFacts(layer: .normal, isOnScreen: true, subrole: "AXStandardWindow")
@@ -144,8 +145,8 @@ struct FloatingDefectTests {
     @MainActor
     func forgetFocusedFloatFallsBack() {
         let coordinator = TilingCoordinator()
-        let tiledID: WindowID = 10
-        let floatID: WindowID = 20
+        let tiledID: WindowID = 4_000_010
+        let floatID: WindowID = 4_000_020
 
         coordinator.tree.insert(windowID: tiledID, in: Rect(x: 0, y: 0, width: 800, height: 600))
         coordinator.focusTiling()
@@ -167,7 +168,7 @@ struct FloatingDefectTests {
     @MainActor
     func focusFloatingEmptyLayerDoesNotTrap() {
         let coordinator = TilingCoordinator()
-        let tiledID: WindowID = 15
+        let tiledID: WindowID = 4_000_015
 
         coordinator.tree.insert(windowID: tiledID, in: Rect(x: 0, y: 0, width: 800, height: 600))
         coordinator.focusTiling()
@@ -219,7 +220,7 @@ struct FloatingDefectTests {
     @MainActor
     func toggleFloatingSingleLeaf() {
         let coordinator = TilingCoordinator()
-        let winID: WindowID = 55
+        let winID: WindowID = 4_000_055
 
         coordinator.tree.insert(windowID: winID, in: Rect(x: 0, y: 0, width: 800, height: 600))
         coordinator.focusTiling()
@@ -254,7 +255,7 @@ struct FloatingDefectTests {
     @MainActor
     func geometryReentrancyGuarded() {
         let coordinator = TilingCoordinator()
-        let floatID: WindowID = 70
+        let floatID: WindowID = 4_000_070
         coordinator.floatingLayer.add(floatID)
         coordinator.focusFloating()
         #expect(coordinator.focusOwner == .floating(floatID))
