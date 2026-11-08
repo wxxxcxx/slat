@@ -47,6 +47,15 @@ public struct KeyChord: Equatable, Hashable, Sendable, CustomStringConvertible {
     /// Canonical lower-case key name, e.g. `"h"`, `"left"`, `"space"`.
     public var keyName: String
 
+    /// Builds a chord from values already known — the event layer already has a key code,
+    /// and a test that checks chord→action mapping should not have to go through string
+    /// parsing to obtain one.
+    public init(modifiers: KeyModifiers, keyCode: UInt16, keyName: String) {
+        self.modifiers = modifiers
+        self.keyCode = keyCode
+        self.keyName = keyName
+    }
+
     /// Parses a chord string such as `"cmd+alt+h"` or `"ctrl+shift+left"`.
     ///
     /// - Modifier spellings: `cmd`/`command`, `alt`/`opt`/`option`,
@@ -83,7 +92,12 @@ public struct KeyChord: Equatable, Hashable, Sendable, CustomStringConvertible {
 
         let loweredKey = lastToken.lowercased()
         guard Self.modifierTable[loweredKey] == nil else {
-            // "cmd+alt": the last token is a modifier, so no key was given.
+            // The last token is itself a modifier, so no key was given. Note the
+            // precedence choice: "cmd+cmd" reports `.noKey`, not
+            // `.duplicateModifier("cmd")` — the key slot is empty, and the
+            // grammar is "modifiers... + key", so the key slot's own error wins.
+            // Chords that do carry a key ("cmd+cmd+h") still report
+            // `.duplicateModifier` from the loop above.
             throw KeyChordError.noKey
         }
         guard let entry = Self.keyTable[loweredKey] else {

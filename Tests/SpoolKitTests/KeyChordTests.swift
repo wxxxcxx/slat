@@ -172,6 +172,27 @@ struct KeyChordTests {
         #expect(try KeyChord(parsing: "h").description == "h")
     }
 
+    // MARK: - Memberwise init (values known without parsing)
+
+    @Test("the memberwise init agrees with parsing, and with description")
+    func testMemberwiseInitMatchesParsedChord() throws {
+        // Pins the parsing path and the canonical-output path onto one value: a
+        // chord built straight from an event-layer key code must be the same
+        // value as the one the config string produces, and must render the same.
+        let built = KeyChord(
+            modifiers: [.command, .option],
+            keyCode: UInt16(kVK_ANSI_H),
+            keyName: "h"
+        )
+        let parsed = try KeyChord(parsing: "cmd+alt+h")
+
+        #expect(built == parsed)
+        // Canonical order is ctrl → alt → shift → cmd (task §2.4), so
+        // [.command, .option] + h renders as "alt+cmd+h", not "cmd+alt+h".
+        #expect(built.description == "alt+cmd+h")
+        #expect(parsed.description == built.description)
+    }
+
     // MARK: - 10. Bare key without modifiers
 
     @Test("a bare key parses with empty modifiers")
