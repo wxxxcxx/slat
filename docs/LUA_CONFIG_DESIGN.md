@@ -72,6 +72,43 @@ keys = {
 
 实现用 `lua_sethook(L, hook, LUA_MASKCOUNT, count)`，hook 里 `luaL_error`。
 
+
+## 4bis. 已知沙箱缺口（L1 实测，L3 开工前必须先定夺）
+
+`LuaRuntime` 的预算中止用的是一条 `LUA_MASKCOUNT` debug hook，预算耗尽时 `luaL_error` 抛一个**普通 Lua error**。
+普通 error 可以被 `pcall` / `xpcall` 捕获，于是：
+
+```lua
+while true do pcall(function() while true do end end) end
+```
+
+**不会中止，永远不返回。** 指令预算与墙钟预算都失效（墙钟检查点也在同一个 hook 里）。
+实测记录见 `/tmp/report-lua-core-b.md` §8。
+
+同一根因还派生出两个次要现象：
+- 是否挂死取决于 hook tick 恰好落在哪一帧 —— 追加不同长度的外层字节码会让结果在「中止」和「挂死」之间跳变，
+  `N=500` 两次测得不同结果。不是固定阈值问题，是对齐问题。
+- 预算指针的 `aborted` 字段在单次 `evaluate` 内不复位，导致「一次被吞掉的超时」之后的**真实** Lua 错误
+  会被误判成超时并多重建一次 `lua_State`（性能问题，非安全问题）。
+
+**L3（默认配置 + 资源打包 + 启动复制）开工前必须回答：配置求值到底要不要防这种输入。**
+
+三种做法，代价从低到高：
+
+| 方案 | 做法 | 代价 | 有效性 |
+| :--- | :--- | :--- | :--- |
+| **A（推荐）** | 配置求值时**不打开 `coroutine`，并把 `pcall` / `xpcall` / `error` 置为 nil** | 用户在配置里不能写 `pcall`，但这本来就不是配置该有的东西 | 高 —— 没有 `pcall` 就无处吞掉 error |
+| B | hook 里不用 `luaL_error`，改 `lua_yield`，外层检测到 yield 就丢弃整个 `lua_State` | 要验证 Lua 5.4 hook 里 yield 的语义，`pcall` 之后的行为要单独测 | 中高 |
+| C | 配置求值放到独立 OS 线程的独立 `lua_State`，超时后放弃那个线程 | 线程泄漏风险；`lua_close` 一个正在跑的 state 不安全 | 高但最复杂 |
+| D | 配置求值放进可杀死的子进程 | 进程管理、IPC、平台差异 | 最高但最重 |
+
+**推荐 A**：配置是纯数据，不需要 `pcall`。同理 `coroutine` 也不需要。
+B/C/D 都留着，等真有人需要「配置里写逻辑」时再说。
+
+注意：`io` / `package` / `debug` 在 B 的实现里**已经**不打开了（`spool_lua_openlibs_config_safe`）。
+还留着的是 `coroutine`、`pcall`、`xpcall`、`os`。`os` 要不要留也一并定 ——
+`os.getenv` 可能有用，`os.execute` 是执行任意命令。
+
 ## 5. 错误处理
 
 与现有 JSON 行为保持一致（`Sources/SpoolKit/Models/LayoutConfig.swift:265-278`）：
