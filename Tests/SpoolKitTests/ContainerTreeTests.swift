@@ -665,6 +665,79 @@ struct ContainerTreeTests {
         #expect(tree.root?.children[1].children[1].children.map { $0.id } == [leafC.id, leafD.id])
     }
 
+    @Test("setOrientation: four-level chain flips every level, ratios byte-for-byte identical")
+    func testSetOrientationFourLevelChain() {
+        let tree = ContainerTree(config: .default)
+        let leafA = ContainerNode.leaf(windowID: 1)
+        let leafB = ContainerNode.leaf(windowID: 2)
+        let leafC = ContainerNode.leaf(windowID: 3)
+        let leafD = ContainerNode.leaf(windowID: 4)
+        let leafE = ContainerNode.leaf(windowID: 5)
+
+        // Raw `.split` case (not the `ContainerNode.split` factory) so the ratios stay verbatim:
+        // every level here sums to a value other than 1.0, and the factory would re-normalize
+        // each one. A rebuild that went through the factory would therefore be visible below.
+        let level4 = ContainerNode.split(id: UUID(),
+                                         orientation: .horizontal,
+                                         children: [leafD, leafE],
+                                         ratios: [2.0, 1.0])
+        let level3 = ContainerNode.split(id: UUID(),
+                                         orientation: .vertical,
+                                         children: [leafC, level4],
+                                         ratios: [3.0, 1.0])
+        let level2 = ContainerNode.split(id: UUID(),
+                                         orientation: .horizontal,
+                                         children: [leafB, level3],
+                                         ratios: [1.0, 2.0])
+        let level1 = ContainerNode.split(id: UUID(),
+                                         orientation: .vertical,
+                                         children: [leafA, level2],
+                                         ratios: [1.0, 3.0])
+        tree.setRoot(level1)
+        tree.focusedNodeID = leafD.id
+        let focusBefore = tree.focusedNodeID
+
+        let changed = tree.setOrientation(.vertical)
+
+        #expect(changed == true)
+        // Walk the four split levels from the root down to the deepest one.
+        guard let split1 = tree.root, case .split = split1 else {
+            Issue.record("root must still be a split container")
+            return
+        }
+        let split2 = split1.children[1]
+        let split3 = split2.children[1]
+        let split4 = split3.children[1]
+
+        // All four levels flipped: vsplit -> hsplit, hsplit -> vsplit, vsplit -> hsplit, hsplit -> vsplit.
+        #expect(split1.orientation == .horizontal)
+        #expect(split2.orientation == .vertical)
+        #expect(split3.orientation == .horizontal)
+        #expect(split4.orientation == .vertical)
+
+        // Ratios byte-for-byte unchanged on every level (no factory re-normalization).
+        #expect(split1.ratios == [1.0, 3.0])
+        #expect(split2.ratios == [1.0, 2.0])
+        #expect(split3.ratios == [3.0, 1.0])
+        #expect(split4.ratios == [2.0, 1.0])
+
+        // Children order unchanged, level by level.
+        #expect(split1.children.map { $0.id } == [leafA.id, level2.id])
+        #expect(split2.children.map { $0.id } == [leafB.id, level3.id])
+        #expect(split3.children.map { $0.id } == [leafC.id, level4.id])
+        #expect(split4.children.map { $0.id } == [leafD.id, leafE.id])
+
+        // Every adjacent pair of levels is still opposite.
+        #expect(split1.orientation != split2.orientation)
+        #expect(split2.orientation != split3.orientation)
+        #expect(split3.orientation != split4.orientation)
+
+        // Focus still names the exact same node identity.
+        #expect(tree.focusedNodeID == focusBefore)
+        #expect(tree.focusedNodeID == leafD.id)
+        #expect(tree.findNode(by: leafD.id) != nil)
+    }
+
     @Test("setOrientation: focus on a split resolves the target to that split's parent")
     func testSetOrientationFocusOnSplitResolvesParentAsTarget() {
         let tree = ContainerTree(config: .default)

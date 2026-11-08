@@ -396,8 +396,14 @@ public final class ContainerTree: @unchecked Sendable, CustomStringConvertible {
     ///   `focusedNodeID` keeps pointing at the same node identity.
     @discardableResult
     public func setOrientation(_ orientation: SplitOrientation) -> Bool {
+        // The `case .split` pattern is part of the entry guard on purpose: `findParent(of:)`
+        // can only ever return a split container (`ContainerTree.swift`, `findParent(in:of:)`
+        // has a single `return current` inside the `.split` branch), so unwrapping the
+        // orientation here keeps the type contract in one place instead of asserting it
+        // one guard later through the optional `target.orientation`.
         guard let focusedID = focusedNodeID,
-              let target = findParent(of: focusedID) else {
+              let target = findParent(of: focusedID),
+              case .split(_, let targetOrientation, _, _) = target else {
             // No focus, focus not in the tree, or a single-leaf tree: there is no
             // split container above the focused node to flip.
             return false
@@ -405,17 +411,20 @@ public final class ContainerTree: @unchecked Sendable, CustomStringConvertible {
 
         // AeroSpace `TilingContainer.swift:47-48`: `if orientation == targetOrientation { return }`.
         // Deliberately an early return: the tree is not modified at all.
-        guard target.orientation != orientation else {
+        guard targetOrientation != orientation else {
             return false
         }
 
         // Collect the target and every split ancestor above it, up to the root.
+        // The walk holds the `ContainerNode` itself and only asks for the parent once per
+        // level: the previous version re-ran `findNode(by:)` and `findParent(of:)` — two
+        // root-down traversals — for every level of the chain.
         var chain: Set<UUID> = []
-        var cursor: UUID? = target.id
-        while let currentID = cursor {
-            guard let current = findNode(by: currentID), current.isSplit else { break }
-            chain.insert(currentID)
-            cursor = findParent(of: currentID)?.id
+        var cursor: ContainerNode? = target
+        while let current = cursor {
+            guard current.isSplit else { break }
+            chain.insert(current.id)
+            cursor = findParent(of: current.id)
         }
 
         guard let currentRoot = root, !chain.isEmpty else { return false }
