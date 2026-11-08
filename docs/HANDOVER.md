@@ -399,6 +399,28 @@ syncWindows()        // ← 内部若 membershipChanged 再调一次
 | 8 | `FocusController` 再拆（可选） | — | 397 行、8 个 MARK，可能还有 Divergent Change |
 | 9 | 跨屏 / 跨 Space 移动窗口 | 步 6、7 | 见 `docs/BACKLOG.md` 第 1 条 |
 
+### Lua 配置改造（操作者 2026-11-08 追加，优先级高于上面第 6–9 项）
+
+完整设计见 **`docs/LUA_CONFIG_DESIGN.md`**。操作者已确认四点：
+配置路径 `~/.config/spool/init.lua`；`spool config reset` 覆盖前备份；
+默认配置里写出当前 12 个键位（用户直接改，不是空表）；求值超时/死循环直接中止并整份回退默认。
+
+| 序 | 任务 | 依赖 | 状态 |
+| :--- | :--- | :--- | :--- |
+| L1 | vendoring Lua 5.4.7 + `LuaRuntime`（含超时与 instruction hook） | — | 🔄 A/B 进行中 |
+| L2 | `KeyChord` 解析（`"cmd+alt+h"` → 修饰键 + 虚拟键码） | — | 🔄 A/B 进行中 |
+| L3 | `config/default.lua` + 资源打包 + 启动复制 | L1 | |
+| L4 | `LayoutConfig` 从 JSON 切到 Lua | L1、L3 | |
+| L5 | `spool config` 四个子命令（path/check/reset/show） | L3、L4 | |
+| L6 | 快捷键接线（删 `mapKeyCodeToAction`，改查配置表） | L2、L4 | |
+
+### 已知未接线（等待 Lua 配置改造完成）
+
+- `swap` 与 `layout` 只有 CLI 入口，`SpoolApp` 的菜单项与 `GlobalHotkeyManager.Action` 里都没有。
+  它们会随 L6（快捷键接线）一起补上，不需要单独立项。
+- 浮动窗口持焦点时调用 `layout` 会翻转「上一次平铺焦点」的祖先链（`FocusController.swift:16` 说明该行为），
+  语义待定，登记在 `docs/BACKLOG.md`。
+
 ### 两组 A/B 的裁决结果（有据可查）
 
 | 任务 | 胜出 | 落选 | 判据 |
