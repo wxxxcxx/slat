@@ -5,6 +5,10 @@
 **测试**：108 passed / 12 suites
 **构建**：干净，工作区 clean
 
+> **给接手者的第一句话**：仓库里还有 **4 份已完成的 A/B 产出没有合并**（见第 9 节），每份都通过了自己的测试。你的第一件事不是写新功能，而是**开一个独立的审核 agent 审这四份，然后裁决合并**。
+>
+> 不要自己 review 代码（第 2 节说明了原因）。不要跳过审核直接合并。
+
 ---
 
 ## 1. 项目是什么
@@ -305,16 +309,18 @@ ScreenBounds         32  无状态
 
 ---
 
-## 4. 正在进行的工作（4 条车道）
+## 4. 进行中的四份产出（交接时已全部交付）
 
-**基线全部是 `dd2b983`。**
+**基线全部是 `dd2b983`。四条车道现在都已经交付，没有还在跑的。详见第 9 节的即时状态。**
 
 | 车道 | 任务 | agent | dispatch | 状态 |
 | :--- | :--- | :--- | :--- | :--- |
-| `redraw-a` | 切 Space 跳过无变化的代理窗口 | agy high | `ctx_ac575aa0071e` | 🔄 未提交（1 dirty） |
-| `redraw-b` | 同上 | pi | `ctx_0bf948b45bd5` | 🔄 未提交（clean） |
-| `flip-orient` | `setOrientation` 树操作 | agy high | `ctx_2d9e135ef9d7` | 🔄 未提交（1 dirty） |
-| `flip-orient-b` | 同上 | pi | `ctx_a61a631ec6d9` | ✅ **完成 `effef4e`**，115 tests |
+| `redraw-a` | 切 Space 跳过无变化的代理窗口 | agy high | `ctx_ac575aa0071e` | ✅ `2b6494c`，117 tests |
+| `redraw-b` | 同上 | pi | `ctx_0bf948b45bd5` | ✅ `d02322f`，129 tests |
+| `flip-orient` | `setOrientation` 树操作 | agy high | `ctx_2d9e135ef9d7` | ✅ `3a0fefb`，115 tests |
+| `flip-orient-b` | 同上 | pi | `ctx_a61a631ec6d9` | ✅ `effef4e`，115 tests |
+
+**四份产出全部未合并。**
 
 **任务书**：
 
@@ -446,35 +452,79 @@ Spaces: id64=1 (type=0, uuid 为空), id64=368 (type=4, uuid=1144E751-...)
 
 ---
 
-## 9. 交接时的即时状态（2026-11-07 最后一次更新）
+## 9. 交接时的即时状态（2026-11-07 交接时快照）
 
-### 已完成但未合并
+**以下内容是交接那一刻的状态。你接手时应该先 `git log --oneline` 和 `orca orchestration worker-list --json` 核实，因为这份快照可能已经过时。**
 
-| 车道 | commit | 测试 | 状态 |
+### 四份产出，全部完成，全部未合并
+
+| 车道 | commit | 测试 | 我的初步判断（**未经独立审核**） |
 | :--- | :--- | :--- | :--- |
-| `flip-orient`（agy） | `3a0fefb` | 115 | ✅ 完成，未合并 |
-| `flip-orient-b`（pi） | `effef4e` | 115 | ✅ 完成，未合并 |
+| `flip-orient`（agy） | `3a0fefb` | 115 | 落选 |
+| `flip-orient-b`（pi） | `effef4e` | 115 | **倾向胜出** |
+| `redraw-a`（agy） | `2b6494c` | 117 | 落选 |
+| `redraw-b`（pi） | `d02322f` | 129 | **倾向胜出** |
 
-**我的初步判断（未提交给独立审核）**：倾向 `flip-orient-b`。它的三处更细：
+### 我倾向 `flip-orient-b` 的理由
 
 1. 注释写明「用 raw enum case 而不是 `ContainerNode.split()` 工厂，否则 ratios 会被重新归一化」
 2. 测试 7 写成两次调用：先验 `.horizontal` 返回 `false`（noop），再验 `.vertical` 返回 `true` 且**内部 vsplit 不翻转** —— 直接证明「链的起点是 target 不是 focused」
-3. `flipped()` / `rebuilding()` 抽成 `private static`，职责更清
+3. `flipped()` / `rebuilding()` 抽成 `private static`
 
-**但按第 2 节的新规则，这个判断要交给独立审核 agent 复核后才能合并。**
+### 我倾向 `redraw-b` 的理由
 
-### 仍在跑
-
-| 车道 | agent | dispatch |
+| 维度 | redraw-a | redraw-b |
 | :--- | :--- | :--- |
-| `redraw-a`（切 Space 跳过无变化代理） | agy | `ctx_ac575aa0071e` |
-| `redraw-b` | pi | `ctx_0bf948b45bd5` |
+| 测试 | 117（+9） | **129（+21）** |
+| 相等性抽象 | 直接比较 `WindowTileState` + 特判 `.normal`/`.centered` 互等 | **引入 `LayoutEffect` 记录型，把「pass 到底写了什么」类型化** |
+| AX 读策略 | 读整个 `window.frame` | **只在记录匹配时才读；停靠中的窗口只读 `position` 不读 `size`** |
+| proxy 幂等 | 做了 | **主动不做，理由：外层跳过之后是死代码** |
 
-### 交接者的第一个动作建议
+三条都是实质差异，不是风格偏好：
 
-1. **等 `redraw-a` / `redraw-b` 交付**
-2. **开一个独立的审核 agent**，任务是审这三份产出（`3a0fefb` / `effef4e` / redraw 的胜者），只读不改
-3. 审核通过后按审核意见合并
-4. 清理 worktree
+1. **`LayoutEffect` 抵抗腐化。** redraw-a 靠特判达到相同效果，但每加一种 state 就要多一个特判分支；`LayoutEffect.init(_ state:)` 是穷尽 switch，漏了编译器报错。
+2. **停靠窗口只读 position 是对的。** 停靠窗口的尺寸归快照 worker 管（worker 按 `bestCaptureSize` 自己调），拿尺寸差异判断「窗口被移动了」是误判。
+3. **不留死代码。**
 
-**不要跳过审核直接合并。** 我这几轮的经验是：审核挖出来的问题都是真问题，而我自己看过的代码里确实有漏。
+### 但按第 2 节的规则，这些判断必须交给独立审核 agent 复核
+
+**审核通过后才能合并。** 不要跳过。
+
+### 接手者该做的四步
+
+1. **核实现状**：`git log --oneline -10`、`orca orchestration worker-list --json`、确认四份产出还在
+2. **开独立审核 agent**（`--keep-open`），让它：
+   - 交叉比对两组 A/B，给出可追溯裁决
+   - 找实现缺陷（攻击点见下）
+   - **产出回灌清单**：落选方做对了什么、胜出方缺了什么
+3. **按审核结论裁决 + 把回灌清单发回给胜出方**（`--keep-open` 保证会话还在）
+4. **回灌后再审一次，然后合并**
+
+### 审核 agent 该攻击的具体点（我列好，你直接用）
+
+**`setOrientation`：**
+
+- noop 路径是不是真的提前 `return`（不是翻两次回来）—— 让审核者用变异测试验证
+- 「目标 = 焦点最近**祖先** split」是否正确，特别是焦点停在 split 上时
+- 用 raw enum case 保留 ratios，验证翻转后 `ratios` 是否 byte-for-byte 不变
+- 测试 2（noop 不改树）的断言是否真的能区分「没改」和「改两次回来」
+
+**切 Space 跳过重绘：**
+
+- `.normal` 与 `.centered` 判为相等是否安全（`containerRect` 不参与比较会不会漏）
+- **`currentFrame` 为 `nil` 时 `shouldSkip` 会返回什么** —— 这是 redraw-a 的一个潜在漏洞，`nil` 意味着「读不到，不知道窗口在哪」，此时跳过可能导致窗口永远回不来
+- redraw-b 的 `liveWindowIsInPlace` 在 `liveFrame` 为 `nil` 时返回 `false`（强制 apply），确认这个行为
+- 停靠窗口只比较 origin 不比较 size —— 确认快照 worker 真的会自己调尺寸，否则窗口尺寸会失控
+- 三份测试是否「真测行为」而不是断言自己刚写的内部字段（**用变异测试验证**：删掉实现代码，测试是否变红）
+
+### 已知的遗留问题（交接前就有）
+
+- `WindowModel`（245 行）和 `FocusController`（397 行）仍是两个大类型
+- `LayoutApplier` 拆分后成了无状态命名空间
+- 拆分的五条边界条件是从控制流论证的，没有测试
+- **同 App 浮动窗口 Z 序**：聚焦平铺窗口会让浮动窗口掉到下面（10/10 复现），5 种 AX 顺序都无法同时满足「浮动在上 + 焦点在平铺」→ 已知缺口，见 `docs/I3_FLOATING_WINDOWS.md` §9
+- **多屏**：`SpaceTrees` 的 `treesBySpace` 把不同屏的 Space 混在一起，`adoptSpace` 的播种逻辑在多屏下会抢窗口
+
+### 第 6 节的「尚未验证的行为」清单不变
+
+**操作者要求：等全部功能完成之后再一次性在真实桌面上实测。** 不要提前开始验证，先把队列里的功能做完。
