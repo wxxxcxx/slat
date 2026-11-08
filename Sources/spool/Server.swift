@@ -16,6 +16,11 @@ public final class SpoolServer: @unchecked Sendable {
     private let ipcServer = IPCServer()
     public private(set) var coordinator: TilingCoordinator?
 
+    /// The two signal sources, held here because a `DispatchSource` stops delivering as soon as the last
+    /// reference to it dies. `setupSignalHandlers` used to keep them in local `let`s, so both sources were
+    /// deallocated before `RunLoop.main.run()` and Ctrl+C / `kill` left the daemon alive with its windows
+    /// still tiled — the same "the restore never runs" failure as `exit(0)` racing a `Task`.
+    private var signalSources: [DispatchSourceSignal] = []
     private init() {}
 
     /// Starts the Spool window management service with LPC / RPC server.
@@ -67,12 +72,24 @@ public final class SpoolServer: @unchecked Sendable {
     }
 
     /// Stops the server and gracefully restores windows and cleans up the socket.
+    ///
+    /// Every teardown step runs before `exit(0)`, on the thread that called this method. The restore in
+    /// particular cannot be handed to a `Task {}`: `exit(0)` does not give the concurrency runtime a
+    /// chance to run it, so the parked windows would stay offscreen forever (§5.5).
+    ///
+    /// Idempotent: the first caller runs the sequence and exits the process; a second caller can only
+    /// arrive before that `exit(0)` returns, and it sees `isRunning == false` and returns immediately.
     public func stop() {
         guard isRunning else { return }
         print("\n🛑 Shutting down Spool Daemon...")
         isRunning = false
 
-        Task { @MainActor in
+        // The coordinator is `@MainActor` and is created from the main run loop (`start()`), so every
+        // caller of `stop()` is already on the main thread: the RPC path comes from
+        // `handleRPCRequest` (wrapped in `DispatchQueue.main.sync`) and both signal sources use
+        // `queue: .main`. `assumeIsolated` states that fact instead of hopping asynchronously, which is
+        // what made `exit(0)` win the race.
+        MainActor.assumeIsolated {
             self.coordinator?.stop()
         }
 
@@ -319,5 +336,8 @@ public final class SpoolServer: @unchecked Sendable {
             self?.stop()
         }
         sigtermSource.resume()
+
+        // Retain both, or they are released at the end of this method and never fire.
+        signalSources = [sigintSource, sigtermSource]
     }
 }
