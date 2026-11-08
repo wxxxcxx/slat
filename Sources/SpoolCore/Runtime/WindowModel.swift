@@ -83,16 +83,44 @@ final class WindowModel {
                 other.tree.remove(windowID: window.id)
             }
         }
-        tree.insertDwindle(windowIDs: visible.map { $0.id }, in: ScreenBounds.current)
+        tree.insertDwindle(
+            windowIDs: Self.tilingCandidates(
+                visible: visible.map { $0.id },
+                floating: managed.floatingLayer.order
+            ),
+            in: ScreenBounds.current
+        )
     }
 
     // MARK: - Retile
+
+    /// The windows a tiling pass may lay out: the candidates offered, minus every window that already
+    /// belongs to the floating layer.
+    ///
+    /// Both layers count as "already known", the rule `reconcileMembership` states at its `managedIDs`
+    /// line. A float left in this list would be rebuilt into the tiling tree by `insertDwindle` and then
+    /// laid out by `applyLayout`, so the float would stop behaving like one and `status` would count it
+    /// twice.
+    ///
+    /// The order of `visible` is preserved, because it is the active Z-order `insertDwindle` relies on.
+    ///
+    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.1, §9.7.1.
+    nonisolated static func tilingCandidates(
+        visible: [WindowID],
+        floating: [WindowID]
+    ) -> [WindowID] {
+        let floats = Set(floating)
+        return visible.filter { !floats.contains($0) }
+    }
 
     /// Rebuilds the active Space's tree from scratch, in active Z-order.
     func retile() {
         let windows = SpoolKit.visibleWindows().filter { managed.isManaged($0) }
         spaces.currentTree.insertDwindle(
-            windowIDs: windows.map { $0.id },
+            windowIDs: Self.tilingCandidates(
+                visible: windows.map { $0.id },
+                floating: managed.floatingLayer.order
+            ),
             in: ScreenBounds.current
         )
     }

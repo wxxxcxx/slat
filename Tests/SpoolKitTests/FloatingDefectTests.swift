@@ -344,4 +344,92 @@ struct FloatingDefectTests {
 
         coordinator.isApplyingFloatingGeometry = false
     }
+
+    // MARK: - Real-machine D2: a retile must not put floats back in the tiling tree (§9.1, §9.7.1)
+
+    /// Traceability: `/tmp/report-realcheck.md` D2; `docs/I3_FLOATING_WINDOWS.md` §9.1, §9.7.1;
+    /// `Sources/SpoolCore/Runtime/WindowModel.swift` — `tilingCandidates`, `retile`, `adoptSpace`.
+    ///
+    /// The defect: `retile()` rebuilt the tree from `visibleWindows()` alone, so a window already in the
+    /// floating layer was inserted again as a tiled leaf. Two real windows then reported three managed
+    /// windows and the float stopped behaving like a float.
+    ///
+    /// `retile()` itself cannot be called here — it reads `SpoolKit.visibleWindows()` — so the tests
+    /// below cover the decision it now makes, and prove the decision is what keeps the tree correct by
+    /// feeding the result to `ContainerTree.insertDwindle`, exactly as `retile()` does.
+    @Test("D2: tilingCandidates drops the floating windows and keeps Z-order of the rest")
+    func tilingCandidatesDropsFloats() {
+        let visible: [WindowID] = [4_200_101, 4_200_102, 4_200_103, 4_200_104]
+        let floating: [WindowID] = [4_200_102, 4_200_104]
+
+        let candidates = WindowModel.tilingCandidates(visible: visible, floating: floating)
+        #expect(candidates == [4_200_101, 4_200_103], "floats leave, the rest keep their order")
+    }
+
+    @Test("D2: an empty floating layer keeps every candidate")
+    func tilingCandidatesWithEmptyLayer() {
+        let visible: [WindowID] = [4_200_111, 4_200_112, 4_200_113]
+
+        #expect(WindowModel.tilingCandidates(visible: visible, floating: []) == visible)
+    }
+
+    @Test("D2: floats that are not visible change nothing")
+    func tilingCandidatesIgnoresAbsentFloats() {
+        let visible: [WindowID] = [4_200_121, 4_200_122]
+        let floating: [WindowID] = [4_200_201, 4_200_202]
+
+        #expect(WindowModel.tilingCandidates(visible: visible, floating: floating) == visible)
+    }
+
+    @Test("D2: when every visible window is floating the candidate list is empty")
+    func tilingCandidatesWhenAllVisibleAreFloating() {
+        let visible: [WindowID] = [4_200_131, 4_200_132]
+
+        let candidates = WindowModel.tilingCandidates(visible: visible, floating: visible)
+        #expect(candidates.isEmpty)
+    }
+
+    /// The reproduction, reduced to data: two real windows, one of them floating. The tree built from
+    /// the candidates must hold exactly one leaf, and `status`'s two counts must add up to the two real
+    /// windows. Deleting the filter in `tilingCandidates` turns this test red: the tree would hold two
+    /// leaves and `tiled + floating` would report three managed windows for two real windows.
+    @Test("D2: one float plus one tiled window yields one tiled leaf, and the counts add up")
+    func tilingCandidateTreeHasNoDuplicateOfAFloat() {
+        let tiled: WindowID = 4_200_141
+        let floated: WindowID = 4_200_142
+        let visible: [WindowID] = [tiled, floated]
+        let floating: [WindowID] = [floated]
+
+        let tree = ContainerTree(config: .default)
+        tree.insertDwindle(
+            windowIDs: WindowModel.tilingCandidates(visible: visible, floating: floating),
+            in: Rect(x: 0, y: 0, width: 1440, height: 900)
+        )
+
+        #expect(tree.allWindowIDs == [tiled], "the float must not be a tiled leaf")
+        #expect(tree.allLeaves().count == 1)
+        #expect(tree.allWindowIDs.count + floating.count == visible.count,
+                "tiledWindows + floatingWindows must equal the real window count, not exceed it")
+    }
+
+    /// Requirement 4 of the task: filtering must not degrade the Z-order dwindle. With one float among
+    /// four visible windows, the three survivors still split in the order they arrived in.
+    @Test("D2: the surviving candidates still dwindle in active Z-order")
+    func tilingCandidatesKeepDwindleOrder() {
+        let first: WindowID = 4_200_151
+        let floated: WindowID = 4_200_152
+        let second: WindowID = 4_200_153
+        let third: WindowID = 4_200_154
+        let visible: [WindowID] = [first, floated, second, third]
+
+        let tree = ContainerTree(config: .default)
+        tree.insertDwindle(
+            windowIDs: WindowModel.tilingCandidates(visible: visible, floating: [floated]),
+            in: Rect(x: 0, y: 0, width: 1440, height: 900)
+        )
+
+        #expect(tree.allLeaves().map { $0.windowID } == [first, second, third],
+                "the leaves must keep the surviving Z-order")
+        #expect(tree.focusedWindowID == first, "insertDwindle still focuses the first (most active) window")
+    }
 }
