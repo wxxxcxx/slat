@@ -1,12 +1,12 @@
 # Spool 项目交接文档
 
 **交接时间**：2026-11-07（首版） / 2026-11-08（协调者续更）
-**main HEAD**：`ea9d17a`
-**测试**：137 passed / 13 suites
+**main HEAD**：`9e3e3cb`
+**测试**：142 passed / 14 suites
 **构建**：干净，工作区 clean
 
-> **给接手者的第一句话**：上一批 4 份 A/B 产出**已全部裁决并合并**（见第 5 节的裁决表），
-> 现在 main 是干净的 137 tests。当前正在跑的是待办队列第 3 项（`swap` 的 RPC + CLI 接线）的 A/B 两组。
+> **给接手者的第一句话**：队列第 1–3 项**已全部裁决并合并**（见第 5 节的裁决表），
+> 现在 main 是干净的 142 tests。当前正在跑的是第 4 项（`layout` 的 RPC + CLI 接线）的 A/B 两组。
 > 先读第 5 节确认队列位置，再按第 2 节的三角分离流程派活。
 >
 > 不要自己 review 代码，不要跳过独立审核直接合并，所有改动都走 A/B。
@@ -391,8 +391,8 @@ syncWindows()        // ← 内部若 membershipChanged 再调一次
 | :--- | :--- | :--- | :--- |
 | 1 | `setOrientation` 树操作 A/B | — | ✅ 已合并 `917e3b7` + `4030e8c` |
 | 2 | 切 Space 跳过无变化重绘 A/B | — | ✅ 已合并 `c93006e` + `ea9d17a` |
-| 3 | `swap` 的 RPC + CLI 接线 | — | 🔄 A/B 车道 `swap-rpc-a` / `swap-rpc-b` 正在跑 |
-| 4 | `layout` 的 RPC + CLI 接线 | 步 3（共用 `Server.swift` / `main.swift` 的 switch，**必须串行**） | |
+| 3 | `swap` 的 RPC + CLI 接线 | — | ✅ 已合并 `5347448` + `9e3e3cb` |
+| 4 | `layout` 的 RPC + CLI 接线 | — | 🔄 A/B 车道 `layout-rpc-a` / `layout-rpc-b` 正在跑 |
 | 5 | `Display` / `DisplayID` 类型 | `SpaceID` 已合并 | 数据来自 `SLSCopyManagedDisplaySpaces` |
 | 6 | `SpaceTrees` 按 Display 分组 | 步 5 | 现在 `[SpaceID: Tree]` 把不同屏的 Space 混在一起 |
 | 7 | `adoptSpace` 播种逻辑修复 | 步 6 | **多屏下会抢别的屏的窗口** |
@@ -404,6 +404,7 @@ syncWindows()        // ← 内部若 membershipChanged 再调一次
 | 任务 | 胜出 | 落选 | 判据 |
 | :--- | :--- | :--- | :--- |
 | `setOrientation` | pi `effef4e` | agy `3a0fefb` | 测试 7 写成两段式（先验 noop 再验翻转）；变异 M1 下 B 的测试 7 变红、A 的仍绿，A 无法防御 noop 被破坏 |
+| `swap` RPC+CLI 接线 | pi `e89966b` | agy `f0833e0` | 词表位置（B 独立 `DirectionWords.swift`，A 塞进 `ContainerNode.swift`）+ 测试守卫（B 锁死 `allCases` 无 `swapDirection`、测首字母大写全排列、测纯数字 ID 不被误判）。**两版都有 RPC 派发层零测试覆盖的缺口**（变异 M2/M4 全绿），属 `spool` 目标隔离的架构限制 |
 | 切 Space 跳过重绘 | pi `d02322f` | agy `2b6494c` | A 的 `hideAllProxies` / `discardProxy` 不清理「上次应用记录」，暂停后恢复会跳过已 orderOut 的代理 → 空容器（实测 `shouldSkip(... currentFrame: offscreenRect) == true`）；A 把测试闭包塞进生产 API；A 在变异 M4 下 117 条测试全绿（漏测四项相等判定） |
 
 两个胜出版本合并前都吸收过落选方的优点：`1def9db`（去掉祖先链遍历里冗余的 `findNode`）、`ea9d17a`（`LayoutEffect` 加 `Sendable`）。
