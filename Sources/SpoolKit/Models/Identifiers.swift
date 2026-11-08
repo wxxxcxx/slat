@@ -48,6 +48,79 @@ public struct SpaceID: RawRepresentable, Equatable, Hashable, Codable, Sendable,
     }
 }
 
+/// A strongly-typed, platform-independent identifier for a macOS display.
+///
+/// Mirrors the `Display Identifier` string that `SLSCopyManagedDisplaySpaces`
+/// reports for each display. On this machine that string is a UUID such as
+/// `"37D8832A-2D66-02CA-B9F7-8F30A301B230"`, and it is byte-for-byte equal to the
+/// string produced by `CGDisplayCreateUUIDFromDisplayID` for the same display.
+///
+/// The value is deliberately not validated: the empty string is representable
+/// because no measurement so far rules it out for a display identifier, and this
+/// type must not crash on unexpected input. No special handling is attached to any
+/// specific string (`"Main"` included) — only observed values get semantics.
+///
+/// Derive one from a `CGDirectDisplayID` through `DisplayBridge.displayID(forDisplay:)`,
+/// which keeps the CoreGraphics type out of the domain model.
+public struct DisplayID: RawRepresentable, Equatable, Hashable, Codable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(_ rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public var description: String {
+        "\(rawValue)"
+    }
+}
+
+/// The kind of a macOS Space, as reported by the `type` key inside the
+/// `Spaces` array of `SLSCopyManagedDisplaySpaces`.
+///
+/// Only two values have been observed on this machine: `0` (`userDesktop`) and `4`
+/// (`fullscreenApp`). Every other value — including `2`, `5` and `6`, which appear
+/// only in third-party reverse-engineering notes or nested sub-dictionaries and have
+/// never shown up in the top-level `Spaces` array here — falls into `.other`, which
+/// preserves the original integer. Naming those unverified values as cases would turn
+/// a guess into a compile-time contract; promote them one by one once a real machine
+/// reports them.
+public enum SpaceType: Equatable, Hashable, Codable, Sendable, CustomStringConvertible {
+    case userDesktop
+    case fullscreenApp
+    case other(Int)
+
+    public init(rawValue: Int) {
+        switch rawValue {
+        case 0:
+            self = .userDesktop
+        case 4:
+            self = .fullscreenApp
+        default:
+            self = .other(rawValue)
+        }
+    }
+
+    public var rawValue: Int {
+        switch self {
+        case .userDesktop: return 0
+        case .fullscreenApp: return 4
+        case let .other(val): return val
+        }
+    }
+
+    public var description: String {
+        switch self {
+        case .userDesktop: return "userDesktop"
+        case .fullscreenApp: return "fullscreenApp"
+        case let .other(val): return "other(\(val))"
+        }
+    }
+}
+
 /// A strongly-typed, platform-independent identifier for an application process.
 public struct ProcessID: Equatable, Hashable, Codable, Sendable, CustomStringConvertible, ExpressibleByIntegerLiteral {
     public let rawValue: Int32
