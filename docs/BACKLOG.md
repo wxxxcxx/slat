@@ -113,3 +113,31 @@ CGDisplayIsMain(ids[i]);
 
 - **方向聚焦改为 i3 树遍历**（commit `5714920`、`263ac83`）：几何中心算法已整段删除，改为向上冒泡 + 焦点栈 + 四档 `focus_wrapping`。分析文档见 [`I3_FOCUS_DIRECTION_LOGIC.md`](./I3_FOCUS_DIRECTION_LOGIC.md)。
 - **明确不做**：tabbed / stacked 布局。
+
+---
+
+## 4. 浮动窗口持焦点时 `layout` 的语义（未决）
+
+### 4.1 现象
+
+`FocusController` 里 `ContainerTree.focusedNodeID` 只跟踪**平铺树内部**的焦点（`Sources/SpoolCore/Focus/FocusController.swift:16`
+的注释明确写了这一点）。所以当焦点停在一个浮动窗口上时，`focusedNodeID` 保留的是上一次平铺焦点的节点 ID，
+而不是 `nil`。
+
+后果：此刻执行 `spool layout horizontal`，`ContainerTree.setOrientation` 会翻转「上一次平铺焦点」的祖先链 ——
+用户看到的是一个他当前没在看的容器被翻转了。
+
+### 4.2 为什么现在不做
+
+三个候选语义各有代价，没有实测数据能判定哪个对：
+
+| 方案 | 行为 | 代价 |
+| :--- | :--- | :--- |
+| A | 保持现状（翻转上一次平铺焦点） | 用户看不到效果的来源 |
+| B | 返回 `noTilingFocus`，什么都不做 | 与 `moveWindow` / `resizeWindow` 的既有 `noFloatingFocus` 对称，但用户可能觉得"命令没反应" |
+| C | 先 `focusTiling()` 再翻转 | 副作用太大：`layout` 会改变焦点，违反「布局命令不改焦点」的直觉 |
+
+### 4.3 待定条件
+
+需要先在真实桌面验证：浮动焦点下用户到底期不期待 `layout` 生效。等操作者的「全部功能完成后一次性实测」
+（`docs/HANDOVER.md` 第 6 节）那一轮再一起定。
