@@ -207,6 +207,13 @@ func handleSwapWindows(_ args: [String]) {
     }
 }
 
+/// Usage text for the `layout` command, shown when arguments are missing or invalid.
+let layoutUsage = """
+Usage:
+  spool layout <orient>         Flip the focused container's orientation chain:
+                                horizontal | vertical
+"""
+
 /// Handles `spool layout <orient>`.
 ///
 /// Flips the orientation chain of the focused container's ancestor splits.
@@ -214,7 +221,7 @@ func handleSwapWindows(_ args: [String]) {
 /// Missing or illegal words print usage and exit(1) without contacting the daemon.
 func handleLayout(args: [String]) {
     guard let word = args.first, args.count == 1, SplitOrientation.parseCommandWord(word) != nil else {
-        printUsage()
+        print(layoutUsage)
         exit(1)
     }
 

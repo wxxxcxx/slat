@@ -67,12 +67,14 @@ struct LayoutCommandTests {
 
     // MARK: - 4. Valid flip returns true and flips orientation
 
-    @Test("valid flip returns true and flips root orientation, keeping children order")
+    @Test("valid flip returns true and flips root orientation, keeping children order and ratios")
     func testSetOrientationValidFlip() {
         let tree = ContainerTree(config: .default)
         let leafA = ContainerNode.leaf(windowID: WindowID(4_300_101))
         let leafB = ContainerNode.leaf(windowID: WindowID(4_300_102))
-        let root = ContainerNode.split(orientation: .horizontal, children: [leafA, leafB])
+        let root = ContainerNode.split(orientation: .horizontal,
+                                       children: [leafA, leafB],
+                                       ratios: [0.25, 0.75])
         tree.setRoot(root)
         tree.focusedNodeID = leafA.id
 
@@ -81,6 +83,7 @@ struct LayoutCommandTests {
         #expect(changed == true)
         #expect(tree.root?.orientation == .vertical)
         #expect(tree.root?.children.map { $0.windowID } == [WindowID(4_300_101), WindowID(4_300_102)])
+        #expect(tree.root?.ratios == [0.25, 0.75])
         #expect(tree.focusedNodeID == leafA.id)
     }
 
@@ -146,18 +149,25 @@ struct LayoutCommandTests {
 
         #expect(changed == true)
 
-        // 1. Root split: was .horizontal -> must flip to .vertical
+        // 1. Root split: was .horizontal -> must flip to .vertical, preserving id and children
+        #expect(tree.root?.id == rootH.id)
         #expect(tree.root?.orientation == .vertical)
+        #expect(tree.root?.children[0].id == leafA.id)
         #expect(tree.root?.children[0].windowID == WindowID(4_300_401))
 
-        // 2. Middle split: was .vertical -> must flip to .horizontal
+        // 2. Middle split: was .vertical -> must flip to .horizontal, preserving id and children
         let middle = tree.root?.children[1]
+        #expect(middle?.id == middleV.id)
         #expect(middle?.orientation == .horizontal)
+        #expect(middle?.children[0].id == leafB.id)
         #expect(middle?.children[0].windowID == WindowID(4_300_402))
 
-        // 3. Inner split: was .horizontal -> must flip to .vertical
+        // 3. Inner split: was .horizontal -> must flip to .vertical, preserving id and children
         let inner = middle?.children[1]
+        #expect(inner?.id == innerH.id)
         #expect(inner?.orientation == .vertical)
+        #expect(inner?.children[0].id == leafC.id)
+        #expect(inner?.children[1].id == leafD.id)
         #expect(inner?.children.map { $0.windowID } == [WindowID(4_300_403), WindowID(4_300_404)])
 
         // 4. Focus remains on leafC
