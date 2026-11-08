@@ -422,17 +422,31 @@ syncWindows()        // ← 内部若 membershipChanged 再调一次
 
 ### 已实测的平台事实（省得重新查）
 
-`SLSCopyManagedDisplaySpaces` 本机实测返回：
+`SLSCopyManagedDisplaySpaces` 本机实测（2026-11-08 重测；完整报告 `/tmp/report-display-probe.md`）：
 
 ```text
-Display Identifier: 37D8832A-2D66-02CA-B9F7-8F30A301B230   (__NSCFString, UUID 形式)
-Current Space id64: 368
-Spaces: id64=1 (type=0, uuid 为空), id64=368 (type=4, uuid=1144E751-...)
+顶层：CFArray，1 个元素（= 显示器数）
+显示器字典的 3 个 key：
+  Display Identifier = CFString "37D8832A-2D66-02CA-B9F7-8F30A301B230"
+  Current Space      = CFDictionary（与 Spaces 里当前活跃那个同源）
+  Spaces             = CFArray，2 个元素：
+    Space #0: id64=1   type=0  uuid=""（空字符串）
+    Space #1: id64=368 type=4  uuid="1144E751-50A9-456A-A165-FD349E0CA70C"
+嵌套（不是顶层 Space）：WallSpace 里 id64=369 type=6；TileSpaces 里 id64=370 type=5
 ```
 
-- `DisplayID` 该包 `String`（那个 UUID）
-- `SpaceID` 该包 `UInt64`（用 `id64` / `ManagedSpaceID`，**不要用 `uuid`** —— 全屏 Space 的 uuid 是空字符串）
-- **只测过单屏**。多屏结构**未验证**，做步 5 前应该先实测一次
+**ID 空间已确认统一**：`SLSGetActiveSpace(cid)` 返回 368，等于 `Current Space["id64"]`，
+也等于 `SLSCopySpacesForWindows` 返回的 space id。所以 `SpaceID(UInt64)` 能同时用于这三条路径。
+
+- `DisplayID` 包 `String`（**已实现**，`Sources/SpoolKit/Models/Identifiers.swift`）。
+  `CGDisplayCreateUUIDFromDisplayID` 转出的字符串与 `Display Identifier` **逐字相等**，
+  反向 `CGDisplayGetDisplayIDFromUUID` 也能转回 —— 所以不必依赖私有接口取字符串。
+- `SpaceID` 包 `UInt64`，用 `id64`。**旧记录说「全屏 Space 的 uuid 是空字符串」是错的**（已实测更正）：
+  主桌面 Space 的 uuid 才是空字符串，全屏 Space 有有效 UUID。不要用 `uuid` 作主键。
+- `SpaceType` 只对实测过的 `0`（`userDesktop`）和 `4`（`fullscreenApp`）给命名，其余全部 `.other(Int)` 兜底。
+  **不要**给 `2`/`5`/`6` 加具名 case —— 它们在本机顶层 `Spaces` 里从未出现（`6`/`5` 只见于嵌套子字典）。
+- **只测过单屏。** 多屏下这 4 项仍未验证：顶层数组排序规则、副屏默认 Space 的 uuid 是否为空、
+  多屏时 `SLSGetActiveSpace` 返回哪块屏、屏幕拔插时的 Space 迁移行为。做第 6 项前若能量到多屏数据应先测。
 
 ---
 
