@@ -34,9 +34,21 @@ let package = Package(
         ),
     ],
     targets: [
+        // CLua: vendored Lua 5.4.7 C 源码 (MIT, 见 docs/third-party/LUA-LICENSE.txt)
+        .target(
+            name: "CLua",
+            path: "Sources/CLua",
+            sources: ["src"],
+            publicHeadersPath: "include",
+            cSettings: [
+                .define("LUA_USE_MACOSX"),
+                .headerSearchPath("internal"),
+            ]
+        ),
         // SpoolKit: 基础库 (窗口操作、枚举、截图、零闪烁约束探测、模型、IPCClient)
         .target(
             name: "SpoolKit",
+            dependencies: ["CLua"],
             linkerSettings: [
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("CoreGraphics"),
