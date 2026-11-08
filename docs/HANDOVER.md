@@ -422,6 +422,16 @@ syncWindows()        // ← 内部若 membershipChanged 再调一次
 
 D3、D4 仍待修。
 
+### 一条口径更正（留给后来者，避免重复犯错）
+
+修 D1 的 A 车道在报告里写「Task 来不及被**协作线程池**调度」。这个说法不对：
+`Task { @MainActor in ... }` 投的是**主 actor 执行器**（Darwin 上是主线程的 `DispatchQueue.main` / `RunLoop.main`），
+不是 Swift 的全局协作线程池。准确机制是 `exit(0)` 直接 `_exit` 终止进程、**不回到 RunLoop**，
+所以主 actor 队列里那个还没开始的 Job 从未被泵取。
+
+差别很重要：说「协作线程池」会让人以为任务跑在别的线程、只是来不及；说「主 actor 队列没被 drain」
+才指向真实原因 —— 主线程忙着自己走完 `stop()` 并退出，根本没机会回到事件循环。
+
 `D4` 的判断需要先核实一件事：那个 32pt 窗口的 AX subrole 到底是什么。我查过
 `Sources/SpoolCore/Floating/WindowClassifier.swift:105-125`，它按规范实现了「subrole 为空一律浮动」，
 这正是 `docs/I3_FLOATING_WINDOWS.md` §9.2 细则第 1 条要求的。所以要么是规范本身漏了这一类窗口，
