@@ -1,12 +1,13 @@
 # Spool 项目交接文档
 
 **交接时间**：2026-11-07（首版） / 2026-11-08（协调者续更）
-**main HEAD**：`c4c62c7`
-**测试**：160 passed / 16 suites
+**main HEAD**：`e4c61a7`
+**测试**：193 passed / 17 suites
 **构建**：干净，工作区 clean
 
 > **给接手者的第一句话**：队列第 1–3 项**已全部裁决并合并**（见第 5 节的裁决表），
-> 现在 main 是干净的 160 tests。队列第 1–5 项已全部合并，下一项是第 6 项（`SpaceTrees` 按 Display 分组）。
+> 现在 main 是干净的 193 tests。真机测试发现的 D1、D2 已修完并合并；
+> 下一步是 D3（CLI 缺 `spool toggleFloating`）与 D4（32pt 辅助窗口被纳管），然后才回到队列第 6 项与 Lua 配置改造。
 > 先读第 5 节确认队列位置，再按第 2 节的三角分离流程派活。
 >
 > 不要自己 review 代码，不要跳过独立审核直接合并，所有改动都走 A/B。
@@ -406,13 +407,20 @@ syncWindows()        // ← 内部若 membershipChanged 再调一次
 
 | 编号 | 严重度 | 缺陷 | 可疑位置 | 复现率 |
 | :--- | :--- | :--- | :--- | :--- |
-| **D1** | **阻塞** | `spool quit` 里 `Task { coordinator?.stop() }` 与紧随其后的 `exit(0)` 竞争，异步 Task 来不及执行，`gracefulRestore()` 没跑 → 离屏停靠的真实窗口永久留在屏幕外 | `Sources/spool/Server.swift:74-82` | 10/10 |
-| **D2** | **高** | `retile()` 未排除浮动层窗口，把浮动窗口重新塞回平铺树 → `managedWindows` 虚增（2 个窗口报 3），浮动失效 | `Sources/SpoolCore/Runtime/WindowModel.swift:91-96` | 10/10 |
+| **D1** | **阻塞** | `spool quit` 里 `Task { coordinator?.stop() }` 与紧随其后的 `exit(0)` 竞争，异步 Task 来不及执行，`gracefulRestore()` 没跑 → 离屏停靠的真实窗口永久留在屏幕外。**修的时候又挖出第二个根因**：`setupSignalHandlers()` 把两个 `DispatchSourceSignal` 存在局部 `let` 里，方法返回即被 ARC 释放，而信号已先被设为 `SIG_IGN`，于是 Ctrl+C 和 `kill` 连 `stop()` 都进不去、进程根本不退出 | `Sources/spool/Server.swift` | 10/10 |
+| **D2** | **高** | `retile()` 未排除浮动层窗口，把浮动窗口重新塞回平铺树 → `managedWindows` 虚增（2 个窗口报 3），浮动失效 | `Sources/SpoolCore/Runtime/WindowModel.swift` | 10/10 |
 | **D3** | 中 | CLI 没有 `spool toggleFloating` 子命令（RPC 与菜单栏都有） | `Sources/spool/main.swift` 的 `switch command` | 10/10 |
 | **D4** | 中 | 全屏 Space 冷启动时把一个 32pt 高的非标准窗口纳管成浮动窗口（`managedWindows=1`，期望 0） | `Sources/SpoolCore/Floating/WindowClassifier.swift` + `Window.swift:101-107` 的 `isStandardWindow` fallback | 10/10 |
 
-**D1 和 D2 必须在 Lua 配置改造开始前修掉。** D1 会让用户丢窗口，D2 会让浮动层完全不可用。
-D3、D4 可以排在 Lua 改造之后。
+**D1 与 D2 已修完并合并**（`9eed7a1`、`e4c61a7`，193 tests）。
+修复 D1 时发现「SIGINT/SIGTERM 信号源被释放」是独立的第二个根因，两条都记在 `9eed7a1` 的 commit body 里。
+
+两个已确认的测试缺口（都是架构边界，不是疏忽）：
+- `retile()` 的调用本身无单元测试守护（变异把修复移除后 193 条测试全绿），因为 `WindowModel` 硬编码调
+  `SpoolKit.visibleWindows()`，没有可注入抽象。只能靠真机验证。
+- `SpoolServer.stop()` 同理（`spool` 目标不被 `SpoolKitTests` 依赖）。
+
+D3、D4 仍待修。
 
 `D4` 的判断需要先核实一件事：那个 32pt 窗口的 AX subrole 到底是什么。我查过
 `Sources/SpoolCore/Floating/WindowClassifier.swift:105-125`，它按规范实现了「subrole 为空一律浮动」，
