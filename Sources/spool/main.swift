@@ -25,6 +25,7 @@ func printUsage() {
       swap <dir>        Swap the focused window with the nearest window in that
                         direction: left | right | up | down (aliases h | l | k | j)
       swap <id1> <id2>  Swap positions of two windows in the container tree
+      layout <orient>   Flip the focused container's orientation chain: horizontal | vertical
       quit              Gracefully terminate the running daemon
       rpc <method> [k:v] Send a custom JSON-RPC request over the local IPC socket
 
@@ -206,6 +207,35 @@ func handleSwapWindows(_ args: [String]) {
     }
 }
 
+/// Handles `spool layout <orient>`.
+///
+/// Flips the orientation chain of the focused container's ancestor splits.
+/// Valid words are "horizontal" or "vertical" (case-insensitive).
+/// Missing or illegal words print usage and exit(1) without contacting the daemon.
+func handleLayout(args: [String]) {
+    guard let word = args.first, args.count == 1, SplitOrientation.parseCommandWord(word) != nil else {
+        printUsage()
+        exit(1)
+    }
+
+    do {
+        let resp = try IPCClient.call(method: "layout", params: ["orientation": word])
+        if resp.success {
+            let status = resp.data?["status"] ?? ""
+            let orientation = resp.data?["orientation"] ?? word
+            if status == "unchanged" {
+                print("↔️  Layout unchanged: focused container's ancestor split is already \(orientation).")
+            } else {
+                print("✅ Flipped orientation chain for focused container (target: \(orientation)).")
+            }
+        } else {
+            print("❌ Failed: \(resp.error ?? "Unknown error")")
+        }
+    } catch {
+        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+    }
+}
+
 func handleMove(args: [String]) {
     guard let direction = args.first else {
         print("Error: Missing direction. Expected: left, right, up, down")
@@ -314,6 +344,9 @@ case "rescue":
 
 case "swap":
     handleSwap(args: commandArgs)
+
+case "layout":
+    handleLayout(args: commandArgs)
 
 case "quit":
     handleQuitDaemon()

@@ -255,6 +255,33 @@ public final class SpoolServer: @unchecked Sendable {
                 message: "Missing parameters. Try 'swap direction:<left|right|up|down>' or 'swap windowA:<id> windowB:<id>'"
             )
 
+        case RPCMethod.layout.rawValue:
+            let params = request.params ?? [:]
+            guard let rawOrientation = params["orientation"] else {
+                return RPCResponse.failure(
+                    id: request.id,
+                    message: "Missing 'orientation' parameter. Expected 'horizontal' or 'vertical'"
+                )
+            }
+            guard let orientation = SplitOrientation.parseCommandWord(rawOrientation) else {
+                return RPCResponse.failure(
+                    id: request.id,
+                    message: "Invalid orientation '\(rawOrientation)'. Expected 'horizontal' or 'vertical'"
+                )
+            }
+            if coordinator.tree.setOrientation(orientation) {
+                coordinator.applyLayout()
+                return RPCResponse.ok(id: request.id, data: [
+                    "status": "changed",
+                    "orientation": orientation.rawValue
+                ])
+            } else {
+                return RPCResponse.ok(id: request.id, data: [
+                    "status": "unchanged",
+                    "orientation": orientation.rawValue
+                ])
+            }
+
         case RPCMethod.quit.rawValue:
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
                 self?.stop()
