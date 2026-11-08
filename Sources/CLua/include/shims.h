@@ -180,4 +180,25 @@ static inline void spool_lua_openlibs_config_safe(lua_State *L) {
     spool_lua_clear_field(L, LUA_OSLIBNAME, "tmpname");
 }
 
+/* Removes the escape hatches that let a chunk swallow the budget abort.
+   `spool_lua_budget_hook` aborts with `luaL_error`, which raises an ordinary Lua
+   error, so `pcall` / `xpcall` can catch it:
+
+       while true do pcall(function() while true do end end) end
+
+   loops forever (measured in L1, see docs/LUA_CONFIG_DESIGN.md section 4bis).
+   With `pcall` and `xpcall` gone there is nothing left to catch the abort with.
+   `error` is removed too, so a chunk cannot raise through the same path; `assert`
+   stays because it raises rather than swallows. `coroutine` is removed as a whole
+   library: each coroutine copies the state's extra space and keeps its own hook
+   bookkeeping, and a config file is plain data that never needs one.
+
+   Called by `LuaRuntime` right after `spool_lua_openlibs_config_safe`. */
+static inline void spool_lua_harden_config_sandbox(lua_State *L) {
+    spool_lua_clear_global(L, LUA_COLIBNAME);
+    spool_lua_clear_global(L, "pcall");
+    spool_lua_clear_global(L, "xpcall");
+    spool_lua_clear_global(L, "error");
+}
+
 #endif

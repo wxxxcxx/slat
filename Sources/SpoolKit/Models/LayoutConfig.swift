@@ -165,7 +165,7 @@ public struct LayoutConfig: Equatable, Hashable, Codable, Sendable, CustomString
     /// purpose: pressing a direction at the outermost edge jumps to the far end. That
     /// jump-back is surprising if you never use `focus parent`, so Spool defaults to the
     /// more intuitive `off`; `on` / `force` / `workspace` stay reachable through
-    /// `~/.config/spool/config.json` (see `LayoutConfig.load(from:)`).
+    /// `~/.config/spool/init.lua` (see `LayoutConfig.load(from:)`).
     public var focusWrapping: FocusWrapping
 
     public init(
@@ -238,42 +238,5 @@ public struct LayoutConfig: Equatable, Hashable, Codable, Sendable, CustomString
             windowCornerRadius: try container.decodeIfPresent(Double.self, forKey: .windowCornerRadius) ?? builtIn.windowCornerRadius,
             focusWrapping: try container.decodeIfPresent(FocusWrapping.self, forKey: .focusWrapping) ?? builtIn.focusWrapping
         )
-    }
-}
-
-// MARK: - Config File Loading
-
-extension LayoutConfig {
-    /// Absolute path of the user config file: `~/.config/spool/config.json`.
-    public static var defaultConfigPath: String {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".config/spool/config.json")
-            .path
-    }
-
-    /// Loads the user config file, falling back to `LayoutConfig.default` when it is unusable.
-    ///
-    /// Behaviour, in order:
-    /// - File missing: return the default config silently. Never creates the file, never errors.
-    /// - File unreadable / invalid UTF-8 / invalid JSON / invalid field value: write one line to
-    ///   `stderr` naming the path and the reason, then return the default config. Starting the
-    ///   window manager with no configuration beats refusing to start.
-    /// - File valid: return the decoded config, with unmentioned fields at their defaults.
-    ///
-    /// This is read once at construction time; there is no hot reload, so editing the file
-    /// requires restarting the daemon.
-    public static func load(from path: String = LayoutConfig.defaultConfigPath) -> LayoutConfig {
-        guard FileManager.default.fileExists(atPath: path) else {
-            return .default
-        }
-        do {
-            let data = try Data(contentsOf: URL(fileURLWithPath: path))
-            return try JSONDecoder().decode(LayoutConfig.self, from: data)
-        } catch {
-            FileHandle.standardError.write(
-                Data("spool: config error at \(path): \(error); using built-in defaults.\n".utf8)
-            )
-            return .default
-        }
     }
 }

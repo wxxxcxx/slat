@@ -17,6 +17,52 @@ public struct LuaRuntimeError: Error, CustomStringConvertible {
     public var description: String { message }
 }
 
+/// Which standard-library surface a `LuaRuntime` exposes to the chunk it evaluates.
+///
+/// Both modes share the filesystem/process restrictions installed by
+/// `spool_lua_openlibs_config_safe` (`io`, `package`, `debug`, `dofile`, `loadfile`,
+/// `os.execute`, `os.exit`, `os.remove`, `os.rename`, `os.tmpname` are all gone).
+/// They differ in the escape hatches that can swallow the evaluation-budget abort:
+///
+/// - `.config` (the default) also removes `pcall`, `xpcall`, `error` and the whole
+///   `coroutine` library. Without `pcall` nothing is left to catch the budget abort
+///   with, so `while true do pcall(function() while true do end end) end` terminates
+///   instead of hanging. The measurement is in `docs/LUA_CONFIG_DESIGN.md` §4bis.
+/// - `.scripting` keeps them. Use it only when the chunk genuinely needs to handle its
+///   own errors, because there the budget abort is an ordinary catchable Lua error.
+public enum LuaSandboxMode: Sendable {
+    /// Data-only configuration: no `pcall`, `xpcall`, `error`, `coroutine`.
+    case config
+
+    /// Keeps `pcall`, `xpcall`, `error` and `coroutine`; the budget abort is catchable.
+    case scripting
+}
+
+/// The Lua type of a global variable, as seen from Swift.
+///
+/// A missing global and a global explicitly set to `nil` are both `.absent`: Lua does not
+/// keep that difference, and a configuration file that writes `gap = nil` means "not set".
+public enum LuaValueKind: Equatable, Sendable, CustomStringConvertible {
+    case absent
+    case number
+    case string
+    case boolean
+    case table
+    /// Any other Lua type, named by Lua itself (`"function"`, `"userdata"`, …).
+    case other(String)
+
+    public var description: String {
+        switch self {
+        case .absent: return "nil"
+        case .number: return "number"
+        case .string: return "string"
+        case .boolean: return "boolean"
+        case .table: return "table"
+        case .other(let name): return name
+        }
+    }
+}
+
 /// A short-lived Lua interpreter used to evaluate one configuration chunk.
 ///
 /// The interpreter owns exactly one `lua_State`. That state is private: the raw
@@ -45,6 +91,13 @@ public struct LuaRuntimeError: Error, CustomStringConvertible {
 /// `os.execute`, `os.exit`, `os.remove`, `os.rename`, `os.tmpname`, `dofile` and
 /// `loadfile` are removed. `os.getenv`, `os.time`, `os.date`, `os.clock` and
 /// `os.difftime` stay available.
+///
+/// ## Sandbox mode
+///
+/// The removals above apply in both `LuaSandboxMode` cases. `.config` (the default, used
+/// for `~/.config/spool/init.lua`) additionally removes `pcall`, `xpcall`, `error` and
+/// `coroutine`, because `pcall` can catch the budget abort and turn an infinite loop into
+/// a permanent hang; `docs/LUA_CONFIG_DESIGN.md` §4bis records the measurement.
 public final class LuaRuntime {
 
     // MARK: - Tuning defaults
@@ -75,19 +128,28 @@ public final class LuaRuntime {
     /// Not `let`: an aborted evaluation rebuilds the interpreter, see `rebuildState()`.
     private var luaState: OpaquePointer
 
+    /// Sandbox surface chosen at construction. `.config` unless the caller asks otherwise.
+    public let sandboxMode: LuaSandboxMode
+
     /// Opens a fresh `lua_State` with the configuration-safe libraries loaded.
     ///
     /// `luaL_newstate` only returns `NULL` when it cannot allocate the state at all
     /// (out of memory). That condition leaves no interpreter to talk to and cannot be
     /// reported through `LuaRuntimeError`, so it traps with an explicit message.
-    public init() {
+    ///
+    /// - Parameter sandboxMode: `.config` additionally strips `pcall`, `xpcall`, `error`
+    ///   and `coroutine`, closing the swallowed-abort hole documented in
+    ///   `docs/LUA_CONFIG_DESIGN.md` section 4bis. The default is `.config`, because a
+    ///   configuration file is data, not a program.
+    public init(sandboxMode: LuaSandboxMode = .config) {
         guard let opened = luaL_newstate() else {
             fatalError("LuaRuntime: luaL_newstate failed, out of memory")
         }
         luaState = opened
+        self.sandboxMode = sandboxMode
         stateGeneration = 1
         spool_lua_budget_install(opened)
-        spool_lua_openlibs_config_safe(opened)
+        LuaRuntime.openLibraries(on: opened, sandboxMode: sandboxMode)
     }
 
     deinit {
@@ -190,6 +252,47 @@ public final class LuaRuntime {
         return numberValueOnTop()
     }
 
+    /// Reads a string global, returning `nil` when the global is absent (or `nil`).
+    ///
+    /// A present global of another type throws, so a caller can tell "not written" from
+    /// "written with the wrong type".
+    public func optionalString(_ name: String) throws -> String? {
+        let type = lua_getglobal(luaState, name)
+        defer { spool_lua_pop(luaState, 1) }
+        if type == LUA_TNIL || type == LUA_TNONE {
+            return nil
+        }
+        guard type == LUA_TSTRING, let pointer = lua_tolstring(luaState, -1, nil) else {
+            throw LuaRuntimeError(
+                message: "global '\(name)' is \(LuaRuntime.typeName(type)), expected a string"
+            )
+        }
+        return String(cString: pointer)
+    }
+
+    /// Reads a boolean global, returning `nil` when the global is absent (or `nil`).
+    public func optionalBoolean(_ name: String) throws -> Bool? {
+        let type = lua_getglobal(luaState, name)
+        defer { spool_lua_pop(luaState, 1) }
+        if type == LUA_TNIL || type == LUA_TNONE {
+            return nil
+        }
+        guard type == LUA_TBOOLEAN else {
+            throw LuaRuntimeError(
+                message: "global '\(name)' is \(LuaRuntime.typeName(type)), expected a boolean"
+            )
+        }
+        return lua_toboolean(luaState, -1) != 0
+    }
+
+    /// The Lua type of a global. A missing global is `.absent`, indistinguishable from an
+    /// explicit `nil` because Lua does not keep that difference.
+    public func kind(ofGlobal name: String) -> LuaValueKind {
+        let type = lua_getglobal(luaState, name)
+        defer { spool_lua_pop(luaState, 1) }
+        return LuaRuntime.kind(forLuaType: type)
+    }
+
     // MARK: - Tables
 
     /// The length of a global table, or `0` when the global is absent or not a table.
@@ -218,6 +321,29 @@ public final class LuaRuntime {
         defer { lua_settop(luaState, top) }
 
         guard lua_getfield(luaState, -1, field) == LUA_TNUMBER else { return nil }
+        return Double(lua_tonumberx(luaState, -1, nil))
+    }
+
+    /// Reads `table[field]` as a number, where `table` is a global table.
+    ///
+    /// Returns `nil` when the field is absent; throws when it is present with a non-number
+    /// type. The older `numberField(table:index:field:)` accessor cannot make that
+    /// distinction, and a configuration loader must, because "missing" means "keep the
+    /// built-in default" while "wrong type" means "reject the whole file".
+    public func checkedNumberField(_ field: String, in table: String) throws -> Double? {
+        let top = lua_gettop(luaState)
+        defer { lua_settop(luaState, top) }
+        guard lua_getglobal(luaState, table) == LUA_TTABLE else { return nil }
+
+        let type = lua_getfield(luaState, -1, field)
+        if type == LUA_TNIL || type == LUA_TNONE {
+            return nil
+        }
+        guard type == LUA_TNUMBER else {
+            throw LuaRuntimeError(
+                message: "\(table).\(field) is \(LuaRuntime.typeName(type)), expected a number"
+            )
+        }
         return Double(lua_tonumberx(luaState, -1, nil))
     }
 
@@ -321,7 +447,16 @@ public final class LuaRuntime {
         luaState = replacement
         stateGeneration += 1
         spool_lua_budget_install(replacement)
-        spool_lua_openlibs_config_safe(replacement)
+        LuaRuntime.openLibraries(on: replacement, sandboxMode: sandboxMode)
+    }
+
+    /// Loads the config-safe subset of the standard library, then applies the extra
+    /// removals that `sandboxMode` asks for.
+    private static func openLibraries(on state: OpaquePointer, sandboxMode: LuaSandboxMode) {
+        spool_lua_openlibs_config_safe(state)
+        if sandboxMode == .config {
+            spool_lua_harden_config_sandbox(state)
+        }
     }
 
     /// Prefixes the chunk name with `=` so Lua treats it as a short source name.
@@ -330,6 +465,24 @@ public final class LuaRuntime {
             return chunkName
         }
         return "=" + chunkName
+    }
+
+    /// Maps a `lua_type` result onto `LuaValueKind`.
+    private static func kind(forLuaType type: Int32) -> LuaValueKind {
+        switch type {
+        case LUA_TNONE, LUA_TNIL:
+            return .absent
+        case LUA_TNUMBER:
+            return .number
+        case LUA_TSTRING:
+            return .string
+        case LUA_TBOOLEAN:
+            return .boolean
+        case LUA_TTABLE:
+            return .table
+        default:
+            return .other(typeName(type))
+        }
     }
 
     /// Human-readable Lua type name used in error messages.

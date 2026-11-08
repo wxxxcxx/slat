@@ -2,7 +2,11 @@ import Testing
 import Foundation
 @testable import SpoolKit
 
-/// JSON config-file loading and `LayoutConfig` decoding tests.
+/// `LayoutConfig` decoding tests: JSON `Codable` decoding plus file-level loading.
+///
+/// The user config file is `~/.config/spool/init.lua` and is evaluated as Lua
+/// (`docs/LUA_CONFIG_DESIGN.md` §2, §5); `Codable` decoding stays covered because the
+/// type still conforms and other callers may serialize a config.
 ///
 /// Traceability:
 /// - Field names / value spellings come from `Sources/SpoolKit/Models/LayoutConfig.swift`
@@ -173,22 +177,33 @@ struct LayoutConfigTests {
 
     // MARK: - File loading
 
-    @Test("Missing config file yields defaults and creates nothing")
-    func testLoadMissingFile() {
-        let path = NSTemporaryDirectory() + "spool-config-missing-\(UUID().uuidString).json"
+    // The config file is `init.lua` now (docs/LUA_CONFIG_DESIGN.md §2). `load(from:)` also
+    // creates the file from the bundled default when it is missing, so the old "creates
+    // nothing" expectation is reversed on purpose; `LuaConfigTests` covers the sandbox and
+    // the field-level semantics, and these three tests keep the file-level path covered.
+
+    @Test("Missing config file is created from the bundled default, then loaded")
+    func testLoadMissingFileCreatesIt() throws {
+        let directory = NSTemporaryDirectory() + "spool-config-missing-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let path = directory + "/init.lua"
         #expect(!FileManager.default.fileExists(atPath: path))
 
         let config = LayoutConfig.load(from: path)
 
         #expect(config == LayoutConfig.default)
-        #expect(!FileManager.default.fileExists(atPath: path), "load() must not create the file")
+        #expect(FileManager.default.fileExists(atPath: path), "load() writes the bundled default")
+        let written = try String(contentsOfFile: path, encoding: .utf8)
+        #expect(written.contains("focusWrapping = \"off\""))
     }
 
-    @Test("Valid config file is loaded from disk")
+    @Test("Valid Lua config file is loaded from disk")
     func testLoadValidFile() throws {
-        let path = NSTemporaryDirectory() + "spool-config-valid-\(UUID().uuidString).json"
-        try Data(#"{"focusWrapping": "force", "gap": 20}"#.utf8).write(to: URL(fileURLWithPath: path))
-        defer { try? FileManager.default.removeItem(atPath: path) }
+        let directory = NSTemporaryDirectory() + "spool-config-valid-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let path = directory + "/init.lua"
+        try Data("focusWrapping = \"force\"\ngap = 20\n".utf8).write(to: URL(fileURLWithPath: path))
 
         let config = LayoutConfig.load(from: path)
 
@@ -200,9 +215,11 @@ struct LayoutConfigTests {
 
     @Test("Broken config file falls back to defaults instead of crashing")
     func testLoadBrokenFileFallsBackToDefaults() throws {
-        let path = NSTemporaryDirectory() + "spool-config-broken-\(UUID().uuidString).json"
-        try Data(#"{"focusWrapping": "bogus",}"#.utf8).write(to: URL(fileURLWithPath: path))
-        defer { try? FileManager.default.removeItem(atPath: path) }
+        let directory = NSTemporaryDirectory() + "spool-config-broken-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let path = directory + "/init.lua"
+        try Data("gap = ).\n".utf8).write(to: URL(fileURLWithPath: path))
 
         // The error line goes to stderr (not asserted here); the return value must be usable.
         let config = LayoutConfig.load(from: path)
