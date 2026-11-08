@@ -124,4 +124,43 @@ struct LayoutCommandTests {
         #expect(tree.root == leaf)
         #expect(tree.focusedNodeID == leaf.id)
     }
+
+    // MARK: - 7. Three-level chain flips every ancestor level
+
+    @Test("three-level chain flips every level, distinguishing whole-chain from single-level flip")
+    func testSetOrientationThreeLevelChainFlipsEveryLevel() {
+        let tree = ContainerTree(config: .default)
+        let leafA = ContainerNode.leaf(windowID: WindowID(4_300_401))
+        let leafB = ContainerNode.leaf(windowID: WindowID(4_300_402))
+        let leafC = ContainerNode.leaf(windowID: WindowID(4_300_403))
+        let leafD = ContainerNode.leaf(windowID: WindowID(4_300_404))
+
+        let innerH = ContainerNode.split(orientation: .horizontal, children: [leafC, leafD])
+        let middleV = ContainerNode.split(orientation: .vertical, children: [leafB, innerH])
+        let rootH = ContainerNode.split(orientation: .horizontal, children: [leafA, middleV])
+
+        tree.setRoot(rootH)
+        tree.focusedNodeID = leafC.id
+
+        let changed = tree.setOrientation(.vertical)
+
+        #expect(changed == true)
+
+        // 1. Root split: was .horizontal -> must flip to .vertical
+        #expect(tree.root?.orientation == .vertical)
+        #expect(tree.root?.children[0].windowID == WindowID(4_300_401))
+
+        // 2. Middle split: was .vertical -> must flip to .horizontal
+        let middle = tree.root?.children[1]
+        #expect(middle?.orientation == .horizontal)
+        #expect(middle?.children[0].windowID == WindowID(4_300_402))
+
+        // 3. Inner split: was .horizontal -> must flip to .vertical
+        let inner = middle?.children[1]
+        #expect(inner?.orientation == .vertical)
+        #expect(inner?.children.map { $0.windowID } == [WindowID(4_300_403), WindowID(4_300_404)])
+
+        // 4. Focus remains on leafC
+        #expect(tree.focusedNodeID == leafC.id)
+    }
 }
