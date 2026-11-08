@@ -113,6 +113,7 @@ struct DisplayTypeTests {
                 continue
             }
             #expect(preserved == value)
+            #expect(spaceType.rawValue == value)
             #expect(spaceType != SpaceType.userDesktop)
             #expect(spaceType != SpaceType.fullscreenApp)
         }
