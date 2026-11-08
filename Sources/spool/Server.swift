@@ -207,15 +207,44 @@ public final class SpoolServer: @unchecked Sendable {
             return RPCResponse.ok(id: request.id, data: ["status": "rescued"])
 
         case RPCMethod.swap.rawValue:
-            guard let wAStr = request.params?["windowA"],
-                  let wBStr = request.params?["windowB"],
-                  let wAUInt = UInt32(wAStr),
-                  let wBUInt = UInt32(wBStr) else {
-                return RPCResponse.failure(id: request.id, message: "Missing or invalid windowA / windowB parameters")
+            // One RPC method, two forms. `direction` selects the focused-window swap;
+            // `windowA` + `windowB` keeps the explicit two-ID swap. A request carrying
+            // neither is rejected with both spellings in the message, so a user who
+            // guessed a third form learns the two real ones.
+            let params = request.params ?? [:]
+
+            if let rawDirection = params["direction"] {
+                guard let direction = Self.parseDirection(rawDirection) else {
+                    return RPCResponse.failure(id: request.id, message: "Unknown swap direction '\(rawDirection)'")
+                }
+                guard let swapped = coordinator.tree.swapDirection(direction) else {
+                    // Same contract as `moveWindow` / `resizeWindow`: the command was accepted,
+                    // there is simply no neighbour to exchange with (tree edge with
+                    // `focusWrapping` `.off`, or no focus at all). Reported as success with an
+                    // outcome, never as an error: a direction key at the edge is not a bug.
+                    return RPCResponse.ok(id: request.id, data: ["outcome": "noNeighbour"])
+                }
+                coordinator.applyLayout()
+                return RPCResponse.ok(id: request.id, data: [
+                    "status": "swapped",
+                    "windowA": String(swapped.0.rawValue),
+                    "windowB": String(swapped.1.rawValue)
+                ])
             }
-            coordinator.tree.swapWindows(WindowID(wAUInt), WindowID(wBUInt))
-            coordinator.applyLayout()
-            return RPCResponse.ok(id: request.id, data: ["status": "swapped"])
+
+            if let wAStr = params["windowA"], let wBStr = params["windowB"] {
+                guard let wAUInt = UInt32(wAStr), let wBUInt = UInt32(wBStr) else {
+                    return RPCResponse.failure(id: request.id, message: "Invalid windowA / windowB parameters")
+                }
+                coordinator.tree.swapWindows(WindowID(wAUInt), WindowID(wBUInt))
+                coordinator.applyLayout()
+                return RPCResponse.ok(id: request.id, data: ["status": "swapped"])
+            }
+
+            return RPCResponse.failure(
+                id: request.id,
+                message: "Missing parameters. Try 'swap direction:<left|right|up|down>' or 'swap windowA:<id> windowB:<id>'"
+            )
 
         case RPCMethod.quit.rawValue:
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
@@ -231,14 +260,12 @@ public final class SpoolServer: @unchecked Sendable {
     // MARK: - Signal Handlers
 
     /// Maps the CLI/RPC spellings onto a navigation direction.
+    ///
+    /// The table itself lives in `SpoolCore` (`Direction.parseCommandWord`), because the
+    /// test target depends on `SpoolKit` + `SpoolCore` only and cannot reach this target.
+    /// Kept as a named wrapper so `moveWindow` / `resizeWindow` / `swap` read the same.
     private static func parseDirection(_ raw: String) -> Direction? {
-        switch raw.lowercased() {
-        case "left", "h": return .left
-        case "right", "l": return .right
-        case "up", "k": return .up
-        case "down", "j": return .down
-        default: return nil
-        }
+        Direction.parseCommandWord(raw)
     }
 
     private func setupSignalHandlers() {

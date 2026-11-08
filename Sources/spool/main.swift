@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import SpoolKit
+import SpoolCore
 
 func printUsage() {
     print("""
@@ -21,6 +22,8 @@ func printUsage() {
       retile            Recompute active Z-order Dwindle layout on screen
       toggle            Toggle tiling on/off (enable / pause)
       rescue            Recall all offscreen windows back to screen center
+      swap <dir>        Swap the focused window with the nearest window in that
+                        direction: left | right | up | down (aliases h | l | k | j)
       swap <id1> <id2>  Swap positions of two windows in the container tree
       quit              Gracefully terminate the running daemon
       rpc <method> [k:v] Send a custom JSON-RPC request over the local IPC socket
@@ -133,11 +136,64 @@ func handleRescue() {
     }
 }
 
+/// Usage line shared by `printUsage()` and the `swap` argument errors, so the two
+/// spellings are never described differently in two places.
+let swapUsage = """
+Usage:
+  spool swap <dir>              Swap the focused window with the nearest window in that
+                                direction: left | right | up | down (aliases h | l | k | j)
+  spool swap <id1> <id2>        Swap positions of two explicit window IDs
+"""
+
+/// Handles both `swap` forms.
+///
+/// The form is chosen on argument count, not on daemon state: two or more arguments is
+/// always the explicit two-ID swap, and a single argument is a direction only when it is
+/// one of the shared direction words. A single non-direction argument (`spool swap 12345`)
+/// is rejected here, in the CLI, with the two real usages — not forwarded to the daemon,
+/// where the user would only see "❌ Failed: ..." and no hint about the correct spelling.
 func handleSwap(args: [String]) {
-    guard args.count >= 2 else {
-        print("Usage: spool swap <windowID_A> <windowID_B>")
+    if args.count >= 2 {
+        handleSwapWindows(args)
+        return
+    }
+
+    guard let word = args.first else {
+        print(swapUsage)
         exit(1)
     }
+
+    // The CLI never turns the word into a `Direction`; it only asks the shared table
+    // (`Direction.parseCommandWord`, `SpoolCore`) whether this word is a direction at
+    // all, then forwards the raw string. The daemon stays the single place that decides
+    // what a direction means, so `spool swap Left` and `spool swap left` behave alike.
+    guard Direction.parseCommandWord(word) != nil else {
+        print(swapUsage)
+        exit(1)
+    }
+
+    do {
+        let resp = try IPCClient.call(method: "swap", params: ["direction": word])
+        if resp.success {
+            // A tree edge with `focusWrapping` off answers success + "noNeighbour":
+            // nothing to swap is not a failure, so it must not print as one.
+            if resp.data?["outcome"] == "noNeighbour" {
+                print("↔️  Swap \(word): no window in that direction.")
+            } else {
+                let a = resp.data?["windowA"] ?? "?"
+                let b = resp.data?["windowB"] ?? "?"
+                print("✅ Swapped windows #\(a) and #\(b) (\(word)).")
+            }
+        } else {
+            print("❌ Failed: \(resp.error ?? "Unknown error")")
+        }
+    } catch {
+        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+    }
+}
+
+/// The explicit two-ID form: unchanged behaviour, just lifted out of `handleSwap`.
+func handleSwapWindows(_ args: [String]) {
     do {
         let resp = try IPCClient.call(method: "swap", params: ["windowA": args[0], "windowB": args[1]])
         if resp.success {
