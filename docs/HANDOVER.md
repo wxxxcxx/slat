@@ -1,13 +1,15 @@
 # Spool 项目交接文档
 
-**交接时间**：2026-11-07
-**main HEAD**：`dd2b983`
-**测试**：108 passed / 12 suites
+**交接时间**：2026-11-07（首版） / 2026-11-08（协调者续更）
+**main HEAD**：`ea9d17a`
+**测试**：137 passed / 13 suites
 **构建**：干净，工作区 clean
 
-> **给接手者的第一句话**：仓库里还有 **4 份已完成的 A/B 产出没有合并**（见第 9 节），每份都通过了自己的测试。你的第一件事不是写新功能，而是**开一个独立的审核 agent 审这四份，然后裁决合并**。
+> **给接手者的第一句话**：上一批 4 份 A/B 产出**已全部裁决并合并**（见第 5 节的裁决表），
+> 现在 main 是干净的 137 tests。当前正在跑的是待办队列第 3 项（`swap` 的 RPC + CLI 接线）的 A/B 两组。
+> 先读第 5 节确认队列位置，再按第 2 节的三角分离流程派活。
 >
-> 不要自己 review 代码（第 2 节说明了原因）。不要跳过审核直接合并。
+> 不要自己 review 代码，不要跳过独立审核直接合并，所有改动都走 A/B。
 
 ---
 
@@ -380,19 +382,40 @@ syncWindows()        // ← 内部若 membershipChanged 再调一次
 
 ---
 
-## 5. 待办队列
+## 5. 待办队列（协调者 2026-11-08 更新）
 
-| 序 | 任务 | 依赖 | 备注 |
+**main HEAD = `ea9d17a`，`swift test` 137 tests / 13 suites 全通过，工作区 clean。**
+四个旧车道 worktree（`flip-orient` / `flip-orient-b` / `redraw-a` / `redraw-b`）已全部合并或删除。
+
+| 序 | 任务 | 依赖 | 状态 |
 | :--- | :--- | :--- | :--- |
-| 1 | 合并 `setOrientation`（选 flip-orient-b 或 flip-orient 胜者） | 等 flip-orient 交付 | 已有 `effef4e` |
-| 2 | 合并切 Space 重绘修复 | 等 redraw A/B 都交付 | |
-| 3 | `swap` 的 RPC + CLI 接线 | `swapDirection` 已合并 | `main.swift` 要能区分 `swap <dir>` 和 `swap <id1> <id2>` |
-| 4 | `layout` 的 RPC + CLI 接线 | `setOrientation` 合并后 | |
+| 1 | `setOrientation` 树操作 A/B | — | ✅ 已合并 `917e3b7` + `4030e8c` |
+| 2 | 切 Space 跳过无变化重绘 A/B | — | ✅ 已合并 `c93006e` + `ea9d17a` |
+| 3 | `swap` 的 RPC + CLI 接线 | — | 🔄 A/B 车道 `swap-rpc-a` / `swap-rpc-b` 正在跑 |
+| 4 | `layout` 的 RPC + CLI 接线 | 步 3（共用 `Server.swift` / `main.swift` 的 switch，**必须串行**） | |
 | 5 | `Display` / `DisplayID` 类型 | `SpaceID` 已合并 | 数据来自 `SLSCopyManagedDisplaySpaces` |
 | 6 | `SpaceTrees` 按 Display 分组 | 步 5 | 现在 `[SpaceID: Tree]` 把不同屏的 Space 混在一起 |
-| 7 | `adoptSpace` 播种逻辑修复 | 步 6 | **多屏下会抢别的屏的窗口**（现在假设「可见窗口都属于新 Space」） |
+| 7 | `adoptSpace` 播种逻辑修复 | 步 6 | **多屏下会抢别的屏的窗口** |
 | 8 | `FocusController` 再拆（可选） | — | 397 行、8 个 MARK，可能还有 Divergent Change |
 | 9 | 跨屏 / 跨 Space 移动窗口 | 步 6、7 | 见 `docs/BACKLOG.md` 第 1 条 |
+
+### 两组 A/B 的裁决结果（有据可查）
+
+| 任务 | 胜出 | 落选 | 判据 |
+| :--- | :--- | :--- | :--- |
+| `setOrientation` | pi `effef4e` | agy `3a0fefb` | 测试 7 写成两段式（先验 noop 再验翻转）；变异 M1 下 B 的测试 7 变红、A 的仍绿，A 无法防御 noop 被破坏 |
+| 切 Space 跳过重绘 | pi `d02322f` | agy `2b6494c` | A 的 `hideAllProxies` / `discardProxy` 不清理「上次应用记录」，暂停后恢复会跳过已 orderOut 的代理 → 空容器（实测 `shouldSkip(... currentFrame: offscreenRect) == true`）；A 把测试闭包塞进生产 API；A 在变异 M4 下 117 条测试全绿（漏测四项相等判定） |
+
+两个胜出版本合并前都吸收过落选方的优点：`1def9db`（去掉祖先链遍历里冗余的 `findNode`）、`ea9d17a`（`LayoutEffect` 加 `Sendable`）。
+
+### 记录一条协调者的判断失误
+
+协调者曾要求 `redraw-b` 补两条「缺失的测试」（`hideAllProxies` / `discardProxy` 的记录清理）。
+独立审核查出这两条与基线已有的 `proxyTeardownDropsRecords`（`LayoutSkipTests.swift:386-414`）完全重复，
+增量断言也被 `firstPassAlwaysApplies`（`:62-81`）覆盖；变异测试下基线测试同样变红，新测试无独占防御力。
+已让 `redraw-b` 删掉，只保留 `Sendable`。
+
+**教训：派「补测试」任务之前必须先读现有测试文件。**
 
 ### 已实测的平台事实（省得重新查）
 
@@ -456,14 +479,18 @@ Spaces: id64=1 (type=0, uuid 为空), id64=368 (type=4, uuid=1144E751-...)
 
 **以下内容是交接那一刻的状态。你接手时应该先 `git log --oneline` 和 `orca orchestration worker-list --json` 核实，因为这份快照可能已经过时。**
 
-### 四份产出，全部完成，全部未合并
+### 四份产出的最终结局（2026-11-08 已全部处理完毕）
 
-| 车道 | commit | 测试 | 我的初步判断（**未经独立审核**） |
+| 车道 | commit | 测试 | 结局 |
 | :--- | :--- | :--- | :--- |
-| `flip-orient`（agy） | `3a0fefb` | 115 | 落选 |
-| `flip-orient-b`（pi） | `effef4e` | 115 | **倾向胜出** |
-| `redraw-a`（agy） | `2b6494c` | 117 | 落选 |
-| `redraw-b`（pi） | `d02322f` | 129 | **倾向胜出** |
+| `flip-orient`（agy） | `3a0fefb` | 115 | ❌ 落选，已删除 worktree 与分支 |
+| `flip-orient-b`（pi） | `effef4e` | 115 | ✅ 胜出，已合并为 `917e3b7`，吸收优点后为 `4030e8c` |
+| `redraw-a`（agy） | `2b6494c` | 117 | ❌ 落选，已删除 worktree 与分支 |
+| `redraw-b`（pi） | `d02322f` | 129 | ✅ 胜出，已合并为 `c93006e`，吸收优点后为 `ea9d17a` |
+
+两条落选结果都与上一任协调者的初步判断一致，但**理由被独立审核改写了**（见第 5 节裁决表）：
+`setOrientation` 的胜负关键不是"注释写得好不好"，而是测试 7 在两段式写法下的变异检出能力；
+切 Space 的胜负关键不是"测试条数 129 vs 117"，而是 A 在 `hideAllProxies` 上漏清记录造成的空容器缺陷。
 
 ### 我倾向 `flip-orient-b` 的理由
 
