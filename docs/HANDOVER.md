@@ -399,6 +399,26 @@ syncWindows()        // ← 内部若 membershipChanged 再调一次
 | 8 | `FocusController` 再拆（可选） | — | 397 行、8 个 MARK，可能还有 Divergent Change |
 | 9 | 跨屏 / 跨 Space 移动窗口 | 步 6、7 | 见 `docs/BACKLOG.md` 第 1 条 |
 
+### 真机测试发现的缺陷（2026-11-08，优先级最高，先修这批）
+
+真机自动化测试在 main `2758f17` 上跑了 15 条用例，**PASS 13 / FAIL 2**，挖出 4 个真实缺陷。
+完整报告含复现步骤、数值证据与探测工具源码：**`/tmp/report-realcheck.md`**。
+
+| 编号 | 严重度 | 缺陷 | 可疑位置 | 复现率 |
+| :--- | :--- | :--- | :--- | :--- |
+| **D1** | **阻塞** | `spool quit` 里 `Task { coordinator?.stop() }` 与紧随其后的 `exit(0)` 竞争，异步 Task 来不及执行，`gracefulRestore()` 没跑 → 离屏停靠的真实窗口永久留在屏幕外 | `Sources/spool/Server.swift:74-82` | 10/10 |
+| **D2** | **高** | `retile()` 未排除浮动层窗口，把浮动窗口重新塞回平铺树 → `managedWindows` 虚增（2 个窗口报 3），浮动失效 | `Sources/SpoolCore/Runtime/WindowModel.swift:91-96` | 10/10 |
+| **D3** | 中 | CLI 没有 `spool toggleFloating` 子命令（RPC 与菜单栏都有） | `Sources/spool/main.swift` 的 `switch command` | 10/10 |
+| **D4** | 中 | 全屏 Space 冷启动时把一个 32pt 高的非标准窗口纳管成浮动窗口（`managedWindows=1`，期望 0） | `Sources/SpoolCore/Floating/WindowClassifier.swift` + `Window.swift:101-107` 的 `isStandardWindow` fallback | 10/10 |
+
+**D1 和 D2 必须在 Lua 配置改造开始前修掉。** D1 会让用户丢窗口，D2 会让浮动层完全不可用。
+D3、D4 可以排在 Lua 改造之后。
+
+`D4` 的判断需要先核实一件事：那个 32pt 窗口的 AX subrole 到底是什么。我查过
+`Sources/SpoolCore/Floating/WindowClassifier.swift:105-125`，它按规范实现了「subrole 为空一律浮动」，
+这正是 `docs/I3_FLOATING_WINDOWS.md` §9.2 细则第 1 条要求的。所以要么是规范本身漏了这一类窗口，
+要么是 `Window.isStandardWindow` 的 fallback 在某个更早的入口把窗口放进来了。**修之前先确认是哪一条。**
+
 ### Lua 配置改造（操作者 2026-11-08 追加，优先级高于上面第 6–9 项）
 
 完整设计见 **`docs/LUA_CONFIG_DESIGN.md`**。操作者已确认四点：
