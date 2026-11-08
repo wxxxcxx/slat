@@ -232,9 +232,18 @@ public final class SpoolServer: @unchecked Sendable {
                 ])
             }
 
-            if let wAStr = params["windowA"], let wBStr = params["windowB"] {
-                guard let wAUInt = UInt32(wAStr), let wBUInt = UInt32(wBStr) else {
-                    return RPCResponse.failure(id: request.id, message: "Invalid windowA / windowB parameters")
+            // The id form is entered as soon as *either* side is present, so a request that
+            // carries only `windowA` still gets the id form's own error instead of falling
+            // through to the generic "neither form was given" message. That keeps the
+            // baseline (`ea9d17a`) message "Missing or invalid windowA / windowB parameters"
+            // for a half-specified pair, and covers both "one side missing" and "unparsable
+            // value" with the one guard.
+            if params["windowA"] != nil || params["windowB"] != nil {
+                guard let wAStr = params["windowA"],
+                      let wBStr = params["windowB"],
+                      let wAUInt = UInt32(wAStr),
+                      let wBUInt = UInt32(wBStr) else {
+                    return RPCResponse.failure(id: request.id, message: "Missing or invalid windowA / windowB parameters")
                 }
                 coordinator.tree.swapWindows(WindowID(wAUInt), WindowID(wBUInt))
                 coordinator.applyLayout()
