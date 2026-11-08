@@ -1,8 +1,8 @@
 # Spool 项目交接文档
 
 **交接时间**：2026-11-07（首版） / 2026-11-08（协调者续更）
-**main HEAD**：`e4c61a7`
-**测试**：193 passed / 17 suites
+**main HEAD**：`8671d19`
+**测试**：214 passed / 18 suites
 **构建**：干净，工作区 clean
 
 > **给接手者的第一句话**：队列第 1–3 项**已全部裁决并合并**（见第 5 节的裁决表），
@@ -445,8 +445,8 @@ D3、D4 仍待修。
 
 | 序 | 任务 | 依赖 | 状态 |
 | :--- | :--- | :--- | :--- |
-| L1 | vendoring Lua 5.4.7 + `LuaRuntime`（含超时与 instruction hook） | — | 🔄 A/B 进行中 |
-| L2 | `KeyChord` 解析（`"cmd+alt+h"` → 修饰键 + 虚拟键码） | — | 🔄 A/B 进行中 |
+| L1 | vendoring Lua 5.4.7 + `LuaRuntime`（含超时与 instruction hook） | — | ✅ 已合并 `7cfa37e`（pi 版，214 tests）|
+| L2 | `KeyChord` 解析（`"cmd+alt+h"` → 修饰键 + 虚拟键码） | — | ✅ 已合并 `72e895c` + `ce52ace` |
 | L3 | `config/default.lua` + 资源打包 + 启动复制 | L1 | |
 | L4 | `LayoutConfig` 从 JSON 切到 Lua | L1、L3 | |
 | L5 | `spool config` 四个子命令（path/check/reset/show） | L3、L4 | |
