@@ -46,6 +46,28 @@ public struct WindowFilterOptions: Sendable {
 /// Provides window enumeration APIs returning unified `Window` objects.
 enum WindowEnumerator {
 
+    // MARK: - Minimum Size Filtering
+
+    /// Evaluates whether a candidate size satisfies the minimum size constraint.
+    ///
+    /// Unknown sizes (`nil`) fail the check: the safe default for unmeasurable surfaces is to exclude them.
+    internal static func passesMinimumSize(size: Size?, minimum: Size) -> Bool {
+        guard let size else { return false }
+        return size.width >= minimum.width && size.height >= minimum.height
+    }
+
+    /// Determines whether a window satisfies the minimum size requirement of the filter.
+    ///
+    /// Priority:
+    /// 1. `window.cgBounds?.size`: WindowServer bounds are lightweight and always present for real windows.
+    /// 2. `window.frame?.size`: AX fallback if CG bounds are absent.
+    /// 3. If neither size can be obtained (`nil`), returns `false` (fails the filter) because
+    ///    an unknown-size surface cannot be safely managed by the window manager.
+    internal static func passesMinimumSize(window: Window, minimum: Size) -> Bool {
+        let size = window.cgBounds?.size ?? window.frame?.size
+        return passesMinimumSize(size: size, minimum: minimum)
+    }
+
     /// Enumerates all windows matching the provided filter criteria.
     /// - Parameter filter: Window filtering criteria.
     /// - Returns: An array of unified `Window` objects.
@@ -65,8 +87,8 @@ enum WindowEnumerator {
             if filter.standardWindowsOnly && !window.isStandardWindow {
                 return nil
             }
-            if let minSize = filter.minimumSize, let frame = window.frame {
-                if frame.width < minSize.width || frame.height < minSize.height {
+            if let minSize = filter.minimumSize {
+                guard passesMinimumSize(window: window, minimum: minSize) else {
                     return nil
                 }
             }
@@ -86,8 +108,8 @@ enum WindowEnumerator {
             if !window.isOnScreen || !window.isStandardWindow {
                 return nil
             }
-            if let minSize = filter.minimumSize, let frame = window.frame {
-                if frame.width < minSize.width || frame.height < minSize.height {
+            if let minSize = filter.minimumSize {
+                guard passesMinimumSize(window: window, minimum: minSize) else {
                     return nil
                 }
             }
@@ -112,8 +134,8 @@ enum WindowEnumerator {
             if !window.isOnScreen {
                 return nil
             }
-            if let minSize = filter.minimumSize, let frame = window.frame {
-                if frame.width < minSize.width || frame.height < minSize.height {
+            if let minSize = filter.minimumSize {
+                guard passesMinimumSize(window: window, minimum: minSize) else {
                     return nil
                 }
             }
@@ -183,6 +205,15 @@ enum WindowEnumerator {
             rawLayer: rawLayer
         )
 
+        var cgBounds: Rect? = nil
+        if let boundsRaw = dict[kCGWindowBounds],
+           CFGetTypeID(boundsRaw as CFTypeRef) == CFDictionaryGetTypeID() {
+            var rect = CGRect.zero
+            if CGRectMakeWithDictionaryRepresentation(boundsRaw as! CFDictionary, &rect) {
+                cgBounds = Rect(rect)
+            }
+        }
+
         return Window(
             id: windowID,
             pid: pid,
@@ -190,7 +221,8 @@ enum WindowEnumerator {
             layer: layer,
             isOnScreen: isOnScreen,
             snapshot: snapshot,
-            axElement: nil
+            axElement: nil,
+            cgBounds: cgBounds
         )
     }
 }

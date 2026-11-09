@@ -41,6 +41,9 @@ public final class Window: @unchecked Sendable, Identifiable, Hashable, CustomSt
     /// Optional snapshot metadata from WindowServer.
     public let snapshot: Snapshot?
 
+    /// Bounding rectangle in screen coordinates reported directly by CoreGraphics WindowServer (kCGWindowBounds).
+    public let cgBounds: Rect?
+
     // MARK: - Internal AX handle (lazily resolved if not provided upfront)
     internal var _axElement: AXUIElement?
 
@@ -51,7 +54,8 @@ public final class Window: @unchecked Sendable, Identifiable, Hashable, CustomSt
         layer: WindowLayer = .normal,
         isOnScreen: Bool = true,
         snapshot: Snapshot? = nil,
-        axElement: AXUIElement? = nil
+        axElement: AXUIElement? = nil,
+        cgBounds: Rect? = nil
     ) {
         self.id = id
         self.pid = pid
@@ -60,6 +64,7 @@ public final class Window: @unchecked Sendable, Identifiable, Hashable, CustomSt
         self.isOnScreen = isOnScreen
         self.snapshot = snapshot
         self._axElement = axElement
+        self.cgBounds = cgBounds
     }
 
     // MARK: - Accessibility Resolution
@@ -352,7 +357,7 @@ public final class Window: @unchecked Sendable, Identifiable, Hashable, CustomSt
     public var description: String {
         let app = appName ?? "PID:\(pid.rawValue)"
         let t = title.map { "\"\( $0 )\"" } ?? "<untitled>"
-        let f = frame.map { "\(Int($0.x)),\(Int($0.y)) \(Int($0.width))x\(Int($0.height))" } ?? "unknown"
+        let f = frame.map { "\(Int($0.x)),\(Int($0.y)) \(Int($0.width))x\(Int($0.height))" } ?? (cgBounds.map { "CG:\(Int($0.x)),\(Int($0.y)) \(Int($0.width))x\(Int($0.height))" } ?? "unknown")
         return "Window(#\(id.rawValue), app: \(app), title: \(t), frame: \(f), layer: \(layer))"
     }
 }

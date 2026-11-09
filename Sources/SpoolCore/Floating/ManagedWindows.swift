@@ -160,12 +160,29 @@ final class ManagedWindows {
         return resolved
     }
 
+    private func isOwnWindow(_ window: Window) -> Bool {
+        if window.pid.rawValue == ProcessInfo.processInfo.processIdentifier {
+            return true
+        }
+        if let appName = window.appName, appName == "SpoolApp" || appName == "spool" {
+            return true
+        }
+        return false
+    }
+
     func classify(_ window: Window) -> WindowClass {
-        classify(id: window.id, facts: WindowFacts(window), querySizeSettable: { window.isResizable })
+        // Exclude Spool's own windows (overflow proxies, focus backdrop, split handles, etc.)
+        if isOwnWindow(window) {
+            return .ignored
+        }
+        return classify(id: window.id, facts: WindowFacts(window), querySizeSettable: { window.isResizable })
     }
 
     /// Whether the window is managed at all (tiled or floating).
     func isManaged(_ window: Window) -> Bool {
+        if isOwnWindow(window) {
+            return false
+        }
         guard classify(window) != .ignored else { return false }
         if window.isMinimized || window.isFullScreen { return false }
         if let app = NSRunningApplication(processIdentifier: window.pid.rawValue), app.isHidden {
