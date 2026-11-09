@@ -25,6 +25,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             SpoolKit.requestAccessibilityPermission()
         }
 
+        let config = LayoutConfig.load()
+
         // 2. Check if external `spool` core daemon is already running via LPC
         if IPCClient.isDaemonRunning() {
             print("🔗 Connected to existing Spool core daemon via LPC (/tmp/spool.sock)")
@@ -32,7 +34,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             print("🌲 No external daemon found; running local Spool TilingCoordinator...")
             // Read ~/.config/spool/config.json once at startup; no hot reload.
-            let coord = TilingCoordinator(config: LayoutConfig.load())
+            let coord = TilingCoordinator(config: config)
             self.coordinator = coord
             coord.start()
         }
@@ -41,7 +43,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         setupStatusItem()
 
         // 4. Setup System-Wide Global Hotkeys (CGEventTap)
-        setupGlobalHotkeys()
+        setupGlobalHotkeys(bindings: config.keyBindings)
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
@@ -285,7 +287,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func setupGlobalHotkeys() {
+    private func setupGlobalHotkeys(bindings: [KeyBinding]) {
         let hotkeys = GlobalHotkeyManager.shared
         hotkeys.onAction = { [weak self] action in
             guard let self = self else { return }
@@ -324,6 +326,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.quitApp()
             }
         }
+        hotkeys.setBindings(bindings)
         hotkeys.start()
     }
 }
