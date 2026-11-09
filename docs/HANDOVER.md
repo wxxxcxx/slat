@@ -1,14 +1,13 @@
 # Spool 项目交接文档
 
-**交接时间**：2026-11-07（首版） / 2026-11-08（协调者续更）
-**main HEAD**：`c88a892`
-**测试**：237 passed / 19 suites
-**构建**：干净，工作区 clean
+**交接时间**：2026-11-07（首版） / 2026-11-08（第一任协调者） / 2026-11-10（第二任协调者）
+**main HEAD**：`8c8160c`
+**测试**：295 passed / 22 suites
+**构建**：干净，工作区 clean，**没有残留 branch 或 worktree**
 
-> **给接手者的第一句话**：队列第 1–3 项**已全部裁决并合并**（见第 5 节的裁决表），
-> 现在 main 是干净的 193 tests。真机测试发现的 D1、D2 已修完并合并；
-> 下一步是 D3（CLI 缺 `spool toggleFloating`）与 D4（32pt 辅助窗口被纳管），然后才回到队列第 6 项与 Lua 配置改造。
-> 先读第 5 节确认队列位置，再按第 2 节的三角分离流程派活。
+> **给接手者的第一句话**：能在这台机器上做的工作**已经全部做完并合并**。
+> 剩下的三项（队列 6、7、9）都需要**第二块物理显示器**才能验证，在单屏上写只能靠猜，所以没做。
+> 下一步是**真机全功能验证**（第 6 节那份清单），那是操作者明确要求「全部功能完成后一次性做」的事。
 >
 > 不要自己 review 代码，不要跳过独立审核直接合并，所有改动都走 A/B。
 
@@ -385,8 +384,8 @@ syncWindows()        // ← 内部若 membershipChanged 再调一次
 
 ## 5. 待办队列（协调者 2026-11-08 更新）
 
-**main HEAD = `ea9d17a`，`swift test` 137 tests / 13 suites 全通过，工作区 clean。**
-四个旧车道 worktree（`flip-orient` / `flip-orient-b` / `redraw-a` / `redraw-b`）已全部合并或删除。
+**main HEAD = `8c8160c`，`swift test` 295 tests / 22 suites 全通过，工作区 clean。**
+所有车道 worktree 与分支都已清理，`git worktree list` 只剩 main。
 
 | 序 | 任务 | 依赖 | 状态 |
 | :--- | :--- | :--- | :--- |
@@ -395,10 +394,15 @@ syncWindows()        // ← 内部若 membershipChanged 再调一次
 | 3 | `swap` 的 RPC + CLI 接线 | — | ✅ 已合并 `5347448` + `9e3e3cb` |
 | 4 | `layout` 的 RPC + CLI 接线 | — | ✅ 已合并 `7a81150` + `929efe2` + `c8a57cf` |
 | 5 | `Display` / `DisplayID` 类型 | — | ✅ 已合并 `ba54bc6` + `c4c62c7` |
-| 6 | `SpaceTrees` 按 Display 分组 | 步 5 | 现在 `[SpaceID: Tree]` 把不同屏的 Space 混在一起 |
-| 7 | `adoptSpace` 播种逻辑修复 | 步 6 | **多屏下会抢别的屏的窗口** |
-| 8 | `FocusController` 再拆（可选） | — | 397 行、8 个 MARK，可能还有 Divergent Change |
-| 9 | 跨屏 / 跨 Space 移动窗口 | 步 6、7 | 见 `docs/BACKLOG.md` 第 1 条 |
+| 6 | `SpaceTrees` 按 Display 分组 | 步 5 | 🔴 **卡在多屏硬件**：需要知道多屏时顶层数组排序、副屏默认 Space 的 uuid |
+| 7 | `adoptSpace` 播种逻辑修复 | 步 6 | 🔴 同上 |
+| 8 | `FocusController` 再拆（可选） | — | 可选重构，不阻塞功能 |
+| 9 | 跨屏 / 跨 Space 移动窗口 | 步 6、7 | 🔴 同上 |
+
+**为什么 6、7、9 没做**：诊断（`/tmp/report-diagnose-d4.md` 与 `/tmp/report-display-probe.md`）
+明确列了四项多屏行为**本机无法验证**：多屏时顶层 `CFArray` 的排序规则、副屏默认 Space 的 `uuid`
+是否也为空字符串、多屏时 `SLSGetActiveSpace` 返回哪块屏的 Space、屏幕拔插时的 Space 迁移/collapse 行为。
+在单屏上实现这三项只能靠猜，猜出来的代码不如不写。
 
 ### 真机测试发现的缺陷（2026-11-08，优先级最高，先修这批）
 
