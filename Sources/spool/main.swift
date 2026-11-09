@@ -21,7 +21,7 @@ func printUsage() {
       resize <dir>      Grow/shrink the focused floating window 20px: left | right | up | down
       retile            Recompute active Z-order Dwindle layout on screen
       toggle            Toggle tiling on/off (enable / pause)
-      toggleFloating    Move the focused window between the tiling tree and the floating layer
+      toggleFloating    Toggle the focused window between the tiling tree and the floating layer
       rescue            Recall all offscreen windows back to screen center
       swap <dir>        Swap the focused window with the nearest window in that
                         direction: left | right | up | down (aliases h | l | k | j)
@@ -134,13 +134,20 @@ func handleToggleFloating() {
     do {
         let resp = try IPCClient.call(method: "toggleFloating")
         if resp.success {
-            switch resp.data?["layer"] ?? "none" {
+            let layer = resp.data?["layer"] ?? "none"
+            switch layer {
             case "tiled":
                 print("✅ Focused window is now tiled.")
             case "floating":
                 print("✅ Focused window is now floating.")
-            default:
+            case "none":
+                // The command was accepted; there was simply no window to move. Same contract as
+                // `moveWindow`'s `noFloatingFocus`: not an error, so no ❌ and exit status 0.
                 print("↔️  Toggle floating: no switchable window is focused.")
+            default:
+                // A layer this CLI does not know. Say so instead of guessing: claiming "no window"
+                // here would assert something we have not verified.
+                print("⚠️  Toggle floating: daemon reported an unknown layer '\(layer)'.")
             }
         } else {
             print("❌ Failed: \(resp.error ?? "Unknown error")")
