@@ -283,7 +283,33 @@ ContainerTree（零改动，纯平铺）
 | `swapDirection(_:)` | 按方向交换窗口，复用 `getTreeNext` + `descendFocused` + `swapNodes` |
 | `setOrientation(_:)` | 翻转从「焦点最近祖先 split」到根的整条链（AeroSpace 语义） |
 
-### 3.4 拆分 `TilingCoordinator`（1310 → 394 行）
+### 3.4 Lua 配置改造（L1–L6，2026-11-09/10）
+
+配置从 `~/.config/spool/config.json`（JSON）改成 `~/.config/spool/init.lua`（Lua 脚本）。
+完整设计见 **`docs/LUA_CONFIG_DESIGN.md`**。
+
+| 步 | 内容 | commit |
+| :--- | :--- | :--- |
+| L1 | vendoring Lua 5.4.7（32 个 `.c` + 22 个内部头）到 `Sources/CLua/`；`LuaRuntime` 包装层，含 instruction hook + 墙钟双预算 | `7cfa37e` |
+| L2 | `KeyChord` 解析（`"cmd+alt+h"` → 修饰键 + 虚拟键码），`Carbon.HIToolbox.Events` 窄导入 | `72e895c` + `ce52ace` |
+| L3+L4 | `Sources/SpoolKit/Resources/default.lua` 资源包 + 启动复制 + `LayoutConfig` 切 Lua | `f64adc9` + `c88a892` |
+| L5 | `spool config path/check/reset/show` 四子命令 | `c89c38e` + `a77c4e3` |
+| L6a | 删 `mapKeyCodeToAction`；`KeyBindingTable` 按配置查表（`Sendable` 不可变快照，O(1)） | `9ca39d7` |
+| L6b | `AppDelegate` 把 `config.keyBindings` 传给 manager | `5b8aa79` + `be592ca` |
+
+**几条关键设计决定**（都有出处）：
+
+- **沙箱**：配置求值时清掉 `coroutine` / `pcall` / `xpcall` / `error`。理由：预算中止抛的是普通 Lua error，
+  `while true do pcall(function() while true do end end) end` 会永不返回（L1 实测 >320 秒）。
+  清掉之后同样代码 **0.95 毫秒**中止。实测证明纯 Lua 无法重新装回真正的错误捕获
+  （那需要 C 层的 `setjmp`/`longjmp`），所以这是结构性防护而不是表面防护。
+- **`LayoutConfig.default.keyBindings` 是空列表**，12 条默认只在 `Resources/default.lua` 一处。
+  理由：用户写 `keys = {}` 或配置语法错误时，不该被默认值意外恢复快捷键（fail-safe），
+  且避免「Swift 硬编码 + lua 文件」双源漂移。
+- **`GlobalHotkeyManager` 的绑定表是不可变 `Sendable` 快照**，C 事件回调读快照而不是读主 actor 状态。
+  理由：之前的 `nonisolated(unsafe) static var activeBindings` 在 tap 线程遍历、主线程重写，是真实数据竞争。
+
+### 3.5 拆分 `TilingCoordinator`（1310 → 394 行）
 
 拆成 12 个类型，**全部 0 个注入闭包**（构造时传对象引用，不是传闭包）：
 
