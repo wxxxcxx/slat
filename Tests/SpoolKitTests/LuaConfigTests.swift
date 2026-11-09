@@ -57,11 +57,12 @@ struct LuaConfigTests {
         return directory
     }
 
-    /// Text of the packaged `config/default.lua`, failing the test when it is absent.
+    /// Text of the packaged `Sources/SpoolKit/Resources/default.lua`, failing the test when
+    /// it is absent.
     private func bundledDefaultSource() throws -> String {
         try #require(
             BundledDefaultConfig.text(),
-            "config/default.lua must be packaged into the SpoolKit resource bundle"
+            "Resources/default.lua must be packaged into the SpoolKit resource bundle"
         )
     }
 
@@ -85,9 +86,11 @@ struct LuaConfigTests {
 
     @Test("the bundled default.lua is the resource that Package.swift copies")
     func bundledDefaultResourceExists() throws {
-        let url = try #require(BundledDefaultConfig.url, "Bundle.module must contain config/default.lua")
+        let url = try #require(BundledDefaultConfig.url, "Bundle.module must contain default.lua")
         #expect(url.lastPathComponent == "default.lua")
-        #expect(url.deletingLastPathComponent().lastPathComponent == "config")
+        // The resource is one named file, so it sits directly in the bundle's Resources
+        // directory. A `config` parent here would mean the directory-wide `.copy()` came back.
+        #expect(url.deletingLastPathComponent().lastPathComponent == "Resources")
         let text = try String(contentsOf: url, encoding: .utf8)
         #expect(text.contains("gap = 12"))
     }
@@ -145,6 +148,9 @@ struct LuaConfigTests {
         }
 
         #expect(LayoutConfig.load(from: writeTemporaryConfig(source)) == LayoutConfig.default)
+        // Same rejection through the in-memory entry point that `spool config check` will use:
+        // it never throws, and it returns the whole default rather than the readable fields.
+        #expect(LayoutConfig.load(fromSource: source) == LayoutConfig.default)
     }
 
     @Test("a table field with the wrong shape is rejected")
@@ -179,6 +185,11 @@ struct LuaConfigTests {
         )
         #expect(config.gap == 18)
         #expect(config.padding == LayoutConfig.default.padding)
+
+        // The non-throwing entry point must agree with `parseLua` on a usable chunk.
+        let viaSource = LayoutConfig.load(fromSource: "gap = 18")
+        #expect(viaSource == config)
+        #expect(LayoutConfig.load(fromSource: "") == LayoutConfig.default)
     }
 
     // MARK: - 6. Syntax error

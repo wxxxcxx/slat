@@ -130,7 +130,8 @@ Configuration discovery checks these locations in order:
 2. `$HOME/.spool.lua`
 3. `$XDG_CONFIG_HOME/spool/init.lua` (normally `~/.config/spool/init.lua`)
 
-If none exists, Spool creates the [default init.lua](config/default.lua) in the
+If none exists, Spool creates the
+[default init.lua](Sources/SpoolKit/Resources/default.lua) in the
 XDG config directory without overwriting an existing script. TOML configuration
 (`spool.toml`, `bar.toml`, `~/.spool`, and `SPOOL_CONFIG`) is no longer supported.
 Existing TOML files are left untouched but are not read, created, or watched.

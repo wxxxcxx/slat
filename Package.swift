@@ -49,7 +49,7 @@ let package = Package(
         .target(
             name: "SpoolKit",
             dependencies: ["CLua"],
-            resources: [.copy("../../config")],
+            resources: [.copy("Resources/default.lua")],
             linkerSettings: [
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("CoreGraphics"),

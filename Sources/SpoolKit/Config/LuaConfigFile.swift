@@ -2,18 +2,16 @@ import Foundation
 
 /// The configuration file shipped inside the `SpoolKit` resource bundle.
 ///
-/// The file lives at `config/default.lua` in the repository root and is copied into the
-/// target's resource bundle by `Package.swift` (`resources: [.copy("../../config")]`).
-/// Inside the bundle it keeps the same relative shape, so the lookup needs both the
-/// `config` subdirectory and the `default.lua` file name.
+/// The file lives at `Sources/SpoolKit/Resources/default.lua` — inside the target, not in
+/// the repository root — and `Package.swift` copies exactly that one file into the bundle
+/// (`resources: [.copy("Resources/default.lua")]`).
 ///
-/// Keeping the single copy in the repository root is deliberate: the alternative (a copy
-/// under `Sources/SpoolKit/Resources/`) would let two files drift apart, and a build-time
-/// copy step would need a SwiftPM plugin, which this task explicitly rules out.
+/// Shipping one named file instead of copying a whole directory is deliberate: a
+/// directory-wide `.copy()` would also pack any editor backup, temporary file or private
+/// key that happened to sit next to the default, and those would ship with the product.
+/// Because the resource is a single file, its bundle path is the bare `default.lua`, with
+/// no subdirectory component.
 public enum BundledDefaultConfig {
-    /// Directory name inside the resource bundle, mirroring the repository layout.
-    public static let subdirectory = "config"
-
     /// File base name of the shipped default configuration.
     public static let fileName = "default"
 
@@ -25,11 +23,7 @@ public enum BundledDefaultConfig {
     /// `nil` when the resource is absent, which only happens if the target is built
     /// without its resources.
     public static var url: URL? {
-        Bundle.module.url(
-            forResource: fileName,
-            withExtension: fileExtension,
-            subdirectory: subdirectory
-        )
+        Bundle.module.url(forResource: fileName, withExtension: fileExtension)
     }
 
     /// Full text of the shipped default configuration, or `nil` when it cannot be read.
@@ -91,6 +85,28 @@ extension LayoutConfig {
         )
     }
 
+    /// Loads a configuration chunk held in memory, falling back to `LayoutConfig.default`
+    /// when it cannot be used, and writes one line to `stderr` naming the reason.
+    ///
+    /// This is the convenient entry point for callers that have the source text already —
+    /// `spool config check` evaluating a file it just read, or a test feeding a literal
+    /// chunk — and must not repeat the `try` / `catch` / `stderr` dance at every call site.
+    /// It never throws: an unusable chunk always yields `LayoutConfig.default` as a whole.
+    ///
+    /// Not to be confused with `load(from:)`, which takes a *file path*, creates the file
+    /// from the bundled default when it is missing, and warns about a leftover `config.json`.
+    public static func load(fromSource source: String, chunkName: String = "config.lua") -> LayoutConfig {
+        do {
+            return try parseLua(source, chunkName: chunkName)
+        } catch let error as LuaRuntimeError {
+            reportSourceFailure(chunkName: chunkName, reason: error.message)
+            return .default
+        } catch {
+            reportSourceFailure(chunkName: chunkName, reason: "\(error)")
+            return .default
+        }
+    }
+
     /// Loads the user configuration, creating it from the bundled default when missing.
     ///
     /// Behaviour, in order:
@@ -105,6 +121,11 @@ extension LayoutConfig {
     ///
     /// This runs once at daemon start; there is no hot reload, so editing the file takes
     /// effect after a restart.
+    ///
+    /// It does not delegate to `load(fromSource:)` on purpose: the file version owns the
+    /// startup copy and reports the *path* in its `stderr` line, while the in-memory version
+    /// can only report a chunk name. Sharing one code path would lose the path text that
+    /// actually tells a user which file is broken.
     public static func load(from path: String = LayoutConfig.defaultConfigPath) -> LayoutConfig {
         warnIfLegacyJSONExists(beside: path)
 
@@ -182,10 +203,20 @@ extension LayoutConfig {
         )
     }
 
-    /// Writes one diagnostic line to `stderr`.
+    /// Writes one diagnostic line to `stderr` for a file that could not be used.
     private static func reportConfigFailure(path: String, reason: String) {
         FileHandle.standardError.write(
             Data("spool: config error at \(path): \(reason); using built-in defaults.\n".utf8)
+        )
+    }
+
+    /// Writes one diagnostic line to `stderr` for a chunk that has no file behind it.
+    ///
+    /// The same `spool: config error …` shape as `reportConfigFailure(path:reason:)`, with the
+    /// chunk name where the path would be, so the two kinds of failure read alike in a log.
+    private static func reportSourceFailure(chunkName: String, reason: String) {
+        FileHandle.standardError.write(
+            Data("spool: config error in \(chunkName): \(reason); using built-in defaults.\n".utf8)
         )
     }
 

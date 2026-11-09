@@ -8,14 +8,14 @@
 | :--- | :--- | :--- |
 | A | `~/.config/spool/init.lua` | 配置路径就是这个，不再是 `config.json` |
 | B | 重置命令：可以 | `spool config reset`，覆盖前备份 `init.lua.bak` |
-| C1 | 默认不要有默认快捷键，但 `keys = {}` 不要用空表，里面只留默认的键位配置，用户可以直接更改 | `config/default.lua` 里写出当前 12 个键位（`⌥⌘R` 等），用户改数值而不是从空白开始 |
+| C1 | 默认不要有默认快捷键，但 `keys = {}` 不要用空表，里面只留默认的键位配置，用户可以直接更改 | `Sources/SpoolKit/Resources/default.lua` 里写出当前 12 个键位（`⌥⌘R` 等），用户改数值而不是从空白开始 |
 | D | 整份退回默认。配置应该有超时时间。循环的话应该直接杀掉，然后用默认配置 | 求值设 instruction 上限 + 墙钟上限，任一触发即中止，整份回退内置默认 |
 
 ## 2. 文件与路径
 
 | 项 | 路径 |
 | :--- | :--- |
-| 内置默认配置（随工程，编译进资源包） | `config/default.lua` |
+| 内置默认配置（随工程，编译进资源包） | `Sources/SpoolKit/Resources/default.lua` |
 | 用户配置 | `~/.config/spool/init.lua` |
 | 备份（`reset` 时产生） | `~/.config/spool/init.lua.bak` |
 
@@ -23,7 +23,12 @@
 - `init.lua` 不存在 → 从资源包复制 `default.lua` 到 `init.lua`，然后正常加载
 - `init.lua` 存在 → **不动它**，直接加载
 
-## 3. 默认配置的内容
+## 3. 默认配置的内容（`Sources/SpoolKit/Resources/default.lua`）
+
+这个文件只存在这一份，位于 `SpoolKit` target 目录内，由 `Package.swift` 的
+`resources: [.copy("Resources/default.lua")]` 编进资源包（bundle 内路径为根级 `default.lua`，
+无 `config/` 前缀）。不放在仓库根目录，是为了避免 `.copy()` 把目录里其它东西
+（临时文件、备份、密钥）一起打进产物。
 
 ```lua
 -- Spool configuration.
@@ -131,7 +136,7 @@ B/C/D 都留着，等真有人需要「配置里写逻辑」时再说。
 | :--- | :--- |
 | `spool config path` | 打印 `~/.config/spool/init.lua` 的绝对路径 |
 | `spool config check` | 只求值不加载，成功打印 `ok`，失败打印错误并 `exit(1)` |
-| `spool config reset` | 备份现有 `init.lua` → `init.lua.bak`，然后用 `config/default.lua` 覆盖；若 `init.lua` 不存在则直接创建 |
+| `spool config reset` | 备份现有 `init.lua` → `init.lua.bak`，然后用 `Sources/SpoolKit/Resources/default.lua` 覆盖；若 `init.lua` 不存在则直接创建 |
 | `spool config show` | 打印内置默认配置的全文（方便用户看有哪些字段） |
 
 全部走 RPC（`RPCMethod` 加 `config`），CLI 只负责拼参数与打印。
@@ -152,7 +157,7 @@ B/C/D 都留着，等真有人需要「配置里写逻辑」时再说。
 | :--- | :--- | :--- | :--- |
 | L1 | vendoring Lua 5.4.7 + `LuaRuntime` | — | 进行中 |
 | L2 | `KeyChord` 解析（字符串 → 修饰键 + 虚拟键码） | — | 进行中 |
-| L3 | `config/default.lua` + 资源打包 + 启动复制 | L1 | |
+| L3 | 默认配置文件 + 资源打包 + 启动复制 | L1 | |
 | L4 | `LayoutConfig` 从 JSON 切到 Lua | L1、L3 | 一次性替换，保留 `LayoutConfig.default` 作为内置兜底 |
 | L5 | `spool config` 四个子命令（path/check/reset/show） | L3、L4 | |
 | L6 | 快捷键接线（删 `mapKeyCodeToAction`，改为查配置表） | L2、L4 | |
