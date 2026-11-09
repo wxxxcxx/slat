@@ -70,6 +70,11 @@ public enum ConfigFileOperations {
         }
     }
 
+    /// Absolute path of the user configuration file (`~/.config/spool/init.lua`).
+    public static var userConfigPath: String {
+        LayoutConfig.userConfigPath
+    }
+
     /// Suffix appended to the config path to name its backup (`init.lua` → `init.lua.bak`).
     public static let backupSuffix = ".bak"
 
@@ -79,8 +84,10 @@ public enum ConfigFileOperations {
     ///
     /// Throws `.missingBundledDefault` rather than returning an empty string: printing nothing
     /// would look like a valid, empty default.
-    public static func bundledDefault() throws -> String {
-        guard let text = BundledDefaultConfig.text() else {
+    public static func bundledDefault(
+        bundleSource: () -> String? = BundledDefaultConfig.text
+    ) throws -> String {
+        guard let text = bundleSource() else {
             throw ConfigFileError.missingBundledDefault
         }
         return text
@@ -137,7 +144,7 @@ public enum ConfigFileOperations {
     /// - Parameters:
     ///   - path: configuration file to replace.
     ///   - backupPath: where to put the copy of the previous file; defaults to `path + ".bak"`.
-    ///   - bundledDefaultText: text to write; defaults to `BundledDefaultConfig.text()`.
+    ///   - bundleSource: closure returning the default text to write; defaults to `BundledDefaultConfig.text`.
     ///     Injected by tests so a reset can be checked without depending on the packaged
     ///     resource.
     /// - Returns: whether a backup was made and where.
@@ -146,11 +153,11 @@ public enum ConfigFileOperations {
     public static func reset(
         at path: String,
         backupPath: String? = nil,
-        bundledDefaultText: String? = nil
+        bundleSource: () -> String? = BundledDefaultConfig.text
     ) throws -> ResetReport {
         // Resolved before anything on disk is touched: a reset that emptied the user's file
         // because the resource was missing would be the worst possible failure.
-        let defaultText = try bundledDefaultText ?? bundledDefault()
+        let defaultText = try bundledDefault(bundleSource: bundleSource)
 
         let fileManager = FileManager.default
         var backupDestination: String?

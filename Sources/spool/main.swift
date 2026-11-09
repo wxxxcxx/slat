@@ -376,12 +376,12 @@ Usage:
 /// `config reset` rewrites the user's configuration file and that operation has to be covered
 /// by tests, which cannot reach this executable target. Everything below is printing only.
 func handleConfig(args: [String]) {
-    guard let subcommand = args.first else {
+    guard let subcommand = args.first, args.count == 1 else {
         print(configUsage)
         exit(1)
     }
 
-    let path = LayoutConfig.userConfigPath
+    let path = ConfigFileOperations.userConfigPath
 
     switch subcommand {
     case "path":

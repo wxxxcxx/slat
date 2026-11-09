@@ -127,6 +127,29 @@ struct ConfigFileOperationsTests {
         #expect(try read(path) == userText)
     }
 
+    @Test("reset when bundled default is missing throws and leaves config untouched")
+    func resetWhenBundledDefaultMissingTouchesNothing() throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let path = directory + "/init.lua"
+        let backupPath = path + ".bak"
+        let userText = "gap = 42\n"
+        try write(userText, to: path)
+
+        #expect {
+            try ConfigFileOperations.reset(at: path, backupPath: backupPath, bundleSource: { nil })
+        } throws: { error in
+            guard let configError = error as? ConfigFileError,
+                  case .missingBundledDefault = configError else {
+                return false
+            }
+            return true
+        }
+
+        #expect(try read(path) == userText)
+        #expect(!FileManager.default.fileExists(atPath: backupPath))
+    }
+
     // MARK: - 4./5. check
 
     @Test("check never creates the file it is asked about")
@@ -207,5 +230,22 @@ struct ConfigFileOperationsTests {
     @Test("the printed default equals the bundled default.lua")
     func showEqualsBundledDefault() throws {
         #expect(try ConfigFileOperations.bundledDefault() == (try bundledDefaultSource()))
+
+        #expect {
+            try ConfigFileOperations.bundledDefault(bundleSource: { nil })
+        } throws: { error in
+            guard let configError = error as? ConfigFileError,
+                  case .missingBundledDefault = configError else {
+                return false
+            }
+            return true
+        }
+    }
+
+    // MARK: - 7. Path forwarding
+
+    @Test("userConfigPath forwards LayoutConfig.userConfigPath")
+    func userConfigPathForwardsLayoutConfig() {
+        #expect(ConfigFileOperations.userConfigPath == LayoutConfig.userConfigPath)
     }
 }
