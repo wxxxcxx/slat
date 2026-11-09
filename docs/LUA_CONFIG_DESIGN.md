@@ -130,6 +130,29 @@ B/C/D 都留着，等真有人需要「配置里写逻辑」时再说。
 
 **不重启就不重载**（与现状一致，`DESIGN_SPEC.md` 有记录）。
 
+
+## 5bis. 旧 Lua 格式（Rust 时代的 `spool.setup`）不迁移 —— 操作者已定
+
+`~/.config/spool/init.lua` 可能是 Rust 版本留下的旧格式：
+
+```lua
+spool.setup { options = { ... }, bar = { ... } }
+spool.bind("cmd+h", spool.action.window.focus_west)
+```
+
+新格式是纯字段赋值（`gap = 12`、`keys = { {chord = ..., action = ...} }`）。两者不兼容，
+新版本加载旧文件会停在 `attempt to index a nil value (global 'spool')`，然后整份回退内置默认。
+
+**操作者 2026-11-09 决定：不做迁移，也不加特殊提示（方案 A：什么都不做）。**
+
+理由（我记录的理解，操作者只回了一个「A」）：
+- 不自动转换：Rust 时代的字段与新格式未必一一对应，转换逻辑复杂且容易转错
+- 不加提示：`config check` 已经把错误打出来，用户主动检查时能看到
+- `config reset` 已经提供了显式出路：用户想要新格式就跑一次 `spool config reset`（会先备份）
+
+**后果（接受）**：升级后旧格式配置不生效，daemon 用默认配置启动，用户如果不主动跑
+`spool config check` 不会知道。这一点在 `docs/HANDOVER.md` 的「尚未验证的行为」里要提一句。
+
 ## 6. 新增 CLI 子命令
 
 | 命令 | 行为 |
