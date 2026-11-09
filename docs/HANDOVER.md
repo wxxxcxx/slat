@@ -420,10 +420,23 @@ syncWindows()        // ← 内部若 membershipChanged 再调一次
   `SpoolKit.visibleWindows()`，没有可注入抽象。只能靠真机验证。
 - `SpoolServer.stop()` 同理（`spool` 目标不被 `SpoolKitTests` 依赖）。
 
-**D3 已修完并合并。D4 仍待修，而且范围比真机报告写的更大** ——
-D3 的真机验证顺带确证：Orca 主窗口（`AXStandardWindow`，1470×923）也被判成了浮动窗口。
-所以 D4 不只是「32pt 辅助窗口被误纳管」，连标准窗口的分类都错了。修 D4 前必须先查清：
-是 `WindowClassifier` 的 subrole 判定有问题，还是 `Window.isStandardWindow` 的 fallback 把窗口提前放进了枚举。
+**D3、D4 均已修完并合并。**
+
+D4 的诊断结论（`/tmp/report-diagnose-d4.md`）纠正了一个传播过的错误判断：
+**Orca 主窗口 `wid=22654`（1470×923）分类是正确的**（`AXStandardWindow` + 全屏 → `.ignored`）。
+真正被误纳管的是 **Orca 的 32pt 工具条 `wid=22776`** —— 之前几份报告把它当成了主窗口。
+
+D4 的真实根因：`WindowEnumerator` 的尺寸过滤写成
+`if let minSize = ..., let frame = window.frame`。`window.frame` 走 AX 链，
+无 AX 句柄的窗口（应用工具条、System Settings 内部 33pt 条、Spool 自己的代理窗口）
+`frame` 返回 `nil`，`if let` 解包失败，**整个尺寸检查被静默跳过**，窗口直接放行，
+随后在 `WindowClassifier.resolve`（`subrole == nil` → 兜底 `.floating`）被算作浮动窗口。
+
+修复（`3356445`）：`makeWindow` 读取 `kCGWindowBounds`（`CGWindowListCopyWindowInfo` 本来就返回它，
+不需要 AX 往返），尺寸过滤优先用它、AX frame 兜底、两者都拿不到时按「不可测即不纳管」处理；
+同时按 PID 排除 Spool 自身进程的窗口（代理窗口确实会被自己的枚举纳管，已确证）。
+
+三个真机场景实测：`floatingWindows` 从 1/1/3 全部降为 **0**，`tiled` 计数准确。
 
 ### 一条口径更正（留给后来者，避免重复犯错）
 
