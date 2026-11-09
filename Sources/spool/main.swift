@@ -30,6 +30,12 @@ func printUsage() {
       quit              Gracefully terminate the running daemon
       rpc <method> [k:v] Send a custom JSON-RPC request over the local IPC socket
 
+    Config Commands (operate on ~/.config/spool/init.lua, no daemon needed):
+      config path       Print the config file path
+      config check      Evaluate the config without touching any file
+      config reset      Back up the current config and replace it with the bundled default
+      config show       Print the bundled default config
+
     Application:
       SpoolApp          Run MenuBar status item GUI application:
                         $ swift run SpoolApp
@@ -350,6 +356,88 @@ func handleGenericRPC(args: [String]) {
     }
 }
 
+/// Usage text for `spool config`, shared by the no-argument and unknown-subcommand paths.
+let configUsage = """
+Usage:
+  spool config path     Print the config file path
+  spool config check    Evaluate the config without touching any file
+  spool config reset    Back up the current config and replace it with the bundled default
+  spool config show     Print the bundled default config
+"""
+
+/// Handles `spool config <path|check|reset|show>`.
+///
+/// All four commands run entirely in this process: they only read, evaluate or write the
+/// configuration file, and the daemon reads that file once at startup with no hot reload
+/// (`docs/LUA_CONFIG_DESIGN.md` §6). None of them needs the LPC socket, and none of them adds
+/// an RPC method.
+///
+/// The filesystem work itself lives in `SpoolKit`'s `ConfigFileOperations`, because
+/// `config reset` rewrites the user's configuration file and that operation has to be covered
+/// by tests, which cannot reach this executable target. Everything below is printing only.
+func handleConfig(args: [String]) {
+    guard let subcommand = args.first else {
+        print(configUsage)
+        exit(1)
+    }
+
+    let path = LayoutConfig.userConfigPath
+
+    switch subcommand {
+    case "path":
+        // Printed whether or not the file exists: the path is a constant, not a lookup.
+        print(path)
+
+    case "check":
+        // Read-only by contract. `ConfigFileOperations.check` never creates, backs up or
+        // rewrites anything — it deliberately does not use `LayoutConfig.load(from:)`, which
+        // creates the file from the bundled default when it is missing.
+        do {
+            try ConfigFileOperations.check(at: path)
+            print("ok")
+        } catch {
+            printConfigError(error)
+            exit(1)
+        }
+
+    case "reset":
+        do {
+            let report = try ConfigFileOperations.reset(at: path)
+            print("✅ Reset \(report.path) from the bundled default")
+            if let backupPath = report.backupPath {
+                print("   Previous config backed up to \(backupPath)")
+            }
+            print("   Restart the daemon for it to take effect.")
+        } catch {
+            printConfigError(error)
+            exit(1)
+        }
+
+    case "show":
+        do {
+            // Written verbatim rather than through `print`, which would add a newline the
+            // file may already end with. `spool config show` must match
+            // `Sources/SpoolKit/Resources/default.lua` byte for byte.
+            FileHandle.standardOutput.write(Data(try ConfigFileOperations.bundledDefault().utf8))
+        } catch {
+            printConfigError(error)
+            exit(1)
+        }
+
+    default:
+        print(configUsage)
+        exit(1)
+    }
+}
+
+/// Writes one `spool: `-prefixed diagnostic line for a `config` failure to `stderr`.
+///
+/// `stderr`, not `stdout`: the successful output of these commands is data a script may read,
+/// so an error must not look like data.
+func printConfigError(_ error: Error) {
+    FileHandle.standardError.write(Data("spool: \(error)\n".utf8))
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
 let command = args.first ?? "run"
 let commandArgs = Array(args.dropFirst())
@@ -396,6 +484,9 @@ case "quit":
 
 case "rpc":
     handleGenericRPC(args: commandArgs)
+
+case "config":
+    handleConfig(args: commandArgs)
 
 case "run":
     SpoolServer.shared.start()
