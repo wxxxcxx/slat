@@ -469,8 +469,9 @@ own-process 排除下沉到枚举层（并删掉 A 里 `appName == "SpoolApp"` �
 | L1 | vendoring Lua 5.4.7 + `LuaRuntime`（含超时与 instruction hook） | — | ✅ 已合并 `7cfa37e`（pi 版，214 tests）|
 | L2 | `KeyChord` 解析（`"cmd+alt+h"` → 修饰键 + 虚拟键码） | — | ✅ 已合并 `72e895c` + `ce52ace` |
 | L3+L4 | `default.lua` + 资源打包 + 启动复制 + `LayoutConfig` 切 Lua | L1 | ✅ 已合并 `f64adc9` + `c88a892`（237 tests） |
-| L5 | `spool config` 四个子命令（path/check/reset/show） | L3、L4 | ✅ 已合并 `c89c38e` + `a77c4e3`（269 tests） |
-| L6 | 快捷键接线（删 `mapKeyCodeToAction`，改查配置表） | L2、L4 | |
+| L5 | `spool config` 四个子命令（path/check/reset/show） | L3、L4 | ✅ 已合并 `c89c38e` + `a77c4e3` |
+| L6a | 删 `mapKeyCodeToAction`，`KeyBindingTable` 按配置查表 | L2、L4 | ✅ 已合并 `9ca39d7` |
+| L6b | `AppDelegate` 把 `config.keyBindings` 传给 manager | L6a | ✅ 已合并 `5b8aa79` + `be592ca`（295 tests）|
 
 ### 已知未接线（等待 Lua 配置改造完成）
 
