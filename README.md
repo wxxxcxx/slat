@@ -142,6 +142,12 @@ See [`docs/NIX.md`](docs/NIX.md).
 
 ### Configuration
 
+> **当前 Swift 版本的配置**：`~/.config/spool/init.lua`，纯字段赋值（`gap = 12`、`keys = {...}`），
+> 不是下面的 `spool.setup{...}`。完整说明见 [`docs/LUA_CONFIG_DESIGN.md`](docs/LUA_CONFIG_DESIGN.md)。
+> 命令：`spool config path | check | reset | show`。
+
+以下描述的是**已归档的 Rust 实现**。
+
 Spool uses one Lua configuration for the window manager and built-in Bar.
 Configuration discovery checks these locations in order:
 
