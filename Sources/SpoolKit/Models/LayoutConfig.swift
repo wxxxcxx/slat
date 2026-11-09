@@ -168,6 +168,19 @@ public struct LayoutConfig: Equatable, Hashable, Codable, Sendable, CustomString
     /// `~/.config/spool/init.lua` (see `LayoutConfig.load(from:)`).
     public var focusWrapping: FocusWrapping
 
+    /// Key bindings from the `keys` table of `~/.config/spool/init.lua`.
+    ///
+    /// Order is preserved exactly as written. A chord that appears twice keeps its **first**
+    /// entry; see `LayoutConfig.parseKeyBindings(_:chunkName:)` for why duplicates are not an
+    /// error.
+    ///
+    /// The built-in default is the empty list, not the twelve chords the bundled
+    /// `Resources/default.lua` lists. Deleting the `keys` block therefore turns every global
+    /// hotkey off instead of silently reinstating chords the user removed, while a fresh
+    /// install still gets the twelve original chords because the created file is a copy of the
+    /// bundled default.
+    public var keyBindings: [KeyBinding]
+
     public init(
         padding: LayoutPadding = LayoutPadding(),
         gap: Double = 12.0,
@@ -177,7 +190,8 @@ public struct LayoutConfig: Equatable, Hashable, Codable, Sendable, CustomString
         snapshotRefreshIntervalMs: Int = 500,
         minContainerSize: Size = Size(width: 80, height: 80),
         windowCornerRadius: Double = 10.0,
-        focusWrapping: FocusWrapping = .off
+        focusWrapping: FocusWrapping = .off,
+        keyBindings: [KeyBinding] = []
     ) {
         self.padding = padding
         self.gap = gap
@@ -188,6 +202,7 @@ public struct LayoutConfig: Equatable, Hashable, Codable, Sendable, CustomString
         self.minContainerSize = minContainerSize
         self.windowCornerRadius = windowCornerRadius
         self.focusWrapping = focusWrapping
+        self.keyBindings = keyBindings
     }
 
     public static let `default` = LayoutConfig()
@@ -208,6 +223,7 @@ public struct LayoutConfig: Equatable, Hashable, Codable, Sendable, CustomString
         case minContainerSize
         case windowCornerRadius
         case focusWrapping
+        case keys
     }
 
     /// Decodes a user config file that only needs to mention the keys it wants to change.
@@ -221,6 +237,11 @@ public struct LayoutConfig: Equatable, Hashable, Codable, Sendable, CustomString
     /// 3. **Illegal values rejected**: a present-but-wrong value throws instead of silently
     ///    degrading to the default. `FocusWrapping.init(from:)` throws `.dataCorrupted`
     ///    for an unknown spelling, and a type mismatch (e.g. `"gap": "wide"`) throws too.
+    ///
+    /// `keys` follows the same three rules: `KeyBinding.init(from:)` rejects an unparseable
+    /// chord and an unknown action name. This decoding path is what a JSON config file would
+    /// use; `~/.config/spool/init.lua` is read by `LayoutConfig.parseLua`, which applies the
+    /// identical rules by hand (Lua has no `Decodable`).
     public init(from decoder: Decoder) throws {
         let builtIn = LayoutConfig()
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -236,7 +257,28 @@ public struct LayoutConfig: Equatable, Hashable, Codable, Sendable, CustomString
             snapshotRefreshIntervalMs: try container.decodeIfPresent(Int.self, forKey: .snapshotRefreshIntervalMs) ?? builtIn.snapshotRefreshIntervalMs,
             minContainerSize: try container.decodeIfPresent(Size.self, forKey: .minContainerSize) ?? builtIn.minContainerSize,
             windowCornerRadius: try container.decodeIfPresent(Double.self, forKey: .windowCornerRadius) ?? builtIn.windowCornerRadius,
-            focusWrapping: try container.decodeIfPresent(FocusWrapping.self, forKey: .focusWrapping) ?? builtIn.focusWrapping
+            focusWrapping: try container.decodeIfPresent(FocusWrapping.self, forKey: .focusWrapping) ?? builtIn.focusWrapping,
+            keyBindings: try container.decodeIfPresent([KeyBinding].self, forKey: .keys) ?? builtIn.keyBindings
         )
+    }
+
+    /// Encodes the same shape `init(from:)` reads.
+    ///
+    /// Written by hand only because the `keys` coding key is spelled differently from the
+    /// `keyBindings` property: deriving `Encodable` needs a stored property whose name matches
+    /// the key, and the wire name `keys` is what `init.lua` and every older config file use.
+    /// The encoded form round-trips: `KeyBinding` is `Codable` and `[KeyBinding]` is `Codable`.
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(padding, forKey: .padding)
+        try container.encode(gap, forKey: .gap)
+        try container.encode(backdropSpread, forKey: .backdropSpread)
+        try container.encode(offscreenCorner, forKey: .offscreenCorner)
+        try container.encode(iconOnlyThreshold, forKey: .iconOnlyThreshold)
+        try container.encode(snapshotRefreshIntervalMs, forKey: .snapshotRefreshIntervalMs)
+        try container.encode(minContainerSize, forKey: .minContainerSize)
+        try container.encode(windowCornerRadius, forKey: .windowCornerRadius)
+        try container.encode(focusWrapping, forKey: .focusWrapping)
+        try container.encode(keyBindings, forKey: .keys)
     }
 }

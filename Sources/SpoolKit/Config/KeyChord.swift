@@ -117,6 +117,34 @@ public struct KeyChord: Equatable, Hashable, Sendable, CustomStringConvertible {
     }
 }
 
+// MARK: - Codable
+
+extension KeyChord: Codable {
+    /// Decodes the same text form a configuration file writes, e.g. `"cmd+alt+h"`.
+    ///
+    /// The inherited form is the string one, not a field object: a chord already has a
+    /// canonical, parseable spelling (`description`), and storing `modifiers` as a bitmask
+    /// would make the serialized form depend on `KeyModifiers`' internal bit layout.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let text = try container.decode(String.self)
+        do {
+            try self.init(parsing: text)
+        } catch let error as KeyChordError {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "invalid key chord \"\(text)\": \(error)"
+            )
+        }
+    }
+
+    /// Encodes the canonical text form, which `init(from:)` parses back to an equal value.
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(description)
+    }
+}
+
 // MARK: - Lookup tables
 
 extension KeyChord {

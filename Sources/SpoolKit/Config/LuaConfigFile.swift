@@ -52,9 +52,12 @@ extension LayoutConfig {
     /// and the caller is expected to fall back to `LayoutConfig.default` as a whole rather
     /// than to keep the fields it could read.
     ///
-    /// `keys` is deliberately not validated here: keybinding wiring is a separate change,
-    /// so an entry list of any shape is accepted and ignored. Unknown globals are ignored
-    /// for forward compatibility.
+    /// `keys` is read here like every other field, so a bad binding rejects the whole chunk:
+    /// an unparseable `chord`, an unknown `action`, a missing field inside an entry, or an
+    /// entry that is not a table each throw, and the caller falls back to
+    /// `LayoutConfig.default` as a whole. `keys = {}` is a legal empty list, and an absent
+    /// `keys` global keeps the built-in empty list. Unknown globals are ignored for forward
+    /// compatibility.
     public static func parseLua(_ source: String, chunkName: String = "config.lua") throws -> LayoutConfig {
         let lua = LuaRuntime(sandboxMode: .config)
         try lua.evaluate(source, chunkName: chunkName)
@@ -71,6 +74,7 @@ extension LayoutConfig {
         let minContainerSize = try readSize(lua, global: "minContainerSize") ?? builtIn.minContainerSize
         let windowCornerRadius = try readNumber(lua, global: "windowCornerRadius") ?? builtIn.windowCornerRadius
         let focusWrapping = try readFocusWrapping(lua) ?? builtIn.focusWrapping
+        let keyBindings = try readKeyBindings(lua)
 
         return LayoutConfig(
             padding: padding,
@@ -81,8 +85,26 @@ extension LayoutConfig {
             snapshotRefreshIntervalMs: snapshotRefreshIntervalMs,
             minContainerSize: minContainerSize,
             windowCornerRadius: windowCornerRadius,
-            focusWrapping: focusWrapping
+            focusWrapping: focusWrapping,
+            keyBindings: keyBindings
         )
+    }
+
+    /// Parses a chunk and returns only its key bindings.
+    ///
+    /// A thin convenience over `parseLua`, not a second parser: the bindings come from the
+    /// same single evaluation, so this cannot disagree with what `parseLua` (and therefore
+    /// `LayoutConfig.load(from:)`) produces for the same text. The event layer only needs the
+    /// bindings, and a test that asserts on bindings alone should not have to spell out the
+    /// eight layout fields.
+    ///
+    /// Like `parseLua`, a bad `keys` entry throws and the caller is expected to treat the
+    /// whole configuration as unusable.
+    public static func parseKeyBindings(
+        _ source: String,
+        chunkName: String = "config.lua"
+    ) throws -> [KeyBinding] {
+        try parseLua(source, chunkName: chunkName).keyBindings
     }
 
     /// Loads a configuration chunk held in memory, falling back to `LayoutConfig.default`
@@ -345,6 +367,110 @@ extension LayoutConfig {
         }
     }
 
+
+    /// Reads the `keys` table into an ordered list of bindings.
+    ///
+    /// The rules, all of which reject the **whole** chunk rather than one entry:
+    /// - absent `keys` → empty list (no global hotkeys), not an error
+    /// - `keys = {}` → empty list, not an error
+    /// - `keys` present but not a table → type error
+    /// - a map-shaped table (`keys = { retile = "cmd+alt+r" }`) → error, because it would
+    ///   otherwise read as zero entries and look like "no hotkeys configured"
+    /// - an entry that is not a table → error
+    /// - `chord` or `action` missing → error
+    /// - `chord` or `action` present with a non-string type → error
+    /// - a chord string that does not parse → error naming the offending text
+    /// - an `action` string that is not one of `HotkeyAction.allCases` → error listing the
+    ///   accepted names
+    /// - the same chord twice → error naming both positions
+    ///
+    /// A duplicate is an error rather than "first wins" or "last wins" because there is no
+    /// reading of `keys` in which both entries can hold: silently dropping one means the user's
+    /// second action never fires and nothing says so. That is exactly the failure mode the
+    /// whole-file fallback rule exists to prevent, and it is consistent with the other fields,
+    /// where a present-but-illegal value also rejects the file instead of degrading quietly.
+    private static func readKeyBindings(_ lua: LuaRuntime) throws -> [KeyBinding] {
+        switch lua.kind(ofGlobal: "keys") {
+        case .absent:
+            return []
+        case .table:
+            break
+        case let other:
+            throw typeMismatch(name: "keys", expected: "table", found: other)
+        }
+
+        let count = lua.tableLength("keys")
+        guard count > 0 else {
+            guard !lua.tableHasAnyKey(named: "keys") else {
+                throw LuaRuntimeError(
+                    message: prefixed(
+                        "keys is a table but not a list, expected { { chord = …, action = … }, … }"
+                    )
+                )
+            }
+            return []
+        }
+
+        var bindings: [KeyBinding] = []
+        bindings.reserveCapacity(count)
+        var positionsByChord: [KeyChord: Int] = [:]
+
+        for index in 1...count {
+            let entryKind = lua.tableEntryKind(ofTable: "keys", index: index)
+            guard entryKind == .table else {
+                throw LuaRuntimeError(
+                    message: prefixed(
+                        "keys[\(index)] is \(entryKind), expected a table with chord and action fields"
+                    )
+                )
+            }
+
+            let chordText = try readKeyField(lua, index: index, field: "chord")
+            let actionText = try readKeyField(lua, index: index, field: "action")
+
+            let chord: KeyChord
+            do {
+                chord = try KeyChord(parsing: chordText)
+            } catch let error as KeyChordError {
+                throw LuaRuntimeError(
+                    message: prefixed("keys[\(index)].chord is \"\(chordText)\": \(error)")
+                )
+            }
+
+            guard let action = HotkeyAction(rawValue: actionText) else {
+                let accepted = HotkeyAction.allCases.map(\.rawValue).joined(separator: ", ")
+                throw LuaRuntimeError(
+                    message: prefixed(
+                        "keys[\(index)].action is \"\(actionText)\", expected one of \(accepted)"
+                    )
+                )
+            }
+
+            if let earlier = positionsByChord[chord] {
+                throw LuaRuntimeError(
+                    message: prefixed(
+                        "keys[\(index)].chord \"\(chord)\" is already bound at keys[\(earlier)]; each chord can appear once"
+                    )
+                )
+            }
+            positionsByChord[chord] = index
+            bindings.append(KeyBinding(chord: chord, action: action))
+        }
+
+        return bindings
+    }
+
+    /// Reads one string field of `keys[index]`, rejecting a missing or wrongly typed field.
+    private static func readKeyField(_ lua: LuaRuntime, index: Int, field: String) throws -> String {
+        do {
+            guard let value = try lua.checkedStringField(field, in: "keys", index: index) else {
+                throw LuaRuntimeError(message: "keys[\(index)].\(field) is missing, expected a string")
+            }
+            return value
+        } catch let error as LuaRuntimeError {
+            throw LuaRuntimeError(message: prefixed(error.message))
+        }
+    }
     // MARK: - Error text
 
     /// Prefix for messages this loader invents itself. Genuine Lua errors already start with

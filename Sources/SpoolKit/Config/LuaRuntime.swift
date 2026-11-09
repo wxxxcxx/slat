@@ -314,6 +314,60 @@ public final class LuaRuntime {
         return String(cString: pointer)
     }
 
+    /// Reads `table[index][field]` as a string, telling "absent" apart from "wrong type".
+    ///
+    /// Returns `nil` when the field is absent (or `nil`). Throws when it is present with a
+    /// non-string type — the distinction a loader needs, because "not written" and "written
+    /// as a number" must not produce the same message. Returns `nil` as well when `table` is
+    /// absent, is not a table, or has no table at `index`; callers that care check the entry's
+    /// kind first (`tableEntryKind(ofTable:index:)`).
+    public func checkedStringField(_ field: String, in table: String, index: Int) throws -> String? {
+        let top = lua_gettop(luaState)
+        defer { lua_settop(luaState, top) }
+        guard lua_getglobal(luaState, table) == LUA_TTABLE else { return nil }
+        guard lua_rawgeti(luaState, -1, lua_Integer(index)) == LUA_TTABLE else { return nil }
+
+        let type = lua_getfield(luaState, -1, field)
+        if type == LUA_TNIL || type == LUA_TNONE {
+            return nil
+        }
+        guard type == LUA_TSTRING, let pointer = lua_tolstring(luaState, -1, nil) else {
+            throw LuaRuntimeError(
+                message: "\(table)[\(index)].\(field) is \(LuaRuntime.typeName(type)), expected a string"
+            )
+        }
+        return String(cString: pointer)
+    }
+
+    /// The Lua type of `table[index]`.
+    ///
+    /// `.absent` when `table` is missing or is not a table at all, because both mean "there is
+    /// no entry here". Used to reject `keys = { "cmd+alt+h" }` — a list of strings where a list
+    /// of tables was expected — instead of quietly reading nothing from it.
+    public func tableEntryKind(ofTable name: String, index: Int) -> LuaValueKind {
+        let top = lua_gettop(luaState)
+        defer { lua_settop(luaState, top) }
+        guard lua_getglobal(luaState, name) == LUA_TTABLE else { return .absent }
+        let type = lua_rawgeti(luaState, -1, lua_Integer(index))
+        return LuaRuntime.kind(forLuaType: type)
+    }
+
+    /// `true` when `table` exists and holds at least one key/value pair.
+    ///
+    /// Used to tell `keys = {}` (an empty list: legal, means "no hotkeys") apart from
+    /// `keys = { retile = "cmd+alt+r" }` (a map: rejected, because `tableLength` would report
+    /// `0` for it and the configuration would silently lose its author's intent).
+    public func tableHasAnyKey(named name: String) -> Bool {
+        let top = lua_gettop(luaState)
+        defer { lua_settop(luaState, top) }
+        guard lua_getglobal(luaState, name) == LUA_TTABLE else { return false }
+
+        // `lua_next` needs a `nil` key pushed to start iterating, and leaves the key on the
+        // stack for the next call; the `defer` above restores the stack either way.
+        lua_pushnil(luaState)
+        return lua_next(luaState, -2) != 0
+    }
+
     /// Reads `table[index][field]` as a number. Returns `nil` when any step is absent
     /// or has the wrong type.
     public func numberField(table: String, index: Int, field: String) -> Double? {

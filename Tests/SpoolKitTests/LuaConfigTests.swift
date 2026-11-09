@@ -81,7 +81,11 @@ struct LuaConfigTests {
         #expect(config.windowCornerRadius == 10)
         #expect(config.snapshotRefreshIntervalMs == 500)
         #expect(config.offscreenCorner == .bottomRight)
-        #expect(config == LayoutConfig.default)
+        // The nine layout fields must equal the built-in default; `keys` deliberately does
+        // not, because the shipped file lists the twelve chords while the built-in default
+        // is empty (a hardcoded chord would make `keys = {}` unable to turn it off).
+        #expect(config.clearingKeyBindings == LayoutConfig.default)
+        #expect(config.keyBindings.count == 12)
     }
 
     @Test("the bundled default.lua is the resource that Package.swift copies")
@@ -346,9 +350,11 @@ struct LuaConfigTests {
 
     @Test("the default keys table evaluates without error and holds the 12 bindings")
     func defaultKeysTableEvaluates() throws {
-        // This task does not parse `keys`; it only must not break evaluation.
         let config = try LayoutConfig.parseLua(try bundledDefaultSource())
-        #expect(config == LayoutConfig.default)
+        #expect(config.clearingKeyBindings == LayoutConfig.default)
+        // `keys` is parsed now (`LayoutConfig.keyBindings`), so the twelve entries are asserted
+        // through the loader as well as through the raw runtime below.
+        #expect(config.keyBindings.count == 12)
 
         // Separate read of the same text through the runtime, so the 12 entries are actually
         // asserted rather than assumed to be present in the file.
@@ -388,7 +394,11 @@ struct LuaConfigTests {
         #expect(!FileManager.default.fileExists(atPath: path))
         let config = LayoutConfig.load(from: path)
 
-        #expect(config == LayoutConfig.default)
+        // The created file is the bundled default, which lists the twelve chords, so the loaded
+        // configuration equals the built-in default on the nine layout fields and carries
+        // twelve bindings.
+        #expect(config.clearingKeyBindings == LayoutConfig.default)
+        #expect(config.keyBindings.count == 12)
         #expect(FileManager.default.fileExists(atPath: path))
         let written = try String(contentsOfFile: path, encoding: .utf8)
         let expectedText = try bundledDefaultSource()
@@ -437,7 +447,7 @@ struct LuaConfigTests {
         let config = LayoutConfig.load(from: path)
 
         // The JSON value must not be applied; the JSON file must still exist unchanged.
-        #expect(config == LayoutConfig.default)
+        #expect(config.clearingKeyBindings == LayoutConfig.default)
         #expect(FileManager.default.fileExists(atPath: legacy))
         #expect(try String(contentsOfFile: legacy, encoding: .utf8) == #"{"gap": 99}"#)
     }

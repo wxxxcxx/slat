@@ -191,7 +191,10 @@ struct LayoutConfigTests {
 
         let config = LayoutConfig.load(from: path)
 
-        #expect(config == LayoutConfig.default)
+        // The created file is a copy of the bundled default, so the nine layout fields keep
+        // their built-in values and the twelve configured bindings come with it.
+        #expect(config.clearingKeyBindings == LayoutConfig.default)
+        #expect(config.keyBindings.count == 12)
         #expect(FileManager.default.fileExists(atPath: path), "load() writes the bundled default")
         let written = try String(contentsOfFile: path, encoding: .utf8)
         #expect(written.contains("focusWrapping = \"off\""))

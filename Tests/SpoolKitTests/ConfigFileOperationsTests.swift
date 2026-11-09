@@ -101,7 +101,9 @@ struct ConfigFileOperationsTests {
 
         #expect(try read(path) == (try bundledDefaultSource()))
         // The written text must also be a config the loader accepts, not just equal bytes.
-        #expect(try LayoutConfig.parseLua(try read(path)) == LayoutConfig.default)
+        // `keys` is compared separately: the bundled default lists the twelve chords, the
+        // built-in default carries none.
+        #expect(try LayoutConfig.parseLua(try read(path)).clearingKeyBindings == LayoutConfig.default)
     }
 
     @Test("reset without the bundled default touches nothing")
@@ -200,7 +202,9 @@ struct ConfigFileOperationsTests {
         let path = directory + "/init.lua"
         try write(try bundledDefaultSource(), to: path)
 
-        #expect(try ConfigFileOperations.check(at: path) == LayoutConfig.default)
+        let checked = try ConfigFileOperations.check(at: path)
+        #expect(checked.clearingKeyBindings == LayoutConfig.default)
+        #expect(checked.keyBindings.count == 12)
     }
 
     @Test("check rejects a syntax error and a wrong field type")
