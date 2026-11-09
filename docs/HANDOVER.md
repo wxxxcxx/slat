@@ -409,7 +409,7 @@ syncWindows()        // ← 内部若 membershipChanged 再调一次
 | :--- | :--- | :--- | :--- | :--- |
 | **D1** | **阻塞** | `spool quit` 里 `Task { coordinator?.stop() }` 与紧随其后的 `exit(0)` 竞争，异步 Task 来不及执行，`gracefulRestore()` 没跑 → 离屏停靠的真实窗口永久留在屏幕外。**修的时候又挖出第二个根因**：`setupSignalHandlers()` 把两个 `DispatchSourceSignal` 存在局部 `let` 里，方法返回即被 ARC 释放，而信号已先被设为 `SIG_IGN`，于是 Ctrl+C 和 `kill` 连 `stop()` 都进不去、进程根本不退出 | `Sources/spool/Server.swift` | 10/10 |
 | **D2** | **高** | `retile()` 未排除浮动层窗口，把浮动窗口重新塞回平铺树 → `managedWindows` 虚增（2 个窗口报 3），浮动失效 | `Sources/SpoolCore/Runtime/WindowModel.swift` | 10/10 |
-| **D3** | 中 | CLI 没有 `spool toggleFloating` 子命令（RPC 与菜单栏都有） | `Sources/spool/main.swift` 的 `switch command` | 10/10 |
+| **D3** | 中 | CLI 没有 `spool toggleFloating` 子命令（RPC 与菜单栏都有） | `Sources/spool/main.swift` 的 `switch command` | ✅ **已修** `9844a5a` + `1edad16` |
 | **D4** | 中 | 全屏 Space 冷启动时把一个 32pt 高的非标准窗口纳管成浮动窗口（`managedWindows=1`，期望 0） | `Sources/SpoolCore/Floating/WindowClassifier.swift` + `Window.swift:101-107` 的 `isStandardWindow` fallback | 10/10 |
 
 **D1 与 D2 已修完并合并**（`9eed7a1`、`e4c61a7`，193 tests）。
@@ -420,7 +420,10 @@ syncWindows()        // ← 内部若 membershipChanged 再调一次
   `SpoolKit.visibleWindows()`，没有可注入抽象。只能靠真机验证。
 - `SpoolServer.stop()` 同理（`spool` 目标不被 `SpoolKitTests` 依赖）。
 
-D3、D4 仍待修。
+**D3 已修完并合并。D4 仍待修，而且范围比真机报告写的更大** ——
+D3 的真机验证顺带确证：Orca 主窗口（`AXStandardWindow`，1470×923）也被判成了浮动窗口。
+所以 D4 不只是「32pt 辅助窗口被误纳管」，连标准窗口的分类都错了。修 D4 前必须先查清：
+是 `WindowClassifier` 的 subrole 判定有问题，还是 `Window.isStandardWindow` 的 fallback 把窗口提前放进了枚举。
 
 ### 一条口径更正（留给后来者，避免重复犯错）
 
