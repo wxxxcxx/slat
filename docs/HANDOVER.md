@@ -527,6 +527,15 @@ D4 的真实根因：`WindowEnumerator` 的尺寸过滤写成
 
 ## 6. 尚未验证的行为（操作者要求「全部功能完成后一次性实测」）
 
+**Lua 配置改造带来的新增待验证项（2026-11-09）**：
+
+- **旧格式 `init.lua` 不迁移**（操作者已定，`docs/LUA_CONFIG_DESIGN.md` §5bis）：
+  如果用户的 `~/.config/spool/init.lua` 还是 Rust 时代的 `spool.setup` 格式，
+  daemon 加载时会在 `attempt to index a nil value (global 'spool')` 处失败并**整份回退内置默认**。
+  用户不会主动知道 —— 除非跑 `spool config check`。这条要实测确认「升级后行为确实是静默回退默认」。
+- `spool config reset` 会先把现有 `init.lua` 备份成 `init.lua.bak` 再覆盖。实测时确认备份文件确实生成。
+
+
 以下功能**代码写了、测试过了，但没有在真实桌面上手动验证**：
 
 1. **配置文件四种情况**：不存在 / 部分字段 / 非法值 / 完整
