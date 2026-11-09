@@ -33,7 +33,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self.isConnectedToExternalDaemon = true
         } else {
             print("🌲 No external daemon found; running local Spool TilingCoordinator...")
-            // Read ~/.config/spool/config.json once at startup; no hot reload.
+            // Reuse the config read once at the top of this method; no hot reload.
             let coord = TilingCoordinator(config: config)
             self.coordinator = coord
             coord.start()
