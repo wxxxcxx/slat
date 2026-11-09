@@ -54,8 +54,8 @@ public final class Window: @unchecked Sendable, Identifiable, Hashable, CustomSt
         layer: WindowLayer = .normal,
         isOnScreen: Bool = true,
         snapshot: Snapshot? = nil,
-        axElement: AXUIElement? = nil,
-        cgBounds: Rect? = nil
+        cgBounds: Rect? = nil,
+        axElement: AXUIElement? = nil
     ) {
         self.id = id
         self.pid = pid
@@ -63,8 +63,30 @@ public final class Window: @unchecked Sendable, Identifiable, Hashable, CustomSt
         self.layer = layer
         self.isOnScreen = isOnScreen
         self.snapshot = snapshot
-        self._axElement = axElement
         self.cgBounds = cgBounds
+        self._axElement = axElement
+    }
+
+    internal convenience init(
+        id: WindowID,
+        pid: ProcessID,
+        appName: String? = nil,
+        layer: WindowLayer = .normal,
+        isOnScreen: Bool = true,
+        snapshot: Snapshot? = nil,
+        axElement: AXUIElement?,
+        cgBounds: Rect?
+    ) {
+        self.init(
+            id: id,
+            pid: pid,
+            appName: appName,
+            layer: layer,
+            isOnScreen: isOnScreen,
+            snapshot: snapshot,
+            cgBounds: cgBounds,
+            axElement: axElement
+        )
     }
 
     // MARK: - Accessibility Resolution

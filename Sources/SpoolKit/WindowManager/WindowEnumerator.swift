@@ -14,14 +14,19 @@ public struct WindowFilterOptions: Sendable {
     /// Minimum window dimensions to filter out zero-sized/hidden helper windows.
     public var minimumSize: Size?
 
+    /// When `true`, filters out windows belonging to the current process. Defaults to `true`.
+    public var excludesOwnProcessWindows: Bool
+
     public init(
         onScreenOnly: Bool = true,
         standardWindowsOnly: Bool = true,
-        minimumSize: Size? = Size(width: 50, height: 50)
+        minimumSize: Size? = Size(width: 50, height: 50),
+        excludesOwnProcessWindows: Bool = true
     ) {
         self.onScreenOnly = onScreenOnly
         self.standardWindowsOnly = standardWindowsOnly
         self.minimumSize = minimumSize
+        self.excludesOwnProcessWindows = excludesOwnProcessWindows
     }
 
     public static let all = WindowFilterOptions(onScreenOnly: false, standardWindowsOnly: false, minimumSize: nil)
@@ -48,24 +53,61 @@ enum WindowEnumerator {
 
     // MARK: - Minimum Size Filtering
 
+    /// The size a window should be judged by: the WindowServer's own bounds when it has them,
+    /// the Accessibility frame only when it does not.
+    ///
+    /// `kCGWindowBounds` is already in the dictionary `makeWindow` receives, so preferring it
+    /// costs nothing and works for the windows Accessibility cannot resolve at all. The
+    /// Accessibility frame stays as the fallback for the one case CoreGraphics has no bounds
+    /// for a window it just listed, which no measurement on this machine has produced.
+    static func filterSize(cgBounds: Rect?, axFrame: Rect?) -> Size? {
+        if let cgBounds { return cgBounds.size }
+        if let axFrame { return axFrame.size }
+        return nil
+    }
+
     /// Evaluates whether a candidate size satisfies the minimum size constraint.
     ///
     /// Unknown sizes (`nil`) fail the check: the safe default for unmeasurable surfaces is to exclude them.
-    internal static func passesMinimumSize(size: Size?, minimum: Size) -> Bool {
+    static func passesMinimumSize(_ size: Size?, minimum: Size) -> Bool {
         guard let size else { return false }
         return size.width >= minimum.width && size.height >= minimum.height
     }
 
+    /// Backwards-compatible overload for callers passing `(size: Size?, minimum: Size)`.
+    internal static func passesMinimumSize(size: Size?, minimum: Size) -> Bool {
+        passesMinimumSize(size, minimum: minimum)
+    }
+
     /// Determines whether a window satisfies the minimum size requirement of the filter.
-    ///
-    /// Priority:
-    /// 1. `window.cgBounds?.size`: WindowServer bounds are lightweight and always present for real windows.
-    /// 2. `window.frame?.size`: AX fallback if CG bounds are absent.
-    /// 3. If neither size can be obtained (`nil`), returns `false` (fails the filter) because
-    ///    an unknown-size surface cannot be safely managed by the window manager.
     internal static func passesMinimumSize(window: Window, minimum: Size) -> Bool {
-        let size = window.cgBounds?.size ?? window.frame?.size
-        return passesMinimumSize(size: size, minimum: minimum)
+        passesMinimumSize(filterSize(cgBounds: window.cgBounds, axFrame: window.frame), minimum: minimum)
+    }
+
+    /// The process doing the enumerating: its own windows are never candidates.
+    private static let ownProcessID = ProcessID(ProcessInfo.processInfo.processIdentifier)
+
+    /// Runs one window through the filter, returning `nil` when it is dropped.
+    ///
+    /// Internal rather than private so tests can verify filter behavior on constructed `Window` instances.
+    static func filtered(
+        _ window: Window,
+        filter: WindowFilterOptions
+    ) -> Window? {
+        if filter.onScreenOnly && !window.isOnScreen {
+            return nil
+        }
+        if filter.excludesOwnProcessWindows && window.pid == ownProcessID {
+            return nil
+        }
+        if filter.standardWindowsOnly && !window.isStandardWindow {
+            return nil
+        }
+        if let minSize = filter.minimumSize,
+           !passesMinimumSize(filterSize(cgBounds: window.cgBounds, axFrame: window.frame), minimum: minSize) {
+            return nil
+        }
+        return window
     }
 
     /// Enumerates all windows matching the provided filter criteria.
@@ -80,19 +122,7 @@ enum WindowEnumerator {
 
         return infoList.compactMap { dict in
             guard let window = makeWindow(from: dict) else { return nil }
-
-            if filter.onScreenOnly && !window.isOnScreen {
-                return nil
-            }
-            if filter.standardWindowsOnly && !window.isStandardWindow {
-                return nil
-            }
-            if let minSize = filter.minimumSize {
-                guard passesMinimumSize(window: window, minimum: minSize) else {
-                    return nil
-                }
-            }
-            return window
+            return filtered(window, filter: filter)
         }
     }
 
@@ -105,15 +135,7 @@ enum WindowEnumerator {
         let filter = WindowFilterOptions.standardVisible
         return infoList.compactMap { dict in
             guard let window = makeWindow(from: dict) else { return nil }
-            if !window.isOnScreen || !window.isStandardWindow {
-                return nil
-            }
-            if let minSize = filter.minimumSize {
-                guard passesMinimumSize(window: window, minimum: minSize) else {
-                    return nil
-                }
-            }
-            return window
+            return filtered(window, filter: filter)
         }
     }
 
@@ -131,15 +153,7 @@ enum WindowEnumerator {
         let filter = WindowFilterOptions.onScreenAnyWindow
         return infoList.compactMap { dict in
             guard let window = makeWindow(from: dict) else { return nil }
-            if !window.isOnScreen {
-                return nil
-            }
-            if let minSize = filter.minimumSize {
-                guard passesMinimumSize(window: window, minimum: minSize) else {
-                    return nil
-                }
-            }
-            return window
+            return filtered(window, filter: filter)
         }
     }
 
@@ -174,6 +188,7 @@ enum WindowEnumerator {
             layer: .normal,
             isOnScreen: true,
             snapshot: nil,
+            cgBounds: nil,
             axElement: winElement
         )
     }
@@ -183,9 +198,25 @@ enum WindowEnumerator {
         enumerateWindows().first { $0.id == id }
     }
 
-    // MARK: - Private Helper
+    // MARK: - Window Creation Helper
 
-    private static func makeWindow(from dict: [CFString: Any]) -> Window? {
+    /// Reads `kCGWindowBounds` into the domain `Rect`.
+    private static func bounds(from raw: Any?) -> Rect? {
+        guard let raw, CFGetTypeID(raw as CFTypeRef) == CFDictionaryGetTypeID() else {
+            return nil
+        }
+        var rect = CGRect.zero
+        guard CGRectMakeWithDictionaryRepresentation(raw as! CFDictionary, &rect) else {
+            return nil
+        }
+        return Rect(rect)
+    }
+
+    /// Builds one `Window` from a `CGWindowListCopyWindowInfo` entry.
+    ///
+    /// Internal rather than private so the filter can be tested against a real
+    /// window-list dictionary without a real window.
+    static func makeWindow(from dict: [CFString: Any]) -> Window? {
         guard let windowNumber = dict[kCGWindowNumber] as? NSNumber else {
             return nil
         }
@@ -205,14 +236,7 @@ enum WindowEnumerator {
             rawLayer: rawLayer
         )
 
-        var cgBounds: Rect? = nil
-        if let boundsRaw = dict[kCGWindowBounds],
-           CFGetTypeID(boundsRaw as CFTypeRef) == CFDictionaryGetTypeID() {
-            var rect = CGRect.zero
-            if CGRectMakeWithDictionaryRepresentation(boundsRaw as! CFDictionary, &rect) {
-                cgBounds = Rect(rect)
-            }
-        }
+        let cgBounds = bounds(from: dict[kCGWindowBounds])
 
         return Window(
             id: windowID,
@@ -221,8 +245,8 @@ enum WindowEnumerator {
             layer: layer,
             isOnScreen: isOnScreen,
             snapshot: snapshot,
-            axElement: nil,
-            cgBounds: cgBounds
+            cgBounds: cgBounds,
+            axElement: nil
         )
     }
 }

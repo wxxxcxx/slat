@@ -161,13 +161,7 @@ final class ManagedWindows {
     }
 
     private func isOwnWindow(_ window: Window) -> Bool {
-        if window.pid.rawValue == ProcessInfo.processInfo.processIdentifier {
-            return true
-        }
-        if let appName = window.appName, appName == "SpoolApp" || appName == "spool" {
-            return true
-        }
-        return false
+        window.pid.rawValue == ProcessInfo.processInfo.processIdentifier
     }
 
     func classify(_ window: Window) -> WindowClass {

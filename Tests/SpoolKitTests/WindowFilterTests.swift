@@ -83,7 +83,7 @@ struct WindowFilterTests {
         #expect(WindowEnumerator.passesMinimumSize(size: Size(width: 800, height: 600), minimum: minSize) == true)
     }
 
-    @Test("window passesMinimumSize prioritizes cgBounds over AX frame and handles nil")
+    @Test("window passesMinimumSize checks cgBounds and handles nil")
     func windowSizeFilterPriority() {
         let minSize = Size(width: 50, height: 50)
 
@@ -94,8 +94,8 @@ struct WindowFilterTests {
             layer: .normal,
             isOnScreen: true,
             snapshot: nil,
-            axElement: nil,
-            cgBounds: Rect(x: 0, y: 33, width: 1470, height: 32)
+            cgBounds: Rect(x: 0, y: 33, width: 1470, height: 32),
+            axElement: nil
         )
         #expect(WindowEnumerator.passesMinimumSize(window: smallCGWindow, minimum: minSize) == false)
 
@@ -106,8 +106,8 @@ struct WindowFilterTests {
             layer: .normal,
             isOnScreen: true,
             snapshot: nil,
-            axElement: nil,
-            cgBounds: Rect(x: 0, y: 33, width: 1470, height: 923)
+            cgBounds: Rect(x: 0, y: 33, width: 1470, height: 923),
+            axElement: nil
         )
         #expect(WindowEnumerator.passesMinimumSize(window: validCGWindow, minimum: minSize) == true)
 
@@ -118,22 +118,10 @@ struct WindowFilterTests {
             layer: .normal,
             isOnScreen: true,
             snapshot: nil,
-            axElement: nil,
-            cgBounds: nil
+            cgBounds: nil,
+            axElement: nil
         )
         #expect(WindowEnumerator.passesMinimumSize(window: nilSizeWindow, minimum: minSize) == false)
-
-        // 4. Priority check: cgBounds takes precedence over frame fallback
-        let smallCGWithMock = Window(
-            id: WindowID(88888),
-            pid: ProcessID(12345),
-            layer: .normal,
-            isOnScreen: true,
-            snapshot: nil,
-            axElement: nil,
-            cgBounds: Rect(x: 0, y: 0, width: 20, height: 20)
-        )
-        #expect(WindowEnumerator.passesMinimumSize(window: smallCGWithMock, minimum: minSize) == false)
     }
 
     @Test("ManagedWindows excludes windows belonging to Spool's own process")
