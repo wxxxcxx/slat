@@ -31,29 +31,46 @@
 | **`windowCornerRadius`** | `Double` | `10px` | 托管窗口与聚焦气泡底板的圆角半径。 |
 | **`focusWrapping`** | `"off"`<br>`"on"`<br>`"force"`<br>`"workspace"`（也接受 i3 的 `"no"`/`"yes"`） | `"off"` | 方向聚焦到达边界后的回环策略。注意：i3 上游默认是 `on`，Spool 有意改为 `off`（到边即停），理由见下文「配置文件」小节与 `docs/I3_FOCUS_DIRECTION_LOGIC.md` §9。 |
 
-### 配置文件（`~/.config/spool/config.json`）
+### 配置文件（`~/.config/spool/init.lua`）
 
-上表所有字段都通过一个 JSON 文件配置，键名与 `LayoutConfig` 的属性名完全一致（`Sources/SpoolKit/Models/LayoutConfig.swift`）：
+> **2026-11-10 变更**：配置文件已从 JSON 改为 **Lua 脚本**。
+> 完整设计见 **[`LUA_CONFIG_DESIGN.md`](./LUA_CONFIG_DESIGN.md)**，本节只保留结论。
 
-```json
-{
-  "padding": { "top": 12, "bottom": 12, "left": 12, "right": 12 },
-  "gap": 12,
-  "backdropSpread": 6,
-  "offscreenCorner": "bottomRight",
-  "iconOnlyThreshold": { "width": 200, "height": 150 },
-  "snapshotRefreshIntervalMs": 500,
-  "minContainerSize": { "width": 80, "height": 80 },
-  "windowCornerRadius": 10,
-  "focusWrapping": "off"
+配置文件路径：**`~/.config/spool/init.lua`**。文件不存在时，daemon 会把随工程提供的内置默认
+（`Sources/SpoolKit/Resources/default.lua`）复制过去，然后加载它。
+
+上表所有字段都直接写成 Lua 全局变量，名字与 `LayoutConfig` 的属性名一致：
+
+```lua
+padding = { top = 12, bottom = 12, left = 12, right = 12 }
+gap = 12
+offscreenCorner = "bottomRight"
+iconOnlyThreshold = { width = 200, height = 150 }
+snapshotRefreshIntervalMs = 500
+minContainerSize = { width = 80, height = 80 }
+windowCornerRadius = 10
+focusWrapping = "off"
+
+keys = {
+  { chord = "cmd+alt+r", action = "retile" },
+  { chord = "cmd+alt+h", action = "focusLeft" },
+  -- ...
 }
 ```
 
-- **每个字段都可省略**：省略的字段取内置默认值，因此 `{"focusWrapping": "off"}` 就是一个合法且完整的配置文件。
+- **每个字段都可省略**：省略的字段取内置默认值。
 - **未知字段被忽略**，方便新版本配置文件配上旧二进制时仍能启动。
-- **非法值直接报错回退**：字段值拼错（例如 `"focusWrapping": "bogus"`）或类型不符（例如 `"gap": "wide"`）时，daemon 会在 `stderr` 打印一行 `spool: config error at <路径>: ...; using built-in defaults.`，然后用**全部内置默认值**继续启动。注意这里回退的是整份配置，而不是只忽略那一个字段。
-- 文件不存在属于正常情况：静默使用默认配置，且**不会**创建该文件。
-- 加载只发生在 `TilingCoordinator` 构造时一次（`Sources/spool/Server.swift`、`Sources/SpoolApp/AppDelegate.swift` 均调用 `LayoutConfig.load()`）；**没有热重载**，改完配置需要重启 daemon。
+- **非法值整份回退**：任一处出错（语法、运行时、超时、字段类型不符、`keys` 里的 chord 或 action
+  非法、重复 chord）都会让 `stderr` 打印一行带 `config.lua:<行号>` 的错误，然后用**全部内置默认值**继续启动。
+- **`keys` 是快捷键的全部来源**：`LayoutConfig.default` 的 `keyBindings` 是**空列表**，
+  12 条默认只存在于 `default.lua` 这一处文件里。用户写 `keys = {}` 表示「不要任何快捷键」，
+  配置写坏时也不会被意外恢复快捷键。
+- **沙箱**：配置求值时 `coroutine` / `pcall` / `xpcall` / `error` 都不可用，
+  且设有 instruction 与墙钟双预算 —— 写 `while true do end` 会在毫秒级中止并回退默认。
+- 加载只发生一次（`Sources/spool/Server.swift`、`Sources/SpoolApp/AppDelegate.swift`）；
+  **没有热重载**，改完配置需要重启。
+
+**命令行**：`spool config path` / `check` / `reset` / `show` 四个子命令（详见 `LUA_CONFIG_DESIGN.md` §6）。
 
 ---
 
