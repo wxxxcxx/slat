@@ -141,3 +141,49 @@ CGDisplayIsMain(ids[i]);
 
 需要先在真实桌面验证：浮动焦点下用户到底期不期待 `layout` 生效。等操作者的「全部功能完成后一次性实测」
 （`docs/HANDOVER.md` 第 6 节）那一轮再一起定。
+
+---
+
+## 5. 多屏支持（**卡在硬件**，代码未开工）
+
+队列第 6、7、9 项都属于这一族，全部需要**第二块物理显示器**才能验证。
+
+### 5.1 已实测确认的事实（单屏，`/tmp/report-display-probe.md`）
+
+```
+顶层：CFArray，1 个元素（= 显示器数）
+显示器字典的 3 个 key：Display Identifier / Current Space / Spaces
+本机顶层 Spaces 只有 2 个：id64=1 (type=0, uuid="")、id64=368 (type=4, uuid="1144E751-...")
+嵌套（不算顶层 Space）：WallSpace 里 id64=369 type=6；TileSpaces 里 id64=370 type=5
+```
+
+**ID 空间已确认统一**：`SLSGetActiveSpace` 返回的值 == `Current Space["id64"]` ==
+`SLSCopySpacesForWindows` 返回的 space id。所以 `SpaceID(UInt64)` 能同时用于三条路径。
+
+`Display Identifier` 与 `CGDirectDisplayID` 可双向映射（公开 API）：
+`CGDisplayCreateUUIDFromDisplayID(1)` 转出的字符串与 `Display Identifier` **逐字相等**。
+
+### 5.2 未验证的 4 项（**没有多屏就测不出来**）
+
+1. 多屏时顶层 `CFArray` 的**排序规则**（按 `CGMainDisplayID` 优先？按端口顺序？）
+2. **副屏默认 Space 的 `uuid`** 是否也为空字符串（本机单屏无法判断）
+3. 多屏时 **`SLSGetActiveSpace` 返回哪块屏**的 Space（键盘焦点所在屏？鼠标所在屏？）
+4. 屏幕**拔插**时原属该屏的 Spaces 如何迁移 / collapse（plist 里有 `Collapsed Space` 机制）
+
+### 5.3 因此剩下的三项都没做
+
+| 队列序 | 任务 | 为什么没做 |
+| :--- | :--- | :--- |
+| 6 | `SpaceTrees` 按 Display 分组 | 分组键需要 5.2 第 1 项；不知道排序就无法判断「哪块屏是主屏」 |
+| 7 | `adoptSpace` 播种逻辑修复 | 需要 5.2 第 3 项；不知道「活跃 Space 属于哪块屏」就无法正确播种 |
+| 9 | 跨屏 / 跨 Space 迁移 | 依赖 6、7 |
+
+**在这些事实未知的情况下实现，只能靠猜。** 而这三项的失败模式都是「抢别的屏的窗口」这类
+用户很难自己归因的问题。宁可等硬件。
+
+### 5.4 拿到多屏硬件后该按什么顺序做
+
+1. 先重跑一次 `/tmp/report-display-probe.md` 那份探测，把 5.2 四项填上
+2. 再做队列 6（`Display`/`DisplayID` 类型已经合并了，`SpaceTrees` 的 key 改成 `(DisplayID, SpaceID)`）
+3. 然后队列 7（`adoptSpace` 只接管属于当前 Display 的窗口）
+4. 最后队列 9（跨屏迁移，见本文件第 1 条）
