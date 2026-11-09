@@ -21,6 +21,7 @@ func printUsage() {
       resize <dir>      Grow/shrink the focused floating window 20px: left | right | up | down
       retile            Recompute active Z-order Dwindle layout on screen
       toggle            Toggle tiling on/off (enable / pause)
+      toggleFloating    Move the focused window between the tiling tree and the floating layer
       rescue            Recall all offscreen windows back to screen center
       swap <dir>        Swap the focused window with the nearest window in that
                         direction: left | right | up | down (aliases h | l | k | j)
@@ -116,6 +117,31 @@ func handleToggle() {
         let resp = try IPCClient.call(method: "toggle")
         if resp.success {
             print("✅ Tiling state toggled: \(resp.data?["tiling"] ?? "unknown")")
+        } else {
+            print("❌ Failed: \(resp.error ?? "Unknown error")")
+        }
+    } catch {
+        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+    }
+}
+
+/// Handles `spool toggleFloating`.
+///
+/// The daemon answers `layer` with `tiled`, `floating`, or `none`. `none` means
+/// there was no window to move, which is the same contract as `moveWindow`'s
+/// `noFloatingFocus`: the command was accepted, so it must not print as ❌.
+func handleToggleFloating() {
+    do {
+        let resp = try IPCClient.call(method: "toggleFloating")
+        if resp.success {
+            switch resp.data?["layer"] ?? "none" {
+            case "tiled":
+                print("✅ Focused window is now tiled.")
+            case "floating":
+                print("✅ Focused window is now floating.")
+            default:
+                print("↔️  Toggle floating: no switchable window is focused.")
+            }
         } else {
             print("❌ Failed: \(resp.error ?? "Unknown error")")
         }
@@ -345,6 +371,9 @@ case "resize":
 
 case "toggle":
     handleToggle()
+
+case "toggleFloating":
+    handleToggleFloating()
 
 case "rescue":
     handleRescue()
