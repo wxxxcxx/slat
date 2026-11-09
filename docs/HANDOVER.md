@@ -15,6 +15,16 @@
 
 ## 1. 项目是什么
 
+> **⚠️ README 有一半是 Rust 时代的文档。**
+> `README.md` 里 `About` / `Why Spool?` / `Configuration` / `Dispatching Actions` /
+> `Running Client Scripts` / `Running as a service` 这几节描述的是**已归档的 Rust 实现**，
+> 里面的 `spool window ...`、`spool space ...`、`spool script ...`、`spool.bind(...)`、
+> `spool.setup{...}` 在 Swift 版本里**都不存在**。
+> 我已在 README 顶部和 `### Configuration` 前各加了一条警告，但没有重写那几节
+> （重写等于凭猜测描述 Swift 版应有的行为，不如明确标注「这是旧实现」）。
+> **Swift 版本的真实命令清单以 `spool --help` 的输出为准**，它是对的。
+
+
 Spool 是一个 macOS 平铺窗口管理器，正在从早期的 Rust（PaperWM 风格横向条带）重构为 **Swift 6 + i3wm 容器树风格**。旧 Rust 代码完整归档在 `archive/`（**只读，不要改**）。
 
 技术栈：
