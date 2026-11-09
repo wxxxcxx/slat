@@ -198,3 +198,43 @@ spool.bind("cmd+h", spool.action.window.focus_west)
 4. **错误消息必须含 chunk name 与行号**（chunkName 用 `"=config.lua"` 形式）
 5. **不许引入外部 SwiftPM 依赖**（LuaSwift 已消失，见 `/tmp/task-lua-core-a.md` §2）
 6. **必须保留 `docs/third-party/LUA-LICENSE.txt`**（Lua 是 MIT，`Copyright © 1994–2024 Lua.org, PUC-Rio`）
+
+## 10. 实施结果（2026-11-10 完成）
+
+| 步 | 内容 | commit | 测试 |
+| :--- | :--- | :--- | :--- |
+| L1 | vendoring Lua 5.4.7 + `LuaRuntime` | `7cfa37e` | 214 |
+| L2 | `KeyChord` 解析 | `72e895c` + `ce52ace` | 187 |
+| L3+L4 | `default.lua` 资源 + 启动复制 + `LayoutConfig` 切 Lua | `f64adc9` + `c88a892` | 237 |
+| L5 | `spool config` 四子命令 | `c89c38e` + `a77c4e3` | 269 |
+| L6a | 删 `mapKeyCodeToAction`，`KeyBindingTable` | `9ca39d7` | 295 |
+| L6b | `AppDelegate` 接线 | `5b8aa79` + `be592ca` | 295 |
+
+**最终状态**：main `8c8160c`，295 tests / 22 suites，clean。
+
+### 实施中偏离或补充原设计的四处
+
+1. **§4bis 的沙箱方案 A 已实施并实测有效。**
+   清掉 `coroutine` / `pcall` / `xpcall` / `error` 后，
+   `while true do pcall(function() while true do end end) end` 从「>320 秒不返回」变成「0.95 毫秒中止」。
+   额外发现：纯 Lua **无法**重新装回错误捕获（`pcall = function(f) return f() end` 之后死循环仍会被中止），
+   因为真正的错误捕获需要 C 层的 `setjmp`/`longjmp`。所以这是结构性防护。
+
+2. **默认配置的资源路径改成了 `Sources/SpoolKit/Resources/default.lua`**（原设计写 `config/default.lua`）。
+   理由：`resources: [.copy("../../config")]` 会拷整个目录，将来目录里放进备份、临时文件或密钥会被静默打进发布包。
+
+3. **`keys` 的解析结果放进了 `LayoutConfig.keyBindings` 字段**，而不是独立函数。
+   理由：`LayoutConfig` 是配置的完整表示；独立函数会让调用方二次读文件、二次起 `LuaRuntime`。
+
+4. **`LayoutConfig.default.keyBindings` 是空列表**，12 条默认只在 `default.lua` 一处。
+   §1 的 C1 说「默认配置里写出 12 个键位」，指的是**随工程提供的 `default.lua`**，
+   不是 `LayoutConfig` 的内置默认值。两者是不同层次：前者是「新装用户拿到什么文件」，
+   后者是「配置加载失败时的兜底」。让兜底为空是 fail-safe —— 用户写 `keys = {}` 或配置写坏时
+   不该被意外恢复快捷键。
+
+### 已知缺口（不影响功能，记录备查）
+
+- **`retile()` 的调用本身没有单元测试守护**：变异移除修复后 295 条测试仍全绿，
+  因为 `WindowModel.retile()` 硬编码调 `SpoolKit.visibleWindows()`，没有可注入抽象。
+- **`AppDelegate` 的接线没有自动化测试**：它是 `executableTarget`，`SpoolKitTests` 够不到。
+- **旧格式 `spool.setup` 不迁移**（§5bis，操作者已定）。
