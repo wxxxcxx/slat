@@ -11,6 +11,25 @@
 > - 核心基础库：`SpoolKit` (Swift Package)
 > - 技术调研文档：[macOS 窗口尺寸限制与零闪烁探测机制](./docs/WINDOW_CONSTRAINTS.md)
 
+> [!WARNING]
+> **本文档下半部分（`About` / `Why Spool?` / `Configuration` / `Dispatching Actions` / `Running Client Scripts` 等）
+> 描述的是已归档的 Rust 实现，不是当前的 Swift 版本。**
+>
+> 当前 Swift 版本**实际只有这些命令**（`spool --help` 的输出）：
+>
+> ```text
+> run | status | focus <dir> | move <dir> | resize <dir> | retile | toggle
+> toggleFloating | rescue | swap <dir> | swap <id1> <id2> | layout <orient>
+> quit | rpc <method> [k:v]
+> config path | config check | config reset | config show
+> ```
+>
+> 文中提到的 `spool window ...` / `spool space ...` / `spool session ...` / `spool service ...` /
+> `spool script ...` / `spool mouse ...` / `spool.bind(...)` / `spool.setup{...}` **在 Swift 版本里都不存在**。
+>
+> 配置文件的真实路径与格式见 **[`docs/LUA_CONFIG_DESIGN.md`](./docs/LUA_CONFIG_DESIGN.md)**
+> （`~/.config/spool/init.lua`，纯字段赋值 + `keys` 表，不是 `spool.setup{...}`）。
+
 ---
 
 ## About
