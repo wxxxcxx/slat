@@ -535,27 +535,44 @@ own-process 排除下沉到枚举层（并删掉 A 里 `appName == "SpoolApp"` �
 
 ---
 
-## 6. 尚未验证的行为（操作者要求「全部功能完成后一次性实测」）
+## 6. 真机全功能验证清单（**这是现在唯一剩下的工作**）
 
-**Lua 配置改造带来的新增待验证项（2026-11-09）**：
+代码层面能做的都做完了。下面是**操作者明确要求「全部功能完成后一次性在真实桌面上实测」**的清单，
+第二任协调者已把它整理成 12 条可执行的检查项。**谁接手谁做这件事。**
 
-- **旧格式 `init.lua` 不迁移**（操作者已定，`docs/LUA_CONFIG_DESIGN.md` §5bis）：
-  如果用户的 `~/.config/spool/init.lua` 还是 Rust 时代的 `spool.setup` 格式，
-  daemon 加载时会在 `attempt to index a nil value (global 'spool')` 处失败并**整份回退内置默认**。
-  用户不会主动知道 —— 除非跑 `spool config check`。这条要实测确认「升级后行为确实是静默回退默认」。
-- `spool config reset` 会先把现有 `init.lua` 备份成 `init.lua.bak` 再覆盖。实测时确认备份文件确实生成。
-
-
-以下功能**代码写了、测试过了，但没有在真实桌面上手动验证**：
+### 6.1 原始清单（第一任协调者列出的 6 项）
 
 1. **配置文件四种情况**：不存在 / 部分字段 / 非法值 / 完整
-2. **方向键到边停住**（`focusWrapping` 默认改成 `off` 后的行为）
+2. **方向键到边停住**（`focusWrapping` 默认 `off`）
 3. **固定尺寸窗口拖宽后真实窗口回来**（System Settings 是典型例子）
 4. **浮动窗口**：`⌥⌘F` 进浮动层、`⌥⌘G` 回平铺、`⌥⌘V` 切换、`⌥⌘M`/`⌥⌘R` 移动缩放
 5. **气泡底板、分割把手、拖拽交换**在拆分重构后是否还正常
-6. **切 Space 不再重绘代理窗口**（本轮的修复）
+6. **切 Space 不再重绘代理窗口**
 
-**操作者明确说：等全部功能完成之后再一起实测。**
+### 6.2 Lua 配置改造新增的 3 项
+
+7. **旧格式 `init.lua` 静默回退**：把 `~/.config/spool/init.lua` 换回 Rust 时代的
+   `spool.setup{...}` 格式，起 daemon，确认行为是「在 `attempt to index a nil value (global 'spool')`
+   处失败 → 整份回退内置默认 → 不崩」。**注意这条会静默发生，用户不主动查不会知道**（操作者已接受，见 `docs/LUA_CONFIG_DESIGN.md` §5bis）。
+8. **`spool config reset` 的备份**：先手改 `init.lua`（例如把 `gap` 改成 99），跑 `spool config reset`，
+   确认 ①`init.lua.bak` 生成且内容是改过的版本 ②`init.lua` 变回默认 ③重跑一次覆盖旧 `.bak` 不报错。
+9. **改键位生效**：改 `init.lua` 里某条 `chord`（例如把 `focusLeft` 从 `cmd+alt+h` 改成 `alt+h`），
+   重启 SpoolApp，确认新键位生效、旧键位不再响应。
+
+### 6.3 本轮修复的回归项 3 项
+
+10. **`spool quit` 恢复窗口**（D1）：让一个窗口进入代理状态（打开 System Settings + 再开一个窗口挤窄它），
+    `spool quit`，确认它回到屏幕内。**同时验 SIGINT**：同样场景下按 `Ctrl+C`，行为应相同。
+11. **`retile` 不动浮动窗口**（D2）：一个窗口 `spool toggleFloating` 成浮动，`spool retile`，
+    确认 `spool status` 报 `tiled=1 / floating=1 / managed=2`（不是 3），且浮动窗口坐标没变。
+12. **非标准小窗口不被纳管**（D4）：确认 `spool status` 的 `floatingWindows` 里没有
+    32pt 工具条（Orca 的顶栏 `wid=22776` 是典型例子）。
+
+### 6.4 本次真机验证必须遵守的三条
+
+1. **拿 `/tmp/spool-realcheck.lock` 的 mkdir 锁**（虽然现在没有别的车道，但保持习惯）
+2. **不许写无界日志** —— 曾经有 worker 把 45 GB 写进 `/tmp` 把整机磁盘写满（`AGENTS.md` 第 4 节）
+3. **结束前核对窗口都回到屏幕内**，如果留下离屏窗口必须手动拉回并在报告里写明
 
 ---
 
