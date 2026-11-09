@@ -311,9 +311,9 @@ ScreenBounds         32  无状态
 
 ---
 
-## 4. 进行中的四份产出（交接时已全部交付）
+## 4. 第一批 A/B 产出（**已全部裁决并合并，本节仅存档**）
 
-**基线全部是 `dd2b983`。四条车道现在都已经交付，没有还在跑的。详见第 9 节的即时状态。**
+**基线全部是 `dd2b983`。四条车道都已处理完毕：两份合并、两份落选。详见第 9 节。**
 
 | 车道 | 任务 | agent | dispatch | 状态 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -603,13 +603,13 @@ own-process 排除下沉到枚举层（并删掉 A 里 `appName == "SpoolApp"` �
 `setOrientation` 的胜负关键不是"注释写得好不好"，而是测试 7 在两段式写法下的变异检出能力；
 切 Space 的胜负关键不是"测试条数 129 vs 117"，而是 A 在 `hideAllProxies` 上漏清记录造成的空容器缺陷。
 
-### 我倾向 `flip-orient-b` 的理由
+### 【已归档】第一任协调者当时倾向 `flip-orient-b` 的理由
 
 1. 注释写明「用 raw enum case 而不是 `ContainerNode.split()` 工厂，否则 ratios 会被重新归一化」
 2. 测试 7 写成两次调用：先验 `.horizontal` 返回 `false`（noop），再验 `.vertical` 返回 `true` 且**内部 vsplit 不翻转** —— 直接证明「链的起点是 target 不是 focused」
 3. `flipped()` / `rebuilding()` 抽成 `private static`
 
-### 我倾向 `redraw-b` 的理由
+### 【已归档】第一任协调者当时倾向 `redraw-b` 的理由
 
 | 维度 | redraw-a | redraw-b |
 | :--- | :--- | :--- |
@@ -624,21 +624,14 @@ own-process 排除下沉到枚举层（并删掉 A 里 `appName == "SpoolApp"` �
 2. **停靠窗口只读 position 是对的。** 停靠窗口的尺寸归快照 worker 管（worker 按 `bestCaptureSize` 自己调），拿尺寸差异判断「窗口被移动了」是误判。
 3. **不留死代码。**
 
-### 但按第 2 节的规则，这些判断必须交给独立审核 agent 复核
+### 这两组 A/B 的最终裁决（第二任协调者执行完毕）
 
-**审核通过后才能合并。** 不要跳过。
+| 组 | 胜出 | 落选 | 判据（独立审核给出，不是协调者偏好） |
+| :--- | :--- | :--- | :--- |
+| `setOrientation` | pi `effef4e` | agy `3a0fefb` | 变异 M1 下 B 的测试 7 变红、A 的仍绿 |
+| 切 Space 跳过重绘 | pi `d02322f` | agy `2b6494c` | A 的 `hideAllProxies` / `discardProxy` 不清理记录；A 在变异 M4 下 117 tests 全绿 |
 
-### 接手者该做的四步
-
-1. **核实现状**：`git log --oneline -10`、`orca orchestration worker-list --json`、确认四份产出还在
-2. **开独立审核 agent**（`--keep-open`），让它：
-   - 交叉比对两组 A/B，给出可追溯裁决
-   - 找实现缺陷（攻击点见下）
-   - **产出回灌清单**：落选方做对了什么、胜出方缺了什么
-3. **按审核结论裁决 + 把回灌清单发回给胜出方**（`--keep-open` 保证会话还在）
-4. **回灌后再审一次，然后合并**
-
-### 审核 agent 该攻击的具体点（我列好，你直接用）
+### 【已归档】当时的审核攻击点清单（供写新任务书时参考）
 
 **`setOrientation`：**
 
