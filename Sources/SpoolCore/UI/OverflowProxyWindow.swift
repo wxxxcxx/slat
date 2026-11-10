@@ -94,15 +94,16 @@ public final class OverflowProxyWindow: NSWindow {
         }
     }
 
-    /// Updates the proxy window geometry and displays either State 3 (snapshot) or State 4 (icon-only).
+    /// 摆到引擎坐标系的 `rect`，并显示 `content` 指定的那一态。
+    ///
+    /// 只渲染，不决定可见性：`orderFront` 由 `SystemStandInPresenter` 在呈现之后做，于是"呈现"
+    /// 这件事在事件日志里只出现一次，而不是窗口内部和调用方各来一次。
     func update(
-        state: WindowTileState,
-        config: LayoutConfig,
+        content: StandInContent,
+        at rect: Rect,
         geometry: ScreenGeometry
     ) {
-        let targetRect = state.targetFrame
-
-        let appKitFrame = geometry.appKitRect(for: targetRect)
+        let appKitFrame = geometry.appKitRect(for: rect)
         self.setFrame(appKitFrame.cgRect, display: true, animate: false)
 
         // Layout internal views
@@ -116,27 +117,16 @@ public final class OverflowProxyWindow: NSWindow {
 
         titleLabel.frame = NSRect(x: 10, y: iconOriginY - 20.0, width: bounds.width - 20, height: 16)
 
-        switch state {
-        case .blurSnapshotProxy:
+        switch content {
+        case .snapshot(let screenshot):
             snapshotImageView.isHidden = false
+            if let screenshot {
+                snapshotImageView.image = screenshot.asNSImage()
+            }
             titleLabel.isHidden = bounds.height < 100
-        case .iconOnlyProxy:
+        case .iconOnly:
             snapshotImageView.isHidden = true
             titleLabel.isHidden = bounds.height < 100
-        default:
-            break
-        }
-
-        if !self.isVisible {
-            self.orderFront(nil)
-        }
-    }
-
-    /// Pushes a fresh screenshot from the background snapshot worker.
-    public func updateSnapshot(_ screenshot: WindowScreenshot) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            self.snapshotImageView.image = screenshot.asNSImage()
         }
     }
 

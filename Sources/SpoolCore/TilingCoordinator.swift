@@ -184,7 +184,8 @@ public final class TilingCoordinator: SyncTickRunner {
         case .clicked(let windowID):
             // Deliberately not guarded by the settle gate: the pre-split handler was not guarded either.
             guard focus.adoptProxyClick(windowID) else { return }
-            managed.existingProxy(for: windowID)?.orderFront(nil)
+            // The proxy is already on screen: the pass that created it presented it. Clicking it only
+            // moves focus, so there is no second presentation here.
             focus.presentAdopted(windowID, config: config)
 
         case .dragged(let windowID, let cursor):
