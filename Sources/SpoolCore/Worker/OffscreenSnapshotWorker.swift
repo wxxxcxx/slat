@@ -188,7 +188,7 @@ public final class OffscreenSnapshotWorker: @unchecked Sendable {
                 DiagnosticEvent(
                     level: .error,
                     message: "缺屏幕录制权限，替身降级为纯图标",
-                    fields: ["window": "\(target.windowID.rawValue)"]
+                    fields: [DiagnosticField.window: "\(target.windowID.rawValue)"]
                 )
             )
             onPermissionDenied?(target.windowID)
@@ -201,8 +201,8 @@ public final class OffscreenSnapshotWorker: @unchecked Sendable {
                     level: .debug,
                     message: "window capture unavailable",
                     fields: [
-                        "window": "\(target.windowID.rawValue)",
-                        "reason": "\(error)",
+                        DiagnosticField.window: "\(target.windowID.rawValue)",
+                        DiagnosticField.reason: "\(error)",
                     ]
                 )
             )

@@ -342,7 +342,7 @@ final class ManagedWindows {
         if isFirstAppearance {
             diagnostics.stateTransition(
                 "stand-in appeared",
-                fields: ["window": "\(windowID.rawValue)"]
+                fields: [DiagnosticField.window: "\(windowID.rawValue)"]
             )
         }
     }

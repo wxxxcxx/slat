@@ -46,6 +46,24 @@ public struct DiagnosticEvent: Equatable, Hashable, Sendable {
     }
 }
 
+/// `DiagnosticEvent.fields` / `privateFields` 的键。
+///
+/// 键是裸字符串时，拼错一处不报错，只是那条日志换个名字落库——`log show --predicate` 里看不出来，
+/// 只有某一天要按这个键筛日志的人才会发现。类型本身仍是 `[String: String]`（`os_log` 的字段就是
+/// 键值对，不为这层加包装），这里只把"合法键"收成一处声明，让拼错变成标识符错误。
+public enum DiagnosticField {
+    /// 窗口标识（`WindowID.rawValue` 的字符串形式）。
+    public static let window = "window"
+    /// 失败原因：错误描述，或"already in place"这类跳过理由。
+    public static let reason = "reason"
+    /// 四态评估这一趟选的那一档。
+    public static let state = "state"
+    /// 切换后的 Space 标识。
+    public static let space = "space"
+    /// 窗口标题。用户内容，只进 `privateFields`。
+    public static let title = "title"
+}
+
 /// 引擎报告诊断事件的接口。
 ///
 /// 接缝有意分两半：`report` 是"写一条事件"，`isEnabled` 是"这个级别会不会被处理"。后者让 `debug` 级
@@ -81,15 +99,15 @@ public extension DiagnosticsReporting {
     func writeRefused(_ windowID: WindowID, error: any Error, title: String? = nil) {
         var privateFields: [String: String] = [:]
         if let title {
-            privateFields["title"] = title
+            privateFields[DiagnosticField.title] = title
         }
         report(
             DiagnosticEvent(
                 level: .error,
                 message: "window write refused",
                 fields: [
-                    "window": "\(windowID.rawValue)",
-                    "reason": "\(error)",
+                    DiagnosticField.window: "\(windowID.rawValue)",
+                    DiagnosticField.reason: "\(error)",
                 ],
                 privateFields: privateFields
             )

@@ -35,21 +35,9 @@ public final class IPCServer: @unchecked Sendable {
         }
         self.serverFd = fd
 
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-
-        let pathBytes = socketPath.utf8CString
-        guard pathBytes.count <= MemoryLayout.size(ofValue: addr.sun_path) else {
+        guard var addr = sockaddr_un.withPath(socketPath) else {
             close(fd)
             throw POSIXError(.ENAMETOOLONG)
-        }
-
-        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
-            ptr.withMemoryRebound(to: CChar.self, capacity: pathBytes.count) { dest in
-                _ = pathBytes.withUnsafeBufferPointer { src in
-                    memcpy(dest, src.baseAddress!, src.count)
-                }
-            }
         }
 
         let addrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
@@ -82,24 +70,13 @@ public final class IPCServer: @unchecked Sendable {
     ///
     /// 与 `IPCClient.isDaemonRunning` 同样是"连一次试试"，但这里刻意不共享它的实现：
     /// 服务端要区分"连得上"（冲突，必须抛 `EADDRINUSE`）与"连不上"（残留文件，可以清掉），
-    /// 而客户端只关心布尔值。
+    /// 而客户端只关心布尔值。共享的只有填地址那段字节拷贝（`sockaddr_un.withPath`）。
     private static func isSocketLive(_ socketPath: String) -> Bool {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return false }
         defer { close(fd) }
 
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let pathBytes = socketPath.utf8CString
-        guard pathBytes.count <= MemoryLayout.size(ofValue: addr.sun_path) else { return false }
-
-        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
-            ptr.withMemoryRebound(to: CChar.self, capacity: pathBytes.count) { dest in
-                _ = pathBytes.withUnsafeBufferPointer { src in
-                    memcpy(dest, src.baseAddress!, src.count)
-                }
-            }
-        }
+        guard var addr = sockaddr_un.withPath(socketPath) else { return false }
 
         let addrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
         return withUnsafePointer(to: &addr) { ptr in

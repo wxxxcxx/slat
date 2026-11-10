@@ -259,7 +259,7 @@ final class WindowModel {
                 // is not silent.
                 diagnostics.invariantBroken(
                     "window in tree is no longer open",
-                    fields: ["window": "\(id.rawValue)"]
+                    fields: [DiagnosticField.window: "\(id.rawValue)"]
                 )
                 removeFromCurrentSpace(id)
                 removedAny = true

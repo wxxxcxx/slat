@@ -32,18 +32,12 @@ public struct UnifiedLogDiagnostics: DiagnosticsReporting, Sendable {
         let publicPart = Self.publicPart(event)
         let privatePart = Self.privatePart(event)
 
-        switch event.level {
-        case .fault:
-            logger.fault("\(publicPart, privacy: .public)\(privatePart, privacy: .private)")
-        case .error:
-            logger.error("\(publicPart, privacy: .public)\(privatePart, privacy: .private)")
-        case .notice:
-            logger.notice("\(publicPart, privacy: .public)\(privatePart, privacy: .private)")
-        case .info:
-            logger.info("\(publicPart, privacy: .public)\(privatePart, privacy: .private)")
-        case .debug:
-            logger.debug("\(publicPart, privacy: .public)\(privatePart, privacy: .private)")
-        }
+        // 五档级别到 `OSLogType` 的对应只在 `osLogType(_:)` 一处。这里若按档写五行
+        // `logger.fault(...)`，同一张表就有第二份拷贝，改一档要改两处。
+        logger.log(
+            level: Self.osLogType(event.level),
+            "\(publicPart, privacy: .public)\(privatePart, privacy: .private)"
+        )
     }
 
     /// 消息 + 公开字段。排在前面，方便 `log show` 里一眼看到级别与结论。

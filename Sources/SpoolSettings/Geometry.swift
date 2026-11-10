@@ -1,10 +1,11 @@
 import Foundation
 import CoreGraphics
 
-// 几何值类型暂居 `SpoolSettings`：`LayoutConfig` 的 `iconOnlyThreshold` /
-// `minContainerSize` 是 `Size`，而配置模块不许依赖能力层，所以它们必须同行。
-// `SpoolOS` 阶段（09 之后）这些类型属"系统能力返回的值"，届时随返回值类型
-// 一起迁走，系统能力层里的三个 typealias 同步删除。
+// 几何值类型住在 `SpoolSettings`，不是临时安排：`LayoutConfig` 的
+// `iconOnlyThreshold` / `minContainerSize` 是 `Size`，而配置模块不许依赖能力层，
+// 所以它们必须同行。`SpoolOS` 用三个具名 `typealias` 转发（`GeometryAliases.swift`），
+// 因此 port 签名里看到的 `Size` 就是配置里写的那个 `Size`。
+// 为什么不整族搬进能力层、为什么不拆开：见 `docs/adr/0009-geometry-value-types-live-beside-config.md`。
 //
 // `import CoreGraphics` 只用于 `CGPoint` / `CGSize` / `CGRect` 的桥接：零 **模块**
 // 依赖不等于零框架依赖，与 `KeyChord.swift` 保留 Carbon 是同一条理由。

@@ -183,9 +183,9 @@ enum LayoutApplier {
                 level: .debug,
                 message: "window left alone",
                 fields: [
-                    "window": "\(windowID.rawValue)",
-                    "reason": "already in place",
-                    "state": stateLabel(state),
+                    DiagnosticField.window: "\(windowID.rawValue)",
+                    DiagnosticField.reason: "already in place",
+                    DiagnosticField.state: stateLabel(state),
                 ]
             )
         )

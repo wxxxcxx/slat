@@ -304,7 +304,7 @@ public final class TilingCoordinator: SyncTickRunner {
         guard let newSpaceID = model.pendingSpaceChange() else { return }
 
         // 切 Space 是用户看得见的状态转移：旧树退场、新树登场。类别按层划分时它属引擎事件。
-        diagnostics.stateTransition("space changed", fields: ["space": "\(newSpaceID.rawValue)"])
+        diagnostics.stateTransition("space changed", fields: [DiagnosticField.space: "\(newSpaceID.rawValue)"])
 
         // Hide focus backdrop on space transition
         focus.hideBackdrop()
@@ -424,7 +424,7 @@ public final class TilingCoordinator: SyncTickRunner {
         case .becameFloating(let windowID):
             diagnostics.stateTransition(
                 "window joined the floating layer",
-                fields: ["window": "\(windowID.rawValue)"]
+                fields: [DiagnosticField.window: "\(windowID.rawValue)"]
             )
             focus.setFloatingOwner(windowID)
             applyLayout()

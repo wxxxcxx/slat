@@ -55,7 +55,7 @@ final class SafetyRestorer {
                 // 每召回一个窗口都是一次用户看得见的转移：它从屏外回到屏内。
                 diagnostics.stateTransition(
                     "window rescued from offscreen",
-                    fields: ["window": "\(live.id.rawValue)"]
+                    fields: [DiagnosticField.window: "\(live.id.rawValue)"]
                 )
                 place(live.id, at: rescueRect, knownTitle: live.title)
             }

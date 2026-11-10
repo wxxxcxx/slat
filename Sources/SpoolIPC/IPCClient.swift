@@ -11,16 +11,7 @@ public enum IPCClient {
         guard fd >= 0 else { return false }
         defer { close(fd) }
 
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let pathBytes = socketPath.utf8CString
-        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
-            ptr.withMemoryRebound(to: CChar.self, capacity: pathBytes.count) { dest in
-                _ = pathBytes.withUnsafeBufferPointer { src in
-                    memcpy(dest, src.baseAddress!, src.count)
-                }
-            }
-        }
+        guard var addr = sockaddr_un.withPath(socketPath) else { return false }
 
         let addrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
         let connectResult = withUnsafePointer(to: &addr) { ptr in
@@ -49,20 +40,8 @@ public enum IPCClient {
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
 
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-
-        let pathBytes = socketPath.utf8CString
-        guard pathBytes.count <= MemoryLayout.size(ofValue: addr.sun_path) else {
+        guard var addr = sockaddr_un.withPath(socketPath) else {
             throw POSIXError(.ENAMETOOLONG)
-        }
-
-        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
-            ptr.withMemoryRebound(to: CChar.self, capacity: pathBytes.count) { dest in
-                _ = pathBytes.withUnsafeBufferPointer { src in
-                    memcpy(dest, src.baseAddress!, src.count)
-                }
-            }
         }
 
         let addrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
