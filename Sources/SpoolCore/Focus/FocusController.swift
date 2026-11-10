@@ -25,6 +25,9 @@ final class FocusController {
     private let desktop: DesktopReading
     private let writer: WindowWriting
 
+    /// 焦点与层级写入被拒时的报告口：焦点没跳过去、浮层没升到顶，都是用户能看见而代码原先不记的事。
+    private let diagnostics: DiagnosticsReporting
+
     private let backdrop: FocusBackdrop
 
     /// Who holds focus right now. The single source of truth for "which layer has focus".
@@ -50,12 +53,14 @@ final class FocusController {
         trees: SpaceTrees,
         managed: ManagedWindows,
         desktop: DesktopReading = SystemDesktop(),
-        writer: WindowWriting = SystemWindowWriter()
+        writer: WindowWriting = SystemWindowWriter(),
+        diagnostics: DiagnosticsReporting = NoopDiagnostics()
     ) {
         self.trees = trees
         self.managed = managed
         self.desktop = desktop
         self.writer = writer
+        self.diagnostics = diagnostics
         self.backdrop = FocusBackdrop(trees: trees, desktop: desktop)
     }
 
@@ -386,8 +391,20 @@ final class FocusController {
     func syncSystemFocus() {
         guard let winID = focusedWindowID else { return }
         // Focus real window even if parked offscreen as requested. A refusal here is not fatal: the
-        // layer still says this window holds focus, and the next focus check will try again.
-        try? writer.activate(winID)
+        // layer still says this window holds focus, and the next focus check will try again. 但拒绝要留
+        // 证据：焦点没跳过去是用户看得见的事，而代码里原先一个字都不留。
+        do {
+            try writer.activate(winID)
+        } catch let refusal {
+            diagnostics.writeRefused(winID, error: refusal, title: title(of: winID))
+        }
+    }
+
+    /// 失败时才读的标题。
+    ///
+    /// 聚焦与升层都在热路径上，成功时一次可访问性往返也不该多花；只有在要报告拒绝时才问系统。
+    private func title(of windowID: WindowID) -> String? {
+        desktop.window(windowID)?.title
     }
 
     /// Re-raises the floating windows so the stacking matches the layer order (§9.5).
@@ -396,7 +413,11 @@ final class FocusController {
     /// the last one raised ends up highest: raise in that order and `order.last` stays on top.
     func raiseFloatingWindows() {
         for id in managed.floatingLayer.raiseSequence {
-            try? writer.raise(id)
+            do {
+                try writer.raise(id)
+            } catch let refusal {
+                diagnostics.writeRefused(id, error: refusal, title: title(of: id))
+            }
         }
     }
 
