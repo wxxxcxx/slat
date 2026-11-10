@@ -1,6 +1,6 @@
 # 01 — 把 Lua 配置求值迁出基础库
 
-Status: ready-for-agent
+Status: claimed
 Blocked by: —
 
 ## 目标
