@@ -1,5 +1,6 @@
 import Foundation
 import SpoolKit
+import SpoolCore
 
 /// 假读数、假写入、假诊断共用的一条有序事件日志。
 ///
@@ -13,6 +14,22 @@ final class OrderedEventLog: @unchecked Sendable {
         case write(WriteEvent)
         case spaceSwitch(SpaceSwitchEvent)
         case diagnostic(DiagnosticEvent)
+        case standIn(StandInEvent)
+    }
+
+    /// 一次替身呈现或销毁。
+    ///
+    /// 次序不变量"替身必须先呈现并覆盖，真实窗口才可以被停到离屏"只能从"谁在什么时候被要求做
+    /// 什么"里看出来，所以这条事件与写入事件共用一条时间线。
+    struct StandInEvent: Equatable {
+        enum Kind: Equatable {
+            case present(StandInContent)
+            case dismiss
+        }
+
+        let kind: Kind
+        let windowID: WindowID
+        let frame: Rect?
     }
 
     struct ReadEvent: Equatable {
@@ -80,6 +97,14 @@ final class OrderedEventLog: @unchecked Sendable {
     var diagnostics: [DiagnosticEvent] {
         events.compactMap {
             guard case .diagnostic(let event) = $0 else { return nil }
+            return event
+        }
+    }
+
+    /// 替身呈现与销毁，按发生顺序。
+    var standIns: [StandInEvent] {
+        events.compactMap {
+            guard case .standIn(let event) = $0 else { return nil }
             return event
         }
     }

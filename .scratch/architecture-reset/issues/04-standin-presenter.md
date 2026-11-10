@@ -1,6 +1,6 @@
 # 04 — 替身呈现 port，让"先盖后移"成为可断言的不变量
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 03
 
 ## 目标
@@ -53,3 +53,30 @@ Blocked by: 03
 - 替身窗口的视觉调整。
 - 判断"容器太小该不该降级"的逻辑（属四态评估，不改）。
 - 拖拽交换的手势处理（不改）。
+
+## Answer
+
+已完成，两个提交：`fb2712f`（port、真实现、引擎接线、假实现）与 `5553255`（四个断言的测试）。
+
+**接口**：
+- `StandIn` 是 `WindowID` 的类型别名（spec 原文："`StandIn` 是窗口标识"）。
+- `StandInContent` 只有两个取值：`.snapshot(WindowScreenshot?)` 与 `.iconOnly`。`Equatable` 手写而不是合成，因为 `WindowScreenshot` 不实现它：比较截图要比 PNG 字节，只比尺寸会让两张不同的图相等。
+- `StandInPresenter`：`present(standIn:at:showing:)` 与 `dismiss(for:)`。属 `Sources/SpoolCore/UI/`，不进 `SpoolKit`。
+
+**三个岔口的定稿**（见 `/Users/W/Workspace/Personal/spool-notes/design/04-standin-decisions.md`）：
+1. port 只给窗口标识，真实现 `SystemStandInPresenter` 持有 `DesktopReading` 自取 pid——图标与标题是"替哪个进程"的属性，不该由引擎传。
+2. 截图异步后到：布局那一刻传 `.snapshot(nil)`，worker 拍到帧后按 `ManagedWindows.presentedRects` 记下的矩形再 `present` 一次。presenter 不自己抓图：背压与节流（500ms 周期、按容器宽高比反算尺寸）属引擎调度，不是呈现。
+3. `orderFront` 只留在真实现的 `present` 里。`LayoutApplier` 的两处 `proxy.orderFront(nil)` 与 `OverflowProxyWindow.update` 内部的 `if !isVisible { orderFront }` 全部删除，`TilingCoordinator.handleProxyEvent` 里点击替身后的 `orderFront` 也删除——那一次本来就已在场上。
+
+**测试**：`swift test` 320 条 / 27 套件全绿；测试声明数 431 → 435（新增 4 条，无删减）。新增 `Tests/SpoolKitTests/StandInPresenterTests.swift`，四条断言对应 ticket 原文的四条；次序断言比较共用事件日志里 `.standIn(.present)` 与 `.write(.park)` 的下标。测试假实现 `FakeStandInPresenter` 与假读数、假写入、假诊断共用 `OrderedEventLog`，后者新增 `case standIn`。
+
+**验收证明**：
+- `grep -rn "OverflowProxyWindow(" Sources` → 只有 `SystemStandInPresenter.swift:67` 一处。
+- `grep -rn "orderFront" Sources/SpoolCore` → 替身相关只剩 `SystemStandInPresenter` 的 `present`/`raise` 两处。
+- `grep -rn "NSScreen" Sources/SpoolCore` → 零命中。
+
+**两处偏差与判断**：
+1. `hideAllProxies()`（暂停平铺的路径）改为逐条 `dismiss`，不再"藏起窗口并保留复用"。port 只有呈现与销毁两个方法，而暂停之后再布局本来就该重新呈现一次（图标与截图都要按当时的容器重新算）。把"藏起来"留成真实实现的私有分支会让真假两条路径分叉，而那正是这条接缝要统一掉的东西。
+2. `place`/`park` 的写入路径不变：`ManagedWindows` 仍持有替身矩形记录，`LayoutApplier` 仍先 `present` 再 `park`，所以"先盖后移"的次序由代码顺序保证、由测试断言钉住。
+
+**不在范围**：替身视觉常量（圆角 10、图标 48、标题隐藏阈值 100）一个未改；四态判定逻辑未改；拖拽交换手势未改。`OverflowProxyWindow.update` 里那个从未被使用的 `config` 参数被删掉——它不是行为改动。

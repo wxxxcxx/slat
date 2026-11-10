@@ -154,8 +154,6 @@ enum LayoutApplier {
                 state,
                 to: live,
                 managed: managed,
-                config: config,
-                geometry: geometry,
                 writer: writer,
                 diagnostics: diagnostics
             )
@@ -230,8 +228,6 @@ enum LayoutApplier {
         _ state: WindowTileState,
         to window: LiveWindow,
         managed: ManagedWindows,
-        config: LayoutConfig,
-        geometry: ScreenGeometry,
         writer: WindowWriting,
         diagnostics: DiagnosticsReporting
     ) {
@@ -245,11 +241,9 @@ enum LayoutApplier {
                 try writer.place(window.id, at: frame, clamping: false)
             }
 
-        case .blurSnapshotProxy(_, let offscreenRect, let ratio, let captureSize):
+        case .blurSnapshotProxy(let proxyRect, let offscreenRect, let ratio, let captureSize):
             // 1. 先盖后移 (Cover First, Then Move): 先在原容器位置显示并置顶代理窗口，遮挡真实窗口
-            let proxy = managed.proxy(for: window)
-            proxy.update(state: state, config: config, geometry: geometry)
-            proxy.orderFront(nil)
+            managed.presentStandIn(for: window.id, at: proxyRect, showing: .snapshot(nil))
 
             // 2. 在代理窗口遮挡下，将真实窗口移至离屏位置 (保留 1px 锚点)
             write(window.id, writer: writer, diagnostics: diagnostics) {
@@ -263,11 +257,9 @@ enum LayoutApplier {
                 bestCaptureSize: captureSize
             )
 
-        case .iconOnlyProxy(_, let offscreenRect):
+        case .iconOnlyProxy(let proxyRect, let offscreenRect):
             // 1. 先盖后移: 先在原容器位置显示图标代理窗口
-            let proxy = managed.proxy(for: window)
-            proxy.update(state: state, config: config, geometry: geometry)
-            proxy.orderFront(nil)
+            managed.presentStandIn(for: window.id, at: proxyRect, showing: .iconOnly)
 
             // 2. 将真实窗口移至离屏位置
             write(window.id, writer: writer, diagnostics: diagnostics) {

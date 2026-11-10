@@ -4,14 +4,15 @@ import AppKit
 /// The windows the runtime manages, and what stands in for each one while it is parked offscreen.
 ///
 /// This type owns the state that answers "what is managed, and where does it live": the floating
-/// layer, the three classification caches, the proxy window table, and the background snapshot worker
-/// that feeds those proxies. On the pre-split coordinator those were six separate fields written from
-/// five different sections, so any change to membership policy meant editing a class with seven other
-/// reasons to change.
+/// layer, the three classification caches, the record of what each stand-in currently looks like, and
+/// the background snapshot worker that feeds those stand-ins. On the pre-split coordinator those were
+/// six separate fields written from five different sections, so any change to membership policy meant
+/// editing a class with seven other reasons to change.
 ///
-/// The proxies stay beside the membership because a proxy exists exactly while a managed window is
-/// parked: whoever removes the window must remove its proxy in the same breath. Splitting them would
-/// put that pairing back in the coordinator.
+/// The stand-in record stays beside the membership because a stand-in exists exactly while a managed
+/// window is parked: whoever removes the window must take down its stand-in in the same breath.
+/// Splitting them would put that pairing back in the coordinator. The windows themselves live behind
+/// `StandInPresenter`, so this type never touches an `NSWindow`.
 ///
 /// Nothing here probes Accessibility: `WindowClassifier`'s stage-two probe arrives as the
 /// `querySizeSettable` argument, so this type is testable without a real window. The caches exist
@@ -81,11 +82,10 @@ final class ManagedWindows {
     /// real window's frame before it trusts it.
     private var lastAppliedEffects: [WindowID: LayoutEffect] = [:]
 
-    /// Proxy windows keyed by the real window they stand in for.
-    private var proxies: [WindowID: OverflowProxyWindow] = [:]
-
-    /// 读指针位置的 port。代理窗口拖拽时向它要引擎坐标，而不是自己去碰 AppKit。
-    private let desktop: DesktopReading
+    /// 替身呈现 port。替身窗口的建、摆、毁全在它自己那边，这里只知道"给谁立替身"。
+    ///
+    /// Spec: `.scratch/architecture-reset/spec.md` §能力层的接口形态.
+    let standIns: StandInPresenter
 
     /// Background capture loop feeding the proxies.
     private let snapshotWorker: OffscreenSnapshotWorker
@@ -93,23 +93,49 @@ final class ManagedWindows {
     init(
         snapshotRefreshIntervalMilliseconds: Int,
         desktop: DesktopReading = SystemDesktop(),
-        writer: WindowWriting = SystemWindowWriter()
+        writer: WindowWriting = SystemWindowWriter(),
+        standIns: StandInPresenter? = nil
     ) {
-        self.desktop = desktop
+        let presenter = standIns ?? SystemStandInPresenter(desktop: desktop)
+        self.standIns = presenter
         self.snapshotWorker = OffscreenSnapshotWorker(
             refreshIntervalMs: snapshotRefreshIntervalMilliseconds,
             desktop: desktop,
             writer: writer
         )
+
+        // 替身的三种手势回到这里，再由 `onProxyEvent` 交出去。接线放在构造时，与截图回调同一处，
+        // 于是"用户碰了替身"只有一条上报路径。
+        if let system = presenter as? SystemStandInPresenter {
+            system.onClicked = { [weak self] windowID in
+                self?.onProxyEvent?(.clicked(windowID))
+            }
+            system.onDragChanged = { [weak self] windowID, cursor in
+                self?.onProxyEvent?(.dragged(windowID, cursor: cursor))
+            }
+            system.onDragEnded = { [weak self] windowID, cursor in
+                self?.onProxyEvent?(.dropRequested(windowID, cursor: cursor))
+            }
+        }
         // Bound at construction, exactly where the pre-split coordinator bound it: the worker is only
         // *started* later, but a proxy created before that must already be reachable by the snapshot
         // callback.
         snapshotWorker.onSnapshotReady = { [weak self] windowID, screenshot in
             Task { @MainActor [weak self] in
-                self?.proxies[windowID]?.updateSnapshot(screenshot)
+                guard let self else { return }
+                // 帧是异步后到的：矩形取自上一趟布局记下的那条，内容换成刚拍到的帧。替身已经不在
+                // 场上时不再呈现——它被 `dismiss` 掉之后，这条回调不该让一个已消失的替身复活。
+                guard let rect = self.presentedRects[windowID] else { return }
+                self.standIns.present(standIn: windowID, at: rect, showing: .snapshot(screenshot))
             }
         }
     }
+
+    /// 每个替身最近一次呈现的矩形，供异步截图回调原地更新内容。
+    ///
+    /// 与 `lastAppliedEffects` 分开放：那条记录的是"这一趟写入产生了什么"，这条记录的是"替身现在
+    /// 长在哪个矩形上"，截图回调要的是后者。
+    private var presentedRects: [WindowID: Rect] = [:]
 
     // MARK: - Classification
 
@@ -286,39 +312,13 @@ final class ManagedWindows {
         snapshotWorker.stop()
     }
 
-    /// The proxy for a window, created on first use and wired to `onProxyEvent`.
-    func proxy(for window: LiveWindow) -> OverflowProxyWindow {
-        let windowID = window.id
-        if let existing = proxies[windowID] {
-            return existing
-        }
-
-        let proxy = OverflowProxyWindow(windowID: windowID, pid: window.pid)
-        proxy.pointerLocation = { [desktop] in desktop.pointerLocation() }
-
-        proxy.onClicked = { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.onProxyEvent?(.clicked(windowID))
-            }
-        }
-        proxy.onDragChanged = { [weak self] cursorPoint in
-            Task { @MainActor [weak self] in
-                self?.onProxyEvent?(.dragged(windowID, cursor: cursorPoint))
-            }
-        }
-        proxy.onDragEnded = { [weak self] cursorPoint in
-            Task { @MainActor [weak self] in
-                self?.onProxyEvent?(.dropRequested(windowID, cursor: cursorPoint))
-            }
-        }
-
-        proxies[windowID] = proxy
-        return proxy
-    }
-
-    /// The proxy for a window, if it has one. Never creates.
-    func existingProxy(for windowID: WindowID) -> OverflowProxyWindow? {
-        proxies[windowID]
+    /// 呈现 `windowID` 的替身，并记下它现在长在哪个矩形上。
+    ///
+    /// 引擎表达"立替身"的唯一入口：窗口的建与接线都在 port 后面，这里只管把引擎坐标系里的矩形与
+    /// 该显示的那一态交给它。
+    func presentStandIn(for windowID: WindowID, at rect: Rect, showing content: StandInContent) {
+        presentedRects[windowID] = rect
+        standIns.present(standIn: windowID, at: rect, showing: content)
     }
 
     /// Orders a proxy out of the display and drops it.
@@ -331,8 +331,8 @@ final class ManagedWindows {
     /// A `LayoutEffect` carries no visibility — it says which proxy rect and parking rect were written —
     /// so it cannot notice that the proxy it describes has just been ordered out.
     func discardProxy(_ windowID: WindowID) {
-        proxies[windowID]?.orderOut(nil)
-        proxies.removeValue(forKey: windowID)
+        standIns.dismiss(for: windowID)
+        presentedRects.removeValue(forKey: windowID)
         lastAppliedEffects.removeValue(forKey: windowID)
     }
 
@@ -344,24 +344,28 @@ final class ManagedWindows {
     /// proxies it has just ordered out — and nothing else would notice, because a `LayoutEffect` has no
     /// visibility in it.
     func hideAllProxies() {
-        for proxy in proxies.values {
-            proxy.orderOut(nil)
+        // 逐条销毁而不是"藏起来"。port 只有呈现与销毁两个方法，而暂停之后再布局本来就该重新呈现
+        // 一次（替身的内容——图标与截图——都要按当时的容器重新算出来）。把"藏起来"留成真实实现
+        // 的私有行为会让真假两条路径走不同的分支，而这条分支正是这个 seam 要统一掉的东西。
+        for windowID in presentedRects.keys {
+            standIns.dismiss(for: windowID)
         }
+        presentedRects.removeAll()
         lastAppliedEffects.removeAll()
     }
 
     /// Orders out and forgets every proxy, used by `stop()`.
     func discardAllProxies() {
-        for proxy in proxies.values {
-            proxy.orderOut(nil)
+        for windowID in presentedRects.keys {
+            standIns.dismiss(for: windowID)
         }
-        proxies.removeAll()
+        presentedRects.removeAll()
         lastAppliedEffects.removeAll()
     }
 
     /// The windows that currently have a proxy: exactly the ones parked offscreen.
     var proxiedWindowIDs: [WindowID] {
-        Array(proxies.keys)
+        Array(presentedRects.keys)
     }
 
     // MARK: - Snapshot registration
