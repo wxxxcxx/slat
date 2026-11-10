@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "Spool",
     platforms: [
-        .macOS(.v13)
+        .macOS(.v14)
     ],
     products: [
         // 1. SpoolKit: 基础 macOS 窗口操作、无感约束读取与 IPC 客户端

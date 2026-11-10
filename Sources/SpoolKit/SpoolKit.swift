@@ -62,14 +62,4 @@ public enum SpoolKit {
     public static func findLiveWindow(by id: WindowID) -> LiveWindow? {
         WindowEnumerator.findLiveWindow(by: id)
     }
-
-    /// Captures a screenshot of the specified window.
-    public static func captureWindow(id: WindowID, options: CaptureOptions = .default) -> WindowScreenshot? {
-        WindowCapture.capture(windowID: id, options: options)
-    }
-
-    /// Captures a screenshot of the specified window as raw PNG data.
-    public static func captureWindowPNG(id: WindowID, options: CaptureOptions = .default) -> Data? {
-        WindowCapture.captureAsPNGData(windowID: id, options: options)
-    }
 }

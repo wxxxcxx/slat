@@ -36,19 +36,35 @@ public final class OffscreenSnapshotWorker: @unchecked Sendable {
     private let desktop: DesktopReading
     private let writer: WindowWriting
 
+    /// 取一帧截图的接口。三种结果各有去向：成功更新替身内容，缺权限降级成纯图标，其余这一拍跳过。
+    private let capture: Capture
+
+    /// 失败与状态转移的报告口。缺权限是用户看得见而引擎无能为力的状态，所以记 `error`。
+    private let diagnostics: DiagnosticsReporting
+
     public var refreshIntervalMs: Int = 500
 
     /// Callback invoked when a fresh snapshot has been captured for an offscreen proxy window.
     public var onSnapshotReady: (@Sendable (WindowID, WindowScreenshot) -> Void)?
 
+    /// 截图因缺屏幕录制权限失败时的上报入口。
+    ///
+    /// 与 `onSnapshotReady` 分开，因为两者的后果相反：前者换掉替身的内容，后者只能把替身降级成纯图标，
+    /// 等权限恢复后下一拍再拍。
+    public var onPermissionDenied: (@Sendable (WindowID) -> Void)?
+
     public init(
         refreshIntervalMs: Int = 500,
         desktop: DesktopReading = SystemDesktop(),
-        writer: WindowWriting = SystemWindowWriter()
+        writer: WindowWriting = SystemWindowWriter(),
+        capture: Capture = SystemCapture(),
+        diagnostics: DiagnosticsReporting = NoopDiagnostics()
     ) {
         self.refreshIntervalMs = refreshIntervalMs
         self.desktop = desktop
         self.writer = writer
+        self.capture = capture
+        self.diagnostics = diagnostics
     }
 
     /// Starts the background inspection and snapshot refresh loop.
@@ -118,7 +134,11 @@ public final class OffscreenSnapshotWorker: @unchecked Sendable {
 
     // MARK: - Background Worker Loop
 
-    private func performRefreshPass() {
+    /// 一拍刷新。
+    ///
+    /// 生产路径只由 `start()` 的定时器在 worker 队列上调用；测试直接调它推一拍，于是"拍到了帧"与
+    /// "缺权限"这两条分支都不必睡真实定时器。
+    internal func performRefreshPass() {
         let currentTargets: [ProxyTarget]
         lock.lock()
         currentTargets = Array(targets.values)
@@ -145,7 +165,8 @@ public final class OffscreenSnapshotWorker: @unchecked Sendable {
         }
 
         // Capture screenshot
-        if let screenshot = SpoolKit.captureWindow(id: target.windowID) {
+        do {
+            let screenshot = try capture.capture(windowID: target.windowID)
             lock.lock()
             if var current = targets[target.windowID] {
                 current.lastCapturedRatio = target.targetAspectRatio
@@ -154,6 +175,30 @@ public final class OffscreenSnapshotWorker: @unchecked Sendable {
             lock.unlock()
 
             onSnapshotReady?(target.windowID, screenshot)
+        } catch CaptureFailure.permissionDenied {
+            // 缺权限不是"这一拍先跳过"：再怎么轮询也拍不到，所以把替身降级成纯图标，并留一条用户能与
+            // 系统设置对上的 error 记录。目标不从表里摘掉——权限恢复后下一拍成功就会把截图重新呈现上去。
+            diagnostics.report(
+                DiagnosticEvent(
+                    level: .error,
+                    message: "缺屏幕录制权限，替身降级为纯图标",
+                    fields: ["window": "\(target.windowID.rawValue)"]
+                )
+            )
+            onPermissionDenied?(target.windowID)
+        } catch {
+            // 窗口已消失之类：下一拍再试。记 `debug` 而不是静默，因为"反复失败却无人知道"正是本阶段
+            // 要消掉的失败模式。
+            diagnostics.report(
+                DiagnosticEvent(
+                    level: .debug,
+                    message: "window capture unavailable",
+                    fields: [
+                        "window": "\(target.windowID.rawValue)",
+                        "reason": "\(error)",
+                    ]
+                )
+            )
         }
     }
 }
