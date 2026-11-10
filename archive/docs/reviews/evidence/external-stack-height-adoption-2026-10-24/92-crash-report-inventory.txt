@@ -1,4 +1,0 @@
--rw-------@ 1 w  _analyticsusers   99602 Oct 24 22:14 /Users/W/Library/Logs/DiagnosticReports/spool-b7d8dc48a567e8ca-2026-10-24-221453.ips
--rw-------@ 1 w  _analyticsusers   98273 Oct 24 19:44 /Users/W/Library/Logs/DiagnosticReports/spool-b7d8dc48a567e8ca-2026-10-24-194445.ips
--rw-------@ 1 w  _analyticsusers  108746 Oct 24 18:56 /Users/W/Library/Logs/DiagnosticReports/spool-b7d8dc48a567e8ca-2026-10-24-185634.ips
--rw-------@ 1 w  _analyticsusers  106163 Oct 24 15:45 /Users/W/Library/Logs/DiagnosticReports/spool-b7d8dc48a567e8ca-2026-10-24-154516.ips

@@ -1,4 +1,0 @@
-error: invalid value 'width' for '<axis>'
-  [possible values: height]
-
-For more information, try '--help'.

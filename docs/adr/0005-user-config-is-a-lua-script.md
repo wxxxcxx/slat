@@ -1,6 +1,6 @@
 # 用户配置是一段 Lua 脚本，`init.lua` 的一份默认文件是唯一真值源
 
-配置最初是 `~/.config/spool/config.json`。纯声明式 JSON 装不下快捷键动作表，也装不下任何条件逻辑，而 PaperWM 时代的用户已经习惯了脚本化配置。
+配置最初是 `~/.config/spool/config.json`。纯声明式 JSON 装不下快捷键动作表，也装不下任何条件逻辑。
 
 决定把配置改成 Lua 脚本 `~/.config/spool/init.lua`：所有字段直接写成全局变量，`keys` 表列出全部快捷键。Lua 5.4.7 以 C 源码形式 vendoring 在 `Sources/CLua/`（MIT，见 `docs/third-party/LUA-LICENSE.txt`），不引入外部依赖。
 
@@ -20,4 +20,4 @@
 
 配置求值时抛出的错误无法被用户 Lua 代码捕获（`pcall` 已拆掉），这是结构性选择而非疏漏 —— 纯 Lua 无法重新装回真正的错误捕获，那需要 C 层的 `setjmp`/`longjmp`。
 
-旧 Rust 时代的 `spool.setup{...}` 格式不会被识别，会在索引 `spool` 全局时失败并静默回退默认。用户不主动检查不会知道，这一点已与操作者确认接受。
+旧版的 `spool.setup{...}` 格式不会被识别，会在索引 `spool` 全局时失败并静默回退默认。用户不主动检查不会知道，这一点已与操作者确认接受。

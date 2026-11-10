@@ -1,7 +1,0 @@
-started_at=2026-10-28T07:48:06+0800
-    Checking spool-shared-types v0.4.4 (/Users/W/Workspace/Personal/spool/crates/shared_types)
-   Compiling spool-lua v0.4.4 (/Users/W/Workspace/Personal/spool/crates/lua)
-   Compiling spool v0.4.4 (/Users/W/Workspace/Personal/spool)
-    Checking spool-local-ipc v0.4.4 (/Users/W/Workspace/Personal/spool/crates/local_ipc)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 21.75s
-exit=0 finished_at=2026-10-28T07:48:28+0800

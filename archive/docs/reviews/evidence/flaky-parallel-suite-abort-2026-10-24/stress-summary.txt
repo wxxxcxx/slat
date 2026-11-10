@@ -1,8 +1,0 @@
-Fix: serialize SLSSpaceGetType through platform::sky_light::space_type and inject a fake space-type query in NotifyHandler tests.
-
-Verification on 2026-10-24:
-- platform::notify::tests:: with --test-threads=16: 30/30 runs passed
-- cargo test -p spool: 8/8 runs passed, 1552 passed / 2 ignored each
-- cargo test --workspace: 3/3 runs passed
-
-The only real-SkyLight caller in the test binary's notify module is now absent; production notify callbacks and manager queries share one process-wide mutex around SLSSpaceGetType.

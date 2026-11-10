@@ -1,3 +1,0 @@
-2:{"schema":1,"timestamp":"2026-10-28T00:13:28.493950Z","level":"INFO","fields":{"message":"spool starting","pid":59379,"run_id":"e7f3-1a17fdace2d-0","version":"0.4.4 (LuaJIT)"},"target":"spool::lifecycle","filename":"src/lifecycle.rs","line_number":125}
-45:{"schema":1,"timestamp":"2026-10-28T00:13:28.628861Z","level":"INFO","fields":{"message":"spool ready","run_id":"e7f3-1a17fdace2d-0","startup_ms":"134"},"target":"spool::lifecycle","filename":"src/lifecycle.rs","line_number":137}
-154:{"schema":1,"timestamp":"2026-10-28T00:13:28.659025Z","level":"INFO","fields":{"message":"config loaded","revision":2,"source":"lua setup"},"target":"spool::config","filename":"src/config.rs","line_number":1253}

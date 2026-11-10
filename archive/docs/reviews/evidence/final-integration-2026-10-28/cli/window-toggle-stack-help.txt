@@ -1,7 +1,0 @@
-Usage: spool window toggle stack [OPTIONS]
-
-Options:
-      --window <window>    
-      --json               
-      --timeout <timeout>  [default: 5s]
-  -h, --help               Print help

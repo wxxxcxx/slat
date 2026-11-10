@@ -1,467 +1,129 @@
 <div align="center">
-  <img src="./images/spool.png" alt="Spool" width="600"/>
+
+# Spool
+
+macOS 平铺窗口管理器
+
 </div>
 
-# Spool (Swift Refactoring)
+Spool 把窗口放进一棵 i3 风格的容器树：树的形状决定屏幕怎么切分，比例决定每个容器分到多少。窗口自身的尺寸限制只影响它的渲染方式，不影响几何 —— 装不下的窗口降级为代理，网格绝不因此错位。
 
-> [!NOTE]
-> **重构进行中**：本项目正在由原 Rust + PaperWM 风格全面重构为 **Swift + i3wm 风格平铺窗口管理器**。
-> 原有 Rust 实现已完整归档至 [`archive/`](./archive/) 目录中。
-> 
-> - 核心基础库：`SpoolKit` (Swift Package)
-> - 平台实测参考：[macOS 窗口尺寸约束](./docs/reference/window-constraints.md)
+- **容器树布局**：任意层嵌套的横/纵向分割，比例绑在槽位上，交换窗口后比例留在原地。
+- **四态渲染**：Normal / Centered / Snapshot Proxy / Icon-Only Proxy。装不下就显示同比例缩放的截图，太小的容器退化为应用图标。
+- **零闪烁约束读取**：通过 SkyLight 只读接口取窗口的最小/最大尺寸，不靠试探缩放，屏幕不会抖。
+- **方向聚焦**：照抄 i3 的 `get_tree_next` 树遍历，四档回环策略（`off` / `on` / `force` / `workspace`），默认 `off`。
+- **浮动层**：与容器树并列的扁平列表，左右导航、`AXRaise` 倒序抬升的 Z 序、独立于平铺层的焦点归属。
+- **每 Space 一棵树**：macOS 接管 Space 的拓扑与可见性，Spool 为每个原生 Space 维护独立的容器树与对账节拍。
+- **Lua 配置**：`~/.config/spool/init.lua`，字段直接写成全局变量，`keys` 表列出快捷键。
 
-> [!WARNING]
-> **本文档下半部分（`About` / `Why Spool?` / `Configuration` / `Dispatching Actions` / `Running Client Scripts` 等）
-> 描述的是已归档的 Rust 实现，不是当前的 Swift 版本。**
->
-> 当前 Swift 版本**实际只有这些命令**（`spool --help` 的输出）：
->
-> ```text
-> run | status | focus <dir> | move <dir> | resize <dir> | retile | toggle
-> toggleFloating | rescue | swap <dir> | swap <id1> <id2> | layout <orient>
-> quit | rpc <method> [k:v]
-> config path | config check | config reset | config show
-> ```
->
-> 文中提到的 `spool window ...` / `spool space ...` / `spool session ...` / `spool service ...` /
-> `spool script ...` / `spool mouse ...` / `spool.bind(...)` / `spool.setup{...}` **在 Swift 版本里都不存在**。
->
-> 配置文件的真实路径与格式见 **[`.scratch/lua-config/spec.md`](./.scratch/lua-config/spec.md)**
-> （`~/.config/spool/init.lua`，纯字段赋值 + `keys` 表，不是 `spool.setup{...}`）。
+## 安装与运行
 
----
-
-## About
-
-Spool is a macOS window manager that arranges windows on an infinite strip,
-extending to the right. A core principle is that opening a new window will
-**never** cause existing windows to resize, maintaining your layout stability.
-
-Each monitor operates with its own independent window strip, ensuring that
-windows remain confined to their respective displays and do not "overflow" onto
-adjacent monitors.
-
-https://github.com/user-attachments/assets/cbc2e820-635f-408b-923a-6cb47c44704c
-
-(Video by @emreekici3 - https://github.com/emreekici3/dotfiles)
-
-https://github.com/user-attachments/assets/793e7eaa-7909-4086-8380-1fb7861f8780
-
-
-## Why Spool?
-
-- **Niri-like Behavior on MacOS:** Inspired by the user experience of [Niri],
-  Spool aims to bring a similar scrollable tiling workflow to MacOS.
-- **Works with MacOS workspaces:** You can use existing workspaces and switch
-  between them with keyboard or touchpad gestures - with a separate window strip
-  on each. Drag and dropping windows between them works as well.
-- **One layout per native Space:** macOS owns Space topology and visibility;
-  Spool keeps an independent ordered column strip for every native Space.
-- **Built-in workspace Bar:** The Rust Bar runs inside the Spool process on
-  every display, showing all Spaces, the current Space's column layout,
-  floating windows, fullscreen/empty state, and exact focused window.
-- **Layout intent persistence:** Saves original column widths independently of
-  native execution. Startup reads isolated candidates; automatic restoration
-  across daemon restarts is not provided.
-- **Focus follows mouse on MacOS:** Very useful for people who would like to
-  avoid an extra click.
-- **Sliding windows with touchpad:** Using a touchpad is quite natural for
-  navigation of the window pane.
-- **Native macOS tabs support:** Applications like Ghostty use these, so
-  Spool manages them on the layout strip like other windows.
-- **Optimal for Large Displays:** Standard tiling window managers can be
-  suboptimal for large displays, often resulting in either huge maximized
-  windows or numerous tiny, unusable windows. Spool addresses this by
-  providing a more flexible and practical arrangement.
-- **Improved Small Display Usability:** On smaller displays (like laptops),
-  traditional tiling can make windows too small to be productive, forcing users
-  to constantly maximize. Spool's sliding strip approach aims to provide a
-  better experience without this compromise.
-
-## Inspiration
-
-The fundamental architecture and window management techniques are heavily
-inspired by [Yabai], another excellent MacOS window manager. Studying its
-source code has provided invaluable insights into managing windows on MacOS,
-particularly regarding undocumented functions.
-
-The innovative concept of managing windows on a sliding strip is directly
-inspired by [Niri] and [PaperWM.spoon].
-
-## Installation
-
-### Recommended System Options
-
-- Like all non-native window managers for MacOS, Spool requires accessibility
-  access to move windows. Once it runs you may get a dialog window asking for
-  permissions. Otherwise check the setting in System Settings under "Privacy &
-  Security -> Accessibility".
-
-- Check your System Settings for "Displays have separate spaces" option. It
-  should be enabled so Spool can track each display's Spaces independently.
-
-- **Multiple displays**. Spool is moving the windows off-screen, hiding them
-  to the left or right. If you have multiple displays, for example your laptop
-  open when docked to an external monitor you may experience weird behavior.
-  The issue is that when MacOS notices a window being moved too far off-screen
-  it will relocate it to a different display - which confuses Spool! The
-  solution is to change the spatial arrangement of your additional display -
-  instead of having it to the left or right, move it above or below your main
-  display.
-  A [similar situation](https://nikitabobko.github.io/AeroSpace/guide#proper-monitor-arrangement)
-  exists with Aerospace window manager.
-  An option exists (`horizontal_mouse_warp`) which can make a vertical
-  arrangement of displays "feel" horizontal.
-
-- **Off-screen window slivers**. Because macOS will forcibly relocate windows
-  that are moved fully off-screen, Spool keeps a thin sliver of each
-  off-screen window visible at the screen edge. The `sliver_width` and
-  `sliver_height` options control the size of this sliver. This is a
-  workaround for a macOS limitation, not a design choice.
-
-### Installing from source
+需要 macOS、Swift 6 工具链，以及辅助功能（Accessibility）权限。
 
 ```shell
 $ git clone https://github.com/wxxxcxx/spool.git
 $ cd spool
-$ cargo build --release
-$ cargo install --path .
+$ swift build -c release
+$ swift run spool run          # 前台启动守护进程
+$ swift run SpoolApp           # 或者启动菜单栏应用
 ```
 
-Cargo builds include the embedded Lua runtime with a vendored LuaJIT by
-default. Use `cargo build --release --no-default-features` for a build without
-Lua support.
+首次运行时系统会弹出辅助功能授权对话框。也可以在「系统设置 → 隐私与安全性 → 辅助功能」里手动添加。
 
-It can run directly from the command line or as a service.
-Note that you will need to grant accessibility privileges to the binary.
+> 「显示器有独立的空间」这一项需要开启，Spool 才能按显示器分别跟踪 Space。
 
-### Installing with Nix
+## 命令
 
-See [`docs/NIX.md`](docs/NIX.md).
+`spool --help` 的完整输出：
 
-### Configuration
+```text
+run               启动核心守护进程（默认）
+status            查看守护进程状态、权限、受管窗口的尺寸约束
+focus <dir>       left | right | up | down | parent | child | next | prev
+focus floating    焦点移入浮动层（最近使用的那一个）
+focus tiling      焦点移回平铺层
+move <dir>        浮动窗口向指定方向移动 20px
+resize <dir>      浮动窗口向指定方向扩展/收缩 20px
+retile            按活跃顺序重算当前桌面的螺旋二分布局
+toggle            开启 / 暂停平铺管理
+toggleFloating    焦点窗口在容器树与浮动层之间切换
+rescue            把所有离屏窗口召回屏幕中央
+swap <dir>        与指定方向上最近的窗口交换位置
+swap <id1> <id2>  交换容器树中两个窗口的位置
+layout <orient>   翻转焦点容器的朝向链：horizontal | vertical
+quit              优雅终止守护进程（先把停放窗口移回屏幕）
+rpc <method> [k:v] 直接发一条 JSON-RPC 请求
+config path       打印配置文件路径
+config check      求值配置但不碰任何文件
+config reset      备份当前配置并替换为内置默认
+config show       打印内置默认配置
+```
 
-> **当前 Swift 版本的配置**：`~/.config/spool/init.lua`，纯字段赋值（`gap = 12`、`keys = {...}`），
-> 不是下面的 `spool.setup{...}`。完整说明见 [`.scratch/lua-config/spec.md`](.scratch/lua-config/spec.md)。
-> 命令：`spool config path | check | reset | show`。
+地址是本地 Unix Domain Socket；`rpc` 是逃生口，也是补命令之前的临时手段。
 
-以下描述的是**已归档的 Rust 实现**。
+## 配置
 
-Spool uses one Lua configuration for the window manager and built-in Bar.
-Configuration discovery checks these locations in order:
-
-1. `$SPOOL_LUA` (an existing file)
-2. `$HOME/.spool.lua`
-3. `$XDG_CONFIG_HOME/spool/init.lua` (normally `~/.config/spool/init.lua`)
-
-If none exists, Spool creates the
-[default init.lua](Sources/SpoolKit/Resources/default.lua) in the
-XDG config directory without overwriting an existing script. TOML configuration
-(`spool.toml`, `bar.toml`, `~/.spool`, and `SPOOL_CONFIG`) is no longer supported.
-Existing TOML files are left untouched but are not read, created, or watched.
-
-Save the active script to reload settings, Bar appearance, and keybindings.
-A failed reload keeps the last working configuration. Omitted settings use
-built-in defaults; removing `bar` or `spool.setup` also restores their defaults.
-Builds without the `lua` feature use built-in defaults only.
-
-See the **[Configuration Guide](docs/CONFIGURATION.md)** and
-**[Lua Scripting Guide](docs/SCRIPTING.md)** for options and actions.
+配置文件是 `~/.config/spool/init.lua`。全部字段都可以省略，省略的取内置默认；未知字段被忽略；任何一处的值非法都会让**整份配置**回退到内置默认，并在 stderr 打一行带行号的错误。
 
 ```lua
--- init.lua
-spool.setup {
-  options = { focus_follows_mouse = true, mouse_follows_focus = true },
-  bar = { show_workspace_labels = true },
+padding = 12
+gap = 12
+windowCornerRadius = 10
+focusWrapping = "off"            -- off | on | force | workspace
+offscreenCorner = "bottomRight"  -- bottomLeft | bottomRight | left | right
+snapshotRefreshIntervalMs = 500
+
+minContainerSize = { width = 80, height = 80 }
+iconOnlyThreshold = { width = 200, height = 150 }
+
+keys = {
+  { chord = "cmd+alt+r", action = "retile" },
+  { chord = "cmd+alt+h", action = "focusLeft" },
+  { chord = "cmd+alt+l", action = "focusRight" },
+  { chord = "cmd+alt+k", action = "focusUp" },
+  { chord = "cmd+alt+j", action = "focusDown" },
+  { chord = "cmd+alt+p", action = "focusParent" },
+  { chord = "cmd+alt+c", action = "focusChild" },
+  { chord = "cmd+alt+t", action = "toggleTiling" },
+  { chord = "cmd+alt+q", action = "quit" },
 }
-
-spool.bind("cmd+h", spool.action.window.focus_west)
-spool.bind("cmd+l", spool.action.window.focus_east)
-spool.bind("ctrl+alt+q", spool.action.quit)
 ```
 
-### Live reloading
+配置只在启动时读一次，没有热重载：改完要重启守护进程。`spool config check` 是不碰文件的校验入口，`spool config reset` 是显式出路（会先备份现有文件）。
 
-Changes made to the active configuration file are automatically reloaded while
-Spool is running. This is useful for tweaking keyboard bindings and other
-settings without restarting the application.
+字段语义与每条规则的理由见：
 
-### Layout intent and restarts
+- 布局、四态、气泡底板、分割把手、拖拽交换、重排：`.scratch/layout-core/spec.md`
+- 方向聚焦、焦点栈、回环策略：`.scratch/focus-navigation/spec.md`
+- 浮动层的分类、导航、几何命令、Z 序：`.scratch/floating-layer/spec.md`
+- 每 Space 独立树、对账、代理窗口、崩溃安全：`.scratch/space-isolation/spec.md`
+- 配置的路径、沙箱、回退、CLI 子命令：`.scratch/lua-config/spec.md`
 
-Retained layout intent lives only while Spool runs. A restart rebuilds it from
-the configured window rules, then from current native observations, then from
-defaults: a rule states how an application's windows should start, macOS says
-where a window already is, and anything neither covers falls back to the
-defaults. Nothing about the runtime layout is written to disk or restored from a
-saved document, so a column dragged wider, an adjusted stack share, an exact
-floating position or a Space's remembered focus does not survive a restart unless
-a rule expresses it. See
-[Layout Intent and Restarts](docs/CONFIGURATION.md#layout-intent-and-restarts) for
-the boundary and the current rule vocabulary.
+## 代码结构
 
-### Running as a service
-
-```shell
-$ spool service install
-$ spool service start
+```text
+Sources/
+├── SpoolKit/     macOS 基础设施：AX 桥、SkyLight 桥、领域模型、截图、IPC 客户端
+├── SpoolCore/    核心引擎：容器树、四态评估、浮动层、焦点、浮层窗口、对账、IPC 服务端
+├── CLua/         vendored Lua 5.4.7（MIT，见 docs/third-party/LUA-LICENSE.txt）
+├── spool/        CLI 与守护进程
+└── SpoolApp/     菜单栏应用
+Examples/
+└── OrcaLimitsExample/   窗口尺寸限制的无感探测示例
+Tests/
+└── SpoolKitTests/       单元测试
 ```
 
-Read captured service output, or follow new records without restarting Spool:
+三份外部参考（不是需求，是实现时对照的上游资料）：
 
-```shell
-$ spool service logs --tail 200
-$ spool service logs -f
-```
+- [i3 浮动窗口机制](docs/reference/i3-floating-windows.md)
+- [i3 方向聚焦算法](docs/reference/i3-focus-direction-logic.md)
+- [macOS 窗口尺寸约束与实测数据](docs/reference/window-constraints.md)
 
-See [Logs and diagnostics](docs/LOGGING.md) for capture limitations and the
-diagnostic information plan. Foreground output is not captured automatically.
+架构裁决的理由见 [`docs/adr/`](docs/adr/)，项目术语见 [`GLOSSARY.md`](GLOSSARY.md)。
 
-### Installing an app launcher
+## 灵感来源
 
-To start Spool from Spotlight, Alfred, Raycast, or another application launcher,
-install the lightweight app wrapper:
+可滚动平铺这个思路来自 [Niri](https://github.com/YaLTeR/niri) 与 [PaperWM.spoon](https://github.com/mogenson/PaperWM.spoon)；macOS 窗口管理的底层手法（尤其是那些没写进文档的函数）来自阅读 [yabai](https://github.com/koekeishiya/yabai) 的源码。
 
-```shell
-$ spool launcher install
-```
-
-This creates `$HOME/Applications/Spool.app`. Opening the app starts the
-installed Spool launch agent and exits immediately. Remove the wrapper with:
-
-```shell
-$ spool launcher uninstall
-```
-
-### Running in the foreground
-
-```shell
-$ spool
-```
-
-### Dispatching Actions
-
-Commands are grouped by resource: `window`, `space`, `display`, `app`,
-`session`, `service`, `launcher`, `bar`, and `mouse`. Bare resources show help.
-Controls use the authenticated Unix socket and return an execution admission
-receipt; this does not promise that macOS has finished applying the change.
-The old `action`, `query`, `subscribe`, `launch`, and root service aliases are
-removed in this breaking migration. See [the CLI contract](docs/CLI_IMPLEMENTATION_PLAN.md).
-
-#### Available actions
-
-| Action                     | Description                                      |
-| -------------------------- | ------------------------------------------------ |
-| `window focus <direction\|window-id\|next\|previous\|tiled\|floating\|other-layer>` | Focus within or between tiled/floating layers; the result is raised when needed |
-| `window move <direction>`  | Reorder a tiled window or nudge a floating window |
-| `window center`            | Center the focused tiled or floating window      |
-| `window width grow` / `window width shrink` / `window width cycle` | Step tiled width or cycle presets; step or cycle a floating window horizontally |
-| `window grow height` / `window shrink height` | Resize a tiled stack member or floating window vertically |
-| `window maximize`          | Toggle tiled full-width or floating maximize/restore |
-| `window toggle floating`   | Toggle between tiled and floating state          |
-| `space layout equalize`          | Return the focused stack to balanced heights, subject to native minimum/maximum constraints |
-| `space layout balance`           | Make all columns match the focused window width  |
-| `window toggle stack`      | Stack the focused tiled window, or unstack it when already stacked |
-| `window move-to-display next --follow`       | Move the focused window to the next display      |
-| `window move-to-display next --stay`   | Move the window to the next display but stay here |
-| `window move-to-space <space-id> --window <window-id> --stay` | Experimentally move a window to a user Space |
-| `window move-to-space <space-id> --window <window-id> --follow` | Move a window, switch to its Space, and focus it after reconciliation |
-| `space focus <space-id>` | Focus a Space when the runtime reports support |
-| `window focus <window-id> --space <space-id>` | Focus a window, switching to its Space first when that is not the one on screen |
-| `space create --display <display-id>` / `space delete <space-id>` | Space lifecycle actions when supported |
-| `window snap`              | Snap the focused window into the visible viewport |
-| `mouse next-display`        | Warp the mouse pointer to the next display       |
-| `session mission-control`          | Open or close the system Mission Control overview |
-| `session show-desktop`             | Toggle the system Show Desktop overview          |
-| `service dump-state`               | Print the internal ECS state to the debug log    |
-| `service quit`                     | Quit Spool                                      |
-| `service restart`                  | Restart the Spool service                         |
-
-Where `<direction>` is one of: `west`, `east`, `north`, `south`, `first`, `last`.
-Numeric focus selectors are native window IDs. Use `--nth N` for one-based
-navigable order. Layout column selectors use the complete retained layout,
-including unavailable columns. Mutations accept `--window ID` to target a
-window directly without focusing it first.
-
-#### Examples
-
-```shell
-# Move focus one window to the right.
-$ spool window focus east
-
-# Move to the next window in the current tiled/floating tier.
-$ spool window focus next
-
-# Move backward in the current tier; the full word is required.
-$ spool window focus previous
-
-# Move the current window left. Tiled windows reorder; floating windows nudge.
-$ spool window move west
-
-# Center and grow width in one shot (two separate calls).
-$ spool window center && spool window width grow
-
-# Balance all columns to the focused window's width.
-$ spool space layout balance
-
-# Shrink width using the behavior for the focused window type.
-$ spool window width shrink
-
-# Jump to the left-most window.
-$ spool window focus first
-
-# Jump to the second window from the left.
-$ spool window focus --nth 2
-
-# Focus an exact Spool-known window id.
-$ spool window focus 321
-
-# Move that window to a stable Space ID without following it.
-$ spool window move-to-space 42 --window 321 --stay
-
-# Move that window, switch to its Space, and focus it.
-$ spool window move-to-space 42 --window 321 --follow
-
-# Focus a window that lives on another Space: switch there, then focus it.
-$ spool window focus 321 --space 42
-
-# Focus a stable Space ID on the active display.
-$ spool space focus 42
-```
-
-### Inspecting resources and watching state
-
-`list` shows summaries and supports filters. `inspect ID` shows detail;
-`--show` replaces the default detail selection. The default source is Spool's
-retained state. `--source native` starts a separate, bounded collector and does
-not connect to the service or feed observations into it.
-
-```shell
-spool window list --title Terminal --on-screen true
-spool display list --source native
-spool space list --source native
-spool app inspect 123 --source native --show windows.ax
-spool window inspect 321 --source native --show ax.AXTitle,cg --timeout 5s --json
-spool window inspect 321 --show geometry.desired --json
-spool space layout inspect --space 42
-spool session watch --json --raw
-```
-
-Read JSON uses a versioned envelope with source, resource, status, collection,
-data, and issues. Exit codes: complete 0, failed/not found 1, arguments 2,
-partial 3. Unknown filter evidence keeps a row marked `match_status: unresolved`.
-Native AX and WindowServer records retain separate evidence and provenance;
-window IDs alone do not establish a safe association.
-
-For migration, update externally managed launch agents through their manager.
-Recognized local installations use `spool service stop`,
-`spool service reinstall`, then `spool service start`. Refresh the GUI launcher
-with `spool launcher install`. Updating files alone does not update a running
-old daemon or its IPC protocol. Unknown ownership is never automatically adopted.
-
-### Running Client Scripts
-
-For logic that is more involved than one `action`, run an isolated Lua
-client (available in the default Lua-enabled build). The script runs in the
-invoking CLI process, while its `spool.*` calls talk to the running daemon over
-the Unix socket:
-
-```shell
-# Execute a file. Arguments after `--` become arg[1], arg[2], ... in Lua.
-$ spool script run arrange.lua -- terminal work
-
-# Execute an inline expression.
-$ spool script run -e 'print(spool.query_active().focused_window_title)'
-
-# Read from standard input.
-$ printf 'print(spool.state.get("mode"))' | spool script run -
-```
-
-Both the global `spool` value and `require("spool")` refer to the client API.
-It can query state, persist script-owned values, dispatch window actions,
-transform window sets, and subscribe to changes. It deliberately cannot call
-configuration-only functions such as `spool.setup`, `spool.bind`, or
-`spool.on`.
-
-Each invocation receives a fresh Lua runtime. A script that blocks, loops, or
-mutates Lua globals affects only that CLI process, never the daemon's
-configuration runtime. Output is controlled by the script with `print`; a Lua
-error is written to stderr with a traceback and produces a non-zero exit.
-
-#### Scripting ideas
-
-Because `action` talks to the running daemon, you can drive Spool from shell
-scripts, `cron` jobs, or other automation tools:
-
-- **Launch-and-arrange workflow.** Open an application and immediately position
-  it: `open -a Safari && sleep 0.5 && spool window width grow`.
-- **One-key layout reset.** Use `spool space layout balance` to make every
-  column the same width as the focused window — great for resetting layouts
-  after unplugging a monitor or when windows get shuffled.
-- **Integration with other tools.** Pipe focus events from tools like
-  [Hammerspoon](https://www.hammerspoon.org) or
-  [skhd](https://github.com/koekeishiya/skhd) into resource commands for
-  compound actions that go beyond a single hotkey.
-- **Multi-display orchestration.** Move a window to the next display and
-  immediately warp the mouse there:
-  ```shell
-  spool window move-to-display next --follow && spool mouse next-display
-  ```
-- **External status integration.** The built-in Bar needs no IPC. Other tools
-  can still use `spool session inspect --json` and `spool session watch --json`.
-
-
-## Future Enhancements
-
-- More actions for manipulating windows: finegrained size adjustments, touchpad resizing, etc.
-- Deeper scriptability building on the embedded Lua runtime, which already
-  supports full configuration (`spool.setup`), event hooks (`spool.on`),
-  keybindings (`spool.bind`), and state queries — see the **[Lua Scripting Guide](docs/SCRIPTING.md)**.
-
-## Communication
-
-Questions and bug reports belong in this repository's issue tracker.
-
-## Architecture Overview
-
-All project guides, research, and reviews are indexed in **[Documentation](docs/README.md)**.
-
-For a detailed high-level overview of Spool's internal design, data flow, and
-ECS patterns, please refer to the **[Architecture Guide](docs/ARCHITECTURE.md)**.
-
-Spool's architecture is built around the **Bevy ECS (Entity Component
-System)**, which manages the window manager's state as a collection of entities
-(displays, workspaces, applications, and windows) and components.
-
-The system is decoupled into three primary layers:
-
-1.  **Platform Layer (`src/platform/`)**: Directly interfaces with macOS via `objc2` and Core Graphics. It runs the native Cocoa event loop and pumps OS events into a channel consumed by Bevy.
-2.  **Management Layer (`src/manager/`)**: Defines OS-agnostic traits (`WindowManagerApi`, `WindowApi`) that abstract window manipulation. The macOS-specific implementations (`WindowManagerOS`, `WindowOS`) bridge these traits to the Accessibility and SkyLight APIs.
-3.  **ECS Layer (`src/ecs/`)**: The "brain" of the application. Bevy systems process incoming events, handle input triggers, and manage animations.
-
-### Repository Structure
-
-- **`main` branch**: Contains the stable, released code.
-- **`testing` branch**: Used for experimental features and architectural refactors. This branch is volatile and may be force-pushed.
-
-## Tile Scrollably Elsewhere
-
-Here are some other projects which implement a similar workflow:
-
-- [Niri]: a scrollable tiling Wayland compositor.
-- [PaperWM]: scrollable tiling on top of GNOME Shell.
-- [karousel]: scrollable tiling on top of KDE.
-- [papersway]: scrollable tiling on top of sway/i3.
-- [hyprscroller] and [hyprslidr]: scrollable tiling on top of Hyprland.
-- [PaperWM.spoon]: scrollable tiling for MacOS on top of HammerSpoon.
-- [Nehir]: scrollable tiling for MacOS
-
-[Yabai]: https://github.com/koekeishiya/yabai
-[Niri]: https://github.com/YaLTeR/niri
-[PaperWM]: https://github.com/paperwm/PaperWM
-[karousel]: https://github.com/peterfajdiga/karousel
-[papersway]: https://spwhitton.name/tech/code/papersway/
-[hyprscroller]: https://github.com/dawsers/hyprscroller
-[hyprslidr]: https://gitlab.com/magus/hyprslidr
-[PaperWM.spoon]: https://github.com/mogenson/PaperWM.spoon
-[Nehir]: https://github.com/Guria/Nehir
+Spool 自己的布局模型是 i3 的容器树，不是可滚动条带：窗口挤在一屏里按树形与比例分配，装不下就降级成代理窗口，而不是把画布往右延长。

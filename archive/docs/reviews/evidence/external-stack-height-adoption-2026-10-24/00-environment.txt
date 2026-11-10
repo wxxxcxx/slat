@@ -1,6 +1,0 @@
-pid=41042
-spool 0.4.4 (LuaJIT)
-  PID STARTED                      ELAPSED
-41042 Sat Oct 24 23:05:25 2026       09:16 ./target/debug/spool service run
-binary_mtime=2026-10-24T23:04:46+0800 size=78118472
-e617d46e783b7ab1b9c05cd4a9ad41c5d274caa1

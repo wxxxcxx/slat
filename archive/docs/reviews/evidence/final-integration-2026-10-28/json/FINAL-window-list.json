@@ -1,6 +1,0 @@
-window Spool (Complete)
-MATCHED
-ID	PID	NAME / TITLE	DETAILS
-28881	52817	Telegram @ W ϟ	{"available":true,"bundle_id":"ru.keepcoder.Telegram","display_id":2,"floating":false,"id":28881,"match_status":"matched","minimized":false,"on_screen":true,"pid":52817,"space_id":1,"title":"Telegram @ W ϟ"}
-30754	52808	哔哩哔哩 (゜-゜)つロ 干杯~-bilibili - Google Chrome - W	{"available":true,"bundle_id":"com.google.Chrome","display_id":2,"floating":false,"id":30754,"match_status":"matched","minimized":false,"on_screen":true,"pid":52808,"space_id":1,"title":"哔哩哔哩 (゜-゜)つロ 干杯~-bilibili - Google Chrome - W"}
-34310	31197	Orca	{"available":true,"bundle_id":"com.stablyai.orca","display_id":2,"floating":false,"id":34310,"match_status":"matched","minimized":false,"on_screen":true,"pid":31197,"space_id":1,"title":"Orca"}

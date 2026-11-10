@@ -1,1 +1,0 @@
- 9940 Sun Oct 25 01:57:48 2026     07:25:57 /Users/W/Workspace/Personal/spool/target/debug/spool service run

@@ -1,4 +1,0 @@
-started_at=2026-10-28T07:48:42+0800
-   Compiling spool v0.4.4 (/Users/W/Workspace/Personal/spool)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.12s
-exit=0 finished_at=2026-10-28T07:48:57+0800

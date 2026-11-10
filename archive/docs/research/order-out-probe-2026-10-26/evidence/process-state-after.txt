@@ -1,3 +1,0 @@
-service_pid_expected=93965
-direct_service_pids=
-probe_app_pids=

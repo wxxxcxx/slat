@@ -1,8 +1,0 @@
-error: unrecognized subcommand 'status'
-
-  tip: a similar subcommand exists: 'start'
-
-Usage: spool service [COMMAND]
-
-For more information, try '--help'.
-status_exit=2

@@ -1,5 +1,0 @@
-error: unrecognized subcommand 'reveal'
-
-Usage: spool window [COMMAND]
-
-For more information, try '--help'.

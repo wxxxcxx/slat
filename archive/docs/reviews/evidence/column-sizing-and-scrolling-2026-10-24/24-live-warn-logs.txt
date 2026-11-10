@@ -1,4 +1,0 @@
-Command:
-  spool service logs --run 3d43-1a16dfbbaf2-0 --level warn --tail 100 --json
-
-Result: zero warning records for the main interaction pass.

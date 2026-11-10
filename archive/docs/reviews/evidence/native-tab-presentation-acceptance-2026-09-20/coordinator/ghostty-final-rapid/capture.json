@@ -1,8 +1,0 @@
-{
-  "start": 1789898651.500929,
-  "actions_end": 1789898656.79089,
-  "sha256": "7a46566f69a1d046c4d57e8f91dc26a3b8233bc77f04e5dada7fc5749bb8fb2b",
-  "daemon_pid": 29725,
-  "log_offset": 456484,
-  "expected_switches": 12
-}

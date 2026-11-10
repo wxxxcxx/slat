@@ -1,3 +1,0 @@
-window-save-state = never
-window-new-tab-position = current
-confirm-close-surface = false

@@ -1,2 +1,0 @@
-pid_67150_stopped_at=2026-10-28T07:49:26+0800
-launcher_pid=51918 launched_at=2026-10-28T07:49:26+0800
