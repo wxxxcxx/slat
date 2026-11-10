@@ -94,14 +94,18 @@ final class ManagedWindows {
         snapshotRefreshIntervalMilliseconds: Int,
         desktop: DesktopReading = SystemDesktop(),
         writer: WindowWriting = SystemWindowWriter(),
-        standIns: StandInPresenter? = nil
+        standIns: StandInPresenter? = nil,
+        capture: Capture = SystemCapture(),
+        diagnostics: DiagnosticsReporting = NoopDiagnostics()
     ) {
         let presenter = standIns ?? SystemStandInPresenter(desktop: desktop)
         self.standIns = presenter
         self.snapshotWorker = OffscreenSnapshotWorker(
             refreshIntervalMs: snapshotRefreshIntervalMilliseconds,
             desktop: desktop,
-            writer: writer
+            writer: writer,
+            capture: capture,
+            diagnostics: diagnostics
         )
 
         // 替身的三种手势回到这里，再由 `onProxyEvent` 交出去。接线放在构造时，与截图回调同一处，
@@ -127,6 +131,15 @@ final class ManagedWindows {
                 // 场上时不再呈现——它被 `dismiss` 掉之后，这条回调不该让一个已消失的替身复活。
                 guard let rect = self.presentedRects[windowID] else { return }
                 self.standIns.present(standIn: windowID, at: rect, showing: .snapshot(screenshot))
+            }
+        }
+        // 缺权限时把替身降级成纯图标：截图这条路径已经走不通，再显示一个空截图框只会让人以为还在拍。
+        // 目标仍注册在 worker 里，权限恢复后下一拍成功就会把截图重新呈现上去，所以这里不需要额外状态。
+        snapshotWorker.onPermissionDenied = { [weak self] windowID in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard let rect = self.presentedRects[windowID] else { return }
+                self.standIns.present(standIn: windowID, at: rect, showing: .iconOnly)
             }
         }
     }
@@ -376,6 +389,14 @@ final class ManagedWindows {
             targetAspectRatio: targetAspectRatio,
             bestCaptureSize: bestCaptureSize
         )
+    }
+
+    /// 推一拍截图轮询。
+    ///
+    /// 生产路径只由 worker 自己的定时器驱动；测试用它在不睡真实定时器的情况下推一拍，于是"拍到帧"
+    /// 与"缺权限"两条分支都能被断言，而不必靠等待节流间隔。
+    func performSnapshotRefreshPass() {
+        snapshotWorker.performRefreshPass()
     }
 
     func unregisterSnapshot(_ windowID: WindowID) {
