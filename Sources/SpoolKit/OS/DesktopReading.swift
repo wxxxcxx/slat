@@ -46,4 +46,15 @@ public protocol DesktopReading {
 
     /// 一个窗口当前属于哪些 Space。
     func spaces(ofWindow windowID: WindowID) -> [SpaceID]
+
+    /// 当前指针位置，引擎坐标系（左上原点、Y 向下）。
+    ///
+    /// 引擎不碰 AppKit 的全局坐标：生产实现用主屏完成翻转，假实现返回预设点。
+    func pointerLocation() -> Point
+
+    /// 把某块显示器切到指定 Space。
+    ///
+    /// 语义是"目标 Space → 该屏 Space 顺序 → 该屏当前 Space → 索引差"，四个事实都能由本协议
+    /// 已有的读数得到。实现本次不提供，返回 `.unsupported` 而不是抛错或假装成功。
+    func switchSpace(to space: SpaceID, on display: DisplayID) -> SpaceSwitchOutcome
 }

@@ -77,26 +77,18 @@ public final class SplitHandleOverlay: NSWindow {
     ///
     /// A handle that is already visible at exactly this gap is left alone: the layout pass now runs on every
     /// 0.3s tick, and re-placing an unchanged handle would rebuild its tracking area three times a second.
-    public func update(gapRect: Rect) {
+    /// The flip constant arrives with `geometry`; this window never reads a screen list.
+    func update(gapRect: Rect, geometry: ScreenGeometry) {
         guard OverlayPlacement.needsPlacing(current: placedGapRect, isVisible: isVisible, next: gapRect) else {
             return
         }
-        guard let primaryScreen = NSScreen.screens.first else { return }
-        let primaryHeight = primaryScreen.frame.height
-        let appKitOriginY = primaryHeight - (gapRect.y + gapRect.height)
+        let appKitFrame = geometry.appKitRect(for: gapRect)
 
-        // Recorded only after the screen lookup proved the placement can happen: a handle that could not be
+        // Recorded only after the geometry proved the placement can happen: a handle that could not be
         // placed yet must still be placed on the next tick.
         placedGapRect = gapRect
 
-        let appKitFrame = NSRect(
-            x: gapRect.x,
-            y: appKitOriginY,
-            width: gapRect.width,
-            height: gapRect.height
-        )
-
-        self.setFrame(appKitFrame, display: true, animate: false)
+        self.setFrame(appKitFrame.cgRect, display: true, animate: false)
 
         let bounds = handleContainerView.bounds
         if orientation == .horizontal {
@@ -172,13 +164,13 @@ public final class SplitHandleOverlay: NSWindow {
     // MARK: - Mouse Drag Interaction
 
     public override func mouseDown(with event: NSEvent) {
-        initialMousePoint = NSEvent.mouseLocation
+        initialMousePoint = event.locationInWindow
         updateCursor()
     }
 
     public override func mouseDragged(with event: NSEvent) {
         guard let initial = initialMousePoint else { return }
-        let current = NSEvent.mouseLocation
+        let current = event.locationInWindow
         let dx = current.x - initial.x
         let dy = current.y - initial.y
 

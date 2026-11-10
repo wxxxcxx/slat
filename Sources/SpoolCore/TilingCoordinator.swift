@@ -157,7 +157,12 @@ public final class TilingCoordinator: SyncTickRunner {
     internal var pendingFocusCheckFromClick: Bool { geometry.pendingFocusCheckFromClick }
 
     /// The usable desktop area in Screen Top-Left coordinates, excluding Dock and Menu Bar.
-    public var currentScreenBounds: Rect { ScreenBounds.current }
+    public var currentScreenBounds: Rect { screenGeometry.visibleFrame }
+
+    /// The display the engine is working on, plus the AppKit flip constant for our own overlays.
+    private var screenGeometry: ScreenGeometry {
+        ScreenGeometry.target(in: desktop.displays())
+    }
 
     /// Whether focus currently rests on a floating window.
     public var isFocusFloating: Bool { focus.isFloating }
@@ -183,10 +188,20 @@ public final class TilingCoordinator: SyncTickRunner {
             focus.presentAdopted(windowID, config: config)
 
         case .dragged(let windowID, let cursor):
-            dragToSwap.dragChanged(sourceWinID: windowID, cursor: cursor, in: model.tree)
+            dragToSwap.dragChanged(
+                sourceWinID: windowID,
+                cursor: cursor,
+                in: model.tree,
+                geometry: screenGeometry
+            )
 
         case .dropRequested(let windowID, let cursor):
-            dragToSwap.dragEnded(sourceWinID: windowID, cursor: cursor, in: model.tree)
+            dragToSwap.dragEnded(
+                sourceWinID: windowID,
+                cursor: cursor,
+                in: model.tree,
+                geometry: screenGeometry
+            )
         }
     }
 
@@ -317,17 +332,18 @@ public final class TilingCoordinator: SyncTickRunner {
     /// while paused.
     public func applyLayout() {
         guard isEnabled else { return }
+        let geometry = screenGeometry
         let layouts = LayoutApplier.apply(
             tree: model.tree,
             managed: managed,
             config: config,
-            screenBounds: ScreenBounds.current,
+            geometry: geometry,
             desktop: desktop,
             writer: writer,
             diagnostics: diagnostics
         )
         focus.updateBackdrop(config: config)
-        splitHandles.update(layouts: layouts, root: model.tree.root, config: config)
+        splitHandles.update(layouts: layouts, root: model.tree.root, config: config, geometry: geometry)
     }
 
     /// Re-checks which window the OS has focused and adopts it if the layers disagree.

@@ -81,11 +81,21 @@ struct WindowPortsLayoutTests {
         writer: FakeWindowWriter,
         diagnostics: FakeDiagnostics
     ) {
+        let display = DisplayInfo(
+            id: DisplayID("test"),
+            frame: screen,
+            visibleFrame: screen,
+            menuBarHeight: 0,
+            spaces: [SpaceID(1)],
+            currentSpace: SpaceID(1),
+            name: "Test",
+            isActive: true
+        )
         LayoutApplier.apply(
             tree: tree,
             managed: managed,
             config: config,
-            screenBounds: screen,
+            geometry: ScreenGeometry.target(in: [display]),
             desktop: desktop,
             writer: writer,
             diagnostics: diagnostics

@@ -12,6 +12,8 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
     private var limitsByWindow: [WindowID: WindowLimits] = [:]
     private var listedWindows: [Window] = []
     private var focusedID: WindowID?
+    private var displayList: [DisplayInfo] = []
+    private var pointer: Point = .zero
 
     let log: OrderedEventLog
 
@@ -50,6 +52,20 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         focusedID = windowID
     }
 
+    /// 预设显示器列表。引擎只从这里知道"哪块屏"，测试用活动标记决定目标。
+    func setDisplays(_ displays: [DisplayInfo]) {
+        lock.lock()
+        defer { lock.unlock() }
+        displayList = displays
+    }
+
+    /// 预设系统指针位置，已经是引擎坐标系（左上原点、Y 向下）。
+    func setPointerLocation(_ point: Point) {
+        lock.lock()
+        defer { lock.unlock() }
+        pointer = point
+    }
+
     // MARK: - DesktopReading
 
     func windows(filter: WindowFilterOptions, on display: DisplayID?) -> [Window] {
@@ -81,19 +97,60 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         return entries[focusedID]
     }
 
-    // 显示器与 Space 读数的生产实现在 ticket 03；这里返回空值，但签名已经定型。
+    // MARK: - Displays and Spaces
 
-    func displays() -> [DisplayInfo] { [] }
+    func displays() -> [DisplayInfo] {
+        log.record(.read(.init(kind: .displays)))
+        lock.lock()
+        defer { lock.unlock() }
+        return displayList
+    }
 
-    func spaces(on display: DisplayID) -> [SpaceID] { [] }
+    func spaces(on display: DisplayID) -> [SpaceID] {
+        log.record(.read(.init(kind: .spaces(display))))
+        lock.lock()
+        defer { lock.unlock() }
+        return displayList.first(where: { $0.id == display })?.spaces ?? []
+    }
 
-    func currentSpace(on display: DisplayID) -> SpaceID? { nil }
+    func currentSpace(on display: DisplayID) -> SpaceID? {
+        log.record(.read(.init(kind: .currentSpace(display))))
+        lock.lock()
+        defer { lock.unlock() }
+        return displayList.first(where: { $0.id == display })?.currentSpace
+    }
 
-    func menuBarHeight(on display: DisplayID) -> Double? { nil }
+    func menuBarHeight(on display: DisplayID) -> Double? {
+        log.record(.read(.init(kind: .menuBarHeight(display))))
+        lock.lock()
+        defer { lock.unlock() }
+        return displayList.first(where: { $0.id == display })?.menuBarHeight
+    }
 
-    func activeSpace() -> SpaceID { SpaceID(1) }
+    func activeSpace() -> SpaceID {
+        log.record(.read(.init(kind: .activeSpace)))
+        lock.lock()
+        defer { lock.unlock() }
+        return displayList.first(where: { $0.isActive })?.currentSpace ?? SpaceID(1)
+    }
 
-    func spaces(ofWindow windowID: WindowID) -> [SpaceID] { [] }
+    func spaces(ofWindow windowID: WindowID) -> [SpaceID] {
+        log.record(.read(.init(kind: .spacesOfWindow(windowID))))
+        return []
+    }
+
+    func pointerLocation() -> Point {
+        log.record(.read(.init(kind: .pointerLocation)))
+        lock.lock()
+        defer { lock.unlock() }
+        return pointer
+    }
+
+    func switchSpace(to space: SpaceID, on display: DisplayID) -> SpaceSwitchOutcome {
+        let outcome = SpaceSwitchOutcome.unsupported
+        log.record(.spaceSwitch(.init(target: space, display: display, outcome: outcome)))
+        return outcome
+    }
 }
 
 /// 假的窗口写入：记录每次请求，并可对指定窗口注入失败。

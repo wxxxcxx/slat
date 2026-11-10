@@ -84,6 +84,9 @@ final class ManagedWindows {
     /// Proxy windows keyed by the real window they stand in for.
     private var proxies: [WindowID: OverflowProxyWindow] = [:]
 
+    /// 读指针位置的 port。代理窗口拖拽时向它要引擎坐标，而不是自己去碰 AppKit。
+    private let desktop: DesktopReading
+
     /// Background capture loop feeding the proxies.
     private let snapshotWorker: OffscreenSnapshotWorker
 
@@ -92,6 +95,7 @@ final class ManagedWindows {
         desktop: DesktopReading = SystemDesktop(),
         writer: WindowWriting = SystemWindowWriter()
     ) {
+        self.desktop = desktop
         self.snapshotWorker = OffscreenSnapshotWorker(
             refreshIntervalMs: snapshotRefreshIntervalMilliseconds,
             desktop: desktop,
@@ -290,6 +294,7 @@ final class ManagedWindows {
         }
 
         let proxy = OverflowProxyWindow(windowID: windowID, pid: window.pid)
+        proxy.pointerLocation = { [desktop] in desktop.pointerLocation() }
 
         proxy.onClicked = { [weak self] in
             Task { @MainActor [weak self] in

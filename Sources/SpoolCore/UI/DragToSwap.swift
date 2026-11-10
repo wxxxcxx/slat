@@ -32,14 +32,14 @@ final class DragToSwap {
     var onSwapped: (() -> Void)?
 
     /// Highlights the container under the cursor, or hides the highlight when there is none.
-    func dragChanged(sourceWinID: WindowID, cursor: Point, in tree: ContainerTree) {
+    func dragChanged(sourceWinID: WindowID, cursor: Point, in tree: ContainerTree, geometry: ScreenGeometry) {
         isDragging = true
-        let layouts = tree.computeLayout(in: ScreenBounds.current)
+        let layouts = tree.computeLayout(in: geometry.visibleFrame)
 
         for (leaf, winID) in tree.allLeaves() where winID != sourceWinID {
             guard let rect = layouts[leaf.id] else { continue }
             if rect.contains(cursor) {
-                overlay.highlight(containerRect: rect)
+                overlay.highlight(containerRect: rect, geometry: geometry)
                 return
             }
         }
@@ -47,11 +47,11 @@ final class DragToSwap {
     }
 
     /// Ends the drag, swapping the dragged window with the container under the cursor.
-    func dragEnded(sourceWinID: WindowID, cursor: Point, in tree: ContainerTree) {
+    func dragEnded(sourceWinID: WindowID, cursor: Point, in tree: ContainerTree, geometry: ScreenGeometry) {
         overlay.hide()
         isDragging = false
 
-        let layouts = tree.computeLayout(in: ScreenBounds.current)
+        let layouts = tree.computeLayout(in: geometry.visibleFrame)
         for (leaf, targetWinID) in tree.allLeaves() where targetWinID != sourceWinID {
             guard let rect = layouts[leaf.id] else { continue }
             if rect.contains(cursor) {

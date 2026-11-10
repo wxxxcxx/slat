@@ -30,7 +30,7 @@ final class SafetyRestorer {
 
     /// Orphan Rescue: On startup, restores windows located offscreen from previous abnormal shutdowns.
     func orphanRescue() {
-        let screenBounds = ScreenBounds.current
+        let screenBounds = ScreenGeometry.target(in: desktop.displays()).visibleFrame
         let allWindows = desktop.windows(filter: .standardVisible, on: nil)
 
         for facts in allWindows {
@@ -54,7 +54,7 @@ final class SafetyRestorer {
 
     /// Graceful Restore: Moves all parked offscreen windows back into visible screen bounds on shutdown.
     func gracefulRestore() {
-        let screenBounds = ScreenBounds.current
+        let screenBounds = ScreenGeometry.target(in: desktop.displays()).visibleFrame
         for winID in managed.proxiedWindowIDs {
             let restoreRect = Rect(
                 x: screenBounds.midX - 350,

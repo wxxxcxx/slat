@@ -273,23 +273,34 @@ final class FocusController {
     }
 
     /// Adopts the tiled container under the cursor, if the user clicked one.
+    ///
+    /// The click point and the layout rectangles come from the same target display, and the pointer
+    /// position is already in engine coordinates (the desktop port flips it). No AppKit screen list is
+    /// consulted here.
     private func adoptClickedContainer(config: LayoutConfig) {
         let tree = trees.currentTree
-        let mouseLoc = NSEvent.mouseLocation
-        guard let primary = NSScreen.screens.first else { return }
-        let clickPoint = Point(x: Double(mouseLoc.x), y: Double(primary.frame.height - mouseLoc.y))
-        let layouts = tree.computeLayout(in: ScreenBounds.current)
-
-        for (leafNode, winID) in tree.allLeaves() {
-            if let rect = layouts[leafNode.id], rect.contains(clickPoint) {
-                if tree.focusedNodeID != leafNode.id {
-                    tree.focusedNodeID = leafNode.id
-                    claimTilingFocus(nodeID: leafNode.id)
-                    recordManualFocus(targetWinID: winID)
-                    updateBackdrop(config: config)
-                }
-                return
+        let geometry = ScreenGeometry.target(in: desktop.displays())
+        let layouts = tree.computeLayout(in: geometry.visibleFrame)
+        let leafLayouts = Dictionary(
+            uniqueKeysWithValues: tree.allLeaves().compactMap { leaf in
+                layouts[leaf.node.id].map { (leaf.node.id, $0) }
             }
+        )
+
+        guard let nodeID = ClickHitTest.hit(
+            point: desktop.pointerLocation(),
+            on: geometry.display,
+            layouts: leafLayouts
+        ),
+        let leaf = tree.allLeaves().first(where: { $0.node.id == nodeID }) else {
+            return
+        }
+
+        if tree.focusedNodeID != leaf.node.id {
+            tree.focusedNodeID = leaf.node.id
+            claimTilingFocus(nodeID: leaf.node.id)
+            recordManualFocus(targetWinID: leaf.windowID)
+            updateBackdrop(config: config)
         }
     }
 

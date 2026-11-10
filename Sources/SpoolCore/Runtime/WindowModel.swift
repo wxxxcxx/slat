@@ -38,8 +38,15 @@ final class WindowModel {
     /// Membership, classification caches, and the proxies standing in for parked windows.
     let managed: ManagedWindows
 
-    /// 读系统事实的唯一入口。管理哪些窗口、窗口属于哪个 Space，答案都在这里。
+    /// 引擎读取系统事实的唯一入口。管理哪些窗口、窗口属于哪个 Space，答案都在这里。
     private let desktop: DesktopReading
+
+    /// 树插入与重排统一使用的目标显示器可用区域。
+    ///
+    /// WindowModel 不自己决定"哪块屏"：选择规则只在 `ScreenGeometry` 一处，这里只取它的答案。
+    private var targetBounds: Rect {
+        ScreenGeometry.target(in: desktop.displays()).visibleFrame
+    }
 
     init(
         config: LayoutConfig,
@@ -93,12 +100,13 @@ final class WindowModel {
                 other.tree.remove(windowID: window.id)
             }
         }
+        let screenBounds = targetBounds
         tree.insertDwindle(
             windowIDs: Self.tilingCandidates(
                 visible: visible.map { $0.id },
                 floating: managed.floatingLayer.order
             ),
-            in: ScreenBounds.current
+            in: screenBounds
         )
     }
 
@@ -131,7 +139,7 @@ final class WindowModel {
                 visible: windows.map { $0.id },
                 floating: managed.floatingLayer.order
             ),
-            in: ScreenBounds.current
+            in: targetBounds
         )
     }
 
@@ -151,7 +159,7 @@ final class WindowModel {
         // Floating -> tiling.
         if let windowID = owner.floatingWindowID {
             managed.floatingLayer.remove(windowID)
-            tree.insert(windowID: windowID, in: ScreenBounds.current)
+            tree.insert(windowID: windowID, in: targetBounds)
             managed.recordTiled(windowID, liveWindow: desktop.window(windowID))
             return .becameTiled(nodeID: tree.focusedNodeID)
         }
@@ -210,6 +218,7 @@ final class WindowModel {
         let allOpenIDs = Set(desktop.windows(filter: .all, on: nil).map { $0.id })
 
         let newIDs = currentIDs.subtracting(managedIDs)
+        let screenBounds = targetBounds
         for window in currentWindows where newIDs.contains(window.id) {
             let id = window.id
 
@@ -222,7 +231,7 @@ final class WindowModel {
 
             switch managed.classify(window) {
             case .tiled:
-                tree.insert(windowID: id, in: ScreenBounds.current)
+                tree.insert(windowID: id, in: screenBounds)
             case .floating:
                 managed.floatingLayer.add(id)
             case .ignored:
@@ -255,7 +264,7 @@ final class WindowModel {
                        let targetSpace = otherSpaceIDs.first,
                        let targetTree = spaces.tree(forSpace: targetSpace),
                        !targetTree.contains(windowID: id) {
-                        targetTree.insert(windowID: id, in: ScreenBounds.current)
+                        targetTree.insert(windowID: id, in: screenBounds)
                     }
                 }
             }

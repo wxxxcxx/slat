@@ -1,5 +1,6 @@
 import Foundation
 import ApplicationServices
+import AppKit
 
 /// 读数 port 的生产实现。
 ///
@@ -65,20 +66,55 @@ public struct SystemDesktop: DesktopReading, Sendable {
 
     // MARK: - Displays and Spaces
 
+    /// 列出所有显示器及其 Space 事实。
+    ///
+    /// `NSScreen` 只在这里出现：AppKit 的全局坐标（左下原点、Y 向上）在这一处翻转成引擎坐标
+    /// （左上原点、Y 向下）。Space 顺序与当前 Space 来自 `SLSCopyManagedDisplaySpaces`；该私有
+    /// 符号不可用时两者为空，但显示器本身仍然列得出来。
     public func displays() -> [DisplayInfo] {
-        []
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return [] }
+
+        // AppKit 全局坐标以主屏左下角为原点，主屏的顶边就是 Y 翻转常量。
+        let primaryHeight = screens.first?.frame.maxY ?? 0
+        let managed = SkyLightBridge.managedDisplaySpaces()
+        let mainScreen = NSScreen.main
+
+        return screens.map { screen in
+            let cgDisplayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?
+                .uint32Value
+            let bridgedID = cgDisplayID.flatMap { DisplayBridge.displayID(forDisplay: $0) }
+            let isPrimary = screen === screens.first
+
+            // 主屏标识在部分系统上是字面量 "Main"。把这种条目与主屏配对，但保留它报告的字符串
+            // 作为 DisplayID：下游只需要一个与读数层一致的键，不假设它长得像 UUID。
+            let matched = bridgedID.flatMap { id in
+                managed.first { $0.displayID == id }
+            } ?? (isPrimary ? managed.first { $0.displayID.rawValue == "Main" } : nil)
+
+            return DisplayInfo(
+                id: matched?.displayID ?? bridgedID ?? DisplayID(screen.localizedName ?? ""),
+                frame: engineRect(screen.frame, primaryHeight: primaryHeight),
+                visibleFrame: engineRect(screen.visibleFrame, primaryHeight: primaryHeight),
+                menuBarHeight: Double(screen.frame.maxY - screen.visibleFrame.maxY),
+                spaces: matched?.spaces ?? [],
+                currentSpace: matched?.currentSpace,
+                name: screen.localizedName,
+                isActive: mainScreen.map { screen === $0 } ?? isPrimary
+            )
+        }
     }
 
     public func spaces(on display: DisplayID) -> [SpaceID] {
-        []
+        displays().first(where: { $0.id == display })?.spaces ?? []
     }
 
     public func currentSpace(on display: DisplayID) -> SpaceID? {
-        nil
+        displays().first(where: { $0.id == display })?.currentSpace
     }
 
     public func menuBarHeight(on display: DisplayID) -> Double? {
-        nil
+        displays().first(where: { $0.id == display })?.menuBarHeight
     }
 
     public func activeSpace() -> SpaceID {
@@ -87,5 +123,29 @@ public struct SystemDesktop: DesktopReading, Sendable {
 
     public func spaces(ofWindow windowID: WindowID) -> [SpaceID] {
         SkyLightBridge.spacesForWindow(windowID: windowID)
+    }
+
+    public func pointerLocation() -> Point {
+        // 生产实现：`NSEvent.mouseLocation` 的全局 Y 以主屏左下角为原点，翻转成引擎坐标
+        // （左上原点、Y 向下）。翻转常量是主屏高度，不是鼠标所在屏的高度。
+        let mouse = NSEvent.mouseLocation
+        let flipHeight = NSScreen.screens.first?.frame.maxY ?? 0
+        return Point(x: Double(mouse.x), y: Double(flipHeight - mouse.y))
+    }
+
+    public func switchSpace(to space: SpaceID, on display: DisplayID) -> SpaceSwitchOutcome {
+        // 切换 Space 是事件注入，只能在真机验证。本阶段定型接口，实现明确返回"不支持"，
+        // 不抛异常也不假装成功。
+        .unsupported
+    }
+
+    /// 把一块 AppKit 屏幕矩形翻转成引擎坐标：左上原点、Y 向下。
+    private func engineRect(_ appKitRect: NSRect, primaryHeight: CGFloat) -> Rect {
+        Rect(
+            x: Double(appKitRect.minX),
+            y: Double(primaryHeight - appKitRect.maxY),
+            width: Double(appKitRect.width),
+            height: Double(appKitRect.height)
+        )
     }
 }
