@@ -51,14 +51,18 @@ final class WindowModel {
     init(
         config: LayoutConfig,
         desktop: DesktopReading = SystemDesktop(),
-        writer: WindowWriting = SystemWindowWriter()
+        writer: WindowWriting = SystemWindowWriter(),
+        capture: Capture = SystemCapture(),
+        diagnostics: DiagnosticsReporting = NoopDiagnostics()
     ) {
         self.desktop = desktop
         self.spaces = SpaceTrees(spaceID: desktop.activeSpace(), config: config)
         self.managed = ManagedWindows(
             snapshotRefreshIntervalMilliseconds: config.snapshotRefreshIntervalMs,
             desktop: desktop,
-            writer: writer
+            writer: writer,
+            capture: capture,
+            diagnostics: diagnostics
         )
     }
 

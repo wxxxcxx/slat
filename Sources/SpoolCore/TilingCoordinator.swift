@@ -64,7 +64,7 @@ public final class TilingCoordinator: SyncTickRunner {
         writer: WindowWriting,
         diagnostics: DiagnosticsReporting
     ) {
-        let model = WindowModel(config: config, desktop: desktop, writer: writer)
+        let model = WindowModel(config: config, desktop: desktop, writer: writer, diagnostics: diagnostics)
         let managed = model.managed
         let focus = FocusController(
             trees: model.spaces,
