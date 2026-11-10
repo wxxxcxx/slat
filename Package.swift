@@ -66,7 +66,7 @@ let package = Package(
         // SpoolLuaConfig: 用户配置的 Lua 求值与配置文件操作 (init.lua -> LayoutConfig)
         .target(
             name: "SpoolLuaConfig",
-            dependencies: ["CLua", "SpoolOS", "SpoolSettings"],
+            dependencies: ["CLua", "SpoolSettings"],
             resources: [.copy("Resources/default.lua")]
         ),
         // SpoolCore: 核心业务引擎库 (ContainerTree, TilingEvaluator, Overlays, Worker)

@@ -1,5 +1,4 @@
 import Foundation
-import SpoolOS
 import SpoolSettings
 
 /// Failure of one of the file operations behind `spool config`.

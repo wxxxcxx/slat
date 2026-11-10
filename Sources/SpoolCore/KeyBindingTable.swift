@@ -35,6 +35,10 @@ struct KeyBindingTable: Sendable {
     let bindings: [KeyBinding]
 
     /// Chord → action, built from `bindings` keeping the **first** binding for a repeated chord.
+    ///
+    /// 这是手工装配路径：手里只有一串值，指不出第二处，所以重复 chord 只能第一条胜出。`init.lua`
+    /// 的 `keys` 表走另一条通道——那里同一个 chord 出现两次是**整份配置非法**，因为 Lua 侧的读取
+    /// 能同时指认两个位置（见 `SpoolLuaConfig.readKeyBindings` 与 ADR-0005）。
     private let actions: [Chord: GlobalHotkeyManager.Action]
 
     /// An empty table, which matches nothing.
@@ -50,9 +54,9 @@ struct KeyBindingTable: Sendable {
                 modifiers: binding.chord.modifiers,
                 keyCode: binding.chord.keyCode
             )
-            // First entry wins, matching `LayoutConfig.parseKeyBindings(_:chunkName:)`. Doing
-            // the same thing here means a caller that assembles a `[KeyBinding]` by hand (a
-            // JSON config, a test) cannot silently get "last one wins" instead.
+            // 手工装配路径只有一串值，重复 chord 只能第一条胜出：改成"最后一条胜出"会让手工
+            // 装配出来的表（测试、JSON 时代的调用方）静默按另一种规则匹配，而那种错配只在按下
+            // 键时才显形。`init.lua` 的 `keys` 表不在这条通道上，那里重复 chord 是整份配置非法。
             if actions[chord] == nil {
                 actions[chord] = GlobalHotkeyManager.Action(binding.action)
             }

@@ -170,9 +170,11 @@ public struct LayoutConfig: Equatable, Hashable, Codable, Sendable, CustomString
 
     /// Key bindings from the `keys` table of `~/.config/spool/init.lua`.
     ///
-    /// Order is preserved exactly as written. A chord that appears twice keeps its **first**
-    /// entry; see `LayoutConfig.parseKeyBindings(_:chunkName:)` for why duplicates are not an
-    /// error.
+    /// Order is preserved exactly as written.
+    ///
+    /// 重复 chord 的处理分两条通道：`init.lua` 的 `keys` 表把同一个 chord 写两次当成**整份配置
+    /// 非法**（`SpoolLuaConfig.readKeyBindings` 能指认两处位置，见 ADR-0005），而手工装配的列表
+    /// （测试、JSON 时代的调用方、`KeyBindingTable`）手里只有一串值，第一条胜出。
     ///
     /// The built-in default is the empty list, not the twelve chords the bundled
     /// `Resources/default.lua` lists. Deleting the `keys` block therefore turns every global
