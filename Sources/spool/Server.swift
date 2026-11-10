@@ -126,7 +126,7 @@ public final class SpoolServer: @unchecked Sendable {
 
         if coordinator.isApplyingFloatingGeometry {
             if request.method == RPCMethod.moveWindow.rawValue || request.method == RPCMethod.resizeWindow.rawValue {
-                return RPCResponse.ok(id: request.id, data: ["outcome": "busy"])
+                return RPCResponse.ok(id: request.id, data: .flat(["outcome": "busy"]))
             }
             if request.method != RPCMethod.status.rawValue {
                 return RPCResponse.failure(id: request.id, message: "Server is busy applying floating geometry")
@@ -140,26 +140,26 @@ public final class SpoolServer: @unchecked Sendable {
             let tiledCount = coordinator.tree.allWindowIDs.count
             let floatingCount = coordinator.floatingLayer.count
             let focusedIDStr = coordinator.focusedWindowID.map { String($0.rawValue) } ?? "none"
-            let enabledStr = coordinator.isEnabled ? "true" : "false"
 
-            return RPCResponse.ok(id: request.id, data: [
-                "daemon": "running",
-                "version": SpoolVersion.current,
-                "tilingEnabled": enabledStr,
-                "managedWindows": "\(tiledCount + floatingCount)",
-                "tiledWindows": "\(tiledCount)",
-                "floatingWindows": "\(floatingCount)",
-                "focusedWindowID": focusedIDStr
-            ])
+            // `tilingEnabled` 是真正的布尔，不再编码成 "true"/"false" 字符串：
+            // 读的一方不必猜值的词汇表，`spool status` 读 `boolValue` 即可。
+            return RPCResponse.ok(id: request.id, data: .object([
+                "daemon": .string("running"),
+                "version": .string(SpoolVersion.current),
+                "tilingEnabled": .bool(coordinator.isEnabled),
+                "managedWindows": .string("\(tiledCount + floatingCount)"),
+                "tiledWindows": .string("\(tiledCount)"),
+                "floatingWindows": .string("\(floatingCount)"),
+                "focusedWindowID": .string(focusedIDStr)
+            ]))
 
         case RPCMethod.retile.rawValue:
             coordinator.retileAll()
-            return RPCResponse.ok(id: request.id, data: ["status": "retiled"])
+            return RPCResponse.ok(id: request.id, data: .flat(["status": "retiled"]))
 
         case RPCMethod.toggle.rawValue:
             coordinator.toggleEnabled()
-            let enabledStr = coordinator.isEnabled ? "enabled" : "paused"
-            return RPCResponse.ok(id: request.id, data: ["tiling": enabledStr])
+            return RPCResponse.ok(id: request.id, data: .object(["tiling": .bool(coordinator.isEnabled)]))
 
         case RPCMethod.focus.rawValue:
             let dirStr = request.params?["direction"] ?? "right"
@@ -190,7 +190,7 @@ public final class SpoolServer: @unchecked Sendable {
             // The reported focus is the coordinator's, not the tree's: a float can
             // hold focus, and the tree knows nothing about it.
             let focusedStr = coordinator.focusedWindowID.map { String($0.rawValue) } ?? "none"
-            return RPCResponse.ok(id: request.id, data: ["focusedWindow": focusedStr])
+            return RPCResponse.ok(id: request.id, data: .flat(["focusedWindow": focusedStr]))
 
         case RPCMethod.moveWindow.rawValue:
             let dirStr = request.params?["direction"] ?? "right"
@@ -202,9 +202,9 @@ public final class SpoolServer: @unchecked Sendable {
             // command was accepted, the window simply would not move. Turning that
             // into an error would make "my dialog cannot move" look like a bug in
             // the daemon.
-            return RPCResponse.ok(id: request.id, data: [
+            return RPCResponse.ok(id: request.id, data: .flat([
                 "outcome": outcome.map { String(describing: $0) } ?? "noFloatingFocus"
-            ])
+            ]))
 
         case RPCMethod.resizeWindow.rawValue:
             let dirStr = request.params?["direction"] ?? "right"
@@ -212,19 +212,19 @@ public final class SpoolServer: @unchecked Sendable {
                 return RPCResponse.failure(id: request.id, message: "Unknown resize direction '\(dirStr)'")
             }
             let outcome = coordinator.resizeFloating(direction)
-            return RPCResponse.ok(id: request.id, data: [
+            return RPCResponse.ok(id: request.id, data: .flat([
                 "outcome": outcome.map { String(describing: $0) } ?? "noFloatingFocus"
-            ])
+            ]))
 
         case RPCMethod.toggleFloating.rawValue:
             let klass = coordinator.toggleFloating()
-            return RPCResponse.ok(id: request.id, data: [
+            return RPCResponse.ok(id: request.id, data: .flat([
                 "layer": klass.map { String(describing: $0) } ?? "none"
-            ])
+            ]))
 
         case RPCMethod.rescue.rawValue:
             coordinator.orphanRescue()
-            return RPCResponse.ok(id: request.id, data: ["status": "rescued"])
+            return RPCResponse.ok(id: request.id, data: .flat(["status": "rescued"]))
 
         case RPCMethod.swap.rawValue:
             // One RPC method, two forms. `direction` selects the focused-window swap;
@@ -242,14 +242,14 @@ public final class SpoolServer: @unchecked Sendable {
                     // there is simply no neighbour to exchange with (tree edge with
                     // `focusWrapping` `.off`, or no focus at all). Reported as success with an
                     // outcome, never as an error: a direction key at the edge is not a bug.
-                    return RPCResponse.ok(id: request.id, data: ["outcome": "noNeighbour"])
+                    return RPCResponse.ok(id: request.id, data: .flat(["outcome": "noNeighbour"]))
                 }
                 coordinator.applyLayout()
-                return RPCResponse.ok(id: request.id, data: [
+                return RPCResponse.ok(id: request.id, data: .flat([
                     "status": "swapped",
                     "windowA": String(swapped.0.rawValue),
                     "windowB": String(swapped.1.rawValue)
-                ])
+                ]))
             }
 
             // The id form is entered as soon as *either* side is present, so a request that
@@ -267,7 +267,7 @@ public final class SpoolServer: @unchecked Sendable {
                 }
                 coordinator.tree.swapWindows(WindowID(wAUInt), WindowID(wBUInt))
                 coordinator.applyLayout()
-                return RPCResponse.ok(id: request.id, data: ["status": "swapped"])
+                return RPCResponse.ok(id: request.id, data: .flat(["status": "swapped"]))
             }
 
             return RPCResponse.failure(
@@ -291,22 +291,22 @@ public final class SpoolServer: @unchecked Sendable {
             }
             if coordinator.tree.setOrientation(orientation) {
                 coordinator.applyLayout()
-                return RPCResponse.ok(id: request.id, data: [
+                return RPCResponse.ok(id: request.id, data: .flat([
                     "status": "changed",
                     "orientation": orientation.rawValue
-                ])
+                ]))
             } else {
-                return RPCResponse.ok(id: request.id, data: [
+                return RPCResponse.ok(id: request.id, data: .flat([
                     "status": "unchanged",
                     "orientation": orientation.rawValue
-                ])
+                ]))
             }
 
         case RPCMethod.quit.rawValue:
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
                 self?.stop()
             }
-            return RPCResponse.ok(id: request.id, data: ["status": "shutting_down"])
+            return RPCResponse.ok(id: request.id, data: .flat(["status": "shutting_down"]))
 
         default:
             return RPCResponse.failure(id: request.id, message: "Unknown RPC method '\(request.method)'")
