@@ -48,13 +48,17 @@ let package = Package(
         // SpoolKit: 基础库 (窗口操作、枚举、截图、零闪烁约束探测、模型、IPCClient)
         .target(
             name: "SpoolKit",
-            dependencies: ["CLua"],
-            resources: [.copy("Resources/default.lua")],
             linkerSettings: [
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("CoreGraphics"),
                 .linkedFramework("AppKit"),
             ]
+        ),
+        // SpoolLuaConfig: 用户配置的 Lua 求值与配置文件操作 (init.lua -> LayoutConfig)
+        .target(
+            name: "SpoolLuaConfig",
+            dependencies: ["CLua", "SpoolKit"],
+            resources: [.copy("Resources/default.lua")]
         ),
         // SpoolCore: 核心业务引擎库 (ContainerTree, TilingEvaluator, Overlays, Worker, IPCServer)
         .target(
@@ -72,6 +76,7 @@ let package = Package(
             dependencies: [
                 "SpoolKit",
                 "SpoolCore",
+                "SpoolLuaConfig",
             ],
             path: "Sources/spool"
         ),
@@ -81,6 +86,7 @@ let package = Package(
             dependencies: [
                 "SpoolKit",
                 "SpoolCore",
+                "SpoolLuaConfig",
             ],
             path: "Sources/SpoolApp"
         ),
@@ -96,6 +102,7 @@ let package = Package(
             dependencies: [
                 "SpoolKit",
                 "SpoolCore",
+                "SpoolLuaConfig",
             ]
         ),
     ]

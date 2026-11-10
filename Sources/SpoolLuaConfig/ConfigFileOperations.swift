@@ -1,4 +1,5 @@
 import Foundation
+import SpoolKit
 
 /// Failure of one of the file operations behind `spool config`.
 ///
@@ -80,7 +81,7 @@ public enum ConfigFileOperations {
 
     // MARK: - show
 
-    /// Full text of the configuration shipped inside the `SpoolKit` resource bundle.
+    /// Full text of the configuration shipped inside the `SpoolLuaConfig` resource bundle.
     ///
     /// Throws `.missingBundledDefault` rather than returning an empty string: printing nothing
     /// would look like a valid, empty default.

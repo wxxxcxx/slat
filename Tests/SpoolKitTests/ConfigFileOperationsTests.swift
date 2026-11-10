@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import SpoolKit
+@testable import SpoolLuaConfig
 
 /// Tests for the filesystem half of `spool config`
 /// (`Sources/SpoolKit/ConfigFileOperations.swift`).

@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import SpoolKit
 import SpoolCore
+import SpoolLuaConfig
 
 /// Core runtime daemon for the Spool window manager (runs in the `spool` binary).
 ///

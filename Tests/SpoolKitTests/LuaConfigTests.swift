@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import SpoolKit
+@testable import SpoolLuaConfig
 
 /// Tests for the Lua configuration path (`Sources/SpoolKit/Config/LuaConfigFile.swift`).
 ///

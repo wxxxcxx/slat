@@ -1,8 +1,9 @@
 import Foundation
+import SpoolKit
 
-/// The configuration file shipped inside the `SpoolKit` resource bundle.
+/// The configuration file shipped inside the `SpoolLuaConfig` resource bundle.
 ///
-/// The file lives at `Sources/SpoolKit/Resources/default.lua` — inside the target, not in
+/// The file lives at `Sources/SpoolLuaConfig/Resources/default.lua` — inside the target, not in
 /// the repository root — and `Package.swift` copies exactly that one file into the bundle
 /// (`resources: [.copy("Resources/default.lua")]`).
 ///

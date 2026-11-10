@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import SpoolKit
 import SpoolCore
+import SpoolLuaConfig
 
 func printUsage() {
     print("""

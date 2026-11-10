@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import SpoolKit
+@testable import SpoolLuaConfig
 
 /// Tests for the vendored Lua 5.4.7 wrapper (`Sources/SpoolKit/Config/LuaRuntime.swift`).
 ///
