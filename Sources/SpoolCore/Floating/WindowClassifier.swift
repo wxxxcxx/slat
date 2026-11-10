@@ -4,7 +4,7 @@ import Foundation
 /// The classification of a managed window: does it belong to the tiling tree,
 /// to the floating layer, or neither?
 ///
-/// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.2.
+/// Spec: `.scratch/floating-layer/spec.md` §2.
 public enum WindowClass: Equatable, Hashable, Sendable, CustomStringConvertible {
     /// Not managed at all: neither tiled nor floating.
     case ignored
@@ -61,7 +61,7 @@ public struct WindowFacts: Equatable, Hashable, Sendable {
 ///    question is a cross-process round trip, so callers cache the answer — see
 ///    `FloatingLayer.cache(_:as:sizeIsSettable:)`.
 ///
-/// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.2.
+/// Spec: `.scratch/floating-layer/spec.md` §2.
 public enum WindowClassifier {
 
     /// Stage one. Returns `nil` when the facts cannot decide.

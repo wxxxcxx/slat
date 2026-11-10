@@ -16,7 +16,7 @@ import AppKit
 /// No stored collaborator: the window to move arrives as an argument, because "the focused float" is
 /// the focus owner's fact, not this type's.
 ///
-/// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.4.
+/// Spec: `.scratch/floating-layer/spec.md` §4.
 @MainActor
 final class FloatingGeometryCommands {
 

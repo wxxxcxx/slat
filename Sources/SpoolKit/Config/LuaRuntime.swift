@@ -27,7 +27,7 @@ public struct LuaRuntimeError: Error, CustomStringConvertible {
 /// - `.config` (the default) also removes `pcall`, `xpcall`, `error` and the whole
 ///   `coroutine` library. Without `pcall` nothing is left to catch the budget abort
 ///   with, so `while true do pcall(function() while true do end end) end` terminates
-///   instead of hanging. The measurement is in `docs/LUA_CONFIG_DESIGN.md` §4bis.
+///   instead of hanging. The measurement is in `.scratch/lua-config/spec.md` §3.2.
 /// - `.scripting` keeps them. Use it only when the chunk genuinely needs to handle its
 ///   own errors, because there the budget abort is an ordinary catchable Lua error.
 public enum LuaSandboxMode: Sendable {
@@ -97,7 +97,7 @@ public enum LuaValueKind: Equatable, Sendable, CustomStringConvertible {
 /// The removals above apply in both `LuaSandboxMode` cases. `.config` (the default, used
 /// for `~/.config/spool/init.lua`) additionally removes `pcall`, `xpcall`, `error` and
 /// `coroutine`, because `pcall` can catch the budget abort and turn an infinite loop into
-/// a permanent hang; `docs/LUA_CONFIG_DESIGN.md` §4bis records the measurement.
+/// a permanent hang; `.scratch/lua-config/spec.md` §3.2 records the measurement.
 public final class LuaRuntime {
 
     // MARK: - Tuning defaults
@@ -139,7 +139,7 @@ public final class LuaRuntime {
     ///
     /// - Parameter sandboxMode: `.config` additionally strips `pcall`, `xpcall`, `error`
     ///   and `coroutine`, closing the swallowed-abort hole documented in
-    ///   `docs/LUA_CONFIG_DESIGN.md` section 4bis. The default is `.config`, because a
+    ///   `.scratch/lua-config/spec.md` §3.2. The default is `.config`, because a
     ///   configuration file is data, not a program.
     public init(sandboxMode: LuaSandboxMode = .config) {
         guard let opened = luaL_newstate() else {

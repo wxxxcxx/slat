@@ -369,7 +369,7 @@ Usage:
 ///
 /// All four commands run entirely in this process: they only read, evaluate or write the
 /// configuration file, and the daemon reads that file once at startup with no hot reload
-/// (`docs/LUA_CONFIG_DESIGN.md` §6). None of them needs the LPC socket, and none of them adds
+/// (`.scratch/lua-config/spec.md` §6). None of them needs the LPC socket, and none of them adds
 /// an RPC method.
 ///
 /// The filesystem work itself lives in `SpoolKit`'s `ConfigFileOperations`, because

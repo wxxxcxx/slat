@@ -8,7 +8,7 @@ import Foundation
 /// only dependable evidence is reading the geometry back, which is why the verdict
 /// is a value computed from (before, requested, observed) rather than a Bool.
 ///
-/// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.4.
+/// Spec: `.scratch/floating-layer/spec.md` §4.
 public enum GeometryOutcome: Equatable, Sendable, CustomStringConvertible {
     /// The window is exactly where / how big it was asked to be.
     case applied
@@ -35,7 +35,7 @@ public enum GeometryOutcome: Equatable, Sendable, CustomStringConvertible {
 /// decision "did the write take effect" is the part that is easy to get wrong and
 /// hard to observe, so it is kept out of the Accessibility call.
 ///
-/// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.4.
+/// Spec: `.scratch/floating-layer/spec.md` §4.
 public enum FloatingGeometry {
 
     /// Pixels moved per key press on the relevant axis.

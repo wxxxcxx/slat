@@ -13,7 +13,7 @@ import AppKit
 /// geometry. Who holds focus and whether the engine is running arrive as arguments, so this type never needs
 /// to be told again when they change.
 ///
-/// Spec: `docs/DESIGN_SPEC.md` §4.2, `docs/I3_FLOATING_WINDOWS.md` §9.6.
+/// Spec: `.scratch/layout-core/spec.md` §4.2, `.scratch/floating-layer/spec.md` §6.
 @MainActor
 final class FocusBackdrop {
 

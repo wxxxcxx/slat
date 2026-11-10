@@ -51,7 +51,7 @@ public enum ConfigFileError: Error, CustomStringConvertible {
 /// instead of the real `~/.config/spool/`. The executable target stays a thin printer.
 ///
 /// Nothing here talks to the daemon: the config is read once at daemon start with no hot
-/// reload (`docs/LUA_CONFIG_DESIGN.md` §6), so all three operations only touch disk.
+/// reload (`.scratch/lua-config/spec.md` §6), so all three operations only touch disk.
 public enum ConfigFileOperations {
     /// What `reset` actually did, so the CLI can report it without guessing.
     public struct ResetReport: Equatable, Sendable {

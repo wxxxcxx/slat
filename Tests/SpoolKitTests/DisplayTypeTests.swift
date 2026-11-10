@@ -7,7 +7,7 @@ import ColorSync
 /// Tests for the `DisplayID` identifier, the `SpaceType` space-kind enum, and the
 /// CoreGraphics display bridge.
 ///
-/// Traceability: `docs/HANDOVER.md` queue item 5. The measured shapes covered here come
+/// Traceability: `.scratch/cross-display-migration/spec.md` §5.1–§5.2. The measured shapes covered here come
 /// from a real probe of `SLSCopyManagedDisplaySpaces` on this machine: each display has 3
 /// keys (`Display Identifier` as a `CFString`, `Current Space`, `Spaces`), the top-level
 /// `Spaces` array held exactly two entries with `type` 0 and 4, and `Display Identifier`

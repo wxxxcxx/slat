@@ -11,9 +11,9 @@ import Testing
 ///
 /// Traceability:
 /// - `action` spellings and the twelve chords: `Sources/SpoolKit/Resources/default.lua` and
-///   `docs/LUA_CONFIG_DESIGN.md` §3, §7.
+///   `.scratch/lua-config/spec.md` §3, §7.
 /// - Whole-file fallback for a present-but-illegal value: the same rule `LayoutConfig.parseLua`
-///   already applies to `gap` / `padding` (`docs/LUA_CONFIG_DESIGN.md` §1 D).
+///   already applies to `gap` / `padding` (`.scratch/lua-config/spec.md` §1 D).
 /// - Exact `(modifiers, keyCode)` matching and "no bindings means no hotkeys": this task's
 ///   §2.4 / §2.5.
 ///

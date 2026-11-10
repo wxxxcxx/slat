@@ -95,7 +95,7 @@ struct LuaRuntimeTests {
     @Test("runtime error propagates the Lua message")
     func runtimeErrorPropagatesLuaMessage() {
         // `.scripting` keeps `error`; the default `.config` sandbox removes it on purpose
-        // (see `docs/LUA_CONFIG_DESIGN.md` 4bis and `LuaConfigTests`).
+        // (see `.scratch/lua-config/spec.md` §3.2 and `LuaConfigTests`).
         let lua = LuaRuntime(sandboxMode: .scripting)
 
         #expect {

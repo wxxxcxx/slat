@@ -135,7 +135,7 @@ public final class ContainerTree: @unchecked Sendable, CustomStringConvertible {
         self.focusStack.removeAll()
     }
 
-    /// Builds the tree using the Active Z-Order Spiral / Dwindle strategy from DESIGN_SPEC.md §5.3.
+    /// Builds the tree using the Active Z-Order Spiral / Dwindle strategy from `.scratch/layout-core/spec.md` §8.1.
     ///
     /// - W1 (most active window) takes full screen.
     /// - For each next window Wk, splits the previous container along its longer edge:

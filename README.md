@@ -9,7 +9,7 @@
 > 原有 Rust 实现已完整归档至 [`archive/`](./archive/) 目录中。
 > 
 > - 核心基础库：`SpoolKit` (Swift Package)
-> - 技术调研文档：[macOS 窗口尺寸限制与零闪烁探测机制](./docs/WINDOW_CONSTRAINTS.md)
+> - 平台实测参考：[macOS 窗口尺寸约束](./docs/reference/window-constraints.md)
 
 > [!WARNING]
 > **本文档下半部分（`About` / `Why Spool?` / `Configuration` / `Dispatching Actions` / `Running Client Scripts` 等）
@@ -27,7 +27,7 @@
 > 文中提到的 `spool window ...` / `spool space ...` / `spool session ...` / `spool service ...` /
 > `spool script ...` / `spool mouse ...` / `spool.bind(...)` / `spool.setup{...}` **在 Swift 版本里都不存在**。
 >
-> 配置文件的真实路径与格式见 **[`docs/LUA_CONFIG_DESIGN.md`](./docs/LUA_CONFIG_DESIGN.md)**
+> 配置文件的真实路径与格式见 **[`.scratch/lua-config/spec.md`](./.scratch/lua-config/spec.md)**
 > （`~/.config/spool/init.lua`，纯字段赋值 + `keys` 表，不是 `spool.setup{...}`）。
 
 ---
@@ -143,7 +143,7 @@ See [`docs/NIX.md`](docs/NIX.md).
 ### Configuration
 
 > **当前 Swift 版本的配置**：`~/.config/spool/init.lua`，纯字段赋值（`gap = 12`、`keys = {...}`），
-> 不是下面的 `spool.setup{...}`。完整说明见 [`docs/LUA_CONFIG_DESIGN.md`](docs/LUA_CONFIG_DESIGN.md)。
+> 不是下面的 `spool.setup{...}`。完整说明见 [`.scratch/lua-config/spec.md`](.scratch/lua-config/spec.md)。
 > 命令：`spool config path | check | reset | show`。
 
 以下描述的是**已归档的 Rust 实现**。

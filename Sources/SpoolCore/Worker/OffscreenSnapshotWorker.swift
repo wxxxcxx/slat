@@ -4,7 +4,7 @@ import CoreGraphics
 
 /// Independent background worker thread decoupling UI dragging from offscreen window resizing & snapshot capture.
 ///
-/// Implements Producer-Consumer architecture from DESIGN_SPEC.md §3:
+/// Implements Producer-Consumer architecture from .scratch/layout-core/spec.md §3:
 /// - Priority 1 (Aspect-Ratio Sync): Detects when container aspect-ratio changes, resizes the offscreen window and captures a fresh snapshot.
 /// - Priority 2 (Live Content Refresh): Periodically captures the newest frame of running background apps (e.g. terminals compiling, video, logs).
 /// - Pushes fresh snapshots asynchronously to the main UI without blocking interactive 120fps window drags.

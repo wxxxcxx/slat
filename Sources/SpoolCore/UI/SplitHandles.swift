@@ -10,7 +10,7 @@ import AppKit
 /// A ratio drag is reported with the split's rectangle from the same pass, so the caller does not
 /// have to keep a layout around to apply it.
 ///
-/// Spec: `docs/DESIGN_SPEC.md` §4.3.
+/// Spec: `.scratch/layout-core/spec.md` §4.3.
 @MainActor
 final class SplitHandles {
 

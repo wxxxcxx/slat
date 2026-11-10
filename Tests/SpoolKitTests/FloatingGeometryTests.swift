@@ -3,8 +3,8 @@ import Foundation
 import SpoolKit
 @testable import SpoolCore
 
-/// Geometry tests. Every expectation traces to §9.4 of
-/// `docs/I3_FLOATING_WINDOWS.md`; the case is named per rule.
+/// Geometry tests. Every expectation traces to §4 of
+/// `.scratch/floating-layer/spec.md`; the case is named per rule.
 @Suite("Floating geometry")
 struct FloatingGeometryTests {
 

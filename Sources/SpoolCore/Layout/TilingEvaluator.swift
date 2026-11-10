@@ -3,7 +3,7 @@ import Foundation
 
 /// Evaluates a container and window constraints to determine which of the 4 rendering states applies.
 ///
-/// Implements the decision tree specified in DESIGN_SPEC.md §3:
+/// Implements the decision tree specified in .scratch/layout-core/spec.md §3:
 /// - Wc < minWidth || Hc < minHeight -> Proxy Window (State 3 / State 4)
 /// - Wc > maxWidth || Hc > maxHeight -> Centered Window (State 2)
 /// - Otherwise -> Normal Tiled Window (State 1)

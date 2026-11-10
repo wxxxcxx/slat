@@ -4,7 +4,7 @@ import SpoolKit
 @testable import SpoolCore
 
 /// Floating layer membership, ordering and navigation.
-/// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.1, §9.3.
+/// Spec: `.scratch/floating-layer/spec.md` §1, §9.3.
 @Suite("Floating layer")
 struct FloatingLayerTests {
 
@@ -184,7 +184,7 @@ struct FloatingLayerTests {
     }
 }
 
-/// Focus ownership. Spec: `docs/I3_FLOATING_WINDOWS.md` §9.7.3.
+/// Focus ownership. Spec: `.scratch/floating-layer/spec.md` §7.3.
 @Suite("Focus ownership")
 struct FocusOwnerTests {
 

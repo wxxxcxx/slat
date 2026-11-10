@@ -3,7 +3,7 @@ import AppKit
 
 /// Overflow Proxy Window (超限代理窗口)
 ///
-/// Implements DESIGN_SPEC.md §3 & §4.1:
+/// Implements .scratch/layout-core/spec.md §3 & §4.1:
 /// - Renders on-screen at `containerRect` when the real window is parked offscreen below minimum dimensions.
 /// - State 3 (Blur Snapshot Proxy): Displays live blurred snapshot (stretched at 120fps during UI resize, seamlessly replaced by background worker) with centered application icon.
 /// - State 4 (Icon-Only Proxy): Displays frosted glass background + centered application icon.

@@ -13,7 +13,7 @@ import Testing
 /// Every test uses a fresh directory under the system temporary directory. Nothing in this
 /// file reads or writes the real `~/.config/spool/`.
 ///
-/// Traceability: `docs/LUA_CONFIG_DESIGN.md` §6 (the four subcommands and "no reload").
+/// Traceability: `.scratch/lua-config/spec.md` §6 (the four subcommands and "no reload").
 @Suite("spool config file operations")
 struct ConfigFileOperationsTests {
 

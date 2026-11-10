@@ -8,7 +8,7 @@ import Foundation
 /// no children and no ratios, so they cannot break `computeLayout`'s contract that
 /// every node in the tree is laid out.
 ///
-/// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.1, §9.3, §9.7.3.
+/// Spec: `.scratch/floating-layer/spec.md` §1, §9.3, §9.7.3.
 public final class FloatingLayer: @unchecked Sendable {
 
     /// Floating windows ordered **bottom to top**, matching i3's `floating_head`.

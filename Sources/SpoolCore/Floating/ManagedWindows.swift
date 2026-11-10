@@ -17,7 +17,7 @@ import AppKit
 /// `querySizeSettable` argument, so this type is testable without a real window. The caches exist
 /// because that probe costs one cross-process round trip while the sync tick runs every 0.3s.
 ///
-/// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.1, §9.2, §9.5, §9.7.3, §9.7.6.
+/// Spec: `.scratch/floating-layer/spec.md` §1, §9.2, §9.5, §9.7.3, §9.7.6.
 @MainActor
 final class ManagedWindows {
 
@@ -110,7 +110,7 @@ final class ManagedWindows {
     /// forgotten or its subrole changes. This is the rule that keeps a 0.3s sync tick from turning
     /// into one AX probe per window per tick.
     ///
-    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.2, §9.7.6.
+    /// Spec: `.scratch/floating-layer/spec.md` §2, §9.7.6.
     func classify(
         id: WindowID,
         facts: WindowFacts,
@@ -234,7 +234,7 @@ final class ManagedWindows {
     /// fullscreen, or whose application hid stays open forever, so pruning on "open" alone would leave
     /// it in the navigation order and the raise sequence with no way to reach it.
     ///
-    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.7.6.
+    /// Spec: `.scratch/floating-layer/spec.md` §7.6.
     func pruneFloats(toManageable manageable: Set<WindowID>) {
         floatingLayer.prune(toLive: manageable)
     }

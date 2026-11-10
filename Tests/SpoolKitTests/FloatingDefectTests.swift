@@ -6,10 +6,10 @@ import SpoolKit
 /// Tests for the D1-D5 defect fixes in the floating layer and coordinator.
 ///
 /// Tracing:
-/// - D1: `docs/I3_FLOATING_WINDOWS.md` §9.2 细则 2, §9.7.6, 任务书 D1
-/// - D2: `docs/I3_FLOATING_WINDOWS.md` §9.3, §9.7.3, 任务书 D2
-/// - D4: `docs/I3_FLOATING_WINDOWS.md` §9.7.3, §9.7.6, 任务书 D4
-/// - D5: `docs/I3_FLOATING_WINDOWS.md` §9.4, 任务书 D5
+/// - D1: `.scratch/floating-layer/spec.md` §2 细则 2, §9.7.6, 任务书 D1
+/// - D2: `.scratch/floating-layer/spec.md` §3, §9.7.3, 任务书 D2
+/// - D4: `.scratch/floating-layer/spec.md` §7.3, §9.7.6, 任务书 D4
+/// - D5: `.scratch/floating-layer/spec.md` §4, 任务书 D5
 @Suite("Floating window defect fixes D1-D5")
 struct FloatingDefectTests {
 
@@ -73,7 +73,7 @@ struct FloatingDefectTests {
         #expect(coordinator.classCache[id] == .floating)
     }
 
-    /// Traceability: `/tmp/review-d1-d5.md` Section 3 Bug 4 & Section 2 (P2); `docs/I3_FLOATING_WINDOWS.md` §9.2 细则 2, §9.7.6.
+    /// Traceability: `/tmp/review-d1-d5.md` Section 3 Bug 4 & Section 2 (P2); `.scratch/floating-layer/spec.md` §2 细则 2, §9.7.6.
     /// A transient nil subrole reading (AX hiccup) must NOT be treated as a subrole change:
     /// it must neither invalidate classCache nor downgrade an already-tiled window to .floating.
     @Test("R4 (Bug 4, P2): AX hiccup (nil subrole) does not downgrade cached tiled classification")
@@ -180,7 +180,7 @@ struct FloatingDefectTests {
         #expect(coordinator.focusedWindowID == tiledID)
     }
 
-    /// Traceability: `/tmp/review-d1-d5.md` Section 3 Bug 1 & Section 1 (P4/P5/P6); `docs/I3_FLOATING_WINDOWS.md` §9.3.
+    /// Traceability: `/tmp/review-d1-d5.md` Section 3 Bug 1 & Section 1 (P4/P5/P6); `.scratch/floating-layer/spec.md` §3.
     /// When tiling tree is empty and floating layer has multiple windows, closing the focused float
     /// must preserve floating focus on the surviving float rather than dropping to .none.
     @Test("R1 (Bug 1): forget focused float falls back to surviving float when tree is empty")
@@ -282,7 +282,7 @@ struct FloatingDefectTests {
         coordinator.isApplyingFloatingGeometry = false
     }
 
-    /// Traceability: `/tmp/review-d1-d5.md` Section 3 Bug 2 (P7), Bug 7, Bug 8; `docs/I3_FLOATING_WINDOWS.md` §9.4.
+    /// Traceability: `/tmp/review-d1-d5.md` Section 3 Bug 2 (P7), Bug 7, Bug 8; `.scratch/floating-layer/spec.md` §4.
     /// During isApplyingFloatingGeometry (settle window), all entry points that could alter focusOwner
     /// or mutate tree/floatingLayer membership must reject re-entrancy without side effects.
     @Test("R2 (Bug 2, P7): all focus and layer mutating entry points are guarded against re-entrancy during active settle")
@@ -347,7 +347,7 @@ struct FloatingDefectTests {
 
     // MARK: - Real-machine D2: a retile must not put floats back in the tiling tree (§9.1, §9.7.1)
 
-    /// Traceability: `/tmp/report-realcheck.md` D2; `docs/I3_FLOATING_WINDOWS.md` §9.1, §9.7.1;
+    /// Traceability: `/tmp/report-realcheck.md` D2; `.scratch/floating-layer/spec.md` §1, §9.7.1;
     /// `Sources/SpoolCore/Runtime/WindowModel.swift` — `tilingCandidates`, `retile`, `adoptSpace`.
     ///
     /// The defect: `retile()` rebuilt the tree from `visibleWindows()` alone, so a window already in the

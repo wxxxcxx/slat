@@ -3,7 +3,7 @@ import AppKit
 
 /// Main runtime coordinator for the Spool window manager application.
 ///
-/// Implements DESIGN_SPEC.md architecture: container tree geometry, Four-State window rendering, UI
+/// Implements .scratch/layout-core/spec.md architecture: container tree geometry, Four-State window rendering, UI
 /// overlays, and crash safety.
 ///
 /// This type is the assembly point and the public surface, not the implementation. Each
@@ -98,7 +98,7 @@ public final class TilingCoordinator: SyncTickRunner {
         set { model.replaceTree(newValue) }
     }
 
-    /// The floating layer for the active Space (`docs/I3_FLOATING_WINDOWS.md` §9.1, §9.7.3).
+    /// The floating layer for the active Space (`.scratch/floating-layer/spec.md` §1, §9.7.3).
     public var floatingLayer: FloatingLayer { managed.floatingLayer }
 
     /// The single source of truth for which layer holds focus (§9.7.3).

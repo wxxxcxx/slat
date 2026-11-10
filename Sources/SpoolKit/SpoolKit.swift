@@ -43,7 +43,7 @@ public enum SpoolKit {
     /// `visibleWindows()` is standard-window-only, which is why dialogs never reach
     /// the coordinator. The floating layer needs this wider view.
     ///
-    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.7.2.
+    /// Spec: `.scratch/floating-layer/spec.md` §7.2.
     public static func onScreenWindows() -> [Window] {
         WindowEnumerator.enumerateOnScreenWindows()
     }

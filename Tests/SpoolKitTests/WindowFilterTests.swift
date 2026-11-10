@@ -4,7 +4,7 @@ import Foundation
 @testable import SpoolCore
 
 /// Filter-preset tests for the wider enumeration the floating layer needs.
-/// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.7.2.
+/// Spec: `.scratch/floating-layer/spec.md` §7.2.
 @Suite("Window filter presets")
 struct WindowFilterTests {
 

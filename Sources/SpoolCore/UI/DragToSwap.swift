@@ -16,7 +16,7 @@ import AppKit
 /// happen only on drop, and both are the caller's business, which is why they are passed per call
 /// rather than held.
 ///
-/// Spec: `docs/DESIGN_SPEC.md` §4.4.
+/// Spec: `.scratch/layout-core/spec.md` §4.4.
 @MainActor
 final class DragToSwap {
 

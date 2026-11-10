@@ -5,9 +5,9 @@ import Testing
 /// Tests for the Lua configuration path (`Sources/SpoolKit/Config/LuaConfigFile.swift`).
 ///
 /// Traceability:
-/// - Paths, default field values and error handling: `docs/LUA_CONFIG_DESIGN.md` §2, §3, §5.
+/// - Paths, default field values and error handling: `.scratch/lua-config/spec.md` §2, §3, §5.
 /// - Sandbox requirements (`pcall` / `xpcall` / `error` / `coroutine` removed) and the
-///   swallowed-abort hole: `docs/LUA_CONFIG_DESIGN.md` §4bis, option A.
+///   swallowed-abort hole: `.scratch/lua-config/spec.md` §3.2, option A.
 /// - Field semantics (partial padding, `backdropSpread` derived from `gap`): the JSON
 ///   decoder in `Sources/SpoolKit/Models/LayoutConfig.swift` that this replaces.
 @Suite("Lua configuration loading")
@@ -301,7 +301,7 @@ struct LuaConfigTests {
         switch outcome {
         case .timedOut:
             Issue.record(
-                "pcall-guarded loop hung: the config sandbox did not remove pcall (docs/LUA_CONFIG_DESIGN.md §4bis)"
+                "pcall-guarded loop hung: the config sandbox did not remove pcall (`.scratch/lua-config/spec.md` §3.2)"
             )
         case .finished(let result):
             // `pcall` is nil, so the chunk raises "attempt to call a nil value" immediately.

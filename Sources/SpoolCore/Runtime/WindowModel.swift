@@ -17,7 +17,7 @@ import AppKit
 /// What it does not do: lay windows out, draw anything, or move focus. Those are separate reasons to
 /// change, and separate types.
 ///
-/// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.1, §9.7.1, §9.7.2, §9.7.6.
+/// Spec: `.scratch/floating-layer/spec.md` §1, §9.7.1, §9.7.2, §9.7.6.
 @MainActor
 final class WindowModel {
 
@@ -104,7 +104,7 @@ final class WindowModel {
     ///
     /// The order of `visible` is preserved, because it is the active Z-order `insertDwindle` relies on.
     ///
-    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.1, §9.7.1.
+    /// Spec: `.scratch/floating-layer/spec.md` §1, §9.7.1.
     nonisolated static func tilingCandidates(
         visible: [WindowID],
         floating: [WindowID]
@@ -134,7 +134,7 @@ final class WindowModel {
     ///
     /// Returns `nil` when the tree holds no focused window to move.
     ///
-    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.7.6.
+    /// Spec: `.scratch/floating-layer/spec.md` §7.6.
     func toggleFloating(focusedAt owner: FocusOwner) -> LayerMove? {
         let tree = spaces.currentTree
 
@@ -174,7 +174,7 @@ final class WindowModel {
         // so dialogs and panels never reached the coordinator. The floating layer needs to see them for
         // navigation to have a target.
         //
-        // Spec: docs/I3_FLOATING_WINDOWS.md §9.7.2.
+        // Spec: `.scratch/floating-layer/spec.md` §7.2.
         let currentWindows = SpoolKit.onScreenWindows().filter { managed.isManaged($0) }
         let currentIDs = Set(currentWindows.map { $0.id })
 
@@ -182,7 +182,7 @@ final class WindowModel {
         // window look new on every tick, and the loop below would re-insert it into the tiling tree 0.3s
         // later, forever.
         //
-        // Spec: docs/I3_FLOATING_WINDOWS.md §9.7.1.
+        // Spec: `.scratch/floating-layer/spec.md` §7.1.
         let managedIDs = Set(tree.allWindowIDs).union(managed.floatingLayer.order)
 
         // Everything known to the OS, used to tell "closed" from "moved to another Space".
@@ -255,7 +255,7 @@ final class WindowModel {
         // "open" alone would leave it in the navigation order and the raise sequence with no way to reach
         // it.
         //
-        // Spec: docs/I3_FLOATING_WINDOWS.md §9.7.6.
+        // Spec: `.scratch/floating-layer/spec.md` §7.6.
         let stillManageable = Set(currentWindows.map { $0.id })
         managed.pruneFloats(toManageable: stillManageable)
         managed.pruneCaches(toLive: allOpenIDs)

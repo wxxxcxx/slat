@@ -3,7 +3,7 @@ import AppKit
 
 /// Hover Split Handle Window (Gap 悬浮分割把手)
 ///
-/// Implements DESIGN_SPEC.md §4.3:
+/// Implements `.scratch/layout-core/spec.md` §4.3:
 /// - Sits within the narrow rectangle of the `Gap` between adjacent sibling containers.
 /// - Default: Transparent.
 /// - Mouse Hover: Fades in a centered pill-shaped indicator bar and changes the cursor to double-arrow resize.

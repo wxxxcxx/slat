@@ -3,7 +3,7 @@ import AppKit
 
 /// Drag to Swap Drop Target Overlay Window
 ///
-/// Implements DESIGN_SPEC.md §4.4:
+/// Implements `.scratch/layout-core/spec.md` §4.4:
 /// - Appears over the destination container when a window or proxy is dragged over it.
 /// - Shows a frosted glass preview aura with an accent border confirming drop readiness.
 public final class DragToSwapOverlay: NSWindow {

@@ -98,7 +98,7 @@ struct TilingEvaluatorTests {
     }
     // MARK: - Fixed-size windows (minW == maxW) must escape the proxy near their fixed size
     //
-    // Source of truth: `docs/DESIGN_SPEC.md` §三 (four-state rendering mechanism) plus the
+    // Source of truth: `.scratch/layout-core/spec.md` §3 (four-state rendering mechanism) plus the
     // measurement table recorded in the fix task for window wid=16126 (macOS System Settings),
     // whose SpoolKit constraints were min = 740.0 x 470.0 and max = 740.0 x nil. Before this
     // fix, State 1 was reachable only at container width exactly 740, so drag-produced widths

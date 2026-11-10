@@ -5,7 +5,7 @@ import Foundation
 /// `LayoutConfig` decoding tests: JSON `Codable` decoding plus file-level loading.
 ///
 /// The user config file is `~/.config/spool/init.lua` and is evaluated as Lua
-/// (`docs/LUA_CONFIG_DESIGN.md` §2, §5); `Codable` decoding stays covered because the
+/// (`.scratch/lua-config/spec.md` §2, §5); `Codable` decoding stays covered because the
 /// type still conforms and other callers may serialize a config.
 ///
 /// Traceability:
@@ -15,7 +15,7 @@ import Foundation
 ///   (`include/data.h:168-173`, `src/config.c:229`, `src/config_directives.c:467-477`);
 ///   the `yes`/`no` aliases are i3's config-file syntax, not Spool invention.
 /// - The default-value expectation follows the product decision recorded in
-///   `docs/I3_FOCUS_DIRECTION_LOGIC.md` §9 and the task instruction: Spool defaults to
+///   `.scratch/focus-navigation/spec.md` §2 and the task instruction: Spool defaults to
 ///   `off` even though i3's compiled-in default is `on`.
 @Suite("LayoutConfig JSON decoding & config file loading")
 struct LayoutConfigTests {
@@ -177,7 +177,7 @@ struct LayoutConfigTests {
 
     // MARK: - File loading
 
-    // The config file is `init.lua` now (docs/LUA_CONFIG_DESIGN.md §2). `load(from:)` also
+    // The config file is `init.lua` now (`.scratch/lua-config/spec.md` §2). `load(from:)` also
     // creates the file from the bundled default when it is missing, so the old "creates
     // nothing" expectation is reversed on purpose; `LuaConfigTests` covers the sandbox and
     // the field-level semantics, and these three tests keep the file-level path covered.

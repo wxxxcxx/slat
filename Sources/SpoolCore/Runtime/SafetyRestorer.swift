@@ -9,7 +9,7 @@ import AppKit
 /// proxy existing is exactly the evidence that a window was parked offscreen — that is the state
 /// graceful restore has to undo.
 ///
-/// Spec: `docs/DESIGN_SPEC.md` §5.5.
+/// Spec: `.scratch/space-isolation/spec.md` §5.5.
 @MainActor
 final class SafetyRestorer {
 

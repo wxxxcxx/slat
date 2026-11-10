@@ -8,7 +8,7 @@ import Foundation
 /// single fact. Two separate optionals would let both be set at once, and the
 /// compiler would not catch it.
 ///
-/// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.7.3.
+/// Spec: `.scratch/floating-layer/spec.md` §7.3.
 public enum FocusOwner: Equatable, Hashable, Sendable, CustomStringConvertible {
     /// Focus sits on a container in the tiling tree (a leaf, or a split selected
     /// by `focus parent`).

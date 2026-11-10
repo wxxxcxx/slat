@@ -191,7 +191,7 @@ public final class Window: @unchecked Sendable, Identifiable, Hashable, CustomSt
     /// windows accept `AXPosition` writes and refuse `AXSize` ones. Move commands
     /// must ask this, not the resize question, or they block moves that would work.
     ///
-    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.4.
+    /// Spec: `.scratch/floating-layer/spec.md` §4.
     public var isMovable: Bool {
         guard let element = resolveAXElement() else { return false }
         return AccessibilityBridge.isSettable(kAXPositionAttribute as CFString, on: element)

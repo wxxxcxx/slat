@@ -13,7 +13,7 @@ import SpoolKit
 /// and neither should own a second copy of it. A domain `Rect` rather than `NSRect` because the two overlay
 /// windows compare the frame the pass asked for, not the AppKit frame they store internally.
 ///
-/// Spec: `docs/DESIGN_SPEC.md` §4.2, §4.3.
+/// Spec: `.scratch/layout-core/spec.md` §4.2, §4.3.
 enum OverlayPlacement {
 
     /// Whether an overlay whose last placed rectangle was `current` has to be placed at `next`.

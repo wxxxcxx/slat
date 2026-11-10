@@ -1,7 +1,7 @@
 import SpoolKit
 import Foundation
 
-/// Represents the four rendering states of a tiled window defined in DESIGN_SPEC.md §3.
+/// Represents the four rendering states of a tiled window defined in .scratch/layout-core/spec.md §3.
 public enum WindowTileState: Equatable, Hashable, Sendable, CustomStringConvertible {
     /// State 1: Normal (完美平铺)
     /// The container fits the window without exceeding limits. The real window occupies the exact container rect.

@@ -4,7 +4,7 @@ import SpoolKit
 @testable import SpoolCore
 
 /// Classification tests. Every expectation traces to a rule in
-/// `docs/I3_FLOATING_WINDOWS.md` §9.2; the section is named per test.
+/// `.scratch/floating-layer/spec.md` §2; the section is named per test.
 @Suite("Floating window classification")
 struct WindowClassifierTests {
 

@@ -16,7 +16,7 @@ import QuartzCore
 /// `ContainerTree.focusedNodeID` keeps tracking focus *inside the tiling tree* and is left untouched when
 /// focus moves to a float, so returning with `focusTiling()` lands back where the user left off.
 ///
-/// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.3, §9.5, §9.6, §9.7.3.
+/// Spec: `.scratch/floating-layer/spec.md` §3, §9.5, §9.6, §9.7.3.
 @MainActor
 final class FocusController {
 
@@ -170,7 +170,7 @@ final class FocusController {
 
     /// Moves focus to the floating layer, targeting the most recently used float.
     ///
-    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.3.
+    /// Spec: `.scratch/floating-layer/spec.md` §3.
     func focusFloating(config: LayoutConfig) {
         guard let entry = managed.floatingLayer.entryPoint,
               managed.floatingLayer.order.contains(entry) else {
@@ -184,7 +184,7 @@ final class FocusController {
 
     /// Moves focus back to the tiling tree, at the container that last held it.
     ///
-    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.3.
+    /// Spec: `.scratch/floating-layer/spec.md` §3.
     func focusTiling(config: LayoutConfig) {
         claimTilingFocus(nodeID: trees.currentTree.focusedNodeID)
         recordManualFocus(targetWinID: focusedWindowID)

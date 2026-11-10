@@ -13,7 +13,7 @@ import AppKit
 /// real window's frame, which already encodes the centring. A container that moved under a centred
 /// window it still centres at the same place is not a reason to touch the window again.
 ///
-/// Spec: `docs/DESIGN_SPEC.md` §3.
+/// Spec: `.scratch/layout-core/spec.md` §3.
 enum LayoutEffect: Equatable, Sendable {
 
     /// State 1 / 2: the real window is placed on screen, any proxy is dropped and the snapshot target
@@ -96,7 +96,7 @@ enum LayoutEffect: Equatable, Sendable {
 /// the layer is kept beside the tree rather than inside it — a layout pass cannot flatten a float by
 /// accident.
 ///
-/// Spec: `docs/DESIGN_SPEC.md` §3, `docs/I3_FLOATING_WINDOWS.md` §9.7.5.
+/// Spec: `.scratch/layout-core/spec.md` §3, `.scratch/floating-layer/spec.md` §7.5.
 @MainActor
 enum LayoutApplier {
 

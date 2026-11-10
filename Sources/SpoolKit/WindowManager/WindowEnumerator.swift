@@ -40,7 +40,7 @@ public struct WindowFilterOptions: Sendable {
     /// out zero-sized helper surfaces; `standardWindowsOnly: false` is the only
     /// difference from `standardVisible`.
     ///
-    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.7.2.
+    /// Spec: `.scratch/floating-layer/spec.md` §7.2.
     public static let onScreenAnyWindow = WindowFilterOptions(
         onScreenOnly: true,
         standardWindowsOnly: false,
@@ -144,7 +144,7 @@ enum WindowEnumerator {
     /// Mirrors `enumerateVisibleWindows()` but keeps non-standard windows, which is
     /// what the floating layer needs to see dialogs at all.
     ///
-    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.7.2.
+    /// Spec: `.scratch/floating-layer/spec.md` §7.2.
     public static func enumerateOnScreenWindows() -> [Window] {
         guard let infoList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] else {
             return []

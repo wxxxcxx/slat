@@ -184,7 +184,7 @@ public enum SkyLightBridge {
     ///   No caller uses this today; it is kept for our own overlays only, where the
     ///   public `NSWindow.order(_:relativeTo:)` is the better tool.
     ///
-    /// Spec: `docs/I3_FLOATING_WINDOWS.md` §9.5.
+    /// Spec: `.scratch/floating-layer/spec.md` §5.
     public static func orderWindow(
         windowID: WindowID,
         mode: WindowOrderMode,

@@ -29,8 +29,9 @@ protocol SyncTickRunner: AnyObject {
 /// The steps are an ordered list rather than two branches because the order is part of the rule: the layout
 /// pass has to put windows where they belong before anything looks at which of them the OS focused.
 ///
-/// Spec: `docs/DESIGN_SPEC.md` §4 (禁止手动拉边框 & 拖拽标题栏 & 外力漂移), `docs/I3_FLOATING_WINDOWS.md`
-/// §9.7.5 (the layout pass must not skip floats, and floats are not in the tree at all).
+/// Spec: `.scratch/layout-core/spec.md` §7 (禁止手动拉边框 & 拖拽标题栏 & 外力漂移),
+/// `.scratch/floating-layer/spec.md` §7.5 (the layout pass must not skip floats, and floats are not in the
+/// tree at all).
 enum SyncTick {
 
     /// One step of a tick, in the order `run` performs it.

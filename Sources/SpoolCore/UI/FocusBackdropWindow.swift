@@ -3,7 +3,7 @@ import AppKit
 
 /// Focus Bubble Backdrop Window (气泡式半透明磨砂高亮底板)
 ///
-/// Implements DESIGN_SPEC.md §4.2:
+/// Implements `.scratch/layout-core/spec.md` §4.2:
 /// - Outer Rim: 1px / 0.5-1pt hairline border (clean distinct outline, NOT diffuse shadow/glow).
 /// - Interior Mask: Bright frosted glass (NSVisualEffectView + subtle accent layer).
 /// - Position & Z-Order: Sits strictly behind the focused window/container (`ignoresMouseEvents = true`).
