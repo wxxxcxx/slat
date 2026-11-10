@@ -1,4 +1,4 @@
-import SpoolKit
+import SpoolOS
 import AppKit
 import QuartzCore
 import SpoolSettings

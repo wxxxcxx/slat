@@ -1,4 +1,4 @@
-import SpoolKit
+import SpoolOS
 import AppKit
 
 /// Drag a proxy window onto another container to swap the two windows.

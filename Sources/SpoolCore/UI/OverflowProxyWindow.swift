@@ -1,4 +1,4 @@
-import SpoolKit
+import SpoolOS
 import AppKit
 
 /// Overflow Proxy Window (超限代理窗口)

@@ -1,4 +1,4 @@
-import SpoolKit
+import SpoolOS
 import Foundation
 import SpoolSettings
 

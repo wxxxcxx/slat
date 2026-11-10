@@ -7,10 +7,10 @@ let package = Package(
         .macOS(.v14)
     ],
     products: [
-        // 1. SpoolKit: 基础 macOS 窗口操作与无感约束读取
+        // 1. SpoolOS: 系统能力层（读数、写入、抓取三个 port 与其值类型）
         .library(
-            name: "SpoolKit",
-            targets: ["SpoolKit"]
+            name: "SpoolOS",
+            targets: ["SpoolOS"]
         ),
         // 2. SpoolCore: 核心平铺引擎、容器树、四态评估、UI浮层与IPC服务端
         .library(
@@ -53,10 +53,10 @@ let package = Package(
                 .headerSearchPath("internal"),
             ]
         ),
-        // SpoolKit: 基础库 (窗口操作、枚举、截图、零闪烁约束探测、模型)
+        // SpoolOS: 系统能力层 (读数、写入、抓取、系统桥、领域模型)
         .target(
-            name: "SpoolKit",
-            dependencies: ["SpoolSettings", "SpoolIPC"],
+            name: "SpoolOS",
+            dependencies: ["SpoolSettings"],
             linkerSettings: [
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("CoreGraphics"),
@@ -66,13 +66,13 @@ let package = Package(
         // SpoolLuaConfig: 用户配置的 Lua 求值与配置文件操作 (init.lua -> LayoutConfig)
         .target(
             name: "SpoolLuaConfig",
-            dependencies: ["CLua", "SpoolKit", "SpoolSettings"],
+            dependencies: ["CLua", "SpoolOS", "SpoolSettings"],
             resources: [.copy("Resources/default.lua")]
         ),
         // SpoolCore: 核心业务引擎库 (ContainerTree, TilingEvaluator, Overlays, Worker)
         .target(
             name: "SpoolCore",
-            dependencies: ["SpoolKit", "SpoolSettings"],
+            dependencies: ["SpoolOS", "SpoolSettings"],
             linkerSettings: [
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("CoreGraphics"),
@@ -83,7 +83,7 @@ let package = Package(
         .executableTarget(
             name: "spool",
             dependencies: [
-                "SpoolKit",
+                "SpoolOS",
                 "SpoolCore",
                 "SpoolLuaConfig",
                 "SpoolSettings",
@@ -103,14 +103,14 @@ let package = Package(
         // 示例程序
         .executableTarget(
             name: "OrcaLimitsExample",
-            dependencies: ["SpoolKit"],
+            dependencies: ["SpoolOS"],
             path: "Examples/OrcaLimitsExample"
         ),
         // 单元测试
         .testTarget(
-            name: "SpoolKitTests",
+            name: "SpoolOSTests",
             dependencies: [
-                "SpoolKit",
+                "SpoolOS",
                 "SpoolCore",
                 "SpoolLuaConfig",
                 "SpoolSettings",

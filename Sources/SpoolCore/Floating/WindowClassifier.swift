@@ -1,4 +1,4 @@
-import SpoolKit
+import SpoolOS
 import Foundation
 
 /// The classification of a managed window: does it belong to the tiling tree,

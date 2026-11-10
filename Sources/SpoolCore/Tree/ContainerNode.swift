@@ -1,4 +1,4 @@
-import SpoolKit
+import SpoolOS
 import Foundation
 
 /// Orientation for splitting a container in the layout tree.

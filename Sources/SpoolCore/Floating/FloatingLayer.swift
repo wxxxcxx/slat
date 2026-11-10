@@ -1,4 +1,4 @@
-import SpoolKit
+import SpoolOS
 import Foundation
 
 /// The flat layer of floating windows: an ordered list of window IDs plus the

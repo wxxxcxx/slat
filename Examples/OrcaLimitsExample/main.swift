@@ -1,14 +1,14 @@
 import Foundation
-import SpoolKit
+import SpoolOS
 
 @main
 struct OrcaLimitsExample {
     static func main() {
         print("==================================================")
-        print("  SpoolKit: About This Mac Limits Inspector       ")
+        print("  SpoolOS: About This Mac Limits Inspector       ")
         print("==================================================")
 
-        let isAuthorized = SpoolKit.isAccessibilityAuthorized
+        let isAuthorized = SpoolOS.isAccessibilityAuthorized
         print("Accessibility Permission: \(isAuthorized ? "✅ Granted" : "⚠️ Not Granted")")
 
         let desktop = SystemDesktop()

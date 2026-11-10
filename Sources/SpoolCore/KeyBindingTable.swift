@@ -1,6 +1,6 @@
 import AppKit
 import CoreGraphics
-import SpoolKit
+import SpoolOS
 import SpoolSettings
 
 /// The chord → action lookup the global hotkey event layer uses.
@@ -84,7 +84,7 @@ struct KeyBindingTable: Sendable {
 /// Conversion from the two platform flag types into the pure `KeyModifiers` value.
 ///
 /// The conversion lives here, in `SpoolCore`, and not as a property on `KeyModifiers`: adding
-/// `CGEventFlags` or `NSEvent.ModifierFlags` to `SpoolKit`'s `KeyModifiers` would pull AppKit
+/// `CGEventFlags` or `NSEvent.ModifierFlags` to `SpoolOS`'s `KeyModifiers` would pull AppKit
 /// and CoreGraphics into the pure-data configuration model (`AGENTS.md` §3.1).
 ///
 /// Only the four modifiers a binding can name are kept. Everything else the platform reports

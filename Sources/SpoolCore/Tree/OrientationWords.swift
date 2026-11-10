@@ -2,7 +2,7 @@ import Foundation
 
 /// The command spellings a user may type for a `SplitOrientation`.
 ///
-/// Mirrors `DirectionWords.swift`: parked in `SpoolCore` so tests in `SpoolKitTests`
+/// Mirrors `DirectionWords.swift`: parked in `SpoolCore` so tests in `SpoolOSTests`
 /// can reach the parsing table without depending on the `spool` binary target.
 extension SplitOrientation {
     /// Maps a CLI / RPC spelling (`horizontal`, `vertical`, case-insensitive)

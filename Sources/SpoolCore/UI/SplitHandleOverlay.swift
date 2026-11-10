@@ -1,4 +1,4 @@
-import SpoolKit
+import SpoolOS
 import AppKit
 
 /// Hover Split Handle Window (Gap 悬浮分割把手)
