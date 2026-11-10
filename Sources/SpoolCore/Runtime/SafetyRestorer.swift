@@ -1,4 +1,4 @@
-import SpoolKit
+import SpoolOS
 import AppKit
 
 /// The two crash-safety flows: pull windows back from the previous run's parking spots, and put them

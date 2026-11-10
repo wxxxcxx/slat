@@ -1,4 +1,4 @@
-import SpoolKit
+import SpoolOS
 import AppKit
 
 /// 替身呈现 port 的真实实现：在引擎层建、摆、毁替身窗口。

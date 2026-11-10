@@ -1,4 +1,4 @@
-import SpoolKit
+import SpoolOS
 import Foundation
 
 /// Represents the four rendering states of a tiled window defined in .scratch/layout-core/spec.md §3.

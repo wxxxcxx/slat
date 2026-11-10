@@ -1,4 +1,4 @@
-import SpoolKit
+import SpoolOS
 import AppKit
 
 /// The windows the runtime manages, and what stands in for each one while it is parked offscreen.

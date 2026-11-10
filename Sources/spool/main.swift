@@ -1,6 +1,6 @@
 import Foundation
 import AppKit
-import SpoolKit
+import SpoolOS
 import SpoolCore
 import SpoolLuaConfig
 import SpoolSettings
@@ -50,8 +50,8 @@ func handleStatus() {
     print("  Spool System & Daemon Status          ")
     print("========================================")
 
-    let axGranted = SpoolKit.isAccessibilityAuthorized
-    let scGranted = SpoolKit.isScreenCaptureAuthorized
+    let axGranted = SpoolOS.isAccessibilityAuthorized
+    let scGranted = SpoolOS.isScreenCaptureAuthorized
     print("Accessibility Permission:    \(axGranted ? "✅ Granted" : "❌ Denied")")
     print("Screen Recording Permission: \(scGranted ? "✅ Granted" : "⚠️ Optional (Previews)")")
 

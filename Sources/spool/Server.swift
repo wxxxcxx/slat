@@ -1,6 +1,6 @@
 import Foundation
 import AppKit
-import SpoolKit
+import SpoolOS
 import SpoolCore
 import SpoolLuaConfig
 import SpoolSettings
@@ -44,17 +44,17 @@ public final class SpoolServer: @unchecked Sendable {
         print("Version: \(SpoolVersion.current)")
 
         // 1. Check Accessibility permissions
-        if !SpoolKit.isAccessibilityAuthorized {
+        if !SpoolOS.isAccessibilityAuthorized {
             print("⚠️ Accessibility permission is not granted!")
             print("   Requesting permission dialog...")
-            SpoolKit.requestAccessibilityPermission()
+            SpoolOS.requestAccessibilityPermission()
             print("   Please grant Accessibility in System Settings -> Privacy & Security -> Accessibility, then re-launch.")
             return
         }
         print("✅ Accessibility permission verified.")
 
         // 2. Check Screen Capture permissions (optional)
-        if SpoolKit.isScreenCaptureAuthorized {
+        if SpoolOS.isScreenCaptureAuthorized {
             print("✅ Screen capture permission verified.")
         } else {
             print("ℹ️ Screen capture permission not granted (optional, needed for window previews/screenshots).")
@@ -386,7 +386,7 @@ public final class SpoolServer: @unchecked Sendable {
     /// Maps the CLI/RPC spellings onto a navigation direction.
     ///
     /// The table itself lives in `SpoolCore` (`Direction.parseCommandWord`), because the
-    /// test target depends on `SpoolKit` + `SpoolCore` only and cannot reach this target.
+    /// test target depends on `SpoolOS` + `SpoolCore` only and cannot reach this target.
     /// Kept as a named wrapper so `moveWindow` / `resizeWindow` / `swap` read the same.
     private static func parseDirection(_ raw: String) -> Direction? {
         Direction.parseCommandWord(raw)

@@ -1,4 +1,4 @@
-import SpoolKit
+import SpoolOS
 import AppKit
 
 /// The two floating geometry commands, and the busy flag that keeps them exclusive with everything

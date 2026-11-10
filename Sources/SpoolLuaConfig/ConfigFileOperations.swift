@@ -1,5 +1,5 @@
 import Foundation
-import SpoolKit
+import SpoolOS
 import SpoolSettings
 
 /// Failure of one of the file operations behind `spool config`.
@@ -49,7 +49,7 @@ public enum ConfigFileError: Error, CustomStringConvertible {
 ///
 /// These live in `SpoolLuaConfig`, not in `main.swift`, because `config reset` rewrites the user's
 /// configuration file and is therefore the one destructive command in the CLI. Pulling the
-/// work out of `main.swift` lets `SpoolKitTests` assert on it against a temporary directory
+/// work out of `main.swift` lets `SpoolOSTests` assert on it against a temporary directory
 /// instead of the real `~/.config/spool/`. The executable target stays a thin printer.
 ///
 /// Nothing here talks to the daemon: the config is read once at daemon start with no hot

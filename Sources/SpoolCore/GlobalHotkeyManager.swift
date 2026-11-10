@@ -1,7 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
-import SpoolKit
+import SpoolOS
 import SpoolSettings
 
 /// System-wide global hotkey manager for Spool.
@@ -229,7 +229,7 @@ public final class GlobalHotkeyManager {
 extension GlobalHotkeyManager.Action {
     /// Converts a configured action (`HotkeyAction`) into this manager's own action type.
     ///
-    /// Two enums exist on purpose. `SpoolKit` must not depend on `SpoolCore`, so the
+    /// Two enums exist on purpose. `SpoolOS` must not depend on `SpoolCore`, so the
     /// configuration loader cannot name `GlobalHotkeyManager.Action`; and `Action` is Spool's
     /// domain vocabulary (what the window manager can do), which does not belong in the
     /// infrastructure layer. This switch is the single place the two are tied together, and
