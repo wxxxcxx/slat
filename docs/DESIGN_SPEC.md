@@ -195,6 +195,12 @@ sequenceDiagram
   - 实时检测鼠标光标所在的容器区域，并在目标容器背后显示半透明磨砂气泡预览框（Drop Target）。
   - 松开鼠标左键时：在容器树中交换源容器与目标容器的节点，并将两个窗口各自对齐到新容器的坐标。
 
+### 5. 外力移出槽位的窗口必须被拉回（Restore on Drift）
+- **规则**：受管平铺窗口若被外力（用户拖动标题栏、系统弹窗挪位、App 自行移动）移出容器矩形，必须在后续 0.3s 巡检中自动拉回容器的几何位置。
+- **实现**：`syncWindows()` 无论 `reconcileMembership()` 是否报告成员变化，都要执行布局应用（`SyncTick.run`）。`LayoutApplier.needsApply` 会向 Accessibility 读取 `liveFrame`，仅当真实窗口偏移超过 `frameTolerance`（1.0 pt）时才写 `AXPosition`/`AXSize`，因此未移动的窗口不产生任何写入。
+- **浮动窗口不受影响**：浮动窗口不在 `ContainerTree` 内，`allLeaves()` 不会产出它们，布局应用不会触碰。
+- **测试**：`Tests/SpoolKitTests/SyncTickTests.swift`（巡检步骤与拉回判定）、`Tests/SpoolKitTests/OverlayPlacementTests.swift`（不动的浮层不重绘）。
+
 ---
 
 ## 五、 核心工程细节与边界规范（已确认定稿）

@@ -15,9 +15,10 @@ import AppKit
 ///
 /// What stays here is the sequencing: which of those runs after which. The 0.3s tick and the layer
 /// toggle both change membership and then have to lay out, repaint and re-focus in a fixed order, so
-/// that order is the coordinator's job and nobody else's.
+/// that order is the coordinator's job and nobody else's. The tick's own order lives in `SyncTick`, and the
+/// coordinator implements `SyncTickRunner` so that order is testable without a desktop.
 @MainActor
-public final class TilingCoordinator {
+public final class TilingCoordinator: SyncTickRunner {
 
     private let model: WindowModel
     private let managed: ManagedWindows
@@ -252,7 +253,7 @@ public final class TilingCoordinator {
         syncWindows()
     }
 
-    /// The 0.3s tick: Space switch, membership reconciliation, then layout or focus re-check.
+    /// The 0.3s tick: Space switch, membership reconciliation, then the steps `SyncTick` lists.
     private func syncWindows() {
         guard isEnabled, !dragToSwap.isDragging, !geometry.isSettling else { return }
 
@@ -262,17 +263,18 @@ public final class TilingCoordinator {
             return
         }
 
-        // 2. Reconcile membership, then either lay out or just re-check who has focus.
+        // 2. Reconcile membership, repair a float that left the layer, then lay out.
+        //
+        // The layout pass runs on every tick, not only when membership changed: a tiled window can leave its
+        // container with no window joining or leaving the Space (the user's title-bar drag, a system dialog
+        // pushing it aside, the application moving itself), and `LayoutApplier.needsApply` keeps the windows
+        // that did not move free of writes. See `SyncTick` for the exact step list and its order.
         let membershipChanged = model.reconcileMembership()
 
         // A float can leave the layer mid-tick; focus must not stay on a window that is no longer managed.
         focus.recoverFocusIfFloatLost(config: config)
 
-        if membershipChanged {
-            applyLayout()
-        } else {
-            checkAndUpdateFocus()
-        }
+        SyncTick.run(afterReconciling: membershipChanged, on: self)
     }
 
     /// Applies container geometry, then redraws the overlays that depend on it (§9.7.5).
