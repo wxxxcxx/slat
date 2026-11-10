@@ -1,6 +1,6 @@
 # 02 — 窗口退回纯事实，读与写走可注入 port
 
-Status: ready-for-agent
+Status: claimed
 Blocked by: 01
 
 ## 目标

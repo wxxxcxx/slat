@@ -1,6 +1,6 @@
 # 01 — 把 Lua 配置求值迁出基础库
 
-Status: claimed
+Status: resolved
 Blocked by: —
 
 ## 目标
@@ -34,3 +34,15 @@ Blocked by: —
 
 - 配置值类型的迁移（下一阶段）。
 - 任何行为变更。
+
+## Answer
+
+已完成，两个提交：`23aa9fa`（建 `SpoolLuaConfig`、移三个源文件与 `default.lua`、加 import）与 `426c5ba`（修 11 处指向旧路径的文档与注释）。
+
+**核心里程碑达成**：`SpoolCore` 的依赖传递闭包现在是 `['SpoolCore', 'SpoolKit']`，`CLua` 不再出现在其中；`SpoolKit` 自身的依赖列表已经为空。
+
+**测试**：`swift test` 307 条、24 套件、0.212 秒全绿。测试声明计数 422，与基线一致，无删减。
+
+**一个判断**：测试留在原目标，只加 `@testable import SpoolLuaConfig`，没有新建测试目标。理由是新建目标会切断与配置值类型测试共用的 fixture，而测试目标重划被 spec 明确推后。
+
+**一处遗留**：`SpoolApp` 目前同时依赖 `SpoolCore` 与 `SpoolLuaConfig`（它调 `LayoutConfig.load()`）。08 号把它退成纯外壳时这两条依赖都该消失；08 的验收条件只写了"不依赖引擎模块"，做 08 时需补上"也不依赖 Lua 配置模块"。
