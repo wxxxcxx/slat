@@ -11,6 +11,7 @@ final class OrderedEventLog: @unchecked Sendable {
     enum Event: Equatable {
         case read(ReadEvent)
         case write(WriteEvent)
+        case spaceSwitch(SpaceSwitchEvent)
         case diagnostic(DiagnosticEvent)
     }
 
@@ -20,9 +21,22 @@ final class OrderedEventLog: @unchecked Sendable {
             case window(WindowID)
             case limits(WindowID)
             case focusedWindow
+            case displays
+            case spaces(DisplayID)
+            case currentSpace(DisplayID)
+            case menuBarHeight(DisplayID)
+            case activeSpace
+            case spacesOfWindow(WindowID)
+            case pointerLocation
         }
 
         let kind: Kind
+    }
+
+    struct SpaceSwitchEvent: Equatable {
+        let target: SpaceID
+        let display: DisplayID
+        let outcome: SpaceSwitchOutcome
     }
 
     struct WriteEvent: Equatable {
@@ -66,6 +80,14 @@ final class OrderedEventLog: @unchecked Sendable {
     var diagnostics: [DiagnosticEvent] {
         events.compactMap {
             guard case .diagnostic(let event) = $0 else { return nil }
+            return event
+        }
+    }
+
+    /// Space 切换请求，按发生顺序。
+    var spaceSwitches: [SpaceSwitchEvent] {
+        events.compactMap {
+            guard case .spaceSwitch(let event) = $0 else { return nil }
             return event
         }
     }

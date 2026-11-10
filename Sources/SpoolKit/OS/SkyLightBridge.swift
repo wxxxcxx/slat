@@ -19,6 +19,7 @@ public enum SkyLightBridge {
     ) -> Void
     private typealias SLSOrderWindowFunc = @convention(c) (Int32, UInt32, Int32, UInt32) -> Int32
     private typealias SLSGetActiveSpaceFunc = @convention(c) (Int32) -> UInt64
+    private typealias SLSCopyManagedDisplaySpacesFunc = @convention(c) (Int32) -> Unmanaged<CFArray>?
 
     nonisolated(unsafe) private static let slsHandle: UnsafeMutableRawPointer? = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
 
@@ -32,6 +33,11 @@ public enum SkyLightBridge {
         return unsafeBitCast(sym, to: SLSGetActiveSpaceFunc.self)
     }()
 
+    private static let p_SLSCopyManagedDisplaySpaces: SLSCopyManagedDisplaySpacesFunc? = {
+        guard let sym = dlsym(slsHandle ?? UnsafeMutableRawPointer(bitPattern: -2), "SLSCopyManagedDisplaySpaces") else { return nil }
+        return unsafeBitCast(sym, to: SLSCopyManagedDisplaySpacesFunc.self)
+    }()
+
     /// Returns the unique 64-bit ID of the currently active macOS Space.
     public static var activeSpaceID: SpaceID {
         guard let mainCID = p_SLSMainConnectionID,
@@ -39,6 +45,55 @@ public enum SkyLightBridge {
             return SpaceID(1)
         }
         return SpaceID(getSpace(mainCID()))
+    }
+
+    /// 一块显示器在 SkyLight 读数里的 Space 事实。
+    ///
+    /// `displayID` 原样保留系统报告的值：主屏的标识字符串在本机实测是 UUID，但某些系统版本会
+    /// 报字面量 `"Main"`，所以任何地方都不能假设它是 UUID。
+    struct ManagedDisplaySpaces: Equatable, Sendable {
+        let displayID: DisplayID
+        let spaces: [SpaceID]
+        let currentSpace: SpaceID?
+    }
+
+    /// 读每块显示器的 Space 顺序与当前 Space。
+    ///
+    /// 私有符号不存在或返回意外形状时返回空列表，不崩溃；调用方据此把该屏的 Space 读成空，
+    /// 而不是让整个读数失败。
+    static func managedDisplaySpaces() -> [ManagedDisplaySpaces] {
+        guard let mainCID = p_SLSMainConnectionID,
+              let copyManagedSpaces = p_SLSCopyManagedDisplaySpaces else {
+            return []
+        }
+        guard let array = copyManagedSpaces(mainCID()) else {
+            return []
+        }
+        guard let entries = array.takeRetainedValue() as? [[String: Any]] else {
+            return []
+        }
+
+        return entries.compactMap { entry in
+            guard let rawID = entry["Display Identifier"] as? String else { return nil }
+            let spaceDictionaries = entry["Spaces"] as? [[String: Any]] ?? []
+            let spaces = spaceDictionaries.compactMap(spaceID(from:))
+            let current = (entry["Current Space"] as? [String: Any]).flatMap(spaceID(from:))
+            return ManagedDisplaySpaces(
+                displayID: DisplayID(rawID),
+                spaces: spaces,
+                currentSpace: current
+            )
+        }
+    }
+
+    /// Space 字典里承载 64 位 ID 的键在不同系统版本上是 `id64` 或 `ManagedSpaceID`。
+    private static func spaceID(from dictionary: [String: Any]) -> SpaceID? {
+        for key in ["id64", "ManagedSpaceID"] {
+            if let number = dictionary[key] as? NSNumber {
+                return SpaceID(number.uint64Value)
+            }
+        }
+        return nil
     }
 
     private typealias SLSCopySpacesForWindowsFunc = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
