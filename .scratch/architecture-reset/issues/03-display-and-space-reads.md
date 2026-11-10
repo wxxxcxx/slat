@@ -1,6 +1,6 @@
 # 03 — 显示器与 Space 只读层，收敛"哪块屏"
 
-Status: ready-for-agent
+Status: claimed
 Blocked by: 02
 
 ## 目标
