@@ -3,8 +3,8 @@ import Foundation
 /// One of the actions Spool can perform when a configured key chord is pressed.
 ///
 /// This is the *configured* name of an action: `HotkeyAction.retile` is spelled `"retile"` in
-/// `~/.config/spool/init.lua`. It lives in `SpoolKit` — not in `SpoolCore` — because the
-/// configuration loader must turn `action = "retile"` into a value without knowing anything
+/// `~/.config/spool/init.lua`. It lives here in `SpoolSettings` — not in the engine — because
+/// the configuration loader must turn `action = "retile"` into a value without knowing anything
 /// about what "retiling" does. `SpoolCore` owns the behaviour and converts one of these into
 /// its own `GlobalHotkeyManager.Action` (`GlobalHotkeyManager.Action.init(_:)`).
 ///

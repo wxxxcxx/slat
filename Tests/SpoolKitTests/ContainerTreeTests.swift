@@ -2,6 +2,7 @@ import Testing
 import Foundation
 @testable import SpoolKit
 @testable import SpoolCore
+import SpoolSettings
 
 @Suite("Container Tree & i3 Layout Tests")
 struct ContainerTreeTests {

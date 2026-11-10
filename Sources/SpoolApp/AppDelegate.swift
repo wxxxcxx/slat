@@ -2,6 +2,8 @@ import AppKit
 import SpoolKit
 import SpoolCore
 import SpoolLuaConfig
+import SpoolSettings
+import SpoolIPC
 
 /// Application Delegate for SpoolApp (macOS GUI MenuBar companion).
 ///

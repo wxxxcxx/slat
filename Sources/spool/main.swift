@@ -3,6 +3,8 @@ import AppKit
 import SpoolKit
 import SpoolCore
 import SpoolLuaConfig
+import SpoolSettings
+import SpoolIPC
 
 func printUsage() {
     print("""

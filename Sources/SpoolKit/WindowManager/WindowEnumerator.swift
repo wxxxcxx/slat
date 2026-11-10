@@ -1,3 +1,4 @@
+import SpoolSettings
 import Foundation
 import ApplicationServices
 import CoreGraphics

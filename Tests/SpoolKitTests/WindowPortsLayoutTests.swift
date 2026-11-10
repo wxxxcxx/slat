@@ -2,6 +2,7 @@ import Testing
 import Foundation
 import SpoolKit
 @testable import SpoolCore
+import SpoolSettings
 
 /// 用假桌面驱动整趟布局：断言"真实窗口最后落在哪、写入器收到什么、报告了什么级别的事件"。
 ///

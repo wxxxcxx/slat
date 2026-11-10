@@ -1,5 +1,6 @@
 import SpoolKit
 import AppKit
+import SpoolSettings
 
 /// The window model: which Spaces exist, which tree belongs to each, which windows are managed, and how
 /// that set is reconciled against what macOS reports.

@@ -2,6 +2,7 @@ import Testing
 import Foundation
 @testable import SpoolKit
 @testable import SpoolCore
+@testable import SpoolIPC
 
 @Suite("LPC / Local IPC & RPC Protocol Tests")
 struct IPCTests {

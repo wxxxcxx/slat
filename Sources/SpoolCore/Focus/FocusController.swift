@@ -1,6 +1,7 @@
 import SpoolKit
 import AppKit
 import QuartzCore
+import SpoolSettings
 
 /// Which layer holds focus, and how a command moves it.
 ///

@@ -2,6 +2,7 @@ import Carbon.HIToolbox.Events
 import Foundation
 import Testing
 @testable import SpoolKit
+@testable import SpoolSettings
 
 /// `KeyChord` parsing tests: chord strings like `"cmd+alt+h"` → modifiers + virtual key code.
 ///

@@ -2,6 +2,7 @@ import Testing
 import Foundation
 @testable import SpoolKit
 @testable import SpoolLuaConfig
+@testable import SpoolSettings
 
 /// `LayoutConfig` decoding tests: JSON `Codable` decoding plus file-level loading.
 ///
