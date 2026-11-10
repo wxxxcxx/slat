@@ -1,4 +1,5 @@
 import SpoolKit
+import SpoolSettings
 
 /// Test-only helper for comparing configurations whose `keys` sections legitimately differ.
 ///

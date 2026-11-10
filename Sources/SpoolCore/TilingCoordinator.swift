@@ -1,5 +1,6 @@
 import SpoolKit
 import AppKit
+import SpoolSettings
 
 /// Main runtime coordinator for the Spool window manager application.
 ///

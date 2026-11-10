@@ -1,6 +1,14 @@
 import Foundation
 import CoreGraphics
 
+// 几何值类型暂居 `SpoolSettings`：`LayoutConfig` 的 `iconOnlyThreshold` /
+// `minContainerSize` 是 `Size`，而配置模块不许依赖能力层，所以它们必须同行。
+// `SpoolOS` 阶段（09 之后）这些类型属"系统能力返回的值"，届时随返回值类型
+// 一起迁走，基础库里的三个 typealias 同步删除。
+//
+// `import CoreGraphics` 只用于 `CGPoint` / `CGSize` / `CGRect` 的桥接：零 **模块**
+// 依赖不等于零框架依赖，与 `KeyChord.swift` 保留 Carbon 是同一条理由。
+
 /// A 2D point representation decoupled from platform-native graphics types.
 public struct Point: Equatable, Hashable, Codable, Sendable, CustomStringConvertible {
     public var x: Double

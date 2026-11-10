@@ -24,13 +24,14 @@ public struct RPCRequest: Codable, Sendable {
 public struct RPCResponse: Codable, Sendable {
     public let id: String
     public let success: Bool
-    public let data: [String: String]?
+    /// 载荷是一个 JSON 值：简单响应是一层字符串对象，复杂响应可以嵌套。
+    public let data: RPCValue?
     public let error: String?
 
     public init(
         id: String,
         success: Bool,
-        data: [String: String]? = nil,
+        data: RPCValue? = nil,
         error: String? = nil
     ) {
         self.id = id
@@ -39,7 +40,7 @@ public struct RPCResponse: Codable, Sendable {
         self.error = error
     }
 
-    public static func ok(id: String, data: [String: String]? = nil) -> RPCResponse {
+    public static func ok(id: String, data: RPCValue? = nil) -> RPCResponse {
         RPCResponse(id: id, success: true, data: data, error: nil)
     }
 

@@ -2,6 +2,7 @@ import Testing
 import Foundation
 import SpoolKit
 @testable import SpoolCore
+import SpoolSettings
 
 /// 诊断 port：断言"引擎自己出了问题时会留下什么证据、证据落在哪一档、哪些字段不许公开"。
 ///

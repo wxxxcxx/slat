@@ -2,6 +2,7 @@ import Testing
 import Foundation
 @testable import SpoolKit
 @testable import SpoolCore
+import SpoolIPC
 
 /// Tests for the `spool layout` wiring: the RPC method name, the shared orientation word
 /// table, and the tree orientation flip that the RPC path invokes.

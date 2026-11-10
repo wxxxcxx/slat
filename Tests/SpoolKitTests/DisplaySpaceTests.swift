@@ -2,6 +2,7 @@ import Testing
 import Foundation
 import SpoolKit
 @testable import SpoolCore
+import SpoolSettings
 
 /// 两块尺寸不同的假屏驱动布局与点击命中：断言"窗口最后落在哪、点中的是哪个容器"。
 ///

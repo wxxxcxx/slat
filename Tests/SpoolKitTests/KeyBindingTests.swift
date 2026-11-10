@@ -6,6 +6,7 @@ import Testing
 @testable import SpoolKit
 @testable import SpoolCore
 @testable import SpoolLuaConfig
+@testable import SpoolSettings
 
 /// Tests for the configured key bindings: the twelve `action` names, the `keys` table in
 /// `~/.config/spool/init.lua`, and the chord → action matching the event layer performs.

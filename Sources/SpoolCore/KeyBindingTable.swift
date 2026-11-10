@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import SpoolKit
+import SpoolSettings
 
 /// The chord → action lookup the global hotkey event layer uses.
 ///

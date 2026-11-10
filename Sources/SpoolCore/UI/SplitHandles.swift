@@ -1,5 +1,6 @@
 import SpoolKit
 import AppKit
+import SpoolSettings
 
 /// The gap hover split handles: which split nodes currently have one, and where each one sits.
 ///

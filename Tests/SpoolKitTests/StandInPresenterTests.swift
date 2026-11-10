@@ -2,6 +2,7 @@ import Testing
 import Foundation
 import SpoolKit
 @testable import SpoolCore
+import SpoolSettings
 
 /// 替身呈现 port：断言"这一趟布局对某个窗口立了什么替身、摆在哪个矩形、按什么顺序"。
 ///

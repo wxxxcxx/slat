@@ -2,6 +2,8 @@ import Testing
 import Foundation
 @testable import SpoolKit
 @testable import SpoolCore
+import SpoolSettings
+import SpoolIPC
 
 /// Tests for the `spool swap` wiring: the RPC method name, the shared direction word
 /// table, and the directional swap that the `direction` form reaches.

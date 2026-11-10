@@ -1,5 +1,6 @@
 import SpoolKit
 import AppKit
+import SpoolSettings
 
 /// Focus Bubble Backdrop Window (气泡式半透明磨砂高亮底板)
 ///

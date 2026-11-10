@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import SpoolKit
+import SpoolSettings
 
 /// System-wide global hotkey manager for Spool.
 ///

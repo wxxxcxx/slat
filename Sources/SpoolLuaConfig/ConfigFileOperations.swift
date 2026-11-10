@@ -1,5 +1,6 @@
 import Foundation
 import SpoolKit
+import SpoolSettings
 
 /// Failure of one of the file operations behind `spool config`.
 ///

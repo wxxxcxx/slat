@@ -2,6 +2,8 @@ import AppKit
 import SpoolKit
 import SpoolCore
 import SpoolLuaConfig
+import SpoolSettings
+import SpoolIPC
 
 /// Application Delegate for SpoolApp (macOS GUI MenuBar companion).
 ///
@@ -166,7 +168,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func toggleTiling(_ sender: NSMenuItem) {
         if IPCClient.isDaemonRunning() {
             let resp = try? IPCClient.call(method: "toggle")
-            sender.state = (resp?.data?["tiling"] == "enabled") ? .on : .off
+            // `tiling` 现在是真正的布尔载荷，不再读 "enabled"/"paused" 两种词汇。
+            sender.state = (resp?.data?["tiling"]?.boolValue == true) ? .on : .off
         } else {
             coordinator?.toggleEnabled()
             sender.state = (coordinator?.isEnabled == true) ? .on : .off

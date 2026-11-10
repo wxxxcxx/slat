@@ -1,5 +1,6 @@
 import SpoolKit
 import AppKit
+import SpoolSettings
 
 /// The focus bubble: one window drawn behind the focused tiling container, and the rules that decide
 /// whether it is visible at all.

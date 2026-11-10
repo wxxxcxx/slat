@@ -2,6 +2,7 @@ import Testing
 import Foundation
 import SpoolKit
 @testable import SpoolCore
+import SpoolSettings
 
 /// 截图能力 port：断言"后台 worker 拍到的一帧怎么变成替身上的内容"。
 ///

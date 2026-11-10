@@ -1,6 +1,11 @@
 import Carbon.HIToolbox.Events
 import Foundation
 
+// `import Carbon.HIToolbox.Events` 保留：`KeyChord.keyCode` 用的是 `kVK_ANSI_*` 常量，
+// 而 `KeyChordTests` 直接对着这些常量断言。换成自带数字表会让那批测试的期望值来源
+// 变成"抄自实现"，独立性就没了。Carbon 是系统框架，不是 Lua/AppKit 那一类模块负载：
+// `SpoolSettings` 是"零 **模块** 依赖"，不是"零框架依赖"。
+
 /// A set of physical modifier keys that must be held for a key chord.
 ///
 /// This is a pure data type: it deliberately does not expose `CGEventFlags` or

@@ -3,6 +3,8 @@ import AppKit
 import SpoolKit
 import SpoolCore
 import SpoolLuaConfig
+import SpoolSettings
+import SpoolIPC
 
 func printUsage() {
     print("""
@@ -57,10 +59,10 @@ func handleStatus() {
     if IPCClient.isDaemonRunning() {
         print("Daemon State (via LPC):      🟢 Active (/tmp/spool.sock)")
         if let response = try? IPCClient.call(method: "status"), response.success, let data = response.data {
-            print("  - Version:         \(data["version"] ?? "?")")
-            print("  - Tiling State:    \(data["tilingEnabled"] == "true" ? "Enabled" : "Paused")")
-            print("  - Managed Windows: \(data["managedWindows"] ?? "0")")
-            print("  - Focused Window:  #\(data["focusedWindowID"] ?? "none")")
+            print("  - Version:         \(data["version"]?.stringValue ?? "?")")
+            print("  - Tiling State:    \(data["tilingEnabled"]?.boolValue == true ? "Enabled" : "Paused")")
+            print("  - Managed Windows: \(data["managedWindows"]?.stringValue ?? "0")")
+            print("  - Focused Window:  #\(data["focusedWindowID"]?.stringValue ?? "none")")
         }
     } else {
         print("Daemon State (via LPC):      ⚪️ Not Running (start with 'spool run')")
@@ -99,7 +101,7 @@ func handleFocus(args: [String]) {
     do {
         let resp = try IPCClient.call(method: "focus", params: ["direction": direction])
         if resp.success {
-            print("✅ Focus shifted \(direction). Current focused window: #\(resp.data?["focusedWindow"] ?? "none")")
+            print("✅ Focus shifted \(direction). Current focused window: #\(resp.data?["focusedWindow"]?.stringValue ?? "none")")
         } else {
             print("❌ Failed: \(resp.error ?? "Unknown error")")
         }
@@ -125,7 +127,7 @@ func handleToggle() {
     do {
         let resp = try IPCClient.call(method: "toggle")
         if resp.success {
-            print("✅ Tiling state toggled: \(resp.data?["tiling"] ?? "unknown")")
+            print("✅ Tiling state toggled: \((resp.data?["tiling"]?.boolValue == true) ? "Enabled" : "Paused")")
         } else {
             print("❌ Failed: \(resp.error ?? "Unknown error")")
         }
@@ -143,7 +145,7 @@ func handleToggleFloating() {
     do {
         let resp = try IPCClient.call(method: "toggleFloating")
         if resp.success {
-            let layer = resp.data?["layer"] ?? "none"
+            let layer = resp.data?["layer"]?.stringValue ?? "none"
             switch layer {
             case "tiled":
                 print("✅ Focused window is now tiled.")
@@ -220,11 +222,11 @@ func handleSwap(args: [String]) {
         if resp.success {
             // A tree edge with `focusWrapping` off answers success + "noNeighbour":
             // nothing to swap is not a failure, so it must not print as one.
-            if resp.data?["outcome"] == "noNeighbour" {
+            if resp.data?["outcome"]?.stringValue == "noNeighbour" {
                 print("↔️  Swap \(word): no window in that direction.")
             } else {
-                let a = resp.data?["windowA"] ?? "?"
-                let b = resp.data?["windowB"] ?? "?"
+                let a = resp.data?["windowA"]?.stringValue ?? "?"
+                let b = resp.data?["windowB"]?.stringValue ?? "?"
                 print("✅ Swapped windows #\(a) and #\(b) (\(word)).")
             }
         } else {
@@ -270,8 +272,8 @@ func handleLayout(args: [String]) {
     do {
         let resp = try IPCClient.call(method: "layout", params: ["orientation": word])
         if resp.success {
-            let status = resp.data?["status"] ?? ""
-            let orientation = resp.data?["orientation"] ?? word
+            let status = resp.data?["status"]?.stringValue ?? ""
+            let orientation = resp.data?["orientation"]?.stringValue ?? word
             if status == "unchanged" {
                 print("↔️  Layout unchanged: focused container's ancestor split is already \(orientation).")
             } else {
@@ -294,7 +296,7 @@ func handleMove(args: [String]) {
         let resp = try IPCClient.call(method: "moveWindow", params: ["direction": direction])
         if resp.success {
             // A refused write is not an error: the window simply would not move.
-            let outcome = resp.data?["outcome"] ?? "unknown"
+            let outcome = resp.data?["outcome"]?.stringValue ?? "unknown"
             print("↔️  Move \(direction): \(outcome)")
         } else {
             print("❌ Failed: \(resp.error ?? "Unknown error")")
@@ -312,7 +314,7 @@ func handleResize(args: [String]) {
     do {
         let resp = try IPCClient.call(method: "resizeWindow", params: ["direction": direction])
         if resp.success {
-            let outcome = resp.data?["outcome"] ?? "unknown"
+            let outcome = resp.data?["outcome"]?.stringValue ?? "unknown"
             print("⤢  Resize \(direction): \(outcome)")
         } else {
             print("❌ Failed: \(resp.error ?? "Unknown error")")

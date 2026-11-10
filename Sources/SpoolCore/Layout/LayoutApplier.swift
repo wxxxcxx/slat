@@ -1,5 +1,6 @@
 import SpoolKit
 import AppKit
+import SpoolSettings
 
 /// What one layout pass writes for one window, reduced to exactly the values those writes read.
 ///

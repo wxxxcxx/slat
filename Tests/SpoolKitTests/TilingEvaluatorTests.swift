@@ -2,6 +2,7 @@ import Testing
 import Foundation
 @testable import SpoolKit
 @testable import SpoolCore
+import SpoolSettings
 
 @Suite("Four-State Tiling Evaluator Tests")
 struct TilingEvaluatorTests {

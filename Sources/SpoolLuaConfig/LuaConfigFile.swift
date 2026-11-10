@@ -1,5 +1,6 @@
 import Foundation
 import SpoolKit
+import SpoolSettings
 
 /// The configuration file shipped inside the `SpoolLuaConfig` resource bundle.
 ///
