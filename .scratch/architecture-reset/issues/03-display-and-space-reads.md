@@ -1,6 +1,6 @@
 # 03 — 显示器与 Space 只读层，收敛"哪块屏"
 
-Status: claimed
+Status: resolved
 Blocked by: 02
 
 ## 目标
@@ -49,3 +49,34 @@ Blocked by: 02
 - 切换 Space 的实现（事件注入，只能在真机验证）。
 - 跨屏迁移。
 - 窗口迁移到另一 Space。
+
+## Answer
+
+已完成，三个提交：
+
+- `3b365d6` 读数层：`DisplayInfo` 生产实现、`SkyLightBridge.managedDisplaySpaces`、`pointerLocation()`、`SpaceSwitchOutcome`、`DesktopReading` 的 Space 方法、测试假实现。
+- `f67fb1d` 引擎侧收敛：新增 `ScreenGeometry`、`ClickHitTest`，十三处可用区域调用点改走读数 port 并显式传目标显示器，覆盖层不再各自读屏列表（`ScreenBounds` 的读者清零，源文件已在读数层提交删除）。
+- `c0129d6` 测试：`DisplaySpaceTests` 用两块尺寸不同的假屏驱动真实布局与点击路径；`WindowPortsLayoutTests` 跟随签名。
+
+**做了什么**：
+- 显示器领域模型 `DisplayInfo` 补齐标识、完整矩形、可用区域、菜单栏高度、Space 列表、当前 Space、名称、活动标记。生产实现里 `NSScreen` 只出现一次，把 AppKit 全局坐标一次翻成引擎坐标。
+- 读数 port 新增 `displays()` / `spaces(on:)` / `currentSpace(on:)` / `menuBarHeight(on:)` / `pointerLocation()` / `switchSpace(to:on:)`。Space 顺序与当前 Space 来自 `SLSCopyManagedDisplaySpaces`，符号缺失时返回空列表而不是让整个读数失败；主屏标识可能是字面量 `"Main"`，先按 UUID 桥接匹配，主屏再退回按 `"Main"` 配对，但 `DisplayID` 保留系统报告的字符串。
+- `ScreenGeometry` 是引擎"在哪块屏上工作"的唯一答案，布局、树插入/重排、安全恢复、焦点气泡、拖拽交换、分割把手全部从这里取同一块屏。
+- `ClickHitTest` 让点击命中与布局共用同一个 `ScreenGeometry`：指针先必须落在布局那块屏上，再匹配叶容器。
+- 切换 Space 定型但返回明确的 `.unsupported`，不抛异常、不静默。
+
+**测试**：`swift test` 316 条、26 套件、0.238 秒全绿。测试声明计数 426 → 431（新增 5 条，无删减；`.git/hooks/pre-commit` 未拦截）。
+
+**验收**：
+- `grep -rn "NSScreen\|ScreenBounds" Sources/SpoolCore` 只命中 `TilingCoordinator.currentScreenBounds` 一行（那个对外计算属性的名字，值来自 `ScreenGeometry`）；`NSScreen` 零命中，只留在 `Sources/SpoolKit/OS/SystemDesktop.swift`。
+- 十三处可用区域调用点全部改为经 `desktop.displays()`（`ScreenGeometry.target` / `geometry.visibleFrame`）：`LayoutApplier`、`WindowModel` 五处、`SafetyRestorer` 两处、`FocusBackdrop`、`FocusController`、`DragToSwap` 两处、`SplitHandles`、`TilingCoordinator`。
+
+**偏差**：
+1. **目标显示器的选择规则是"`displays()` 里 `isActive` 的那块，找不到退回第一块"**，不是"主屏"。ticket 只说"按目标显示器查询"，没说目标怎么选。选活动屏的理由是这正好与点击命中的落点一致（用户点的容器在活动屏上），而不是与 `NSScreen.main` 一致——`main` 是"有键盘焦点的窗口所在屏"，在多屏下会与用户正在看的那块不同。读数层则把"主屏"单独表达为"矩形原点为 (0, 0) 的那块"。
+2. **`appKitFlipHeight` 取主屏底边，不取目标屏高度**。AppKit 的全局 Y 以主屏左下角为原点，用目标屏自己的高度翻转会让上下排列的多屏落点整体偏移。这条已有测试钉死（`appKitFlipHeight == 1080` 而非 1440）。
+3. 读数层回落：`displays()` 为空时用 `ScreenGeometry.fallbackDisplay`（1920×1080），与旧 `ScreenBounds` 的保底一致，避免无读数时布局拿到零矩形。
+
+**遗留**：
+- `SplitHandleOverlay` 的拖拽增量从全局 `NSEvent.mouseLocation` 改为 `event.locationInWindow`。两者对**增量**等价（取差值，绝对原点抵消），且这消掉了 `SpoolCore` 最后一处全局坐标读取；轴向归一化、向左/向上拖拽的取整方向不变。仍未做真机验证，属于"只能在真机验证"那类改动，建议下次真机回归时顺带确认。
+- `TilingCoordinator.currentScreenBounds` 保留为对外计算属性（值来自 `ScreenGeometry`），因为它是公开接口；它不再是"另一处屏幕判断"，只是一个读取同一答案的别名。若后续确认无外部调用方，可在 09 改名阶段一并删掉。
+- 切换 Space 的实现、跨屏迁移、窗口迁移到另一 Space 仍按 ticket 的"不在范围"留给后续。
