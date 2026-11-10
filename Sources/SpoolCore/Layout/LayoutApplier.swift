@@ -147,6 +147,7 @@ enum LayoutApplier {
             let liveFrame = lastApplied == effect ? liveFrame(of: live, against: effect) : nil
 
             guard needsApply(effect: effect, lastApplied: lastApplied, liveFrame: liveFrame) else {
+                reportSkip(winID, state: state, diagnostics: diagnostics)
                 continue
             }
 
@@ -161,6 +162,46 @@ enum LayoutApplier {
         }
 
         return layouts
+    }
+
+    /// Reports "this pass left this window alone", with the four-state decision behind it.
+    ///
+    /// 逐窗口决策属于 `debug`，而布局每秒每窗口都跑，所以这个调用点必须自己先问 `isEnabled`：级别关掉
+    /// 时连字段字典都不构造。这也正是把级别判断留在报告处、只把短路留给调用点的原因——短路是性能问题，
+    /// 级别是语义问题。
+    ///
+    /// 一条事件同时带跳过原因与四态选择：排查"窗口为什么没动"时，两者缺一都答不上。
+    private static func reportSkip(
+        _ windowID: WindowID,
+        state: WindowTileState,
+        diagnostics: DiagnosticsReporting
+    ) {
+        guard diagnostics.isEnabled(.debug) else { return }
+        diagnostics.report(
+            DiagnosticEvent(
+                level: .debug,
+                message: "window left alone",
+                fields: [
+                    "window": "\(windowID.rawValue)",
+                    "reason": "already in place",
+                    "state": stateLabel(state),
+                ]
+            )
+        )
+    }
+
+    /// 四态的短标签：日志里要能一眼筛出"这一趟走的是哪一档"，而不是读一整段矩形描述。
+    private static func stateLabel(_ state: WindowTileState) -> String {
+        switch state {
+        case .normal:
+            return "normal"
+        case .centered:
+            return "centered"
+        case .blurSnapshotProxy:
+            return "blur snapshot proxy"
+        case .iconOnlyProxy:
+            return "icon only proxy"
+        }
     }
 
     /// Reads the part of the real window's frame that `effect` has to verify.
@@ -237,7 +278,7 @@ enum LayoutApplier {
             managed.unregisterSnapshot(window.id)
 
             // Position real window on screen
-            write(window.id, writer: writer, diagnostics: diagnostics) {
+            write(window, writer: writer, diagnostics: diagnostics) {
                 try writer.place(window.id, at: frame, clamping: false)
             }
 
@@ -246,7 +287,7 @@ enum LayoutApplier {
             managed.presentStandIn(for: window.id, at: proxyRect, showing: .snapshot(nil))
 
             // 2. 在代理窗口遮挡下，将真实窗口移至离屏位置 (保留 1px 锚点)
-            write(window.id, writer: writer, diagnostics: diagnostics) {
+            write(window, writer: writer, diagnostics: diagnostics) {
                 try writer.park(window.id, at: offscreenRect)
             }
 
@@ -262,7 +303,7 @@ enum LayoutApplier {
             managed.presentStandIn(for: window.id, at: proxyRect, showing: .iconOnly)
 
             // 2. 将真实窗口移至离屏位置
-            write(window.id, writer: writer, diagnostics: diagnostics) {
+            write(window, writer: writer, diagnostics: diagnostics) {
                 try writer.park(window.id, at: offscreenRect)
             }
 
@@ -274,29 +315,23 @@ enum LayoutApplier {
     /// Runs one real-window write, reporting a refusal instead of swallowing it.
     ///
     /// 布局是"尽力而为"的：系统拒绝一次写入时，这一趟仍然必须推进，否则一个不可移动的窗口会让整个
-    /// Space 停在旧几何上。所以错误在这里收口成一条 `error` 事件。级别是 `error` 而不是 `fault`：
-    /// 引擎没有破自己的不变量，是对端拒绝了写入，用户看得见而引擎无能为力。
+    /// Space 停在旧几何上。所以错误在这里收口，级别由 `writeRefused` 定成 `error`：引擎没有破自己的
+    /// 不变量，是对端拒绝了写入，用户看得见而引擎无能为力。
+    ///
+    /// 标题经 `privateFields` 走：它是用户内容，不该以明文进统一日志，而窗口标识与原因是排查问题的
+    /// 公开坐标。
     ///
     /// Spec: `.scratch/architecture-reset/spec.md` §diagnostics.
     private static func write(
-        _ windowID: WindowID,
+        _ window: LiveWindow,
         writer: WindowWriting,
         diagnostics: DiagnosticsReporting,
         _ body: () throws -> Void
     ) {
         do {
             try body()
-        } catch {
-            diagnostics.report(
-                DiagnosticEvent(
-                    level: .error,
-                    message: "window write refused",
-                    fields: [
-                        "window": "\(windowID.rawValue)",
-                        "reason": "\(error)",
-                    ]
-                )
-            )
+        } catch let refusal {
+            diagnostics.writeRefused(window.id, error: refusal, title: window.title)
         }
     }
 }

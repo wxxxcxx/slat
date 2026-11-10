@@ -46,14 +46,16 @@ public final class TilingCoordinator: SyncTickRunner {
     /// Drives the 0.3s reconciliation tick.
     private var syncTimer: Timer?
 
-    /// Production assembly: the real desktop, the real writer, and diagnostics that drop events until
-    /// ticket 06 gives them a host.
+    /// Production assembly: the real desktop, the real writer, and diagnostics forwarded to the unified log.
+    ///
+    /// 类别取 `"engine"`：这个装配点报的是引擎自己的事（切 Space、不变量破裂、写入被拒），而不是读数
+    /// 或截图。`log show --predicate 'subsystem == "com.spool" AND category == "engine"'` 就能只看它们。
     public convenience init(config: LayoutConfig = .default) {
         self.init(
             config: config,
             desktop: SystemDesktop(),
             writer: SystemWindowWriter(),
-            diagnostics: NoopDiagnostics()
+            diagnostics: UnifiedLogDiagnostics(category: "engine")
         )
     }
 
@@ -70,7 +72,8 @@ public final class TilingCoordinator: SyncTickRunner {
             trees: model.spaces,
             managed: managed,
             desktop: desktop,
-            writer: writer
+            writer: writer,
+            diagnostics: diagnostics
         )
 
         self.config = config
@@ -80,8 +83,8 @@ public final class TilingCoordinator: SyncTickRunner {
         self.model = model
         self.managed = managed
         self.focus = focus
-        self.geometry = FloatingGeometryCommands(desktop: desktop, writer: writer)
-        self.safety = SafetyRestorer(managed: managed, desktop: desktop, writer: writer)
+        self.geometry = FloatingGeometryCommands(desktop: desktop, writer: writer, diagnostics: diagnostics)
+        self.safety = SafetyRestorer(managed: managed, desktop: desktop, writer: writer, diagnostics: diagnostics)
 
         // The four surfaces that report an action. Each closure is the one call the other side is not
         // allowed to make, because making it would mean reaching into private state.
@@ -238,6 +241,9 @@ public final class TilingCoordinator: SyncTickRunner {
         retileAll()                         // initial dwindle layout (§5.3)
         managed.startProxyCapture()         // background snapshot worker
 
+        // 对账节拍的起停是生命周期事件：日志里"引擎什么时候在工作"只有这一处能答。
+        diagnostics.lifecycle("reconciliation tick started")
+
         syncTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.syncWindows()
@@ -252,6 +258,8 @@ public final class TilingCoordinator: SyncTickRunner {
     /// Dependency order: the timer and event sources stop first so nothing can re-enter, then the snapshot
     /// worker, then the window restore, then the overlay windows.
     public func stop() {
+        diagnostics.lifecycle("reconciliation tick stopped")
+
         syncTimer?.invalidate()
         syncTimer = nil
 
@@ -293,6 +301,9 @@ public final class TilingCoordinator: SyncTickRunner {
     public func handleSpaceChanged() {
         guard isEnabled else { return }
         guard let newSpaceID = model.pendingSpaceChange() else { return }
+
+        // 切 Space 是用户看得见的状态转移：旧树退场、新树登场。类别按层划分时它属引擎事件。
+        diagnostics.stateTransition("space changed", fields: ["space": "\(newSpaceID.rawValue)"])
 
         // Hide focus backdrop on space transition
         focus.hideBackdrop()
@@ -399,12 +410,21 @@ public final class TilingCoordinator: SyncTickRunner {
 
         switch move {
         case .becameTiled(let nodeID):
+            // 进出浮动层是用户看得见的转移：窗口换了一整套几何规则。
+            diagnostics.stateTransition(
+                "window left the floating layer",
+                fields: nodeID.map { ["container": $0.uuidString] } ?? [:]
+            )
             focus.claimTilingFocus(nodeID: nodeID)
             applyLayout()
             focus.syncSystemFocus()
             return .tiled
 
         case .becameFloating(let windowID):
+            diagnostics.stateTransition(
+                "window joined the floating layer",
+                fields: ["window": "\(windowID.rawValue)"]
+            )
             focus.setFloatingOwner(windowID)
             applyLayout()
             focus.syncSystemFocus()

@@ -90,6 +90,9 @@ final class ManagedWindows {
     /// Background capture loop feeding the proxies.
     private let snapshotWorker: OffscreenSnapshotWorker
 
+    /// 状态转移的报告口：替身首次出现是用户看得见的一步，且只有这里知道"首次"。
+    private let diagnostics: DiagnosticsReporting
+
     init(
         snapshotRefreshIntervalMilliseconds: Int,
         desktop: DesktopReading = SystemDesktop(),
@@ -100,6 +103,7 @@ final class ManagedWindows {
     ) {
         let presenter = standIns ?? SystemStandInPresenter(desktop: desktop)
         self.standIns = presenter
+        self.diagnostics = diagnostics
         self.snapshotWorker = OffscreenSnapshotWorker(
             refreshIntervalMs: snapshotRefreshIntervalMilliseconds,
             desktop: desktop,
@@ -330,8 +334,17 @@ final class ManagedWindows {
     /// 引擎表达"立替身"的唯一入口：窗口的建与接线都在 port 后面，这里只管把引擎坐标系里的矩形与
     /// 该显示的那一态交给它。
     func presentStandIn(for windowID: WindowID, at rect: Rect, showing content: StandInContent) {
+        // 替身首次出现是用户看得见的转移；已经有替身的窗口只是换内容或挪位置，不该每趟都报一遍。
+        // 判断放在这里而不是替身 port 里，因为 port 不知道"之前有没有"。
+        let isFirstAppearance = presentedRects[windowID] == nil
         presentedRects[windowID] = rect
         standIns.present(standIn: windowID, at: rect, showing: content)
+        if isFirstAppearance {
+            diagnostics.stateTransition(
+                "stand-in appeared",
+                fields: ["window": "\(windowID.rawValue)"]
+            )
+        }
     }
 
     /// Orders a proxy out of the display and drops it.

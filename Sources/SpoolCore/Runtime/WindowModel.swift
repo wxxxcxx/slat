@@ -41,6 +41,9 @@ final class WindowModel {
     /// 引擎读取系统事实的唯一入口。管理哪些窗口、窗口属于哪个 Space，答案都在这里。
     private let desktop: DesktopReading
 
+    /// 不变量破裂的报告口。对账是唯一能发现"树里握着已经不存在的窗口"的地方，所以它在这里。
+    private let diagnostics: DiagnosticsReporting
+
     /// 树插入与重排统一使用的目标显示器可用区域。
     ///
     /// WindowModel 不自己决定"哪块屏"：选择规则只在 `ScreenGeometry` 一处，这里只取它的答案。
@@ -56,6 +59,7 @@ final class WindowModel {
         diagnostics: DiagnosticsReporting = NoopDiagnostics()
     ) {
         self.desktop = desktop
+        self.diagnostics = diagnostics
         self.spaces = SpaceTrees(spaceID: desktop.activeSpace(), config: config)
         self.managed = ManagedWindows(
             snapshotRefreshIntervalMilliseconds: config.snapshotRefreshIntervalMs,
@@ -249,7 +253,13 @@ final class WindowModel {
         let unconfirmedIDs = managedIDs.subtracting(currentIDs)
         for id in unconfirmedIDs {
             if !allOpenIDs.contains(id) {
-                // Window is completely closed / terminated in the OS
+                // Window is completely closed / terminated in the OS. The tree still held it, which is an
+                // invariant break rather than a refusal: report it before dropping the record so the loss
+                // is not silent.
+                diagnostics.invariantBroken(
+                    "window in tree is no longer open",
+                    fields: ["window": "\(id.rawValue)"]
+                )
                 removeFromCurrentSpace(id)
                 removedAny = true
             } else {

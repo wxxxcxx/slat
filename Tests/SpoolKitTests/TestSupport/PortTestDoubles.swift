@@ -31,6 +31,16 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         listedWindows.append(window.facts)
     }
 
+    /// 模拟窗口被系统关掉：不再出现在任何枚举里，但读取单个窗口仍会得到旧事实。
+    ///
+    /// 这样"树里还握着它，系统已经不列它了"这个不变量破裂的分支才能被推到，而布局读到的
+    /// `LiveWindow` 仍是关闭前那一份。
+    func close(_ windowID: WindowID) {
+        lock.lock()
+        defer { lock.unlock() }
+        listedWindows.removeAll { $0.id == windowID }
+    }
+
     /// 模拟外力把窗口挪走（用户拖标题栏、应用自己调整大小）。
     func moveExternally(_ windowID: WindowID, to frame: Rect) {
         lock.lock()
@@ -218,12 +228,22 @@ final class FakeWindowWriter: WindowWriting, @unchecked Sendable {
 }
 
 /// 假的诊断报告：把事件收进共用日志，供断言级别与字段。
+///
+/// `enabledLevels` 让测试拨动"哪些级别会被处理"，从而断言 `debug` 的短路是真的短路：调用点在级别
+/// 关掉时一条都不该产生。
 final class FakeDiagnostics: DiagnosticsReporting, @unchecked Sendable {
 
     private let log: OrderedEventLog
 
+    /// 默认全开，测试要验"关掉 debug 就不产生"时从中移除 `debug`。
+    var enabledLevels: Set<DiagnosticLevel> = Set(DiagnosticLevel.allCases)
+
     init(log: OrderedEventLog) {
         self.log = log
+    }
+
+    func isEnabled(_ level: DiagnosticLevel) -> Bool {
+        enabledLevels.contains(level)
     }
 
     func report(_ event: DiagnosticEvent) {

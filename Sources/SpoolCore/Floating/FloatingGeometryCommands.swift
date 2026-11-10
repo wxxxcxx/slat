@@ -23,9 +23,17 @@ final class FloatingGeometryCommands {
     private let desktop: DesktopReading
     private let writer: WindowWriting
 
-    init(desktop: DesktopReading = SystemDesktop(), writer: WindowWriting = SystemWindowWriter()) {
+    /// 浮动几何写入被拒时的报告口：用户按了方向键却没看到窗口动，证据只在这里。
+    private let diagnostics: DiagnosticsReporting
+
+    init(
+        desktop: DesktopReading = SystemDesktop(),
+        writer: WindowWriting = SystemWindowWriter(),
+        diagnostics: DiagnosticsReporting = NoopDiagnostics()
+    ) {
         self.desktop = desktop
         self.writer = writer
+        self.diagnostics = diagnostics
     }
 
     /// Set while a command is polling for its read-back.
@@ -84,7 +92,7 @@ final class FloatingGeometryCommands {
         guard let before = window.frame else { return nil }
 
         let target = FloatingGeometry.moveTarget(from: before, direction: direction)
-        try? writer.place(windowID, at: target, clamping: false)
+        place(windowID, at: target, title: window.title)
 
         guard let observed = settledFrame(of: windowID, differingFrom: before) else {
             return GeometryOutcome.refused
@@ -105,12 +113,21 @@ final class FloatingGeometryCommands {
         // Resizing to the left / up moves the origin as well as changing the size: the opposite edge has
         // to stay put, and a size write alone leaves the window anchored at its old origin. `place`
         // carries both writes in one task, in the order that keeps the origin stable.
-        try? writer.place(windowID, at: requested, clamping: false)
+        place(windowID, at: requested, title: window.title)
 
         guard let observed = settledFrame(of: windowID, differingFrom: before) else {
             return GeometryOutcome.refused
         }
         return FloatingGeometry.outcome(before: before, requested: requested, observed: observed)
+    }
+
+    /// 一次浮动几何写入。失败仍然继续读回（写入可能落地了但读数超时），但拒绝本身要留证据。
+    private func place(_ windowID: WindowID, at rect: Rect, title: String?) {
+        do {
+            try writer.place(windowID, at: rect, clamping: false)
+        } catch let refusal {
+            diagnostics.writeRefused(windowID, error: refusal, title: title)
+        }
     }
 
     /// Polls the window's geometry until it differs from `before`, or gives up.

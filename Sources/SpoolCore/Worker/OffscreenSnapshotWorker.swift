@@ -157,11 +157,17 @@ public final class OffscreenSnapshotWorker: @unchecked Sendable {
             abs((target.lastCapturedRatio ?? 0) - target.targetAspectRatio) > 0.02
 
         if needsResize, let origin = live.frame?.origin ?? live.cgBounds?.origin {
-            try? writer.place(
-                target.windowID,
-                at: Rect(origin: origin, size: target.bestCaptureSize),
-                clamping: false
-            )
+            // 拍之前先把窗口调成拍摄尺寸。调整被拒不该中断这一拍：拍出来的帧仍是内容，只是比例不理想。
+            // 但拒绝要留证据，因为"截图比例总是不对"的根因就在这里。
+            do {
+                try writer.place(
+                    target.windowID,
+                    at: Rect(origin: origin, size: target.bestCaptureSize),
+                    clamping: false
+                )
+            } catch let refusal {
+                diagnostics.writeRefused(target.windowID, error: refusal, title: live.title)
+            }
         }
 
         // Capture screenshot
@@ -188,7 +194,8 @@ public final class OffscreenSnapshotWorker: @unchecked Sendable {
             onPermissionDenied?(target.windowID)
         } catch {
             // 窗口已消失之类：下一拍再试。记 `debug` 而不是静默，因为"反复失败却无人知道"正是本阶段
-            // 要消掉的失败模式。
+            // 要消掉的失败模式。这一拍每 0.3 秒都跑，所以先问 `isEnabled`：级别关掉时连字段都不构造。
+            guard diagnostics.isEnabled(.debug) else { return }
             diagnostics.report(
                 DiagnosticEvent(
                     level: .debug,
