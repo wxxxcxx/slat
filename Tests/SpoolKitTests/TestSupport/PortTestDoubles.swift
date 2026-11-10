@@ -1,5 +1,6 @@
 import Foundation
 import SpoolKit
+import SpoolCore
 
 /// 假的桌面读数：返回预设的窗口事实与限制，并把每次读取写进共用事件日志。
 ///
@@ -227,6 +228,32 @@ final class FakeDiagnostics: DiagnosticsReporting, @unchecked Sendable {
 
     func report(_ event: DiagnosticEvent) {
         log.record(.diagnostic(event))
+    }
+}
+
+/// 假的替身呈现：把每次呈现与销毁写进共用事件日志，并记住当前立在场上的替身。
+///
+/// 它不做任何建窗动作——四态判定与呈现的关系有没有表达清楚，从"谁被要求在什么矩形上显示什么"
+/// 就能看出来，不需要真的窗口。
+@MainActor
+final class FakeStandInPresenter: StandInPresenter {
+
+    private let log: OrderedEventLog
+    /// 当前立在场上的替身，按最近一次呈现的矩形索引。
+    private(set) var presented: [StandIn: Rect] = [:]
+
+    init(log: OrderedEventLog) {
+        self.log = log
+    }
+
+    func present(standIn: StandIn, at rect: Rect, showing content: StandInContent) {
+        presented[standIn] = rect
+        log.record(.standIn(.init(kind: .present(content), windowID: standIn, frame: rect)))
+    }
+
+    func dismiss(for standIn: StandIn) {
+        presented.removeValue(forKey: standIn)
+        log.record(.standIn(.init(kind: .dismiss, windowID: standIn, frame: nil)))
     }
 }
 
