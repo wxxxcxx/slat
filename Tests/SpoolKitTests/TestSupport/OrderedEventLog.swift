@@ -15,6 +15,21 @@ final class OrderedEventLog: @unchecked Sendable {
         case spaceSwitch(SpaceSwitchEvent)
         case diagnostic(DiagnosticEvent)
         case standIn(StandInEvent)
+        case capture(CaptureEvent)
+    }
+
+    /// 一次截图请求及其结果。
+    ///
+    /// 拍到了、被拒绝、窗口不存在是三种不同的结果，而引擎对它们的反应也不同（更新内容、降级成纯图标、
+    /// 这一拍跳过）。所以这条事件记的是结果，而不只是"截过图"。
+    struct CaptureEvent: Equatable {
+        enum Outcome: Equatable {
+            case ok
+            case failed(CaptureFailure)
+        }
+
+        let windowID: WindowID
+        let outcome: Outcome
     }
 
     /// 一次替身呈现或销毁。
@@ -105,6 +120,14 @@ final class OrderedEventLog: @unchecked Sendable {
     var standIns: [StandInEvent] {
         events.compactMap {
             guard case .standIn(let event) = $0 else { return nil }
+            return event
+        }
+    }
+
+    /// 截图请求及其结果，按发生顺序。
+    var captures: [CaptureEvent] {
+        events.compactMap {
+            guard case .capture(let event) = $0 else { return nil }
             return event
         }
     }

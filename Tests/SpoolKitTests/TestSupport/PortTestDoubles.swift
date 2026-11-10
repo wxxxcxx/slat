@@ -231,6 +231,51 @@ final class FakeDiagnostics: DiagnosticsReporting, @unchecked Sendable {
     }
 }
 
+/// 假的截图：按窗口返回预设结果，并把每次请求及其结果写进共用事件日志。
+///
+/// 它不碰屏幕，所以"拍到了"与"没有权限"这两条分支都能被测试直接推到。两种结果都记进日志，
+/// 因为引擎对它们的反应不同（更新替身内容 vs 降级成纯图标），只记"截过图"看不出差别。
+final class FakeCapture: Capture, @unchecked Sendable {
+
+    private let lock = NSLock()
+    private var outcomes: [WindowID: Result<WindowScreenshot, CaptureFailure>] = [:]
+    private let log: OrderedEventLog
+
+    init(log: OrderedEventLog) {
+        self.log = log
+    }
+
+    /// 让这个窗口的截图成功，返回预设的帧。
+    func succeed(_ windowID: WindowID, with screenshot: WindowScreenshot) {
+        lock.lock()
+        defer { lock.unlock() }
+        outcomes[windowID] = .success(screenshot)
+    }
+
+    /// 让这个窗口的截图失败，带预设的原因。
+    func fail(_ windowID: WindowID, with failure: CaptureFailure) {
+        lock.lock()
+        defer { lock.unlock() }
+        outcomes[windowID] = .failure(failure)
+    }
+
+    func capture(windowID: WindowID) throws -> WindowScreenshot {
+        lock.lock()
+        // 没有预设过的窗口按"窗口已消失"处理：真实实现在这种情况下也拿不到帧。
+        let outcome = outcomes[windowID] ?? .failure(.unavailable("no canned outcome"))
+        lock.unlock()
+
+        switch outcome {
+        case .success(let screenshot):
+            log.record(.capture(.init(windowID: windowID, outcome: .ok)))
+            return screenshot
+        case .failure(let failure):
+            log.record(.capture(.init(windowID: windowID, outcome: .failed(failure))))
+            throw failure
+        }
+    }
+}
+
 /// 假的替身呈现：把每次呈现与销毁写进共用事件日志，并记住当前立在场上的替身。
 ///
 /// 它不做任何建窗动作——四态判定与呈现的关系有没有表达清楚，从"谁被要求在什么矩形上显示什么"

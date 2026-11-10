@@ -94,15 +94,15 @@ struct SpoolKitTests {
         #expect(visible.count >= 0)
     }
 
-    @Test("Capture options and non-existent window handling")
-    func testCaptureOptions() {
-        let defaultOpts = CaptureOptions.default
-        #expect(defaultOpts.ignoreFraming == true)
-        #expect(defaultOpts.bestResolution == true)
-
+    @Test("A capture of a missing window fails with a reason instead of a silent nil")
+    func testCaptureFailureHasReason() {
+        // 旧接口用 `nil` 同时表示"没有权限"与"没拍到"，所以一个不存在的窗口与一次被拒绝的授权
+        // 看上去一模一样。端口必须给出其中一个原因。
         let nonExistentID: WindowID = 99999999
-        let screenshot = WindowCapture.capture(windowID: nonExistentID)
-        #expect(screenshot == nil)
+        #expect(throws: CaptureFailure.self) {
+            try SystemCapture().capture(windowID: nonExistentID)
+        }
+        #expect(CaptureFailure.permissionDenied != CaptureFailure.unavailable("gone"))
     }
 
     @Test("SpoolKit top-level facade with unified Window")
