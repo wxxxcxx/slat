@@ -29,6 +29,15 @@ public final class TilingCoordinator: SyncTickRunner {
     private let dragToSwap = DragToSwap()
     private let events = SystemEventSources()
 
+    /// 引擎读取系统事实的入口，布局与安全恢复都从这里读。
+    private let desktop: DesktopReading
+
+    /// 引擎改动真实窗口的唯一入口。
+    private let writer: WindowWriting
+
+    /// 失败与状态转移的报告口。本次只接上布局写入失败一条。
+    private let diagnostics: DiagnosticsReporting
+
     /// Layout configuration (padding, gap, spread, thresholds).
     public var config: LayoutConfig
 
@@ -37,17 +46,42 @@ public final class TilingCoordinator: SyncTickRunner {
     /// Drives the 0.3s reconciliation tick.
     private var syncTimer: Timer?
 
-    public init(config: LayoutConfig = .default) {
-        let model = WindowModel(config: config)
+    /// Production assembly: the real desktop, the real writer, and diagnostics that drop events until
+    /// ticket 06 gives them a host.
+    public convenience init(config: LayoutConfig = .default) {
+        self.init(
+            config: config,
+            desktop: SystemDesktop(),
+            writer: SystemWindowWriter(),
+            diagnostics: NoopDiagnostics()
+        )
+    }
+
+    /// Injectable assembly, used by tests to drive the whole engine against a fake desktop.
+    public init(
+        config: LayoutConfig,
+        desktop: DesktopReading,
+        writer: WindowWriting,
+        diagnostics: DiagnosticsReporting
+    ) {
+        let model = WindowModel(config: config, desktop: desktop, writer: writer)
         let managed = model.managed
-        let focus = FocusController(trees: model.spaces, managed: managed)
+        let focus = FocusController(
+            trees: model.spaces,
+            managed: managed,
+            desktop: desktop,
+            writer: writer
+        )
 
         self.config = config
+        self.desktop = desktop
+        self.writer = writer
+        self.diagnostics = diagnostics
         self.model = model
         self.managed = managed
         self.focus = focus
-        self.geometry = FloatingGeometryCommands()
-        self.safety = SafetyRestorer(managed: managed)
+        self.geometry = FloatingGeometryCommands(desktop: desktop, writer: writer)
+        self.safety = SafetyRestorer(managed: managed, desktop: desktop, writer: writer)
 
         // The four surfaces that report an action. Each closure is the one call the other side is not
         // allowed to make, because making it would mean reaching into private state.
@@ -80,7 +114,7 @@ public final class TilingCoordinator: SyncTickRunner {
         managed.classify(id: id, facts: facts, querySizeSettable: querySizeSettable)
     }
 
-    internal func classify(_ window: Window) -> WindowClass {
+    internal func classify(_ window: LiveWindow) -> WindowClass {
         managed.classify(window)
     }
 
@@ -283,7 +317,15 @@ public final class TilingCoordinator: SyncTickRunner {
     /// while paused.
     public func applyLayout() {
         guard isEnabled else { return }
-        let layouts = LayoutApplier.apply(tree: model.tree, managed: managed, config: config)
+        let layouts = LayoutApplier.apply(
+            tree: model.tree,
+            managed: managed,
+            config: config,
+            screenBounds: ScreenBounds.current,
+            desktop: desktop,
+            writer: writer,
+            diagnostics: diagnostics
+        )
         focus.updateBackdrop(config: config)
         splitHandles.update(layouts: layouts, root: model.tree.root, config: config)
     }

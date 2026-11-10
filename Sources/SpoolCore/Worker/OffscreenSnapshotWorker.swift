@@ -32,13 +32,23 @@ public final class OffscreenSnapshotWorker: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
     private let workerQueue = DispatchQueue(label: "com.spool.OffscreenSnapshotWorker", qos: .userInitiated)
 
+    /// 读活窗口状态与写窗口几何的接口。后台队列上的循环也只经这两条接口碰系统。
+    private let desktop: DesktopReading
+    private let writer: WindowWriting
+
     public var refreshIntervalMs: Int = 500
 
     /// Callback invoked when a fresh snapshot has been captured for an offscreen proxy window.
     public var onSnapshotReady: (@Sendable (WindowID, WindowScreenshot) -> Void)?
 
-    public init(refreshIntervalMs: Int = 500) {
+    public init(
+        refreshIntervalMs: Int = 500,
+        desktop: DesktopReading = SystemDesktop(),
+        writer: WindowWriting = SystemWindowWriter()
+    ) {
         self.refreshIntervalMs = refreshIntervalMs
+        self.desktop = desktop
+        self.writer = writer
     }
 
     /// Starts the background inspection and snapshot refresh loop.
@@ -120,18 +130,22 @@ public final class OffscreenSnapshotWorker: @unchecked Sendable {
     }
 
     private func captureTarget(_ target: ProxyTarget) {
-        guard let window = SpoolKit.findWindow(by: target.windowID) else { return }
+        guard let live = desktop.window(target.windowID) else { return }
 
         // Check if aspect ratio needs to be synced
         let needsResize = (target.lastCapturedRatio == nil) ||
             abs((target.lastCapturedRatio ?? 0) - target.targetAspectRatio) > 0.02
 
-        if needsResize {
-            try? window.resize(to: target.bestCaptureSize, clampToLimits: false)
+        if needsResize, let origin = live.frame?.origin ?? live.cgBounds?.origin {
+            try? writer.place(
+                target.windowID,
+                at: Rect(origin: origin, size: target.bestCaptureSize),
+                clamping: false
+            )
         }
 
         // Capture screenshot
-        if let screenshot = try? window.captureScreenshot() {
+        if let screenshot = SpoolKit.captureWindow(id: target.windowID) {
             lock.lock()
             if var current = targets[target.windowID] {
                 current.lastCapturedRatio = target.targetAspectRatio

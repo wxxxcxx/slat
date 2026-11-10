@@ -87,9 +87,15 @@ final class ManagedWindows {
     /// Background capture loop feeding the proxies.
     private let snapshotWorker: OffscreenSnapshotWorker
 
-    init(snapshotRefreshIntervalMilliseconds: Int) {
+    init(
+        snapshotRefreshIntervalMilliseconds: Int,
+        desktop: DesktopReading = SystemDesktop(),
+        writer: WindowWriting = SystemWindowWriter()
+    ) {
         self.snapshotWorker = OffscreenSnapshotWorker(
-            refreshIntervalMs: snapshotRefreshIntervalMilliseconds
+            refreshIntervalMs: snapshotRefreshIntervalMilliseconds,
+            desktop: desktop,
+            writer: writer
         )
         // Bound at construction, exactly where the pre-split coordinator bound it: the worker is only
         // *started* later, but a proxy created before that must already be reachable by the snapshot
@@ -160,11 +166,11 @@ final class ManagedWindows {
         return resolved
     }
 
-    private func isOwnWindow(_ window: Window) -> Bool {
+    private func isOwnWindow(_ window: LiveWindow) -> Bool {
         window.pid.rawValue == ProcessInfo.processInfo.processIdentifier
     }
 
-    func classify(_ window: Window) -> WindowClass {
+    func classify(_ window: LiveWindow) -> WindowClass {
         // Exclude Spool's own windows (overflow proxies, focus backdrop, split handles, etc.)
         if isOwnWindow(window) {
             return .ignored
@@ -173,7 +179,7 @@ final class ManagedWindows {
     }
 
     /// Whether the window is managed at all (tiled or floating).
-    func isManaged(_ window: Window) -> Bool {
+    func isManaged(_ window: LiveWindow) -> Bool {
         if isOwnWindow(window) {
             return false
         }
@@ -192,7 +198,7 @@ final class ManagedWindows {
     /// The subrole entry is written only when the live window could be read, and is written with a nil
     /// value when the read succeeded but the subrole is nil. The next classification therefore
     /// re-probes in exactly the cases it did before the split.
-    func recordTiled(_ windowID: WindowID, liveWindow: Window?) {
+    func recordTiled(_ windowID: WindowID, liveWindow: LiveWindow?) {
         classCache[windowID] = .tiled
         if let liveWindow {
             subroleCache[windowID] = liveWindow.subrole
@@ -201,7 +207,7 @@ final class ManagedWindows {
 
     /// Records that a window became floating, including the size-settability answer the caller already
     /// had to read in order to move the window.
-    func recordFloating(_ windowID: WindowID, sizeIsSettable: Bool, liveWindow: Window?) {
+    func recordFloating(_ windowID: WindowID, sizeIsSettable: Bool, liveWindow: LiveWindow?) {
         floatingLayer.cache(windowID, as: .floating, sizeIsSettable: sizeIsSettable)
         classCache[windowID] = .floating
         sizeSettableCache[windowID] = sizeIsSettable
@@ -277,30 +283,31 @@ final class ManagedWindows {
     }
 
     /// The proxy for a window, created on first use and wired to `onProxyEvent`.
-    func proxy(for window: Window) -> OverflowProxyWindow {
-        if let existing = proxies[window.id] {
+    func proxy(for window: LiveWindow) -> OverflowProxyWindow {
+        let windowID = window.id
+        if let existing = proxies[windowID] {
             return existing
         }
 
-        let proxy = OverflowProxyWindow(windowID: window.id, pid: window.pid)
+        let proxy = OverflowProxyWindow(windowID: windowID, pid: window.pid)
 
         proxy.onClicked = { [weak self] in
             Task { @MainActor [weak self] in
-                self?.onProxyEvent?(.clicked(window.id))
+                self?.onProxyEvent?(.clicked(windowID))
             }
         }
         proxy.onDragChanged = { [weak self] cursorPoint in
             Task { @MainActor [weak self] in
-                self?.onProxyEvent?(.dragged(window.id, cursor: cursorPoint))
+                self?.onProxyEvent?(.dragged(windowID, cursor: cursorPoint))
             }
         }
         proxy.onDragEnded = { [weak self] cursorPoint in
             Task { @MainActor [weak self] in
-                self?.onProxyEvent?(.dropRequested(window.id, cursor: cursorPoint))
+                self?.onProxyEvent?(.dropRequested(windowID, cursor: cursorPoint))
             }
         }
 
-        proxies[window.id] = proxy
+        proxies[windowID] = proxy
         return proxy
     }
 

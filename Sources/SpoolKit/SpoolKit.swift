@@ -48,14 +48,19 @@ public enum SpoolKit {
         WindowEnumerator.enumerateOnScreenWindows()
     }
 
-    /// Retrieves the window that currently has keyboard and user focus.
-    public static func focusedWindow() -> Window? {
+    /// Retrieves the window that currently has keyboard and user focus, with its live state.
+    public static func focusedWindow() -> LiveWindow? {
         WindowEnumerator.focusedWindow()
     }
 
-    /// Finds a window by its `WindowID`.
+    /// Finds a window's WindowServer facts by its `WindowID`.
     public static func findWindow(by id: WindowID) -> Window? {
         WindowEnumerator.findWindow(by: id)
+    }
+
+    /// Finds a window's live state by its `WindowID`.
+    public static func findLiveWindow(by id: WindowID) -> LiveWindow? {
+        WindowEnumerator.findLiveWindow(by: id)
     }
 
     /// Captures a screenshot of the specified window.

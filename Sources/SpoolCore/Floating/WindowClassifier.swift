@@ -29,7 +29,7 @@ public enum WindowClass: Equatable, Hashable, Sendable, CustomStringConvertible 
 /// Reading these four values from a live `Window` is cheap once its Accessibility
 /// element is cached, but keeping them as a plain value is what lets the classifier
 /// be tested without any real window, and what keeps an implementer from reaching
-/// for `Window.isStandardWindow` (whose size fallback misclassifies large
+/// for `WindowEnumerator.isStandardWindow` (whose size fallback misclassifies large
 /// subrole-less windows).
 public struct WindowFacts: Equatable, Hashable, Sendable {
     public var layer: WindowLayer
@@ -43,10 +43,14 @@ public struct WindowFacts: Equatable, Hashable, Sendable {
     }
 
     /// Reads the facts a live window reports.
-    public init(_ window: Window) {
-        self.layer = window.layer
-        self.isOnScreen = window.isOnScreen
-        self.subrole = window.subrole
+    ///
+    /// The projection is deliberately from `LiveWindow`, not `Window`: the subrole only exists on
+    /// the live reading, and `WindowFacts` must stay a three-field value so classification never
+    /// needs a real window.
+    public init(_ live: LiveWindow) {
+        self.layer = live.layer
+        self.isOnScreen = live.isOnScreen
+        self.subrole = live.subrole
     }
 }
 

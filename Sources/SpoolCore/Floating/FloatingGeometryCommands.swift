@@ -13,12 +13,20 @@ import AppKit
 /// window. The cost is that the sync timer and re-entrant RPC requests really do run mid-command,
 /// which is why the busy flag exists — it is raised for exactly the duration of that pump.
 ///
-/// No stored collaborator: the window to move arrives as an argument, because "the focused float" is
-/// the focus owner's fact, not this type's.
+/// 窗口本身不再是被调用的对象：能不能移动/缩放、现在在哪，问读数 port；写到哪里，交写入器。
+/// 写入以任务为单位，所以"先改尺寸、再把原点挪回去"这一对写操作在 `place` 里合成一次。
 ///
 /// Spec: `.scratch/floating-layer/spec.md` §4.
 @MainActor
 final class FloatingGeometryCommands {
+
+    private let desktop: DesktopReading
+    private let writer: WindowWriting
+
+    init(desktop: DesktopReading = SystemDesktop(), writer: WindowWriting = SystemWindowWriter()) {
+        self.desktop = desktop
+        self.writer = writer
+    }
 
     /// Set while a command is polling for its read-back.
     ///
@@ -69,16 +77,16 @@ final class FloatingGeometryCommands {
     /// Moves `windowID` by one step. Silent when it cannot move.
     @discardableResult
     func move(_ direction: Direction, windowID: WindowID?) -> GeometryOutcome? {
-        guard let windowID, let window = SpoolKit.findWindow(by: windowID) else { return nil }
-        // Probing AXPosition, not AXSize: a window can accept one and refuse the other, and asking
-        // the wrong question would block a move that works.
+        guard let windowID, let window = desktop.window(windowID) else { return nil }
+        // Probing the position attribute, not the size one: a window can accept one and refuse the
+        // other, and asking the wrong question would block a move that works.
         guard window.isMovable else { return .refused }
         guard let before = window.frame else { return nil }
 
         let target = FloatingGeometry.moveTarget(from: before, direction: direction)
-        try? window.move(to: target.origin)
+        try? writer.place(windowID, at: target, clamping: false)
 
-        guard let observed = settledFrame(of: window, differingFrom: before) else {
+        guard let observed = settledFrame(of: windowID, differingFrom: before) else {
             return GeometryOutcome.refused
         }
         return FloatingGeometry.outcome(before: before, requested: target, observed: observed)
@@ -87,26 +95,22 @@ final class FloatingGeometryCommands {
     /// Resizes `windowID` by one step. Silent when it cannot resize.
     @discardableResult
     func resize(_ direction: Direction, windowID: WindowID?) -> GeometryOutcome? {
-        guard let windowID, let window = SpoolKit.findWindow(by: windowID) else { return nil }
+        guard let windowID, let window = desktop.window(windowID) else { return nil }
         guard window.isResizable else { return .refused }
         guard let before = window.frame else { return nil }
 
         let target = FloatingGeometry.resizeTarget(from: before, direction: direction)
         let newSize = Size(width: max(1, target.size.width), height: max(1, target.size.height))
-        try? window.resize(to: newSize)
+        let requested = Rect(origin: target.origin, size: newSize)
+        // Resizing to the left / up moves the origin as well as changing the size: the opposite edge has
+        // to stay put, and a size write alone leaves the window anchored at its old origin. `place`
+        // carries both writes in one task, in the order that keeps the origin stable.
+        try? writer.place(windowID, at: requested, clamping: false)
 
-        // Resizing to the left / up moves the origin as well as changing the size: the opposite edge
-        // has to stay put, and a size write alone leaves the window anchored at its old origin.
-        let originMoved = abs(target.origin.x - before.origin.x) >= 1
-            || abs(target.origin.y - before.origin.y) >= 1
-        if originMoved {
-            try? window.move(to: target.origin)
-        }
-
-        guard let observed = settledFrame(of: window, differingFrom: before) else {
+        guard let observed = settledFrame(of: windowID, differingFrom: before) else {
             return GeometryOutcome.refused
         }
-        return FloatingGeometry.outcome(before: before, requested: target, observed: observed)
+        return FloatingGeometry.outcome(before: before, requested: requested, observed: observed)
     }
 
     /// Polls the window's geometry until it differs from `before`, or gives up.
@@ -114,7 +118,7 @@ final class FloatingGeometryCommands {
     /// The write lands 50–55ms later on this machine, so a single immediate read reports the old
     /// geometry and would make every write look refused. Returns `nil` when nothing changed within
     /// the settle window, which the caller turns into `.refused`.
-    private func settledFrame(of window: Window, differingFrom before: Rect) -> Rect? {
+    private func settledFrame(of windowID: WindowID, differingFrom before: Rect) -> Rect? {
         let deadline = Date().addingTimeInterval(FloatingGeometry.settleTimeout)
         var observed: Rect?
 
@@ -126,7 +130,7 @@ final class FloatingGeometryCommands {
                 mode: .default,
                 before: Date().addingTimeInterval(FloatingGeometry.settlePollInterval)
             )
-            guard let current = window.frame else { continue }
+            guard let current = desktop.window(windowID)?.frame else { continue }
             if !FloatingGeometry.rectsEqual(current, before) {
                 observed = current
                 break

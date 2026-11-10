@@ -22,6 +22,8 @@ final class FocusController {
 
     private let trees: SpaceTrees
     private let managed: ManagedWindows
+    private let desktop: DesktopReading
+    private let writer: WindowWriting
 
     private let backdrop: FocusBackdrop
 
@@ -44,10 +46,17 @@ final class FocusController {
     /// exactly one writer, so the copy cannot drift.
     private(set) var isEnabled = true
 
-    init(trees: SpaceTrees, managed: ManagedWindows) {
+    init(
+        trees: SpaceTrees,
+        managed: ManagedWindows,
+        desktop: DesktopReading = SystemDesktop(),
+        writer: WindowWriting = SystemWindowWriter()
+    ) {
         self.trees = trees
         self.managed = managed
-        self.backdrop = FocusBackdrop(trees: trees)
+        self.desktop = desktop
+        self.writer = writer
+        self.backdrop = FocusBackdrop(trees: trees, desktop: desktop)
     }
 
     // MARK: - Reading focus
@@ -215,7 +224,7 @@ final class FocusController {
             return
         }
 
-        guard let focused = SpoolKit.focusedWindow() else {
+        guard let focused = desktop.focusedWindow() else {
             updateBackdrop(config: config)
             return
         }
@@ -335,7 +344,7 @@ final class FocusController {
         let timeSinceManual = CACurrentMediaTime() - lastManualFocusTime
         guard timeSinceManual < Self.manualFocusCooldown else { return false }
 
-        if let currentOSFocused = SpoolKit.focusedWindow(),
+        if let currentOSFocused = desktop.focusedWindow(),
            let target = manualFocusTargetWinID,
            currentOSFocused.id == target {
             lastManualFocusTime = 0
@@ -365,10 +374,9 @@ final class FocusController {
     /// Focuses the real window that the layers say holds focus.
     func syncSystemFocus() {
         guard let winID = focusedWindowID else { return }
-        // Focus real window even if parked offscreen as requested
-        if let win = SpoolKit.findWindow(by: winID) {
-            try? win.focus()
-        }
+        // Focus real window even if parked offscreen as requested. A refusal here is not fatal: the
+        // layer still says this window holds focus, and the next focus check will try again.
+        try? writer.activate(winID)
     }
 
     /// Re-raises the floating windows so the stacking matches the layer order (§9.5).
@@ -377,8 +385,7 @@ final class FocusController {
     /// the last one raised ends up highest: raise in that order and `order.last` stays on top.
     func raiseFloatingWindows() {
         for id in managed.floatingLayer.raiseSequence {
-            guard let window = SpoolKit.findWindow(by: id) else { continue }
-            try? window.raise()
+            try? writer.raise(id)
         }
     }
 

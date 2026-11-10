@@ -38,10 +38,20 @@ final class WindowModel {
     /// Membership, classification caches, and the proxies standing in for parked windows.
     let managed: ManagedWindows
 
-    init(config: LayoutConfig) {
-        self.spaces = SpaceTrees(spaceID: SkyLightBridge.activeSpaceID, config: config)
+    /// 读系统事实的唯一入口。管理哪些窗口、窗口属于哪个 Space，答案都在这里。
+    private let desktop: DesktopReading
+
+    init(
+        config: LayoutConfig,
+        desktop: DesktopReading = SystemDesktop(),
+        writer: WindowWriting = SystemWindowWriter()
+    ) {
+        self.desktop = desktop
+        self.spaces = SpaceTrees(spaceID: desktop.activeSpace(), config: config)
         self.managed = ManagedWindows(
-            snapshotRefreshIntervalMilliseconds: config.snapshotRefreshIntervalMs
+            snapshotRefreshIntervalMilliseconds: config.snapshotRefreshIntervalMs,
+            desktop: desktop,
+            writer: writer
         )
     }
 
@@ -62,7 +72,7 @@ final class WindowModel {
     /// Separated from `adoptSpace` so the caller can hide the backdrop *before* the switch, which is the
     /// order the pre-split code used.
     func pendingSpaceChange() -> SpaceID? {
-        let spaceID = SkyLightBridge.activeSpaceID
+        let spaceID = desktop.activeSpace()
         return spaceID == spaces.currentSpaceID ? nil : spaceID
     }
 
@@ -74,7 +84,7 @@ final class WindowModel {
         let tree = spaces.currentTree
         guard tree.allWindowIDs.isEmpty else { return }
 
-        let visible = SpoolKit.visibleWindows().filter { managed.isManaged($0) }
+        let visible = liveManagedWindows(filter: .standardVisible)
         guard !visible.isEmpty else { return }
 
         // The windows are here now, so no other Space may still claim them.
@@ -115,7 +125,7 @@ final class WindowModel {
 
     /// Rebuilds the active Space's tree from scratch, in active Z-order.
     func retile() {
-        let windows = SpoolKit.visibleWindows().filter { managed.isManaged($0) }
+        let windows = liveManagedWindows(filter: .standardVisible)
         spaces.currentTree.insertDwindle(
             windowIDs: Self.tilingCandidates(
                 visible: windows.map { $0.id },
@@ -142,7 +152,7 @@ final class WindowModel {
         if let windowID = owner.floatingWindowID {
             managed.floatingLayer.remove(windowID)
             tree.insert(windowID: windowID, in: ScreenBounds.current)
-            managed.recordTiled(windowID, liveWindow: SpoolKit.findWindow(by: windowID))
+            managed.recordTiled(windowID, liveWindow: desktop.window(windowID))
             return .becameTiled(nodeID: tree.focusedNodeID)
         }
 
@@ -151,7 +161,7 @@ final class WindowModel {
         tree.remove(windowID: windowID)
         // A tiled window that becomes a float must be able to accept geometry writes, otherwise its size
         // is not ours to keep; record the real answer rather than assuming.
-        let liveWindow = SpoolKit.findWindow(by: windowID)
+        let liveWindow = desktop.window(windowID)
         managed.floatingLayer.add(windowID)
         managed.recordFloating(
             windowID,
@@ -162,6 +172,17 @@ final class WindowModel {
     }
 
     // MARK: - Reconciliation
+
+    /// Lists the managed windows behind a filter, reading each one's live state.
+    ///
+    /// 窗口列表只返回 WindowServer 元数据（便宜），而"是否最小化、是否全屏、子角色"这些判断要在
+    /// `LiveWindow` 上做，所以对列表里每个窗口再读一次活状态。过滤逻辑仍在 `ManagedWindows` 里，
+    /// 这一层只负责把"列表 + 单窗口读数"拼回引擎需要的形状。
+    private func liveManagedWindows(filter: WindowFilterOptions) -> [LiveWindow] {
+        desktop.windows(filter: filter, on: nil)
+            .compactMap { desktop.window($0.id) }
+            .filter { managed.isManaged($0) }
+    }
 
     /// Adds new windows, drops closed and departed ones, and prunes the layer.
     ///
@@ -175,7 +196,7 @@ final class WindowModel {
         // navigation to have a target.
         //
         // Spec: `.scratch/floating-layer/spec.md` §7.2.
-        let currentWindows = SpoolKit.onScreenWindows().filter { managed.isManaged($0) }
+        let currentWindows = liveManagedWindows(filter: .onScreenAnyWindow)
         let currentIDs = Set(currentWindows.map { $0.id })
 
         // Both layers count as "already known". Using the tiling tree alone would make every floating
@@ -186,7 +207,7 @@ final class WindowModel {
         let managedIDs = Set(tree.allWindowIDs).union(managed.floatingLayer.order)
 
         // Everything known to the OS, used to tell "closed" from "moved to another Space".
-        let allOpenIDs = Set(SpoolKit.windows(filter: .all).map { $0.id })
+        let allOpenIDs = Set(desktop.windows(filter: .all, on: nil).map { $0.id })
 
         let newIDs = currentIDs.subtracting(managedIDs)
         for window in currentWindows where newIDs.contains(window.id) {
@@ -221,8 +242,8 @@ final class WindowModel {
             } else {
                 // Still open in the OS: check whether it left for another Space or went native
                 // fullscreen.
-                let otherSpaceIDs = SkyLightBridge.spacesForWindow(windowID: id)
-                let isWindowFullScreen = SpoolKit.findWindow(by: id)?.isFullScreen ?? false
+                let otherSpaceIDs = desktop.spaces(ofWindow: id)
+                let isWindowFullScreen = desktop.window(id)?.isFullScreen ?? false
 
                 if isWindowFullScreen || (!otherSpaceIDs.isEmpty && !otherSpaceIDs.contains(spaces.currentSpaceID)) {
                     removeFromCurrentSpace(id)

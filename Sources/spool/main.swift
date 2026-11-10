@@ -67,21 +67,23 @@ func handleStatus() {
     }
 
     print("\nActive System Windows:")
-    let windows = SpoolKit.visibleWindows().filter { $0.isStandardWindow }
+    let desktop = SystemDesktop()
+    let windows = desktop.windows(filter: .standardVisible, on: nil)
     if windows.isEmpty {
         print("  (No visible application windows detected)")
     } else {
-        for win in windows {
-            let app = win.appName ?? "Unknown"
-            let title = win.title ?? "<untitled>"
-            let frameStr = win.frame.map { "\(Int($0.width))x\(Int($0.height)) at (\(Int($0.x)), \(Int($0.y)))" } ?? "unknown"
-            let limits = win.limits
+        for facts in windows {
+            let live = desktop.window(facts.id)
+            let app = facts.appName ?? "Unknown"
+            let title = live?.title ?? "<untitled>"
+            let frameStr = live?.frame.map { "\(Int($0.width))x\(Int($0.height)) at (\(Int($0.x)), \(Int($0.y)))" } ?? "unknown"
+            let limits = desktop.limits(of: facts.id)
             let minW = limits.minWidth.map { "\(Int($0))" } ?? "none"
             let minH = limits.minHeight.map { "\(Int($0))" } ?? "none"
             let maxW = limits.maxWidth.map { "\(Int($0))" } ?? "none"
             let maxH = limits.maxHeight.map { "\(Int($0))" } ?? "none"
 
-            print("  - [#\(win.id.rawValue)] \(app): \"\(title)\"")
+            print("  - [#\(facts.id.rawValue)] \(app): \"\(title)\"")
             print("    Frame: \(frameStr) | Min: \(minW)x\(minH) | Max: \(maxW)x\(maxH)")
         }
     }

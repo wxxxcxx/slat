@@ -48,7 +48,11 @@ public struct WindowFilterOptions: Sendable {
     )
 }
 
-/// Provides window enumeration APIs returning unified `Window` objects.
+/// Provides window enumeration APIs returning unified `Window` facts.
+///
+/// Reading a window's live state (frame, title, subrole, limits, …) is `DesktopReading`'s job.
+/// This type only lists WindowServer metadata and performs the capability-layer filtering that
+/// needs an Accessibility probe.
 enum WindowEnumerator {
 
     // MARK: - Minimum Size Filtering
@@ -80,8 +84,21 @@ enum WindowEnumerator {
     }
 
     /// Determines whether a window satisfies the minimum size requirement of the filter.
-    internal static func passesMinimumSize(window: Window, minimum: Size) -> Bool {
-        passesMinimumSize(filterSize(cgBounds: window.cgBounds, axFrame: window.frame), minimum: minimum)
+    internal static func passesMinimumSize(window: Window, axFrame: Rect? = nil, minimum: Size) -> Bool {
+        passesMinimumSize(filterSize(cgBounds: window.cgBounds, axFrame: axFrame), minimum: minimum)
+    }
+
+    /// Whether a window is a standard interactive user window.
+    ///
+    /// The Accessibility subrole decides when it is readable. The size fallback exists only for
+    /// windows whose subrole cannot be read; the caller supplies the AX frame lazily.
+    static func isStandardWindow(_ window: Window, axSubrole: String?, axFrame: Rect?) -> Bool {
+        if let axSubrole {
+            return axSubrole == (kAXStandardWindowSubrole as String)
+        }
+        return window.layer == .normal
+            && (axFrame?.width ?? 0) > 50
+            && (axFrame?.height ?? 0) > 50
     }
 
     /// The process doing the enumerating: its own windows are never candidates.
@@ -89,10 +106,15 @@ enum WindowEnumerator {
 
     /// Runs one window through the filter, returning `nil` when it is dropped.
     ///
-    /// Internal rather than private so tests can verify filter behavior on constructed `Window` instances.
+    /// `axElement` is an autoclosure so the Accessibility probe runs only when the filter
+    /// actually needs it: the `.all` preset never asks for a subrole or an AX frame.
+    ///
+    /// Internal rather than private so tests can verify filter behavior on constructed `Window`
+    /// instances without a real window.
     static func filtered(
         _ window: Window,
-        filter: WindowFilterOptions
+        filter: WindowFilterOptions,
+        axElement: @autoclosure () -> AXUIElement? = nil
     ) -> Window? {
         if filter.onScreenOnly && !window.isOnScreen {
             return nil
@@ -100,19 +122,36 @@ enum WindowEnumerator {
         if filter.excludesOwnProcessWindows && window.pid == ownProcessID {
             return nil
         }
-        if filter.standardWindowsOnly && !window.isStandardWindow {
-            return nil
+
+        let element: AXUIElement?
+        if filter.standardWindowsOnly || (filter.minimumSize != nil && window.cgBounds == nil) {
+            element = axElement()
+        } else {
+            element = nil
         }
-        if let minSize = filter.minimumSize,
-           !passesMinimumSize(filterSize(cgBounds: window.cgBounds, axFrame: window.frame), minimum: minSize) {
-            return nil
+
+        if filter.standardWindowsOnly {
+            let subrole = element.flatMap {
+                AccessibilityBridge.getStringAttribute(kAXSubroleAttribute as CFString, from: $0)
+            }
+            let axFrame = element.flatMap(Self.frame(of:))
+            if !isStandardWindow(window, axSubrole: subrole, axFrame: axFrame) {
+                return nil
+            }
+        }
+
+        if let minSize = filter.minimumSize {
+            let axFrame = window.cgBounds == nil ? element.flatMap(Self.frame(of:)) : nil
+            if !passesMinimumSize(filterSize(cgBounds: window.cgBounds, axFrame: axFrame), minimum: minSize) {
+                return nil
+            }
         }
         return window
     }
 
     /// Enumerates all windows matching the provided filter criteria.
     /// - Parameter filter: Window filtering criteria.
-    /// - Returns: An array of unified `Window` objects.
+    /// - Returns: An array of unified `Window` facts.
     static func enumerateWindows(
         filter: WindowFilterOptions = .all
     ) -> [Window] {
@@ -122,7 +161,7 @@ enum WindowEnumerator {
 
         return infoList.compactMap { dict in
             guard let window = makeWindow(from: dict) else { return nil }
-            return filtered(window, filter: filter)
+            return filtered(window, filter: filter, axElement: resolveAXElement(for: window))
         }
     }
 
@@ -135,7 +174,7 @@ enum WindowEnumerator {
         let filter = WindowFilterOptions.standardVisible
         return infoList.compactMap { dict in
             guard let window = makeWindow(from: dict) else { return nil }
-            return filtered(window, filter: filter)
+            return filtered(window, filter: filter, axElement: resolveAXElement(for: window))
         }
     }
 
@@ -153,12 +192,14 @@ enum WindowEnumerator {
         let filter = WindowFilterOptions.onScreenAnyWindow
         return infoList.compactMap { dict in
             guard let window = makeWindow(from: dict) else { return nil }
-            return filtered(window, filter: filter)
+            return filtered(window, filter: filter, axElement: resolveAXElement(for: window))
         }
     }
 
+    // MARK: - Live state
+
     /// Retrieves the window that currently has keyboard and user focus.
-    public static func focusedWindow() -> Window? {
+    public static func focusedWindow() -> LiveWindow? {
         let systemWide = AXUIElementCreateSystemWide()
         var focusedAppValue: AnyObject?
         let appResult = AXUIElementCopyAttributeValue(systemWide, kAXFocusedApplicationAttribute as CFString, &focusedAppValue)
@@ -182,20 +223,93 @@ enum WindowEnumerator {
             return nil
         }
 
-        return Window(
+        let facts = Window(
             id: WindowID(wid),
             pid: pid,
             layer: .normal,
             isOnScreen: true,
             snapshot: nil,
-            cgBounds: nil,
-            axElement: winElement
+            cgBounds: nil
+        )
+        return liveWindow(from: facts, axElement: winElement)
+    }
+
+    /// Builds the live state for a WindowServer fact, resolving its AX element when not supplied.
+    static func liveWindow(from window: Window, axElement: AXUIElement? = nil) -> LiveWindow {
+        let element = axElement ?? resolveAXElement(for: window)
+        guard let element else {
+            return LiveWindow(
+                facts: window,
+                frame: nil,
+                title: nil,
+                subrole: nil,
+                isMovable: false,
+                isResizable: true,
+                isMinimized: false,
+                isFullScreen: false
+            )
+        }
+
+        let title = AccessibilityBridge
+            .getStringAttribute(kAXTitleAttribute as CFString, from: element)
+            .flatMap { $0.isEmpty ? nil : $0 }
+
+        return LiveWindow(
+            facts: window,
+            frame: frame(of: element),
+            title: title,
+            subrole: AccessibilityBridge.getStringAttribute(kAXSubroleAttribute as CFString, from: element),
+            isMovable: AccessibilityBridge.isSettable(kAXPositionAttribute as CFString, on: element),
+            isResizable: AccessibilityBridge.isSettable(kAXSizeAttribute as CFString, on: element),
+            isMinimized: AccessibilityBridge.getBoolAttribute(kAXMinimizedAttribute as CFString, from: element) ?? false,
+            isFullScreen: AccessibilityBridge.getBoolAttribute("AXFullScreen" as CFString, from: element) ?? false
         )
     }
 
-    /// Finds the unified `Window` matching the specified `WindowID`.
+    /// Finds the window facts matching the specified `WindowID`.
     public static func findWindow(by id: WindowID) -> Window? {
         enumerateWindows().first { $0.id == id }
+    }
+
+    /// Finds the live state of the window matching the specified `WindowID`.
+    public static func findLiveWindow(by id: WindowID) -> LiveWindow? {
+        guard let facts = findWindow(by: id) else { return nil }
+        return liveWindow(from: facts)
+    }
+
+    // MARK: - Accessibility resolution
+
+    /// Resolves the AX element for a window by asking its application for its window list.
+    ///
+    /// The mutable cache that used to live on `Window` is gone; resolving is now the caller's
+    /// business, and the value types that cross the capability boundary never hold an element.
+    static func resolveAXElement(for window: Window) -> AXUIElement? {
+        let appElement = AXUIElementCreateApplication(window.pid.rawValue)
+        let elements = AccessibilityBridge.getElementsAttribute(kAXWindowsAttribute as CFString, from: appElement)
+        for element in elements {
+            if let wid = AccessibilityBridge.getWindowID(from: element), wid == window.id.rawValue {
+                return element
+            }
+        }
+        return nil
+    }
+
+    /// Resolves a window's AX element from its identifier alone.
+    ///
+    /// Used by the write port, whose whole input is an identifier: the identifier is what the tree
+    /// holds, and the facts behind it are re-read rather than cached across calls.
+    static func resolveAXElement(forWindowID id: WindowID) -> AXUIElement? {
+        guard let facts = findWindow(by: id) else { return nil }
+        return resolveAXElement(for: facts)
+    }
+
+    /// Reads an AX element's frame from its position and size attributes.
+    static func frame(of element: AXUIElement) -> Rect? {
+        guard let position = AccessibilityBridge.getPointAttribute(kAXPositionAttribute as CFString, from: element),
+              let size = AccessibilityBridge.getSizeAttribute(kAXSizeAttribute as CFString, from: element) else {
+            return nil
+        }
+        return Rect(origin: Point(position), size: Size(size))
     }
 
     // MARK: - Window Creation Helper
@@ -245,8 +359,7 @@ enum WindowEnumerator {
             layer: layer,
             isOnScreen: isOnScreen,
             snapshot: snapshot,
-            cgBounds: cgBounds,
-            axElement: nil
+            cgBounds: cgBounds
         )
     }
 }
