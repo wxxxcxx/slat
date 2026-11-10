@@ -112,17 +112,18 @@ enum LayoutApplier {
     /// Applies container geometry to all managed tiled windows and returns the layout of the pass.
     ///
     /// 读写都经注入的 port：`desktop` 回答"窗口现在在哪、限制多少"，`writer` 表达"把它摆到哪"。
-    /// 屏幕范围由调用方传入，布局应用不再自己去枚举显示器。
+    /// 屏幕几何由调用方传入，布局应用不再自己去枚举显示器。
     @discardableResult
     static func apply(
         tree: ContainerTree,
         managed: ManagedWindows,
         config: LayoutConfig,
-        screenBounds: Rect,
+        geometry: ScreenGeometry,
         desktop: DesktopReading,
         writer: WindowWriting,
         diagnostics: DiagnosticsReporting
     ) -> [UUID: Rect] {
+        let screenBounds = geometry.visibleFrame
         let layouts = tree.computeLayout(in: screenBounds)
         let leaves = tree.allLeaves()
 
@@ -154,6 +155,7 @@ enum LayoutApplier {
                 to: live,
                 managed: managed,
                 config: config,
+                geometry: geometry,
                 writer: writer,
                 diagnostics: diagnostics
             )
@@ -229,6 +231,7 @@ enum LayoutApplier {
         to window: LiveWindow,
         managed: ManagedWindows,
         config: LayoutConfig,
+        geometry: ScreenGeometry,
         writer: WindowWriting,
         diagnostics: DiagnosticsReporting
     ) {
@@ -245,7 +248,7 @@ enum LayoutApplier {
         case .blurSnapshotProxy(_, let offscreenRect, let ratio, let captureSize):
             // 1. 先盖后移 (Cover First, Then Move): 先在原容器位置显示并置顶代理窗口，遮挡真实窗口
             let proxy = managed.proxy(for: window)
-            proxy.update(state: state, config: config)
+            proxy.update(state: state, config: config, geometry: geometry)
             proxy.orderFront(nil)
 
             // 2. 在代理窗口遮挡下，将真实窗口移至离屏位置 (保留 1px 锚点)
@@ -263,7 +266,7 @@ enum LayoutApplier {
         case .iconOnlyProxy(_, let offscreenRect):
             // 1. 先盖后移: 先在原容器位置显示图标代理窗口
             let proxy = managed.proxy(for: window)
-            proxy.update(state: state, config: config)
+            proxy.update(state: state, config: config, geometry: geometry)
             proxy.orderFront(nil)
 
             // 2. 将真实窗口移至离屏位置

@@ -58,16 +58,18 @@ public final class FocusBackdropWindow: NSWindow {
         self.contentView = effectView
     }
 
-    /// Updates the focus bubble geometry and positions it behind the specified target container.
+    /// Updating uses the display geometry the engine passed in; the window itself never reads a screen list.
     ///
     /// - Parameters:
     ///   - containerRect: Bounding rectangle of the focused container in screen top-left coordinates.
     ///   - config: Layout configuration containing `backdropSpread` and `windowCornerRadius`.
+    ///   - geometry: Target display and the AppKit flip constant for this pass.
     ///   - targetWindowNumber: The WindowServer window number of the focused window to order behind.
     ///   - isProxy: Whether the target window is an in-process proxy snapshot window.
-    public func update(
+    func update(
         containerRect: Rect,
         config: LayoutConfig,
+        geometry: ScreenGeometry,
         targetWindowNumber: Int? = nil,
         isProxy: Bool = false
     ) {
@@ -88,23 +90,15 @@ public final class FocusBackdropWindow: NSWindow {
             return
         }
 
-        // Convert Screen Top-Left coordinates to AppKit Bottom-Left coordinates
-        guard let primaryScreen = NSScreen.screens.first else { return }
-        let primaryHeight = primaryScreen.frame.height
-        let appKitOriginY = primaryHeight - (expandedRect.y + expandedRect.height)
+        // Convert Screen Top-Left coordinates to AppKit Bottom-Left coordinates. The flip constant
+        // belongs to the primary screen, so a bubble on a secondary display lands correctly too.
+        let appKitFrame = geometry.appKitRect(for: expandedRect)
 
-        // Recorded only after the screen lookup proved the placement can happen: a bubble that could not be
+        // Recorded only after the geometry proved the placement can happen: a bubble that could not be
         // placed yet must still be placed on the next tick.
         placedRect = expandedRect
 
-        let appKitFrame = NSRect(
-            x: expandedRect.x,
-            y: appKitOriginY,
-            width: expandedRect.width,
-            height: expandedRect.height
-        )
-
-        self.setFrame(appKitFrame, display: true, animate: false)
+        self.setFrame(appKitFrame.cgRect, display: true, animate: false)
 
         // Apply concentric corner radius and hairline border
         effectView.layer?.cornerRadius = radius

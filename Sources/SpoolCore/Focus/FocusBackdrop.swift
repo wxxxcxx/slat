@@ -58,7 +58,8 @@ final class FocusBackdrop {
         }
 
         // Rule 3: No bubble if the focused window is FullScreen or covers the full screen
-        let screenBounds = ScreenBounds.current
+        let geometry = ScreenGeometry.target(in: desktop.displays())
+        let screenBounds = geometry.visibleFrame
         if let windowID = focusedNode.windowID ?? focusedNode.allLeaves().first?.windowID,
            let focusedWindow = desktop.window(windowID) {
             if focusedWindow.isFullScreen {
@@ -81,7 +82,7 @@ final class FocusBackdrop {
         }
 
         // FocusBackdropWindow runs natively at Layer -1 (strictly below all Layer 0 content and proxy windows).
-        window.update(containerRect: focusedRect, config: config)
+        window.update(containerRect: focusedRect, config: config, geometry: geometry)
     }
 
     func hide() {

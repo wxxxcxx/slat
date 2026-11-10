@@ -21,7 +21,7 @@ final class SplitHandles {
     var onRatioDelta: ((UUID, Int, Double, Rect) -> Void)?
 
     /// Places a handle in every gap between adjacent siblings, and disposes the rest.
-    func update(layouts: [UUID: Rect], root: ContainerNode?, config: LayoutConfig) {
+    func update(layouts: [UUID: Rect], root: ContainerNode?, config: LayoutConfig, geometry: ScreenGeometry) {
         guard let root else { return }
 
         var activeSplitIDs = Set<UUID>()
@@ -70,7 +70,7 @@ final class SplitHandles {
                         }
                     }
 
-                    handle.update(gapRect: gapRect)
+                    handle.update(gapRect: gapRect, geometry: geometry)
                     handles[sID] = handle
                 }
 

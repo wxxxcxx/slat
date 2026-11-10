@@ -23,6 +23,9 @@ public final class OverflowProxyWindow: NSWindow {
     public var onDragEnded: ((Point) -> Void)?
     public var onClicked: (() -> Void)?
 
+    /// 读指针位置的闭包，由引擎注入；指针直接以引擎坐标返回，窗口自己不做 AppKit 翻转。
+    public var pointerLocation: (() -> Point)?
+
     private var initialDragLocation: NSPoint?
     private var isDragging = false
 
@@ -92,24 +95,15 @@ public final class OverflowProxyWindow: NSWindow {
     }
 
     /// Updates the proxy window geometry and displays either State 3 (snapshot) or State 4 (icon-only).
-    public func update(
+    func update(
         state: WindowTileState,
-        config: LayoutConfig
+        config: LayoutConfig,
+        geometry: ScreenGeometry
     ) {
         let targetRect = state.targetFrame
 
-        guard let primaryScreen = NSScreen.screens.first else { return }
-        let primaryHeight = primaryScreen.frame.height
-        let appKitOriginY = primaryHeight - (targetRect.y + targetRect.height)
-
-        let appKitFrame = NSRect(
-            x: targetRect.x,
-            y: appKitOriginY,
-            width: targetRect.width,
-            height: targetRect.height
-        )
-
-        self.setFrame(appKitFrame, display: true, animate: false)
+        let appKitFrame = geometry.appKitRect(for: targetRect)
+        self.setFrame(appKitFrame.cgRect, display: true, animate: false)
 
         // Layout internal views
         let bounds = effectView.bounds
@@ -165,19 +159,15 @@ public final class OverflowProxyWindow: NSWindow {
         }
 
         if isDragging {
-            let screenPoint = NSEvent.mouseLocation
-            guard let primaryScreen = NSScreen.screens.first else { return }
-            let topY = primaryScreen.frame.height - screenPoint.y
-            onDragChanged?(Point(x: Double(screenPoint.x), y: Double(topY)))
+            guard let pointerLocation else { return }
+            onDragChanged?(pointerLocation())
         }
     }
 
     public override func mouseUp(with event: NSEvent) {
         if isDragging {
-            let screenPoint = NSEvent.mouseLocation
-            guard let primaryScreen = NSScreen.screens.first else { return }
-            let topY = primaryScreen.frame.height - screenPoint.y
-            onDragEnded?(Point(x: Double(screenPoint.x), y: Double(topY)))
+            guard let pointerLocation else { return }
+            onDragEnded?(pointerLocation())
         }
         isDragging = false
         initialDragLocation = nil
