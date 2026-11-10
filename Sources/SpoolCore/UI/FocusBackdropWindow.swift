@@ -14,6 +14,12 @@ public final class FocusBackdropWindow: NSWindow {
     private let effectView: NSVisualEffectView
     private let rimOverlayView: NSView
 
+    /// The rectangle this bubble was last placed at, or `nil` before the first placement.
+    ///
+    /// The layout pass now runs on every 0.3s tick, so an unchanged bubble must not re-run `setFrame` and
+    /// reassign its corner radius on each of those ticks. See `OverlayPlacement`.
+    private var placedRect: Rect?
+
     public init() {
         self.effectView = NSVisualEffectView()
         self.rimOverlayView = NSView()
@@ -76,10 +82,20 @@ public final class FocusBackdropWindow: NSWindow {
             height: containerRect.height + (spread * 2.0)
         )
 
+        // A bubble that is already visible at exactly this rectangle has nothing to redraw: the layout pass
+        // runs on every 0.3s tick now, and repeating `setFrame` would repaint for no reason.
+        guard OverlayPlacement.needsPlacing(current: placedRect, isVisible: isVisible, next: expandedRect) else {
+            return
+        }
+
         // Convert Screen Top-Left coordinates to AppKit Bottom-Left coordinates
         guard let primaryScreen = NSScreen.screens.first else { return }
         let primaryHeight = primaryScreen.frame.height
         let appKitOriginY = primaryHeight - (expandedRect.y + expandedRect.height)
+
+        // Recorded only after the screen lookup proved the placement can happen: a bubble that could not be
+        // placed yet must still be placed on the next tick.
+        placedRect = expandedRect
 
         let appKitFrame = NSRect(
             x: expandedRect.x,

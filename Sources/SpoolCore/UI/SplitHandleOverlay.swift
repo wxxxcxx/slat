@@ -23,6 +23,12 @@ public final class SplitHandleOverlay: NSWindow {
 
     private var initialMousePoint: NSPoint?
 
+    /// The gap rectangle this handle was last placed at, or `nil` before the first placement.
+    ///
+    /// The layout pass runs on every 0.3s tick, so a handle whose gap did not change must not re-run
+    /// `setFrame` or rebuild its tracking area on each of those ticks. See `OverlayPlacement`.
+    private var placedGapRect: Rect?
+
     public init(
         splitNodeID: UUID,
         leftChildIndex: Int,
@@ -68,10 +74,20 @@ public final class SplitHandleOverlay: NSWindow {
     }
 
     /// Positions the split handle overlay within the gap rectangle between containers.
+    ///
+    /// A handle that is already visible at exactly this gap is left alone: the layout pass now runs on every
+    /// 0.3s tick, and re-placing an unchanged handle would rebuild its tracking area three times a second.
     public func update(gapRect: Rect) {
+        guard OverlayPlacement.needsPlacing(current: placedGapRect, isVisible: isVisible, next: gapRect) else {
+            return
+        }
         guard let primaryScreen = NSScreen.screens.first else { return }
         let primaryHeight = primaryScreen.frame.height
         let appKitOriginY = primaryHeight - (gapRect.y + gapRect.height)
+
+        // Recorded only after the screen lookup proved the placement can happen: a handle that could not be
+        // placed yet must still be placed on the next tick.
+        placedGapRect = gapRect
 
         let appKitFrame = NSRect(
             x: gapRect.x,
