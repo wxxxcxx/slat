@@ -254,3 +254,47 @@ daemon 是唯一引擎宿主，菜单栏应用是纯外壳：启动时尝试拉�
 - **持久化树形状、按活跃顺序重新绑定窗口**：重启后活跃顺序由系统重新决定，结果是"形状对了、窗口全错位"。
 - **两个进程各持有引擎并加锁互斥**：能消除并发，但保留"谁拥有引擎"这个不可回答的问题。
 - **通信载荷维持扁平字符串、内部状态走第二条方法**：会永久留下两套载荷体制，且让最需要可靠的那条路径从设计上绕路。
+
+## 评审后续（债）
+
+评审固定点 `bb3e958`，评审时的 HEAD `48c8da9`（41 提交 / 125 文件）。下面每一条都是"已知、判为可接受、不在本次修"，不是遗漏；要动它们时先看这一条的理由。
+
+### R1 `(desktop, writer, diagnostics)` 三件套按同一顺序搬进六个构造点
+
+`LayoutApplier.apply`、`ManagedWindows.init`、`FocusController.init`、`SafetyRestorer.init`、`FloatingGeometryCommands.init`、`OffscreenSnapshotWorker.init` 各带一组同序参数，评审建议收成一个 `EnginePorts` 值。**不修**：这会改动六个类型的构造签名与全部测试 fixture，是评审修复轮里回归风险最高的改动；而测试决策节的"一次只引入一条接缝"正是反对在同一轮里再动接口形状。**将来**：单独一轮接缝整理时收成一个值，与测试 fixture 一起改。
+
+### R2 `TilingCoordinator` 的纯转发成员
+
+`tree` / `floatingLayer` / `focusOwner` / `classCache` / `sizeSettableCache` / `subroleCache` / `isApplyingFloatingGeometry` / `pendingFocusCheck` 都只是对 `model` / `managed` / `focus` 的转发。**不修**：这些成员在本次改动之前就已存在（`bb3e958` 的 `TilingCoordinator` 已是同样形状），不属于本次 diff 引入的坏味道；改它要动 `IPCServer` 的分发表与全部测试。**将来**：与 R1 一轮做，前提是先把"谁能读模型"的边界定下来。
+
+### R3 加一个配置字段要动五个文件
+
+`LayoutConfig`（属性 + `init` + `CodingKeys` + `init(from:)` + `encode`）、`LuaConfigFile`（`parseLua` + 读字段）、`default.lua`、`README` 四处同时要改。**不修**：这是"`Codable` 手写 + Lua 手读"两条通道并存的固有代价，而 ticket 07 明确只搬不改。**将来**：真觉得字段加得太慢时，先决定是否让配置只有一条通道（那时会连带删掉一处手写）。
+
+### R4 `LuaRuntime` 有四个只在测试里有调用方的读取助手
+
+`stringField` / `numberField` / `booleanField` / `stringArrayField`：生产代码零调用（`git grep` 只在 `LuaRuntime.swift` 自身与 `LuaRuntimeTests` / `LuaConfigTests` 里出现），`LuaConfigFile` 用的是 `checkedStringField`。**不修**：删它们必须同时删 `LuaRuntimeTests` 里对应的断言，而硬约束禁止测试数量下降；那批测试测的是"Lua 表读取的契约"，不是死代码的自我循环。**将来**：重划测试目标时一起处理（那时"删测试"才重新成为可讨论的动作）。
+
+### R5 两处直调生产实现的测试
+
+`Tests/SpoolOSTests/DisplaySpaceTests.swift:271`（`SystemDesktop().switchSpace(...)` → `.unsupported`）与 `Tests/SpoolOSTests/SpoolOSTests.swift:103`（`SystemCapture().capture(...)` → 抛错）。**不修**：它们断言的不是"封装对不对"，而是"这一层在无法验证的环境里给不给出可区分的答案"——`switchSpace` 是接口定型（"实现返回明确的不支持"），`SystemCapture` 那条断言的是"缺窗口时报原因而不是静默 nil"。两条都在"接口定型"与"缺权限返回可区分错误"这两项要求里。**将来**：若要把能力层自身也纳入真机验证，这两条应换成真机用例而不是删掉。
+
+### R6 诊断 port 的抽象面比"单一方法"宽
+
+规格 `:106` 把诊断 port 写成"单一方法报告一个事件"，实际代码里的 `DiagnosticsReporting` 协议是 `report` + `isEnabled(_:)` 加四个语义方法（`writeRefused` / `invariantBroken` / `stateTransition` / `lifecycle`）。意图（级别集中在报告处）成立。**不修**：`isEnabled` 是规格 `:112` "默认关闭，且必须便宜"的唯一实现手段（调用点要在构造字段之前短路），把 `report` 拆成六个调用点各自构造事件会违反 `:126` 的"级别判断集中在报告处"；四个语义方法只是同一个 `report` 的定级封装，不构成第二个抽象。**将来**：若语义方法真的长成第七个、第八个不同形状，那时再决定它们是协议的一部分还是独立函数。
+
+### R7 生产只装配了 `engine` 一个日志类别
+
+规格 `:114` 要求"子系统统一标识，类别按层划分"（`engine` / `desktop` / `capture` / `ipc`），`UnifiedLogDiagnostics(category:)` 也支持四个，但唯一的生产装配点是 `TilingCoordinator` 的便捷构造，只传了 `"engine"`。原因不是漏写：`desktop` / `capture` / `ipc` 三层今天没有诊断注入点（`SystemDesktop` / `SystemCapture` 是 struct，`IPCServer` 不持有诊断），给它们加注入点是"一次只引入一条接缝"之外的新接缝。**不修**：加那三个注入点属新接缝，不在本轮。**将来**：要按类别筛日志时再补，那时每个类别各自拿到一个构造点即可，`UnifiedLogDiagnostics` 本身不用改。
+
+### R8 `info` 只落了"对账节拍起停"，没落"配置加载"与"权限检查"
+
+规格 `:111` 把三者都列为 `info`，实际只有对账节拍。**不修**：配置加载在 `SpoolLuaConfig`（不依赖 `SpoolOS`，装不了诊断），权限检查在 `Sources/spool/Server.swift` 的 14 处 CLI `print` 里（`:229` 明写用户可见输出不改）。两条都不在 `SpoolCore` 的可注入范围内。**将来**：`SpoolLuaConfig` 要报诊断，得先有一条"配置加载失败"的载荷而不是往 `stderr` 打一行；那属配置通道的重新设计。
+
+### R9 澄清（不是债）：模块数"六个"与所列七项
+
+规格 `:74` 写"重构后共六个模块"却列了七项（`SpoolOS` / `SpoolSettings` / `SpoolLuaConfig` / `SpoolIPC` / `SpoolCore` / `spool` / `SpoolApp`）。实现与所列七项一致，两处可执行目标也在 `Package.swift` 里各有自己的 target。这是规格原文的笔误，数字不改（那是决策原文），此条只作为"实现按七项"的书面对账。
+
+### R10 测试数量的现状与"完成时目标约一百条"
+
+现状 **330 条测试 / 29 套件**，规格 `:204` 的完成时目标是"约一百条"，差三倍多。规格同时写着"中途任何阶段都不以此为目标"和"纯函数继续单独测"，于是"下降来自纯函数不再需要单独测"这条路在纯函数测试被明文要求保留时走不通 —— 缺口是规格自身没给可执行判据，不是某条测试多余。**不修**：为凑一百条删测试会直接违反"测试不许因为测不了而被删掉"与 `pre-commit` 的硬约束，且删掉的是覆盖面而不是成本。**将来**：要真降，得先给出"哪些纯函数测试由 port 级测试接管"的逐条判断，并接受一次显式的测试数量下降——那是一次需要维护者签字的改动，不是顺手清理。
