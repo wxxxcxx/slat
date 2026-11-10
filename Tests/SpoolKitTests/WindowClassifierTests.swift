@@ -72,7 +72,7 @@ struct WindowClassifierTests {
     @Test("a nil subrole never resolves to tiled, even when it accepts a size write")
     func nilSubroleNeverTiled() {
         // This is the rule that keeps large subrole-less windows (Finder's desktop
-        // shape) out of the tiling tree, despite Window.isStandardWindow's size
+        // shape) out of the tiling tree, despite WindowEnumerator.isStandardWindow's size
         // fallback calling them standard.
         #expect(WindowClassifier.resolve(facts(subrole: nil), sizeIsSettable: true) == .floating)
         #expect(WindowClassifier.resolve(facts(subrole: nil), sizeIsSettable: false) == .floating)
@@ -93,7 +93,8 @@ struct WindowClassifierTests {
         // Window's initializer is internal, so build one through the enumerator
         // rather than reaching for it. On a machine with no permission this yields
         // an empty list, and the projection assertion is skipped honestly.
-        guard let live = SpoolKit.windows(filter: .all).first else { return }
+        guard let facts = SpoolKit.windows(filter: .all).first,
+              let live = SpoolKit.findLiveWindow(by: facts.id) else { return }
         let projected = WindowFacts(live)
         #expect(projected.layer == live.layer)
         #expect(projected.isOnScreen == live.isOnScreen)

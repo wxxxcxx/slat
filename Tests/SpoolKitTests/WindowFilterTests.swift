@@ -51,7 +51,7 @@ struct WindowFilterTests {
         #expect(floor.height > 0)
 
         for window in SpoolKit.onScreenWindows() {
-            guard let frame = window.frame else { continue }
+            guard let frame = SpoolKit.findLiveWindow(by: window.id)?.frame else { continue }
             #expect(frame.width >= floor.width, "window \(window.id) narrower than the floor")
             #expect(frame.height >= floor.height, "window \(window.id) shorter than the floor")
         }
@@ -94,8 +94,7 @@ struct WindowFilterTests {
             layer: .normal,
             isOnScreen: true,
             snapshot: nil,
-            cgBounds: Rect(x: 0, y: 33, width: 1470, height: 32),
-            axElement: nil
+            cgBounds: Rect(x: 0, y: 33, width: 1470, height: 32)
         )
         #expect(WindowEnumerator.passesMinimumSize(window: smallCGWindow, minimum: minSize) == false)
 
@@ -106,8 +105,7 @@ struct WindowFilterTests {
             layer: .normal,
             isOnScreen: true,
             snapshot: nil,
-            cgBounds: Rect(x: 0, y: 33, width: 1470, height: 923),
-            axElement: nil
+            cgBounds: Rect(x: 0, y: 33, width: 1470, height: 923)
         )
         #expect(WindowEnumerator.passesMinimumSize(window: validCGWindow, minimum: minSize) == true)
 
@@ -118,8 +116,7 @@ struct WindowFilterTests {
             layer: .normal,
             isOnScreen: true,
             snapshot: nil,
-            cgBounds: nil,
-            axElement: nil
+            cgBounds: nil
         )
         #expect(WindowEnumerator.passesMinimumSize(window: nilSizeWindow, minimum: minSize) == false)
     }
@@ -132,28 +129,44 @@ struct WindowFilterTests {
         let otherPID = ProcessID(987654)
 
         // A normal window belonging to own process (e.g. OverflowProxyWindow)
-        let ownWindow = Window(
-            id: WindowID(31368),
-            pid: ownPID,
-            layer: .normal,
-            isOnScreen: true,
-            snapshot: nil,
-            axElement: nil,
-            cgBounds: Rect(x: 0, y: 0, width: 717, height: 898)
+        let ownWindow = LiveWindow(
+            facts: Window(
+                id: WindowID(31368),
+                pid: ownPID,
+                layer: .normal,
+                isOnScreen: true,
+                snapshot: nil,
+                cgBounds: Rect(x: 0, y: 0, width: 717, height: 898)
+            ),
+            frame: nil,
+            title: nil,
+            subrole: nil,
+            isMovable: true,
+            isResizable: true,
+            isMinimized: false,
+            isFullScreen: false
         )
 
         #expect(managed.classify(ownWindow) == .ignored)
         #expect(managed.isManaged(ownWindow) == false)
 
         // A normal window belonging to another process is not dropped by self-PID check
-        let otherWindow = Window(
-            id: WindowID(13176),
-            pid: otherPID,
-            layer: .normal,
-            isOnScreen: true,
-            snapshot: nil,
-            axElement: nil,
-            cgBounds: Rect(x: 0, y: 0, width: 900, height: 600)
+        let otherWindow = LiveWindow(
+            facts: Window(
+                id: WindowID(13176),
+                pid: otherPID,
+                layer: .normal,
+                isOnScreen: true,
+                snapshot: nil,
+                cgBounds: Rect(x: 0, y: 0, width: 900, height: 600)
+            ),
+            frame: nil,
+            title: nil,
+            subrole: nil,
+            isMovable: true,
+            isResizable: true,
+            isMinimized: false,
+            isFullScreen: false
         )
         #expect(managed.classify(otherWindow) != .ignored)
     }

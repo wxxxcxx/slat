@@ -92,7 +92,6 @@ struct WindowSizeFilterTests {
         let window = try #require(WindowEnumerator.makeWindow(from: dict))
         #expect(window.id == WindowID(22_776))
         #expect(window.cgBounds == Rect(x: 0, y: 33, width: 1470, height: 32))
-        #expect(window.frame == nil, "no AX handle exists for this window, which is why the old filter skipped it")
     }
 
     @Test("an entry without bounds gets cgBounds == nil, not a zero-sized rect")
@@ -102,7 +101,7 @@ struct WindowSizeFilterTests {
 
         let window = try #require(WindowEnumerator.makeWindow(from: dict))
         #expect(window.cgBounds == nil, "a missing bound is reported as unknown, not as 0x0")
-        #expect(WindowEnumerator.filterSize(cgBounds: window.cgBounds, axFrame: window.frame) == nil)
+        #expect(WindowEnumerator.filterSize(cgBounds: window.cgBounds, axFrame: nil) == nil)
     }
 
     // MARK: - The filter end to end, on a constructed window
@@ -117,7 +116,6 @@ struct WindowSizeFilterTests {
             cgBounds: Rect(x: 0, y: 33, width: 1470, height: 32)
         )
 
-        #expect(strip.frame == nil, "precondition: this window has no Accessibility frame")
         #expect(
             WindowEnumerator.filtered(strip, filter: .onScreenAnyWindow) == nil,
             "a 32pt strip must not reach the classifier"
@@ -195,7 +193,7 @@ struct WindowSizeFilterTests {
     // MARK: - Fixtures
 
     /// A `Window` in the state `makeWindow` produces for a window with no AX handle: metadata known,
-    /// `axElement` nil, so `frame` is nil without asking the system.
+    /// and no live state, so the size filter has only `cgBounds` to go on.
     private static func window(
         id: UInt32,
         pid: ProcessID,
@@ -209,8 +207,7 @@ struct WindowSizeFilterTests {
             layer: .normal,
             isOnScreen: onScreen,
             snapshot: nil,
-            cgBounds: cgBounds,
-            axElement: nil
+            cgBounds: cgBounds
         )
     }
 

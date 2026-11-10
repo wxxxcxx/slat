@@ -66,8 +66,7 @@ struct SpoolKitTests {
             appName: "SampleApp",
             layer: .normal,
             isOnScreen: true,
-            snapshot: snapshot,
-            axElement: nil
+            snapshot: snapshot
         )
 
         #expect(window.id == WindowID(123))

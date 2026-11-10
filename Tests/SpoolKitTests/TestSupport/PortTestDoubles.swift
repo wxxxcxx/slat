@@ -1,0 +1,190 @@
+import Foundation
+import SpoolKit
+
+/// 假的桌面读数：返回预设的窗口事实与限制，并把每次读取写进共用事件日志。
+///
+/// 它同时持有一份"当前实时状态"，因为布局流程在写入之后会重新读回窗口位置来判断要不要再写一次。
+/// 假写入通过 `setFrame` 更新这份状态，于是两趟布局之间窗口真的"动过"，而不是永远停在预设值上。
+final class FakeDesktop: DesktopReading, @unchecked Sendable {
+
+    private let lock = NSLock()
+    private var entries: [WindowID: LiveWindow] = [:]
+    private var limitsByWindow: [WindowID: WindowLimits] = [:]
+    private var listedWindows: [Window] = []
+    private var focusedID: WindowID?
+
+    let log: OrderedEventLog
+
+    init(log: OrderedEventLog) {
+        self.log = log
+    }
+
+    /// 预设一个活窗口及其尺寸限制。
+    func insert(_ window: LiveWindow, limits: WindowLimits = .unconstrained) {
+        lock.lock()
+        defer { lock.unlock() }
+        entries[window.id] = window
+        limitsByWindow[window.id] = limits
+        listedWindows.append(window.facts)
+    }
+
+    /// 模拟外力把窗口挪走（用户拖标题栏、应用自己调整大小）。
+    func moveExternally(_ windowID: WindowID, to frame: Rect) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let current = entries[windowID] else { return }
+        entries[windowID] = current.withFrame(frame)
+    }
+
+    /// 假写入落点：写入成功后真实窗口确实在新位置，下一次读数会看到它。
+    func setFrame(_ frame: Rect, for windowID: WindowID) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let current = entries[windowID] else { return }
+        entries[windowID] = current.withFrame(frame)
+    }
+
+    func setFocused(_ windowID: WindowID?) {
+        lock.lock()
+        defer { lock.unlock() }
+        focusedID = windowID
+    }
+
+    // MARK: - DesktopReading
+
+    func windows(filter: WindowFilterOptions, on display: DisplayID?) -> [Window] {
+        log.record(.read(.init(kind: .windows)))
+        lock.lock()
+        defer { lock.unlock() }
+        return listedWindows
+    }
+
+    func window(_ windowID: WindowID) -> LiveWindow? {
+        log.record(.read(.init(kind: .window(windowID))))
+        lock.lock()
+        defer { lock.unlock() }
+        return entries[windowID]
+    }
+
+    func limits(of windowID: WindowID) -> WindowLimits {
+        log.record(.read(.init(kind: .limits(windowID))))
+        lock.lock()
+        defer { lock.unlock() }
+        return limitsByWindow[windowID] ?? .unconstrained
+    }
+
+    func focusedWindow() -> LiveWindow? {
+        log.record(.read(.init(kind: .focusedWindow)))
+        lock.lock()
+        defer { lock.unlock() }
+        guard let focusedID else { return nil }
+        return entries[focusedID]
+    }
+
+    // 显示器与 Space 读数的生产实现在 ticket 03；这里返回空值，但签名已经定型。
+
+    func displays() -> [DisplayInfo] { [] }
+
+    func spaces(on display: DisplayID) -> [SpaceID] { [] }
+
+    func currentSpace(on display: DisplayID) -> SpaceID? { nil }
+
+    func menuBarHeight(on display: DisplayID) -> Double? { nil }
+
+    func activeSpace() -> SpaceID { SpaceID(1) }
+
+    func spaces(ofWindow windowID: WindowID) -> [SpaceID] { [] }
+}
+
+/// 假的窗口写入：记录每次请求，并可对指定窗口注入失败。
+final class FakeWindowWriter: WindowWriting, @unchecked Sendable {
+
+    enum FakeWriteError: Error, Equatable {
+        case refused
+    }
+
+    private let lock = NSLock()
+    private let desktop: FakeDesktop
+    private var rejected: Set<WindowID> = []
+    private let log: OrderedEventLog
+
+    init(log: OrderedEventLog, desktop: FakeDesktop) {
+        self.log = log
+        self.desktop = desktop
+    }
+
+    /// 让这个窗口的下一次写入被系统拒绝。
+    func reject(_ windowID: WindowID) {
+        lock.lock()
+        defer { lock.unlock() }
+        rejected.insert(windowID)
+    }
+
+    func place(_ windowID: WindowID, at frame: Rect, clamping: Bool) throws {
+        try record(.place, windowID: windowID, frame: frame)
+    }
+
+    func park(_ windowID: WindowID, at frame: Rect) throws {
+        try record(.park, windowID: windowID, frame: frame)
+    }
+
+    func raise(_ windowID: WindowID) throws {
+        try record(.raise, windowID: windowID, frame: nil)
+    }
+
+    func activate(_ windowID: WindowID) throws {
+        try record(.activate, windowID: windowID, frame: nil)
+    }
+
+    func minimize(_ windowID: WindowID) throws {
+        try record(.minimize, windowID: windowID, frame: nil)
+    }
+
+    private func record(
+        _ kind: OrderedEventLog.WriteEvent.Kind,
+        windowID: WindowID,
+        frame: Rect?
+    ) throws {
+        log.record(.write(.init(kind: kind, windowID: windowID, frame: frame)))
+
+        lock.lock()
+        let isRejected = rejected.contains(windowID)
+        lock.unlock()
+        if isRejected {
+            throw FakeWriteError.refused
+        }
+        if let frame {
+            desktop.setFrame(frame, for: windowID)
+        }
+    }
+}
+
+/// 假的诊断报告：把事件收进共用日志，供断言级别与字段。
+final class FakeDiagnostics: DiagnosticsReporting, @unchecked Sendable {
+
+    private let log: OrderedEventLog
+
+    init(log: OrderedEventLog) {
+        self.log = log
+    }
+
+    func report(_ event: DiagnosticEvent) {
+        log.record(.diagnostic(event))
+    }
+}
+
+extension LiveWindow {
+    /// 只换矩形，其它读数保持不变。假桌面用它模拟外力移动。
+    func withFrame(_ frame: Rect?) -> LiveWindow {
+        LiveWindow(
+            facts: facts,
+            frame: frame,
+            title: title,
+            subrole: subrole,
+            isMovable: isMovable,
+            isResizable: isResizable,
+            isMinimized: isMinimized,
+            isFullScreen: isFullScreen
+        )
+    }
+}
