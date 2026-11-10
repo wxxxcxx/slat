@@ -1,0 +1,146 @@
+# Spool
+
+macOS 平铺窗口管理器：把窗口放进一棵 i3 风格的容器树，按树形与比例分配屏幕，窗口装不下时降级为代理窗口。
+
+## 语言
+
+### 布局（Layout）
+
+**Container Tree（容器树）**：
+n 叉树，节点要么装一个窗口，要么按权重比例装若干子节点。屏幕几何完全由树的形状与比例算出。
+_避免_：布局树、窗口树、layout tree
+
+**Leaf Container（叶容器）**：
+容器树中直接持有一个窗口的节点，没有子节点。
+
+**Split Container（分割容器）**：
+持有一组子容器及其比例的节点，按 orientation 横向或纵向排列。可以嵌任意层。
+
+**Ratio（比例权重）**：
+split 容器中每个子容器分到的可用空间份额，归一化后总和为 1。比例绑在**槽位**上，不绑窗口；交换两个窗口后比例留在原地。
+
+**Gap（间隙）**：
+相邻容器之间的间距。同一块空间同时承担三个职责：视觉留白、分割把手热区、聚焦气泡底板的外扩区。
+
+**Padding（边距）**：
+屏幕可用区（`visibleFrame`，已排除菜单栏与 Dock）向内再收缩的距离。
+
+**Retile（重排 / 重新平铺）**：
+按当前窗口栈的活跃顺序重建整棵容器树的动作。`spool retile` / `⌥⌘R`。
+
+**Active Z-Order Dwindle（活跃顺序螺旋二分）**：
+建树规则：按窗口栈从前到后（最活跃在最前）依次插入，每次沿目标区域的长边 50/50 二分，因此越活跃的窗口面积越大。
+
+### 四态渲染（Four-State Rendering）
+
+**Tile State（平铺状态）**：
+一个容器最终采用哪一种渲染方式，只有四种：Normal、Centered、Snapshot Proxy、Icon-Only Proxy。类型为 `WindowTileState`。
+
+**Normal（完美平铺）**：
+容器装得下窗口且不超过窗口上限，真实窗口正好占满容器矩形。
+
+**Centered（受限居中）**：
+容器大于窗口的 max 约束，真实窗口取上限尺寸并在容器正中央对齐，四周留空。
+
+**Snapshot Proxy（模糊截图代理）**：
+容器小于窗口 min 约束但还大于 `iconOnlyThreshold`，真实窗口离屏停放，原位显示同比例缩放的截图。
+
+**Icon-Only Proxy（纯图标代理）**：
+容器小到低于 `iconOnlyThreshold`，真实窗口离屏停放，原位只显示毛玻璃底板加居中应用图标。此时后台不再为它截图。
+
+**Overflow Proxy Window（超限代理窗口）**：
+为被停放的窗口立在场上的替身窗口，属于 Spool 自己的进程。它是 Snapshot Proxy 与 Icon-Only Proxy 的共同载体。
+_避免_：缩略图窗口、镜像窗口、ghost window、预览窗口
+
+**Parking / Offscreen Parking（离屏停放）**：
+把真实窗口移到屏幕之外（保留 1px 在屏幕内作为锚点），使它在场上不可见但仍活着、仍可被写入。
+
+**Best Capture Size（最佳截图尺寸）**：
+按容器宽高比反算出的离屏窗口尺寸，同时满足窗口的 min 约束与容器比例。
+
+**Fixed-Size Shrink Slack（固定尺寸容差）**：
+`min == max` 的轴（窗口不可能改变尺寸）额外容忍的 8pt。没有它，拖拽产生的 737.2 / 742.8 这类宽度永远落不到"能显示真实窗口"的区间里。
+
+### 焦点与视觉（Focus）
+
+**Focus Owner（焦点归属）**：
+当前焦点在哪一层，只有一个真值来源。取值 `tiling(nodeID)` / `floating(WindowID)` / `none`。
+
+**Focus Backdrop（聚焦气泡底板）**：
+垫在聚焦容器下方、向外扩出 `backdropSpread` 的亮色磨砂窗口，用一圈极细外框勾勒轮廓。不是贴在窗口上的边框，也不是发散阴影。
+
+**Backdrop Spread（气泡外扩）**：
+底板比聚焦容器每边多出的宽度，默认 `gap / 2`。
+
+**Split Handle（分割把手）**：
+悬浮在 Gap 上的拖拽热区，拖动它改变相邻容器的比例。平时完全透明。
+
+**Focus Parent / Focus Child**：
+`focus parent` 把焦点从当前容器上移一层到父 split 容器；`focus child` 下沉回具体子容器。气泡底板随焦点缩放或膨胀。
+
+**Focus Wrapping（回环策略）**：
+方向聚焦走到边界之后的四档行为：`off` 停住、`on` 回环到本层候选、`force` 强制留在当前父容器内、`workspace` 单屏等价于 `on`。
+
+**Manual Focus Cooldown（手动焦点保护期）**：
+用户手动转移焦点后的 600ms。期内后台轮询不得把焦点判回旧窗口。
+
+**Focus Stack（焦点栈）**：
+每个 split 容器记录的"最近聚焦过的子节点"顺序，用于命中目标后下沉到最活跃的叶容器。
+
+### 浮动层（Floating）
+
+**Floating Layer（浮动层）**：
+与容器树并列的扁平窗口列表，窗口在其中没有父子关系、不参与布局。同时维护两个顺序：栈序（自下而上）与 MRU 序。
+
+**Window Class（窗口分类）**：
+一个被纳管的窗口属于哪一层：`tiled`、`floating`、或 `ignored`（不纳管）。
+
+**Window Facts（分类事实）**：
+分类只依赖的三个值：窗口层号、是否在屏、AX subrole。把它们从活窗口里抽出来，是为了让分类变成纯函数、无需真实窗口即可测试。
+
+**Drag to Swap（拖拽交换）**：
+按住标题栏拖动窗口时，在目标容器背后显示预览气泡；松开后交换两个窗口在树中的位置。
+
+### 空间、屏幕与对账（Space / Display / Reconciliation）
+
+**Space**：
+macOS 的虚拟桌面，用 `SpaceID`（包一个 `UInt64`，取自系统报告的 `id64`）标识。每个 Space 拥有独立的容器树。**不要**用序号，序号会随增删变化。
+
+**SpaceTrees（分 Space 树表）**：
+`SpaceID → ContainerTree` 的映射，外加"哪个 Space 当前活动"。保证活动 Space 的树一定存在。
+
+**Display（显示器）**：
+一块物理或虚拟屏幕，带一个 `DisplayID` 与其拥有的 Space 列表。
+
+**Reconcile / Sync Tick（对账 / 对账节拍）**：
+每 0.3 秒把"我们认为在管的窗口集合"与"macOS 说存在的窗口集合"对齐一次的过程。窗口只在两极之间移动，不重新打散已有布局。
+
+**Orphan Rescue（孤儿召回）**：
+启动时把上次异常中止遗留在屏幕外的窗口拉回屏幕内。
+
+**Graceful Restore（优雅复原）**：
+正常退出前把所有离屏停放的窗口移回可视区域。
+
+**Local IPC（本地 IPC 套接字）**：
+CLI 与菜单栏 app 驱动 daemon 的 Unix domain socket（`/tmp/spool.sock`），载荷是 JSON-RPC 形状的请求与响应。
+_避免_：LPC（代码注释里沿用了这个未定义的缩写）
+
+### 配置（Configuration）
+
+**init.lua（用户配置）**：
+`~/.config/spool/init.lua`。一段 Lua 脚本，把配置写成全局变量。
+
+**Bundled Default（随包默认）**：
+`Sources/SpoolKit/Resources/default.lua`。首次启动时被复制成 `init.lua`，也是"整份回退"时使用的值。
+
+**All-or-Nothing Fallback（整份回退）**：
+配置里任何一处非法（语法、运行时错误、超时、类型不符、非法 chord、重复 chord），都放弃整份配置改用内置默认，而不是只忽略出错的那个字段。
+
+**Lua Sandbox（配置沙箱）**：
+求值用户配置时清掉 `coroutine` / `pcall` / `xpcall` / `error`，并施加 instruction 与墙钟双预算。
+
+**KeyChord（键位组合）**：
+`"cmd+alt+h"` 这样的字符串，解析成修饰键加虚拟键码。
+
+**KeyBinding（键位绑定）**：
+一个 KeyChord 加一个 action 名。全部来自 `init.lua` 的 `keys` 表。

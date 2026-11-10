@@ -1,12 +1,6 @@
-# Agent Instructions: Spool (Swift + i3wm Refactoring)
+# Agent Instructions: Spool
 
 本文档为参与 Spool 项目的 AI Agent 提供开发规范与架构指引。
-
-> [!IMPORTANT]
-> **当前重构状态**：
-> 本项目已由早期的 Rust (PaperWM 风格) 全面转向 **Swift 6 + i3wm 容器树风格** 重构。
-> - 旧版 Rust 代码与历史文档已全部归档在 [`archive/`](./archive/) 目录中，**请勿修改 `archive/` 下的代码**（仅作历史参考）。
-> - 当前核心技术栈为 **Swift Package Manager (`Package.swift`)**，包含核心库 `SpoolKit` 与主程序 `spool`。
 
 ---
 
@@ -20,19 +14,19 @@
 2. **[`docs/WINDOW_CONSTRAINTS.md`](docs/WINDOW_CONSTRAINTS.md)**：**macOS 窗口尺寸限制与零闪烁探测机制**
    - 详述了如何通过 SkyLight 私有只读接口 `SLSWindowIteratorGetConstraints` 实现 0 闪烁、0 抖动的窗口最小/最大尺寸约束获取，以及按轴解耦（Per-Axis Constraints）处理逻辑。
 3. **[`docs/I3_FOCUS_DIRECTION_LOGIC.md`](docs/I3_FOCUS_DIRECTION_LOGIC.md)**：**i3wm 方向聚焦（focus left/right/up/down）判断逻辑**
-   - 逐行拆解上游 i3 `get_tree_next` / `tree_next` 的"沿树向父节点冒泡 + 兄弟链表首尾回环"算法、`focus_wrapping` 四档策略、全屏与悬浮窗口分支、跨显示器 `get_output_next` 判据；第 9 节记录 Spool 已按该算法重写方向聚焦后的现状与仍未引入的特性（多显示器、浮动窗口、tabbed/stacked）。
+   - 逐行拆解上游 i3 `get_tree_next` / `tree_next` 的"沿树向父节点冒泡 + 兄弟链表首尾回环"算法、`focus_wrapping` 四档策略、全屏与悬浮窗口分支、跨显示器 `get_output_next` 判据；第 9 节记录 Spool 已按该算法实现方向聚焦后的现状与仍未引入的特性（多显示器、浮动窗口、tabbed/stacked）。
 4. **[`docs/I3_FLOATING_WINDOWS.md`](docs/I3_FLOATING_WINDOWS.md)**：**i3wm 浮动窗口管理机制**
    - 浮动标志四态、进/出浮动的九步流程、尺寸约束链、浮动窗口上的方向导航（只响应左右、按 `floating_head` 顺序、无条件回环）、聚焦即置顶、拖动/缩放、跨屏自动改属、sticky 与 scratchpad；第 9 节给出已定稿的 Spool 浮动窗口规格（架构三元组、判定、导航、带轮询与防夹取的几何命令、基于 AXRaise 的倒序 Z 序与 Backdrop 规则）。
 5. **[`docs/BACKLOG.md`](docs/BACKLOG.md)**：**已确认但未开工的需求登记**
-   - 目前登记：跨屏 / 跨 Space 的窗口迁移（含 macOS `SLSCopyManagedDisplaySpaces` / `SLSMoveWindowsToManagedSpace` 的实测结果与实施顺序）、浮动窗口管理复刻。开工前先读对应条目。
+   - 目前登记：跨屏 / 跨 Space 的窗口迁移（含 macOS `SLSCopyManagedDisplaySpaces` / `SLSMoveWindowsToManagedSpace` 的实测结果与实施顺序）、浮动窗口管理。开工前先读对应条目。
 
 ---
 
-## 1.1 写重构任务书的规矩：判据必须可追溯
+## 1.1 约束必须能指向具名判据
 
-派发给 agent 的重构任务里，**每一条约束都要能指向一个具名判据**（经典文献、可观察的代码坏味道特征、或本仓库实测数据）。禁止写「不要太大」「依赖别太多」这类凭感觉的数字。
+派发给 agent 的任务里，**每一条约束都要能指向一个具名判据**（经典文献、可观察的代码坏味道特征、或本仓库实测数据）。禁止写「不要太大」「依赖别太多」这类凭感觉的数字。
 
-**为什么**：项目早期曾下发过一条「每个新类型最多 2 个注入的闭包」。这个数字没有出处，而且判错了 —— 一个 391 行、3 个依赖的类型是健康的（三个依赖同属一类且归它所有），而一个 194 行、12 个依赖的类型是不健康的（它什么都不拥有）。**数量不是判据，形态才是。**
+**为什么**：本仓库曾因一条拍出来的数字判错一个设计 —— 那个数字没有出处，而实际情况正好相反：一个 391 行、3 个依赖的类型是健康的（三个依赖同属一类且归它所有），而一个 194 行、12 个依赖的类型是不健康的（它什么都不拥有）。**数量不是判据，形态才是。**
 
 **可用的判据来源**：
 
@@ -81,8 +75,9 @@
 │       └── AppDelegate.swift     # 状态栏菜单 (Status Item) 与通过 LPC/RPC 驱动守护进程
 ├── Examples/
 │   └── OrcaLimitsExample/        # 窗口尺寸限制无感探测示例
-└── Tests/
-    └── SpoolKitTests/            # 完整单元测试套件 (窗口模型、容器树、四态、LPC/RPC)
+├── Tests/
+│   └── SpoolKitTests/            # 完整单元测试套件 (窗口模型、容器树、四态、LPC/RPC)
+└── archive/                      # 早期实现的存档，只读，不参与构建
 ```
 
 ---
@@ -112,13 +107,13 @@
 
 ---
 
-## 4. 后台任务的资源边界（2026-11-09 起生效）
+## 4. 后台任务的资源边界
 
-派给 agent 的任务书里，凡是会跑长命令、起 daemon、或做真机验证的，**必须显式写清输出边界**。
+派给 agent 的任务里，凡是会跑长命令、起 daemon、或做真机验证的，**必须显式写清输出边界**。
 
 **为什么**：本项目实测过一次磁盘被写爆 —— 某个 worker 的探测命令把输出重定向到
 `/tmp/l5-live.txt`，该文件增长到 **45 GB**，把整机可用空间从 92 GB 压到 116 MB，
-导致后续所有写入失败（包括 agent 自己的任务书落盘）。
+导致后续所有写入失败（包括 agent 自己的任务书写盘）。
 
 **硬性要求（写进任务书）**：
 
@@ -132,5 +127,63 @@
 5. **任务交付前自己核对一次**：`du -sh /tmp/* 2>/dev/null | sort -rh | head -5`，
    如果有自己产生的大文件，删掉再交付。
 
-**协调者的复核动作**：每轮裁决前跑一次
+**复核动作**：每轮交付或合并前跑一次
 `df -h /System/Volumes/Data | tail -1`，如果可用空间比上一轮少了 10 GB 以上，先查是谁写的。
+
+---
+
+## 5. 改动流程：技能驱动
+
+本仓库的改动按 `.scratch/` 上的 spec 与 ticket 推进，每一步由对应技能执行。旧的 A/B 双车道流程
+（`orca orchestration worker-start` 派发、`--keep-open`、落选方案回灌、派发记录）**已废除**，不要再引用。
+
+| 阶段 | 技能 | 产出 |
+| :--- | :--- | :--- |
+| 想法 → 规格 | `/w-to-spec` | `.scratch/<feature>/spec.md` |
+| 规格 → ticket | `/w-to-tickets` | `.scratch/<feature>/issues/NN-<slug>.md` |
+| 分诊 | `/w-triage` | 每个 ticket 顶部附近的 `Status:` 行 |
+| 实现 | `/w-implement`、`/w-implement-spec` | 代码与测试 |
+| 评审 | `/w-code-review` | 规范轴与规格轴两份并列结论 |
+| 迷雾中的大块工作 | `/w-wayfinder` | `.scratch/<effort>/map.md` 与子 ticket |
+
+辅助技能：写测试走 `/w-tdd`；诊断疑难缺陷走 `/w-diagnosing-bugs`；术语与决策定稿走
+`/w-domain-modeling`（写 `GLOSSARY.md` 与 `docs/adr/`）；查外部事实走 `/w-research`；
+用一次性代码验证设计问题走 `/w-prototype`；就计划连线追问走 `/w-grilling`；写 PR 正文走 `/w-pr`。
+
+### 5.1 文档去处
+
+| 内容 | 去处 |
+| :--- | :--- |
+| 产品行为要求 | `.scratch/<feature>/spec.md` |
+| 实现 ticket 与依赖边 | `.scratch/<feature>/issues/NN-<slug>.md` |
+| 不可逆、脱离上下文会令人意外的决策及其理由 | `docs/adr/` |
+| 项目术语 | `GLOSSARY.md` |
+| 平台实测数据、上游参考 | `docs/reference/` |
+| 未开工需求（含「为什么还没做」） | `docs/BACKLOG.md` |
+| 协作方式 | 本节（`AGENTS.md` §5） |
+| 某一轮的派发记录、报告路径、裁决过程、`/tmp` 文件名 | **不写文档**，留在 `git log` 与提交信息里 |
+
+最后一行是本仓库的教训：把「第几轮哪个车道用了哪个 dispatch id」写成文档，一个月后全部失效且没人敢删。决策写进 ADR，过程留在 `git log`。
+
+### 5.2 评审必须与实现分开
+
+代码评审由 `/w-code-review` 起独立 subagent 执行，不与写实现的上下文共用。理由是实测教训：
+写实现的人会给死代码补上看起来很有条理的 `Spec: §9.7.3` 注释，只有独立审核者的变异测试才找得出来。
+
+评审发现问题时，**打回给原会话**，不要新开一个替代会话 —— 原会话手里有 spec 与实现细节的完整上下文。
+
+---
+
+## Agent skills
+
+### Issue tracker
+
+本仓库的 issue 与 spec 以 Markdown 文件存放在 `.scratch/` 下（本地 Markdown tracker）。See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+五个规范分诊角色与 `Status:` 字符串同名：`needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human`、`wontfix`。See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+单上下文（single-context）布局：仓库根目录 `GLOSSARY.md` 加 `docs/adr/`。See `docs/agents/domain.md`.
