@@ -131,7 +131,7 @@ _避免_：LPC（代码注释里沿用了这个未定义的缩写）
 `~/.config/spool/init.lua`。一段 Lua 脚本，把配置写成全局变量。
 
 **Bundled Default（随包默认）**：
-`Sources/SpoolKit/Resources/default.lua`。首次启动时被复制成 `init.lua`，也是"整份回退"时使用的值。
+`Sources/SpoolLuaConfig/Resources/default.lua`。首次启动时被复制成 `init.lua`，也是"整份回退"时使用的值。
 
 **All-or-Nothing Fallback（整份回退）**：
 配置里任何一处非法（语法、运行时错误、超时、类型不符、非法 chord、重复 chord），都放弃整份配置改用内置默认，而不是只忽略出错的那个字段。

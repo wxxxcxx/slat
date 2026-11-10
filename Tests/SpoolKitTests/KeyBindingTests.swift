@@ -11,7 +11,7 @@ import Testing
 /// `~/.config/spool/init.lua`, and the chord → action matching the event layer performs.
 ///
 /// Traceability:
-/// - `action` spellings and the twelve chords: `Sources/SpoolKit/Resources/default.lua` and
+/// - `action` spellings and the twelve chords: `Sources/SpoolLuaConfig/Resources/default.lua` and
 ///   `.scratch/lua-config/spec.md` §3, §7.
 /// - Whole-file fallback for a present-but-illegal value: the same rule `LayoutConfig.parseLua`
 ///   already applies to `gap` / `padding` (`.scratch/lua-config/spec.md` §1 D).
@@ -25,11 +25,11 @@ struct KeyBindingTests {
 
     // MARK: - Fixtures
 
-    /// Text of the packaged `Sources/SpoolKit/Resources/default.lua`.
+    /// Text of the packaged `Sources/SpoolLuaConfig/Resources/default.lua`.
     private func bundledDefaultSource() throws -> String {
         try #require(
             BundledDefaultConfig.text(),
-            "Resources/default.lua must be packaged into the SpoolKit resource bundle"
+            "Resources/default.lua must be packaged into the SpoolLuaConfig resource bundle"
         )
     }
 

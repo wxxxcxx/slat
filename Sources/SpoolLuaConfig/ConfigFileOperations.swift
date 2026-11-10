@@ -46,7 +46,7 @@ public enum ConfigFileError: Error, CustomStringConvertible {
 
 /// Filesystem half of the `spool config` subcommands: `check`, `reset` and `show`.
 ///
-/// These live in `SpoolKit`, not in `main.swift`, because `config reset` rewrites the user's
+/// These live in `SpoolLuaConfig`, not in `main.swift`, because `config reset` rewrites the user's
 /// configuration file and is therefore the one destructive command in the CLI. Pulling the
 /// work out of `main.swift` lets `SpoolKitTests` assert on it against a temporary directory
 /// instead of the real `~/.config/spool/`. The executable target stays a thin printer.

@@ -3,7 +3,7 @@ import Testing
 @testable import SpoolKit
 @testable import SpoolLuaConfig
 
-/// Tests for the Lua configuration path (`Sources/SpoolKit/Config/LuaConfigFile.swift`).
+/// Tests for the Lua configuration path (`Sources/SpoolLuaConfig/LuaConfigFile.swift`).
 ///
 /// Traceability:
 /// - Paths, default field values and error handling: `.scratch/lua-config/spec.md` §2, §3, §5.
@@ -58,12 +58,12 @@ struct LuaConfigTests {
         return directory
     }
 
-    /// Text of the packaged `Sources/SpoolKit/Resources/default.lua`, failing the test when
+    /// Text of the packaged `Sources/SpoolLuaConfig/Resources/default.lua`, failing the test when
     /// it is absent.
     private func bundledDefaultSource() throws -> String {
         try #require(
             BundledDefaultConfig.text(),
-            "Resources/default.lua must be packaged into the SpoolKit resource bundle"
+            "Resources/default.lua must be packaged into the SpoolLuaConfig resource bundle"
         )
     }
 

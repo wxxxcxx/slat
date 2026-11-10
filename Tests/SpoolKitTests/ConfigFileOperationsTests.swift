@@ -4,11 +4,11 @@ import Testing
 @testable import SpoolLuaConfig
 
 /// Tests for the filesystem half of `spool config`
-/// (`Sources/SpoolKit/ConfigFileOperations.swift`).
+/// (`Sources/SpoolLuaConfig/ConfigFileOperations.swift`).
 ///
 /// Why these exist: `config reset` is the only destructive operation in the CLI — it rewrites
 /// the user's `~/.config/spool/init.lua`. The four subcommands live in the `spool` executable
-/// target, which `SpoolKitTests` cannot import, so the work was lifted into `SpoolKit` and is
+/// target, which `SpoolKitTests` cannot import, so the work was lifted into `SpoolLuaConfig` and is
 /// tested here.
 ///
 /// Every test uses a fresh directory under the system temporary directory. Nothing in this
@@ -27,11 +27,11 @@ struct ConfigFileOperationsTests {
         return directory
     }
 
-    /// Text of the packaged `Sources/SpoolKit/Resources/default.lua`.
+    /// Text of the packaged `Sources/SpoolLuaConfig/Resources/default.lua`.
     private func bundledDefaultSource() throws -> String {
         try #require(
             BundledDefaultConfig.text(),
-            "Resources/default.lua must be packaged into the SpoolKit resource bundle"
+            "Resources/default.lua must be packaged into the SpoolLuaConfig resource bundle"
         )
     }
 

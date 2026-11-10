@@ -3,7 +3,7 @@ import Testing
 @testable import SpoolKit
 @testable import SpoolLuaConfig
 
-/// Tests for the vendored Lua 5.4.7 wrapper (`Sources/SpoolKit/Config/LuaRuntime.swift`).
+/// Tests for the vendored Lua 5.4.7 wrapper (`Sources/SpoolLuaConfig/LuaRuntime.swift`).
 ///
 /// Every chunk here is an in-memory string: no test touches the filesystem or the network.
 @Suite("Lua runtime")

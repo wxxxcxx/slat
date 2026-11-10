@@ -10,7 +10,7 @@ import Foundation
 ///
 /// The twelve cases mirror the twelve bindings that used to be hardcoded in
 /// `Sources/SpoolCore/GlobalHotkeyManager.swift`; the string spellings mirror
-/// `Sources/SpoolKit/Resources/default.lua`. Both directions are the `RawRepresentable`
+/// `Sources/SpoolLuaConfig/Resources/default.lua`. Both directions are the `RawRepresentable`
 /// pair, so `HotkeyAction(rawValue: "focusLeft") == .focusLeft` and
 /// `HotkeyAction.focusLeft.rawValue == "focusLeft"` without a hand-written table that could
 /// drift out of sync.

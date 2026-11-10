@@ -373,7 +373,7 @@ Usage:
 /// (`.scratch/lua-config/spec.md` §6). None of them needs the LPC socket, and none of them adds
 /// an RPC method.
 ///
-/// The filesystem work itself lives in `SpoolKit`'s `ConfigFileOperations`, because
+/// The filesystem work itself lives in `SpoolLuaConfig`'s `ConfigFileOperations`, because
 /// `config reset` rewrites the user's configuration file and that operation has to be covered
 /// by tests, which cannot reach this executable target. Everything below is printing only.
 func handleConfig(args: [String]) {
@@ -418,7 +418,7 @@ func handleConfig(args: [String]) {
         do {
             // Written verbatim rather than through `print`, which would add a newline the
             // file may already end with. `spool config show` must match
-            // `Sources/SpoolKit/Resources/default.lua` byte for byte.
+            // `Sources/SpoolLuaConfig/Resources/default.lua` byte for byte.
             FileHandle.standardOutput.write(Data(try ConfigFileOperations.bundledDefault().utf8))
         } catch {
             printConfigError(error)

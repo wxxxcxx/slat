@@ -50,7 +50,7 @@
 
 | 项 | 路径 |
 | --- | --- |
-| 内置默认配置（编译进资源包） | `Sources/SpoolKit/Resources/default.lua` |
+| 内置默认配置（编译进资源包） | `Sources/SpoolLuaConfig/Resources/default.lua` |
 | 用户配置 | `~/.config/spool/init.lua` |
 | 备份（`reset` 时产生） | `~/.config/spool/init.lua.bak` |
 
@@ -58,7 +58,7 @@
 - 用户配置不存在 → 从资源包复制默认文件过去，然后正常加载。
 - 用户配置存在 → **不动它**，直接加载。
 
-**§1.2 默认文件的存放位置。** 放在 `SpoolKit` target 目录内，由 SwiftPM 的 `.copy` 规则编进资源包（包内为根级 `default.lua`）。**不**放在仓库根目录再用 `.copy("目录")` 整体拷贝。
+**§1.2 默认文件的存放位置。** 放在 `SpoolLuaConfig` target 目录内，由 SwiftPM 的 `.copy` 规则编进资源包（包内为根级 `default.lua`）。**不**放在仓库根目录再用 `.copy("目录")` 整体拷贝。
 - 判据：整体拷贝目录意味着将来目录里出现临时文件、备份或密钥都会被静默打进发布包。
 
 **§1.3 只有一份默认。** 这个文件只存在这一份，不在别处复制、不在 Swift 里再写一遍。
