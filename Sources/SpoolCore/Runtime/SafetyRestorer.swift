@@ -51,7 +51,7 @@ final class SafetyRestorer {
     /// 退出 0——用户实际遇到过的最坏状态（五个窗口全在屏外、一个都召不回来）正是这样被说成成功的。
     @discardableResult
     func orphanRescue() -> RescueOutcome {
-        let screenBounds = ScreenGeometry.target(in: desktop.displays()).visibleFrame
+        let screens = screenAreas()
         let allWindows = desktop.windows(filter: .standardVisible, on: nil)
 
         var readable = 0
@@ -70,16 +70,16 @@ final class SafetyRestorer {
             // 所以排除的恰好是"本进程正在用它"的那批，孤儿（本进程还没纳入任何层）不在其中。
             if managed.lastAppliedEffect(for: live.id)?.parksRealWindow == true { continue }
 
-            if Self.isOffscreen(frame, in: screenBounds) {
+            if Self.isOffscreen(frame, in: screens.visible) {
                 // Restore onto center of screen
-                let rescueRect = Self.centered(Self.rescueSize, in: screenBounds)
+                let rescueRect = Self.centered(Self.rescueSize, in: screens.target)
                 // 每召回一个窗口都是一次用户看得见的转移：它从屏外回到屏内。
                 diagnostics.stateTransition(
                     "window rescued from offscreen",
                     fields: [DiagnosticField.window: "\(live.id.rawValue)"]
                 )
                 offscreen += 1
-                if place(live.id, at: rescueRect, screenBounds: screenBounds, knownTitle: live.title) {
+                if place(live.id, at: rescueRect, screens: screens.visible, knownTitle: live.title) {
                     moved += 1
                 }
             }
@@ -104,13 +104,36 @@ final class SafetyRestorer {
     /// 把数字交出去，不再重复报告。
     @discardableResult
     func gracefulRestore() -> Int {
-        let screenBounds = ScreenGeometry.target(in: desktop.displays()).visibleFrame
-        let restoreRect = Self.centered(Self.restoreSize, in: screenBounds)
+        let screens = screenAreas()
+        let restoreRect = Self.centered(Self.restoreSize, in: screens.target)
         var unrestored = 0
-        for winID in restoreCandidates(on: screenBounds) {
-            if !place(winID, at: restoreRect, screenBounds: screenBounds) { unrestored += 1 }
+        for winID in restoreCandidates(on: screens.visible) {
+            if !place(winID, at: restoreRect, screens: screens.visible) { unrestored += 1 }
         }
         return unrestored
+    }
+
+    /// 判据与落点的唯一一次显示器读数。
+    ///
+    /// 两件事必须分开，读数却只需要一次：
+    ///
+    /// - `visible` 回答"在不在用户看得见的地方"，因此是**每一块**屏的可见区域。只取目标那块屏时，
+    ///   副屏上的每个窗口都被判成屏外，退出时会被搬到主屏中央——名单从"有替身的"放宽到"屏外的"
+    ///   之后这就是真缺陷，不再是理论边界。
+    /// - `target` 回答"没救回来的窗口该摆到哪"，仍然是目标屏中央那一块。落点只有一处是刻意的：
+    ///   把一个窗口从副屏搬到主屏中央，与把一个从任何位置冒出来的孤儿摆到主屏中央，是同一个动作。
+    ///
+    /// 没有任何显示器读数时退回 `ScreenGeometry.fallbackDisplay`（与布局的保底同一块），保持旧行为。
+    private func screenAreas() -> (visible: [Rect], target: Rect) {
+        let displays = desktop.displays()
+        guard !displays.isEmpty else {
+            let fallback = ScreenGeometry.fallbackDisplay.visibleFrame
+            return (visible: [fallback], target: fallback)
+        }
+        return (
+            visible: displays.map(\.visibleFrame),
+            target: ScreenGeometry.target(in: displays).visibleFrame
+        )
     }
 
     /// 复原的名单：现在就不在屏内的窗口。
@@ -136,7 +159,7 @@ final class SafetyRestorer {
     /// 同理这里不能借 `managed.isManaged(_:)` 判"受不受管"：它走的分类器在 `WindowFacts.isOnScreen`
     /// 为假时直接答 `.ignored`，于是"在屏外"这个我们要找的条件会先把候选全部排除。所以判据只剩
     /// "救回来有没有意义"，见 `isWorthRestoring(_:)`。
-    private func restoreCandidates(on screenBounds: Rect) -> [WindowID] {
+    private func restoreCandidates(on screens: [Rect]) -> [WindowID] {
         var ordered: [WindowID] = []
         var seen: Set<WindowID> = []
 
@@ -149,7 +172,7 @@ final class SafetyRestorer {
             guard !seen.contains(facts.id),
                   facts.layer == .normal,
                   let cgFrame = facts.cgBounds,
-                  Self.isOffscreen(cgFrame, in: screenBounds),
+                  Self.isOffscreen(cgFrame, in: screens),
                   let live = desktop.window(facts.id),
                   Self.isWorthRestoring(live)
             else { continue }
@@ -185,21 +208,34 @@ final class SafetyRestorer {
         return true
     }
 
-    /// 屏外判定，与 `orphanRescue()` 逐字同一套：只在右、下、左三面判定，因为停在右/下边缘之外是
-    /// 我们自己的停放矩形，而左边之外是拖拽越界的常见终点。上面越界（`y < 0`）不在这里判：macOS
-    /// 会把窗口原点夹在菜单栏之下，真机上没有这条形态，为它放宽判据只会把正常窗口算成屏外。
-    static func isOffscreen(_ frame: Rect, in screenBounds: Rect) -> Bool {
-        (frame.x >= screenBounds.maxX - 5) ||
-        (frame.y >= screenBounds.maxY - 5) ||
-        (frame.maxX <= screenBounds.minX + 5)
+    /// 屏外判定：**对每一块屏都算屏外**（`allSatisfy`）才叫屏外。
+    ///
+    /// 集合这一层是唯一被扩大的东西。单个矩形上的判据原样保留在 `isOutside(_:of:)` 里，理由有两条：
+    ///
+    /// - 判据本身在 05 / 10 两张票里被真机校准过（右、下、左三面，5 点余量，不判上方越界），
+    ///   换一套判据会把"我们自己的停放矩形"与"用户拖到副屏"这两种形状混到一起，而它们必须分开。
+    /// - 多屏的错误从来不在单屏判据里，而在"只拿一块屏当唯一答案"。把所有屏都试一遍之后，只有
+    ///   在所有屏上都越界的窗口才真的在屏外；单屏时集合只有一个元素，`allSatisfy` 退化成原来那次
+    ///   调用，行为一字不变。
+    static func isOffscreen(_ frame: Rect, in screens: [Rect]) -> Bool {
+        screens.allSatisfy { isOutside(frame, of: $0) }
+    }
+
+    /// 单块屏上的屏外判据：只在右、下、左三面判定，因为停在右/下边缘之外是我们自己的停放矩形，
+    /// 而左边之外是拖拽越界的常见终点。上面越界（`y < 0`）不在这里判：macOS 会把窗口原点夹在
+    /// 菜单栏之下，真机上没有这条形态，为它放宽判据只会把正常窗口算成屏外。
+    private static func isOutside(_ frame: Rect, of screen: Rect) -> Bool {
+        (frame.x >= screen.maxX - 5) ||
+        (frame.y >= screen.maxY - 5) ||
+        (frame.maxX <= screen.minX + 5)
     }
 
     /// 把窗口搬回 `rect`，成功与否按**读回来的实际位置**判，不按"写入没抛错"判。
     ///
     /// 返回值的判据是这一张票的核心。写入不抛错只说明系统接受了这次写入，不说明窗口到位了：
     /// 09 号票实测到的一种形态是尺寸写进去了、原点停在缩放前的位置，系统三次写入全部返回成功，
-    /// 而窗口仍在离屏角。所以这里写完之后重新读一次窗口的位置，读回来**整帧落在 `screenBounds`
-    /// 内**才算成功（判据的细节见 `windowLanded`）。
+    /// 而窗口仍在离屏角。所以这里写完之后重新读一次窗口的位置，读回来**整帧落在任意一块屏的
+    /// `visibleFrame` 内**才算成功（判据的细节见 `windowLanded`）。
     ///
     /// 每次尝试之间要等一段再重试。窗口的移动带一段约 250ms 的动画，写完立刻读回来会读到目标值、
     /// 而窗口还在路上；实测（同一张票）一次性的"写完就读"会把还在动画中的窗口判成失败。所以读回
@@ -218,7 +254,7 @@ final class SafetyRestorer {
     private func place(
         _ windowID: WindowID,
         at rect: Rect,
-        screenBounds: Rect,
+        screens: [Rect],
         knownTitle: String? = nil
     ) -> Bool {
         var lastRefusal: (any Error)?
@@ -231,12 +267,12 @@ final class SafetyRestorer {
 
             // 先立刻读一次：已经到位的窗口（大多数）不该为了一次成功付出等待。它同时也是
             // "窗口本来就在目标上"这条最常见的路径，代价只有一次可访问性读。
-            if windowLanded(in: screenBounds, windowID: windowID) { return true }
+            if windowLanded(in: screens, windowID: windowID) { return true }
 
             // 没到位就等窗口走完移动动画再读。窗口的移动是带动画的，立刻读回来会读到它还在路上的
             // 位置——实测就是这样把正在回来的窗口判成失败的。
             Thread.sleep(forTimeInterval: Self.restoreSettle)
-            if windowLanded(in: screenBounds, windowID: windowID) { return true }
+            if windowLanded(in: screens, windowID: windowID) { return true }
 
             // 再试之前确认窗口还在：用户关掉它之后继续重写没有意义，也不该算进"系统拒绝"。
             if attempt < Self.restoreAttempts, desktop.window(windowID) == nil {
@@ -272,7 +308,11 @@ final class SafetyRestorer {
         return false
     }
 
-    /// 窗口是不是已经回到了用户眼前：**整帧落在 `visibleFrame` 内**就算。
+    /// 窗口是不是已经回到了用户眼前：**整帧落在任意一块屏的 `visibleFrame` 内**就算。
+    ///
+    /// "任意一块"是这里唯一被扩大的判据，与 `isOffscreen(_:in:)` 的方向相反、互补：那边要求所有屏
+    /// 都判成屏外才算屏外，这边要求有一块屏装得下整帧就算到位。只认目标那一块时，一个被复原/被用户
+    /// 摆到副屏上的窗口会被读成"没回来"——那是假阴性，而这条诊断的代价是以后没人信它。
     ///
     /// 判据按"用户看得见"定，不按"整帧等于目标矩形"定。旧写法要求整帧等于目标 `rect`，于是把两种
     /// 不同的失败混成一个：窗口没回来（用户看不见）与窗口回来了但尺寸不合目标（用户看得见）。
@@ -283,12 +323,14 @@ final class SafetyRestorer {
     /// 诊断以后没人信。
     ///
     /// 读不到位置就是"没到位"：读不到不是证据，而在复原流程里它意味着用户仍然看不见那个窗口。
-    private func windowLanded(in screenBounds: Rect, windowID: WindowID) -> Bool {
+    private func windowLanded(in screens: [Rect], windowID: WindowID) -> Bool {
         guard let frame = desktop.window(windowID)?.frame else { return false }
-        return frame.minX >= screenBounds.minX
-            && frame.minY >= screenBounds.minY
-            && frame.maxX <= screenBounds.maxX
-            && frame.maxY <= screenBounds.maxY
+        return screens.contains { screen in
+            frame.minX >= screen.minX
+                && frame.minY >= screen.minY
+                && frame.maxX <= screen.maxX
+                && frame.maxY <= screen.maxY
+        }
     }
 
     /// 复原的落点尺寸：屏幕中央一块 700×500 的窗口。
