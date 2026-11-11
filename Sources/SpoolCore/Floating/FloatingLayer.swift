@@ -95,9 +95,21 @@ public final class FloatingLayer: @unchecked Sendable {
         cache[windowID]?.sizeIsSettable
     }
 
-    /// Forgets a cached answer so the next classification re-probes.
+    /// Forgets which layer this window belongs to: its cached classification and its membership.
+    ///
+    /// Membership goes with the cache because the two answers are only ever read together. A window
+    /// that reached this layer because its subrole could not be read (`WindowClassifier` resolves an
+    /// unreadable subrole to `.floating`) must be able to leave again once the subrole becomes
+    /// readable. Dropping only the cache would keep it in `order`, and `WindowModel.tilingCandidates`
+    /// subtracts `order` from the visible windows — so the window would be re-classified `.tiled` and
+    /// still never be inserted into the tree. Clearing the membership hands it back to the reconciler
+    /// as a window it has never seen, which is where every other layer decision is made.
+    ///
+    /// Callers must therefore treat this as "unknown", not as "still floating but re-probe the size".
     public func invalidate(_ windowID: WindowID) {
         cache.removeValue(forKey: windowID)
+        order.removeAll { $0 == windowID }
+        recency.removeAll { $0 == windowID }
     }
 
     // MARK: - Recency

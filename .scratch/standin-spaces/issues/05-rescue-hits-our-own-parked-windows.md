@@ -1,6 +1,6 @@
 # 05 — 停在屏外的窗口在 Space 切换后不再需要救援，且证据不足的窗口进了浮动层就出不来
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: —
 
 Type: task
@@ -108,4 +108,85 @@ public func invalidate(_ windowID: WindowID) {
 
 ## Answer
 
-（待实现者填写）
+**两处都修了，真机验证通过。** 基 `0e11e3b`。
+
+### 改了什么
+
+**一、`orphanRescue()` 认得自己停出去的窗口**（`Sources/SpoolCore/Runtime/SafetyRestorer.swift`）
+
+判据选的是票里给的候选 A：`managed.lastAppliedEffect(for: live.id)?.parksRealWindow == true` 就跳过。
+
+选 A 的理由：这条记录**只在布局真的写过这个窗口之后才存在**，而布局只写树里的窗口。所以它排除的恰好是"本进程正在用它"的那批，孤儿（本进程还没纳入任何层）不在其中。另一条候选"属不属于本进程受管集合"等价，但要多读两处（树 ∪ 浮动层），而 `lastAppliedEffect` 是单次字典查询。
+
+**二、`FloatingLayer.invalidate` 连成员一起清**（`Sources/SpoolCore/Floating/FloatingLayer.swift`）
+
+从"只清分类缓存"改成"同时从 `order` 与 `recency` 移除"。这样窗口回到"未知"状态，下一次 `reconcileMembership` 把它当 `newID` 重新分类。
+
+改之前：子角色变可读后 `classCache` 会重判成 `.tiled`，但 `order` 里还留着它，而 `tilingCandidates` 减的正是 `order` —— **窗口永远进不了树**，在浮动层里看起来像用户自己浮动的。
+
+文档注释写清了语义变化：`invalidate` 现在的意思是"忘掉这个窗口属于哪一层"，不是"还浮动、只是重新探一次尺寸"。
+
+### 票里有一处验收是我写错的
+
+原验收写"启动 daemon 到一个有 State 3 窗口的 Space，日志里没有 `window rescued from offscreen` 指向那个 State 3 窗口"。
+
+**这条在启动那一刻不可能成立。** `orphanRescue()` 只在 `start()` 跑一次，那一刻 `lastAppliedEffects` 与树/浮动层都是空的，上一个进程停出去的窗口与真孤儿**完全无法区分**。
+
+想清楚之后发现：**这个场景本身不存在。** `spool quit` 走 `gracefulRestore()`，正常退出后屏外不该有残留。启动时还在屏外的窗口只有两种来源——上一个进程异常中止（那它确实是孤儿，必须救），或者本进程正在停放（那要求进程已经在跑，与"启动那一刻"矛盾）。
+
+所以**启动路径上的误救是伪问题**。我把验收改成了运行期形态，见下。
+
+### 测试
+
+`swift test`：**355 条 / 36 套件全绿**。声明计数 **469 → 473**（新增 4 条，无删减）。
+
+`Tests/SpoolOSTests/RescueOwnParkedTests.swift`：
+
+1. `a State 3 window is not an orphan, and rescue leaves it parked`
+2. `a window this run never laid out is still rescued`（钉住"排除 State 3"没有把救援本身关掉）
+3. `a window whose subrole becomes readable moves from the floating layer into the tree`
+4. `a window the user floated stays floating across reconciliation`（**第 3 条的对照组**）
+
+**做了反向验证**：临时移除两处判据后，第 1 条与第 3 条变红（分别 6 条与 3 条断言失败），第 4 条仍绿。恢复后全绿。这证明测试真的在验行为，不是摆设。
+
+第 4 条是这组测试里最要紧的一条：漏了它，就等于用"证据到达就回树"覆盖了用户的手动选择。
+
+`FakeDesktop.setSubrole(_:for:)` 与 `LiveWindow.withSubrole(_:)` 是为第 3 条新加的测试支撑。
+
+### 真机验证（2026-11-11，macOS 27.0.1，1920×1080，padding/gap=20）
+
+**逐窗对照实验，同一场景跑两遍。**
+
+场景：8 个受管窗口，其中 4 个处于 State 3 停在屏外（Zed `#5696` `(1919,1048)`、Chrome `#12320` `(1919,1034)`、Ghostty `#219` `(1919,1048)`、Telegram `#74` `(1919,1048)`）。daemon 在跑，然后调 `spool rescue`。
+
+| | `main`（未修复） | 本票（已修复） |
+| --- | --- | --- |
+| 输出 | `✅ Rescued all offscreen parked windows to visible screen area. Moved 4 window(s).` | `Nothing to rescue: no window was parked offscreen.` |
+| Chrome `#12320` | `(1919,1034)` → **`(660,356)`** | 留在 `(1919,1034)` |
+| Ghostty `#219` | `(1919,1048)` → **`(660,356)`**，尺寸 105×116 → 600×400 | 留在 `(1919,1048)` |
+
+未修复版把 4 个正在使用的窗口全部打到屏幕中央、尺寸也改成 600×400，而替身还立在原位——用户看到的是"窗口没了，替身里是空的"。修复版一条也不动。
+
+**这正是 04 号用户遇到的最坏状态的前半段**：窗口明明在用，救援却把它们搬走了。
+
+### 真机顺带发现的新缺陷（不在本票修）
+
+按裁决要求，我核查了 `gracefulRestore()` 会不会漏窗口。**会。**
+
+`spool run` → 4 个窗口进 State 3 停在屏外 → `spool quit`（报告 `✅ Spool daemon terminated.`）→ 用 `CGWindowListCopyWindowInfo` 看它们在哪：
+
+```text
+Chrome   #12320  700x500 at (610,306)    ✓ 回到屏内
+Ghostty  #219    700x500 at (610,306)    ✓ 回到屏内
+Zed      #5696   700x500 at (1919,1048)  ✗ 仍在屏外
+Telegram #74     700x550 at (1919,1014)  ✗ 仍在屏外
+```
+
+**尺寸被写成了 700×500（正是 `gracefulRestore` 的目标尺寸），但位置没动。** 说明 `place()` 在这两个窗口上部分成功——尺寸写进去了、原点没生效，而 `place` 的读回校验只比对尺寸（`SystemWindowWriter.place` 第 4 步），所以被当成了成功。
+
+4 个里漏 2 个，而 `spool quit` 报告成功。这条已另开为 **09 号票**。
+
+### 与票不符之处
+
+- 收窄了验收形态（启动路径 → 运行期），理由见上。
+- 第 2 条测试的名字与票里略有不同（票写"真的孤儿仍被救"，实现写成 `a window this run never laid out is still rescued`），更准确：它钉的是"本进程从没布局过的窗口"，不是"孤儿"这个含糊说法。

@@ -70,6 +70,17 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         clampedFrames[windowID] = frame
     }
 
+    /// 改掉这一窗口之后报出的子角色，其它读数不变。
+    ///
+    /// 用来推「AX 后来才答得上来它是什么」这条真实路径：`standardVisible` 与分类器都会随子角色改变
+    /// 判断，而窗口标识、矩形、进程都不该跟着变。
+    func setSubrole(_ subrole: String?, for windowID: WindowID) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let current = entries[windowID] else { return }
+        entries[windowID] = current.withSubrole(subrole)
+    }
+
     /// 让 Accessibility 读不到这一窗口的矩形：之后的 `window(_:)` 都返回 `frame == nil`。
     ///
     /// 读不到不是"没有窗口"——窗口本身仍在，只是它现在答不出自己在哪。布局必须区分这两种情况。
@@ -346,6 +357,20 @@ final class FakeStandInPresenter: StandInPresenter {
 }
 
 extension LiveWindow {
+    /// 只换子角色，其它读数保持不变。假桌面用它模拟「AX 后来才答得出这是什么窗口」。
+    func withSubrole(_ subrole: String?) -> LiveWindow {
+        LiveWindow(
+            facts: facts,
+            frame: frame,
+            title: title,
+            subrole: subrole,
+            isMovable: isMovable,
+            isResizable: isResizable,
+            isMinimized: isMinimized,
+            isFullScreen: isFullScreen
+        )
+    }
+
     /// 只换矩形，其它读数保持不变。假桌面用它模拟外力移动。
     func withFrame(_ frame: Rect?) -> LiveWindow {
         LiveWindow(
