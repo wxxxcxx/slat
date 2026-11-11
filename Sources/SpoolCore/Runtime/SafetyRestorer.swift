@@ -34,9 +34,16 @@ final class SafetyRestorer {
     }
 
     /// Orphan Rescue: On startup, restores windows located offscreen from previous abnormal shutdowns.
-    func orphanRescue() {
+    ///
+    /// 返回值不是附带信息：调用方（RPC 载荷与命令行的成功判定）除了它没有别的办法知道召回真的
+    /// 发生了。`attempted` 只数真的尝试过写入的窗口（屏外的那些），屏内窗口不算"试过"。
+    @discardableResult
+    func orphanRescue() -> RescueOutcome {
         let screenBounds = ScreenGeometry.target(in: desktop.displays()).visibleFrame
         let allWindows = desktop.windows(filter: .standardVisible, on: nil)
+
+        var attempted = 0
+        var moved = 0
 
         for facts in allWindows {
             guard let live = desktop.window(facts.id), let frame = live.frame else { continue }
@@ -57,9 +64,11 @@ final class SafetyRestorer {
                     "window rescued from offscreen",
                     fields: [DiagnosticField.window: "\(live.id.rawValue)"]
                 )
-                place(live.id, at: rescueRect, knownTitle: live.title)
+                attempted += 1
+                if place(live.id, at: rescueRect, knownTitle: live.title) { moved += 1 }
             }
         }
+        return RescueOutcome(attempted: attempted, moved: moved, refused: attempted - moved)
     }
 
     /// Graceful Restore: Moves all parked offscreen windows back into visible screen bounds on shutdown.
@@ -80,15 +89,32 @@ final class SafetyRestorer {
     ///
     /// 标题经 `privateFields` 走，窗口标识与原因公开。标题只在失败时才读：成功路径上多一次可访问性
     /// 往返是纯浪费。`knownTitle` 让手上已有 `LiveWindow` 的调用方免掉那次读。
-    private func place(_ windowID: WindowID, at rect: Rect, knownTitle: String? = nil) {
+    ///
+    /// 返回成功与否，因为"写入被系统拒绝"与"窗口已经不在"对召回来说是同一件坏事：窗口没回来。
+    /// 调用方拿它计数，`gracefulRestore` 拿它忽略（那条流程没有汇报对象）。
+    @discardableResult
+    private func place(_ windowID: WindowID, at rect: Rect, knownTitle: String? = nil) -> Bool {
         do {
             try writer.place(windowID, at: rect, clamping: true)
+            return true
         } catch let refusal {
             diagnostics.writeRefused(
                 windowID,
                 error: refusal,
                 title: knownTitle ?? desktop.window(windowID)?.title
             )
+            return false
         }
     }
+}
+
+/// 一次孤儿召回的结果：试了几个窗口、真的动了几个、被拒了几次。
+///
+/// 存在的理由：召回失败时窗口仍停在用户看不见的地方，而命令行只能靠一个数字知道这件事。
+/// 只有布尔（成功/失败）分不出"三个里回来两个"与"一个都没回来"，而这两种情况对用户下一步
+/// 该做什么完全不同：前者只差一个，后者说明那些窗口已经不在了。
+public struct RescueOutcome: Equatable, Sendable {
+    public let attempted: Int
+    public let moved: Int
+    public let refused: Int
 }

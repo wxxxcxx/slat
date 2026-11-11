@@ -65,9 +65,16 @@ public final class TilingCoordinator: SyncTickRunner {
         config: LayoutConfig,
         desktop: DesktopReading,
         writer: WindowWriting,
-        diagnostics: DiagnosticsReporting
+        diagnostics: DiagnosticsReporting,
+        standIns: StandInPresenter? = nil
     ) {
-        let model = WindowModel(config: config, desktop: desktop, writer: writer, diagnostics: diagnostics)
+        let model = WindowModel(
+            config: config,
+            desktop: desktop,
+            writer: writer,
+            standIns: standIns,
+            diagnostics: diagnostics
+        )
         let managed = model.managed
         let focus = FocusController(
             trees: model.spaces,
@@ -309,6 +316,10 @@ public final class TilingCoordinator: SyncTickRunner {
         // Hide focus backdrop on space transition
         focus.hideBackdrop()
 
+        // 旧 Space 的替身不能活到新 Space：销毁必须早于 `adoptSpace`，否则随后的 `applyLayout()` 会
+        // 复用那些还立在场上的替身窗口——它们的内容与矩形都是按旧 Space 的容器算出来的。
+        managed.discardAllProxies()
+
         model.adoptSpace(newSpaceID, config: config)
 
         applyLayout()
@@ -465,7 +476,11 @@ public final class TilingCoordinator: SyncTickRunner {
     // MARK: - Safety
 
     /// Orphan Rescue: restores windows left offscreen by a previous abnormal shutdown.
-    public func orphanRescue() {
+    ///
+    /// 返回值原样来自 `SafetyRestorer`：协调器不做解释，也不在这里决定"算不算成功" —— 那是命令
+    /// 行的事，而它只能通过这条返回值知道真相。
+    @discardableResult
+    public func orphanRescue() -> RescueOutcome {
         safety.orphanRescue()
     }
 
