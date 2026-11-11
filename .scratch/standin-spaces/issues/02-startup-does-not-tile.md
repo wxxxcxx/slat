@@ -1,6 +1,6 @@
 # 02 — 启动后不平铺：过滤与建树都依赖"AX 能读全"
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: —
 
 Type: task
@@ -72,3 +72,56 @@ daemon 启动后立刻在当前活动 Space 上平铺，不需要用户先手动
 - `retileAll()` 的启动时序（另开一张）。
 - 切 Space 时销毁替身（见 01 号）。
 - AX 权限本身（已确认 ✅ Granted）。
+
+## Answer
+
+已完成。提交 `49a4ec9`（过滤器改动）、`7b6e139`（六条断言）。基 `e0acd62`。
+
+### 改了什么
+
+`Sources/SpoolOS/WindowManager/WindowEnumerator.swift` 的 `isStandardWindow`：
+
+- 退回分支（`axSubrole == nil`）从 `layer == .normal && axFrame 尺寸 > 50` 收窄成**只认 `layer == .normal`**。理由：子角色与 AX 矩形来自同一次 `AXWindows` 查询，`resolveAXElement` 返回 nil 时两者都是 nil，所以旧代码的"读不到就要求尺寸"等价于"读不到就必然丢弃"。
+- `axFrame:` 参数从签名里删掉，唯一调用点 `filtered` 同步改。留着不用的参数只会让下一个读者以为它有用。
+- 尺寸那道保护没有消失：`.standardVisible` 的 `minimumSize` 读的是 `cgBounds`（WindowServer 自己的事实，不依赖 AX），所以被挡掉的仍是真正太小的窗口。测试里有一条专门钉住这点（`1470×32` 的条带仍被挡住）。
+
+### 测试
+
+`swift test`：**336 条 / 30 套件全绿**。声明计数 **448 → 454**（新增 6 条，无删减）。
+
+六条断言（`Tests/SpoolOSTests/StandardWindowFallbackTests.swift`，全部用构造值，不需要真窗口）：
+
+1. `an unreadable subrole falls back to the layer, not to an AX size`
+2. `a non-normal layer is still refused when the subrole is unreadable`
+3. `a readable subrole still decides on its own`
+4. `standardVisible admits an on-screen window whose subrole cannot be read`
+5. `the size floor still drops a thin strip the fallback would admit`
+6. `the filter still refuses a non-normal window with no AX handle`
+
+`WindowClassifier.resolve` 的既有断言（含 `nilSubroleNeverTiled`）一条未改。
+
+### 关键结论：这张的收益不是"启动就平铺"
+
+修完过滤器之后，那些"AX 读不到"的窗口**进了浮动层，不是进树**。
+
+取证（不需要探针，读代码即可确认）：`Sources/SpoolCore/Floating/WindowClassifier.swift:107-117` 的 `resolve` 是
+
+    if let settled = localClassify(facts) { return settled }
+    if facts.subrole == "AXStandardWindow", sizeIsSettable { return .tiled }
+    return .floating
+
+`subrole == nil` 的窗口走不到 `.tiled`，必然 `.floating`；`WindowModel.reconcileMembership()` 的 `switch managed.classify(window)` 在 `.floating` 分支上调的是 `managed.floatingLayer.add(id)`。而 `Tests/SpoolOSTests/WindowClassifierTests.swift` 的 `nilSubroleNeverTiled` 断言专门钉住了这条规则，注释写明它是"把 Finder 桌面形状的大窗口挡在树外的规则"。
+
+所以本张的实际收益是 **"不再因为 AX 暂时读不到而把窗口整个丢掉"**，窗口至少还在管理里（浮动层可导航、Z 序可控），而不是"启动就平铺"。
+
+### 遗留：真正解决"启动就平铺"要另开一张票
+
+两个候选方向，各有代价，本张都不做：
+
+1. **启动时序**：等第一次 `spaceChanged` 或等活动 Space 稳定后再 `retileAll()`。风险是延迟启动。
+2. **分类器对 nil subrole 的处置**：让"AX 读不到"与"AX 说是非标准"区分开——前者是证据不足，后者是否定。这会改动 `WindowClassifier.resolve` 与 `nilSubroleNeverTiled` 那条 ADR 级断言，属于重新裁决，不是顺手改。
+
+### 偏差与观察
+
+- 本张原本预期能直接解决"启动不平铺"，实测结论是只解决了一半（不再丢窗口）。这条已如实写在上面的结论里。
+- 实现过程中写过两个一次性探针测试（`ProbeRealMachineTests` / `ProbeCensusTests`），都依赖真机可访问性状态且全量枚举窗口极慢（这台机器上单个 AX 往返最坏 1.5 秒，436 个窗口跑不完）。**两个探针都已在提交前删除，不进仓库**——它们在有权限的机器上会得到 0 计数，"通过"却什么都没验证。
