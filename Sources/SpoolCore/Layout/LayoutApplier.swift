@@ -156,6 +156,29 @@ enum LayoutApplier {
             // other path this window is applied regardless, and the read would be a wasted round trip.
             let liveFrame = lastApplied == effect ? liveFrame(of: live, against: effect) : nil
 
+            // 系统不照办时不能每趟都重写。`needsApply` 在没有记录或记录变了时无条件为真，这是对的；
+            // 但同一条记录连续几趟都没在实时几何上得到确认时，它同样为真——按它走就是 0.3s 一趟、
+            // 永远重写同一个注定失败的尺寸。AX 连位置都读不到时更糟：每趟多一条 `error`。
+            //
+            // 连续 `ManagedWindows.unconfirmedRetryLimit` 趟没确认之后停手，并报一条 fault——spec 给
+            // fault 的第二个定义原文就是"记录与实时矩形连续两次不符"。只写不确认与根本读不到走的是
+            // 同一个机制：两种形态都会在没有这一次停手时永不收敛。
+            if lastApplied == effect, !liveWindowIsInPlace(effect, liveFrame: liveFrame) {
+                if managed.unconfirmedStreak(for: winID) >= ManagedWindows.unconfirmedRetryLimit {
+                    // 已经放弃过这个窗口：这一趟既不写，也不再报。
+                    continue
+                }
+                if managed.recordUnconfirmedPass(winID) {
+                    diagnostics.invariantBroken(
+                        "window frame unconfirmed on consecutive passes",
+                        fields: [DiagnosticField.window: "\(winID.rawValue)"]
+                    )
+                    continue
+                }
+            } else {
+                managed.clearUnconfirmedPass(winID)
+            }
+
             guard needsApply(effect: effect, lastApplied: lastApplied, liveFrame: liveFrame) else {
                 reportSkip(winID, state: state, diagnostics: diagnostics)
                 continue

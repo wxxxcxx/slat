@@ -14,6 +14,7 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
     private var listedWindows: [Window] = []
     private var focusedID: WindowID?
     private var clampedFrames: [WindowID: Rect] = [:]
+    private var unreadableFrames: Set<WindowID> = []
     private var displayList: [DisplayInfo] = []
     private var pointer: Point = .zero
 
@@ -69,6 +70,15 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         clampedFrames[windowID] = frame
     }
 
+    /// 让 Accessibility 读不到这一窗口的矩形：之后的 `window(_:)` 都返回 `frame == nil`。
+    ///
+    /// 读不到不是"没有窗口"——窗口本身仍在，只是它现在答不出自己在哪。布局必须区分这两种情况。
+    func makeFrameUnreadable(_ windowID: WindowID) {
+        lock.lock()
+        defer { lock.unlock() }
+        unreadableFrames.insert(windowID)
+    }
+
     func setFocused(_ windowID: WindowID?) {
         lock.lock()
         defer { lock.unlock() }
@@ -102,7 +112,8 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         log.record(.read(.init(kind: .window(windowID))))
         lock.lock()
         defer { lock.unlock() }
-        return entries[windowID]
+        guard let entry = entries[windowID] else { return nil }
+        return unreadableFrames.contains(windowID) ? entry.withFrame(nil) : entry
     }
 
     func limits(of windowID: WindowID) -> WindowLimits {

@@ -194,4 +194,78 @@ struct LayoutConvergenceTests {
         #expect(desktop.window(id)?.frame == Self.containerRect)
     }
 
+    // MARK: - 3. 读得到、但持续与请求不符时停手
+
+    @Test("a frame that never matches its request stops being rewritten and is reported once")
+    @MainActor
+    func persistentlyMismatchedFrameGivesUp() {
+        let id: WindowID = 5_300_003
+        let log = OrderedEventLog()
+        let desktop = FakeDesktop(log: log)
+        let writer = FakeWindowWriter(log: log, desktop: desktop)
+        let diagnostics = FakeDiagnostics(log: log)
+
+        // 容器 927×494：系统把这个宽度的写入夹到 930，差 3.0 超出尺寸容差，于是每一趟都判"没到位"。
+        let narrowScreen = Rect(x: 0, y: 0, width: 951, height: 518)
+        let narrowContainer = Rect(x: 12, y: 12, width: 927, height: 494)
+        let (live, limits) = Self.window(id, frame: narrowContainer)
+        desktop.insert(live, limits: limits)
+        desktop.clampFrame(id, to: Rect(x: 12, y: 12, width: 930, height: 494))
+
+        let tree = Self.tree(with: id, in: narrowScreen)
+        let managed = Self.managed(desktop: desktop, writer: writer)
+
+        for _ in 1...4 {
+            Self.apply(
+                tree: tree,
+                screen: narrowScreen,
+                managed: managed,
+                desktop: desktop,
+                writer: writer,
+                diagnostics: diagnostics
+            )
+        }
+
+        #expect(log.writes.count <= 2, "a write the system keeps refusing must stop being issued, got \(log.writes.count)")
+
+        let faults = log.diagnostics.filter { $0.level == .fault }
+        #expect(faults.count == 1, "giving up on a window is reported exactly once, got \(faults.count)")
+        #expect(faults.first?.fields["window"] == "\(id.rawValue)")
+    }
+
+    // MARK: - 4. 连位置都读不到时同样停手
+
+    @Test("a window whose frame cannot be read stops being rewritten and is reported once")
+    @MainActor
+    func unreadableFrameGivesUp() {
+        let id: WindowID = 5_300_004
+        let log = OrderedEventLog()
+        let desktop = FakeDesktop(log: log)
+        let writer = FakeWindowWriter(log: log, desktop: desktop)
+        let diagnostics = FakeDiagnostics(log: log)
+
+        let (live, limits) = Self.window(id, frame: Self.containerRect)
+        desktop.insert(live, limits: limits)
+        desktop.makeFrameUnreadable(id)
+
+        let tree = Self.tree(with: id)
+        let managed = Self.managed(desktop: desktop, writer: writer)
+
+        for _ in 1...4 {
+            Self.apply(
+                tree: tree,
+                managed: managed,
+                desktop: desktop,
+                writer: writer,
+                diagnostics: diagnostics
+            )
+        }
+
+        #expect(log.writes.count <= 2, "an unreadable frame must not be rewritten every pass, got \(log.writes.count)")
+
+        let faults = log.diagnostics.filter { $0.level == .fault }
+        #expect(faults.count == 1, "giving up on a window is reported exactly once, got \(faults.count)")
+        #expect(faults.first?.fields["window"] == "\(id.rawValue)")
+    }
+
 }
