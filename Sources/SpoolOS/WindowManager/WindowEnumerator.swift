@@ -47,6 +47,29 @@ public struct WindowFilterOptions: Sendable {
         standardWindowsOnly: false,
         minimumSize: Size(width: 50, height: 50)
     )
+
+    /// Standard windows **wherever they are**, on screen or not.
+    ///
+    /// 这一档只有复原流程需要，因为它的判据是"这个窗口现在在屏外"：`onScreenOnly` 会在那条判据
+    /// 之前就把候选删掉，而 `kCGWindowIsOnscreen` 为假的窗口恰恰是要找的那批。真机上确实有窗口停在
+    /// 正常位置却报 `onscreen=false`（Zed `#14183`，`1880x495 at (20,51)`），所以这不是理论边界。
+    ///
+    /// 两个"不"是刻意的，都是为了让它在**退出流程里**能用：
+    ///
+    /// - 不做 `standardWindowsOnly`：那会为全机每一个窗口做一次 `AXWindows` 往返。真机上实测
+    ///   （`sample` 抓到的调用栈）这一步能把 `spool quit` 卡在 `AXUIElementCopyAttributeValue`
+    ///   里几十秒——退出流程不许有一次全机 AX 扫描。"标准"由调用方在留下来的少数候选上判：
+    ///   先按 `layer == .normal` 免费筛一遍，只为真的屏外的那些读一次活窗口。
+    /// - 保留 50×50 的尺寸下限（读 `cgBounds`，不碰 AX）：它挡掉零尺寸的辅助面。
+    ///
+    /// 真机实测这条路径在 978 个窗口的机器上的代价：枚举加层/几何筛选 50.6ms，屏外候选 5 个，
+    /// 每个候选一次 `AXWindows` 往返共 120.7ms，合计 171.2ms（`/tmp/t10probe/rostercost`）。
+    /// 相比之下 `standardWindowsOnly` 要对 978 个窗口各做一次往返——那才是 `spool quit` 卡住的形态。
+    public static let anywhereAnyWindow = WindowFilterOptions(
+        onScreenOnly: false,
+        standardWindowsOnly: false,
+        minimumSize: Size(width: 50, height: 50)
+    )
 }
 
 /// Provides window enumeration APIs returning unified `Window` facts.
