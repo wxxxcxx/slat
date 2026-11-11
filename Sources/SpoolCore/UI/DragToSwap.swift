@@ -33,7 +33,11 @@ final class DragToSwap {
         }
     }
 
-    /// Called when the drag gate opens or closes.
+    /// 拖拽闸门开合的通知。
+    ///
+    /// 装配点（`TilingCoordinator`）把它折算成 `LayoutScheduler.setGate(.dragging, open:)`：一趟对账会
+    /// 把正在拖的窗口插回树里，所以拖动期间那一趟必须被拦下。这里只报告"有没有一次拖动在进行"，不
+    /// 知道调度器存在——反向依赖不成立，闸门的判定也就只有一处。
     var onDraggingChange: ((Bool) -> Void)?
 
     /// Called after a drop swapped two windows, so the caller can lay the tree out again.
@@ -41,6 +45,20 @@ final class DragToSwap {
     /// The swap itself is this type's business; re-running the layout pass is not, because the pass belongs
     /// to whoever owns the tree and the overlays.
     var onSwapped: (() -> Void)?
+
+    /// 光标底下那个容器。
+    ///
+    /// 具名而不返回元组：命中判定有三个结果（叶容器标识、窗口、容器矩形），它们是三件不同的事——
+    /// 高亮用矩形、换位用窗口、日志与断言用叶标识——元组的 `hit.0` / `hit.1` 读不出意图，加一个
+    /// 字段时也无从判断谁该跟着改。
+    struct ContainerHit: Equatable {
+        /// 命中叶容器在树里的节点标识：同一窗口换一个容器时，它就是"哪个容器"的答案。
+        let leafID: UUID
+        /// 那个容器现在装着的窗口。换位换的就是它。
+        let windowID: WindowID
+        /// 容器的矩形。高亮画在它上面，所以它必须与判定用的是同一个矩形。
+        let rect: Rect
+    }
 
     /// 光标底下那个容器的唯一判定。
     ///
@@ -54,7 +72,7 @@ final class DragToSwap {
         excluding: WindowID,
         in tree: ContainerTree,
         geometry: ScreenGeometry
-    ) -> (leafID: UUID, windowID: WindowID, rect: Rect)? {
+    ) -> ContainerHit? {
         let layouts = tree.computeLayout(in: geometry.visibleFrame)
 
         // 只遍历叶容器：split 的矩形包住它的子叶，一起参与匹配就会命中父容器，而用户看到的是窗口。
@@ -62,7 +80,7 @@ final class DragToSwap {
         for (leaf, windowID) in tree.allLeaves() where windowID != excluding {
             guard let rect = layouts[leaf.id] else { continue }
             if rect.contains(cursor) {
-                return (leafID: leaf.id, windowID: windowID, rect: rect)
+                return ContainerHit(leafID: leaf.id, windowID: windowID, rect: rect)
             }
         }
         return nil

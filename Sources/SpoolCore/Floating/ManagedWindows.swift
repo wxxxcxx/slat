@@ -1,5 +1,5 @@
+import Foundation
 import SpoolOS
-import AppKit
 
 /// The windows the runtime manages, and what stands in for each one while it is parked offscreen.
 ///
@@ -248,13 +248,31 @@ final class ManagedWindows {
         }
         guard classify(window) != .ignored else { return false }
         if window.isMinimized || window.isFullScreen { return false }
-        if let app = NSRunningApplication(processIdentifier: window.pid.rawValue), app.isHidden {
-            return false
-        }
+        // 应用隐藏状态由读数侧填（`LiveWindow.isHidden`）：核心模块不自己去问 `NSRunningApplication`，
+        // 见 ADR-0008。
+        if window.isHidden { return false }
         return true
     }
 
     // MARK: - Membership
+
+    /// 这个窗口是不是我们的：曾经被分类为 `tiled` 或 `floating`。
+    ///
+    /// 判据读的是 `classCache`——那份缓存只装"引擎真的纳管过的窗口"，`invalidate` 与
+    /// `pruneCaches` 会在窗口离开或消失时清掉。它回答的是一个**过去时**的问题（"我们管过它吗"），
+    /// 与 `isManaged(_:)` 回答的现在时（"它现在还算不算受管"）刻意分开：
+    ///
+    /// 复原流程要找的正是"我们管过、而它现在在屏外"的那批，而 `isManaged(_:)` 的分类器在
+    /// `WindowFacts.isOnScreen` 为假时直接答 `.ignored`——用它当判据会先把候选全部排除。所以
+    /// "受不受管"这件事只能从这份缓存里读，不能重新分类一次。
+    ///
+    /// 一次字典查表，没有系统调用：调用方可以在枚举每一个窗口时都问一遍。
+    func isOurWindow(_ windowID: WindowID) -> Bool {
+        switch classCache[windowID] {
+        case .tiled, .floating: return true
+        case .ignored, nil: return false
+        }
+    }
 
     /// Records that a window became tiled.
     ///

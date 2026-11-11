@@ -34,6 +34,16 @@ public struct LiveWindow: Identifiable, Equatable, Sendable, CustomStringConvert
     /// 窗口是否处于 macOS 原生全屏。
     public let isFullScreen: Bool
 
+    /// 窗口所属**应用**是否被隐藏（Cmd+H）。
+    ///
+    /// 这是应用的状态，不是窗口的状态，但它对引擎的效果与窗口自身的最小化/全屏一样：整个应用被
+    /// 隐藏时它的窗口都不在屏幕上，写几何只会让它们下次显示时出现在一个奇怪的位置。
+    ///
+    /// 它由读数侧填（`WindowEnumerator` 从 `NSRunningApplication` 取），因为核心模块不许直接问系统。
+    /// 以前 `SafetyRestorer` 与 `ManagedWindows` 各自去构造 `NSRunningApplication` 问一次，那正是
+    /// ADR-0008 要消灭的形状：同一个"窗口现在怎么样"有两个读取入口，测试也就只能靠真实进程。
+    public let isHidden: Bool
+
     public var id: WindowID { facts.id }
     public var pid: ProcessID { facts.pid }
     public var appName: String? { facts.appName }
@@ -50,7 +60,11 @@ public struct LiveWindow: Identifiable, Equatable, Sendable, CustomStringConvert
         isMovable: Bool,
         isResizable: Bool,
         isMinimized: Bool,
-        isFullScreen: Bool
+        isFullScreen: Bool,
+        /// 应用是否被隐藏。生产的两处读取（`WindowEnumerator.liveWindow(from:)`）必须显式传真值；
+        /// 默认值只服务于测试夹具：绝大多数用例不关心 Cmd+H，让它们都写一个 `isHidden: false`
+        /// 只会把注意力从被测的事实上挪开。
+        isHidden: Bool = false
     ) {
         self.facts = facts
         self.frame = frame
@@ -60,6 +74,7 @@ public struct LiveWindow: Identifiable, Equatable, Sendable, CustomStringConvert
         self.isResizable = isResizable
         self.isMinimized = isMinimized
         self.isFullScreen = isFullScreen
+        self.isHidden = isHidden
     }
 
     public var description: String {
