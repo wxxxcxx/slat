@@ -1,6 +1,6 @@
 # 09 — 退出时优雅复原漏掉一半停放窗口，而 `spool quit` 报告成功
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: —
 
 Type: task
@@ -105,6 +105,12 @@ try? AccessibilityBridge.setPointAttribute(kAXPositionAttribute ...)   // 第 3 
 - `SystemWindowWriter` 的完整稳定化协议重写。本票只处理"原点的成败要不要影响返回值"这一处。
 
 ## Answer
+
+**状态：本票要修的两件事都修好了，但票里那句验收（"每一个都回到屏内"）未达成——它依赖的两条残留另开了 10 号票。**
+
+修好的是：原点被尺寸写入弹回（三次真机验证，所有有替身的窗口原点都落在 `(610,306)`），以及退出静默成功（现在会报 `graceful restore incomplete | reason=N`）。
+
+未达成的是：minHeight 挡住目标的窗口被判成假失败（原点已到位、只是高度缩不到 500），以及没有替身的窗口根本不在复原名单里（Zed `#5696` 三次没回来且一条日志都没有）。两条都在 10 号票。
 
 **结论：候选 (b)。** 原点写入**全部成功**（三次 AX 调用都返回 `0`），是**之后**的写入把它挪回去的。
 挪它的不是别的进程，正是 `place()` 自己的第 2 步与第 4 步。
