@@ -109,15 +109,17 @@ enum LayoutApplier {
     /// 真的挪动过的窗口仍算"挪动过"。
     static let frameTolerance: Double = 1.0
 
-    /// 尺寸容差，单位点，与 `SystemWindowWriter.place` 自己的写后判定阈值对齐。
+    /// 尺寸容差，单位点，与 `SystemWindowWriter.place` 自己的写后判定阈值**是同一个常量**。
     ///
-    /// 两个量原本共用一个 1.0，于是差值落在 (1.0, 2.0] 时双方会给出相反的结论：writer 认为这次写入
-    /// 已经到位、不再重试，这里却认为没到位、每 0.3s 重写一次注定被夹住的尺寸。系统把窗口夹到某个
-    /// 离散宽度不是"窗口被挪走了"，那是它对一次合法写入的答复；把它当漂移就会得到永不收敛的布局。
+    /// 两个量原本各写一份 1.0 / 2.0，于是差值落在 (1.0, 2.0] 时双方会给出相反的结论：writer 认为这次
+    /// 写入已经到位、不再重试，这里却认为没到位、每 0.3s 重写一次注定被夹住的尺寸。系统把窗口夹到
+    /// 某个离散宽度不是"窗口被挪走了"，那是它对一次合法写入的答复；把它当漂移就会得到永不收敛的布局。
+    ///
+    /// 现在两边都读 `WindowWriteTolerance.size`：只靠注释互相指认的两个字面量迟早会分头漂移。
     ///
     /// 位置仍用 `frameTolerance`：拖动与圆角取整都在 1 点这个量级，放宽它会牺牲"窗口被拖偏就拉回"
     /// 这条既有行为。
-    static let sizeTolerance: Double = 2.0
+    static let sizeTolerance: Double = WindowWriteTolerance.size
 
     /// Applies container geometry to all managed tiled windows and returns the layout of the pass.
     ///
