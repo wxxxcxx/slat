@@ -171,7 +171,7 @@ func handleToggleFloating() {
 /// Handles `spool rescue`.
 ///
 /// 成功率不能只问 `resp.success`：那只说明 daemon 处理了这条请求。一个窗口都没召回来时它同样是
-/// `true`，这就是用户实际遇到过的那种假成功。真相只有载荷里的三个计数，文案与退出码由
+/// `true`，这就是用户实际遇到过的那种假成功。真相只有载荷里的四个计数，文案与退出码由
 /// `RescueSummary` 决定（在 `SpoolCore`，所以有测试）。
 func handleRescue() {
     do {
@@ -181,19 +181,26 @@ func handleRescue() {
             return
         }
         // 缺任何一个计数就不许猜：宁可报失败，也不把"不知道"当成"水到渠成"。
+        //
+        // 错配有两个方向：旧 daemon + 新 CLI（旧载荷没有 `scanned` / `unreadable`），以及新
+        // daemon + 旧 CLI（旧代码只认已经被删掉的那个键，于是只看 `resp.success`）。这句文案要
+        // 同时指到两边，否则用户按提示把 daemon 重装一遍，问题仍在这个 CLI 上。
         guard
-            let attempted = resp.data?["attempted"]?.doubleValue,
+            let scanned = resp.data?["scanned"]?.doubleValue,
+            let offscreen = resp.data?["offscreen"]?.doubleValue,
             let moved = resp.data?["moved"]?.doubleValue,
-            let refused = resp.data?["refused"]?.doubleValue
+            let unreadable = resp.data?["unreadable"]?.doubleValue
         else {
-            print("❌ Failed: rescue returned no outcome counts (is the daemon older than this CLI?)")
+            print("❌ Failed: rescue returned no outcome counts "
+                + "(is the daemon or the CLI out of date? the rescue payload keys changed)")
             exit(1)
         }
 
         let summary = RescueSummary.describe(
-            attempted: Int(attempted),
+            scanned: Int(scanned),
+            offscreen: Int(offscreen),
             moved: Int(moved),
-            refused: Int(refused)
+            unreadable: Int(unreadable)
         )
         print(summary.message)
         if summary.isFailure { exit(1) }

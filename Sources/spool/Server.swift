@@ -247,14 +247,19 @@ public final class SpoolServer: @unchecked Sendable {
             ]))
 
         case RPCMethod.rescue.rawValue:
-            // 载荷带上三个计数，不再只有一句 "rescued"：`success` 只表示这条请求被处理了，
-            // 而窗口有没有真的回来，调用方只能从这三个数字里知道。
+            // 载荷带上四个计数，不再只有一句 "rescued"：`success` 只表示这条请求被处理了，
+            // 而窗口有没有真的回来，调用方只能从这几个数字里知道。
+            //
+            // `scanned` 与 `unreadable` 不是补充信息：只有 `offscreen` 时，"零个屏外窗口"既可能是
+            // 真的没有，也可能是窗口都在而 Accessibility 一个位置都没答上来。后者必须报失败。
+            // `refused` 不进载荷：它是 `offscreen - moved`，线上只传独立量，免得两个数各说一套。
             let outcome = coordinator.orphanRescue()
             return RPCResponse.ok(id: request.id, data: .object([
                 "status": .string("rescued"),
-                "attempted": .number(Double(outcome.attempted)),
+                "scanned": .number(Double(outcome.scanned)),
+                "offscreen": .number(Double(outcome.offscreen)),
                 "moved": .number(Double(outcome.moved)),
-                "refused": .number(Double(outcome.refused))
+                "unreadable": .number(Double(outcome.unreadable))
             ]))
 
         case RPCMethod.swap.rawValue:
