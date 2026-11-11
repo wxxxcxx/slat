@@ -382,8 +382,13 @@ public final class TilingCoordinator: SyncTickRunner {
     ///
     /// Dependency order: the tick, the event sources and the observers stop first so nothing can re-enter,
     /// then the snapshot worker, then the window restore, then the overlay windows.
+    ///
+    /// `alreadyRestored` 存在是因为复原**只能跑一次**：`spool quit` 的 RPC 分支必须先拿到"几个没回来"
+    /// 才能应答，而应答之后 `stop()` 还要再收一次尾。第二次复原除了多等最多 3 × 0.3s，还会为同一个
+    /// 窗口再报一条 `error`——同一个失败被报两遍，日志里就分不清是一扇窗回不来还是两扇。
+    /// 传进来的那个数字就是第一次的结果；`nil` 表示还没跑过（信号退出走这条），这里自己跑。
     @discardableResult
-    public func stop() -> Int {
+    public func stop(alreadyRestored: Int? = nil) -> Int {
         diagnostics.lifecycle("reconciliation tick stopped")
 
         scheduler.stop()
@@ -393,7 +398,7 @@ public final class TilingCoordinator: SyncTickRunner {
 
         managed.stopProxyCapture()
 
-        let unrestored = safety.gracefulRestore()   // graceful restore (§5.5)
+        let unrestored = alreadyRestored ?? safety.gracefulRestore()   // graceful restore (§5.5)
         reportUnrestored(unrestored)
         focus.hideBackdrop()
         dragToSwap.hideOverlay()

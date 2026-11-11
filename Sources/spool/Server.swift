@@ -26,6 +26,35 @@ public final class SpoolServer: @unchecked Sendable {
     private var signalSources: [DispatchSourceSignal] = []
     private init() {}
 
+    /// 复原只跑一次的结果：`quit` 的 RPC 分支先跑它拿到数字，`stop()` 复用它。
+    ///
+    /// 为什么必须只跑一次：复原最坏是每窗口 3 次尝试 × 0.3s，而且每个回不来的窗口都会报一条 `error`。
+    /// 跑第二遍不会得到不同的答案，只会让退出多等一段、并在日志里把同一个失败记两遍——同一个窗口
+    /// 报两条 error，读日志的人就分不清是一扇窗回不来还是两扇。
+    ///
+    /// 它同时是"复原必须在应答之前同步跑完"的落点：`stop()` 里的 `exit(0)` 会抢在异步任务前面，而
+    /// 这段代码发生在 `handleRPCRequest` 返回之前——`IPCServer.handleClient` 是在 `onRPCRequest`
+    /// 返回之后才 `write` 套接字的，所以应答送达时窗口已经真的搬完了。
+    ///
+    /// 复原本身会在主线程上阻塞（`Thread.sleep` 等动画），而对账定时器也挂在主队列上，所以两者不会
+    /// 交错：不必先停节拍再复原。
+    @MainActor private var restoreOutcome: Int?
+
+    /// 退出前的复原，只跑一次。`nil` 表示"引擎从未起来过"，不是"零个没复原"。
+    ///
+    /// `coordinator == nil` 只出现在启动时权限没通过那条路径上（见 `start()`）：那种情况下本进程没有
+    /// 停放过任何窗口，编一个 0 出来会把"没做事"说成"做完了"。这条路径今天还被 `handleRPCRequest`
+    /// 开头那道 guard 挡在前面（引擎没起来时整条 RPC 返回失败），所以这里的 `nil` 分支是为"那道
+    /// guard 以后放宽"留的：应答里少一个键是诚实，多一个 0 是撒谎，两个成本不对称。
+    @MainActor
+    private func unrestoredBeforeQuit() -> Int? {
+        if let restoreOutcome { return restoreOutcome }
+        guard let coordinator else { return nil }
+        let count = coordinator.gracefulRestore()
+        restoreOutcome = count
+        return count
+    }
+
     /// Starts the Spool window management service with LPC / RPC server.
     public func start() {
         guard !isRunning else { return }
@@ -123,20 +152,26 @@ public final class SpoolServer: @unchecked Sendable {
         // `handleRPCRequest` (wrapped in `DispatchQueue.main.sync`) and both signal sources use
         // `queue: .main`. `assumeIsolated` states that fact instead of hopping asynchronously, which is
         // what made `exit(0)` win the race.
-        let unrestored = MainActor.assumeIsolated {
+        //
+        // 复原的数字只有一份：`quit` 的 RPC 分支已经跑过复原就复用它（`restoreOutcome`），信号退出
+        // 这条路径则让 `coordinator.stop()` 自己跑。第二次写窗口不会改变结论，只会多等一段、并为
+        // 同一个窗口再报一条 error。
+        let unrestored = MainActor.assumeIsolated { () -> Int? in
             // 先摘热键，再停引擎：反过来的话 `coordinator.stop()` 会把窗口还原，
             // 而这段时间里按下的和弦还会打到已经停掉的引擎上。
             GlobalHotkeyManager.shared.stop()
-            return self.coordinator?.stop()
+            guard let coordinator = self.coordinator else { return nil }
+            return coordinator.stop(alreadyRestored: self.restoreOutcome)
         }
 
-        // 复原的结果在这里落地：`quit` 的 RPC 响应在 `stop()` 之前就发出去了（见
-        // `handleRPCRequest` 里的 `asyncAfter`），而 `stop()` 自己调 `exit(0)`，没有把结果回给
-        // 命令行的机会。所以"有几个窗口没回来"只能以一行文字出现在 daemon 的退出输出里——
-        // 它是用户不必翻统一日志就能立刻看到这件事的唯一地方。
+        // 这一个数字有两个出口，说的是同一件事：
         //
-        // 做成 RPC 载荷要让 `quit` 等复原跑完再应答，那会把退出从一次同步收尾变成有 IPC 往返的
-        // 路径，牵动信号与热键两个调用方。这张票的范围只到"不再静默成功"。
+        // 1. `quit` 的 RPC 应答（见 `handleRPCRequest` 的 `quit` 分支）：用户在另一个终端敲
+        //    `spool quit`，他只看得到那里。
+        // 2. 下面这几行：`spool run` 那个终端里的记录。信号退出（Ctrl+C / kill）没有 RPC 应答，
+        //    这条输出是唯一的出口。
+        //
+        // 两处都保留，因为它们服务的是两个不同的人：敲命令的人与看着 daemon 的人。
         // `nil` 只出现在引擎从未起来过的那条路径上（启动时权限没通过）：那种情况下本进程没有
         // 停放过任何窗口，说"都复原了"并不违背事实，但更容易误导，所以什么都不说。
         switch unrestored {
@@ -368,10 +403,18 @@ public final class SpoolServer: @unchecked Sendable {
             }
 
         case RPCMethod.quit.rawValue:
+            // 复原必须在这里、在应答之前同步跑完：`stop()` 里的 `exit(0)` 会抢在异步任务前面，
+            // 而应答是在这个函数返回之后才写回套接字的。
+            let unrestored = unrestoredBeforeQuit()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
                 self?.stop()
             }
-            return RPCResponse.ok(id: request.id, data: .flat(["status": "shutting_down"]))
+            // 没有数字就不写这个键，不留一个撒谎的 0：见 `unrestoredBeforeQuit()`。
+            var payload: [String: RPCValue] = ["status": .string("shutting_down")]
+            if let unrestored {
+                payload["unrestored"] = .number(Double(unrestored))
+            }
+            return RPCResponse.ok(id: request.id, data: .object(payload))
 
         default:
             return RPCResponse.failure(id: request.id, message: "Unknown RPC method '\(request.method)'")

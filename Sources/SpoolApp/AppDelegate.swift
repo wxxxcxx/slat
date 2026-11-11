@@ -53,10 +53,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 菜单动作的唯一出口：一次 RPC，失败就把 daemon 记成没在跑并刷新图标。
     ///
     /// 所有动作都走这里，所以"某个菜单项忘了处理连不上"这类不一致不可能出现。
+    ///
+    /// `quit` 要单独给一个更长的超时：daemon 在应答之前先把屏外窗口搬回屏幕，最坏是每窗口
+    /// 3 次尝试 × 0.3s。用默认的 3 秒时窗口一多，菜单这边会先超时并把 daemon 记成"没在跑"，
+    /// 而事实上它正在收尾——图标于是与服务状态相反。
     @discardableResult
     private func send(_ method: String, _ params: [String: String]? = nil) -> RPCResponse? {
         do {
-            return try IPCClient.call(method: method, params: params)
+            let request = RPCRequest(method: method, params: params)
+            if method == RPCMethod.quit.rawValue {
+                return try IPCClient.send(request: request, timeoutSeconds: 30)
+            }
+            return try IPCClient.send(request: request)
         } catch {
             daemonRunning = false
             updateStatusItem()

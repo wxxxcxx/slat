@@ -352,11 +352,25 @@ func handleResize(args: [String]) {
     }
 }
 
+/// 退出请求的超时：复原是在应答**之前**跑的，所以这条请求要等到窗口全部搬完才回。
+///
+/// `IPCClient.call` 的默认超时是 3 秒，而复原最坏是每窗口 3 次尝试 × 0.3s：窗口一多，命令行会在
+/// daemon 还在搬窗口的时候先超时，用户看到"daemon is not running"，事实却是它正在收尾。
 func handleQuitDaemon() {
     do {
-        let resp = try IPCClient.call(method: "quit")
+        // 直接构造请求，不走 `call` 的默认 3 秒。
+        let request = RPCRequest(method: "quit")
+        let resp = try IPCClient.send(request: request, timeoutSeconds: quitRestoreTimeoutSeconds)
         if resp.success {
-            print("✅ Spool daemon terminated.")
+            // 没复原的窗口数由 daemon 在应答里回传。缺这个键（引擎从未起来）按 0 处理：那种情况下
+            // 本进程没有停放过任何窗口。
+            let unrestored = Int(resp.data?["unrestored"]?.doubleValue ?? 0)
+            if unrestored > 0 {
+                print("⚠️  Spool daemon terminated, but \(unrestored) window(s) could not be moved back on screen.")
+                print("   See `log show --predicate 'subsystem == \"com.spool\"'` for which ones and why.")
+            } else {
+                print("✅ Spool daemon terminated.")
+            }
         } else {
             print("❌ Failed: \(resp.error ?? "Unknown error")")
         }
@@ -364,6 +378,9 @@ func handleQuitDaemon() {
         print("❌ Spool daemon is not running.")
     }
 }
+
+/// `spool quit` 等复原跑完的上限。比最坏情况（窗口数 × 3 × 0.3s）宽得多，只是不让命令行无限等。
+let quitRestoreTimeoutSeconds = 30
 
 func handleGenericRPC(args: [String]) {
     guard let method = args.first else {
