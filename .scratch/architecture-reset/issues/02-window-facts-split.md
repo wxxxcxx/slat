@@ -1,6 +1,6 @@
 # 02 — 窗口退回纯事实，读与写走可注入 port
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01
 
 ## 目标
@@ -52,3 +52,21 @@ Blocked by: 01
 - 显示器与 Space 读数的实现（下一阶段）。
 - 替身呈现 port（下一阶段）。
 - 截图（后续阶段）。
+
+## Answer
+
+已完成，两个提交：`2c2a267`（引擎窗口 I/O 改走可注入 port，29 个文件中的源码部分）与 `1d0825c`（用假桌面驱动整趟布局的测试）。
+
+**接口**：
+- `Window` 只剩事实（id、pid、appName、layer、isOnScreen、snapshot、cgBounds），全部 `let`，无系统调用、无可变 AX 缓存，`Sendable` 且不再是 `@unchecked`。
+- `DesktopReading`：`windows(filter:on:)` 返回轻量 `[Window]`，`window(_:)` 返回 `LiveWindow`，另有 `limits(of:)`、`focusedWindow()`，以及显示器 / Space 的一组签名（生产读数留待 03）。
+- `WindowWriting`：`place(_:at:clamping:)`（内部完整稳定化协议）、`park`、`raise`、`activate`、`minimize`。
+- 生产适配器 `SystemDesktop`、`SystemWindowWriter`；`TilingCoordinator` 保留无参便利 init，并新增可注入 init。
+
+**测试**：`swift test` 311 条、25 套件全绿；测试声明数 422 → 426（新增 4 条，无删减）。新增 `Tests/SpoolKitTests/WindowPortsLayoutTests.swift`，用共用 `OrderedEventLog` 的假读数 / 假写入 / 假诊断断言：装得下时落到容器矩形、外力挪走后下一趟拉回、写入被拒绝时恰好一条 error 级事件、未变化的窗口第二趟零写入。
+
+**两处偏差**：
+1. ticket 测试第 2 条"替身先呈现、真实窗口才停车"的次序断言依赖 04 才引入的替身呈现 port；按要求未提前造 port，已在测试文件头注明留到 04。
+2. 为使"写入被拒绝"当下就有可断言的证据，新增了最小 `DiagnosticsReporting` 接缝（`DiagnosticLevel` / `DiagnosticEvent` / `NoopDiagnostics`）。完整五档语义、其余八处静默失败与统一日志转发仍归 06。
+
+**遗留判断**：`SystemDesktop.window(_:)` 目前经 `WindowEnumerator.findWindow` 重新枚举窗口列表；引擎每趟对账会按窗口逐次调用，窗口数很多时比旧的惰性 AX 缓存多一轮枚举。属实现细节，可在后续阶段优化为按 ID 直接查询。

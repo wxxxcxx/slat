@@ -1,17 +1,18 @@
-import SpoolKit
+import SpoolOS
 import AppKit
 
 /// The windows the runtime manages, and what stands in for each one while it is parked offscreen.
 ///
 /// This type owns the state that answers "what is managed, and where does it live": the floating
-/// layer, the three classification caches, the proxy window table, and the background snapshot worker
-/// that feeds those proxies. On the pre-split coordinator those were six separate fields written from
-/// five different sections, so any change to membership policy meant editing a class with seven other
-/// reasons to change.
+/// layer, the three classification caches, the record of what each stand-in currently looks like, and
+/// the background snapshot worker that feeds those stand-ins. On the pre-split coordinator those were
+/// six separate fields written from five different sections, so any change to membership policy meant
+/// editing a class with seven other reasons to change.
 ///
-/// The proxies stay beside the membership because a proxy exists exactly while a managed window is
-/// parked: whoever removes the window must remove its proxy in the same breath. Splitting them would
-/// put that pairing back in the coordinator.
+/// The stand-in record stays beside the membership because a stand-in exists exactly while a managed
+/// window is parked: whoever removes the window must take down its stand-in in the same breath.
+/// Splitting them would put that pairing back in the coordinator. The windows themselves live behind
+/// `StandInPresenter`, so this type never touches an `NSWindow`.
 ///
 /// Nothing here probes Accessibility: `WindowClassifier`'s stage-two probe arrives as the
 /// `querySizeSettable` argument, so this type is testable without a real window. The caches exist
@@ -81,25 +82,77 @@ final class ManagedWindows {
     /// real window's frame before it trusts it.
     private var lastAppliedEffects: [WindowID: LayoutEffect] = [:]
 
-    /// Proxy windows keyed by the real window they stand in for.
-    private var proxies: [WindowID: OverflowProxyWindow] = [:]
+    /// 替身呈现 port。替身窗口的建、摆、毁全在它自己那边，这里只知道"给谁立替身"。
+    ///
+    /// Spec: `.scratch/architecture-reset/spec.md` §能力层的接口形态.
+    let standIns: StandInPresenter
 
     /// Background capture loop feeding the proxies.
     private let snapshotWorker: OffscreenSnapshotWorker
 
-    init(snapshotRefreshIntervalMilliseconds: Int) {
+    /// 状态转移的报告口：替身首次出现是用户看得见的一步，且只有这里知道"首次"。
+    private let diagnostics: DiagnosticsReporting
+
+    init(
+        snapshotRefreshIntervalMilliseconds: Int,
+        desktop: DesktopReading = SystemDesktop(),
+        writer: WindowWriting = SystemWindowWriter(),
+        standIns: StandInPresenter? = nil,
+        capture: Capture = SystemCapture(),
+        diagnostics: DiagnosticsReporting = NoopDiagnostics()
+    ) {
+        let presenter = standIns ?? SystemStandInPresenter(desktop: desktop)
+        self.standIns = presenter
+        self.diagnostics = diagnostics
         self.snapshotWorker = OffscreenSnapshotWorker(
-            refreshIntervalMs: snapshotRefreshIntervalMilliseconds
+            refreshIntervalMs: snapshotRefreshIntervalMilliseconds,
+            desktop: desktop,
+            writer: writer,
+            capture: capture,
+            diagnostics: diagnostics
         )
+
+        // 替身的三种手势回到这里，再由 `onProxyEvent` 交出去。接线放在构造时，与截图回调同一处，
+        // 于是"用户碰了替身"只有一条上报路径。
+        if let system = presenter as? SystemStandInPresenter {
+            system.onClicked = { [weak self] windowID in
+                self?.onProxyEvent?(.clicked(windowID))
+            }
+            system.onDragChanged = { [weak self] windowID, cursor in
+                self?.onProxyEvent?(.dragged(windowID, cursor: cursor))
+            }
+            system.onDragEnded = { [weak self] windowID, cursor in
+                self?.onProxyEvent?(.dropRequested(windowID, cursor: cursor))
+            }
+        }
         // Bound at construction, exactly where the pre-split coordinator bound it: the worker is only
         // *started* later, but a proxy created before that must already be reachable by the snapshot
         // callback.
         snapshotWorker.onSnapshotReady = { [weak self] windowID, screenshot in
             Task { @MainActor [weak self] in
-                self?.proxies[windowID]?.updateSnapshot(screenshot)
+                guard let self else { return }
+                // 帧是异步后到的：矩形取自上一趟布局记下的那条，内容换成刚拍到的帧。替身已经不在
+                // 场上时不再呈现——它被 `dismiss` 掉之后，这条回调不该让一个已消失的替身复活。
+                guard let rect = self.presentedRects[windowID] else { return }
+                self.standIns.present(standIn: windowID, at: rect, showing: .snapshot(screenshot))
+            }
+        }
+        // 缺权限时把替身降级成纯图标：截图这条路径已经走不通，再显示一个空截图框只会让人以为还在拍。
+        // 目标仍注册在 worker 里，权限恢复后下一拍成功就会把截图重新呈现上去，所以这里不需要额外状态。
+        snapshotWorker.onPermissionDenied = { [weak self] windowID in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard let rect = self.presentedRects[windowID] else { return }
+                self.standIns.present(standIn: windowID, at: rect, showing: .iconOnly)
             }
         }
     }
+
+    /// 每个替身最近一次呈现的矩形，供异步截图回调原地更新内容。
+    ///
+    /// 与 `lastAppliedEffects` 分开放：那条记录的是"这一趟写入产生了什么"，这条记录的是"替身现在
+    /// 长在哪个矩形上"，截图回调要的是后者。
+    private var presentedRects: [WindowID: Rect] = [:]
 
     // MARK: - Classification
 
@@ -160,11 +213,11 @@ final class ManagedWindows {
         return resolved
     }
 
-    private func isOwnWindow(_ window: Window) -> Bool {
+    private func isOwnWindow(_ window: LiveWindow) -> Bool {
         window.pid.rawValue == ProcessInfo.processInfo.processIdentifier
     }
 
-    func classify(_ window: Window) -> WindowClass {
+    func classify(_ window: LiveWindow) -> WindowClass {
         // Exclude Spool's own windows (overflow proxies, focus backdrop, split handles, etc.)
         if isOwnWindow(window) {
             return .ignored
@@ -173,7 +226,7 @@ final class ManagedWindows {
     }
 
     /// Whether the window is managed at all (tiled or floating).
-    func isManaged(_ window: Window) -> Bool {
+    func isManaged(_ window: LiveWindow) -> Bool {
         if isOwnWindow(window) {
             return false
         }
@@ -192,7 +245,7 @@ final class ManagedWindows {
     /// The subrole entry is written only when the live window could be read, and is written with a nil
     /// value when the read succeeded but the subrole is nil. The next classification therefore
     /// re-probes in exactly the cases it did before the split.
-    func recordTiled(_ windowID: WindowID, liveWindow: Window?) {
+    func recordTiled(_ windowID: WindowID, liveWindow: LiveWindow?) {
         classCache[windowID] = .tiled
         if let liveWindow {
             subroleCache[windowID] = liveWindow.subrole
@@ -201,7 +254,7 @@ final class ManagedWindows {
 
     /// Records that a window became floating, including the size-settability answer the caller already
     /// had to read in order to move the window.
-    func recordFloating(_ windowID: WindowID, sizeIsSettable: Bool, liveWindow: Window?) {
+    func recordFloating(_ windowID: WindowID, sizeIsSettable: Bool, liveWindow: LiveWindow?) {
         floatingLayer.cache(windowID, as: .floating, sizeIsSettable: sizeIsSettable)
         classCache[windowID] = .floating
         sizeSettableCache[windowID] = sizeIsSettable
@@ -276,37 +329,22 @@ final class ManagedWindows {
         snapshotWorker.stop()
     }
 
-    /// The proxy for a window, created on first use and wired to `onProxyEvent`.
-    func proxy(for window: Window) -> OverflowProxyWindow {
-        if let existing = proxies[window.id] {
-            return existing
+    /// 呈现 `windowID` 的替身，并记下它现在长在哪个矩形上。
+    ///
+    /// 引擎表达"立替身"的唯一入口：窗口的建与接线都在 port 后面，这里只管把引擎坐标系里的矩形与
+    /// 该显示的那一态交给它。
+    func presentStandIn(for windowID: WindowID, at rect: Rect, showing content: StandInContent) {
+        // 替身首次出现是用户看得见的转移；已经有替身的窗口只是换内容或挪位置，不该每趟都报一遍。
+        // 判断放在这里而不是替身 port 里，因为 port 不知道"之前有没有"。
+        let isFirstAppearance = presentedRects[windowID] == nil
+        presentedRects[windowID] = rect
+        standIns.present(standIn: windowID, at: rect, showing: content)
+        if isFirstAppearance {
+            diagnostics.stateTransition(
+                "stand-in appeared",
+                fields: [DiagnosticField.window: "\(windowID.rawValue)"]
+            )
         }
-
-        let proxy = OverflowProxyWindow(windowID: window.id, pid: window.pid)
-
-        proxy.onClicked = { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.onProxyEvent?(.clicked(window.id))
-            }
-        }
-        proxy.onDragChanged = { [weak self] cursorPoint in
-            Task { @MainActor [weak self] in
-                self?.onProxyEvent?(.dragged(window.id, cursor: cursorPoint))
-            }
-        }
-        proxy.onDragEnded = { [weak self] cursorPoint in
-            Task { @MainActor [weak self] in
-                self?.onProxyEvent?(.dropRequested(window.id, cursor: cursorPoint))
-            }
-        }
-
-        proxies[window.id] = proxy
-        return proxy
-    }
-
-    /// The proxy for a window, if it has one. Never creates.
-    func existingProxy(for windowID: WindowID) -> OverflowProxyWindow? {
-        proxies[windowID]
     }
 
     /// Orders a proxy out of the display and drops it.
@@ -319,8 +357,8 @@ final class ManagedWindows {
     /// A `LayoutEffect` carries no visibility — it says which proxy rect and parking rect were written —
     /// so it cannot notice that the proxy it describes has just been ordered out.
     func discardProxy(_ windowID: WindowID) {
-        proxies[windowID]?.orderOut(nil)
-        proxies.removeValue(forKey: windowID)
+        standIns.dismiss(for: windowID)
+        presentedRects.removeValue(forKey: windowID)
         lastAppliedEffects.removeValue(forKey: windowID)
     }
 
@@ -332,24 +370,28 @@ final class ManagedWindows {
     /// proxies it has just ordered out — and nothing else would notice, because a `LayoutEffect` has no
     /// visibility in it.
     func hideAllProxies() {
-        for proxy in proxies.values {
-            proxy.orderOut(nil)
+        // 逐条销毁而不是"藏起来"。port 只有呈现与销毁两个方法，而暂停之后再布局本来就该重新呈现
+        // 一次（替身的内容——图标与截图——都要按当时的容器重新算出来）。把"藏起来"留成真实实现
+        // 的私有行为会让真假两条路径走不同的分支，而这条分支正是这个 seam 要统一掉的东西。
+        for windowID in presentedRects.keys {
+            standIns.dismiss(for: windowID)
         }
+        presentedRects.removeAll()
         lastAppliedEffects.removeAll()
     }
 
     /// Orders out and forgets every proxy, used by `stop()`.
     func discardAllProxies() {
-        for proxy in proxies.values {
-            proxy.orderOut(nil)
+        for windowID in presentedRects.keys {
+            standIns.dismiss(for: windowID)
         }
-        proxies.removeAll()
+        presentedRects.removeAll()
         lastAppliedEffects.removeAll()
     }
 
     /// The windows that currently have a proxy: exactly the ones parked offscreen.
     var proxiedWindowIDs: [WindowID] {
-        Array(proxies.keys)
+        Array(presentedRects.keys)
     }
 
     // MARK: - Snapshot registration
@@ -360,6 +402,14 @@ final class ManagedWindows {
             targetAspectRatio: targetAspectRatio,
             bestCaptureSize: bestCaptureSize
         )
+    }
+
+    /// 推一拍截图轮询。
+    ///
+    /// 生产路径只由 worker 自己的定时器驱动；测试用它在不睡真实定时器的情况下推一拍，于是"拍到帧"
+    /// 与"缺权限"两条分支都能被断言，而不必靠等待节流间隔。
+    func performSnapshotRefreshPass() {
+        snapshotWorker.performRefreshPass()
     }
 
     func unregisterSnapshot(_ windowID: WindowID) {

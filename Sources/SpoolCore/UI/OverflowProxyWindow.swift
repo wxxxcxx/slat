@@ -1,4 +1,4 @@
-import SpoolKit
+import SpoolOS
 import AppKit
 
 /// Overflow Proxy Window (超限代理窗口)
@@ -22,6 +22,9 @@ public final class OverflowProxyWindow: NSWindow {
     public var onDragChanged: ((Point) -> Void)?
     public var onDragEnded: ((Point) -> Void)?
     public var onClicked: (() -> Void)?
+
+    /// 读指针位置的闭包，由引擎注入；指针直接以引擎坐标返回，窗口自己不做 AppKit 翻转。
+    public var pointerLocation: (() -> Point)?
 
     private var initialDragLocation: NSPoint?
     private var isDragging = false
@@ -91,25 +94,17 @@ public final class OverflowProxyWindow: NSWindow {
         }
     }
 
-    /// Updates the proxy window geometry and displays either State 3 (snapshot) or State 4 (icon-only).
-    public func update(
-        state: WindowTileState,
-        config: LayoutConfig
+    /// 摆到引擎坐标系的 `rect`，并显示 `content` 指定的那一态。
+    ///
+    /// 只渲染，不决定可见性：`orderFront` 由 `SystemStandInPresenter` 在呈现之后做，于是"呈现"
+    /// 这件事在事件日志里只出现一次，而不是窗口内部和调用方各来一次。
+    func update(
+        content: StandInContent,
+        at rect: Rect,
+        geometry: ScreenGeometry
     ) {
-        let targetRect = state.targetFrame
-
-        guard let primaryScreen = NSScreen.screens.first else { return }
-        let primaryHeight = primaryScreen.frame.height
-        let appKitOriginY = primaryHeight - (targetRect.y + targetRect.height)
-
-        let appKitFrame = NSRect(
-            x: targetRect.x,
-            y: appKitOriginY,
-            width: targetRect.width,
-            height: targetRect.height
-        )
-
-        self.setFrame(appKitFrame, display: true, animate: false)
+        let appKitFrame = geometry.appKitRect(for: rect)
+        self.setFrame(appKitFrame.cgRect, display: true, animate: false)
 
         // Layout internal views
         let bounds = effectView.bounds
@@ -122,27 +117,16 @@ public final class OverflowProxyWindow: NSWindow {
 
         titleLabel.frame = NSRect(x: 10, y: iconOriginY - 20.0, width: bounds.width - 20, height: 16)
 
-        switch state {
-        case .blurSnapshotProxy:
+        switch content {
+        case .snapshot(let screenshot):
             snapshotImageView.isHidden = false
+            if let screenshot {
+                snapshotImageView.image = screenshot.asNSImage()
+            }
             titleLabel.isHidden = bounds.height < 100
-        case .iconOnlyProxy:
+        case .iconOnly:
             snapshotImageView.isHidden = true
             titleLabel.isHidden = bounds.height < 100
-        default:
-            break
-        }
-
-        if !self.isVisible {
-            self.orderFront(nil)
-        }
-    }
-
-    /// Pushes a fresh screenshot from the background snapshot worker.
-    public func updateSnapshot(_ screenshot: WindowScreenshot) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            self.snapshotImageView.image = screenshot.asNSImage()
         }
     }
 
@@ -165,19 +149,15 @@ public final class OverflowProxyWindow: NSWindow {
         }
 
         if isDragging {
-            let screenPoint = NSEvent.mouseLocation
-            guard let primaryScreen = NSScreen.screens.first else { return }
-            let topY = primaryScreen.frame.height - screenPoint.y
-            onDragChanged?(Point(x: Double(screenPoint.x), y: Double(topY)))
+            guard let pointerLocation else { return }
+            onDragChanged?(pointerLocation())
         }
     }
 
     public override func mouseUp(with event: NSEvent) {
         if isDragging {
-            let screenPoint = NSEvent.mouseLocation
-            guard let primaryScreen = NSScreen.screens.first else { return }
-            let topY = primaryScreen.frame.height - screenPoint.y
-            onDragEnded?(Point(x: Double(screenPoint.x), y: Double(topY)))
+            guard let pointerLocation else { return }
+            onDragEnded?(pointerLocation())
         }
         isDragging = false
         initialDragLocation = nil

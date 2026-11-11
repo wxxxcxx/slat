@@ -1,4 +1,4 @@
-import SpoolKit
+import SpoolOS
 import Foundation
 
 /// Who currently holds focus: a node in the tiling tree, or a window in the

@@ -1,5 +1,6 @@
-import SpoolKit
+import SpoolOS
 import Foundation
+import SpoolSettings
 
 /// One `ContainerTree` per macOS Space, plus which Space is active.
 ///

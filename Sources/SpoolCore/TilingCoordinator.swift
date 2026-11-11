@@ -1,5 +1,6 @@
-import SpoolKit
+import SpoolOS
 import AppKit
+import SpoolSettings
 
 /// Main runtime coordinator for the Spool window manager application.
 ///
@@ -29,6 +30,15 @@ public final class TilingCoordinator: SyncTickRunner {
     private let dragToSwap = DragToSwap()
     private let events = SystemEventSources()
 
+    /// 引擎读取系统事实的入口，布局与安全恢复都从这里读。
+    private let desktop: DesktopReading
+
+    /// 引擎改动真实窗口的唯一入口。
+    private let writer: WindowWriting
+
+    /// 失败与状态转移的报告口。本次只接上布局写入失败一条。
+    private let diagnostics: DiagnosticsReporting
+
     /// Layout configuration (padding, gap, spread, thresholds).
     public var config: LayoutConfig
 
@@ -37,17 +47,45 @@ public final class TilingCoordinator: SyncTickRunner {
     /// Drives the 0.3s reconciliation tick.
     private var syncTimer: Timer?
 
-    public init(config: LayoutConfig = .default) {
-        let model = WindowModel(config: config)
+    /// Production assembly: the real desktop, the real writer, and diagnostics forwarded to the unified log.
+    ///
+    /// 类别取 `"engine"`：这个装配点报的是引擎自己的事（切 Space、不变量破裂、写入被拒），而不是读数
+    /// 或截图。`log show --predicate 'subsystem == "com.spool" AND category == "engine"'` 就能只看它们。
+    public convenience init(config: LayoutConfig = .default) {
+        self.init(
+            config: config,
+            desktop: SystemDesktop(),
+            writer: SystemWindowWriter(),
+            diagnostics: UnifiedLogDiagnostics(category: "engine")
+        )
+    }
+
+    /// Injectable assembly, used by tests to drive the whole engine against a fake desktop.
+    public init(
+        config: LayoutConfig,
+        desktop: DesktopReading,
+        writer: WindowWriting,
+        diagnostics: DiagnosticsReporting
+    ) {
+        let model = WindowModel(config: config, desktop: desktop, writer: writer, diagnostics: diagnostics)
         let managed = model.managed
-        let focus = FocusController(trees: model.spaces, managed: managed)
+        let focus = FocusController(
+            trees: model.spaces,
+            managed: managed,
+            desktop: desktop,
+            writer: writer,
+            diagnostics: diagnostics
+        )
 
         self.config = config
+        self.desktop = desktop
+        self.writer = writer
+        self.diagnostics = diagnostics
         self.model = model
         self.managed = managed
         self.focus = focus
-        self.geometry = FloatingGeometryCommands()
-        self.safety = SafetyRestorer(managed: managed)
+        self.geometry = FloatingGeometryCommands(desktop: desktop, writer: writer, diagnostics: diagnostics)
+        self.safety = SafetyRestorer(managed: managed, desktop: desktop, writer: writer, diagnostics: diagnostics)
 
         // The four surfaces that report an action. Each closure is the one call the other side is not
         // allowed to make, because making it would mean reaching into private state.
@@ -80,7 +118,7 @@ public final class TilingCoordinator: SyncTickRunner {
         managed.classify(id: id, facts: facts, querySizeSettable: querySizeSettable)
     }
 
-    internal func classify(_ window: Window) -> WindowClass {
+    internal func classify(_ window: LiveWindow) -> WindowClass {
         managed.classify(window)
     }
 
@@ -123,7 +161,12 @@ public final class TilingCoordinator: SyncTickRunner {
     internal var pendingFocusCheckFromClick: Bool { geometry.pendingFocusCheckFromClick }
 
     /// The usable desktop area in Screen Top-Left coordinates, excluding Dock and Menu Bar.
-    public var currentScreenBounds: Rect { ScreenBounds.current }
+    public var currentScreenBounds: Rect { screenGeometry.visibleFrame }
+
+    /// The display the engine is working on, plus the AppKit flip constant for our own overlays.
+    private var screenGeometry: ScreenGeometry {
+        ScreenGeometry.target(in: desktop.displays())
+    }
 
     /// Whether focus currently rests on a floating window.
     public var isFocusFloating: Bool { focus.isFloating }
@@ -145,14 +188,25 @@ public final class TilingCoordinator: SyncTickRunner {
         case .clicked(let windowID):
             // Deliberately not guarded by the settle gate: the pre-split handler was not guarded either.
             guard focus.adoptProxyClick(windowID) else { return }
-            managed.existingProxy(for: windowID)?.orderFront(nil)
+            // The proxy is already on screen: the pass that created it presented it. Clicking it only
+            // moves focus, so there is no second presentation here.
             focus.presentAdopted(windowID, config: config)
 
         case .dragged(let windowID, let cursor):
-            dragToSwap.dragChanged(sourceWinID: windowID, cursor: cursor, in: model.tree)
+            dragToSwap.dragChanged(
+                sourceWinID: windowID,
+                cursor: cursor,
+                in: model.tree,
+                geometry: screenGeometry
+            )
 
         case .dropRequested(let windowID, let cursor):
-            dragToSwap.dragEnded(sourceWinID: windowID, cursor: cursor, in: model.tree)
+            dragToSwap.dragEnded(
+                sourceWinID: windowID,
+                cursor: cursor,
+                in: model.tree,
+                geometry: screenGeometry
+            )
         }
     }
 
@@ -188,6 +242,9 @@ public final class TilingCoordinator: SyncTickRunner {
         retileAll()                         // initial dwindle layout (§5.3)
         managed.startProxyCapture()         // background snapshot worker
 
+        // 对账节拍的起停是生命周期事件：日志里"引擎什么时候在工作"只有这一处能答。
+        diagnostics.lifecycle("reconciliation tick started")
+
         syncTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.syncWindows()
@@ -202,6 +259,8 @@ public final class TilingCoordinator: SyncTickRunner {
     /// Dependency order: the timer and event sources stop first so nothing can re-enter, then the snapshot
     /// worker, then the window restore, then the overlay windows.
     public func stop() {
+        diagnostics.lifecycle("reconciliation tick stopped")
+
         syncTimer?.invalidate()
         syncTimer = nil
 
@@ -244,6 +303,9 @@ public final class TilingCoordinator: SyncTickRunner {
         guard isEnabled else { return }
         guard let newSpaceID = model.pendingSpaceChange() else { return }
 
+        // 切 Space 是用户看得见的状态转移：旧树退场、新树登场。类别按层划分时它属引擎事件。
+        diagnostics.stateTransition("space changed", fields: [DiagnosticField.space: "\(newSpaceID.rawValue)"])
+
         // Hide focus backdrop on space transition
         focus.hideBackdrop()
 
@@ -283,9 +345,18 @@ public final class TilingCoordinator: SyncTickRunner {
     /// while paused.
     public func applyLayout() {
         guard isEnabled else { return }
-        let layouts = LayoutApplier.apply(tree: model.tree, managed: managed, config: config)
+        let geometry = screenGeometry
+        let layouts = LayoutApplier.apply(
+            tree: model.tree,
+            managed: managed,
+            config: config,
+            geometry: geometry,
+            desktop: desktop,
+            writer: writer,
+            diagnostics: diagnostics
+        )
         focus.updateBackdrop(config: config)
-        splitHandles.update(layouts: layouts, root: model.tree.root, config: config)
+        splitHandles.update(layouts: layouts, root: model.tree.root, config: config, geometry: geometry)
     }
 
     /// Re-checks which window the OS has focused and adopts it if the layers disagree.
@@ -340,12 +411,21 @@ public final class TilingCoordinator: SyncTickRunner {
 
         switch move {
         case .becameTiled(let nodeID):
+            // 进出浮动层是用户看得见的转移：窗口换了一整套几何规则。
+            diagnostics.stateTransition(
+                "window left the floating layer",
+                fields: nodeID.map { ["container": $0.uuidString] } ?? [:]
+            )
             focus.claimTilingFocus(nodeID: nodeID)
             applyLayout()
             focus.syncSystemFocus()
             return .tiled
 
         case .becameFloating(let windowID):
+            diagnostics.stateTransition(
+                "window joined the floating layer",
+                fields: [DiagnosticField.window: "\(windowID.rawValue)"]
+            )
             focus.setFloatingOwner(windowID)
             applyLayout()
             focus.syncSystemFocus()

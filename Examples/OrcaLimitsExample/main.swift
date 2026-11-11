@@ -1,21 +1,22 @@
 import Foundation
-import SpoolKit
+import SpoolOS
 
 @main
 struct OrcaLimitsExample {
     static func main() {
         print("==================================================")
-        print("  SpoolKit: About This Mac Limits Inspector       ")
+        print("  SpoolOS: About This Mac Limits Inspector       ")
         print("==================================================")
 
-        let isAuthorized = SpoolKit.isAccessibilityAuthorized
+        let isAuthorized = SpoolOS.isAccessibilityAuthorized
         print("Accessibility Permission: \(isAuthorized ? "✅ Granted" : "⚠️ Not Granted")")
 
-        let visibleWindows = SpoolKit.windows(filter: .all)
+        let desktop = SystemDesktop()
+        let visibleWindows = desktop.windows(filter: .all, on: nil)
 
         let targetWindows = visibleWindows.filter { win in
             let name = (win.appName ?? "").lowercased()
-            let title = (win.title ?? "").lowercased()
+            let title = (desktop.window(win.id)?.title ?? "").lowercased()
             let bundle = (win.pid.bundleIdentifier ?? "").lowercased()
             return name.contains("information") || name.contains("about") ||
                    title.contains("about") || title.contains("关于") ||
@@ -38,9 +39,10 @@ struct OrcaLimitsExample {
         print("\nFound \(targetWindows.count) 'About This Mac' / System Information window(s):\n")
 
         for win in targetWindows {
+            let live = desktop.window(win.id)
             let app = win.appName ?? "Unknown"
-            let title = win.title ?? "<untitled>"
-            let limits = win.limits
+            let title = live?.title ?? "<untitled>"
+            let limits = desktop.limits(of: win.id)
 
             print("--------------------------------------------------")
             print("  App:           \(app) (PID: \(win.pid.rawValue), WID: \(win.id.rawValue))")
@@ -48,9 +50,9 @@ struct OrcaLimitsExample {
             print("  Title:         \"\(title)\"")
             print("  Layer:         \(win.layer)")
             print("  On Screen:     \(win.isOnScreen)")
-            print("  Standard Win:  \(win.isStandardWindow)")
-            print("  Resizable:     \(win.isResizable)")
-            if let frame = win.frame {
+            print("  Standard Win:  \(live?.subrole == "AXStandardWindow")")
+            print("  Resizable:     \(live?.isResizable ?? false)")
+            if let frame = live?.frame {
                 print("  Current Frame: \(Int(frame.width)) x \(Int(frame.height)) at (\(Int(frame.x)), \(Int(frame.y)))")
             }
 

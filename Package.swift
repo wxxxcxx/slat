@@ -4,13 +4,13 @@ import PackageDescription
 let package = Package(
     name: "Spool",
     platforms: [
-        .macOS(.v13)
+        .macOS(.v14)
     ],
     products: [
-        // 1. SpoolKit: 基础 macOS 窗口操作、无感约束读取与 IPC 客户端
+        // 1. SpoolOS: 系统能力层（读数、写入、抓取三个 port 与其值类型）
         .library(
-            name: "SpoolKit",
-            targets: ["SpoolKit"]
+            name: "SpoolOS",
+            targets: ["SpoolOS"]
         ),
         // 2. SpoolCore: 核心平铺引擎、容器树、四态评估、UI浮层与IPC服务端
         .library(
@@ -22,7 +22,7 @@ let package = Package(
             name: "spool",
             targets: ["spool"]
         ),
-        // 4. SpoolApp: 独立的 macOS 菜单栏状态栏应用程序 (包装 spool/SpoolCore)
+        // 4. SpoolApp: 独立的 macOS 菜单栏状态栏应用程序
         .executable(
             name: "SpoolApp",
             targets: ["SpoolApp"]
@@ -34,6 +34,14 @@ let package = Package(
         ),
     ],
     targets: [
+        // SpoolSettings: 用户配置值类型（布局、按键）。零模块依赖，只依赖 Foundation 与系统框架。
+        .target(
+            name: "SpoolSettings"
+        ),
+        // SpoolIPC: 本地通信协议、载荷、客户端与服务端。零模块依赖。
+        .target(
+            name: "SpoolIPC"
+        ),
         // CLua: vendored Lua 5.4.7 C 源码 (MIT, 见 docs/third-party/LUA-LICENSE.txt)
         .target(
             name: "CLua",
@@ -45,21 +53,26 @@ let package = Package(
                 .headerSearchPath("internal"),
             ]
         ),
-        // SpoolKit: 基础库 (窗口操作、枚举、截图、零闪烁约束探测、模型、IPCClient)
+        // SpoolOS: 系统能力层 (读数、写入、抓取、系统桥、领域模型)
         .target(
-            name: "SpoolKit",
-            dependencies: ["CLua"],
-            resources: [.copy("Resources/default.lua")],
+            name: "SpoolOS",
+            dependencies: ["SpoolSettings"],
             linkerSettings: [
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("CoreGraphics"),
                 .linkedFramework("AppKit"),
             ]
         ),
-        // SpoolCore: 核心业务引擎库 (ContainerTree, TilingEvaluator, Overlays, Worker, IPCServer)
+        // SpoolLuaConfig: 用户配置的 Lua 求值与配置文件操作 (init.lua -> LayoutConfig)
+        .target(
+            name: "SpoolLuaConfig",
+            dependencies: ["CLua", "SpoolSettings"],
+            resources: [.copy("Resources/default.lua")]
+        ),
+        // SpoolCore: 核心业务引擎库 (ContainerTree, TilingEvaluator, Overlays, Worker)
         .target(
             name: "SpoolCore",
-            dependencies: ["SpoolKit"],
+            dependencies: ["SpoolOS", "SpoolSettings"],
             linkerSettings: [
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("CoreGraphics"),
@@ -70,32 +83,38 @@ let package = Package(
         .executableTarget(
             name: "spool",
             dependencies: [
-                "SpoolKit",
+                "SpoolOS",
                 "SpoolCore",
+                "SpoolLuaConfig",
+                "SpoolSettings",
+                "SpoolIPC",
             ],
             path: "Sources/spool"
         ),
         // SpoolApp: macOS 应用程序包装
+        // 只依赖 SpoolIPC：菜单栏应用是 daemon 的通信客户端，不再自带引擎、配置求值或热键。
         .executableTarget(
             name: "SpoolApp",
             dependencies: [
-                "SpoolKit",
-                "SpoolCore",
+                "SpoolIPC",
             ],
             path: "Sources/SpoolApp"
         ),
         // 示例程序
         .executableTarget(
             name: "OrcaLimitsExample",
-            dependencies: ["SpoolKit"],
+            dependencies: ["SpoolOS"],
             path: "Examples/OrcaLimitsExample"
         ),
         // 单元测试
         .testTarget(
-            name: "SpoolKitTests",
+            name: "SpoolOSTests",
             dependencies: [
-                "SpoolKit",
+                "SpoolOS",
                 "SpoolCore",
+                "SpoolLuaConfig",
+                "SpoolSettings",
+                "SpoolIPC",
             ]
         ),
     ]

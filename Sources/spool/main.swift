@@ -1,7 +1,10 @@
 import Foundation
 import AppKit
-import SpoolKit
+import SpoolOS
 import SpoolCore
+import SpoolLuaConfig
+import SpoolSettings
+import SpoolIPC
 
 func printUsage() {
     print("""
@@ -47,8 +50,8 @@ func handleStatus() {
     print("  Spool System & Daemon Status          ")
     print("========================================")
 
-    let axGranted = SpoolKit.isAccessibilityAuthorized
-    let scGranted = SpoolKit.isScreenCaptureAuthorized
+    let axGranted = SpoolOS.isAccessibilityAuthorized
+    let scGranted = SpoolOS.isScreenCaptureAuthorized
     print("Accessibility Permission:    \(axGranted ? "✅ Granted" : "❌ Denied")")
     print("Screen Recording Permission: \(scGranted ? "✅ Granted" : "⚠️ Optional (Previews)")")
 
@@ -56,31 +59,33 @@ func handleStatus() {
     if IPCClient.isDaemonRunning() {
         print("Daemon State (via LPC):      🟢 Active (/tmp/spool.sock)")
         if let response = try? IPCClient.call(method: "status"), response.success, let data = response.data {
-            print("  - Version:         \(data["version"] ?? "?")")
-            print("  - Tiling State:    \(data["tilingEnabled"] == "true" ? "Enabled" : "Paused")")
-            print("  - Managed Windows: \(data["managedWindows"] ?? "0")")
-            print("  - Focused Window:  #\(data["focusedWindowID"] ?? "none")")
+            print("  - Version:         \(data["version"]?.stringValue ?? "?")")
+            print("  - Tiling State:    \(data["tilingEnabled"]?.boolValue == true ? "Enabled" : "Paused")")
+            print("  - Managed Windows: \(data["managedWindows"]?.stringValue ?? "0")")
+            print("  - Focused Window:  #\(data["focusedWindowID"]?.stringValue ?? "none")")
         }
     } else {
         print("Daemon State (via LPC):      ⚪️ Not Running (start with 'spool run')")
     }
 
     print("\nActive System Windows:")
-    let windows = SpoolKit.visibleWindows().filter { $0.isStandardWindow }
+    let desktop = SystemDesktop()
+    let windows = desktop.windows(filter: .standardVisible, on: nil)
     if windows.isEmpty {
         print("  (No visible application windows detected)")
     } else {
-        for win in windows {
-            let app = win.appName ?? "Unknown"
-            let title = win.title ?? "<untitled>"
-            let frameStr = win.frame.map { "\(Int($0.width))x\(Int($0.height)) at (\(Int($0.x)), \(Int($0.y)))" } ?? "unknown"
-            let limits = win.limits
+        for facts in windows {
+            let live = desktop.window(facts.id)
+            let app = facts.appName ?? "Unknown"
+            let title = live?.title ?? "<untitled>"
+            let frameStr = live?.frame.map { "\(Int($0.width))x\(Int($0.height)) at (\(Int($0.x)), \(Int($0.y)))" } ?? "unknown"
+            let limits = desktop.limits(of: facts.id)
             let minW = limits.minWidth.map { "\(Int($0))" } ?? "none"
             let minH = limits.minHeight.map { "\(Int($0))" } ?? "none"
             let maxW = limits.maxWidth.map { "\(Int($0))" } ?? "none"
             let maxH = limits.maxHeight.map { "\(Int($0))" } ?? "none"
 
-            print("  - [#\(win.id.rawValue)] \(app): \"\(title)\"")
+            print("  - [#\(facts.id.rawValue)] \(app): \"\(title)\"")
             print("    Frame: \(frameStr) | Min: \(minW)x\(minH) | Max: \(maxW)x\(maxH)")
         }
     }
@@ -96,7 +101,7 @@ func handleFocus(args: [String]) {
     do {
         let resp = try IPCClient.call(method: "focus", params: ["direction": direction])
         if resp.success {
-            print("✅ Focus shifted \(direction). Current focused window: #\(resp.data?["focusedWindow"] ?? "none")")
+            print("✅ Focus shifted \(direction). Current focused window: #\(resp.data?["focusedWindow"]?.stringValue ?? "none")")
         } else {
             print("❌ Failed: \(resp.error ?? "Unknown error")")
         }
@@ -122,7 +127,7 @@ func handleToggle() {
     do {
         let resp = try IPCClient.call(method: "toggle")
         if resp.success {
-            print("✅ Tiling state toggled: \(resp.data?["tiling"] ?? "unknown")")
+            print("✅ Tiling state toggled: \((resp.data?["tiling"]?.boolValue == true) ? "Enabled" : "Paused")")
         } else {
             print("❌ Failed: \(resp.error ?? "Unknown error")")
         }
@@ -140,7 +145,7 @@ func handleToggleFloating() {
     do {
         let resp = try IPCClient.call(method: "toggleFloating")
         if resp.success {
-            let layer = resp.data?["layer"] ?? "none"
+            let layer = resp.data?["layer"]?.stringValue ?? "none"
             switch layer {
             case "tiled":
                 print("✅ Focused window is now tiled.")
@@ -217,11 +222,11 @@ func handleSwap(args: [String]) {
         if resp.success {
             // A tree edge with `focusWrapping` off answers success + "noNeighbour":
             // nothing to swap is not a failure, so it must not print as one.
-            if resp.data?["outcome"] == "noNeighbour" {
+            if resp.data?["outcome"]?.stringValue == "noNeighbour" {
                 print("↔️  Swap \(word): no window in that direction.")
             } else {
-                let a = resp.data?["windowA"] ?? "?"
-                let b = resp.data?["windowB"] ?? "?"
+                let a = resp.data?["windowA"]?.stringValue ?? "?"
+                let b = resp.data?["windowB"]?.stringValue ?? "?"
                 print("✅ Swapped windows #\(a) and #\(b) (\(word)).")
             }
         } else {
@@ -267,8 +272,8 @@ func handleLayout(args: [String]) {
     do {
         let resp = try IPCClient.call(method: "layout", params: ["orientation": word])
         if resp.success {
-            let status = resp.data?["status"] ?? ""
-            let orientation = resp.data?["orientation"] ?? word
+            let status = resp.data?["status"]?.stringValue ?? ""
+            let orientation = resp.data?["orientation"]?.stringValue ?? word
             if status == "unchanged" {
                 print("↔️  Layout unchanged: focused container's ancestor split is already \(orientation).")
             } else {
@@ -291,7 +296,7 @@ func handleMove(args: [String]) {
         let resp = try IPCClient.call(method: "moveWindow", params: ["direction": direction])
         if resp.success {
             // A refused write is not an error: the window simply would not move.
-            let outcome = resp.data?["outcome"] ?? "unknown"
+            let outcome = resp.data?["outcome"]?.stringValue ?? "unknown"
             print("↔️  Move \(direction): \(outcome)")
         } else {
             print("❌ Failed: \(resp.error ?? "Unknown error")")
@@ -309,7 +314,7 @@ func handleResize(args: [String]) {
     do {
         let resp = try IPCClient.call(method: "resizeWindow", params: ["direction": direction])
         if resp.success {
-            let outcome = resp.data?["outcome"] ?? "unknown"
+            let outcome = resp.data?["outcome"]?.stringValue ?? "unknown"
             print("⤢  Resize \(direction): \(outcome)")
         } else {
             print("❌ Failed: \(resp.error ?? "Unknown error")")
@@ -372,7 +377,7 @@ Usage:
 /// (`.scratch/lua-config/spec.md` §6). None of them needs the LPC socket, and none of them adds
 /// an RPC method.
 ///
-/// The filesystem work itself lives in `SpoolKit`'s `ConfigFileOperations`, because
+/// The filesystem work itself lives in `SpoolLuaConfig`'s `ConfigFileOperations`, because
 /// `config reset` rewrites the user's configuration file and that operation has to be covered
 /// by tests, which cannot reach this executable target. Everything below is printing only.
 func handleConfig(args: [String]) {
@@ -417,7 +422,7 @@ func handleConfig(args: [String]) {
         do {
             // Written verbatim rather than through `print`, which would add a newline the
             // file may already end with. `spool config show` must match
-            // `Sources/SpoolKit/Resources/default.lua` byte for byte.
+            // `Sources/SpoolLuaConfig/Resources/default.lua` byte for byte.
             FileHandle.standardOutput.write(Data(try ConfigFileOperations.bundledDefault().utf8))
         } catch {
             printConfigError(error)

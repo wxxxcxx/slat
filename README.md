@@ -103,15 +103,18 @@ keys = {
 
 ```text
 Sources/
-├── SpoolKit/     macOS 基础设施：AX 桥、SkyLight 桥、领域模型、截图、IPC 客户端
-├── SpoolCore/    核心引擎：容器树、四态评估、浮动层、焦点、浮层窗口、对账、IPC 服务端
-├── CLua/         vendored Lua 5.4.7（MIT，见 docs/third-party/LUA-LICENSE.txt）
-├── spool/        CLI 与守护进程
-└── SpoolApp/     菜单栏应用
+├── SpoolOS/          系统能力层：读数 / 写入 / 抓取三个 port、系统桥、领域模型
+├── SpoolSettings/    配置值类型：布局配置、键位组合、键位绑定
+├── SpoolIPC/         本地通信协议、客户端与服务端骨架
+├── SpoolLuaConfig/   用户配置的 Lua 求值与文件操作（含 Resources/default.lua）
+├── SpoolCore/        核心引擎：容器树、四态评估、浮动层、焦点、浮层窗口、对账
+├── CLua/             vendored Lua 5.4.7（MIT，见 docs/third-party/LUA-LICENSE.txt）
+├── spool/            CLI 与守护进程
+└── SpoolApp/         菜单栏应用（daemon 的通信客户端）
 Examples/
 └── OrcaLimitsExample/   窗口尺寸限制的无感探测示例
 Tests/
-└── SpoolKitTests/       单元测试
+└── SpoolOSTests/       单元测试
 ```
 
 三份外部参考（不是需求，是实现时对照的上游资料）：

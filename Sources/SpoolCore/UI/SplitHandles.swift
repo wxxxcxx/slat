@@ -1,5 +1,6 @@
-import SpoolKit
+import SpoolOS
 import AppKit
+import SpoolSettings
 
 /// The gap hover split handles: which split nodes currently have one, and where each one sits.
 ///
@@ -21,7 +22,7 @@ final class SplitHandles {
     var onRatioDelta: ((UUID, Int, Double, Rect) -> Void)?
 
     /// Places a handle in every gap between adjacent siblings, and disposes the rest.
-    func update(layouts: [UUID: Rect], root: ContainerNode?, config: LayoutConfig) {
+    func update(layouts: [UUID: Rect], root: ContainerNode?, config: LayoutConfig, geometry: ScreenGeometry) {
         guard let root else { return }
 
         var activeSplitIDs = Set<UUID>()
@@ -70,7 +71,7 @@ final class SplitHandles {
                         }
                     }
 
-                    handle.update(gapRect: gapRect)
+                    handle.update(gapRect: gapRect, geometry: geometry)
                     handles[sID] = handle
                 }
 

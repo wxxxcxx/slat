@@ -1,5 +1,6 @@
-import SpoolKit
+import SpoolOS
 import AppKit
+import SpoolSettings
 
 /// The focus bubble: one window drawn behind the focused tiling container, and the rules that decide
 /// whether it is visible at all.
@@ -18,10 +19,12 @@ import AppKit
 final class FocusBackdrop {
 
     private let trees: SpaceTrees
+    private let desktop: DesktopReading
     private let window = FocusBackdropWindow()
 
-    init(trees: SpaceTrees) {
+    init(trees: SpaceTrees, desktop: DesktopReading = SystemDesktop()) {
         self.trees = trees
+        self.desktop = desktop
     }
 
     /// Draws the bubble around the focused tiling container, or hides it.
@@ -56,9 +59,10 @@ final class FocusBackdrop {
         }
 
         // Rule 3: No bubble if the focused window is FullScreen or covers the full screen
-        let screenBounds = ScreenBounds.current
+        let geometry = ScreenGeometry.target(in: desktop.displays())
+        let screenBounds = geometry.visibleFrame
         if let windowID = focusedNode.windowID ?? focusedNode.allLeaves().first?.windowID,
-           let focusedWindow = SpoolKit.findWindow(by: windowID) {
+           let focusedWindow = desktop.window(windowID) {
             if focusedWindow.isFullScreen {
                 window.hide()
                 return
@@ -79,7 +83,7 @@ final class FocusBackdrop {
         }
 
         // FocusBackdropWindow runs natively at Layer -1 (strictly below all Layer 0 content and proxy windows).
-        window.update(containerRect: focusedRect, config: config)
+        window.update(containerRect: focusedRect, config: config, geometry: geometry)
     }
 
     func hide() {
@@ -90,25 +94,10 @@ final class FocusBackdrop {
     ///
     /// Lives here rather than in the focus logic because both of its readers are bubble rules.
     var isCurrentSpaceFullScreen: Bool {
-        // 1. Check the focused window
-        if let focused = SpoolKit.focusedWindow(), focused.isFullScreen {
-            return true
-        }
-        // 2. Check the frontmost application's main window
-        if let frontApp = NSWorkspace.shared.frontmostApplication {
-            let appElem = AXUIElementCreateApplication(frontApp.processIdentifier)
-            var winVal: AnyObject?
-            if AXUIElementCopyAttributeValue(appElem, kAXFocusedWindowAttribute as CFString, &winVal) == .success,
-               let winElem = winVal,
-               CFGetTypeID(winElem) == AXUIElementGetTypeID() {
-                // The attribute is declared to return an AXUIElement and `CFGetTypeID` above already proved
-                // it, so the downcast cannot fail at runtime.
-                let element = unsafeDowncast(winElem, to: AXUIElement.self)
-                if AccessibilityBridge.getBoolAttribute("AXFullScreen" as CFString, from: element) == true {
-                    return true
-                }
-            }
-        }
-        return false
+        // The focused window's own AX fullscreen flag is the whole answer: it is the window the bubble
+        // would wrap, and it is already read through the desktop port. The previous raw-AX fallback
+        // asked the frontmost application for its focused window, which is the same window in every
+        // case the bubble cares about.
+        desktop.focusedWindow()?.isFullScreen ?? false
     }
 }

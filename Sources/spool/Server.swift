@@ -1,7 +1,10 @@
 import Foundation
 import AppKit
-import SpoolKit
+import SpoolOS
 import SpoolCore
+import SpoolLuaConfig
+import SpoolSettings
+import SpoolIPC
 
 /// Core runtime daemon for the Spool window manager (runs in the `spool` binary).
 ///
@@ -26,23 +29,32 @@ public final class SpoolServer: @unchecked Sendable {
     /// Starts the Spool window management service with LPC / RPC server.
     public func start() {
         guard !isRunning else { return }
+
+        // 跨进程判定：另一个 daemon 已经占着套接字时，本进程绝不再起第二个引擎。
+        // `isRunning` 只挡得住同一进程里的重复调用；手工敲第二条 `spool run`、或菜单栏应用
+        // 误判"没在跑"都会走到这里。返回前不置 `isRunning`，因为本进程确实没有在服务。
+        if IPCClient.isDaemonRunning() {
+            print("⚠️ 已有 spool daemon 在运行（\(defaultSpoolSocketPath)）；本进程不启动第二个引擎。")
+            return
+        }
+
         isRunning = true
 
         print("🚀 Starting \(SpoolVersion.buildName) Daemon...")
         print("Version: \(SpoolVersion.current)")
 
         // 1. Check Accessibility permissions
-        if !SpoolKit.isAccessibilityAuthorized {
+        if !SpoolOS.isAccessibilityAuthorized {
             print("⚠️ Accessibility permission is not granted!")
             print("   Requesting permission dialog...")
-            SpoolKit.requestAccessibilityPermission()
+            SpoolOS.requestAccessibilityPermission()
             print("   Please grant Accessibility in System Settings -> Privacy & Security -> Accessibility, then re-launch.")
             return
         }
         print("✅ Accessibility permission verified.")
 
         // 2. Check Screen Capture permissions (optional)
-        if SpoolKit.isScreenCaptureAuthorized {
+        if SpoolOS.isScreenCaptureAuthorized {
             print("✅ Screen capture permission verified.")
         } else {
             print("ℹ️ Screen capture permission not granted (optional, needed for window previews/screenshots).")
@@ -54,10 +66,22 @@ public final class SpoolServer: @unchecked Sendable {
         // 4. Initialize Core Tiling Coordinator on MainActor
         Task { @MainActor in
             // Read ~/.config/spool/config.json once at startup; no hot reload.
-            let coord = TilingCoordinator(config: LayoutConfig.load())
+            let config = LayoutConfig.load()
+            let coord = TilingCoordinator(config: config)
             self.coordinator = coord
             coord.start()
             print("🌲 Core TilingCoordinator initialized and running.")
+
+            // 热键跟着引擎走：谁管理窗口，谁就拥有全局按键。菜单栏应用不再自己起引擎，
+            // 所以它也不再需要 `GlobalHotkeyManager`，两处各装一份只会互相抢 CGEventTap。
+            //
+            // 单例留在 `SpoolCore` 而不是搬进本目标：`KeyBindingTests` 直接测
+            // `GlobalHotkeyManager.shared`，而测试目标依赖不了可执行目标。
+            GlobalHotkeyManager.shared.setBindings(config.keyBindings)
+            GlobalHotkeyManager.shared.onAction = { action in
+                SpoolServer.shared.performHotkeyAction(action)
+            }
+            GlobalHotkeyManager.shared.start()
         }
 
         // 5. Start LPC / RPC Unix Domain Socket Server
@@ -90,6 +114,9 @@ public final class SpoolServer: @unchecked Sendable {
         // `queue: .main`. `assumeIsolated` states that fact instead of hopping asynchronously, which is
         // what made `exit(0)` win the race.
         MainActor.assumeIsolated {
+            // 先摘热键，再停引擎：反过来的话 `coordinator.stop()` 会把窗口还原，
+            // 而这段时间里按下的和弦还会打到已经停掉的引擎上。
+            GlobalHotkeyManager.shared.stop()
             self.coordinator?.stop()
         }
 
@@ -123,7 +150,7 @@ public final class SpoolServer: @unchecked Sendable {
 
         if coordinator.isApplyingFloatingGeometry {
             if request.method == RPCMethod.moveWindow.rawValue || request.method == RPCMethod.resizeWindow.rawValue {
-                return RPCResponse.ok(id: request.id, data: ["outcome": "busy"])
+                return RPCResponse.ok(id: request.id, data: .flat(["outcome": "busy"]))
             }
             if request.method != RPCMethod.status.rawValue {
                 return RPCResponse.failure(id: request.id, message: "Server is busy applying floating geometry")
@@ -137,26 +164,26 @@ public final class SpoolServer: @unchecked Sendable {
             let tiledCount = coordinator.tree.allWindowIDs.count
             let floatingCount = coordinator.floatingLayer.count
             let focusedIDStr = coordinator.focusedWindowID.map { String($0.rawValue) } ?? "none"
-            let enabledStr = coordinator.isEnabled ? "true" : "false"
 
-            return RPCResponse.ok(id: request.id, data: [
-                "daemon": "running",
-                "version": SpoolVersion.current,
-                "tilingEnabled": enabledStr,
-                "managedWindows": "\(tiledCount + floatingCount)",
-                "tiledWindows": "\(tiledCount)",
-                "floatingWindows": "\(floatingCount)",
-                "focusedWindowID": focusedIDStr
-            ])
+            // `tilingEnabled` 是真正的布尔，不再编码成 "true"/"false" 字符串：
+            // 读的一方不必猜值的词汇表，`spool status` 读 `boolValue` 即可。
+            return RPCResponse.ok(id: request.id, data: .object([
+                "daemon": .string("running"),
+                "version": .string(SpoolVersion.current),
+                "tilingEnabled": .bool(coordinator.isEnabled),
+                "managedWindows": .string("\(tiledCount + floatingCount)"),
+                "tiledWindows": .string("\(tiledCount)"),
+                "floatingWindows": .string("\(floatingCount)"),
+                "focusedWindowID": .string(focusedIDStr)
+            ]))
 
         case RPCMethod.retile.rawValue:
             coordinator.retileAll()
-            return RPCResponse.ok(id: request.id, data: ["status": "retiled"])
+            return RPCResponse.ok(id: request.id, data: .flat(["status": "retiled"]))
 
         case RPCMethod.toggle.rawValue:
             coordinator.toggleEnabled()
-            let enabledStr = coordinator.isEnabled ? "enabled" : "paused"
-            return RPCResponse.ok(id: request.id, data: ["tiling": enabledStr])
+            return RPCResponse.ok(id: request.id, data: .object(["tiling": .bool(coordinator.isEnabled)]))
 
         case RPCMethod.focus.rawValue:
             let dirStr = request.params?["direction"] ?? "right"
@@ -187,7 +214,7 @@ public final class SpoolServer: @unchecked Sendable {
             // The reported focus is the coordinator's, not the tree's: a float can
             // hold focus, and the tree knows nothing about it.
             let focusedStr = coordinator.focusedWindowID.map { String($0.rawValue) } ?? "none"
-            return RPCResponse.ok(id: request.id, data: ["focusedWindow": focusedStr])
+            return RPCResponse.ok(id: request.id, data: .flat(["focusedWindow": focusedStr]))
 
         case RPCMethod.moveWindow.rawValue:
             let dirStr = request.params?["direction"] ?? "right"
@@ -199,9 +226,9 @@ public final class SpoolServer: @unchecked Sendable {
             // command was accepted, the window simply would not move. Turning that
             // into an error would make "my dialog cannot move" look like a bug in
             // the daemon.
-            return RPCResponse.ok(id: request.id, data: [
+            return RPCResponse.ok(id: request.id, data: .flat([
                 "outcome": outcome.map { String(describing: $0) } ?? "noFloatingFocus"
-            ])
+            ]))
 
         case RPCMethod.resizeWindow.rawValue:
             let dirStr = request.params?["direction"] ?? "right"
@@ -209,19 +236,19 @@ public final class SpoolServer: @unchecked Sendable {
                 return RPCResponse.failure(id: request.id, message: "Unknown resize direction '\(dirStr)'")
             }
             let outcome = coordinator.resizeFloating(direction)
-            return RPCResponse.ok(id: request.id, data: [
+            return RPCResponse.ok(id: request.id, data: .flat([
                 "outcome": outcome.map { String(describing: $0) } ?? "noFloatingFocus"
-            ])
+            ]))
 
         case RPCMethod.toggleFloating.rawValue:
             let klass = coordinator.toggleFloating()
-            return RPCResponse.ok(id: request.id, data: [
+            return RPCResponse.ok(id: request.id, data: .flat([
                 "layer": klass.map { String(describing: $0) } ?? "none"
-            ])
+            ]))
 
         case RPCMethod.rescue.rawValue:
             coordinator.orphanRescue()
-            return RPCResponse.ok(id: request.id, data: ["status": "rescued"])
+            return RPCResponse.ok(id: request.id, data: .flat(["status": "rescued"]))
 
         case RPCMethod.swap.rawValue:
             // One RPC method, two forms. `direction` selects the focused-window swap;
@@ -239,14 +266,14 @@ public final class SpoolServer: @unchecked Sendable {
                     // there is simply no neighbour to exchange with (tree edge with
                     // `focusWrapping` `.off`, or no focus at all). Reported as success with an
                     // outcome, never as an error: a direction key at the edge is not a bug.
-                    return RPCResponse.ok(id: request.id, data: ["outcome": "noNeighbour"])
+                    return RPCResponse.ok(id: request.id, data: .flat(["outcome": "noNeighbour"]))
                 }
                 coordinator.applyLayout()
-                return RPCResponse.ok(id: request.id, data: [
+                return RPCResponse.ok(id: request.id, data: .flat([
                     "status": "swapped",
                     "windowA": String(swapped.0.rawValue),
                     "windowB": String(swapped.1.rawValue)
-                ])
+                ]))
             }
 
             // The id form is entered as soon as *either* side is present, so a request that
@@ -264,7 +291,7 @@ public final class SpoolServer: @unchecked Sendable {
                 }
                 coordinator.tree.swapWindows(WindowID(wAUInt), WindowID(wBUInt))
                 coordinator.applyLayout()
-                return RPCResponse.ok(id: request.id, data: ["status": "swapped"])
+                return RPCResponse.ok(id: request.id, data: .flat(["status": "swapped"]))
             }
 
             return RPCResponse.failure(
@@ -288,25 +315,69 @@ public final class SpoolServer: @unchecked Sendable {
             }
             if coordinator.tree.setOrientation(orientation) {
                 coordinator.applyLayout()
-                return RPCResponse.ok(id: request.id, data: [
+                return RPCResponse.ok(id: request.id, data: .flat([
                     "status": "changed",
                     "orientation": orientation.rawValue
-                ])
+                ]))
             } else {
-                return RPCResponse.ok(id: request.id, data: [
+                return RPCResponse.ok(id: request.id, data: .flat([
                     "status": "unchanged",
                     "orientation": orientation.rawValue
-                ])
+                ]))
             }
 
         case RPCMethod.quit.rawValue:
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
                 self?.stop()
             }
-            return RPCResponse.ok(id: request.id, data: ["status": "shutting_down"])
+            return RPCResponse.ok(id: request.id, data: .flat(["status": "shutting_down"]))
 
         default:
             return RPCResponse.failure(id: request.id, message: "Unknown RPC method '\(request.method)'")
+        }
+    }
+
+    // MARK: - Hotkeys
+
+    /// 把全局热键的十二个动作交给引擎的现有方法，不多不少地一一对应。
+    ///
+    /// 与 `IPCServer` 的分发表是两条独立的入口：热键在本进程直接调引擎（省掉一次套接字往返），
+    /// CLI 走 RPC。两张表覆盖同一组能力，所以两边的行为不会漂移。
+    @MainActor
+    private func performHotkeyAction(_ action: GlobalHotkeyManager.Action) {
+        // `quit` 不经过引擎：关掉的是整个 daemon。
+        if case .quit = action {
+            self.stop()
+            return
+        }
+
+        guard let coordinator = self.coordinator else { return }
+
+        switch action {
+        case .retile:
+            coordinator.retileAll()
+        case .focusLeft:
+            coordinator.focusLeft()
+        case .focusRight:
+            coordinator.focusRight()
+        case .focusUp:
+            coordinator.focusUp()
+        case .focusDown:
+            coordinator.focusDown()
+        case .focusParent:
+            coordinator.focusParent()
+        case .focusChild:
+            coordinator.focusChild()
+        case .toggleTiling:
+            coordinator.toggleEnabled()
+        case .focusFloating:
+            coordinator.focusFloating()
+        case .focusTiling:
+            coordinator.focusTiling()
+        case .toggleFloating:
+            _ = coordinator.toggleFloating()
+        case .quit:
+            break  // 上面已处理，`switch` 必须穷尽。
         }
     }
 
@@ -315,7 +386,7 @@ public final class SpoolServer: @unchecked Sendable {
     /// Maps the CLI/RPC spellings onto a navigation direction.
     ///
     /// The table itself lives in `SpoolCore` (`Direction.parseCommandWord`), because the
-    /// test target depends on `SpoolKit` + `SpoolCore` only and cannot reach this target.
+    /// test target depends on `SpoolOS` + `SpoolCore` only and cannot reach this target.
     /// Kept as a named wrapper so `moveWindow` / `resizeWindow` / `swap` read the same.
     private static func parseDirection(_ raw: String) -> Direction? {
         Direction.parseCommandWord(raw)

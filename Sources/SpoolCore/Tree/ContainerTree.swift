@@ -1,5 +1,6 @@
-import SpoolKit
+import SpoolOS
 import Foundation
+import SpoolSettings
 
 /// Manages an i3wm-style Container Tree hierarchy for desktop window layout.
 ///

@@ -1,5 +1,6 @@
-import SpoolKit
+import SpoolOS
 import AppKit
+import SpoolSettings
 
 /// What one layout pass writes for one window, reduced to exactly the values those writes read.
 ///
@@ -106,27 +107,34 @@ enum LayoutApplier {
     /// fractional container rects, so an exact comparison would never match and the skip would never
     /// fire. One point absorbs the rounding and is still small enough that a window the user or the
     /// application genuinely moved counts as moved. It is tighter than the 2.0-point tolerance
-    /// `Window.setFrame` already uses for its own size verification.
+    /// `SystemWindowWriter.place` already uses for its own size verification.
     static let frameTolerance: Double = 1.0
 
     /// Applies container geometry to all managed tiled windows and returns the layout of the pass.
+    ///
+    /// 读写都经注入的 port：`desktop` 回答"窗口现在在哪、限制多少"，`writer` 表达"把它摆到哪"。
+    /// 屏幕几何由调用方传入，布局应用不再自己去枚举显示器。
     @discardableResult
     static func apply(
         tree: ContainerTree,
         managed: ManagedWindows,
-        config: LayoutConfig
+        config: LayoutConfig,
+        geometry: ScreenGeometry,
+        desktop: DesktopReading,
+        writer: WindowWriting,
+        diagnostics: DiagnosticsReporting
     ) -> [UUID: Rect] {
-        let screenBounds = ScreenBounds.current
+        let screenBounds = geometry.visibleFrame
         let layouts = tree.computeLayout(in: screenBounds)
         let leaves = tree.allLeaves()
 
         for (leafNode, winID) in leaves {
             guard let containerRect = layouts[leafNode.id] else { continue }
-            guard let window = SpoolKit.findWindow(by: winID) else { continue }
+            guard let live = desktop.window(winID) else { continue }
 
             // Evaluate Four-State Window Rendering Mechanism
             let state = TilingEvaluator.evaluate(
-                limits: window.limits,
+                limits: desktop.limits(of: winID),
                 containerRect: containerRect,
                 screenBounds: screenBounds,
                 config: config
@@ -137,17 +145,64 @@ enum LayoutApplier {
 
             // The live frame is only worth reading when the recorded effect already matches: on every
             // other path this window is applied regardless, and the read would be a wasted round trip.
-            let liveFrame = lastApplied == effect ? liveFrame(of: window, against: effect) : nil
+            let liveFrame = lastApplied == effect ? liveFrame(of: live, against: effect) : nil
 
             guard needsApply(effect: effect, lastApplied: lastApplied, liveFrame: liveFrame) else {
+                reportSkip(winID, state: state, diagnostics: diagnostics)
                 continue
             }
 
-            apply(state, to: window, managed: managed, config: config)
+            apply(
+                state,
+                to: live,
+                managed: managed,
+                writer: writer,
+                diagnostics: diagnostics
+            )
             managed.recordAppliedEffect(effect, for: winID)
         }
 
         return layouts
+    }
+
+    /// Reports "this pass left this window alone", with the four-state decision behind it.
+    ///
+    /// 逐窗口决策属于 `debug`，而布局每秒每窗口都跑，所以这个调用点必须自己先问 `isEnabled`：级别关掉
+    /// 时连字段字典都不构造。这也正是把级别判断留在报告处、只把短路留给调用点的原因——短路是性能问题，
+    /// 级别是语义问题。
+    ///
+    /// 一条事件同时带跳过原因与四态选择：排查"窗口为什么没动"时，两者缺一都答不上。
+    private static func reportSkip(
+        _ windowID: WindowID,
+        state: WindowTileState,
+        diagnostics: DiagnosticsReporting
+    ) {
+        guard diagnostics.isEnabled(.debug) else { return }
+        diagnostics.report(
+            DiagnosticEvent(
+                level: .debug,
+                message: "window left alone",
+                fields: [
+                    DiagnosticField.window: "\(windowID.rawValue)",
+                    DiagnosticField.reason: "already in place",
+                    DiagnosticField.state: stateLabel(state),
+                ]
+            )
+        )
+    }
+
+    /// 四态的短标签：日志里要能一眼筛出"这一趟走的是哪一档"，而不是读一整段矩形描述。
+    private static func stateLabel(_ state: WindowTileState) -> String {
+        switch state {
+        case .normal:
+            return "normal"
+        case .centered:
+            return "centered"
+        case .blurSnapshotProxy:
+            return "blur snapshot proxy"
+        case .iconOnlyProxy:
+            return "icon only proxy"
+        }
     }
 
     /// Reads the part of the real window's frame that `effect` has to verify.
@@ -155,10 +210,10 @@ enum LayoutApplier {
     /// A parking effect compares the origin only (`liveWindowIsInPlace`), so it reads the position and
     /// skips the size: a parked window's size belongs to the snapshot worker, which resizes it to the
     /// capture size on its own schedule. Every other effect compares the whole frame and pays for it.
-    private static func liveFrame(of window: Window, against effect: LayoutEffect) -> Rect? {
-        guard effect.parksRealWindow else { return window.frame }
-        guard let origin = window.position else { return nil }
-        return Rect(origin: origin, size: effect.realWindowFrame.size)
+    private static func liveFrame(of live: LiveWindow, against effect: LayoutEffect) -> Rect? {
+        guard effect.parksRealWindow else { return live.frame }
+        guard let frame = live.frame else { return nil }
+        return Rect(origin: frame.origin, size: effect.realWindowFrame.size)
     }
 
     /// Whether this pass has to repeat `effect`'s side effects for a window.
@@ -213,9 +268,10 @@ enum LayoutApplier {
     /// container flash empty.
     private static func apply(
         _ state: WindowTileState,
-        to window: Window,
+        to window: LiveWindow,
         managed: ManagedWindows,
-        config: LayoutConfig
+        writer: WindowWriting,
+        diagnostics: DiagnosticsReporting
     ) {
         switch state {
         case .normal(let frame), .centered(let frame, _):
@@ -223,16 +279,18 @@ enum LayoutApplier {
             managed.unregisterSnapshot(window.id)
 
             // Position real window on screen
-            try? window.setFrame(frame, clampToLimits: false)
+            write(window, writer: writer, diagnostics: diagnostics) {
+                try writer.place(window.id, at: frame, clamping: false)
+            }
 
-        case .blurSnapshotProxy(_, let offscreenRect, let ratio, let captureSize):
+        case .blurSnapshotProxy(let proxyRect, let offscreenRect, let ratio, let captureSize):
             // 1. 先盖后移 (Cover First, Then Move): 先在原容器位置显示并置顶代理窗口，遮挡真实窗口
-            let proxy = managed.proxy(for: window)
-            proxy.update(state: state, config: config)
-            proxy.orderFront(nil)
+            managed.presentStandIn(for: window.id, at: proxyRect, showing: .snapshot(nil))
 
             // 2. 在代理窗口遮挡下，将真实窗口移至离屏位置 (保留 1px 锚点)
-            try? window.setFrame(offscreenRect, clampToLimits: false)
+            write(window, writer: writer, diagnostics: diagnostics) {
+                try writer.park(window.id, at: offscreenRect)
+            }
 
             // 3. 注册后台截图轮询更新
             managed.registerSnapshot(
@@ -241,17 +299,40 @@ enum LayoutApplier {
                 bestCaptureSize: captureSize
             )
 
-        case .iconOnlyProxy(_, let offscreenRect):
+        case .iconOnlyProxy(let proxyRect, let offscreenRect):
             // 1. 先盖后移: 先在原容器位置显示图标代理窗口
-            let proxy = managed.proxy(for: window)
-            proxy.update(state: state, config: config)
-            proxy.orderFront(nil)
+            managed.presentStandIn(for: window.id, at: proxyRect, showing: .iconOnly)
 
             // 2. 将真实窗口移至离屏位置
-            try? window.setFrame(offscreenRect, clampToLimits: false)
+            write(window, writer: writer, diagnostics: diagnostics) {
+                try writer.park(window.id, at: offscreenRect)
+            }
 
             // 3. 从截图队列解绑
             managed.unregisterSnapshot(window.id)
+        }
+    }
+
+    /// Runs one real-window write, reporting a refusal instead of swallowing it.
+    ///
+    /// 布局是"尽力而为"的：系统拒绝一次写入时，这一趟仍然必须推进，否则一个不可移动的窗口会让整个
+    /// Space 停在旧几何上。所以错误在这里收口，级别由 `writeRefused` 定成 `error`：引擎没有破自己的
+    /// 不变量，是对端拒绝了写入，用户看得见而引擎无能为力。
+    ///
+    /// 标题经 `privateFields` 走：它是用户内容，不该以明文进统一日志，而窗口标识与原因是排查问题的
+    /// 公开坐标。
+    ///
+    /// Spec: `.scratch/architecture-reset/spec.md` §diagnostics.
+    private static func write(
+        _ window: LiveWindow,
+        writer: WindowWriting,
+        diagnostics: DiagnosticsReporting,
+        _ body: () throws -> Void
+    ) {
+        do {
+            try body()
+        } catch let refusal {
+            diagnostics.writeRefused(window.id, error: refusal, title: window.title)
         }
     }
 }

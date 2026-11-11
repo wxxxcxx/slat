@@ -1,4 +1,4 @@
-import SpoolKit
+import SpoolOS
 import AppKit
 
 /// Drag to Swap Drop Target Overlay Window
@@ -54,19 +54,10 @@ public final class DragToSwapOverlay: NSWindow {
     }
 
     /// Highlights the specified container rectangle as an active drop target.
-    public func highlight(containerRect: Rect) {
-        guard let primaryScreen = NSScreen.screens.first else { return }
-        let primaryHeight = primaryScreen.frame.height
-        let appKitOriginY = primaryHeight - (containerRect.y + containerRect.height)
+    func highlight(containerRect: Rect, geometry: ScreenGeometry) {
+        let appKitFrame = geometry.appKitRect(for: containerRect)
 
-        let appKitFrame = NSRect(
-            x: containerRect.x,
-            y: appKitOriginY,
-            width: containerRect.width,
-            height: containerRect.height
-        )
-
-        self.setFrame(appKitFrame, display: true, animate: false)
+        self.setFrame(appKitFrame.cgRect, display: true, animate: false)
         targetAuraView.frame = effectView.bounds
 
         if !self.isVisible {

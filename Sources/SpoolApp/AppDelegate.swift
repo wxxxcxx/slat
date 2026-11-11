@@ -1,84 +1,217 @@
 import AppKit
-import SpoolKit
-import SpoolCore
+import SpoolIPC
 
-/// Application Delegate for SpoolApp (macOS GUI MenuBar companion).
+/// SpoolApp 的菜单栏代理。
 ///
-/// Implements dual interaction:
-/// - Communicates with the core daemon via LPC / RPC over Unix Domain Socket (`/tmp/spool.sock`).
-/// - If daemon is not running independently, initializes and runs the local TilingCoordinator directly.
+/// 它只是 daemon 的通信客户端：不持有引擎、不装热键、不检查辅助功能权限。
+/// 菜单里的每一项都翻译成一次 RPC 调用，交给 `spool run` 那个进程去执行。
+/// 引擎只有一份，就住在 daemon 里；这里再起一份只会让两个进程抢同一批窗口。
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var statusItem: NSStatusItem?
-    private var coordinator: TilingCoordinator?
-    private var isConnectedToExternalDaemon = false
+
+    /// 由本应用拉起的那一个子进程，只用来记账；已经在跑的 daemon 不归我们管，
+    /// 也就可以在应用退出时安全地留在原地。
+    private var daemonProcess: Process?
+
+    /// daemon 是否在跑，只由"连得上套接字与否"决定，不缓存成配置。
+    private var daemonRunning = false
+
+    private weak var daemonStatusItem: NSMenuItem?
+    private weak var enableTilingItem: NSMenuItem?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
-        print("🚀 SpoolApp started (Swift + i3wm Refactored)")
+        print("🚀 SpoolApp started (menu bar client of the spool daemon)")
 
-        // 1. Check Permissions
-        if !SpoolKit.isAccessibilityAuthorized {
-            print("⚠️ Accessibility permission not granted. Prompting user...")
-            SpoolKit.requestAccessibilityPermission()
+        // 1. 先看 daemon 是否已由别人（终端 / 登录项）拉起；连得上就什么都不用做。
+        daemonRunning = IPCClient.isDaemonRunning()
+
+        // 2. 没在跑就尝试拉起；成功与否由 `pollForDaemon` 在随后的 2 秒内确认。
+        if !daemonRunning {
+            launchDaemon()
         }
 
-        let config = LayoutConfig.load()
-
-        // 2. Check if external `spool` core daemon is already running via LPC
-        if IPCClient.isDaemonRunning() {
-            print("🔗 Connected to existing Spool core daemon via LPC (/tmp/spool.sock)")
-            self.isConnectedToExternalDaemon = true
-        } else {
-            print("🌲 No external daemon found; running local Spool TilingCoordinator...")
-            // Reuse the config read once at the top of this method; no hot reload.
-            let coord = TilingCoordinator(config: config)
-            self.coordinator = coord
-            coord.start()
-        }
-
-        // 3. Setup MenuBar Status Item
+        // 3. 菜单必须最后建：它的勾选状态和状态栏图标都读 `daemonRunning`。
         setupStatusItem()
-
-        // 4. Setup System-Wide Global Hotkeys (CGEventTap)
-        setupGlobalHotkeys(bindings: config.keyBindings)
+        updateStatusItem()
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
-        GlobalHotkeyManager.shared.stop()
-        if !isConnectedToExternalDaemon {
-            print("🛑 SpoolApp terminating: performing graceful restore...")
-            coordinator?.stop()
+        // 只处理自己拉起的那个子进程：用户主动 `spool run` 起的 daemon 不该被菜单栏应用
+        // 的退出顺手杀掉，否则关掉图标就等于丢掉了平铺。
+        if let process = daemonProcess, process.isRunning {
+            process.terminate()
+        }
+        daemonProcess = nil
+    }
+
+    // MARK: - 与 daemon 通信
+
+    /// 菜单动作的唯一出口：一次 RPC，失败就把 daemon 记成没在跑并刷新图标。
+    ///
+    /// 所有动作都走这里，所以"某个菜单项忘了处理连不上"这类不一致不可能出现。
+    @discardableResult
+    private func send(_ method: String, _ params: [String: String]? = nil) -> RPCResponse? {
+        do {
+            return try IPCClient.call(method: method, params: params)
+        } catch {
+            daemonRunning = false
+            updateStatusItem()
+            return nil
         }
     }
 
-    // MARK: - MenuBar Status Item
+    // MARK: - 拉起 daemon
+
+    /// 尝试在当前机器上找到 `spool` 可执行文件并以后台子进程方式启动它。
+    ///
+    /// 已经在跑时直接返回：第二个 daemon 会撞上"已被占用"判定，起不来也白费一次进程创建。
+    private func launchDaemon() {
+        guard !IPCClient.isDaemonRunning() else {
+            daemonRunning = true
+            updateStatusItem()
+            return
+        }
+
+        guard let executableURL = daemonExecutableURL() else { return }
+
+        let process = Process()
+        process.executableURL = executableURL
+        process.arguments = ["run"]
+        // daemon 的输出是给终端看的；菜单栏应用没有终端，扔掉比塞进自己的 stdout 更干净。
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+
+        do {
+            try process.run()
+            daemonProcess = process
+        } catch {
+            // 拉不起来就保持 `daemonRunning == false`：状态栏停在"没在跑"，用户看得见。
+            print("⚠️ 无法启动 spool daemon: \(error)")
+            return
+        }
+
+        pollForDaemon()
+    }
+
+    /// 找 `spool` 可执行文件，按三级回落。
+    ///
+    /// 三级都写全，是因为三种安装方式并存：打包成 `.app` 时 `spool` 与 bundle 并排；
+    /// `swift build` 后两个可执行文件都在 `.build/debug/`；用户也可能手工装到了 PATH 里。
+    /// 只认其中一种，剩下两种场景的用户会看到"菜单点了没反应"。
+    private func daemonExecutableURL() -> URL? {
+        let fileManager = FileManager.default
+
+        // 一级：与 `.app` bundle 并排（`/Applications/Spool.app` 旁边放 `/Applications/spool`）。
+        // 打包分发时这才是真正的布局，bundle 内部不放可执行工具。
+        let besideBundle = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("spool")
+        if fileManager.isExecutableFile(atPath: besideBundle.path) {
+            return besideBundle
+        }
+
+        // 二级：与本可执行文件同目录。`swift build` 的产物就是这种布局，
+        // 开发时 `swift run SpoolApp` 走的就是这一级。
+        if let executableURL = Bundle.main.executableURL {
+            let sibling = executableURL.deletingLastPathComponent().appendingPathComponent("spool")
+            if fileManager.isExecutableFile(atPath: sibling.path) {
+                return sibling
+            }
+        }
+
+        // 三级：常见的手工安装位置，按 Intel / Apple Silicon 的 Homebrew 前缀各试一次。
+        for candidate in ["/usr/local/bin/spool", "/opt/homebrew/bin/spool"] {
+            if fileManager.isExecutableFile(atPath: candidate) {
+                return URL(fileURLWithPath: candidate)
+            }
+        }
+
+        // 一处都找不到就明说，并把找过的地方写出来：静默失败会让用户以为是权限或引擎的问题。
+        let alert = NSAlert()
+        alert.messageText = "未找到 spool 可执行文件"
+        alert.informativeText = """
+            菜单栏应用需要 `spool` 来启动 daemon，但以下位置都没有它：
+            • \(besideBundle.path)
+            • \(Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("spool").path ?? "(未知)")
+            • /usr/local/bin/spool
+            • /opt/homebrew/bin/spool
+
+            请先执行 `swift build`，或把 `spool` 装到上面任一路径后重试。
+            """
+        alert.addButton(withTitle: "好")
+        alert.runModal()
+        return nil
+    }
+
+    /// 拉起之后每 100 毫秒探测一次，最多 20 次（约 2 秒）。
+    ///
+    /// 递归 `asyncAfter` 而不是 `sleep`：主线程要能继续画菜单栏，等待 daemon 绑定套接字
+    /// 不该冻结整个应用的界面。
+    private func pollForDaemon(attemptsRemaining: Int = 20) {
+        if IPCClient.isDaemonRunning() {
+            daemonRunning = true
+            updateStatusItem()
+            return
+        }
+        guard attemptsRemaining > 0 else {
+            daemonRunning = false
+            updateStatusItem()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            self?.pollForDaemon(attemptsRemaining: attemptsRemaining - 1)
+        }
+    }
+
+    // MARK: - 状态栏
+
+    /// 图标与文案反映 daemon 在不在跑，并顺带同步 `Enable Tiling` 的勾选状态。
+    private func updateStatusItem() {
+        guard let button = statusItem?.button else { return }
+        button.title = daemonRunning ? "🪟" : "⚪️"
+        button.toolTip = daemonRunning
+            ? "Spool - daemon 正在运行"
+            : "Spool - daemon 未运行（用 Start Daemon 启动）"
+        daemonStatusItem?.title = daemonRunning ? "Daemon: running" : "Daemon: not running"
+
+        if daemonRunning {
+            refreshTilingState()
+        } else {
+            enableTilingItem?.state = .off
+        }
+    }
+
+    /// 勾选状态只从 `status` 的 `tilingEnabled` 读：那是引擎的真实状态，
+    /// 不是上一次 toggle 的返回值，也不是本应用自己记的账。
+    private func refreshTilingState() {
+        guard daemonRunning else { return }
+        let response = send("status")
+        enableTilingItem?.state = (response?.data?["tilingEnabled"]?.boolValue == true) ? .on : .off
+    }
 
     private func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let button = item.button {
-            button.title = "🪟"
-            button.toolTip = "Spool - i3wm Window Manager"
-        }
-
         let menu = NSMenu(title: "Spool")
 
         let headerItem = NSMenuItem(title: "Spool Window Manager", action: nil, keyEquivalent: "")
         headerItem.isEnabled = false
         menu.addItem(headerItem)
 
+        let statusLine = NSMenuItem(title: "Daemon: not running", action: nil, keyEquivalent: "")
+        statusLine.isEnabled = false
+        menu.addItem(statusLine)
+        daemonStatusItem = statusLine
+
         menu.addItem(NSMenuItem.separator())
 
-        // Toggle Enabled
         let toggleItem = NSMenuItem(title: "Enable Tiling", action: #selector(toggleTiling), keyEquivalent: "t")
         toggleItem.keyEquivalentModifierMask = [.option, .command]
         toggleItem.target = self
-        toggleItem.state = .on
         menu.addItem(toggleItem)
+        enableTilingItem = toggleItem
 
-        // Retile
         let retileItem = NSMenuItem(title: "Retile Desktop (Dwindle)", action: #selector(retileDesktop), keyEquivalent: "r")
         retileItem.keyEquivalentModifierMask = [.option, .command]
         retileItem.target = self
@@ -86,7 +219,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(NSMenuItem.separator())
 
-        // Navigation Submenu (LPC / RPC driven)
         let navMenu = NSMenu(title: "Navigation")
 
         let leftItem = NSMenuItem(title: "Focus Left", action: #selector(focusLeft), keyEquivalent: "h")
@@ -144,14 +276,24 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(NSMenuItem.separator())
 
-        // Safety recall
         let rescueItem = NSMenuItem(title: "Rescue Offscreen Windows", action: #selector(rescueWindows), keyEquivalent: "")
         rescueItem.target = self
         menu.addItem(rescueItem)
 
         menu.addItem(NSMenuItem.separator())
 
-        // Quit
+        // daemon 生命周期只有两个动作：起、停。文案不承诺"停了还能恢复原布局"，
+        // 因为布局没有持久化，重开的 daemon 会按当时的活跃顺序重新排。
+        let startItem = NSMenuItem(title: "Start Daemon", action: #selector(startDaemon), keyEquivalent: "")
+        startItem.target = self
+        menu.addItem(startItem)
+
+        let stopItem = NSMenuItem(title: "Stop Daemon", action: #selector(stopDaemon), keyEquivalent: "")
+        stopItem.target = self
+        menu.addItem(stopItem)
+
+        menu.addItem(NSMenuItem.separator())
+
         let quitItem = NSMenuItem(title: "Quit Spool", action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
@@ -160,174 +302,71 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self.statusItem = item
     }
 
-    // MARK: - Actions (LPC / RPC or Local)
+    // MARK: - 菜单动作
 
     @objc private func toggleTiling(_ sender: NSMenuItem) {
-        if IPCClient.isDaemonRunning() {
-            let resp = try? IPCClient.call(method: "toggle")
-            sender.state = (resp?.data?["tiling"] == "enabled") ? .on : .off
-        } else {
-            coordinator?.toggleEnabled()
-            sender.state = (coordinator?.isEnabled == true) ? .on : .off
-        }
+        send("toggle")
+        refreshTilingState()
     }
 
     @objc private func retileDesktop() {
-        if IPCClient.isDaemonRunning() {
-            _ = try? IPCClient.call(method: "retile")
-        } else {
-            coordinator?.retileAll()
-        }
+        send("retile")
     }
 
     @objc private func focusLeft() {
-        if IPCClient.isDaemonRunning() {
-            _ = try? IPCClient.call(method: "focus", params: ["direction": "left"])
-        } else {
-            coordinator?.focusLeft()
-        }
+        send("focus", ["direction": "left"])
     }
 
     @objc private func focusRight() {
-        if IPCClient.isDaemonRunning() {
-            _ = try? IPCClient.call(method: "focus", params: ["direction": "right"])
-        } else {
-            coordinator?.focusRight()
-        }
+        send("focus", ["direction": "right"])
     }
 
     @objc private func focusUp() {
-        if IPCClient.isDaemonRunning() {
-            _ = try? IPCClient.call(method: "focus", params: ["direction": "up"])
-        } else {
-            coordinator?.focusUp()
-        }
+        send("focus", ["direction": "up"])
     }
 
     @objc private func focusDown() {
-        if IPCClient.isDaemonRunning() {
-            _ = try? IPCClient.call(method: "focus", params: ["direction": "down"])
-        } else {
-            coordinator?.focusDown()
-        }
+        send("focus", ["direction": "down"])
     }
 
     @objc private func focusParent() {
-        if IPCClient.isDaemonRunning() {
-            _ = try? IPCClient.call(method: "focus", params: ["direction": "parent"])
-        } else {
-            coordinator?.focusParent()
-        }
+        send("focus", ["direction": "parent"])
     }
 
     @objc private func focusChild() {
-        if IPCClient.isDaemonRunning() {
-            _ = try? IPCClient.call(method: "focus", params: ["direction": "child"])
-        } else {
-            coordinator?.focusChild()
-        }
-    }
-
-    @objc private func rescueWindows() {
-        if IPCClient.isDaemonRunning() {
-            _ = try? IPCClient.call(method: "rescue")
-        } else {
-            coordinator?.orphanRescue()
-        }
-    }
-
-    @objc private func quitApp() {
-        if IPCClient.isDaemonRunning() {
-            _ = try? IPCClient.call(method: "quit")
-        } else {
-            coordinator?.stop()
-        }
-        NSApp.terminate(nil)
-    }
-
-    // MARK: - Global Hotkeys Dispatcher
-
-    /// Runs a command against the daemon when one is running, else in-process.
-    ///
-    /// The menu and hotkeys both go through this, so the two paths cannot drift.
-    private func callDaemonOrCoordinator(
-        method: String,
-        params: [String: String],
-        local: @escaping (TilingCoordinator) -> Void
-    ) {
-        if IPCClient.isDaemonRunning() {
-            _ = try? IPCClient.call(method: method, params: params)
-        } else if let coordinator = coordinator {
-            local(coordinator)
-        }
+        send("focus", ["direction": "child"])
     }
 
     @objc private func focusFloatingWindow() {
-        callDaemonOrCoordinator(method: "focus", params: ["direction": "floating"]) { coordinator in
-            coordinator.focusFloating()
-        }
+        send("focus", ["direction": "floating"])
     }
 
     @objc private func focusTilingWindow() {
-        callDaemonOrCoordinator(method: "focus", params: ["direction": "tiling"]) { coordinator in
-            coordinator.focusTiling()
-        }
+        send("focus", ["direction": "tiling"])
     }
 
     @objc private func toggleFloatingWindowAction() {
-        toggleFloatingWindow()
+        send("toggleFloating")
     }
 
-    /// Moves the focused window between the tiling tree and the floating layer.
-    private func toggleFloatingWindow() {
-        if IPCClient.isDaemonRunning() {
-            _ = try? IPCClient.call(method: "toggleFloating")
-        } else {
-            coordinator?.toggleFloating()
-        }
+    @objc private func rescueWindows() {
+        send("rescue")
     }
 
-    private func setupGlobalHotkeys(bindings: [KeyBinding]) {
-        let hotkeys = GlobalHotkeyManager.shared
-        hotkeys.onAction = { [weak self] action in
-            guard let self = self else { return }
-            switch action {
-            case .retile:
-                self.retileDesktop()
-            case .focusLeft:
-                self.focusLeft()
-            case .focusRight:
-                self.focusRight()
-            case .focusUp:
-                self.focusUp()
-            case .focusDown:
-                self.focusDown()
-            case .focusParent:
-                self.focusParent()
-            case .focusChild:
-                self.focusChild()
-            case .toggleTiling:
-                if let toggleItem = self.statusItem?.menu?.items.first(where: { $0.action == #selector(self.toggleTiling(_:)) }) {
-                    self.toggleTiling(toggleItem)
-                } else {
-                    self.coordinator?.toggleEnabled()
-                }
-            case .focusFloating:
-                self.callDaemonOrCoordinator(method: "focus", params: ["direction": "floating"]) { coordinator in
-                    coordinator.focusFloating()
-                }
-            case .focusTiling:
-                self.callDaemonOrCoordinator(method: "focus", params: ["direction": "tiling"]) { coordinator in
-                    coordinator.focusTiling()
-                }
-            case .toggleFloating:
-                self.toggleFloatingWindow()
-            case .quit:
-                self.quitApp()
-            }
-        }
-        hotkeys.setBindings(bindings)
-        hotkeys.start()
+    @objc private func startDaemon() {
+        launchDaemon()
+    }
+
+    @objc private func stopDaemon() {
+        guard send("quit") != nil else { return }
+        daemonRunning = false
+        daemonProcess = nil
+        updateStatusItem()
+    }
+
+    @objc private func quitApp() {
+        // 应用和 daemon 一起退：留着无人使用的 daemon 只会让下一次启动撞上"已被占用"。
+        send("quit")
+        NSApp.terminate(nil)
     }
 }
-

@@ -3,8 +3,8 @@ import Foundation
 /// The command spellings a user may type for a `Direction`.
 ///
 /// This table lives in `SpoolCore`, not next to the RPC dispatcher, for one reason: the
-/// `spool` executable target is not a test dependency of `SpoolKitTests`
-/// (`Package.swift`, `testTarget("SpoolKitTests")` lists only `SpoolKit` and `SpoolCore`),
+/// `spool` executable target is not a test dependency of `SpoolOSTests`
+/// (`Package.swift`, `testTarget("SpoolOSTests")` lists only `SpoolOS` and `SpoolCore`),
 /// so a word table parked in `Sources/spool/Server.swift` could not be tested at all.
 /// The daemon keeps a `parseDirection` wrapper that delegates here, so there is exactly
 /// one table, not two that can drift apart.

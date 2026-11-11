@@ -1,6 +1,7 @@
-import SpoolKit
+import SpoolOS
 import AppKit
 import QuartzCore
+import SpoolSettings
 
 /// Which layer holds focus, and how a command moves it.
 ///
@@ -22,6 +23,11 @@ final class FocusController {
 
     private let trees: SpaceTrees
     private let managed: ManagedWindows
+    private let desktop: DesktopReading
+    private let writer: WindowWriting
+
+    /// 焦点与层级写入被拒时的报告口：焦点没跳过去、浮层没升到顶，都是用户能看见而代码原先不记的事。
+    private let diagnostics: DiagnosticsReporting
 
     private let backdrop: FocusBackdrop
 
@@ -44,10 +50,19 @@ final class FocusController {
     /// exactly one writer, so the copy cannot drift.
     private(set) var isEnabled = true
 
-    init(trees: SpaceTrees, managed: ManagedWindows) {
+    init(
+        trees: SpaceTrees,
+        managed: ManagedWindows,
+        desktop: DesktopReading = SystemDesktop(),
+        writer: WindowWriting = SystemWindowWriter(),
+        diagnostics: DiagnosticsReporting = NoopDiagnostics()
+    ) {
         self.trees = trees
         self.managed = managed
-        self.backdrop = FocusBackdrop(trees: trees)
+        self.desktop = desktop
+        self.writer = writer
+        self.diagnostics = diagnostics
+        self.backdrop = FocusBackdrop(trees: trees, desktop: desktop)
     }
 
     // MARK: - Reading focus
@@ -215,7 +230,7 @@ final class FocusController {
             return
         }
 
-        guard let focused = SpoolKit.focusedWindow() else {
+        guard let focused = desktop.focusedWindow() else {
             updateBackdrop(config: config)
             return
         }
@@ -264,23 +279,34 @@ final class FocusController {
     }
 
     /// Adopts the tiled container under the cursor, if the user clicked one.
+    ///
+    /// The click point and the layout rectangles come from the same target display, and the pointer
+    /// position is already in engine coordinates (the desktop port flips it). No AppKit screen list is
+    /// consulted here.
     private func adoptClickedContainer(config: LayoutConfig) {
         let tree = trees.currentTree
-        let mouseLoc = NSEvent.mouseLocation
-        guard let primary = NSScreen.screens.first else { return }
-        let clickPoint = Point(x: Double(mouseLoc.x), y: Double(primary.frame.height - mouseLoc.y))
-        let layouts = tree.computeLayout(in: ScreenBounds.current)
-
-        for (leafNode, winID) in tree.allLeaves() {
-            if let rect = layouts[leafNode.id], rect.contains(clickPoint) {
-                if tree.focusedNodeID != leafNode.id {
-                    tree.focusedNodeID = leafNode.id
-                    claimTilingFocus(nodeID: leafNode.id)
-                    recordManualFocus(targetWinID: winID)
-                    updateBackdrop(config: config)
-                }
-                return
+        let geometry = ScreenGeometry.target(in: desktop.displays())
+        let layouts = tree.computeLayout(in: geometry.visibleFrame)
+        let leafLayouts = Dictionary(
+            uniqueKeysWithValues: tree.allLeaves().compactMap { leaf in
+                layouts[leaf.node.id].map { (leaf.node.id, $0) }
             }
+        )
+
+        guard let nodeID = ClickHitTest.hit(
+            point: desktop.pointerLocation(),
+            on: geometry.display,
+            layouts: leafLayouts
+        ),
+        let leaf = tree.allLeaves().first(where: { $0.node.id == nodeID }) else {
+            return
+        }
+
+        if tree.focusedNodeID != leaf.node.id {
+            tree.focusedNodeID = leaf.node.id
+            claimTilingFocus(nodeID: leaf.node.id)
+            recordManualFocus(targetWinID: leaf.windowID)
+            updateBackdrop(config: config)
         }
     }
 
@@ -335,7 +361,7 @@ final class FocusController {
         let timeSinceManual = CACurrentMediaTime() - lastManualFocusTime
         guard timeSinceManual < Self.manualFocusCooldown else { return false }
 
-        if let currentOSFocused = SpoolKit.focusedWindow(),
+        if let currentOSFocused = desktop.focusedWindow(),
            let target = manualFocusTargetWinID,
            currentOSFocused.id == target {
             lastManualFocusTime = 0
@@ -365,10 +391,21 @@ final class FocusController {
     /// Focuses the real window that the layers say holds focus.
     func syncSystemFocus() {
         guard let winID = focusedWindowID else { return }
-        // Focus real window even if parked offscreen as requested
-        if let win = SpoolKit.findWindow(by: winID) {
-            try? win.focus()
+        // Focus real window even if parked offscreen as requested. A refusal here is not fatal: the
+        // layer still says this window holds focus, and the next focus check will try again. 但拒绝要留
+        // 证据：焦点没跳过去是用户看得见的事，而代码里原先一个字都不留。
+        do {
+            try writer.activate(winID)
+        } catch let refusal {
+            diagnostics.writeRefused(winID, error: refusal, title: title(of: winID))
         }
+    }
+
+    /// 失败时才读的标题。
+    ///
+    /// 聚焦与升层都在热路径上，成功时一次可访问性往返也不该多花；只有在要报告拒绝时才问系统。
+    private func title(of windowID: WindowID) -> String? {
+        desktop.window(windowID)?.title
     }
 
     /// Re-raises the floating windows so the stacking matches the layer order (§9.5).
@@ -377,8 +414,11 @@ final class FocusController {
     /// the last one raised ends up highest: raise in that order and `order.last` stays on top.
     func raiseFloatingWindows() {
         for id in managed.floatingLayer.raiseSequence {
-            guard let window = SpoolKit.findWindow(by: id) else { continue }
-            try? window.raise()
+            do {
+                try writer.raise(id)
+            } catch let refusal {
+                diagnostics.writeRefused(id, error: refusal, title: title(of: id))
+            }
         }
     }
 

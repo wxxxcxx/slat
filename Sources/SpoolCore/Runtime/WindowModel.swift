@@ -1,5 +1,6 @@
-import SpoolKit
+import SpoolOS
 import AppKit
+import SpoolSettings
 
 /// The window model: which Spaces exist, which tree belongs to each, which windows are managed, and how
 /// that set is reconciled against what macOS reports.
@@ -38,10 +39,35 @@ final class WindowModel {
     /// Membership, classification caches, and the proxies standing in for parked windows.
     let managed: ManagedWindows
 
-    init(config: LayoutConfig) {
-        self.spaces = SpaceTrees(spaceID: SkyLightBridge.activeSpaceID, config: config)
+    /// 引擎读取系统事实的唯一入口。管理哪些窗口、窗口属于哪个 Space，答案都在这里。
+    private let desktop: DesktopReading
+
+    /// 不变量破裂的报告口。对账是唯一能发现"树里握着已经不存在的窗口"的地方，所以它在这里。
+    private let diagnostics: DiagnosticsReporting
+
+    /// 树插入与重排统一使用的目标显示器可用区域。
+    ///
+    /// WindowModel 不自己决定"哪块屏"：选择规则只在 `ScreenGeometry` 一处，这里只取它的答案。
+    private var targetBounds: Rect {
+        ScreenGeometry.target(in: desktop.displays()).visibleFrame
+    }
+
+    init(
+        config: LayoutConfig,
+        desktop: DesktopReading = SystemDesktop(),
+        writer: WindowWriting = SystemWindowWriter(),
+        capture: Capture = SystemCapture(),
+        diagnostics: DiagnosticsReporting = NoopDiagnostics()
+    ) {
+        self.desktop = desktop
+        self.diagnostics = diagnostics
+        self.spaces = SpaceTrees(spaceID: desktop.activeSpace(), config: config)
         self.managed = ManagedWindows(
-            snapshotRefreshIntervalMilliseconds: config.snapshotRefreshIntervalMs
+            snapshotRefreshIntervalMilliseconds: config.snapshotRefreshIntervalMs,
+            desktop: desktop,
+            writer: writer,
+            capture: capture,
+            diagnostics: diagnostics
         )
     }
 
@@ -62,7 +88,7 @@ final class WindowModel {
     /// Separated from `adoptSpace` so the caller can hide the backdrop *before* the switch, which is the
     /// order the pre-split code used.
     func pendingSpaceChange() -> SpaceID? {
-        let spaceID = SkyLightBridge.activeSpaceID
+        let spaceID = desktop.activeSpace()
         return spaceID == spaces.currentSpaceID ? nil : spaceID
     }
 
@@ -74,7 +100,7 @@ final class WindowModel {
         let tree = spaces.currentTree
         guard tree.allWindowIDs.isEmpty else { return }
 
-        let visible = SpoolKit.visibleWindows().filter { managed.isManaged($0) }
+        let visible = liveManagedWindows(filter: .standardVisible)
         guard !visible.isEmpty else { return }
 
         // The windows are here now, so no other Space may still claim them.
@@ -83,12 +109,13 @@ final class WindowModel {
                 other.tree.remove(windowID: window.id)
             }
         }
+        let screenBounds = targetBounds
         tree.insertDwindle(
             windowIDs: Self.tilingCandidates(
                 visible: visible.map { $0.id },
                 floating: managed.floatingLayer.order
             ),
-            in: ScreenBounds.current
+            in: screenBounds
         )
     }
 
@@ -115,13 +142,13 @@ final class WindowModel {
 
     /// Rebuilds the active Space's tree from scratch, in active Z-order.
     func retile() {
-        let windows = SpoolKit.visibleWindows().filter { managed.isManaged($0) }
+        let windows = liveManagedWindows(filter: .standardVisible)
         spaces.currentTree.insertDwindle(
             windowIDs: Self.tilingCandidates(
                 visible: windows.map { $0.id },
                 floating: managed.floatingLayer.order
             ),
-            in: ScreenBounds.current
+            in: targetBounds
         )
     }
 
@@ -141,8 +168,8 @@ final class WindowModel {
         // Floating -> tiling.
         if let windowID = owner.floatingWindowID {
             managed.floatingLayer.remove(windowID)
-            tree.insert(windowID: windowID, in: ScreenBounds.current)
-            managed.recordTiled(windowID, liveWindow: SpoolKit.findWindow(by: windowID))
+            tree.insert(windowID: windowID, in: targetBounds)
+            managed.recordTiled(windowID, liveWindow: desktop.window(windowID))
             return .becameTiled(nodeID: tree.focusedNodeID)
         }
 
@@ -151,7 +178,7 @@ final class WindowModel {
         tree.remove(windowID: windowID)
         // A tiled window that becomes a float must be able to accept geometry writes, otherwise its size
         // is not ours to keep; record the real answer rather than assuming.
-        let liveWindow = SpoolKit.findWindow(by: windowID)
+        let liveWindow = desktop.window(windowID)
         managed.floatingLayer.add(windowID)
         managed.recordFloating(
             windowID,
@@ -162,6 +189,17 @@ final class WindowModel {
     }
 
     // MARK: - Reconciliation
+
+    /// Lists the managed windows behind a filter, reading each one's live state.
+    ///
+    /// 窗口列表只返回 WindowServer 元数据（便宜），而"是否最小化、是否全屏、子角色"这些判断要在
+    /// `LiveWindow` 上做，所以对列表里每个窗口再读一次活状态。过滤逻辑仍在 `ManagedWindows` 里，
+    /// 这一层只负责把"列表 + 单窗口读数"拼回引擎需要的形状。
+    private func liveManagedWindows(filter: WindowFilterOptions) -> [LiveWindow] {
+        desktop.windows(filter: filter, on: nil)
+            .compactMap { desktop.window($0.id) }
+            .filter { managed.isManaged($0) }
+    }
 
     /// Adds new windows, drops closed and departed ones, and prunes the layer.
     ///
@@ -175,7 +213,7 @@ final class WindowModel {
         // navigation to have a target.
         //
         // Spec: `.scratch/floating-layer/spec.md` §7.2.
-        let currentWindows = SpoolKit.onScreenWindows().filter { managed.isManaged($0) }
+        let currentWindows = liveManagedWindows(filter: .onScreenAnyWindow)
         let currentIDs = Set(currentWindows.map { $0.id })
 
         // Both layers count as "already known". Using the tiling tree alone would make every floating
@@ -186,9 +224,10 @@ final class WindowModel {
         let managedIDs = Set(tree.allWindowIDs).union(managed.floatingLayer.order)
 
         // Everything known to the OS, used to tell "closed" from "moved to another Space".
-        let allOpenIDs = Set(SpoolKit.windows(filter: .all).map { $0.id })
+        let allOpenIDs = Set(desktop.windows(filter: .all, on: nil).map { $0.id })
 
         let newIDs = currentIDs.subtracting(managedIDs)
+        let screenBounds = targetBounds
         for window in currentWindows where newIDs.contains(window.id) {
             let id = window.id
 
@@ -201,7 +240,7 @@ final class WindowModel {
 
             switch managed.classify(window) {
             case .tiled:
-                tree.insert(windowID: id, in: ScreenBounds.current)
+                tree.insert(windowID: id, in: screenBounds)
             case .floating:
                 managed.floatingLayer.add(id)
             case .ignored:
@@ -215,14 +254,20 @@ final class WindowModel {
         let unconfirmedIDs = managedIDs.subtracting(currentIDs)
         for id in unconfirmedIDs {
             if !allOpenIDs.contains(id) {
-                // Window is completely closed / terminated in the OS
+                // Window is completely closed / terminated in the OS. The tree still held it, which is an
+                // invariant break rather than a refusal: report it before dropping the record so the loss
+                // is not silent.
+                diagnostics.invariantBroken(
+                    "window in tree is no longer open",
+                    fields: [DiagnosticField.window: "\(id.rawValue)"]
+                )
                 removeFromCurrentSpace(id)
                 removedAny = true
             } else {
                 // Still open in the OS: check whether it left for another Space or went native
                 // fullscreen.
-                let otherSpaceIDs = SkyLightBridge.spacesForWindow(windowID: id)
-                let isWindowFullScreen = SpoolKit.findWindow(by: id)?.isFullScreen ?? false
+                let otherSpaceIDs = desktop.spaces(ofWindow: id)
+                let isWindowFullScreen = desktop.window(id)?.isFullScreen ?? false
 
                 if isWindowFullScreen || (!otherSpaceIDs.isEmpty && !otherSpaceIDs.contains(spaces.currentSpaceID)) {
                     removeFromCurrentSpace(id)
@@ -234,7 +279,7 @@ final class WindowModel {
                        let targetSpace = otherSpaceIDs.first,
                        let targetTree = spaces.tree(forSpace: targetSpace),
                        !targetTree.contains(windowID: id) {
-                        targetTree.insert(windowID: id, in: ScreenBounds.current)
+                        targetTree.insert(windowID: id, in: screenBounds)
                     }
                 }
             }

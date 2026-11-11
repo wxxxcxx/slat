@@ -50,10 +50,12 @@ split 容器中每个子容器分到的可用空间份额，归一化后总和�
 
 **Overflow Proxy Window（超限代理窗口）**：
 为被停放的窗口立在场上的替身窗口，属于 Spool 自己的进程。它是 Snapshot Proxy 与 Icon-Only Proxy 的共同载体。
+属引擎层的四态渲染，不属系统能力层。
 _避免_：缩略图窗口、镜像窗口、ghost window、预览窗口
 
 **Parking / Offscreen Parking（离屏停放）**：
 把真实窗口移到屏幕之外（保留 1px 在屏幕内作为锚点），使它在场上不可见但仍活着、仍可被写入。
+属引擎层的四态渲染，不属系统能力层。
 
 **Best Capture Size（最佳截图尺寸）**：
 按容器宽高比反算出的离屏窗口尺寸，同时满足窗口的 min 约束与容器比例。
@@ -125,13 +127,40 @@ macOS 的虚拟桌面，用 `SpaceID`（包一个 `UInt64`，取自系统报告�
 CLI 与菜单栏 app 驱动 daemon 的 Unix domain socket（`/tmp/spool.sock`），载荷是 JSON-RPC 形状的请求与响应。
 _避免_：LPC（代码注释里沿用了这个未定义的缩写）
 
+### 系统能力层（System Capability Layer）
+
+**System Capability Layer / 系统能力层（`SpoolOS`）**：
+只装操作系统能力与这些能力返回的值类型：读数、写入、抓取三个 port 及其值类型。不含配置、不含 Lua、
+不含 Spool 自己的通信协议、不含产品视觉。判据："这个文件该不该放这里"＝它是不是对系统 API 的封装，
+或系统 API 返回的值。
+_避免_：基础库、SpoolKit、工具库
+
+**Desktop Reading（桌面读数）**：
+`DesktopReading`。回答系统事实的只读 port：窗口、限制、焦点、显示器、Space、指针位置。
+不含任何 Spool 判断。
+
+**Window Writer（窗口写入器）**：
+`WindowWriting`。以任务为单位的写入 port：`place`/`park`/`raise`/`activate`/`minimize`。
+停车位几何、离屏角选择、容器降级判定**不在**这里，属引擎策略。
+
+**Stand-In Presenter（替身呈现器）**：
+`StandInPresenter`。呈现与销毁替身窗口的 port，`StandIn` 是窗口标识，`StandInContent` 只有带截图与纯图标。
+**属引擎层**，不进系统能力层——它承载 Spool 的产品视觉（毛玻璃、圆角、图标尺寸）与策略。
+
+**Diagnostics Reporting（诊断报告）**：
+`DiagnosticsReporting`。单一方法报告带级别的诊断事件，五档 fault/error/notice/info/debug。
+窗口标题与 bundle 标识走私有字段，不进日志正文。
+
+**Capture（窗口抓取）**：
+`Capture`。取指定窗口一帧。缺屏幕录制权限时返回可区分的错误，而不是空值。
+
 ### 配置（Configuration）
 
 **init.lua（用户配置）**：
 `~/.config/spool/init.lua`。一段 Lua 脚本，把配置写成全局变量。
 
 **Bundled Default（随包默认）**：
-`Sources/SpoolKit/Resources/default.lua`。首次启动时被复制成 `init.lua`，也是"整份回退"时使用的值。
+`Sources/SpoolLuaConfig/Resources/default.lua`。首次启动时被复制成 `init.lua`，也是"整份回退"时使用的值。
 
 **All-or-Nothing Fallback（整份回退）**：
 配置里任何一处非法（语法、运行时错误、超时、类型不符、非法 chord、重复 chord），都放弃整份配置改用内置默认，而不是只忽略出错的那个字段。
