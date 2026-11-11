@@ -45,9 +45,4 @@ public enum RescueSummary {
             isFailure: false
         )
     }
-
-    /// 引擎侧调用方的便利入口。
-    public static func describe(_ outcome: RescueOutcome) -> Text {
-        describe(attempted: outcome.attempted, moved: outcome.moved, refused: outcome.refused)
-    }
 }
