@@ -316,3 +316,22 @@ window did not come back on screen | reason=target (610,305) 700x500,
 | 无替身窗口留在屏外 | **残留**，属复原名单问题，10 号票 |
 
 **没有做到的是"每一个都回到屏内"。票的验收原文要求这一条，所以这一条是未达成。** 但达成的是本票真正要修的两件事，且都有真机数据支撑。
+
+## Comments
+
+### 评审之后：第 3 条那半个缺口补上了（`a2d32c3` 一轮）
+
+Answer 里"改了什么"的第 3 条写着"做成 RPC 载荷要让 `quit` 等复原跑完再应答……超出本票范围——
+按票里'代价大就只报诊断 + 日志'"。评审在规格轴上指出了这个选择的后果：那只让 **daemon 的
+stdout** 说出真相，而用户在另一个终端敲 `spool quit` 时看到的仍然是 `✅ Spool daemon terminated.`，
+"成功"与事实相反这条原症状只修好了一半。
+
+实际验证下来代价没那么大，已经补完：`IPCClient.handleClient` 是在 `onRPCRequest` **返回之后**才写
+套接字的，所以"先复原、把数字放进应答、再退出"是可行的；`quit` 的 RPC 分支现在先跑一次复原
+（`SpoolServer.unrestoredBeforeQuit()`，`Sources/spool/Server.swift:50`），`stop()` 复用那个数字而
+不是再写一遍窗口（第二次会为同一个窗口多报一条 `error`），命令行按数字分叉打印 ⚠️ 或 ✅。超时从
+`IPCClient.call` 的默认 3 秒提到 30 秒（`Sources/spool/main.swift:363`），否则窗口一多会先超时把
+daemon 记成"没在跑"。
+
+`unrestored > 0` 那条分支**没有真机证据**：这台机器上没有能把窗口永久卡在屏外的应用。0 那条路径
+验证过两次，原始载荷确认键真的在（`{"status":"shutting_down","unrestored":0}`）。

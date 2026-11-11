@@ -341,3 +341,28 @@ daemon：✅ All parked windows restored to screen.
 3. **`y=819` 的成因写的是"未证"。** 票的要求是"先查清楚再决定修法"，我查到的是"几个候选解释
    被证伪、剩下一个无法回放的猜测"。修法不依赖它，所以这不算跳过前置问题——但也不好意思说
    查清了。
+
+## Comments
+
+### 评审之后：名单又收窄了一次，并修掉多屏幕的连带缺陷（`a2d32c3` 一轮）
+
+上面那份 Answer 写完之后跑了一轮 `w-code-review`，规格轴在"范围"这一条上判了不通过，另外发现本票
+的改法引入了一个比原缺陷更严重的连带问题。两处都改了：
+
+- **名单缺"受管"判据。** Answer 里的第 2 条来源是"枚举到、位置真的在屏外的窗口"，没有受管判据，
+  于是任何应用自己摆在屏外的窗口都会在 `spool quit` 时被拽到主屏中央。票的范围原文是"所有屏幕外的
+  **受管**窗口"，实现取的是超集。现在加 `managed.isOurWindow(_:)`（`classCache` 的成员身份，
+  `ManagedWindows.swift:270`）；不能用 `isManaged(_:)`，因为分类器在 `isOnScreen == false` 时直接答
+  `.ignored`，会先把候选全排掉。第 1 条来源（`proxiedWindowIDs`，本进程亲手停出去的那批）**刻意豁免**
+  这条判据——`invalidate` 会清 `classCache`，而"自己停的必须救"是 05 号的硬约束。
+- **屏外判据只认目标那一块屏。** 名单从"有替身的"放宽到"按几何取"之后，`ScreenGeometry.target(...)`
+  的单块 `visibleFrame` 就成了缺陷：接上第二块屏时，副屏上的每个窗口都被判成屏外，退出时被搬到主屏
+  中央。判据现在对**每一块**屏取（`allSatisfy`，`SafetyRestorer.swift:232`），落点仍然只有目标屏
+  中央那一处；单屏时数组退化成一个元素，行为一字不变。三条新用例在
+  `Tests/SpoolOSTests/MultiDisplayRestoreTests.swift`，退回单屏实现时实测全红。
+
+另外 `isWorthRestoring` 里那条 `NSRunningApplication(...).isHidden` 违反了 ADR-0008（核心模块绕过
+读数端口自己去问系统），已改成 `LiveWindow.isHidden`，由 `WindowEnumerator` 在读数侧填。
+
+**未证的部分维持未证**：`(1919, 819)` 这两个数怎么凑出来的仍然不知道，最强的一条猜测（当时
+`screenBounds` 是 `1920×820` 的 Sidecar／虚拟屏）无法回放。修法不依赖它，这一点没有变。

@@ -237,3 +237,23 @@ app.run()
 
 - 验收 4 需要在有两个人手的机器上手动确认一次（拖 Chrome 标签到另一个 Chrome 窗口的标签栏）。
 - `NSApplication.run()` 那处入口改动如果评审认为该另开票，本票的实现保持不变，只需把那几行搬走。
+
+## Comments
+
+### 评审之后的三处订正（`a2d32c3` 一轮）
+
+- **"拖动期间只累积"那套状态被删了。** 上面设计图里写着 `kAXWindowMoved` 到达时"累积（不立即纠正，
+  不 flush）"，实现里也确实有一个 `movesDuringDrag` 计数器与 `pressCursor`。评审指出它们**只有测试
+  在读**，生产路径上没有任何人消费：`windowMoved(_:)` 唯一的调用方是 `TilingCoordinator` 的观察者
+  回调，而那个回调除了喂这个计数器什么都不做。留着它就是为一条测试维持一个假接口，于是把它连同
+  `TilingCoordinator` 的 `.moved` 分支一起删掉（`.vanished → cancel()` 保留，那条仍然需要）。
+  "拖动期间不纠正"这条不变量改由 `isDragging` / `isArmed` 与 `marks == 0` 钉住，断言一条没少。
+- **测试 6 的注释说错了一件事。** 它原来声称"不按修饰键时 Spool 完全不插手"，但
+  `TilingCoordinator.handleGesture` 对**每一个**手势都无条件 `setNeedsLayout()`，松手后确实会跑一趟
+  对账——那正是拖动之后窗口被拉回容器的那条路，是有意设计的。注释已改成它真正钉住的东西：
+  `ModifierDragSwap` 自己不置脏、不换位、不额外要求一次纠错。代码没变，变的是那句话。
+- **`containerUnder` 的匿名元组改成具名 `DragToSwap.ContainerHit`。** 三个字段是三件不同的事
+  （高亮用矩形、换位用窗口、断言用叶标识），`hit.0` / `hit.1` 读不出意图。
+
+**验收 4 仍然是未验证**：拖 Chrome 标签到另一个 Chrome 窗口上合并，需要人工手动确认一次。合成
+`CGEvent` 驱动不了 Chrome 自己的合并循环（试过 6 组以上参数，窗口数始终是 3）。
