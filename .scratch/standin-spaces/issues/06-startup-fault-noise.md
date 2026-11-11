@@ -1,4 +1,4 @@
-# 06 — 启动阶段把"窗口还在移动"记成"系统拒绝写入"，报出三条噪音 fault
+# 06 — 系统拒绝写入被报成 `fault`，而它该是 `error`
 
 Status: ready-for-agent
 Blocked by: —
@@ -7,86 +7,110 @@ Type: task
 
 ## 目标
 
-让 03 号的停手规则只在"系统真的没照办"时计数，不在"窗口正处在一次合法移动途中"时计数。启动时不应有任何 `fault`。
+让"系统拒绝了我们的一次写入"报 `error`，不是 `fault`。改完之后 `fault` 只留给真正的不变量破裂。
 
-## 背景：真机验证时发现的
+## 这张票的第一版是错的，错在哪
 
-2026-11-11 在 macOS 27.0.1 上对 `main`（`ba54bbb`）做真机验证，`spool run` 之后约 1 秒内，日志里出现三条 fault：
+第一版把根因写成"启动阶段把窗口还在动画途中记成系统拒绝"，验收写"启动 0 条 unconfirmed"。**这两条都被实测推翻了。**
 
-```text
-2026-11-11 20:22:32.716 F [com.spool:engine] window frame unconfirmed on consecutive passes | window=10506
-2026-11-11 20:22:32.727 F [com.spool:engine] window frame unconfirmed on consecutive passes | window=5696
-2026-11-11 20:22:32.760 F [com.spool:engine] window frame unconfirmed on consecutive passes | window=74
-2026-11-11 20:22:33.688 F [com.spool:engine] window frame unconfirmed on consecutive passes | window=74
-```
+上一轮 worker 在这台机器上的实测（macOS 27.0.1、1920×1080、`padding/gap=20`，daemon 先 quit 再起）：
 
-同一现象在两次独立启动里都复现（`20:18:53` 与 `20:22:32` 两批）。
+| 第一版的说法 | 实测 |
+| --- | --- |
+| "窗口还在动画途中" | 普通 AppKit 窗口位置/尺寸 **1–10ms** 就读回，AX 没有"动画中间值" |
+| "窗口最终都到位了、布局正确" | 窗口 `10506` 是 **480×494 装在一个 455 宽的容器里**，差 25 点，持续存在 |
+| 三条候选方案能达成"启动 0 条 unconfirmed" | 三条都做不到，因为不匹配是**永久的**，不是延迟的 |
 
-窗口最终都到位了：`spool status` 与截图都确认 7 个受管窗口布局正确。所以这不是布局错误，是**诊断噪音**——但它占用了 `fault` 这个最高级别，而 fault 按设计应该只在"不变量破了、需要人看"时出现。启动必出的 fault 会让人学会忽略 fault。
+具体两组数据：
 
-## 根因
+**窗口 `10506`（Finder "W"）**：容器 455×494.5，应用把宽度**永久夹到 480**。单独写：ask 500→500；ask 470 / 460 / 455 / 400 / 350 / 320 **全部返回 480**；3 轮 × 0.6s 无一次收敛。
 
-`LayoutApplier.apply` 的停手分支：
+**窗口 `74`（Telegram）**：引擎要停到 `y=1079`，应用**永久夹到 `y=1048`**。4ms 采样看得到它确实在动（1014→1048，约 0.9s），但最终静止值是 1048，永远到不了 1079。
+
+**结论：这两条不是"读得太早"，是"系统永久拒绝了这次写入"。**
+
+第一版的错法值得记下来：我用"macOS 窗口移动有 0.2–0.3 秒动画"这个通用印象，编了一条 Spool 里并不存在的机制。而"布局正确"是从截图读出来的——**一张截图看不出 25pt 溢出**。
+
+## 为什么级别是错的
+
+`architecture-reset/spec.md` 对两档的定义：
+
+- **`fault`** — "引擎自己的不变量破了"，需要人看
+- **`error`** — "系统拒绝了我们的写入，用户看得见而引擎无能为力"
+
+`LayoutApplier.apply` 现在报的是：
 
 ```swift
-if lastApplied == effect, !liveWindowIsInPlace(effect, liveFrame: liveFrame) {
-    if managed.unconfirmedStreak(for: winID) >= ManagedWindows.unconfirmedRetryLimit {
-        continue
-    }
-    if managed.recordUnconfirmedPass(winID) {
-        diagnostics.invariantBroken("window frame unconfirmed on consecutive passes", ...)
-        continue
-    }
-}
+diagnostics.invariantBroken(
+    "window frame unconfirmed on consecutive passes",
+    fields: [DiagnosticField.window: "\(winID.rawValue)"]
+)
 ```
 
-启动路径是 `orphanRescue()` → `retileAll()`（第一趟 `applyLayout`）→ 0.3 秒后第一次 tick（第二趟 `applyLayout`）。
+**这里不变量没破。** 我们确实写了 455，记录也确实是 455，是系统把它夹成 480 并给了个否定答复。这是 `error`。
 
-第一趟把窗口写到目标矩形，`recordAppliedEffect` 记下 effect。0.3 秒后第二趟读到的是**窗口正在动画途中**的位置（WindowServer 的窗口移动不是瞬时的，macOS 有约 0.2–0.3 秒的动画），与记录不符 → `recordUnconfirmedPass` 返回 `false`（streak 到 1）。再下一趟仍在动 → streak 到 2 → 返回 `true` → 报 fault 并停手。
+更深的点：`invariantBroken` 那条"记录与实时矩形连续两次不符"的规范，是在"**记录与读数不符必然意味着引擎记错了**"这个假设下写的。系统夹取让这个假设失效了。是那条规范的前提被现实推翻，不是我们在迁就测试。
 
-**两趟都落在动画窗口期里。** 这不是系统拒绝写入，是读得太早。
+`fault` 的覆盖没有损失：树里握着已关闭窗口那条仍然是 fault（`window in tree is no longer open`），那才是真的不变量破裂。
 
 ## 范围
 
-要给"写入后多久之内读回不算数"一个明确的界线。三条候选，选一条写进 `## Answer`：
+1. **把跨阈值那一刻的报告从 `invariantBroken` 改成 `error` 级。** 消息措辞要能区分两种情形，两种都走 `error`：
+   - **读不到**（`liveFrame == nil`）→ 系统不让我们看它在哪
+   - **写了但被夹住**（`liveFrame` 读到了但与目标差在容差外）→ 系统不照办这次写入
+   
+   现在的 `"window frame unconfirmed on consecutive passes"` 对第二种是误导——"unconfirmed"读起来像"我们还没确认"，而事实是系统明确给了不同答案。
 
-1. **写入时间戳宽限**：`ManagedWindows` 记下每个窗口最后一次成功写入的时刻，`LayoutApplier` 在"距上次写入不足 N 秒"时不累加未确认连击（既不累加也不清零，直接跳过判断）。N 取 WindowServer 动画时长的上界，实测确定，不要凭猜。
-   - 优点：直接对应物理原因。
-   - 代价：`ManagedWindows` 多一个按 `WindowID` 索引的时间戳字典，与 R2 提到的两个字典是同一族问题，合并时要一起考虑。
-2. **区分两种失败**：`writer.place` 抛错误（系统明确拒绝）走"停手 + fault"；`place` 成功但读回不符走另一条路（继续重试，不计数、不报 fault）。理由是这两种情况的证据强度不同：抛错是系统的否定答复，读回不符可能只是还没落定。
-   - 优点：语义上最干净，`fault` 只留给真正的拒绝。
-   - 代价：改动 `LayoutApplier` 与 `ManagedWindows` 的接缝，且要确认"读回不符永不收敛"这个 03 号修的原始缺陷不会因此复活——**这是本条的真正风险，必须用测试钉住**。
-3. **只在窗口不是"刚出现"时计数**：`reconcileMembership` 知道哪些 ID 是新的，新窗口的第一批 tick 不计数。
-   - 优点：改动最小。
-   - 代价：只覆盖启动与新建窗口，不覆盖"已有窗口被重新摆放"（切 Space、toggle 之后也会动）。
+2. **停手规则本身不动。** 连续 `unconfirmedRetryLimit`（2）趟未确认之后仍然停手、仍然只报一次。改的只是那一报的级别与措辞。
 
-**推荐 2，但必须同时保留 03 号的两个既有测试**（`a frame that never matches its request stops being rewritten and is reported once` 与 `a window whose frame cannot be read stops being rewritten and is reported once`）。如果 2 让其中任何一条变红，说明它把 03 号修好的缺陷放回来了，改用 1。
+3. **ADR-0006 加「修订三」。** 写明为什么降级成 `error`，并指出原规范"记录与实时不符即 fault"的前提失效。**不要改修订二的文字**，留痕。
+
+4. **`GLOSSARY.md` 的 Unconfirmed Give-Up（未确认停手）词条要改。** 它现在写"并报一条 `fault`"，改成 `error`。
+
+## 允许动 03 号的测试断言（有限授权）
+
+03 号的两条测试断言了 `level == .fault`：
+
+- `a frame that never matches its request stops being rewritten and is reported once`
+- `a window whose frame cannot be read stops being rewritten and is reported once`
+
+**允许改，但只准改一处**：
+
+- **可以改**：`level == .fault` → `level == .error`，以及测试名里跟着的措辞
+- **不许动**：`log.writes.count <= 2`、"恰好一条"的计数断言、窗口标识字段的断言
+- 声明计数不许下降
+
+判据是**行为不退化，只是级别变了**。如果改完之后 `writes <= 2` 那条也必须松，说明这不是一处改动，**立刻停下来报告**。
 
 ## 测试
 
-`Tests/SpoolOSTests/`，全部用假实现：
-
-1. **写入后立刻读回不符，不报 fault**：`FakeDesktop` 让窗口在写入后停在错误的矩形上，但写入时刻与读回时刻之间没有间隔（模拟同一趟）；跑两趟 `applyLayout()` → 没有 `fault`。
-   - 注意：这条要能区分"同一趟读回"与"跨 tick 读回"，可能需要给 `FakeDesktop` 加一个可注入的时钟或让 `FakeWindowWriter` 记录写入时刻。先想清楚怎么构造，再动手。
-2. **持续不符最终停手并报一次 fault**（03 号的既有行为不能丢）：窗口永远停在错误矩形，跑足够多趟 → `fault` 恰好一条、写入次数有限。
-3. **系统明确拒绝时立刻按拒绝处理**：`FakeWindowWriter` 抛错误 → 走 03 号原有的拒绝路径，行为不变。
-4. **启动场景的端到端**：`TilingCoordinator.start()` 之后，在假时钟推进两趟 tick 的情况下，没有 `fault` 事件。
+1. **持续不符 → 一条 `error`，不是 `fault`**：假窗口永远停在错误矩形，跑足够多趟 → `error` 恰好一条、`fault` 零条、写入次数有限。
+2. **读不到 → 一条 `error`，不是 `fault`**：`FakeDesktop.makeFrameUnreadable`，跑足够多趟 → 同上。
+3. **两种情形的消息措辞可区分**：断言两条消息不相等，且各自含能辨认的措辞。
+4. **真不变量破裂仍然是 `fault`**：树里握着一个已关闭的窗口 → `window in tree is no longer open` 仍是 `fault`。这条钉住"降级没有把 fault 整档废掉"。
 
 ## 验收
 
-- 上面四条测试全绿；`swift test` 全绿且测试声明计数不下降（当前 469）。
-- 真机验证（写进 `## Answer`）：`spool run` 之后，
+- 上面四条全绿；`swift test` 全绿且声明计数不下降（当前 **486**）。
+- 03 号那两条测试**只改了级别断言与措辞**，计数断言原样（提交前用 `git diff` 自查一遍）。
+- 真机验证（写进 `## Answer`）：
   ```text
-  log show --predicate 'subsystem == "com.spool"' --last 2m --style compact | grep -c "unconfirmed"
+  log show --predicate 'subsystem == "com.spool" AND messageType == fault' --last 2m --style compact
   ```
-  **返回 0**（改动前是 3–4）。连续启动三次都应是 0。
-- 03 号的两条既有测试仍绿，证明"永不收敛"没有复活。
+  启动后应**没有** `window frame unconfirmed` 这类 fault；同样的时间窗内：
+  ```text
+  log show --predicate 'subsystem == "com.spool" AND messageType == error AND eventMessage CONTAINS "unconfirmed"' --last 2m --style compact
+  ```
+  应能看到那几条（带窗口标识）。
+  
+  **注意**：`log show --last Nm --debug` 在这台机器上会超时。上面两条都不带 `--debug`，应该能出结果；若仍然超时，改用 `log stream` 实时采样并写明。
 
 ## 不在范围
 
-- `fault` 的级别定义本身（`architecture-reset/spec.md` 已定）。
-- 停手规则该不该存在（03 号已裁决，见 ADR-0006「修订二」）。
-- 启动后窗口动画的视觉体验。
+- **修 480 vs 455 这个几何溢出本身**：那是另一类缺陷（engine 读到的 `AXMinSize` 不准，报 316 而实际永不小于 480），另开票。
+- **修停放矩形 `y=1079` 越界**：另开票。
+- **停手规则该不该存在**：03 号已裁决，见 ADR-0006「修订二」。
+- **`fault` 级别的定义本身**。
 
 ## Answer
 
