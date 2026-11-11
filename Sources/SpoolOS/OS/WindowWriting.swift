@@ -15,6 +15,9 @@ import Foundation
 /// 而当时只比尺寸的读回把这种结果判成了成功。现在两侧都按这里回答，又都取 1 点：
 /// Accessibility 报回来的原点是 WindowServer 已经取整过的，而布局产出的是带小数的矩形，
 /// 精确比较永远不会成立；1 点能吸收取整，又小到足以让用户真的挪动过的窗口仍算"挪动过"。
+///
+/// "两侧都按这里回答"是事实而不是意图：`LayoutApplier.frameTolerance` 与 `.sizeTolerance` 直接
+/// 引用这两个常量，没有第二份字面量。改动这里会同时改到写入侧的读回与布局侧的跳过判定。
 public enum WindowWriteTolerance {
 
     /// 尺寸容差：差在这个量级以内的写入算"到位"。

@@ -101,13 +101,16 @@ enum LayoutEffect: Equatable, Sendable {
 @MainActor
 enum LayoutApplier {
 
-    /// 位置容差，单位点：判断"真实窗口的原点还在上一趟摆的地方"时用它。尺寸比较用
-    /// `sizeTolerance`，不用这一条。
+    /// 位置容差，单位点：判断"真实窗口的原点还在上一趟摆的地方"时用它。它就是写入侧读回原点时用的
+    /// 那一个常量（`WindowWriteTolerance.origin`），尺寸比较则用 `sizeTolerance`。
     ///
     /// Accessibility 报回来的原点是 WindowServer 已经取整过的，而 `computeLayout` 产出的是带小数的
     /// 容器矩形，精确比较永远不会成立、跳过也就永远不会发生。1 点能吸收取整，又小到足以让用户或应用
     /// 真的挪动过的窗口仍算"挪动过"。
-    static let frameTolerance: Double = 1.0
+    ///
+    /// 与尺寸那一条同一个理由：只靠注释互相指认的两个字面量迟早会分头漂移，而差值落在两者之间时
+    /// 两侧会给出相反的结论——写入侧认为到位、不再重试，这里认为没到位、每 0.3s 重写一次。
+    static let frameTolerance: Double = WindowWriteTolerance.origin
 
     /// 尺寸容差，单位点，与 `SystemWindowWriter.place` 自己的写后判定阈值**是同一个常量**。
     ///
@@ -117,8 +120,8 @@ enum LayoutApplier {
     ///
     /// 现在两边都读 `WindowWriteTolerance.size`：只靠注释互相指认的两个字面量迟早会分头漂移。
     ///
-    /// 位置仍用 `frameTolerance`：拖动与圆角取整都在 1 点这个量级，放宽它会牺牲"窗口被拖偏就拉回"
-    /// 这条既有行为。
+    /// 位置同理读 `WindowWriteTolerance.origin`（见 `frameTolerance`）：拖动与圆角取整都在 1 点这个
+    /// 量级，放宽它会牺牲"窗口被拖偏就拉回"这条既有行为，所以两个方向都要用同一个数字。
     static let sizeTolerance: Double = WindowWriteTolerance.size
 
     /// Applies container geometry to all managed tiled windows and returns the layout of the pass.

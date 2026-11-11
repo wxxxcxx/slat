@@ -33,7 +33,11 @@ final class DragToSwap {
         }
     }
 
-    /// Called when the drag gate opens or closes.
+    /// 拖拽闸门开合的通知。
+    ///
+    /// 装配点（`TilingCoordinator`）把它折算成 `LayoutScheduler.setGate(.dragging, open:)`：一趟对账会
+    /// 把正在拖的窗口插回树里，所以拖动期间那一趟必须被拦下。这里只报告"有没有一次拖动在进行"，不
+    /// 知道调度器存在——反向依赖不成立，闸门的判定也就只有一处。
     var onDraggingChange: ((Bool) -> Void)?
 
     /// Called after a drop swapped two windows, so the caller can lay the tree out again.

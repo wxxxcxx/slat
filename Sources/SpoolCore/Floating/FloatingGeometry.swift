@@ -124,6 +124,10 @@ public enum FloatingGeometry {
     ///
     /// Anything under a pixel is noise; anything at or above it is a real
     /// difference the caller must react to.
+    ///
+    /// 刻意不复用 `WindowWriteTolerance`：那一组常量答的是另一个问题（"这次写入到位没有"，
+    /// `<=` 且尺寸用 2 点，按写入侧的一次读回校准过）。这里答的是"两帧几何观察是否相同"，
+    /// 平面处理原点与尺寸、用的是严格 `<`，把两者合并会让其中一边的语义被另一边悄悄改掉。
     public static func rectsEqual(_ lhs: Rect, _ rhs: Rect) -> Bool {
         let tolerance = 1.0
         return abs(lhs.origin.x - rhs.origin.x) < tolerance
