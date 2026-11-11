@@ -131,9 +131,12 @@ struct GracefulRestoreRosterTests {
         )
     }
 
-    /// 某窗口收到的复原写入（`place`）数量。
-    private static func placeWrites(_ log: OrderedEventLog, for id: WindowID) -> Int {
-        log.writes.filter { $0.windowID == id && $0.kind == .place }.count
+    /// 某窗口在 `since` 之后收到的复原写入（`place`）数量。
+    ///
+    /// 需要基线是因为夹具自己会让布局写一遍窗口（`retileAll()` 是"窗口真的被引擎纳管"这条前提的
+    /// 唯一来源）。那些写入属于装配，不属于复原。
+    private static func placeWrites(_ log: OrderedEventLog, for id: WindowID, since baseline: Int = 0) -> Int {
+        log.writes.dropFirst(baseline).filter { $0.windowID == id && $0.kind == .place }.count
     }
 
     // MARK: - 1. 被应用夹高的窗口算复原成功
@@ -201,20 +204,26 @@ struct GracefulRestoreRosterTests {
         // 而那正是"名单为空"的形态，不是我们要的行为。
         let (offscreen, offscreenLimits) = Self.window(
             offscreenID,
-            frame: Rect(x: 2000, y: 100, width: 700, height: 500),
+            frame: Rect(x: 500, y: 300, width: 700, height: 500),
             title: "Parked"
         )
         h.desktop.insert(offscreen, limits: offscreenLimits)
 
+        // 先让布局真的纳管两个窗口（于是它们在分类缓存里），再把其中一个挪到屏外。顺序不能反：
+        // 复原名单的判据是"我们的窗口且在屏外"，少了前半句这条测试就变成在验"名单为空"。
+        h.coordinator.retileAll()
+        h.desktop.moveExternally(offscreenID, to: Rect(x: 2000, y: 100, width: 700, height: 500))
+
         let before = h.log.diagnostics.count
+        let writesBefore = h.log.writes.count
 
         let unrestored = h.coordinator.gracefulRestore()
 
         #expect(unrestored == 0, "both windows are visible when the restore returns")
         #expect(h.log.diagnostics.count == before, "a restore where nothing is wrong reports nothing")
-        #expect(Self.placeWrites(h.log, for: onScreenID) == 0,
+        #expect(Self.placeWrites(h.log, for: onScreenID, since: writesBefore) == 0,
                 "an on-screen window must not be pulled to the centre of the screen")
-        #expect(Self.placeWrites(h.log, for: offscreenID) > 0,
+        #expect(Self.placeWrites(h.log, for: offscreenID, since: writesBefore) > 0,
                 "the offscreen window must still be moved back, otherwise this test proves nothing")
     }
 
@@ -275,16 +284,22 @@ struct GracefulRestoreRosterTests {
 
         let (live, limits) = Self.window(
             id,
-            frame: Rect(x: 2000, y: 0, width: 640, height: 480),
+            frame: Rect(x: 200, y: 100, width: 640, height: 480),
             title: "Immovable"
         )
         h.desktop.insert(live, limits: limits)
+
+        // 先纳管、再让系统拒绝一切写入、最后把它挪到屏外：三段的顺序都有理由。反过来先拒绝的话，
+        // `retileAll()` 自己那次布局写入也会失败，装配阶段的诊断就混进了"复原报了几条"的断言里。
+        h.coordinator.retileAll()
         h.writer.reject(id)
+        h.desktop.moveExternally(id, to: Rect(x: 2000, y: 0, width: 640, height: 480))
+        let before = h.log.diagnostics.count
 
         let unrestored = h.coordinator.gracefulRestore()
 
         #expect(unrestored == 1, "the window never came back, so the count must say so")
-        let errors = h.log.diagnostics.filter { $0.level == .error }
+        let errors = h.log.diagnostics.dropFirst(before).filter { $0.level == .error }
         #expect(errors.count == 1, "exactly one error for the one window that did not come back")
         #expect(errors.first?.fields[DiagnosticField.window] == "\(id.rawValue)",
                 "the report must name the window, or the user cannot act on it")
@@ -310,20 +325,72 @@ struct GracefulRestoreRosterTests {
 
         let (live, limits) = Self.window(
             helper,
-            frame: Rect(x: 1919, y: 1463, width: 312, height: 237),
+            frame: Rect(x: 200, y: 100, width: 312, height: 237),
             title: "AutoFill"
         )
         h.desktop.insert(live, limits: limits)
+
+        // 仍然要让它先被纳管：这条用例要钉的是 `isWorthRestoring` 里那条"位置不可写"的判据，
+        // 不是"不归我们管"。不纳管的话它会先被成员身份挡掉，那条判据就没人验了。
+        h.coordinator.retileAll()
+        h.desktop.moveExternally(helper, to: Rect(x: 1919, y: 1463, width: 312, height: 237))
         h.desktop.makeUnaddressable(helper)
 
         let before = h.log.diagnostics.count
+        let writesBefore = h.log.writes.count
         let unrestored = h.coordinator.gracefulRestore()
 
         #expect(unrestored == 0,
                 "a window with no accessibility element has no write path, so it is not an unrestored window")
         #expect(h.log.diagnostics.count == before,
                 "reporting a window that does exist as `not found` is a false message, not a diagnostic")
-        #expect(Self.placeWrites(h.log, for: helper) == 0,
+        #expect(Self.placeWrites(h.log, for: helper, since: writesBefore) == 0,
                 "there is nothing to write to, so no write may be attempted")
+    }
+
+    // MARK: - 6. 不归我们管的屏外窗口一次都不写
+
+    /// 范围泄漏的钉子：一扇从未被 Spool 纳管过、停在屏外的窗口，`gracefulRestore()` 不许碰它。
+    ///
+    /// 名单第 2 条原先只有几何判据，于是任何应用自己摆在屏外的窗口都会在 `spool quit` 时被拽到
+    /// 主屏中央。10 号票的范围原文是"所有屏幕外的**受管**窗口"，这条用例就是那句话的断言。
+    ///
+    /// 判据必须是成员身份（`classCache`）而不是重新分类一次：分类器在 `isOnScreen == false` 时
+    /// 直接答 `.ignored`，而"在屏外"正是我们要找的条件。所以夹具刻意让它**从未**进入分类缓存。
+    @Test("a window we never managed is not restored even when it sits offscreen")
+    @MainActor
+    func unmanagedOffscreenWindowIsNotRestored() {
+        let h = Self.harness()
+
+        // 先让一个我们自己的窗口被纳管：它证明这一趟复原本来就有事可做（名单不是空的）。
+        let managedID: WindowID = 5_600_602
+        let (managedLive, managedLimits) = Self.window(
+            managedID,
+            frame: Rect(x: 100, y: 100, width: 700, height: 500),
+            title: "Ours"
+        )
+        h.desktop.insert(managedLive, limits: managedLimits)
+        h.coordinator.retileAll()
+
+        // 陌生窗口在布局之后才出现，并且**从不**被纳管：它不在分类缓存里，也不在树里。
+        // 顺序不能反——`retileAll()` 会枚举当时的全部窗口，先插进来就等于把它纳管了。
+        let stranger: WindowID = 5_600_601
+        let (live, limits) = Self.window(
+            stranger,
+            frame: Rect(x: 2000, y: 100, width: 700, height: 500),
+            title: "Somebody else's window"
+        )
+        h.desktop.insert(live, limits: limits)
+
+        let before = h.log.diagnostics.count
+        let writesBefore = h.log.writes.count
+        let unrestored = h.coordinator.gracefulRestore()
+
+        #expect(unrestored == 0, "nothing we manage is offscreen, so nothing is unrestored")
+        #expect(Self.placeWrites(h.log, for: stranger, since: writesBefore) == 0,
+                "a window we never managed must not be pulled to the centre of the screen")
+        #expect(h.desktop.window(stranger)?.frame == Rect(x: 2000, y: 100, width: 700, height: 500),
+                "the window must stay exactly where its application put it")
+        #expect(h.log.diagnostics.count == before, "not touching it is not something to report")
     }
 }

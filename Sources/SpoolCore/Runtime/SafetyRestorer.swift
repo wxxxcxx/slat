@@ -136,29 +136,41 @@ final class SafetyRestorer {
         )
     }
 
-    /// 复原的名单：现在就不在屏内的窗口。
+    /// 复原的名单：现在就不在屏内、且归我们管的窗口。
     ///
     /// 两条来源，任何一条单独都会漏：
     ///
     /// 1. **我们停过的那些**（`proxiedWindowIDs` = `presentedRects.keys`）。它们在布局的账上，
     ///    不重新枚举也能拿到；`place` 会先写一次再看结果，所以读不到 frame 的窗口也包含在内——
     ///    读不到位置不能当作"它在屏内"，而它恰恰是被我们停过的那批。
-    /// 2. **枚举到、位置真的在屏外的窗口**。10 号票的 Zed 就是这一类：它没有任何替身，于是旧的
-    ///    名单（只有第 1 条）完全不认识它，既不进 `unrestored` 计数也不报错，退出时的失败是静默的。
+    /// 2. **枚举到、归我们管、位置真的在屏外的窗口**。10 号票的 Zed 就是这一类：它没有任何替身，
+    ///    于是旧的名单（只有第 1 条）完全不认识它，既不进 `unrestored` 计数也不报错，退出时的失败
+    ///    是静默的。
     ///
-    /// 第 2 条的枚举必须同时满足两件事，缺一件都会让 `spool quit` 出问题：
+    /// 第 2 条的枚举必须同时满足三件事，缺一件都会让 `spool quit` 出问题：
     ///
     /// - **不能要求 `kCGWindowIsOnscreen`**：真机上就有窗口停在正常位置却报 `onscreen=false`
     ///   （Zed `#14183`，`1880x495 at (20,51)`）。用会滤掉它们的那套枚举去救它们，等于把这一票要修的
     ///   东西重新漏掉一次。
     /// - **不能要求子角色**：判子角色要为全机每个窗口做一次 `AXWindows` 往返，真机实测能把退出流程
     ///   卡在 `AXUIElementCopyAttributeValue` 里几十秒（`sample` 抓到过）。退出流程不许有一次全机
-    ///   AX 扫描，所以这里用 `.anywhereAnyWindow` 拿 `CGWindowList` 自己的事实，再按 `layer`
-    ///   与几何免费筛，只给留下来的少数候选读一次活状态。
+    ///   AX 扫描，所以这里用 `.anywhereAnyWindow` 拿 `CGWindowList` 自己的事实，再按成员身份、
+    ///   `layer` 与几何免费筛，只给留下来的少数候选读一次活状态。
+    /// - **必须是我们的窗口**（`managed.isOurWindow(_:)`，`classCache` 的成员身份）。这一条是范围
+    ///   的边界：不加它，任何应用停在屏外的窗口（哪怕 Spool 从没管过它）都会在退出时被拽到主屏
+    ///   中央——那不是复原，是替用户改了他没要求的东西。10 号票的范围原文是"所有屏幕外的**受管**
+    ///   窗口"。
     ///
-    /// 同理这里不能借 `managed.isManaged(_:)` 判"受不受管"：它走的分类器在 `WindowFacts.isOnScreen`
-    /// 为假时直接答 `.ignored`，于是"在屏外"这个我们要找的条件会先把候选全部排除。所以判据只剩
-    /// "救回来有没有意义"，见 `isWorthRestoring(_:)`。
+    /// 成员身份这条判据不能换成 `managed.isManaged(_:)`：那个方法的分类器在 `WindowFacts.isOnScreen`
+    /// 为假时直接答 `.ignored`，而"在屏外"正是我们要找的条件，于是它会先把候选全部排除。成员身份
+    /// 回答的是"我们管过它吗"，一个过去时的问题，不经过分类器。
+    ///
+    /// 第 1 条**刻意不过这条判据**。"自己停的必须救"是 10 号的硬约束：`presentedRects` 里还在的
+    /// 窗口，哪怕它的分类缓存刚被清（子角色变化触发的 `invalidate` 就会清），也仍然是本进程亲手停到
+    /// 屏外的那一个，退出时必须回到用户眼前。
+    ///
+    /// 判据顺序按开销排：成员身份是字典查表，`layer` 与 `cgBounds` 来自 WindowServer，几何是纯算术，
+    /// 三者都免费；只有全部通过之后才 `desktop.window()` 读一次活状态。
     private func restoreCandidates(on screens: [Rect]) -> [WindowID] {
         var ordered: [WindowID] = []
         var seen: Set<WindowID> = []
@@ -168,8 +180,8 @@ final class SafetyRestorer {
         }
 
         for facts in desktop.windows(filter: .anywhereAnyWindow, on: nil) {
-            // 层与几何都来自 WindowServer（免费），先把候选收到真正屏外的那几个，再谈 AX。
             guard !seen.contains(facts.id),
+                  managed.isOurWindow(facts.id),
                   facts.layer == .normal,
                   let cgFrame = facts.cgBounds,
                   Self.isOffscreen(cgFrame, in: screens),
