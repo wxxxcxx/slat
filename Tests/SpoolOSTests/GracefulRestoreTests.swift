@@ -23,23 +23,11 @@ struct GracefulRestoreTests {
 
     // MARK: - Fixture
 
-    private static let screen = Rect(x: 0, y: 0, width: 1000, height: 800)
-
-    /// `gracefulRestore` 的目标矩形，与实现同一算式：可见区域中点各减 350 / 250，700×500。
-    private static let restoreRect = Rect(x: 150, y: 150, width: 700, height: 500)
+    private static var screen: Rect { SharedFixtures.screen }
+    private static var restoreRect: Rect { SharedFixtures.restoreRect }
 
     private static func display() -> DisplayInfo {
-        let space = SpaceID(1)
-        return DisplayInfo(
-            id: DisplayID("test"),
-            frame: screen,
-            visibleFrame: screen,
-            menuBarHeight: 0,
-            spaces: [space],
-            currentSpace: space,
-            name: "Test",
-            isActive: true
-        )
+        SharedFixtures.display()
     }
 
     /// 一个最小尺寸远大于容器的窗口：布局必然把它降级成 State 3 并停到离屏。

@@ -6,11 +6,14 @@ import SpoolSettings
 
 /// 按住 `cmd+alt` 拖一扇真实窗口：只有按下那一刻的修饰键算数，松手时一定置脏。
 ///
-/// 这个类型只认两件事：按下时的那一次判定（修饰键 + 光标下的窗口），以及松手时的落点。拖动期间到达的
-/// "窗口移动了"只累积，不纠正、不置脏——那条规则由这里的 `movesDuringDrag` 与 `marks` 一起钉住。
+/// 这一组钉住的是 **`ModifierDragSwap` 自己**做了什么：按下时的那一次判定（修饰键 + 光标下的窗口）、
+/// 松手时的落点，以及"它自己不置脏、不换位、不纠正"。**不是**"整台引擎对手势毫无反应"——松手之后
+/// 协调器会照常置脏一次（`TilingCoordinator.handleGesture` 对每个手势都这么做，见下），那正是拖动之后
+/// 窗口被拉回容器的那一趟，是有意设计的。两条断言必须分开写，否则"完全不插手"这句会把协调器的行为
+/// 也算到这个类型头上，读到注释的人会以为松手后不会有对账。
 ///
-/// 四条用例是三种组合：命中（交换）、没命中（只置脏）、没带修饰键（完全不插手）、拖动中途才按下修饰键
-/// （仍然不插手）。
+/// 四条用例是三种组合：命中（交换）、没命中（只置脏）、没带修饰键（这个类型不置脏）、拖动中途才按下
+/// 修饰键（仍然不置脏）。
 ///
 /// Tracing:
 /// - `Sources/SpoolCore/UI/ModifierDragSwap.swift` — `mouseDown` / `windowMoved` / `mouseUp`。
@@ -26,28 +29,15 @@ struct ModifierDragSwapTests {
     ///
     /// 不留 padding 是为了让坐标可以手算：左窗 0…495，右窗 505…1000，中间 495…505 是 gap（谁的容器
     /// 都不是）。"落在 gap 上"与"落在别的容器上"因此是两个不同的点，第 5 条靠它表达"没命中"。
-    private static let screen = Rect(x: 0, y: 0, width: 1000, height: 800)
-
+    ///
+    /// 两份抄本（这里与 `ContainerUnderTests`）现在共用 `SharedFixtures`：它们是同一个前提，分开写
+    /// 只会让一处改了另一处没跟着改。
     private static func makeTree() -> ContainerTree {
-        let tree = ContainerTree(config: LayoutConfig(padding: LayoutPadding(all: 0), gap: 10))
-        tree.insertDwindle(windowIDs: [101, 102], in: screen)
-        return tree
+        SharedFixtures.twoWindowTree()
     }
 
     private static func makeGeometry() -> ScreenGeometry {
-        ScreenGeometry(
-            display: DisplayInfo(
-                id: DisplayID("main"),
-                frame: screen,
-                visibleFrame: screen,
-                menuBarHeight: 0,
-                spaces: [SpaceID(1)],
-                currentSpace: SpaceID(1),
-                name: "main",
-                isActive: true
-            ),
-            appKitFlipHeight: screen.maxY
-        )
+        SharedFixtures.geometry()
     }
 
     private static func windowOrder(_ tree: ContainerTree) -> [WindowID] {
@@ -72,16 +62,9 @@ struct ModifierDragSwapTests {
 
         #expect(Self.windowOrder(tree) == [101, 102], "fixture: the right window starts on the right")
 
-        drag.mouseDown(cursor: Point(200, 400), modifiers: Self.cmdAlt, windowUnderCursor: { 101 })
-        drag.windowMoved(101)
-        drag.windowMoved(101)
-        drag.windowMoved(102)   // 别的窗口在动，与本此拖动无关
-        drag.windowMoved(101)
-
-        // 拖动期间不纠正、不置脏：三条 `moved` 只累积，第四条（另一个窗口）连累积都不算。
-        #expect(drag.pressCursor == Point(200, 400), "the press position is recorded with the gesture")
-        #expect(marks == 0, "a drag in flight must not mark the layout dirty")
-        #expect(drag.movesDuringDrag == 3, "only the dragged window's moved facts are accumulated")
+        drag.mouseDown(modifiers: Self.cmdAlt, windowUnderCursor: { 101 })
+        #expect(drag.isArmed, "cmd+alt with a tiled window under the cursor arms the gesture")
+        #expect(marks == 0, "pressing must not mark the layout dirty: the window has to move freely")
 
         drag.mouseUp(cursor: Point(800, 400), in: tree, geometry: Self.makeGeometry())
 
@@ -102,8 +85,7 @@ struct ModifierDragSwapTests {
         var marks = 0
         drag.onNeedsLayout = { marks += 1 }
 
-        drag.mouseDown(cursor: Point(200, 400), modifiers: Self.cmdAlt, windowUnderCursor: { 101 })
-        drag.windowMoved(101)
+        drag.mouseDown(modifiers: Self.cmdAlt, windowUnderCursor: { 101 })
 
         // x 落在 495…505 这段 gap 里：既不在左窗容器里，也不在右窗容器里。
         drag.mouseUp(cursor: Point(500, 400), in: tree, geometry: Self.makeGeometry())
@@ -114,10 +96,12 @@ struct ModifierDragSwapTests {
 
     // MARK: - 6 不带修饰键：完全不插手
 
-    /// 按下时没带 `cmd+alt`：之后到达的 `moved` 与这一次拖动无关，树不变、不置脏。
+    /// 按下时没带 `cmd+alt`：这个类型不武装、不换位、不置脏。
     ///
-    /// 这是"不按修饰键时 Spool 完全不插手"的证据，也是 Chrome 那种"拖窗口到另一个窗口上合并"能成立的
-    /// 前提：Spool 连脏标记都不置，就没有任何一趟对账会去纠正它。
+    /// 准确地说，它钉住的是 `ModifierDragSwap` **自己不置脏**——协调器在这条手势上照样会置脏一次
+    /// （`TilingCoordinator.handleGesture` 对每个手势无条件 `setNeedsLayout()`），那是它自己的职责，
+    /// 与这个类型无关。这条用例之所以重要，是因为 Chrome 那种"拖窗口到另一个窗口上合并"能成立靠的
+    /// 正是这个类型不插手：它既不换位，也不额外要求一次纠错。
     @Test("a drag without the modifiers is not our gesture at all")
     func dragWithoutModifiersIsIgnored() {
         let tree = Self.makeTree()
@@ -125,15 +109,12 @@ struct ModifierDragSwapTests {
         var marks = 0
         drag.onNeedsLayout = { marks += 1 }
 
-        drag.mouseDown(cursor: Point(200, 400), modifiers: [], windowUnderCursor: { 101 })
-        drag.windowMoved(101)
-        drag.windowMoved(101)
-        drag.windowMoved(101)
+        drag.mouseDown(modifiers: [], windowUnderCursor: { 101 })
 
         #expect(drag.isArmed == false, "modifiers decide at press time, and there were none")
-        #expect(drag.movesDuringDrag == 0, "a drag that is not ours accumulates nothing")
+        #expect(drag.isDragging, "the drag itself is still in flight: the gate has to stay closed for it")
         #expect(Self.windowOrder(tree) == [101, 102], "an ignored drag must not touch the tree")
-        #expect(marks == 0, "an ignored drag must not mark: otherwise the pass would fight the drag")
+        #expect(marks == 0, "an ignored drag must not mark through this type")
     }
 
     // MARK: - 7 拖动中途才按下 cmd+alt：仍然不算
@@ -150,8 +131,7 @@ struct ModifierDragSwapTests {
         var marks = 0
         drag.onNeedsLayout = { marks += 1 }
 
-        drag.mouseDown(cursor: Point(200, 400), modifiers: [], windowUnderCursor: { 101 })
-        drag.windowMoved(101)
+        drag.mouseDown(modifiers: [], windowUnderCursor: { 101 })
 
         // 用户在此刻按下 `cmd+alt`，随后松手落在另一个窗口上。没有 `flagsChanged` 订阅，这一下只体现为
         // "松手位置在 102 的容器上"，判定结果仍是"这不是换位手势"。
@@ -161,6 +141,6 @@ struct ModifierDragSwapTests {
         // 这里**不置脏**是刻意的：置脏的通用通道是 `SystemEventSources` 的"松开鼠标"（07 号加的），
         // 与这条手势无关。这条手势只在自己被触发过时才需要多置一次，否则"没按下修饰键就完全不插手"
         // 就有一半是假的——那趟对账会去纠正一个用户正在拖的窗口。
-        #expect(marks == 0, "an unarmed drag asks for nothing, not even a mark")
+        #expect(marks == 0, "an unarmed drag asks for nothing from this type, not even a mark")
     }
 }

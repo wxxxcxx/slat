@@ -163,11 +163,9 @@ public final class TilingCoordinator: SyncTickRunner {
         // 参数名与属性同名，这里必须写 `self.`：`observer` 此刻指的是那个可选的构造参数。
         self.observer.onChange = { [weak self] change in
             guard let self else { return }
-            // 拖动期间只累积：被拖窗口的"位置变了"不许触发纠正，也不许提前结束这次拖动。窗口消失是
-            // 例外——它没得换了，闸门必须立刻放掉，否则后续所有对账都会被一扇永远关着的门挡住。
-            if case .moved(let windowID) = change {
-                self.modifierDragSwap.windowMoved(windowID)
-            }
+            // 拖动期间"位置变了"不做任何事，也不许提前结束这次拖动：纠正那件事由松手后的那一趟
+            // 对账负责。窗口消失是例外——它没得换了，闸门必须立刻放掉，否则后续所有对账都会被
+            // 一扇永远关着的门挡住。
             if case .vanished(let windowID) = change, windowID == self.modifierDragSwap.draggedWindowID {
                 self.modifierDragSwap.cancel()
             }
@@ -315,15 +313,15 @@ public final class TilingCoordinator: SyncTickRunner {
 
     /// 左键按下：只有按下那一刻带着 `cmd+alt` 才可能是换位手势。
     ///
-    /// 修饰键的判断放在 `ModifierDragSwap` 里，这里先把光标读出来——反查层序要用它，而 `modifiers`
-    /// 不对时那一次反查根本不会发生（闭包按需求值）。
+    /// 修饰键的判断放在 `ModifierDragSwap` 里。光标在这里**不**读：反查层序要用它，而 `modifiers`
+    /// 不对时那一次反查根本不会发生（闭包按需求值），连带那次系统调用也省了——不按修饰键的拖动是
+    /// 最常见的情形。
     private func handleMouseDown(modifiers: KeyModifiers) {
-        let cursor = desktop.pointerLocation()
         modifierDragSwap.mouseDown(
-            cursor: cursor,
             modifiers: modifiers,
             windowUnderCursor: { [weak self] in
-                self?.tiledWindowUnderCursor(at: cursor)
+                guard let self else { return nil }
+                return self.tiledWindowUnderCursor(at: self.desktop.pointerLocation())
             }
         )
     }

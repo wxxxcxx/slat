@@ -28,23 +28,12 @@ struct GracefulRestoreRosterTests {
 
     // MARK: - Fixture
 
-    private static let screen = Rect(x: 0, y: 0, width: 1000, height: 800)
+    /// 屏幕、目标矩形与合成窗口都在 `SharedFixtures` 里：这一组与 `GracefulRestoreTests` 用的是同一
+    /// 块假屏与同一扇合成窗口，两份抄本迟早分头漂移。
+    private static var screen: Rect { SharedFixtures.screen }
 
-    /// 假屏幕上的复原目标矩形，与实现同一算式：可见区域中点各减 350 / 250，700×500。
-    private static let restoreRect = Rect(x: 150, y: 150, width: 700, height: 500)
-
-    private static func display(_ bounds: Rect = screen) -> DisplayInfo {
-        let space = SpaceID(1)
-        return DisplayInfo(
-            id: DisplayID("test"),
-            frame: bounds,
-            visibleFrame: bounds,
-            menuBarHeight: 0,
-            spaces: [space],
-            currentSpace: space,
-            name: "Test",
-            isActive: true
-        )
+    private static func display(_ bounds: Rect = SharedFixtures.screen) -> DisplayInfo {
+        SharedFixtures.display(bounds)
     }
 
     /// 一个普通窗口，带可选的尺寸限制。
@@ -57,26 +46,7 @@ struct GracefulRestoreRosterTests {
         title: String,
         limits: WindowLimits = WindowLimits(minWidth: 100, minHeight: 100)
     ) -> (LiveWindow, WindowLimits) {
-        let facts = Window(
-            id: id,
-            pid: 999,
-            appName: "Synthetic",
-            layer: .normal,
-            isOnScreen: true,
-            snapshot: nil,
-            cgBounds: frame
-        )
-        let live = LiveWindow(
-            facts: facts,
-            frame: frame,
-            title: title,
-            subrole: "AXStandardWindow",
-            isMovable: true,
-            isResizable: true,
-            isMinimized: false,
-            isFullScreen: false
-        )
-        return (live, limits)
+        SharedFixtures.window(id, frame: frame, title: title, limits: limits)
     }
 
     /// 一整台引擎，接上假读数、假写入与假诊断。

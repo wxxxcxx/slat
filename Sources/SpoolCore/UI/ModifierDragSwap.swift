@@ -8,7 +8,7 @@ import Foundation
 /// Spool 自己的代理窗口，`isDragging` 那个闸门就是为那个语义设计的），不按修饰键的拖动不换位——那是
 /// 应用自己的事，"拖 Chrome 窗口合并"正是靠这个。
 ///
-/// ## 四件事：两件对所有拖动成立，两件只对换位手势成立
+/// ## 四件事：一件对所有拖动成立，三件只对换位手势成立
 ///
 /// **对所有拖动成立的一件：**
 ///
@@ -31,8 +31,8 @@ import Foundation
 /// ## 被拖窗口怎么定
 ///
 /// 按下时按光标位置反查最上层窗口（`CGWindowListCopyWindowInfo([.optionAll])`，列表顺序就是从前往后），
-/// 再用容器树的成员集合筛一遍。反查写成闭包传入，因为修饰键不对时**根本不该查**：那是一次系统调用，
-/// 而"不按修饰键"是最常见的情形。
+/// 再用容器树的成员集合筛一遍。反查（连同它要读的光标位置）写成闭包传入，因为修饰键不对时**根本
+/// 不该查**：那是两次系统调用，而"不按修饰键"是最常见的情形。
 ///
 /// Spec: `.scratch/standin-spaces/issues/08-modifier-drag-swap.md`。
 @MainActor
@@ -50,20 +50,10 @@ final class ModifierDragSwap {
     /// 但光标下是桌面或 Spool 自己的窗口时，没有可以拖的东西。
     private(set) var isArmed = false
 
-    /// 拖动期间到达的、属于被拖窗口的"位置变了"的条数。
-    ///
-    /// 只累积、不处理：这里没有"纠正到哪"的答案——答案是"什么都不做，等松手"。它对外可见是因为
-    /// "拖动期间不插手"只能靠"收到过这些事实却没做任何事"来证明。
-    private(set) var movesDuringDrag = 0
-
     /// 被拖的窗口。`isArmed` 为真时一定有值。
-    private(set) var draggedWindowID: WindowID?
-
-    /// 按下时光标的位置。
     ///
-    /// 命中判定用的是松手位置，所以这个值不参与判定。它记下来是因为"这一次拖动从哪开始"是这条手势的
-    /// 一份自有事实：出问题时日志里得能说清用户按在哪个窗口的哪个点上。
-    private(set) var pressCursor: Point?
+    /// 它有两处生产读者：松手时的命中判定与换位，以及观察者回调里"消失的是不是正在拖的那个"。
+    private(set) var draggedWindowID: WindowID?
 
     /// 一次拖动开始或结束的通知，由装配点转告
     /// `LayoutScheduler.setGate(.dragging, open: !isDragging)`。
@@ -82,16 +72,14 @@ final class ModifierDragSwap {
     /// 左键按下：开始一次拖动，修饰键对得上就顺手武装这次手势。
     ///
     /// - Parameters:
-    ///   - cursor: 引擎坐标（左上原点、Y 向下）的光标位置。
     ///   - modifiers: **按下这一刻**的修饰键。这是整条手势唯一的修饰键输入。
-    ///   - windowUnderCursor: 按光标位置反查最上层那个纳管窗口。只有武装时才调用。
+    ///   - windowUnderCursor: 按光标位置反查最上层那个纳管窗口。只有武装时才调用——它连带读光标
+    ///     位置，而"不按修饰键"是最常见的情形，那一次系统调用不该花。
     func mouseDown(
-        cursor: Point,
         modifiers: KeyModifiers,
         windowUnderCursor: () -> WindowID?
     ) {
-        setDragging(true, at: cursor)
-        movesDuringDrag = 0
+        setDragging(true)
 
         guard modifiers.contains([.command, .option]) else { return }
 
@@ -100,15 +88,6 @@ final class ModifierDragSwap {
 
         draggedWindowID = windowID
         isArmed = true
-    }
-
-    /// 一条"某个窗口的矩形变了"的事实到达。
-    ///
-    /// 只数被拖的那一个：别的窗口同时在动（应用自己在动、动画）与这次拖动无关，混进来会让"拖动期间
-    /// 收到过几条"这个证据失真。
-    func windowMoved(_ windowID: WindowID) {
-        guard isArmed, windowID == draggedWindowID else { return }
-        movesDuringDrag += 1
     }
 
     /// 左键松开：命中就换位，然后置脏；没命中也置脏。
@@ -144,17 +123,15 @@ final class ModifierDragSwap {
 
     // MARK: - State
 
-    private func setDragging(_ dragging: Bool, at cursor: Point? = nil) {
+    private func setDragging(_ dragging: Bool) {
         guard isDragging != dragging else { return }
         isDragging = dragging
-        pressCursor = dragging ? cursor : nil
         onDraggingChange?(dragging)
     }
 
     private func reset() {
         draggedWindowID = nil
         isArmed = false
-        movesDuringDrag = 0
         setDragging(false)
     }
 }

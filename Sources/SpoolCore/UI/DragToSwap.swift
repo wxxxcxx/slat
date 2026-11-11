@@ -46,6 +46,20 @@ final class DragToSwap {
     /// to whoever owns the tree and the overlays.
     var onSwapped: (() -> Void)?
 
+    /// 光标底下那个容器。
+    ///
+    /// 具名而不返回元组：命中判定有三个结果（叶容器标识、窗口、容器矩形），它们是三件不同的事——
+    /// 高亮用矩形、换位用窗口、日志与断言用叶标识——元组的 `hit.0` / `hit.1` 读不出意图，加一个
+    /// 字段时也无从判断谁该跟着改。
+    struct ContainerHit: Equatable {
+        /// 命中叶容器在树里的节点标识：同一窗口换一个容器时，它就是"哪个容器"的答案。
+        let leafID: UUID
+        /// 那个容器现在装着的窗口。换位换的就是它。
+        let windowID: WindowID
+        /// 容器的矩形。高亮画在它上面，所以它必须与判定用的是同一个矩形。
+        let rect: Rect
+    }
+
     /// 光标底下那个容器的唯一判定。
     ///
     /// 拖动期间的高亮与松手时的换位共用它，所以两条拖拽路径（拖替身、拖真实窗口）也共用它：各算一次
@@ -58,7 +72,7 @@ final class DragToSwap {
         excluding: WindowID,
         in tree: ContainerTree,
         geometry: ScreenGeometry
-    ) -> (leafID: UUID, windowID: WindowID, rect: Rect)? {
+    ) -> ContainerHit? {
         let layouts = tree.computeLayout(in: geometry.visibleFrame)
 
         // 只遍历叶容器：split 的矩形包住它的子叶，一起参与匹配就会命中父容器，而用户看到的是窗口。
@@ -66,7 +80,7 @@ final class DragToSwap {
         for (leaf, windowID) in tree.allLeaves() where windowID != excluding {
             guard let rect = layouts[leaf.id] else { continue }
             if rect.contains(cursor) {
-                return (leafID: leaf.id, windowID: windowID, rect: rect)
+                return ContainerHit(leafID: leaf.id, windowID: windowID, rect: rect)
             }
         }
         return nil
