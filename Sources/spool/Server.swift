@@ -247,8 +247,15 @@ public final class SpoolServer: @unchecked Sendable {
             ]))
 
         case RPCMethod.rescue.rawValue:
-            coordinator.orphanRescue()
-            return RPCResponse.ok(id: request.id, data: .flat(["status": "rescued"]))
+            // 载荷带上三个计数，不再只有一句 "rescued"：`success` 只表示这条请求被处理了，
+            // 而窗口有没有真的回来，调用方只能从这三个数字里知道。
+            let outcome = coordinator.orphanRescue()
+            return RPCResponse.ok(id: request.id, data: .object([
+                "status": .string("rescued"),
+                "attempted": .number(Double(outcome.attempted)),
+                "moved": .number(Double(outcome.moved)),
+                "refused": .number(Double(outcome.refused))
+            ]))
 
         case RPCMethod.swap.rawValue:
             // One RPC method, two forms. `direction` selects the focused-window swap;
