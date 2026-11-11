@@ -82,6 +82,22 @@ final class ManagedWindows {
     /// real window's frame before it trusts it.
     private var lastAppliedEffects: [WindowID: LayoutEffect] = [:]
 
+    /// 每个窗口连续多少趟"记录的那条布局仍没在实时几何上得到确认"。
+    ///
+    /// 用来在系统持续不照办时停手。`needsApply` 在没有记录、或记录变了时无条件返回真；记下来的还是
+    /// 同一条效果、而实时几何持续与之不符时，它同样返回真——若只按这个判定走，0.3s 一趟的 tick 会
+    /// 永远重写同一个注定失败的尺寸，AX 连位置都读不到时更会每趟多一条 `error`。连续
+    /// `unconfirmedRetryLimit` 趟之后停手并报一条 fault：spec 给 fault 的第二个定义原文就是
+    /// "记录与实时矩形连续两次不符"。
+    ///
+    /// 计数封顶在上限，于是"已达上限"这一事实只需要这一个字典表达，不需要第二个"已放弃"集合。
+    private var unconfirmedStreaks: [WindowID: Int] = [:]
+
+    /// 连续多少趟未确认就认定这条布局不会落地。2 就是 spec 写的"连续两次"。
+    ///
+    /// 取 2 而不是更大：一次没确认可能是 AX 的一个瞬时读不到，连续两次则是系统在拒绝这次写入。
+    static let unconfirmedRetryLimit = 2
+
     /// 替身呈现 port。替身窗口的建、摆、毁全在它自己那边，这里只知道"给谁立替身"。
     ///
     /// Spec: `.scratch/architecture-reset/spec.md` §能力层的接口形态.
@@ -269,6 +285,7 @@ final class ManagedWindows {
         sizeSettableCache.removeValue(forKey: windowID)
         subroleCache.removeValue(forKey: windowID)
         lastAppliedEffects.removeValue(forKey: windowID)
+        unconfirmedStreaks.removeValue(forKey: windowID)
         floatingLayer.remove(windowID)
         onForget?(windowID)
     }
@@ -279,6 +296,7 @@ final class ManagedWindows {
         sizeSettableCache = sizeSettableCache.filter { liveIDs.contains($0.key) }
         subroleCache = subroleCache.filter { liveIDs.contains($0.key) }
         lastAppliedEffects = lastAppliedEffects.filter { liveIDs.contains($0.key) }
+        unconfirmedStreaks = unconfirmedStreaks.filter { liveIDs.contains($0.key) }
     }
 
     /// Drops floats that are no longer manageable.
@@ -309,6 +327,10 @@ final class ManagedWindows {
     }
 
     /// Records that a layout pass has just carried out `effect` for this window.
+    ///
+    /// 这里不动未确认连击。写记录这一侧不知道"确认过没有"，清零会把这个计数抹成永远到不了上限：
+    /// 置放路径（State 1 / 2）每一趟都先丢掉记录、再写下同一条记录。清零只有一处——`LayoutApplier`
+    /// 那一趟确认了窗口在位上时。
     func recordAppliedEffect(_ effect: LayoutEffect, for windowID: WindowID) {
         lastAppliedEffects[windowID] = effect
     }
@@ -316,6 +338,31 @@ final class ManagedWindows {
     /// Drops the record, so the next pass applies this window unconditionally.
     func forgetAppliedEffect(_ windowID: WindowID) {
         lastAppliedEffects.removeValue(forKey: windowID)
+        unconfirmedStreaks.removeValue(forKey: windowID)
+    }
+
+    // MARK: - Unconfirmed layout
+
+    /// 记一趟"上一趟记下的布局没能确认落到实时几何上"，返回是否刚刚跨到上限。
+    ///
+    /// 只有跨到上限的那一趟返回真：调用点据此报一条 fault，之后每一趟都用 `unconfirmedStreak` 读到
+    /// 上限、既不再写也不再报。计数封顶在上限，于是"是否已放弃"不需要第二个字典来表达。
+    func recordUnconfirmedPass(_ windowID: WindowID) -> Bool {
+        let previous = unconfirmedStreaks[windowID] ?? 0
+        guard previous < Self.unconfirmedRetryLimit else { return false }
+        let next = previous + 1
+        unconfirmedStreaks[windowID] = next
+        return next == Self.unconfirmedRetryLimit
+    }
+
+    /// 这一趟确认了窗口在位上，或换了一条新效果：连击清零。
+    func clearUnconfirmedPass(_ windowID: WindowID) {
+        unconfirmedStreaks.removeValue(forKey: windowID)
+    }
+
+    /// 当前连击数，`unconfirmedRetryLimit` 为上限。
+    func unconfirmedStreak(for windowID: WindowID) -> Int {
+        unconfirmedStreaks[windowID] ?? 0
     }
 
     // MARK: - Proxy windows
@@ -356,6 +403,11 @@ final class ManagedWindows {
     /// the same breath as membership: a record that survives a proxy it describes is a record that lies.
     /// A `LayoutEffect` carries no visibility — it says which proxy rect and parking rect were written —
     /// so it cannot notice that the proxy it describes has just been ordered out.
+    ///
+    /// 未确认连击不跟着记录一起清。置放路径（State 1 / 2）每一趟都顺手关掉一个本来就不存在的替身，
+    /// 于是每一趟也都走到这里；在这个位置清零会让"系统连续不照办"的计数在最常见的形态下永远到不了
+    /// 上限，停手也就永远不会发生。留下它也不会留谎：下一趟读不到记录时，`LayoutApplier` 走的是确认
+    /// 分支之外的那一侧，那里本来就清零。
     func discardProxy(_ windowID: WindowID) {
         standIns.dismiss(for: windowID)
         presentedRects.removeValue(forKey: windowID)
@@ -378,6 +430,7 @@ final class ManagedWindows {
         }
         presentedRects.removeAll()
         lastAppliedEffects.removeAll()
+        unconfirmedStreaks.removeAll()
     }
 
     /// Orders out and forgets every proxy, used by `stop()`.
@@ -387,6 +440,7 @@ final class ManagedWindows {
         }
         presentedRects.removeAll()
         lastAppliedEffects.removeAll()
+        unconfirmedStreaks.removeAll()
     }
 
     /// The windows that currently have a proxy: exactly the ones parked offscreen.

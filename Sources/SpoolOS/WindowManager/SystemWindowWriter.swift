@@ -44,8 +44,13 @@ public struct SystemWindowWriter: WindowWriting {
         )
 
         // 4. 读回尺寸。Electron / Chromium 应用的尺寸写入会延迟或夹住，重试一次。
+        //
+        // 阈值走 `WindowWriteTolerance.size`，与 `LayoutApplier.sizeTolerance` 是同一个量：差在
+        // 它以内时，写这一侧认为写入已经到位、布局那一侧也必须认为窗口还在位上，否则布局会每
+        // 0.3s 重写一次注定被夹住的尺寸。
+        let tolerance = WindowWriteTolerance.size
         if let current = AccessibilityBridge.getSizeAttribute(kAXSizeAttribute as CFString, from: element),
-           abs(current.width - targetSize.width) > 2.0 || abs(current.height - targetSize.height) > 2.0 {
+           abs(current.width - targetSize.width) > tolerance || abs(current.height - targetSize.height) > tolerance {
             try? AccessibilityBridge.setSizeAttribute(
                 kAXSizeAttribute as CFString,
                 value: targetSize.cgSize,

@@ -1,6 +1,6 @@
 # 01 — 替身窗口不该进 Mission Control，也不该跨 Space
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: —
 
 Type: task
@@ -69,3 +69,45 @@ Type: task
 - 替身的视觉（圆角、图标尺寸、标题隐藏阈值）。
 - `NSPanel` 改造。
 - 聚焦气泡底板与分割把手的 `collectionBehavior`（它们用 `.canJoinAllSpaces` 是对的：气泡与把手在所有 Space 上都该在场）。
+
+## Answer
+
+提交：`b993f0f`（窗口属性）、`28eb862`（切 Space 销毁 + 注入透传 + 对应测试）。两者都基于
+`e0acd62`。
+
+做了什么：
+
+- `OverflowProxyWindow.init` 的 `collectionBehavior` 从 `[.ignoresCycle]` 改成
+  `[.transient, .ignoresCycle]`，注释写明三条理由（三者互斥、`.transient` 是唯一被验证过的
+  那一位、不用"加入所有 Space"、不换 `NSPanel`）。
+- `TilingCoordinator.handleSpaceChanged()` 在 `focus.hideBackdrop()` 之后、`adoptSpace()` 之前
+  调 `managed.discardAllProxies()`，注释写明顺序理由（销毁早于 `adoptSpace`，否则随后的
+  `applyLayout()` 会复用旧 Space 的替身）。
+- 测试可断言事件次序：`WindowModel.init` 与 `TilingCoordinator.init` 各透传一个
+  `standIns: StandInPresenter? = nil`，既有调用点不受影响。
+
+新增 4 条自动化测试（两个新测试文件，覆盖本 ticket 列出的三条断言）：
+
+- `Tests/SpoolOSTests/StandInWindowBehaviorTests.swift` — 新构造的替身含 `.transient`、不含
+  `.managed`、不含 `.canJoinAllSpaces`（2 条）。
+- `Tests/SpoolOSTests/SpaceSwitchStandInTests.swift` — 切 Space 后 `log.standIns` 的次序是
+  `present`（旧 Space）→ `dismiss` → `present`（新 Space），且被 dismiss 的是旧 Space 呈现过的那个
+  窗口；窗口在新 Space 不存在时不留下任何立着的替身（2 条）。
+  - 已做过反向验证：删掉 `handleSpaceChanged()` 里那行 `discardAllProxies()` 后，次序断言变红
+    （`kinds` 只剩旧 Space 的那一条 `present`），恢复后变绿。
+
+验证：
+
+- `swift test`：**334 条 / 31 套件全绿**（改动前 330 / 30）。
+- 测试声明计数：**448 → 452**（`grep -rho -e '@Test' -e 'func test[A-Za-z0-9_]*(' Tests | wc -l`）。
+- `grep -rn "canJoinAllSpaces" Sources/SpoolCore/UI/OverflowProxyWindow.swift`：**零命中**
+  （代码里没有该标识符；注释里也只写"加入所有 Space 的那一位"，不出现字面量）。
+
+真机三步（**未验证**：本次只有自动化测试，没有在真机上按 F3 观察）：
+
+1. 打开一个应用的窗口，把它缩到一个容器小到装不下 → 出现模糊截图代理：**未验证**
+2. 按 F3 打开 Mission Control → 替身不应出现在窗口铺排里：**未验证**
+3. 切到另一个 Space，再切回来 → 替身不应在错的那个 Space 上出现过：**未验证**
+
+第 2、3 条依赖一个真实的 F3 与 Space 切换，自动化测试只能断言 `collectionBehavior` 的取值与
+事件次序；这两条留给真机复测，结论不得由本 ticket 推定。

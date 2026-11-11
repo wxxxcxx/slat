@@ -101,14 +101,25 @@ enum LayoutEffect: Equatable, Sendable {
 @MainActor
 enum LayoutApplier {
 
-    /// Tolerance, in points, for "the real window still sits where the last pass put it".
+    /// 位置容差，单位点：判断"真实窗口的原点还在上一趟摆的地方"时用它。尺寸比较用
+    /// `sizeTolerance`，不用这一条。
     ///
-    /// Accessibility reports frames WindowServer has already rounded, while `computeLayout` produces
-    /// fractional container rects, so an exact comparison would never match and the skip would never
-    /// fire. One point absorbs the rounding and is still small enough that a window the user or the
-    /// application genuinely moved counts as moved. It is tighter than the 2.0-point tolerance
-    /// `SystemWindowWriter.place` already uses for its own size verification.
+    /// Accessibility 报回来的原点是 WindowServer 已经取整过的，而 `computeLayout` 产出的是带小数的
+    /// 容器矩形，精确比较永远不会成立、跳过也就永远不会发生。1 点能吸收取整，又小到足以让用户或应用
+    /// 真的挪动过的窗口仍算"挪动过"。
     static let frameTolerance: Double = 1.0
+
+    /// 尺寸容差，单位点，与 `SystemWindowWriter.place` 自己的写后判定阈值**是同一个常量**。
+    ///
+    /// 两个量原本各写一份 1.0 / 2.0，于是差值落在 (1.0, 2.0] 时双方会给出相反的结论：writer 认为这次
+    /// 写入已经到位、不再重试，这里却认为没到位、每 0.3s 重写一次注定被夹住的尺寸。系统把窗口夹到
+    /// 某个离散宽度不是"窗口被挪走了"，那是它对一次合法写入的答复；把它当漂移就会得到永不收敛的布局。
+    ///
+    /// 现在两边都读 `WindowWriteTolerance.size`：只靠注释互相指认的两个字面量迟早会分头漂移。
+    ///
+    /// 位置仍用 `frameTolerance`：拖动与圆角取整都在 1 点这个量级，放宽它会牺牲"窗口被拖偏就拉回"
+    /// 这条既有行为。
+    static let sizeTolerance: Double = WindowWriteTolerance.size
 
     /// Applies container geometry to all managed tiled windows and returns the layout of the pass.
     ///
@@ -146,6 +157,29 @@ enum LayoutApplier {
             // The live frame is only worth reading when the recorded effect already matches: on every
             // other path this window is applied regardless, and the read would be a wasted round trip.
             let liveFrame = lastApplied == effect ? liveFrame(of: live, against: effect) : nil
+
+            // 系统不照办时不能每趟都重写。`needsApply` 在没有记录或记录变了时无条件为真，这是对的；
+            // 但同一条记录连续几趟都没在实时几何上得到确认时，它同样为真——按它走就是 0.3s 一趟、
+            // 永远重写同一个注定失败的尺寸。AX 连位置都读不到时更糟：每趟多一条 `error`。
+            //
+            // 连续 `ManagedWindows.unconfirmedRetryLimit` 趟没确认之后停手，并报一条 fault——spec 给
+            // fault 的第二个定义原文就是"记录与实时矩形连续两次不符"。只写不确认与根本读不到走的是
+            // 同一个机制：两种形态都会在没有这一次停手时永不收敛。
+            if lastApplied == effect, !liveWindowIsInPlace(effect, liveFrame: liveFrame) {
+                if managed.unconfirmedStreak(for: winID) >= ManagedWindows.unconfirmedRetryLimit {
+                    // 已经放弃过这个窗口：这一趟既不写，也不再报。
+                    continue
+                }
+                if managed.recordUnconfirmedPass(winID) {
+                    diagnostics.invariantBroken(
+                        "window frame unconfirmed on consecutive passes",
+                        fields: [DiagnosticField.window: "\(winID.rawValue)"]
+                    )
+                    continue
+                }
+            } else {
+                managed.clearUnconfirmedPass(winID)
+            }
 
             guard needsApply(effect: effect, lastApplied: lastApplied, liveFrame: liveFrame) else {
                 reportSkip(winID, state: state, diagnostics: diagnostics)
@@ -236,7 +270,8 @@ enum LayoutApplier {
         return !liveWindowIsInPlace(effect, liveFrame: liveFrame)
     }
 
-    /// Whether a real window is still where `effect` expects it, within `frameTolerance`.
+    /// Whether a real window is still where `effect` expects it: position within `frameTolerance`,
+    /// size within `sizeTolerance`.
     ///
     /// A parking effect compares the origin only. The pass parks the window at `offscreenRect` and the
     /// snapshot worker then keeps resizing that same parked window to `bestCaptureSize`, so the size of
@@ -251,8 +286,8 @@ enum LayoutApplier {
         let expected = effect.realWindowFrame
         guard sameOrigin(liveFrame, expected) else { return false }
         guard effect.parksRealWindow else {
-            return abs(liveFrame.width - expected.width) <= frameTolerance
-                && abs(liveFrame.height - expected.height) <= frameTolerance
+            return abs(liveFrame.width - expected.width) <= sizeTolerance
+                && abs(liveFrame.height - expected.height) <= sizeTolerance
         }
         return true
     }
