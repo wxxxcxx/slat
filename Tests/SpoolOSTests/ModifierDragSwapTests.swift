@@ -12,11 +12,11 @@ import SpoolSettings
 /// 窗口被拉回容器的那一趟，是有意设计的。两条断言必须分开写，否则"完全不插手"这句会把协调器的行为
 /// 也算到这个类型头上，读到注释的人会以为松手后不会有对账。
 ///
-/// 四条用例是三种组合：命中（交换）、没命中（只置脏）、没带修饰键（这个类型不置脏）、拖动中途才按下
+/// 四条用例是四种组合：命中（交换）、没命中（只置脏）、没带修饰键（这个类型不置脏）、拖动中途才按下
 /// 修饰键（仍然不置脏）。
 ///
 /// Tracing:
-/// - `Sources/SpoolCore/UI/ModifierDragSwap.swift` — `mouseDown` / `windowMoved` / `mouseUp`。
+/// - `Sources/SpoolCore/UI/ModifierDragSwap.swift` — `mouseDown` / `mouseUp`。
 /// - `Sources/SpoolCore/UI/DragToSwap.swift` — 共用的 `containerUnder`（命中判定）。
 /// - `.scratch/standin-spaces/issues/08-modifier-drag-swap.md` — 手势状态机与测试一节第 4～7 条。
 @Suite("A cmd+alt drag swaps the window under the cursor")
