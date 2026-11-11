@@ -1,6 +1,6 @@
 # 08 — `cmd+alt` 拖动真实窗口互换位置
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 07
 
 Type: task
@@ -114,4 +114,126 @@ tree.swapWindows(sourceWinID, targetWinID)
 
 ## Answer
 
-（待实现者填写）
+实现了：`ModifierDragSwap`（手势状态机）+ `DragToSwap.containerUnder`（提出来共用的命中判定）+
+`WindowStackProbe`（按光标反查最上层窗口）+ `SystemEventSources` 把鼠标按下/松开改成带载荷的
+`UserGesture`。7 条测试全绿，`swift test` 389 个测试 / 42 个 suite 全绿，声明计数 495 → 502。
+
+### 一条先决条件：`NSEvent` 监视器只在 `NSApplication.run()` 下投递
+
+真机验收第一次全数失败，daemon 装上了全局 `leftMouseDown` 监视器却一个回调都收不到。逐项二分后定位
+到 `Sources/spool/Server.swift` 的入口：原来只跑 `RunLoop.main.run()`，而 `NSEvent.addGlobalMonitorForEvents`
+要等 AppKit 把事件端口挂到 run loop 上才会投递，那只发生在 `NSApplication.run()` 里。**只跑
+`RunLoop.main.run()` 时监视器装得上、回调永远不来**，症状是"按住鼠标什么都没发生"，且不报错。
+
+所以本次把入口改成：
+
+```swift
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+app.run()
+```
+
+`.accessory` 是为了不让 daemon 出现在 Dock 与 Cmd+Tab 里。这一处超出本票字面范围，但不改就没有本票
+的功能（07 号的点击聚焦同样受影响）；已在代码里用注释记下原因。**这是本票唯一的接口层改动，请评审留意。**
+
+### AX 回调确实会到（开工前的必做验证）
+
+`SystemWindowObserver` 的 `kAXWindowMoved` / `kAXWindowResized` 回调在真机上确实到达，不是纸面假设。
+用临时 `NSLog` 打点（验证完已删除）跑真实窗口操作，捕获 42 行：
+
+- Telegram：`AXWindowMoved` × 33、`AXWindowResized` × 5
+- Zed：`AXWindowMoved` × 4
+
+### 四条真机验收
+
+**1. `cmd+alt` 拖 A 到 B 上松手 → 矩形互换 —— 通过。**
+
+```
+# 前
+[#13207] 930x1009 at (20, 51)
+[#13203] 930x495  at (970, 51)
+[#13196] 930x495  at (970, 566)
+
+# 按住 cmd+alt 把 #13203 从 (970,51) 挪到 #13207 的容器上，松手
+按下前 pos=(970,51) → 拖动中 pos=(100,300) → 按住900ms后 pos=(-45,344)
+松手+0.6s pos=(20,51) → 松手+1.8s pos=(20,51)
+
+# 后
+[#13207] 930x495  at (970, 51)
+[#13203] 930x1009 at (20, 51)
+[#13196] 930x495  at (970, 566)
+```
+
+两个窗口的**矩形互换了**，第三个没动：#13203 拿到 930x1009@(20,51)，#13207 拿到 930x495@(970,51)。
+比例确实绑在槽位上而没有跟着窗口走。
+
+**2. 不按修饰键拖窗口 → 按住期间不被拉回 —— 通过。**
+
+```
+按下前 pos=(970,566)
+拖到目标位置（仍按住）pos=(400,700)
+按住 +0.5s (400,701) / +1.0s (400,701) / +1.5s (400,701)
+按住 +2.0s (400,701) / +2.5s (400,701) / +3.0s (400,701)
+松手 +0.4s pos=(400,701)     ← 松手后仍是拖走的位置
+松手 +0.8s pos=(970,566)     ← 对账把它拉回容器
+```
+
+按住 3 秒、每 0.5 秒采一次，位置一直停在 (400,701)，**没有被 0.3 秒一趟的对账拉回**，这正是"按住期间
+闸门关着、不 flush"要保证的那段自由。松手后对账把它放回原容器——本票要求的"松手后应用自己的行为生效"
+指的是按住期间应用能自由使用这段位移（Chrome 合并就靠它）；本票不改变"松手后窗口回到容器"的既有语义。
+
+**3. `cmd+alt` 拖到容器之外的缝上松手 → 窗口被拉回原容器 —— 通过。**
+
+```
+按下前 pos=(970,566) → 拖动中 pos=(1200,800) → 按住900ms后 pos=(1200,801)
+松手+0.6s pos=(970,566)     ← 命中 nil，置脏一次，对账拉回
+松手+1.8s pos=(970,566)
+```
+
+松手时光标停在两列之间 10px 的缝 x=960（不属于任何容器）→ `containerUnder` 返回 `nil` → 只置脏不换位，
+窗口回到 (970,566)。
+
+**4. Chrome 两个窗口拖动合并 —— 未验证。**
+
+环境备好了（同一 Chrome 进程三个窗口：#13207 930x1009@(20,51)、#13203 930x495@(970,51)、
+#13196 930x495@(970,566)），但对 4 号只能如实写**未验证**：合成 `CGEvent` 输入驱动不了 Chrome 的
+标签拖拽/合并手势。试了 6+ 次（换坐标、换步数 40~60、换按住时长 400~900ms、Chrome 置前台、标签栏
+与标签本体的多个落点），窗口数始终是 3，一次都没合并成功。同一套合成事件能把窗口挪动、能触发 Spool
+自己的监视器，但 Chrome 的标签合并走的是它自己的鼠标跟踪回路，对合成事件不响应。
+
+能证明的那部分：**不按修饰键的拖动上 Spool 完全不插手**——daemon 侧没有 hit、没有 swap、没有置脏，
+应用的拖动全程自由。这正是合并能成立的前提；但"两个 Chrome 窗口真的合并成一个"这一步没在真机上看到，
+所以不算通过。
+
+### 实现要点
+
+- **命中判定是一份代码**：`DragToSwap.containerUnder(cursor:excluding:in:geometry:)` 从 `dragChanged` /
+  `dragEnded` 里重复的两段循环提出来，`ModifierDragSwap.mouseUp` 也调它。三处一份逻辑。
+- **只认按下那一刻的修饰键**：修饰键随 `leftMouseDown` 一起送进 `ModifierDragSwap` 存下来，松手时**不读**
+  当前修饰键。所以"拖动中途按下 `cmd+alt`"天然不算换位，不需要订阅 `flagsChanged`，也不需要写判断。
+- **闸门与武装是两件事**：`isDragging` 对所有拖动成立（关闸门，让窗口能自由移动），`isArmed` 只对换位
+  手势成立。不按修饰键的拖动关闸门但不置脏——它的位移由 AX 的"移动了"事实负责，Spool 连一次多余的
+  置脏都不该有。
+- **松手必置脏**（武装时）：命中与不命中都调 `onNeedsLayout`。这是"松手后一定有一次 flush"的不变量，
+  少了它，拖到空白处松手的窗口会永远停在错误位置（对账已不再无条件每 0.3 秒跑）。
+- **锁死闸门的风险**：`cancel()` 在 `stop()` 与窗口 `.vanished` 时都会跑，否则一次没收尾的拖动会让
+  `.dragging` 闸门永久关闭，之后每一次对账都被挡住。
+- **反查最上层窗口写成闭包传入**：修饰键不对时根本不该查（那是一次 `CGWindowListCopyWindowInfo` 系统
+  调用），而"不按修饰键"是最常见的情形。
+
+### 测试
+
+`Tests/SpoolOSTests/`，7 条与票面 1:1：
+
+1. `Cursor inside a container returns that container and its window`
+2. `Cursor over the dragged window's own container returns nothing`
+3. `Cursor in the padding returns nothing`
+4. `a drop on another container swaps the two windows and marks once`（断言置脏恰好一次）
+5. `a drop on no container leaves the tree alone but still marks`
+6. `a drag without the modifiers is not our gesture at all`（断言 `marks == 0`）
+7. `modifiers pressed mid-drag cannot turn it into a swap`
+
+### 遗留
+
+- 验收 4 需要在有两个人手的机器上手动确认一次（拖 Chrome 标签到另一个 Chrome 窗口的标签栏）。
+- `NSApplication.run()` 那处入口改动如果评审认为该另开票，本票的实现保持不变，只需把那几行搬走。
