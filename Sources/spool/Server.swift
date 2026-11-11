@@ -92,7 +92,17 @@ public final class SpoolServer: @unchecked Sendable {
         print("   Press Ctrl+C to terminate.")
 
         // 6. Enter main run loop
-        RunLoop.main.run()
+        //
+        // 必须走 `NSApplication.run()`，不能只 `RunLoop.main.run()`：`NSEvent` 的全局监视器
+        // （`leftMouseDown` / `leftMouseUp`）要等 AppKit 把事件端口挂到 run loop 上才会投递，而那只发生
+        // 在 `NSApplication.run()` 里。只跑 `RunLoop.main.run()` 时监视器装得上、回调永远不来——08 号的
+        // `cmd+alt` 拖动换位与 07 号的点击聚焦都会静默失效（真机上表现为"按下鼠标什么都没发生"）。
+        //
+        // `.accessory` 而不是 `.regular`：daemon 不该出现在 Dock 与 Cmd+Tab 里，它没有自己的窗口要给
+        // 用户看。这个形态与"后台进程 + 菜单栏应用"的分工一致，也不改变 `spool` 作为命令行工具的身份。
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        app.run()
     }
 
     /// Stops the server and gracefully restores windows and cleans up the socket.

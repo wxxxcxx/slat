@@ -35,6 +35,12 @@ public final class TilingCoordinator: SyncTickRunner {
     private let safety: SafetyRestorer
     private let splitHandles = SplitHandles()
     private let dragToSwap = DragToSwap()
+
+    /// 按住 `cmd+alt` 拖真实窗口换位的手势识别。
+    ///
+    /// 与 `dragToSwap` 并列而不是合并：后者拖的是我们自己的替身窗口（它的 `isDragging` 就是为那个语义
+    /// 设计的），这里拖的是应用自己的窗口。两者共用同一次命中判定（`DragToSwap.containerUnder`）。
+    private let modifierDragSwap = ModifierDragSwap()
     private let events = SystemEventSources()
 
     /// 窗口事实变化的推送口：出现了、移动了、改变了尺寸、消失了。
@@ -137,8 +143,16 @@ public final class TilingCoordinator: SyncTickRunner {
         geometry.onSettlingChange = { [weak self] isSettling in
             self?.scheduler.setGate(.settling, open: !isSettling)
         }
-        dragToSwap.onDraggingChange = { [weak self] isDragging in
-            self?.scheduler.setGate(.dragging, open: !isDragging)
+        // 两个拖拽来源共用一个闸门，所以谁开合都去问一次"还有别人在拖吗"：各自直接按自己的
+        // `isDragging` 开合，会让后松手的那一个把另一个还按着的闸门打开。
+        dragToSwap.onDraggingChange = { [weak self] _ in
+            self?.updateDraggingGate()
+        }
+        modifierDragSwap.onDraggingChange = { [weak self] _ in
+            self?.updateDraggingGate()
+        }
+        modifierDragSwap.onNeedsLayout = { [weak self] in
+            self?.scheduler.setNeedsLayout()
         }
 
         // 事件只置脏，不直接触发对账：立刻跑会让自我写入的回声变成忙等，而延迟一趟的代价只是
@@ -148,8 +162,16 @@ public final class TilingCoordinator: SyncTickRunner {
         }
         // 参数名与属性同名，这里必须写 `self.`：`observer` 此刻指的是那个可选的构造参数。
         self.observer.onChange = { [weak self] change in
-            _ = change
-            self?.scheduler.setNeedsLayout()
+            guard let self else { return }
+            // 拖动期间只累积：被拖窗口的"位置变了"不许触发纠正，也不许提前结束这次拖动。窗口消失是
+            // 例外——它没得换了，闸门必须立刻放掉，否则后续所有对账都会被一扇永远关着的门挡住。
+            if case .moved(let windowID) = change {
+                self.modifierDragSwap.windowMoved(windowID)
+            }
+            if case .vanished(let windowID) = change, windowID == self.modifierDragSwap.draggedWindowID {
+                self.modifierDragSwap.cancel()
+            }
+            self.scheduler.setNeedsLayout()
         }
     }
 
@@ -267,13 +289,60 @@ public final class TilingCoordinator: SyncTickRunner {
         switch gesture {
         case .appActivated:
             checkAndUpdateFocus()
-        case .mouseClicked:
+
+        case .mouseDown(let modifiers):
+            // 先做按下时的焦点反应（与 07 号一致），再试着手势识别：识别武装了就关闸门，从这一行
+            // 之后到松手之前一趟对账都不会跑。
             focus.checkAndUpdateFocusAfterClick(config: config)
+            handleMouseDown(modifiers: modifiers)
+
+        case .mouseUp:
+            // 没有拖动在进行时连光标都不读：`setNeedsLayout` 上面已经置过了，松手这件事本身不需要
+            // 位置。读一次指针就是一次系统调用，而绝大多数左键点击不是拖动。
+            guard modifierDragSwap.isDragging else { break }
+            modifierDragSwap.mouseUp(
+                cursor: desktop.pointerLocation(),
+                in: model.tree,
+                geometry: screenGeometry
+            )
+
         case .spaceChanged:
             // 切 Space 本身就是一趟对账的第一步（`syncWindows` 开头就查这个），所以这里不直接跑：
             // 让下一个节拍按正常顺序做完"退场 → 换树 → 布局"。
             break
         }
+    }
+
+    /// 左键按下：只有按下那一刻带着 `cmd+alt` 才可能是换位手势。
+    ///
+    /// 修饰键的判断放在 `ModifierDragSwap` 里，这里先把光标读出来——反查层序要用它，而 `modifiers`
+    /// 不对时那一次反查根本不会发生（闭包按需求值）。
+    private func handleMouseDown(modifiers: KeyModifiers) {
+        let cursor = desktop.pointerLocation()
+        modifierDragSwap.mouseDown(
+            cursor: cursor,
+            modifiers: modifiers,
+            windowUnderCursor: { [weak self] in
+                self?.tiledWindowUnderCursor(at: cursor)
+            }
+        )
+    }
+
+    /// 层序里最靠前的那个**属于容器树**的窗口。
+    ///
+    /// 用容器树的成员集合而不是分类缓存：能换位的前提是它是树里的一个叶容器，不在树里的窗口即使被
+    /// 反查到也无处可换。Spool 自己的替身与覆盖层不会出现（反查已排除本进程），所以拖替身仍然只走
+    /// `DragToSwap` 那条原有路径，两条手势不会互相抢。
+    private func tiledWindowUnderCursor(at point: Point) -> WindowID? {
+        for windowID in WindowStackProbe.windowIDs(at: point) where model.tree.contains(windowID: windowID) {
+            return windowID
+        }
+        return nil
+    }
+
+    /// 把"有没有拖拽正在进行"折算成闸门。
+    private func updateDraggingGate() {
+        scheduler.setGate(.dragging, open: !(dragToSwap.isDragging || modifierDragSwap.isDragging))
     }
 
     private func adjustSplitRatio(splitNodeID: UUID, leftIndex: Int, delta: Double, parentRect: Rect) {
@@ -328,6 +397,10 @@ public final class TilingCoordinator: SyncTickRunner {
         reportUnrestored(unrestored)
         focus.hideBackdrop()
         dragToSwap.hideOverlay()
+
+        // 停用发生在一次拖动的中间时闸门必须放掉：重新启用会复用同一个调度器，一扇关着的门会让它
+        // 从此不跑任何一趟。
+        modifierDragSwap.cancel()
 
         managed.discardAllProxies()
         splitHandles.removeAll()

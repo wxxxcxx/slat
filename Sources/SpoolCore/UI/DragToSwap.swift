@@ -42,19 +42,41 @@ final class DragToSwap {
     /// to whoever owns the tree and the overlays.
     var onSwapped: (() -> Void)?
 
+    /// 光标底下那个容器的唯一判定。
+    ///
+    /// 拖动期间的高亮与松手时的换位共用它，所以两条拖拽路径（拖替身、拖真实窗口）也共用它：各算一次
+    /// 的后果是"松手松开在一个没有被高亮过的容器上"（见本类型注释）。
+    ///
+    /// `excluding` 是被拖的窗口：命中它自己的容器等于换位到原地，必须报"没命中"，否则松手会走一次
+    /// 空换位并把树当作变过。
+    static func containerUnder(
+        cursor: Point,
+        excluding: WindowID,
+        in tree: ContainerTree,
+        geometry: ScreenGeometry
+    ) -> (leafID: UUID, windowID: WindowID, rect: Rect)? {
+        let layouts = tree.computeLayout(in: geometry.visibleFrame)
+
+        // 只遍历叶容器：split 的矩形包住它的子叶，一起参与匹配就会命中父容器，而用户看到的是窗口。
+        // `layouts` 里两者都在，所以筛的是 `allLeaves()` 而不是 `layouts` 本身。
+        for (leaf, windowID) in tree.allLeaves() where windowID != excluding {
+            guard let rect = layouts[leaf.id] else { continue }
+            if rect.contains(cursor) {
+                return (leafID: leaf.id, windowID: windowID, rect: rect)
+            }
+        }
+        return nil
+    }
+
     /// Highlights the container under the cursor, or hides the highlight when there is none.
     func dragChanged(sourceWinID: WindowID, cursor: Point, in tree: ContainerTree, geometry: ScreenGeometry) {
         isDragging = true
-        let layouts = tree.computeLayout(in: geometry.visibleFrame)
 
-        for (leaf, winID) in tree.allLeaves() where winID != sourceWinID {
-            guard let rect = layouts[leaf.id] else { continue }
-            if rect.contains(cursor) {
-                overlay.highlight(containerRect: rect, geometry: geometry)
-                return
-            }
+        guard let hit = Self.containerUnder(cursor: cursor, excluding: sourceWinID, in: tree, geometry: geometry) else {
+            overlay.hide()
+            return
         }
-        overlay.hide()
+        overlay.highlight(containerRect: hit.rect, geometry: geometry)
     }
 
     /// Ends the drag, swapping the dragged window with the container under the cursor.
@@ -62,16 +84,14 @@ final class DragToSwap {
         overlay.hide()
         isDragging = false
 
-        let layouts = tree.computeLayout(in: geometry.visibleFrame)
-        for (leaf, targetWinID) in tree.allLeaves() where targetWinID != sourceWinID {
-            guard let rect = layouts[leaf.id] else { continue }
-            if rect.contains(cursor) {
-                // Swap windows in container tree
-                tree.swapWindows(sourceWinID, targetWinID)
-                onSwapped?()
-                return
-            }
+        // 松手时的高亮已经消失，所以这里只需要判定——但判定必须与拖动期间那次是同一个，否则会出现
+        // "松手落在一个从没被高亮过的容器上"。共用 `containerUnder` 而不是各写一遍，就是为了这件事
+        // 不靠人记得。
+        guard let hit = Self.containerUnder(cursor: cursor, excluding: sourceWinID, in: tree, geometry: geometry) else {
+            return
         }
+        tree.swapWindows(sourceWinID, hit.windowID)
+        onSwapped?()
     }
 
     func hideOverlay() {

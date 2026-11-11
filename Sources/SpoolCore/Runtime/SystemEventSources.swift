@@ -1,12 +1,24 @@
 import SpoolOS
+import SpoolSettings
 import AppKit
 
 /// What the user did on a surface the runtime is responsible for.
 enum UserGesture {
     /// The user switched to another application.
     case appActivated
-    /// The user pressed the left mouse button, anywhere.
-    case mouseClicked
+    /// 左键按下。
+    ///
+    /// 载荷是**按下这一刻**的修饰键：换位手势只认这一刻的状态（见 `ModifierDragSwap`），中途按下
+    /// `cmd+alt` 不算。所以这份状态必须随手势一起送达，而不是处理时再去问一次"现在按着什么"——
+    /// 后者会把"改主意"变成一次意外换位。
+    ///
+    /// 光标位置不在这里：处理时读 `DesktopReading.pointerLocation()` 就有，且它已经是引擎坐标
+    /// （左上原点、Y 向下）。在这里再放一份 AppKit 坐标只会多一次翻转与一处可能不一致的来源。
+    case mouseDown(modifiers: KeyModifiers)
+    /// 左键松开。拖动结束的唯一信号。
+    ///
+    /// 同样不带位置，理由同上：松手位置由处理方自己读。
+    case mouseUp
     /// macOS switched the active Space.
     case spaceChanged
 }
@@ -18,9 +30,12 @@ enum UserGesture {
 /// runtime state — only the observer tokens, which is exactly the kind of state that leaks when
 /// a coordinator keeps it inline.
 ///
-/// 两条上报通道：`onGesture` 是引擎认得的三种用户手势（各有各的处理路径），`onChange` 是"系统事实
-/// 变了、但没有对应手势"的那些（应用启动 / 退出、鼠标松开、显示器参数变化）。后者没有载荷，因为
-/// 收到它的唯一动作是置脏：下一步做什么由对账步骤表决定，不由这里决定。
+/// 两条上报通道：`onGesture` 是引擎认得的几种用户手势（各有各的处理路径），`onChange` 是"系统事实
+/// 变了、但没有对应手势"的那些（应用启动 / 退出、显示器参数变化）。后者没有载荷，因为收到它的唯一
+/// 动作是置脏：下一步做什么由对账步骤表决定，不由这里决定。
+///
+/// 鼠标按下与松开走 `onGesture` 而不走 `onChange`：按下时要看那一刻的修饰键，松开时要判定命中哪个
+/// 容器，两件事都有载荷、都有归属，不是"置脏"一个动作能表达的。
 ///
 /// Spec: `.scratch/standin-spaces/issues/07-event-driven-reconciliation.md`（新增订阅的事件一节）。
 @MainActor
@@ -95,25 +110,35 @@ final class SystemEventSources {
             }
         }
 
-        mouseClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
-            self?.onGesture?(.mouseClicked)
+        // 全局监视器收的是**别的应用**的事件（我们自己窗口上的事件不会来这里），本地监视器收的是
+        // 自己窗口上的。两条都要装：拖别的应用的窗口与拖我们自己的替身是两条路径。
+        mouseClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
+            self?.reportMouseDown(event)
         }
 
         localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
-            self?.onGesture?(.mouseClicked)
+            self?.reportMouseDown(event)
             return event
         }
 
-        // 松开鼠标是新订阅：这是"拖动结束"的唯一信号。按住期间不纠正（合并是应用自己的事），松手
-        // 之后才需要把被挪走的窗口拉回容器。
+        // 松开鼠标：拖动结束的唯一信号。按住期间不纠正（合并是应用自己的事），松手之后才需要把被
+        // 挪走的窗口拉回容器。
         mouseUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] _ in
-            self?.onChange?()
+            self?.onGesture?(.mouseUp)
         }
 
         localMouseUpMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] event in
-            self?.onChange?()
+            self?.onGesture?(.mouseUp)
             return event
         }
+    }
+
+    /// 把一次左键按下连同那一刻的修饰键报出去。
+    ///
+    /// 修饰键从事件本身读，不从 `NSEvent.modifierFlags`（那是"此刻"的静态值）：事件带的是事件发生
+    /// 那一刻的状态，与"按下时按住什么"是同一个事实。
+    private func reportMouseDown(_ event: NSEvent) {
+        onGesture?(.mouseDown(modifiers: KeyModifiers(nsEventFlags: event.modifierFlags)))
     }
 
     func stop() {
