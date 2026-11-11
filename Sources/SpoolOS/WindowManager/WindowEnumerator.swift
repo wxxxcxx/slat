@@ -91,15 +91,19 @@ enum WindowEnumerator {
 
     /// Whether a window is a standard interactive user window.
     ///
-    /// The Accessibility subrole decides when it is readable. The size fallback exists only for
-    /// windows whose subrole cannot be read; the caller supplies the AX frame lazily.
-    static func isStandardWindow(_ window: Window, axSubrole: String?, axFrame: Rect?) -> Bool {
+    /// The Accessibility subrole decides when it is readable. When it is not, the layer alone decides:
+    /// 子角色与 AX 矩形来自同一次 `AXWindows` 查询，`resolveAXElement` 返回 nil 就两者都是 nil，
+    /// 所以"读不到子角色"必然也"读不到 AX 尺寸"。旧退回分支要求 AX 尺寸 > 50，于是"读不到"被当成
+    /// "尺寸不合格"，窗口必然被丢——启动后树为空正是这条分支的结果。
+    ///
+    /// 尺寸这道过滤并没有消失，只是搬到了它该在的地方：`.standardVisible` 的 `minimumSize` 读
+    /// `cgBounds`（WindowServer 自己的事实，不依赖 AX），所以收窄的仍是真正太小的窗口，而不是
+    /// 我们暂时看不见的窗口。
+    static func isStandardWindow(_ window: Window, axSubrole: String?) -> Bool {
         if let axSubrole {
             return axSubrole == (kAXStandardWindowSubrole as String)
         }
         return window.layer == .normal
-            && (axFrame?.width ?? 0) > 50
-            && (axFrame?.height ?? 0) > 50
     }
 
     /// The process doing the enumerating: its own windows are never candidates.
@@ -135,8 +139,7 @@ enum WindowEnumerator {
             let subrole = element.flatMap {
                 AccessibilityBridge.getStringAttribute(kAXSubroleAttribute as CFString, from: $0)
             }
-            let axFrame = element.flatMap(Self.frame(of:))
-            if !isStandardWindow(window, axSubrole: subrole, axFrame: axFrame) {
+            if !isStandardWindow(window, axSubrole: subrole) {
                 return nil
             }
         }
