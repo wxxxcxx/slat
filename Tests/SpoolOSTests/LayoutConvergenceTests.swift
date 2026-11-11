@@ -268,4 +268,26 @@ struct LayoutConvergenceTests {
         #expect(faults.first?.fields["window"] == "\(id.rawValue)")
     }
 
+    // MARK: - 5. 固定尺寸窗口的 State 2 不缩水
+
+    @Test("a fixed-size window narrower than its container still targets its fixed width")
+    func fixedSizeWindowKeepsItsWidth() {
+        // 这条钉住根因 A 的现状（`.scratch/standin-spaces/issues/03-finder-min-size-overflow.md`）：
+        // 固定尺寸窗口遇到只窄几点的容器时，是刻意允许它每侧探出最多 `fixedSizeShrinkSlack / 2` 点
+        // 的，不是缺陷。修收敛判据时不要顺手把它改成"缩到容器里"。
+        let state = TilingEvaluator.evaluate(
+            limits: WindowLimits(minWidth: 930, minHeight: 200, maxWidth: 930, maxHeight: nil),
+            containerRect: Rect(x: 0, y: 0, width: 927, height: 494),
+            screenBounds: Rect(x: 0, y: 0, width: 1920, height: 1049)
+        )
+
+        guard case .centered(let frame, let containerRect) = state else {
+            Issue.record("a fixed-size window in a slightly narrower container must stay centered, got \(state)")
+            return
+        }
+        #expect(frame.width == 930, "the target width stays the window's fixed width, got \(frame.width)")
+        #expect(frame.height == 494)
+        #expect(frame.x == -1.5, "the overhang is split evenly, got x=\(frame.x)")
+        #expect(containerRect == Rect(x: 0, y: 0, width: 927, height: 494))
+    }
 }
