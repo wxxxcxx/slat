@@ -59,7 +59,9 @@ daemon 启动后立刻在当前活动 Space 上平铺，不需要用户先手动
 3. `axSubrole == "AXDialog"`（AX 读到了但非标准）→ `false`（不能因为退回分支放宽而把对话框也收进来）。
 4. `axSubrole == "AXStandardWindow"` → `true`（既有行为不变）。
 
-真机验证（写进 `## Answer`）：在**非窗口所在**的 Space 上启动 daemon，观察是否立刻平铺（预期：改完 A 之后，那些 AX 读不到的窗口仍会进树，但因为它们不在当前 Space，`applyLayout` 的写入会被系统拒绝，日志里出现 `error` 级 `window write refused`。**这是预期行为，不是新缺陷**——真正的"启动即平铺"依赖 B）。
+真机验证（写进 `## Answer`）：在**非窗口所在**的 Space 上启动 daemon，观察两件事——窗口是否还在管理里、以及是否立刻平铺。
+
+预期（与代码一致）：改完 A 之后，那些 AX 读不到的窗口**留在浮动层，不进树**。`WindowClassifier.resolve` 对 `subrole == nil` 一律返回 `.floating`（`nilSubroleNeverTiled` 那条断言钉住了它），`WindowModel.reconcileMembership()` 的 `.floating` 分支调 `floatingLayer.add`。它们不在当前 Space，所以本轮没有任何日志能证明 `applyLayout` 试过写它们——写入根本不会发生在这批窗口上。**真正的"启动即平铺"依赖 B，本张做不到。**
 
 ## 验收
 
@@ -75,7 +77,9 @@ daemon 启动后立刻在当前活动 Space 上平铺，不需要用户先手动
 
 ## Answer
 
-已完成。提交 `49a4ec9`（过滤器改动）、`7b6e139`（六条断言）。基 `e0acd62`。
+**目标部分达成。** 提交 `49a4ec9`（过滤器改动）、`7b6e139`（六条断言）。基 `e0acd62`。
+
+本张的目标是"启动后立刻平铺"，这条**没有达成**；实际拿到的是"不再因为 AX 暂时读不到而把窗口整个丢掉"。状态仍是 `resolved`，因为分诊标签集里没有"部分达成"这一档，所以用它加这句显式措辞，而不是发明新标签。
 
 ### 改了什么
 
@@ -120,6 +124,21 @@ daemon 启动后立刻在当前活动 Space 上平铺，不需要用户先手动
 
 1. **启动时序**：等第一次 `spaceChanged` 或等活动 Space 稳定后再 `retileAll()`。风险是延迟启动。
 2. **分类器对 nil subrole 的处置**：让"AX 读不到"与"AX 说是非标准"区分开——前者是证据不足，后者是否定。这会改动 `WindowClassifier.resolve` 与 `nilSubroleNeverTiled` 那条 ADR 级断言，属于重新裁决，不是顺手改。
+
+### 真机验证：未验证
+
+本张涉及"AX 在非活动 Space 上读不到窗口"这一条只有真机能证明的行为，而 spec 的硬约束要求 `## Answer` 里写明结果。**这一轮没有做真机复测，所以这里写"未验证"，而不是"已修复"。**
+
+可复测步骤（需要一台有 Accessibility 权限的机器，且至少两个 Space 各开一个窗口）：
+
+1. 在 Space A 上开两个窗口（例如 Finder 与 Safari），然后切到 Space B。
+2. 在 Space B 上启动 `swift run spool run`。
+3. 观察三件事：`spool status` 的纳管计数是否包含 Space A 的那两个窗口（预期：包含，它们进了浮动层）；日志里有没有 `error` 级 `window write refused`（预期：**没有**——它们不进树，`applyLayout` 不会写它们）；切回 Space A 后窗口是否仍是原样（预期：是原样，不平铺）。
+4. 若第 3 步的第三条是"平铺了"，说明 B 选项之外的某条路径在起作用，本张的结论需要重写。
+
+### 已修正的一处错话（原文与本张实现相反）
+
+本张"测试"一节原先预言"那些 AX 读不到的窗口**仍会进树**"，并据此推断日志里会出现 `window write refused`。这与实现相反：它们进的是**浮动层**，不进树，因此那些写入根本不会发生。原文已在本次评审后改正。
 
 ### 偏差与观察
 

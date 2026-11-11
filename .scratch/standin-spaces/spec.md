@@ -1,6 +1,6 @@
 # 替身窗口与启动平铺：本轮真机观察的缺陷
 
-> **Status:** `ready-for-agent`（四张全部就绪）
+> **Status:** `resolved`（四张 ticket 全部 resolved）
 > **来源：** 2026-11-11 在真机（macOS 27.0.1、单屏 1920×1080）上跑 `swift run spool run` 之后观察到的五个现象。每个现象都先做了一次只读探针，再判定根因；探针脚本与输出记录在各 ticket 的"背景"一节。
 
 ## 问题陈述

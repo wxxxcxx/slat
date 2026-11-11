@@ -106,21 +106,34 @@ Type: task
    `main.swift` 只留取值、打印与 `if summary.isFailure { exit(1) }`。载荷缺任何一个计数时按失败
    退出（"daemon 比这个 CLI 老"），不猜成功。
 
+**后续修订（F1，`feature/standin-spaces` 评审后续）：** 载荷键从 `attempted` 改名为 `offscreen`，并新增
+`scanned` 与 `unreadable`，`refused` 退出载荷（它是 `offscreen - moved`，线上只传独立量）；
+`RescueSummary.describe` 的签名随之变成 `describe(scanned:offscreen:moved:unreadable:)`，多一条
+"零个屏外窗口但有窗口读不到位置 → 失败"的分支。
+
+这样改的理由正是本张要消灭的那类缺陷：`attempted` 只数读得到 frame 的屏外窗口，所以"零个屏外窗口"
+既可能是真的没有，也可能是窗口都在而 Accessibility 一个位置都没答上来。后一种状态原先被报成
+"Nothing to rescue"并退出 0——同一个数字线上叫 `attempted`、引擎里叫别的名字，只会让这条歧义在下一轮
+改动里立刻分叉，所以键名跟着语义一起改。
+
 验证：
 
 - `swift test`：本 ticket 自己的三个提交上 **334 条 / 30 套件全绿**（基线 330 / 29）；合并
   `feature/standin-spaces` 之后 **338 条 / 32 套件全绿**。全程无 `--no-verify`。
 - 测试声明计数：`e0acd62` 的 **448** → 本 ticket 提交 **452**（新增四条）→ 合 01 号后 **456**。
 - `grep -n 'status": "rescued"' Sources/spool/Server.swift`：**零命中**（只剩
-  `"status": .string("rescued")` 这一行，带三个计数的 `.object`）。
+  `"status": .string("rescued")` 这一行，后面跟一个带计数的 `.object`；F1 之后是四个计数）。
 - 四条测试（`Tests/SpoolOSTests/RescueTests.swift`，套件 `Rescue reports how many windows it moved`；
-  第 3 条断言的是 `RescueSummary.describe(attempted:moved:refused:)` 的三个分支，不是 ticket
-  原文举例的接受 `RescueOutcome` 的签名）：
-  1. `five refused windows report attempted 5, moved 0, refused 5`
-  2. `two moved windows and one refusal report attempted 3, moved 2, refused 1`
-  3. `the CLI only says success when no write was refused`（三个分支各一组断言）
+  第 3 条断言的是 `RescueSummary.describe` 的各条分支，不是 ticket 原文举例的接受
+  `RescueOutcome` 的签名）：
+  1. `five refused windows report offscreen 5, moved 0, refused 5`
+  2. `two moved windows and one refusal report offscreen 3, moved 2, refused 1`
+  3. `the CLI only says success when no write was refused`（四条分支各一组断言）
   4. `a rescue payload carries its counts as numbers through a real socket`（真实临时套接字，
-     `refused` 是 `.number` 且 `stringValue == nil`）
+     `unreadable` 是 `.number` 且 `stringValue == nil`）
+
+  F1 追加两条（先红后绿）：`a window whose frame cannot be read is a failure, not nothing to rescue`
+  与它的对照组 `windows that all read and all sit on screen still report nothing to rescue`。
 
 ### 一条与本 ticket 原文不符的验收（偏差）
 
@@ -131,8 +144,8 @@ Type: task
 目标里，测不到），所以实际验收改为：
 
 - `grep -n "Rescued all offscreen" Sources/spool/main.swift` → **零命中**；
-- `grep -n "Rescued all offscreen" Sources/SpoolCore/Runtime/RescueSummary.swift` → **一处**
-  （第 43 行），且只在 `describe` 的 `refused == 0 && attempted > 0` 那条返回路径上产生；
+- `grep -n "Rescued all offscreen" Sources/SpoolCore/Runtime/RescueSummary.swift` → **一处**，
+  且只在"屏外窗口全部都回来了"那条返回路径（`offscreen > 0` 且 `moved == offscreen`）上产生；
   第 3 条测试的 `!partial.message.contains("Rescued all")` 与 `hasPrefix("⚠️")` 两条断言把
   "失败分支不许出现它"钉住了。
 

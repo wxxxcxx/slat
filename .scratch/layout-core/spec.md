@@ -183,7 +183,7 @@
 3. **再移一次原点**锁定最终坐标，防某些 AppKit 应用在缩放后偏移锚点。
 4. **读回校验。** 比对实际尺寸，偏差超过 2pt 时追加一次校准。
 
-**§9.3 平铺写入的跳过容差。** 判断"窗口还在原地"的容差是 1pt，比 §9.2 的 2pt 更紧。理由：Accessibility 报告的是已取整的 frame，而布局算的是小数，精确比较永不命中；1pt 既吸收取整误差，又足够小到用户真移动窗口时能判定为移动。
+**§9.3 平铺写入的跳过容差。** 判断"窗口还在原地"要分两个维度，阈值不同：**位置 1pt**，比 §9.2 的 2pt 更紧，理由：Accessibility 报告的是已取整的 frame，而布局算的是小数，精确比较永不命中；1pt 既吸收取整误差，又足够小到用户真移动窗口时能判定为移动。**尺寸 2pt**，与 §9.2 的写后校验同值，因为两侧用不同阈值会让"系统夹住尺寸"变成永不收敛的重写——差值落在两者之间时，写入侧认为已到位、布局侧认为没到位，于是每 0.3s 重写一次注定被夹住的尺寸。裁决与让步见 `docs/adr/0006-layout-passes-skip-by-effect-and-live-frame.md` 的「修订一」。
 
 ## 测试决策
 
@@ -217,4 +217,4 @@
 ## 补充说明
 
 - 本规格描述的是**已实现**的行为。原始文档里夹带的平台实测数据（SkyLight 探测技术、六个应用的 min/max 尺寸表）不属于 Spool 的需求，已移入 `docs/reference/window-constraints.md`。
-- 数值来源可追溯：`padding 12 / gap 12 / iconOnlyThreshold 200×150 / minContainerSize 80×80` 都是 `LayoutConfig` 的编译默认值；`8pt` 固定尺寸容差、`1pt` 跳过容差、`2pt` 校准容差分别对应 `TilingEvaluator.fixedSizeShrinkSlack`、`LayoutApplier.frameTolerance` 与尺寸校验的既有常量。
+- 数值来源可追溯：`padding 12 / gap 12 / iconOnlyThreshold 200×150 / minContainerSize 80×80` 都是 `LayoutConfig` 的编译默认值；`8pt` 固定尺寸容差、`1pt` 位置跳过容差、`2pt` 尺寸跳过容差与校准容差分别对应 `TilingEvaluator.fixedSizeShrinkSlack`、`LayoutApplier.frameTolerance`、`LayoutApplier.sizeTolerance` 与 `WindowWriteTolerance.size`。尺寸那一档是同一个常量：跳过判定与写后校准读的是它，不是两处恰好同值的字面量。
