@@ -87,8 +87,8 @@ final class ManagedWindows {
     /// 用来在系统持续不照办时停手。`needsApply` 在没有记录、或记录变了时无条件返回真；记下来的还是
     /// 同一条效果、而实时几何持续与之不符时，它同样返回真——若只按这个判定走，0.3s 一趟的 tick 会
     /// 永远重写同一个注定失败的尺寸，AX 连位置都读不到时更会每趟多一条 `error`。连续
-    /// `unconfirmedRetryLimit` 趟之后停手并报一条 fault：spec 给 fault 的第二个定义原文就是
-    /// "记录与实时矩形连续两次不符"。
+    /// `unconfirmedRetryLimit` 趟之后停手并报一条 `error`：系统永久夹住了一次写入，它给的是否定答复，
+    /// 不是我们的不变量破了，见 ADR-0006「修订三」。
     ///
     /// 计数封顶在上限，于是"已达上限"这一事实只需要这一个字典表达，不需要第二个"已放弃"集合。
     private var unconfirmedStreaks: [WindowID: Int] = [:]
@@ -345,7 +345,7 @@ final class ManagedWindows {
 
     /// 记一趟"上一趟记下的布局没能确认落到实时几何上"，返回是否刚刚跨到上限。
     ///
-    /// 只有跨到上限的那一趟返回真：调用点据此报一条 fault，之后每一趟都用 `unconfirmedStreak` 读到
+    /// 只有跨到上限的那一趟返回真：调用点据此报一条 `error`，之后每一趟都用 `unconfirmedStreak` 读到
     /// 上限、既不再写也不再报。计数封顶在上限，于是"是否已放弃"不需要第二个字典来表达。
     func recordUnconfirmedPass(_ windowID: WindowID) -> Bool {
         let previous = unconfirmedStreaks[windowID] ?? 0

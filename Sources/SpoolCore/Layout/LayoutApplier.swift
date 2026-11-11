@@ -162,18 +162,23 @@ enum LayoutApplier {
             // 但同一条记录连续几趟都没在实时几何上得到确认时，它同样为真——按它走就是 0.3s 一趟、
             // 永远重写同一个注定失败的尺寸。AX 连位置都读不到时更糟：每趟多一条 `error`。
             //
-            // 连续 `ManagedWindows.unconfirmedRetryLimit` 趟没确认之后停手，并报一条 fault——spec 给
-            // fault 的第二个定义原文就是"记录与实时矩形连续两次不符"。只写不确认与根本读不到走的是
-            // 同一个机制：两种形态都会在没有这一次停手时永不收敛。
+            // 连续 `ManagedWindows.unconfirmedRetryLimit` 趟没确认之后停手，并报一条 `error`：这条记录
+            // 说的是我们自己写过什么，而系统给的是另一个答案——它永久夹住了一次写入（真机实测：容器
+            // 455 宽、应用永不小于 480），所以不变量没破，破的是"记录与实时不符必然意味着引擎记错了"
+            // 这个前提，见 ADR-0006「修订三」。两种情形措辞分开：读不到是系统不让我们看它在哪，读到了
+            // 不符是系统不照办这次写入。两者都会在没有这一次停手时永不收敛，所以共用同一个计数器。
             if lastApplied == effect, !liveWindowIsInPlace(effect, liveFrame: liveFrame) {
                 if managed.unconfirmedStreak(for: winID) >= ManagedWindows.unconfirmedRetryLimit {
                     // 已经放弃过这个窗口：这一趟既不写，也不再报。
                     continue
                 }
                 if managed.recordUnconfirmedPass(winID) {
-                    diagnostics.invariantBroken(
-                        "window frame unconfirmed on consecutive passes",
-                        fields: [DiagnosticField.window: "\(winID.rawValue)"]
+                    diagnostics.report(
+                        DiagnosticEvent(
+                            level: .error,
+                            message: unconfirmedMessage(liveFrame: liveFrame),
+                            fields: [DiagnosticField.window: "\(winID.rawValue)"]
+                        )
                     )
                     continue
                 }
@@ -197,6 +202,18 @@ enum LayoutApplier {
         }
 
         return layouts
+    }
+
+    /// 停手那一报的措辞，按"读不到"与"读到了却不符"分开。
+    ///
+    /// 两种情形的下一步是同一件事（停手），但排查方向相反：读不到要问 Accessibility 为什么答不出窗口
+    /// 在哪，读到了不符要问这个应用为什么把写下去的几何改成另一个值。合成一句会在日志里丢掉这条区分；
+    /// 原先那句 `unconfirmed` 对第二种尤其误导——"还没确认"听起来像我们没等到，事实是系统明确回了
+    /// 一个不同的答案。
+    private static func unconfirmedMessage(liveFrame: Rect?) -> String {
+        liveFrame == nil
+            ? "window frame unreadable on consecutive passes"
+            : "window frame not as requested on consecutive passes"
     }
 
     /// Reports "this pass left this window alone", with the four-state decision behind it.
