@@ -23,7 +23,18 @@ final class DragToSwap {
     private let overlay = DragToSwapOverlay()
 
     /// The window being dragged, while a drag is in flight.
-    private(set) var isDragging = false
+    ///
+    /// 拖拽闸门开合的通知，由装配点转告 `LayoutScheduler.setGate`：一趟对账会把正在拖的窗口插回
+    /// 树里，所以拖拽期间那趟必须拦下。反向依赖同样不成立——这里不知道对账存在。
+    private(set) var isDragging = false {
+        didSet {
+            guard isDragging != oldValue else { return }
+            onDraggingChange?(isDragging)
+        }
+    }
+
+    /// Called when the drag gate opens or closes.
+    var onDraggingChange: ((Bool) -> Void)?
 
     /// Called after a drop swapped two windows, so the caller can lay the tree out again.
     ///

@@ -26,6 +26,12 @@ final class FloatingGeometryCommands {
     /// 浮动几何写入被拒时的报告口：用户按了方向键却没看到窗口动，证据只在这里。
     private let diagnostics: DiagnosticsReporting
 
+    /// 结算闸门开合的通知，由装配点转告 `LayoutScheduler.setGate`。
+    ///
+    /// 反向依赖不成立：调度器不该知道浮动几何，这里也不该知道对账。于是只在状态真的变了时喊一声，
+    /// 谁关心谁去接。
+    var onSettlingChange: ((Bool) -> Void)?
+
     init(
         desktop: DesktopReading = SystemDesktop(),
         writer: WindowWriting = SystemWindowWriter(),
@@ -41,7 +47,12 @@ final class FloatingGeometryCommands {
     /// The poll pumps the run loop, which means the 0.3s sync timer can fire mid-command. The sync
     /// pass must not run then: it could classify, insert or remove windows before the command has
     /// read its verdict. A focus check that arrives meanwhile is recorded instead of run.
-    private(set) var isSettling = false
+    private(set) var isSettling = false {
+        didSet {
+            guard isSettling != oldValue else { return }
+            onSettlingChange?(isSettling)
+        }
+    }
 
     /// A focus check that arrived while `isSettling` was up.
     private(set) var pendingFocusCheck = false

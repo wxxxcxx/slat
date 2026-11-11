@@ -62,6 +62,8 @@ public enum DiagnosticField {
     public static let space = "space"
     /// 窗口标题。用户内容，只进 `privateFields`。
     public static let title = "title"
+    /// 应用进程标识。
+    public static let pid = "pid"
 }
 
 /// 引擎报告诊断事件的接口。

@@ -14,10 +14,17 @@ import SpoolSettings
 /// focus), `FloatingGeometryCommands` (move/resize and the settle busy flag), `SplitHandles`,
 /// `DragToSwap`, `SystemEventSources`, `SafetyRestorer` and `LayoutApplier`.
 ///
-/// What stays here is the sequencing: which of those runs after which. The 0.3s tick and the layer
-/// toggle both change membership and then have to lay out, repaint and re-focus in a fixed order, so
-/// that order is the coordinator's job and nobody else's. The tick's own order lives in `SyncTick`, and the
-/// coordinator implements `SyncTickRunner` so that order is testable without a desktop.
+/// What stays here is the sequencing: which of those runs after which. The reconciliation pass and the
+/// layer toggle both change membership and then have to lay out, repaint and re-focus in a fixed order,
+/// so that order is the coordinator's job and nobody else's. The pass's own order lives in `SyncTick`, and
+/// the coordinator implements `SyncTickRunner` so that order is testable without a desktop.
+///
+/// 什么时候跑这一趟不在这里：那是 `LayoutScheduler` 的事（事件只置脏，定时器每 0.3 秒查一次标记）。
+/// 协调器只负责把两个闸门（结算中、拖拽中）与各路事件源接上去，以及在真正跑的时候按 `SyncTick`
+/// 的顺序执行。事件源包括 `SystemEventSources`（应用、鼠标、Space、显示器）与 `WindowObserving`
+/// （窗口事实变化）。
+///
+/// Spec: `.scratch/standin-spaces/issues/07-event-driven-reconciliation.md`。
 @MainActor
 public final class TilingCoordinator: SyncTickRunner {
 
@@ -29,6 +36,9 @@ public final class TilingCoordinator: SyncTickRunner {
     private let splitHandles = SplitHandles()
     private let dragToSwap = DragToSwap()
     private let events = SystemEventSources()
+
+    /// 窗口事实变化的推送口：出现了、移动了、改变了尺寸、消失了。
+    private let observer: WindowObserving
 
     /// 引擎读取系统事实的入口，布局与安全恢复都从这里读。
     private let desktop: DesktopReading
@@ -44,8 +54,13 @@ public final class TilingCoordinator: SyncTickRunner {
 
     public private(set) var isEnabled: Bool = true
 
-    /// Drives the 0.3s reconciliation tick.
-    private var syncTimer: Timer?
+    /// 决定"现在该不该跑一趟对账"的唯一地方。
+    ///
+    /// `lazy` 是因为它要回调 `self.syncWindows()`，而一路在 `init` 里装配时还不能捕获 self。测试拿它
+    /// 手跑一趟节拍，代替真的等 0.3 秒。
+    private(set) lazy var scheduler = LayoutScheduler { [weak self] in
+        self?.syncWindows()
+    }
 
     /// Production assembly: the real desktop, the real writer, and diagnostics forwarded to the unified log.
     ///
@@ -66,7 +81,8 @@ public final class TilingCoordinator: SyncTickRunner {
         desktop: DesktopReading,
         writer: WindowWriting,
         diagnostics: DiagnosticsReporting,
-        standIns: StandInPresenter? = nil
+        standIns: StandInPresenter? = nil,
+        observer: WindowObserving? = nil
     ) {
         let model = WindowModel(
             config: config,
@@ -93,8 +109,9 @@ public final class TilingCoordinator: SyncTickRunner {
         self.focus = focus
         self.geometry = FloatingGeometryCommands(desktop: desktop, writer: writer, diagnostics: diagnostics)
         self.safety = SafetyRestorer(managed: managed, desktop: desktop, writer: writer, diagnostics: diagnostics)
+        self.observer = observer ?? SystemWindowObserver()
 
-        // The four surfaces that report an action. Each closure is the one call the other side is not
+        // The surfaces that report an action. Each closure is the one call the other side is not
         // allowed to make, because making it would mean reaching into private state.
         managed.onProxyEvent = { [weak self] event in
             self?.handleProxyEvent(event)
@@ -111,6 +128,26 @@ public final class TilingCoordinator: SyncTickRunner {
         }
         events.onGesture = { [weak self] gesture in
             self?.handleGesture(gesture)
+        }
+
+        // 闸门由这两个类型自己开合，协调器只当中间人：让它们反向依赖调度器会把"什么时候跑"
+        // 这份判断撒进两个与它无关的类型里。
+        geometry.onSettlingChange = { [weak self] isSettling in
+            self?.scheduler.setGate(.settling, open: !isSettling)
+        }
+        dragToSwap.onDraggingChange = { [weak self] isDragging in
+            self?.scheduler.setGate(.dragging, open: !isDragging)
+        }
+
+        // 事件只置脏，不直接触发对账：立刻跑会让自我写入的回声变成忙等，而延迟一趟的代价只是
+        // 0.3 秒。没有对应手势的系统事实（应用启动 / 退出、鼠标松开、显示器变化）走同一条路。
+        events.onChange = { [weak self] in
+            self?.scheduler.setNeedsLayout()
+        }
+        // 参数名与属性同名，这里必须写 `self.`：`observer` 此刻指的是那个可选的构造参数。
+        self.observer.onChange = { [weak self] change in
+            _ = change
+            self?.scheduler.setNeedsLayout()
         }
     }
 
@@ -218,14 +255,22 @@ public final class TilingCoordinator: SyncTickRunner {
     }
 
     /// Translates an OS event into the handler it belongs to.
+    ///
+    /// 每个事件都置脏，没有例外：手势处理完只是"这一次要做的即时反应"做完了，对账该跑的那一趟仍然
+    /// 欠着。两次焦点检查不是同一件事——上面这些是焦点即时反应，置脏是为了让随后的布局与成员对账
+    /// 跟上。自我写入的回声不特殊处理：`needsApply` 会让第二趟什么都不写，回声自然收敛。
     private func handleGesture(_ gesture: UserGesture) {
+        scheduler.setNeedsLayout()
+
         switch gesture {
         case .appActivated:
             checkAndUpdateFocus()
         case .mouseClicked:
             focus.checkAndUpdateFocusAfterClick(config: config)
         case .spaceChanged:
-            handleSpaceChanged()
+            // 切 Space 本身就是一趟对账的第一步（`syncWindows` 开头就查这个），所以这里不直接跑：
+            // 让下一个节拍按正常顺序做完"退场 → 换树 → 布局"。
+            break
         }
     }
 
@@ -241,7 +286,8 @@ public final class TilingCoordinator: SyncTickRunner {
     }
     // MARK: - Lifecycle
 
-    /// Starts the coordinator: orphan rescue, initial layout, snapshot worker, sync tick, event sources.
+    /// Starts the coordinator: orphan rescue, initial layout, snapshot worker, the reconciliation tick,
+    /// the event sources, and the window observers.
     public func start() {
         guard isEnabled else { return }
 
@@ -252,26 +298,26 @@ public final class TilingCoordinator: SyncTickRunner {
         // 对账节拍的起停是生命周期事件：日志里"引擎什么时候在工作"只有这一处能答。
         diagnostics.lifecycle("reconciliation tick started")
 
-        syncTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.syncWindows()
-            }
-        }
+        // 起始状态是脏的：`retileAll()` 刚建了一棵树，第一趟要把窗口真的摆上去。之后每一步都由
+        // 事件置脏，定时器只负责在脏的时候跑。
+        scheduler.setNeedsLayout()
+        scheduler.start()
 
-        events.start()                      // app switch and window click
+        events.start()                      // app switch, window click, screen and app changes
+        observer.start()                    // window facts: appeared, moved, resized, vanished
     }
 
     /// Stops gracefully, restoring parked windows to visible screen bounds.
     ///
-    /// Dependency order: the timer and event sources stop first so nothing can re-enter, then the snapshot
-    /// worker, then the window restore, then the overlay windows.
+    /// Dependency order: the tick, the event sources and the observers stop first so nothing can re-enter,
+    /// then the snapshot worker, then the window restore, then the overlay windows.
     public func stop() {
         diagnostics.lifecycle("reconciliation tick stopped")
 
-        syncTimer?.invalidate()
-        syncTimer = nil
+        scheduler.stop()
 
         events.stop()
+        observer.stop()
 
         managed.stopProxyCapture()
 
@@ -323,12 +369,18 @@ public final class TilingCoordinator: SyncTickRunner {
         model.adoptSpace(newSpaceID, config: config)
 
         applyLayout()
-        syncWindows()
+
+        // 换树之后还有一趟要跑：成员对账、浮动焦点修复、焦点复查都还没做。这里不直接跑，只置脏，
+        // 让下一个节拍按正常顺序补上——一次切换不该在事件回调里连着跑两趟对账。
+        scheduler.setNeedsLayout()
     }
 
-    /// The 0.3s tick: Space switch, membership reconciliation, then the steps `SyncTick` lists.
+    /// 一趟对账：Space 切换、成员对账，然后是 `SyncTick` 列出的那几步。
+    ///
+    /// 只有 `LayoutScheduler` 会调它，所以"什么时候跑"的判据全在那边：闸门（结算中、拖拽中）与
+    /// 脏标记都由调度器把关，这里不再重复判断，否则同一条规则会有两份、还能漂移。
     private func syncWindows() {
-        guard isEnabled, !dragToSwap.isDragging, !geometry.isSettling else { return }
+        guard isEnabled else { return }
 
         // 1. Detect if the active Space changed
         if model.pendingSpaceChange() != nil {
@@ -344,10 +396,34 @@ public final class TilingCoordinator: SyncTickRunner {
         // that did not move free of writes. See `SyncTick` for the exact step list and its order.
         let membershipChanged = model.reconcileMembership()
 
+        // 兜底：这一趟枚举到的纳管窗口属于哪些应用，就确认那些应用都在被观测。通知可能漏报，也可能是
+        // 上一轮建立失败了——漏掉一条的后果是"那个应用的窗口被挪走后永远不纠正"，而且完全无声。
+        // 枚举结果刚刚拿到，pid 是顺手带出来的，不为这件事再扫一遍全量窗口。
+        observeManagedApplications()
+
         // A float can leave the layer mid-tick; focus must not stay on a window that is no longer managed.
         focus.recoverFocusIfFloatLost(config: config)
 
         SyncTick.run(afterReconciling: membershipChanged, on: self)
+    }
+
+    /// 确认纳管窗口所属的应用都在被观测，建立失败的记一条 `error`。
+    ///
+    /// 只在失败**开始**时报一次：一个已经把权限收回去的应用会在每一趟对账里失败，每趟一条 `error`
+    /// 会把日志刷满，反而看不见别的失败。恢复时也不报——成功是默认状态，没有要人做决定的信息。
+    private func observeManagedApplications() {
+        for failure in observer.observeApplications(model.managedProcesses) {
+            diagnostics.report(
+                DiagnosticEvent(
+                    level: .error,
+                    message: "window observation could not be established",
+                    fields: [
+                        DiagnosticField.pid: "\(failure.pid.rawValue)",
+                        DiagnosticField.reason: failure.reason,
+                    ]
+                )
+            )
+        }
     }
 
     /// Applies container geometry, then redraws the overlays that depend on it (§9.7.5).

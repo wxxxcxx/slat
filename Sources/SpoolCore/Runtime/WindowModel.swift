@@ -45,6 +45,12 @@ final class WindowModel {
     /// 不变量破裂的报告口。对账是唯一能发现"树里握着已经不存在的窗口"的地方，所以它在这里。
     private let diagnostics: DiagnosticsReporting
 
+    /// 最近一趟对账看到的纳管窗口所属的应用进程，按首次出现的顺序。
+    ///
+    /// 供 `WindowObserving` 的兜底一条路用：对账本来就枚举了这些窗口，pid 顺手就能带走，不必为了
+    /// "该观察哪些应用"再枚举一次全量窗口。
+    private(set) var managedProcesses: [ProcessID] = []
+
     /// 树插入与重排统一使用的目标显示器可用区域。
     ///
     /// WindowModel 不自己决定"哪块屏"：选择规则只在 `ScreenGeometry` 一处，这里只取它的答案。
@@ -307,6 +313,12 @@ final class WindowModel {
         let stillManageable = Set(currentWindows.map { $0.id })
         managed.pruneFloats(toManageable: stillManageable)
         managed.pruneCaches(toLive: allOpenIDs)
+
+        // 这一趟枚举的结果顺手留下 pid：观察哪些应用要靠它，而再枚举一次只为拿 pid 是白花钱。
+        var seenProcesses: Set<ProcessID> = []
+        managedProcesses = currentWindows.compactMap { window in
+            seenProcesses.insert(window.pid).inserted ? window.pid : nil
+        }
 
         return !newIDs.isEmpty || removedAny
     }
