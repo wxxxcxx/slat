@@ -49,7 +49,14 @@ public final class OverflowProxyWindow: NSWindow {
         self.backgroundColor = .clear
         self.hasShadow = true
         self.level = .normal
-        self.collectionBehavior = [.ignoresCycle]
+        // `.transient` 是 `.managed` / `.transient` / `.stationary` 三者中唯一"不进 Mission Control"的一
+        // 位（`NSWindow.h`：三者至多选一，都不选时按 level 决定，`.normal` 落到 `.managed`，于是替身会
+        // 作为普通窗口出现在 Mission Control 的铺排里，也会被系统随活动 Space 搬来搬去）。
+        //
+        // 不加"加入所有 Space"的那一位：替身替的是**一个** Space 上的真实窗口，跨 Space 出现是错的。
+        // 不换成 `NSPanel`：面板默认 `hidesOnDeactivate = true`，应用失活时会把替身全藏起来，而"用户
+        // 切到别的应用"正是替身必须留在场上的时刻。
+        self.collectionBehavior = [.transient, .ignoresCycle]
 
         setupViewHierarchy()
         loadAppIcon()
