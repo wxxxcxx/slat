@@ -52,10 +52,12 @@ final class WindowModel {
         ScreenGeometry.target(in: desktop.displays()).visibleFrame
     }
 
+    /// `standIns` 只在测试里给：生产装配用 `nil`，替身呈现由 `ManagedWindows` 自己接上真实实现。
     init(
         config: LayoutConfig,
         desktop: DesktopReading = SystemDesktop(),
         writer: WindowWriting = SystemWindowWriter(),
+        standIns: StandInPresenter? = nil,
         capture: Capture = SystemCapture(),
         diagnostics: DiagnosticsReporting = NoopDiagnostics()
     ) {
@@ -66,6 +68,7 @@ final class WindowModel {
             snapshotRefreshIntervalMilliseconds: config.snapshotRefreshIntervalMs,
             desktop: desktop,
             writer: writer,
+            standIns: standIns,
             capture: capture,
             diagnostics: diagnostics
         )
