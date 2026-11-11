@@ -56,6 +56,14 @@ final class SafetyRestorer {
             guard let live = desktop.window(facts.id), let frame = live.frame else { continue }
             readable += 1
 
+            // 我们自己停到屏外的窗口不是孤儿。State 3 / State 4 把真实窗口停在 `offscreenCorner`
+            // 上，几何上与"上个进程留下的孤儿"完全一样，所以几何判不出两者的区别；能判出来的是
+            // 每窗口最后写下的那条 `LayoutEffect`——`parksRealWindow` 为真就说明是我们亲手停的。
+            //
+            // 这不是"少救一个"：这条记录只在布局真的写过这个窗口之后才存在，而布局只写树里的窗口。
+            // 所以排除的恰好是"本进程正在用它"的那批，孤儿（本进程还没纳入任何层）不在其中。
+            if managed.lastAppliedEffect(for: live.id)?.parksRealWindow == true { continue }
+
             let isOffscreen = (frame.x >= screenBounds.maxX - 5) ||
                               (frame.y >= screenBounds.maxY - 5) ||
                               (frame.maxX <= screenBounds.minX + 5)
