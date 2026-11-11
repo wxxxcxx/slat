@@ -1,6 +1,6 @@
 # 03 — 容器装不下时窗口被摆得更大，布局又不收敛
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: —
 
 Type: task
@@ -104,3 +104,57 @@ Type: task
 - `fixedSizeShrinkSlack` 的 8pt 与 State 2 的溢出语义（根因 A，属重新裁决）。
 - Finder 之外的应用单独调参。
 - 让 `SystemWindowWriter` 变成异步重试（它现在是同步的，改它要动整条调用链）。
+
+## Answer
+
+提交：`fe579e9`（尺寸容差）、`4c3606e`（停手并报 fault）、`6843ad3`（State 2 回归钉子）。
+`swift test` 349 条全绿；声明计数 462 → 467（新增 `LayoutConvergenceTests.swift` 的 5 条）。
+
+### 收敛方案：选了"尺寸维度用写入侧的同一条容差"，并补一条停手规则
+
+范围一给的两条路里选了**第二种**（`liveWindowIsInPlace` 的尺寸维度用 `SystemWindowWriter`
+的同一条 2.0，位置仍是 1.0）。第一种"记录系统实际给的矩形"要每趟多一次 AX 往返，而它想解决
+的问题正是读写往返太贵；而且它把"系统给的"固化成新的真相来源，下一次系统改主意又得重新记。
+
+具体两处：
+
+1. `LayoutApplier.sizeTolerance = 2.0`，`liveWindowIsInPlace` 的宽高比较用它，`sameOrigin`
+   仍用 `frameTolerance = 1.0`。`SystemWindowWriter` 里那个 2.0 加注释指向同一个量。
+2. `ManagedWindows` 加连续未确认计数（`unconfirmedStreaks` / `unconfirmedRetryLimit = 2`），
+   `LayoutApplier.apply` 在连续两趟没确认到位之后停手并报一条 `fault`。
+
+### 停手：选了"计数封顶 + 只在跨阈值那一刻报一次"
+
+另一种做法是另存一个"已放弃"集合。没选它，因为计数封顶之后 `unconfirmedStreak` 本身就已经
+回答了"这个窗口是否已放弃"，而这个集合要多跟 `forget` / `pruneCaches` / `discardAllProxies`
+同步一处状态，表达的仍是同一个事实。
+
+`recordUnconfirmedPass` 只在跨到上限的那一趟返回真，调用点据此报一次 fault；之后每趟读到上限，
+既不写也不再报。
+
+### 两处与最初设想的偏差
+
+- **停手的条件泛化了。** 笔记原写"`live.frame == nil` 才算读不到"。但本张原文那条
+  927/930 的后果不是读不到，而是"读得到、但持续与请求不符"：差 3.0 超出与写入侧对齐的 2.0，
+  于是每一趟都判没到位。因此计数条件是"上一趟记下的那条效果仍相同，而
+   `liveWindowIsInPlace` 判 false"——读不到与读得到都走这同一个机制。两条测试各走一个入口。
+- **本张原文的"容器 927 / 系统给 930 时第二趟不再写"没有按字面实现。** 按 `sizeTolerance
+  = 2.0`，差 3.0 不属于容差能解决的量级（3.0 时 `SystemWindowWriter` 自己也会重试，说明系统
+  真的拒绝了这次写入），所以本张对它采取的是"两趟之后停手并报 fault"，不是"当作已在位"。
+  容差测试改用能精确落在死区里的 928→930（差 2.0）。没有把容差放宽到 3.0：那意味着用户把
+  窗口拖偏 3 点之后布局再也不拉回来，是对既有行为的真实回归。
+
+### 顺带确认的两点
+
+- 根因 A（State 2 用 `maxW` 而不是 `min(容器, maxW)`）仍是刻意设计，本张不动，只由
+  `6843ad3` 那条回归测试钉住现状（容器 927 → 仍 `.centered`、目标宽 930、每侧探出 1.5）。
+- 927 不是默认配置下的容器宽度：默认 `padding=20 / gap=20`、可用区 1920×1049 时螺旋二分
+  只产出 930 / 455 / 217 这几档。这不妨碍根因 B：它是"系统不照办写入"这条路径本身的问题，
+  哪一档宽度上都会发生。
+
+### 实现中发现的两个坑（都已处理，写在这里免得后人重踩）
+
+- `recordAppliedEffect` 不能顺带清零连击：置放路径（State 1 / 2）每一趟都先 `discardProxy`
+  丢记录、再写下同一条记录，在那里清零等于把计数永远抹平。
+- `discardProxy` 也不能清零，理由同上（置放路径每趟都走到它，关的是一个本来不存在的替身）。
+  清零只有一处：`LayoutApplier` 那一趟确认了窗口在位上时。

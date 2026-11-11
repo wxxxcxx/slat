@@ -13,6 +13,8 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
     private var limitsByWindow: [WindowID: WindowLimits] = [:]
     private var listedWindows: [Window] = []
     private var focusedID: WindowID?
+    private var clampedFrames: [WindowID: Rect] = [:]
+    private var unreadableFrames: Set<WindowID> = []
     private var displayList: [DisplayInfo] = []
     private var pointer: Point = .zero
 
@@ -50,11 +52,31 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
     }
 
     /// 假写入落点：写入成功后真实窗口确实在新位置，下一次读数会看到它。
+    ///
+    /// 被 `clampFrame(_:to:)` 指定的窗口例外：写入照样成功，但真实窗口停在被夹住的那个矩形上，
+    /// 用来模拟系统夹住一次合法尺寸写入。
     func setFrame(_ frame: Rect, for windowID: WindowID) {
         lock.lock()
         defer { lock.unlock() }
         guard let current = entries[windowID] else { return }
-        entries[windowID] = current.withFrame(frame)
+        let landed = clampedFrames[windowID] ?? frame
+        entries[windowID] = current.withFrame(landed)
+    }
+
+    /// 让系统把这一窗口的每一次尺寸写入都夹到 `frame`：写入算成功，读回来的却是被夹住的那个矩形。
+    func clampFrame(_ windowID: WindowID, to frame: Rect) {
+        lock.lock()
+        defer { lock.unlock() }
+        clampedFrames[windowID] = frame
+    }
+
+    /// 让 Accessibility 读不到这一窗口的矩形：之后的 `window(_:)` 都返回 `frame == nil`。
+    ///
+    /// 读不到不是"没有窗口"——窗口本身仍在，只是它现在答不出自己在哪。布局必须区分这两种情况。
+    func makeFrameUnreadable(_ windowID: WindowID) {
+        lock.lock()
+        defer { lock.unlock() }
+        unreadableFrames.insert(windowID)
     }
 
     func setFocused(_ windowID: WindowID?) {
@@ -90,7 +112,8 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         log.record(.read(.init(kind: .window(windowID))))
         lock.lock()
         defer { lock.unlock() }
-        return entries[windowID]
+        guard let entry = entries[windowID] else { return nil }
+        return unreadableFrames.contains(windowID) ? entry.withFrame(nil) : entry
     }
 
     func limits(of windowID: WindowID) -> WindowLimits {
