@@ -82,6 +82,7 @@ public final class TilingCoordinator: SyncTickRunner {
         writer: WindowWriting,
         diagnostics: DiagnosticsReporting,
         standIns: StandInPresenter? = nil,
+        capture: Capture = SystemCapture(),
         observer: WindowObserving? = nil
     ) {
         let model = WindowModel(
@@ -89,6 +90,7 @@ public final class TilingCoordinator: SyncTickRunner {
             desktop: desktop,
             writer: writer,
             standIns: standIns,
+            capture: capture,
             diagnostics: diagnostics
         )
         let managed = model.managed

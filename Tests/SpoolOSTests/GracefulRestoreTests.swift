@@ -99,11 +99,24 @@ struct GracefulRestoreTests {
         let (live, limits) = tooBigWindow(id)
         desktop.insert(live, limits: limits)
 
+        // 截图必须也是假的：这台机器上命令行进程拿不到屏幕录制权限（`CGPreflightScreenCaptureAccess()`
+        // 为假），真的 `SystemCapture` 会给停放中的窗口报一条 `缺屏幕录制权限` 的 error，混进
+        // 这一组测试对诊断的断言里。
+        //
+        // 且必须让它拍得到：后台截图 worker 的定时器在测试自己的线程之外跑，一条"拍不到"的 `debug`
+        // 会随时机插进诊断列表，于是"复原成功一声不响"那条断言会随调度抖动红绿不定。
+        let capture = FakeCapture(log: log)
+        capture.succeed(
+            id,
+            with: WindowScreenshot(data: Data([0x89, 0x50, 0x4E, 0x47]), pixelWidth: 1200, pixelHeight: 900)
+        )
+
         let coordinator = TilingCoordinator(
             config: LayoutConfig(),
             desktop: desktop,
             writer: writer,
-            diagnostics: diagnostics
+            diagnostics: diagnostics,
+            capture: capture
         )
         coordinator.retileAll()
 
