@@ -1,6 +1,6 @@
 # 04 — 命令失败时 CLI 报成功
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: —
 
 Type: task
@@ -73,3 +73,74 @@ Type: task
 
 - 其余 CLI 命令的成功判定（`focus` / `retile` / `toggle` 等）。它们同样只信 `resp.success`，但那是同一类缺陷的另外几处，**先只修 `rescue` 这一条最短路径**，验证这套"引擎返回结果值 + RPC 带计数 + CLI 分支"的形状能不能推广，下一张再铺开。
 - `Sources/spool/main.swift` 里那 73 处 `print` 的措辞风格。
+
+## Answer
+
+提交：`f11a7d5`（引擎返回值）、`625ff22`（RPC + CLI）、`c4633d3`（四条测试），都基于 `e0acd62`。
+之后 `git merge` 了 `feature/standin-spaces`（01 号已完成的那条线），合后 `be3373c`。
+收尾时 `1ac908c` 删掉 `RescueSummary.describe(_ outcome:)` 那个没有调用方的重载（命令行从载荷
+里只拿到三个数字，构造不出 `RescueOutcome`），所以 `main.swift` 只调三参版本。
+
+三处链路各改了什么：
+
+1. **引擎回结果**（`Sources/SpoolCore/Runtime/SafetyRestorer.swift`）。
+   `private func place` 从"报一条诊断就完事"改成 `@discardableResult ... -> Bool`：`try` 成功返回
+   `true`，`catch` 里照旧 `diagnostics.writeRefused` 后返回 `false`。`orphanRescue()` 从
+   `() -> Void` 改成 `@discardableResult -> RescueOutcome`，逐窗口数 `attempted` / `moved`，
+   `refused = attempted - moved`。`attempted` 只数真的尝试过写入的窗口（屏外的那些），屏内窗口
+   不算"试过"。`gracefulRestore()` 的对外签名仍是 `() -> Void`，内部那次 `place` 靠
+   `@discardableResult` 忽略返回值 —— 行为不变。`RescueOutcome` 定义在同一个文件末尾，
+   `public`（命令行的模块要读它），注释写明"为什么是三个数字而不是一个布尔"。
+2. **转发**（`Sources/SpoolCore/TilingCoordinator.swift:472`）。`public func orphanRescue()` 改成
+   `@discardableResult -> RescueOutcome`，原样返回 `safety.orphanRescue()`；`start()` 里那句
+   调用点靠 `@discardableResult` 不变。
+3. **RPC 载荷**（`Sources/spool/Server.swift:249`）。rescue 分支从
+   `data: .flat(["status": "rescued"])` 换成 `.object`，含 `status` + `attempted` / `moved` /
+   `refused` 三个 `.number`（`RPCValue` 在 07 号已经能传数字，不再压成字符串）。
+4. **CLI 分支**（`Sources/spool/main.swift` 的 `handleRescue()` + 新建
+   `Sources/SpoolCore/Runtime/RescueSummary.swift`）。文案与退出码的判定抽成纯函数
+   `RescueSummary.describe(attempted:moved:refused:) -> Text(message:isFailure:)`，放在
+   `SpoolCore`：测试目标依赖不了可执行目标（`Package.swift` 的 `SpoolOSTests` 依赖列表里没有
+   `spool`）。三个分支：`refused == 0` → ✅ 并附 `moved`；`refused > 0` → ⚠️ "Rescue incomplete:
+   moved N of M, K refused" + 日志查法，`isFailure: true`；`attempted == 0` → "Nothing to rescue"。
+   `main.swift` 只留取值、打印与 `if summary.isFailure { exit(1) }`。载荷缺任何一个计数时按失败
+   退出（"daemon 比这个 CLI 老"），不猜成功。
+
+验证：
+
+- `swift test`：本 ticket 自己的三个提交上 **334 条 / 30 套件全绿**（基线 330 / 29）；合并
+  `feature/standin-spaces` 之后 **338 条 / 32 套件全绿**。全程无 `--no-verify`。
+- 测试声明计数：`e0acd62` 的 **448** → 本 ticket 提交 **452**（新增四条）→ 合 01 号后 **456**。
+- `grep -n 'status": "rescued"' Sources/spool/Server.swift`：**零命中**（只剩
+  `"status": .string("rescued")` 这一行，带三个计数的 `.object`）。
+- 四条测试（`Tests/SpoolOSTests/RescueTests.swift`，套件 `Rescue reports how many windows it moved`；
+  第 3 条断言的是 `RescueSummary.describe(attempted:moved:refused:)` 的三个分支，不是 ticket
+  原文举例的接受 `RescueOutcome` 的签名）：
+  1. `five refused windows report attempted 5, moved 0, refused 5`
+  2. `two moved windows and one refusal report attempted 3, moved 2, refused 1`
+  3. `the CLI only says success when no write was refused`（三个分支各一组断言）
+  4. `a rescue payload carries its counts as numbers through a real socket`（真实临时套接字，
+     `refused` 是 `.number` 且 `stringValue == nil`）
+
+### 一条与本 ticket 原文不符的验收（偏差）
+
+原文写：`grep -n "Rescued all offscreen" Sources/spool/main.swift` 仍然只有一处，且它在
+`refused == 0` 分支里。
+
+按本实现那句话**搬到了 `SpoolCore`** 的 `RescueSummary.swift`（理由同上：`main.swift` 在可执行
+目标里，测不到），所以实际验收改为：
+
+- `grep -n "Rescued all offscreen" Sources/spool/main.swift` → **零命中**；
+- `grep -n "Rescued all offscreen" Sources/SpoolCore/Runtime/RescueSummary.swift` → **一处**
+  （第 43 行），且只在 `describe` 的 `refused == 0 && attempted > 0` 那条返回路径上产生；
+  第 3 条测试的 `!partial.message.contains("Rescued all")` 与 `hasPrefix("⚠️")` 两条断言把
+  "失败分支不许出现它"钉住了。
+
+### 遗留
+
+- 真机未验证：本次只跑了自动化测试，没有对着真 daemon 跑 `spool rescue` 看那句 ⚠️ 与实际退出码。
+  01 号的经验说明窗口行为的真机证据不能由自动化测试推定，这条同样留给真机复测。
+- "旧 CLI + 新 daemon" / "新 CLI + 旧 daemon" 的版本错配只处理了一半：新 CLI 遇到没有计数的
+  旧载荷会报失败退出（已做），旧 CLI 遇到新载荷仍只看 `resp.success`（不在范围）。
+- 其余命令（`focus` / `retile` / `toggle` / `move` / `resize` / `swap` 等）的成功判定照旧只信
+  `resp.success`，同一类缺陷还在那几处，按 ticket 的"不在范围"留给下一张。
