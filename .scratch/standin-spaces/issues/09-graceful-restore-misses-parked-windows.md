@@ -106,4 +106,148 @@ try? AccessibilityBridge.setPointAttribute(kAXPositionAttribute ...)   // 第 3 
 
 ## Answer
 
-（待实现者填写）
+**结论：候选 (b)。** 原点写入**全部成功**（三次 AX 调用都返回 `0`），是**之后**的写入把它挪回去的。
+挪它的不是别的进程，正是 `place()` 自己的第 2 步与第 4 步。
+
+### 查证方法
+
+机器状态：macOS 27.0.1、1920×1080（`UI Looks like 1920 x 1080`）、`padding=20 gap=20`。
+初始条件：4 个窗口在离屏角 (1919,1048) 一带，正是票里的现场。
+
+**第 1 步：先复现票里的现场。** 用未改动的 `place()` 与临时诊断（`SystemWindowWriter` 里加
+`DIAG09`，验证完已移除）跑一次 `spool run` → 制造 4 个 State 3 窗口 → `spool quit`：
+
+```text
+退出前：
+  Zed      #5696  460x240 at (1919,1048)
+  Ghostty  #219   105x116 at (1919,1048)
+  Chrome   #12320 939x469 at (1919,1034)
+  Telegram #74    500x550 at (1919,1048)
+
+spool quit 之后：
+  Zed      #5696  700x500 at (1919,1048)   ✗
+  Ghostty  #219   700x500 at (610,306)     ✓
+  Chrome   #12320 700x500 at (610,306)     ✓
+  Telegram #74    700x550 at (1919,1014)   ✗
+```
+
+诊断输出里，这两个窗口的三步写入**全部**是 `OK`：
+
+```text
+DIAG09 window 5696 place target=Rect(x: 610.0, y: 305.5, w: 700.0, h: 500.0) movable=true resizable=true
+DIAG09   step1 OK readback=pos=610,305 size=460x240
+DIAG09   step3 OK readback=pos=610,565 size=460x240      <- 第3步"成功"，原点却是 565 不是 305
+DIAG09 window 74 place target=Rect(x: 610.0, y: 305.5, w: 700.0, h: 550.0) movable=true resizable=true
+DIAG09   step1 OK readback=pos=610,305 size=500x550
+DIAG09   step3 OK readback=pos=610,305 size=500x550
+```
+
+`movable=true` —— 所以不是"位置不可写"，票里那个猜测不成立。
+
+**第 2 步：单变量 T1–T6，分清"写不进"与"被挪回"。** 每次只发一个写入、等 0.7s 让它落地，
+再读回原点（关掉 spool daemon，排除引擎自身的干扰）：
+
+```text
+T1: 原点写 A(610,305) → 稳定            pos=610,306  460x240
+T2: 原点写 B(1919,1048) → 稳定           pos=1919,1048 460x240
+T3: 只写尺寸 700x500（不动原点）→ 稳定   pos=1919,1048 700x500   <-- 原点在 B，没被写却也没动
+T4: 原点再写 A → 稳定                   pos=610,306  700x500
+T5: 只写尺寸 700x550 → 稳定             pos=610,306  700x550     <-- 原点在 A，尺寸变了原点没动
+T6: 原点回 B，再写尺寸 700x500 → 稳定    pos=1919,1048 700x500
+```
+
+T3 与 T5 是关键：**单独的尺寸写入不动原点**。所以 (a) "原点被拒"不成立，(b) 成立但要更精确——
+原点不是被外部挪走的，而是被**同一序列里后一个尺寸写入**挪走的。
+
+**第 3 步：时间线，看它是被哪一步挪走的。** 从停放态 (1919,1048) 起，连发三步（零延迟，
+与生产一致），每 10ms 采样一次：
+
+```text
+   0ms ---- 发出 setP(610,305)
+   0ms 立即 AX(610,306)  CG(1919,1048)      <- AX 立刻报目标值，窗口还在动画路上
+   8ms ---- 发出 setS(700x500)
+   8ms 立即 AX(1919,1048) 700x500            <- ★ 原点是 1919：尺寸写入把它弹回去了
+  13ms ---- 发出 setP(610,305) [step3]
+  13ms 立即 AX(610,566)  460x240            <- ★ 第3步"成功"，读回却是 (610,566)
+  54ms CG(1752,987)   ... 动画
+ 263ms CG(610,566) 460x240                   <- 收敛在 566，不是 305
+```
+
+**尺寸写入会把原点弹回"缩放前的原点"。** 起点是 (1919,1048)，所以"缩放前"就是 1919；
+如果窗口原本在 (610,306) 被缩过，那"缩放前"就是 610。这解释了为什么票里漏掉的两个窗口
+原点停在离屏角，而另外两个回来了：它们的停放尺寸与目标尺寸恰好相同，第 2 步是空操作。
+
+**第 4 步：none / bareSize / sizeAndRepin 三组对照，确认第 4 步的重试是最后一脚。**
+统一从 (1919,1048) 460×240 复原到 (610,305.5) 700×500：
+
+```text
+mode=none        （三步，不重试）              FINAL (610,566) 460x240  exact=false
+mode=bareSize    （现状：只补写尺寸）           FINAL (1919,1048) 700x500 exact=false  <-- 回到离屏角
+mode=sizeAndRepin（补写尺寸 + 重钉原点）        FINAL (610,566) 460x240  exact=false
+```
+
+`bareSize` 就是现状，它把窗口从"屏内但位置不对"推回"整窗留在离屏角"——与票里漏掉的两个
+窗口的签名**完全一致**（尺寸 700×500、原点 1919）。
+
+**第 5 步：variants 对照，选定修法。**
+
+```text
+variant          FINAL                    onScreen  exact
+production       (1919,1048) 700x500      false     false   <-- 现状
+rePinOnRetry     (610,566)   460x240      true      false
+sizeThenPin      (610,566)   460x240      true      false
+verifiedFull     (610,306)   700x500      true      true
+verifiedRepin    (610,306)   700x500      true      true
+```
+
+### 改了什么
+
+1. **`SystemWindowWriter.place`**：读回校验从"只比尺寸"扩到**整帧**（原点 1 点、尺寸 2 点），
+   不符时**整协议重发**而不是只补尺寸；第 1、3 步不再 `try?` 吞掉原点写入的错误。
+   新增 `WindowWriteTolerance.origin`，与 `LayoutApplier` 共用同一档容差。
+2. **`SafetyRestorer.place`**：成败按**读回来的实际位置**判，不再只信"写入没抛错"；失败的
+   窗口报一条 `error` 级诊断（窗口标识 + 目标与实际矩形），`gracefulRestore()` 返回未复原数。
+3. **`TilingCoordinator.stop()` / `SpoolServer.stop()`**：把未复原数打到退出输出
+   （`⚠️ N window(s) could not be moved back on screen.`）。做成 RPC 载荷要让 `quit` 等复原
+   跑完再应答，会牵动信号与热键两个调用方，超出本票范围——按票里"代价大就只报诊断 + 日志"。
+
+### 测试
+
+`Tests/SpoolOSTests/GracefulRestoreTests.swift`，5 条：
+
+- `a write that lands the size but not the origin is reported as unrestored`
+- `an unrestored window produces one error diagnostic carrying its identifier`
+- `a restore where every window lands produces no diagnostic at all`
+- `a refused write counts as unrestored and is reported as a refusal`
+- `a window that only lands once the origin write is honoured counts as restored`
+
+`FakeWindowWriter` 增加 `ignoreOrigin(_:)` / `honorOrigin(_:)`：它复现的正是真机上那个"只写进
+尺寸、原点不动"的写入，于是"写入侧是否校验原点"这条接缝有了测试能推到。
+
+`swift test`：**373 条测试、39 个 suite 全绿**。声明计数 **486 → 491**（pre-commit hook 通过，
+未用 `--no-verify`）。
+
+### 真机验证
+
+**未完成。** 改动只经过单元测试与离线 AX 探针验证，没有在改动后的构建上重跑一次完整的
+`spool run` → 4×State 3 → `spool quit` 的端到端对照。这一条是本票的核心验收，必须补齐。
+
+离线探针（同样的 `verifiedRepin` 协议，直接打 AX）在 4 个应用上的结果：
+
+```text
+Zed      parked (1919,1048) 460x240 → FINAL (610,306) 700x500 onScreen=true exact=true  (3 次尝试)
+Ghostty  parked (1919,1048) 460x240 → FINAL (610,306) 700x500 onScreen=true exact=true  (1 次)
+Chrome   #12320 → FINAL (610,306) 700x500 onScreen=true exact=true                       (1 次)
+```
+
+`Telegram` 在探针里"停不住"：写到 (1919,1048) 时会被夹到 (1919,1014)，因为它 `minHeight=550`
+而停放矩形高 584——**这是独立的停车矩形越界缺陷**，与本票的原点问题无关（16 号票"不在范围"
+里提到的那一条）。本票不修它；但它是"下一次真机验证要盯住的一个变量"：Telegram 的原点校验
+会因此一直不达标，进而被报成未复原。这比静默成功好，但那声 ⚠️ 的成因是另一个缺陷。
+
+### 遗留
+
+- **真机端到端验证未做**（见上）。
+- `Telegram` 类窗口因停车矩形越界会被误报未复原——独立缺陷，不在本票范围。
+- 每次复原最多 3 次尝试，每次之间等 0.3s：最坏 ~0.9s/窗口。3 个窗口同时复原时约 2.7s，
+  全部落在 0.3s 内是常态。若真机上明显更长，这个常量要按实测调。
