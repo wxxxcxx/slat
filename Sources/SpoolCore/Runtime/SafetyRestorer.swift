@@ -94,8 +94,16 @@ final class SafetyRestorer {
     }
 
     /// Graceful Restore: Moves all parked offscreen windows back into visible screen bounds on shutdown.
-    func gracefulRestore() {
+    ///
+    /// 返回值是"没能复原的窗口数"。它必须被回传：09 号票的现场就是 4 个停放窗口里 2 个留在屏外，
+    /// 而 `spool quit` 打印了 ✅ —— 用户看到的成功与窗口的实际位置相反，且没有任何地方记下差额。
+    ///
+    /// 每个失败窗口都已经由 `place` 报过一条 `error` 级诊断（带窗口标识与原因），所以这里只负责
+    /// 把数字交出去，不再重复报告。
+    @discardableResult
+    func gracefulRestore() -> Int {
         let screenBounds = ScreenGeometry.target(in: desktop.displays()).visibleFrame
+        var unrestored = 0
         for winID in managed.proxiedWindowIDs {
             let restoreRect = Rect(
                 x: screenBounds.midX - 350,
@@ -103,30 +111,103 @@ final class SafetyRestorer {
                 width: 700,
                 height: 500
             )
-            place(winID, at: restoreRect)
+            if !place(winID, at: restoreRect) { unrestored += 1 }
         }
+        return unrestored
     }
 
-    /// 复原写入，失败不再静默：窗口仍停在屏外时，这是唯一能查到"为什么没回来"的地方。
+    /// 把窗口搬回 `rect`，成功与否按**读回来的实际位置**判，不按"写入没抛错"判。
+    ///
+    /// 返回值的判据是这一张票的核心。写入不抛错只说明系统接受了这次写入，不说明窗口到位了：
+    /// 09 号票实测到的一种形态是尺寸写进去了、原点停在缩放前的位置，系统三次写入全部返回成功，
+    /// 而窗口仍在离屏角。所以这里写完之后重新读一次窗口的位置，读回来落在 `rect` 上才算成功。
+    ///
+    /// 每次尝试之间要等一段再重试。窗口的移动带一段约 250ms 的动画，写完立刻读回来会读到目标值、
+    /// 而窗口还在路上；实测（同一张票）一次性的"写完就读"会把还在动画中的窗口判成失败。所以读回
+    /// 之前先让窗口走完动画。重试仍然要整次调用 `writer.place`：那个协议以钉原点收尾，只补写尺寸
+    /// 会反过来把原点弹回缩放前的位置。
+    ///
+    /// 重试有上限：`restoreAttempts` 次、每次等 `restoreSettleMs`。上限存在的理由是失败必须收口——
+    /// 一个不会回来的窗口不该让退出流程一直等下去，而"等不到"与"回来了"一样需要被报告。
     ///
     /// 标题经 `privateFields` 走，窗口标识与原因公开。标题只在失败时才读：成功路径上多一次可访问性
     /// 往返是纯浪费。`knownTitle` 让手上已有 `LiveWindow` 的调用方免掉那次读。
     ///
     /// 返回成功与否，因为"写入被系统拒绝"与"窗口已经不在"对召回来说是同一件坏事：窗口没回来。
-    /// 调用方拿它计数，`gracefulRestore` 拿它忽略（那条流程没有汇报对象）。
+    /// 调用方拿它计数：`orphanRescue` 报"救回几个"，`gracefulRestore` 报"几个没复原"。
     @discardableResult
     private func place(_ windowID: WindowID, at rect: Rect, knownTitle: String? = nil) -> Bool {
-        do {
-            try writer.place(windowID, at: rect, clamping: true)
-            return true
-        } catch let refusal {
+        var lastRefusal: (any Error)?
+        for attempt in 1...Self.restoreAttempts {
+            do {
+                try writer.place(windowID, at: rect, clamping: true)
+            } catch let refusal {
+                lastRefusal = refusal
+            }
+
+            // 先立刻读一次：已经到位的窗口（大多数）不该为了一次成功付出等待。它同时也是
+            // "窗口本来就在目标上"这条最常见的路径，代价只有一次可访问性读。
+            if windowLanded(at: rect, windowID: windowID) { return true }
+
+            // 没到位就等窗口走完移动动画再读。窗口的移动是带动画的，立刻读回来会读到它还在路上的
+            // 位置——实测就是这样把正在回来的窗口判成失败的。
+            Thread.sleep(forTimeInterval: Self.restoreSettle)
+            if windowLanded(at: rect, windowID: windowID) { return true }
+
+            // 再试之前确认窗口还在：用户关掉它之后继续重写没有意义，也不该算进"系统拒绝"。
+            if attempt < Self.restoreAttempts, desktop.window(windowID) == nil {
+                lastRefusal = lastRefusal ?? SpoolError.windowNotFound(windowID)
+                break
+            }
+        }
+
+        if let lastRefusal {
             diagnostics.writeRefused(
                 windowID,
-                error: refusal,
+                error: lastRefusal,
                 title: knownTitle ?? desktop.window(windowID)?.title
             )
-            return false
+        } else {
+            // 写入都被接受了，窗口却不在目标上：这不是"系统拒绝"，所以不能报成拒绝——
+            // 报成拒绝会把排查方向指向"应用不接受写入"，而真实原因通常相反。
+            diagnostics.report(
+                DiagnosticEvent(
+                    level: .error,
+                    message: "window did not come back on screen",
+                    fields: [
+                        DiagnosticField.window: "\(windowID.rawValue)",
+                        DiagnosticField.reason: "target \(Self.describe(rect)), "
+                            + "actual \(desktop.window(windowID)?.frame.map(Self.describe) ?? "unreadable")",
+                    ],
+                    privateFields: (knownTitle ?? desktop.window(windowID)?.title).map {
+                        [DiagnosticField.title: $0]
+                    } ?? [:]
+                )
+            )
         }
+        return false
+    }
+
+    /// 窗口是否真的落在了 `rect` 上：原点按 `WindowWriteTolerance.origin`、尺寸按
+    /// `WindowWriteTolerance.size`，与写入侧和布局侧同一套量。
+    ///
+    /// 读不到位置就是"没到位"：读不到不是证据，而在复原流程里它意味着用户仍然看不见那个窗口。
+    private func windowLanded(at rect: Rect, windowID: WindowID) -> Bool {
+        guard let frame = desktop.window(windowID)?.frame else { return false }
+        return abs(frame.x - rect.x) <= WindowWriteTolerance.origin
+            && abs(frame.y - rect.y) <= WindowWriteTolerance.origin
+            && abs(frame.width - rect.width) <= WindowWriteTolerance.size
+            && abs(frame.height - rect.height) <= WindowWriteTolerance.size
+    }
+
+    /// 复原的一次尝试等多久让窗口走完移动动画：实测约 250ms 收敛，这里留一点余量。
+    static let restoreSettle: TimeInterval = 0.3
+
+    /// 复原最多试几次。三个窗口同时复原时最坏约 3 × 0.3s，仍在退出流程可接受的量级内。
+    static let restoreAttempts = 3
+
+    private static func describe(_ rect: Rect) -> String {
+        "(\(Int(rect.x)),\(Int(rect.y))) \(Int(rect.width))x\(Int(rect.height))"
     }
 }
 

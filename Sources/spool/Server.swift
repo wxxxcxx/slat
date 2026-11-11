@@ -113,11 +113,30 @@ public final class SpoolServer: @unchecked Sendable {
         // `handleRPCRequest` (wrapped in `DispatchQueue.main.sync`) and both signal sources use
         // `queue: .main`. `assumeIsolated` states that fact instead of hopping asynchronously, which is
         // what made `exit(0)` win the race.
-        MainActor.assumeIsolated {
+        let unrestored = MainActor.assumeIsolated {
             // 先摘热键，再停引擎：反过来的话 `coordinator.stop()` 会把窗口还原，
             // 而这段时间里按下的和弦还会打到已经停掉的引擎上。
             GlobalHotkeyManager.shared.stop()
-            self.coordinator?.stop()
+            return self.coordinator?.stop()
+        }
+
+        // 复原的结果在这里落地：`quit` 的 RPC 响应在 `stop()` 之前就发出去了（见
+        // `handleRPCRequest` 里的 `asyncAfter`），而 `stop()` 自己调 `exit(0)`，没有把结果回给
+        // 命令行的机会。所以"有几个窗口没回来"只能以一行文字出现在 daemon 的退出输出里——
+        // 它是用户不必翻统一日志就能立刻看到这件事的唯一地方。
+        //
+        // 做成 RPC 载荷要让 `quit` 等复原跑完再应答，那会把退出从一次同步收尾变成有 IPC 往返的
+        // 路径，牵动信号与热键两个调用方。这张票的范围只到"不再静默成功"。
+        // `nil` 只出现在引擎从未起来过的那条路径上（启动时权限没通过）：那种情况下本进程没有
+        // 停放过任何窗口，说"都复原了"并不违背事实，但更容易误导，所以什么都不说。
+        switch unrestored {
+        case .some(0):
+            print("✅ All parked windows restored to screen.")
+        case .some(let count) where count > 0:
+            print("⚠️ \(count) window(s) could not be moved back on screen.")
+            print("   See `log show --predicate 'subsystem == \"com.spool\"'` for which ones and why.")
+        default:
+            break
         }
 
         ipcServer.stop()

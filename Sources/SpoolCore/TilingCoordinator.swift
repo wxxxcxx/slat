@@ -311,7 +311,8 @@ public final class TilingCoordinator: SyncTickRunner {
     ///
     /// Dependency order: the tick, the event sources and the observers stop first so nothing can re-enter,
     /// then the snapshot worker, then the window restore, then the overlay windows.
-    public func stop() {
+    @discardableResult
+    public func stop() -> Int {
         diagnostics.lifecycle("reconciliation tick stopped")
 
         scheduler.stop()
@@ -321,12 +322,15 @@ public final class TilingCoordinator: SyncTickRunner {
 
         managed.stopProxyCapture()
 
-        safety.gracefulRestore()            // graceful restore (§5.5)
+        let unrestored = safety.gracefulRestore()   // graceful restore (§5.5)
+        reportUnrestored(unrestored)
         focus.hideBackdrop()
         dragToSwap.hideOverlay()
 
         managed.discardAllProxies()
         splitHandles.removeAll()
+
+        return unrestored
     }
 
     public func toggleEnabled() {
@@ -335,7 +339,7 @@ public final class TilingCoordinator: SyncTickRunner {
         if isEnabled {
             retileAll()
         } else {
-            safety.gracefulRestore()
+            reportUnrestored(safety.gracefulRestore())
             focus.hideBackdrop()
             managed.hideAllProxies()
             splitHandles.hideAll()
@@ -561,7 +565,26 @@ public final class TilingCoordinator: SyncTickRunner {
     }
 
     /// Graceful Restore: moves all parked offscreen windows back into visible bounds.
-    public func gracefulRestore() {
+    ///
+    /// 返回没能复原的窗口数。命令行可以在 `quit` 之前调一次它拿到这个数——退出路径上的
+    /// `stop()` 会自己再复原一次，而那时进程已经在退出、没有回报对象了。
+    @discardableResult
+    public func gracefulRestore() -> Int {
         safety.gracefulRestore()
+    }
+
+    /// 复原之后把差额报出来：`SafetyRestorer` 已经逐窗口报过 `error`，这里补的是"总共几个没回来"。
+    ///
+    /// 一条汇总比 N 条窗口级诊断更容易在日志里被看见，而用户的下一步（"还有窗口在屏外"）取决于
+    /// 这个总数。全复原时不报：正常退出不该产生任何诊断噪音。
+    private func reportUnrestored(_ unrestored: Int) {
+        guard unrestored > 0 else { return }
+        diagnostics.report(
+            DiagnosticEvent(
+                level: .error,
+                message: "graceful restore incomplete",
+                fields: [DiagnosticField.reason: "\(unrestored) window(s) stayed offscreen"]
+            )
+        )
     }
 }

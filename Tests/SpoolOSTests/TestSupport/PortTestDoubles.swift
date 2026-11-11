@@ -208,6 +208,7 @@ final class FakeWindowWriter: WindowWriting, @unchecked Sendable {
     private let lock = NSLock()
     private let desktop: FakeDesktop
     private var rejected: Set<WindowID> = []
+    private var ignoringOrigin: Set<WindowID> = []
     private let log: OrderedEventLog
 
     init(log: OrderedEventLog, desktop: FakeDesktop) {
@@ -220,6 +221,24 @@ final class FakeWindowWriter: WindowWriting, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         rejected.insert(windowID)
+    }
+
+    /// 让这个窗口的写入只改尺寸、不动原点：模拟"写入被接受、但只生效了一半"。
+    ///
+    /// 这不是杜撰的失败形态，而是 09 号票在真机上测到的那个：一次尺寸写入会把窗口原点弹回
+    /// 缩放前的位置，于是写入全都返回成功、尺寸到了、原点没到。假实现必须能复现它，
+    /// 否则"写入侧是否校验原点"这条接缝就没有测试能推到。
+    func ignoreOrigin(_ windowID: WindowID) {
+        lock.lock()
+        defer { lock.unlock() }
+        ignoringOrigin.insert(windowID)
+    }
+
+    /// 撤销 `ignoreOrigin`，让后续写入像真的一样连原点一起落。
+    func honorOrigin(_ windowID: WindowID) {
+        lock.lock()
+        defer { lock.unlock() }
+        ignoringOrigin.remove(windowID)
     }
 
     func place(_ windowID: WindowID, at frame: Rect, clamping: Bool) throws {
@@ -251,12 +270,21 @@ final class FakeWindowWriter: WindowWriting, @unchecked Sendable {
 
         lock.lock()
         let isRejected = rejected.contains(windowID)
+        let dropsOrigin = ignoringOrigin.contains(windowID)
         lock.unlock()
         if isRejected {
             throw FakeWriteError.refused
         }
         if let frame {
-            desktop.setFrame(frame, for: windowID)
+            // 只改尺寸时保留当前原点：读回来的位置会与目标不符，而写入本身照样"成功"。
+            if dropsOrigin, let current = desktop.window(windowID)?.frame {
+                desktop.setFrame(
+                    Rect(origin: current.origin, size: frame.size),
+                    for: windowID
+                )
+            } else {
+                desktop.setFrame(frame, for: windowID)
+            }
         }
     }
 }
