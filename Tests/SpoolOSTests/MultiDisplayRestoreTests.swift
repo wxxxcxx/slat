@@ -202,10 +202,9 @@ struct MultiDisplayRestoreTests {
     /// `orphanRescue()` 与 `gracefulRestore()` 共用同一套屏外判定，所以这里也要有反面证据：
     /// 副屏上的窗口不是孤儿，不许被救到主屏中央。
     ///
-    /// 诚实标注一处夹具限制：`retileAll()` 之后布局已经把这个窗口记成"在位"，跟着它的
-    /// `parksRealWindow` 为假，所以这条用例走的不是"几何被判成屏外"那条分支。真正的钉子在上面的
-    /// 第 1、2 条（它们正是"退回只取一块屏"时会红的那两条）；这条守的是另一条不变量——召回不能因为
-    /// 窗口不在目标屏上就把它当孤儿，且 `orphanRescue` 的屏外判据与复原共用同一个集合。
+    /// 它走的是几何那条分支而不是"跳过自己停的窗口"那条：窗口被布局摆在正常位置（`parksRealWindow`
+    /// 为假），只是随后被挪到了副屏上。所以这条用例同样能区分"集合判定"与"只取一块屏"——
+    /// 退回单屏时 `offscreen` 会变成 1、窗口会被搬到主屏中央。
     @Test("orphan rescue leaves a window on another display alone")
     @MainActor
     func orphanRescueLeavesSecondDisplayWindowAlone() {
