@@ -89,11 +89,13 @@ func stop()
 | 鼠标点击 | 有 | 是 |
 | 鼠标松开 | **没有** | 是 |
 | 显示器参数变化 | **没有** | 是 |
-| `kAXWindowCreated` / `Moved` / `Resized` / `kAXUIElementDestroyed` / `kAXFocusedWindowChanged` | 没有 | 是 |
+| `kAXWindowCreated` / `Moved` / `Resized` / `kAXUIElementDestroyed` | 没有 | 是 |
 
 **全部事件都置脏，不加例外。** 自我写入的回声不特殊处理：`needsApply` 会让第二趟什么都不写，回声自然收敛（每次自我写入最多追加一次 flush）。这个收敛依赖 03 号的停手规则在岗——对于"系统永久拒绝的写入"，靠停手规则兜住，否则就是事件驱动下最快的死循环。
 
-`kAXFocusedWindowChanged` 会频繁置脏，这是允许的：不是空转，`checkAndUpdateFocus` 本来就为焦点变化准备。
+**不订阅 `kAXFocusedWindowChanged`。** 它报的是"这个应用的前台窗口变了"——那是**应用的属性，不是窗口的属性**，塞进 `WindowFactChange` 会让这个枚举说谎。而焦点变化已经有两条源（应用激活、鼠标点击）都会置脏；只在"同一应用内用键盘切窗口"时它才是唯一信息源，那种情况靠 0.3 秒定时器兜底，延迟可接受。
+
+留着注释说明这个决定，免得下一个人"顺手补上"。
 
 ### `AXWindowObserver` 的生命周期
 
