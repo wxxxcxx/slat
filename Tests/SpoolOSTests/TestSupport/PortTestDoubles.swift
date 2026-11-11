@@ -13,6 +13,7 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
     private var limitsByWindow: [WindowID: WindowLimits] = [:]
     private var listedWindows: [Window] = []
     private var focusedID: WindowID?
+    private var clampedFrames: [WindowID: Rect] = [:]
     private var displayList: [DisplayInfo] = []
     private var pointer: Point = .zero
 
@@ -50,11 +51,22 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
     }
 
     /// 假写入落点：写入成功后真实窗口确实在新位置，下一次读数会看到它。
+    ///
+    /// 被 `clampFrame(_:to:)` 指定的窗口例外：写入照样成功，但真实窗口停在被夹住的那个矩形上，
+    /// 用来模拟系统夹住一次合法尺寸写入。
     func setFrame(_ frame: Rect, for windowID: WindowID) {
         lock.lock()
         defer { lock.unlock() }
         guard let current = entries[windowID] else { return }
-        entries[windowID] = current.withFrame(frame)
+        let landed = clampedFrames[windowID] ?? frame
+        entries[windowID] = current.withFrame(landed)
+    }
+
+    /// 让系统把这一窗口的每一次尺寸写入都夹到 `frame`：写入算成功，读回来的却是被夹住的那个矩形。
+    func clampFrame(_ windowID: WindowID, to frame: Rect) {
+        lock.lock()
+        defer { lock.unlock() }
+        clampedFrames[windowID] = frame
     }
 
     func setFocused(_ windowID: WindowID?) {

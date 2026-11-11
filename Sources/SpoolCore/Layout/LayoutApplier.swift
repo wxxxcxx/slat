@@ -101,14 +101,23 @@ enum LayoutEffect: Equatable, Sendable {
 @MainActor
 enum LayoutApplier {
 
-    /// Tolerance, in points, for "the real window still sits where the last pass put it".
+    /// 位置容差，单位点：判断"真实窗口的原点还在上一趟摆的地方"时用它。尺寸比较用
+    /// `sizeTolerance`，不用这一条。
     ///
-    /// Accessibility reports frames WindowServer has already rounded, while `computeLayout` produces
-    /// fractional container rects, so an exact comparison would never match and the skip would never
-    /// fire. One point absorbs the rounding and is still small enough that a window the user or the
-    /// application genuinely moved counts as moved. It is tighter than the 2.0-point tolerance
-    /// `SystemWindowWriter.place` already uses for its own size verification.
+    /// Accessibility 报回来的原点是 WindowServer 已经取整过的，而 `computeLayout` 产出的是带小数的
+    /// 容器矩形，精确比较永远不会成立、跳过也就永远不会发生。1 点能吸收取整，又小到足以让用户或应用
+    /// 真的挪动过的窗口仍算"挪动过"。
     static let frameTolerance: Double = 1.0
+
+    /// 尺寸容差，单位点，与 `SystemWindowWriter.place` 自己的写后判定阈值对齐。
+    ///
+    /// 两个量原本共用一个 1.0，于是差值落在 (1.0, 2.0] 时双方会给出相反的结论：writer 认为这次写入
+    /// 已经到位、不再重试，这里却认为没到位、每 0.3s 重写一次注定被夹住的尺寸。系统把窗口夹到某个
+    /// 离散宽度不是"窗口被挪走了"，那是它对一次合法写入的答复；把它当漂移就会得到永不收敛的布局。
+    ///
+    /// 位置仍用 `frameTolerance`：拖动与圆角取整都在 1 点这个量级，放宽它会牺牲"窗口被拖偏就拉回"
+    /// 这条既有行为。
+    static let sizeTolerance: Double = 2.0
 
     /// Applies container geometry to all managed tiled windows and returns the layout of the pass.
     ///
@@ -236,7 +245,8 @@ enum LayoutApplier {
         return !liveWindowIsInPlace(effect, liveFrame: liveFrame)
     }
 
-    /// Whether a real window is still where `effect` expects it, within `frameTolerance`.
+    /// Whether a real window is still where `effect` expects it: position within `frameTolerance`,
+    /// size within `sizeTolerance`.
     ///
     /// A parking effect compares the origin only. The pass parks the window at `offscreenRect` and the
     /// snapshot worker then keeps resizing that same parked window to `bestCaptureSize`, so the size of
@@ -251,8 +261,8 @@ enum LayoutApplier {
         let expected = effect.realWindowFrame
         guard sameOrigin(liveFrame, expected) else { return false }
         guard effect.parksRealWindow else {
-            return abs(liveFrame.width - expected.width) <= frameTolerance
-                && abs(liveFrame.height - expected.height) <= frameTolerance
+            return abs(liveFrame.width - expected.width) <= sizeTolerance
+                && abs(liveFrame.height - expected.height) <= sizeTolerance
         }
         return true
     }
