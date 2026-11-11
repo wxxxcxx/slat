@@ -103,11 +103,12 @@ Type: task
 - `grep -rn "canJoinAllSpaces" Sources/SpoolCore/UI/OverflowProxyWindow.swift`：**零命中**
   （代码里没有该标识符；注释里也只写"加入所有 Space 的那一位"，不出现字面量）。
 
-真机三步（**未验证**：本次只有自动化测试，没有在真机上按 F3 观察）：
+真机三步（**第 2 条已验证通过，第 1、3 条部分验证**，2026-11-11 在 macOS 27.0.1 上复测）：
 
-1. 打开一个应用的窗口，把它缩到一个容器小到装不下 → 出现模糊截图代理：**未验证**
-2. 按 F3 打开 Mission Control → 替身不应出现在窗口铺排里：**未验证**
-3. 切到另一个 Space，再切回来 → 替身不应在错的那个 Space 上出现过：**未验证**
+1. 打开一个应用的窗口，把它缩到一个容器小到装不下 → 出现模糊截图代理：**已验证**。`spool status` 里 7 个受管窗口中，Zed（`#5696`，460x240）与 Telegram（`#74`，1169x584）处于 State 3，真实窗口停在 `offscreenCorner` 算出的 `(1919, 1048)` 与 `(1919, 1014)`，替身立在容器里。
+2. 按 F3 打开 Mission Control → 替身不应出现在窗口铺排里：**已验证通过**。截图中 Mission Control 只铺出 7 个真实窗口（Orca、Finder×2、Chrome、Telegram、Ghostty、Zed），**没有任何毛玻璃替身块**。
+3. 切到另一个 Space，再切回来 → 替身不应在错的那个 Space 上出现过：**未完成**。这台机器只有一个普通 Space（`ManagedSpaceID=1`；另两个是 `type=4` 的全屏空间），无法构造这台机器上的第二个普通 Space，所以这一条本轮没有条件验证。它依赖 `handleSpaceChanged()` 里 `discardAllProxies()` 早于 `adoptSpace()` 的次序，而那条次序已由 `SpaceSwitchStandInTests` 的自动化断言钉住（并做过反向验证）。
 
-第 2、3 条依赖一个真实的 F3 与 Space 切换，自动化测试只能断言 `collectionBehavior` 的取值与
-事件次序；这两条留给真机复测，结论不得由本 ticket 推定。
+第 3 条留给有多个普通 Space 的机器复测，结论不得由本 ticket 推定。
+
+顺带发现两条与本张无关的新缺陷，另开为 05 号：`orphanRescue()` 会把我们自己停在屏外的 State 3 窗口当孤儿拉回屏幕中央（日志里 `window rescued from offscreen | window=74` 就是 Telegram 被拉回的那一次），以及证据不足而进了浮动层的窗口在子角色变可读之后仍无法回到树里。

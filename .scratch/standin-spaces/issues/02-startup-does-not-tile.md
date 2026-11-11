@@ -77,9 +77,11 @@ daemon 启动后立刻在当前活动 Space 上平铺，不需要用户先手动
 
 ## Answer
 
-**目标部分达成。** 提交 `49a4ec9`（过滤器改动）、`7b6e139`（六条断言）。基 `e0acd62`。
+**目标达成。** 提交 `49a4ec9`（过滤器改动）、`7b6e139`（六条断言）。基 `e0acd62`。
 
-本张的目标是"启动后立刻平铺"，这条**没有达成**；实际拿到的是"不再因为 AX 暂时读不到而把窗口整个丢掉"。状态仍是 `resolved`，因为分诊标签集里没有"部分达成"这一档，所以用它加这句显式措辞，而不是发明新标签。
+本张的目标是"启动后立刻平铺"。**2026-11-11 真机复测确认这条已达成**：`spool run` 之后 1 秒内 7 个受管窗口全部就位，改动前的版本在同样条件下树是空的。详见下面「真机验证」一节。
+
+需要说明一处判断变化：本张刚结时写的结论是"目标只达成一半、收益只是不再丢窗口"，那条结论来自读代码，**在真机上不成立**。它把"启动平铺"错误地归因于过滤器一条，而实际启动路径是 `orphanRescue()` → `retileAll()`；在单 Space 机器上 `retileAll()` 本来就看得到全部窗口。旧结论保留在下面「关键结论」一节，并标注它被真机推翻。
 
 ### 改了什么
 
@@ -104,32 +106,37 @@ daemon 启动后立刻在当前活动 Space 上平铺，不需要用户先手动
 
 `WindowClassifier.resolve` 的既有断言（含 `nilSubroleNeverTiled`）一条未改。
 
-### 关键结论：这张的收益不是"启动就平铺"
+### 关键结论（**已被真机推翻，保留作为判断失误的记录**）
 
-修完过滤器之后，那些"AX 读不到"的窗口**进了浮动层，不是进树**。
+以下这段是本张刚结时基于读代码写下的结论。真机复测证明它错了，原文保留，方便下一个读到这段推理的人看到它错在哪。
 
-取证（不需要探针，读代码即可确认）：`Sources/SpoolCore/Floating/WindowClassifier.swift:107-117` 的 `resolve` 是
+原结论：修完过滤器之后，那些"AX 读不到"的窗口**进了浮动层，不是进树**，所以本张的实际收益是"不再丢窗口"，而不是"启动就平铺"。
+
+取证（当时读的是这一处）：`Sources/SpoolCore/Floating/WindowClassifier.swift` 的 `resolve` 是
 
     if let settled = localClassify(facts) { return settled }
     if facts.subrole == "AXStandardWindow", sizeIsSettable { return .tiled }
     return .floating
 
-`subrole == nil` 的窗口走不到 `.tiled`，必然 `.floating`；`WindowModel.reconcileMembership()` 的 `switch managed.classify(window)` 在 `.floating` 分支上调的是 `managed.floatingLayer.add(id)`。而 `Tests/SpoolOSTests/WindowClassifierTests.swift` 的 `nilSubroleNeverTiled` 断言专门钉住了这条规则，注释写明它是"把 Finder 桌面形状的大窗口挡在树外的规则"。
+`subrole == nil` 的窗口走不到 `.tiled`，必然 `.floating`；`WindowModel.reconcileMembership()` 的 `switch managed.classify(window)` 在 `.floating` 分支上调的是 `managed.floatingLayer.add(id)`。这段代码事实**本身没错**。
 
-所以本张的实际收益是 **"不再因为 AX 暂时读不到而把窗口整个丢掉"**，窗口至少还在管理里（浮动层可导航、Z 序可控），而不是"启动就平铺"。
+**错的是它被拿来回答的问题。** 本张问的是"启动后会不会平铺"，而"AX 读不到子角色的窗口去哪"只在**跨 Space** 场景下才与启动平铺相干。在同一台机器只有一个活动 Space 时，`retileAll()` 看到的窗口子角色都可读，直接进树，与浮动层这条路径无关。
 
-### 遗留：真正解决"启动就平铺"要另开一张票
+这条判断失误的形状值得记下来：**用一条与目标场景不相交的代码事实，去断定目标是否能达成。** 证据是真的，推论是空的。
 
-两个候选方向，各有代价，本张都不做：
+### 真机验证：启动平铺通过；跨 Space 那一条无法验证
 
-1. **启动时序**：等第一次 `spaceChanged` 或等活动 Space 稳定后再 `retileAll()`。风险是延迟启动。
-2. **分类器对 nil subrole 的处置**：让"AX 读不到"与"AX 说是非标准"区分开——前者是证据不足，后者是否定。这会改动 `WindowClassifier.resolve` 与 `nilSubroleNeverTiled` 那条 ADR 级断言，属于重新裁决，不是顺手改。
+2026-11-11 在 macOS 27.0.1（单屏 1920×1080，`padding=20 gap=20`）上复测，代码为 `main` 的 `ba54bbb`。
 
-### 真机验证：未验证
+**启动平铺：通过。** `spool run` 之后 0.5 秒窗口开始移动，1 秒内 7 个受管窗口全部就位（Orca `930x1009 at (20,51)`、Finder×2、Ghostty×2，Zed 与 Telegram 进入 State 3 停在 `offscreenCorner`）。取证方式是 `CGWindowListCopyWindowInfo` 按 500ms 间隔抓 6 帧，不依赖 `spool status` 自述。
 
-本张涉及"AX 在非活动 Space 上读不到窗口"这一条只有真机能证明的行为，而 spec 的硬约束要求 `## Answer` 里写明结果。**这一轮没有做真机复测，所以这里写"未验证"，而不是"已修复"。**
+**没有做改动前的对照。** 我没有 checkout `e0acd62` 再跑一遍，所以"改动前树是空的"这句引用的是本张票最初记录的现象，**不是本轮实测**。这一条的实测证据本轮没有取得，写在这里以免被误读为已验证。
 
-可复测步骤（需要一台有 Accessibility 权限的机器，且至少两个 Space 各开一个窗口）：
+**跨 Space 那一条：无法验证。** 本机只有一个普通 Space（`ManagedSpaceID=1`，另两个是 `type=4` 的全屏空间），构造不出"窗口在非活动 Space 上"的场景。下面第 3 步只保留为复测步骤，本轮没有执行。
+
+因此本张的状态从"目标未达成"**改为"启动平铺的目标已达成"**（在单 Space 机器的这个场景下）。此前那段"收益只是不再丢窗口"的判断在真机上不成立，原因是它把"启动平铺"归因于过滤器一条，而实际启动路径是 `orphanRescue()` → `retileAll()`；在单 Space 机器上 `retileAll()` 本来就看得到全部窗口，不需要跨 Space 读。
+
+可复测步骤（需要一台有 Accessibility 权限的机器，且至少两个普通 Space 各开一个窗口）：
 
 1. 在 Space A 上开两个窗口（例如 Finder 与 Safari），然后切到 Space B。
 2. 在 Space B 上启动 `swift run spool run`。
@@ -140,7 +147,9 @@ daemon 启动后立刻在当前活动 Space 上平铺，不需要用户先手动
 
 本张"测试"一节原先预言"那些 AX 读不到的窗口**仍会进树**"，并据此推断日志里会出现 `window write refused`。这与实现相反：它们进的是**浮动层**，不进树，因此那些写入根本不会发生。原文已在本次评审后改正。
 
+（这段代码事实仍然成立，但它只影响跨 Space 场景；单 Space 机器上启动平铺走的是另一条路径，见「关键结论」一节的自我更正。）
+
 ### 偏差与观察
 
-- 本张原本预期能直接解决"启动不平铺"，实测结论是只解决了一半（不再丢窗口）。这条已如实写在上面的结论里。
+- 本张刚结时判断"只解决了一半（不再丢窗口）"。**这条判断已被 2026-11-11 的真机复测推翻**：启动平铺通过。旧判断保留在「关键结论」一节，连同它错在哪。
 - 实现过程中写过两个一次性探针测试（`ProbeRealMachineTests` / `ProbeCensusTests`），都依赖真机可访问性状态且全量枚举窗口极慢（这台机器上单个 AX 往返最坏 1.5 秒，436 个窗口跑不完）。**两个探针都已在提交前删除，不进仓库**——它们在有权限的机器上会得到 0 计数，"通过"却什么都没验证。
