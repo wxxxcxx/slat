@@ -1,5 +1,5 @@
+import Foundation
 import SpoolOS
-import AppKit
 
 /// The windows the runtime manages, and what stands in for each one while it is parked offscreen.
 ///
@@ -248,9 +248,9 @@ final class ManagedWindows {
         }
         guard classify(window) != .ignored else { return false }
         if window.isMinimized || window.isFullScreen { return false }
-        if let app = NSRunningApplication(processIdentifier: window.pid.rawValue), app.isHidden {
-            return false
-        }
+        // 应用隐藏状态由读数侧填（`LiveWindow.isHidden`）：核心模块不自己去问 `NSRunningApplication`，
+        // 见 ADR-0008。
+        if window.isHidden { return false }
         return true
     }
 

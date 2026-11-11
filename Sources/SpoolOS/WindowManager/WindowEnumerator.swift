@@ -261,8 +261,23 @@ enum WindowEnumerator {
         return liveWindow(from: facts, axElement: winElement)
     }
 
+    /// 应用是否被隐藏（Cmd+H）。
+    ///
+    /// 唯一的取值点是 AppKit：`NSRunningApplication` 属于能力层，读窗口事实的路径经它取真值，核心
+    /// 模块只读 `LiveWindow.isHidden`（ADR-0008）。
+    ///
+    /// 代价是每个窗口一次 `NSRunningApplication` 查询：它仍是一次进程内查询，但会为 pid 建一个
+    /// 对象并问 LaunchServices 要应用记录。布局每趟每窗口都会读一次 `LiveWindow`，所以它被放在
+    /// 构造活窗口这一处、随其它字段一起取出，而不是让调用方各问一次——那样同一个进程的窗口会被
+    /// 问 N 次，且每个调用点都要 import AppKit。
+    private static func appIsHidden(pid: ProcessID) -> Bool {
+        NSRunningApplication(processIdentifier: pid.rawValue)?.isHidden ?? false
+    }
+
     /// Builds the live state for a WindowServer fact, resolving its AX element when not supplied.
     static func liveWindow(from window: Window, axElement: AXUIElement? = nil) -> LiveWindow {
+        // 应用隐藏状态与 AX 元素无关：读不到 AX 的窗口同样要知道它的应用是不是被 Cmd+H 藏了。
+        let isHidden = appIsHidden(pid: window.pid)
         let element = axElement ?? resolveAXElement(for: window)
         guard let element else {
             return LiveWindow(
@@ -273,7 +288,8 @@ enum WindowEnumerator {
                 isMovable: false,
                 isResizable: true,
                 isMinimized: false,
-                isFullScreen: false
+                isFullScreen: false,
+                isHidden: isHidden
             )
         }
 
@@ -289,7 +305,8 @@ enum WindowEnumerator {
             isMovable: AccessibilityBridge.isSettable(kAXPositionAttribute as CFString, on: element),
             isResizable: AccessibilityBridge.isSettable(kAXSizeAttribute as CFString, on: element),
             isMinimized: AccessibilityBridge.getBoolAttribute(kAXMinimizedAttribute as CFString, from: element) ?? false,
-            isFullScreen: AccessibilityBridge.getBoolAttribute("AXFullScreen" as CFString, from: element) ?? false
+            isFullScreen: AccessibilityBridge.getBoolAttribute("AXFullScreen" as CFString, from: element) ?? false,
+            isHidden: isHidden
         )
     }
 

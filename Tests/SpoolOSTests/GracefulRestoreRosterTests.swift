@@ -348,7 +348,41 @@ struct GracefulRestoreRosterTests {
                 "there is nothing to write to, so no write may be attempted")
     }
 
-    // MARK: - 6. 不归我们管的屏外窗口一次都不写
+    // MARK: - 6. 应用被隐藏（Cmd+H）的窗口不救
+
+    /// 被 Cmd+H 藏起来的应用，它的窗口几何上确实在屏外（用户藏它之前就停在那里），但把它搬回屏幕
+    /// 中央是错的：用户看不见它，是因为他自己把整个应用藏了，取消隐藏之后窗口该回原位。
+    ///
+    /// 这条判据的输入必须来自读数侧（`LiveWindow.isHidden`）。以前两处各自构造
+    /// `NSRunningApplication` 问一次，ADR-0008 不许核心模块这么干，所以夹具从"假读数给出的事实"
+    /// 这一侧表达同一个场景。
+    @Test("a window whose application is hidden is not restored")
+    @MainActor
+    func hiddenApplicationWindowIsNotRestored() {
+        let h = Self.harness()
+        let id: WindowID = 5_600_701
+
+        let (live, limits) = Self.window(
+            id,
+            frame: Rect(x: 200, y: 100, width: 700, height: 500),
+            title: "Hidden app"
+        )
+        h.desktop.insert(live, limits: limits)
+        h.coordinator.retileAll()
+        h.desktop.moveExternally(id, to: Rect(x: 2000, y: 100, width: 700, height: 500))
+        h.desktop.setHidden(true, for: id)
+
+        let before = h.log.diagnostics.count
+        let writesBefore = h.log.writes.count
+        let unrestored = h.coordinator.gracefulRestore()
+
+        #expect(unrestored == 0, "a hidden application's window is not unrestored, it is out of sight on purpose")
+        #expect(Self.placeWrites(h.log, for: id, since: writesBefore) == 0,
+                "writing geometry to a hidden application would put the window somewhere odd when it reappears")
+        #expect(h.log.diagnostics.count == before, "leaving it alone is not something to report")
+    }
+
+    // MARK: - 7. 不归我们管的屏外窗口一次都不写
 
     /// 范围泄漏的钉子：一扇从未被 Spool 纳管过、停在屏外的窗口，`gracefulRestore()` 不许碰它。
     ///

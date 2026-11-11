@@ -1,5 +1,5 @@
+import Foundation
 import SpoolOS
-import AppKit
 
 /// The two crash-safety flows: pull windows back from the previous run's parking spots, and put them
 /// back on screen before quitting.
@@ -214,9 +214,9 @@ final class SafetyRestorer {
     private static func isWorthRestoring(_ live: LiveWindow) -> Bool {
         if live.isMinimized || live.isFullScreen { return false }
         if !live.isMovable { return false }
-        if let app = NSRunningApplication(processIdentifier: live.pid.rawValue), app.isHidden {
-            return false
-        }
+        // 应用被 Cmd+H 隐藏时它的窗口都不在屏幕上，写几何只会让它们下次显示的位置变得奇怪。
+        // 这个事实由读数侧填（`LiveWindow.isHidden`），核心模块不自己去问 AppKit：ADR-0008。
+        if live.isHidden { return false }
         return true
     }
 
