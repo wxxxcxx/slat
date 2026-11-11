@@ -77,7 +77,9 @@ Type: task
 ## Answer
 
 提交：`f11a7d5`（引擎返回值）、`625ff22`（RPC + CLI）、`c4633d3`（四条测试），都基于 `e0acd62`。
-之后 `git merge` 了 `feature/standin-spaces`（01 号已完成的那条线），合后 HEAD `be3373c`。
+之后 `git merge` 了 `feature/standin-spaces`（01 号已完成的那条线），合后 `be3373c`。
+收尾时 `1ac908c` 删掉 `RescueSummary.describe(_ outcome:)` 那个没有调用方的重载（命令行从载荷
+里只拿到三个数字，构造不出 `RescueOutcome`），所以 `main.swift` 只调三参版本。
 
 三处链路各改了什么：
 
@@ -111,7 +113,9 @@ Type: task
 - 测试声明计数：`e0acd62` 的 **448** → 本 ticket 提交 **452**（新增四条）→ 合 01 号后 **456**。
 - `grep -n 'status": "rescued"' Sources/spool/Server.swift`：**零命中**（只剩
   `"status": .string("rescued")` 这一行，带三个计数的 `.object`）。
-- 四条测试（`Tests/SpoolOSTests/RescueTests.swift`，套件 `Rescue reports how many windows it moved`）：
+- 四条测试（`Tests/SpoolOSTests/RescueTests.swift`，套件 `Rescue reports how many windows it moved`；
+  第 3 条断言的是 `RescueSummary.describe(attempted:moved:refused:)` 的三个分支，不是 ticket
+  原文举例的接受 `RescueOutcome` 的签名）：
   1. `five refused windows report attempted 5, moved 0, refused 5`
   2. `two moved windows and one refusal report attempted 3, moved 2, refused 1`
   3. `the CLI only says success when no write was refused`（三个分支各一组断言）
