@@ -100,6 +100,14 @@ final class OrderedEventLog: @unchecked Sendable {
         storage.append(event)
     }
 
+    /// 读数请求，按发生顺序。这一列表不增长是"这一趟什么都没读"的直接证据。
+    var reads: [ReadEvent] {
+        events.compactMap {
+            guard case .read(let read) = $0 else { return nil }
+            return read
+        }
+    }
+
     /// 写入请求，按发生顺序。跳过条件成立时这条列表不应增长。
     var writes: [WriteEvent] {
         events.compactMap {
