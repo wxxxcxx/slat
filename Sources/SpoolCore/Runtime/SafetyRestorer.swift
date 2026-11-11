@@ -5,10 +5,16 @@ import AppKit
 /// back on screen before quitting.
 ///
 /// Both are "move a real window so the user can see it again", and neither needs the tree, the layer
-/// or the focus owner: only window geometry. The collaborators are the managed-window set, because a
-/// proxy existing is exactly the evidence that a window was parked offscreen — that is the state
-/// graceful restore has to undo — and the read/write ports, because neither flow may touch a window
-/// object directly.
+/// or the focus owner: only window geometry. The collaborators are the managed-window set and the
+/// read/write ports, because neither flow may touch a window object directly.
+///
+/// 两个流程的名单不同，这一点是故意的，不要合并：能救谁由"谁把它停在那里的"决定。
+///
+/// - 救援看的是"我们的记录里没有它"：`orphanRescue` 跳过本进程亲手停的窗口（`parksRealWindow`），
+///   因为那些是本进程正在用的，救回来会把布局刚摆好的 State 3 / 4 打乱。
+/// - 复原看的是"用户在退出时还能不能看见它"：`gracefulRestore` **必须**包含本进程停的那些——
+///   它们正是复原的主要对象。名单因此按几何取，不按替身取：替身存在只是"我们停过它"的充分
+///   证据，不是必要条件，而没有替身的屏外窗口（10 号票的 Zed）正是旧名单漏掉的那一类。
 ///
 /// Spec: `.scratch/space-isolation/spec.md` §5.5.
 @MainActor
@@ -64,25 +70,18 @@ final class SafetyRestorer {
             // 所以排除的恰好是"本进程正在用它"的那批，孤儿（本进程还没纳入任何层）不在其中。
             if managed.lastAppliedEffect(for: live.id)?.parksRealWindow == true { continue }
 
-            let isOffscreen = (frame.x >= screenBounds.maxX - 5) ||
-                              (frame.y >= screenBounds.maxY - 5) ||
-                              (frame.maxX <= screenBounds.minX + 5)
-
-            if isOffscreen {
+            if Self.isOffscreen(frame, in: screenBounds) {
                 // Restore onto center of screen
-                let rescueRect = Rect(
-                    x: screenBounds.midX - 300,
-                    y: screenBounds.midY - 200,
-                    width: 600,
-                    height: 400
-                )
+                let rescueRect = Self.centered(Self.rescueSize, in: screenBounds)
                 // 每召回一个窗口都是一次用户看得见的转移：它从屏外回到屏内。
                 diagnostics.stateTransition(
                     "window rescued from offscreen",
                     fields: [DiagnosticField.window: "\(live.id.rawValue)"]
                 )
                 offscreen += 1
-                if place(live.id, at: rescueRect, knownTitle: live.title) { moved += 1 }
+                if place(live.id, at: rescueRect, screenBounds: screenBounds, knownTitle: live.title) {
+                    moved += 1
+                }
             }
         }
         return RescueOutcome(
@@ -93,34 +92,114 @@ final class SafetyRestorer {
         )
     }
 
-    /// Graceful Restore: Moves all parked offscreen windows back into visible screen bounds on shutdown.
+    /// Graceful Restore: Moves all offscreen managed windows back into visible screen bounds on shutdown.
     ///
     /// 返回值是"没能复原的窗口数"。它必须被回传：09 号票的现场就是 4 个停放窗口里 2 个留在屏外，
     /// 而 `spool quit` 打印了 ✅ —— 用户看到的成功与窗口的实际位置相反，且没有任何地方记下差额。
+    ///
+    /// 名单按**几何**取，与 `orphanRescue()` 同一套判定，但不排除自己停的窗口（见类型注释与
+    /// `restoreCandidates(on:)`）：屏外的窗口要救，屏内的窗口不碰。
     ///
     /// 每个失败窗口都已经由 `place` 报过一条 `error` 级诊断（带窗口标识与原因），所以这里只负责
     /// 把数字交出去，不再重复报告。
     @discardableResult
     func gracefulRestore() -> Int {
         let screenBounds = ScreenGeometry.target(in: desktop.displays()).visibleFrame
+        let restoreRect = Self.centered(Self.restoreSize, in: screenBounds)
         var unrestored = 0
-        for winID in managed.proxiedWindowIDs {
-            let restoreRect = Rect(
-                x: screenBounds.midX - 350,
-                y: screenBounds.midY - 250,
-                width: 700,
-                height: 500
-            )
-            if !place(winID, at: restoreRect) { unrestored += 1 }
+        for winID in restoreCandidates(on: screenBounds) {
+            if !place(winID, at: restoreRect, screenBounds: screenBounds) { unrestored += 1 }
         }
         return unrestored
+    }
+
+    /// 复原的名单：现在就不在屏内的窗口。
+    ///
+    /// 两条来源，任何一条单独都会漏：
+    ///
+    /// 1. **我们停过的那些**（`proxiedWindowIDs` = `presentedRects.keys`）。它们在布局的账上，
+    ///    不重新枚举也能拿到；`place` 会先写一次再看结果，所以读不到 frame 的窗口也包含在内——
+    ///    读不到位置不能当作"它在屏内"，而它恰恰是被我们停过的那批。
+    /// 2. **枚举到、位置真的在屏外的窗口**。10 号票的 Zed 就是这一类：它没有任何替身，于是旧的
+    ///    名单（只有第 1 条）完全不认识它，既不进 `unrestored` 计数也不报错，退出时的失败是静默的。
+    ///
+    /// 第 2 条的枚举必须同时满足两件事，缺一件都会让 `spool quit` 出问题：
+    ///
+    /// - **不能要求 `kCGWindowIsOnscreen`**：真机上就有窗口停在正常位置却报 `onscreen=false`
+    ///   （Zed `#14183`，`1880x495 at (20,51)`）。用会滤掉它们的那套枚举去救它们，等于把这一票要修的
+    ///   东西重新漏掉一次。
+    /// - **不能要求子角色**：判子角色要为全机每个窗口做一次 `AXWindows` 往返，真机实测能把退出流程
+    ///   卡在 `AXUIElementCopyAttributeValue` 里几十秒（`sample` 抓到过）。退出流程不许有一次全机
+    ///   AX 扫描，所以这里用 `.anywhereAnyWindow` 拿 `CGWindowList` 自己的事实，再按 `layer`
+    ///   与几何免费筛，只给留下来的少数候选读一次活状态。
+    ///
+    /// 同理这里不能借 `managed.isManaged(_:)` 判"受不受管"：它走的分类器在 `WindowFacts.isOnScreen`
+    /// 为假时直接答 `.ignored`，于是"在屏外"这个我们要找的条件会先把候选全部排除。所以判据只剩
+    /// "救回来有没有意义"，见 `isWorthRestoring(_:)`。
+    private func restoreCandidates(on screenBounds: Rect) -> [WindowID] {
+        var ordered: [WindowID] = []
+        var seen: Set<WindowID> = []
+
+        for winID in managed.proxiedWindowIDs where seen.insert(winID).inserted {
+            ordered.append(winID)
+        }
+
+        for facts in desktop.windows(filter: .anywhereAnyWindow, on: nil) {
+            // 层与几何都来自 WindowServer（免费），先把候选收到真正屏外的那几个，再谈 AX。
+            guard !seen.contains(facts.id),
+                  facts.layer == .normal,
+                  let cgFrame = facts.cgBounds,
+                  Self.isOffscreen(cgFrame, in: screenBounds),
+                  let live = desktop.window(facts.id),
+                  Self.isWorthRestoring(live)
+            else { continue }
+            seen.insert(facts.id)
+            ordered.append(facts.id)
+        }
+
+        return ordered
+    }
+
+    /// 这个窗口值不值得救：最小化、全屏、隐藏应用、以及**系统不让我们移动**的窗口都不救。
+    ///
+    /// 前三种不是"用户看不见它、而它本该在屏内"：最小化与全屏是用户自己选的显示方式，隐藏应用则
+    /// 连窗口都不在屏幕上，写几何只会让它在下次显示时出现在一个奇怪的位置。
+    /// `managed.isManaged(_:)` 里同样的三条检查不能复用（见 `restoreCandidates(on:)`）。
+    ///
+    /// 第四条是 10 号票第一次真机验证加上的，不是推测：系统里常驻着一批**永远停在屏外的辅助面**
+    /// （`AutoFill`、`Open and Save Panel Service`、`CursorUIViewService`），它们没有可访问性窗口，
+    /// 位置也就不可写。把它们算进名单，`spool quit` 必然报一条
+    /// `window write refused | reason=Window with WindowID(10538) was not found.` 加一条
+    /// `graceful restore incomplete`——用户既看不见那个窗口，也无法让它"回来"，这条报告除了污染
+    /// 日志没有别的用处。判据用"位置可写"（`isMovable` 就是 `AXPosition` 是否 settable）而不是
+    /// "读得到 frame"：读得到而写不进去的窗口同样救不回来。
+    ///
+    /// 代价是**我们停过的**窗口里若有位置不可写的，也会被这条挡掉——但那批走的是名单第 1 条，
+    /// 不经过这里，所以"自己停的必须救"这条不变量没有被削弱。
+    private static func isWorthRestoring(_ live: LiveWindow) -> Bool {
+        if live.isMinimized || live.isFullScreen { return false }
+        if !live.isMovable { return false }
+        if let app = NSRunningApplication(processIdentifier: live.pid.rawValue), app.isHidden {
+            return false
+        }
+        return true
+    }
+
+    /// 屏外判定，与 `orphanRescue()` 逐字同一套：只在右、下、左三面判定，因为停在右/下边缘之外是
+    /// 我们自己的停放矩形，而左边之外是拖拽越界的常见终点。上面越界（`y < 0`）不在这里判：macOS
+    /// 会把窗口原点夹在菜单栏之下，真机上没有这条形态，为它放宽判据只会把正常窗口算成屏外。
+    static func isOffscreen(_ frame: Rect, in screenBounds: Rect) -> Bool {
+        (frame.x >= screenBounds.maxX - 5) ||
+        (frame.y >= screenBounds.maxY - 5) ||
+        (frame.maxX <= screenBounds.minX + 5)
     }
 
     /// 把窗口搬回 `rect`，成功与否按**读回来的实际位置**判，不按"写入没抛错"判。
     ///
     /// 返回值的判据是这一张票的核心。写入不抛错只说明系统接受了这次写入，不说明窗口到位了：
     /// 09 号票实测到的一种形态是尺寸写进去了、原点停在缩放前的位置，系统三次写入全部返回成功，
-    /// 而窗口仍在离屏角。所以这里写完之后重新读一次窗口的位置，读回来落在 `rect` 上才算成功。
+    /// 而窗口仍在离屏角。所以这里写完之后重新读一次窗口的位置，读回来**整帧落在 `screenBounds`
+    /// 内**才算成功（判据的细节见 `windowLanded`）。
     ///
     /// 每次尝试之间要等一段再重试。窗口的移动带一段约 250ms 的动画，写完立刻读回来会读到目标值、
     /// 而窗口还在路上；实测（同一张票）一次性的"写完就读"会把还在动画中的窗口判成失败。所以读回
@@ -136,7 +215,12 @@ final class SafetyRestorer {
     /// 返回成功与否，因为"写入被系统拒绝"与"窗口已经不在"对召回来说是同一件坏事：窗口没回来。
     /// 调用方拿它计数：`orphanRescue` 报"救回几个"，`gracefulRestore` 报"几个没复原"。
     @discardableResult
-    private func place(_ windowID: WindowID, at rect: Rect, knownTitle: String? = nil) -> Bool {
+    private func place(
+        _ windowID: WindowID,
+        at rect: Rect,
+        screenBounds: Rect,
+        knownTitle: String? = nil
+    ) -> Bool {
         var lastRefusal: (any Error)?
         for attempt in 1...Self.restoreAttempts {
             do {
@@ -147,12 +231,12 @@ final class SafetyRestorer {
 
             // 先立刻读一次：已经到位的窗口（大多数）不该为了一次成功付出等待。它同时也是
             // "窗口本来就在目标上"这条最常见的路径，代价只有一次可访问性读。
-            if windowLanded(at: rect, windowID: windowID) { return true }
+            if windowLanded(in: screenBounds, windowID: windowID) { return true }
 
             // 没到位就等窗口走完移动动画再读。窗口的移动是带动画的，立刻读回来会读到它还在路上的
             // 位置——实测就是这样把正在回来的窗口判成失败的。
             Thread.sleep(forTimeInterval: Self.restoreSettle)
-            if windowLanded(at: rect, windowID: windowID) { return true }
+            if windowLanded(in: screenBounds, windowID: windowID) { return true }
 
             // 再试之前确认窗口还在：用户关掉它之后继续重写没有意义，也不该算进"系统拒绝"。
             if attempt < Self.restoreAttempts, desktop.window(windowID) == nil {
@@ -188,16 +272,43 @@ final class SafetyRestorer {
         return false
     }
 
-    /// 窗口是否真的落在了 `rect` 上：原点按 `WindowWriteTolerance.origin`、尺寸按
-    /// `WindowWriteTolerance.size`，与写入侧和布局侧同一套量。
+    /// 窗口是不是已经回到了用户眼前：**整帧落在 `visibleFrame` 内**就算。
+    ///
+    /// 判据按"用户看得见"定，不按"整帧等于目标矩形"定。旧写法要求整帧等于目标 `rect`，于是把两种
+    /// 不同的失败混成一个：窗口没回来（用户看不见）与窗口回来了但尺寸不合目标（用户看得见）。
+    ///
+    /// 这不是放宽标准，而是把标准放回它该在的地方：复原只负责"把窗口搬回可见区域"，尺寸合不合
+    /// 容器是布局的事。真机上 Telegram（`minHeight=550`）与 DeepSeek（`minHeight=600`）的原点正确
+    /// 到位、高度被应用夹到 584 / 600，用户明明看得见，旧判据却报"没回来"——假阴性的代价是这条
+    /// 诊断以后没人信。
     ///
     /// 读不到位置就是"没到位"：读不到不是证据，而在复原流程里它意味着用户仍然看不见那个窗口。
-    private func windowLanded(at rect: Rect, windowID: WindowID) -> Bool {
+    private func windowLanded(in screenBounds: Rect, windowID: WindowID) -> Bool {
         guard let frame = desktop.window(windowID)?.frame else { return false }
-        return abs(frame.x - rect.x) <= WindowWriteTolerance.origin
-            && abs(frame.y - rect.y) <= WindowWriteTolerance.origin
-            && abs(frame.width - rect.width) <= WindowWriteTolerance.size
-            && abs(frame.height - rect.height) <= WindowWriteTolerance.size
+        return frame.minX >= screenBounds.minX
+            && frame.minY >= screenBounds.minY
+            && frame.maxX <= screenBounds.maxX
+            && frame.maxY <= screenBounds.maxY
+    }
+
+    /// 复原的落点尺寸：屏幕中央一块 700×500 的窗口。
+    ///
+    /// 它只是**落点**，不是判据——应用允许多大就落多大，够不够得着目标与"复原成功没有"无关
+    /// （见 `windowLanded`）。
+    static let restoreSize = Size(width: 700, height: 500)
+
+    /// 孤儿召回的落点尺寸：比复原小一圈，与 09 号之前手写的 600×400 保持不变。
+    static let rescueSize = Size(width: 600, height: 400)
+
+    /// 把 `size` 摆在 `bounds` 正中。两个流程共用一条算式：两个"回到屏幕中央"若各写一份数字，
+    /// 迟早会有一处被改而另一处没跟着改。
+    static func centered(_ size: Size, in bounds: Rect) -> Rect {
+        Rect(
+            x: bounds.midX - size.width / 2,
+            y: bounds.midY - size.height / 2,
+            width: size.width,
+            height: size.height
+        )
     }
 
     /// 复原的一次尝试等多久让窗口走完移动动画：实测约 250ms 收敛，这里留一点余量。

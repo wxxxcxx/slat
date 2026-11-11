@@ -49,6 +49,7 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         defer { lock.unlock() }
         guard let current = entries[windowID] else { return }
         entries[windowID] = current.withFrame(frame)
+        refreshListedBounds(for: windowID, to: frame)
     }
 
     /// 假写入落点：写入成功后真实窗口确实在新位置，下一次读数会看到它。
@@ -61,6 +62,26 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         guard let current = entries[windowID] else { return }
         let landed = clampedFrames[windowID] ?? frame
         entries[windowID] = current.withFrame(landed)
+        refreshListedBounds(for: windowID, to: landed)
+    }
+
+    /// 让枚举出来的 `Window` 事实跟着窗口的实际位置走。
+    ///
+    /// 真机上 `kCGWindowBounds` 就是窗口**现在**的矩形，所以外部移动与假写入之后它必须一起变。
+    /// 早先这个假实现只更新 `LiveWindow`，枚举结果永远停在 `insert` 时那一刻——于是"按枚举到的
+    /// 几何判屏外"这条路径在测试里根本推不到，读到的全是过期矩形。调用方必须已持锁。
+    private func refreshListedBounds(for windowID: WindowID, to frame: Rect) {
+        guard let index = listedWindows.firstIndex(where: { $0.id == windowID }) else { return }
+        let old = listedWindows[index]
+        listedWindows[index] = Window(
+            id: old.id,
+            pid: old.pid,
+            appName: old.appName,
+            layer: old.layer,
+            isOnScreen: old.isOnScreen,
+            snapshot: old.snapshot,
+            cgBounds: frame
+        )
     }
 
     /// 让系统把这一窗口的每一次尺寸写入都夹到 `frame`：写入算成功，读回来的却是被夹住的那个矩形。
@@ -88,6 +109,23 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         unreadableFrames.insert(windowID)
+    }
+
+    /// 让这一窗口变成"系统根本不让碰"的辅助面：读不到矩形，位置也不可写。
+    ///
+    /// 复现的是真机上那批常驻屏外的系统辅助面（`AutoFill`、`Open and Save Panel Service`、
+    /// `CursorUIViewService`）：`kCGWindowBounds` 能被枚举到，但 `AXWindows` 里没有它们，于是
+    /// `WindowEnumerator.liveWindow(from:)` 拿到的 element 是 nil——矩形、标题、子角色全为 nil，
+    /// `isMovable` 为假。窗口确实在屏外，却没有任何手段能让它移动。
+    ///
+    /// 两个读数一起改，是因为它们在生产读取里是同一个原因的两个结果：不是"读不到位置但能移动"，
+    /// 也不是"能移动但读不到位置"。分开模拟会让测试通过在一个真机上不存在的组合上。
+    func makeUnaddressable(_ windowID: WindowID) {
+        lock.lock()
+        defer { lock.unlock() }
+        unreadableFrames.insert(windowID)
+        guard let current = entries[windowID] else { return }
+        entries[windowID] = current.withMovable(false)
     }
 
     func setFocused(_ windowID: WindowID?) {
@@ -407,6 +445,20 @@ extension LiveWindow {
             title: title,
             subrole: subrole,
             isMovable: isMovable,
+            isResizable: isResizable,
+            isMinimized: isMinimized,
+            isFullScreen: isFullScreen
+        )
+    }
+
+    /// 只换"位置可写"，其它读数保持不变。假桌面用它模拟停在屏外的系统辅助面。
+    func withMovable(_ movable: Bool) -> LiveWindow {
+        LiveWindow(
+            facts: facts,
+            frame: frame,
+            title: title,
+            subrole: subrole,
+            isMovable: movable,
             isResizable: isResizable,
             isMinimized: isMinimized,
             isFullScreen: isFullScreen
