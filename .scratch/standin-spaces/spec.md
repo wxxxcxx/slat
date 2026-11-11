@@ -55,3 +55,45 @@
 - CLI 的成功判定不在接缝上，因此"引擎返回了错误但 CLI 报成功"落在一个既没有单测也没有集成测的位置（04 号）。
 
 这不是测试面画错了，而是测试面**只覆盖到"引擎内部逻辑对不对"，不覆盖"引擎对系统说的话有没有被系统听进去"**。后者只能靠真机验证，而这一轮之前没有人做过真机验证。
+
+## 评审后续
+
+四张 ticket 结完之后，双轴评审又回来五条"该做但本轮不做"的意见。每条都记在这里而不是只留在评审记录里，因为它们是**已知的债**：下一个人撞上同一处时会先看到"这是故意的、理由是这个、将来什么时候处理"。
+
+### R1 `LayoutApplier.apply` 里的停手分支让策略渗进了 pass
+
+问题：`LayoutApplier` 的类文档说它"holds no state of its own … a free function over those two"，而 03 号之后 `apply` 里自己决定何时递增未确认计数、何时清零、何时报 fault。评审建议抽成纯函数 `passOutcome(effect:recorded:liveFrame:streak:) -> apply|skip|giveUp`。
+
+不修：抽这个纯函数要把 `apply` 的循环体拆成"判定 → 执行"两段，而执行段依赖 `managed` 与 `writer`，改动面不小；本轮刚修完三条 P1，再动核心循环的回归风险高于收益。
+
+什么时候处理：与 R2 同轮。两者是同一处重构的两半——判定抽成纯函数之后，"这个窗口该 apply 还是 giveUp"变成一个值，`ManagedWindows` 那两组字典的合并才有意义。
+
+### R2 `ManagedWindows` 的两个按 `WindowID` 索引的字典该合并
+
+问题：`lastAppliedEffects` 与 `unconfirmedStreaks` 必须处理同一组六个接触点（`forget` / `pruneCaches` / `forgetAppliedEffect` / `discardAllProxies` / `hideAllProxies` / `recordAppliedEffect`），其中两处是刻意的非对称（`discardProxy` 丢 effect 保留 streak、`recordAppliedEffect` 写 effect 不清 streak），靠二十行注释维持。评审建议合并成 `PassRecord { effect: LayoutEffect?; streak: Int }`。
+
+不修：合并会同时改动 `ManagedWindows` 的公开面（`lastAppliedEffect(for:)` / `recordAppliedEffect(_:for:)` 被 `LayoutApplier` 与测试直接调用），属接口改动。
+
+什么时候处理：与 R1 同轮，作为"停手这条规则成形"的一次收口。
+
+### R3 `RescueOutcome.refused` 该是派生量
+
+问题：`refused` 原本是存储字段（值等于当时的 `attempted` 减 `moved`，`attempted` 即今天的 `offscreen`），`RescueSummary.describe` 又把几个裸 Int 传一遍。
+
+**这一条 F1 顺带做掉了**，不是"不修"。F1 本来就要改 `RescueOutcome` 的字段（加 `scanned` / `readable`），`refused` 在那次改动里已经变成 `computed`（`offscreen - moved`），`unreadable` 同样是派生量，所以载荷只传独立量、不再传派生量。留下的部分是 `RescueSummary.describe` 仍收四个裸 Int 而不是一个 `RescueOutcome`——那是 R4 的同一个取舍（命令行的模块不构造引擎内部的值类型），不随本条处理。
+
+### R4 `RescueSummary` 在引擎里持有 CLI 文案
+
+问题：引擎层（`SpoolCore`）里存着给人看的英文句子，而"文案属于命令行"。
+
+不修：已知取舍。测试目标依赖不了可执行目标（`Package.swift` 的 `SpoolOSTests` 依赖列表里没有 `spool`），把判定放回 `main.swift` 就等于让"召回失败不许报成功"这条最该有测试的规则没有测试；替代方案需要一个共享模块，那是模块划分的改动。
+
+什么时候处理：等真的出现第二个调用方（菜单栏应用读 rescue 结果）时再一并处理，那时才有第二个真实需求来定这块该放哪。
+
+### R5 停手分支不产生 `debug` 事件
+
+问题：`.scratch/architecture-reset/spec.md` 的 debug 语义包含"逐窗口决策（哪个窗口因跳过条件成立而未动）"。停手是新的跳过原因，而它只报 fault、不报 debug。
+
+不修：代码注释解释了为什么——停手之后每一趟都走这条分支，按 debug 报就是每 0.3s 每窗口一条；只有跨阈值那一趟补一条 debug 是对的，但那要给 `invariantBroken` 之外再加一次报告，本轮不动。
+
+什么时候处理：与 R1 同一轮。判定抽成纯函数之后，"这一趟为什么没动这个窗口"集中在一个返回值上，那时补 debug 才能一次覆盖全部跳过原因（已经到位、停手、以及将来新增的），而不是又加一处零散的调用点。
