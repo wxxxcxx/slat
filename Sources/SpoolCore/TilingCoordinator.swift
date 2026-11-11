@@ -465,7 +465,11 @@ public final class TilingCoordinator: SyncTickRunner {
     // MARK: - Safety
 
     /// Orphan Rescue: restores windows left offscreen by a previous abnormal shutdown.
-    public func orphanRescue() {
+    ///
+    /// 返回值原样来自 `SafetyRestorer`：协调器不做解释，也不在这里决定"算不算成功" —— 那是命令
+    /// 行的事，而它只能通过这条返回值知道真相。
+    @discardableResult
+    public func orphanRescue() -> RescueOutcome {
         safety.orphanRescue()
     }
 
