@@ -329,10 +329,13 @@ public final class TilingCoordinator: SyncTickRunner {
     /// 层序里最靠前的那个**属于容器树**的窗口。
     ///
     /// 用容器树的成员集合而不是分类缓存：能换位的前提是它是树里的一个叶容器，不在树里的窗口即使被
-    /// 反查到也无处可换。Spool 自己的替身与覆盖层不会出现（反查已排除本进程），所以拖替身仍然只走
+    /// 反查到也无处可换。Spool 自己的替身、覆盖层与浮动窗口都自然不在树里，所以拖替身仍然只走
     /// `DragToSwap` 那条原有路径，两条手势不会互相抢。
-    private func tiledWindowUnderCursor(at point: Point) -> WindowID? {
-        for windowID in WindowStackProbe.windowIDs(at: point) where model.tree.contains(windowID: windowID) {
+    ///
+    /// 内部而非 private：这里是从真实手势到注入读数之间唯一可观察的选择 seam，测试无需启动
+    /// WindowServer 就能固定"最上层非树窗口不挡路"的规则。
+    func tiledWindowUnderCursor(at point: Point) -> WindowID? {
+        for windowID in desktop.windowIDs(at: point) where model.tree.contains(windowID: windowID) {
             return windowID
         }
         return nil

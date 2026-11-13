@@ -21,6 +21,10 @@ public struct SystemDesktop: DesktopReading, Sendable {
         WindowEnumerator.findLiveWindow(by: windowID)
     }
 
+    public func windowIDs(at point: Point) -> [WindowID] {
+        WindowEnumerator.windowIDs(at: point)
+    }
+
     public func limits(of windowID: WindowID) -> WindowLimits {
         guard let facts = WindowEnumerator.findWindow(by: windowID) else {
             return WindowLimits()

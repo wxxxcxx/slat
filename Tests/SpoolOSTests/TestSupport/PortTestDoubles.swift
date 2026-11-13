@@ -17,6 +17,7 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
     private var unreadableFrames: Set<WindowID> = []
     private var displayList: [DisplayInfo] = []
     private var pointer: Point = .zero
+    private var windowOrder: [WindowID] = []
 
     let log: OrderedEventLog
 
@@ -159,6 +160,15 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         pointer = point
     }
 
+    /// 预设 WindowServer 在任意点下返回的层序，顺序从前到后。
+    ///
+    /// 层序读取的职责是报告事实，不替调用方筛成员；因此这里原样返回，由引擎按当前树做筛选。
+    func setWindowOrder(_ windowIDs: [WindowID]) {
+        lock.lock()
+        defer { lock.unlock() }
+        windowOrder = windowIDs
+    }
+
     // MARK: - DesktopReading
 
     func windows(filter: WindowFilterOptions, on display: DisplayID?) -> [Window] {
@@ -174,6 +184,13 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         defer { lock.unlock() }
         guard let entry = entries[windowID] else { return nil }
         return unreadableFrames.contains(windowID) ? entry.withFrame(nil) : entry
+    }
+
+    func windowIDs(at point: Point) -> [WindowID] {
+        log.record(.read(.init(kind: .windowIDs(point))))
+        lock.lock()
+        defer { lock.unlock() }
+        return windowOrder
     }
 
     func limits(of windowID: WindowID) -> WindowLimits {

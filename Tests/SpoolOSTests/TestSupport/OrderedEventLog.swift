@@ -51,6 +51,7 @@ final class OrderedEventLog: @unchecked Sendable {
         enum Kind: Equatable {
             case windows
             case window(WindowID)
+            case windowIDs(Point)
             case limits(WindowID)
             case focusedWindow
             case displays

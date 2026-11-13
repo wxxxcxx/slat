@@ -18,6 +18,12 @@ public protocol DesktopReading {
     /// 读一个窗口的活状态；窗口已不存在时返回 `nil`。
     func window(_ windowID: WindowID) -> LiveWindow?
 
+    /// 返回引擎坐标点下窗口 ID 的从前到后顺序。
+    ///
+    /// 这里只回答 WindowServer 的层序事实；哪个窗口属于当前 `Container Tree` 是引擎的判断。
+    /// 因此生产实现不能先按 Spool 自己的身份或纳管集合筛掉任何一层。
+    func windowIDs(at point: Point) -> [WindowID]
+
     /// 读窗口的尺寸限制。
     ///
     /// 单独一个方法，因为它比其它读取贵：一次 SkyLight 查询加两次可访问性读取，而布局每趟每个
