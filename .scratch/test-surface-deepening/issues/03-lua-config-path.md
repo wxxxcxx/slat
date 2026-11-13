@@ -29,5 +29,6 @@
 - 替代覆盖先行的定向运行：Lua configuration loading — **15 tests / 1 suite passed**（安全表驱动共 10 cases）。
 - 删除旧 suite 后定向运行：Lua configuration loading + spool config file operations — **25 tests / 2 suites passed**。
 - 提交前：`swift test` — **303 tests / 46 suites passed**；`@Test` 声明 340 -> 303。
+- 合入最新集成分支（ticket 08）后：`swift test` — **291 tests / 46 suites passed**。
 
 生产实现无需改动。残余风险：公共接口不暴露独立 wall-clock/instruction budget 配置，因此预算测试验证默认预算在 watchdog 内中止并回退，而不分别断言两个内部触发器。
