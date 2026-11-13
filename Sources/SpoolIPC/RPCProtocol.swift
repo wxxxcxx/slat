@@ -53,7 +53,6 @@ public struct RPCResponse: Codable, Sendable {
 public enum RPCMethod: String, CaseIterable, Sendable {
     case status = "status"
     case reconcile = "reconcile"
-    case retile = "retile"
     case focus = "focus"
     case toggle = "toggle"
     case rescue = "rescue"

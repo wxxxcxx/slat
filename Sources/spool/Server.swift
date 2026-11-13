@@ -210,19 +210,26 @@ public final class SpoolServer: @unchecked Sendable {
             return RPCResponse.failure(id: request.id, message: "Coordinator not initialized")
         }
 
+        // 先识别 wire method，再判断 daemon 当前能不能处理它。否则已删除的方法在 busy
+        // 状态下会被误报成“稍后重试”，而不是稳定地得到 unknown method；客户端会把前者
+        // 当成暂时失败，掩盖这条命令已经从协议里消失这件事。
+        guard let method = RPCMethod(rawValue: request.method) else {
+            return RPCResponse.failure(id: request.id, message: "Unknown RPC method '\(request.method)'")
+        }
+
         if coordinator.isApplyingFloatingGeometry {
-            if request.method == RPCMethod.moveWindow.rawValue || request.method == RPCMethod.resizeWindow.rawValue {
+            if method == .moveWindow || method == .resizeWindow {
                 return RPCResponse.ok(id: request.id, data: .flat(["outcome": "busy"]))
             }
             // 结算期间也必须让 reconcile 走到调度器：闸门仍关着时它应成功返回 queued，
             // 而不是在协议层被误报成 busy 或通用失败。
-            if request.method != RPCMethod.status.rawValue && request.method != RPCMethod.reconcile.rawValue {
+            if method != .status && method != .reconcile {
                 return RPCResponse.failure(id: request.id, message: "Server is busy applying floating geometry")
             }
         }
 
-        switch request.method {
-        case RPCMethod.status.rawValue:
+        switch method {
+        case .status:
             // Counts cover both layers so `spool status` does not under-report
             // whatever the user can see managed on screen.
             let tiledCount = coordinator.tree.allWindowIDs.count
@@ -241,20 +248,16 @@ public final class SpoolServer: @unchecked Sendable {
                 "focusedWindowID": .string(focusedIDStr)
             ]))
 
-        case RPCMethod.reconcile.rawValue:
+        case .reconcile:
             // ran/queued/disabled 都是调度器给出的有效结论，不是 RPC 失败；CLI 据此选择成功退出码。
             let outcome = coordinator.requestReconcile()
             return RPCResponse.ok(id: request.id, data: .flat(["status": outcome.rawValue]))
 
-        case RPCMethod.retile.rawValue:
-            coordinator.retileAll()
-            return RPCResponse.ok(id: request.id, data: .flat(["status": "retiled"]))
-
-        case RPCMethod.toggle.rawValue:
+        case .toggle:
             coordinator.toggleEnabled()
             return RPCResponse.ok(id: request.id, data: .object(["tiling": .bool(coordinator.isEnabled)]))
 
-        case RPCMethod.focus.rawValue:
+        case .focus:
             let dirStr = request.params?["direction"] ?? "right"
             switch dirStr.lowercased() {
             case "left", "h":
@@ -285,7 +288,7 @@ public final class SpoolServer: @unchecked Sendable {
             let focusedStr = coordinator.focusedWindowID.map { String($0.rawValue) } ?? "none"
             return RPCResponse.ok(id: request.id, data: .flat(["focusedWindow": focusedStr]))
 
-        case RPCMethod.moveWindow.rawValue:
+        case .moveWindow:
             let dirStr = request.params?["direction"] ?? "right"
             guard let direction = Self.parseDirection(dirStr) else {
                 return RPCResponse.failure(id: request.id, message: "Unknown move direction '\(dirStr)'")
@@ -299,7 +302,7 @@ public final class SpoolServer: @unchecked Sendable {
                 "outcome": outcome.map { String(describing: $0) } ?? "noFloatingFocus"
             ]))
 
-        case RPCMethod.resizeWindow.rawValue:
+        case .resizeWindow:
             let dirStr = request.params?["direction"] ?? "right"
             guard let direction = Self.parseDirection(dirStr) else {
                 return RPCResponse.failure(id: request.id, message: "Unknown resize direction '\(dirStr)'")
@@ -309,13 +312,13 @@ public final class SpoolServer: @unchecked Sendable {
                 "outcome": outcome.map { String(describing: $0) } ?? "noFloatingFocus"
             ]))
 
-        case RPCMethod.toggleFloating.rawValue:
+        case .toggleFloating:
             let klass = coordinator.toggleFloating()
             return RPCResponse.ok(id: request.id, data: .flat([
                 "layer": klass.map { String(describing: $0) } ?? "none"
             ]))
 
-        case RPCMethod.rescue.rawValue:
+        case .rescue:
             // 载荷带上四个计数，不再只有一句 "rescued"：`success` 只表示这条请求被处理了，
             // 而窗口有没有真的回来，调用方只能从这几个数字里知道。
             //
@@ -331,7 +334,7 @@ public final class SpoolServer: @unchecked Sendable {
                 "unreadable": .number(Double(outcome.unreadable))
             ]))
 
-        case RPCMethod.swap.rawValue:
+        case .swap:
             // One RPC method, two forms. `direction` selects the focused-window swap;
             // `windowA` + `windowB` keeps the explicit two-ID swap. A request carrying
             // neither is rejected with both spellings in the message, so a user who
@@ -380,7 +383,7 @@ public final class SpoolServer: @unchecked Sendable {
                 message: "Missing parameters. Try 'swap direction:<left|right|up|down>' or 'swap windowA:<id> windowB:<id>'"
             )
 
-        case RPCMethod.layout.rawValue:
+        case .layout:
             let params = request.params ?? [:]
             guard let rawOrientation = params["orientation"] else {
                 return RPCResponse.failure(
@@ -407,7 +410,7 @@ public final class SpoolServer: @unchecked Sendable {
                 ]))
             }
 
-        case RPCMethod.quit.rawValue:
+        case .quit:
             // 复原必须在这里、在应答之前同步跑完：`stop()` 里的 `exit(0)` 会抢在异步任务前面，
             // 而应答是在这个函数返回之后才写回套接字的。
             let unrestored = unrestoredBeforeQuit()
@@ -421,8 +424,6 @@ public final class SpoolServer: @unchecked Sendable {
             }
             return RPCResponse.ok(id: request.id, data: .object(payload))
 
-        default:
-            return RPCResponse.failure(id: request.id, message: "Unknown RPC method '\(request.method)'")
         }
     }
 

@@ -44,6 +44,30 @@ struct ManualReconcileUserSurfaceTests {
         #expect(readme.contains("⌥⌘R"))
     }
 
+    @Test("the removed retile CLI command fails explicitly and exits non-zero")
+    func removedRetileCommandFails() throws {
+        let binary = packageRoot.appendingPathComponent(".build/debug/spool")
+        #expect(FileManager.default.isExecutableFile(atPath: binary.path))
+
+        let process = Process()
+        process.executableURL = binary
+        process.arguments = ["retile"]
+        let outputPipe = Pipe()
+        process.standardOutput = outputPipe
+        process.standardError = outputPipe
+
+        try process.run()
+        process.waitUntilExit()
+        let output = String(
+            data: outputPipe.fileHandleForReading.readDataToEndOfFile(),
+            encoding: .utf8
+        ) ?? ""
+
+        #expect(process.terminationStatus != 0)
+        #expect(output.contains("Unknown command: 'retile'"))
+        #expect(!output.contains("Reconcile ran"))
+    }
+
     @Test("current CLI help only presents Manual Reconcile as the manual refresh command")
     func currentCLIHelpPresentsManualReconcile() throws {
         let mainSource = try String(

@@ -47,7 +47,7 @@ struct IPCTests {
         #expect(unknownResp.error == "unknown method")
     }
 
-    @Test("manual reconcile has its own RPC method and wire outcomes")
+    @Test("manual reconcile is the only refresh RPC method")
     func testManualReconcileProtocol() {
         #expect(RPCMethod.reconcile.rawValue == "reconcile")
         #expect(RPCMethod.allCases.contains(.reconcile))
@@ -55,8 +55,10 @@ struct IPCTests {
         #expect(ReconcileOutcome.queued.rawValue == "queued")
         #expect(ReconcileOutcome.disabled.rawValue == "disabled")
 
-        // 02 号票明确保留旧入口，等后续移除票再收缩，避免本轮提前改变用户命令面。
-        #expect(RPCMethod.retile.rawValue == "retile")
+        // 旧的 retile 不能再被解析成已知方法；这样服务端只能把它落到 unknown method，
+        // 不会误执行另一套会重建容器树的语义。
+        #expect(RPCMethod(rawValue: "retile") == nil)
+        #expect(!RPCMethod.allCases.contains { $0.rawValue == "retile" })
     }
 
     @Test("IPCClient detects when daemon is not running")
