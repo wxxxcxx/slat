@@ -21,6 +21,8 @@ final class CoordinatorScenario {
     let diagnostics: FakeDiagnostics
     let standIns: FakeStandInPresenter
     let events: SystemEventSources
+    let observer: ScenarioWindowObserver
+    let proxyEvents: ScenarioProxyEventSource
     let coordinator: TilingCoordinator
 
     init(
@@ -38,6 +40,8 @@ final class CoordinatorScenario {
         self.diagnostics = FakeDiagnostics(log: log)
         self.standIns = FakeStandInPresenter(log: log)
         self.events = SystemEventSources()
+        self.observer = ScenarioWindowObserver()
+        self.proxyEvents = ScenarioProxyEventSource()
 
         desktop.setDisplays([display])
         for (window, limits) in windows {
@@ -51,9 +55,9 @@ final class CoordinatorScenario {
             diagnostics: diagnostics,
             standIns: standIns,
             capture: FakeCapture(log: log),
-            observer: nil,
+            observer: observer,
             eventSource: events,
-            proxyEventSource: nil
+            proxyEventSource: proxyEvents
         )
 
         let tree = ContainerTree(config: config)
@@ -64,6 +68,10 @@ final class CoordinatorScenario {
     }
 
     var tree: ContainerTree { coordinator.tree }
+    var scheduler: LayoutScheduler { coordinator.scheduler }
+    var geometry: ScreenGeometry {
+        ScreenGeometry(display: display, appKitFlipHeight: screen.maxY)
+    }
 
     func layout() {
         coordinator.applyLayout()
@@ -107,5 +115,29 @@ final class CoordinatorScenario {
 
     func rejectWrites(to windowID: WindowID) {
         writer.reject(windowID)
+    }
+}
+
+/// 可手动投递窗口事实的观察器；让协调器场景无需启动真实的 AX 观察。
+@MainActor
+final class ScenarioWindowObserver: WindowObserving {
+    var onChange: ((WindowFactChange) -> Void)?
+
+    func start() {}
+    func stop() {}
+    func observeApplications(_ pids: [ProcessID]) -> [WindowObservationFailure] { [] }
+
+    func deliver(_ change: WindowFactChange) {
+        onChange?(change)
+    }
+}
+
+/// 可手动投递 stand-in 手势的事件源；生产装配使用 `ManagedWindows`。
+@MainActor
+final class ScenarioProxyEventSource: ProxyEventSource {
+    var onProxyEvent: ((ManagedWindows.ProxyEvent) -> Void)?
+
+    func deliver(_ event: ManagedWindows.ProxyEvent) {
+        onProxyEvent?(event)
     }
 }
