@@ -428,10 +428,10 @@ public final class SpoolServer: @unchecked Sendable {
 
     // MARK: - Hotkeys
 
-    /// 把全局热键的十二个动作交给引擎的现有方法，不多不少地一一对应。
+    /// 分发全局热键。Manual Reconcile 与 CLI 共用 RPC 分发表，其余动作仍直接走引擎。
     ///
-    /// 与 `IPCServer` 的分发表是两条独立的入口：热键在本进程直接调引擎（省掉一次套接字往返），
-    /// CLI 走 RPC。两张表覆盖同一组能力，所以两边的行为不会漂移。
+    /// Manual Reconcile 的暂停与 Gate 判断只由 `TilingCoordinator.requestReconcile()` 调度器决定；
+    /// 热键在这里构造同一条 RPC 请求，不能复制这些判断，否则两条入口迟早会漂移。
     @MainActor
     private func performHotkeyAction(_ action: GlobalHotkeyManager.Action) {
         // `quit` 不经过引擎：关掉的是整个 daemon。
@@ -443,8 +443,11 @@ public final class SpoolServer: @unchecked Sendable {
         guard let coordinator = self.coordinator else { return }
 
         switch action {
-        case .retile:
-            coordinator.retileAll()
+        case .reconcile:
+            // 热键与 CLI 必须从同一个 RPC 命令入口进入：调度器的暂停判定与 Gate 选择只在
+            // `requestReconcile()` 后面的同一条路径上发生。这里若直接调 `requestReconcile()`，
+            // 就会绕开 RPC 层的忙碌判定，热键与命令行也就有了两套判据。
+            _ = handleRPCRequest(RPCRequest(method: RPCMethod.reconcile.rawValue))
         case .focusLeft:
             coordinator.focusLeft()
         case .focusRight:

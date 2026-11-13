@@ -13,7 +13,7 @@ focusWrapping = "off"
 -- Keybindings. Change the chords, or delete an entry to drop that binding.
 -- Set keys = {} to have no global hotkeys at all.
 keys = {
-  { chord = "cmd+alt+r", action = "retile" },
+  { chord = "cmd+alt+r", action = "reconcile" },
   { chord = "cmd+alt+h", action = "focusLeft" },
   { chord = "cmd+alt+l", action = "focusRight" },
   { chord = "cmd+alt+k", action = "focusUp" },

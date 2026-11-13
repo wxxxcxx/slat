@@ -36,7 +36,7 @@ struct KeyBindingTests {
 
     /// Every `action` name, in the order `default.lua` lists them.
     private static let defaultBindings: [(chord: String, action: String)] = [
-        ("cmd+alt+r", "retile"),
+        ("cmd+alt+r", "reconcile"),
         ("cmd+alt+h", "focusLeft"),
         ("cmd+alt+l", "focusRight"),
         ("cmd+alt+k", "focusUp"),
@@ -85,7 +85,40 @@ struct KeyBindingTests {
         }
     }
 
-    // MARK: - 2. Unknown action name rejects the whole file
+    // MARK: - 2. The manual refresh action
+
+    @Test("retile is no longer decodable and rejects the whole configuration")
+    func retileActionRejectsWholeConfig() throws {
+        #expect(HotkeyAction(rawValue: "reconcile") == .reconcile)
+        #expect(HotkeyAction(rawValue: "retile") == nil)
+        #expect(!HotkeyAction.allCases.contains { $0.rawValue == "retile" })
+
+        let staleBinding = Data(#"{"chord":"cmd+alt+r","action":"retile"}"#.utf8)
+        #expect {
+            try JSONDecoder().decode(KeyBinding.self, from: staleBinding)
+        } throws: { error in
+            return error is DecodingError
+        }
+
+        let source = """
+        gap = 30
+        keys = { { chord = "cmd+alt+r", action = "retile" } }
+        """
+
+        #expect {
+            try LayoutConfig.parseLua(source)
+        } throws: { error in
+            let message = (error as? LuaRuntimeError)?.message ?? "\(error)"
+            #expect(message.contains("retile"))
+            #expect(message.contains("keys[1].action"))
+            return error is LuaRuntimeError
+        }
+
+        // 不提供别名或静默迁移：同一份文件里的 `gap = 30` 也不能幸存。
+        #expect(LayoutConfig.load(fromSource: source) == LayoutConfig.default)
+    }
+
+    // MARK: - 3. Unknown action name rejects the whole file
 
     @Test("an unknown action name rejects the whole configuration")
     func unknownActionNameRejectsWholeConfig() throws {
@@ -152,7 +185,7 @@ struct KeyBindingTests {
     func invalidChordRejectsWholeConfig() throws {
         let source = """
         gap = 30
-        keys = { { chord = "cmd+nosuchkey", action = "retile" } }
+        keys = { { chord = "cmd+nosuchkey", action = "reconcile" } }
         """
 
         #expect {
@@ -167,7 +200,7 @@ struct KeyBindingTests {
         #expect(LayoutConfig.load(fromSource: source) == LayoutConfig.default)
 
         // An unknown *modifier* is the other half of "unparseable", and must behave the same.
-        let badModifier = #"keys = { { chord = "hyper+h", action = "retile" } }"#
+        let badModifier = #"keys = { { chord = "hyper+h", action = "reconcile" } }"#
         #expect(LayoutConfig.load(fromSource: badModifier) == LayoutConfig.default)
     }
 
@@ -177,7 +210,7 @@ struct KeyBindingTests {
     func missingChordRejectsWholeConfig() throws {
         let source = """
         gap = 30
-        keys = { { action = "retile" } }
+        keys = { { action = "reconcile" } }
         """
 
         #expect {
@@ -366,7 +399,7 @@ struct KeyBindingTests {
         let summary = KeyBindingTable(bindings: bindings).summary
 
         // The summary uses `KeyChord.description`, whose modifier order is `ctrl alt shift cmd`.
-        #expect(summary.contains("alt+cmd+r (retile)"))
+        #expect(summary.contains("alt+cmd+r (reconcile)"))
         #expect(summary.contains("alt+cmd+q (quit)"))
         #expect(summary.split(separator: ",").count == 12)
     }
@@ -473,7 +506,7 @@ struct KeyBindingTests {
 
     @Test("JSON decoding rejects an unparseable chord")
     func jsonDecodingRejectsBadChord() {
-        let json = #"{"keys": [{"chord": "cmd+nosuchkey", "action": "retile"}]}"#
+        let json = #"{"keys": [{"chord": "cmd+nosuchkey", "action": "reconcile"}]}"#
         #expect(throws: DecodingError.self) {
             _ = try JSONDecoder().decode(LayoutConfig.self, from: Data(json.utf8))
         }
