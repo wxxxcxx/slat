@@ -35,3 +35,22 @@
 规范轴判断 4：`SpoolAppCore/AppDelegate` 的内部发送入口改为 `send(_ method: RPCMethod)`，菜单动作的
 `status`、`reconcile`、`focus`、`toggle`、`toggleFloating`、`rescue`、`quit` 不再以裸字符串绕过
 `RPCMethod`。菜单到 RPC 的既有行为测试保持通过。
+
+### 真机验收补漏：bundled default 回退
+
+真机用现有 `~/.config/spool/init.lua` 启动 `.build/debug/spool run` 时，`action = "retile"` 已按
+all-or-nothing 规则正确报错，但随后热键日志为 `Global hotkeys activated: (none)`。原因是
+`LayoutConfig.load(from:)` 的用户配置失败路径直接返回内存中的 `LayoutConfig.default`，而该值的
+`keyBindings` 按 Lua 配置规格必须为空，不能代表随包 `Resources/default.lua` 的默认键位。这使
+Manual Reconcile 的默认 `cmd+alt+r = reconcile` 在旧配置回退时丢失。
+
+修复把加载回退明确为两级：用户配置不可读、不可解析或整份非法时，先解析 bundled
+`Resources/default.lua` 并整份采用；只有 bundled 资源缺失或自身也无法解析时，才落到内存
+`LayoutConfig.default`。`load(from:)` 与 `load(fromSource:)` 都可通过 `bundledSource` 闭包注入文本，
+测试不再依赖安装后的资源路径。合法的 `keys = {}` 与缺省 `keys` 仍保持空绑定，未改变。
+
+TDD 覆盖了非法源码回退、旧 `retile` 文件回退、bundled 缺失或不可解析时的最终兜底，以及既有非法
+配置断言从内存默认改为 bundled 解析结果。验证：开工基线 `437 tests / 49 suites / 0 failures`，提交前
+`439 tests / 49 suites / 0 failures`。使用临时 `CFFIXED_USER_HOME` 做真机 smoke，不触碰真实用户配置；
+旧 retile 配置的 daemon 日志出现 `⌨️ Global hotkeys activated: alt+cmd+r (reconcile), ...`，随后
+`spool quit` 正常退出并打印 `✅ All parked windows restored to screen.`。

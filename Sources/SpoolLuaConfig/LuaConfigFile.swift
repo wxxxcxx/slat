@@ -46,19 +46,15 @@ extension LayoutConfig {
     /// the JSON era. Same value as `userConfigPath`.
     public static var defaultConfigPath: String { userConfigPath }
 
-    /// Parses a Lua configuration chunk without touching the filesystem.
+    /// 解析一段 Lua 配置，不触碰文件系统。
     ///
-    /// Every field is optional and keeps its built-in default when absent. Any error —
-    /// syntax, runtime, evaluation budget, or a field holding the wrong type — is thrown,
-    /// and the caller is expected to fall back to `LayoutConfig.default` as a whole rather
-    /// than to keep the fields it could read.
+    /// 每个字段都可省略，省略时取内存内置默认。语法、运行时、求值预算或字段类型错误都会抛出；
+    /// 加载入口随后整份回退到 bundled `default.lua`，不会保留已经读出的部分字段：半套配置比
+    /// 明确回退更难诊断。
     ///
-    /// `keys` is read here like every other field, so a bad binding rejects the whole chunk:
-    /// an unparseable `chord`, an unknown `action`, a missing field inside an entry, or an
-    /// entry that is not a table each throw, and the caller falls back to
-    /// `LayoutConfig.default` as a whole. `keys = {}` is a legal empty list, and an absent
-    /// `keys` global keeps the built-in empty list. Unknown globals are ignored for forward
-    /// compatibility.
+    /// `keys` 与其他字段一样在这里读取，所以任何一个坏绑定都会拒绝整个 chunk：无法解析的
+    /// `chord`、未知 `action`、条目缺字段或条目不是表都会抛出。`keys = {}` 是合法的空列表；
+    /// 缺省 `keys` 保持内置空列表。未知全局变量被忽略，以保持向前兼容。
     public static func parseLua(_ source: String, chunkName: String = "config.lua") throws -> LayoutConfig {
         let lua = LuaRuntime(sandboxMode: .config)
         try lua.evaluate(source, chunkName: chunkName)
@@ -108,54 +104,86 @@ extension LayoutConfig {
         try parseLua(source, chunkName: chunkName).keyBindings
     }
 
-    /// Loads a configuration chunk held in memory, falling back to `LayoutConfig.default`
-    /// when it cannot be used, and writes one line to `stderr` naming the reason.
+    /// 加载内存中的配置文本；用户文本不可用时回退 bundled default，并向 `stderr` 写一行原因。
     ///
-    /// This is the convenient entry point for callers that have the source text already —
-    /// `spool config check` evaluating a file it just read, or a test feeding a literal
-    /// chunk — and must not repeat the `try` / `catch` / `stderr` dance at every call site.
-    /// It never throws: an unusable chunk always yields `LayoutConfig.default` as a whole.
+    /// 这是已有源码文本的调用方入口，例如对刚读出的文件做求值的 `spool config check`，或向测试
+    /// 喂入字面量 chunk；它避免每个调用点重复 `try` / `catch` / `stderr`。
+    /// 本方法不抛错。用户文本不可用时返回解析后的 bundled `default.lua`；只有该资源缺失或也无法
+    /// 解析时才返回内存 `LayoutConfig.default`。两层级保留 bundled 作为唯一键位真值源，同时保证
+    /// 资源损坏时 daemon 仍能启动。
     ///
-    /// Not to be confused with `load(from:)`, which takes a *file path*, creates the file
-    /// from the bundled default when it is missing, and warns about a leftover `config.json`.
-    public static func load(fromSource source: String, chunkName: String = "config.lua") -> LayoutConfig {
+    /// - Parameters:
+    ///   - source: 用户配置文本。
+    ///   - chunkName: Lua 诊断中显示的 chunk 名。
+    ///   - bundledSource: 可注入的 bundled 文本，测试用它脱离安装资源；生产默认读取编译进 target
+    ///     的资源。
+    ///
+    /// 不要与 `load(from:)` 混淆：后者接收文件路径，在文件缺失时从 bundled default 创建，并提示
+    /// 遗留的 `config.json`。
+    public static func load(
+        fromSource source: String,
+        chunkName: String = "config.lua",
+        bundledSource: () -> String? = BundledDefaultConfig.text
+    ) -> LayoutConfig {
         do {
             return try parseLua(source, chunkName: chunkName)
         } catch let error as LuaRuntimeError {
             reportSourceFailure(chunkName: chunkName, reason: error.message)
-            return .default
+            return loadBundledDefault(from: bundledSource)
         } catch {
             reportSourceFailure(chunkName: chunkName, reason: "\(error)")
+            return loadBundledDefault(from: bundledSource)
+        }
+    }
+
+    /// 用户配置被拒绝后解析随包默认配置。
+    ///
+    /// bundled 文件是回退链的第二层；若它缺失或无法解析，才使用不会抛错的内存
+    /// `LayoutConfig.default` 作为最终 fail-safe。
+    private static func loadBundledDefault(
+        from bundledSource: () -> String?
+    ) -> LayoutConfig {
+        guard let source = bundledSource() else {
+            reportBundledDefaultFailure(reason: "the bundled default configuration is missing")
+            return .default
+        }
+
+        do {
+            return try parseLua(source, chunkName: "default.lua")
+        } catch let error as LuaRuntimeError {
+            reportBundledDefaultFailure(reason: error.message)
+            return .default
+        } catch {
+            reportBundledDefaultFailure(reason: "\(error)")
             return .default
         }
     }
 
-    /// Loads the user configuration, creating it from the bundled default when missing.
+    /// 加载用户配置；文件缺失时从 bundled default 创建。
     ///
-    /// Behaviour, in order:
-    /// - `~/.config/spool/config.json` next to the target file exists: print one line to
-    ///   `stderr` saying that file is no longer read. It is neither deleted nor renamed.
-    /// - Target file missing: create the directory, copy the bundled `default.lua` into
-    ///   place, then load the file that was just written. A write failure prints one line
-    ///   to `stderr` and falls back to the in-memory default instead of crashing.
-    /// - Target file present: never modified. An unreadable file, a syntax error, a runtime
-    ///   error, an evaluation-budget abort or a wrong field type each print one line to
-    ///   `stderr` and return `LayoutConfig.default` as a whole.
+    /// 行为顺序：
+    /// - 目标文件旁存在 `~/.config/spool/config.json`：向 `stderr` 打印一行，说明该文件不再读取；
+    ///   不删除也不重命名它。
+    /// - 目标文件缺失：创建目录，把 bundled `default.lua` 复制过去，并加载刚写入的文件。写入失败时
+    ///   改用已解析的 bundled default，而不是崩溃。
+    /// - 目标文件存在：永不修改。不可读、语法错误、运行时错误、
+    ///   超时或字段类型错误时各向 `stderr` 打一行，并整份返回解析后的 bundled default。若 bundled
+    ///   资源也缺失或非法，最终才返回内存 `LayoutConfig.default`。
     ///
-    /// This runs once at daemon start; there is no hot reload, so editing the file takes
-    /// effect after a restart.
+    /// 此方法只在 daemon 启动时运行一次，没有热重载，所以修改文件后需重启才生效。
     ///
-    /// It does not delegate to `load(fromSource:)` on purpose: the file version owns the
-    /// startup copy and reports the *path* in its `stderr` line, while the in-memory version
-    /// can only report a chunk name. Sharing one code path would lose the path text that
-    /// actually tells a user which file is broken.
-    public static func load(from path: String = LayoutConfig.defaultConfigPath) -> LayoutConfig {
+    /// 这里刻意不委托 `load(fromSource:)`：文件版负责启动复制，并在 `stderr` 中报告真实路径；内存版
+    /// 只能报告 chunk 名。共用一条路径会丢掉用户定位坏文件所需的路径文本。
+    public static func load(
+        from path: String = LayoutConfig.defaultConfigPath,
+        bundledSource: () -> String? = BundledDefaultConfig.text
+    ) -> LayoutConfig {
         warnIfLegacyJSONExists(beside: path)
 
         let fileManager = FileManager.default
         if !fileManager.fileExists(atPath: path) {
-            guard writeBundledDefaultConfig(to: path) else {
-                return .default
+            guard writeBundledDefaultConfig(to: path, bundledSource: bundledSource) else {
+                return loadBundledDefault(from: bundledSource)
             }
         }
 
@@ -164,35 +192,31 @@ extension LayoutConfig {
             source = try String(contentsOfFile: path, encoding: .utf8)
         } catch {
             reportConfigFailure(path: path, reason: "\(error)")
-            return .default
+            return loadBundledDefault(from: bundledSource)
         }
 
         do {
             return try parseLua(source, chunkName: "config.lua")
         } catch let error as LuaRuntimeError {
             reportConfigFailure(path: path, reason: error.message)
-            return .default
+            return loadBundledDefault(from: bundledSource)
         } catch {
             reportConfigFailure(path: path, reason: "\(error)")
-            return .default
+            return loadBundledDefault(from: bundledSource)
         }
     }
 
     // MARK: - Startup copy
 
-    /// Writes the bundled default configuration to `path`, creating parent directories.
+    /// 把 bundled default 写入 `path`，必要时创建父目录。
     ///
-    /// Returns `false` after printing one `stderr` line when the bundled file is missing or
-    /// the write fails (permissions, full disk). Never traps: a window manager that cannot
-    /// write its default config should still start with the built-in values.
-    private static func writeBundledDefaultConfig(to path: String) -> Bool {
-        guard let defaultText = BundledDefaultConfig.text() else {
-            reportConfigFailure(
-                path: path,
-                reason: "the bundled default configuration is missing, cannot create the file"
-            )
-            return false
-        }
+    /// bundled 文本不可用或写入失败（权限、磁盘满）时返回 `false`。写入失败在这里打印一行；
+    /// bundled 文本缺失则由 `loadBundledDefault(from:)` 报告，并继续执行回退链。
+    private static func writeBundledDefaultConfig(
+        to path: String,
+        bundledSource: () -> String?
+    ) -> Bool {
+        guard let defaultText = bundledSource() else { return false }
 
         let url = URL(fileURLWithPath: path)
         do {
@@ -229,7 +253,7 @@ extension LayoutConfig {
     /// Writes one diagnostic line to `stderr` for a file that could not be used.
     private static func reportConfigFailure(path: String, reason: String) {
         FileHandle.standardError.write(
-            Data("spool: config error at \(path): \(reason); using built-in defaults.\n".utf8)
+            Data("spool: config error at \(path): \(reason); using bundled defaults.\n".utf8)
         )
     }
 
@@ -239,7 +263,14 @@ extension LayoutConfig {
     /// chunk name where the path would be, so the two kinds of failure read alike in a log.
     private static func reportSourceFailure(chunkName: String, reason: String) {
         FileHandle.standardError.write(
-            Data("spool: config error in \(chunkName): \(reason); using built-in defaults.\n".utf8)
+            Data("spool: config error in \(chunkName): \(reason); using bundled defaults.\n".utf8)
+        )
+    }
+
+    /// 报告回退链第二层也不可用。
+    private static func reportBundledDefaultFailure(reason: String) {
+        FileHandle.standardError.write(
+            Data("spool: bundled default error: \(reason); using built-in defaults.\n".utf8)
         )
     }
 

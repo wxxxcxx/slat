@@ -114,8 +114,11 @@ struct KeyBindingTests {
             return error is LuaRuntimeError
         }
 
-        // 不提供别名或静默迁移：同一份文件里的 `gap = 30` 也不能幸存。
-        #expect(LayoutConfig.load(fromSource: source) == LayoutConfig.default)
+        // 不提供别名或静默迁移：同一份文件里的 `gap = 30` 不能幸存，回退结果恢复 bundled 的
+        // `cmd+alt+r -> reconcile`。
+        let bundledDefault = try LayoutConfig.parseLua(try bundledDefaultSource())
+        #expect(LayoutConfig.load(fromSource: source) == bundledDefault)
+        #expect(bundledDefault.keyBindings.first?.action == .reconcile)
     }
 
     // MARK: - 3. Unknown action name rejects the whole file
@@ -139,8 +142,9 @@ struct KeyBindingTests {
         }
 
         // The non-throwing entry point must fall back as a whole: `gap = 30` must NOT survive.
-        #expect(LayoutConfig.load(fromSource: source) == LayoutConfig.default)
-        #expect(LayoutConfig.load(fromSource: source).gap == LayoutConfig.default.gap)
+        let bundledDefault = try LayoutConfig.parseLua(try bundledDefaultSource())
+        #expect(LayoutConfig.load(fromSource: source) == bundledDefault)
+        #expect(LayoutConfig.load(fromSource: source).gap == bundledDefault.gap)
     }
 
     // MARK: - 3. A legal keys table
@@ -197,11 +201,12 @@ struct KeyBindingTests {
             return error is LuaRuntimeError
         }
 
-        #expect(LayoutConfig.load(fromSource: source) == LayoutConfig.default)
+        let bundledDefault = try LayoutConfig.parseLua(try bundledDefaultSource())
+        #expect(LayoutConfig.load(fromSource: source) == bundledDefault)
 
         // An unknown *modifier* is the other half of "unparseable", and must behave the same.
         let badModifier = #"keys = { { chord = "hyper+h", action = "reconcile" } }"#
-        #expect(LayoutConfig.load(fromSource: badModifier) == LayoutConfig.default)
+        #expect(LayoutConfig.load(fromSource: badModifier) == bundledDefault)
     }
 
     // MARK: - 5. keys entry with no chord
@@ -222,7 +227,8 @@ struct KeyBindingTests {
             return error is LuaRuntimeError
         }
 
-        #expect(LayoutConfig.load(fromSource: source) == LayoutConfig.default)
+        let bundledDefault = try LayoutConfig.parseLua(try bundledDefaultSource())
+        #expect(LayoutConfig.load(fromSource: source) == bundledDefault)
     }
 
     // MARK: - 6. keys entry with no action
@@ -243,7 +249,8 @@ struct KeyBindingTests {
             return error is LuaRuntimeError
         }
 
-        #expect(LayoutConfig.load(fromSource: source) == LayoutConfig.default)
+        let bundledDefault = try LayoutConfig.parseLua(try bundledDefaultSource())
+        #expect(LayoutConfig.load(fromSource: source) == bundledDefault)
     }
 
     // MARK: - 7. keys = {} is legal
@@ -307,7 +314,8 @@ struct KeyBindingTests {
 
         // Silent first-wins or last-wins would drop an action the user wrote; the whole file
         // falls back instead, and this assertion is what pins that choice down.
-        #expect(LayoutConfig.load(fromSource: source) == LayoutConfig.default)
+        let bundledDefault = try LayoutConfig.parseLua(try bundledDefaultSource())
+        #expect(LayoutConfig.load(fromSource: source) == bundledDefault)
     }
 
     // MARK: - 10. The shipped default.lua

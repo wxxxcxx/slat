@@ -136,7 +136,41 @@ struct LuaConfigTests {
 
     // MARK: - 4. Wrong field type rejects the whole file
 
-    @Test("a field with the wrong type falls back to the whole built-in default")
+    @Test("an invalid in-memory config falls back to the parsable bundled default")
+    func invalidSourceFallsBackToBundledDefault() {
+        let bundledSource = """
+        gap = 37
+        keys = { { chord = "cmd+alt+r", action = "reconcile" } }
+        """
+
+        let config = LayoutConfig.load(
+            fromSource: """
+            gap = 40
+            windowCornerRadius = "round"
+            """,
+            bundledSource: { bundledSource }
+        )
+
+        #expect(config.gap == 37)
+        #expect(config.backdropSpread == 18.5)
+        #expect(config.padding == LayoutConfig.default.padding)
+        #expect(config.keyBindings.map(\.action) == [.reconcile])
+        #expect(config.keyBindings.first?.chord.description == "alt+cmd+r")
+
+        let finalFallback = LayoutConfig.load(
+            fromSource: "gap = )",
+            bundledSource: { nil }
+        )
+        #expect(finalFallback == LayoutConfig.default)
+
+        let invalidBundledFallback = LayoutConfig.load(
+            fromSource: "gap = )",
+            bundledSource: { "gap = )" }
+        )
+        #expect(invalidBundledFallback == LayoutConfig.default)
+    }
+
+    @Test("a field with the wrong type falls back to the whole bundled default")
     func wrongFieldTypeFallsBackToWholeDefault() throws {
         // `gap` is valid but `windowCornerRadius` is not: the whole file is rejected, so the
         // custom gap must NOT survive.
@@ -153,10 +187,33 @@ struct LuaConfigTests {
             return true
         }
 
-        #expect(LayoutConfig.load(from: writeTemporaryConfig(source)) == LayoutConfig.default)
+        let bundledDefault = try LayoutConfig.parseLua(try bundledDefaultSource())
+        #expect(LayoutConfig.load(from: writeTemporaryConfig(source)) == bundledDefault)
         // Same rejection through the in-memory entry point that `spool config check` will use:
-        // it never throws, and it returns the whole default rather than the readable fields.
-        #expect(LayoutConfig.load(fromSource: source) == LayoutConfig.default)
+        // it never throws, and it returns the whole bundled default rather than readable fields.
+        #expect(LayoutConfig.load(fromSource: source) == bundledDefault)
+    }
+
+    @Test("an old retile file falls back to the bundled reconcile binding")
+    func invalidFileFallsBackToBundledDefault() throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let path = directory + "/init.lua"
+        try Data("""
+        gap = 40
+        keys = { { chord = "cmd+alt+r", action = "retile" } }
+        """.utf8).write(to: URL(fileURLWithPath: path))
+
+        let bundledSource = """
+        gap = 37
+        keys = { { chord = "cmd+alt+r", action = "reconcile" } }
+        """
+        let config = LayoutConfig.load(from: path, bundledSource: { bundledSource })
+
+        #expect(config.gap == 37)
+        #expect(config.keyBindings.count == 1)
+        #expect(config.keyBindings.first?.action == .reconcile)
+        #expect(config.keyBindings.first?.chord.description == "alt+cmd+r")
     }
 
     @Test("a table field with the wrong shape is rejected")
@@ -200,10 +257,11 @@ struct LuaConfigTests {
 
     // MARK: - 6. Syntax error
 
-    @Test("a syntax error falls back to the whole built-in default")
+    @Test("a syntax error falls back to the whole bundled default")
     func syntaxErrorFallsBackToDefault() throws {
         let path = writeTemporaryConfig("gap = ")
-        #expect(LayoutConfig.load(from: path) == LayoutConfig.default)
+        let bundledDefault = try LayoutConfig.parseLua(try bundledDefaultSource())
+        #expect(LayoutConfig.load(from: path) == bundledDefault)
 
         #expect {
             try LayoutConfig.parseLua("gap = ")
@@ -216,8 +274,9 @@ struct LuaConfigTests {
 
     // MARK: - 7. Infinite loop
 
-    @Test("an infinite loop is aborted within the budget and falls back to defaults")
+    @Test("an infinite loop is aborted within the budget and falls back to bundled defaults")
     func infiniteLoopFallsBackWithinBudget() throws {
+        let bundledDefault = try LayoutConfig.parseLua(try bundledDefaultSource())
         let started = Date()
         let outcome = runWithWatchdog {
             LayoutConfig.load(from: writeTemporaryConfig("while true do end"))
@@ -228,7 +287,7 @@ struct LuaConfigTests {
         case .timedOut:
             Issue.record("while true do end did not terminate within the 5 s watchdog")
         case .finished(let result):
-            #expect(try result.get() == LayoutConfig.default)
+            #expect(try result.get() == bundledDefault)
         }
         // The default wall-clock budget is 2 s and the instruction budget trips in
         // milliseconds; 3 s proves the evaluation was cut short, not merely slow.
@@ -293,6 +352,7 @@ struct LuaConfigTests {
         // is an ordinary Lua error, so `pcall` catches it and the outer `while true` retries
         // forever. With the config sandbox it must terminate.
         let source = "while true do pcall(function() while true do end end) end"
+        let bundledDefault = try LayoutConfig.parseLua(try bundledDefaultSource())
 
         let started = Date()
         let outcome = runWithWatchdog {
@@ -307,7 +367,7 @@ struct LuaConfigTests {
             )
         case .finished(let result):
             // `pcall` is nil, so the chunk raises "attempt to call a nil value" immediately.
-            #expect(try result.get() == LayoutConfig.default)
+            #expect(try result.get() == bundledDefault)
         }
         #expect(elapsed < 3.0)
     }
@@ -320,6 +380,7 @@ struct LuaConfigTests {
         pcall = function(f) return f() end
         while true do pcall(function() while true do end end) end
         """
+        let bundledDefault = try LayoutConfig.parseLua(try bundledDefaultSource())
 
         let started = Date()
         let outcome = runWithWatchdog {
@@ -331,7 +392,7 @@ struct LuaConfigTests {
         case .timedOut:
             Issue.record("a pure-Lua pcall replacement swallowed the budget abort")
         case .finished(let result):
-            #expect(try result.get() == LayoutConfig.default)
+            #expect(try result.get() == bundledDefault)
         }
         #expect(elapsed < 3.0)
     }
@@ -424,7 +485,7 @@ struct LuaConfigTests {
         #expect(try String(contentsOfFile: path, encoding: .utf8) == userText)
     }
 
-    @Test("an unwritable config location falls back to defaults instead of crashing")
+    @Test("an unwritable config location falls back to bundled defaults instead of crashing")
     func unwritableLocationFallsBack() throws {
         // A path whose parent is a regular file: creating the directory must fail.
         let directory = try makeTemporaryDirectory()
@@ -432,8 +493,16 @@ struct LuaConfigTests {
         let blocker = directory + "/blocked"
         try Data("not a directory".utf8).write(to: URL(fileURLWithPath: blocker))
 
-        let config = LayoutConfig.load(from: blocker + "/init.lua")
-        #expect(config == LayoutConfig.default)
+        let bundledSource = """
+        gap = 37
+        keys = { { chord = "cmd+alt+r", action = "reconcile" } }
+        """
+        let config = LayoutConfig.load(
+            from: blocker + "/init.lua",
+            bundledSource: { bundledSource }
+        )
+        #expect(config.gap == 37)
+        #expect(config.keyBindings.map(\.action) == [.reconcile])
     }
 
     // MARK: - Legacy config.json notice
@@ -450,6 +519,8 @@ struct LuaConfigTests {
 
         // The JSON value must not be applied; the JSON file must still exist unchanged.
         #expect(config.clearingKeyBindings == LayoutConfig.default)
+        #expect(config.keyBindings.count == 12)
+        #expect(config.keyBindings.first?.action == .reconcile)
         #expect(FileManager.default.fileExists(atPath: legacy))
         #expect(try String(contentsOfFile: legacy, encoding: .utf8) == #"{"gap": 99}"#)
     }
