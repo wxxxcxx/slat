@@ -77,8 +77,8 @@
 | 10 | `FloatingGeometryTests` / Floating geometry | 11 | `FloatingGeometry` 命令结果 | M：移动、缩放、clamp、settle 四组（ticket 05 完成，6 条） | 6 |
 | 11 | `FloatingLayerTests` / Floating layer + Focus ownership | 19 | `FloatingLayer` 与 `FocusOwner` | M：层序、缓存、导航、焦点归属四组（ticket 05 完成，10 条） | 10 |
 | 12 | `GlobalMembershipReconcileTests` / Global membership reconciliation | 6 | `TilingCoordinator` 的 Known Space 成员迁移 | M：并入 Space 生命周期场景组 | 6 |
-| 13 | `GracefulRestoreRosterTests` / Graceful restore covers every offscreen managed window | 7 | `TilingCoordinator` / `SafetyRestorer` 的恢复名单 | M：与 14 合并为一个恢复场景组 | 5 |
-| 14 | `GracefulRestoreTests` / Graceful restore verifies where the window actually landed | 5 | `TilingCoordinator` / `SafetyRestorer` 的落地验证 | M：与 13 合并 | 5 |
+| 13 | `GracefulRestoreRosterTests` / Graceful restore covers every offscreen managed window | 7 | `TilingCoordinator.gracefulRestore()` 的恢复名单 | M：并入 `Coordinator restore and rescue / Restore results`；跨屏判定、受管成员、无替身与系统夹帧场景保留 | 3 |
+| 14 | `GracefulRestoreTests` / Graceful restore verifies where the window actually landed | 5 | `TilingCoordinator.gracefulRestore()` 的落地验证 | M：并入恢复结果组；读回落地、拒绝、未落地诊断与重试场景保留 | 1 |
 | 15 | `IPCTests` / Local IPC & RPC Protocol Tests | 9 | `SpoolIPC` 的真实 socket 与协议值 | K/M：保留往返；3 条 ran/queued/disabled 测试合并为 1 条 `allCases` 参数化成功契约；缺失 daemon 改为断言实际发送失败 | 7 |
 | 16 | `KeyBindingTests` / Configured key bindings | 27 | `KeyBinding` 值契约、`KeyBindingTable` 匹配、Lua 配置动作 | M/X：值契约留 `SpoolSettings`，匹配留 `SpoolCore`，配置输入留 `SpoolLuaConfig` | 12 |
 | 17 | `KeyChordTests` / KeyChord parsing | 27 | `KeyChord.init(parsing:)`、`description`、错误模式 | M/D：别名与键族参数化，错误按边界表驱动；删除 OptionSet 位形状测试 | 10 |
@@ -93,10 +93,10 @@
 | 26 | `ManualReconcileUserSurfaceTests` / Manual Reconcile user surface | 5 | CLI 当前入口、帮助、退出码和文档 | M/R：README、真实 CLI 帮助、旧命令失败各留 1 条；默认键位由 Lua 配置契约覆盖，源码术语检查无用户可观察契约而删除 | 3 |
 | 27 | `MenuTests` / Menu bar commands | 1 | `SpoolAppCore` 菜单到 RPC 映射 | K | 1 |
 | 28 | `ModifierDragSwapTests` / A cmd+alt drag swaps the window under the cursor | 4 | `TilingCoordinator` 手势结果 | M：并入拖动/命中场景组 | 4 |
-| 29 | `MultiDisplayRestoreTests` / A window on another display is not offscreen | 3 | `TilingCoordinator` / `SafetyRestorer` 的屏外判定 | M：并入恢复场景组 | 3 |
+| 29 | `MultiDisplayRestoreTests` / A window on another display is not offscreen | 3 | `TilingCoordinator` 对全部显示器的屏外判定 | M：并入恢复与 rescue 结果组；副屏窗口不被召回 | 1 |
 | 30 | `OverlayPlacementTests` / Overlay redraw is skipped when nothing moved | 5 | `OverlayPlacement` 的几何结果 | M：首次、隐藏、未变、变化四组（ticket 05 完成，3 条） | 3 |
-| 31 | `RescueOwnParkedTests` / Orphan rescue leaves our own parked windows alone + A float returns to the tree only when its subrole becomes readable | 4 | `TilingCoordinator` 的 rescue 与浮动归属 | M：并入 rescue/浮动场景组 | 4 |
-| 32 | `RescueTests` / Rescue reports how many windows it moved | 6 | `TilingCoordinator` rescue 结果与 CLI/IPC 用户面 | M/X：坐标/拒绝结果留协调器，CLI 成功语义交给 15/26 | 4 |
+| 31 | `RescueOwnParkedTests` / Orphan rescue leaves our own parked windows alone + A float returns to the tree only when its subrole becomes readable | 4 | `TilingCoordinator.orphanRescue()` 与浮动归属 | M：并入 `Rescue results` / `Floating ownership`；自身 parked、真实孤儿与用户浮动归属保留 | 3 |
+| 32 | `RescueTests` / Rescue reports how many windows it moved | 6 | `TilingCoordinator.orphanRescue()` 结果与 rescue CLI 文案 | M/X：屏外/移动/拒绝/不可读留协调器，IPC 载荷交给 IPC 面；保留一条 CLI 成功语义测试 | 2 |
 | 33 | `ScreenCaptureTests` / Screen capture goes through a port | 3 | `TilingCoordinator` + `Capture` port | K/M：保留端口协作和权限降级 | 3 |
 | 34 | `SessionWindowSetObserverTests` / Session window set observation | 7 | `SessionWindowSetObserving` + 协调器接线 | M：观察器事实、失败快照、启动/停止、协调器脏标记 | 5 |
 | 35 | `System/SpoolOSModelContractTests` / SpoolOS model contracts | 6 | `SpaceID` 的值与 Codable 契约 | M：字面量/相等/哈希/编码合成一组 | 3 |
@@ -116,7 +116,7 @@
 | 49 | `WindowPortsLayoutTests` / Layout runs entirely through injected desktop ports | 4 | `TilingCoordinator` 的端口端到端场景 | R/M：已并入 `Coordinator layout` 的落位、拉回、拒绝与跳过场景；不单列 suite | 0 |
 | 50 | `System/WindowFilterContractTests` / SpoolOS window filtering contracts | 15 | `SpoolOS` 的 CG/AX 尺寸优先级和过滤器 | M：CG/AX 优先级、未知尺寸与组合过滤合成三组 | 3 |
 
-**合计：现有 481 条，第一阶段约 275 条声明。** 这个数字不是验收指标；若某个行为无法在目标接口上被覆盖，应保留测试并重新讨论 seam，而不是为了数字删除测试。
+**合计：现有 481 条，第一阶段约 263 条声明。** 这个数字不是验收指标；若某个行为无法在目标接口上被覆盖，应保留测试并重新讨论 seam，而不是为了数字删除测试。
 
 ## 明确的删除与替换候选
 

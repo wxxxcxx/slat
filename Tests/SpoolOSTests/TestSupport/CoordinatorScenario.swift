@@ -90,6 +90,20 @@ final class CoordinatorScenario {
         desktop.close(windowID)
     }
 
+    func setDisplays(_ displays: [DisplayInfo]) {
+        desktop.setDisplays(displays)
+    }
+
+    @discardableResult
+    func restore() -> Int {
+        coordinator.gracefulRestore()
+    }
+
+    @discardableResult
+    func rescue() -> RescueOutcome {
+        coordinator.orphanRescue()
+    }
+
     func showSpace(_ spaceID: SpaceID) {
         desktop.setDisplays([
             DisplayInfo(
