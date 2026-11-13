@@ -1,7 +1,7 @@
 import SpoolOS
 import Foundation
 
-/// Who currently holds focus: a node in the tiling tree, or a window in the
+/// Who currently holds focus: a node in the Container Tree, or a window in the
 /// floating layer.
 ///
 /// One sum type rather than two optionals, because "which layer has focus" is a
@@ -10,7 +10,7 @@ import Foundation
 ///
 /// Spec: `.scratch/floating-layer/spec.md` §7.3.
 public enum FocusOwner: Equatable, Hashable, Sendable, CustomStringConvertible {
-    /// Focus sits on a container in the tiling tree (a leaf, or a split selected
+    /// Focus sits on a container in the Container Tree (a leaf, or a split selected
     /// by `focus parent`).
     case tiling(UUID)
 

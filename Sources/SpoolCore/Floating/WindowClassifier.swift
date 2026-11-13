@@ -1,7 +1,7 @@
 import SpoolOS
 import Foundation
 
-/// The classification of a managed window: does it belong to the tiling tree,
+/// The classification of a managed window: does it belong to the Container Tree,
 /// to the floating layer, or neither?
 ///
 /// Spec: `.scratch/floating-layer/spec.md` §2.

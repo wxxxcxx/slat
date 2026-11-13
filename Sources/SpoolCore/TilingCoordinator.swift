@@ -305,7 +305,7 @@ public final class TilingCoordinator: SyncTickRunner {
     public var focusedTiledNode: ContainerNode? { model.tree.focusedNode }
 
     /// The window that holds focus, whichever layer it lives in. Use this rather than
-    /// `tree.focusedWindowID`, which only answers for the tiling tree.
+    /// `tree.focusedWindowID`, which only answers for the Container Tree.
     public var focusedWindowID: WindowID? { focus.focusedWindowID }
 
     public var isCurrentSpaceFullScreen: Bool { focus.isCurrentSpaceFullScreen }
@@ -716,7 +716,7 @@ public final class TilingCoordinator: SyncTickRunner {
 
     // MARK: - Layer toggling and floating geometry
 
-    /// Moves the focused window between the tiling tree and the floating layer (§9.7.6).
+    /// Moves the focused window between the Container Tree and the floating layer (§9.7.6).
     ///
     /// The directions do not share a tail: floating → tiling hands focus to the node the tree just
     /// installed; tiling → floating raises the float afterwards. Both then lay out and repaint.

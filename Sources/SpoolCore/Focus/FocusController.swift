@@ -14,7 +14,7 @@ import SpoolSettings
 /// a stale OS reading from contradicting the owner. The bubble is `FocusBackdrop`, a drawing rule rather than
 /// a focus rule, and this type only asks it to repaint.
 ///
-/// `ContainerTree.focusedNodeID` keeps tracking focus *inside the tiling tree* and is left untouched when
+/// `ContainerTree.focusedNodeID` keeps tracking focus *inside the Container Tree* and is left untouched when
 /// focus moves to a float, so returning with `focusTiling()` lands back where the user left off.
 ///
 /// Spec: `.scratch/floating-layer/spec.md` §3, §9.5, §9.6, §9.7.3.
@@ -72,7 +72,7 @@ final class FocusController {
     var floatingWindowID: WindowID? { owner.floatingWindowID }
 
     /// The window that holds focus, whichever layer it lives in. Use this rather than `tree.focusedWindowID`,
-    /// which only answers for the tiling tree.
+    /// which only answers for the Container Tree.
     var focusedWindowID: WindowID? {
         switch owner {
         case .tiling:
@@ -103,7 +103,7 @@ final class FocusController {
         owner = .floating(windowID)
     }
 
-    /// Records that the tiling tree owns focus. `nodeID` is passed in so a caller can claim focus for a node it
+    /// Records that the Container Tree owns focus. `nodeID` is passed in so a caller can claim focus for a node it
     /// has just installed, which is what the layer toggle does.
     func claimTilingFocus(nodeID: UUID?) {
         owner = nodeID.map(FocusOwner.tiling) ?? .none
@@ -157,10 +157,10 @@ final class FocusController {
         finishTilingMove(config: config)
     }
 
-    /// `focus parent` from a float leaves the layer and returns to the tiling tree (§9.3).
+    /// `focus parent` from a float leaves the layer and returns to the Container Tree (§9.3).
     ///
     /// i3 jumps to the enclosing workspace because its floats are wrapped in a container; the flat layer has
-    /// no wrapper, so the nearest equivalent is the tiling tree itself.
+    /// no wrapper, so the nearest equivalent is the Container Tree itself.
     func focusParent(config: LayoutConfig) {
         if case .floating = owner {
             focusTiling(config: config)
@@ -175,7 +175,7 @@ final class FocusController {
 
     func focusChild(config: LayoutConfig) {
         if case .floating = owner {
-            // A float has no children; descend into the tiling tree instead.
+            // A float has no children; descend into the Container Tree instead.
             focusTiling(config: config)
             return
         }
@@ -197,7 +197,7 @@ final class FocusController {
         moveToFloat(entry, config: config)
     }
 
-    /// Moves focus back to the tiling tree, at the container that last held it.
+    /// Moves focus back to the Container Tree, at the container that last held it.
     ///
     /// Spec: `.scratch/floating-layer/spec.md` §3.
     func focusTiling(config: LayoutConfig) {
@@ -373,7 +373,7 @@ final class FocusController {
     /// Repairs focus when the focused float is no longer in the layer (§9.7.3).
     ///
     /// A float leaves the layer by being closed, minimised, made fullscreen or hidden, so focus can be sitting
-    /// on a window that is not managed. Fall back to a surviving float, or to the tiling tree when none is left.
+    /// on a window that is not managed. Fall back to a surviving float, or to the Container Tree when none is left.
     func recoverFocusIfFloatLost(config: LayoutConfig) {
         guard let lost = owner.floatingWindowID,
               !managed.floatingLayer.order.contains(lost) else {

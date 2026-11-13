@@ -145,7 +145,7 @@ final class WindowModel {
     /// belongs to the floating layer.
     ///
     /// Both layers count as "already known", the rule `reconcileMembership` states at its `managedIDs`
-    /// line. A float left in this list would be rebuilt into the tiling tree by `insertDwindle` and then
+    /// line. A float left in this list would be rebuilt into the Container Tree by `insertDwindle` and then
     /// laid out by `applyLayout`, so the float would stop behaving like one and `status` would count it
     /// twice.
     ///

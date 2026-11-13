@@ -42,7 +42,7 @@ final class ManagedWindows {
 
     /// The floating layer for the active Space.
     ///
-    /// Kept beside the tiling tree rather than inside it: floating windows have no parent, no children
+    /// Kept beside the Container Tree rather than inside it: floating windows have no parent, no children
     /// and no ratios, so they cannot join `ContainerNode` without breaking `computeLayout`'s promise
     /// to lay out every node.
     let floatingLayer = FloatingLayer()
