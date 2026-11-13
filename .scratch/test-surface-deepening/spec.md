@@ -1,0 +1,212 @@
+# Test Surface Deepening 规格（测试迁移账本）
+
+> **Status:** `ready-for-agent`
+> **来源：** 2026-11-13 对当前测试基线、`.scratch/architecture-reset/spec.md` 的 R10 以及维护者“测试用例太多”的判断所做的代码库设计盘点。
+> **本轮边界：** 只建立迁移账本和目标**接口**，不修改生产代码，不删除或合并任何测试。账本经维护者确认后，再拆实现 ticket。
+
+## 问题陈述
+
+当前测试数量不是唯一的症状，但它已经暴露出测试面的形状问题：
+
+- `swift test` 执行 **481 条测试 / 52 个 suite**，测试代码约 **13,810 行**，生产 Swift 代码约 **14,842 行**。
+- `.scratch/architecture-reset/spec.md:204` 的完成时目标是约 100 条；同一规格又在 `:192` 要求纯函数继续单独测，在 `:174` 要求中途不得删测试。三条放在一起，没有可执行的收敛判据。R10（`:298`）已经记录了这个矛盾，但没有给出决定。
+- pre-commit 当前的计数是 **602**：它同时统计 `@Test` 和旧式 `func test...`，所以 481 条实际测试被记成 602。它保护的是文本形状，不是行为覆盖，也阻止测试数量因为 deepening 而正常下降。
+- 大多数 suite 是按 ticket 或缺陷批次命名的，例如 `Floating window defect fixes D1-D5`、`Manual reconcile requests a full sync tick`、`Global membership reconciliation`。这使测试历史可读，却使模块当前**接口**不可读。
+- 少数测试直接测试测试假实现、内部委派或实现结构。它们会在内部重构时变化，却不是调用方必须知道的事实。
+
+因此，目标不是把数字压到某个 KPI，而是把测试重新收拢到少数深模块的**接口**上。测试数量应当随接口表面收敛，而不是先设一个数字再删行为。
+
+### 基线
+
+- 2026-11-13：`swift test` 为 **481 tests / 52 suites**，约 11.7 秒。
+- 第一次基线运行出现 1 个失败，随后连续四次全绿。失败没有被复现，也没有被归因；它是独立的不稳定信号，不构成本轮删除测试的理由。
+- pre-commit 文本计数：**602**（481 个 `@Test` + 121 个旧式 `func test...`）。
+
+## 解决方案
+
+为 Spool 建立一组明确的测试面，并把现有 suite 全部映射到这些面：
+
+### 目标接口
+
+| 模块 | 测试面的接口 | 测试责任 |
+| --- | --- | --- |
+| `SpoolCore` / `TilingCoordinator` | 公开命令、可观察的布局结果、注入的桌面世界 | 布局、对账、Space 生命周期、闸门、窗口动作、恢复、诊断和端口协作 |
+| `SpoolCore` / `ContainerTree` | 树操作、焦点导航、布局计算 | 槽位/比例/节点身份、焦点规则、增删换位、方向换位、方向翻转 |
+| `SpoolCore` / `TilingEvaluator`、`FloatingGeometry`、`FloatingLayer` | 纯计算接口 | 四态判定、几何命令结果、浮动层顺序与焦点归属 |
+| `SpoolCore` / `LayoutScheduler`、`LayoutApplier`、`SyncTick` | 深模块接口或协调器可观察结果 | 脏标记、闸门、执行顺序、跳过与收敛 |
+| `SpoolSettings` | `KeyChord`、`KeyBinding`、`LayoutConfig` 的值契约 | 解析、规范化、序列化、匹配、配置值默认 |
+| `SpoolLuaConfig` | `LayoutConfig.parseLua`、`LayoutConfig.load`、`ConfigFileOperations.check/reset` | 文件生命周期、整份回退、Lua 沙箱、预算、默认值 |
+| `SpoolOS` | `DesktopReading`、`WindowWriting`、`Capture`、`DiagnosticsReporting`、`SessionWindowSetObserving` 及其值类型 | 系统 adapter 的边界契约、可区分的失败模式、模型转换 |
+| `SpoolIPC` | `IPCServer` / `IPCClient` / `RPCProtocol` | 真实临时 socket 往返、载荷类型、协议兼容 |
+| `SpoolAppCore` | 菜单到 RPC 的命令映射 | 菜单命令的用户可见结果 |
+| CLI 用户面 | 命令、帮助、退出码和文档中的当前入口 | 不再把内部函数或旧入口当成用户命令 |
+
+### 测试面规则
+
+1. **接口即测试面。** 测试穿过调用方和测试共享的接口；如果需要绕过接口才能测，先检查模块形状，而不是给测试开后门。
+2. **替换，而不是叠加。** 一旦某个行为在新接口上有场景测试，旧的浅模块测试就删除，不保留两份“以防万一”的断言。
+3. **纯函数只在它是模块接口或高风险计算时单独测。** “纯”不等于“必须有自己的测试文件”。被深模块完全包住的读取助手、字段转换和中间步骤由模块接口场景覆盖。
+4. **不测试测试假实现。** `FakeDesktop returns ...`、`FakeCapture ...` 之类只证明假实现按照测试代码工作，不证明生产契约。
+5. **不测试实现结构。** `coordinator delegates to ...`、`engine never calls ...` 这类测试要么改成用户可观察结果，要么交给 seam、类型系统、编译依赖或静态检查。
+6. **`@Test(arguments:)` 只用于同一契约的多组输入。** 它可以消除样板，但不能把不同行为伪装成一条测试，也不能用来绕过测试数量审查。
+7. **删除必须有去向。** 每条被删除的测试必须满足至少一条：已有更深接口的替代场景；它只测假实现/实现结构；它断言的契约已被类型系统保证。没有去向的测试不删。
+
+### 第一阶段目标
+
+不设“约 100 条”的硬指标。按本账本的合并/替换关系，第一阶段预计保留 **约 270–300 条声明**，同时保留或提高接口行为覆盖：
+
+- 消失的是重复的浅层断言的实现形状测试。
+- 保留的是 `TilingCoordinator` 的场景、纯计算的边界、系统 adapter 的失败契约和 IPC 往返。
+- 若迁移后发现仍有重复，再开第二轮收敛；不以数量作为验收本身。
+
+## suite 迁移账本
+
+状态代码：`K` 保留并重命名/重组；`M` 合并到目标 suite；`R` 由更深接口的替代场景覆盖；`D` 无可保留契约，删除；`X` 移到更合适的模块测试面。当前与目标计数都是声明数，不是执行案例数。
+
+| # | 当前文件 / suite | 现有 | 目标接口与去向 | 处理 | 目标约数 |
+| ---: | --- | ---: | --- | --- | ---: |
+| 01 | `AppKitEventEntryTests` / daemon enters AppKit as an accessory application | 3 | `SpoolOS` Daemon AppKit event entry | K | 3 |
+| 02 | `ConfigFileOperationsTests` / spool config file operations | 13 | `ConfigFileOperations.check/reset` | M：按 check、reset、默认文件三组场景合并 | 10 |
+| 03 | `ContainerTreeTests` / Container Tree & i3 Layout Tests | 33 | `ContainerTree` 树操作与布局 | M/R：按 dwindle、focus、slot/ratio、orientation 四组不变式重组 | 12 |
+| 04 | `ContainerUnderTests` / The container under the cursor | 3 | `DragToSwap.containerUnder` 与协调器手势场景 | M：并入手势/命中测试组 | 3 |
+| 05 | `DiagnosticsTests` / Engine failures are reported instead of swallowed | 8 | `TilingCoordinator` + `DiagnosticsReporting` | M：按写入拒绝、窗口消失、跳过三组行为合并重复断言 | 7 |
+| 06 | `DisplaySpaceTests` / Display targeting and Space reads | 5 | `TilingCoordinator` 的显示器目标与 `SystemDesktop` 明确错误契约 | K/M：布局场景留在协调器，adapter 契约单独保留 | 4 |
+| 07 | `DisplayTypeTests` / Display Type Tests | 11 | `SpoolOS` 的 `DisplayID`、`DisplayType`、`SpaceType` 值契约 | M：默认值、未知值、Codable/描述合成到一组模型契约 | 7 |
+| 08 | `DragReconcileTests` / Dragging only leaves real window changes dirty | 13 | `TilingCoordinator` 的拖动闸门与窗口事实 | M：闸门、噪声事件、消失事件三个场景组 | 7 |
+| 09 | `FloatingDefectTests` / Floating window defect fixes D1-D5 | 14 | `TilingCoordinator` 的浮动动作、分类缓存和焦点回退 | M/R：按用户行为重命名，不保留缺陷批次作为 suite | 9 |
+| 10 | `FloatingGeometryTests` / Floating geometry | 11 | `FloatingGeometry` 命令结果 | M：移动、缩放、clamp、settle 四组 | 6 |
+| 11 | `FloatingLayerTests` / Floating layer + Focus ownership | 19 | `FloatingLayer` 与 `FocusOwner` | M：层序、缓存、导航、焦点归属四组 | 10 |
+| 12 | `GlobalMembershipReconcileTests` / Global membership reconciliation | 6 | `TilingCoordinator` 的 Known Space 成员迁移 | M：并入 Space 生命周期场景组 | 6 |
+| 13 | `GracefulRestoreRosterTests` / Graceful restore covers every offscreen managed window | 7 | `TilingCoordinator` / `SafetyRestorer` 的恢复名单 | M：与 14 合并为一个恢复场景组 | 5 |
+| 14 | `GracefulRestoreTests` / Graceful restore verifies where the window actually landed | 5 | `TilingCoordinator` / `SafetyRestorer` 的落地验证 | M：与 13 合并 | 5 |
+| 15 | `IPCTests` / Local IPC & RPC Protocol Tests | 9 | `SpoolIPC` 的真实 socket 与协议值 | K/M：保留往返，命令成功状态按同一契约表驱动 | 8 |
+| 16 | `KeyBindingTests` / Configured key bindings | 27 | `KeyBinding` 值契约、`KeyBindingTable` 匹配、Lua 配置动作 | M/X：值契约留 `SpoolSettings`，匹配留 `SpoolCore`，配置输入留 `SpoolLuaConfig` | 12 |
+| 17 | `KeyChordTests` / KeyChord parsing | 27 | `KeyChord.init(parsing:)`、`description`、错误模式 | M/D：别名与键族参数化，错误按边界表驱动；删除 OptionSet 位形状测试 | 10 |
+| 18 | `LayoutCommandTests` / Layout Command Wiring Tests | 7 | `ContainerTree.setOrientation` 与 `RPCMethod.layout` | M/X：树行为并入树 suite，协议 raw value 交给 IPC 契约 | 5 |
+| 19 | `LayoutConfigTests` / LayoutConfig JSON decoding & config file loading | 11 | `LayoutConfig` 解码与 `parseLua/load` | M：默认、部分字段、非法输入、文件加载四组 | 8 |
+| 20 | `LayoutConvergenceTests` / 布局在系统不服从一次写入时收敛 | 5 | `TilingCoordinator` / `LayoutApplier` 的收敛结果 | M：并入布局应用场景组 | 4 |
+| 21 | `LayoutSchedulerTests` / Layout scheduler flushes only when dirty and ungated | 12 | `LayoutScheduler` 的脏标记、闸门和队列契约 | K/M：保留调度器接口测试，合并 gate 组合 | 10 |
+| 22 | `LayoutSkipTests` / Layout pass skips unchanged windows | 21 | `LayoutApplier` 的 effect/live-frame 跳过判定 | M/R：普通、proxy、parked、缺失 frame 四组场景 | 10 |
+| 23 | `LuaConfigTests` / Lua configuration loading | 25 | `LayoutConfig.parseLua/load` 与整份回退 | M：默认、字段形状、回退、沙箱/预算、文件生命周期 | 15 |
+| 24 | `LuaRuntimeTests` / Lua runtime | 21 | 不作为独立接口；由 `LayoutConfig.parseLua` 的行为覆盖 | R/D：保留 3 条外部安全契约，其余由 23 的配置场景替代 | 3 |
+| 25 | `ManualReconcileTests` / Manual reconcile requests a full sync tick | 16 | `TilingCoordinator.requestReconcile()` + `LayoutScheduler` | M：立即执行、queued、暂停、树保持、执行中事件五组 | 9 |
+| 26 | `ManualReconcileUserSurfaceTests` / Manual Reconcile user surface | 5 | CLI 当前入口、帮助、退出码和文档 | M：README/帮助/旧命令三组合并，保留用户可观察契约 | 3 |
+| 27 | `MenuTests` / Menu bar commands | 1 | `SpoolAppCore` 菜单到 RPC 映射 | K | 1 |
+| 28 | `ModifierDragSwapTests` / A cmd+alt drag swaps the window under the cursor | 4 | `TilingCoordinator` 手势结果 | M：并入拖动/命中场景组 | 4 |
+| 29 | `MultiDisplayRestoreTests` / A window on another display is not offscreen | 3 | `TilingCoordinator` / `SafetyRestorer` 的屏外判定 | M：并入恢复场景组 | 3 |
+| 30 | `OverlayPlacementTests` / Overlay redraw is skipped when nothing moved | 5 | `OverlayPlacement` 的几何结果 | M：首次、隐藏、未变、变化四组 | 3 |
+| 31 | `RescueOwnParkedTests` / Orphan rescue leaves our own parked windows alone + A float returns to the tree only when its subrole becomes readable | 4 | `TilingCoordinator` 的 rescue 与浮动归属 | M：并入 rescue/浮动场景组 | 4 |
+| 32 | `RescueTests` / Rescue reports how many windows it moved | 6 | `TilingCoordinator` rescue 结果与 CLI/IPC 用户面 | M/X：坐标/拒绝结果留协调器，CLI 成功语义交给 15/26 | 4 |
+| 33 | `ScreenCaptureTests` / Screen capture goes through a port | 3 | `TilingCoordinator` + `Capture` port | K/M：保留端口协作和权限降级 | 3 |
+| 34 | `SessionWindowSetObserverTests` / Session window set observation | 7 | `SessionWindowSetObserving` + 协调器接线 | M：观察器事实、失败快照、启动/停止、协调器脏标记 | 5 |
+| 35 | `SpaceIDTests` / SpaceID Tests | 6 | `SpaceID` 的值与 Codable 契约 | M：字面量/相等/哈希/编码合成一组 | 3 |
+| 36 | `SpaceSwitchStandInTests` / Switching Spaces discards the previous Space's stand-ins | 2 | `TilingCoordinator` 的 Space 生命周期 | M：并入 Space/stand-in 场景组 | 2 |
+| 37 | `SpoolOSTests` / SpoolOS Unified Window Model Tests | 7 | `SpoolOS` 模型、权限、枚举 facade | M/X：几何值移到 `SpoolSettings` 契约；系统 adapter 只保留明确可区分的失败 | 4 |
+| 38 | `StandInPresenterTests` / Stand-in presentation goes through a port | 4 | `TilingCoordinator` + `StandInPresenter` | K/M：保留呈现顺序和降级 | 4 |
+| 39 | `StandInWindowBehaviorTests` / Stand-in windows stay out of Mission Control | 2 | `SpoolCore` UI 窗口行为 | K | 2 |
+| 40 | `StandardWindowFallbackTests` / Standard window fallback without Accessibility | 6 | `SpoolOS` 窗口过滤 fallback | K/M：保留 layer/subrole/size floor 的边界契约 | 5 |
+| 41 | `SwapCommandTests` / Swap Command Wiring Tests | 5 | `ContainerTree.swapDirection` 与方向词解析 | M/X：树行为并入树 suite，词法归命令输入契约 | 4 |
+| 42 | `SyncTickTests` / Sync tick lays out without a membership change | 7 | `TilingCoordinator` 的 tick 可观察结果 | R/D：按布局/焦点顺序重组；删除“协调器委派给 SyncTick”的结构测试 | 4 |
+| 43 | `TilingEvaluatorTests` / Four-State Tiling Evaluator Tests | 8 | `TilingEvaluator` 的四态与固定尺寸边界 | K | 8 |
+| 44 | `VisibleSpaceReconcileTests` / Visible Space full reconciliation | 18 | `TilingCoordinator` 的 Visible Space 生命周期 | M：Space 集合、显示归属、成员变化、不可见 Space 四组 | 10 |
+| 45 | `WindowClassifierTests` / Floating window classification | 9 | `WindowClassifier` 的分类规则 | M：规则表与缓存边界 | 6 |
+| 46 | `WindowFilterTests` / Window filter presets | 8 | `SpoolOS` 窗口过滤 presets | M：preset 语义与尺寸/进程排除四组 | 5 |
+| 47 | `WindowLayerOrderTests` / Window layer order under the pointer | 6 | `TilingCoordinator` 的层序选择 | M/D：保留 3 条用户可见选择；删除 adapter 直调断言和 Fake 自测 | 3 |
+| 48 | `WindowObservationTests` / Window facts mark the layout dirty | 4 | `SpoolOS.WindowObserving` + 协调器脏标记 | M：事实覆盖、重复事件、失败恢复三组 | 3 |
+| 49 | `WindowPortsLayoutTests` / Layout runs entirely through injected desktop ports | 4 | `TilingCoordinator` 的端口端到端场景 | R/M：作为布局场景基线保留 4 条，合并到目标布局 suite | 4 |
+| 50 | `WindowSizeFilterTests` / Window size floor reads CG bounds (D4) | 15 | `SpoolOS` 的 CG/AX 尺寸优先级和过滤器 | M：来源优先级、未知尺寸、own-process 三组 | 8 |
+
+**合计：现有 481 条，第一阶段约 293 条声明。** 这个数字不是验收指标；若某个行为无法在目标接口上被覆盖，应保留测试并重新讨论 seam，而不是为了数字删除它。
+
+## 明确的删除与替换候选
+
+以下条目先记录意图，实际删除必须在目标测试落地之后：
+
+### 删除，不保留独立测试
+
+- `KeyChordTests`：`KeyModifiers is an OptionSet with distinct bits`。位形状是类型实现细节，别名和行为表已经覆盖用户契约。
+- `WindowLayerOrderTests`：`the engine never calls WindowServer's layer API directly`。这是架构约束；由 `DesktopReading` seam、代码审查或静态检查保证，不应靠运行时的测试假实现证明。
+- `WindowLayerOrderTests`：`FakeDesktop returns the preset layer order`。它在测试假实现本身，不测试生产行为。
+- `SyncTickTests`：`the coordinator's tick delegates to SyncTick rather than deciding for itself`。它断言内部委派结构，调用方无法观察。
+- `SpoolOSTests`：只有在系统 adapter 无法在当前环境稳定提供事实上，才删除纯 facade 自测；`SystemDesktop().switchSpace`/`SystemCapture` 的明确错误契约按 R5 保留。
+
+### 替换到更深接口
+
+- `LuaRuntimeTests` 的读取助手、表读取、栈漂移、重复读取和大部分字段类型测试：由 `LayoutConfig.parseLua` 和 `ConfigFileOperations.check` 的配置场景替代。只保留沙箱逃逸、预算中止后仍可使用、配置错误可区分三类安全契约。
+- `ContainerTreeTests` 的逐条几何/方向例子：改成少量序列和不变式场景。重点保留“槽位和比例绑定到位置而非窗口”“删除后折叠 singleton split”“翻转整条祖先链但保持 child order/ratio/node identity”“focus wrapping 的 `on/off/force` 分歧”。
+- `ManualReconcileTests`、`DragReconcileTests`、`VisibleSpaceReconcileTests` 的重复闸门/成员变化场景：统一由 `TilingCoordinator` 的 Space 生命周期和调度场景覆盖；不再因为事件来自“手动、拖动、轮询”而复制同一成员断言。
+- `VisibleSpaceReconcileTests` 与 `GlobalMembershipReconcileTests` 的迁移/关闭/隐藏场景：合并为一个 Known Space 成员生命周期 suite。
+- `GracefulRestoreRosterTests`、`GracefulRestoreTests`、`MultiDisplayRestoreTests`：合并为一个“恢复结果”suite，保留落地验证、拒绝、屏外判定和名单边界。
+- `KeyChordTests` 与 `KeyBindingTests` 的 JSON/Lua 双重输入：值层只在 `SpoolSettings` 测契约，文件层只在 `SpoolLuaConfig` 测加载和整份回退，不在两层都断言同一字段。
+- `IPCTests` 中 `CLI treats a ran/queued/disabled reconcile response as success`：用一个参数化契约测试覆盖三种 wire status，成功语义仍由真正的 `RPCResponse` 值驱动。
+
+### 保留并重命名
+
+- `TilingEvaluatorTests`：四态本来就是独立纯接口，保留 8 条。
+- `LayoutSchedulerTests`：调度器是“什么时候跑”的唯一深模块，保留其闸门/脏标记/排空契约。
+- `IPCTests`：真实临时 socket 往返保留，不用 mock 替换。
+- `StandInWindowBehaviorTests`：它验证真实 AppKit 窗口属性，不是内部状态。
+- `MenuTests`：菜单到 RPC 的唯一用户出口，保留。
+
+## 测试文件组织
+
+第一阶段不新增 SwiftPM 测试 target，但在现有 `SpoolOSTests` 内按模块建立目录，减少“测试在哪个 suite”靠全文搜索的成本：
+
+```
+Tests/SpoolOSTests/
+  Coordinator/
+  Tree/
+  Settings/
+  LuaConfig/
+  System/
+  IPC/
+  App/
+  TestSupport/
+```
+
+suite 名以模块和契约命名，不以 ticket 或缺陷批次命名。`@Suite` 名应能回答“出问题时该看哪个模块”，而不是“这次改动来自哪张票”。
+
+## 硬约束替换
+
+当前 `.git/hooks/pre-commit` 的“测试文本数不得下降”必须在实施删除前替换，否则账本无法落地。建议：
+
+1. 保留计数打印，但不再以计数下降作为失败条件。
+2. 任何减少声明的提交必须在提交说明或迁移账本中写出：旧测试、替代接口测试、删除理由、覆盖是否保留。
+3. 不以 `--no-verify` 绕过；把规则改成允许“替换”，而不是允许“无说明删除”。
+4. 迁移完成后再决定是否给核心接口增加覆盖矩阵或静态架构检查；不要恢复一个以文本 `@Test` 数量为唯一输入的硬门。
+
+## 验收判据
+
+- [ ] 50 个含测试的文件都有明确去向，合计与 481 条基线一致。
+- [ ] 每条 `D` 或 `R` 都有明确的替代行为，或明确说明为何不再属于测试契约。
+- [ ] 目标 suite 按模块接口命名，不再按 ticket/缺陷批次命名。
+- [ ] `TilingCoordinator` 的布局、Space 生命周期、闸门、恢复和浮动行为分别有可读的场景组。
+- [ ] `LuaRuntime` 不再作为独立测试目标，配置安全契约由 `LayoutConfig.parseLua` 覆盖。
+- [ ] `swift test` 全绿；目标声明数落在约 270–300，且没有已知行为覆盖缺口。
+- [ ] pre-commit 的规则已完成替换，或明确记录一个单独的实现 ticket 和迁移期间的豁免方式。
+- [ ] 第一次基线出现过一次失败；实施期间若再次出现，记录失败的测试名和处理方式，不作为删除测试的替代。
+
+## 不在本轮范围
+
+- 生产代码的接口重构。本规格只决定测试迁移，不先改 `TilingCoordinator`、`ContainerTree` 或 Lua adapter 的生产接口。
+- 新增 SwiftPM 测试 target。
+- 引入 property-based testing 依赖。
+- 用测试数量作为发布或质量 KPI。
+- 把真实系统 adapter 的行为伪装成自动化可验证事实；真机验证仍单独进行。
+
+## 实现 ticket
+
+1. [01: 替换测试计数硬门](issues/01-replace-test-count-gate.md)
+2. [02: 收拢 `SpoolSettings` 的值契约](issues/02-settings-value-contracts.md)
+3. [03: 收拢 Lua 配置加载路径](issues/03-lua-config-path.md)
+4. [04: 收拢 `ContainerTree` 命令路径](issues/04-container-tree-command-path.md)
+5. [05: 收拢纯布局与浮动核心](issues/05-pure-layout-floating-core.md)
+6. [06: 建立协调器布局场景与诊断路径](issues/06-coordinator-layout-diagnostics.md)
+7. [07: 收拢 Space 生命周期](issues/07-space-lifecycle.md)
+8. [08: 收拢 Manual Reconcile 与调度路径](issues/08-manual-reconcile-scheduler.md)
+9. [09: 收拢拖动与命中路径](issues/09-drag-gesture-path.md)
+10. [10: 收拢浮动动作与 stand-in 呈现](issues/10-floating-standin-path.md)
+11. [11: 收拢恢复与 rescue 路径](issues/11-restore-rescue-path.md)
+12. [12: 收拢 `SpoolOS` 模型与 adapter 契约](issues/12-spoolos-adapter-contracts.md)
+13. [13: 收拢 IPC、CLI 与菜单用户面](issues/13-ipc-cli-menu-surface.md)
+14. [14: 迁移总审计与基线冻结](issues/14-migration-audit.md)
