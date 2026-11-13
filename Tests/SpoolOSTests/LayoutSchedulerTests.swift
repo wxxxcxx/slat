@@ -179,6 +179,37 @@ struct LayoutSchedulerTests {
         #expect(recorder.flushes == 1)
     }
 
+    // MARK: - Manual Reconcile request
+
+    @Test("a clean manual request still runs, while a disabled request leaves no dirty mark")
+    @MainActor
+    func manualRequestOutcomes() {
+        let (scheduler, _, recorder) = Self.makeScheduler()
+
+        #expect(scheduler.requestReconcile(isTilingEnabled: true) == .ran)
+        #expect(recorder.flushes == 1, "manual reconcile cannot be just flushIfNeeded: clean still runs")
+
+        #expect(scheduler.requestReconcile(isTilingEnabled: false) == .disabled)
+        scheduler.flushIfNeeded()
+        #expect(recorder.flushes == 1, "disabled must not leave a request for the next tick")
+    }
+
+    @Test("a closed gate turns a manual request into one queued dirty mark")
+    @MainActor
+    func manualRequestQueuesBehindGate() {
+        let (scheduler, _, recorder) = Self.makeScheduler()
+
+        scheduler.setGate(.settling, open: false)
+        #expect(scheduler.requestReconcile(isTilingEnabled: true) == .queued)
+        #expect(scheduler.requestReconcile(isTilingEnabled: true) == .queued)
+        #expect(recorder.flushes == 0)
+
+        scheduler.setGate(.settling, open: true)
+        scheduler.flushIfNeeded()
+        scheduler.flushIfNeeded()
+        #expect(recorder.flushes == 1)
+    }
+
     // MARK: - 6 执行期间到达的事件不能被吞掉
 
     /// 这条钉的是三步顺序：**先清标记 → 再跑 → 跑完再查标记**。
