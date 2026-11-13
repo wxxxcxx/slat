@@ -67,7 +67,7 @@
 | ---: | --- | ---: | --- | --- | ---: |
 | 01 | `System/EventEntryTests` / SpoolOS daemon AppKit event entry | 3 | `SpoolOS` daemon AppKit event entry | K：补重复 `start()` 不重复注册 monitor 的生命周期契约 | 4 |
 | 02 | `ConfigFileOperationsTests` / spool config file operations | 13 | `ConfigFileOperations.check/reset` | M：按 check、reset、默认文件三组场景合并 | 10 |
-| 03 | `ContainerTreeTests` / Container Tree & i3 Layout Tests | 33 | `ContainerTree` 树操作与布局 | M/R：按 dwindle、focus、slot/ratio、orientation 四组不变式重组 | 12 |
+| 03 | `ContainerTreeTests` / Container Tree & i3 Layout Tests | 33 | `ContainerTree` 树操作与导航/布局 | R：12 条连续操作与不变式场景覆盖 dwindle、insert/remove、focus wrapping、slot/ratio、swap 和 orientation；33 条孤立例子被替代 | 12 |
 | 04 | `ContainerUnderTests` / The container under the cursor | 3 | `DragToSwap.containerUnder` 与协调器手势场景 | M：并入手势/命中测试组 | 3 |
 | 05 | `DiagnosticsTests` / Engine failures are reported instead of swallowed | 8 | `TilingCoordinator` + `DiagnosticsReporting` | M：并入 `Coordinator layout / Diagnostics`；写入拒绝、窗口消失、跳过级别与 Space 通知保留 | 3 |
 | 06 | `DisplaySpaceTests` / Display targeting and Space reads | 5 | `TilingCoordinator` 的显示器目标与 `SystemDesktop` 明确错误契约 | K/M：布局场景留在协调器，adapter 契约单独保留 | 4 |
@@ -80,10 +80,10 @@
 | 13 | `GracefulRestoreRosterTests` / Graceful restore covers every offscreen managed window | 7 | `TilingCoordinator` / `SafetyRestorer` 的恢复名单 | M：与 14 合并为一个恢复场景组 | 5 |
 | 14 | `GracefulRestoreTests` / Graceful restore verifies where the window actually landed | 5 | `TilingCoordinator` / `SafetyRestorer` 的落地验证 | M：与 13 合并 | 5 |
 | 15 | `IPCTests` / Local IPC & RPC Protocol Tests | 9 | `SpoolIPC` 的真实 socket 与协议值 | K/M：保留往返；3 条 ran/queued/disabled 测试合并为 1 条 `allCases` 参数化成功契约；缺失 daemon 改为断言实际发送失败 | 7 |
-| 16 | `KeyBindingTests` / Configured key bindings | 27 | `KeyBinding` 值契约、`KeyBindingTable` 匹配、Lua 配置动作 | M/X：值契约留 `SpoolSettings`，匹配留 `SpoolCore`，配置输入留 `SpoolLuaConfig` | 12 |
-| 17 | `KeyChordTests` / KeyChord parsing | 27 | `KeyChord.init(parsing:)`、`description`、错误模式 | M/D：别名与键族参数化，错误按边界表驱动；删除 OptionSet 位形状测试 | 10 |
-| 18 | `LayoutCommandTests` / Layout Command Wiring Tests | 7 | `ContainerTree.setOrientation` 与 `RPCMethod.layout` | M/X：树行为并入树 suite，协议 raw value 交给 IPC 契约 | 5 |
-| 19 | `LayoutConfigTests` / LayoutConfig JSON decoding & config file loading | 11 | `LayoutConfig` 解码与 `parseLua/load` | M：默认、部分字段、非法输入、文件加载四组 | 8 |
+| 16 | `KeyBindingTests` / Configured key bindings | 27 | `KeyBinding` 值契约、`KeyBindingTable` 匹配、Lua 配置输入 | M/X：11 条 action/JSON/匹配/重复 chord 契约移到 `Settings/KeyBindingValueContractTests`；3 条合法、非法、空 keys 表边界移到 `LuaConfig/KeyBindingConfigInputTests`，供 ticket 03 合并。删除 manager 的 `bindingTable` 内部状态断言，匹配与空表行为由 `KeyBindingTable` 值接口覆盖；未知 action/chord 不再在 value 与 JSON 两个文件重复断言 | 14（03 后 12） |
+| 17 | `KeyChordTests` / KeyChord parsing | 27 | `KeyChord.init(parsing:)`、`description`、错误模式 | M/D：10 条 `Settings/KeyChordValueContractTests` 覆盖别名、全部键族、规范化、相等、Codable 与错误表；删除 OptionSet 位形状测试，因为它是实现细节 | 10 |
+| 18 | `LayoutCommandTests` / Layout Command Wiring Tests | 7 | `Command input contract`：orientation words 与共享 RPC wire names | M/X/R：树行为并入 03；词法与 wire 名合并到单一输入契约 | 2 |
+| 19 | `LayoutConfigTests` / LayoutConfig JSON decoding & config file loading | 11 | `LayoutConfig` JSON 解码值契约 | M/D：8 条 `Settings/LayoutConfigValueContractTests` 覆盖默认、部分字段、未知字段、枚举/类型错误与往返；3 条文件加载断言删除，已由 `LuaConfigTests` 的缺失文件创建、已有文件加载和语法错误整份回退场景替代，文件生命周期归 ticket 03 | 8 |
 | 20 | `LayoutConvergenceTests` / 布局在系统不服从一次写入时收敛 | 5 | `TilingCoordinator` / `LayoutApplier` 的收敛结果 | M：并入 `Coordinator layout / Placement and convergence`，保留容差、拖动拉回、停手与固定尺寸结果 | 5 |
 | 21 | `LayoutSchedulerTests` / Layout scheduler flushes only when dirty and ungated | 12 | `LayoutScheduler` 的脏标记、闸门和队列契约 | K/M：保留调度器接口测试，合并 gate 组合 | 10 |
 | 22 | `LayoutSkipTests` / Layout pass skips unchanged windows | 21 | `TilingCoordinator` 的 effect/live-frame 可观察结果 | M/R：并入 `Coordinator layout / Skipped work`；普通、debug 短路、应用改尺寸、parked 四组场景，其余由 effect 相等与收敛场景替代 | 4 |
@@ -105,7 +105,7 @@
 | 38 | `StandInPresenterTests` / Stand-in presentation goes through a port | 4 | `TilingCoordinator` + `StandInPresenter` | K/M：已改为 `Stand-in presentation order`；快照、icon-only、先呈现后停车、恰好销毁一次均经 `CoordinatorScenario`（ticket 10 完成，4 条） | 4 |
 | 39 | `StandInWindowBehaviorTests` / Stand-in windows stay out of Mission Control | 2 | `SpoolCore` UI 窗口行为 | K：保留 transient / managed 与 Space 隔离的真实窗口属性（ticket 10 完成，2 条） | 2 |
 | 40 | `System/WindowFilterContractTests` / SpoolOS window filtering contracts | 6 | `SpoolOS` 窗口过滤 fallback | M：无 AX fallback、可读 subrole 与尺寸 floor 合成一个过滤契约 | 4 |
-| 41 | `SwapCommandTests` / Swap Command Wiring Tests | 5 | `ContainerTree.swapDirection` 与方向词解析 | M/X：树行为并入树 suite，词法归命令输入契约 | 4 |
+| 41 | `SwapCommandTests` / Swap Command Wiring Tests | 5 | `Command input contract`：direction words | M/X/R：方向树行为并入 03；词法归单一输入契约 | 1 |
 | 42 | `SyncTickTests` / Sync tick lays out without a membership change | 7 | `TilingCoordinator` 的 tick 可观察结果 | R/D：按布局/焦点顺序重组；删除“协调器委派给 SyncTick”的结构测试 | 4 |
 | 43 | `TilingEvaluatorTests` / Four-State Tiling Evaluator Tests | 8 | `TilingEvaluator` 的四态与固定尺寸边界 | K：suite 改为 TilingEvaluator four-state decisions（ticket 05 完成，8 条） | 8 |
 | 44 | `VisibleSpaceReconcileTests` / Visible Space full reconciliation | 18 | `TilingCoordinator` 的 Visible Space 生命周期 | M：Space 集合、显示归属、成员变化、不可见 Space 四组 | 10 |
@@ -116,7 +116,7 @@
 | 49 | `WindowPortsLayoutTests` / Layout runs entirely through injected desktop ports | 4 | `TilingCoordinator` 的端口端到端场景 | R/M：已并入 `Coordinator layout` 的落位、拉回、拒绝与跳过场景；不单列 suite | 0 |
 | 50 | `System/WindowFilterContractTests` / SpoolOS window filtering contracts | 15 | `SpoolOS` 的 CG/AX 尺寸优先级和过滤器 | M：CG/AX 优先级、未知尺寸与组合过滤合成三组 | 3 |
 
-**合计：现有 481 条，第一阶段约 275 条声明。** 这个数字不是验收指标；若某个行为无法在目标接口上被覆盖，应保留测试并重新讨论 seam，而不是为了数字删除测试。
+**合计：基线 481 条，第一阶段约 270 条声明。** 这个数字不是验收指标；若某个行为无法在目标接口上被覆盖，应保留测试并重新讨论 seam，而不是为了数字删除它。
 
 ## 明确的删除与替换候选
 
