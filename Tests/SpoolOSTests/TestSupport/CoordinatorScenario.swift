@@ -142,6 +142,20 @@ final class CoordinatorScenario {
         desktop.close(windowID)
     }
 
+    func setDisplays(_ displays: [DisplayInfo]) {
+        desktop.setDisplays(displays)
+    }
+
+    @discardableResult
+    func restore() -> Int {
+        coordinator.gracefulRestore()
+    }
+
+    @discardableResult
+    func rescue() -> RescueOutcome {
+        coordinator.orphanRescue()
+    }
+
     /// Report a window fact through the same observer port the coordinator installs in production.
     func emitWindowFact(_ change: WindowFactChange) {
         observer.deliver(change)
