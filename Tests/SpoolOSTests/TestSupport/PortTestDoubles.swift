@@ -136,6 +136,26 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         entries[windowID] = current.withMovable(false)
     }
 
+    /// 改掉窗口的 on-screen 事实，其它读数不变。
+    func setOnScreen(_ onScreen: Bool, for windowID: WindowID) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let current = entries[windowID] else { return }
+        entries[windowID] = current.withOnScreen(onScreen)
+        if let index = listedWindows.firstIndex(where: { $0.id == windowID }) {
+            let old = listedWindows[index]
+            listedWindows[index] = Window(
+                id: old.id,
+                pid: old.pid,
+                appName: old.appName,
+                layer: old.layer,
+                isOnScreen: onScreen,
+                snapshot: old.snapshot,
+                cgBounds: old.cgBounds
+            )
+        }
+    }
+
     /// 改掉这一窗口的最小化状态，其它读数不变。
     func setMinimized(_ minimized: Bool, for windowID: WindowID) {
         lock.lock()
@@ -504,6 +524,30 @@ extension LiveWindow {
             title: title,
             subrole: subrole,
             isMovable: movable,
+            isResizable: isResizable,
+            isMinimized: isMinimized,
+            isFullScreen: isFullScreen,
+            isHidden: isHidden
+        )
+    }
+
+    /// 只换 on-screen 事实，其它读数保持不变。
+    func withOnScreen(_ onScreen: Bool) -> LiveWindow {
+        let newFacts = Window(
+            id: facts.id,
+            pid: facts.pid,
+            appName: facts.appName,
+            layer: facts.layer,
+            isOnScreen: onScreen,
+            snapshot: facts.snapshot,
+            cgBounds: facts.cgBounds
+        )
+        return LiveWindow(
+            facts: newFacts,
+            frame: frame,
+            title: title,
+            subrole: subrole,
+            isMovable: isMovable,
             isResizable: isResizable,
             isMinimized: isMinimized,
             isFullScreen: isFullScreen,

@@ -360,6 +360,25 @@ struct ManualReconcileTests {
         #expect(coordinator.tree.contains(windowID: minimized), "restoring the window must re-admit it")
     }
 
+    @Test("an open window that leaves the screen with no readable Space releases its slot")
+    @MainActor
+    func closedToBackgroundWindowReleasesAndRejoinsTheTree() {
+        let (coordinator, desktop, _, log) = Self.makeCoordinator()
+        let backgrounded = WindowID(201)
+        let visible = WindowID(202)
+        _ = Self.installTwoWindowTree(on: coordinator)
+        desktop.setOnScreen(false, for: backgrounded)
+
+        #expect(coordinator.requestReconcile() == .ran)
+        #expect(!coordinator.tree.contains(windowID: backgrounded), "an off-screen window with no Space must not reserve a leaf")
+        #expect(desktop.window(visible)?.frame == Self.screen, "the remaining window must fill the released space")
+        #expect(!log.diagnostics.contains { $0.level == .fault }, "closing a window to the background is not an invariant break")
+
+        desktop.setOnScreen(true, for: backgrounded)
+        #expect(coordinator.requestReconcile() == .ran)
+        #expect(coordinator.tree.contains(windowID: backgrounded), "the window must rejoin when it becomes on-screen again")
+    }
+
     @Test("paused tiling returns disabled without reads, writes, or a queued debt")
     @MainActor
     func pausedReturnsDisabled() {

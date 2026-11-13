@@ -283,7 +283,11 @@ final class WindowModel {
                 // the screen. It is still open in the OS, so unhide/unminimise can re-admit it as a
                 // new window without treating this as a close/fault.
                 let isUnavailable = liveWindow?.isHidden == true || liveWindow?.isMinimized == true
-                let leftCurrentSpace = !otherSpaceIDs.isEmpty && !otherSpaceIDs.contains(spaces.currentSpaceID)
+                // No readable Space is not evidence that the window still belongs here. Apps such as
+                // WeChat can destroy their visible window while leaving an off-screen background
+                // window in CGWindowList; it must release the slot just like a closed window. If it
+                // becomes on-screen again it re-enters through the normal new-window path.
+                let leftCurrentSpace = otherSpaceIDs.isEmpty || !otherSpaceIDs.contains(spaces.currentSpaceID)
 
                 if isUnavailable || isWindowFullScreen || leftCurrentSpace {
                     removeFromCurrentSpace(id)
