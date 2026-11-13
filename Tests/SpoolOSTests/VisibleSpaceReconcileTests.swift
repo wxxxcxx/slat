@@ -556,4 +556,45 @@ struct VisibleSpaceReconcileTests {
         #expect(desktop.window(b1)?.frame == Self.screen)
         #expect(log.writes.dropFirst(writesBefore).contains { $0.windowID == b1 })
     }
+
+    @Test("Manual Reconcile updates every Known Space and writes every Visible Space")
+    @MainActor
+    func manualReconcileCoversKnownAndVisibleSpaces() {
+        let a = WindowID(191)
+        let b = WindowID(291)
+        let c = WindowID(391)
+        let (coordinator, desktop, treeB, _, log) = Self.makeCoordinatorWithTwoVisibleSpaces(windows: [
+            (Self.window(a, space: Self.spaceA), Self.spaceA),
+            (Self.window(b, space: Self.spaceB), Self.spaceB),
+            (Self.window(c, space: SpaceID(3)), SpaceID(3)),
+        ])
+
+        desktop.setDisplays([Self.display(id: "main", space: SpaceID(3), active: true)])
+        coordinator.handleSpaceChanged()
+        let treeC = coordinator.tree
+        #expect(treeC.contains(windowID: c))
+
+        desktop.setDisplays([
+            Self.display(id: "main", space: Self.spaceA, active: true),
+            Self.display(id: "side", space: Self.spaceB),
+        ])
+        coordinator.handleSpaceChanged()
+
+        let displaced = Rect(x: 120, y: 90, width: 360, height: 240)
+        desktop.moveExternally(a, to: displaced)
+        desktop.moveExternally(b, to: displaced)
+        desktop.close(c)
+        let writesBefore = log.writes.count
+
+        #expect(coordinator.requestReconcile() == .ran)
+        #expect(desktop.window(a)?.frame == Self.screen)
+        #expect(desktop.window(b)?.frame == Self.screen)
+        #expect(!treeC.contains(windowID: c))
+        #expect(treeB.contains(windowID: b))
+
+        let newWrites = log.writes.dropFirst(writesBefore)
+        #expect(newWrites.contains { $0.windowID == a })
+        #expect(newWrites.contains { $0.windowID == b })
+        #expect(!newWrites.contains { $0.windowID == c })
+    }
 }

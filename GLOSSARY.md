@@ -148,7 +148,7 @@ _避免_：全局重排（它不重建 Container Tree）
 什么时候跑由 **Layout Scheduler（布局调度器）** 决定：AX 窗口事实或 **Session Window Set Observer** 置脏后，scheduler 定时器每 0.3 秒查一次标记。**Manual Reconcile** 仍是用户显式请求一趟完整对账的入口。
 
 **Manual Reconcile（手动对账）**：
-用户通过 `spool reconcile` / `⌥⌘R` 请求的一趟完整 Reconcile / Sync Tick。它不重建 Container Tree，也不绕过 Gate。
+用户通过 `spool reconcile` / `⌥⌘R` 请求的一趟完整 Reconcile / Sync Tick。它先对全部 Known Space 执行 **Global Membership Reconcile**，再对全部 Visible Space 执行 **Visible Full Reconcile**；不重建 Container Tree，也不绕过 Gate。
 
 **Orphan Rescue（孤儿召回）**：
 启动时把上次异常中止遗留在屏幕外的窗口拉回屏幕内。

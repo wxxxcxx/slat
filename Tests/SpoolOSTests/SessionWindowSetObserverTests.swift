@@ -126,11 +126,13 @@ struct SessionWindowSetObserverTests {
 
     private final class FakeSessionObserver: SessionWindowSetObserving {
         var onChange: (([SessionWindowSetChange]) -> Void)?
+        var onStart: (() -> Void)?
         private(set) var starts = 0
         private(set) var stops = 0
 
         func start() {
             starts += 1
+            onStart?()
         }
 
         func stop() {
@@ -272,6 +274,26 @@ struct SessionWindowSetObserverTests {
         coordinator.stop()
         #expect(sessionObserver.stops == 1)
         #expect(sessionObserver.starts == 1)
+    }
+
+    @Test("pausing stops the session observer and resuming retiles before starting it again")
+    func coordinatorPausesSessionPollingAndRestartsAfterRetile() {
+        let (coordinator, desktop, sessionObserver, _) = Self.makeCoordinator()
+        coordinator.start()
+
+        coordinator.toggleEnabled()
+        #expect(sessionObserver.stops == 1)
+
+        desktop.close(WindowID(102))
+        var windowsSeenByRestartedObserver: [WindowID] = []
+        sessionObserver.onStart = {
+            windowsSeenByRestartedObserver = coordinator.tree.allWindowIDs
+        }
+
+        coordinator.toggleEnabled()
+
+        #expect(sessionObserver.starts == 2)
+        #expect(windowsSeenByRestartedObserver == [WindowID(101)])
     }
 
 }
