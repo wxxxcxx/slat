@@ -176,6 +176,31 @@ enum WindowEnumerator {
         return window
     }
 
+    /// 返回一个引擎坐标点下窗口 ID 的从前到后顺序。
+    ///
+    /// `.optionAll` 保留完整的 WindowServer 层序，包括屏外与 Spool 自己的窗口。能力层不替引擎
+    /// 判断成员资格：覆盖层、替身、浮动窗口是否该被排除，只有拿到当前 `Container Tree` 的调用方知道。
+    static func windowIDs(at point: Point) -> [WindowID] {
+        guard let infoList = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[CFString: Any]] else {
+            return []
+        }
+        return windowIDs(at: point, from: infoList)
+    }
+
+    /// 纯解码入口：相同的 WindowServer 字典既可用于枚举，也可按点读层序。
+    static func windowIDs(at point: Point, from infoList: [[CFString: Any]]) -> [WindowID] {
+        infoList.compactMap { dict in
+            guard let number = dict[kCGWindowNumber] as? NSNumber,
+                  let bounds = WindowServerBounds.rect(from: dict[kCGWindowBounds]),
+                  bounds.width > 0,
+                  bounds.height > 0,
+                  bounds.contains(point) else {
+                return nil
+            }
+            return WindowID(number.uint32Value)
+        }
+    }
+
     /// Enumerates all windows matching the provided filter criteria.
     /// - Parameter filter: Window filtering criteria.
     /// - Returns: An array of unified `Window` facts.
@@ -358,18 +383,6 @@ enum WindowEnumerator {
 
     // MARK: - Window Creation Helper
 
-    /// Reads `kCGWindowBounds` into the domain `Rect`.
-    private static func bounds(from raw: Any?) -> Rect? {
-        guard let raw, CFGetTypeID(raw as CFTypeRef) == CFDictionaryGetTypeID() else {
-            return nil
-        }
-        var rect = CGRect.zero
-        guard CGRectMakeWithDictionaryRepresentation(raw as! CFDictionary, &rect) else {
-            return nil
-        }
-        return Rect(rect)
-    }
-
     /// Builds one `Window` from a `CGWindowListCopyWindowInfo` entry.
     ///
     /// Internal rather than private so the filter can be tested against a real
@@ -394,7 +407,7 @@ enum WindowEnumerator {
             rawLayer: rawLayer
         )
 
-        let cgBounds = bounds(from: dict[kCGWindowBounds])
+        let cgBounds = WindowServerBounds.rect(from: dict[kCGWindowBounds])
 
         return Window(
             id: windowID,
