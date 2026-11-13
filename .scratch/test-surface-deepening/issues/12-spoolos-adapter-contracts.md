@@ -4,7 +4,7 @@
 
 **阻塞于：** 01（替换测试计数硬门）
 
-**状态：** resolved
+Status: resolved
 
 - [x] Display/Space 标识、未知值、Codable 和转换边界保持覆盖。
 - [x] 窗口过滤 presets、own-process 排除和尺寸 floor 按同一契约组织。
@@ -26,3 +26,7 @@ TDD 先补了 daemon 事件源生命周期契约：重复调用 `start()` 原先
 删除了只调用 facade、真实桌面枚举无稳定断言、`ManagedWindows` 分类重复以及 `SpaceID` 类型隔离的自测。迁移账本已同步记录替代测试与删除理由。提交前完整 `swift test` 全绿；并入 integration 后最终 `swift test` 为 432 tests / 48 suites，`@Test` 声明数为 432。
 
 **合并提交：** `57d40d0f0c8b3a253ed91d6c771ac1363394a2b2`。
+
+### Review correction
+
+评审确认 ticket 12 的原始描述把“重复调用 `start()` 不重复注册”误当成了规格要求。该 `isStarted` 守卫及其生产状态已撤销，重复启动测试也已删除；`SystemEventSources` 重新只保证既有生命周期：`start()` 注册全局/本地 mouse monitor，`stop()` 移除全部 monitor。迁移账本第 01 行随之恢复为 3 条终态声明。

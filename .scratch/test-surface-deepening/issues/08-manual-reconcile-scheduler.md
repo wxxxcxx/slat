@@ -4,7 +4,7 @@
 
 **阻塞于：** 06（建立协调器布局场景与诊断路径）
 
-**状态：** resolved
+Status: resolved
 
 - [x] 闸门全开时请求在返回前完成一趟对账，并保留树、槽位、嵌套和比例。
 - [x] settling 或 dragging 闸门关闭时请求返回 queued，开启后只补跑一次。

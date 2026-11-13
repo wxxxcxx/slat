@@ -113,8 +113,8 @@ struct SyncTickTests {
             a,
             to: Rect(x: expectedA.x + 100, y: expectedA.y, width: expectedA.width, height: expectedA.height)
         )
-        let (newWindow, _) = SharedFixtures.window(c, frame: Self.screen, title: "C")
-        scenario.desktop.insert(newWindow)
+        let newWindow = SharedFixtures.window(c, frame: Self.screen, title: "C")
+        scenario.desktop.insert(newWindow.live, limits: newWindow.limits)
 
         #expect(scenario.reconcile() == .ran)
         let layouts = scenario.tree.computeLayout(in: Self.screen)

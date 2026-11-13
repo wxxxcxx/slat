@@ -4,7 +4,7 @@
 
 **阻塞于：** 06（建立协调器布局场景与诊断路径）
 
-**状态：** resolved
+Status: resolved
 
 - [x] subrole 变化与暂时不可读时，浮动/平铺分类缓存保持正确行为。
 - [x] 浮动焦点回退、空浮动层和 re-entrancy 保护通过协调器结果验证。
@@ -32,3 +32,9 @@
 - 合并后的集成分支：`swift test` — **267 tests / 47 suites passed**；`scripts/test-pre-commit.sh` — **4/4 passed**。
 
 **合并提交：** `817ea498987960e6ab7c50683f260f003b2b7faa`。
+
+### Review correction
+
+删除了两条直接调用 `TilingCoordinator.classify` 的断言；分类规则与 size-probe 边界由 `WindowClassifier` 的公共契约覆盖，协调器不再为测试保留分类 seam。“tiling tree” 文案统一改为术语表里的 **Container Tree**。
+
+`isApplyingFloatingGeometry` 是唯一保留的内部测试 seam 例外，理由记录在 `.scratch/test-surface-deepening/spec.md` 的“内部 seam 例外”一节：测试只借它进入生产 RPC busy gate 同样读取的 synchronous settle 状态，随后断言公开命令结果不改变树、浮动层或焦点。

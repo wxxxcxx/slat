@@ -5,7 +5,7 @@ import Darwin
 public enum IPCClient {
 
     /// Checks if the Spool daemon IPC socket is active.
-    public static func isDaemonRunning(socketPath: String = defaultSpoolSocketPath) -> Bool {
+    public static func isDaemonRunning(socketPath: String = configuredSpoolSocketPath()) -> Bool {
         guard FileManager.default.fileExists(atPath: socketPath) else { return false }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return false }
@@ -26,7 +26,7 @@ public enum IPCClient {
     /// Sends an RPC request to the daemon over Unix Domain Socket and awaits response.
     public static func send(
         request: RPCRequest,
-        socketPath: String = defaultSpoolSocketPath,
+        socketPath: String = configuredSpoolSocketPath(),
         timeoutSeconds: Int = 3
     ) throws -> RPCResponse {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -90,7 +90,7 @@ public enum IPCClient {
     public static func call(
         method: String,
         params: [String: String]? = nil,
-        socketPath: String = defaultSpoolSocketPath
+        socketPath: String = configuredSpoolSocketPath()
     ) throws -> RPCResponse {
         let request = RPCRequest(method: method, params: params)
         return try send(request: request, socketPath: socketPath)

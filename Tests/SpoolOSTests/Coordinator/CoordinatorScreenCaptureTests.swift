@@ -32,7 +32,7 @@ struct ScreenCaptureTests {
     }
 
     /// 一个最小尺寸比容器大的窗口：容器装不下它，必然降级成代理。
-    private static func tooBigWindow(_ id: WindowID, frame: Rect) -> (LiveWindow, WindowLimits) {
+    private static func tooBigWindow(_ id: WindowID, frame: Rect) -> ScenarioWindow {
         SharedFixtures.window(
             id,
             frame: frame,
@@ -72,9 +72,9 @@ struct ScreenCaptureTests {
     @MainActor
     func successfulCapturePresentsFrameOnProxy() async throws {
         let id: WindowID = 5_500_001
-        let (live, limits) = Self.tooBigWindow(id, frame: Rect(x: 0, y: 0, width: 1600, height: 1200))
+        let window = Self.tooBigWindow(id, frame: Rect(x: 0, y: 0, width: 1600, height: 1200))
         let scenario = CoordinatorScenario(
-            windows: [(live, limits)],
+            windows: [window],
             treeWindowIDs: [id]
         )
 
@@ -107,9 +107,9 @@ struct ScreenCaptureTests {
     @MainActor
     func permissionDeniedDegradesProxyToIconOnly() async throws {
         let id: WindowID = 5_500_002
-        let (live, limits) = Self.tooBigWindow(id, frame: Rect(x: 0, y: 0, width: 1600, height: 1200))
+        let window = Self.tooBigWindow(id, frame: Rect(x: 0, y: 0, width: 1600, height: 1200))
         let scenario = CoordinatorScenario(
-            windows: [(live, limits)],
+            windows: [window],
             treeWindowIDs: [id]
         )
 
@@ -137,10 +137,10 @@ struct ScreenCaptureTests {
     @MainActor
     func grantedPermissionRestoresSnapshotProxy() async throws {
         let id: WindowID = 5_500_003
-        let (live, limits) = Self.tooBigWindow(id, frame: Rect(x: 0, y: 0, width: 1600, height: 1200))
+        let window = Self.tooBigWindow(id, frame: Rect(x: 0, y: 0, width: 1600, height: 1200))
         let scenario = CoordinatorScenario(
             config: Self.config,
-            windows: [(live, limits)],
+            windows: [window],
             treeWindowIDs: [id]
         )
 

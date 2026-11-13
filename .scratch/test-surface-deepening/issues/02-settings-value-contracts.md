@@ -4,7 +4,7 @@
 
 **阻塞于：** 01（替换测试计数硬门）
 
-**状态：** resolved
+Status: resolved
 
 - [x] key chord 的别名、键族、规范化、相等性和错误模式都有明确的公共契约测试。
 - [x] binding 的 action、匹配、JSON 往返和重复 chord 语义只在其值接口上断言。

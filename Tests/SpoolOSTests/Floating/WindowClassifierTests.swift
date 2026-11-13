@@ -59,7 +59,7 @@ struct WindowClassifierTests {
         }
     }
 
-    @Test("standard and unidentified subroles remain unresolved until stage two")
+    @Test("standard and unidentified subroles remain unresolved until the size probe")
     func unresolvedSubrolesNeedSizeProbe() {
         for subrole in ["AXStandardWindow", nil, ""] {
             let facts = facts(subrole: subrole)
@@ -80,8 +80,8 @@ struct WindowClassifierTests {
         ) == .floating)
     }
 
-    @Test("stage two never tiles unidentified windows or overrides local rules")
-    func stageTwoRespectsLocalRules() {
+    @Test("the size probe never tiles unidentified windows or overrides local rules")
+    func sizeProbePreservesUnresolvedAndLocalRules() {
         for subrole in [nil, ""] {
             for sizeIsSettable in [true, false] {
                 #expect(WindowClassifier.resolve(

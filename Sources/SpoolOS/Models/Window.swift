@@ -62,6 +62,31 @@ public final class Window: Sendable, Identifiable, Hashable, CustomStringConvert
         self.cgBounds = cgBounds
     }
 
+    /// Builds one window fact from a `CGWindowListCopyWindowInfo` entry.
+    ///
+    /// This is the public adapter from WindowServer's dictionary shape to Spool's
+    /// domain model; enumeration and direct conversion use the same initializer.
+    public convenience init?(windowServerEntry dict: [CFString: Any]) {
+        guard let windowNumber = dict[kCGWindowNumber] as? NSNumber else {
+            return nil
+        }
+        let rawPid = (dict[kCGWindowOwnerPID] as? NSNumber)?.int32Value ?? 0
+        let rawLayer = (dict[kCGWindowLayer] as? NSNumber)?.intValue ?? 0
+        self.init(
+            id: WindowID(windowNumber.uint32Value),
+            pid: ProcessID(rawPid),
+            appName: dict[kCGWindowOwnerName] as? String,
+            layer: WindowLayer(rawLayer: rawLayer),
+            isOnScreen: (dict[kCGWindowIsOnscreen] as? NSNumber)?.boolValue ?? false,
+            snapshot: Snapshot(
+                alpha: (dict[kCGWindowAlpha] as? NSNumber)?.doubleValue ?? 1.0,
+                sharingState: (dict[kCGWindowSharingState] as? NSNumber)?.intValue ?? 0,
+                rawLayer: rawLayer
+            ),
+            cgBounds: WindowServerBounds.rect(from: dict[kCGWindowBounds])
+        )
+    }
+
     // MARK: - Hashable & Equatable
 
     public func hash(into hasher: inout Hasher) {

@@ -72,8 +72,8 @@ struct ManualReconcileTests {
         let c = WindowID(203)
         let scenario = Self.makeScenario()
         let installed = Self.installTwoWindowTree(on: scenario)
-        let (newWindow, _) = SharedFixtures.window(c, frame: Self.screen, title: "C")
-        scenario.desktop.insert(newWindow)
+        let newWindow = SharedFixtures.window(c, frame: Self.screen, title: "C")
+        scenario.desktop.insert(newWindow.live, limits: newWindow.limits)
 
         #expect(scenario.reconcile() == .ran)
         #expect(scenario.tree.root?.id == installed.root.id, "membership reconciliation must extend the existing tree")
