@@ -117,6 +117,21 @@ struct VisibleSpaceReconcileTests {
         #expect(visible.contains(Self.spaceB))
     }
 
+    @Test("a duplicate Visible Space belongs to the active display, then the first listed display")
+    func visibleSpaceOwnerUsesDeterministicDisplayPriority() {
+        let first = Self.display(id: "first", space: Self.spaceA)
+        let duplicate = Self.display(id: "duplicate", space: Self.spaceA)
+        let activeDuplicate = Self.display(id: "active", space: Self.spaceA, active: true)
+
+        let withoutActive = VisibleSpaceSet(displays: [first, duplicate])
+        #expect(withoutActive.spaces.count == 1)
+        #expect(withoutActive.spaces.first?.display.id == first.id)
+
+        let withActive = VisibleSpaceSet(displays: [first, activeDuplicate, duplicate])
+        #expect(withActive.spaces.count == 1)
+        #expect(withActive.spaces.first?.display.id == activeDuplicate.id)
+    }
+
     @Test("a newly Visible but not-yet-Known Space is adopted and laid out")
     @MainActor
     func newlyVisibleUnknownSpaceIsCreatedAndLaidOut() {
@@ -149,6 +164,183 @@ struct VisibleSpaceReconcileTests {
 
         #expect(desktop.window(b)?.frame == Self.screen)
         #expect(log.writes.contains { $0.windowID == b })
+    }
+
+    @Test("each Visible Space is laid out in its owner display's visible frame")
+    @MainActor
+    func visibleSpacesUseTheirOwnDisplayGeometry() {
+        let a = WindowID(162)
+        let b = WindowID(262)
+        let mainFrame = Rect(x: 0, y: 0, width: 1_000, height: 800)
+        let sideFrame = Rect(x: 1_000, y: 40, width: 600, height: 500)
+        let (coordinator, desktop, _, _, _) = Self.makeCoordinatorWithTwoVisibleSpaces(windows: [
+            (Self.window(a, space: Self.spaceA), Self.spaceA),
+            (Self.window(b, space: Self.spaceB), Self.spaceB),
+        ])
+
+        desktop.setDisplays([
+            Self.display(id: "main", space: Self.spaceA, active: true, frame: mainFrame),
+            Self.display(id: "side", space: Self.spaceB, frame: sideFrame),
+        ])
+        coordinator.scheduler.setNeedsLayout()
+        coordinator.scheduler.flushIfNeeded()
+
+        #expect(desktop.window(a)?.frame == mainFrame)
+        #expect(desktop.window(b)?.frame == sideFrame)
+    }
+
+    @Test("a Space shown on two displays uses one owner and is written once")
+    @MainActor
+    func duplicateVisibleSpaceUsesOneDeterministicGeometry() {
+        let windowID = WindowID(163)
+        let log = OrderedEventLog()
+        let desktop = FakeDesktop(log: log)
+        let writer = FakeWindowWriter(log: log, desktop: desktop)
+        let mainFrame = Rect(x: 0, y: 0, width: 1_000, height: 800)
+        let sideFrame = Rect(x: 1_000, y: 0, width: 600, height: 500)
+        desktop.setDisplays([
+            Self.display(id: "main", space: Self.spaceA, active: true, frame: mainFrame),
+            Self.display(id: "side", space: Self.spaceA, frame: sideFrame),
+        ])
+        desktop.insert(Self.window(windowID, space: Self.spaceA))
+        desktop.setSpaces([Self.spaceA], for: windowID)
+
+        let coordinator = TilingCoordinator(
+            config: Self.config,
+            desktop: desktop,
+            writer: writer,
+            diagnostics: FakeDiagnostics(log: log)
+        )
+        coordinator.scheduler.setNeedsLayout()
+        coordinator.scheduler.flushIfNeeded()
+
+        #expect(desktop.window(windowID)?.frame == mainFrame)
+        #expect(log.writes.filter { $0.windowID == windowID && $0.kind == .place }.count == 1)
+
+        desktop.setDisplays([
+            Self.display(id: "main", space: Self.spaceA, frame: mainFrame),
+            Self.display(id: "side", space: Self.spaceA, active: true, frame: sideFrame),
+        ])
+        coordinator.scheduler.setNeedsLayout()
+        coordinator.scheduler.flushIfNeeded()
+
+        #expect(desktop.window(windowID)?.frame == sideFrame)
+        #expect(log.writes.filter { $0.windowID == windowID && $0.kind == .place }.count == 2)
+    }
+
+    @Test("a non-active display's Visible Space cannot steal system focus")
+    @MainActor
+    func nonActiveVisibleSpaceDoesNotStealFocus() {
+        let b = WindowID(263)
+        let (coordinator, desktop, _, _, log) = Self.makeCoordinatorWithTwoVisibleSpaces(windows: [
+            (Self.window(b, space: Self.spaceB), Self.spaceB),
+        ])
+
+        // Settle the initial Visible Space addition first; the next unchanged tick performs the focus check.
+        coordinator.scheduler.setNeedsLayout()
+        coordinator.scheduler.flushIfNeeded()
+        desktop.setFocused(b)
+        let writesBefore = log.writes.count
+        let readsBefore = log.reads.count
+
+        coordinator.scheduler.setNeedsLayout()
+        coordinator.scheduler.flushIfNeeded()
+
+        #expect(log.reads.dropFirst(readsBefore).contains { $0.kind == .focusedWindow })
+        let newWrites = log.writes.dropFirst(writesBefore)
+        #expect(!newWrites.contains { $0.kind == .activate })
+        #expect(!newWrites.contains { $0.kind == .raise })
+    }
+
+    @Test("a display topology change triggers layout on the remaining Visible Space")
+    @MainActor
+    func displayChangeRelayoutsRemainingVisibleSpace() {
+        let a = WindowID(164)
+        let b = WindowID(264)
+        let replacement = Rect(x: 0, y: 25, width: 1_280, height: 720)
+        let (coordinator, desktop, _, events, log) = Self.makeCoordinatorWithTwoVisibleSpaces(windows: [
+            (Self.window(a, space: Self.spaceA), Self.spaceA),
+            (Self.window(b, space: Self.spaceB), Self.spaceB),
+        ])
+        desktop.moveExternally(a, to: Rect(x: 30, y: 30, width: 300, height: 200))
+        desktop.moveExternally(b, to: Rect(x: 500, y: 100, width: 300, height: 200))
+        let writesBefore = log.writes.count
+
+        desktop.setDisplays([
+            Self.display(id: "main", space: Self.spaceA, active: true, frame: replacement),
+        ])
+        events.onChange?()
+        coordinator.scheduler.flushIfNeeded()
+
+        #expect(desktop.window(a)?.frame == replacement)
+        let newWrites = log.writes.dropFirst(writesBefore)
+        #expect(!newWrites.contains { $0.windowID == b })
+    }
+
+    @Test("membership insertion uses the display currently showing the Space")
+    @MainActor
+    func membershipInsertionUsesVisibleSpaceOwner() throws {
+        let a = WindowID(165)
+        let b1 = WindowID(265)
+        let b2 = WindowID(266)
+        let mainFrame = Rect(x: 0, y: 0, width: 1_000, height: 800)
+        let sideFrame = Rect(x: 1_000, y: 0, width: 400, height: 800)
+        let (coordinator, desktop, _, _, _) = Self.makeCoordinatorWithTwoVisibleSpaces(windows: [
+            (Self.window(a, space: Self.spaceA), Self.spaceA),
+            (Self.window(b1, space: Self.spaceB), Self.spaceB),
+        ])
+        desktop.setDisplays([
+            DisplayInfo(
+                id: DisplayID("main"),
+                frame: mainFrame,
+                visibleFrame: mainFrame,
+                menuBarHeight: 0,
+                spaces: [Self.spaceA, Self.spaceB],
+                currentSpace: Self.spaceA,
+                name: "main",
+                isActive: true
+            ),
+            Self.display(id: "side", space: Self.spaceB, frame: sideFrame),
+        ])
+        desktop.insert(Self.window(b2, space: Self.spaceB))
+        desktop.setSpaces([Self.spaceB], for: b2)
+
+        coordinator.scheduler.setNeedsLayout()
+        coordinator.scheduler.flushIfNeeded()
+
+        let firstFrame = try #require(desktop.window(b1)?.frame)
+        let secondFrame = try #require(desktop.window(b2)?.frame)
+        #expect(abs(firstFrame.width - sideFrame.width) < 0.000_001)
+        #expect(abs(secondFrame.width - sideFrame.width) < 0.000_001)
+        #expect(firstFrame.maxY <= secondFrame.minY)
+    }
+
+    @Test("the active display's current Space owns the focus tree")
+    @MainActor
+    func activeDisplayCurrentSpaceOwnsFocusTree() {
+        let a = WindowID(166)
+        let log = OrderedEventLog()
+        let desktop = FakeDesktop(log: log)
+        let writer = FakeWindowWriter(log: log, desktop: desktop)
+        desktop.setDisplays([
+            Self.display(id: "main", space: Self.spaceA, active: true),
+            Self.display(id: "side", space: Self.spaceB),
+        ])
+        desktop.insert(Self.window(a, space: Self.spaceA))
+        desktop.setSpaces([Self.spaceA], for: a)
+        desktop.setActiveSpaceOverride(Self.spaceB)
+
+        let coordinator = TilingCoordinator(
+            config: Self.config,
+            desktop: desktop,
+            writer: writer,
+            diagnostics: FakeDiagnostics(log: log)
+        )
+        coordinator.scheduler.setNeedsLayout()
+        coordinator.scheduler.flushIfNeeded()
+
+        #expect(coordinator.tree.allWindowIDs == [a])
+        #expect(desktop.window(a)?.frame == Self.screen)
     }
 
     @Test("retiling the active Space does not pull in windows from another Visible Space")

@@ -134,7 +134,7 @@ macOS 的虚拟桌面，用 `SpaceID`（包一个 `UInt64`，取自系统报告�
 Spool 已经为它创建过 `ContainerTree` 的 Space。未访问过的 Space 不是 Known Space；全局成员对账只遍历 Known Space。
 
 **Visible Space（可见 Space）**：
-某块活动显示器当前显示的 Space。多显示器时可能同时存在多个，不等于单一的"当前 Space"，也不等于 On-Screen Window Set。
+某块活动显示器当前显示的 Space。多显示器时可能同时存在多个，不等于单一的"当前 Space"，也不等于 On-Screen Window Set。每个 Visible Space 只有一个 owner display，其几何取该屏的 `visibleFrame`；同一 Space 出现在多块屏时，活动显示器优先，否则取显示器列表中的第一块。
 
 **Global Membership Reconcile（全局成员对账）**：
 用一次 session-wide 窗口存在性与 Space 归属事实，把每个 Known Space 的树、浮动层、分类缓存与 proxy 注册收敛到一致。它只修改内存成员状态，不执行真实窗口布局写入；不可见 Space 的 `onscreen=false` 不等于关闭。

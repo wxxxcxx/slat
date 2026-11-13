@@ -563,11 +563,12 @@ public final class TilingCoordinator: SyncTickRunner {
             adoptPendingSpace(applyLayoutImmediately: false)
         }
 
-        // 2. Resolve the Visible Space set once for this tick. A Space entering that set is a full-reconcile
-        // reason even when the session-wide window set is unchanged.
+        // 2. Resolve the Visible Space topology once for this tick. A Space entering the set, a display
+        // changing its current Space, or an owner display/frame changing is a full-reconcile reason even when
+        // the session-wide window set is unchanged.
         let displays = desktop.displays()
         let visibleSpaces = VisibleSpaceSet(displays: displays)
-        let newlyVisible = lastVisibleSpaces.map { !visibleSpaces.isSubset(of: $0) } ?? true
+        let visibleTopologyChanged = lastVisibleSpaces.map { $0 != visibleSpaces } ?? true
         lastVisibleSpaces = visibleSpaces
 
         // 3. Global membership reconciliation runs for every Known Space. Visible Spaces additionally get
@@ -576,7 +577,7 @@ public final class TilingCoordinator: SyncTickRunner {
             visibleSpaces: visibleSpaces,
             displays: displays
         )
-        let fullReconcileNeeded = membershipChanged || newlyVisible
+        let fullReconcileNeeded = membershipChanged || visibleTopologyChanged
 
         // 兜底：这一趟枚举到的纳管窗口属于哪些应用，就确认那些应用都在被观测。通知可能漏报，也可能是
         // 上一轮建立失败了——漏掉一条的后果是"那个应用的窗口被挪走后永远不纠正"，而且完全无声。
@@ -610,8 +611,8 @@ public final class TilingCoordinator: SyncTickRunner {
 
     /// Applies container geometry to every Visible Space, then redraws the active Space's overlays.
     ///
-    /// Invisible Known Spaces never enter this loop. Ticket 04 will map each Visible Space to its owner
-    /// display's geometry; this ticket deliberately keeps the active display's geometry for the layout pass.
+    /// Each Visible Space uses the `visibleFrame` of the display that Desktop Reading says currently shows
+    /// it. Invisible Known Spaces never enter this loop.
     ///
     /// Guarded here, not in `LayoutApplier`: a paused engine must move nothing, and `spool swap` reaches this
     /// while paused.
@@ -619,14 +620,23 @@ public final class TilingCoordinator: SyncTickRunner {
         guard isEnabled else { return }
         let displays = desktop.displays()
         let visibleSpaces = VisibleSpaceSet(displays: displays)
-        let geometry = ScreenGeometry.target(in: displays)
-        let layoutSpaceIDs = visibleSpaces.spaceIDs.isEmpty
-            ? [model.spaces.currentSpaceID]
-            : visibleSpaces.spaceIDs
+        let activeGeometry = ScreenGeometry.target(in: displays)
+        let layoutSpaces = visibleSpaces.spaces.isEmpty
+            ? [
+                VisibleSpace(
+                    spaceID: model.spaces.currentSpaceID,
+                    display: activeGeometry.display
+                ),
+            ]
+            : visibleSpaces.spaces
 
         var activeLayouts: [UUID: Rect] = [:]
-        for spaceID in layoutSpaceIDs {
-            guard let tree = model.spaces.tree(forSpace: spaceID) else { continue }
+        for visibleSpace in layoutSpaces {
+            guard let tree = model.spaces.tree(forSpace: visibleSpace.spaceID) else { continue }
+            let geometry = ScreenGeometry(
+                display: visibleSpace.display,
+                appKitFlipHeight: activeGeometry.appKitFlipHeight
+            )
             let layouts = LayoutApplier.apply(
                 tree: tree,
                 managed: managed,
@@ -636,7 +646,7 @@ public final class TilingCoordinator: SyncTickRunner {
                 writer: writer,
                 diagnostics: diagnostics
             )
-            if spaceID == model.spaces.currentSpaceID {
+            if visibleSpace.spaceID == model.spaces.currentSpaceID {
                 activeLayouts = layouts
             }
         }
@@ -646,7 +656,7 @@ public final class TilingCoordinator: SyncTickRunner {
             layouts: activeLayouts,
             root: model.tree.root,
             config: config,
-            geometry: geometry
+            geometry: activeGeometry
         )
     }
 

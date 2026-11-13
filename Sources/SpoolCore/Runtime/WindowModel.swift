@@ -70,7 +70,10 @@ final class WindowModel {
     ) {
         self.desktop = desktop
         self.diagnostics = diagnostics
-        self.spaces = SpaceTrees(spaceID: desktop.activeSpace(), config: config)
+        self.spaces = SpaceTrees(
+            spaceID: Self.currentSpace(onActiveDisplay: desktop),
+            config: config
+        )
         self.managed = ManagedWindows(
             snapshotRefreshIntervalMilliseconds: config.snapshotRefreshIntervalMs,
             desktop: desktop,
@@ -98,8 +101,15 @@ final class WindowModel {
     /// Separated from `adoptSpace` so the caller can hide the backdrop *before* the switch, which is the
     /// order the pre-split code used.
     func pendingSpaceChange() -> SpaceID? {
-        let spaceID = desktop.activeSpace()
+        let spaceID = Self.currentSpace(onActiveDisplay: desktop)
         return spaceID == spaces.currentSpaceID ? nil : spaceID
+    }
+
+    /// The focus/current tree belongs to the active display's current Space. The legacy session-wide
+    /// `activeSpace()` reading is only a fallback when Desktop Reading cannot name that display's Space.
+    private static func currentSpace(onActiveDisplay desktop: DesktopReading) -> SpaceID {
+        let displays = desktop.displays()
+        return ScreenGeometry.target(in: displays).display.currentSpace ?? desktop.activeSpace()
     }
 
     /// Parks the old Space's tree and adopts the new one, seeding it from the visible windows if this is
@@ -254,7 +264,8 @@ final class WindowModel {
         let sessionWindows = desktop.windows(filter: .anywhereAnyWindow, on: nil)
         let defaultBounds = ScreenGeometry.target(in: displays).visibleFrame
         func membershipBounds(for spaceID: SpaceID) -> Rect {
-            displays.first(where: { $0.spaces.contains(spaceID) })?.visibleFrame ?? defaultBounds
+            visibleSpaces.spaces.first(where: { $0.spaceID == spaceID })?.display.visibleFrame
+                ?? defaultBounds
         }
         let windowsByID = Dictionary(uniqueKeysWithValues: sessionWindows.map { ($0.id, $0) })
         let allOpenIDs = Set(windowsByID.keys)

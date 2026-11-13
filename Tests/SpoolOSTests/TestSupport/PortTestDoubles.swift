@@ -13,6 +13,7 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
     private var limitsByWindow: [WindowID: WindowLimits] = [:]
     private var listedWindows: [Window] = []
     private var focusedID: WindowID?
+    private var activeSpaceOverride: SpaceID?
     private var clampedFrames: [WindowID: Rect] = [:]
     private var unreadableFrames: Set<WindowID> = []
     private var unresolvedLiveWindows: Set<WindowID> = []
@@ -214,6 +215,13 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         focusedID = windowID
     }
 
+    /// Lets a test make the legacy global active-Space read disagree with the active display's current Space.
+    func setActiveSpaceOverride(_ spaceID: SpaceID?) {
+        lock.lock()
+        defer { lock.unlock() }
+        activeSpaceOverride = spaceID
+    }
+
     /// 预设显示器列表。引擎只从这里知道"哪块屏"，测试用活动标记决定目标。
     func setDisplays(_ displays: [DisplayInfo]) {
         lock.lock()
@@ -328,7 +336,9 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         log.record(.read(.init(kind: .activeSpace)))
         lock.lock()
         defer { lock.unlock() }
-        return displayList.first(where: { $0.isActive })?.currentSpace ?? SpaceID(1)
+        return activeSpaceOverride
+            ?? displayList.first(where: { $0.isActive })?.currentSpace
+            ?? SpaceID(1)
     }
 
     func spaces(ofWindow windowID: WindowID) -> [SpaceID] {
