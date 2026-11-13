@@ -233,7 +233,9 @@ final class WindowModel {
         let managedIDs = Set(tree.allWindowIDs).union(managed.floatingLayer.order)
 
         // Everything known to the OS, used to tell "closed" from "moved to another Space".
-        let allOpenIDs = Set(desktop.windows(filter: .all, on: nil).map { $0.id })
+        let allOpenWindows = desktop.windows(filter: .all, on: nil)
+        let allOpenIDs = Set(allOpenWindows.map { $0.id })
+        let allOpenOnScreen = Dictionary(uniqueKeysWithValues: allOpenWindows.map { ($0.id, $0.isOnScreen) })
 
         let newIDs = currentIDs.subtracting(managedIDs)
         let screenBounds = targetBounds
@@ -282,11 +284,15 @@ final class WindowModel {
                 // in the tree reserves an empty slot and prevents the visible siblings from filling
                 // the screen. It is still open in the OS, so unhide/unminimise can re-admit it as a
                 // new window without treating this as a close/fault.
-                let isUnavailable = liveWindow?.isHidden == true || liveWindow?.isMinimized == true
-                // No readable Space is not evidence that the window still belongs here. Apps such as
-                // WeChat can destroy their visible window while leaving an off-screen background
-                // window in CGWindowList; it must release the slot just like a closed window. If it
-                // becomes on-screen again it re-enters through the normal new-window path.
+                // Apps such as WeChat can leave an off-screen background window in CGWindowList
+                // after their visible window is closed. WindowServer may still assign it to the
+                // current Space, but AX can no longer resolve it. Treat that unresolved, off-screen
+                // pair as unavailable instead of reserving an empty leaf forever.
+                let unresolvedOffScreen = liveWindow == nil && allOpenOnScreen[id] == false
+                let isUnavailable = unresolvedOffScreen
+                    || liveWindow?.isHidden == true
+                    || liveWindow?.isMinimized == true
+                // No readable Space is not evidence that the window still belongs here.
                 let leftCurrentSpace = otherSpaceIDs.isEmpty || !otherSpaceIDs.contains(spaces.currentSpaceID)
 
                 if isUnavailable || isWindowFullScreen || leftCurrentSpace {

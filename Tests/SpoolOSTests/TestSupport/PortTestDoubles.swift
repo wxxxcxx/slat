@@ -15,6 +15,8 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
     private var focusedID: WindowID?
     private var clampedFrames: [WindowID: Rect] = [:]
     private var unreadableFrames: Set<WindowID> = []
+    private var unresolvedLiveWindows: Set<WindowID> = []
+    private var spaceIDsByWindow: [WindowID: [SpaceID]] = [:]
     private var displayList: [DisplayInfo] = []
     private var pointer: Point = .zero
     private var windowOrder: [WindowID] = []
@@ -136,6 +138,24 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         entries[windowID] = current.withMovable(false)
     }
 
+    /// 模拟 AX 已解析不到这个窗口，但 CGWindowList 仍然把它列为 open。
+    func setLiveWindowUnavailable(_ unavailable: Bool, for windowID: WindowID) {
+        lock.lock()
+        defer { lock.unlock() }
+        if unavailable {
+            unresolvedLiveWindows.insert(windowID)
+        } else {
+            unresolvedLiveWindows.remove(windowID)
+        }
+    }
+
+    /// 预设 WindowServer 报告的窗口 Space 归属。
+    func setSpaces(_ spaceIDs: [SpaceID], for windowID: WindowID) {
+        lock.lock()
+        defer { lock.unlock() }
+        spaceIDsByWindow[windowID] = spaceIDs
+    }
+
     /// 改掉窗口的 on-screen 事实，其它读数不变。
     func setOnScreen(_ onScreen: Bool, for windowID: WindowID) {
         lock.lock()
@@ -217,7 +237,7 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         log.record(.read(.init(kind: .window(windowID))))
         lock.lock()
         defer { lock.unlock() }
-        guard let entry = entries[windowID] else { return nil }
+        guard let entry = entries[windowID], !unresolvedLiveWindows.contains(windowID) else { return nil }
         return unreadableFrames.contains(windowID) ? entry.withFrame(nil) : entry
     }
 
@@ -282,7 +302,9 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
 
     func spaces(ofWindow windowID: WindowID) -> [SpaceID] {
         log.record(.read(.init(kind: .spacesOfWindow(windowID))))
-        return []
+        lock.lock()
+        defer { lock.unlock() }
+        return spaceIDsByWindow[windowID] ?? []
     }
 
     func pointerLocation() -> Point {
