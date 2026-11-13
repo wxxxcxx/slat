@@ -488,3 +488,14 @@ final class ManagedWindows {
         snapshotWorker.unregister(windowID: windowID)
     }
 }
+
+/// 替身窗口把鼠标手势送回引擎的端口。
+///
+/// 生产实现是 `ManagedWindows`；测试注入自己的实现，从构造边界驱动同一台协调器，而不是把协调器的
+/// 事件处理函数放宽为 internal。
+@MainActor
+protocol ProxyEventSource: AnyObject {
+    var onProxyEvent: ((ManagedWindows.ProxyEvent) -> Void)? { get set }
+}
+
+extension ManagedWindows: ProxyEventSource {}

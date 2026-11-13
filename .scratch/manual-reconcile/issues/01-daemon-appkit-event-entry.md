@@ -44,3 +44,12 @@ Cmd+Tab，也不会退回“监视器装上了，但事件端口没挂上”的�
 
 证据边界：真机事件由 `CGEvent` 合成 HID 输入，不是人工手按鼠标；它覆盖的是 AppKit 到 Spool 手势入口的
 真实投递与路由，不声称验证了物理设备驱动层。提交前全量 `swift test` 与测试声明数记录在提交说明中。
+
+## Comments
+
+### 评审修复
+
+规范轴判断 3 已按系统能力层判据收口：`DaemonAppKitEventLoop`、`SystemEventSources` 与
+`MouseEventMonitoring` 的生产 AppKit adapter 从 `SpoolCore/Runtime` 移到 `SpoolOS/Runtime`；
+`TilingCoordinator` 只通过 `SpoolOS` 的公开事件源类型接线。测试改为 `@testable import SpoolOS`，
+直接钉住两个类型所在的能力层，不保留运行时例外。

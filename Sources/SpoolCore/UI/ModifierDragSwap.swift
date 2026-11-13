@@ -27,8 +27,8 @@ import Foundation
 /// ## 被拖窗口怎么定
 ///
 /// 按下时按光标位置经 `DesktopReading` 反查窗口层序（从前到后），再用容器树的成员集合筛一遍。
-/// 反查（连同它要读的光标位置）写成闭包传入，因为修饰键不对时**根本不该查**：那是两次系统调用，
-/// 而"不按修饰键"是最常见的情形。
+/// 反查写成闭包传入，由协调器决定它走哪条注入的系统读数。不论是否武装都要记录来源：未武装拖动
+/// 仍持有 `dragging` 闸门，来源在按住期间消失时必须能释放它。
 ///
 /// Spec: `.scratch/standin-spaces/issues/08-modifier-drag-swap.md`。
 @MainActor
@@ -46,9 +46,10 @@ final class ModifierDragSwap {
     /// 但光标下是桌面或 Spool 自己的窗口时，没有可以拖的东西。
     private(set) var isArmed = false
 
-    /// 被拖的窗口。`isArmed` 为真时一定有值。
+    /// 按下时命中的树内窗口；光标下没有可拖窗口时为 `nil`。
     ///
     /// 它有两处生产读者：松手时的命中判定与换位，以及观察者回调里"消失的是不是正在拖的那个"。
+    /// 未武装的拖动也要记录来源：窗口在按住期间消失时，必须由这个标识释放 `dragging` 闸门。
     private(set) var draggedWindowID: WindowID?
 
     /// 一次拖动开始或结束的通知，由装配点转告
@@ -69,20 +70,19 @@ final class ModifierDragSwap {
     ///
     /// - Parameters:
     ///   - modifiers: **按下这一刻**的修饰键。这是整条手势唯一的修饰键输入。
-    ///   - windowUnderCursor: 按光标位置反查最上层那个纳管窗口。只有武装时才调用——它连带读光标
-    ///     位置，而"不按修饰键"是最常见的情形，那一次系统调用不该花。
+    ///   - windowUnderCursor: 按光标位置反查最上层那个纳管窗口。每次按下都要记录来源，因为未武装的
+    ///     真实拖动同样可能在按住期间失去窗口；少了标识，`dragging` 闸门就会永久关闭。
     func mouseDown(
         modifiers: KeyModifiers,
         windowUnderCursor: () -> WindowID?
     ) {
         setDragging(true)
+        let windowID = windowUnderCursor()
+        draggedWindowID = windowID
 
         guard modifiers.contains([.command, .option]) else { return }
 
-        // 修饰键对了才开始反查：不按修饰键的拖动连一次系统调用都不该花。
-        guard let windowID = windowUnderCursor() else { return }
-
-        draggedWindowID = windowID
+        guard windowID != nil else { return }
         isArmed = true
     }
 

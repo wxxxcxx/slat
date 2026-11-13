@@ -88,10 +88,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 3 次尝试 × 0.3s。用默认的 3 秒时窗口一多，菜单这边会先超时并把 daemon 记成"没在跑"，
     /// 而事实上它正在收尾——图标于是与服务状态相反。
     @discardableResult
-    private func send(_ method: String, _ params: [String: String]? = nil) -> RPCResponse? {
+    private func send(_ method: RPCMethod, _ params: [String: String]? = nil) -> RPCResponse? {
         do {
-            let request = RPCRequest(method: method, params: params)
-            if method == RPCMethod.quit.rawValue {
+            let request = RPCRequest(method: method.rawValue, params: params)
+            if method == .quit {
                 return try transport.send(request, timeoutSeconds: 30)
             }
             return try transport.send(request, timeoutSeconds: 3)
@@ -225,7 +225,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 不是上一次 toggle 的返回值，也不是本应用自己记的账。
     private func refreshTilingState() {
         guard daemonRunning else { return }
-        let response = send("status")
+        let response = send(.status)
         enableTilingItem?.state = (response?.data?["tilingEnabled"]?.boolValue == true) ? .on : .off
     }
 
@@ -351,52 +351,52 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - 菜单动作
 
     @objc private func toggleTiling(_ sender: NSMenuItem) {
-        send("toggle")
+        send(.toggle)
         refreshTilingState()
     }
 
     @objc private func reconcileDesktop() {
-        send(RPCMethod.reconcile.rawValue)
+        send(.reconcile)
     }
 
     @objc private func focusLeft() {
-        send("focus", ["direction": "left"])
+        send(.focus, ["direction": "left"])
     }
 
     @objc private func focusRight() {
-        send("focus", ["direction": "right"])
+        send(.focus, ["direction": "right"])
     }
 
     @objc private func focusUp() {
-        send("focus", ["direction": "up"])
+        send(.focus, ["direction": "up"])
     }
 
     @objc private func focusDown() {
-        send("focus", ["direction": "down"])
+        send(.focus, ["direction": "down"])
     }
 
     @objc private func focusParent() {
-        send("focus", ["direction": "parent"])
+        send(.focus, ["direction": "parent"])
     }
 
     @objc private func focusChild() {
-        send("focus", ["direction": "child"])
+        send(.focus, ["direction": "child"])
     }
 
     @objc private func focusFloatingWindow() {
-        send("focus", ["direction": "floating"])
+        send(.focus, ["direction": "floating"])
     }
 
     @objc private func focusTilingWindow() {
-        send("focus", ["direction": "tiling"])
+        send(.focus, ["direction": "tiling"])
     }
 
     @objc private func toggleFloatingWindowAction() {
-        send("toggleFloating")
+        send(.toggleFloating)
     }
 
     @objc private func rescueWindows() {
-        send("rescue")
+        send(.rescue)
     }
 
     @objc private func startDaemon() {
@@ -404,7 +404,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func stopDaemon() {
-        guard send("quit") != nil else { return }
+        guard send(.quit) != nil else { return }
         daemonRunning = false
         daemonProcess = nil
         updateStatusItem()
@@ -412,7 +412,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func quitApp() {
         // 应用和 daemon 一起退：留着无人使用的 daemon 只会让下一次启动撞上"已被占用"。
-        send("quit")
+        send(.quit)
         NSApp.terminate(nil)
     }
 }

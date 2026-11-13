@@ -110,6 +110,51 @@ struct ManualReconcileTests {
         #expect(desktop.window(a)?.frame == expected, "the request must finish the full tick before it returns")
     }
 
+    @Test("a pending Space change reconciles membership and lays it out before returning ran")
+    @MainActor
+    func pendingSpaceChangeFinishesFullTick() throws {
+        let (coordinator, desktop, _, log) = Self.makeCoordinator()
+        _ = Self.installTwoWindowTree(on: coordinator)
+
+        func show(_ space: SpaceID) {
+            desktop.setDisplays([
+                DisplayInfo(
+                    id: DisplayID("main"),
+                    frame: Self.screen,
+                    visibleFrame: Self.screen,
+                    menuBarHeight: 0,
+                    spaces: [SpaceID(1), SpaceID(2)],
+                    currentSpace: space,
+                    name: "main",
+                    isActive: true
+                )
+            ])
+        }
+
+        // Visit Space 2 once, then return to Space 1. Both requests leave behind an initialized tree for
+        // Space 2; flush the buggy path's follow-up mark so the final request starts from a clean slate.
+        show(SpaceID(2))
+        #expect(coordinator.requestReconcile() == .ran)
+        coordinator.scheduler.flushIfNeeded()
+        show(SpaceID(1))
+        #expect(coordinator.requestReconcile() == .ran)
+        coordinator.scheduler.flushIfNeeded()
+
+        let newWindow = WindowID(203)
+        desktop.insert(Self.window(newWindow))
+        show(SpaceID(2))
+        #expect(coordinator.requestReconcile() == .ran)
+
+        #expect(coordinator.tree.contains(windowID: newWindow), "membership must be reconciled before ran returns")
+        let leaf = try #require(coordinator.tree.findLeaf(by: newWindow))
+        let expected = try #require(coordinator.tree.computeLayout(in: Self.screen)[leaf.id])
+        #expect(desktop.window(newWindow)?.frame == expected, "SyncTick must lay out the newly reconciled member")
+
+        let readsAfterRequest = log.reads.count
+        coordinator.scheduler.flushIfNeeded()
+        #expect(log.reads.count == readsAfterRequest, "ran must not leave the Space adoption half-finished for another tick")
+    }
+
     @Test("manual reconcile preserves root identity, slots, nesting, and ratios")
     @MainActor
     func preservesExistingTree() {

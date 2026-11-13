@@ -13,9 +13,9 @@ func printUsage() {
     Usage: spool <command> [arguments]
 
     Daemon Commands:
-      run               Start the Spool core daemon with LPC / RPC server (default)
+      run               Start the Spool core daemon with Local IPC / RPC server (default)
 
-    CLI -> LPC / RPC Commands (interacts with running daemon):
+    CLI -> Local IPC / RPC Commands (interacts with running daemon):
       status            Check daemon status, system permissions, and managed window constraints
       focus <dir>       Move focus: left | right | up | down | parent | child | next | prev
       focus floating    Move focus into the floating layer (most recently used float)
@@ -55,9 +55,9 @@ func handleStatus() {
     print("Accessibility Permission:    \(axGranted ? "✅ Granted" : "❌ Denied")")
     print("Screen Recording Permission: \(scGranted ? "✅ Granted" : "⚠️ Optional (Previews)")")
 
-    // Check daemon state via LPC
+    // Check daemon state via Local IPC
     if IPCClient.isDaemonRunning() {
-        print("Daemon State (via LPC):      🟢 Active (/tmp/spool.sock)")
+        print("Daemon State (via Local IPC):      🟢 Active (/tmp/spool.sock)")
         if let response = try? IPCClient.call(method: "status"), response.success, let data = response.data {
             print("  - Version:         \(data["version"]?.stringValue ?? "?")")
             print("  - Tiling State:    \(data["tilingEnabled"]?.boolValue == true ? "Enabled" : "Paused")")
@@ -65,7 +65,7 @@ func handleStatus() {
             print("  - Focused Window:  #\(data["focusedWindowID"]?.stringValue ?? "none")")
         }
     } else {
-        print("Daemon State (via LPC):      ⚪️ Not Running (start with 'spool run')")
+        print("Daemon State (via Local IPC):      ⚪️ Not Running (start with 'spool run')")
     }
 
     print("\nActive System Windows:")
@@ -106,7 +106,7 @@ func handleFocus(args: [String]) {
             print("❌ Failed: \(resp.error ?? "Unknown error")")
         }
     } catch {
-        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+        print("❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?")
     }
 }
 
@@ -118,26 +118,21 @@ func handleFocus(args: [String]) {
 func handleReconcile() {
     do {
         let resp = try IPCClient.call(method: RPCMethod.reconcile.rawValue)
-        guard resp.success else {
-            print("❌ Failed: \(resp.error ?? "Unknown error")")
-            exit(1)
-        }
-        guard let rawStatus = resp.data?["status"]?.stringValue,
-              let status = ReconcileOutcome(rawValue: rawStatus) else {
-            print("❌ Invalid reconcile response: missing or unknown status")
-            exit(1)
-        }
+        let result = resp.reconcileResult
 
-        switch status {
-        case .ran:
+        switch result {
+        case .succeeded(.ran):
             print("✅ Reconcile ran.")
-        case .queued:
+        case .succeeded(.queued):
             print("⏳ Reconcile queued until layout gates open.")
-        case .disabled:
+        case .succeeded(.disabled):
             print("⏸ Reconcile disabled: tiling is paused.")
+        case .failed(let message):
+            print("❌ \(message)")
+            exit(result.exitCode)
         }
     } catch {
-        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+        print("❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?")
         exit(1)
     }
 }
@@ -151,7 +146,7 @@ func handleToggle() {
             print("❌ Failed: \(resp.error ?? "Unknown error")")
         }
     } catch {
-        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+        print("❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?")
     }
 }
 
@@ -183,7 +178,7 @@ func handleToggleFloating() {
             print("❌ Failed: \(resp.error ?? "Unknown error")")
         }
     } catch {
-        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+        print("❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?")
     }
 }
 
@@ -224,7 +219,7 @@ func handleRescue() {
         print(summary.message)
         if summary.isFailure { exit(1) }
     } catch {
-        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+        print("❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?")
     }
 }
 
@@ -280,7 +275,7 @@ func handleSwap(args: [String]) {
             print("❌ Failed: \(resp.error ?? "Unknown error")")
         }
     } catch {
-        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+        print("❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?")
     }
 }
 
@@ -294,7 +289,7 @@ func handleSwapWindows(_ args: [String]) {
             print("❌ Failed: \(resp.error ?? "Unknown error")")
         }
     } catch {
-        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+        print("❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?")
     }
 }
 
@@ -330,7 +325,7 @@ func handleLayout(args: [String]) {
             print("❌ Failed: \(resp.error ?? "Unknown error")")
         }
     } catch {
-        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+        print("❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?")
     }
 }
 
@@ -349,7 +344,7 @@ func handleMove(args: [String]) {
             print("❌ Failed: \(resp.error ?? "Unknown error")")
         }
     } catch {
-        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+        print("❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?")
     }
 }
 
@@ -367,7 +362,7 @@ func handleResize(args: [String]) {
             print("❌ Failed: \(resp.error ?? "Unknown error")")
         }
     } catch {
-        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+        print("❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?")
     }
 }
 
@@ -438,7 +433,7 @@ Usage:
 ///
 /// All four commands run entirely in this process: they only read, evaluate or write the
 /// configuration file, and the daemon reads that file once at startup with no hot reload
-/// (`.scratch/lua-config/spec.md` §6). None of them needs the LPC socket, and none of them adds
+/// (`.scratch/lua-config/spec.md` §6). None of them needs the Local IPC socket, and none of them adds
 /// an RPC method.
 ///
 /// The filesystem work itself lives in `SpoolLuaConfig`'s `ConfigFileOperations`, because

@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-/// Local IPC Server (LPC) listening on a Unix Domain Socket for RPC requests.
+/// Local IPC server listening on a Unix Domain Socket for RPC requests.
 public final class IPCServer: @unchecked Sendable {
     public let socketPath: String
     private var serverFd: Int32 = -1

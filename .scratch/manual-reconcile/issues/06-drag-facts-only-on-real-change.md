@@ -26,3 +26,18 @@
 新增协调器层 `DragReconcileTests`，并通过 `ModifierDragSwapTests` 更新命中/未命中的请求语义；同时修正了仍宣称“每个手势无条件置脏”的源码与测试注释。开工基线为 `419 tests / 48 suites / 0 failures`，提交前全量为 `429 tests / 49 suites / 0 failures`。
 
 真机 Chrome 标签/窗口拖动验收未在本 worktree 执行：当前自动化使用 `FakeDesktop` 与合成事件验证协调器状态转移，不能证明真实 Chrome 的标签合并行为或物理鼠标/WindowServer 投递。该项保留为非自动化的证据边界，不以自动化结果冒充实机验证。
+
+## Comments
+
+### 评审修复
+
+规格轴缺陷 1：`ModifierDragSwap.mouseDown` 现在无论是否武装都记录按下时命中的树内窗口；未武装拖动
+期间该来源消失时，协调器能据此取消手势并打开共用 `dragging` 闸门。新增协调器层失败测试先复现
+`queued` 永久卡住，再验证消失后 Manual Reconcile 返回 `ran`。
+
+通用 `mouseUp` 未改成强制结束 `DragToSwap`：替身拖动由自身的 `dragged` / `dropRequested` 端口完整
+驱动，通用鼠标松开只结束真实窗口手势；现有“真实与替身共享闸门但不得提前互开”的测试覆盖了这条
+实际路径。没有发现可复现的额外半关闭路径，因此没有扩大修改范围。
+
+遗留真机边界不变：本 worktree 未执行真实 Chrome 标签/窗口拖动与物理 `cmd+alt` 拖放验收；ticket 中
+对应复选框继续保持未勾，不以 `FakeDesktop` 和合成事件替代真机证据。

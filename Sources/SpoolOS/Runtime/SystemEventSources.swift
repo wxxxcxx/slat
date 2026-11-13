@@ -1,4 +1,3 @@
-import SpoolOS
 import SpoolSettings
 import AppKit
 
@@ -47,7 +46,7 @@ private final class AppKitMouseEventMonitoring: MouseEventMonitoring {
 }
 
 /// What the user did on a surface the runtime is responsible for.
-enum UserGesture {
+public enum UserGesture {
     /// The user switched to another application.
     case appActivated
     /// 左键按下。
@@ -83,15 +82,15 @@ enum UserGesture {
 ///
 /// Spec: `.scratch/standin-spaces/issues/07-event-driven-reconciliation.md`（新增订阅的事件一节）。
 @MainActor
-final class SystemEventSources {
+public final class SystemEventSources {
 
     private let monitoring: any MouseEventMonitoring
 
     /// Receives every gesture this type observes.
-    var onGesture: ((UserGesture) -> Void)?
+    public var onGesture: ((UserGesture) -> Void)?
 
     /// Receives every system fact change that has no gesture of its own.
-    var onChange: (() -> Void)?
+    public var onChange: (() -> Void)?
 
     private var appActivationObserver: Any?
     private var appLaunchObserver: Any?
@@ -103,7 +102,7 @@ final class SystemEventSources {
     private var spaceChangeObserver: Any?
     private var displayChangeObserver: Any?
 
-    init() {
+    public init() {
         monitoring = AppKitMouseEventMonitoring()
     }
 
@@ -111,7 +110,7 @@ final class SystemEventSources {
         self.monitoring = monitoring
     }
 
-    func start() {
+    public func start() {
         appActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
@@ -192,10 +191,16 @@ final class SystemEventSources {
     /// 修饰键从事件本身读，不从 `NSEvent.modifierFlags`（那是"此刻"的静态值）：事件带的是事件发生
     /// 那一刻的状态，与"按下时按住什么"是同一个事实。
     private func reportMouseDown(_ event: NSEvent) {
-        onGesture?(.mouseDown(modifiers: KeyModifiers(nsEventFlags: event.modifierFlags)))
+        let flags = event.modifierFlags
+        var modifiers: KeyModifiers = []
+        if flags.contains(.command) { modifiers.insert(.command) }
+        if flags.contains(.option) { modifiers.insert(.option) }
+        if flags.contains(.control) { modifiers.insert(.control) }
+        if flags.contains(.shift) { modifiers.insert(.shift) }
+        onGesture?(.mouseDown(modifiers: modifiers))
     }
 
-    func stop() {
+    public func stop() {
         let workspace = NSWorkspace.shared.notificationCenter
         for token in [appActivationObserver, appLaunchObserver, appTerminationObserver, spaceChangeObserver] {
             if let token {

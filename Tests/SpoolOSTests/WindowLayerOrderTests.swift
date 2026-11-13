@@ -33,16 +33,15 @@ struct WindowLayerOrderTests {
 
     @Test("the coordinator picks the second layer when the top layer is not in the tree")
     func coordinatorSkipsNonTreeTopLayer() {
-        let (coordinator, log) = Self.makeCoordinator(
+        let (order, log, sourcePoint) = Self.dragAndDrop(
             windowOrder: [WindowID(900), WindowID(102), WindowID(101)]
         )
-        let point = Point(x: 600, y: 400)
 
-        #expect(coordinator.tiledWindowUnderCursor(at: point) == WindowID(102))
+        #expect(order == [WindowID(101), WindowID(103), WindowID(102)])
         #expect(
             log.reads.contains { read in
                 guard case .windowIDs(let readPoint) = read.kind else { return false }
-                return readPoint == point
+                return readPoint == sourcePoint
             },
             "the coordinator must ask the injected DesktopReading for the layer order"
         )
@@ -50,7 +49,7 @@ struct WindowLayerOrderTests {
 
     @Test("Spool surfaces, floats, and unrelated windows lose to the first tree member")
     func membershipFilterExcludesSpoolSurfacesAndUnrelatedWindows() {
-        let (coordinator, _) = Self.makeCoordinator(
+        let (order, _, _) = Self.dragAndDrop(
             windowOrder: [
                 WindowID(9_001), // Spool overlay
                 WindowID(9_002), // Spool stand-in
@@ -58,20 +57,20 @@ struct WindowLayerOrderTests {
                 WindowID(303),   // unrelated application window
                 WindowID(101),
                 WindowID(102),
-            ]
+            ],
+            floating: [WindowID(202)]
         )
-        coordinator.floatingLayer.add(WindowID(202))
 
-        #expect(coordinator.tiledWindowUnderCursor(at: Point(x: 500, y: 300)) == WindowID(101))
+        #expect(order == [WindowID(103), WindowID(102), WindowID(101)])
     }
 
     @Test("layer order decides between multiple windows that belong to the tree")
     func layerOrderDecidesBetweenMultipleTreeMembers() {
-        let (coordinator, _) = Self.makeCoordinator(
+        let (order, _, _) = Self.dragAndDrop(
             windowOrder: [WindowID(303), WindowID(102), WindowID(101)]
         )
 
-        #expect(coordinator.tiledWindowUnderCursor(at: Point(x: 500, y: 300)) == WindowID(102))
+        #expect(order == [WindowID(101), WindowID(103), WindowID(102)])
     }
 
     @Test("window enumeration and pointer order share kCGWindowBounds conversion")
@@ -117,18 +116,44 @@ struct WindowLayerOrderTests {
         return url
     }
 
-    private static func makeCoordinator(windowOrder: [WindowID]) -> (TilingCoordinator, OrderedEventLog) {
+    private static func dragAndDrop(
+        windowOrder: [WindowID],
+        floating: [WindowID] = []
+    ) -> (order: [WindowID], log: OrderedEventLog, sourcePoint: Point) {
         let log = OrderedEventLog()
         let desktop = FakeDesktop(log: log)
         desktop.setWindowOrder(windowOrder)
+        desktop.setDisplays([SharedFixtures.display(id: "main", SharedFixtures.screen)])
+        let events = SystemEventSources()
         let coordinator = TilingCoordinator(
             config: .default,
             desktop: desktop,
             writer: FakeWindowWriter(log: log, desktop: desktop),
-            diagnostics: FakeDiagnostics(log: log)
+            diagnostics: FakeDiagnostics(log: log),
+            standIns: nil,
+            capture: SystemCapture(),
+            observer: nil,
+            eventSource: events,
+            proxyEventSource: nil
         )
-        coordinator.tree = SharedFixtures.twoWindowTree()
-        return (coordinator, log)
+        let tree = ContainerTree(config: .default)
+        tree.insertDwindle(windowIDs: [101, 102, 103], in: SharedFixtures.screen)
+        coordinator.tree = tree
+        for windowID in floating {
+            coordinator.floatingLayer.add(windowID)
+        }
+
+        let target = tree.allLeaves().first { $0.windowID == WindowID(103) }!
+        let targetRect = tree.computeLayout(in: SharedFixtures.screen)[target.node.id]!
+        let sourcePoint = Point(x: 10, y: 10)
+        let dropPoint = Point(x: targetRect.midX, y: targetRect.midY)
+
+        desktop.setPointerLocation(sourcePoint)
+        events.onGesture?(.mouseDown(modifiers: [.command, .option]))
+        desktop.setPointerLocation(dropPoint)
+        events.onGesture?(.mouseUp)
+
+        return (tree.allLeaves().map(\.windowID), log, sourcePoint)
     }
 
     private static func windowListEntry(id: UInt32, bounds: CGRect) -> [CFString: Any] {

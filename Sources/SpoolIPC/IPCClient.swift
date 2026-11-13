@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-/// Client for communicating with the running Spool daemon via Unix Domain Socket LPC / RPC.
+/// Client for communicating with the running Spool daemon through its Local IPC socket.
 public enum IPCClient {
 
     /// Checks if the Spool daemon IPC socket is active.
