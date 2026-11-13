@@ -95,6 +95,8 @@ public final class SystemEventSources {
     private var appActivationObserver: Any?
     private var appLaunchObserver: Any?
     private var appTerminationObserver: Any?
+    private var appHideObserver: Any?
+    private var appUnhideObserver: Any?
     private var mouseClickMonitor: Any?
     private var localClickMonitor: Any?
     private var mouseUpMonitor: Any?
@@ -134,6 +136,29 @@ public final class SystemEventSources {
 
         appTerminationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.onChange?()
+            }
+        }
+
+        // Hidden applications' windows stay open but stop being manageable. Hiding or unhiding must
+        // therefore run membership reconciliation so their tree slots collapse/return without waiting
+        // for some unrelated activation event.
+        appHideObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didHideApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.onChange?()
+            }
+        }
+
+        appUnhideObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didUnhideApplicationNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
@@ -202,7 +227,14 @@ public final class SystemEventSources {
 
     public func stop() {
         let workspace = NSWorkspace.shared.notificationCenter
-        for token in [appActivationObserver, appLaunchObserver, appTerminationObserver, spaceChangeObserver] {
+        for token in [
+            appActivationObserver,
+            appLaunchObserver,
+            appTerminationObserver,
+            appHideObserver,
+            appUnhideObserver,
+            spaceChangeObserver,
+        ] {
             if let token {
                 workspace.removeObserver(token)
             }
@@ -210,6 +242,8 @@ public final class SystemEventSources {
         appActivationObserver = nil
         appLaunchObserver = nil
         appTerminationObserver = nil
+        appHideObserver = nil
+        appUnhideObserver = nil
         spaceChangeObserver = nil
 
         if let displayChangeObserver {

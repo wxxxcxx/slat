@@ -323,6 +323,25 @@ struct ManualReconcileTests {
         #expect(log.writes.count == writesAfter, "three queued requests must execute once, not three times")
     }
 
+    @Test("hiding a tiled window removes its slot and lets the visible sibling fill the screen")
+    @MainActor
+    func hiddenTiledWindowIsRemovedAndSiblingExpands() {
+        let (coordinator, desktop, _, _) = Self.makeCoordinator()
+        let hidden = WindowID(201)
+        let visible = WindowID(202)
+        _ = Self.installTwoWindowTree(on: coordinator)
+        desktop.setHidden(true, for: hidden)
+
+        #expect(coordinator.requestReconcile() == .ran)
+        #expect(!coordinator.tree.contains(windowID: hidden), "a hidden tiled window must not keep an empty leaf")
+        #expect(coordinator.tree.allWindowIDs == [visible], "only the visible sibling may remain in the tree")
+        #expect(desktop.window(visible)?.frame == Self.screen, "the remaining window must fill the released space")
+
+        desktop.setHidden(false, for: hidden)
+        #expect(coordinator.requestReconcile() == .ran)
+        #expect(coordinator.tree.contains(windowID: hidden), "unhiding the app must make its window manageable again")
+    }
+
     @Test("paused tiling returns disabled without reads, writes, or a queued debt")
     @MainActor
     func pausedReturnsDisabled() {

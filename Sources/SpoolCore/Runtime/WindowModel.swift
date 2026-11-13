@@ -275,16 +275,26 @@ final class WindowModel {
             } else {
                 // Still open in the OS: check whether it left for another Space or went native
                 // fullscreen.
+                let liveWindow = desktop.window(id)
                 let otherSpaceIDs = desktop.spaces(ofWindow: id)
-                let isWindowFullScreen = desktop.window(id)?.isFullScreen ?? false
+                let isWindowFullScreen = liveWindow?.isFullScreen ?? false
+                // A hidden app or a minimised window is deliberately out of sight. Keeping its leaf
+                // in the tree reserves an empty slot and prevents the visible siblings from filling
+                // the screen. It is still open in the OS, so unhide/unminimise can re-admit it as a
+                // new window without treating this as a close/fault.
+                let isUnavailable = liveWindow?.isHidden == true || liveWindow?.isMinimized == true
+                let leftCurrentSpace = !otherSpaceIDs.isEmpty && !otherSpaceIDs.contains(spaces.currentSpaceID)
 
-                if isWindowFullScreen || (!otherSpaceIDs.isEmpty && !otherSpaceIDs.contains(spaces.currentSpaceID)) {
+                if isUnavailable || isWindowFullScreen || leftCurrentSpace {
                     removeFromCurrentSpace(id)
                     removedAny = true
 
                     // Preemptively add to the target Space's tree if that tree is already initialized and
-                    // the window did not go fullscreen.
-                    if !isWindowFullScreen,
+                    // the window did not go fullscreen. A hidden/minimised window stays out until it
+                    // becomes manageable again, so it must not reserve a slot in another tree either.
+                    if !isUnavailable,
+                       !isWindowFullScreen,
+                       leftCurrentSpace,
                        let targetSpace = otherSpaceIDs.first,
                        let targetTree = spaces.tree(forSpace: targetSpace),
                        !targetTree.contains(windowID: id) {
