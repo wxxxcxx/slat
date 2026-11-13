@@ -20,3 +20,5 @@ IPC 用户面保留真实临时 Unix Domain Socket 往返，以及嵌套、数�
 CLI 用户面收拢为 3 条：README 只呈现 Manual Reconcile 入口；真实 `spool --help` 成功退出并呈现 Manual Reconcile 与 `⌥⌘R`；已删除的 `retile` 命令由真实二进制非零退出并明确报 unknown command。默认键位断言由 Lua 配置契约覆盖，源码术语断言不再作为用户面契约。帮助文案同步写明 Manual Reconcile。
 
 菜单仍由单一用户可观察测试覆盖：Reconcile 菜单项的标题、快捷键与动作发送 `reconcile` RPC。迁移账本第 15、26 行已记录替代、删除理由与最终声明数；第 27 行保持 1 条。
+
+**合并提交：** `5751658e28a4e683c01c97802af19341d9a5a17e`。
