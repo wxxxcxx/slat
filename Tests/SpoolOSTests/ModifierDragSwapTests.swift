@@ -4,16 +4,14 @@ import Foundation
 @testable import SpoolCore
 import SpoolSettings
 
-/// 按住 `cmd+alt` 拖一扇真实窗口：只有按下那一刻的修饰键算数，松手时一定置脏。
+/// 按住 `cmd+alt` 拖一扇真实窗口：只有按下那一刻的修饰键算数，只有实际换树才请求对账。
 ///
 /// 这一组钉住的是 **`ModifierDragSwap` 自己**做了什么：按下时的那一次判定（修饰键 + 光标下的窗口）、
-/// 松手时的落点，以及"它自己不置脏、不换位、不纠正"。**不是**"整台引擎对手势毫无反应"——松手之后
-/// 协调器会照常置脏一次（`TilingCoordinator.handleGesture` 对每个手势都这么做，见下），那正是拖动之后
-/// 窗口被拉回容器的那一趟，是有意设计的。两条断言必须分开写，否则"完全不插手"这句会把协调器的行为
-/// 也算到这个类型头上，读到注释的人会以为松手后不会有对账。
+/// 松手时的落点，以及"它自己不置脏、不换位、不纠正"。协调器也不再把每个手势无差别置脏：未命中时
+/// 没有树改动可落；若窗口确实被拖动，`WindowFactChange` 会正常置脏并让下一趟把它拉回原槽位。
 ///
-/// 四条用例是四种组合：命中（交换）、没命中（只置脏）、没带修饰键（这个类型不置脏）、拖动中途才按下
-/// 修饰键（仍然不置脏）。
+/// 四条用例是四种组合：命中（交换并请求一趟）、没命中（不请求）、没带修饰键（不请求）、拖动中途才按下
+/// 修饰键（仍然不请求）。
 ///
 /// Tracing:
 /// - `Sources/SpoolCore/UI/ModifierDragSwap.swift` — `mouseDown` / `mouseUp`。
@@ -72,14 +70,14 @@ struct ModifierDragSwapTests {
         #expect(marks == 1, "release marks the layout dirty exactly once")
     }
 
-    // MARK: - 5 没命中：树不变，但仍然置脏
+    // MARK: - 5 没命中：树不变，也不额外请求对账
 
-    /// 松手落在 gap 上（谁的容器都不是）：树必须一点没变，但**照样置脏**。
+    /// 松手落在 gap 上（谁的容器都不是）：树必须一点没变，也不能制造一次“空的对账”。
     ///
-    /// 这一条钉的是"松手后一定有一次 flush"的不变量。松手不置脏的话，拖到空白处松手的窗口就永远停在
-    /// 错误位置上——07 号已经把"每 0.3 秒无条件跑"的兜底删了，只剩脏标记驱动。
-    @Test("a drop on no container leaves the tree alone but still marks")
-    func dropOnNothingStillMarks() {
+    /// 窗口若真被拖离原槽位，系统会报 `moved` 事实并走正常置脏；这里再置一次只会替用户决定他没要求的
+    /// 刷新。若事实漏报，恢复入口是 ADR-0010 定义的 Manual Reconcile。
+    @Test("a drop on no container leaves the tree alone and does not mark")
+    func dropOnNothingDoesNotMark() {
         let tree = Self.makeTree()
         let drag = ModifierDragSwap()
         var marks = 0
@@ -91,16 +89,15 @@ struct ModifierDragSwapTests {
         drag.mouseUp(cursor: Point(500, 400), in: tree, geometry: Self.makeGeometry())
 
         #expect(Self.windowOrder(tree) == [101, 102], "a miss must not touch the tree")
-        #expect(marks == 1, "a miss still marks: the next pass is what pulls the window back")
+        #expect(marks == 0, "a miss has no tree change to reconcile")
     }
 
     // MARK: - 6 不带修饰键：完全不插手
 
     /// 按下时没带 `cmd+alt`：这个类型不武装、不换位、不置脏。
     ///
-    /// 准确地说，它钉住的是 `ModifierDragSwap` **自己不置脏**——协调器在这条手势上照样会置脏一次
-    /// （`TilingCoordinator.handleGesture` 对每个手势无条件 `setNeedsLayout()`），那是它自己的职责，
-    /// 与这个类型无关。这条用例之所以重要，是因为 Chrome 那种"拖窗口到另一个窗口上合并"能成立靠的
+    /// 准确地说，它钉住的是 `ModifierDragSwap` **自己不置脏**；协调器的鼠标边缘同样只为闸门服务，
+    /// 不再无差别置脏。这条用例之所以重要，是因为 Chrome 那种"拖窗口到另一个窗口上合并"能成立靠的
     /// 正是这个类型不插手：它既不换位，也不额外要求一次纠错。
     @Test("a drag without the modifiers is not our gesture at all")
     func dragWithoutModifiersIsIgnored() {
@@ -138,9 +135,7 @@ struct ModifierDragSwapTests {
         drag.mouseUp(cursor: Point(800, 400), in: tree, geometry: Self.makeGeometry())
 
         #expect(Self.windowOrder(tree) == [101, 102], "a late modifier must not swap anything")
-        // 这里**不置脏**是刻意的：置脏的通用通道是 `SystemEventSources` 的"松开鼠标"（07 号加的），
-        // 与这条手势无关。这条手势只在自己被触发过时才需要多置一次，否则"没按下修饰键就完全不插手"
-        // 就有一半是假的——那趟对账会去纠正一个用户正在拖的窗口。
+        // 未武装的拖动没有换树，因此也没有额外的对账请求；真实移动事实仍由观察者正常置脏。
         #expect(marks == 0, "an unarmed drag asks for nothing from this type, not even a mark")
     }
 }

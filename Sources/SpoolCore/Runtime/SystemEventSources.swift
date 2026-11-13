@@ -175,8 +175,8 @@ final class SystemEventSources {
             return event
         }
 
-        // 松开鼠标：拖动结束的唯一信号。按住期间不纠正（合并是应用自己的事），松手之后才需要把被
-        // 挪走的窗口拉回容器。
+        // 松开鼠标：拖动结束的唯一信号。按住期间不纠正（合并是应用自己的事）；松手只打开闸门，
+        // 真正挪走的窗口由已到达的窗口事实置脏，并在下一趟对账回到容器。
         mouseUpMonitor = monitoring.addGlobalMonitor(for: [.leftMouseUp]) { [weak self] _ in
             self?.onGesture?(.mouseUp)
         }

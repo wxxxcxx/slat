@@ -22,6 +22,10 @@ final class DragToSwap {
 
     private let overlay = DragToSwapOverlay()
 
+    /// 正在拖动的真实窗口。替身只是它的视觉载体；窗口事实消失时，协调器用这个标识判断
+    /// `dragging` 闸门该不该立即释放。
+    private(set) var sourceWindowID: WindowID?
+
     /// The window being dragged, while a drag is in flight.
     ///
     /// 拖拽闸门开合的通知，由装配点转告 `LayoutScheduler.setGate`：一趟对账会把正在拖的窗口插回
@@ -88,6 +92,7 @@ final class DragToSwap {
 
     /// Highlights the container under the cursor, or hides the highlight when there is none.
     func dragChanged(sourceWinID: WindowID, cursor: Point, in tree: ContainerTree, geometry: ScreenGeometry) {
+        sourceWindowID = sourceWinID
         isDragging = true
 
         guard let hit = Self.containerUnder(cursor: cursor, excluding: sourceWinID, in: tree, geometry: geometry) else {
@@ -100,6 +105,7 @@ final class DragToSwap {
     /// Ends the drag, swapping the dragged window with the container under the cursor.
     func dragEnded(sourceWinID: WindowID, cursor: Point, in tree: ContainerTree, geometry: ScreenGeometry) {
         overlay.hide()
+        sourceWindowID = nil
         isDragging = false
 
         // 松手时的高亮已经消失，所以这里只需要判定——但判定必须与拖动期间那次是同一个，否则会出现
@@ -110,6 +116,14 @@ final class DragToSwap {
         }
         tree.swapWindows(sourceWinID, hit.windowID)
         onSwapped?()
+    }
+
+    /// 放弃一次没有正常松手的拖动。窗口消失或协调器停止后，`mouseUp` / `dropRequested` 可能
+    /// 永远不会再来；不在这里结束状态，共享闸门就会永久关着。
+    func cancel() {
+        overlay.hide()
+        sourceWindowID = nil
+        isDragging = false
     }
 
     func hideOverlay() {
