@@ -129,9 +129,7 @@ public final class SpoolServer: @unchecked Sendable {
         //
         // `.accessory` 而不是 `.regular`：daemon 不该出现在 Dock 与 Cmd+Tab 里，它没有自己的窗口要给
         // 用户看。这个形态与"后台进程 + 菜单栏应用"的分工一致，也不改变 `spool` 作为命令行工具的身份。
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-        app.run()
+        DaemonAppKitEventLoop.run()
     }
 
     /// Stops the server and gracefully restores windows and cleans up the socket.

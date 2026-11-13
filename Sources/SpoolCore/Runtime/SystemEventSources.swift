@@ -2,6 +2,50 @@ import SpoolOS
 import SpoolSettings
 import AppKit
 
+/// `NSEvent` 监视器的系统边界。
+///
+/// 全局与本地监视器是两条不同的 AppKit 注册路径，但都必须把事件送到同一个 `onGesture`。
+/// 把注册动作收在这个 port 后面，测试才能在不启动真实事件流的情况下钉住这条接线。
+@MainActor
+protocol MouseEventMonitoring: AnyObject {
+    func addGlobalMonitor(
+        for mask: NSEvent.EventTypeMask,
+        handler: @escaping @MainActor (NSEvent) -> Void
+    ) -> Any?
+
+    func addLocalMonitor(
+        for mask: NSEvent.EventTypeMask,
+        handler: @escaping @MainActor (NSEvent) -> NSEvent?
+    ) -> Any?
+
+    func removeMonitor(_ monitor: Any)
+}
+
+@MainActor
+private final class AppKitMouseEventMonitoring: MouseEventMonitoring {
+    func addGlobalMonitor(
+        for mask: NSEvent.EventTypeMask,
+        handler: @escaping @MainActor (NSEvent) -> Void
+    ) -> Any? {
+        NSEvent.addGlobalMonitorForEvents(matching: mask) { event in
+            handler(event)
+        }
+    }
+
+    func addLocalMonitor(
+        for mask: NSEvent.EventTypeMask,
+        handler: @escaping @MainActor (NSEvent) -> NSEvent?
+    ) -> Any? {
+        NSEvent.addLocalMonitorForEvents(matching: mask) { event in
+            handler(event)
+        }
+    }
+
+    func removeMonitor(_ monitor: Any) {
+        NSEvent.removeMonitor(monitor)
+    }
+}
+
 /// What the user did on a surface the runtime is responsible for.
 enum UserGesture {
     /// The user switched to another application.
@@ -41,6 +85,8 @@ enum UserGesture {
 @MainActor
 final class SystemEventSources {
 
+    private let monitoring: any MouseEventMonitoring
+
     /// Receives every gesture this type observes.
     var onGesture: ((UserGesture) -> Void)?
 
@@ -56,6 +102,14 @@ final class SystemEventSources {
     private var localMouseUpMonitor: Any?
     private var spaceChangeObserver: Any?
     private var displayChangeObserver: Any?
+
+    init() {
+        monitoring = AppKitMouseEventMonitoring()
+    }
+
+    init(monitoring: any MouseEventMonitoring) {
+        self.monitoring = monitoring
+    }
 
     func start() {
         appActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -112,22 +166,22 @@ final class SystemEventSources {
 
         // 全局监视器收的是**别的应用**的事件（我们自己窗口上的事件不会来这里），本地监视器收的是
         // 自己窗口上的。两条都要装：拖别的应用的窗口与拖我们自己的替身是两条路径。
-        mouseClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
+        mouseClickMonitor = monitoring.addGlobalMonitor(for: [.leftMouseDown]) { [weak self] event in
             self?.reportMouseDown(event)
         }
 
-        localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
+        localClickMonitor = monitoring.addLocalMonitor(for: [.leftMouseDown]) { [weak self] event in
             self?.reportMouseDown(event)
             return event
         }
 
         // 松开鼠标：拖动结束的唯一信号。按住期间不纠正（合并是应用自己的事），松手之后才需要把被
         // 挪走的窗口拉回容器。
-        mouseUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] _ in
+        mouseUpMonitor = monitoring.addGlobalMonitor(for: [.leftMouseUp]) { [weak self] _ in
             self?.onGesture?(.mouseUp)
         }
 
-        localMouseUpMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] event in
+        localMouseUpMonitor = monitoring.addLocalMonitor(for: [.leftMouseUp]) { [weak self] event in
             self?.onGesture?(.mouseUp)
             return event
         }
@@ -160,7 +214,7 @@ final class SystemEventSources {
 
         for monitor in [mouseClickMonitor, localClickMonitor, mouseUpMonitor, localMouseUpMonitor] {
             if let monitor {
-                NSEvent.removeMonitor(monitor)
+                monitoring.removeMonitor(monitor)
             }
         }
         mouseClickMonitor = nil
