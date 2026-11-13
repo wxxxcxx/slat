@@ -28,3 +28,7 @@
 - 目标 suite：**16 tests / 3 suites passed**（Coordinator floating actions 9、Screen capture stand-in content 3、Stand-in presentation order 4）；Stand-in window behavior 另保留 2 条。
 - 提交前：`swift test` — **398 tests / 48 suites passed**。
 - 迁移账本：第 09、33、38、39 行已记录完成后的声明数与覆盖去向。
+
+- 合并后的集成分支：`swift test` — **267 tests / 47 suites passed**；`scripts/test-pre-commit.sh` — **4/4 passed**。
+
+**合并提交：** `817ea498987960e6ab7c50683f260f003b2b7faa`。
