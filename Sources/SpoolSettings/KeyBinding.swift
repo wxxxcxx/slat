@@ -67,10 +67,8 @@ extension KeyBinding: Codable {
     /// Decodes `{ "chord": "cmd+alt+h", "action": "focusLeft" }`.
     ///
     /// Throws for an unparseable chord and for an unknown action name instead of skipping the
-    /// entry: a mistyped binding must make the whole configuration unusable
-    /// (`LayoutConfig.load(from:)` then falls back to `LayoutConfig.default` as a whole),
-    /// exactly like a wrong `gap` type does. Silently dropping one entry would leave a user
-    /// wondering why one shortcut does nothing.
+    /// entry: 一个写错的绑定必须让整份配置不可用（`LayoutConfig.load(from:)` 随后整份回退
+    /// bundled default），与 `gap` 类型错误完全一致。静默丢掉一项只会让用户困惑某个快捷键为何失效。
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.chord = try container.decode(KeyChord.self, forKey: .chord)

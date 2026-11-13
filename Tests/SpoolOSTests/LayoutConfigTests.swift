@@ -218,7 +218,7 @@ struct LayoutConfigTests {
         #expect(config.padding == LayoutConfig.default.padding)
     }
 
-    @Test("Broken config file falls back to defaults instead of crashing")
+    @Test("Broken config file falls back to bundled defaults instead of crashing")
     func testLoadBrokenFileFallsBackToDefaults() throws {
         let directory = NSTemporaryDirectory() + "spool-config-broken-\(UUID().uuidString)"
         defer { try? FileManager.default.removeItem(atPath: directory) }
@@ -226,8 +226,12 @@ struct LayoutConfigTests {
         let path = directory + "/init.lua"
         try Data("gap = ).\n".utf8).write(to: URL(fileURLWithPath: path))
 
-        // The error line goes to stderr (not asserted here); the return value must be usable.
+        // 错误行写 stderr（这里不断言）；返回值必须仍可用，并恢复随包默认的 reconcile 绑定。
         let config = LayoutConfig.load(from: path)
-        #expect(config == LayoutConfig.default)
+        let bundledDefault = try LayoutConfig.parseLua(
+            try #require(BundledDefaultConfig.text())
+        )
+        #expect(config == bundledDefault)
+        #expect(config.keyBindings.first?.action == .reconcile)
     }
 }
