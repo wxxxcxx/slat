@@ -41,3 +41,12 @@
 
 遗留真机边界不变：本 worktree 未执行真实 Chrome 标签/窗口拖动与物理 `cmd+alt` 拖放验收；ticket 中
 对应复选框继续保持未勾，不以 `FakeDesktop` 和合成事件替代真机证据。
+
+### 真机补漏：替身换位也要求按下时 `cmd+alt`
+
+现场拖动 Zed 时它处于 Blur Snapshot Proxy。普通拖动命中的是 `DragToSwap` 的替身路径，而该路径
+原先不读修饰键，松手就换树，造成“没按 `cmd+alt` 也交换”。
+
+现在 `DragToSwap` 使用协调器在 `leftMouseDown` 时记录的修饰键：未武装的替身拖动仍会关闭共用
+`dragging` Gate，但不显示换位预览、不换树，也不在松手时额外请求对账；只有按下时带 `cmd+alt`
+的替身拖动才会换位。新增协调器层测试分别覆盖 unarmed 不换、armed 仍换。

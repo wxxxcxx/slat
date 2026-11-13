@@ -37,6 +37,10 @@ final class DragToSwap {
         }
     }
 
+    /// 按下那一刻是否带着 `cmd+alt`。与真实窗口拖动同一语义：修饰键只在按下时读取，
+    /// 未武装的替身拖动仍关闭闸门，但松手不换树。
+    private(set) var isArmed = false
+
     /// 拖拽闸门开合的通知。
     ///
     /// 装配点（`TilingCoordinator`）把它折算成 `LayoutScheduler.setGate(.dragging, open:)`：一趟对账会
@@ -91,10 +95,21 @@ final class DragToSwap {
     }
 
     /// Highlights the container under the cursor, or hides the highlight when there is none.
-    func dragChanged(sourceWinID: WindowID, cursor: Point, in tree: ContainerTree, geometry: ScreenGeometry) {
+    func dragChanged(
+        sourceWinID: WindowID,
+        cursor: Point,
+        in tree: ContainerTree,
+        geometry: ScreenGeometry,
+        armed: Bool
+    ) {
         sourceWindowID = sourceWinID
         isDragging = true
+        isArmed = armed
 
+        guard armed else {
+            overlay.hide()
+            return
+        }
         guard let hit = Self.containerUnder(cursor: cursor, excluding: sourceWinID, in: tree, geometry: geometry) else {
             overlay.hide()
             return
@@ -104,14 +119,18 @@ final class DragToSwap {
 
     /// Ends the drag, swapping the dragged window with the container under the cursor.
     func dragEnded(sourceWinID: WindowID, cursor: Point, in tree: ContainerTree, geometry: ScreenGeometry) {
+        let shouldSwap = isArmed
         overlay.hide()
         sourceWindowID = nil
         isDragging = false
+        isArmed = false
 
         // 松手时的高亮已经消失，所以这里只需要判定——但判定必须与拖动期间那次是同一个，否则会出现
         // "松手落在一个从没被高亮过的容器上"。共用 `containerUnder` 而不是各写一遍，就是为了这件事
         // 不靠人记得。
-        guard let hit = Self.containerUnder(cursor: cursor, excluding: sourceWinID, in: tree, geometry: geometry) else {
+        guard shouldSwap,
+              let hit = Self.containerUnder(cursor: cursor, excluding: sourceWinID, in: tree, geometry: geometry)
+        else {
             return
         }
         tree.swapWindows(sourceWinID, hit.windowID)
@@ -124,6 +143,7 @@ final class DragToSwap {
         overlay.hide()
         sourceWindowID = nil
         isDragging = false
+        isArmed = false
     }
 
     func hideOverlay() {

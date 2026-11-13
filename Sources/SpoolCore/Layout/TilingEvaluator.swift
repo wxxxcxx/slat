@@ -9,30 +9,24 @@ import SpoolSettings
 /// - Wc > maxWidth || Hc > maxHeight -> Centered Window (State 2)
 /// - Otherwise -> Normal Tiled Window (State 1)
 ///
-/// One refinement over the bare decision tree: when an axis is *fixed size*
-/// (`minWidth == maxWidth`, e.g. macOS System Settings at 740x470 with max 740),
-/// the window physically cannot shrink, so a container that is only a few points
-/// narrower than that fixed size is not "the container cannot accommodate the
-/// window". Such a container renders the real window centered at its fixed size
-/// (State 2) and the window overhangs the container by at most
-/// `fixedSizeShrinkSlack / 2` points per side. Anything narrower than
-/// `fixedSize - fixedSizeShrinkSlack` still falls back to the proxy, so a
-/// genuinely small container (400 points for a 740-point window) behaves exactly
-/// as before. Without this slack the only container width that could leave the
-/// proxy state was the fixed size itself, and drag-generated widths (737.2,
-/// 742.8, ...) never land on it.
+/// One refinement over the bare decision tree: when a container is only a few
+/// points narrower than the window's minimum on an axis, the real window is
+/// centered at that minimum and overhangs by at most `minimumSizeShrinkSlack / 2`
+/// points per side. This applies to fixed-size axes and to resizable windows:
+/// the app cannot shrink below its declared minimum either way. Anything narrower
+/// than `minimum - minimumSizeShrinkSlack` still falls back to the proxy, so a
+/// genuinely small container (300 points for a 360-point window) behaves as before.
 public enum TilingEvaluator {
 
-    /// Absolute per-axis tolerance, in points, granted to *fixed-size* axes
-    /// (`minWidth == maxWidth`, respectively `minHeight == maxHeight`).
+    /// Absolute per-axis tolerance, in points, between a container and the window minimum.
     ///
-    /// A fixed-size window cannot shrink, so a container that is a few points
-    /// narrower than the fixed size is only a rounding / drag artifact, not a
-    /// window that does not fit. With `fixedSizeShrinkSlack = 8`, a 740-point-wide
-    /// System Settings window leaves the proxy state as soon as the container is
-    /// at least 732 points wide, and worst-case overhang is 4 points per side.
-    /// Containers narrower than `fixedSize - 8` still render the proxy.
-    public static let fixedSizeShrinkSlack: Double = 8.0
+    /// A window cannot shrink below its declared minimum, so a container only a few
+    /// points narrower is a rounding / drag artifact rather than a window that does
+    /// not fit. With `minimumSizeShrinkSlack = 8`, a 360-point-wide Zed window leaves
+    /// the proxy state as soon as its container is at least 352 points wide, and the
+    /// worst-case overhang is 4 points per side. Containers below `minimum - 8`
+    /// still render the proxy.
+    public static let minimumSizeShrinkSlack: Double = 8.0
 
     /// Sentinel threshold used by AppKit for "no maximum" constraints.
     private static let maxConstraintSentinel: Double = 50000.0
@@ -43,10 +37,11 @@ public enum TilingEvaluator {
         return abs(min - max) < 0.5
     }
 
-    /// Tolerance subtracted from `min` before deciding that a container cannot hold the window.
-    /// Zero for resizable axes; `fixedSizeShrinkSlack` for fixed-size axes.
-    static func shrinkSlack(min: Double?, max: Double?) -> Double {
-        isFixedSizeAxis(min: min, max: max) ? fixedSizeShrinkSlack : 0.0
+    /// Tolerance subtracted from a declared minimum before deciding that a container cannot
+    /// hold the real window.
+    static func shrinkSlack(min: Double?) -> Double {
+        guard let min, min > 0 else { return 0 }
+        return minimumSizeShrinkSlack
     }
 
     /// Evaluates the target rendering state for a window given its container rectangle and size limits.
@@ -70,10 +65,10 @@ public enum TilingEvaluator {
         let minH = limits.minHeight ?? 0
 
         // 1. Check Minimum Constraints: Does the window fit within the container?
-        // Fixed-size axes (min == max) get `shrinkSlack` of tolerance, so a container that is
-        // only a few points narrower than the fixed size still shows the real window.
-        let slackW = shrinkSlack(min: limits.minWidth, max: limits.maxWidth)
-        let slackH = shrinkSlack(min: limits.minHeight, max: limits.maxHeight)
+        // Every declared minimum gets a small tolerance, so a container that is only a few
+        // points narrower than the app's hard minimum still shows the real window.
+        let slackW = shrinkSlack(min: limits.minWidth)
+        let slackH = shrinkSlack(min: limits.minHeight)
 
         let exceedsMinW = minW > 0 && Wc < minW - slackW
         let exceedsMinH = minH > 0 && Hc < minH - slackH
@@ -122,19 +117,32 @@ public enum TilingEvaluator {
         let hasMaxW = hasValidMaxW && Wc > maxW!
         let hasMaxH = hasValidMaxH && Hc > maxH!
 
-        // A *fixed-size* axis that only survived the minimum check thanks to `shrinkSlack`
-        // (container a few points narrower than minW == maxW) must still be rendered at its
-        // fixed size, so it belongs here: centered at the fixed size, overhanging the container
-        // by at most `fixedSizeShrinkSlack / 2` points per side. Without this the container
-        // would win the width and the app would refuse to shrink, leaving State 1 geometry
-        // that does not match the real window.
-        let underFixedW = isFixedSizeAxis(min: limits.minWidth, max: limits.maxWidth) && Wc < minW
-        let underFixedH = isFixedSizeAxis(min: limits.minHeight, max: limits.maxHeight) && Hc < minH
+        // An axis that only survived the minimum check thanks to `shrinkSlack` must still be
+        // rendered at the window's hard minimum, not the smaller container. The app would
+        // otherwise refuse the container-sized write and leave State 1 geometry that does not
+        // match the real window.
+        let underMinW = minW > 0 && Wc < minW
+        let underMinH = minH > 0 && Hc < minH
 
-        if hasMaxW || hasMaxH || underFixedW || underFixedH {
+        if hasMaxW || hasMaxH || underMinW || underMinH {
             // State 2: Centered (受限居中)
-            let targetW = (hasMaxW || underFixedW) ? maxW! : Wc
-            let targetH = (hasMaxH || underFixedH) ? maxH! : Hc
+            let targetW: Double
+            if hasMaxW {
+                targetW = maxW!
+            } else if underMinW {
+                targetW = minW
+            } else {
+                targetW = Wc
+            }
+
+            let targetH: Double
+            if hasMaxH {
+                targetH = maxH!
+            } else if underMinH {
+                targetH = minH
+            } else {
+                targetH = Hc
+            }
 
             let targetX = containerRect.x + (Wc - targetW) / 2.0
             let targetY = containerRect.y + (Hc - targetH) / 2.0

@@ -181,6 +181,27 @@ struct TilingEvaluatorTests {
         #expect(frame.width == 1200, "window width must clamp to maxW 1200, got \(frame.width)")
     }
 
+    @Test("Resizable window within the minimum-size slack stays real and centers at its minimum")
+    func testResizableWindowNearMinimumKeepsRealWindow() {
+        let limits = WindowLimits(minWidth: 360, minHeight: 240)
+        let container = Rect(x: 100, y: 100, width: 352.5, height: 443)
+
+        let state = TilingEvaluator.evaluate(
+            limits: limits,
+            containerRect: container,
+            screenBounds: screen,
+            config: config
+        )
+
+        let expected = Rect(
+            x: 100 + (352.5 - 360) / 2,
+            y: 100,
+            width: 360,
+            height: 443
+        )
+        #expect(state == .centered(frame: expected, containerRect: container))
+    }
+
     @Test("Fixed-size slack is per-axis: an unfixed height axis still proxies when too short")
     func testFixedSizeSlackIsPerAxis() {
         // Width is fixed at 740; height is only minimum-constrained (maxH == nil), so height

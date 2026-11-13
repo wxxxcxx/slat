@@ -292,6 +292,38 @@ struct DragReconcileTests {
         #expect(log.reads.count == readsAfterMouseUp, "an unarmed release adds no reconcile request")
     }
 
+    @Test("a stand-in drag without cmd+alt keeps the tree unchanged")
+    func unarmedStandInDragCannotSwap() {
+        let (coordinator, desktop, _, _, events, proxyEvents) = Self.makeCoordinator()
+        let tree = Self.installTwoWindowTree(on: coordinator)
+        let order = Self.windowOrder(tree)
+        let source = WindowID(101)
+        let target = Point(x: 750, y: 400)
+
+        desktop.setPointerLocation(Point(x: 250, y: 400))
+        events.onGesture?(.mouseDown(modifiers: []))
+        proxyEvents.deliver(.dragged(source, cursor: target))
+        proxyEvents.deliver(.dropRequested(source, cursor: target))
+
+        #expect(Self.windowOrder(tree) == order, "a proxy drag needs the same press-time cmd+alt gate as a real drag")
+    }
+
+    @Test("a stand-in drag armed at mouse down still swaps on release")
+    func armedStandInDragCanSwap() {
+        let (coordinator, desktop, _, _, events, proxyEvents) = Self.makeCoordinator()
+        let tree = Self.installTwoWindowTree(on: coordinator)
+        let order = Self.windowOrder(tree)
+        let source = WindowID(101)
+        let target = Point(x: 750, y: 400)
+
+        desktop.setPointerLocation(Point(x: 250, y: 400))
+        events.onGesture?(.mouseDown(modifiers: [.command, .option]))
+        proxyEvents.deliver(.dragged(source, cursor: target))
+        proxyEvents.deliver(.dropRequested(source, cursor: target))
+
+        #expect(Self.windowOrder(tree) == [order[1], order[0]], "an armed proxy drag keeps the swap behavior")
+    }
+
     @Test("a successful drop requests the next layout even without a window fact")
     func successfulDropRequestsLayoutWithoutFact() {
         let (coordinator, desktop, _, log, events, _) = Self.makeCoordinator()

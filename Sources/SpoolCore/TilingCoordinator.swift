@@ -43,6 +43,10 @@ public final class TilingCoordinator: SyncTickRunner {
     private let modifierDragSwap = ModifierDragSwap()
     private let events: SystemEventSources
 
+    /// 最近一次 `leftMouseDown` 那一刻的修饰键。替身窗口收到自己的本地鼠标事件后，
+    /// 由这里取同一个按下时刻的判定，而不是在拖动过程中重新读当前键盘状态。
+    private var pressedModifiers: KeyModifiers = []
+
     /// 窗口事实变化的推送口：出现了、移动了、改变了尺寸、消失了。
     private let observer: WindowObserving
 
@@ -301,7 +305,8 @@ public final class TilingCoordinator: SyncTickRunner {
                 sourceWinID: windowID,
                 cursor: cursor,
                 in: model.tree,
-                geometry: screenGeometry
+                geometry: screenGeometry,
+                armed: pressedModifiers.contains([.command, .option])
             )
 
         case .dropRequested(let windowID, let cursor):
@@ -327,6 +332,8 @@ public final class TilingCoordinator: SyncTickRunner {
             checkAndUpdateFocus()
 
         case .mouseDown(let modifiers):
+            // 替身拖动与真实窗口拖动必须看同一个按下时刻。先记下它，再由两条路径各自消费。
+            pressedModifiers = modifiers
             // 先做按下时的焦点反应（与 07 号一致），再试着手势识别：识别武装了就关闸门，从这一行
             // 之后到松手之前一趟对账都不会跑。按下本身不新增 Dirty Mark。
             focus.checkAndUpdateFocusAfterClick(config: config)
@@ -334,6 +341,7 @@ public final class TilingCoordinator: SyncTickRunner {
 
         case .mouseUp:
             // 没有拖动在进行时连光标都不读：松手这件事本身不要求对账，真实移动仍由窗口事实负责。
+            defer { pressedModifiers = [] }
             guard modifierDragSwap.isDragging else { break }
             modifierDragSwap.mouseUp(
                 cursor: desktop.pointerLocation(),
