@@ -32,3 +32,7 @@
 - 合入最新集成分支（ticket 08）后：`swift test` — **291 tests / 46 suites passed**。
 
 生产实现无需改动。残余风险：公共接口不暴露独立 wall-clock/instruction budget 配置，因此预算测试验证默认预算在 watchdog 内中止并回退，而不分别断言两个内部触发器。
+
+- 合并后的集成分支：`swift test` — **279 tests / 46 suites passed**；目标 suite 定向运行分别为 Lua configuration loading **15 tests / 1 suite**、spool config file operations **10 tests / 1 suite**；`scripts/test-pre-commit.sh` **4/4 passed**。
+
+**合并提交：** `2048384131918db8387ef88f3d968a686720a199`。
