@@ -33,3 +33,4 @@
 - TDD 红灯 2：`Coordinator sync tick` 的成员变化场景错误地拿插入前矩形比较；修为按新树重新计算期望后转绿。
 - 相关 suite：`Coordinator manual reconcile` 9 条声明 / 10 个参数化案例、`LayoutScheduler` 10 条、`Coordinator sync tick` 4 条，全部通过。
 - 提交前：`swift test` — **391 tests / 48 suites passed**。
+- 合入最新集成分支后：`swift test` — **328 tests / 48 suites passed**。
