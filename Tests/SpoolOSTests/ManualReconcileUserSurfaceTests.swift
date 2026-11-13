@@ -84,4 +84,16 @@ struct ManualReconcileUserSurfaceTests {
         #expect(usage.contains("reconcile"))
         #expect(usage.contains("⌥⌘R"))
     }
+
+    @Test("current CLI calls its transport Local IPC rather than an undefined abbreviation")
+    func currentCLIUsesLocalIPCTerminology() throws {
+        let mainSource = try String(
+            contentsOf: packageRoot.appendingPathComponent("Sources/spool/main.swift"),
+            encoding: .utf8
+        )
+
+        let undefinedAbbreviation = "LP" + "C"
+        #expect(!mainSource.contains(undefinedAbbreviation))
+        #expect(mainSource.contains("Local IPC"))
+    }
 }

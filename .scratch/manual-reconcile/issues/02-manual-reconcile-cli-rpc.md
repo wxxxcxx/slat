@@ -29,3 +29,16 @@
 - 按 02 号票范围暂时保留既有 `retile` RPC/CLI；热键、Lua 默认配置与菜单留给 03/04，没有提前修改。
 
 验证：`swift test` 通过，`405 tests / 44 suites / 0 failures`（开工基线为 `394 tests / 43 suites / 0 failures`）。新增协调器测试覆盖立即执行、树与比例保持、两扇闸门分别及同时关闭、重复排队合并、暂停、无脏标记仍执行、执行期间新事实保留，以及既有事实不重复刷新。
+
+## Comments
+
+### 评审修复
+
+规范轴 HARD 1 与判断 5、规格轴缺失测试 2：
+
+- `syncWindows()` 遇到待处理的 Space 切换时不再提前返回。它在同一趟里先 adopt Space，再完成
+  `reconcileMembership()` 与 `SyncTick`；返回 `ran` 时成员对账和布局都已实际完成，也不会因为
+  `handleSpaceChanged()` 额外留下下一拍欠账。直接调用 `handleSpaceChanged()` 的旧两阶段入口保持不变。
+- `LayoutScheduler` 的 Manual 与定时路径共用私有 `executeFlush()`，两处不再复制“清标记 → flush”形状。
+- `SpoolIPC` 新增可复用的 `RPCResponse.reconcileResult` 分类 seam；CLI 通过它读取 `ran` / `queued` /
+  `disabled` 及对应退出码。新增三条测试分别锁定三态均为成功退出码 0。

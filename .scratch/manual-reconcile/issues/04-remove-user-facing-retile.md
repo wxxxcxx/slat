@@ -25,3 +25,11 @@
 - 真机验证：`spool retile` 失败且退出 1；`spool rpc retile` 返回 unknown method；`spool reconcile` 返回 `ran` 并退出 0；daemon 正常退出并复原窗口。真实系统没有暴露容器树身份的 RPC 读数，因此“未重建树”由注入端口的协调器测试与新增成员测试证明，不伪称可由真机外部观测。
 
 验证：开工基线 `419 tests / 48 suites / 0 failures`，提交前 `421 tests / 48 suites / 0 failures`。未使用 `--no-verify`。
+
+## Comments
+
+### 评审修复
+
+规范轴 HARD 2：CLI 连接失败、状态查询、帮助和 daemon 启动文案统一改称 `Local IPC`，并同步清理
+`SpoolIPC`、server 与当前测试中的旧缩写，避免 `GLOSSARY.md` 明确排除的 `LPC` 继续出现在用户界面和
+代码注释里。新增 CLI 源码术语回归测试，锁住帮助与诊断不再使用旧缩写。

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Default Unix domain socket path for Spool daemon LPC / IPC.
+/// Default Unix domain socket path for Spool daemon Local IPC.
 public let defaultSpoolSocketPath = "/tmp/spool.sock"
 
 /// JSON-RPC 2.0 compatible request payload for Spool IPC.
@@ -62,4 +62,45 @@ public enum RPCMethod: String, CaseIterable, Sendable {
     case moveWindow = "moveWindow"
     case resizeWindow = "resizeWindow"
     case toggleFloating = "toggleFloating"
+}
+
+/// `reconcile` 的三种正常 wire 结果。
+///
+/// 这是 CLI 与 daemon 之间的协议词汇，因此放在 IPC 层；引擎的 `ReconcileOutcome` 负责执行语义，
+/// 两者只在 RPC 边界通过 raw value 对齐。
+public enum ReconcileWireStatus: String, Sendable {
+    case ran
+    case queued
+    case disabled
+}
+
+/// CLI 对一条 `reconcile` 响应的分类结果。
+public enum ReconcileResponseResult: Equatable, Sendable {
+    case succeeded(ReconcileWireStatus)
+    case failed(String)
+
+    /// 三种正常结果都给 0；只有传输/协议失败给 1。
+    public var exitCode: Int32 {
+        switch self {
+        case .succeeded:
+            0
+        case .failed:
+            1
+        }
+    }
+}
+
+public extension RPCResponse {
+
+    /// 把 `reconcile` 响应收口成 CLI 唯一需要判断的结果。
+    var reconcileResult: ReconcileResponseResult {
+        guard success else {
+            return .failed("Failed: \(error ?? "Unknown error")")
+        }
+        guard let rawStatus = data?["status"]?.stringValue,
+              let status = ReconcileWireStatus(rawValue: rawStatus) else {
+            return .failed("Invalid reconcile response: missing or unknown status")
+        }
+        return .succeeded(status)
+    }
 }

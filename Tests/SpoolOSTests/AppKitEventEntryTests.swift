@@ -1,7 +1,7 @@
 import AppKit
 import SpoolSettings
 import Testing
-@testable import SpoolCore
+@testable import SpoolOS
 
 /// daemon 的 AppKit 入口契约。
 ///

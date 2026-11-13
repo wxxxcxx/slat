@@ -143,8 +143,7 @@ final class LayoutScheduler {
             return .queued
         }
 
-        isDirty = false
-        flush()
+        executeFlush()
         return .ran
     }
 
@@ -160,6 +159,13 @@ final class LayoutScheduler {
         // 闸门关闭时标记必须保留：不清、不丢，等下一趟再看。
         guard isDirty, closedGates.isEmpty else { return }
 
+        executeFlush()
+    }
+
+    /// Manual 与定时两条入口共用的执行段。
+    ///
+    /// 先清标记再执行是两条路径共同的安全条件：执行期间到达的事实会重新置脏，留给下一趟。
+    private func executeFlush() {
         isDirty = false
         flush()
     }

@@ -4,7 +4,7 @@ import Foundation
 @testable import SpoolCore
 @testable import SpoolIPC
 
-@Suite("LPC / Local IPC & RPC Protocol Tests")
+@Suite("Local IPC & RPC Protocol Tests")
 struct IPCTests {
 
     @Test("IPCServer and IPCClient roundtrip over Unix Domain Socket")
@@ -59,6 +59,33 @@ struct IPCTests {
         // 不会误执行另一套会重建容器树的语义。
         #expect(RPCMethod(rawValue: "retile") == nil)
         #expect(!RPCMethod.allCases.contains { $0.rawValue == "retile" })
+    }
+
+    @Test("CLI treats a ran reconcile response as success")
+    func reconcileRanIsSuccess() {
+        let response = RPCResponse.ok(id: "1", data: .flat(["status": "ran"]))
+        let result = response.reconcileResult
+
+        #expect(result == .succeeded(.ran))
+        #expect(result.exitCode == 0)
+    }
+
+    @Test("CLI treats a queued reconcile response as success")
+    func reconcileQueuedIsSuccess() {
+        let response = RPCResponse.ok(id: "1", data: .flat(["status": "queued"]))
+        let result = response.reconcileResult
+
+        #expect(result == .succeeded(.queued))
+        #expect(result.exitCode == 0)
+    }
+
+    @Test("CLI treats a disabled reconcile response as success")
+    func reconcileDisabledIsSuccess() {
+        let response = RPCResponse.ok(id: "1", data: .flat(["status": "disabled"]))
+        let result = response.reconcileResult
+
+        #expect(result == .succeeded(.disabled))
+        #expect(result.exitCode == 0)
     }
 
     @Test("IPCClient detects when daemon is not running")

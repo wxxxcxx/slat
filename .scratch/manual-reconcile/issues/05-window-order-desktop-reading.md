@@ -35,3 +35,12 @@
 `ModifierDragSwap.mouseDown` 路径，手势为 armed 且被拖窗口是 target。证据边界：探针没有物理按下
 `cmd+alt` 并经过完整 HID → daemon 监视器链路，只验证了真实 WindowServer 层序、协调器选择与修饰键
 手势判定在同一点上的组合；完整事件投递由 ticket 01 的 AppKit 入口覆盖。
+
+## Comments
+
+### 评审修复
+
+规范轴判断 6：协调器的 `handleGesture`、`handleProxyEvent` 与 `tiledWindowUnderCursor` 恢复为 private。
+测试改从注入的 `SystemEventSources` 与 `ProxyEventSource` 端口驱动公开边界，并通过一次真实
+`mouseDown` / `mouseUp` 松手换位来观察层序选择结果，不再直调私有选择函数。新增测试仍覆盖最上层
+非树窗口、Spool 界面、浮动窗口、无关窗口和多个树内窗口的优先级。

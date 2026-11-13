@@ -25,16 +25,28 @@ struct DragReconcileTests {
         }
     }
 
+    private final class FakeProxyEventSource: ProxyEventSource {
+        var onProxyEvent: ((ManagedWindows.ProxyEvent) -> Void)?
+
+        func deliver(_ event: ManagedWindows.ProxyEvent) {
+            onProxyEvent?(event)
+        }
+    }
+
     private static func makeCoordinator() -> (
         coordinator: TilingCoordinator,
         desktop: FakeDesktop,
         observer: FakeObserver,
-        log: OrderedEventLog
+        log: OrderedEventLog,
+        events: SystemEventSources,
+        proxyEvents: FakeProxyEventSource
     ) {
         let log = OrderedEventLog()
         let desktop = FakeDesktop(log: log)
         let writer = FakeWindowWriter(log: log, desktop: desktop)
         let observer = FakeObserver()
+        let events = SystemEventSources()
+        let proxyEvents = FakeProxyEventSource()
         desktop.setDisplays([SharedFixtures.display(id: "main", screen)])
 
         for id in [WindowID(101), WindowID(102)] {
@@ -51,9 +63,13 @@ struct DragReconcileTests {
             desktop: desktop,
             writer: writer,
             diagnostics: FakeDiagnostics(log: log),
-            observer: observer
+            standIns: nil,
+            capture: SystemCapture(),
+            observer: observer,
+            eventSource: events,
+            proxyEventSource: proxyEvents
         )
-        return (coordinator, desktop, observer, log)
+        return (coordinator, desktop, observer, log, events, proxyEvents)
     }
 
     private static func installTwoWindowTree(on coordinator: TilingCoordinator) -> ContainerTree {
@@ -69,15 +85,15 @@ struct DragReconcileTests {
 
     @Test("mouse down and mouse up by themselves neither dirty nor lay out")
     func mouseEdgesDoNotDirtyOrLayout() {
-        let (coordinator, desktop, _, log) = Self.makeCoordinator()
+        let (coordinator, desktop, _, log, events, _) = Self.makeCoordinator()
         let tree = Self.installTwoWindowTree(on: coordinator)
         coordinator.scheduler.flushIfNeeded()
         let order = Self.windowOrder(tree)
 
         desktop.setPointerLocation(Point(x: 250, y: 400))
         desktop.setWindowOrder([WindowID(101)])
-        coordinator.handleGesture(.mouseDown(modifiers: []))
-        coordinator.handleGesture(.mouseUp)
+        events.onGesture?(.mouseDown(modifiers: []))
+        events.onGesture?(.mouseUp)
 
         let readsAfterMouseUp = log.reads.count
         let writesAfterMouseUp = log.writes.count
@@ -90,18 +106,18 @@ struct DragReconcileTests {
 
     @Test("an armed drop that hits no container does not request reconcile by itself")
     func armedMissDoesNotDirty() {
-        let (coordinator, desktop, _, log) = Self.makeCoordinator()
+        let (coordinator, desktop, _, log, events, _) = Self.makeCoordinator()
         let tree = Self.installTwoWindowTree(on: coordinator)
         coordinator.scheduler.flushIfNeeded()
         let order = Self.windowOrder(tree)
 
         desktop.setPointerLocation(Point(x: 250, y: 400))
         desktop.setWindowOrder([WindowID(101)])
-        coordinator.handleGesture(.mouseDown(modifiers: [.command, .option]))
+        events.onGesture?(.mouseDown(modifiers: [.command, .option]))
 
         // SharedFixtures 的两棵树在 x=495...505 留有 gap；这里没有真实窗口事实。
         desktop.setPointerLocation(Point(x: 500, y: 400))
-        coordinator.handleGesture(.mouseUp)
+        events.onGesture?(.mouseUp)
 
         let readsAfterMouseUp = log.reads.count
         let writesAfterMouseUp = log.writes.count
@@ -114,7 +130,7 @@ struct DragReconcileTests {
 
     @Test("an armed drag keeps the tree still and lays out once after a successful drop")
     func armedHitSwapsOnlyAtRelease() {
-        let (coordinator, desktop, observer, log) = Self.makeCoordinator()
+        let (coordinator, desktop, observer, log, events, _) = Self.makeCoordinator()
         let tree = Self.installTwoWindowTree(on: coordinator)
         let originalOrder = Self.windowOrder(tree)
         let leftFrame = tree.computeLayout(in: Self.screen)[tree.allLeaves()[0].node.id]!
@@ -122,7 +138,7 @@ struct DragReconcileTests {
 
         desktop.setPointerLocation(Point(x: 250, y: 400))
         desktop.setWindowOrder([WindowID(101)])
-        coordinator.handleGesture(.mouseDown(modifiers: [.command, .option]))
+        events.onGesture?(.mouseDown(modifiers: [.command, .option]))
 
         desktop.moveExternally(
             WindowID(101),
@@ -137,7 +153,7 @@ struct DragReconcileTests {
         #expect(log.writes.count == writesBeforeRelease, "a tick during the drag must not write windows")
 
         desktop.setPointerLocation(Point(x: 750, y: 400))
-        coordinator.handleGesture(.mouseUp)
+        events.onGesture?(.mouseUp)
 
         #expect(Self.windowOrder(tree) == [WindowID(102), WindowID(101)], "only the hit drop swaps slots")
 
@@ -151,7 +167,7 @@ struct DragReconcileTests {
         arguments: [WindowFactChange.moved(WindowID(101)), .resized(WindowID(101))]
     )
     func realGeometryFactWaitsBehindDraggingGate(_ change: WindowFactChange) {
-        let (coordinator, desktop, observer, log) = Self.makeCoordinator()
+        let (coordinator, desktop, observer, log, events, _) = Self.makeCoordinator()
         let tree = Self.installTwoWindowTree(on: coordinator)
         let order = Self.windowOrder(tree)
         let leftLeaf = tree.allLeaves()[0].node
@@ -159,7 +175,7 @@ struct DragReconcileTests {
         let displaced = Rect(x: 250, y: 120, width: 300, height: 480)
 
         desktop.setPointerLocation(Point(x: 250, y: 400))
-        coordinator.handleGesture(.mouseDown(modifiers: []))
+        events.onGesture?(.mouseDown(modifiers: []))
         desktop.moveExternally(WindowID(101), to: displaced)
         observer.deliver(change)
 
@@ -171,7 +187,7 @@ struct DragReconcileTests {
         #expect(desktop.window(WindowID(101))?.frame == displaced)
 
         desktop.setPointerLocation(Point(x: 500, y: 400))
-        coordinator.handleGesture(.mouseUp)
+        events.onGesture?(.mouseUp)
         coordinator.scheduler.flushIfNeeded()
 
         #expect(desktop.window(WindowID(101))?.frame == expected, "the next open tick pulls the window back")
@@ -179,12 +195,12 @@ struct DragReconcileTests {
 
     @Test("a vanished dragged window releases the gate so Manual Reconcile can run")
     func vanishedDraggedWindowReleasesGate() {
-        let (coordinator, desktop, observer, _) = Self.makeCoordinator()
+        let (coordinator, desktop, observer, _, events, _) = Self.makeCoordinator()
         _ = Self.installTwoWindowTree(on: coordinator)
 
         desktop.setPointerLocation(Point(x: 250, y: 400))
         desktop.setWindowOrder([WindowID(101)])
-        coordinator.handleGesture(.mouseDown(modifiers: [.command, .option]))
+        events.onGesture?(.mouseDown(modifiers: [.command, .option]))
         #expect(coordinator.requestReconcile() == .queued, "fixture: the active drag closes the gate")
 
         desktop.close(WindowID(101))
@@ -193,9 +209,28 @@ struct DragReconcileTests {
         #expect(coordinator.requestReconcile() == .ran, "the vanished window must not leave the gate stuck")
     }
 
+    @Test("a vanished unarmed drag source also releases the gate")
+    func vanishedUnarmedDragSourceReleasesGate() {
+        let (coordinator, desktop, observer, _, events, _) = Self.makeCoordinator()
+        _ = Self.installTwoWindowTree(on: coordinator)
+
+        desktop.setPointerLocation(Point(x: 250, y: 400))
+        desktop.setWindowOrder([WindowID(101)])
+        events.onGesture?(.mouseDown(modifiers: []))
+        #expect(coordinator.requestReconcile() == .queued, "fixture: every real drag closes the gate")
+
+        desktop.close(WindowID(101))
+        observer.deliver(.vanished(WindowID(101)))
+
+        #expect(
+            coordinator.requestReconcile() == .ran,
+            "a source that vanished during an unarmed drag must not leave the dragging gate stuck"
+        )
+    }
+
     @Test("real and stand-in drags do not open each other's gate early")
     func standInAndRealDragsShareTheGateWithoutEndingEachOther() {
-        let (coordinator, desktop, _, _) = Self.makeCoordinator()
+        let (coordinator, desktop, _, _, events, proxyEvents) = Self.makeCoordinator()
         _ = Self.installTwoWindowTree(on: coordinator)
         let source = WindowID(101)
         let inside = Point(x: 250, y: 400)
@@ -203,34 +238,34 @@ struct DragReconcileTests {
 
         desktop.setPointerLocation(inside)
         desktop.setWindowOrder([source])
-        coordinator.handleGesture(.mouseDown(modifiers: []))
-        coordinator.handleProxyEvent(.dragged(source, cursor: inside))
-        coordinator.handleGesture(.mouseUp)
+        events.onGesture?(.mouseDown(modifiers: []))
+        proxyEvents.deliver(.dragged(source, cursor: inside))
+        events.onGesture?(.mouseUp)
         #expect(coordinator.requestReconcile() == .queued, "ending the real drag cannot open the stand-in drag's gate")
 
-        coordinator.handleProxyEvent(.dropRequested(source, cursor: gap))
+        proxyEvents.deliver(.dropRequested(source, cursor: gap))
         #expect(coordinator.requestReconcile() == .ran, "the gate opens only after both drags end")
 
-        coordinator.handleProxyEvent(.dragged(source, cursor: inside))
-        coordinator.handleGesture(.mouseDown(modifiers: []))
-        coordinator.handleProxyEvent(.dropRequested(source, cursor: gap))
+        proxyEvents.deliver(.dragged(source, cursor: inside))
+        events.onGesture?(.mouseDown(modifiers: []))
+        proxyEvents.deliver(.dropRequested(source, cursor: gap))
         #expect(coordinator.requestReconcile() == .queued, "ending the stand-in drag cannot open the real drag's gate")
 
-        coordinator.handleGesture(.mouseUp)
+        events.onGesture?(.mouseUp)
         #expect(coordinator.requestReconcile() == .ran, "the real drag owns the other half of the same gate")
     }
 
     @Test("a vanished stand-in source releases both halves of the shared gate")
     func vanishedStandInSourceReleasesGate() {
-        let (coordinator, desktop, observer, _) = Self.makeCoordinator()
+        let (coordinator, desktop, observer, _, events, proxyEvents) = Self.makeCoordinator()
         _ = Self.installTwoWindowTree(on: coordinator)
         let source = WindowID(101)
         let inside = Point(x: 250, y: 400)
 
         desktop.setPointerLocation(inside)
         desktop.setWindowOrder([source])
-        coordinator.handleGesture(.mouseDown(modifiers: []))
-        coordinator.handleProxyEvent(.dragged(source, cursor: inside))
+        events.onGesture?(.mouseDown(modifiers: []))
+        proxyEvents.deliver(.dragged(source, cursor: inside))
         #expect(coordinator.requestReconcile() == .queued, "fixture: a stand-in drag closes the gate")
 
         desktop.close(source)
@@ -241,14 +276,14 @@ struct DragReconcileTests {
 
     @Test("an unarmed drag never swaps when released over another container")
     func unarmedDragCannotSwap() {
-        let (coordinator, desktop, _, log) = Self.makeCoordinator()
+        let (coordinator, desktop, _, log, events, _) = Self.makeCoordinator()
         let tree = Self.installTwoWindowTree(on: coordinator)
         let order = Self.windowOrder(tree)
 
         desktop.setPointerLocation(Point(x: 250, y: 400))
-        coordinator.handleGesture(.mouseDown(modifiers: []))
+        events.onGesture?(.mouseDown(modifiers: []))
         desktop.setPointerLocation(Point(x: 750, y: 400))
-        coordinator.handleGesture(.mouseUp)
+        events.onGesture?(.mouseUp)
 
         let readsAfterMouseUp = log.reads.count
         coordinator.scheduler.flushIfNeeded()
@@ -259,16 +294,16 @@ struct DragReconcileTests {
 
     @Test("a successful drop requests the next layout even without a window fact")
     func successfulDropRequestsLayoutWithoutFact() {
-        let (coordinator, desktop, _, log) = Self.makeCoordinator()
+        let (coordinator, desktop, _, log, events, _) = Self.makeCoordinator()
         let tree = Self.installTwoWindowTree(on: coordinator)
         let leftFrame = tree.computeLayout(in: Self.screen)[tree.allLeaves()[0].node.id]!
         let rightFrame = tree.computeLayout(in: Self.screen)[tree.allLeaves()[1].node.id]!
 
         desktop.setPointerLocation(Point(x: 250, y: 400))
         desktop.setWindowOrder([WindowID(101)])
-        coordinator.handleGesture(.mouseDown(modifiers: [.command, .option]))
+        events.onGesture?(.mouseDown(modifiers: [.command, .option]))
         desktop.setPointerLocation(Point(x: 750, y: 400))
-        coordinator.handleGesture(.mouseUp)
+        events.onGesture?(.mouseUp)
 
         let readsAfterDrop = log.reads.count
         coordinator.scheduler.flushIfNeeded()
@@ -280,17 +315,17 @@ struct DragReconcileTests {
 
     @Test("activation and Space changes keep their own dirty reasons")
     func nonDragGesturesKeepSpecificDirtyReasons() {
-        let (coordinator, _, _, log) = Self.makeCoordinator()
+        let (coordinator, _, _, log, events, _) = Self.makeCoordinator()
         _ = Self.installTwoWindowTree(on: coordinator)
         coordinator.scheduler.flushIfNeeded()
 
-        coordinator.handleGesture(.appActivated)
+        events.onGesture?(.appActivated)
         let readsAfterActivationReaction = log.reads.count
         coordinator.scheduler.flushIfNeeded()
         #expect(log.reads.count > readsAfterActivationReaction, "activation must still request reconcile")
 
         let readsBeforeSpaceEvent = log.reads.count
-        coordinator.handleGesture(.spaceChanged)
+        events.onGesture?(.spaceChanged)
         #expect(log.reads.count == readsBeforeSpaceEvent, "the Space event itself must not run inline")
         coordinator.scheduler.flushIfNeeded()
         #expect(log.reads.count > readsBeforeSpaceEvent, "the Space change must survive until the next tick")

@@ -10,7 +10,7 @@ import SpoolIPC
 ///
 /// Features:
 /// - Full TilingCoordinator managing ContainerTree, 4-state engine, and visual overlays.
-/// - LPC / Local IPC server listening on Unix Domain Socket (`/tmp/spool.sock`).
+/// - Local IPC server listening on Unix Domain Socket (`/tmp/spool.sock`).
 /// - JSON-RPC request dispatcher handling CLI and App remote procedure calls.
 public final class SpoolServer: @unchecked Sendable {
     public static let shared = SpoolServer()
@@ -55,7 +55,7 @@ public final class SpoolServer: @unchecked Sendable {
         return count
     }
 
-    /// Starts the Spool window management service with LPC / RPC server.
+    /// Starts the Spool window management service with Local IPC / RPC server.
     public func start() {
         guard !isRunning else { return }
 
@@ -113,11 +113,11 @@ public final class SpoolServer: @unchecked Sendable {
             GlobalHotkeyManager.shared.start()
         }
 
-        // 5. Start LPC / RPC Unix Domain Socket Server
+        // 5. Start Local IPC / RPC Unix Domain Socket Server
         setupIPCServer()
 
-        print("📡 LPC Socket Server listening on \(ipcServer.socketPath)")
-        print("✨ Spool Daemon is active. Ready for CLI and App interactions via LPC / RPC.")
+        print("📡 Local IPC Socket Server listening on \(ipcServer.socketPath)")
+        print("✨ Spool Daemon is active. Ready for CLI and App interactions via Local IPC / RPC.")
         print("   Press Ctrl+C to terminate.")
 
         // 6. Enter main run loop
@@ -186,7 +186,7 @@ public final class SpoolServer: @unchecked Sendable {
         exit(0)
     }
 
-    // MARK: - LPC / RPC Server Setup
+    // MARK: - Local IPC / RPC Server Setup
 
     private func setupIPCServer() {
         ipcServer.onRPCRequest = { [weak self] request in

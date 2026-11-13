@@ -27,3 +27,11 @@
 验证：`swift test` 为 **413 tests / 47 suites / 0 failures**。
 
 遗留边界：按 03 的约定，CLI/RPC 的 `retile` 实现暂时保留，交给 04 删除；本票已从帮助、README、Lua action、默认绑定和菜单中撤下该用户入口。
+
+## Comments
+
+### 评审修复
+
+规范轴判断 4：`SpoolAppCore/AppDelegate` 的内部发送入口改为 `send(_ method: RPCMethod)`，菜单动作的
+`status`、`reconcile`、`focus`、`toggle`、`toggleFloating`、`rescue`、`quit` 不再以裸字符串绕过
+`RPCMethod`。菜单到 RPC 的既有行为测试保持通过。

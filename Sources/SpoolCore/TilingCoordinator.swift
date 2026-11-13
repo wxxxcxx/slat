@@ -41,7 +41,7 @@ public final class TilingCoordinator: SyncTickRunner {
     /// 与 `dragToSwap` 并列而不是合并：后者拖的是我们自己的替身窗口（它的 `isDragging` 就是为那个语义
     /// 设计的），这里拖的是应用自己的窗口。两者共用同一次命中判定（`DragToSwap.containerUnder`）。
     private let modifierDragSwap = ModifierDragSwap()
-    private let events = SystemEventSources()
+    private let events: SystemEventSources
 
     /// 窗口事实变化的推送口：出现了、移动了、改变了尺寸、消失了。
     private let observer: WindowObserving
@@ -77,12 +77,17 @@ public final class TilingCoordinator: SyncTickRunner {
             config: config,
             desktop: SystemDesktop(),
             writer: SystemWindowWriter(),
-            diagnostics: UnifiedLogDiagnostics(category: "engine")
+            diagnostics: UnifiedLogDiagnostics(category: "engine"),
+            standIns: nil,
+            capture: SystemCapture(),
+            observer: nil,
+            eventSource: SystemEventSources(),
+            proxyEventSource: nil
         )
     }
 
     /// Injectable assembly, used by tests to drive the whole engine against a fake desktop.
-    public init(
+    public convenience init(
         config: LayoutConfig,
         desktop: DesktopReading,
         writer: WindowWriting,
@@ -90,6 +95,31 @@ public final class TilingCoordinator: SyncTickRunner {
         standIns: StandInPresenter? = nil,
         capture: Capture = SystemCapture(),
         observer: WindowObserving? = nil
+    ) {
+        self.init(
+            config: config,
+            desktop: desktop,
+            writer: writer,
+            diagnostics: diagnostics,
+            standIns: standIns,
+            capture: capture,
+            observer: observer,
+            eventSource: SystemEventSources(),
+            proxyEventSource: nil
+        )
+    }
+
+    /// Test assembly can replace the two event ports without widening their handlers on the coordinator.
+    init(
+        config: LayoutConfig,
+        desktop: DesktopReading,
+        writer: WindowWriting,
+        diagnostics: DiagnosticsReporting,
+        standIns: StandInPresenter?,
+        capture: Capture,
+        observer: WindowObserving?,
+        eventSource: SystemEventSources,
+        proxyEventSource: (any ProxyEventSource)?
     ) {
         let model = WindowModel(
             config: config,
@@ -112,6 +142,7 @@ public final class TilingCoordinator: SyncTickRunner {
         self.desktop = desktop
         self.writer = writer
         self.diagnostics = diagnostics
+        self.events = eventSource
         self.model = model
         self.managed = managed
         self.focus = focus
@@ -121,7 +152,8 @@ public final class TilingCoordinator: SyncTickRunner {
 
         // The surfaces that report an action. Each closure is the one call the other side is not
         // allowed to make, because making it would mean reaching into private state.
-        managed.onProxyEvent = { [weak self] event in
+        let proxyEvents: any ProxyEventSource = proxyEventSource ?? managed
+        proxyEvents.onProxyEvent = { [weak self] event in
             self?.handleProxyEvent(event)
         }
         managed.onForget = { [weak self] _ in
@@ -255,7 +287,7 @@ public final class TilingCoordinator: SyncTickRunner {
     // MARK: - Overlay callbacks
 
     /// Translates a proxy interaction into the command the user meant.
-    func handleProxyEvent(_ event: ManagedWindows.ProxyEvent) {
+    private func handleProxyEvent(_ event: ManagedWindows.ProxyEvent) {
         switch event {
         case .clicked(let windowID):
             // Deliberately not guarded by the settle gate: the pre-split handler was not guarded either.
@@ -287,7 +319,7 @@ public final class TilingCoordinator: SyncTickRunner {
     /// 不再对“发生了一个手势”无差别置脏：拖动边缘只负责闸门开合，真实窗口移动由
     /// `WindowFactChange` 置脏，真正换树时由 `ModifierDragSwap` 明确请求一趟。应用激活与 Space
     /// 切换确实改变了后续对账要读的输入，所以由各自的事件分支保留置脏理由。
-    func handleGesture(_ gesture: UserGesture) {
+    private func handleGesture(_ gesture: UserGesture) {
         switch gesture {
         case .appActivated:
             // 应用切换会改变焦点与窗口层序，下一趟对账必须重新读到这些输入。
@@ -318,9 +350,8 @@ public final class TilingCoordinator: SyncTickRunner {
 
     /// 左键按下：只有按下那一刻带着 `cmd+alt` 才可能是换位手势。
     ///
-    /// 修饰键的判断放在 `ModifierDragSwap` 里。光标在这里**不**读：反查层序要用它，而 `modifiers`
-    /// 不对时那一次反查根本不会发生（闭包按需求值），连带那次系统调用也省了——不按修饰键的拖动是
-    /// 最常见的情形。
+    /// 修饰键的判断放在 `ModifierDragSwap` 里。这里只把层序反查交给同一个类型：即使最终未武装，
+    /// 它也要记下拖动来源，才能在窗口消失时释放共用闸门。
     private func handleMouseDown(modifiers: KeyModifiers) {
         modifierDragSwap.mouseDown(
             modifiers: modifiers,
@@ -337,9 +368,7 @@ public final class TilingCoordinator: SyncTickRunner {
     /// 反查到也无处可换。Spool 自己的替身、覆盖层与浮动窗口都自然不在树里，所以拖替身仍然只走
     /// `DragToSwap` 那条原有路径，两条手势不会互相抢。
     ///
-    /// 内部而非 private：这里是从真实手势到注入读数之间唯一可观察的选择 seam，测试无需启动
-    /// WindowServer 就能固定"最上层非树窗口不挡路"的规则。
-    func tiledWindowUnderCursor(at point: Point) -> WindowID? {
+    private func tiledWindowUnderCursor(at point: Point) -> WindowID? {
         for windowID in desktop.windowIDs(at: point) where model.tree.contains(windowID: windowID) {
             return windowID
         }
@@ -458,8 +487,20 @@ public final class TilingCoordinator: SyncTickRunner {
 
     /// Handles switching between macOS Spaces, preserving one layout per space.
     public func handleSpaceChanged() {
-        guard isEnabled else { return }
-        guard let newSpaceID = model.pendingSpaceChange() else { return }
+        guard adoptPendingSpace(applyLayoutImmediately: true) else { return }
+
+        // 直接调用方只完成了换树与第一趟布局；成员对账、浮动焦点修复和焦点复查留给下一趟。
+        scheduler.setNeedsLayout()
+    }
+
+    /// Adopts the Space the desktop now reports, if it differs from the engine's current one.
+    ///
+    /// `syncWindows` passes `false` because the SyncTick it is about to run includes the layout. The
+    /// public event entry passes `true` to preserve its two-stage behavior.
+    @discardableResult
+    private func adoptPendingSpace(applyLayoutImmediately: Bool) -> Bool {
+        guard isEnabled else { return false }
+        guard let newSpaceID = model.pendingSpaceChange() else { return false }
 
         // 切 Space 是用户看得见的状态转移：旧树退场、新树登场。类别按层划分时它属引擎事件。
         diagnostics.stateTransition("space changed", fields: [DiagnosticField.space: "\(newSpaceID.rawValue)"])
@@ -473,11 +514,10 @@ public final class TilingCoordinator: SyncTickRunner {
 
         model.adoptSpace(newSpaceID, config: config)
 
-        applyLayout()
-
-        // 换树之后还有一趟要跑：成员对账、浮动焦点修复、焦点复查都还没做。这里不直接跑，只置脏，
-        // 让下一个节拍按正常顺序补上——一次切换不该在事件回调里连着跑两趟对账。
-        scheduler.setNeedsLayout()
+        if applyLayoutImmediately {
+            applyLayout()
+        }
+        return true
     }
 
     /// 一趟对账：Space 切换、成员对账，然后是 `SyncTick` 列出的那几步。
@@ -487,10 +527,10 @@ public final class TilingCoordinator: SyncTickRunner {
     private func syncWindows() {
         guard isEnabled else { return }
 
-        // 1. Detect if the active Space changed
+        // 1. Adopt a newly active Space. This is the first step of the same tick, not an early return:
+        // membership reconciliation and SyncTick still have to finish before the scheduler may report `ran`.
         if model.pendingSpaceChange() != nil {
-            handleSpaceChanged()
-            return
+            adoptPendingSpace(applyLayoutImmediately: false)
         }
 
         // 2. Reconcile membership, repair a float that left the layer, then lay out.
