@@ -9,6 +9,7 @@ struct ManualReconcileUserSurfaceTests {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
+            .deletingLastPathComponent()
     }
 
     @Test("current README only presents Manual Reconcile as the manual refresh entry")
