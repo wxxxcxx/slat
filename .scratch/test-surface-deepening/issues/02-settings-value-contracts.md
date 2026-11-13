@@ -38,3 +38,6 @@
 - 第一次迁移运行发现重复 chord 的错误文案实际为 “already bound” 而非 “duplicate”；测试期望按真实公共错误文本修正后全绿。
 
 残余风险：`GlobalHotkeyManager.setBindings` 不再有内部状态断言，安装路径目前由 `KeyBindingTable` 值契约和类型系统覆盖；Lua keys 输入的 3 条边界在 ticket 03 合并前保持独立 suite。
+- 合并后的集成分支：`swift test` — **340 tests / 48 suites passed**；merge commit 的 pre-commit 计数为 `373 -> 340`，且识别到迁移账本更新。
+
+**合并提交：** `23aa13551695e0c698fb67b4b0f5a3310e679ba3`。

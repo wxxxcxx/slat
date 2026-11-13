@@ -116,7 +116,7 @@
 | 49 | `WindowPortsLayoutTests` / Layout runs entirely through injected desktop ports | 4 | `TilingCoordinator` 的端口端到端场景 | R/M：已并入 `Coordinator layout` 的落位、拉回、拒绝与跳过场景；不单列 suite | 0 |
 | 50 | `System/WindowFilterContractTests` / SpoolOS window filtering contracts | 15 | `SpoolOS` 的 CG/AX 尺寸优先级和过滤器 | M：CG/AX 优先级、未知尺寸与组合过滤合成三组 | 3 |
 
-**合计：基线 481 条，第一阶段约 268 条声明。** 这个数字不是验收指标；若某个行为无法在目标接口上被覆盖，应保留测试并重新讨论 seam，而不是为了数字删除它。
+**合计：基线 481 条，第一阶段约 270 条声明。** 这个数字不是验收指标；若某个行为无法在目标接口上被覆盖，应保留测试并重新讨论 seam，而不是为了数字删除它。
 
 ## 明确的删除与替换候选
 
