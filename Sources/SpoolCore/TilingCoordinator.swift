@@ -441,7 +441,11 @@ public final class TilingCoordinator: SyncTickRunner {
     // MARK: - Window management
 
     /// Rebuilds the active Space's tree from scratch.
-    public func retileAll() {
+    ///
+    /// 只供启动与重新启用这些生命周期入口在模块内调用。用户的手工恢复入口是
+    /// `requestReconcile()`；把它降为 internal，避免 daemon 或其他模块再次把它
+    /// 包装成会打散现有布局的用户命令。
+    func retileAll() {
         guard isEnabled else { return }
         model.retile()
         applyLayout()

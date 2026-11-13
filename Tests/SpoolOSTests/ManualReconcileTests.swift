@@ -147,6 +147,20 @@ struct ManualReconcileTests {
         #expect(desktop.window(a)?.frame == expected)
     }
 
+    @Test("manual reconcile adds a new window without rebuilding the existing tree")
+    @MainActor
+    func membershipChangePreservesTree() {
+        let (coordinator, desktop, _, _) = Self.makeCoordinator()
+        let installed = Self.installTwoWindowTree(on: coordinator)
+        let newWindow = WindowID(203)
+        desktop.insert(Self.window(newWindow))
+
+        #expect(coordinator.requestReconcile() == .ran)
+        #expect(coordinator.tree.root?.id == installed.root.id, "a new member must be inserted into the existing tree")
+        #expect(coordinator.tree.root?.ratios == [0.35, 0.65])
+        #expect(coordinator.tree.contains(windowID: newWindow))
+    }
+
     @Test("settling gate queues without writes; opening it makes the next tick run exactly once")
     @MainActor
     func settlingGateQueues() {

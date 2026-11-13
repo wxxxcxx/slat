@@ -142,19 +142,6 @@ func handleReconcile() {
     }
 }
 
-func handleRetile() {
-    do {
-        let resp = try IPCClient.call(method: "retile")
-        if resp.success {
-            print("✅ Desktop layout recomputed and applied.")
-        } else {
-            print("❌ Failed: \(resp.error ?? "Unknown error")")
-        }
-    } catch {
-        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
-    }
-}
-
 func handleToggle() {
     do {
         let resp = try IPCClient.call(method: "toggle")
@@ -539,9 +526,6 @@ case "focus":
 
 case "reconcile":
     handleReconcile()
-
-case "retile":
-    handleRetile()
 
 case "move":
     handleMove(args: commandArgs)
