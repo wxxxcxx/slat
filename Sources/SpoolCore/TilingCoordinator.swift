@@ -71,6 +71,11 @@ public final class TilingCoordinator: SyncTickRunner {
 
     public private(set) var isEnabled: Bool = true
 
+    /// Whether the daemon lifecycle has started this coordinator. Pausing keeps the scheduler and event
+    /// sources alive, but a coordinator that has already been stopped must not restart session polling just
+    /// because tiling is toggled back on.
+    private var isRunning = false
+
     /// 决定"现在该不该跑一趟对账"的唯一地方。
     ///
     /// `lazy` 是因为它要回调 `self.syncWindows()`，而一路在 `init` 里装配时还不能捕获 self。测试拿它
@@ -421,6 +426,7 @@ public final class TilingCoordinator: SyncTickRunner {
     /// the event sources, and the window observers.
     public func start() {
         guard isEnabled else { return }
+        isRunning = true
 
         orphanRescue()                      // pull back windows parked by a previous run (§5.5)
         retileAll()                         // initial dwindle layout (§5.3)
@@ -451,6 +457,7 @@ public final class TilingCoordinator: SyncTickRunner {
     @discardableResult
     public func stop(alreadyRestored: Int? = nil) -> Int {
         diagnostics.lifecycle("reconciliation tick stopped")
+        isRunning = false
 
         scheduler.stop()
 
@@ -479,8 +486,16 @@ public final class TilingCoordinator: SyncTickRunner {
         isEnabled.toggle()
         focus.setEnabled(isEnabled)
         if isEnabled {
+            // Restore the tree from current facts before polling starts again; otherwise the first poll could
+            // race a stale tree and turn a user-visible resume into two conflicting reconciliation passes.
             retileAll()
+            if isRunning {
+                sessionWindowSetObserver.start()
+            }
         } else {
+            // Pause must stop the fact source even though AX/Space event wiring remains installed. The scheduler
+            // still owns the disabled outcome for requests; this only stops new session-wide dirty marks.
+            sessionWindowSetObserver.stop()
             reportUnrestored(safety.gracefulRestore())
             focus.hideBackdrop()
             managed.hideAllProxies()
