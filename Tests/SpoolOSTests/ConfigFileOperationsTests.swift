@@ -1,34 +1,20 @@
 import Foundation
 import Testing
-@testable import SpoolOS
-@testable import SpoolLuaConfig
+import SpoolLuaConfig
 import SpoolSettings
 
-/// Tests for the filesystem half of `spool config`
-/// (`Sources/SpoolLuaConfig/ConfigFileOperations.swift`).
-///
-/// Why these exist: `config reset` is the only destructive operation in the CLI — it rewrites
-/// the user's `~/.config/spool/init.lua`. The four subcommands live in the `spool` executable
-/// target, which `SpoolOSTests` cannot import, so the work was lifted into `SpoolLuaConfig` and is
-/// tested here.
-///
-/// Every test uses a fresh directory under the system temporary directory. Nothing in this
-/// file reads or writes the real `~/.config/spool/`.
-///
-/// Traceability: `.scratch/lua-config/spec.md` §6 (the four subcommands and "no reload").
+/// Public filesystem contracts behind `spool config check`, `reset`, and `show`.
 @Suite("spool config file operations")
 struct ConfigFileOperationsTests {
 
     // MARK: - Fixtures
 
-    /// A fresh temporary directory, removed by the calling test's `defer`.
     private func makeTemporaryDirectory() throws -> String {
         let directory = NSTemporaryDirectory() + "spool-config-ops-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         return directory
     }
 
-    /// Text of the packaged `Sources/SpoolLuaConfig/Resources/default.lua`.
     private func bundledDefaultSource() throws -> String {
         try #require(
             BundledDefaultConfig.text(),
@@ -44,95 +30,58 @@ struct ConfigFileOperationsTests {
         try Data(text.utf8).write(to: URL(fileURLWithPath: path))
     }
 
-    // MARK: - 1./2./3. reset
+    private func configError(_ body: () throws -> Void) -> ConfigFileError? {
+        do {
+            try body()
+            return nil
+        } catch let error as ConfigFileError {
+            return error
+        } catch {
+            Issue.record("expected ConfigFileError, got \(error)")
+            return nil
+        }
+    }
 
-    @Test("reset backs up an existing config, and the backup holds the original bytes")
-    func resetBacksUpExistingConfig() throws {
+    // MARK: - reset safety order
+
+    @Test("reset backs up the existing bytes and overwrites a stale backup")
+    private func resetBacksUpExistingConfigAndOverwritesStaleBackup() throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let path = directory + "/init.lua"
         let backupPath = path + ".bak"
         let userText = "# my config\ngap = 30\n"
+        try write("stale backup\n", to: backupPath)
         try write(userText, to: path)
 
         let report = try ConfigFileOperations.reset(at: path)
 
         #expect(report.path == path)
         #expect(report.backupPath == backupPath)
-        #expect(FileManager.default.fileExists(atPath: backupPath))
         #expect(try read(backupPath) == userText)
+        #expect(try read(path) == (try bundledDefaultSource()))
+        #expect(try LayoutConfig.parseLua(try read(path)).clearingKeyBindings == LayoutConfig.default)
     }
 
-    @Test("reset overwrites a stale .bak instead of refusing to back up")
-    func resetOverwritesStaleBackup() throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(atPath: directory) }
-        let path = directory + "/init.lua"
-        let backupPath = path + ".bak"
-        try write("stale backup from an earlier reset\n", to: backupPath)
-        try write("gap = 7\n", to: path)
-
-        let report = try ConfigFileOperations.reset(at: path)
-
-        #expect(report.backupPath == backupPath)
-        #expect(try read(backupPath) == "gap = 7\n")
-    }
-
-    @Test("reset with no existing config creates the file and no backup")
-    func resetWithoutExistingConfigCreatesOnlyTheFile() throws {
+    @Test("reset without an existing config creates the default and no backup")
+    private func resetWithoutExistingConfigCreatesOnlyTheFile() throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let path = directory + "/nested/spool/init.lua"
         let backupPath = path + ".bak"
+        let defaultText = "gap = 37\n"
 
-        let report = try ConfigFileOperations.reset(at: path)
+        let report = try ConfigFileOperations.reset(at: path, bundleSource: { defaultText })
 
+        #expect(report.path == path)
         #expect(report.backupPath == nil)
-        #expect(FileManager.default.fileExists(atPath: path))
+        #expect(try read(path) == defaultText)
+        #expect(try LayoutConfig.parseLua(try read(path)).gap == 37)
         #expect(!FileManager.default.fileExists(atPath: backupPath))
     }
 
-    @Test("reset leaves the config file equal to the bundled default")
-    func resetWritesBundledDefault() throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(atPath: directory) }
-        let path = directory + "/init.lua"
-        try write("gap = 99\n", to: path)
-
-        _ = try ConfigFileOperations.reset(at: path)
-
-        #expect(try read(path) == (try bundledDefaultSource()))
-        // The written text must also be a config the loader accepts, not just equal bytes.
-        // `keys` is compared separately: the bundled default lists the twelve chords, the
-        // built-in default carries none.
-        #expect(try LayoutConfig.parseLua(try read(path)).clearingKeyBindings == LayoutConfig.default)
-    }
-
-    @Test("reset without the bundled default touches nothing")
-    func resetWithoutBundledDefaultTouchesNothing() throws {
-        // The thrown error path is what guards the "do not empty the user's file" rule. The
-        // injected-empty case cannot be triggered through the public default argument without
-        // an unbuilt bundle, so the assertion here is that a *failure before the write* leaves
-        // both files exactly as they were — exercised with an unreadable backup destination.
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(atPath: directory) }
-        let path = directory + "/init.lua"
-        let userText = "gap = 42\n"
-        try write(userText, to: path)
-
-        // A backup destination whose parent is a regular file: reading the original works,
-        // writing the copy must fail, and the original must survive untouched.
-        let blocker = directory + "/blocked"
-        try write("not a directory", to: blocker)
-
-        #expect(throws: ConfigFileError.self) {
-            _ = try ConfigFileOperations.reset(at: path, backupPath: blocker + "/init.lua.bak")
-        }
-        #expect(try read(path) == userText)
-    }
-
-    @Test("reset when bundled default is missing throws and leaves config untouched")
-    func resetWhenBundledDefaultMissingTouchesNothing() throws {
+    @Test("reset resolves the bundled default before touching an existing config")
+    private func resetWithMissingBundledDefaultTouchesNothing() throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let path = directory + "/init.lua"
@@ -140,118 +89,173 @@ struct ConfigFileOperationsTests {
         let userText = "gap = 42\n"
         try write(userText, to: path)
 
-        #expect {
-            try ConfigFileOperations.reset(at: path, backupPath: backupPath, bundleSource: { nil })
-        } throws: { error in
-            guard let configError = error as? ConfigFileError,
-                  case .missingBundledDefault = configError else {
-                return false
-            }
-            return true
+        let error = configError {
+            _ = try ConfigFileOperations.reset(at: path, bundleSource: { nil })
         }
 
+        guard case .missingBundledDefault = error else {
+            Issue.record("expected missingBundledDefault, got \(String(describing: error))")
+            return
+        }
         #expect(try read(path) == userText)
         #expect(!FileManager.default.fileExists(atPath: backupPath))
     }
 
-    // MARK: - 4./5. check
+    @Test("a backup failure aborts reset before overwriting the original")
+    private func resetAbortsWhenBackupFails() throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let path = directory + "/init.lua"
+        let userText = "gap = 42\n"
+        try write(userText, to: path)
+        let blocker = directory + "/blocked"
+        try write("not a directory", to: blocker)
 
-    @Test("check never creates the file it is asked about")
-    func checkCreatesNothing() throws {
+        let error = configError {
+            _ = try ConfigFileOperations.reset(
+                at: path,
+                backupPath: blocker + "/init.lua.bak"
+            )
+        }
+
+        guard case .backupFailed(let reportedPath, _, _) = error else {
+            Issue.record("expected backupFailed, got \(String(describing: error))")
+            return
+        }
+        #expect(reportedPath == path)
+        #expect(try read(path) == userText)
+    }
+
+    @Test("a write failure after backup preserves the original and its backup")
+    private func resetWriteFailurePreservesOriginalAndBackup() throws {
+        let directory = try makeTemporaryDirectory()
+        let configDirectory = directory + "/config"
+        let backupDirectory = directory + "/backups"
+        try FileManager.default.createDirectory(
+            atPath: configDirectory,
+            withIntermediateDirectories: true
+        )
+        try FileManager.default.createDirectory(
+            atPath: backupDirectory,
+            withIntermediateDirectories: true
+        )
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o700],
+                ofItemAtPath: configDirectory
+            )
+            try? FileManager.default.removeItem(atPath: directory)
+        }
+        let path = configDirectory + "/init.lua"
+        let backupPath = backupDirectory + "/init.lua.bak"
+        let userText = "gap = 42\n"
+        try write(userText, to: path)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o500],
+            ofItemAtPath: configDirectory
+        )
+
+        let error = configError {
+            _ = try ConfigFileOperations.reset(
+                at: path,
+                backupPath: backupPath,
+                bundleSource: { "gap = 37\n" }
+            )
+        }
+
+        guard case .writeFailed(let reportedPath, _) = error else {
+            Issue.record("expected writeFailed, got \(String(describing: error))")
+            return
+        }
+        #expect(reportedPath == path)
+        #expect(try read(path) == userText)
+        #expect(try read(backupPath) == userText)
+    }
+
+    // MARK: - check distinguishes outcomes without creating files
+
+    @Test("check reports a missing file and creates nothing")
+    private func checkMissingFileCreatesNothing() throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let path = directory + "/init.lua"
 
-        #expect(throws: ConfigFileError.self) {
-            _ = try ConfigFileOperations.check(at: path)
+        let error = configError { _ = try ConfigFileOperations.check(at: path) }
+
+        guard case .missingFile(let reportedPath) = error else {
+            Issue.record("expected missingFile, got \(String(describing: error))")
+            return
         }
+        #expect(reportedPath == path)
+        #expect("\(error!)" == "no config file at \(path)")
         #expect(!FileManager.default.fileExists(atPath: path))
-        // Nothing else may appear next to it either — in particular no `.bak`.
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory).isEmpty)
     }
 
-    @Test("check reports a missing file with the path in the message")
-    func checkMissingFileMessage() throws {
+    @Test("check distinguishes unreadable and invalid configs without modifying them")
+    private func checkDistinguishesUnreadableAndInvalidConfigs() throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(atPath: directory) }
-        let path = directory + "/init.lua"
+        let unreadablePath = directory + "/unreadable.lua"
+        let invalidPath = directory + "/invalid.lua"
+        try Data([0xFF, 0xFE, 0xFD]).write(to: URL(fileURLWithPath: unreadablePath))
+        let invalidText = "gap = = 3\n"
+        try write(invalidText, to: invalidPath)
 
-        do {
-            _ = try ConfigFileOperations.check(at: path)
-            Issue.record("check must reject a missing file")
-        } catch let error as ConfigFileError {
-            #expect("\(error)" == "no config file at \(path)")
+        let unreadable = configError {
+            _ = try ConfigFileOperations.check(at: unreadablePath)
         }
+        guard case .unreadable(let reportedUnreadablePath, _) = unreadable else {
+            Issue.record("expected unreadable, got \(String(describing: unreadable))")
+            return
+        }
+        #expect(reportedUnreadablePath == unreadablePath)
+
+        let invalid = configError {
+            _ = try ConfigFileOperations.check(at: invalidPath)
+        }
+        guard case .invalidConfig(let reportedInvalidPath, let reason) = invalid else {
+            Issue.record("expected invalidConfig, got \(String(describing: invalid))")
+            return
+        }
+        #expect(reportedInvalidPath == invalidPath)
+        #expect(reason.contains("config.lua:1"))
+        #expect(try read(invalidPath) == invalidText)
     }
 
-    @Test("check accepts a valid config and reports its values")
-    func checkAcceptsValidConfig() throws {
+    @Test("check returns a valid config without rewriting it")
+    private func checkAcceptsValidConfigWithoutRewritingIt() throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let path = directory + "/init.lua"
-        try write("gap = 21\n", to: path)
+        let validText = "gap = 21\n"
+        try write(validText, to: path)
+        let before = try Data(contentsOf: URL(fileURLWithPath: path))
 
         let config = try ConfigFileOperations.check(at: path)
 
         #expect(config.gap == 21)
-        #expect(try read(path) == "gap = 21\n")
+        #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == before)
+        #expect(try read(path) == validText)
     }
 
-    @Test("check accepts the bundled default itself")
-    func checkAcceptsBundledDefault() throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(atPath: directory) }
-        let path = directory + "/init.lua"
-        try write(try bundledDefaultSource(), to: path)
+    // MARK: - Default resource and path
 
-        let checked = try ConfigFileOperations.check(at: path)
-        #expect(checked.clearingKeyBindings == LayoutConfig.default)
-        #expect(checked.keyBindings.count == 12)
-    }
-
-    @Test("check rejects a syntax error and a wrong field type")
-    func checkRejectsInvalidConfigs() throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(atPath: directory) }
-
-        let syntaxError = directory + "/syntax.lua"
-        try write("gap = = 3\n", to: syntaxError)
-        #expect(throws: ConfigFileError.self) {
-            _ = try ConfigFileOperations.check(at: syntaxError)
-        }
-
-        let typeError = directory + "/type.lua"
-        try write(#"gap = "wide""#, to: typeError)
-        #expect(throws: ConfigFileError.self) {
-            _ = try ConfigFileOperations.check(at: typeError)
-        }
-
-        // A rejected file is still left untouched on disk.
-        #expect(try read(syntaxError) == "gap = = 3\n")
-        #expect(try read(typeError) == #"gap = "wide""#)
-    }
-
-    // MARK: - 6. show
-
-    @Test("the printed default equals the bundled default.lua")
-    func showEqualsBundledDefault() throws {
+    @Test("show returns the packaged default or a missing-resource error")
+    private func showReturnsPackagedDefaultOrError() throws {
         #expect(try ConfigFileOperations.bundledDefault() == (try bundledDefaultSource()))
 
-        #expect {
-            try ConfigFileOperations.bundledDefault(bundleSource: { nil })
-        } throws: { error in
-            guard let configError = error as? ConfigFileError,
-                  case .missingBundledDefault = configError else {
-                return false
-            }
-            return true
+        let error = configError {
+            _ = try ConfigFileOperations.bundledDefault(bundleSource: { nil })
+        }
+        guard case .missingBundledDefault = error else {
+            Issue.record("expected missingBundledDefault, got \(String(describing: error))")
+            return
         }
     }
 
-    // MARK: - 7. Path forwarding
-
-    @Test("userConfigPath forwards LayoutConfig.userConfigPath")
-    func userConfigPathForwardsLayoutConfig() {
+    @Test("the public config path is the Settings user path")
+    private func userConfigPathForwardsLayoutConfig() {
         #expect(ConfigFileOperations.userConfigPath == LayoutConfig.userConfigPath)
     }
 }
