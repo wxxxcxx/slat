@@ -33,3 +33,7 @@
 - TDD 红灯：新场景引用尚不存在的 `CoordinatorScenario(displays:)`，测试 target 编译失败。
 - 新 suite 红绿过程中，unknown Visible Space 场景先暴露出 fake window 未标 Space ownership；修正场景输入后 **30 tests / 6 suites passed**。
 - 删除旧文件前新旧同跑：**433 tests / 54 suites passed**。期间新增 cleanup 场景的一条 no-write 重复断言曾与异步 stand-in 准备竞争，已删除该重复断言；不可见 Space 零 I/O 仍由两条独立场景覆盖。
+
+- 合并后的集成分支：`swift test` — **316 tests / 48 suites passed**。
+
+**合并提交：** `dbda864760630afbd14f21a471d9445d21790127`。
