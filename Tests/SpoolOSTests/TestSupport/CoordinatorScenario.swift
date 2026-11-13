@@ -9,6 +9,39 @@ import SpoolSettings
 /// diagnostics, tree, and event-source wiring in every suite. Tests drive the public coordinator entry
 /// points (`applyLayout`, `requestReconcile`, event closures) and assert on the resulting desktop state and
 /// ordered port events, not on coordinator internals.
+
+private final class ScenarioWriter: WindowWriting {
+    let backing: FakeWindowWriter
+    var onNextPlace: (() -> Void)?
+
+    init(backing: FakeWindowWriter) {
+        self.backing = backing
+    }
+
+    func place(_ windowID: WindowID, at frame: Rect, clamping: Bool) throws {
+        let action = onNextPlace
+        onNextPlace = nil
+        action?()
+        try backing.place(windowID, at: frame, clamping: clamping)
+    }
+
+    func park(_ windowID: WindowID, at frame: Rect) throws {
+        try backing.park(windowID, at: frame)
+    }
+
+    func raise(_ windowID: WindowID) throws {
+        try backing.raise(windowID)
+    }
+
+    func activate(_ windowID: WindowID) throws {
+        try backing.activate(windowID)
+    }
+
+    func minimize(_ windowID: WindowID) throws {
+        try backing.minimize(windowID)
+    }
+}
+
 @MainActor
 final class CoordinatorScenario {
 
@@ -19,6 +52,7 @@ final class CoordinatorScenario {
     let desktop: FakeDesktop
     let writer: FakeWindowWriter
     let diagnostics: FakeDiagnostics
+    private let scenarioWriter: ScenarioWriter
     let standIns: FakeStandInPresenter
     let events: SystemEventSources
     let observer: ScenarioWindowObserver
@@ -36,7 +70,9 @@ final class CoordinatorScenario {
         self.display = SharedFixtures.display(id: "test", screen)
         self.log = OrderedEventLog()
         self.desktop = FakeDesktop(log: log)
-        self.writer = FakeWindowWriter(log: log, desktop: desktop)
+        let writer = FakeWindowWriter(log: log, desktop: desktop)
+        self.writer = writer
+        self.scenarioWriter = ScenarioWriter(backing: writer)
         self.diagnostics = FakeDiagnostics(log: log)
         self.standIns = FakeStandInPresenter(log: log)
         self.events = SystemEventSources()
@@ -51,7 +87,7 @@ final class CoordinatorScenario {
         self.coordinator = TilingCoordinator(
             config: config,
             desktop: desktop,
-            writer: writer,
+            writer: scenarioWriter,
             diagnostics: diagnostics,
             standIns: standIns,
             capture: FakeCapture(log: log),
@@ -96,6 +132,16 @@ final class CoordinatorScenario {
 
     func close(_ windowID: WindowID) {
         desktop.close(windowID)
+    }
+
+    /// Report a window fact through the same observer port the coordinator installs in production.
+    func emitWindowFact(_ change: WindowFactChange) {
+        observer.deliver(change)
+    }
+
+    /// Run an action from inside the next real layout write, so tests can create events that arrive mid-tick.
+    func whenNextPlace(_ action: (() -> Void)?) {
+        scenarioWriter.onNextPlace = action
     }
 
     func showSpace(_ spaceID: SpaceID) {

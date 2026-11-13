@@ -28,4 +28,4 @@
 - TDD 红灯：新场景首次编译缺少 `CoordinatorScenario` 的手势观察端口、代理事件端口、`scheduler` 与 `geometry`。
 - 新 suite：**13 tests / 4 suites passed**。
 - ticket 提交前完整 `swift test`：**396 tests / 49 suites passed**。
-- 合并最新集成分支后完整 `swift test`：**333 tests / 49 suites passed**。
+- 合并最新集成 HEAD `a6602f6` 并整合 ticket 08 的 `ScenarioWriter` / 闸门钩子后完整 `swift test`：**321 tests / 49 suites passed**。
