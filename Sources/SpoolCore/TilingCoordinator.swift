@@ -155,19 +155,25 @@ public final class TilingCoordinator: SyncTickRunner {
             self?.scheduler.setNeedsLayout()
         }
 
-        // 事件只置脏，不直接触发对账：立刻跑会让自我写入的回声变成忙等，而延迟一趟的代价只是
-        // 0.3 秒。没有对应手势的系统事实（应用启动 / 退出、鼠标松开、显示器变化）走同一条路。
+        // 没有专属处理动作的系统事实只置脏，不直接触发对账：立刻跑会让自我写入的回声变成忙等，
+        // 而延迟一趟的代价只是 0.3 秒。应用启动 / 退出与显示器变化走这条通道。
         events.onChange = { [weak self] in
             self?.scheduler.setNeedsLayout()
         }
         // 参数名与属性同名，这里必须写 `self.`：`observer` 此刻指的是那个可选的构造参数。
         self.observer.onChange = { [weak self] change in
             guard let self else { return }
-            // 拖动期间"位置变了"不做任何事，也不许提前结束这次拖动：纠正那件事由松手后的那一趟
-            // 对账负责。窗口消失是例外——它没得换了，闸门必须立刻放掉，否则后续所有对账都会被
-            // 一扇永远关着的门挡住。
-            if case .vanished(let windowID) = change, windowID == self.modifierDragSwap.draggedWindowID {
-                self.modifierDragSwap.cancel()
+            // 拖动期间"位置变了"不做任何事，也不许提前结束这次拖动：事实仍正常置脏，但纠正要等
+            // 松手打开闸门后的下一趟。窗口消失是例外——它没得换了，闸门必须立刻放掉，否则后续所有对账都会被
+            // 一扇永远关着的门挡住。替身拖动由 `DragToSwap` 记住真实来源；同一次本地 mouseDown 也会
+            // 让未武装的 `ModifierDragSwap` 处于进行中，因此命中替身来源时两条状态要一起取消。
+            if case .vanished(let windowID) = change {
+                if self.dragToSwap.sourceWindowID == windowID {
+                    self.dragToSwap.cancel()
+                    self.modifierDragSwap.cancel()
+                } else if windowID == self.modifierDragSwap.draggedWindowID {
+                    self.modifierDragSwap.cancel()
+                }
             }
             self.scheduler.setNeedsLayout()
         }
@@ -249,7 +255,7 @@ public final class TilingCoordinator: SyncTickRunner {
     // MARK: - Overlay callbacks
 
     /// Translates a proxy interaction into the command the user meant.
-    private func handleProxyEvent(_ event: ManagedWindows.ProxyEvent) {
+    func handleProxyEvent(_ event: ManagedWindows.ProxyEvent) {
         switch event {
         case .clicked(let windowID):
             // Deliberately not guarded by the settle gate: the pre-split handler was not guarded either.
@@ -278,25 +284,24 @@ public final class TilingCoordinator: SyncTickRunner {
 
     /// Translates an OS event into the handler it belongs to.
     ///
-    /// 每个事件都置脏，没有例外：手势处理完只是"这一次要做的即时反应"做完了，对账该跑的那一趟仍然
-    /// 欠着。两次焦点检查不是同一件事——上面这些是焦点即时反应，置脏是为了让随后的布局与成员对账
-    /// 跟上。自我写入的回声不特殊处理：`needsApply` 会让第二趟什么都不写，回声自然收敛。
-    private func handleGesture(_ gesture: UserGesture) {
-        scheduler.setNeedsLayout()
-
+    /// 不再对“发生了一个手势”无差别置脏：拖动边缘只负责闸门开合，真实窗口移动由
+    /// `WindowFactChange` 置脏，真正换树时由 `ModifierDragSwap` 明确请求一趟。应用激活与 Space
+    /// 切换确实改变了后续对账要读的输入，所以由各自的事件分支保留置脏理由。
+    func handleGesture(_ gesture: UserGesture) {
         switch gesture {
         case .appActivated:
+            // 应用切换会改变焦点与窗口层序，下一趟对账必须重新读到这些输入。
+            scheduler.setNeedsLayout()
             checkAndUpdateFocus()
 
         case .mouseDown(let modifiers):
             // 先做按下时的焦点反应（与 07 号一致），再试着手势识别：识别武装了就关闸门，从这一行
-            // 之后到松手之前一趟对账都不会跑。
+            // 之后到松手之前一趟对账都不会跑。按下本身不新增 Dirty Mark。
             focus.checkAndUpdateFocusAfterClick(config: config)
             handleMouseDown(modifiers: modifiers)
 
         case .mouseUp:
-            // 没有拖动在进行时连光标都不读：`setNeedsLayout` 上面已经置过了，松手这件事本身不需要
-            // 位置。读一次指针就是一次系统调用，而绝大多数左键点击不是拖动。
+            // 没有拖动在进行时连光标都不读：松手这件事本身不要求对账，真实移动仍由窗口事实负责。
             guard modifierDragSwap.isDragging else { break }
             modifierDragSwap.mouseUp(
                 cursor: desktop.pointerLocation(),
@@ -306,8 +311,8 @@ public final class TilingCoordinator: SyncTickRunner {
 
         case .spaceChanged:
             // 切 Space 本身就是一趟对账的第一步（`syncWindows` 开头就查这个），所以这里不直接跑：
-            // 让下一个节拍按正常顺序做完"退场 → 换树 → 布局"。
-            break
+            // 先留下脏标记，让下一个节拍按正常顺序做完"退场 → 换树 → 布局"。
+            scheduler.setNeedsLayout()
         }
     }
 
@@ -402,10 +407,10 @@ public final class TilingCoordinator: SyncTickRunner {
         let unrestored = alreadyRestored ?? safety.gracefulRestore()   // graceful restore (§5.5)
         reportUnrestored(unrestored)
         focus.hideBackdrop()
-        dragToSwap.hideOverlay()
 
         // 停用发生在一次拖动的中间时闸门必须放掉：重新启用会复用同一个调度器，一扇关着的门会让它
-        // 从此不跑任何一趟。
+        // 从此不跑任何一趟。两个拖动来源都要取消，否则只要另一个仍记为拖动中，开闸条件就永远不成立。
+        dragToSwap.cancel()
         modifierDragSwap.cancel()
 
         managed.discardAllProxies()
