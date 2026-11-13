@@ -135,7 +135,7 @@ macOS 的虚拟桌面，用 `SpaceID`（包一个 `UInt64`，取自系统报告�
 
 **Reconcile / Sync Tick（对账 / 对账节拍）**：
 把"我们认为在管的窗口集合"与"macOS 说存在的窗口集合"对齐一次的过程。它保留现有 Container Tree 及其布局形状，只修正成员、焦点与几何。
-什么时候跑由 **Layout Scheduler（布局调度器）** 决定：系统事件置脏后，定时器每 0.3 秒查一次标记；漏报由 **Manual Reconcile** 补救。
+什么时候跑由 **Layout Scheduler（布局调度器）** 决定：AX 窗口事实或 **Session Window Set Observer** 置脏后，scheduler 定时器每 0.3 秒查一次标记。**Manual Reconcile** 仍是用户显式请求一趟完整对账的入口。
 
 **Manual Reconcile（手动对账）**：
 用户通过 `spool reconcile` / `⌥⌘R` 请求的一趟完整 Reconcile / Sync Tick。它不重建 Container Tree，也不绕过 Gate。
@@ -147,7 +147,7 @@ macOS 的虚拟桌面，用 `SpaceID`（包一个 `UInt64`，取自系统报告�
 正常退出前把所有离屏停放的窗口移回可视区域。
 
 **Layout Scheduler（布局调度器）**：
-决定"现在该不该跑一趟对账"的唯一地方。持有脏标记与闸门，定时器每 0.3 秒查一次；Manual Reconcile 也只向它提出请求。
+决定"现在该不该跑一趟对账"的唯一地方。持有脏标记与闸门，定时器每 0.3 秒查一次；AX 快速路径、Session Window Set Observer 与 Manual Reconcile 都只向它提供输入。
 它只回答"什么时候跑"，跑什么由对账步骤表决定。
 _避免_：定时器、sync timer、ticker（那些是它的实现手段，不是它）
 
@@ -180,8 +180,17 @@ _避免_：基础库、SpoolKit、工具库
 **Window Fact Change（窗口事实变化）**：
 系统主动报告的一条"某个窗口的事实变了"：出现了、移动了、改变了尺寸、最小化了、从最小化恢复、消失了。
 **只报事实，不报意图**——它不说"该重排"，那是引擎的判断。
-由 `WindowObserving` 推送，与拉取式的 `DesktopReading` 是同一族的两个方向。
+由 `WindowObserving` 推送，与拉取式的 `DesktopReading` 是同一族的两个方向。它是 AX 快速路径，不保证覆盖所有应用或所有关闭方式；漏报由 **Session Window Set Observer** 兜底。
 _避免_：窗口事件、AX 通知（那是实现手段）
+
+**On-Screen Window Set（在屏窗口集合）**：
+整个用户会话中 `kCGWindowIsOnscreen == true` 的窗口标识并集，覆盖所有显示器和所有 Space 的当前可见结果；不等于单个 Space 的窗口集合，也不说明窗口属于哪块显示器。
+_避免_：当前 Space 窗口列表、屏上窗口（容易读成某一块屏）
+
+**Session Window Set Observer（会话窗口集合观察器）**：
+`SessionWindowSetObserving`。每 1 秒读取整个用户会话的窗口元数据，把窗口出现、消失和 on-screen 变化以非空事实差推给 Core；快照不变不回调，查询失败保留上一份有效快照并留下诊断。
+它只回答窗口存在性与 on-screen 事实，不执行对账；`TilingCoordinator` 收到事实后只置 **Dirty Mark**。
+_避免_：窗口关闭事件（不存在这样的通用公开事件）、轮询对账器（那是 Layout Scheduler 的职责）
 
 **Window Writer（窗口写入器）**：
 `WindowWriting`。以任务为单位的写入 port：`place`/`park`/`raise`/`activate`/`minimize`。

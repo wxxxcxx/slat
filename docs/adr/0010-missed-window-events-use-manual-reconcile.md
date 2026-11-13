@@ -1,5 +1,8 @@
 # 窗口事件漏报由手动 Reconcile 兜底，不做自动轮询
 
+> Status: partially superseded by ADR-0011. The “no automatic polling” decision is replaced by the
+> one-second Session Window Set observer; Manual Reconcile remains the explicit full recovery path.
+
 07 曾把每 0.3 秒一次的定时器当成漏报兜底，但 `Layout Scheduler` 只在 `Dirty Mark` 已设置时执行 `Reconcile / Sync Tick`；事件漏报不会设置标记，因此定时器不会自行恢复。自动兜底只能重新引入周期性全量窗口读取与跨进程几何查询，这正是事件驱动要删掉的空转成本。
 
 决定接受系统事件为 best effort：漏报后不做自动恢复，由用户通过 `spool reconcile` 或默认 `⌥⌘R` 请求一趟完整 `Manual Reconcile`。它保留现有 `Container Tree`，遵守 `Gate`，并取代面向用户的 `retile`；启动与重新启用仍在内部调用 `retileAll()`。

@@ -75,7 +75,7 @@ struct ModifierDragSwapTests {
     /// 松手落在 gap 上（谁的容器都不是）：树必须一点没变，也不能制造一次“空的对账”。
     ///
     /// 窗口若真被拖离原槽位，系统会报 `moved` 事实并走正常置脏；这里再置一次只会替用户决定他没要求的
-    /// 刷新。若事实漏报，恢复入口是 ADR-0010 定义的 Manual Reconcile。
+    /// 刷新。若 AX 事实漏报，Session Window Set observer 会在一秒内兜底；Manual Reconcile 仍是显式入口。
     @Test("a drop on no container leaves the tree alone and does not mark")
     func dropOnNothingDoesNotMark() {
         let tree = Self.makeTree()
