@@ -23,4 +23,6 @@ TDD 先补了 daemon 事件源生命周期契约：重复调用 `start()` 原先
 - `System/EventEntryTests`：accessory 启动顺序、全局/本地事件接线、重复启动与 stop 清理。
 - `Settings/GeometryValueContractTests`：几何值及其 CoreGraphics bridge 归回 `SpoolSettings` 契约面。
 
-删除了只调用 facade、真实桌面枚举无稳定断言、`ManagedWindows` 分类重复以及 `SpaceID` 类型隔离的自测。迁移账本已同步记录替代测试与删除理由。提交前完整 `swift test` 全绿；最终声明数由 481 降至 455，suite 由 52 降至 49。
+删除了只调用 facade、真实桌面枚举无稳定断言、`ManagedWindows` 分类重复以及 `SpaceID` 类型隔离的自测。迁移账本已同步记录替代测试与删除理由。提交前完整 `swift test` 全绿；并入 integration 后最终 `swift test` 为 432 tests / 48 suites，`@Test` 声明数为 432。
+
+**合并提交：** `57d40d0f0c8b3a253ed91d6c771ac1363394a2b2`。
