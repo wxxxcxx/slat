@@ -69,7 +69,7 @@
 | 02 | `ConfigFileOperationsTests` / spool config file operations | 13 | `ConfigFileOperations.check/reset` | M：按 check、reset、默认文件三组场景合并 | 10 |
 | 03 | `ContainerTreeTests` / Container Tree & i3 Layout Tests | 33 | `ContainerTree` 树操作与布局 | M/R：按 dwindle、focus、slot/ratio、orientation 四组不变式重组 | 12 |
 | 04 | `ContainerUnderTests` / The container under the cursor | 3 | `DragToSwap.containerUnder` 与协调器手势场景 | M：并入手势/命中测试组 | 3 |
-| 05 | `DiagnosticsTests` / Engine failures are reported instead of swallowed | 8 | `TilingCoordinator` + `DiagnosticsReporting` | M：按写入拒绝、窗口消失、跳过三组行为合并重复断言 | 7 |
+| 05 | `DiagnosticsTests` / Engine failures are reported instead of swallowed | 8 | `TilingCoordinator` + `DiagnosticsReporting` | M：并入 `Coordinator layout / Diagnostics`；写入拒绝、窗口消失、跳过级别与 Space 通知保留 | 3 |
 | 06 | `DisplaySpaceTests` / Display targeting and Space reads | 5 | `TilingCoordinator` 的显示器目标与 `SystemDesktop` 明确错误契约 | K/M：布局场景留在协调器，adapter 契约单独保留 | 4 |
 | 07 | `System/SpoolOSModelContractTests` / SpoolOS model contracts | 11 | `SpoolOS` 的 `DisplayID`、`SpaceType`、`DisplayInfo` 值契约 | M：标识、未知值、Codable/描述与显示桥接合成一组，并补 `DisplayInfo` 往返 | 8 |
 | 08 | `DragReconcileTests` / Dragging only leaves real window changes dirty | 13 | `TilingCoordinator` 的拖动闸门与窗口事实 | M：闸门、噪声事件、消失事件三个场景组 | 7 |
@@ -84,9 +84,9 @@
 | 17 | `KeyChordTests` / KeyChord parsing | 27 | `KeyChord.init(parsing:)`、`description`、错误模式 | M/D：别名与键族参数化，错误按边界表驱动；删除 OptionSet 位形状测试 | 10 |
 | 18 | `LayoutCommandTests` / Layout Command Wiring Tests | 7 | `ContainerTree.setOrientation` 与 `RPCMethod.layout` | M/X：树行为并入树 suite，协议 raw value 交给 IPC 契约 | 5 |
 | 19 | `LayoutConfigTests` / LayoutConfig JSON decoding & config file loading | 11 | `LayoutConfig` 解码与 `parseLua/load` | M：默认、部分字段、非法输入、文件加载四组 | 8 |
-| 20 | `LayoutConvergenceTests` / 布局在系统不服从一次写入时收敛 | 5 | `TilingCoordinator` / `LayoutApplier` 的收敛结果 | M：并入布局应用场景组 | 4 |
+| 20 | `LayoutConvergenceTests` / 布局在系统不服从一次写入时收敛 | 5 | `TilingCoordinator` / `LayoutApplier` 的收敛结果 | M：并入 `Coordinator layout / Placement and convergence`，保留容差、拖动拉回、停手与固定尺寸结果 | 5 |
 | 21 | `LayoutSchedulerTests` / Layout scheduler flushes only when dirty and ungated | 12 | `LayoutScheduler` 的脏标记、闸门和队列契约 | K/M：保留调度器接口测试，合并 gate 组合 | 10 |
-| 22 | `LayoutSkipTests` / Layout pass skips unchanged windows | 21 | `LayoutApplier` 的 effect/live-frame 跳过判定 | M/R：普通、proxy、parked、缺失 frame 四组场景 | 10 |
+| 22 | `LayoutSkipTests` / Layout pass skips unchanged windows | 21 | `TilingCoordinator` 的 effect/live-frame 可观察结果 | M/R：并入 `Coordinator layout / Skipped work`；普通、debug 短路、应用改尺寸、parked 四组场景，其余由 effect 相等与收敛场景替代 | 4 |
 | 23 | `LuaConfigTests` / Lua configuration loading | 25 | `LayoutConfig.parseLua/load` 与整份回退 | M：默认、字段形状、回退、沙箱/预算、文件生命周期 | 15 |
 | 24 | `LuaRuntimeTests` / Lua runtime | 21 | 不作为独立接口；由 `LayoutConfig.parseLua` 的行为覆盖 | R/D：保留 3 条外部安全契约，其余由 23 的配置场景替代 | 3 |
 | 25 | `ManualReconcileTests` / Manual reconcile requests a full sync tick | 16 | `TilingCoordinator.requestReconcile()` + `LayoutScheduler` | M：立即执行、queued、暂停、树保持、执行中事件五组 | 9 |
@@ -111,12 +111,12 @@
 | 44 | `VisibleSpaceReconcileTests` / Visible Space full reconciliation | 18 | `TilingCoordinator` 的 Visible Space 生命周期 | M：Space 集合、显示归属、成员变化、不可见 Space 四组 | 10 |
 | 45 | `WindowClassifierTests` / Floating window classification | 9 | `WindowClassifier` 的分类规则 | M：规则表与缓存边界（ticket 05 完成，6 条） | 6 |
 | 46 | `System/WindowFilterContractTests` / SpoolOS window filtering contracts | 8 | `SpoolOS` 窗口过滤 presets | M：preset、on-screen 与 own-process 排除合成一组；删除真实桌面 facade 遍历和 Fake/Core 分类自测 | 3 |
-| 47 | `WindowLayerOrderTests` / Window layer order under the pointer | 6 | `TilingCoordinator` 的层序选择 | M/D：保留 3 条用户可见选择；删除 adapter 直调断言和 Fake 自测 | 3 |
+| 47 | `WindowLayerOrderTests` / Window layer order under the pointer | 6 | `TilingCoordinator` 的层序选择 | M/D：并入 `Coordinator layout / Layer selection`；保留 3 条用户可见选择，删除 adapter 直调断言和 Fake 自测 | 3 |
 | 48 | `WindowObservationTests` / Window facts mark the layout dirty | 4 | `SpoolOS.WindowObserving` + 协调器脏标记 | M：事实覆盖、重复事件、失败恢复三组 | 3 |
-| 49 | `WindowPortsLayoutTests` / Layout runs entirely through injected desktop ports | 4 | `TilingCoordinator` 的端口端到端场景 | R/M：作为布局场景基线保留 4 条，合并到目标布局 suite | 4 |
+| 49 | `WindowPortsLayoutTests` / Layout runs entirely through injected desktop ports | 4 | `TilingCoordinator` 的端口端到端场景 | R/M：已并入 `Coordinator layout` 的落位、拉回、拒绝与跳过场景；不单列 suite | 0 |
 | 50 | `System/WindowFilterContractTests` / SpoolOS window filtering contracts | 15 | `SpoolOS` 的 CG/AX 尺寸优先级和过滤器 | M：CG/AX 优先级、未知尺寸与组合过滤合成三组 | 3 |
 
-**合计：现有 481 条，第一阶段约 288 条声明。** 这个数字不是验收指标；若某个行为无法在目标接口上被覆盖，应保留测试并重新讨论 seam，而不是为了数字删除测试。
+**合计：现有 481 条，第一阶段约 275 条声明。** 这个数字不是验收指标；若某个行为无法在目标接口上被覆盖，应保留测试并重新讨论 seam，而不是为了数字删除测试。
 
 ## 明确的删除与替换候选
 
@@ -125,8 +125,8 @@
 ### 删除，不保留独立测试
 
 - `KeyChordTests`：`KeyModifiers is an OptionSet with distinct bits`。位形状是类型实现细节，别名和行为表已经覆盖用户契约。
-- `WindowLayerOrderTests`：`the engine never calls WindowServer's layer API directly`。这是架构约束；由 `DesktopReading` seam、代码审查或静态检查保证，不应靠运行时的测试假实现证明。
-- `WindowLayerOrderTests`：`FakeDesktop returns the preset layer order`。它在测试假实现本身，不测试生产行为。
+- `WindowLayerOrderTests`：`the engine never calls WindowServer's layer API directly`。这是架构约束；由 `DesktopReading` seam、代码审查或静态检查保证，不应靠运行时的测试假实现证明。 Ticket 06 已删除。
+- `WindowLayerOrderTests`：`FakeDesktop returns the preset layer order`。它在测试假实现本身，不测试生产行为。 Ticket 06 已删除。
 - `SyncTickTests`：`the coordinator's tick delegates to SyncTick rather than deciding for itself`。它断言内部委派结构，调用方无法观察。
 - `SpoolOSTests`：只有在系统 adapter 无法在当前环境稳定提供事实上，才删除纯 facade 自测；`SystemDesktop().switchSpace`/`SystemCapture` 的明确错误契约按 R5 保留。
 
