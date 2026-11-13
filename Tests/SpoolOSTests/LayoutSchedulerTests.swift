@@ -99,63 +99,38 @@ struct LayoutSchedulerTests {
         #expect(recorder.flushes == 1, "a flushed mark must be cleared, or every tick would run the pass")
     }
 
-    @Test("dirty with a closed gate runs nothing and keeps the mark")
+    @Test("three marks behind a closed gate survive and run exactly one pass once it opens")
     @MainActor
-    func dirtyAndGatedKeepsTheMark() {
+    func dirtyAndGatedKeepsOneMark() {
         let (scheduler, _, recorder) = Self.makeScheduler()
 
-        scheduler.setGate(.settling, open: false)
+        scheduler.setGate(.dragging, open: false)
+        scheduler.setNeedsLayout()
+        scheduler.setNeedsLayout()
         scheduler.setNeedsLayout()
 
         scheduler.flushIfNeeded()
         #expect(recorder.flushes == 0, "a closed gate must keep the pass from running")
 
-        // 闸门打开之后，那一趟仍然欠着——这就是"标记被保留"的全部意义。
-        scheduler.setGate(.settling, open: true)
-        scheduler.flushIfNeeded()
-        #expect(recorder.flushes == 1, "the mark must survive the closed gate and run once it opens")
-    }
-
-    @Test("clean with every gate open runs nothing")
-    @MainActor
-    func cleanAndOpenDoesNothing() {
-        let (scheduler, _, recorder) = Self.makeScheduler()
-
-        scheduler.flushIfNeeded()
-        #expect(recorder.flushes == 0, "no event and no dirty mark means nothing to do")
-    }
-
-    @Test("clean with a closed gate runs nothing")
-    @MainActor
-    func cleanAndGatedDoesNothing() {
-        let (scheduler, _, recorder) = Self.makeScheduler()
-
-        scheduler.setGate(.dragging, open: false)
-        scheduler.setGate(.settling, open: false)
-
-        scheduler.flushIfNeeded()
-        #expect(recorder.flushes == 0)
-    }
-
-    // MARK: - 5 闸门关着时的多次置脏合并成一趟
-
-    @Test("three marks behind a closed gate run exactly one pass once it opens")
-    @MainActor
-    func marksBehindAClosedGateCoalesce() {
-        let (scheduler, _, recorder) = Self.makeScheduler()
-
-        scheduler.setGate(.dragging, open: false)
-        scheduler.setNeedsLayout()
-        scheduler.setNeedsLayout()
-        scheduler.setNeedsLayout()
-
-        scheduler.flushIfNeeded()
-        #expect(recorder.flushes == 0)
-
+        // 闸门打开之后，那几趟仍然合成一趟欠账——这就是"标记被保留"的全部意义。
         scheduler.setGate(.dragging, open: true)
         scheduler.flushIfNeeded()
         scheduler.flushIfNeeded()
         #expect(recorder.flushes == 1, "the dirty mark is one boolean: three events are one pass, not three")
+    }
+
+    @Test("a clean scheduler does nothing whether the gates are open or closed")
+    @MainActor
+    func cleanStateDoesNothing() {
+        let (scheduler, _, recorder) = Self.makeScheduler()
+
+        scheduler.flushIfNeeded()
+        #expect(recorder.flushes == 0, "no event and no dirty mark means nothing to do")
+
+        scheduler.setGate(.dragging, open: false)
+        scheduler.setGate(.settling, open: false)
+        scheduler.flushIfNeeded()
+        #expect(recorder.flushes == 0, "a closed gate has nothing to hold when no event arrived")
     }
 
     /// 两个闸门里任意一个关着都不跑，两个都开了才跑。逐个关掉再打开，确认没有"只认其中一个"的写法。
