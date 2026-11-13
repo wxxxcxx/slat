@@ -9,7 +9,7 @@ import SpoolOS
 @MainActor
 protocol SyncTickRunner: AnyObject {
 
-    /// Lays the managed tiled windows out again (`LayoutApplier`), redrawing the overlays that follow.
+    /// Lays out every Visible Space (`LayoutApplier`), redrawing only the active Space's overlays.
     func applyLayout()
 
     /// Re-checks which window the OS has focused and adopts it if the layers disagree.
@@ -46,10 +46,9 @@ enum SyncTick {
 
     /// The steps a tick runs after `WindowModel.reconcileMembership()` reported its result.
     ///
-    /// The layout pass runs on **every** tick, changed membership or not. The focus re-check stays on the
-    /// ticks that did not lay out, because a tick that did lay out has just redrawn the bubble from the same
-    /// geometry (`applyLayout` calls `updateBackdrop`) and adopting focus on top of that would only repeat
-    /// the work.
+    /// The layout pass runs on **every** tick, changed membership or not, and covers every Visible Space.
+    /// Global focus stays active-display-only. The focus re-check is skipped after a full layout because the
+    /// active Space's bubble was already redrawn from the same geometry by `applyLayout`.
     static func steps(afterReconciling membershipChanged: Bool) -> [Step] {
         membershipChanged ? [.layout] : [.layout, .focusCheck]
     }

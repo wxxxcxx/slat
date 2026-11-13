@@ -62,6 +62,10 @@ public final class TilingCoordinator: SyncTickRunner {
     /// 失败与状态转移的报告口。本次只接上布局写入失败一条。
     private let diagnostics: DiagnosticsReporting
 
+    /// The Visible Space set observed by the previous scheduled tick. A newly added Space needs the same
+    /// full treatment even when the session-wide window set did not change.
+    private var lastVisibleSpaces: VisibleSpaceSet?
+
     /// Layout configuration (padding, gap, spread, thresholds).
     public var config: LayoutConfig
 
@@ -559,13 +563,20 @@ public final class TilingCoordinator: SyncTickRunner {
             adoptPendingSpace(applyLayoutImmediately: false)
         }
 
-        // 2. Reconcile membership, repair a float that left the layer, then lay out.
-        //
-        // The layout pass runs on every tick, not only when membership changed: a tiled window can leave its
-        // container with no window joining or leaving the Space (the user's title-bar drag, a system dialog
-        // pushing it aside, the application moving itself), and `LayoutApplier.needsApply` keeps the windows
-        // that did not move free of writes. See `SyncTick` for the exact step list and its order.
-        let membershipChanged = model.reconcileMembership()
+        // 2. Resolve the Visible Space set once for this tick. A Space entering that set is a full-reconcile
+        // reason even when the session-wide window set is unchanged.
+        let displays = desktop.displays()
+        let visibleSpaces = VisibleSpaceSet(displays: displays)
+        let newlyVisible = lastVisibleSpaces.map { !visibleSpaces.isSubset(of: $0) } ?? true
+        lastVisibleSpaces = visibleSpaces
+
+        // 3. Global membership reconciliation runs for every Known Space. Visible Spaces additionally get
+        // the complete layout/Sync Tick path below; invisible Spaces stop at this in-memory pass.
+        let membershipChanged = model.reconcileMembership(
+            visibleSpaces: visibleSpaces,
+            displays: displays
+        )
+        let fullReconcileNeeded = membershipChanged || newlyVisible
 
         // 兜底：这一趟枚举到的纳管窗口属于哪些应用，就确认那些应用都在被观测。通知可能漏报，也可能是
         // 上一轮建立失败了——漏掉一条的后果是"那个应用的窗口被挪走后永远不纠正"，而且完全无声。
@@ -575,7 +586,7 @@ public final class TilingCoordinator: SyncTickRunner {
         // A float can leave the layer mid-tick; focus must not stay on a window that is no longer managed.
         focus.recoverFocusIfFloatLost(config: config)
 
-        SyncTick.run(afterReconciling: membershipChanged, on: self)
+        SyncTick.run(afterReconciling: fullReconcileNeeded, on: self)
     }
 
     /// 确认纳管窗口所属的应用都在被观测，建立失败的记一条 `error`。
@@ -597,24 +608,46 @@ public final class TilingCoordinator: SyncTickRunner {
         }
     }
 
-    /// Applies container geometry, then redraws the overlays that depend on it (§9.7.5).
+    /// Applies container geometry to every Visible Space, then redraws the active Space's overlays.
+    ///
+    /// Invisible Known Spaces never enter this loop. Ticket 04 will map each Visible Space to its owner
+    /// display's geometry; this ticket deliberately keeps the active display's geometry for the layout pass.
     ///
     /// Guarded here, not in `LayoutApplier`: a paused engine must move nothing, and `spool swap` reaches this
     /// while paused.
     public func applyLayout() {
         guard isEnabled else { return }
-        let geometry = screenGeometry
-        let layouts = LayoutApplier.apply(
-            tree: model.tree,
-            managed: managed,
-            config: config,
-            geometry: geometry,
-            desktop: desktop,
-            writer: writer,
-            diagnostics: diagnostics
-        )
+        let displays = desktop.displays()
+        let visibleSpaces = VisibleSpaceSet(displays: displays)
+        let geometry = ScreenGeometry.target(in: displays)
+        let layoutSpaceIDs = visibleSpaces.spaceIDs.isEmpty
+            ? [model.spaces.currentSpaceID]
+            : visibleSpaces.spaceIDs
+
+        var activeLayouts: [UUID: Rect] = [:]
+        for spaceID in layoutSpaceIDs {
+            guard let tree = model.spaces.tree(forSpace: spaceID) else { continue }
+            let layouts = LayoutApplier.apply(
+                tree: tree,
+                managed: managed,
+                config: config,
+                geometry: geometry,
+                desktop: desktop,
+                writer: writer,
+                diagnostics: diagnostics
+            )
+            if spaceID == model.spaces.currentSpaceID {
+                activeLayouts = layouts
+            }
+        }
+
         focus.updateBackdrop(config: config)
-        splitHandles.update(layouts: layouts, root: model.tree.root, config: config, geometry: geometry)
+        splitHandles.update(
+            layouts: activeLayouts,
+            root: model.tree.root,
+            config: config,
+            geometry: geometry
+        )
     }
 
     /// Re-checks which window the OS has focused and adopts it if the layers disagree.

@@ -88,8 +88,9 @@ struct SpaceSwitchStandInTests {
 
         #expect(log.standIns.map(\.kind) == [.present(.snapshot(nil))], "the old Space stands exactly one stand-in")
 
-        // 系统切到了另一个 Space。
+        // 系统切到了另一个 Space，窗口的 Space 归属也随之更新。
         desktop.setDisplays([Self.display(space: SpaceID(2))])
+        desktop.setSpaces([SpaceID(2)], for: id)
         coordinator.handleSpaceChanged()
 
         // 次序不变量，逐条对：旧 Space 的替身呈现 → 销毁 → 新 Space 重新呈现。
