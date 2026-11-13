@@ -66,7 +66,7 @@
 | # | 当前文件 / suite | 现有 | 目标接口与去向 | 处理 | 目标约数 |
 | ---: | --- | ---: | --- | --- | ---: |
 | 01 | `System/EventEntryTests` / SpoolOS daemon AppKit event entry | 3 | `SpoolOS` daemon AppKit event entry | K：补重复 `start()` 不重复注册 monitor 的生命周期契约 | 4 |
-| 02 | `ConfigFileOperationsTests` / spool config file operations | 13 | `ConfigFileOperations.check/reset` | M：按 check、reset、默认文件三组场景合并 | 10 |
+| 02 | `ConfigFileOperationsTests` / spool config file operations | 13 | `ConfigFileOperations.check/reset` 与默认文件/路径 | M：已完成；按 reset 安全顺序、check 三类结果、默认资源与路径收拢为 10 条场景 | 10 |
 | 03 | `ContainerTreeTests` / Container Tree & i3 Layout Tests | 33 | `ContainerTree` 树操作与导航/布局 | R：12 条连续操作与不变式场景覆盖 dwindle、insert/remove、focus wrapping、slot/ratio、swap 和 orientation；33 条孤立例子被替代 | 12 |
 | 04 | `ContainerUnderTests` / The container under the cursor | 3 | `DragToSwap.containerUnder` 与协调器手势场景 | M：并入手势/命中测试组 | 3 |
 | 05 | `DiagnosticsTests` / Engine failures are reported instead of swallowed | 8 | `TilingCoordinator` + `DiagnosticsReporting` | M：并入 `Coordinator layout / Diagnostics`；写入拒绝、窗口消失、跳过级别与 Space 通知保留 | 3 |
@@ -80,15 +80,15 @@
 | 13 | `GracefulRestoreRosterTests` / Graceful restore covers every offscreen managed window | 7 | `TilingCoordinator` / `SafetyRestorer` 的恢复名单 | M：与 14 合并为一个恢复场景组 | 5 |
 | 14 | `GracefulRestoreTests` / Graceful restore verifies where the window actually landed | 5 | `TilingCoordinator` / `SafetyRestorer` 的落地验证 | M：与 13 合并 | 5 |
 | 15 | `IPCTests` / Local IPC & RPC Protocol Tests | 9 | `SpoolIPC` 的真实 socket 与协议值 | K/M：保留往返；3 条 ran/queued/disabled 测试合并为 1 条 `allCases` 参数化成功契约；缺失 daemon 改为断言实际发送失败 | 7 |
-| 16 | `KeyBindingTests` / Configured key bindings | 27 | `KeyBinding` 值契约、`KeyBindingTable` 匹配、Lua 配置输入 | M/X：11 条 action/JSON/匹配/重复 chord 契约移到 `Settings/KeyBindingValueContractTests`；3 条合法、非法、空 keys 表边界移到 `LuaConfig/KeyBindingConfigInputTests`，供 ticket 03 合并。删除 manager 的 `bindingTable` 内部状态断言，匹配与空表行为由 `KeyBindingTable` 值接口覆盖；未知 action/chord 不再在 value 与 JSON 两个文件重复断言 | 14（03 后 12） |
+| 16 | `KeyBindingTests` / Configured key bindings | 27 | `KeyBinding` 值契约、`KeyBindingTable` 匹配、Lua 配置输入 | M/X：11 条 action/JSON/匹配/重复 chord 契约在 `Settings/KeyBindingValueContractTests`；3 条合法、非法、空 keys 表边界已并入 Lua configuration loading，过渡 suite 已删除。删除 manager 的 `bindingTable` 内部状态断言，匹配与空表行为由 `KeyBindingTable` 值接口覆盖；未知 action/chord 不再重复断言 | 11 + Lua suite 内 3 场景 |
 | 17 | `KeyChordTests` / KeyChord parsing | 27 | `KeyChord.init(parsing:)`、`description`、错误模式 | M/D：10 条 `Settings/KeyChordValueContractTests` 覆盖别名、全部键族、规范化、相等、Codable 与错误表；删除 OptionSet 位形状测试，因为它是实现细节 | 10 |
 | 18 | `LayoutCommandTests` / Layout Command Wiring Tests | 7 | `Command input contract`：orientation words 与共享 RPC wire names | M/X/R：树行为并入 03；词法与 wire 名合并到单一输入契约 | 2 |
 | 19 | `LayoutConfigTests` / LayoutConfig JSON decoding & config file loading | 11 | `LayoutConfig` JSON 解码值契约 | M/D：8 条 `Settings/LayoutConfigValueContractTests` 覆盖默认、部分字段、未知字段、枚举/类型错误与往返；3 条文件加载断言删除，已由 `LuaConfigTests` 的缺失文件创建、已有文件加载和语法错误整份回退场景替代，文件生命周期归 ticket 03 | 8 |
 | 20 | `LayoutConvergenceTests` / 布局在系统不服从一次写入时收敛 | 5 | `TilingCoordinator` / `LayoutApplier` 的收敛结果 | M：并入 `Coordinator layout / Placement and convergence`，保留容差、拖动拉回、停手与固定尺寸结果 | 5 |
 | 21 | `LayoutSchedulerTests` / Layout scheduler flushes only when dirty and ungated | 12 | `LayoutScheduler` 的脏标记、闸门和队列契约 | K/M：保留调度器接口测试，合并 gate 组合（ticket 08 完成，10 条） | 10 |
 | 22 | `LayoutSkipTests` / Layout pass skips unchanged windows | 21 | `TilingCoordinator` 的 effect/live-frame 可观察结果 | M/R：并入 `Coordinator layout / Skipped work`；普通、debug 短路、应用改尺寸、parked 四组场景，其余由 effect 相等与收敛场景替代 | 4 |
-| 23 | `LuaConfigTests` / Lua configuration loading | 25 | `LayoutConfig.parseLua/load` 与整份回退 | M：默认、字段形状、回退、沙箱/预算、文件生命周期 | 15 |
-| 24 | `LuaRuntimeTests` / Lua runtime | 21 | 不作为独立接口；由 `LayoutConfig.parseLua` 的行为覆盖 | R/D：保留 3 条外部安全契约，其余由 23 的配置场景替代 | 3 |
+| 23 | `LuaConfigTests` / Lua configuration loading | 25 | `LayoutConfig.parseLua/load` 与整份回退 | M：已完成；默认/合法输入、字段形状、语法与整份回退、key bindings、沙箱逃逸、预算/递归/中止后可用、文件生命周期收拢为 15 条场景 | 15 |
+| 24 | `LuaRuntimeTests` / Lua runtime | 21 | 不作为独立接口；由 `LayoutConfig.parseLua/load` 的行为覆盖 | D/M：文件已删除；外部安全契约移入 #23，文件错误可区分由 #02 覆盖；读取助手、表读取、栈漂移与 state generation 断言无独立调用方契约 | 0 |
 | 25 | `ManualReconcileTests` / Manual reconcile requests a full sync tick | 16 | `TilingCoordinator.requestReconcile()` + `LayoutScheduler` | M：立即执行、queued、暂停、树保持、执行中事件五组（ticket 08 完成，9 条） | 9 |
 | 26 | `ManualReconcileUserSurfaceTests` / Manual Reconcile user surface | 5 | CLI 当前入口、帮助、退出码和文档 | M/R：README、真实 CLI 帮助、旧命令失败各留 1 条；默认键位由 Lua 配置契约覆盖，源码术语检查无用户可观察契约而删除 | 3 |
 | 27 | `MenuTests` / Menu bar commands | 1 | `SpoolAppCore` 菜单到 RPC 映射 | K | 1 |
@@ -182,7 +182,7 @@ suite 名以模块和契约命名，不以 ticket 或缺陷批次命名。`@Suit
 - [ ] 每条 `D` 或 `R` 都有明确的替代行为，或明确说明为何不再属于测试契约。
 - [ ] 目标 suite 按模块接口命名，不再按 ticket/缺陷批次命名。
 - [ ] `TilingCoordinator` 的布局、Space 生命周期、闸门、恢复和浮动行为分别有可读的场景组。
-- [ ] `LuaRuntime` 不再作为独立测试目标，配置安全契约由 `LayoutConfig.parseLua` 覆盖。
+- [x] `LuaRuntime` 不再作为独立测试目标，配置安全契约由 `LayoutConfig.parseLua` 覆盖。
 - [ ] `swift test` 全绿；目标声明数落在约 270–300，且没有已知行为覆盖缺口。
 - [x] pre-commit 的规则已完成替换，或明确记录一个单独的实现 ticket 和迁移期间的豁免方式。
 - [ ] 第一次基线出现过一次失败；实施期间若再次出现，记录失败的测试名和处理方式，不作为删除测试的替代。
