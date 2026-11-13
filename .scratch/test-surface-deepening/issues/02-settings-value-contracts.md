@@ -14,7 +14,7 @@
 
 ## Answer
 
-实现提交：本 ticket 分支 `test-surface-deepening/02-settings-value-contracts` 的单一提交（提交哈希以分支 HEAD 为准）。
+实现提交：`eeea450`（`Deepen SpoolSettings value contract tests`）。集成分支 `test-surface-deepening/integration` 已合入本分支，合并提交为分支 HEAD。
 
 迁移结果：
 
@@ -32,7 +32,8 @@
 验证：
 
 - 开工前：`swift test` — **481 tests / 52 suites passed**。
-- 提交前：`swift test` — **448 tests / 53 suites passed**（`@Test` 声明 481 -> 448）。
+- ticket 提交前：`swift test` — **448 tests / 53 suites passed**（`@Test` 声明 481 -> 448）。
+- 合入最新 `test-surface-deepening/integration` 后：`swift test` — **429 tests / 52 suites passed**（ticket 05 同时完成其测试收拢；当前 `@Test` 声明 429）。
 - 新增值契约定向运行：**29 tests / 3 suites passed**；参数化 key family 56 cases、modifier/flag/focus/error 输入表均通过。
 - 第一次迁移运行发现重复 chord 的错误文案实际为 “already bound” 而非 “duplicate”；测试期望按真实公共错误文本修正后全绿。
 

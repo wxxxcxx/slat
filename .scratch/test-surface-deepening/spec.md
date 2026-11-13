@@ -74,8 +74,8 @@
 | 07 | `DisplayTypeTests` / Display Type Tests | 11 | `SpoolOS` 的 `DisplayID`、`DisplayType`、`SpaceType` 值契约 | M：默认值、未知值、Codable/描述合成到一组模型契约 | 7 |
 | 08 | `DragReconcileTests` / Dragging only leaves real window changes dirty | 13 | `TilingCoordinator` 的拖动闸门与窗口事实 | M：闸门、噪声事件、消失事件三个场景组 | 7 |
 | 09 | `FloatingDefectTests` / Floating window defect fixes D1-D5 | 14 | `TilingCoordinator` 的浮动动作、分类缓存和焦点回退 | M/R：按用户行为重命名，不保留缺陷批次作为 suite | 9 |
-| 10 | `FloatingGeometryTests` / Floating geometry | 11 | `FloatingGeometry` 命令结果 | M：移动、缩放、clamp、settle 四组 | 6 |
-| 11 | `FloatingLayerTests` / Floating layer + Focus ownership | 19 | `FloatingLayer` 与 `FocusOwner` | M：层序、缓存、导航、焦点归属四组 | 10 |
+| 10 | `FloatingGeometryTests` / Floating geometry | 11 | `FloatingGeometry` 命令结果 | M：移动、缩放、clamp、settle 四组（ticket 05 完成，6 条） | 6 |
+| 11 | `FloatingLayerTests` / Floating layer + Focus ownership | 19 | `FloatingLayer` 与 `FocusOwner` | M：层序、缓存、导航、焦点归属四组（ticket 05 完成，10 条） | 10 |
 | 12 | `GlobalMembershipReconcileTests` / Global membership reconciliation | 6 | `TilingCoordinator` 的 Known Space 成员迁移 | M：并入 Space 生命周期场景组 | 6 |
 | 13 | `GracefulRestoreRosterTests` / Graceful restore covers every offscreen managed window | 7 | `TilingCoordinator` / `SafetyRestorer` 的恢复名单 | M：与 14 合并为一个恢复场景组 | 5 |
 | 14 | `GracefulRestoreTests` / Graceful restore verifies where the window actually landed | 5 | `TilingCoordinator` / `SafetyRestorer` 的落地验证 | M：与 13 合并 | 5 |
@@ -94,7 +94,7 @@
 | 27 | `MenuTests` / Menu bar commands | 1 | `SpoolAppCore` 菜单到 RPC 映射 | K | 1 |
 | 28 | `ModifierDragSwapTests` / A cmd+alt drag swaps the window under the cursor | 4 | `TilingCoordinator` 手势结果 | M：并入拖动/命中场景组 | 4 |
 | 29 | `MultiDisplayRestoreTests` / A window on another display is not offscreen | 3 | `TilingCoordinator` / `SafetyRestorer` 的屏外判定 | M：并入恢复场景组 | 3 |
-| 30 | `OverlayPlacementTests` / Overlay redraw is skipped when nothing moved | 5 | `OverlayPlacement` 的几何结果 | M：首次、隐藏、未变、变化四组 | 3 |
+| 30 | `OverlayPlacementTests` / Overlay redraw is skipped when nothing moved | 5 | `OverlayPlacement` 的几何结果 | M：首次、隐藏、未变、变化四组（ticket 05 完成，3 条） | 3 |
 | 31 | `RescueOwnParkedTests` / Orphan rescue leaves our own parked windows alone + A float returns to the tree only when its subrole becomes readable | 4 | `TilingCoordinator` 的 rescue 与浮动归属 | M：并入 rescue/浮动场景组 | 4 |
 | 32 | `RescueTests` / Rescue reports how many windows it moved | 6 | `TilingCoordinator` rescue 结果与 CLI/IPC 用户面 | M/X：坐标/拒绝结果留协调器，CLI 成功语义交给 15/26 | 4 |
 | 33 | `ScreenCaptureTests` / Screen capture goes through a port | 3 | `TilingCoordinator` + `Capture` port | K/M：保留端口协作和权限降级 | 3 |
@@ -107,9 +107,9 @@
 | 40 | `StandardWindowFallbackTests` / Standard window fallback without Accessibility | 6 | `SpoolOS` 窗口过滤 fallback | K/M：保留 layer/subrole/size floor 的边界契约 | 5 |
 | 41 | `SwapCommandTests` / Swap Command Wiring Tests | 5 | `ContainerTree.swapDirection` 与方向词解析 | M/X：树行为并入树 suite，词法归命令输入契约 | 4 |
 | 42 | `SyncTickTests` / Sync tick lays out without a membership change | 7 | `TilingCoordinator` 的 tick 可观察结果 | R/D：按布局/焦点顺序重组；删除“协调器委派给 SyncTick”的结构测试 | 4 |
-| 43 | `TilingEvaluatorTests` / Four-State Tiling Evaluator Tests | 8 | `TilingEvaluator` 的四态与固定尺寸边界 | K | 8 |
+| 43 | `TilingEvaluatorTests` / Four-State Tiling Evaluator Tests | 8 | `TilingEvaluator` 的四态与固定尺寸边界 | K：suite 改为 TilingEvaluator four-state decisions（ticket 05 完成，8 条） | 8 |
 | 44 | `VisibleSpaceReconcileTests` / Visible Space full reconciliation | 18 | `TilingCoordinator` 的 Visible Space 生命周期 | M：Space 集合、显示归属、成员变化、不可见 Space 四组 | 10 |
-| 45 | `WindowClassifierTests` / Floating window classification | 9 | `WindowClassifier` 的分类规则 | M：规则表与缓存边界 | 6 |
+| 45 | `WindowClassifierTests` / Floating window classification | 9 | `WindowClassifier` 的分类规则 | M：规则表与缓存边界（ticket 05 完成，6 条） | 6 |
 | 46 | `WindowFilterTests` / Window filter presets | 8 | `SpoolOS` 窗口过滤 presets | M：preset 语义与尺寸/进程排除四组 | 5 |
 | 47 | `WindowLayerOrderTests` / Window layer order under the pointer | 6 | `TilingCoordinator` 的层序选择 | M/D：保留 3 条用户可见选择；删除 adapter 直调断言和 Fake 自测 | 3 |
 | 48 | `WindowObservationTests` / Window facts mark the layout dirty | 4 | `SpoolOS.WindowObserving` + 协调器脏标记 | M：事实覆盖、重复事件、失败恢复三组 | 3 |
