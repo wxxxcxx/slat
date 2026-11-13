@@ -70,8 +70,8 @@ public enum UserGesture {
 ///
 /// The only job is "install these sources and report what fired". Deciding what a click or a
 /// Space switch means belongs to the focus controller and the reconciler, so this type keeps no
-/// runtime state — only the observer tokens, which is exactly the kind of state that leaks when
-/// a coordinator keeps it inline.
+/// product state — only the observer tokens and an idempotent lifecycle bit, which is exactly the
+/// kind of state that leaks when a coordinator keeps it inline.
 ///
 /// 两条上报通道：`onGesture` 是引擎认得的几种用户手势（各有各的处理路径），`onChange` 是"系统事实
 /// 变了、但没有对应手势"的那些（应用启动 / 退出、显示器参数变化）。后者没有载荷，因为收到它的唯一
@@ -103,6 +103,7 @@ public final class SystemEventSources {
     private var localMouseUpMonitor: Any?
     private var spaceChangeObserver: Any?
     private var displayChangeObserver: Any?
+    private var isStarted = false
 
     public init() {
         monitoring = AppKitMouseEventMonitoring()
@@ -113,6 +114,9 @@ public final class SystemEventSources {
     }
 
     public func start() {
+        guard !isStarted else { return }
+        isStarted = true
+
         appActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
@@ -260,5 +264,6 @@ public final class SystemEventSources {
         localClickMonitor = nil
         mouseUpMonitor = nil
         localMouseUpMonitor = nil
+        isStarted = false
     }
 }

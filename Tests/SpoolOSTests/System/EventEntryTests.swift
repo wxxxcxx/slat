@@ -8,8 +8,8 @@ import Testing
 /// AppKit 是否真的在真机上把全局/本地鼠标事件投递进来，只能在真实桌面会话里验证；这里锁住
 /// 可自动验证的那一半：daemon 必须先采用 `.accessory`，再进入 `NSApplication.run()` 对应的事件循环。
 /// 少了后者时监视器能被注册，但事件端口从未挂上，回调会静默地永远不到。
-@Suite("daemon enters AppKit as an accessory application")
-struct AppKitEventEntryTests {
+@Suite("SpoolOS daemon AppKit event entry")
+struct EventEntryTests {
 
     private final class FakeApplicationLoop: AppKitApplicationLoop {
         enum Step: Equatable {
@@ -138,6 +138,19 @@ struct AppKitEventEntryTests {
         _ = localUp?.handler(Self.mouseEvent(.leftMouseUp))
 
         #expect(observed == [.mouseDown([.command, .option]), .mouseUp, .mouseDown([]), .mouseUp])
+    }
+
+    @Test("starting event sources twice registers one monitor set")
+    @MainActor
+    func startingTwiceDoesNotDuplicateRegistrations() {
+        let monitoring = FakeMouseEventMonitoring()
+        let sources = SystemEventSources(monitoring: monitoring)
+
+        sources.start()
+        sources.start()
+
+        #expect(monitoring.globalRegistrations.count == 2)
+        #expect(monitoring.localRegistrations.count == 2)
     }
 
     @Test("stopping event sources removes both global and local monitors")
