@@ -194,6 +194,24 @@ struct LayoutSchedulerTests {
         #expect(recorder.flushes == 1, "disabled must not leave a request for the next tick")
     }
 
+    @Test("manual preparation runs only when the request can actually execute")
+    @MainActor
+    func manualPreparationOnlyRunsWithAFlush() {
+        let (scheduler, _, recorder) = Self.makeScheduler()
+        var preparations = 0
+
+        #expect(scheduler.requestReconcile(isTilingEnabled: true) { preparations += 1 } == .ran)
+        #expect(preparations == 1)
+
+        scheduler.setGate(.dragging, open: false)
+        #expect(scheduler.requestReconcile(isTilingEnabled: true) { preparations += 1 } == .queued)
+        #expect(preparations == 1, "a queued request must not reset state before it runs")
+
+        #expect(scheduler.requestReconcile(isTilingEnabled: false) { preparations += 1 } == .disabled)
+        #expect(preparations == 1, "a disabled request must not reset state")
+        #expect(recorder.flushes == 1)
+    }
+
     @Test("a closed gate turns a manual request into one queued dirty mark")
     @MainActor
     func manualRequestQueuesBehindGate() {

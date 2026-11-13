@@ -92,6 +92,13 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         clampedFrames[windowID] = frame
     }
 
+    /// 解除预设的夹帧，让下一次写入按请求落位。
+    func clearClampedFrame(_ windowID: WindowID) {
+        lock.lock()
+        defer { lock.unlock() }
+        clampedFrames.removeValue(forKey: windowID)
+    }
+
     /// 改掉这一窗口之后报出的子角色，其它读数不变。
     ///
     /// 用来推「AX 后来才答得上来它是什么」这条真实路径：`standardVisible` 与分类器都会随子角色改变

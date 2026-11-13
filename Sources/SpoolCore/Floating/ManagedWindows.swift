@@ -378,6 +378,14 @@ final class ManagedWindows {
         unconfirmedStreaks.removeValue(forKey: windowID)
     }
 
+    /// 用户显式请求 Manual Reconcile：允许每个已停手的窗口再试一次。
+    ///
+    /// 只清重试计数，不清 `lastAppliedEffects`。下一趟仍会用实时 frame 验证同一条 effect；
+    /// 如果窗口已经回到位，它会正常跳过，否则会真正重写一次。这样手动恢复不会退化成“全量重绘”。
+    func retryAllUnconfirmedLayouts() {
+        unconfirmedStreaks.removeAll(keepingCapacity: true)
+    }
+
     /// 当前连击数，`unconfirmedRetryLimit` 为上限。
     func unconfirmedStreak(for windowID: WindowID) -> Int {
         unconfirmedStreaks[windowID] ?? 0

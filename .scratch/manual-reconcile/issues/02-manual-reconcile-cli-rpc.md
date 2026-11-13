@@ -42,3 +42,17 @@
 - `LayoutScheduler` 的 Manual 与定时路径共用私有 `executeFlush()`，两处不再复制“清标记 → flush”形状。
 - `SpoolIPC` 新增可复用的 `RPCResponse.reconcileResult` 分类 seam；CLI 通过它读取 `ran` / `queued` /
   `disabled` 及对应退出码。新增三条测试分别锁定三态均为成功退出码 0。
+
+## Comments
+
+### 真机回归：Manual Reconcile 必须突破 Unconfirmed Give-Up
+
+现场窗口被外力移动后，连续两趟定时对账对同一个 effect 未确认，进入 `Unconfirmed Give-Up`；随后执行
+`spool reconcile` 返回 `ran`，但布局循环直接跳过该窗口，frame 不变。根因是手动请求沿用了自动路径的
+停手连击，没有给用户显式恢复留下重新尝试的机会。
+
+修复：`LayoutScheduler` 在暂停与 Gate 检查确认请求会立即执行后，先调用一次
+`prepareForManualRun`；协调器用它在 `ManagedWindows` 中清空未确认连击，但保留
+`lastAppliedEffects`。因此已回到位的窗口仍会跳过，未回到位的窗口会重写一次。`queued` 与
+`disabled` 不会提前重置。新增协调器层回归测试复现“两次定时未确认后手动请求仍不写”，修复后转为
+手动请求恰好补一次 place 并回到目标 frame。

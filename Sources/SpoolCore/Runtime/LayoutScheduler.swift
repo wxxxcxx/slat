@@ -136,13 +136,21 @@ final class LayoutScheduler {
     /// 与定时路径共用同一组闸门和 dirty mark，但“闸门全开”时强制跑一趟：Manual Reconcile 的语义
     /// 是核对系统事实，不能因为当前没有事件置脏就退化成空操作。先清标记再执行，执行期间到达的新事实
     /// 会重新置脏，留给下一趟定时检查。
-    func requestReconcile(isTilingEnabled: Bool) -> ReconcileOutcome {
+    ///
+    /// `prepareForManualRun` 只在暂停/闸门检查确认请求真的会立即执行后调用。调用方用它重置那些
+    /// “定时路径已经停手”的尝试状态；queued 与 disabled 不能提前重置，否则一次未执行的请求会改变
+    /// 后续定时对账的行为。
+    func requestReconcile(
+        isTilingEnabled: Bool,
+        prepareForManualRun: () -> Void = {}
+    ) -> ReconcileOutcome {
         guard isTilingEnabled else { return .disabled }
         guard closedGates.isEmpty else {
             isDirty = true
             return .queued
         }
 
+        prepareForManualRun()
         executeFlush()
         return .ran
     }

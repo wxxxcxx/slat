@@ -469,7 +469,10 @@ public final class TilingCoordinator: SyncTickRunner {
     /// 请求在返回前完成对账；任一闸门关闭时保留幂等 dirty mark 并返回 `queued`；平铺暂停时返回
     /// `disabled` 且不新增欠账。整个路径不调用 `retileAll()`，所以已有树、槽位与比例不会被打散。
     public func requestReconcile() -> ReconcileOutcome {
-        scheduler.requestReconcile(isTilingEnabled: isEnabled)
+        scheduler.requestReconcile(isTilingEnabled: isEnabled) { [weak self] in
+            // 定时路径可能已经对某个窗口停手；用户显式请求必须给它一次新的尝试机会。
+            self?.managed.retryAllUnconfirmedLayouts()
+        }
     }
 
     // MARK: - Window management

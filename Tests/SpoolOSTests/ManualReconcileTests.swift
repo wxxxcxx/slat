@@ -110,6 +110,36 @@ struct ManualReconcileTests {
         #expect(desktop.window(a)?.frame == expected, "the request must finish the full tick before it returns")
     }
 
+    @Test("manual reconcile retries a window after two unconfirmed timed passes gave up")
+    @MainActor
+    func manualReconcileRetriesAfterGiveUp() {
+        let (coordinator, desktop, _, log) = Self.makeCoordinator()
+        let a = WindowID(201)
+        let installed = Self.installTwoWindowTree(on: coordinator)
+        let expected = Self.expectedFrame(installed.leafA, in: installed.tree)
+        let displaced = Rect(x: expected.x + 120, y: expected.y, width: expected.width, height: expected.height)
+
+        // Two timed passes see the same effect disagree with the live frame and reach the give-up limit.
+        desktop.moveExternally(a, to: displaced)
+        desktop.clampFrame(a, to: displaced)
+        coordinator.scheduler.setNeedsLayout()
+        coordinator.scheduler.flushIfNeeded()
+        coordinator.scheduler.setNeedsLayout()
+        coordinator.scheduler.flushIfNeeded()
+        #expect(desktop.window(a)?.frame == displaced, "fixture: the system kept the window displaced")
+
+        // The user explicitly asks for the same effect again. That request must retry, not inherit the
+        // timed path's give-up decision.
+        desktop.clearClampedFrame(a)
+        let writesBefore = log.writes.filter { $0.kind == .place && $0.windowID == a }.count
+        #expect(coordinator.requestReconcile() == .ran)
+        #expect(
+            log.writes.filter { $0.kind == .place && $0.windowID == a }.count == writesBefore + 1,
+            "Manual Reconcile must issue one fresh placement write after give-up"
+        )
+        #expect(desktop.window(a)?.frame == expected, "the explicit request must pull the window back")
+    }
+
     @Test("a pending Space change reconciles membership and lays it out before returning ran")
     @MainActor
     func pendingSpaceChangeFinishesFullTick() throws {
