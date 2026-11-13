@@ -18,6 +18,9 @@ final class SpaceTrees {
 
     private var treesBySpace: [SpaceID: ContainerTree] = [:]
 
+    /// Known Spaces in first-created order, so reconciliation never depends on dictionary iteration.
+    private var spaceOrder: [SpaceID] = []
+
     /// The Space whose tree is the current one.
     private(set) var currentSpaceID: SpaceID
 
@@ -29,6 +32,7 @@ final class SpaceTrees {
         self.currentSpaceID = spaceID
         self.currentTree = tree
         self.treesBySpace[spaceID] = tree
+        self.spaceOrder = [spaceID]
     }
 
     /// Installs a tree as the current Space's tree.
@@ -40,6 +44,35 @@ final class SpaceTrees {
     /// The tree of another Space, if that Space has been visited already.
     func tree(forSpace spaceID: SpaceID) -> ContainerTree? {
         treesBySpace[spaceID]
+    }
+
+    /// Ensures a Space has a tree without making it the current Space.
+    ///
+    /// Visible-Space reconciliation can use this to prepare every visible tree before layout while the
+    /// current Space continues to mean the active display's Space.
+    @discardableResult
+    func ensureTree(forSpace spaceID: SpaceID, config: LayoutConfig) -> ContainerTree {
+        if let existing = treesBySpace[spaceID] {
+            return existing
+        }
+        let tree = ContainerTree(config: config)
+        treesBySpace[spaceID] = tree
+        spaceOrder.append(spaceID)
+        return tree
+    }
+
+    /// Every Space with a tree, in first-created order.
+    func knownSpaces() -> [(spaceID: SpaceID, tree: ContainerTree)] {
+        spaceOrder.compactMap { spaceID in
+            treesBySpace[spaceID].map { (spaceID: spaceID, tree: $0) }
+        }
+    }
+
+    /// Every Known Space whose tree currently contains the window.
+    func treesContaining(windowID: WindowID) -> [SpaceID] {
+        knownSpaces()
+            .filter { $0.tree.contains(windowID: windowID) }
+            .map(\.spaceID)
     }
 
     /// Every Space tree except the active one.
@@ -55,12 +88,6 @@ final class SpaceTrees {
     /// Switches the active Space, creating its tree on first visit.
     func switchTo(spaceID: SpaceID, config: LayoutConfig) {
         currentSpaceID = spaceID
-        if let existing = treesBySpace[spaceID] {
-            currentTree = existing
-        } else {
-            let tree = ContainerTree(config: config)
-            treesBySpace[spaceID] = tree
-            currentTree = tree
-        }
+        currentTree = ensureTree(forSpace: spaceID, config: config)
     }
 }

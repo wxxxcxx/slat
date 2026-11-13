@@ -348,6 +348,32 @@ struct ContainerTreeTests {
         #expect(newLeaf1Rect == oldLeaf2Rect)
     }
 
+    @Test("Removing a middle slot keeps the surviving slots' original ratios and identities")
+    func testWindowRemovalPreservesSurvivingRatios() {
+        let tree = ContainerTree(config: .default)
+        let leafA = ContainerNode.leaf(windowID: 101)
+        let leafB = ContainerNode.leaf(windowID: 102)
+        let leafC = ContainerNode.leaf(windowID: 103)
+        let rootID = UUID()
+        tree.setRoot(
+            ContainerNode.split(
+                orientation: .horizontal,
+                children: [leafA, leafB, leafC],
+                ratios: [0.2, 0.3, 0.5],
+                id: rootID
+            )
+        )
+
+        tree.remove(windowID: 102)
+
+        #expect(tree.root?.id == rootID)
+        #expect(tree.root?.children.map(\.id) == [leafA.id, leafC.id])
+        let ratios = tree.root?.ratios ?? []
+        #expect(ratios.count == 2)
+        #expect(abs(ratios[0] - 2.0 / 7.0) < 0.000_000_000_001)
+        #expect(abs(ratios[1] - 5.0 / 7.0) < 0.000_000_000_001)
+    }
+
     @Test("Window removal collapses singleton split container")
     func testWindowRemoval() {
         let tree = ContainerTree(config: .default)

@@ -171,8 +171,8 @@ struct ManualReconcileTests {
         coordinator.scheduler.flushIfNeeded()
 
         let newWindow = WindowID(203)
-        desktop.insert(Self.window(newWindow))
         show(SpaceID(2))
+        desktop.insert(Self.window(newWindow))
         #expect(coordinator.requestReconcile() == .ran)
 
         #expect(coordinator.tree.contains(windowID: newWindow), "membership must be reconciled before ran returns")
@@ -368,6 +368,7 @@ struct ManualReconcileTests {
         let visible = WindowID(202)
         _ = Self.installTwoWindowTree(on: coordinator)
         desktop.setOnScreen(false, for: backgrounded)
+        desktop.setSpaces([], for: backgrounded)
 
         #expect(coordinator.requestReconcile() == .ran)
         #expect(!coordinator.tree.contains(windowID: backgrounded), "an off-screen window with no Space must not reserve a leaf")
@@ -375,8 +376,9 @@ struct ManualReconcileTests {
         #expect(!log.diagnostics.contains { $0.level == .fault }, "closing a window to the background is not an invariant break")
 
         desktop.setOnScreen(true, for: backgrounded)
+        desktop.setSpaces([SpaceID(1)], for: backgrounded)
         #expect(coordinator.requestReconcile() == .ran)
-        #expect(coordinator.tree.contains(windowID: backgrounded), "the window must rejoin when it becomes on-screen again")
+        #expect(coordinator.tree.contains(windowID: backgrounded), "the window must rejoin when its current Space becomes readable")
     }
 
     @Test("an unresolved off-screen window still assigned to this Space releases its slot")
