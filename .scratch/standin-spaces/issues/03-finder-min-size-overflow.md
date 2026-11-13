@@ -195,3 +195,13 @@ $ log show --predicate 'subsystem == "com.spool" AND eventMessage CONTAINS "writ
 现在 `TilingEvaluator.minimumSizeShrinkSlack` 对任何有效最小值生效：容器在
 `min - 8 ... min)` 区间时进入 Centered，真实窗口取 `min` 尺寸并居中，每侧最多探出 4pt；低于
 `min - 8` 仍进入代理态。固定尺寸轴的既有行为保留，只是与可调尺寸轴共用同一条规则。
+
+### 2026-11-13：Zed 的 AX resize 是异步的
+
+真机把 Zed 与 CC Switch 换位后，布局目标正确为 `717×898`，但 writer 立即读回只看到
+`360×443`，随后被 Give-Up 停写。逐步探针显示 Zed 接受 AX 写入，但 position 与 size 的生效是
+分阶段的：origin 写入若发生在 size 尚未稳定时，会把旧尺寸带回；单次立即读回只能看到中间尺寸。
+
+`SystemWindowWriter.place` 保留原三步快路径；快路径未确认时，进入有界慢路径：先移动并等待 origin
+稳定，再 resize 并等待尺寸稳定，最后钉回 origin。这样正常窗口没有额外延迟，Zed 也能在同一次布局
+中收敛到目标 frame。Give-Up 规则本身不变。
