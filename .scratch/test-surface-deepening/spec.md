@@ -80,10 +80,10 @@
 | 13 | `GracefulRestoreRosterTests` / Graceful restore covers every offscreen managed window | 7 | `TilingCoordinator` / `SafetyRestorer` 的恢复名单 | M：与 14 合并为一个恢复场景组 | 5 |
 | 14 | `GracefulRestoreTests` / Graceful restore verifies where the window actually landed | 5 | `TilingCoordinator` / `SafetyRestorer` 的落地验证 | M：与 13 合并 | 5 |
 | 15 | `IPCTests` / Local IPC & RPC Protocol Tests | 9 | `SpoolIPC` 的真实 socket 与协议值 | K/M：保留往返，命令成功状态按同一契约表驱动 | 8 |
-| 16 | `KeyBindingTests` / Configured key bindings | 27 | `KeyBinding` 值契约、`KeyBindingTable` 匹配、Lua 配置动作 | M/X：值契约留 `SpoolSettings`，匹配留 `SpoolCore`，配置输入留 `SpoolLuaConfig` | 12 |
-| 17 | `KeyChordTests` / KeyChord parsing | 27 | `KeyChord.init(parsing:)`、`description`、错误模式 | M/D：别名与键族参数化，错误按边界表驱动；删除 OptionSet 位形状测试 | 10 |
+| 16 | `KeyBindingTests` / Configured key bindings | 27 | `KeyBinding` 值契约、`KeyBindingTable` 匹配、Lua 配置输入 | M/X：11 条 action/JSON/匹配/重复 chord 契约移到 `Settings/KeyBindingValueContractTests`；3 条合法、非法、空 keys 表边界移到 `LuaConfig/KeyBindingConfigInputTests`，供 ticket 03 合并。删除 manager 的 `bindingTable` 内部状态断言，匹配与空表行为由 `KeyBindingTable` 值接口覆盖；未知 action/chord 不再在 value 与 JSON 两个文件重复断言 | 14（03 后 12） |
+| 17 | `KeyChordTests` / KeyChord parsing | 27 | `KeyChord.init(parsing:)`、`description`、错误模式 | M/D：10 条 `Settings/KeyChordValueContractTests` 覆盖别名、全部键族、规范化、相等、Codable 与错误表；删除 OptionSet 位形状测试，因为它是实现细节 | 10 |
 | 18 | `LayoutCommandTests` / Layout Command Wiring Tests | 7 | `ContainerTree.setOrientation` 与 `RPCMethod.layout` | M/X：树行为并入树 suite，协议 raw value 交给 IPC 契约 | 5 |
-| 19 | `LayoutConfigTests` / LayoutConfig JSON decoding & config file loading | 11 | `LayoutConfig` 解码与 `parseLua/load` | M：默认、部分字段、非法输入、文件加载四组 | 8 |
+| 19 | `LayoutConfigTests` / LayoutConfig JSON decoding & config file loading | 11 | `LayoutConfig` JSON 解码值契约 | M/D：8 条 `Settings/LayoutConfigValueContractTests` 覆盖默认、部分字段、未知字段、枚举/类型错误与往返；3 条文件加载断言删除，已由 `LuaConfigTests` 的缺失文件创建、已有文件加载和语法错误整份回退场景替代，文件生命周期归 ticket 03 | 8 |
 | 20 | `LayoutConvergenceTests` / 布局在系统不服从一次写入时收敛 | 5 | `TilingCoordinator` / `LayoutApplier` 的收敛结果 | M：并入布局应用场景组 | 4 |
 | 21 | `LayoutSchedulerTests` / Layout scheduler flushes only when dirty and ungated | 12 | `LayoutScheduler` 的脏标记、闸门和队列契约 | K/M：保留调度器接口测试，合并 gate 组合 | 10 |
 | 22 | `LayoutSkipTests` / Layout pass skips unchanged windows | 21 | `LayoutApplier` 的 effect/live-frame 跳过判定 | M/R：普通、proxy、parked、缺失 frame 四组场景 | 10 |
