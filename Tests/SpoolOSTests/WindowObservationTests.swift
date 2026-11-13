@@ -7,7 +7,7 @@ import SpoolSettings
 /// 窗口事实变化到脏标记这一段：一条事实到达就置脏，重复到达只置一次；观察建立失败要留证据并重试。
 ///
 /// Tracing:
-/// - `Sources/SpoolOS/WindowManager/WindowObservation.swift` — `WindowFactChange`（四种事实）、
+/// - `Sources/SpoolOS/WindowManager/WindowObservation.swift` — `WindowFactChange`（窗口级事实）、
 ///   `WindowObserving`（`onChange` / `start` / `stop` / `observeApplications`）。
 /// - `Sources/SpoolCore/TilingCoordinator.swift` — `observer.onChange` 只置脏；`observeManagedApplications`
 ///   把建立失败报成 `error`。
@@ -142,7 +142,14 @@ struct WindowObservationTests {
         let id: WindowID = 5_700_001
         let (coordinator, observer, _) = Self.makeCoordinator(log: log, windowID: id, pid: 9_001)
 
-        let changes: [WindowFactChange] = [.appeared(id), .moved(id), .resized(id), .vanished(id)]
+        let changes: [WindowFactChange] = [
+            .appeared(id),
+            .moved(id),
+            .resized(id),
+            .minimized(id),
+            .restored(id),
+            .vanished(id),
+        ]
 
         for change in changes {
             let before = log.reads.count
@@ -222,15 +229,23 @@ struct WindowObservationTests {
         #expect(log.diagnostics.filter { $0.level == .error }.count == 1, "recovery is the default state and reports nothing")
     }
 
-    // MARK: - 事实类型的四种取值
+    // MARK: - 事实类型的完整取值
 
-    /// 四种事实恰好覆盖可访问性会推的四件事。`kAXFocusedWindowChanged` 不在这里，是有意的：
-    /// 它报的是"这个应用的前台窗口变了"，属于应用的属性，不是窗口的属性。
-    @Test("a window fact change has exactly the four window-level cases")
-    func windowFactChangeHasFourCases() {
+    /// 窗口级事实覆盖出现、移动、改尺寸、最小化、还原与消失。`kAXFocusedWindowChanged` 不在这里，
+    /// 是有意的：它报的是"这个应用的前台窗口变了"，属于应用的属性，不是窗口的属性。
+    @Test("a window fact change has all six window-level cases")
+    func windowFactChangeHasSixCases() {
         let id: WindowID = 5_700_004
-        let all: [WindowFactChange] = [.appeared(id), .moved(id), .resized(id), .vanished(id)]
-        #expect(Set(all.map { "\($0)" }).count == 4)
+        let all: [WindowFactChange] = [
+            .appeared(id),
+            .moved(id),
+            .resized(id),
+            .minimized(id),
+            .restored(id),
+            .vanished(id),
+        ]
+        #expect(Set(all.map { "\($0)" }).count == 6)
         #expect(WindowFactChange.moved(id) != WindowFactChange.resized(id), "a move is not a resize")
+        #expect(WindowFactChange.minimized(id) != WindowFactChange.restored(id), "minimize and restore are distinct facts")
     }
 }

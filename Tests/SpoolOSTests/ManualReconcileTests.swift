@@ -342,6 +342,24 @@ struct ManualReconcileTests {
         #expect(coordinator.tree.contains(windowID: hidden), "unhiding the app must make its window manageable again")
     }
 
+    @Test("minimizing a tiled window removes its slot and restoring it re-admits the window")
+    @MainActor
+    func minimizedTiledWindowReleasesAndRejoinsTheTree() {
+        let (coordinator, desktop, _, _) = Self.makeCoordinator()
+        let minimized = WindowID(201)
+        let visible = WindowID(202)
+        _ = Self.installTwoWindowTree(on: coordinator)
+        desktop.setMinimized(true, for: minimized)
+
+        #expect(coordinator.requestReconcile() == .ran)
+        #expect(!coordinator.tree.contains(windowID: minimized), "a minimized window must not keep an empty leaf")
+        #expect(desktop.window(visible)?.frame == Self.screen, "the remaining window must fill the released space")
+
+        desktop.setMinimized(false, for: minimized)
+        #expect(coordinator.requestReconcile() == .ran)
+        #expect(coordinator.tree.contains(windowID: minimized), "restoring the window must re-admit it")
+    }
+
     @Test("paused tiling returns disabled without reads, writes, or a queued debt")
     @MainActor
     func pausedReturnsDisabled() {

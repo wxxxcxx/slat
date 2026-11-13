@@ -4,9 +4,9 @@ import AppKit
 
 /// 系统主动报告的一条"某个窗口的事实变了"。
 ///
-/// 只报事实，不报意图：它不说"该对账"，那是引擎的判断。四种取值对应可访问性真正会推的四件事，
-/// 不多也不少——`kAXFocusedWindowChanged` 不在此列，因为它报的是"这个应用的前台窗口变了"，
-/// 那是应用的属性，不是窗口的属性。
+/// 只报事实，不报意图：它不说"该对账"，那是引擎的判断。这些取值对应可访问性会推的窗口级事实；
+/// `kAXFocusedWindowChanged` 不在此列，因为它报的是"这个应用的前台窗口变了"，那是应用的属性，
+/// 不是窗口的属性。
 ///
 /// Spec: `.scratch/standin-spaces/issues/07-event-driven-reconciliation.md`，
 /// `GLOSSARY.md` 的 Window Fact Change 词条。
@@ -20,6 +20,12 @@ public enum WindowFactChange: Equatable, Sendable {
 
     /// 一个窗口的尺寸变了。
     case resized(WindowID)
+
+    /// 一个窗口被最小化，暂时不参与当前 Space 的布局。
+    case minimized(WindowID)
+
+    /// 一个窗口从最小化恢复。
+    case restored(WindowID)
 
     /// 一个窗口消失了。
     case vanished(WindowID)
@@ -256,6 +262,8 @@ public final class SystemWindowObserver: WindowObserving {
             do {
                 try addNotification(kAXWindowMovedNotification, on: element, to: observation.observer, refcon: refcon)
                 try addNotification(kAXWindowResizedNotification, on: element, to: observation.observer, refcon: refcon)
+                try addNotification(kAXWindowMiniaturizedNotification, on: element, to: observation.observer, refcon: refcon)
+                try addNotification(kAXWindowDeminiaturizedNotification, on: element, to: observation.observer, refcon: refcon)
                 try addNotification(kAXUIElementDestroyedNotification, on: element, to: observation.observer, refcon: refcon)
                 observation.windowIDs[hash] = windowID
                 added.append(windowID)
@@ -310,6 +318,16 @@ public final class SystemWindowObserver: WindowObserving {
         case kAXWindowResizedNotification:
             if let windowID = payload.windowID {
                 onChange?(.resized(windowID))
+            }
+
+        case kAXWindowMiniaturizedNotification:
+            if let windowID = payload.windowID {
+                onChange?(.minimized(windowID))
+            }
+
+        case kAXWindowDeminiaturizedNotification:
+            if let windowID = payload.windowID {
+                onChange?(.restored(windowID))
             }
 
         case kAXUIElementDestroyedNotification:

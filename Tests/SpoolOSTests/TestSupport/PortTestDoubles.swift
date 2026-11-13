@@ -136,6 +136,14 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         entries[windowID] = current.withMovable(false)
     }
 
+    /// 改掉这一窗口的最小化状态，其它读数不变。
+    func setMinimized(_ minimized: Bool, for windowID: WindowID) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let current = entries[windowID] else { return }
+        entries[windowID] = current.withMinimized(minimized)
+    }
+
     /// 改掉这一窗口所属应用的隐藏状态（Cmd+H），其它读数不变。
     ///
     /// 生产路径上这个事实由读数侧从 `NSRunningApplication` 取（`WindowEnumerator.liveWindow(from:)`）；
@@ -498,6 +506,21 @@ extension LiveWindow {
             isMovable: movable,
             isResizable: isResizable,
             isMinimized: isMinimized,
+            isFullScreen: isFullScreen,
+            isHidden: isHidden
+        )
+    }
+
+    /// 只换最小化状态，其它读数保持不变。
+    func withMinimized(_ minimized: Bool) -> LiveWindow {
+        LiveWindow(
+            facts: facts,
+            frame: frame,
+            title: title,
+            subrole: subrole,
+            isMovable: isMovable,
+            isResizable: isResizable,
+            isMinimized: minimized,
             isFullScreen: isFullScreen,
             isHidden: isHidden
         )
