@@ -20,6 +20,7 @@ final class CoordinatorScenario {
     let writer: FakeWindowWriter
     let diagnostics: FakeDiagnostics
     let standIns: FakeStandInPresenter
+    let capture: FakeCapture
     let events: SystemEventSources
     let coordinator: TilingCoordinator
 
@@ -37,6 +38,7 @@ final class CoordinatorScenario {
         self.writer = FakeWindowWriter(log: log, desktop: desktop)
         self.diagnostics = FakeDiagnostics(log: log)
         self.standIns = FakeStandInPresenter(log: log)
+        self.capture = FakeCapture(log: log)
         self.events = SystemEventSources()
 
         desktop.setDisplays([display])
@@ -50,7 +52,7 @@ final class CoordinatorScenario {
             writer: writer,
             diagnostics: diagnostics,
             standIns: standIns,
-            capture: FakeCapture(log: log),
+            capture: capture,
             observer: nil,
             eventSource: events,
             proxyEventSource: nil
