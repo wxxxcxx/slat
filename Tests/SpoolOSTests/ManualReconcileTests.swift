@@ -401,6 +401,28 @@ struct ManualReconcileTests {
         #expect(coordinator.tree.contains(windowID: backgrounded), "the window must rejoin when it becomes addressable again")
     }
 
+    @Test("an off-screen window with an unreadable frame releases its current-Space slot")
+    @MainActor
+    func unreadableOffScreenCurrentSpaceWindowReleasesAndRejoinsTheTree() {
+        let (coordinator, desktop, _, log) = Self.makeCoordinator()
+        let backgrounded = WindowID(201)
+        let visible = WindowID(202)
+        _ = Self.installTwoWindowTree(on: coordinator)
+        desktop.setOnScreen(false, for: backgrounded)
+        desktop.setSpaces([SpaceID(1)], for: backgrounded)
+        desktop.makeFrameUnreadable(backgrounded)
+
+        #expect(coordinator.requestReconcile() == .ran)
+        #expect(!coordinator.tree.contains(windowID: backgrounded), "an unreadable off-screen frame must not reserve a leaf")
+        #expect(desktop.window(visible)?.frame == Self.screen, "the remaining window must fill the released space")
+        #expect(!log.diagnostics.contains { $0.level == .fault }, "an unreadable background window is not an invariant break")
+
+        desktop.setOnScreen(true, for: backgrounded)
+        desktop.makeFrameReadable(backgrounded)
+        #expect(coordinator.requestReconcile() == .ran)
+        #expect(coordinator.tree.contains(windowID: backgrounded), "the window must rejoin once its frame is readable again")
+    }
+
     @Test("paused tiling returns disabled without reads, writes, or a queued debt")
     @MainActor
     func pausedReturnsDisabled() {

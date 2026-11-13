@@ -288,7 +288,8 @@ final class WindowModel {
                 // after their visible window is closed. WindowServer may still assign it to the
                 // current Space, but AX can no longer resolve it. Treat that unresolved, off-screen
                 // pair as unavailable instead of reserving an empty leaf forever.
-                let unresolvedOffScreen = liveWindow == nil && allOpenOnScreen[id] == false
+                let unresolvedOffScreen = allOpenOnScreen[id] == false
+                    && (liveWindow == nil || liveWindow?.frame == nil)
                 let isUnavailable = unresolvedOffScreen
                     || liveWindow?.isHidden == true
                     || liveWindow?.isMinimized == true

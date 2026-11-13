@@ -156,6 +156,13 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         spaceIDsByWindow[windowID] = spaceIDs
     }
 
+    /// 让 Accessibility 重新读到这一窗口的矩形。
+    func makeFrameReadable(_ windowID: WindowID) {
+        lock.lock()
+        defer { lock.unlock() }
+        unreadableFrames.remove(windowID)
+    }
+
     /// 改掉窗口的 on-screen 事实，其它读数不变。
     func setOnScreen(_ onScreen: Bool, for windowID: WindowID) {
         lock.lock()
