@@ -424,6 +424,17 @@ public final class TilingCoordinator: SyncTickRunner {
         }
     }
 
+    // MARK: - Manual Reconcile
+
+    /// 请求一趟完整的 `Reconcile / Sync Tick`。
+    ///
+    /// 这里不判断闸门或暂停状态：`LayoutScheduler` 是“此刻能不能跑”的唯一决定者。两扇闸门全开时
+    /// 请求在返回前完成对账；任一闸门关闭时保留幂等 dirty mark 并返回 `queued`；平铺暂停时返回
+    /// `disabled` 且不新增欠账。整个路径不调用 `retileAll()`，所以已有树、槽位与比例不会被打散。
+    public func requestReconcile() -> ReconcileOutcome {
+        scheduler.requestReconcile(isTilingEnabled: isEnabled)
+    }
+
     // MARK: - Window management
 
     /// Rebuilds the active Space's tree from scratch.

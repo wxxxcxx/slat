@@ -52,6 +52,7 @@ public struct RPCResponse: Codable, Sendable {
 /// Known RPC method names supported by the Spool daemon.
 public enum RPCMethod: String, CaseIterable, Sendable {
     case status = "status"
+    case reconcile = "reconcile"
     case retile = "retile"
     case focus = "focus"
     case toggle = "toggle"

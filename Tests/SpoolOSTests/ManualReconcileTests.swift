@@ -1,0 +1,359 @@
+import Testing
+import Foundation
+import SpoolOS
+import SpoolSettings
+@testable import SpoolCore
+
+/// Manual Reconcile 的公开命令 seam：请求一趟完整 `Reconcile / Sync Tick`，结果由调度器判定。
+///
+/// Tracing:
+/// - `Sources/SpoolCore/TilingCoordinator.swift` — 公开的 `requestReconcile()`。
+/// - `Sources/SpoolCore/Runtime/LayoutScheduler.swift` — 闸门/dirty mark 的唯一判定处。
+/// - `.scratch/manual-reconcile/spec.md` — “协调器与调度器测试”1–10。
+///
+/// 这些测试走完整协调器与注入的桌面端口，而不是数私有脏标记：用户能观察到的是返回状态与窗口几何，
+/// 调度器内部的 dirty 只通过“下一趟是否执行”间接证明。
+@Suite("Manual reconcile requests a full sync tick")
+struct ManualReconcileTests {
+
+    private static let screen = Rect(x: 0, y: 0, width: 1_000, height: 800)
+    private static let config = LayoutConfig(padding: LayoutPadding(all: 0), gap: 0)
+
+    private final class FakeObserver: WindowObserving {
+        var onChange: ((WindowFactChange) -> Void)?
+
+        func start() {}
+        func stop() {}
+        func observeApplications(_ pids: [ProcessID]) -> [WindowObservationFailure] { [] }
+    }
+
+    private static func window(_ id: WindowID) -> LiveWindow {
+        let facts = Window(
+            id: id,
+            pid: ProcessID(77),
+            appName: "Synthetic",
+            layer: .normal,
+            isOnScreen: true,
+            snapshot: nil,
+            cgBounds: screen
+        )
+        return LiveWindow(
+            facts: facts,
+            frame: screen,
+            title: "Window \(id.rawValue)",
+            subrole: "AXStandardWindow",
+            isMovable: true,
+            isResizable: true,
+            isMinimized: false,
+            isFullScreen: false
+        )
+    }
+
+    @MainActor
+    private static func makeCoordinator() -> (TilingCoordinator, FakeDesktop, FakeObserver, OrderedEventLog) {
+        let log = OrderedEventLog()
+        let desktop = FakeDesktop(log: log)
+        let writer = FakeWindowWriter(log: log, desktop: desktop)
+        let observer = FakeObserver()
+        desktop.setDisplays([SharedFixtures.display(id: "main", screen)])
+        desktop.insert(window(WindowID(201)))
+        desktop.insert(window(WindowID(202)))
+
+        let coordinator = TilingCoordinator(
+            config: config,
+            desktop: desktop,
+            writer: writer,
+            diagnostics: FakeDiagnostics(log: log),
+            observer: observer
+        )
+        return (coordinator, desktop, observer, log)
+    }
+
+    @MainActor
+    private static func installTwoWindowTree(
+        on coordinator: TilingCoordinator,
+        windowA: WindowID = WindowID(201),
+        windowB: WindowID = WindowID(202)
+    ) -> (tree: ContainerTree, root: ContainerNode, leafA: ContainerNode) {
+        let leafA = ContainerNode.leaf(windowID: windowA)
+        let leafB = ContainerNode.leaf(windowID: windowB)
+        let root = ContainerNode.split(
+            orientation: .horizontal,
+            children: [leafA, leafB],
+            ratios: [0.35, 0.65]
+        )
+        let tree = ContainerTree(config: Self.config)
+        tree.setRoot(root)
+        tree.focusedNodeID = leafA.id
+        coordinator.tree = tree
+        coordinator.applyLayout()
+        return (tree, root, leafA)
+    }
+
+    private static func expectedFrame(_ leaf: ContainerNode, in tree: ContainerTree) -> Rect {
+        tree.computeLayout(in: screen)[leaf.id]!
+    }
+
+    /// 两扇闸门全开：请求不能伪装成“只查脏标记”，必须在返回前完成成员对账和布局写入。
+    @Test("gates open: requestReconcile returns ran and corrects geometry before returning")
+    @MainActor
+    func gatesOpenRunsBeforeReturning() {
+        let (coordinator, desktop, _, _) = Self.makeCoordinator()
+        let a = WindowID(201)
+        let installed = Self.installTwoWindowTree(on: coordinator)
+
+        let expected = Self.expectedFrame(installed.leafA, in: installed.tree)
+        let displaced = Rect(x: expected.x + 120, y: expected.y, width: expected.width, height: expected.height)
+        desktop.moveExternally(a, to: displaced)
+
+        #expect(coordinator.requestReconcile() == .ran)
+        #expect(desktop.window(a)?.frame == expected, "the request must finish the full tick before it returns")
+    }
+
+    @Test("manual reconcile preserves root identity, slots, nesting, and ratios")
+    @MainActor
+    func preservesExistingTree() {
+        let (coordinator, desktop, _, _) = Self.makeCoordinator()
+        desktop.insert(Self.window(WindowID(203)))
+        let a = WindowID(201)
+        let leafA = ContainerNode.leaf(windowID: a)
+        let leafB = ContainerNode.leaf(windowID: WindowID(202))
+        let inner = ContainerNode.split(
+            orientation: .vertical,
+            children: [leafB, ContainerNode.leaf(windowID: WindowID(203))],
+            ratios: [0.4, 0.6]
+        )
+        let root = ContainerNode.split(
+            orientation: .horizontal,
+            children: [leafA, inner],
+            ratios: [0.3, 0.7]
+        )
+        let tree = ContainerTree(config: Self.config)
+        tree.setRoot(root)
+        tree.focusedNodeID = leafA.id
+        coordinator.tree = tree
+        coordinator.applyLayout()
+
+        let expected = Self.expectedFrame(leafA, in: tree)
+        desktop.moveExternally(
+            a,
+            to: Rect(x: expected.x + 80, y: expected.y, width: expected.width, height: expected.height)
+        )
+
+        #expect(coordinator.requestReconcile() == .ran)
+        #expect(coordinator.tree.root == root, "Manual Reconcile must not rebuild the tree from window z-order")
+        #expect(coordinator.tree.root?.ratios == [0.3, 0.7])
+        #expect(coordinator.tree.root?.children[1].ratios == [0.4, 0.6])
+        #expect(desktop.window(a)?.frame == expected)
+    }
+
+    @Test("settling gate queues without writes; opening it makes the next tick run exactly once")
+    @MainActor
+    func settlingGateQueues() {
+        let (coordinator, desktop, _, log) = Self.makeCoordinator()
+        let a = WindowID(201)
+        let installed = Self.installTwoWindowTree(on: coordinator)
+        let expected = Self.expectedFrame(installed.leafA, in: installed.tree)
+        desktop.moveExternally(
+            a,
+            to: Rect(x: expected.x + 100, y: expected.y, width: expected.width, height: expected.height)
+        )
+
+        coordinator.scheduler.setGate(.settling, open: false)
+        let writesBefore = log.writes.count
+        #expect(coordinator.requestReconcile() == .queued)
+        #expect(log.writes.count == writesBefore, "a queued request must not write while the gate is closed")
+        #expect(desktop.window(a)?.frame != expected)
+
+        coordinator.scheduler.setGate(.settling, open: true)
+        coordinator.scheduler.flushIfNeeded()
+        #expect(desktop.window(a)?.frame == expected)
+
+        let writesAfter = log.writes.count
+        coordinator.scheduler.flushIfNeeded()
+        #expect(log.writes.count == writesAfter, "the queued dirty mark is one boolean, not one request per retry")
+    }
+
+    @Test("dragging gate queues without writes; opening it makes the next tick run exactly once")
+    @MainActor
+    func draggingGateQueues() {
+        let (coordinator, desktop, _, log) = Self.makeCoordinator()
+        let a = WindowID(201)
+        let installed = Self.installTwoWindowTree(on: coordinator)
+        let expected = Self.expectedFrame(installed.leafA, in: installed.tree)
+        desktop.moveExternally(
+            a,
+            to: Rect(x: expected.x + 100, y: expected.y, width: expected.width, height: expected.height)
+        )
+
+        coordinator.scheduler.setGate(.dragging, open: false)
+        let writesBefore = log.writes.count
+        #expect(coordinator.requestReconcile() == .queued)
+        #expect(log.writes.count == writesBefore)
+        #expect(desktop.window(a)?.frame != expected)
+
+        coordinator.scheduler.setGate(.dragging, open: true)
+        coordinator.scheduler.flushIfNeeded()
+        #expect(desktop.window(a)?.frame == expected)
+
+        let writesAfter = log.writes.count
+        coordinator.scheduler.flushIfNeeded()
+        #expect(log.writes.count == writesAfter)
+    }
+
+    @Test("both gates queue, and repeated requests coalesce into one tick")
+    @MainActor
+    func bothGatesCoalesceRepeatedRequests() {
+        let (coordinator, desktop, _, log) = Self.makeCoordinator()
+        let a = WindowID(201)
+        let installed = Self.installTwoWindowTree(on: coordinator)
+        let expected = Self.expectedFrame(installed.leafA, in: installed.tree)
+        desktop.moveExternally(
+            a,
+            to: Rect(x: expected.x + 100, y: expected.y, width: expected.width, height: expected.height)
+        )
+
+        coordinator.scheduler.setGate(.settling, open: false)
+        coordinator.scheduler.setGate(.dragging, open: false)
+        let writesBefore = log.writes.count
+        #expect(coordinator.requestReconcile() == .queued)
+        #expect(coordinator.requestReconcile() == .queued)
+        #expect(coordinator.requestReconcile() == .queued)
+        #expect(log.writes.count == writesBefore)
+
+        coordinator.scheduler.setGate(.settling, open: true)
+        coordinator.scheduler.flushIfNeeded()
+        #expect(log.writes.count == writesBefore, "one open gate is not enough")
+
+        coordinator.scheduler.setGate(.dragging, open: true)
+        coordinator.scheduler.flushIfNeeded()
+        #expect(desktop.window(a)?.frame == expected)
+
+        let writesAfter = log.writes.count
+        coordinator.scheduler.flushIfNeeded()
+        #expect(log.writes.count == writesAfter, "three queued requests must execute once, not three times")
+    }
+
+    @Test("paused tiling returns disabled without reads, writes, or a queued debt")
+    @MainActor
+    func pausedReturnsDisabled() {
+        let (coordinator, desktop, _, log) = Self.makeCoordinator()
+        let a = WindowID(201)
+        let installed = Self.installTwoWindowTree(on: coordinator)
+        let expected = Self.expectedFrame(installed.leafA, in: installed.tree)
+        // 装配阶段可能已经留下与本请求无关的欠账；连续排到干净，才能单独证明 disabled 不新增欠账。
+        coordinator.scheduler.flushIfNeeded()
+        coordinator.scheduler.flushIfNeeded()
+        coordinator.toggleEnabled()
+
+        desktop.moveExternally(
+            a,
+            to: Rect(x: expected.x + 100, y: expected.y, width: expected.width, height: expected.height)
+        )
+        let readsBefore = log.reads.count
+        let writesBefore = log.writes.count
+
+        #expect(coordinator.requestReconcile() == .disabled)
+        #expect(log.reads.count == readsBefore)
+        #expect(log.writes.count == writesBefore)
+        #expect(desktop.window(a)?.frame != expected)
+    }
+
+    @Test("a window fact arriving during manual reconcile stays queued for the next tick")
+    @MainActor
+    func factArrivingDuringReconcileSurvives() {
+        let log = OrderedEventLog()
+        let desktop = FakeDesktop(log: log)
+        let backing = FakeWindowWriter(log: log, desktop: desktop)
+        let writer = TriggeringWriter(backing: backing)
+        let observer = FakeObserver()
+        desktop.setDisplays([SharedFixtures.display(id: "main", Self.screen)])
+        desktop.insert(Self.window(WindowID(201)))
+        desktop.insert(Self.window(WindowID(202)))
+
+        let coordinator = TilingCoordinator(
+            config: Self.config,
+            desktop: desktop,
+            writer: writer,
+            diagnostics: FakeDiagnostics(log: log),
+            observer: observer
+        )
+        let installed = Self.installTwoWindowTree(on: coordinator)
+        let expected = Self.expectedFrame(installed.leafA, in: installed.tree)
+        desktop.moveExternally(
+            WindowID(201),
+            to: Rect(x: expected.x + 100, y: expected.y, width: expected.width, height: expected.height)
+        )
+
+        writer.onNextPlace = {
+            observer.onChange?(.moved(WindowID(201)))
+        }
+        #expect(coordinator.requestReconcile() == .ran)
+        writer.onNextPlace = nil
+
+        let readsAfterManualPass = log.reads.count
+        coordinator.scheduler.flushIfNeeded()
+        #expect(
+            log.reads.count > readsAfterManualPass,
+            "the fact delivered inside the pass must remain dirty for the following tick"
+        )
+    }
+
+    @Test("an event before manual reconcile leads to one correction, not a duplicate refresh")
+    @MainActor
+    func eventBeforeRequestDoesNotDuplicate() {
+        let (coordinator, desktop, observer, log) = Self.makeCoordinator()
+        let a = WindowID(201)
+        let installed = Self.installTwoWindowTree(on: coordinator)
+        let expected = Self.expectedFrame(installed.leafA, in: installed.tree)
+        desktop.moveExternally(
+            a,
+            to: Rect(x: expected.x + 100, y: expected.y, width: expected.width, height: expected.height)
+        )
+        observer.onChange?(.moved(a))
+
+        let writesBefore = log.writes.filter { $0.kind == .place && $0.windowID == a }.count
+        #expect(coordinator.requestReconcile() == .ran)
+        let places = log.writes.filter { $0.kind == .place && $0.windowID == a }.count
+        #expect(places == writesBefore + 1)
+        #expect(desktop.window(a)?.frame == expected)
+
+        coordinator.scheduler.flushIfNeeded()
+        #expect(log.writes.filter { $0.kind == .place && $0.windowID == a }.count == places)
+    }
+}
+
+/// 在第一次真实布局写入时同步投递一条窗口事实，用来复现“执行期间又来了新事实”。
+private final class TriggeringWriter: WindowWriting, @unchecked Sendable {
+
+    var onNextPlace: (() -> Void)?
+
+    private let backing: FakeWindowWriter
+
+    init(backing: FakeWindowWriter) {
+        self.backing = backing
+    }
+
+    func place(_ windowID: WindowID, at frame: Rect, clamping: Bool) throws {
+        let callback = onNextPlace
+        onNextPlace = nil
+        callback?()
+        try backing.place(windowID, at: frame, clamping: clamping)
+    }
+
+    func park(_ windowID: WindowID, at frame: Rect) throws {
+        try backing.park(windowID, at: frame)
+    }
+
+    func raise(_ windowID: WindowID) throws {
+        try backing.raise(windowID)
+    }
+
+    func activate(_ windowID: WindowID) throws {
+        try backing.activate(windowID)
+    }
+
+    func minimize(_ windowID: WindowID) throws {
+        try backing.minimize(windowID)
+    }
+}

@@ -216,7 +216,9 @@ public final class SpoolServer: @unchecked Sendable {
             if request.method == RPCMethod.moveWindow.rawValue || request.method == RPCMethod.resizeWindow.rawValue {
                 return RPCResponse.ok(id: request.id, data: .flat(["outcome": "busy"]))
             }
-            if request.method != RPCMethod.status.rawValue {
+            // 结算期间也必须让 reconcile 走到调度器：闸门仍关着时它应成功返回 queued，
+            // 而不是在协议层被误报成 busy 或通用失败。
+            if request.method != RPCMethod.status.rawValue && request.method != RPCMethod.reconcile.rawValue {
                 return RPCResponse.failure(id: request.id, message: "Server is busy applying floating geometry")
             }
         }
@@ -240,6 +242,11 @@ public final class SpoolServer: @unchecked Sendable {
                 "floatingWindows": .string("\(floatingCount)"),
                 "focusedWindowID": .string(focusedIDStr)
             ]))
+
+        case RPCMethod.reconcile.rawValue:
+            // ran/queued/disabled 都是调度器给出的有效结论，不是 RPC 失败；CLI 据此选择成功退出码。
+            let outcome = coordinator.requestReconcile()
+            return RPCResponse.ok(id: request.id, data: .flat(["status": outcome.rawValue]))
 
         case RPCMethod.retile.rawValue:
             coordinator.retileAll()

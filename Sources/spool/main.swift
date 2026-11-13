@@ -22,6 +22,7 @@ func printUsage() {
       focus tiling      Move focus back to the tiling layer
       move <dir>        Nudge the focused floating window 20px: left | right | up | down
       resize <dir>      Grow/shrink the focused floating window 20px: left | right | up | down
+      reconcile         Reconcile system facts without rebuilding the existing layout
       retile            Recompute active Z-order Dwindle layout on screen
       toggle            Toggle tiling on/off (enable / pause)
       toggleFloating    Toggle the focused window between the tiling tree and the floating layer
@@ -107,6 +108,38 @@ func handleFocus(args: [String]) {
         }
     } catch {
         print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+    }
+}
+
+/// Manual Reconcile 的 CLI 出口。
+///
+/// `ran`、`queued`、`disabled` 都是请求被正常处理的三种结果，因此都使用退出码 0；只有传输失败、
+/// unknown method 或响应协议损坏才算失败。`queued` 不是让调用方重试的指令，脏标记已在 daemon 里保留，
+/// 下一趟定时检查会处理。
+func handleReconcile() {
+    do {
+        let resp = try IPCClient.call(method: RPCMethod.reconcile.rawValue)
+        guard resp.success else {
+            print("❌ Failed: \(resp.error ?? "Unknown error")")
+            exit(1)
+        }
+        guard let rawStatus = resp.data?["status"]?.stringValue,
+              let status = ReconcileOutcome(rawValue: rawStatus) else {
+            print("❌ Invalid reconcile response: missing or unknown status")
+            exit(1)
+        }
+
+        switch status {
+        case .ran:
+            print("✅ Reconcile ran.")
+        case .queued:
+            print("⏳ Reconcile queued until layout gates open.")
+        case .disabled:
+            print("⏸ Reconcile disabled: tiling is paused.")
+        }
+    } catch {
+        print("❌ Could not connect to Spool daemon via LPC socket. Is 'spool run' running?")
+        exit(1)
     }
 }
 
@@ -504,6 +537,9 @@ case "status":
 
 case "focus":
     handleFocus(args: commandArgs)
+
+case "reconcile":
+    handleReconcile()
 
 case "retile":
     handleRetile()

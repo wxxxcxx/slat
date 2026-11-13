@@ -49,15 +49,28 @@ final class TimerTickSchedule: TickSchedule {
 
 /// 布局调度器：决定"现在该不该跑一趟对账"的唯一地方。
 ///
-/// 事件只置脏，定时器只查标记，脏了才跑。这样两个性质同时成立：事件带来即时性（变化在下一次节拍
-/// 内被发现，而不是靠节拍碰巧撞上），定时器带来兜底（任何事件漏报的后果是延迟 0.3 秒，不是永久
-/// 漏掉）。跑什么由 `SyncTick` 的步骤表决定，这里只回答"什么时候跑"。
+/// 事件只置脏，定时器只查标记，脏了才跑。事件带来即时性（变化在下一次节拍内被发现），而漏报不再
+/// 承诺由自动轮询恢复：用户通过 Manual Reconcile 显式请求一趟完整对账。跑什么由 `SyncTick` 的步骤表
+/// 决定，这里只回答"什么时候跑"。
 ///
 /// 脏标记不对外暴露：调用方只能"要求再跑一趟"，读不到"要不要跑"。闸门关闭时标记必须保留——
 /// 丢掉标记的表现是某一次变化永久不被处理。
 ///
 /// Spec: `.scratch/standin-spaces/issues/07-event-driven-reconciliation.md`；`GLOSSARY.md` 的
 /// Layout Scheduler / Dirty Mark / Gate 三个词条。
+/// 一次 Manual Reconcile 请求的同步结果，也是 RPC 的 wire 状态。
+public enum ReconcileOutcome: String, Sendable {
+
+    /// 两扇 Gate 全开，完整 `Reconcile / Sync Tick` 已在返回前执行。
+    case ran
+
+    /// 至少一扇 Gate 关闭；没有执行，幂等 Dirty Mark 留给下一趟定时检查。
+    case queued
+
+    /// 平铺已暂停；没有读写，也没有新增 Dirty Mark。
+    case disabled
+}
+
 @MainActor
 final class LayoutScheduler {
 
@@ -114,6 +127,25 @@ final class LayoutScheduler {
         } else {
             closedGates.insert(gate)
         }
+    }
+
+    // MARK: - Manual requests
+
+    /// 用户请求一趟 Manual Reconcile。返回状态由本调度器唯一判定。
+    ///
+    /// 与定时路径共用同一组闸门和 dirty mark，但“闸门全开”时强制跑一趟：Manual Reconcile 的语义
+    /// 是核对系统事实，不能因为当前没有事件置脏就退化成空操作。先清标记再执行，执行期间到达的新事实
+    /// 会重新置脏，留给下一趟定时检查。
+    func requestReconcile(isTilingEnabled: Bool) -> ReconcileOutcome {
+        guard isTilingEnabled else { return .disabled }
+        guard closedGates.isEmpty else {
+            isDirty = true
+            return .queued
+        }
+
+        isDirty = false
+        flush()
+        return .ran
     }
 
     // MARK: - Timed flush

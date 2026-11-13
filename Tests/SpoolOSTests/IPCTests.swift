@@ -47,6 +47,18 @@ struct IPCTests {
         #expect(unknownResp.error == "unknown method")
     }
 
+    @Test("manual reconcile has its own RPC method and wire outcomes")
+    func testManualReconcileProtocol() {
+        #expect(RPCMethod.reconcile.rawValue == "reconcile")
+        #expect(RPCMethod.allCases.contains(.reconcile))
+        #expect(ReconcileOutcome.ran.rawValue == "ran")
+        #expect(ReconcileOutcome.queued.rawValue == "queued")
+        #expect(ReconcileOutcome.disabled.rawValue == "disabled")
+
+        // 02 号票明确保留旧入口，等后续移除票再收缩，避免本轮提前改变用户命令面。
+        #expect(RPCMethod.retile.rawValue == "retile")
+    }
+
     @Test("IPCClient detects when daemon is not running")
     func testDaemonNotRunning() {
         let fakeSocket = "/tmp/spool_nonexistent_\(UUID().uuidString).sock"
