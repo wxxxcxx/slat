@@ -54,6 +54,7 @@ final class CoordinatorScenario {
     let diagnostics: FakeDiagnostics
     private let scenarioWriter: ScenarioWriter
     let standIns: FakeStandInPresenter
+    let capture: FakeCapture
     let events: SystemEventSources
     let observer: ScenarioWindowObserver
     let proxyEvents: ScenarioProxyEventSource
@@ -80,6 +81,7 @@ final class CoordinatorScenario {
         self.scenarioWriter = ScenarioWriter(backing: writer)
         self.diagnostics = FakeDiagnostics(log: log)
         self.standIns = FakeStandInPresenter(log: log)
+        self.capture = FakeCapture(log: log)
         self.events = SystemEventSources()
         self.observer = ScenarioWindowObserver()
         self.proxyEvents = ScenarioProxyEventSource()
@@ -95,7 +97,7 @@ final class CoordinatorScenario {
             writer: scenarioWriter,
             diagnostics: diagnostics,
             standIns: standIns,
-            capture: FakeCapture(log: log),
+            capture: capture,
             observer: observer ?? self.observer,
             eventSource: events,
             proxyEventSource: proxyEvents,
