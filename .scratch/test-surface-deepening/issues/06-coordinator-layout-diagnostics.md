@@ -31,5 +31,5 @@
 - 开工前首次 `swift test` 运行时出现 1 条未捕获名称的偶发 issue；立即重跑为 **481 tests / 52 suites passed**。未据此删除或改写测试。
 - TDD 红灯：新场景引用尚不存在的 `CoordinatorScenario`，测试 target 编译失败。
 - 新场景 suite：**15 tests / 5 suites passed**。
-- 提交前 `swift test`：**452 tests / 52 suites passed**。
-- 迁移账本目标合计从约 293 调整为 280：本 ticket 的 44 条旧声明替换为 15 条协调器场景声明。
+- 合并 ticket 13 后的集成分支：`swift test` — **429 tests / 51 suites passed**。
+- 本 ticket 相关五行目标声明数从 28 调整为 15；合并 ticket 13 后账本总目标为 279。

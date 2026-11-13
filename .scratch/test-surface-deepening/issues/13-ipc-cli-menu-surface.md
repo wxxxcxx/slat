@@ -4,11 +4,19 @@
 
 **阻塞于：** 01（替换测试计数硬门）
 
-**状态：** ready-for-agent
+**状态：** resolved
 
-- [ ] RPC payload 的嵌套、数字和布尔类型经真实临时 socket 往返仍是原类型。
-- [ ] `ran`、`queued`、`disabled` 三种 reconcile 状态都以成功语义退出。
-- [ ] daemon 不在运行时，IPC 客户端返回可区分的失败。
-- [ ] 菜单的当前命令映射只保留一个用户可观察测试。
-- [ ] CLI 帮助、README 入口和旧命令失败行为不再分散重复断言。
-- [ ] `swift test` 全绿，迁移账本中对应条目完成。
+- [x] RPC payload 的嵌套、数字和布尔类型经真实临时 socket 往返仍是原类型。
+- [x] `ran`、`queued`、`disabled` 三种 reconcile 状态都以成功语义退出。
+- [x] daemon 不在运行时，IPC 客户端返回可区分的失败。
+- [x] 菜单的当前命令映射只保留一个用户可观察测试。
+- [x] CLI 帮助、README 入口和旧命令失败行为不再分散重复断言。
+- [x] `swift test` 全绿，迁移账本中对应条目完成。
+
+## Answer
+
+IPC 用户面保留真实临时 Unix Domain Socket 往返，以及嵌套、数字、布尔载荷的原类型契约。`ReconcileWireStatus` 改为 `CaseIterable`；一条参数化测试遍历 `ran`、`queued`、`disabled`，统一断言成功分类与退出码 0。缺失 daemon 的测试现在同时断言探测结果和实际发送时的 `POSIXError.ENOENT`。
+
+CLI 用户面收拢为 3 条：README 只呈现 Manual Reconcile 入口；真实 `spool --help` 成功退出并呈现 Manual Reconcile 与 `⌥⌘R`；已删除的 `retile` 命令由真实二进制非零退出并明确报 unknown command。默认键位断言由 Lua 配置契约覆盖，源码术语断言不再作为用户面契约。帮助文案同步写明 Manual Reconcile。
+
+菜单仍由单一用户可观察测试覆盖：Reconcile 菜单项的标题、快捷键与动作发送 `reconcile` RPC。迁移账本第 15、26 行已记录替代、删除理由与最终声明数；第 27 行保持 1 条。

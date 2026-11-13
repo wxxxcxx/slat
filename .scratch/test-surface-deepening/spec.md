@@ -74,12 +74,12 @@
 | 07 | `DisplayTypeTests` / Display Type Tests | 11 | `SpoolOS` 的 `DisplayID`、`DisplayType`、`SpaceType` 值契约 | M：默认值、未知值、Codable/描述合成到一组模型契约 | 7 |
 | 08 | `DragReconcileTests` / Dragging only leaves real window changes dirty | 13 | `TilingCoordinator` 的拖动闸门与窗口事实 | M：闸门、噪声事件、消失事件三个场景组 | 7 |
 | 09 | `FloatingDefectTests` / Floating window defect fixes D1-D5 | 14 | `TilingCoordinator` 的浮动动作、分类缓存和焦点回退 | M/R：按用户行为重命名，不保留缺陷批次作为 suite | 9 |
-| 10 | `FloatingGeometryTests` / Floating geometry | 11 | `FloatingGeometry` 命令结果 | M：移动、缩放、clamp、settle 四组 | 6 |
-| 11 | `FloatingLayerTests` / Floating layer + Focus ownership | 19 | `FloatingLayer` 与 `FocusOwner` | M：层序、缓存、导航、焦点归属四组 | 10 |
+| 10 | `FloatingGeometryTests` / Floating geometry | 11 | `FloatingGeometry` 命令结果 | M：移动、缩放、clamp、settle 四组（ticket 05 完成，6 条） | 6 |
+| 11 | `FloatingLayerTests` / Floating layer + Focus ownership | 19 | `FloatingLayer` 与 `FocusOwner` | M：层序、缓存、导航、焦点归属四组（ticket 05 完成，10 条） | 10 |
 | 12 | `GlobalMembershipReconcileTests` / Global membership reconciliation | 6 | `TilingCoordinator` 的 Known Space 成员迁移 | M：并入 Space 生命周期场景组 | 6 |
 | 13 | `GracefulRestoreRosterTests` / Graceful restore covers every offscreen managed window | 7 | `TilingCoordinator` / `SafetyRestorer` 的恢复名单 | M：与 14 合并为一个恢复场景组 | 5 |
 | 14 | `GracefulRestoreTests` / Graceful restore verifies where the window actually landed | 5 | `TilingCoordinator` / `SafetyRestorer` 的落地验证 | M：与 13 合并 | 5 |
-| 15 | `IPCTests` / Local IPC & RPC Protocol Tests | 9 | `SpoolIPC` 的真实 socket 与协议值 | K/M：保留往返，命令成功状态按同一契约表驱动 | 8 |
+| 15 | `IPCTests` / Local IPC & RPC Protocol Tests | 9 | `SpoolIPC` 的真实 socket 与协议值 | K/M：保留往返；3 条 ran/queued/disabled 测试合并为 1 条 `allCases` 参数化成功契约；缺失 daemon 改为断言实际发送失败 | 7 |
 | 16 | `KeyBindingTests` / Configured key bindings | 27 | `KeyBinding` 值契约、`KeyBindingTable` 匹配、Lua 配置动作 | M/X：值契约留 `SpoolSettings`，匹配留 `SpoolCore`，配置输入留 `SpoolLuaConfig` | 12 |
 | 17 | `KeyChordTests` / KeyChord parsing | 27 | `KeyChord.init(parsing:)`、`description`、错误模式 | M/D：别名与键族参数化，错误按边界表驱动；删除 OptionSet 位形状测试 | 10 |
 | 18 | `LayoutCommandTests` / Layout Command Wiring Tests | 7 | `ContainerTree.setOrientation` 与 `RPCMethod.layout` | M/X：树行为并入树 suite，协议 raw value 交给 IPC 契约 | 5 |
@@ -90,11 +90,11 @@
 | 23 | `LuaConfigTests` / Lua configuration loading | 25 | `LayoutConfig.parseLua/load` 与整份回退 | M：默认、字段形状、回退、沙箱/预算、文件生命周期 | 15 |
 | 24 | `LuaRuntimeTests` / Lua runtime | 21 | 不作为独立接口；由 `LayoutConfig.parseLua` 的行为覆盖 | R/D：保留 3 条外部安全契约，其余由 23 的配置场景替代 | 3 |
 | 25 | `ManualReconcileTests` / Manual reconcile requests a full sync tick | 16 | `TilingCoordinator.requestReconcile()` + `LayoutScheduler` | M：立即执行、queued、暂停、树保持、执行中事件五组 | 9 |
-| 26 | `ManualReconcileUserSurfaceTests` / Manual Reconcile user surface | 5 | CLI 当前入口、帮助、退出码和文档 | M：README/帮助/旧命令三组合并，保留用户可观察契约 | 3 |
+| 26 | `ManualReconcileUserSurfaceTests` / Manual Reconcile user surface | 5 | CLI 当前入口、帮助、退出码和文档 | M/R：README、真实 CLI 帮助、旧命令失败各留 1 条；默认键位由 Lua 配置契约覆盖，源码术语检查无用户可观察契约而删除 | 3 |
 | 27 | `MenuTests` / Menu bar commands | 1 | `SpoolAppCore` 菜单到 RPC 映射 | K | 1 |
 | 28 | `ModifierDragSwapTests` / A cmd+alt drag swaps the window under the cursor | 4 | `TilingCoordinator` 手势结果 | M：并入拖动/命中场景组 | 4 |
 | 29 | `MultiDisplayRestoreTests` / A window on another display is not offscreen | 3 | `TilingCoordinator` / `SafetyRestorer` 的屏外判定 | M：并入恢复场景组 | 3 |
-| 30 | `OverlayPlacementTests` / Overlay redraw is skipped when nothing moved | 5 | `OverlayPlacement` 的几何结果 | M：首次、隐藏、未变、变化四组 | 3 |
+| 30 | `OverlayPlacementTests` / Overlay redraw is skipped when nothing moved | 5 | `OverlayPlacement` 的几何结果 | M：首次、隐藏、未变、变化四组（ticket 05 完成，3 条） | 3 |
 | 31 | `RescueOwnParkedTests` / Orphan rescue leaves our own parked windows alone + A float returns to the tree only when its subrole becomes readable | 4 | `TilingCoordinator` 的 rescue 与浮动归属 | M：并入 rescue/浮动场景组 | 4 |
 | 32 | `RescueTests` / Rescue reports how many windows it moved | 6 | `TilingCoordinator` rescue 结果与 CLI/IPC 用户面 | M/X：坐标/拒绝结果留协调器，CLI 成功语义交给 15/26 | 4 |
 | 33 | `ScreenCaptureTests` / Screen capture goes through a port | 3 | `TilingCoordinator` + `Capture` port | K/M：保留端口协作和权限降级 | 3 |
@@ -107,16 +107,16 @@
 | 40 | `StandardWindowFallbackTests` / Standard window fallback without Accessibility | 6 | `SpoolOS` 窗口过滤 fallback | K/M：保留 layer/subrole/size floor 的边界契约 | 5 |
 | 41 | `SwapCommandTests` / Swap Command Wiring Tests | 5 | `ContainerTree.swapDirection` 与方向词解析 | M/X：树行为并入树 suite，词法归命令输入契约 | 4 |
 | 42 | `SyncTickTests` / Sync tick lays out without a membership change | 7 | `TilingCoordinator` 的 tick 可观察结果 | R/D：按布局/焦点顺序重组；删除“协调器委派给 SyncTick”的结构测试 | 4 |
-| 43 | `TilingEvaluatorTests` / Four-State Tiling Evaluator Tests | 8 | `TilingEvaluator` 的四态与固定尺寸边界 | K | 8 |
+| 43 | `TilingEvaluatorTests` / Four-State Tiling Evaluator Tests | 8 | `TilingEvaluator` 的四态与固定尺寸边界 | K：suite 改为 TilingEvaluator four-state decisions（ticket 05 完成，8 条） | 8 |
 | 44 | `VisibleSpaceReconcileTests` / Visible Space full reconciliation | 18 | `TilingCoordinator` 的 Visible Space 生命周期 | M：Space 集合、显示归属、成员变化、不可见 Space 四组 | 10 |
-| 45 | `WindowClassifierTests` / Floating window classification | 9 | `WindowClassifier` 的分类规则 | M：规则表与缓存边界 | 6 |
+| 45 | `WindowClassifierTests` / Floating window classification | 9 | `WindowClassifier` 的分类规则 | M：规则表与缓存边界（ticket 05 完成，6 条） | 6 |
 | 46 | `WindowFilterTests` / Window filter presets | 8 | `SpoolOS` 窗口过滤 presets | M：preset 语义与尺寸/进程排除四组 | 5 |
 | 47 | `WindowLayerOrderTests` / Window layer order under the pointer | 6 | `TilingCoordinator` 的层序选择 | M/D：并入 `Coordinator layout / Layer selection`；保留 3 条用户可见选择，删除 adapter 直调断言和 Fake 自测 | 3 |
 | 48 | `WindowObservationTests` / Window facts mark the layout dirty | 4 | `SpoolOS.WindowObserving` + 协调器脏标记 | M：事实覆盖、重复事件、失败恢复三组 | 3 |
 | 49 | `WindowPortsLayoutTests` / Layout runs entirely through injected desktop ports | 4 | `TilingCoordinator` 的端口端到端场景 | R/M：已并入 `Coordinator layout` 的落位、拉回、拒绝与跳过场景；不单列 suite | 0 |
 | 50 | `WindowSizeFilterTests` / Window size floor reads CG bounds (D4) | 15 | `SpoolOS` 的 CG/AX 尺寸优先级和过滤器 | M：来源优先级、未知尺寸、own-process 三组 | 8 |
 
-**合计：现有 481 条，第一阶段约 280 条声明。** 这个数字不是验收指标；若某个行为无法在目标接口上被覆盖，应保留测试并重新讨论 seam，而不是为了数字删除它。
+**合计：现有 481 条，第一阶段约 279 条声明。** 这个数字不是验收指标；若某个行为无法在目标接口上被覆盖，应保留测试并重新讨论 seam，而不是为了数字删除它。
 
 ## 明确的删除与替换候选
 

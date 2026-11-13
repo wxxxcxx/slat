@@ -68,7 +68,7 @@ public enum RPCMethod: String, CaseIterable, Sendable {
 ///
 /// 这是 CLI 与 daemon 之间的协议词汇，因此放在 IPC 层；引擎的 `ReconcileOutcome` 负责执行语义，
 /// 两者只在 RPC 边界通过 raw value 对齐。
-public enum ReconcileWireStatus: String, Sendable {
+public enum ReconcileWireStatus: String, CaseIterable, Sendable {
     case ran
     case queued
     case disabled
