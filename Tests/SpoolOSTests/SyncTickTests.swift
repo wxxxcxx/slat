@@ -140,7 +140,7 @@ struct SyncTickTests {
         let source = try String(contentsOfFile: Self.coordinatorSourcePath, encoding: .utf8)
         let body = try #require(tickBody(in: source), "syncWindows must exist in TilingCoordinator.swift")
 
-        #expect(body.contains("SyncTick.run(afterReconciling: membershipChanged, on: self)"))
+        #expect(body.contains("SyncTick.run(afterReconciling: fullReconcileNeeded, on: self)"))
         #expect(
             body.contains("applyLayout()") == false && body.contains("checkAndUpdateFocus()") == false,
             "the tick must not branch on membershipChanged itself: that is the branch SyncTick replaces"

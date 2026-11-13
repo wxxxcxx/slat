@@ -12,7 +12,8 @@ import SpoolSettings
 ///
 /// The flows it owns:
 /// - `retile` / `adoptSpace`: which windows the current Space's tree should contain.
-/// - `reconcileMembership`: bringing that in line with what macOS reports.
+/// - `reconcileMembership`: converging every Known Space to what macOS reports; only Visible Spaces use
+///   live AX manageability, while invisible Spaces stay metadata-only.
 /// - `toggleFloating`: moving one window across the tree/layer boundary.
 ///
 /// What it does not do: lay windows out, draw anything, or move focus. Those are separate reasons to
@@ -109,7 +110,7 @@ final class WindowModel {
         let tree = spaces.currentTree
         guard tree.allWindowIDs.isEmpty else { return }
 
-        let visible = liveManagedWindows(filter: .standardVisible)
+        let visible = liveManagedWindows(filter: .standardVisible, in: spaceID)
         guard !visible.isEmpty else { return }
 
         // The windows are here now, so no other Space may still claim them.
@@ -151,7 +152,7 @@ final class WindowModel {
 
     /// Rebuilds the active Space's tree from scratch, in active Z-order.
     func retile() {
-        let windows = liveManagedWindows(filter: .standardVisible)
+        let windows = liveManagedWindows(filter: .standardVisible, in: spaces.currentSpaceID)
         spaces.currentTree.insertDwindle(
             windowIDs: Self.tilingCandidates(
                 visible: windows.map { $0.id },
@@ -204,17 +205,40 @@ final class WindowModel {
     /// 窗口列表只返回 WindowServer 元数据（便宜），而"是否最小化、是否全屏、子角色"这些判断要在
     /// `LiveWindow` 上做，所以对列表里每个窗口再读一次活状态。过滤逻辑仍在 `ManagedWindows` 里，
     /// 这一层只负责把"列表 + 单窗口读数"拼回引擎需要的形状。
-    private func liveManagedWindows(filter: WindowFilterOptions) -> [LiveWindow] {
+    private func liveManagedWindows(filter: WindowFilterOptions, in spaceID: SpaceID? = nil) -> [LiveWindow] {
         desktop.windows(filter: filter, on: nil)
+            .filter { window in
+                guard let spaceID else { return true }
+                return desktop.spaces(ofWindow: window.id).contains(spaceID)
+            }
             .compactMap { desktop.window($0.id) }
             .filter { managed.isManaged($0) }
     }
 
     /// Reconciles membership for every Known Space against one session-wide snapshot.
     ///
-    /// Returns `true` when any Known Space tree or the floating layer changed membership. Ticket 03
-    /// will narrow this to active/visible-space results when the layout loop becomes per-Visible-Space.
+    /// This compatibility entry point resolves Visible Spaces from the desktop reading. The coordinator
+    /// passes its already-read visible set to the overload below so one tick uses one topology.
     func reconcileMembership() -> Bool {
+        let displays = desktop.displays()
+        return reconcileMembership(
+            visibleSpaces: VisibleSpaceSet(displays: displays),
+            displays: displays
+        )
+    }
+
+    /// Reconciles every Known Space while applying live manageability only to Visible Spaces.
+    ///
+    /// Returns `true` when any Known Space tree or the floating layer changed membership. Invisible Spaces
+    /// are reconciled from WindowServer metadata only: an off-screen window there is normal and must stay.
+    func reconcileMembership(visibleSpaces: VisibleSpaceSet, displays: [DisplayInfo]) -> Bool {
+        let visibleSpaceIDs = Set(visibleSpaces.spaceIDs)
+
+        // A currently visible Space is now Known by definition: it has been visited simply by being shown.
+        for spaceID in visibleSpaces.spaceIDs {
+            spaces.ensureTree(forSpace: spaceID, config: spaces.currentTree.config)
+        }
+
         let currentSpaceID = spaces.currentSpaceID
         let knownSpaces = spaces.knownSpaces()
         let beforeMembership = Dictionary(
@@ -228,18 +252,16 @@ final class WindowModel {
         // filtered preset excludes Spool's own windows, desktop elements, and auxiliary surfaces below
         // the existing size floor without touching Accessibility.
         let sessionWindows = desktop.windows(filter: .anywhereAnyWindow, on: nil)
-        let displays = desktop.displays()
         let defaultBounds = ScreenGeometry.target(in: displays).visibleFrame
         func membershipBounds(for spaceID: SpaceID) -> Rect {
             displays.first(where: { $0.spaces.contains(spaceID) })?.visibleFrame ?? defaultBounds
         }
         let windowsByID = Dictionary(uniqueKeysWithValues: sessionWindows.map { ($0.id, $0) })
         let allOpenIDs = Set(windowsByID.keys)
-        let onScreenIDs = Set(sessionWindows.lazy.filter(\.isOnScreen).map(\.id))
 
         let knownMembershipIDs = Set(knownSpaces.flatMap { $0.tree.allWindowIDs })
         let managedIDs = knownMembershipIDs.union(managed.floatingLayer.order)
-        let candidateIDs = managedIDs.union(onScreenIDs)
+        let candidateIDs = managedIDs.union(sessionWindows.lazy.filter(\.isOnScreen).map(\.id))
 
         // Space ownership is metadata-only. Query it once per candidate and use the same answer for
         // closed/departed cleanup and cross-Known-Space migration.
@@ -251,8 +273,8 @@ final class WindowModel {
             ownedSpacesByWindow[id] = Set(desktop.spaces(ofWindow: id))
         }
 
-        // AX is read only for on-screen windows owned by the active display's visible Space. Invisible
-        // Known Spaces are reconciled from the metadata above and never reach this cache.
+        // AX is read only for on-screen windows owned by a Visible Space. Invisible Known Spaces stop at
+        // the metadata above and never reach this cache.
         var liveReads: [WindowID: LiveWindow] = [:]
         var unreadableIDs: Set<WindowID> = []
         func readLive(_ id: WindowID) -> LiveWindow? {
@@ -266,38 +288,42 @@ final class WindowModel {
             return live
         }
 
-        let currentOnScreenWindows = sessionWindows.compactMap { window -> LiveWindow? in
-            guard window.isOnScreen,
-                  ownedSpacesByWindow[window.id]?.contains(currentSpaceID) == true,
-                  let live = readLive(window.id),
-                  managed.isManaged(live) else { return nil }
-            return live
+        var visibleTargetByWindow: [WindowID: SpaceID] = [:]
+        for window in sessionWindows where window.isOnScreen {
+            let owners = knownSpaces.filter { known in
+                visibleSpaceIDs.contains(known.spaceID)
+                    && ownedSpacesByWindow[window.id]?.contains(known.spaceID) == true
+            }
+            guard !owners.isEmpty else { continue }
+            let owner = owners.first(where: { $0.spaceID == currentSpaceID }) ?? owners[0]
+            guard let live = readLive(window.id), managed.isManaged(live) else { continue }
+            visibleTargetByWindow[window.id] = owner.spaceID
         }
-        let currentIDs = Set(currentOnScreenWindows.map(\.id))
-
-        func isAvailableInCurrentSpace(_ id: WindowID) -> Bool {
-            if currentIDs.contains(id) { return true }
-            guard let live = readLive(id) else { return false }
-            if live.isHidden || live.isMinimized || live.isFullScreen { return false }
-            if windowsByID[id]?.isOnScreen == false && live.frame == nil { return false }
-            return true
-        }
+        let visibleManageableIDs = Set(visibleTargetByWindow.keys)
 
         func targetSpace(for id: WindowID) -> SpaceID? {
-            guard windowsByID[id] != nil else { return nil }
             // Floating is still one session-wide layer; this ticket deliberately does not invent a
             // per-Space floating model.
             guard !managed.floatingLayer.contains(id) else { return nil }
+            if let visibleTarget = visibleTargetByWindow[id] {
+                return visibleTarget
+            }
+            guard windowsByID[id] != nil else { return nil }
+
             let owners = knownSpaces.filter {
                 ownedSpacesByWindow[id]?.contains($0.spaceID) == true
             }
             guard !owners.isEmpty else { return nil }
-            let target = owners.first(where: { $0.spaceID == currentSpaceID })?.spaceID
-                ?? owners[0].spaceID
-            if target == currentSpaceID && !isAvailableInCurrentSpace(id) {
+            let target = owners.first(where: { $0.spaceID == currentSpaceID })
+                ?? owners.first(where: { visibleSpaceIDs.contains($0.spaceID) })
+                ?? owners[0]
+
+            // An on-screen/unmanageable window still owned by a Visible Space must not keep a visible
+            // tree slot. A window owned only by an invisible Space keeps its metadata-backed membership.
+            if visibleSpaceIDs.contains(target.spaceID) {
                 return nil
             }
-            return target
+            return target.spaceID
         }
 
         // A closed member of the active Space is an event-loss recovery, not a normal invisible-Space
@@ -330,13 +356,17 @@ final class WindowModel {
             }
         }
 
-        // Only on-screen windows owned by the current Space can be newly adopted in this ticket. The
-        // multi-Visible-Space loop belongs to tickets 03/04.
-        let newIDs = currentIDs.subtracting(managedIDs)
-        for live in currentOnScreenWindows where newIDs.contains(live.id) {
+        // On-screen windows owned by any Visible Space can be newly adopted. Invisible Spaces never reach
+        // the AX-backed classification above.
+        let newIDs = visibleManageableIDs.subtracting(managedIDs)
+        for window in sessionWindows {
+            guard newIDs.contains(window.id),
+                  let targetSpaceID = visibleTargetByWindow[window.id],
+                  let targetTree = spaces.tree(forSpace: targetSpaceID),
+                  let live = liveReads[window.id] else { continue }
             switch managed.classify(live) {
             case .tiled:
-                spaces.currentTree.insert(windowID: live.id, in: membershipBounds(for: currentSpaceID))
+                targetTree.insert(windowID: live.id, in: membershipBounds(for: targetSpaceID))
             case .floating:
                 managed.floatingLayer.add(live.id)
             case .ignored:
@@ -344,9 +374,9 @@ final class WindowModel {
             }
         }
 
-        // Prune the global floating layer against what is manageable on the current Space, preserving
-        // the existing pre-ticket behavior. Per-Space floating state remains out of scope.
-        managed.pruneFloats(toManageable: currentIDs)
+        // The floating layer remains session-wide, but its manageable set is now the union of all Visible
+        // Spaces. Per-Space floating state remains out of scope.
+        managed.pruneFloats(toManageable: visibleManageableIDs)
         managed.pruneCaches(toLive: allOpenIDs)
 
         let finalMembershipIDs = Set(knownSpaces.flatMap { $0.tree.allWindowIDs })
