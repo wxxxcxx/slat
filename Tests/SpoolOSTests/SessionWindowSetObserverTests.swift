@@ -207,7 +207,7 @@ struct SessionWindowSetObserverTests {
             if case .windows = $0.kind { return true }
             return false
         }.count
-        #expect(readsAfter == readsBefore + 2, "three facts behind one gate must run one sync tick")
+        #expect(readsAfter == readsBefore + 1, "one reconciliation snapshots the session windows once")
     }
 
     @Test("on-screen changes and disappearances are reported as set facts")

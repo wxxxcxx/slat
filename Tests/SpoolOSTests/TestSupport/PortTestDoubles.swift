@@ -34,6 +34,12 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         entries[window.id] = window
         limitsByWindow[window.id] = limits
         listedWindows.append(window.facts)
+        if spaceIDsByWindow[window.id] == nil {
+            let current = displayList.first(where: \.isActive)?.currentSpace
+                ?? displayList.first?.currentSpace
+                ?? SpaceID(1)
+            spaceIDsByWindow[window.id] = [current]
+        }
     }
 
     /// 模拟窗口被系统关掉：不再出现在任何枚举里，但读取单个窗口仍会得到旧事实。
@@ -237,7 +243,25 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         log.record(.read(.init(kind: .windows)))
         lock.lock()
         defer { lock.unlock() }
-        return listedWindows
+
+        return listedWindows.filter { window in
+            if filter.onScreenOnly && !window.isOnScreen { return false }
+            if filter.excludesOwnProcessWindows,
+               window.pid.rawValue == ProcessInfo.processInfo.processIdentifier {
+                return false
+            }
+            if filter.standardWindowsOnly,
+               entries[window.id]?.subrole != "AXStandardWindow" {
+                return false
+            }
+            if let minimum = filter.minimumSize {
+                let bounds = window.cgBounds ?? entries[window.id]?.frame
+                guard let bounds,
+                      bounds.width >= minimum.width,
+                      bounds.height >= minimum.height else { return false }
+            }
+            return true
+        }
     }
 
     func window(_ windowID: WindowID) -> LiveWindow? {

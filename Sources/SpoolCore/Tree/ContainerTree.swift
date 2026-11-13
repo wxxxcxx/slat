@@ -270,8 +270,14 @@ public final class ContainerTree: @unchecked Sendable, CustomStringConvertible {
             switch node {
             case .leaf(let id, _):
                 return id == nodeID ? nil : node
-            case .split(let id, let orientation, let children, _):
-                let prunedChildren = children.compactMap { prune(node: $0) }
+            case .split(let id, let orientation, let children, let ratios):
+                var prunedChildren: [ContainerNode] = []
+                var survivingRatios: [Double] = []
+                for (index, child) in children.enumerated() {
+                    guard let pruned = prune(node: child) else { continue }
+                    prunedChildren.append(pruned)
+                    survivingRatios.append(ratios[index])
+                }
                 if prunedChildren.isEmpty {
                     return nil
                 }
@@ -279,9 +285,16 @@ public final class ContainerTree: @unchecked Sendable, CustomStringConvertible {
                     // Collapse single-child split container
                     return prunedChildren[0]
                 }
-                let count = prunedChildren.count
-                let ratios = Array(repeating: 1.0 / Double(count), count: count)
-                return .split(id: id, orientation: orientation, children: prunedChildren, ratios: ratios)
+                let total = survivingRatios.reduce(0.0, +)
+                let normalized = total > 0
+                    ? survivingRatios.map { $0 / total }
+                    : Array(repeating: 1.0 / Double(prunedChildren.count), count: prunedChildren.count)
+                return .split(
+                    id: id,
+                    orientation: orientation,
+                    children: prunedChildren,
+                    ratios: normalized
+                )
             }
         }
 
