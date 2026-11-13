@@ -19,6 +19,7 @@ Status: resolved
 
 实现提交：`1439139355abfc01df8cc24998f8749140aa9f43`（`Audit test migration baseline and organize suites`）。
 集成分支合并提交：`1a00232cd16899c619cdbf4eaf9fe85337116ff0`（`Merge test-surface-deepening ticket 14 migration audit`）。
+Review-fix 合并提交：`e3d4c7106a404cec4e9587742962ff3cb3d0842e`（`Merge test-surface-deepening review fixes`）。
 
 迁移账本审计：
 
@@ -63,3 +64,5 @@ Status: resolved
 - `scripts/test-pre-commit.sh` 抽出共享的 sample fixture、commit outcome 和 output assertion helper；`ScenarioWriter` 并入 `FakeWindowWriter`，`(LiveWindow, WindowLimits)` 收为 `ScenarioWindow`；restore failure 改为单一 `expectedMessage`/injection 映射；Space lifecycle 拆为四个文件；`stageTwo` 名称改为实际 size-probe 行为。
 
 最终验证口径：**250 tests / 44 suites / 250 个 `@Test` 声明**。相对 252 的净变化是删除 2 条 internal classify 断言、删除 1 条未要求的重复启动测试、新增 1 条真实 socket CLI reconcile 路径；suite 减少 1 来自 Space lifecycle 外层聚合 suite 去除，并非删除测试文件覆盖。
+
+Review-fix 合并后连续两次 `swift test`：**250 tests / 44 suites passed**。
