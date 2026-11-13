@@ -29,3 +29,7 @@
 - TDD 红灯：先写场景测试，引用尚不存在的 `CoordinatorScenario.setDisplays/restore/rescue`，测试 target 编译失败。
 - 目标 suite：**10 tests / 4 suites passed**，其中失败恢复契约覆盖 refused、originDropped、frameUnreadable 三个案例。
 - 提交前 `swift test`：**388 tests / 46 suites passed**。
+
+- 合并后的集成分支：`swift test` — **252 tests / 45 suites passed**；`scripts/test-pre-commit.sh` — **4/4 passed**。
+
+**合并提交：** `b9feefc88c8b240f83bddd6ec3ecfe8cb72bb3f9`。
