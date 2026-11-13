@@ -29,3 +29,7 @@
 - 新 suite：**13 tests / 4 suites passed**。
 - ticket 提交前完整 `swift test`：**396 tests / 49 suites passed**。
 - 合并最新集成 HEAD `a6602f6` 并整合 ticket 08 的 `ScenarioWriter` / 闸门钩子后完整 `swift test`：**321 tests / 49 suites passed**。
+
+- 合并后的集成分支：`swift test` — **272 tests / 47 suites passed**；`Coordinator drag gestures` 定向运行 — **13 tests / 4 suites passed**；`scripts/test-pre-commit.sh` — **4/4 passed**。
+
+**合并提交：** `0bd3bfe7d7fd2420c4ca98f9720123f3a0223500`。
