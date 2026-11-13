@@ -106,7 +106,8 @@ final class ModifierDragSwap {
         reset()
 
         // 只有树真的变了才多欠一趟布局。未命中的窗口若被拖动，系统会报移动事实并走正常置脏路径；
-        // 若事实漏报，按 ADR-0010 由用户显式 Manual Reconcile 恢复，而不是让每次松手都额外跑一趟。
+        // 若 AX 事实漏报，Session Window Set observer 会在一秒内发现并置脏；Manual Reconcile 仍是
+        // 用户显式请求完整对账的入口。这里不替每次松手额外制造一趟空对账。
         if didSwap {
             onNeedsLayout?()
         }

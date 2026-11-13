@@ -21,8 +21,8 @@ import SpoolSettings
 ///
 /// 什么时候跑这一趟不在这里：那是 `LayoutScheduler` 的事（事件只置脏，定时器每 0.3 秒查一次标记）。
 /// 协调器只负责把两个闸门（结算中、拖拽中）与各路事件源接上去，以及在真正跑的时候按 `SyncTick`
-/// 的顺序执行。事件源包括 `SystemEventSources`（应用、鼠标、Space、显示器）与 `WindowObserving`
-/// （窗口事实变化）。
+/// 的顺序执行。事件源包括 `SystemEventSources`（应用、鼠标、Space、显示器）、`WindowObserving`
+/// （AX 窗口事实快速路径）与 `SessionWindowSetObserving`（每秒全会话元数据兜底）。
 ///
 /// Spec: `.scratch/standin-spaces/issues/07-event-driven-reconciliation.md`。
 @MainActor
@@ -49,6 +49,9 @@ public final class TilingCoordinator: SyncTickRunner {
 
     /// 窗口事实变化的推送口：出现了、移动了、改变了尺寸、消失了。
     private let observer: WindowObserving
+
+    /// 全 session 窗口存在性与 on-screen 事实的轮询口。回调只允许置脏。
+    private let sessionWindowSetObserver: any SessionWindowSetObserving
 
     /// 引擎读取系统事实的入口，布局与安全恢复都从这里读。
     private let desktop: DesktopReading
@@ -86,7 +89,8 @@ public final class TilingCoordinator: SyncTickRunner {
             capture: SystemCapture(),
             observer: nil,
             eventSource: SystemEventSources(),
-            proxyEventSource: nil
+            proxyEventSource: nil,
+            sessionWindowSetObserver: nil
         )
     }
 
@@ -98,7 +102,8 @@ public final class TilingCoordinator: SyncTickRunner {
         diagnostics: DiagnosticsReporting,
         standIns: StandInPresenter? = nil,
         capture: Capture = SystemCapture(),
-        observer: WindowObserving? = nil
+        observer: WindowObserving? = nil,
+        sessionWindowSetObserver: SessionWindowSetObserving? = nil
     ) {
         self.init(
             config: config,
@@ -109,7 +114,8 @@ public final class TilingCoordinator: SyncTickRunner {
             capture: capture,
             observer: observer,
             eventSource: SystemEventSources(),
-            proxyEventSource: nil
+            proxyEventSource: nil,
+            sessionWindowSetObserver: sessionWindowSetObserver
         )
     }
 
@@ -123,7 +129,8 @@ public final class TilingCoordinator: SyncTickRunner {
         capture: Capture,
         observer: WindowObserving?,
         eventSource: SystemEventSources,
-        proxyEventSource: (any ProxyEventSource)?
+        proxyEventSource: (any ProxyEventSource)?,
+        sessionWindowSetObserver: SessionWindowSetObserving? = nil
     ) {
         let model = WindowModel(
             config: config,
@@ -153,6 +160,7 @@ public final class TilingCoordinator: SyncTickRunner {
         self.geometry = FloatingGeometryCommands(desktop: desktop, writer: writer, diagnostics: diagnostics)
         self.safety = SafetyRestorer(managed: managed, desktop: desktop, writer: writer, diagnostics: diagnostics)
         self.observer = observer ?? SystemWindowObserver()
+        self.sessionWindowSetObserver = sessionWindowSetObserver ?? SystemSessionWindowSetObserver()
 
         // The surfaces that report an action. Each closure is the one call the other side is not
         // allowed to make, because making it would mean reaching into private state.
@@ -212,6 +220,11 @@ public final class TilingCoordinator: SyncTickRunner {
                 }
             }
             self.scheduler.setNeedsLayout()
+        }
+        // Session Window Set 是另一条事实源：一次非空差只置一次脏，不在这里执行对账。
+        self.sessionWindowSetObserver.onChange = { [weak self] changes in
+            guard !changes.isEmpty else { return }
+            self?.scheduler.setNeedsLayout()
         }
     }
 
@@ -418,7 +431,8 @@ public final class TilingCoordinator: SyncTickRunner {
         scheduler.start()
 
         events.start()                      // app switch, window click, screen and app changes
-        observer.start()                    // window facts: appeared, moved, resized, vanished
+        observer.start()                    // AX fast path: appeared, moved, resized, vanished
+        sessionWindowSetObserver.start()    // Session Window Set: 1s metadata fallback
     }
 
     /// Stops gracefully, restoring parked windows to visible screen bounds.
@@ -438,6 +452,7 @@ public final class TilingCoordinator: SyncTickRunner {
 
         events.stop()
         observer.stop()
+        sessionWindowSetObserver.stop()
 
         managed.stopProxyCapture()
 
