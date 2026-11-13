@@ -91,13 +91,15 @@ let package = Package(
             ],
             path: "Sources/spool"
         ),
-        // SpoolApp: macOS 应用程序包装
-        // 只依赖 SpoolIPC：菜单栏应用是 daemon 的通信客户端，不再自带引擎、配置求值或热键。
+        // SpoolAppCore: 菜单栏客户端的行为，独立成库以便测试菜单到 RPC 的命令映射。
+        .target(
+            name: "SpoolAppCore",
+            dependencies: ["SpoolIPC"]
+        ),
+        // SpoolApp: macOS 应用程序入口，只负责启动菜单栏客户端。
         .executableTarget(
             name: "SpoolApp",
-            dependencies: [
-                "SpoolIPC",
-            ],
+            dependencies: ["SpoolAppCore"],
             path: "Sources/SpoolApp"
         ),
         // 示例程序
@@ -115,6 +117,7 @@ let package = Package(
                 "SpoolLuaConfig",
                 "SpoolSettings",
                 "SpoolIPC",
+                "SpoolAppCore",
             ]
         ),
     ]

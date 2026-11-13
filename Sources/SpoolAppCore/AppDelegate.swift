@@ -1,6 +1,25 @@
 import AppKit
 import SpoolIPC
 
+/// 菜单栏应用实际发出的 RPC 请求。抽成 port 后，测试不必启动 daemon 或套接字，
+/// 仍能断言点击某个菜单项时发出的命令。
+@MainActor
+protocol MenuRPCTransport {
+    func isDaemonRunning() -> Bool
+    func send(_ request: RPCRequest, timeoutSeconds: Int) throws -> RPCResponse
+}
+
+@MainActor
+private struct LiveMenuRPCTransport: MenuRPCTransport {
+    func isDaemonRunning() -> Bool {
+        IPCClient.isDaemonRunning()
+    }
+
+    func send(_ request: RPCRequest, timeoutSeconds: Int) throws -> RPCResponse {
+        try IPCClient.send(request: request, timeoutSeconds: timeoutSeconds)
+    }
+}
+
 /// SpoolApp 的菜单栏代理。
 ///
 /// 它只是 daemon 的通信客户端：不持有引擎、不装热键、不检查辅助功能权限。
@@ -21,13 +40,24 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private weak var daemonStatusItem: NSMenuItem?
     private weak var enableTilingItem: NSMenuItem?
 
+    private let transport: any MenuRPCTransport
+
+    public override convenience init() {
+        self.init(transport: LiveMenuRPCTransport())
+    }
+
+    init(transport: any MenuRPCTransport) {
+        self.transport = transport
+        super.init()
+    }
+
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
         print("🚀 SpoolApp started (menu bar client of the spool daemon)")
 
         // 1. 先看 daemon 是否已由别人（终端 / 登录项）拉起；连得上就什么都不用做。
-        daemonRunning = IPCClient.isDaemonRunning()
+        daemonRunning = transport.isDaemonRunning()
 
         // 2. 没在跑就尝试拉起；成功与否由 `pollForDaemon` 在随后的 2 秒内确认。
         if !daemonRunning {
@@ -62,9 +92,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             let request = RPCRequest(method: method, params: params)
             if method == RPCMethod.quit.rawValue {
-                return try IPCClient.send(request: request, timeoutSeconds: 30)
+                return try transport.send(request, timeoutSeconds: 30)
             }
-            return try IPCClient.send(request: request)
+            return try transport.send(request, timeoutSeconds: 3)
         } catch {
             daemonRunning = false
             updateStatusItem()
@@ -78,7 +108,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     ///
     /// 已经在跑时直接返回：第二个 daemon 会撞上"已被占用"判定，起不来也白费一次进程创建。
     private func launchDaemon() {
-        guard !IPCClient.isDaemonRunning() else {
+        guard !transport.isDaemonRunning() else {
             daemonRunning = true
             updateStatusItem()
             return
@@ -158,7 +188,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 递归 `asyncAfter` 而不是 `sleep`：主线程要能继续画菜单栏，等待 daemon 绑定套接字
     /// 不该冻结整个应用的界面。
     private func pollForDaemon(attemptsRemaining: Int = 20) {
-        if IPCClient.isDaemonRunning() {
+        if transport.isDaemonRunning() {
             daemonRunning = true
             updateStatusItem()
             return
@@ -201,6 +231,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.menu = makeMenu()
+        self.statusItem = item
+    }
+
+    /// 构建整个菜单但不装到状态栏上。测试可以直接触发菜单项并观察 RPC port。
+    @discardableResult
+    func makeMenu() -> NSMenu {
         let menu = NSMenu(title: "Spool")
 
         let headerItem = NSMenuItem(title: "Spool Window Manager", action: nil, keyEquivalent: "")
@@ -220,10 +257,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(toggleItem)
         enableTilingItem = toggleItem
 
-        let retileItem = NSMenuItem(title: "Retile Desktop (Dwindle)", action: #selector(retileDesktop), keyEquivalent: "r")
-        retileItem.keyEquivalentModifierMask = [.option, .command]
-        retileItem.target = self
-        menu.addItem(retileItem)
+        // 这里必须请求 Manual Reconcile，而不是重建容器树：菜单键位保留 `⌥⌘R`，
+        // 用户获得的修复能力变了，但不必重新学习快捷键。
+        let reconcileItem = NSMenuItem(title: "Reconcile", action: #selector(reconcileDesktop), keyEquivalent: "r")
+        reconcileItem.keyEquivalentModifierMask = [.option, .command]
+        reconcileItem.target = self
+        menu.addItem(reconcileItem)
 
         menu.addItem(NSMenuItem.separator())
 
@@ -306,8 +345,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         quitItem.target = self
         menu.addItem(quitItem)
 
-        item.menu = menu
-        self.statusItem = item
+        return menu
     }
 
     // MARK: - 菜单动作
@@ -317,8 +355,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshTilingState()
     }
 
-    @objc private func retileDesktop() {
-        send("retile")
+    @objc private func reconcileDesktop() {
+        send(RPCMethod.reconcile.rawValue)
     }
 
     @objc private func focusLeft() {

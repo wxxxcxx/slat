@@ -375,7 +375,7 @@ extension LayoutConfig {
     /// - absent `keys` → empty list (no global hotkeys), not an error
     /// - `keys = {}` → empty list, not an error
     /// - `keys` present but not a table → type error
-    /// - a map-shaped table (`keys = { retile = "cmd+alt+r" }`) → error, because it would
+    /// - a map-shaped table (`keys = { reconcile = "cmd+alt+r" }`) → error, because it would
     ///   otherwise read as zero entries and look like "no hotkeys configured"
     /// - an entry that is not a table → error
     /// - `chord` or `action` missing → error

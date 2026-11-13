@@ -2,10 +2,10 @@ import Foundation
 
 /// One of the actions Spool can perform when a configured key chord is pressed.
 ///
-/// This is the *configured* name of an action: `HotkeyAction.retile` is spelled `"retile"` in
+/// This is the *configured* name of an action: `HotkeyAction.reconcile` is spelled `"reconcile"` in
 /// `~/.config/spool/init.lua`. It lives here in `SpoolSettings` — not in the engine — because
-/// the configuration loader must turn `action = "retile"` into a value without knowing anything
-/// about what "retiling" does. `SpoolCore` owns the behaviour and converts one of these into
+/// the configuration loader must turn `action = "reconcile"` into a value without knowing anything
+/// about what "reconciling" does. `SpoolCore` owns the behaviour and converts one of these into
 /// its own `GlobalHotkeyManager.Action` (`GlobalHotkeyManager.Action.init(_:)`).
 ///
 /// The twelve cases mirror the twelve bindings that used to be hardcoded in
@@ -15,7 +15,7 @@ import Foundation
 /// `HotkeyAction.focusLeft.rawValue == "focusLeft"` without a hand-written table that could
 /// drift out of sync.
 public enum HotkeyAction: String, CaseIterable, Equatable, Hashable, Sendable, CustomStringConvertible {
-    case retile
+    case reconcile
     case focusLeft
     case focusRight
     case focusUp

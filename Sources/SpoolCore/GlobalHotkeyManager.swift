@@ -10,7 +10,8 @@ import SpoolSettings
 /// - Intercepts the chords configured in `~/.config/spool/init.lua` globally, across all applications.
 /// - Suppresses matched keystrokes so they do not reach the foreground application (e.g. `⌥⌘H`
 ///   would otherwise hide apps).
-/// - Dispatches actions directly to the active TilingCoordinator or LPC client.
+/// - Dispatches actions to the active TilingCoordinator; the manual refresh enters through the
+///   same RPC dispatcher as the CLI.
 ///
 /// ## Where the chords come from
 ///
@@ -30,7 +31,7 @@ public final class GlobalHotkeyManager {
     public static let shared = GlobalHotkeyManager()
 
     public enum Action: Sendable {
-        case retile
+        case reconcile
         case focusLeft
         case focusRight
         case focusUp
@@ -236,7 +237,7 @@ extension GlobalHotkeyManager.Action {
     /// `KeyBindingTests` asserts that all twelve configured names convert.
     public init(_ hotkeyAction: HotkeyAction) {
         switch hotkeyAction {
-        case .retile: self = .retile
+        case .reconcile: self = .reconcile
         case .focusLeft: self = .focusLeft
         case .focusRight: self = .focusRight
         case .focusUp: self = .focusUp
@@ -261,7 +262,7 @@ extension GlobalHotkeyManager.Action {
     /// the compiler knows about.
     var hotkeyAction: HotkeyAction {
         switch self {
-        case .retile: return .retile
+        case .reconcile: return .reconcile
         case .focusLeft: return .focusLeft
         case .focusRight: return .focusRight
         case .focusUp: return .focusUp

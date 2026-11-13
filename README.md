@@ -14,6 +14,7 @@ Spool 把窗口放进一棵 i3 风格的容器树：树的形状决定屏幕怎�
 - **方向聚焦**：照抄 i3 的 `get_tree_next` 树遍历，四档回环策略（`off` / `on` / `force` / `workspace`），默认 `off`。
 - **浮动层**：与容器树并列的扁平列表，左右导航、`AXRaise` 倒序抬升的 Z 序、独立于平铺层的焦点归属。
 - **每 Space 一棵树**：macOS 接管 Space 的拓扑与可见性，Spool 为每个原生 Space 维护独立的容器树与对账节拍。
+- **Manual Reconcile**：执行 `spool reconcile` 或按 `⌥⌘R`，按系统事实修正窗口，同时保留现有容器树与比例。
 - **Lua 配置**：`~/.config/spool/init.lua`，字段直接写成全局变量，`keys` 表列出快捷键。
 
 ## 安装与运行
@@ -44,7 +45,7 @@ focus floating    焦点移入浮动层（最近使用的那一个）
 focus tiling      焦点移回平铺层
 move <dir>        浮动窗口向指定方向移动 20px
 resize <dir>      浮动窗口向指定方向扩展/收缩 20px
-retile            按活跃顺序重算当前桌面的螺旋二分布局
+reconcile         请求一次 Manual Reconcile，修正系统事实并保留现有布局
 toggle            开启 / 暂停平铺管理
 toggleFloating    焦点窗口在容器树与浮动层之间切换
 rescue            把所有离屏窗口召回屏幕中央
@@ -59,7 +60,7 @@ config reset      备份当前配置并替换为内置默认
 config show       打印内置默认配置
 ```
 
-地址是本地 Unix Domain Socket；`rpc` 是逃生口，也是补命令之前的临时手段。
+地址是本地 Unix Domain Socket；`rpc` 是逃生口，也是补命令之前的临时手段。`spool reconcile` 与默认的 `⌥⌘R` 请求同一次 Manual Reconcile。
 
 ## 配置
 
@@ -77,7 +78,7 @@ minContainerSize = { width = 80, height = 80 }
 iconOnlyThreshold = { width = 200, height = 150 }
 
 keys = {
-  { chord = "cmd+alt+r", action = "retile" },
+  { chord = "cmd+alt+r", action = "reconcile" },
   { chord = "cmd+alt+h", action = "focusLeft" },
   { chord = "cmd+alt+l", action = "focusRight" },
   { chord = "cmd+alt+k", action = "focusUp" },
@@ -93,7 +94,8 @@ keys = {
 
 字段语义与每条规则的理由见：
 
-- 布局、四态、气泡底板、分割把手、拖拽交换、重排：`.scratch/layout-core/spec.md`
+- 布局、四态、气泡底板、分割把手、拖拽交换：`.scratch/layout-core/spec.md`
+- Manual Reconcile、窗口层序与拖动手势：`.scratch/manual-reconcile/spec.md`
 - 方向聚焦、焦点栈、回环策略：`.scratch/focus-navigation/spec.md`
 - 浮动层的分类、导航、几何命令、Z 序：`.scratch/floating-layer/spec.md`
 - 每 Space 独立树、对账、代理窗口、崩溃安全：`.scratch/space-isolation/spec.md`

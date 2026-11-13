@@ -355,7 +355,7 @@ public final class LuaRuntime {
     /// `true` when `table` exists and holds at least one key/value pair.
     ///
     /// Used to tell `keys = {}` (an empty list: legal, means "no hotkeys") apart from
-    /// `keys = { retile = "cmd+alt+r" }` (a map: rejected, because `tableLength` would report
+    /// `keys = { reconcile = "cmd+alt+r" }` (a map: rejected, because `tableLength` would report
     /// `0` for it and the configuration would silently lose its author's intent).
     public func tableHasAnyKey(named name: String) -> Bool {
         let top = lua_gettop(luaState)

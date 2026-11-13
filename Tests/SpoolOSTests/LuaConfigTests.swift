@@ -365,7 +365,7 @@ struct LuaConfigTests {
         #expect(lua.tableLength("keys") == 12)
 
         let expected: [(String, String)] = [
-            ("cmd+alt+r", "retile"),
+            ("cmd+alt+r", "reconcile"),
             ("cmd+alt+h", "focusLeft"),
             ("cmd+alt+l", "focusRight"),
             ("cmd+alt+k", "focusUp"),
