@@ -36,6 +36,8 @@
 
 沿用 `.scratch/architecture-reset/spec.md` 的同一条：每个阶段结束时 `swift test` 全绿，且测试数量**只允许因为测试被搬到新目标而变动，不允许因为某条测试被删掉而减少**（`.git/hooks/pre-commit` 机械执行）。
 
+> **2026-11-13 修订（supersedes）：** 上述计数规则保留为本轮历史记录；当前提交门禁已由 [test-surface-deepening ticket 01](../test-surface-deepening/issues/01-replace-test-count-gate.md) 替换。`swift test` 仍须全绿；测试声明可有替代地下降，但同一提交必须更新 `.scratch/test-surface-deepening/spec.md` 迁移账本，否则钩子拒绝。禁止 `--no-verify`。
+
 另加一条本 spec 特有的：**凡涉及 Mission Control / Space 归属的修复，`## Answer` 里必须写明真机验证结果**。这一类行为没有任何自动化断言能证明——`.transient` 的效果需要一个真实的 F3 按键，替身的 Space 归属需要真的切一次 Space。写明"未验证"比写成"已修复"要好。
 
 ## 补充说明：03 号的复核过程值得记一笔
