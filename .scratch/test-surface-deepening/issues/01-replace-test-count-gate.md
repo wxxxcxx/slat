@@ -15,6 +15,7 @@
 ## Answer
 
 实现提交：`d5b8879`（`Replace test count gate with migration ledger check`）。
+合并提交：`835737c`（`Merge ticket 01 test count gate replacement`）。
 
 提交钩子的可版本控制源码位于 `.githooks/pre-commit`，由 `scripts/install-pre-commit.sh` 安装到共享 Git 目录。钩子只统计 staged `Tests/**/*.swift` 中的真实 `@Test` 声明，当前仓库报告为 **481**，不再把旧式 `func test...` 名称重复计入原有的 602。声明数下降时，若 `.scratch/test-surface-deepening/spec.md` 未在同一提交中更新则拒绝；账本已暂存更新则允许。删除账本不能充当授权。
 
