@@ -85,11 +85,11 @@
 | 18 | `LayoutCommandTests` / Layout Command Wiring Tests | 7 | `ContainerTree.setOrientation` 与 `RPCMethod.layout` | M/X：树行为并入树 suite，协议 raw value 交给 IPC 契约 | 5 |
 | 19 | `LayoutConfigTests` / LayoutConfig JSON decoding & config file loading | 11 | `LayoutConfig` 解码与 `parseLua/load` | M：默认、部分字段、非法输入、文件加载四组 | 8 |
 | 20 | `LayoutConvergenceTests` / 布局在系统不服从一次写入时收敛 | 5 | `TilingCoordinator` / `LayoutApplier` 的收敛结果 | M：并入 `Coordinator layout / Placement and convergence`，保留容差、拖动拉回、停手与固定尺寸结果 | 5 |
-| 21 | `LayoutSchedulerTests` / Layout scheduler flushes only when dirty and ungated | 12 | `LayoutScheduler` 的脏标记、闸门和队列契约 | K/M：保留调度器接口测试，合并 gate 组合 | 10 |
+| 21 | `LayoutSchedulerTests` / Layout scheduler flushes only when dirty and ungated | 12 | `LayoutScheduler` 的脏标记、闸门和队列契约 | K/M：保留调度器接口测试，合并 gate 组合（ticket 08 完成，10 条） | 10 |
 | 22 | `LayoutSkipTests` / Layout pass skips unchanged windows | 21 | `TilingCoordinator` 的 effect/live-frame 可观察结果 | M/R：并入 `Coordinator layout / Skipped work`；普通、debug 短路、应用改尺寸、parked 四组场景，其余由 effect 相等与收敛场景替代 | 4 |
 | 23 | `LuaConfigTests` / Lua configuration loading | 25 | `LayoutConfig.parseLua/load` 与整份回退 | M：默认、字段形状、回退、沙箱/预算、文件生命周期 | 15 |
 | 24 | `LuaRuntimeTests` / Lua runtime | 21 | 不作为独立接口；由 `LayoutConfig.parseLua` 的行为覆盖 | R/D：保留 3 条外部安全契约，其余由 23 的配置场景替代 | 3 |
-| 25 | `ManualReconcileTests` / Manual reconcile requests a full sync tick | 16 | `TilingCoordinator.requestReconcile()` + `LayoutScheduler` | M：立即执行、queued、暂停、树保持、执行中事件五组 | 9 |
+| 25 | `ManualReconcileTests` / Manual reconcile requests a full sync tick | 16 | `TilingCoordinator.requestReconcile()` + `LayoutScheduler` | M：立即执行、queued、暂停、树保持、执行中事件五组（ticket 08 完成，9 条） | 9 |
 | 26 | `ManualReconcileUserSurfaceTests` / Manual Reconcile user surface | 5 | CLI 当前入口、帮助、退出码和文档 | M/R：README、真实 CLI 帮助、旧命令失败各留 1 条；默认键位由 Lua 配置契约覆盖，源码术语检查无用户可观察契约而删除 | 3 |
 | 27 | `MenuTests` / Menu bar commands | 1 | `SpoolAppCore` 菜单到 RPC 映射 | K | 1 |
 | 28 | `ModifierDragSwapTests` / A cmd+alt drag swaps the window under the cursor | 4 | `TilingCoordinator` 手势结果 | M：并入拖动/命中场景组 | 4 |
@@ -106,7 +106,7 @@
 | 39 | `StandInWindowBehaviorTests` / Stand-in windows stay out of Mission Control | 2 | `SpoolCore` UI 窗口行为 | K | 2 |
 | 40 | `System/WindowFilterContractTests` / SpoolOS window filtering contracts | 6 | `SpoolOS` 窗口过滤 fallback | M：无 AX fallback、可读 subrole 与尺寸 floor 合成一个过滤契约 | 4 |
 | 41 | `SwapCommandTests` / Swap Command Wiring Tests | 5 | `ContainerTree.swapDirection` 与方向词解析 | M/X：树行为并入树 suite，词法归命令输入契约 | 4 |
-| 42 | `SyncTickTests` / Sync tick lays out without a membership change | 7 | `TilingCoordinator` 的 tick 可观察结果 | R/D：按布局/焦点顺序重组；删除“协调器委派给 SyncTick”的结构测试 | 4 |
+| 42 | `SyncTickTests` / Sync tick lays out without a membership change | 7 | `TilingCoordinator` 的 tick 可观察结果 | R/D：按布局/焦点顺序重组；删除“协调器委派给 SyncTick”的结构测试（ticket 08 完成，4 条） | 4 |
 | 43 | `TilingEvaluatorTests` / Four-State Tiling Evaluator Tests | 8 | `TilingEvaluator` 的四态与固定尺寸边界 | K：suite 改为 TilingEvaluator four-state decisions（ticket 05 完成，8 条） | 8 |
 | 44 | `VisibleSpaceReconcileTests` / Visible Space full reconciliation | 18 | `TilingCoordinator` 的 Visible Space 生命周期 | M：Space 集合、显示归属、成员变化、不可见 Space 四组 | 10 |
 | 45 | `WindowClassifierTests` / Floating window classification | 9 | `WindowClassifier` 的分类规则 | M：规则表与缓存边界（ticket 05 完成，6 条） | 6 |
@@ -127,7 +127,7 @@
 - `KeyChordTests`：`KeyModifiers is an OptionSet with distinct bits`。位形状是类型实现细节，别名和行为表已经覆盖用户契约。
 - `WindowLayerOrderTests`：`the engine never calls WindowServer's layer API directly`。这是架构约束；由 `DesktopReading` seam、代码审查或静态检查保证，不应靠运行时的测试假实现证明。 Ticket 06 已删除。
 - `WindowLayerOrderTests`：`FakeDesktop returns the preset layer order`。它在测试假实现本身，不测试生产行为。 Ticket 06 已删除。
-- `SyncTickTests`：`the coordinator's tick delegates to SyncTick rather than deciding for itself`。它断言内部委派结构，调用方无法观察。
+- `SyncTickTests`：`the coordinator's tick delegates to SyncTick rather than deciding for itself`。它断言内部委派结构，调用方无法观察。 Ticket 08 已删除。
 - `SpoolOSTests`：只有在系统 adapter 无法在当前环境稳定提供事实上，才删除纯 facade 自测；`SystemDesktop().switchSpace`/`SystemCapture` 的明确错误契约按 R5 保留。
 
 ### 替换到更深接口
