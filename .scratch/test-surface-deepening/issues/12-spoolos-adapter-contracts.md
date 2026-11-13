@@ -4,11 +4,23 @@
 
 **阻塞于：** 01（替换测试计数硬门）
 
-**状态：** ready-for-agent
+**状态：** resolved
 
-- [ ] Display/Space 标识、未知值、Codable 和转换边界保持覆盖。
-- [ ] 窗口过滤 presets、own-process 排除和尺寸 floor 按同一契约组织。
-- [ ] CG 与 AX 尺寸优先级、无 Accessibility fallback 和非标准窗口边界保持覆盖。
-- [ ] daemon 的 accessory 入口、事件注册和停止清理可独立验证。
-- [ ] 几何值测试移到其真实所属的值契约面，删除纯 facade 重复和假实现自测。
-- [ ] `swift test` 全绿，迁移账本中对应条目完成。
+- [x] Display/Space 标识、未知值、Codable 和转换边界保持覆盖。
+- [x] 窗口过滤 presets、own-process 排除和尺寸 floor 按同一契约组织。
+- [x] CG 与 AX 尺寸优先级、无 Accessibility fallback 和非标准窗口边界保持覆盖。
+- [x] daemon 的 accessory 入口、事件注册和停止清理可独立验证。
+- [x] 几何值测试移到其真实所属的值契约面，删除纯 facade 重复和假实现自测。
+- [x] `swift test` 全绿，迁移账本中对应条目完成。
+
+
+## Answer
+
+TDD 先补了 daemon 事件源生命周期契约：重复调用 `start()` 原先会重复注册 4 个 mouse monitor；测试先红，生产实现加 `isStarted` 守卫后转绿。随后把系统能力层测试收拢为四个接口面：
+
+- `System/SpoolOSModelContractTests`：Display/Space/Window 值契约、`DisplayInfo` Codable、`WindowLimits`、AX 错误映射与 Capture 明确失败。
+- `System/WindowFilterContractTests`：preset、on-screen/own-process、AX fallback、CG/AX 尺寸优先级和组合过滤。
+- `System/EventEntryTests`：accessory 启动顺序、全局/本地事件接线、重复启动与 stop 清理。
+- `Settings/GeometryValueContractTests`：几何值及其 CoreGraphics bridge 归回 `SpoolSettings` 契约面。
+
+删除了只调用 facade、真实桌面枚举无稳定断言、`ManagedWindows` 分类重复以及 `SpaceID` 类型隔离的自测。迁移账本已同步记录替代测试与删除理由。提交前完整 `swift test` 全绿；最终声明数由 481 降至 455，suite 由 52 降至 49。

@@ -65,13 +65,13 @@
 
 | # | 当前文件 / suite | 现有 | 目标接口与去向 | 处理 | 目标约数 |
 | ---: | --- | ---: | --- | --- | ---: |
-| 01 | `AppKitEventEntryTests` / daemon enters AppKit as an accessory application | 3 | `SpoolOS` Daemon AppKit event entry | K | 3 |
+| 01 | `System/EventEntryTests` / SpoolOS daemon AppKit event entry | 3 | `SpoolOS` daemon AppKit event entry | K：补重复 `start()` 不重复注册 monitor 的生命周期契约 | 4 |
 | 02 | `ConfigFileOperationsTests` / spool config file operations | 13 | `ConfigFileOperations.check/reset` | M：按 check、reset、默认文件三组场景合并 | 10 |
 | 03 | `ContainerTreeTests` / Container Tree & i3 Layout Tests | 33 | `ContainerTree` 树操作与布局 | M/R：按 dwindle、focus、slot/ratio、orientation 四组不变式重组 | 12 |
 | 04 | `ContainerUnderTests` / The container under the cursor | 3 | `DragToSwap.containerUnder` 与协调器手势场景 | M：并入手势/命中测试组 | 3 |
 | 05 | `DiagnosticsTests` / Engine failures are reported instead of swallowed | 8 | `TilingCoordinator` + `DiagnosticsReporting` | M：按写入拒绝、窗口消失、跳过三组行为合并重复断言 | 7 |
 | 06 | `DisplaySpaceTests` / Display targeting and Space reads | 5 | `TilingCoordinator` 的显示器目标与 `SystemDesktop` 明确错误契约 | K/M：布局场景留在协调器，adapter 契约单独保留 | 4 |
-| 07 | `DisplayTypeTests` / Display Type Tests | 11 | `SpoolOS` 的 `DisplayID`、`DisplayType`、`SpaceType` 值契约 | M：默认值、未知值、Codable/描述合成到一组模型契约 | 7 |
+| 07 | `System/SpoolOSModelContractTests` / SpoolOS model contracts | 11 | `SpoolOS` 的 `DisplayID`、`SpaceType`、`DisplayInfo` 值契约 | M：标识、未知值、Codable/描述与显示桥接合成一组，并补 `DisplayInfo` 往返 | 8 |
 | 08 | `DragReconcileTests` / Dragging only leaves real window changes dirty | 13 | `TilingCoordinator` 的拖动闸门与窗口事实 | M：闸门、噪声事件、消失事件三个场景组 | 7 |
 | 09 | `FloatingDefectTests` / Floating window defect fixes D1-D5 | 14 | `TilingCoordinator` 的浮动动作、分类缓存和焦点回退 | M/R：按用户行为重命名，不保留缺陷批次作为 suite | 9 |
 | 10 | `FloatingGeometryTests` / Floating geometry | 11 | `FloatingGeometry` 命令结果 | M：移动、缩放、clamp、settle 四组（ticket 05 完成，6 条） | 6 |
@@ -99,24 +99,24 @@
 | 32 | `RescueTests` / Rescue reports how many windows it moved | 6 | `TilingCoordinator` rescue 结果与 CLI/IPC 用户面 | M/X：坐标/拒绝结果留协调器，CLI 成功语义交给 15/26 | 4 |
 | 33 | `ScreenCaptureTests` / Screen capture goes through a port | 3 | `TilingCoordinator` + `Capture` port | K/M：保留端口协作和权限降级 | 3 |
 | 34 | `SessionWindowSetObserverTests` / Session window set observation | 7 | `SessionWindowSetObserving` + 协调器接线 | M：观察器事实、失败快照、启动/停止、协调器脏标记 | 5 |
-| 35 | `SpaceIDTests` / SpaceID Tests | 6 | `SpaceID` 的值与 Codable 契约 | M：字面量/相等/哈希/编码合成一组 | 3 |
+| 35 | `System/SpoolOSModelContractTests` / SpoolOS model contracts | 6 | `SpaceID` 的值与 Codable 契约 | M：字面量/相等/哈希/编码合成一组 | 3 |
 | 36 | `SpaceSwitchStandInTests` / Switching Spaces discards the previous Space's stand-ins | 2 | `TilingCoordinator` 的 Space 生命周期 | M：并入 Space/stand-in 场景组 | 2 |
-| 37 | `SpoolOSTests` / SpoolOS Unified Window Model Tests | 7 | `SpoolOS` 模型、权限、枚举 facade | M/X：几何值移到 `SpoolSettings` 契约；系统 adapter 只保留明确可区分的失败 | 4 |
+| 37 | `System/SpoolOSModelContractTests` + `Settings/GeometryValueContractTests` | 7 | `SpoolOS` 模型与明确 adapter 失败；`SpoolSettings` 几何值 | X/M：删除权限、枚举与 facade 无断言自测；几何值移到 `SpoolSettings`，保留 WindowLimits/Window/AX 错误/Capture 失败 | 5 |
 | 38 | `StandInPresenterTests` / Stand-in presentation goes through a port | 4 | `TilingCoordinator` + `StandInPresenter` | K/M：保留呈现顺序和降级 | 4 |
 | 39 | `StandInWindowBehaviorTests` / Stand-in windows stay out of Mission Control | 2 | `SpoolCore` UI 窗口行为 | K | 2 |
-| 40 | `StandardWindowFallbackTests` / Standard window fallback without Accessibility | 6 | `SpoolOS` 窗口过滤 fallback | K/M：保留 layer/subrole/size floor 的边界契约 | 5 |
+| 40 | `System/WindowFilterContractTests` / SpoolOS window filtering contracts | 6 | `SpoolOS` 窗口过滤 fallback | M：无 AX fallback、可读 subrole 与尺寸 floor 合成一个过滤契约 | 4 |
 | 41 | `SwapCommandTests` / Swap Command Wiring Tests | 5 | `ContainerTree.swapDirection` 与方向词解析 | M/X：树行为并入树 suite，词法归命令输入契约 | 4 |
 | 42 | `SyncTickTests` / Sync tick lays out without a membership change | 7 | `TilingCoordinator` 的 tick 可观察结果 | R/D：按布局/焦点顺序重组；删除“协调器委派给 SyncTick”的结构测试 | 4 |
 | 43 | `TilingEvaluatorTests` / Four-State Tiling Evaluator Tests | 8 | `TilingEvaluator` 的四态与固定尺寸边界 | K：suite 改为 TilingEvaluator four-state decisions（ticket 05 完成，8 条） | 8 |
 | 44 | `VisibleSpaceReconcileTests` / Visible Space full reconciliation | 18 | `TilingCoordinator` 的 Visible Space 生命周期 | M：Space 集合、显示归属、成员变化、不可见 Space 四组 | 10 |
 | 45 | `WindowClassifierTests` / Floating window classification | 9 | `WindowClassifier` 的分类规则 | M：规则表与缓存边界（ticket 05 完成，6 条） | 6 |
-| 46 | `WindowFilterTests` / Window filter presets | 8 | `SpoolOS` 窗口过滤 presets | M：preset 语义与尺寸/进程排除四组 | 5 |
+| 46 | `System/WindowFilterContractTests` / SpoolOS window filtering contracts | 8 | `SpoolOS` 窗口过滤 presets | M：preset、on-screen 与 own-process 排除合成一组；删除真实桌面 facade 遍历和 Fake/Core 分类自测 | 3 |
 | 47 | `WindowLayerOrderTests` / Window layer order under the pointer | 6 | `TilingCoordinator` 的层序选择 | M/D：保留 3 条用户可见选择；删除 adapter 直调断言和 Fake 自测 | 3 |
 | 48 | `WindowObservationTests` / Window facts mark the layout dirty | 4 | `SpoolOS.WindowObserving` + 协调器脏标记 | M：事实覆盖、重复事件、失败恢复三组 | 3 |
 | 49 | `WindowPortsLayoutTests` / Layout runs entirely through injected desktop ports | 4 | `TilingCoordinator` 的端口端到端场景 | R/M：作为布局场景基线保留 4 条，合并到目标布局 suite | 4 |
-| 50 | `WindowSizeFilterTests` / Window size floor reads CG bounds (D4) | 15 | `SpoolOS` 的 CG/AX 尺寸优先级和过滤器 | M：来源优先级、未知尺寸、own-process 三组 | 8 |
+| 50 | `System/WindowFilterContractTests` / SpoolOS window filtering contracts | 15 | `SpoolOS` 的 CG/AX 尺寸优先级和过滤器 | M：CG/AX 优先级、未知尺寸与组合过滤合成三组 | 3 |
 
-**合计：现有 481 条，第一阶段约 293 条声明。** 这个数字不是验收指标；若某个行为无法在目标接口上被覆盖，应保留测试并重新讨论 seam，而不是为了数字删除它。
+**合计：现有 481 条，第一阶段约 288 条声明。** 这个数字不是验收指标；若某个行为无法在目标接口上被覆盖，应保留测试并重新讨论 seam，而不是为了数字删除测试。
 
 ## 明确的删除与替换候选
 
