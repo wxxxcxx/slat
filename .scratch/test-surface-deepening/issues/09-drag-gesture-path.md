@@ -20,11 +20,12 @@
 - `Modifier and drop results`：同一组参数化场景同时驱动真实窗口与 stand-in 拖动，覆盖按下时刻的 `cmd+alt`、缺失或只按一个修饰键、成功换位、落空，以及武装状态不会跨拖动来源泄漏。
 - `Gate and dirty state`：覆盖鼠标边缘本身不置脏、真实移动/尺寸事实在闸门关闭期间保留、成功换位在没有窗口事实时仍请求布局、源窗口消失释放闸门、两种拖动来源共享同一闸门且不提前打开，以及应用激活/Space 事件保留各自的置脏理由。
 
-`CoordinatorScenario` 现在提供共享的 `ScenarioWindowObserver`、`ScenarioProxyEventSource`、`scheduler` 与 `geometry`，后续手势场景无需重建协调器接线。原三个浅层 suite 的 20 条声明替换为新 suite 的 13 条声明；落空场景合并进跨真实窗口/stand-in 的参数化修饰键契约，覆盖未丢失。迁移账本中第 04、08、28 行已按实际目标和去向更新，总目标数从 275 调整为 273。
+`CoordinatorScenario` 现在提供共享的 `ScenarioWindowObserver`、`ScenarioProxyEventSource`、`scheduler` 与 `geometry`，后续手势场景无需重建协调器接线。原三个浅层 suite 的 20 条声明替换为新 suite 的 13 条声明；落空场景合并进跨真实窗口/stand-in 的参数化修饰键契约，覆盖未丢失。迁移账本中第 04、08、28 行已按实际目标和去向更新。并入最新集成分支后，本 ticket 的 14 条原目标变为 13 条，账本总目标数相应从 270 调整为 269。
 
 验证：
 
 - 开工前 `swift test`：**403 tests / 48 suites passed**。
 - TDD 红灯：新场景首次编译缺少 `CoordinatorScenario` 的手势观察端口、代理事件端口、`scheduler` 与 `geometry`。
 - 新 suite：**13 tests / 4 suites passed**。
-- 提交前完整 `swift test`：**396 tests / 49 suites passed**。
+- ticket 提交前完整 `swift test`：**396 tests / 49 suites passed**。
+- 合并最新集成分支后完整 `swift test`：**333 tests / 49 suites passed**。
