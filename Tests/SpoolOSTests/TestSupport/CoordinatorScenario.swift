@@ -69,12 +69,17 @@ final class CoordinatorScenario {
     init(
         screen: Rect = SharedFixtures.screen,
         config: LayoutConfig = LayoutConfig(padding: LayoutPadding(all: 12), gap: 12),
+        displays: [DisplayInfo]? = nil,
         windows: [(LiveWindow, WindowLimits)] = [],
-        treeWindowIDs: [WindowID] = []
+        treeWindowIDs: [WindowID] = [],
+        observer: WindowObserving? = nil,
+        sessionWindowSetObserver: SessionWindowSetObserving? = nil
     ) {
         self.screen = screen
         self.config = config
-        self.display = SharedFixtures.display(id: "test", screen)
+        let displays = displays ?? [SharedFixtures.display(id: "test", screen)]
+        self.display = displays.first(where: \.isActive) ?? displays.first
+            ?? SharedFixtures.display(id: "test", screen)
         self.log = OrderedEventLog()
         self.desktop = FakeDesktop(log: log)
         let writer = FakeWindowWriter(log: log, desktop: desktop)
@@ -86,7 +91,7 @@ final class CoordinatorScenario {
         self.standIns = FakeStandInPresenter(log: log)
         self.events = SystemEventSources()
 
-        desktop.setDisplays([display])
+        desktop.setDisplays(displays)
         for (window, limits) in windows {
             desktop.insert(window, limits: limits)
         }
@@ -98,9 +103,10 @@ final class CoordinatorScenario {
             diagnostics: diagnostics,
             standIns: standIns,
             capture: FakeCapture(log: log),
-            observer: windowObserver,
+            observer: observer ?? windowObserver,
             eventSource: events,
-            proxyEventSource: nil
+            proxyEventSource: nil,
+            sessionWindowSetObserver: sessionWindowSetObserver
         )
 
         let tree = ContainerTree(config: config)
