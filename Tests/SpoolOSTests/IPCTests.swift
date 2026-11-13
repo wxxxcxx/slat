@@ -61,37 +61,34 @@ struct IPCTests {
         #expect(!RPCMethod.allCases.contains { $0.rawValue == "retile" })
     }
 
-    @Test("CLI treats a ran reconcile response as success")
-    func reconcileRanIsSuccess() {
-        let response = RPCResponse.ok(id: "1", data: .flat(["status": "ran"]))
+    @Test(
+        "every reconcile wire status is successful",
+        arguments: ReconcileWireStatus.allCases
+    )
+    func reconcileStatusIsSuccess(status: ReconcileWireStatus) {
+        let response = RPCResponse.ok(id: "1", data: .flat(["status": status.rawValue]))
         let result = response.reconcileResult
 
-        #expect(result == .succeeded(.ran))
+        #expect(result == .succeeded(status))
         #expect(result.exitCode == 0)
     }
 
-    @Test("CLI treats a queued reconcile response as success")
-    func reconcileQueuedIsSuccess() {
-        let response = RPCResponse.ok(id: "1", data: .flat(["status": "queued"]))
-        let result = response.reconcileResult
-
-        #expect(result == .succeeded(.queued))
-        #expect(result.exitCode == 0)
-    }
-
-    @Test("CLI treats a disabled reconcile response as success")
-    func reconcileDisabledIsSuccess() {
-        let response = RPCResponse.ok(id: "1", data: .flat(["status": "disabled"]))
-        let result = response.reconcileResult
-
-        #expect(result == .succeeded(.disabled))
-        #expect(result.exitCode == 0)
-    }
-
-    @Test("IPCClient detects when daemon is not running")
+    @Test("IPCClient reports a missing daemon when sending a request")
     func testDaemonNotRunning() {
         let fakeSocket = "/tmp/spool_nonexistent_\(UUID().uuidString).sock"
         #expect(IPCClient.isDaemonRunning(socketPath: fakeSocket) == false)
+
+        do {
+            _ = try IPCClient.send(
+                request: RPCRequest(method: RPCMethod.status.rawValue),
+                socketPath: fakeSocket
+            )
+            Issue.record("Expected sending to a missing daemon to fail")
+        } catch let error as POSIXError {
+            #expect(error.code == .ENOENT)
+        } catch {
+            Issue.record("Expected POSIXError, got \(type(of: error)): \(error)")
+        }
     }
 
     @Test("RPC payload round-trips a nested structure through a real socket")
