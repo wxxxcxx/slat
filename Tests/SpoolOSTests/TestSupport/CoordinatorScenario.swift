@@ -10,14 +10,6 @@ import SpoolSettings
 /// points (`applyLayout`, `requestReconcile`, event closures) and assert on the resulting desktop state and
 /// ordered port events, not on coordinator internals.
 
-private final class ScenarioWindowObserver: WindowObserving {
-    var onChange: ((WindowFactChange) -> Void)?
-
-    func start() {}
-    func stop() {}
-    func observeApplications(_ pids: [ProcessID]) -> [WindowObservationFailure] { [] }
-}
-
 private final class ScenarioWriter: WindowWriting {
     let backing: FakeWindowWriter
     var onNextPlace: (() -> Void)?
@@ -60,10 +52,11 @@ final class CoordinatorScenario {
     let desktop: FakeDesktop
     let writer: FakeWindowWriter
     let diagnostics: FakeDiagnostics
-    private let windowObserver: ScenarioWindowObserver
     private let scenarioWriter: ScenarioWriter
     let standIns: FakeStandInPresenter
     let events: SystemEventSources
+    let observer: ScenarioWindowObserver
+    let proxyEvents: ScenarioProxyEventSource
     let coordinator: TilingCoordinator
 
     init(
@@ -83,13 +76,13 @@ final class CoordinatorScenario {
         self.log = OrderedEventLog()
         self.desktop = FakeDesktop(log: log)
         let writer = FakeWindowWriter(log: log, desktop: desktop)
-        let windowObserver = ScenarioWindowObserver()
         self.writer = writer
-        self.windowObserver = windowObserver
         self.scenarioWriter = ScenarioWriter(backing: writer)
         self.diagnostics = FakeDiagnostics(log: log)
         self.standIns = FakeStandInPresenter(log: log)
         self.events = SystemEventSources()
+        self.observer = ScenarioWindowObserver()
+        self.proxyEvents = ScenarioProxyEventSource()
 
         desktop.setDisplays(displays)
         for (window, limits) in windows {
@@ -103,9 +96,9 @@ final class CoordinatorScenario {
             diagnostics: diagnostics,
             standIns: standIns,
             capture: FakeCapture(log: log),
-            observer: observer ?? windowObserver,
+            observer: observer ?? self.observer,
             eventSource: events,
-            proxyEventSource: nil,
+            proxyEventSource: proxyEvents,
             sessionWindowSetObserver: sessionWindowSetObserver
         )
 
@@ -117,6 +110,10 @@ final class CoordinatorScenario {
     }
 
     var tree: ContainerTree { coordinator.tree }
+    var scheduler: LayoutScheduler { coordinator.scheduler }
+    var geometry: ScreenGeometry {
+        ScreenGeometry(display: display, appKitFlipHeight: screen.maxY)
+    }
 
     func layout() {
         coordinator.applyLayout()
@@ -145,7 +142,7 @@ final class CoordinatorScenario {
 
     /// Report a window fact through the same observer port the coordinator installs in production.
     func emitWindowFact(_ change: WindowFactChange) {
-        windowObserver.onChange?(change)
+        observer.deliver(change)
     }
 
     /// Run an action from inside the next real layout write, so tests can create events that arrive mid-tick.
@@ -170,5 +167,29 @@ final class CoordinatorScenario {
 
     func rejectWrites(to windowID: WindowID) {
         writer.reject(windowID)
+    }
+}
+
+/// 可手动投递窗口事实的观察器；让协调器场景无需启动真实的 AX 观察。
+@MainActor
+final class ScenarioWindowObserver: WindowObserving {
+    var onChange: ((WindowFactChange) -> Void)?
+
+    func start() {}
+    func stop() {}
+    func observeApplications(_ pids: [ProcessID]) -> [WindowObservationFailure] { [] }
+
+    func deliver(_ change: WindowFactChange) {
+        onChange?(change)
+    }
+}
+
+/// 可手动投递 stand-in 手势的事件源；生产装配使用 `ManagedWindows`。
+@MainActor
+final class ScenarioProxyEventSource: ProxyEventSource {
+    var onProxyEvent: ((ManagedWindows.ProxyEvent) -> Void)?
+
+    func deliver(_ event: ManagedWindows.ProxyEvent) {
+        onProxyEvent?(event)
     }
 }

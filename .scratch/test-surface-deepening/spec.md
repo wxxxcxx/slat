@@ -68,11 +68,11 @@
 | 01 | `System/EventEntryTests` / SpoolOS daemon AppKit event entry | 3 | `SpoolOS` daemon AppKit event entry | K：补重复 `start()` 不重复注册 monitor 的生命周期契约 | 4 |
 | 02 | `ConfigFileOperationsTests` / spool config file operations | 13 | `ConfigFileOperations.check/reset` 与默认文件/路径 | M：已完成；按 reset 安全顺序、check 三类结果、默认资源与路径收拢为 10 条场景 | 10 |
 | 03 | `ContainerTreeTests` / Container Tree & i3 Layout Tests | 33 | `ContainerTree` 树操作与导航/布局 | R：12 条连续操作与不变式场景覆盖 dwindle、insert/remove、focus wrapping、slot/ratio、swap 和 orientation；33 条孤立例子被替代 | 12 |
-| 04 | `ContainerUnderTests` / The container under the cursor | 3 | `DragToSwap.containerUnder` 与协调器手势场景 | M：并入手势/命中测试组 | 3 |
+| 04 | `ContainerUnderTests` / The container under the cursor | 3 | `Coordinator drag gestures / Hit testing` 与 `DragToSwap.containerUnder` | M：并入手势/命中测试组（ticket 09 完成，3 条） | 3 |
 | 05 | `DiagnosticsTests` / Engine failures are reported instead of swallowed | 8 | `TilingCoordinator` + `DiagnosticsReporting` | M：并入 `Coordinator layout / Diagnostics`；写入拒绝、窗口消失、跳过级别与 Space 通知保留 | 3 |
 | 06 | `DisplaySpaceTests` / Display targeting and Space reads | 5 | `TilingCoordinator` 的显示器目标与 `SystemDesktop` 明确错误契约 | M：并入 `Coordinator Space lifecycle / Display targeting`；两种 active display 参数化，点击与布局共用目标屏，保留 AppKit 翻转和 adapter 的明确 unsupported 契约 | 4 |
 | 07 | `System/SpoolOSModelContractTests` / SpoolOS model contracts | 11 | `SpoolOS` 的 `DisplayID`、`SpaceType`、`DisplayInfo` 值契约 | M：标识、未知值、Codable/描述与显示桥接合成一组，并补 `DisplayInfo` 往返 | 8 |
-| 08 | `DragReconcileTests` / Dragging only leaves real window changes dirty | 13 | `TilingCoordinator` 的拖动闸门与窗口事实 | M：闸门、噪声事件、消失事件三个场景组 | 7 |
+| 08 | `DragReconcileTests` / Dragging only leaves real window changes dirty | 13 | `TilingCoordinator` 的拖动闸门与窗口事实 | M：并入 `Coordinator drag gestures / Gate and dirty state`；闸门、噪声事件、消失事件三个场景组，落空并入跨拖动来源的修饰键场景（ticket 09 完成，6 条） | 6 |
 | 09 | `FloatingDefectTests` / Floating window defect fixes D1-D5 | 14 | `TilingCoordinator` 的浮动动作、分类缓存和焦点回退 | M/R：按用户行为重命名，不保留缺陷批次作为 suite | 9 |
 | 10 | `FloatingGeometryTests` / Floating geometry | 11 | `FloatingGeometry` 命令结果 | M：移动、缩放、clamp、settle 四组（ticket 05 完成，6 条） | 6 |
 | 11 | `FloatingLayerTests` / Floating layer + Focus ownership | 19 | `FloatingLayer` 与 `FocusOwner` | M：层序、缓存、导航、焦点归属四组（ticket 05 完成，10 条） | 10 |
@@ -92,7 +92,7 @@
 | 25 | `ManualReconcileTests` / Manual reconcile requests a full sync tick | 16 | `TilingCoordinator.requestReconcile()` + `LayoutScheduler` | M：立即执行、queued、暂停、树保持、执行中事件五组（ticket 08 完成，9 条） | 9 |
 | 26 | `ManualReconcileUserSurfaceTests` / Manual Reconcile user surface | 5 | CLI 当前入口、帮助、退出码和文档 | M/R：README、真实 CLI 帮助、旧命令失败各留 1 条；默认键位由 Lua 配置契约覆盖，源码术语检查无用户可观察契约而删除 | 3 |
 | 27 | `MenuTests` / Menu bar commands | 1 | `SpoolAppCore` 菜单到 RPC 映射 | K | 1 |
-| 28 | `ModifierDragSwapTests` / A cmd+alt drag swaps the window under the cursor | 4 | `TilingCoordinator` 手势结果 | M：并入拖动/命中场景组 | 4 |
+| 28 | `ModifierDragSwapTests` / A cmd+alt drag swaps the window under the cursor | 4 | `Coordinator drag gestures / Modifier and drop results` | M：并入拖动/命中场景组（ticket 09 完成，4 条） | 4 |
 | 29 | `MultiDisplayRestoreTests` / A window on another display is not offscreen | 3 | `TilingCoordinator` / `SafetyRestorer` 的屏外判定 | M：并入恢复场景组 | 3 |
 | 30 | `OverlayPlacementTests` / Overlay redraw is skipped when nothing moved | 5 | `OverlayPlacement` 的几何结果 | M：首次、隐藏、未变、变化四组（ticket 05 完成，3 条） | 3 |
 | 31 | `RescueOwnParkedTests` / Orphan rescue leaves our own parked windows alone + A float returns to the tree only when its subrole becomes readable | 4 | `TilingCoordinator` 的 rescue 与浮动归属 | M：并入 rescue/浮动场景组 | 4 |
@@ -116,7 +116,7 @@
 | 49 | `WindowPortsLayoutTests` / Layout runs entirely through injected desktop ports | 4 | `TilingCoordinator` 的端口端到端场景 | R/M：已并入 `Coordinator layout` 的落位、拉回、拒绝与跳过场景；不单列 suite | 0 |
 | 50 | `System/WindowFilterContractTests` / SpoolOS window filtering contracts | 15 | `SpoolOS` 的 CG/AX 尺寸优先级和过滤器 | M：CG/AX 优先级、未知尺寸与组合过滤合成三组 | 3 |
 
-**合计：基线 481 条，第一阶段约 270 条声明。** 这个数字不是验收指标；若某个行为无法在目标接口上被覆盖，应保留测试并重新讨论 seam，而不是为了数字删除它。
+**合计：基线 481 条，第一阶段约 269 条声明。** 这个数字不是验收指标；若某个行为无法在目标接口上被覆盖，应保留测试并重新讨论 seam，而不是为了数字删除它。
 
 ## 明确的删除与替换候选
 
