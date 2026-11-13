@@ -4,7 +4,7 @@
 
 **阻塞于：** 01（替换测试计数硬门）
 
-**状态：** resolved
+Status: resolved
 
 - [x] RPC payload 的嵌套、数字和布尔类型经真实临时 socket 往返仍是原类型。
 - [x] `ran`、`queued`、`disabled` 三种 reconcile 状态都以成功语义退出。
@@ -22,3 +22,7 @@ CLI 用户面收拢为 3 条：README 只呈现 Manual Reconcile 入口；真实
 菜单仍由单一用户可观察测试覆盖：Reconcile 菜单项的标题、快捷键与动作发送 `reconcile` RPC。迁移账本第 15、26 行已记录替代、删除理由与最终声明数；第 27 行保持 1 条。
 
 **合并提交：** `5751658e28a4e683c01c97802af19341d9a5a17e`。
+
+### Review correction
+
+新增真实 CLI 用户面往返：测试启动临时 Unix socket 上的 `IPCServer`，用真实 `.build/debug/spool reconcile` 子进程连接，并断言用户可见输出与退出码 0。daemon-response builder `RPCResponse.reconcile(id:status:)` 由生产 server 与测试共用，不再只靠测试手工构造 `RPCResponse.ok`；`SPOOL_SOCKET_PATH` 只用于让 CLI 与临时 socket 对齐。

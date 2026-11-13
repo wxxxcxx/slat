@@ -70,6 +70,45 @@ public struct WindowFilterOptions: Sendable {
         standardWindowsOnly: false,
         minimumSize: Size(width: 50, height: 50)
     )
+
+    /// Applies the complete filter to one WindowServer fact and its optional AX facts.
+    ///
+    /// `axSubrole` decides standard-window membership when readable. When it is
+    /// unavailable, the WindowServer layer is the fallback. Size filtering prefers
+    /// `cgBounds` and uses `axFrame` only when CoreGraphics reports no bounds.
+    public func admits(
+        _ window: Window,
+        axSubrole: String? = nil,
+        axFrame: Rect? = nil
+    ) -> Bool {
+        if onScreenOnly && !window.isOnScreen {
+            return false
+        }
+        if excludesOwnProcessWindows && window.pid == Self.ownProcessID {
+            return false
+        }
+        if standardWindowsOnly {
+            let isStandard = if let axSubrole {
+                axSubrole == (kAXStandardWindowSubrole as String)
+            } else {
+                window.layer == .normal
+            }
+            if !isStandard {
+                return false
+            }
+        }
+        if let minimumSize {
+            guard let size = window.cgBounds?.size ?? axFrame?.size else {
+                return false
+            }
+            guard size.width >= minimumSize.width && size.height >= minimumSize.height else {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static let ownProcessID = ProcessID(ProcessInfo.processInfo.processIdentifier)
 }
 
 /// Provides window enumeration APIs returning unified `Window` facts.
@@ -79,66 +118,10 @@ public struct WindowFilterOptions: Sendable {
 /// needs an Accessibility probe.
 enum WindowEnumerator {
 
-    // MARK: - Minimum Size Filtering
-
-    /// The size a window should be judged by: the WindowServer's own bounds when it has them,
-    /// the Accessibility frame only when it does not.
-    ///
-    /// `kCGWindowBounds` is already in the dictionary `makeWindow` receives, so preferring it
-    /// costs nothing and works for the windows Accessibility cannot resolve at all. The
-    /// Accessibility frame stays as the fallback for the one case CoreGraphics has no bounds
-    /// for a window it just listed, which no measurement on this machine has produced.
-    static func filterSize(cgBounds: Rect?, axFrame: Rect?) -> Size? {
-        if let cgBounds { return cgBounds.size }
-        if let axFrame { return axFrame.size }
-        return nil
-    }
-
-    /// Evaluates whether a candidate size satisfies the minimum size constraint.
-    ///
-    /// Unknown sizes (`nil`) fail the check: the safe default for unmeasurable surfaces is to exclude them.
-    static func passesMinimumSize(_ size: Size?, minimum: Size) -> Bool {
-        guard let size else { return false }
-        return size.width >= minimum.width && size.height >= minimum.height
-    }
-
-    /// Backwards-compatible overload for callers passing `(size: Size?, minimum: Size)`.
-    internal static func passesMinimumSize(size: Size?, minimum: Size) -> Bool {
-        passesMinimumSize(size, minimum: minimum)
-    }
-
-    /// Determines whether a window satisfies the minimum size requirement of the filter.
-    internal static func passesMinimumSize(window: Window, axFrame: Rect? = nil, minimum: Size) -> Bool {
-        passesMinimumSize(filterSize(cgBounds: window.cgBounds, axFrame: axFrame), minimum: minimum)
-    }
-
-    /// Whether a window is a standard interactive user window.
-    ///
-    /// The Accessibility subrole decides when it is readable. When it is not, the layer alone decides:
-    /// 子角色与 AX 矩形来自同一次 `AXWindows` 查询，`resolveAXElement` 返回 nil 就两者都是 nil，
-    /// 所以"读不到子角色"必然也"读不到 AX 尺寸"。旧退回分支要求 AX 尺寸 > 50，于是"读不到"被当成
-    /// "尺寸不合格"，窗口必然被丢——启动后树为空正是这条分支的结果。
-    ///
-    /// 尺寸这道过滤并没有消失，只是搬到了它该在的地方：`.standardVisible` 的 `minimumSize` 读
-    /// `cgBounds`（WindowServer 自己的事实，不依赖 AX），所以收窄的仍是真正太小的窗口，而不是
-    /// 我们暂时看不见的窗口。
-    static func isStandardWindow(_ window: Window, axSubrole: String?) -> Bool {
-        if let axSubrole {
-            return axSubrole == (kAXStandardWindowSubrole as String)
-        }
-        return window.layer == .normal
-    }
-
-    /// The process doing the enumerating: its own windows are never candidates.
-    private static let ownProcessID = ProcessID(ProcessInfo.processInfo.processIdentifier)
-
-    /// Runs one window through the filter, returning `nil` when it is dropped.
+    /// Runs one window through the public filter aspect, returning `nil` when dropped.
     ///
     /// `axElement` is an autoclosure so the Accessibility probe runs only when the filter
-    /// actually needs it: the `.all` preset never asks for a subrole or an AX frame.
-    ///
-    /// Internal rather than private so tests can verify filter behavior on constructed `Window`
-    /// instances without a real window.
+    /// actually needs a subrole or an AX fallback frame.
     static func filtered(
         _ window: Window,
         filter: WindowFilterOptions,
@@ -147,33 +130,19 @@ enum WindowEnumerator {
         if filter.onScreenOnly && !window.isOnScreen {
             return nil
         }
-        if filter.excludesOwnProcessWindows && window.pid == ownProcessID {
+        if filter.excludesOwnProcessWindows
+            && window.pid == ProcessID(ProcessInfo.processInfo.processIdentifier) {
             return nil
         }
 
-        let element: AXUIElement?
-        if filter.standardWindowsOnly || (filter.minimumSize != nil && window.cgBounds == nil) {
-            element = axElement()
-        } else {
-            element = nil
+        let needsAccessibility = filter.standardWindowsOnly
+            || (filter.minimumSize != nil && window.cgBounds == nil)
+        let element = needsAccessibility ? axElement() : nil
+        let subrole = element.flatMap {
+            AccessibilityBridge.getStringAttribute(kAXSubroleAttribute as CFString, from: $0)
         }
-
-        if filter.standardWindowsOnly {
-            let subrole = element.flatMap {
-                AccessibilityBridge.getStringAttribute(kAXSubroleAttribute as CFString, from: $0)
-            }
-            if !isStandardWindow(window, axSubrole: subrole) {
-                return nil
-            }
-        }
-
-        if let minSize = filter.minimumSize {
-            let axFrame = window.cgBounds == nil ? element.flatMap(Self.frame(of:)) : nil
-            if !passesMinimumSize(filterSize(cgBounds: window.cgBounds, axFrame: axFrame), minimum: minSize) {
-                return nil
-            }
-        }
-        return window
+        let axFrame = window.cgBounds == nil ? element.flatMap(Self.frame(of:)) : nil
+        return filter.admits(window, axSubrole: subrole, axFrame: axFrame) ? window : nil
     }
 
     /// 返回一个引擎坐标点下窗口 ID 的从前到后顺序。
@@ -384,39 +353,8 @@ enum WindowEnumerator {
     // MARK: - Window Creation Helper
 
     /// Builds one `Window` from a `CGWindowListCopyWindowInfo` entry.
-    ///
-    /// Internal rather than private so the filter can be tested against a real
-    /// window-list dictionary without a real window.
     static func makeWindow(from dict: [CFString: Any]) -> Window? {
-        guard let windowNumber = dict[kCGWindowNumber] as? NSNumber else {
-            return nil
-        }
-        let windowID = WindowID(windowNumber.uint32Value)
-        let rawPid = (dict[kCGWindowOwnerPID] as? NSNumber)?.int32Value ?? 0
-        let pid = ProcessID(rawPid)
-        let ownerName = dict[kCGWindowOwnerName] as? String
-        let rawLayer = (dict[kCGWindowLayer] as? NSNumber)?.intValue ?? 0
-        let layer = WindowLayer(rawLayer: rawLayer)
-        let alpha = (dict[kCGWindowAlpha] as? NSNumber)?.doubleValue ?? 1.0
-        let isOnScreen = (dict[kCGWindowIsOnscreen] as? NSNumber)?.boolValue ?? false
-        let sharingState = (dict[kCGWindowSharingState] as? NSNumber)?.intValue ?? 0
-
-        let snapshot = Window.Snapshot(
-            alpha: alpha,
-            sharingState: sharingState,
-            rawLayer: rawLayer
-        )
-
-        let cgBounds = WindowServerBounds.rect(from: dict[kCGWindowBounds])
-
-        return Window(
-            id: windowID,
-            pid: pid,
-            appName: ownerName,
-            layer: layer,
-            isOnScreen: isOnScreen,
-            snapshot: snapshot,
-            cgBounds: cgBounds
-        )
+        Window(windowServerEntry: dict)
     }
+
 }

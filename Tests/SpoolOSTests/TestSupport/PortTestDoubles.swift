@@ -374,6 +374,7 @@ final class FakeWindowWriter: WindowWriting, @unchecked Sendable {
     private var rejected: Set<WindowID> = []
     private var ignoringOrigin: Set<WindowID> = []
     private let log: OrderedEventLog
+    var onNextPlace: (() -> Void)?
 
     init(log: OrderedEventLog, desktop: FakeDesktop) {
         self.log = log
@@ -406,6 +407,9 @@ final class FakeWindowWriter: WindowWriting, @unchecked Sendable {
     }
 
     func place(_ windowID: WindowID, at frame: Rect, clamping: Bool) throws {
+        let action = onNextPlace
+        onNextPlace = nil
+        action?()
         try record(.place, windowID: windowID, frame: frame)
     }
 

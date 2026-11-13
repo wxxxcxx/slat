@@ -10,6 +10,16 @@ import SpoolSettings
 ///
 /// 刻意只有**数据**，没有断言、没有专用引擎：每组测试自己的装配（是否注入假截图、是否先
 /// `retileAll()`）是它自己的事，抽到这里会把不同的前提混成一份。
+struct ScenarioWindow {
+    let live: LiveWindow
+    let limits: WindowLimits
+
+    init(_ live: LiveWindow, limits: WindowLimits = .unconstrained) {
+        self.live = live
+        self.limits = limits
+    }
+}
+
 enum SharedFixtures {
 
     /// 假屏幕：1000×800，引擎坐标（左上原点、Y 向下）。
@@ -63,7 +73,7 @@ enum SharedFixtures {
         title: String,
         limits: WindowLimits = WindowLimits(minWidth: 100, minHeight: 100),
         subrole: String? = "AXStandardWindow"
-    ) -> (LiveWindow, WindowLimits) {
+    ) -> ScenarioWindow {
         let facts = Window(
             id: id,
             pid: 999,
@@ -83,6 +93,6 @@ enum SharedFixtures {
             isMinimized: false,
             isFullScreen: false
         )
-        return (live, limits)
+        return ScenarioWindow(live, limits: limits)
     }
 }

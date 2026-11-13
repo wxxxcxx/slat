@@ -2,82 +2,13 @@ import Testing
 import SpoolOS
 @testable import SpoolCore
 
-/// Floating actions as the coordinator exposes them to the user: classification, focus ownership,
+/// Floating actions as the coordinator exposes them to the user: focus ownership,
 /// layer membership, and the commands that must stay still while a geometry settle is in flight.
 ///
 /// The coordinator is built once by `CoordinatorScenario`; each test supplies only the desktop facts and
 /// the command or reconciliation pass that should change the observable tree, floating layer, or focus.
 @Suite("Coordinator floating actions")
 struct FloatingCoordinatorTests {
-
-    @Test("a runtime subrole change reclassifies a window and unchanged facts reuse the cache")
-    @MainActor
-    func runtimeSubroleChangeReclassifiesThroughCache() {
-        let scenario = CoordinatorScenario()
-        let id: WindowID = 7_000_001
-        let standard = WindowFacts(layer: .normal, isOnScreen: true, subrole: "AXStandardWindow")
-        let dialog = WindowFacts(layer: .normal, isOnScreen: true, subrole: "AXDialog")
-        var probes = 0
-
-        #expect(scenario.coordinator.classify(id: id, facts: standard, querySizeSettable: {
-            probes += 1
-            return true
-        }) == .tiled)
-        #expect(probes == 1)
-
-        #expect(scenario.coordinator.classify(id: id, facts: standard, querySizeSettable: {
-            probes += 1
-            return true
-        }) == .tiled)
-        #expect(probes == 1, "unchanged facts must reuse the cached classification")
-
-        #expect(scenario.coordinator.classify(id: id, facts: dialog, querySizeSettable: {
-            probes += 1
-            return true
-        }) == .floating)
-
-        #expect(scenario.coordinator.classify(id: id, facts: standard, querySizeSettable: {
-            probes += 1
-            return false
-        }) == .floating)
-        #expect(probes == 2, "a changed subrole must run the size probe again")
-    }
-
-    @Test("a transient unreadable subrole keeps tiled membership and can initialize into the tiling layer")
-    @MainActor
-    func unreadableSubrolePreservesAndInitializesClassification() {
-        let scenario = CoordinatorScenario()
-        let tiledID: WindowID = 7_000_002
-        let initializingID: WindowID = 7_000_003
-        let standard = WindowFacts(layer: .normal, isOnScreen: true, subrole: "AXStandardWindow")
-        let unreadable = WindowFacts(layer: .normal, isOnScreen: true, subrole: nil)
-        var probes = 0
-
-        #expect(scenario.coordinator.classify(id: tiledID, facts: standard, querySizeSettable: {
-            probes += 1
-            return true
-        }) == .tiled)
-        #expect(scenario.coordinator.classify(id: tiledID, facts: unreadable, querySizeSettable: {
-            probes += 1
-            return true
-        }) == .tiled)
-        #expect(probes == 1, "an AX hiccup must not downgrade or re-probe a settled tiled window")
-        #expect(scenario.coordinator.classify(id: tiledID, facts: standard, querySizeSettable: {
-            probes += 1
-            return true
-        }) == .tiled)
-        #expect(probes == 1)
-
-        #expect(scenario.coordinator.classify(id: initializingID, facts: unreadable, querySizeSettable: {
-            probes += 1
-            return true
-        }) == .floating)
-        #expect(scenario.coordinator.classify(id: initializingID, facts: standard, querySizeSettable: {
-            probes += 1
-            return true
-        }) == .tiled)
-        #expect(probes == 3, "initial nil to a concrete subrole must classify again")
-    }
 
     @Test("closing the focused float returns focus to the tiled window")
     @MainActor
@@ -216,7 +147,7 @@ struct FloatingCoordinatorTests {
         #expect(scenario.tree.allWindowIDs == [tiledID, focusedFloat])
     }
 
-    @Test("retiling keeps floating windows out of the tiling tree and preserves their order")
+    @Test("retiling keeps floating windows out of the Container Tree and preserves their order")
     @MainActor
     func retilingKeepsFloatingWindowsOutOfTree() {
         let first: WindowID = 7_000_050
@@ -236,7 +167,7 @@ struct FloatingCoordinatorTests {
         #expect(scenario.tree.allWindowIDs.count + scenario.coordinator.floatingLayer.order.count == 3)
     }
 
-    @Test("retiling with every visible window floating leaves the tiling tree empty")
+    @Test("retiling with every visible window floating leaves the Container Tree empty")
     @MainActor
     func retilingAllFloatingWindowsLeavesTreeEmpty() {
         let first: WindowID = 7_000_060

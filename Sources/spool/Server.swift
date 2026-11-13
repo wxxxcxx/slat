@@ -63,7 +63,7 @@ public final class SpoolServer: @unchecked Sendable {
         // `isRunning` 只挡得住同一进程里的重复调用；手工敲第二条 `spool run`、或菜单栏应用
         // 误判"没在跑"都会走到这里。返回前不置 `isRunning`，因为本进程确实没有在服务。
         if IPCClient.isDaemonRunning() {
-            print("⚠️ 已有 spool daemon 在运行（\(defaultSpoolSocketPath)）；本进程不启动第二个引擎。")
+            print("⚠️ 已有 spool daemon 在运行（\(configuredSpoolSocketPath())）；本进程不启动第二个引擎。")
             return
         }
 
@@ -251,7 +251,10 @@ public final class SpoolServer: @unchecked Sendable {
         case .reconcile:
             // ran/queued/disabled 都是调度器给出的有效结论，不是 RPC 失败；CLI 据此选择成功退出码。
             let outcome = coordinator.requestReconcile()
-            return RPCResponse.ok(id: request.id, data: .flat(["status": outcome.rawValue]))
+            guard let status = ReconcileWireStatus(rawValue: outcome.rawValue) else {
+                return RPCResponse.failure(id: request.id, message: "Unknown reconcile outcome '\(outcome.rawValue)'")
+            }
+            return RPCResponse.reconcile(id: request.id, status: status)
 
         case .toggle:
             coordinator.toggleEnabled()

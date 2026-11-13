@@ -1,7 +1,7 @@
 import Testing
 import Foundation
 import CoreGraphics
-@testable import SpoolOS
+import SpoolOS
 
 /// One contract surface for WindowServer filtering: presets, process ownership and the
 /// CG/AX size floor are facets of the same adapter boundary, not separate features.
@@ -43,8 +43,8 @@ struct WindowFilterContractTests {
         #expect(WindowFilterOptions.standardVisible.excludesOwnProcessWindows)
         #expect(WindowFilterOptions.onScreenAnyWindow.excludesOwnProcessWindows)
         #expect(WindowFilterOptions.anywhereAnyWindow.excludesOwnProcessWindows)
-        #expect(WindowEnumerator.filtered(own, filter: .all) == nil)
-        #expect(WindowEnumerator.filtered(other, filter: .all) != nil)
+        #expect(!WindowFilterOptions.all.admits(own))
+        #expect(WindowFilterOptions.all.admits(other))
 
         let allowingOwnProcess = WindowFilterOptions(
             onScreenOnly: true,
@@ -52,17 +52,17 @@ struct WindowFilterContractTests {
             minimumSize: Self.floor,
             excludesOwnProcessWindows: false
         )
-        #expect(WindowEnumerator.filtered(own, filter: allowingOwnProcess) != nil)
+        #expect(allowingOwnProcess.admits(own))
     }
 
     @Test("on-screen presets drop off-screen windows while anywhereAnyWindow keeps them")
     func onScreenContract() {
         let offscreen = Self.window(onScreen: false, cgBounds: Rect(x: 0, y: 0, width: 900, height: 600))
 
-        #expect(WindowEnumerator.filtered(offscreen, filter: .all) != nil)
-        #expect(WindowEnumerator.filtered(offscreen, filter: .standardVisible) == nil)
-        #expect(WindowEnumerator.filtered(offscreen, filter: .onScreenAnyWindow) == nil)
-        #expect(WindowEnumerator.filtered(offscreen, filter: .anywhereAnyWindow) != nil)
+        #expect(WindowFilterOptions.all.admits(offscreen))
+        #expect(!WindowFilterOptions.standardVisible.admits(offscreen))
+        #expect(!WindowFilterOptions.onScreenAnyWindow.admits(offscreen))
+        #expect(WindowFilterOptions.anywhereAnyWindow.admits(offscreen))
     }
 
     @Test("a readable subrole decides standard-window membership on its own")
@@ -70,36 +70,65 @@ struct WindowFilterContractTests {
         let normal = Self.window()
         let floating = Self.window(layer: .floating)
 
-        #expect(WindowEnumerator.isStandardWindow(normal, axSubrole: "AXStandardWindow"))
-        #expect(!WindowEnumerator.isStandardWindow(normal, axSubrole: "AXDialog"))
-        #expect(WindowEnumerator.isStandardWindow(floating, axSubrole: "AXStandardWindow"))
+        #expect(WindowFilterOptions.standardVisible.admits(normal, axSubrole: "AXStandardWindow"))
+        #expect(!WindowFilterOptions.standardVisible.admits(normal, axSubrole: "AXDialog"))
+        #expect(WindowFilterOptions.standardVisible.admits(floating, axSubrole: "AXStandardWindow"))
     }
 
     @Test("an unreadable subrole falls back to the WindowServer layer, not an AX size")
     func unreadableSubroleFallback() {
-        #expect(WindowEnumerator.isStandardWindow(Self.window(cgBounds: nil), axSubrole: nil))
-        #expect(!WindowEnumerator.isStandardWindow(Self.window(layer: .floating), axSubrole: nil))
-        #expect(!WindowEnumerator.isStandardWindow(Self.window(layer: .desktop), axSubrole: nil))
+        let axFrame = Rect(x: 10, y: 10, width: 800, height: 600)
+        #expect(WindowFilterOptions.standardVisible.admits(
+            Self.window(cgBounds: nil),
+            axSubrole: nil,
+            axFrame: axFrame
+        ))
+        #expect(!WindowFilterOptions.standardVisible.admits(
+            Self.window(layer: .floating),
+            axSubrole: nil,
+            axFrame: axFrame
+        ))
+        #expect(!WindowFilterOptions.standardVisible.admits(
+            Self.window(layer: .desktop),
+            axSubrole: nil,
+            axFrame: axFrame
+        ))
     }
 
     @Test("CG bounds win over the AX frame, which is only a fallback")
     func sizeSourcePriority() {
         let cg = Rect(x: 0, y: 33, width: 1470, height: 32)
         let ax = Rect(x: 10, y: 10, width: 800, height: 600)
+        let filter = WindowFilterOptions(
+            onScreenOnly: false,
+            standardWindowsOnly: false,
+            minimumSize: Size(width: 700, height: 500),
+            excludesOwnProcessWindows: false
+        )
 
-        #expect(WindowEnumerator.filterSize(cgBounds: cg, axFrame: ax) == cg.size)
-        #expect(WindowEnumerator.filterSize(cgBounds: nil, axFrame: ax) == ax.size)
-        #expect(WindowEnumerator.filterSize(cgBounds: nil, axFrame: nil) == nil)
+        #expect(!filter.admits(Self.window(cgBounds: cg), axFrame: ax), "CG bounds win even when they fail")
+        #expect(filter.admits(Self.window(cgBounds: nil), axFrame: ax), "AX is the fallback only")
+        #expect(!filter.admits(Self.window(cgBounds: nil), axFrame: nil))
     }
 
     @Test("an unknown or sub-floor size fails, while the exact floor passes")
     func minimumSizeContract() {
-        #expect(!WindowEnumerator.passesMinimumSize(nil, minimum: Self.floor))
-        #expect(!WindowEnumerator.passesMinimumSize(Size.zero, minimum: Self.floor))
-        #expect(!WindowEnumerator.passesMinimumSize(Size(width: 1470, height: 32), minimum: Self.floor))
-        #expect(!WindowEnumerator.passesMinimumSize(Size(width: 49, height: 900), minimum: Self.floor))
-        #expect(!WindowEnumerator.passesMinimumSize(Size(width: 900, height: 49), minimum: Self.floor))
-        #expect(WindowEnumerator.passesMinimumSize(Self.floor, minimum: Self.floor))
+        let filter = WindowFilterOptions(
+            onScreenOnly: false,
+            standardWindowsOnly: false,
+            minimumSize: Self.floor,
+            excludesOwnProcessWindows: false
+        )
+        func admits(_ size: Size?) -> Bool {
+            filter.admits(Self.window(cgBounds: size.map { Rect(origin: .zero, size: $0) }))
+        }
+
+        #expect(!admits(nil))
+        #expect(!admits(Size.zero))
+        #expect(!admits(Size(width: 1470, height: 32)))
+        #expect(!admits(Size(width: 49, height: 900)))
+        #expect(!admits(Size(width: 900, height: 49)))
+        #expect(admits(Self.floor))
     }
 
     @Test("standardVisible admits unreadable AX windows but still enforces the CG size floor")
@@ -107,9 +136,8 @@ struct WindowFilterContractTests {
         let real = Self.window(cgBounds: Rect(x: 0, y: 0, width: 900, height: 600))
         let strip = Self.window(cgBounds: Rect(x: 0, y: 33, width: 1470, height: 32))
 
-        #expect(WindowEnumerator.filtered(real, filter: .standardVisible, axElement: nil) != nil)
-        #expect(WindowEnumerator.isStandardWindow(strip, axSubrole: nil))
-        #expect(WindowEnumerator.filtered(strip, filter: .standardVisible, axElement: nil) == nil)
+        #expect(WindowFilterOptions.standardVisible.admits(real, axSubrole: nil))
+        #expect(!WindowFilterOptions.standardVisible.admits(strip, axSubrole: nil))
     }
 
     @Test("WindowServer dictionaries become Window facts and missing bounds stay unknown")
@@ -121,7 +149,7 @@ struct WindowFilterContractTests {
             onScreen: true,
             bounds: CGRect(x: 0, y: 33, width: 1470, height: 32)
         )
-        let window = try #require(WindowEnumerator.makeWindow(from: entry))
+        let window = try #require(Window(windowServerEntry: entry))
 
         #expect(window.id == WindowID(22_776))
         #expect(window.pid == ProcessID(999))
@@ -130,8 +158,8 @@ struct WindowFilterContractTests {
 
         var withoutBounds = entry
         withoutBounds.removeValue(forKey: kCGWindowBounds)
-        #expect(try #require(WindowEnumerator.makeWindow(from: withoutBounds)).cgBounds == nil)
-        #expect(WindowEnumerator.makeWindow(from: [:]) == nil)
+        #expect(try #require(Window(windowServerEntry: withoutBounds)).cgBounds == nil)
+        #expect(Window(windowServerEntry: [:]) == nil)
     }
 
     @Test("the composed filter drops strips, unknown sizes and own-process windows")
@@ -144,10 +172,10 @@ struct WindowFilterContractTests {
             cgBounds: Rect(x: 0, y: 0, width: 717, height: 898)
         )
 
-        #expect(WindowEnumerator.filtered(strip, filter: .onScreenAnyWindow) == nil)
-        #expect(WindowEnumerator.filtered(real, filter: .onScreenAnyWindow) != nil)
-        #expect(WindowEnumerator.filtered(unknown, filter: .onScreenAnyWindow) == nil)
-        #expect(WindowEnumerator.filtered(own, filter: .onScreenAnyWindow) == nil)
+        #expect(!WindowFilterOptions.onScreenAnyWindow.admits(strip))
+        #expect(WindowFilterOptions.onScreenAnyWindow.admits(real))
+        #expect(!WindowFilterOptions.onScreenAnyWindow.admits(unknown))
+        #expect(!WindowFilterOptions.onScreenAnyWindow.admits(own))
     }
 
     // MARK: - Fixtures

@@ -43,65 +43,73 @@ commit_baseline() {
     git -C "$repo" commit -q -m baseline
 }
 
-assert_commit_succeeds() {
+write_sample_tests() {
     repo=$1
     shift
-    output=$(git -C "$repo" commit -m verified-change 2>&1) || {
-        printf '%s\n' "$output" >&2
-        fail "expected commit to succeed"
-    }
+    {
+        printf '%s\n\n' 'import Testing'
+        printf '%s\n' '@Suite struct SampleTests {'
+        for name do
+            printf '    @Test("%s")\n    func %s() {}\n\n' "$name" "$name"
+        done
+        printf '%s\n' '}'
+    } > "$repo/Tests/SampleTests.swift"
+}
+
+assert_output_contains() {
+    output=$1
+    context=$2
+    shift 2
     for expected do
         case "$output" in
             *"$expected"*) ;;
             *)
                 printf '%s\n' "$output" >&2
-                fail "commit output did not contain: $expected"
+                fail "$context output did not contain: $expected"
                 ;;
         esac
     done
+}
+
+commit_expecting() {
+    expected_outcome=$1
+    repo=$2
+    shift 2
+    if output=$(git -C "$repo" commit -m verified-change 2>&1); then
+        actual_outcome=succeeds
+    else
+        actual_outcome=fails
+    fi
+    if [ "$actual_outcome" != "$expected_outcome" ]; then
+        printf '%s\n' "$output" >&2
+        fail "expected commit to $expected_outcome"
+    fi
+    assert_output_contains "$output" "$actual_outcome commit" "$@"
+}
+
+assert_commit_succeeds() {
+    repo=$1
+    shift
+    commit_expecting succeeds "$repo" "$@"
 }
 
 assert_commit_fails() {
     repo=$1
     shift
-    if output=$(git -C "$repo" commit -m unverified-change 2>&1); then
-        printf '%s\n' "$output" >&2
-        fail "expected commit to be rejected"
-    fi
-    for expected do
-        case "$output" in
-            *"$expected"*) ;;
-            *)
-                printf '%s\n' "$output" >&2
-                fail "rejected commit output did not contain: $expected"
-                ;;
-        esac
-    done
+    commit_expecting fails "$repo" "$@"
 }
 
 test_counts_test_declarations_only() {
     repo=$(new_repo counts-only)
-    cat > "$repo/Tests/SampleTests.swift" <<'SWIFT'
-import Testing
+    write_sample_tests "$repo" kept
+    cat >> "$repo/Tests/SampleTests.swift" <<'SWIFT'
 
-@Suite struct SampleTests {
-    @Test("kept")
-    func kept() {}
-
-    func testLegacyNameIsNotADeclaration() {}
-}
+func testLegacyNameIsNotADeclaration() {}
 SWIFT
     commit_baseline "$repo"
     install_hook "$repo"
 
-    cat > "$repo/Tests/SampleTests.swift" <<'SWIFT'
-import Testing
-
-@Suite struct SampleTests {
-    @Test("kept")
-    func kept() {}
-}
-SWIFT
+    write_sample_tests "$repo" kept
     git -C "$repo" add Tests/SampleTests.swift
     assert_commit_succeeds "$repo" "@Test declarations: 1 -> 1"
     pass "counts @Test declarations without double-counting func test names"
@@ -109,28 +117,11 @@ SWIFT
 
 test_decrease_without_ledger_is_rejected() {
     repo=$(new_repo decrease-without-ledger)
-    cat > "$repo/Tests/SampleTests.swift" <<'SWIFT'
-import Testing
-
-@Suite struct SampleTests {
-    @Test("kept")
-    func kept() {}
-
-    @Test("removed")
-    func removed() {}
-}
-SWIFT
+    write_sample_tests "$repo" kept removed
     commit_baseline "$repo"
     install_hook "$repo"
 
-    cat > "$repo/Tests/SampleTests.swift" <<'SWIFT'
-import Testing
-
-@Suite struct SampleTests {
-    @Test("kept")
-    func kept() {}
-}
-SWIFT
+    write_sample_tests "$repo" kept
     git -C "$repo" add Tests/SampleTests.swift
     assert_commit_fails "$repo" \
         "@Test declarations: 2 -> 1" \
@@ -140,28 +131,11 @@ SWIFT
 
 test_decrease_with_updated_ledger_is_allowed() {
     repo=$(new_repo decrease-with-ledger)
-    cat > "$repo/Tests/SampleTests.swift" <<'SWIFT'
-import Testing
-
-@Suite struct SampleTests {
-    @Test("kept")
-    func kept() {}
-
-    @Test("replaced")
-    func replaced() {}
-}
-SWIFT
+    write_sample_tests "$repo" kept replaced
     commit_baseline "$repo"
     install_hook "$repo"
 
-    cat > "$repo/Tests/SampleTests.swift" <<'SWIFT'
-import Testing
-
-@Suite struct SampleTests {
-    @Test("kept")
-    func kept() {}
-}
-SWIFT
+    write_sample_tests "$repo" kept
     cat >> "$repo/.scratch/test-surface-deepening/spec.md" <<'MARKDOWN'
 
 | Removed | Replacement | Coverage |
@@ -182,28 +156,11 @@ MARKDOWN
 
 test_deleting_ledger_does_not_authorize_decrease() {
     repo=$(new_repo deleted-ledger)
-    cat > "$repo/Tests/SampleTests.swift" <<'SWIFT'
-import Testing
-
-@Suite struct SampleTests {
-    @Test("kept")
-    func kept() {}
-
-    @Test("removed")
-    func removed() {}
-}
-SWIFT
+    write_sample_tests "$repo" kept removed
     commit_baseline "$repo"
     install_hook "$repo"
 
-    cat > "$repo/Tests/SampleTests.swift" <<'SWIFT'
-import Testing
-
-@Suite struct SampleTests {
-    @Test("kept")
-    func kept() {}
-}
-SWIFT
+    write_sample_tests "$repo" kept
     rm "$repo/.scratch/test-surface-deepening/spec.md"
     git -C "$repo" add Tests/SampleTests.swift .scratch/test-surface-deepening/spec.md
     assert_commit_fails "$repo" \

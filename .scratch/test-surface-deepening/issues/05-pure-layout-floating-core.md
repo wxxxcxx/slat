@@ -4,7 +4,7 @@
 
 **阻塞于：** 01（替换测试计数硬门）
 
-**状态：** resolved
+Status: resolved
 
 - [x] 四态评估的普通、居中、blur proxy、icon-only 与固定尺寸边界保持覆盖。
 - [x] 浮动移动、缩放、clamp、settle 结果由公共几何契约覆盖。

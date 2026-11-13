@@ -7,7 +7,9 @@
 - 一个功能一个目录：`.scratch/<feature-slug>/`
 - 规格位于 `.scratch/<feature-slug>/spec.md`
 - 实现 ticket 一 ticket 一文件，位于 `.scratch/<feature-slug>/issues/<NN>-<slug>.md`，从 `01` 起编号——绝不合并成单个 ticket 文件
-- 分诊状态记在每个 issue 文件顶部附近的 `Status:` 行（角色字符串见 `triage-labels.md`）
+- 状态记在每个 issue 文件顶部附近的 `Status:` 行
+- `Status:` 的初始值使用 `triage-labels.md` 中的五个分诊角色；ticket 在本地完成并在 `## Answer` 记录结果后，置为 `resolved`。`resolved` 是本地闭环状态，不是第六个分诊标签
+- 不使用本地化字段名（例如 `状态:`）表达状态
 - 评论与对话历史追加到文件末尾的 `## Comments` 标题之下
 
 ## 技能说「发布到 issue tracker」时

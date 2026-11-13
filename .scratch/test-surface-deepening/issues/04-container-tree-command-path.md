@@ -4,7 +4,7 @@
 
 **阻塞于：** 01（替换测试计数硬门）
 
-**状态：** resolved
+Status: resolved
 
 - [x] dwindle、插入、删除和 singleton split 折叠由连续操作场景覆盖。
 - [x] 删除、换位和方向翻转都验证槽位/比例绑定、节点身份和 child order。

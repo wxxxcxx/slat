@@ -4,7 +4,7 @@
 
 **阻塞于：** 06（建立协调器布局场景与诊断路径）
 
-**状态：** resolved
+Status: resolved
 
 - [x] 多显示器上的可见 Space 归属、重复 Space 和显示拓扑变化得到可观察布局结果。
 - [x] 窗口在 Known Space 之间迁移、关闭、隐藏或离开时保持正确的树、比例和成员记录。
@@ -37,3 +37,7 @@
 - 合并后的集成分支：`swift test` — **316 tests / 48 suites passed**。
 
 **合并提交：** `dbda864760630afbd14f21a471d9445d21790127`。
+
+### Review correction
+
+将原 1090 行单文件按职责拆为 `CoordinatorDisplayTargetingTests.swift`、`CoordinatorSpaceMembershipTests.swift`（Visible/Known 两个 suite）、`CoordinatorObservationTests.swift` 与 `CoordinatorStandInTests.swift`；共享装配移到 `TestSupport/SpaceLifecycleTestSupport.swift`。测试声明数仍为 30；外层合并 suite 消失后，全仓 suite 数由 45 变为 44。

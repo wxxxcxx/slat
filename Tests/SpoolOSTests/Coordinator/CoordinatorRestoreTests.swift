@@ -40,6 +40,27 @@ struct CoordinatorRestoreTests {
         case refused
         case originDropped
         case frameUnreadable
+
+        var expectedMessage: String {
+            switch self {
+            case .refused:
+                "window write refused"
+            case .originDropped, .frameUnreadable:
+                "window did not come back on screen"
+            }
+        }
+
+        @MainActor
+        func inject(into scenario: CoordinatorScenario, windowID: WindowID) {
+            switch self {
+            case .refused:
+                scenario.writer.reject(windowID)
+            case .originDropped:
+                scenario.writer.ignoreOrigin(windowID)
+            case .frameUnreadable:
+                scenario.desktop.makeFrameUnreadable(windowID)
+            }
+        }
     }
 
     @Suite("Restore results")
@@ -65,13 +86,12 @@ struct CoordinatorRestoreTests {
 
             scenario.moveExternally(onSecond, to: Rect(x: 1100, y: 100, width: 700, height: 500))
             scenario.moveExternally(offEverywhere, to: Fixture.offEveryDisplay)
-            scenario.desktop.insert(
-                SharedFixtures.window(
-                    stranger,
-                    frame: Fixture.offEveryDisplay,
-                    title: "Never managed"
-                ).0
+            let strangerWindow = SharedFixtures.window(
+                stranger,
+                frame: Fixture.offEveryDisplay,
+                title: "Never managed"
             )
+            scenario.desktop.insert(strangerWindow.live, limits: strangerWindow.limits)
 
             let writesBefore = scenario.log.writes.count
             let errorsBefore = scenario.log.diagnostics.filter { $0.level == .error }.count
@@ -136,14 +156,7 @@ struct CoordinatorRestoreTests {
                 treeWindowIDs: [id]
             )
             #expect(scenario.reconcile() == .ran)
-            switch failure {
-            case .refused:
-                scenario.writer.reject(id)
-            case .originDropped:
-                scenario.writer.ignoreOrigin(id)
-            case .frameUnreadable:
-                scenario.desktop.makeFrameUnreadable(id)
-            }
+            failure.inject(into: scenario, windowID: id)
             scenario.moveExternally(id, to: Rect(x: 2000, y: 0, width: 640, height: 480))
 
             let errorsBefore = scenario.log.diagnostics.filter { $0.level == .error }.count
@@ -154,12 +167,7 @@ struct CoordinatorRestoreTests {
             #expect(errors.count == 1, "one failed window has one window-level diagnostic")
             #expect(errors.first?.fields[DiagnosticField.window] == "\(id.rawValue)")
             #expect(errors.first?.fields[DiagnosticField.reason] != nil)
-            switch failure {
-            case .refused:
-                #expect(errors.first?.message == "window write refused")
-            case .originDropped, .frameUnreadable:
-                #expect(errors.first?.message == "window did not come back on screen")
-            }
+            #expect(errors.first?.message == failure.expectedMessage)
         }
 
         @Test("restore verifies the landing and can retry an earlier partial write")
@@ -235,9 +243,12 @@ struct CoordinatorRestoreTests {
             let parkedFrame = scenario.windowFrame(parked)
             #expect(parkedFrame.map { $0.x >= Fixture.screen.maxX - 5 } == true)
 
-            scenario.desktop.insert(
-                SharedFixtures.window(orphan, frame: Fixture.offEveryDisplay, title: "Previous run orphan").0
+            let orphanWindow = SharedFixtures.window(
+                orphan,
+                frame: Fixture.offEveryDisplay,
+                title: "Previous run orphan"
             )
+            scenario.desktop.insert(orphanWindow.live, limits: orphanWindow.limits)
             let writesBefore = scenario.log.writes.count
             let outcome = scenario.rescue()
 

@@ -20,7 +20,7 @@ struct StandInPresenterTests {
     // MARK: - Fixture
 
     /// 一个最小尺寸比容器大的窗口：容器装不下它，必然降级成代理。
-    private static func tooBigWindow(_ id: WindowID, frame: Rect) -> (LiveWindow, WindowLimits) {
+    private static func tooBigWindow(_ id: WindowID, frame: Rect) -> ScenarioWindow {
         SharedFixtures.window(
             id,
             frame: frame,
@@ -30,7 +30,7 @@ struct StandInPresenterTests {
     }
 
     /// 一个能被容器装下的窗口。
-    private static func fittingWindow(_ id: WindowID, frame: Rect) -> (LiveWindow, WindowLimits) {
+    private static func fittingWindow(_ id: WindowID, frame: Rect) -> ScenarioWindow {
         SharedFixtures.window(
             id,
             frame: frame,
@@ -45,9 +45,9 @@ struct StandInPresenterTests {
     @MainActor
     func blurSnapshotProxyPresentsSnapshotAtContainerRect() throws {
         let id: WindowID = 5_400_001
-        let (live, limits) = Self.tooBigWindow(id, frame: Rect(x: 0, y: 0, width: 1600, height: 1200))
+        let window = Self.tooBigWindow(id, frame: Rect(x: 0, y: 0, width: 1600, height: 1200))
         let scenario = CoordinatorScenario(
-            windows: [(live, limits)],
+            windows: [window],
             treeWindowIDs: [id]
         )
 
@@ -71,11 +71,11 @@ struct StandInPresenterTests {
         // 容器比 `iconOnlyThreshold` 窄：四态降级到纯图标。
         let tinyScreen = Rect(x: 0, y: 0, width: 180, height: 140)
         let tinyConfig = LayoutConfig(padding: .zero, gap: 0)
-        let (live, limits) = Self.tooBigWindow(id, frame: Rect(x: 0, y: 0, width: 1600, height: 1200))
+        let window = Self.tooBigWindow(id, frame: Rect(x: 0, y: 0, width: 1600, height: 1200))
         let scenario = CoordinatorScenario(
             screen: tinyScreen,
             config: tinyConfig,
-            windows: [(live, limits)],
+            windows: [window],
             treeWindowIDs: [id]
         )
 
@@ -92,13 +92,13 @@ struct StandInPresenterTests {
     @MainActor
     func returningToFittingStateDismissesOnce() throws {
         let id: WindowID = 5_400_003
-        let (bigLive, bigLimits) = Self.tooBigWindow(id, frame: Rect(x: 0, y: 0, width: 1600, height: 1200))
-        let (fittingLive, fittingLimits) = Self.fittingWindow(
+        let bigWindow = Self.tooBigWindow(id, frame: Rect(x: 0, y: 0, width: 1600, height: 1200))
+        let fittingWindow = Self.fittingWindow(
             id,
             frame: Rect(x: 0, y: 0, width: 800, height: 600)
         )
         let scenario = CoordinatorScenario(
-            windows: [(bigLive, bigLimits)],
+            windows: [bigWindow],
             treeWindowIDs: [id]
         )
 
@@ -107,7 +107,7 @@ struct StandInPresenterTests {
         #expect(scenario.log.standIns.contains { $0.kind == .present(.snapshot(nil)) })
 
         // 第二趟：窗口自己缩小了，容器装得下。桌面读数换成能装下的限制。
-        scenario.desktop.insert(fittingLive, limits: fittingLimits)
+        scenario.desktop.insert(fittingWindow.live, limits: fittingWindow.limits)
 
         scenario.layout()
         scenario.layout()
@@ -124,9 +124,9 @@ struct StandInPresenterTests {
     @MainActor
     func presentPrecedesRealWindowPark() throws {
         let id: WindowID = 5_400_004
-        let (live, limits) = Self.tooBigWindow(id, frame: Rect(x: 0, y: 0, width: 1600, height: 1200))
+        let window = Self.tooBigWindow(id, frame: Rect(x: 0, y: 0, width: 1600, height: 1200))
         let scenario = CoordinatorScenario(
-            windows: [(live, limits)],
+            windows: [window],
             treeWindowIDs: [id]
         )
 

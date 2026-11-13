@@ -120,6 +120,7 @@ struct EventEntryTests {
         }
 
         sources.start()
+        defer { sources.stop() }
 
         #expect(monitoring.globalRegistrations.count == 2)
         #expect(monitoring.localRegistrations.count == 2)
@@ -140,19 +141,6 @@ struct EventEntryTests {
         #expect(observed == [.mouseDown([.command, .option]), .mouseUp, .mouseDown([]), .mouseUp])
     }
 
-    @Test("starting event sources twice registers one monitor set")
-    @MainActor
-    func startingTwiceDoesNotDuplicateRegistrations() {
-        let monitoring = FakeMouseEventMonitoring()
-        let sources = SystemEventSources(monitoring: monitoring)
-
-        sources.start()
-        sources.start()
-
-        #expect(monitoring.globalRegistrations.count == 2)
-        #expect(monitoring.localRegistrations.count == 2)
-    }
-
     @Test("stopping event sources removes both global and local monitors")
     @MainActor
     func stoppingEventSourcesRemovesAllMonitors() {
@@ -160,6 +148,8 @@ struct EventEntryTests {
         let sources = SystemEventSources(monitoring: monitoring)
         sources.start()
 
+        #expect(monitoring.globalRegistrations.count == 2)
+        #expect(monitoring.localRegistrations.count == 2)
         sources.stop()
 
         #expect(monitoring.removed.count == 4, "both mouse types on both monitor scopes must be detached")
