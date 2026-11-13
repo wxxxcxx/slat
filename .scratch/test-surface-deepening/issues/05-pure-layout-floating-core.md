@@ -18,3 +18,5 @@
 将五组纯计算测试收拢到公开契约场景：`TilingEvaluator` 的四态与固定尺寸/最小尺寸容差，`FloatingGeometry` 的移动、缩放、三态结果与 settle 常量，`FloatingLayer`/`FocusOwner` 的层序、缓存、导航和焦点归属，`WindowClassifier` 的本地规则、尺寸探测与未知 subrole 边界，以及 `OverlayPlacement` 的首次、隐藏、未变和真实移动。
 
 测试只构造领域值，不启动 `FakeDesktop`、协调器或真实桌面枚举；原先依赖系统枚举的 `WindowFacts` 投影自测已删除。五个 suite 的 `@Test` 声明数从 52 降到 33，迁移账本已同步记录替换与覆盖去向。
+
+Merge commit: `3f6449e1be35e78c251f1fddf55004e14126a2f9`
