@@ -32,4 +32,7 @@
 - TDD 红灯：新场景引用尚不存在的 `CoordinatorScenario`，测试 target 编译失败。
 - 新场景 suite：**15 tests / 5 suites passed**。
 - 合并 ticket 13 后的集成分支：`swift test` — **429 tests / 51 suites passed**。
-- 本 ticket 相关五行目标声明数从 28 调整为 15；合并 ticket 13 后账本总目标为 279。
+- 本 ticket 相关五行目标声明数从 28 调整为 15；并入 ticket 12/13 后账本总目标为 275。
+- 合并后的集成分支：`swift test` — **403 tests / 48 suites passed**。
+
+**合并提交：** `e679f86f9bf8b06c4fbb51fc251cfad20844e180`。
