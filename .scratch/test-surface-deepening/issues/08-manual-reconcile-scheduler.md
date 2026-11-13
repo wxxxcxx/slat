@@ -34,3 +34,4 @@
 - 相关 suite：`Coordinator manual reconcile` 9 条声明 / 10 个参数化案例、`LayoutScheduler` 10 条、`Coordinator sync tick` 4 条，全部通过。
 - 提交前：`swift test` — **391 tests / 48 suites passed**。
 - 合入最新集成分支后：`swift test` — **328 tests / 48 suites passed**。
+- 合并提交：`e799c367399fefba6b286c3654581ae7e13b5948`；合并后 `swift test` — **328 tests / 48 suites passed**。
