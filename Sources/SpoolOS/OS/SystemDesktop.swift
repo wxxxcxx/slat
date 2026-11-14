@@ -109,22 +109,28 @@ public struct SystemDesktop: DesktopReading, Sendable {
             )
         }
 
-        // 1. 无侵入读取 WindowServer 的约束（AppKit contentMin/Max）
-        var serverLimits = windowServerAccess.queryConstraints(windowID: windowID) ?? WindowLimits()
+        // 1. An unavailable WindowServer query means all four endpoints are unknown, not unbounded.
+        let serverLimits = windowServerAccess.queryConstraints(windowID: windowID) ?? WindowLimits()
 
-        // 2. 用可访问性声明的尺寸属性补齐 / 回退
+        // 2. Merge Accessibility's answer field-by-field. Unknown fields stay unknown; finite
+        // minima are conservatively raised and finite maxima lowered by `merged(with:)`.
+        var axLimits = WindowLimits()
         if let element {
             if let axMin = AccessibilityBridge.getSizeAttribute("AXMinSize" as CFString, from: element) {
-                if serverLimits.minWidth == nil && axMin.width > 0 { serverLimits.minWidth = Double(axMin.width) }
-                if serverLimits.minHeight == nil && axMin.height > 0 { serverLimits.minHeight = Double(axMin.height) }
+                axLimits.minWidth = axMin.width > 0 ? .finite(Double(axMin.width)) : .unbounded
+                axLimits.minHeight = axMin.height > 0 ? .finite(Double(axMin.height)) : .unbounded
             }
             if let axMax = AccessibilityBridge.getSizeAttribute("AXMaxSize" as CFString, from: element) {
-                if serverLimits.maxWidth == nil && axMax.width > 0 && axMax.width < 50000 { serverLimits.maxWidth = Double(axMax.width) }
-                if serverLimits.maxHeight == nil && axMax.height > 0 && axMax.height < 50000 { serverLimits.maxHeight = Double(axMax.height) }
+                axLimits.maxWidth = axMax.width > 0 && axMax.width < 50000
+                    ? .finite(Double(axMax.width))
+                    : .unbounded
+                axLimits.maxHeight = axMax.height > 0 && axMax.height < 50000
+                    ? .finite(Double(axMax.height))
+                    : .unbounded
             }
         }
 
-        return serverLimits
+        return serverLimits.merged(with: axLimits)
     }
 
     public func focusedWindow() -> LiveWindow? {

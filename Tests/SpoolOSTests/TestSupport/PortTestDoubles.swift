@@ -43,6 +43,13 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         }
     }
 
+    /// Replaces the size limits later reported for one window.
+    func setLimits(_ limits: WindowLimits, for windowID: WindowID) {
+        lock.lock()
+        defer { lock.unlock() }
+        limitsByWindow[windowID] = limits
+    }
+
     /// 模拟窗口被系统关掉：不再出现在任何枚举里，但读取单个窗口仍会得到旧事实。
     ///
     /// 这样"树里还握着它，系统已经不列它了"这个不变量破裂的分支才能被推到，而布局读到的

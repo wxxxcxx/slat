@@ -142,6 +142,33 @@ struct WindowServerAccessTests {
         #expect(desktop.singleReads == [firstID, 7_000_012, secondID])
     }
 
+    @Test("zero WindowServer constraints are unknown while sentinel maxima stay unbounded")
+    func rawConstraintStateMapping() {
+        let unready = SkyLightBridge.constraintLimits(
+            minimum: .zero,
+            maximum: .zero
+        )
+        #expect(unready == WindowLimits())
+
+        let unbounded = SkyLightBridge.constraintLimits(
+            minimum: .zero,
+            maximum: CGSize(width: 100_000, height: 100_000)
+        )
+        #expect(unbounded.minWidth == .unbounded)
+        #expect(unbounded.minHeight == .unbounded)
+        #expect(unbounded.maxWidth == .unbounded)
+        #expect(unbounded.maxHeight == .unbounded)
+
+        let finite = SkyLightBridge.constraintLimits(
+            minimum: CGSize(width: 100, height: 82),
+            maximum: CGSize(width: 1_200, height: 900)
+        )
+        #expect(finite.minWidth == .finite(100))
+        #expect(finite.minHeight == .finite(82))
+        #expect(finite.maxWidth == .finite(1_200))
+        #expect(finite.maxHeight == .finite(900))
+    }
+
     @Test("a private frame prevents the AX frame fallback")
     func privateFrameWinsOverAXFallback() {
         let resolved = WindowEnumerator.resolveFrame(

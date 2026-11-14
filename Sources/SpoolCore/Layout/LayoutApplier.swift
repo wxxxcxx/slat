@@ -160,9 +160,13 @@ enum LayoutApplier {
             guard let containerRect = layouts[leafNode.id] else { continue }
             guard let live = liveWindows[winID] else { continue }
 
-            // Evaluate Four-State Window Rendering Mechanism
+            // Read the four endpoint states for this pass. Unknown is not a constraint value:
+            // the current frame is a conservative provisional minimum, and ManagedWindows keeps
+            // a bounded retry mark so a later successful read can replace that provisional bound.
+            let limits = desktop.limits(of: winID)
+            managed.observeConstraintSnapshot(limits, for: winID)
             let state = TilingEvaluator.evaluate(
-                limits: desktop.limits(of: winID),
+                limits: limits.effectiveForLayout(currentFrame: live.frame ?? live.cgBounds),
                 containerRect: containerRect,
                 screenBounds: screenBounds,
                 config: config

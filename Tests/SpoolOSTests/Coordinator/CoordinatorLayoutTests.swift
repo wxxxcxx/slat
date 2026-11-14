@@ -41,6 +41,75 @@ struct CoordinatorLayoutTests {
             #expect(scenario.windowFrame(id) == Rect(x: 12, y: 12, width: 976, height: 776))
         }
 
+        @Test("unknown constraints use the current frame and retry once limits arrive")
+        func unknownConstraintsRetryAndPromote() {
+            let first: WindowID = 6_000_080
+            let second: WindowID = 6_000_081
+            let unknown = WindowLimits()
+            let scenario = CoordinatorScenario(
+                windows: [
+                    SharedFixtures.window(
+                        first,
+                        frame: Rect(x: 100, y: 100, width: 600, height: 400),
+                        title: "Late Limits 1",
+                        limits: unknown
+                    ),
+                    SharedFixtures.window(
+                        second,
+                        frame: Rect(x: 750, y: 100, width: 600, height: 400),
+                        title: "Late Limits 2",
+                        limits: unknown
+                    ),
+                ],
+                treeWindowIDs: [first, second]
+            )
+
+            scenario.layout()
+            #expect(scenario.coordinator.needsConstraintRetry)
+            #expect(!(scenario.windowFrame(first)?.intersects(scenario.screen) ?? false) ||
+                    scenario.windowFrame(first)?.width == 600)
+
+            let known = WindowLimits(
+                minWidth: .finite(100),
+                minHeight: .finite(82),
+                maxWidth: .unbounded,
+                maxHeight: .unbounded
+            )
+            scenario.desktop.setLimits(known, for: first)
+            scenario.desktop.setLimits(known, for: second)
+            scenario.scheduler.flushIfNeeded()
+
+            #expect(!scenario.coordinator.needsConstraintRetry)
+            let firstFrame = scenario.windowFrame(first)
+            let secondFrame = scenario.windowFrame(second)
+            #expect(firstFrame?.width == 482)
+            #expect(secondFrame?.width == 482)
+            #expect(firstFrame?.height == 776)
+            #expect(secondFrame?.height == 776)
+        }
+
+        @Test("persistent unknown constraints stop after the bounded retry budget")
+        func unknownConstraintRetriesAreBounded() {
+            let id: WindowID = 6_000_082
+            let scenario = CoordinatorScenario(
+                windows: [
+                    SharedFixtures.window(
+                        id,
+                        frame: Rect(x: 100, y: 100, width: 600, height: 400),
+                        title: "Unknown Forever",
+                        limits: WindowLimits()
+                    ),
+                ],
+                treeWindowIDs: [id]
+            )
+
+            for _ in 0..<6 {
+                scenario.layout()
+            }
+
+            #expect(!scenario.coordinator.needsConstraintRetry)
+        }
+
         @Test("an externally moved window is pulled back on the next pass")
         func externallyMovedWindowIsPulledBack() {
             let id: WindowID = 6_000_002

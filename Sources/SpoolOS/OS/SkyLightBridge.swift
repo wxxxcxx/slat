@@ -197,29 +197,39 @@ public enum SkyLightBridge {
                 var cCur = CGSize.zero
                 getConstraints(iterator, &cMin, &cMax, &cCur)
 
-                var limits = WindowLimits()
-
-                // 1. Min constraints per axis
-                if cMin.width > 0 && cMin.width.isFinite {
-                    limits.minWidth = Double(cMin.width)
-                }
-                if cMin.height > 0 && cMin.height.isFinite {
-                    limits.minHeight = Double(cMin.height)
-                }
-
-                // 2. Max constraints per axis (Sentinel: inf or >= 50000 indicates unconstrained axis)
-                if cMax.width > 0 && cMax.width.isFinite && cMax.width < 50000 {
-                    limits.maxWidth = Double(cMax.width)
-                }
-                if cMax.height > 0 && cMax.height.isFinite && cMax.height < 50000 {
-                    limits.maxHeight = Double(cMax.height)
-                }
-
-                return limits
+                return Self.constraintLimits(minimum: cMin, maximum: cMax)
             }
         }
 
         return nil
+    }
+
+    /// Converts the WindowServer iterator's raw sizes into four independent bound states.
+    ///
+    /// A newly registered window can appear in the query result while both raw sizes are still
+    /// zero. Treat that all-zero shape as an unknown snapshot rather than "explicitly unbounded".
+    /// The 50000/infinity maximum sentinel remains an explicit unbounded answer.
+    static func constraintLimits(minimum: CGSize, maximum: CGSize) -> WindowLimits {
+        let minimumIsEmpty = minimum.width <= 0 && minimum.height <= 0
+        let maximumIsEmpty = maximum.width <= 0 && maximum.height <= 0
+        if minimumIsEmpty && maximumIsEmpty {
+            return WindowLimits()
+        }
+
+        return WindowLimits(
+            minWidth: minimum.width > 0 && minimum.width.isFinite
+                ? .finite(Double(minimum.width))
+                : .unbounded,
+            minHeight: minimum.height > 0 && minimum.height.isFinite
+                ? .finite(Double(minimum.height))
+                : .unbounded,
+            maxWidth: maximum.width > 0 && maximum.width.isFinite && maximum.width < 50000
+                ? .finite(Double(maximum.width))
+                : .unbounded,
+            maxHeight: maximum.height > 0 && maximum.height.isFinite && maximum.height < 50000
+                ? .finite(Double(maximum.height))
+                : .unbounded
+        )
     }
 
     public enum WindowOrderMode: Int32, Sendable {

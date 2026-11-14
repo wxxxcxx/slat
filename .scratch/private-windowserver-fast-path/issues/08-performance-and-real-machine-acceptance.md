@@ -45,7 +45,7 @@ macOS 27.0.1 build 26A434、SIP enabled 的首轮真机只读 A/B（Chrome 157.0
 - 本轮执行的是只读 benchmark，没有跑真实布局 A/B，因此没有把“无新增动画/闪烁”标成已观察事实。
 - 空闲唤醒次数暂无稳定、无额外权限的采集方式。
 
-`swift test --package-path .`：300 tests / 51 suites，全绿。
+`swift test --package-path .`：307 tests / 51 suites，全绿。
 
 ## Manual run 1 — failed
 
@@ -99,3 +99,36 @@ macOS 27.0.1 build 26A434、SIP enabled 的首轮真机只读 A/B（Chrome 157.0
 - 跨屏拖动换位属于未开工的跨显示器迁移规格；本轮只要求屏内拖动换位。
 - TextEdit 在极窄列中的动态最小高度仍是独立缺陷；本轮用 3+3 分配避开，没有把它伪装成快速路径通过。
 - 空闲唤醒次数仍未采集。
+
+## Manual run 3 — unknown window constraints fixed
+
+TextEdit 单屏过载复现（Built-in Retina `visibleFrame = (0, 34, 1470, 922)`）：
+
+1. 保留 6 个 TextEdit 窗口并让 Spool 完成平铺。
+2. 在同一屏新建 3 个空白文稿（Untitled 7/8/9），不手动摆放。
+3. 读取 3 个新窗口的 `spool status` 约束；修复后的最终状态仍可显示 `Min: unknownxunknown | Max: unknownxunknown`。
+4. 在新增后约 0.5 秒采样会看到新窗口与既有窗口短暂交叠，这是约束尚未就绪时的过渡态。
+5. 1.6–4.0 秒后稳定为：
+
+```text
+VISIBLE=(0.0, 34.0, 1470.0, 922.0) TILED_OR_VISIBLE=6 PARKED=3 STANDINS=1 FAILED=false
+```
+
+6 个容器窗口全部在屏内且不重叠；3 个新窗口被停放到屏幕边缘；容器不足时由 1 个 Spool stand-in 补足视觉占用。关闭 3 个复现文稿后恢复为 `TILED_OR_VISIBLE=6 PARKED=0 STANDINS=0 FAILED=false`，daemon 随后已正常退出。
+
+### 根因
+
+- 旧模型把“没读到”折叠成 `nil`，而 `nil` 在布局中又被当作“无限制”。
+- 新建 TextEdit 的 WindowServer constraints 查询可能返回 min/max 全为 `0×0`；这表示快照尚未就绪，不是窗口真的可无限缩小。
+- 布局于是向最窄容器写入远小于应用最小尺寸的 frame，应用将其夹到 `100×82` 左右；之后没有可靠的 constraint-ready 事件触发重新对账，错误 frame 因而永久保留并造成重叠/越界。
+
+### 修复
+
+- `minWidth`、`minHeight`、`maxWidth`、`maxHeight` 四个字段各自使用 `unknown / unbounded / finite` 三态；默认是四个 `unknown`，不再隐式表示无限制。
+- WindowServer 与 AX 快照逐字段合并：`unknown` 不覆盖已知值，最小取更保守的大值，最大取更保守的小值，因此允许只读到部分字段。
+- 单趟布局中，`unknown` 最小尺寸临时使用当前 frame；`unknown` 最大尺寸仅在该趟按无限制处理。原始快照保持 `unknown`，不会污染重试判断。
+- 全零 WindowServer 快照映射为四个 `unknown`；`50000`/无穷大的最大值哨兵仍映射为 `unbounded`。
+- 未完成快照最多触发 5 个额外布局 pass；快照完整后清除该窗口的重试预算，持续不可读时也不会无限重排。
+- 回归覆盖四字段三态、逐字段合并、未知最小尺寸的单趟投影、迟到约束升级为正常平铺、有限重试和零值 constraints 映射。
+
+已知边界：在约束首次可读前仍可能有短暂交叠；最终稳定状态会收敛。极窄宽度导致 TextEdit 动态增高这一“宽度与高度相关”的应用内部约束仍不在本次修复范围内。

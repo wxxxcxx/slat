@@ -69,6 +69,13 @@ final class ManagedWindows {
     /// Last observed AX subrole per window, used to detect a runtime subrole change.
     private(set) var subroleCache: [WindowID: String?] = [:]
 
+    /// New-window constraints can arrive after the first AX/WindowServer read. Keep a bounded retry
+    /// budget so the layout gets another pass after a later read succeeds.
+    private static let constraintRetryLimit = 5
+    private var constraintRetryCounts: [WindowID: Int] = [:]
+    private var constraintReadsThisPass: Set<WindowID> = []
+    private(set) var needsConstraintRetry = false
+
     /// The last `LayoutEffect` a layout pass actually carried out, per window.
     ///
     /// The record is what lets a pass leave a window alone: an effect that is unchanged and whose real
@@ -169,6 +176,29 @@ final class ManagedWindows {
     /// 与 `lastAppliedEffects` 分开放：那条记录的是"这一趟写入产生了什么"，这条记录的是"替身现在
     /// 长在哪个矩形上"，截图回调要的是后者。
     private var presentedRects: [WindowID: Rect] = [:]
+
+    // MARK: - Constraint reads
+
+    func beginLayoutPass() {
+        needsConstraintRetry = false
+        constraintReadsThisPass.removeAll(keepingCapacity: true)
+    }
+
+    /// Records one per-window constraint snapshot for the current layout pass. Missing fields trigger
+    /// a bounded dirty mark; complete snapshots clear that window's retry budget.
+    func observeConstraintSnapshot(_ limits: WindowLimits, for windowID: WindowID) {
+        guard constraintReadsThisPass.insert(windowID).inserted else { return }
+        guard limits.hasUnknownBounds else {
+            constraintRetryCounts.removeValue(forKey: windowID)
+            return
+        }
+
+        let attempts = constraintRetryCounts[windowID, default: 0] + 1
+        constraintRetryCounts[windowID] = attempts
+        if attempts <= Self.constraintRetryLimit {
+            needsConstraintRetry = true
+        }
+    }
 
     // MARK: - Classification
 
