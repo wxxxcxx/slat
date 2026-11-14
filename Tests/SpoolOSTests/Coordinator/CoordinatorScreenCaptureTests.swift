@@ -43,7 +43,8 @@ struct ScreenCaptureTests {
 
     /// 等日志满足条件。
     ///
-    /// 不睡真实定时器：后台 worker 的回调把事件交到主执行器上，这里只让出执行权，让那一跳跑完。
+    /// 后台 worker 使用真实 `DispatchSourceTimer`；这里短暂让出主 actor 与时钟，
+    /// 让定时的截图 pass 有机会执行，同时把最坏等待限制在约两秒。
     @MainActor
     private static func waitFor(
         in log: OrderedEventLog,
@@ -52,7 +53,7 @@ struct ScreenCaptureTests {
     ) async -> Bool {
         for _ in 0..<spins {
             if match(log) { return true }
-            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(1))
         }
         return match(log)
     }
