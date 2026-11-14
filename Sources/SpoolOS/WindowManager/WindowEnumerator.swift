@@ -354,8 +354,12 @@ enum WindowEnumerator {
 
     /// Reads an AX element's frame from its position and size attributes.
     static func frame(of element: AXUIElement) -> Rect? {
-        guard let position = AccessibilityBridge.getPointAttribute(kAXPositionAttribute as CFString, from: element),
-              let size = AccessibilityBridge.getSizeAttribute(kAXSizeAttribute as CFString, from: element) else {
+        SpoolPerformanceMetrics.shared.recordAXPositionRead()
+        guard let position = AccessibilityBridge.getPointAttribute(kAXPositionAttribute as CFString, from: element) else {
+            return nil
+        }
+        SpoolPerformanceMetrics.shared.recordAXSizeRead()
+        guard let size = AccessibilityBridge.getSizeAttribute(kAXSizeAttribute as CFString, from: element) else {
             return nil
         }
         return Rect(origin: Point(position), size: Size(size))

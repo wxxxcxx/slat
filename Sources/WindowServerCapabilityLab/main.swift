@@ -18,6 +18,23 @@ struct WindowServerCapabilityLabMain {
             return
         }
 
+        if let benchmarkIDs = options.benchmarkReads {
+            let results = WindowServerReadBenchmark().run(
+                windowIDs: benchmarkIDs.map { WindowID($0) },
+                iterations: options.iterations
+            )
+            do {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                let data = try encoder.encode(results)
+                print(String(decoding: data, as: UTF8.self))
+            } catch {
+                print("error: could not encode benchmark results: \(error)")
+                Foundation.exit(1)
+            }
+            return
+        }
+
         guard let windowID = options.windowID, let pid = options.pid else {
             print("error: --window-id and --pid are required")
             print(usage)
@@ -42,11 +59,15 @@ struct WindowServerCapabilityLabMain {
 
     private static let usage = """
     usage: spool-windowserver-lab --window-id <id> --pid <pid> [--alternate-space <id>]
+           spool-windowserver-lab --benchmark-reads <id,id,...> [--iterations <n>]
            spool-windowserver-lab --list
 
     Runs reversible private-write capability cards. Every card attempts up to 20 writes,
     reads the real state back, and restores the baseline on exit. brightness remains
     unverified without a pixel-evidence provider; Space tests require --alternate-space.
+
+    --benchmark-reads is read-only and compares automatic private reads with a forced
+    public path for the supplied existing window IDs.
     """
 }
 
@@ -54,6 +75,8 @@ private struct Options {
     var windowID: UInt32?
     var pid: Int32?
     var alternateSpace: UInt64?
+    var benchmarkReads: [UInt32]?
+    var iterations = 20
     var list = false
 
     init(arguments: [String]) throws {
@@ -78,6 +101,24 @@ private struct Options {
                     throw ParseError.missingValue("--alternate-space")
                 }
                 alternateSpace = value
+            case "--benchmark-reads":
+                index += 1
+                guard index < arguments.count else {
+                    throw ParseError.missingValue("--benchmark-reads")
+                }
+                let values = arguments[index].split(separator: ",").compactMap { UInt32($0) }
+                guard !values.isEmpty, values.count == arguments[index].split(separator: ",").count else {
+                    throw ParseError.missingValue("--benchmark-reads")
+                }
+                benchmarkReads = values
+            case "--iterations":
+                index += 1
+                guard index < arguments.count,
+                      let value = Int(arguments[index]),
+                      value > 0 else {
+                    throw ParseError.missingValue("--iterations")
+                }
+                iterations = value
             case "--list":
                 list = true
             default:

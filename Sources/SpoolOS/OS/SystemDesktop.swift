@@ -13,7 +13,8 @@ public struct SystemDesktop: DesktopReading, Sendable {
     public init() {
         self.windowServerAccess = WindowServerAccess(
             backend: LiveWindowServerBackend(),
-            diagnostics: UnifiedLogDiagnostics(category: "desktop")
+            diagnostics: UnifiedLogDiagnostics(category: "desktop"),
+            mode: PrivateWindowServerMode.fromEnvironment()
         )
     }
 
@@ -52,6 +53,12 @@ public struct SystemDesktop: DesktopReading, Sendable {
     /// rejected or unavailable frame falls back to the existing AX frame read for that window only.
     public func liveWindows(_ windowIDs: [WindowID]) -> [WindowID: LiveWindow] {
         guard !windowIDs.isEmpty else { return [:] }
+        let started = CFAbsoluteTimeGetCurrent()
+        defer {
+            SpoolPerformanceMetrics.shared.recordDesktopBatchRead(
+                milliseconds: (CFAbsoluteTimeGetCurrent() - started) * 1_000
+            )
+        }
         let requested = Set(windowIDs)
         let factsByID = Dictionary(
             uniqueKeysWithValues: WindowEnumerator.enumerateWindows()
