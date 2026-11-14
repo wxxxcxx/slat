@@ -40,6 +40,8 @@
 
 另加一条本 spec 特有的：**凡涉及 Mission Control / Space 归属的修复，`## Answer` 里必须写明真机验证结果**。这一类行为没有任何自动化断言能证明——`.transient` 的效果需要一个真实的 F3 按键，替身的 Space 归属需要真的切一次 Space。写明"未验证"比写成"已修复"要好。
 
+> **2026-11-14 修订（supersedes ticket 01 的“切 Space 时销毁替身”）：** 销毁会让替身在切回时重建并产生可见延迟。替身应跨 Space 切换保留，凭 `.transient` 的单 Space 亲和性随所属 Space 隐藏/显示；窗口关闭或迁移后仍由成员对账销毁。见 [ticket 11](issues/11-preserve-stand-ins-across-space-switches.md)。
+
 ## 补充说明：03 号的复核过程值得记一笔
 
 03 号原本停在 `needs-info`，因为在真机上只拿到一个数据点（"容器 927 / 实际 930"）而无法判定根因。等待复现读数的过程中，我用只读探针把这个数字本身也复核了一遍，结论是它**不成立**：默认 `padding=20 / gap=20` 的螺旋二分只产出 930 / 455 / 217 / 98 这几档宽度，根本不产生 927。
@@ -136,7 +138,7 @@
 | 05 | **resolved** | 救援不再把 spool 自己停出去的窗口当孤儿；`FloatingLayer.invalidate` 连成员一起清 |
 | 07 | **resolved** | 对账节拍改成「定时器 + 脏标记 + 事件源」 |
 | 06 | **resolved** | **需重写**：根因被实测推翻（不是"读得太早"，是系统永久夹住写入）；改为"拒绝写入报 `error` 而非 `fault`" |
-| 08 | **resolved** | `cmd+alt` 拖真实窗口换位（依赖 07） |
+| 08 | **resolved** | `Option` 拖真实窗口换位（依赖 07；2026-11-14 起由 `cmd+alt` 改为仅 `Option`） |
 | 09 | **resolved** | `gracefulRestore()` 漏掉一半停放窗口，而 `spool quit` 报告成功 |
 
 09 之后另开了一张票，它不在上表里，因为它是这一轮验证**自己长出来**的：

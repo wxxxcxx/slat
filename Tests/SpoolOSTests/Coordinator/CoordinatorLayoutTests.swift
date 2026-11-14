@@ -460,7 +460,7 @@ struct CoordinatorLayoutTests {
             let target = scenario.tree.allLeaves().first { $0.windowID == WindowID(103) }!
             let targetRect = scenario.tree.computeLayout(in: scenario.screen)[target.node.id]!
             scenario.desktop.setPointerLocation(Point(x: 10, y: 10))
-            scenario.events.onGesture?(.mouseDown(modifiers: [.command, .option]))
+            scenario.events.onGesture?(.mouseDown(modifiers: [.option]))
             scenario.desktop.setPointerLocation(Point(x: targetRect.midX, y: targetRect.midY))
             scenario.events.onGesture?(.mouseUp)
 

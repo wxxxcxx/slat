@@ -83,6 +83,10 @@ struct LuaConfigTests {
             .reconcile, .focusLeft, .focusRight, .focusUp, .focusDown, .focusParent,
             .focusChild, .toggleTiling, .focusFloating, .focusTiling, .toggleFloating, .quit,
         ])
+        #expect(config.keyBindings.map(\.chord.description) == [
+            "alt+r", "alt+h", "alt+l", "alt+k", "alt+j", "alt+p",
+            "alt+c", "alt+t", "alt+f", "alt+g", "alt+v", "alt+q",
+        ])
     }
 
     @Test("partial configurations inherit built-in defaults and ignore unknown globals")

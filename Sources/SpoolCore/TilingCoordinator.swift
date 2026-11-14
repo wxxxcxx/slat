@@ -36,7 +36,7 @@ public final class TilingCoordinator: SyncTickRunner {
     private let splitHandles = SplitHandles()
     private let dragToSwap = DragToSwap()
 
-    /// 按住 `cmd+alt` 拖真实窗口换位的手势识别。
+    /// 按住 `Option` 拖真实窗口换位的手势识别。
     ///
     /// 与 `dragToSwap` 并列而不是合并：后者拖的是我们自己的替身窗口（它的 `isDragging` 就是为那个语义
     /// 设计的），这里拖的是应用自己的窗口。两者共用同一次命中判定（`DragToSwap.containerUnder`）。
@@ -331,7 +331,7 @@ public final class TilingCoordinator: SyncTickRunner {
                 cursor: cursor,
                 in: model.tree,
                 geometry: screenGeometry,
-                armed: pressedModifiers.contains([.command, .option])
+                armed: pressedModifiers == [.option]
             )
 
         case .dropRequested(let windowID, let cursor):
@@ -381,7 +381,7 @@ public final class TilingCoordinator: SyncTickRunner {
         }
     }
 
-    /// 左键按下：只有按下那一刻带着 `cmd+alt` 才可能是换位手势。
+    /// 左键按下：只有按下那一刻恰好只带 `Option` 才可能是换位手势。
     ///
     /// 修饰键的判断放在 `ModifierDragSwap` 里。这里只把层序反查交给同一个类型：即使最终未武装，
     /// 它也要记下拖动来源，才能在窗口消失时释放共用闸门。
@@ -472,7 +472,7 @@ public final class TilingCoordinator: SyncTickRunner {
 
         let unrestored = alreadyRestored ?? safety.gracefulRestore()   // graceful restore (§5.5)
         reportUnrestored(unrestored)
-        focus.hideBackdrop()
+        focus.hideAllBackdrops()
 
         // 停用发生在一次拖动的中间时闸门必须放掉：重新启用会复用同一个调度器，一扇关着的门会让它
         // 从此不跑任何一趟。两个拖动来源都要取消，否则只要另一个仍记为拖动中，开闸条件就永远不成立。
@@ -500,7 +500,7 @@ public final class TilingCoordinator: SyncTickRunner {
             // still owns the disabled outcome for requests; this only stops new session-wide dirty marks.
             sessionWindowSetObserver.stop()
             reportUnrestored(safety.gracefulRestore())
-            focus.hideBackdrop()
+            focus.hideAllBackdrops()
             managed.hideAllProxies()
             splitHandles.hideAll()
         }
@@ -553,13 +553,9 @@ public final class TilingCoordinator: SyncTickRunner {
         // 切 Space 是用户看得见的状态转移：旧树退场、新树登场。类别按层划分时它属引擎事件。
         diagnostics.stateTransition("space changed", fields: [DiagnosticField.space: "\(newSpaceID.rawValue)"])
 
-        // Hide focus backdrop on space transition
-        focus.hideBackdrop()
-
-        // 旧 Space 的替身不能活到新 Space：销毁必须早于 `adoptSpace`，否则随后的 `applyLayout()` 会
-        // 复用那些还立在场上的替身窗口——它们的内容与矩形都是按旧 Space 的容器算出来的。
-        managed.discardAllProxies()
-
+        // 替身是绑定到所属 Space 的 `.transient` 窗口；切走时保留它们，系统才能随 Space 一起隐藏，
+        // 切回来时立即复用。气泡同理，每个 Space 各有一个窗口，切换时不能先 hide 再 show。成员对账
+        // 仍负责在窗口关闭或迁移后销毁替身，不能在换树时一律销毁。
         model.adoptSpace(newSpaceID, config: config)
 
         if applyLayoutImmediately {

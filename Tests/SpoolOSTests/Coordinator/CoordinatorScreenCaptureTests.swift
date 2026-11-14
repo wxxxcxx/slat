@@ -53,6 +53,7 @@ struct ScreenCaptureTests {
     ) async -> Bool {
         for _ in 0..<spins {
             if match(log) { return true }
+            await Task.yield()
             try? await Task.sleep(for: .milliseconds(1))
         }
         return match(log)

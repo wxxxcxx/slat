@@ -133,12 +133,12 @@ struct EventEntryTests {
         #expect(localDown != nil)
         #expect(localUp != nil)
 
-        globalDown?.handler(Self.mouseEvent(.leftMouseDown, modifiers: [.command, .option]))
+        globalDown?.handler(Self.mouseEvent(.leftMouseDown, modifiers: [.option]))
         globalUp?.handler(Self.mouseEvent(.leftMouseUp))
         _ = localDown?.handler(Self.mouseEvent(.leftMouseDown))
         _ = localUp?.handler(Self.mouseEvent(.leftMouseUp))
 
-        #expect(observed == [.mouseDown([.command, .option]), .mouseUp, .mouseDown([]), .mouseUp])
+        #expect(observed == [.mouseDown([.option]), .mouseUp, .mouseDown([]), .mouseUp])
     }
 
     @Test("stopping event sources removes both global and local monitors")

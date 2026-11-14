@@ -52,11 +52,19 @@ final class WindowModel {
     /// "该观察哪些应用"再枚举一次全量窗口。
     private(set) var managedProcesses: [ProcessID] = []
 
+    /// The Space whose current-Space change was last observed on the active display.
+    ///
+    /// `currentSpaceID` may move to another visible display when keyboard focus does. Comparing the
+    /// active display's Space to the engine's current Space on every tick would then pull the tree back
+    /// to the primary display. Remembering the last observed active-display Space distinguishes a real
+    /// Space change from that legitimate focus handoff.
+    private var lastActiveDisplaySpace: SpaceID
+
     /// 树插入与重排统一使用的目标显示器可用区域。
     ///
     /// WindowModel 不自己决定"哪块屏"：选择规则只在 `ScreenGeometry` 一处，这里只取它的答案。
     private var targetBounds: Rect {
-        ScreenGeometry.target(in: desktop.displays()).visibleFrame
+        ScreenGeometry.target(for: spaces.currentSpaceID, in: desktop.displays()).visibleFrame
     }
 
     /// `standIns` 只在测试里给：生产装配用 `nil`，替身呈现由 `ManagedWindows` 自己接上真实实现。
@@ -70,10 +78,9 @@ final class WindowModel {
     ) {
         self.desktop = desktop
         self.diagnostics = diagnostics
-        self.spaces = SpaceTrees(
-            spaceID: Self.currentSpace(onActiveDisplay: desktop),
-            config: config
-        )
+        let initialSpace = Self.currentSpace(onActiveDisplay: desktop)
+        self.spaces = SpaceTrees(spaceID: initialSpace, config: config)
+        self.lastActiveDisplaySpace = initialSpace
         self.managed = ManagedWindows(
             snapshotRefreshIntervalMilliseconds: config.snapshotRefreshIntervalMs,
             desktop: desktop,
@@ -101,8 +108,10 @@ final class WindowModel {
     /// Separated from `adoptSpace` so the caller can hide the backdrop *before* the switch, which is the
     /// order the pre-split code used.
     func pendingSpaceChange() -> SpaceID? {
-        let spaceID = Self.currentSpace(onActiveDisplay: desktop)
-        return spaceID == spaces.currentSpaceID ? nil : spaceID
+        let activeSpaceID = Self.currentSpace(onActiveDisplay: desktop)
+        guard activeSpaceID != lastActiveDisplaySpace else { return nil }
+        lastActiveDisplaySpace = activeSpaceID
+        return activeSpaceID == spaces.currentSpaceID ? nil : activeSpaceID
     }
 
     /// The focus/current tree belongs to the active display's current Space. The legacy session-wide

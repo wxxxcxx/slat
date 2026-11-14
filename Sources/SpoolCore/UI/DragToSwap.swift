@@ -37,7 +37,7 @@ final class DragToSwap {
         }
     }
 
-    /// 按下那一刻是否带着 `cmd+alt`。与真实窗口拖动同一语义：修饰键只在按下时读取，
+    /// 按下那一刻是否恰好只带 `Option`。与真实窗口拖动同一语义：修饰键只在按下时读取，
     /// 未武装的替身拖动仍关闭闸门，但松手不换树。
     private(set) var isArmed = false
 

@@ -36,6 +36,23 @@ struct ScreenGeometry: Equatable, Sendable {
     /// 从一次显示器读数里选出目标显示器与翻转常量。
     static func target(in displays: [DisplayInfo]) -> ScreenGeometry {
         let display = displays.first(where: { $0.isActive }) ?? displays.first ?? fallbackDisplay
+        return target(display, in: displays)
+    }
+
+    /// The display currently showing a Space, with the same AppKit flip constant as every other overlay.
+    ///
+    /// Focus can be on a secondary display while the primary display remains the process's AppKit
+    /// `main` screen. Selecting by Space is therefore the only stable way to put its bubble on the
+    /// display that actually owns the focused window.
+    static func target(for spaceID: SpaceID, in displays: [DisplayInfo]) -> ScreenGeometry {
+        let display = VisibleSpaceSet(displays: displays).spaces
+            .first(where: { $0.spaceID == spaceID })?
+            .display
+            ?? target(in: displays).display
+        return target(display, in: displays)
+    }
+
+    private static func target(_ display: DisplayInfo, in displays: [DisplayInfo]) -> ScreenGeometry {
         // 引擎坐标原点是主屏左上角，所以主屏的 frame 原点就是 (0, 0)。找不到原点屏时退回目标
         // 屏自身的底边，至少让单屏行为保持不变。
         let flipHeight = displays.first(where: { $0.frame.origin == .zero })?.frame.maxY

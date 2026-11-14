@@ -2,8 +2,8 @@ import SpoolOS
 import AppKit
 import SpoolSettings
 
-/// The focus bubble: one window drawn behind the focused tiling container, and the rules that decide
-/// whether it is visible at all.
+/// The focus bubble: one window per Space, drawn behind that Space's focused tiling container, plus the rules
+/// that decide whether the current Space's bubble is visible.
 ///
 /// It owns the window and its visibility policy. The policy is not cosmetic — it encodes three "no bubble
 /// here" cases (focus on a float, a native fullscreen Space, a window that fills the screen) — and each one
@@ -20,15 +20,23 @@ final class FocusBackdrop {
 
     private let trees: SpaceTrees
     private let desktop: DesktopReading
-    private let window = FocusBackdropWindow()
+    private let makeWindow: () -> FocusBackdropWindow
+    private var windows: [SpaceID: FocusBackdropWindow] = [:]
 
-    init(trees: SpaceTrees, desktop: DesktopReading = SystemDesktop()) {
+    init(
+        trees: SpaceTrees,
+        desktop: DesktopReading = SystemDesktop(),
+        makeWindow: @escaping () -> FocusBackdropWindow = { FocusBackdropWindow() }
+    ) {
         self.trees = trees
         self.desktop = desktop
+        self.makeWindow = makeWindow
     }
 
     /// Draws the bubble around the focused tiling container, or hides it.
     func update(owner: FocusOwner, config: LayoutConfig, isEnabled: Bool) {
+        let window = window(for: trees.currentSpaceID)
+
         // The bubble belongs to tiling containers only. Focus on a float has no container to wrap, and
         // `tree.focusedNode` does not become nil on its own — `focusedNodeID` still points at the last tiled
         // container — so this has to be an explicit branch rather than a guard that falls out naturally.
@@ -58,8 +66,10 @@ final class FocusBackdrop {
             return
         }
 
-        // Rule 3: No bubble if the focused window is FullScreen or covers the full screen
-        let geometry = ScreenGeometry.target(in: desktop.displays())
+        // Rule 3: No bubble if the focused window is FullScreen or covers the full screen.
+        // Geometry follows the focused Space, not whichever display this process calls active.
+        let displays = desktop.displays()
+        let geometry = ScreenGeometry.target(for: trees.currentSpaceID, in: displays)
         let screenBounds = geometry.visibleFrame
         if let windowID = focusedNode.windowID ?? focusedNode.allLeaves().first?.windowID,
            let focusedWindow = desktop.window(windowID) {
@@ -86,8 +96,22 @@ final class FocusBackdrop {
         window.update(containerRect: focusedRect, config: config, geometry: geometry)
     }
 
-    func hide() {
-        window.hide()
+    /// Hides every Space's bubble without discarding it. Pausing and stopping the engine are session-wide
+    /// transitions; an ordinary Space switch must not call this because each bubble follows its own Space.
+    func hideAll() {
+        for window in windows.values {
+            window.hide()
+        }
+    }
+
+    private func window(for spaceID: SpaceID) -> FocusBackdropWindow {
+        if let window = windows[spaceID] {
+            return window
+        }
+
+        let window = makeWindow()
+        windows[spaceID] = window
+        return window
     }
 
     /// Checks if the active space or the frontmost application is in native macOS fullscreen mode.

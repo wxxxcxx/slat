@@ -12,7 +12,7 @@ import SpoolSettings
 @Suite("Coordinator drag gestures")
 struct CoordinatorDragGestureTests {
 
-    private static let cmdAlt: KeyModifiers = [.command, .option]
+    private static let optionOnly: KeyModifiers = [.option]
     private static let source = WindowID(101)
     private static let targetWindow = WindowID(102)
     private static let insideSource = Point(x: 250, y: 400)
@@ -92,7 +92,7 @@ struct CoordinatorDragGestureTests {
 
             scenario.desktop.setPointerLocation(CoordinatorDragGestureTests.insideSource)
             scenario.desktop.setWindowOrder([WindowID(999)])
-            scenario.events.onGesture?(.mouseDown(modifiers: CoordinatorDragGestureTests.cmdAlt))
+            scenario.events.onGesture?(.mouseDown(modifiers: CoordinatorDragGestureTests.optionOnly))
             scenario.desktop.setPointerLocation(CoordinatorDragGestureTests.insideTarget)
             scenario.events.onGesture?(.mouseUp)
             scenario.scheduler.flushIfNeeded()
@@ -109,7 +109,7 @@ struct CoordinatorDragGestureTests {
     struct ModifierAndDropResults {
 
         @Test(
-            "cmd+alt at mouse down swaps only when either drag surface is released over another container",
+            "Option at mouse down swaps only when either drag surface is released over another container",
             arguments: DragSurface.allCases
         )
         func armedDropSwapsAtRelease(_ surface: DragSurface) {
@@ -124,7 +124,7 @@ struct CoordinatorDragGestureTests {
             CoordinatorDragGestureTests.press(
                 surface,
                 in: scenario,
-                modifiers: CoordinatorDragGestureTests.cmdAlt,
+                modifiers: CoordinatorDragGestureTests.optionOnly,
                 source: CoordinatorDragGestureTests.source
             )
             CoordinatorDragGestureTests.move(
@@ -153,7 +153,7 @@ struct CoordinatorDragGestureTests {
             #expect(scenario.windowFrame(CoordinatorDragGestureTests.targetWindow) == sourceFrame)
         }
 
-        @Test("a drag with absent or incomplete modifiers never swaps", arguments: incompleteModifierCases)
+        @Test("a drag never swaps unless Option is the exact modifier set", arguments: nonOptionModifierCases)
         func incompleteModifiersNeverSwap(_ testCase: IncompleteModifierCase) {
             let scenario = CoordinatorDragGestureTests.makeScenario()
             let originalOrder = scenario.tree.allLeaves().map(\.windowID)
@@ -189,7 +189,7 @@ struct CoordinatorDragGestureTests {
             CoordinatorDragGestureTests.press(
                 surface,
                 in: scenario,
-                modifiers: CoordinatorDragGestureTests.cmdAlt,
+                modifiers: CoordinatorDragGestureTests.optionOnly,
                 source: CoordinatorDragGestureTests.source
             )
             CoordinatorDragGestureTests.move(
@@ -221,7 +221,7 @@ struct CoordinatorDragGestureTests {
             CoordinatorDragGestureTests.press(
                 .standIn,
                 in: scenario,
-                modifiers: CoordinatorDragGestureTests.cmdAlt,
+                modifiers: CoordinatorDragGestureTests.optionOnly,
                 source: CoordinatorDragGestureTests.source
             )
             CoordinatorDragGestureTests.move(
@@ -306,7 +306,7 @@ struct CoordinatorDragGestureTests {
             CoordinatorDragGestureTests.press(
                 .realWindow,
                 in: scenario,
-                modifiers: CoordinatorDragGestureTests.cmdAlt,
+                modifiers: CoordinatorDragGestureTests.optionOnly,
                 source: CoordinatorDragGestureTests.source
             )
             CoordinatorDragGestureTests.move(
@@ -469,42 +469,38 @@ struct CoordinatorDragGestureTests {
         static let allCases: [DragReleaseCase] = [
             DragReleaseCase(
                 surface: .realWindow,
-                modifiers: CoordinatorDragGestureTests.cmdAlt,
+                modifiers: CoordinatorDragGestureTests.optionOnly,
                 description: "armed real window"
             ),
             DragReleaseCase(surface: .realWindow, modifiers: [], description: "unarmed real window"),
             DragReleaseCase(
                 surface: .standIn,
-                modifiers: CoordinatorDragGestureTests.cmdAlt,
+                modifiers: CoordinatorDragGestureTests.optionOnly,
                 description: "armed stand-in"
             ),
         ]
     }
 
-    private static let incompleteModifierCases: [IncompleteModifierCase] = [
-        IncompleteModifierCase(surface: .realWindow, modifiers: [], description: "real window without modifiers"),
-        IncompleteModifierCase(
-            surface: .realWindow,
-            modifiers: [.command],
-            description: "real window with only command"
-        ),
-        IncompleteModifierCase(
-            surface: .realWindow,
-            modifiers: [.option],
-            description: "real window with only option"
-        ),
-        IncompleteModifierCase(surface: .standIn, modifiers: [], description: "stand-in without modifiers"),
-        IncompleteModifierCase(
-            surface: .standIn,
-            modifiers: [.command],
-            description: "stand-in with only command"
-        ),
-        IncompleteModifierCase(
-            surface: .standIn,
-            modifiers: [.option],
-            description: "stand-in with only option"
-        ),
-    ]
+    private static let nonOptionModifierCases: [IncompleteModifierCase] = DragSurface.allCases.flatMap { surface in
+        [
+            IncompleteModifierCase(surface: surface, modifiers: [], description: "\(surface.testDescription) without modifiers"),
+            IncompleteModifierCase(
+                surface: surface,
+                modifiers: [.command],
+                description: "\(surface.testDescription) with only command"
+            ),
+            IncompleteModifierCase(
+                surface: surface,
+                modifiers: [.command, .option],
+                description: "\(surface.testDescription) with command and option"
+            ),
+            IncompleteModifierCase(
+                surface: surface,
+                modifiers: [.option, .shift],
+                description: "\(surface.testDescription) with option and shift"
+            ),
+        ]
+    }
 
     @MainActor
     private static func makeScenario(

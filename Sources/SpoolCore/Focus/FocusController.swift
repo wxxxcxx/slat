@@ -248,7 +248,19 @@ final class FocusController {
             return
         }
 
-        let tree = trees.currentTree
+        // A keyboard focus can land on any display, and each display may be showing its own Space.
+        // Search every Known Space before giving up: the current tree is only the previous focus Space,
+        // not necessarily the Space that owns the newly focused window.
+        guard let located = trees.knownSpaces().first(where: {
+            $0.tree.findLeaf(by: focused.id) != nil
+        }) else {
+            updateBackdrop(config: config)
+            return
+        }
+        if trees.currentSpaceID != located.spaceID {
+            trees.switchTo(spaceID: located.spaceID, config: config)
+        }
+        let tree = located.tree
         guard let leaf = tree.findLeaf(by: focused.id) else {
             updateBackdrop(config: config)
             return
@@ -285,7 +297,8 @@ final class FocusController {
     /// consulted here.
     private func adoptClickedContainer(config: LayoutConfig) {
         let tree = trees.currentTree
-        let geometry = ScreenGeometry.target(in: desktop.displays())
+        let displays = desktop.displays()
+        let geometry = ScreenGeometry.target(for: trees.currentSpaceID, in: displays)
         let layouts = tree.computeLayout(in: geometry.visibleFrame)
         let leafLayouts = Dictionary(
             uniqueKeysWithValues: tree.allLeaves().compactMap { leaf in
@@ -429,8 +442,8 @@ final class FocusController {
         backdrop.update(owner: owner, config: config, isEnabled: isEnabled)
     }
 
-    func hideBackdrop() {
-        backdrop.hide()
+    func hideAllBackdrops() {
+        backdrop.hideAll()
     }
 
     var isCurrentSpaceFullScreen: Bool { backdrop.isCurrentSpaceFullScreen }

@@ -2,7 +2,7 @@ import SpoolOS
 import SpoolSettings
 import Foundation
 
-/// 按住 `cmd+alt` 拖一扇**真实窗口**：松手时它与光标下那个窗口互换容器树里的槽位。
+/// 按住 `Option` 拖一扇**真实窗口**：松手时它与光标下那个窗口互换容器树里的槽位。
 ///
 /// 这是三种拖动里唯一由本类型负责的一种。另外两种不在这里：拖替身走 `DragToSwap`（它假设拖的是
 /// Spool 自己的代理窗口，`isDragging` 那个闸门就是为那个语义设计的），不按修饰键的拖动不换位——那是
@@ -15,7 +15,7 @@ import Foundation
 ///    的对账会把窗口拉回容器，正好打断它。不按修饰键的拖动**也**要关：Chrome 合并靠的就是这段自由。
 ///    闸门只在按住期间有效，松手之后窗口该不该被拉回由真实窗口事实与对账决定，与这里无关。
 ///
-/// 2. 只认 `leftMouseDown` 那一刻的修饰键。拖动中途才按下 `cmd+alt` 不算换位手势：用户改主意不该变成
+/// 2. 只认 `leftMouseDown` 那一刻的修饰键。拖动中途才按下 `Option` 不算换位手势：用户改主意不该变成
 ///    一次意外换位。实现方式是松手时**不读**修饰键——没有第二次机会去问"现在按着什么"，就不需要为
 ///    "改主意不算"写一行判断，也不必订阅 `flagsChanged`。
 /// 3. 松手位置命中别人的容器才换位，单位是窗口对窗口（与 `DragToSwap.dragEnded` 一致）：比例绑在槽位上
@@ -42,7 +42,7 @@ final class ModifierDragSwap {
 
     /// 这一次拖动是不是换位手势。按下时定下来，松手后复位。
     ///
-    /// 只有"按下时带了 `cmd+alt` **且**光标下确实有一个可换位的窗口"才是。两个条件缺一不可：修饰键对了
+    /// 只有"按下时恰好只带 `Option` **且**光标下确实有一个可换位的窗口"才是。两个条件缺一不可：修饰键对了
     /// 但光标下是桌面或 Spool 自己的窗口时，没有可以拖的东西。
     private(set) var isArmed = false
 
@@ -80,7 +80,7 @@ final class ModifierDragSwap {
         let windowID = windowUnderCursor()
         draggedWindowID = windowID
 
-        guard modifiers.contains([.command, .option]) else { return }
+        guard modifiers == [.option] else { return }
 
         guard windowID != nil else { return }
         isArmed = true
@@ -88,7 +88,7 @@ final class ModifierDragSwap {
 
     /// 左键松开：命中另一容器就换位并请求对账；未命中只结束手势。
     ///
-    /// 松手位置是唯一输入，不读修饰键：手势在按下那一刻就定下来了。这就是"中途按下 `cmd+alt` 不算"
+    /// 松手位置是唯一输入，不读修饰键：手势在按下那一刻就定下来了。这就是"中途按下 `Option` 不算"
     /// 的实现方式（规则 2）。
     func mouseUp(cursor: Point, in tree: ContainerTree, geometry: ScreenGeometry) {
         // 先取走被拖的窗口再复位：复位会把它清掉，而命中判定与换位都要用它。

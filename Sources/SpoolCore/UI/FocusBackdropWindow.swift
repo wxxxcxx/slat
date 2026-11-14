@@ -37,7 +37,9 @@ public final class FocusBackdropWindow: NSWindow {
         self.hasShadow = false
         self.ignoresMouseEvents = true
         self.level = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
-        self.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
+        // 每个 Space 有自己的气泡窗口；`.transient` 提供单 Space 亲和性并让窗口随所属 Space 隐藏/显示。
+        // 不能用 `.canJoinAllSpaces`：那会让旧 Space 的气泡在新 Space 先闪一下，再被布局隐藏。
+        self.collectionBehavior = [.transient, .ignoresCycle]
 
         setupViewHierarchy()
     }
