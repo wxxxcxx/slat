@@ -16,9 +16,19 @@ import AppKit
 public struct SystemWindowWriter: WindowWriting {
 
     private let desktop: DesktopReading
+    private let windowServerAccess: WindowServerAccess
 
     public init(desktop: DesktopReading = SystemDesktop()) {
         self.desktop = desktop
+        self.windowServerAccess = WindowServerAccess(
+            backend: LiveWindowServerBackend(),
+            diagnostics: UnifiedLogDiagnostics(category: "desktop")
+        )
+    }
+
+    init(desktop: DesktopReading, windowServerAccess: WindowServerAccess) {
+        self.desktop = desktop
+        self.windowServerAccess = windowServerAccess
     }
 
     public func place(_ windowID: WindowID, at frame: Rect, clamping: Bool) throws {
@@ -30,9 +40,11 @@ public struct SystemWindowWriter: WindowWriting {
         let origin = frame.origin.cgPoint
         let size = targetSize.cgSize
 
+        let target = Rect(origin: Point(origin), size: Size(size))
+
         // Fast path: most apps apply this synchronously.
         try runProtocol(on: element, origin: origin, size: size)
-        if waitForReadback(element, origin: origin, size: size, timeout: 0.05) {
+        if waitForReadback(windowID: windowID, element: element, target: target, timeout: 0.05) {
             return
         }
 
@@ -41,7 +53,7 @@ public struct SystemWindowWriter: WindowWriting {
         // position write during resize restores the old size. Give each phase time to land.
         for _ in 0..<2 {
             try runSettledProtocol(on: element, origin: origin, size: size, phaseDelay: 0.2)
-            if waitForReadback(element, origin: origin, size: size, timeout: 0.2) {
+            if waitForReadback(windowID: windowID, element: element, target: target, timeout: 0.2) {
                 return
             }
         }
@@ -74,19 +86,41 @@ public struct SystemWindowWriter: WindowWriting {
     /// Polls the readback after a write. This handles apps that settle a little after the AX call
     /// returns, while keeping the common already-applied case fast.
     private func waitForReadback(
-        _ element: AXUIElement,
-        origin: CGPoint,
-        size: CGSize,
+        windowID: WindowID,
+        element: AXUIElement,
+        target: Rect,
         timeout: TimeInterval
     ) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
-            if readbackAgrees(element, origin: origin, size: size) {
+            if WindowWriteReadback.agrees(
+                windowID: windowID,
+                target: target,
+                access: windowServerAccess,
+                axFallback: {
+                    readbackAgrees(
+                        element,
+                        origin: target.origin.cgPoint,
+                        size: target.size.cgSize
+                    )
+                }
+            ) {
                 return true
             }
             usleep(20_000)
         } while Date() < deadline
-        return readbackAgrees(element, origin: origin, size: size)
+        return WindowWriteReadback.agrees(
+            windowID: windowID,
+            target: target,
+            access: windowServerAccess,
+            axFallback: {
+                readbackAgrees(
+                    element,
+                    origin: target.origin.cgPoint,
+                    size: target.size.cgSize
+                )
+            }
+        )
     }
 
     /// 读回整帧并与目标比较：原点用 `WindowWriteTolerance.origin`，尺寸用 `WindowWriteTolerance.size`。
@@ -143,5 +177,33 @@ public struct SystemWindowWriter: WindowWriting {
         guard error == .success else {
             throw SpoolError.axError(code: error.rawValue, message: "Failed to minimize \(windowID).")
         }
+    }
+}
+
+
+/// Chooses the cheapest trustworthy readback for one placement stage.
+///
+/// A WindowServer frame that already agrees with the target is sufficient evidence and skips the
+/// cross-process AX reads. Everything else—missing symbols, malformed data, a stale frame or a frame
+/// outside the existing tolerance—falls through to the same AX readback used before this fast path.
+enum WindowWriteReadback {
+    static func agrees(
+        windowID: WindowID,
+        target: Rect,
+        access: WindowServerAccess,
+        axFallback: () -> Bool
+    ) -> Bool {
+        if case .frame(let actual) = access.readFrame(for: windowID, knownBounds: target),
+           frameAgrees(actual, target: target) {
+            return true
+        }
+        return axFallback()
+    }
+
+    static func frameAgrees(_ actual: Rect, target: Rect) -> Bool {
+        abs(actual.x - target.x) <= WindowWriteTolerance.origin
+            && abs(actual.y - target.y) <= WindowWriteTolerance.origin
+            && abs(actual.width - target.width) <= WindowWriteTolerance.size
+            && abs(actual.height - target.height) <= WindowWriteTolerance.size
     }
 }
