@@ -285,12 +285,26 @@ final class WindowModel {
         }
 
         // AX is read only for on-screen windows owned by a Visible Space. Invisible Known Spaces stop at
-        // the metadata above and never reach this cache.
-        var liveReads: [WindowID: LiveWindow] = [:]
+        // the metadata above and never reach this cache. One batch read covers every on-screen candidate;
+        // a custom DesktopReading that only implements the single-window method still works via the default.
+        let onScreenIDs = sessionWindows.compactMap { window -> WindowID? in
+            guard window.isOnScreen else { return nil }
+            let owned = ownedSpacesByWindow[window.id] ?? []
+            let hasVisibleOwner = knownSpaces.contains { known in
+                visibleSpaceIDs.contains(known.spaceID) && owned.contains(known.spaceID)
+            }
+            return hasVisibleOwner ? window.id : nil
+        }
+        var liveReads = desktop.liveWindows(onScreenIDs)
+        let batchAttemptedIDs = Set(onScreenIDs)
         var unreadableIDs: Set<WindowID> = []
         func readLive(_ id: WindowID) -> LiveWindow? {
             if let cached = liveReads[id] { return cached }
             if unreadableIDs.contains(id) { return nil }
+            if batchAttemptedIDs.contains(id) {
+                unreadableIDs.insert(id)
+                return nil
+            }
             guard let live = desktop.window(id) else {
                 unreadableIDs.insert(id)
                 return nil

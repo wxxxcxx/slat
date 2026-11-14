@@ -141,10 +141,11 @@ enum LayoutApplier {
         let screenBounds = geometry.visibleFrame
         let layouts = tree.computeLayout(in: screenBounds)
         let leaves = tree.allLeaves()
+        let liveWindows = desktop.liveWindows(leaves.map(\.1))
 
         for (leafNode, winID) in leaves {
             guard let containerRect = layouts[leafNode.id] else { continue }
-            guard let live = desktop.window(winID) else { continue }
+            guard let live = liveWindows[winID] else { continue }
 
             // Evaluate Four-State Window Rendering Mechanism
             let state = TilingEvaluator.evaluate(

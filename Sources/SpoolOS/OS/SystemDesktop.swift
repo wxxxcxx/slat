@@ -44,6 +44,41 @@ public struct SystemDesktop: DesktopReading, Sendable {
         return WindowEnumerator.liveWindow(from: facts, frameOverride: privateFrame)
     }
 
+    /// Reads the live AX semantics for a set of windows after one WindowServer frame snapshot.
+    ///
+    /// CG metadata is enumerated once. The private frame query is also issued once; any missing,
+    /// rejected or unavailable frame falls back to the existing AX frame read for that window only.
+    public func liveWindows(_ windowIDs: [WindowID]) -> [WindowID: LiveWindow] {
+        guard !windowIDs.isEmpty else { return [:] }
+        let requested = Set(windowIDs)
+        let factsByID = Dictionary(
+            uniqueKeysWithValues: WindowEnumerator.enumerateWindows()
+                .filter { requested.contains($0.id) }
+                .map { ($0.id, $0) }
+        )
+        guard !factsByID.isEmpty else { return [:] }
+
+        let knownBounds = Dictionary(
+            uniqueKeysWithValues: factsByID.compactMap { id, facts in
+                facts.cgBounds.map { (id, $0) }
+            }
+        )
+        let privateFrames = windowServerAccess.readFrames(
+            for: Array(factsByID.keys),
+            knownBounds: knownBounds
+        )
+
+        var result: [WindowID: LiveWindow] = [:]
+        result.reserveCapacity(factsByID.count)
+        for (id, facts) in factsByID {
+            result[id] = WindowEnumerator.liveWindow(
+                from: facts,
+                frameOverride: privateFrames[id]
+            )
+        }
+        return result
+    }
+
     public func windowIDs(at point: Point) -> [WindowID] {
         WindowEnumerator.windowIDs(at: point)
     }
