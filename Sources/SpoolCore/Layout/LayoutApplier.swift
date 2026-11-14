@@ -138,6 +138,19 @@ enum LayoutApplier {
         writer: WindowWriting,
         diagnostics: DiagnosticsReporting
     ) -> [UUID: Rect] {
+        let started = CFAbsoluteTimeGetCurrent()
+        let metricsMark = SpoolPerformanceMetrics.shared.counterMark()
+        var layoutWrites = 0
+        var layoutSkips = 0
+        defer {
+            SpoolPerformanceMetrics.shared.recordLayoutPass(
+                milliseconds: (CFAbsoluteTimeGetCurrent() - started) * 1_000,
+                targets: tree.allLeaves().count,
+                writes: layoutWrites,
+                skips: layoutSkips,
+                startedAt: metricsMark
+            )
+        }
         let screenBounds = geometry.visibleFrame
         let layouts = tree.computeLayout(in: screenBounds)
         let leaves = tree.allLeaves()
@@ -191,10 +204,12 @@ enum LayoutApplier {
             }
 
             guard needsApply(effect: effect, lastApplied: lastApplied, liveFrame: liveFrame) else {
+                layoutSkips += 1
                 reportSkip(winID, state: state, diagnostics: diagnostics)
                 continue
             }
 
+            layoutWrites += 1
             apply(
                 state,
                 to: live,

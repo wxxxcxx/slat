@@ -25,7 +25,8 @@ public struct SystemWindowWriter: WindowWriting {
         self.desktop = desktop
         self.windowServerAccess = WindowServerAccess(
             backend: LiveWindowServerBackend(),
-            diagnostics: diagnostics
+            diagnostics: diagnostics,
+            mode: PrivateWindowServerMode.fromEnvironment()
         )
         self.enhancedUIScope = AXEnhancedUIScope(diagnostics: diagnostics)
         self.privateWriteDispatcher = PrivateWindowWriteDispatcher(registry: .production)
@@ -125,6 +126,12 @@ public struct SystemWindowWriter: WindowWriting {
         target: Rect,
         timeout: TimeInterval
     ) -> Bool {
+        let started = CFAbsoluteTimeGetCurrent()
+        defer {
+            SpoolPerformanceMetrics.shared.recordPlaceReadback(
+                milliseconds: (CFAbsoluteTimeGetCurrent() - started) * 1_000
+            )
+        }
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
             if WindowWriteReadback.agrees(

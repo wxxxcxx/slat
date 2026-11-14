@@ -182,6 +182,7 @@ public final class SpoolServer: @unchecked Sendable {
             break
         }
 
+        SpoolPerformanceMetrics.shared.writeJSONIfConfigured()
         ipcServer.stop()
         exit(0)
     }

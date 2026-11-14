@@ -24,6 +24,7 @@ enum WindowServerFrameOutcome: Equatable, Sendable {
 
 enum WindowServerUnavailableReason: String, Equatable, Sendable {
     case symbolsMissing
+    case disabledByOverride
 }
 
 enum WindowServerFrameRejection: String, Equatable, Sendable {
@@ -78,37 +79,53 @@ final class WindowServerAccess: @unchecked Sendable {
     private let lock = NSLock()
     private let backend: any WindowServerBackend
     private let diagnostics: any DiagnosticsReporting
+    private let mode: PrivateWindowServerMode
+    private let metrics: SpoolPerformanceMetrics
     private var capabilityState: CapabilityState = .unknown
 
     init(
         backend: any WindowServerBackend,
-        diagnostics: any DiagnosticsReporting
+        diagnostics: any DiagnosticsReporting,
+        mode: PrivateWindowServerMode = .automatic,
+        metrics: SpoolPerformanceMetrics = .shared
     ) {
         self.backend = backend
         self.diagnostics = diagnostics
+        self.mode = mode
+        self.metrics = metrics
     }
 
     /// Reads one frame and falls back by returning a failure outcome. No geometric cache is kept.
     func readFrame(for windowID: WindowID, knownBounds: Rect?) -> WindowServerFrameOutcome {
+        guard mode == .automatic else {
+            metrics.recordPrivateFallback()
+            return .unavailable(.disabledByOverride)
+        }
+
         lock.lock()
         defer { lock.unlock() }
 
         guard backend.isAvailable else {
+            metrics.recordPrivateFallback()
             transition(to: .unavailable(.symbolsMissing), windowID: windowID)
             return .unavailable(.symbolsMissing)
         }
 
         transition(to: .available, windowID: windowID)
+        metrics.recordWindowServerSnapshot()
 
         guard let candidate = backend.readFrame(for: windowID) else {
+            metrics.recordPrivateFallback()
             return .missing
         }
 
         if let rejection = validate(candidate, requestedID: windowID, knownBounds: knownBounds) {
+            metrics.recordPrivateFallback()
             reportRejection(rejection, windowID: windowID)
             return .rejected(rejection)
         }
 
+        metrics.recordPrivateHit()
         return .frame(candidate.frame)
     }
 
@@ -119,16 +136,25 @@ final class WindowServerAccess: @unchecked Sendable {
         knownBounds: [WindowID: Rect]
     ) -> [WindowID: Rect] {
         guard !windowIDs.isEmpty else { return [:] }
+        guard mode == .automatic else {
+            for _ in windowIDs { metrics.recordPrivateFallback() }
+            return [:]
+        }
         guard backend.isAvailable else {
             lock.lock()
             transition(to: .unavailable(.symbolsMissing), windowID: windowIDs[0])
             lock.unlock()
+            for _ in windowIDs { metrics.recordPrivateFallback() }
             return [:]
         }
-        guard backend.supportsBatchFrames else { return [:] }
+        guard backend.supportsBatchFrames else {
+            for _ in windowIDs { metrics.recordPrivateFallback() }
+            return [:]
+        }
 
         lock.lock()
         transition(to: .available, windowID: windowIDs[0])
+        metrics.recordWindowServerSnapshot()
         let candidates = backend.readFrames(for: windowIDs)
         lock.unlock()
 
@@ -150,13 +176,15 @@ final class WindowServerAccess: @unchecked Sendable {
             }
             frames[candidate.windowID] = candidate.frame
         }
+        for _ in frames { metrics.recordPrivateHit() }
+        for _ in 0..<max(0, windowIDs.count - frames.count) { metrics.recordPrivateFallback() }
         return frames
     }
 
     /// Reads Space membership through the same private capability entry as frame reads.
     /// `nil` means the capability is unavailable; a present empty array means genuine no membership.
     func readSpaces(for windowIDs: [WindowID]) -> [WindowID: [SpaceID]]? {
-        guard backend.supportsSpaceReads else { return nil }
+        guard mode == .automatic, backend.supportsSpaceReads else { return nil }
         var result: [WindowID: [SpaceID]] = [:]
         result.reserveCapacity(windowIDs.count)
         for windowID in windowIDs {
@@ -169,7 +197,7 @@ final class WindowServerAccess: @unchecked Sendable {
 
     /// Reads display ownership through the same private capability entry.
     func readDisplays(for windowIDs: [WindowID]) -> [WindowID: DisplayID]? {
-        guard backend.supportsDisplayReads else { return nil }
+        guard mode == .automatic, backend.supportsDisplayReads else { return nil }
         var result: [WindowID: DisplayID] = [:]
         result.reserveCapacity(windowIDs.count)
         for windowID in windowIDs {
@@ -181,15 +209,18 @@ final class WindowServerAccess: @unchecked Sendable {
     }
 
     func managedDisplaySpaces() -> [SkyLightBridge.ManagedDisplaySpaces] {
-        SkyLightBridge.managedDisplaySpaces()
+        guard mode == .automatic else { return [] }
+        return SkyLightBridge.managedDisplaySpaces()
     }
 
     func activeSpace() -> SpaceID {
-        SkyLightBridge.activeSpaceID
+        guard mode == .automatic else { return SpaceID(1) }
+        return SkyLightBridge.activeSpaceID
     }
 
     func queryConstraints(windowID: WindowID) -> WindowLimits? {
-        SkyLightBridge.queryConstraints(windowID: windowID)
+        guard mode == .automatic else { return nil }
+        return SkyLightBridge.queryConstraints(windowID: windowID)
     }
 
     private func reportRejection(
