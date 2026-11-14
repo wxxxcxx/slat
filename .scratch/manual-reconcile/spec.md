@@ -194,6 +194,8 @@ daemon 必须以 `NSApplication.shared.run()` 运行并采用 `.accessory` 激�
 
 - 本轮自动化基线是 `394 tests / 43 suites / 0 failures`。
 - 删除或改写 `retile` 相关测试时必须新增等价覆盖，任何提交都不得让测试声明数低于 394；不得用 `--no-verify` 绕过 pre-commit。
+
+> **2026-11-13 修订（supersedes）：** 上述“不得低于 394”规则保留为本轮历史记录。当前提交门禁已由 [test-surface-deepening ticket 01](../test-surface-deepening/issues/01-replace-test-count-gate.md) 替换：测试声明允许有替代地下降，但同一提交必须更新 `.scratch/test-surface-deepening/spec.md` 迁移账本并记录旧测试、替代接口测试、删除理由与覆盖是否保留；未更新账本会被钩子拒绝。`swift test` 仍须全绿，禁止使用 `--no-verify`。
 - 每张实现 ticket 开工前和提交前各运行一次 `swift test`。不要用 `swift build -c release` 代替测试。
 - 真机手工验收覆盖自动化无法证明的系统边界：
   - 运行 daemon 后执行 `spool reconcile`，确认窗口几何被修正、排列未被打散。

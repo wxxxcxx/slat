@@ -1,7 +1,7 @@
 import SpoolOS
 import Foundation
 
-/// The classification of a managed window: does it belong to the tiling tree,
+/// The classification of a managed window: does it belong to the Container Tree,
 /// to the floating layer, or neither?
 ///
 /// Spec: `.scratch/floating-layer/spec.md` §2.
@@ -29,7 +29,7 @@ public enum WindowClass: Equatable, Hashable, Sendable, CustomStringConvertible 
 /// Reading these four values from a live `Window` is cheap once its Accessibility
 /// element is cached, but keeping them as a plain value is what lets the classifier
 /// be tested without any real window, and what keeps an implementer from reaching
-/// for `WindowEnumerator.isStandardWindow` (whose size fallback misclassifies large
+/// for the legacy WindowServer standard-window filter (whose size fallback misclassifies large
 /// subrole-less windows).
 public struct WindowFacts: Equatable, Hashable, Sendable {
     public var layer: WindowLayer

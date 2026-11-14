@@ -22,9 +22,9 @@ func printUsage() {
       focus tiling      Move focus back to the tiling layer
       move <dir>        Nudge the focused floating window 20px: left | right | up | down
       resize <dir>      Grow/shrink the focused floating window 20px: left | right | up | down
-      reconcile         Reconcile system facts without rebuilding the existing layout (default: ⌥⌘R)
+      reconcile         Manual Reconcile system facts without rebuilding the layout (default: ⌥⌘R)
       toggle            Toggle tiling on/off (enable / pause)
-      toggleFloating    Toggle the focused window between the tiling tree and the floating layer
+      toggleFloating    Toggle the focused window between the Container Tree and the floating layer
       rescue            Recall all offscreen windows back to screen center
       swap <dir>        Swap the focused window with the nearest window in that
                         direction: left | right | up | down (aliases h | l | k | j)

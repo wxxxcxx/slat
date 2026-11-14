@@ -13,6 +13,7 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
     private var limitsByWindow: [WindowID: WindowLimits] = [:]
     private var listedWindows: [Window] = []
     private var focusedID: WindowID?
+    private var activeSpaceOverride: SpaceID?
     private var clampedFrames: [WindowID: Rect] = [:]
     private var unreadableFrames: Set<WindowID> = []
     private var unresolvedLiveWindows: Set<WindowID> = []
@@ -34,6 +35,12 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         entries[window.id] = window
         limitsByWindow[window.id] = limits
         listedWindows.append(window.facts)
+        if spaceIDsByWindow[window.id] == nil {
+            let current = displayList.first(where: \.isActive)?.currentSpace
+                ?? displayList.first?.currentSpace
+                ?? SpaceID(1)
+            spaceIDsByWindow[window.id] = [current]
+        }
     }
 
     /// 模拟窗口被系统关掉：不再出现在任何枚举里，但读取单个窗口仍会得到旧事实。
@@ -208,6 +215,13 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         focusedID = windowID
     }
 
+    /// Lets a test make the legacy global active-Space read disagree with the active display's current Space.
+    func setActiveSpaceOverride(_ spaceID: SpaceID?) {
+        lock.lock()
+        defer { lock.unlock() }
+        activeSpaceOverride = spaceID
+    }
+
     /// 预设显示器列表。引擎只从这里知道"哪块屏"，测试用活动标记决定目标。
     func setDisplays(_ displays: [DisplayInfo]) {
         lock.lock()
@@ -237,7 +251,25 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         log.record(.read(.init(kind: .windows)))
         lock.lock()
         defer { lock.unlock() }
-        return listedWindows
+
+        return listedWindows.filter { window in
+            if filter.onScreenOnly && !window.isOnScreen { return false }
+            if filter.excludesOwnProcessWindows,
+               window.pid.rawValue == ProcessInfo.processInfo.processIdentifier {
+                return false
+            }
+            if filter.standardWindowsOnly,
+               entries[window.id]?.subrole != "AXStandardWindow" {
+                return false
+            }
+            if let minimum = filter.minimumSize {
+                let bounds = window.cgBounds ?? entries[window.id]?.frame
+                guard let bounds,
+                      bounds.width >= minimum.width,
+                      bounds.height >= minimum.height else { return false }
+            }
+            return true
+        }
     }
 
     func window(_ windowID: WindowID) -> LiveWindow? {
@@ -304,7 +336,9 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         log.record(.read(.init(kind: .activeSpace)))
         lock.lock()
         defer { lock.unlock() }
-        return displayList.first(where: { $0.isActive })?.currentSpace ?? SpaceID(1)
+        return activeSpaceOverride
+            ?? displayList.first(where: { $0.isActive })?.currentSpace
+            ?? SpaceID(1)
     }
 
     func spaces(ofWindow windowID: WindowID) -> [SpaceID] {
@@ -340,6 +374,7 @@ final class FakeWindowWriter: WindowWriting, @unchecked Sendable {
     private var rejected: Set<WindowID> = []
     private var ignoringOrigin: Set<WindowID> = []
     private let log: OrderedEventLog
+    var onNextPlace: (() -> Void)?
 
     init(log: OrderedEventLog, desktop: FakeDesktop) {
         self.log = log
@@ -372,6 +407,9 @@ final class FakeWindowWriter: WindowWriting, @unchecked Sendable {
     }
 
     func place(_ windowID: WindowID, at frame: Rect, clamping: Bool) throws {
+        let action = onNextPlace
+        onNextPlace = nil
+        action?()
         try record(.place, windowID: windowID, frame: frame)
     }
 

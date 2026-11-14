@@ -18,7 +18,13 @@
 
 ## Verification
 
-每张 ticket 开工前与提交前各跑一次 `swift test`；worktree 之间共享同一套配置，`swift test --package-path .` 即可。测试数量基线：`.scratch/architecture-reset/spec.md` 的硬约束由 `.git/hooks/pre-commit` 机械执行——它会拒绝任何让测试数量下降的提交。提交被它拦下时不要用 `--no-verify` 绕过，除非在提交信息里说明为什么那条测试确实该消失。
+每张 ticket 开工前与提交前各跑一次 `swift test`；worktree 之间共享同一套配置，`swift test --package-path .` 即可。
+
+测试治理以 `.scratch/test-surface-deepening/spec.md` 的迁移账本为准。提交钩子的源码是 `.githooks/pre-commit`，用 `scripts/install-pre-commit.sh` 安装到共享 Git 目录；它只统计 `Tests/**/*.swift` 中的 `@Test` 声明，不再把旧式 `func test...` 名称重复计数。提交钩子的行为测试是 `scripts/test-pre-commit.sh`。
+
+测试声明数允许下降，但必须是有替代的下降：同一提交必须更新 `.scratch/test-surface-deepening/spec.md` 的迁移账本，写明旧测试、替代接口测试、删除理由以及覆盖是否保留。账本未随提交更新时，钩子拒绝该提交；规则不再是“测试数量只能上升”。被规则拦下时修测试或补账本，永远不要用 `--no-verify` 绕过。
+
+2026-11-13 review 修正后的冻结基线是 **250 个 `@Test` / 44 个 suite**；这是逐契约审计后的观测值，不是 KPI。测试文件按模块目录组织在 `Tests/SpoolOSTests/` 下（`Coordinator`、`Tree`、`Layout`、`Floating`、`Settings`、`LuaConfig`、`System`、`IPC`、`UI`、`App`、`TestSupport`），新增或移动测试时保持该边界与 SwiftPM 自动发现。
 
 ## Build
 

@@ -1,0 +1,46 @@
+#!/bin/sh
+# Reports the number of Swift Testing declarations without counting old
+# XCTest-style `func test...` names a second time.
+set -eu
+
+repo_root=$(git rev-parse --show-toplevel)
+cd "$repo_root"
+
+ledger_path=.scratch/test-surface-deepening/spec.md
+
+count_in_tree() {
+    # $1 = index for staged content, or a tree-ish for committed content.
+    if [ "$1" = "index" ]; then
+        git grep --cached -h -E '^[[:space:]]*@Test([[:space:](]|$)' -- ':(glob)Tests/**/*.swift' 2>/dev/null | wc -l | tr -d ' '
+    else
+        git grep -h -E '^[[:space:]]*@Test([[:space:](]|$)' "$1" -- ':(glob)Tests/**/*.swift' 2>/dev/null | wc -l | tr -d ' '
+    fi
+}
+
+staged=$(count_in_tree index)
+
+if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+    echo "pre-commit: @Test declarations: 0 -> $staged"
+    exit 0
+fi
+
+head=$(count_in_tree HEAD)
+echo "pre-commit: @Test declarations: $head -> $staged"
+
+if [ "$staged" -lt "$head" ]; then
+    if ! git cat-file -e ":$ledger_path" 2>/dev/null; then
+        echo "pre-commit: refusing to reduce @Test declarations ($head -> $staged)." >&2
+        echo "pre-commit: migration ledger is missing from this commit: $ledger_path" >&2
+        echo "pre-commit: keep the ledger and record the replacement before reducing declarations." >&2
+        exit 1
+    fi
+    if git diff --cached --quiet HEAD -- "$ledger_path"; then
+        echo "pre-commit: refusing to reduce @Test declarations ($head -> $staged)." >&2
+        echo "pre-commit: migration ledger was not updated in this commit: $ledger_path" >&2
+        echo "pre-commit: record the removed test, its replacement, and why coverage is retained." >&2
+        exit 1
+    fi
+    echo "pre-commit: migration ledger updated: $ledger_path"
+fi
+
+exit 0

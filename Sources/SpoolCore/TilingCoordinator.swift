@@ -21,8 +21,8 @@ import SpoolSettings
 ///
 /// 什么时候跑这一趟不在这里：那是 `LayoutScheduler` 的事（事件只置脏，定时器每 0.3 秒查一次标记）。
 /// 协调器只负责把两个闸门（结算中、拖拽中）与各路事件源接上去，以及在真正跑的时候按 `SyncTick`
-/// 的顺序执行。事件源包括 `SystemEventSources`（应用、鼠标、Space、显示器）与 `WindowObserving`
-/// （窗口事实变化）。
+/// 的顺序执行。事件源包括 `SystemEventSources`（应用、鼠标、Space、显示器）、`WindowObserving`
+/// （AX 窗口事实快速路径）与 `SessionWindowSetObserving`（每秒全会话元数据兜底）。
 ///
 /// Spec: `.scratch/standin-spaces/issues/07-event-driven-reconciliation.md`。
 @MainActor
@@ -50,6 +50,9 @@ public final class TilingCoordinator: SyncTickRunner {
     /// 窗口事实变化的推送口：出现了、移动了、改变了尺寸、消失了。
     private let observer: WindowObserving
 
+    /// 全 session 窗口存在性与 on-screen 事实的轮询口。回调只允许置脏。
+    private let sessionWindowSetObserver: any SessionWindowSetObserving
+
     /// 引擎读取系统事实的入口，布局与安全恢复都从这里读。
     private let desktop: DesktopReading
 
@@ -59,10 +62,19 @@ public final class TilingCoordinator: SyncTickRunner {
     /// 失败与状态转移的报告口。本次只接上布局写入失败一条。
     private let diagnostics: DiagnosticsReporting
 
+    /// The Visible Space set observed by the previous scheduled tick. A newly added Space needs the same
+    /// full treatment even when the session-wide window set did not change.
+    private var lastVisibleSpaces: VisibleSpaceSet?
+
     /// Layout configuration (padding, gap, spread, thresholds).
     public var config: LayoutConfig
 
     public private(set) var isEnabled: Bool = true
+
+    /// Whether the daemon lifecycle has started this coordinator. Pausing keeps the scheduler and event
+    /// sources alive, but a coordinator that has already been stopped must not restart session polling just
+    /// because tiling is toggled back on.
+    private var isRunning = false
 
     /// 决定"现在该不该跑一趟对账"的唯一地方。
     ///
@@ -86,7 +98,8 @@ public final class TilingCoordinator: SyncTickRunner {
             capture: SystemCapture(),
             observer: nil,
             eventSource: SystemEventSources(),
-            proxyEventSource: nil
+            proxyEventSource: nil,
+            sessionWindowSetObserver: nil
         )
     }
 
@@ -98,7 +111,8 @@ public final class TilingCoordinator: SyncTickRunner {
         diagnostics: DiagnosticsReporting,
         standIns: StandInPresenter? = nil,
         capture: Capture = SystemCapture(),
-        observer: WindowObserving? = nil
+        observer: WindowObserving? = nil,
+        sessionWindowSetObserver: SessionWindowSetObserving? = nil
     ) {
         self.init(
             config: config,
@@ -109,7 +123,8 @@ public final class TilingCoordinator: SyncTickRunner {
             capture: capture,
             observer: observer,
             eventSource: SystemEventSources(),
-            proxyEventSource: nil
+            proxyEventSource: nil,
+            sessionWindowSetObserver: sessionWindowSetObserver
         )
     }
 
@@ -123,7 +138,8 @@ public final class TilingCoordinator: SyncTickRunner {
         capture: Capture,
         observer: WindowObserving?,
         eventSource: SystemEventSources,
-        proxyEventSource: (any ProxyEventSource)?
+        proxyEventSource: (any ProxyEventSource)?,
+        sessionWindowSetObserver: SessionWindowSetObserving? = nil
     ) {
         let model = WindowModel(
             config: config,
@@ -153,6 +169,7 @@ public final class TilingCoordinator: SyncTickRunner {
         self.geometry = FloatingGeometryCommands(desktop: desktop, writer: writer, diagnostics: diagnostics)
         self.safety = SafetyRestorer(managed: managed, desktop: desktop, writer: writer, diagnostics: diagnostics)
         self.observer = observer ?? SystemWindowObserver()
+        self.sessionWindowSetObserver = sessionWindowSetObserver ?? SystemSessionWindowSetObserver()
 
         // The surfaces that report an action. Each closure is the one call the other side is not
         // allowed to make, because making it would mean reaching into private state.
@@ -212,6 +229,11 @@ public final class TilingCoordinator: SyncTickRunner {
                 }
             }
             self.scheduler.setNeedsLayout()
+        }
+        // Session Window Set 是另一条事实源：一次非空差只置一次脏，不在这里执行对账。
+        self.sessionWindowSetObserver.onChange = { [weak self] changes in
+            guard !changes.isEmpty else { return }
+            self?.scheduler.setNeedsLayout()
         }
     }
 
@@ -283,7 +305,7 @@ public final class TilingCoordinator: SyncTickRunner {
     public var focusedTiledNode: ContainerNode? { model.tree.focusedNode }
 
     /// The window that holds focus, whichever layer it lives in. Use this rather than
-    /// `tree.focusedWindowID`, which only answers for the tiling tree.
+    /// `tree.focusedWindowID`, which only answers for the Container Tree.
     public var focusedWindowID: WindowID? { focus.focusedWindowID }
 
     public var isCurrentSpaceFullScreen: Bool { focus.isCurrentSpaceFullScreen }
@@ -404,6 +426,7 @@ public final class TilingCoordinator: SyncTickRunner {
     /// the event sources, and the window observers.
     public func start() {
         guard isEnabled else { return }
+        isRunning = true
 
         orphanRescue()                      // pull back windows parked by a previous run (§5.5)
         retileAll()                         // initial dwindle layout (§5.3)
@@ -418,7 +441,8 @@ public final class TilingCoordinator: SyncTickRunner {
         scheduler.start()
 
         events.start()                      // app switch, window click, screen and app changes
-        observer.start()                    // window facts: appeared, moved, resized, vanished
+        observer.start()                    // AX fast path: appeared, moved, resized, vanished
+        sessionWindowSetObserver.start()    // Session Window Set: 1s metadata fallback
     }
 
     /// Stops gracefully, restoring parked windows to visible screen bounds.
@@ -433,11 +457,13 @@ public final class TilingCoordinator: SyncTickRunner {
     @discardableResult
     public func stop(alreadyRestored: Int? = nil) -> Int {
         diagnostics.lifecycle("reconciliation tick stopped")
+        isRunning = false
 
         scheduler.stop()
 
         events.stop()
         observer.stop()
+        sessionWindowSetObserver.stop()
 
         managed.stopProxyCapture()
 
@@ -460,8 +486,16 @@ public final class TilingCoordinator: SyncTickRunner {
         isEnabled.toggle()
         focus.setEnabled(isEnabled)
         if isEnabled {
+            // Restore the tree from current facts before polling starts again; otherwise the first poll could
+            // race a stale tree and turn a user-visible resume into two conflicting reconciliation passes.
             retileAll()
+            if isRunning {
+                sessionWindowSetObserver.start()
+            }
         } else {
+            // Pause must stop the fact source even though AX/Space event wiring remains installed. The scheduler
+            // still owns the disabled outcome for requests; this only stops new session-wide dirty marks.
+            sessionWindowSetObserver.stop()
             reportUnrestored(safety.gracefulRestore())
             focus.hideBackdrop()
             managed.hideAllProxies()
@@ -544,13 +578,21 @@ public final class TilingCoordinator: SyncTickRunner {
             adoptPendingSpace(applyLayoutImmediately: false)
         }
 
-        // 2. Reconcile membership, repair a float that left the layer, then lay out.
-        //
-        // The layout pass runs on every tick, not only when membership changed: a tiled window can leave its
-        // container with no window joining or leaving the Space (the user's title-bar drag, a system dialog
-        // pushing it aside, the application moving itself), and `LayoutApplier.needsApply` keeps the windows
-        // that did not move free of writes. See `SyncTick` for the exact step list and its order.
-        let membershipChanged = model.reconcileMembership()
+        // 2. Resolve the Visible Space topology once for this tick. A Space entering the set, a display
+        // changing its current Space, or an owner display/frame changing is a full-reconcile reason even when
+        // the session-wide window set is unchanged.
+        let displays = desktop.displays()
+        let visibleSpaces = VisibleSpaceSet(displays: displays)
+        let visibleTopologyChanged = lastVisibleSpaces.map { $0 != visibleSpaces } ?? true
+        lastVisibleSpaces = visibleSpaces
+
+        // 3. Global membership reconciliation runs for every Known Space. Visible Spaces additionally get
+        // the complete layout/Sync Tick path below; invisible Spaces stop at this in-memory pass.
+        let membershipChanged = model.reconcileMembership(
+            visibleSpaces: visibleSpaces,
+            displays: displays
+        )
+        let fullReconcileNeeded = membershipChanged || visibleTopologyChanged
 
         // 兜底：这一趟枚举到的纳管窗口属于哪些应用，就确认那些应用都在被观测。通知可能漏报，也可能是
         // 上一轮建立失败了——漏掉一条的后果是"那个应用的窗口被挪走后永远不纠正"，而且完全无声。
@@ -560,7 +602,7 @@ public final class TilingCoordinator: SyncTickRunner {
         // A float can leave the layer mid-tick; focus must not stay on a window that is no longer managed.
         focus.recoverFocusIfFloatLost(config: config)
 
-        SyncTick.run(afterReconciling: membershipChanged, on: self)
+        SyncTick.run(afterReconciling: fullReconcileNeeded, on: self)
     }
 
     /// 确认纳管窗口所属的应用都在被观测，建立失败的记一条 `error`。
@@ -582,24 +624,55 @@ public final class TilingCoordinator: SyncTickRunner {
         }
     }
 
-    /// Applies container geometry, then redraws the overlays that depend on it (§9.7.5).
+    /// Applies container geometry to every Visible Space, then redraws the active Space's overlays.
+    ///
+    /// Each Visible Space uses the `visibleFrame` of the display that Desktop Reading says currently shows
+    /// it. Invisible Known Spaces never enter this loop.
     ///
     /// Guarded here, not in `LayoutApplier`: a paused engine must move nothing, and `spool swap` reaches this
     /// while paused.
     public func applyLayout() {
         guard isEnabled else { return }
-        let geometry = screenGeometry
-        let layouts = LayoutApplier.apply(
-            tree: model.tree,
-            managed: managed,
-            config: config,
-            geometry: geometry,
-            desktop: desktop,
-            writer: writer,
-            diagnostics: diagnostics
-        )
+        let displays = desktop.displays()
+        let visibleSpaces = VisibleSpaceSet(displays: displays)
+        let activeGeometry = ScreenGeometry.target(in: displays)
+        let layoutSpaces = visibleSpaces.spaces.isEmpty
+            ? [
+                VisibleSpace(
+                    spaceID: model.spaces.currentSpaceID,
+                    display: activeGeometry.display
+                ),
+            ]
+            : visibleSpaces.spaces
+
+        var activeLayouts: [UUID: Rect] = [:]
+        for visibleSpace in layoutSpaces {
+            guard let tree = model.spaces.tree(forSpace: visibleSpace.spaceID) else { continue }
+            let geometry = ScreenGeometry(
+                display: visibleSpace.display,
+                appKitFlipHeight: activeGeometry.appKitFlipHeight
+            )
+            let layouts = LayoutApplier.apply(
+                tree: tree,
+                managed: managed,
+                config: config,
+                geometry: geometry,
+                desktop: desktop,
+                writer: writer,
+                diagnostics: diagnostics
+            )
+            if visibleSpace.spaceID == model.spaces.currentSpaceID {
+                activeLayouts = layouts
+            }
+        }
+
         focus.updateBackdrop(config: config)
-        splitHandles.update(layouts: layouts, root: model.tree.root, config: config, geometry: geometry)
+        splitHandles.update(
+            layouts: activeLayouts,
+            root: model.tree.root,
+            config: config,
+            geometry: activeGeometry
+        )
     }
 
     /// Re-checks which window the OS has focused and adopts it if the layers disagree.
@@ -643,7 +716,7 @@ public final class TilingCoordinator: SyncTickRunner {
 
     // MARK: - Layer toggling and floating geometry
 
-    /// Moves the focused window between the tiling tree and the floating layer (§9.7.6).
+    /// Moves the focused window between the Container Tree and the floating layer (§9.7.6).
     ///
     /// The directions do not share a tail: floating → tiling hands focus to the node the tree just
     /// installed; tiling → floating raises the float afterwards. Both then lay out and repaint.
