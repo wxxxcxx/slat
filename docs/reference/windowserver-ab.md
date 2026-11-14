@@ -8,7 +8,7 @@
 SPOOL_WINDOWSERVER_PRIVATE_READS=off spool run
 ```
 
-默认或 `auto` 使用自动私有读。`off` 会让 `WindowServerAccess` 跳过所有私有读取，继续使用 AX/CG fallback。
+默认或 `auto` 使用新的 WindowServer frame 快路径。`off` 是控制组：跳过新的 frame/readback 与 window→display 快路径，继续使用原来的 AX/CG frame fallback。Space membership、display topology 与尺寸约束读取在两组中保持同一套既有实现，避免控制组本身因 Space 信息缺失而失真。
 
 ## 指标导出
 

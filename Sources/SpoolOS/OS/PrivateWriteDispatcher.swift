@@ -57,6 +57,9 @@ struct PrivateWriteAdmissionRegistry: @unchecked Sendable {
 /// write tolerance, the result is `noOp` and `SystemWindowWriter` continues with its AX protocol.
 final class PrivateWindowWriteDispatcher: @unchecked Sendable {
 
+    /// Per-window gates must be shared by every production writer instance.
+    static let production = PrivateWindowWriteDispatcher(registry: .production)
+
     private let registry: PrivateWriteAdmissionRegistry
     private let lockRegistry = NSLock()
     private var windowLocks: [WindowID: NSLock] = [:]

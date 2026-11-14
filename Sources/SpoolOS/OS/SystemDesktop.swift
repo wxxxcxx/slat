@@ -11,11 +11,7 @@ public struct SystemDesktop: DesktopReading, Sendable {
     private let windowServerAccess: WindowServerAccess
 
     public init() {
-        self.windowServerAccess = WindowServerAccess(
-            backend: LiveWindowServerBackend(),
-            diagnostics: UnifiedLogDiagnostics(category: "desktop"),
-            mode: PrivateWindowServerMode.fromEnvironment()
-        )
+        self.windowServerAccess = .production
     }
 
     init(windowServerAccess: WindowServerAccess) {
@@ -193,7 +189,10 @@ public struct SystemDesktop: DesktopReading, Sendable {
     }
 
     public func spaces(ofWindow windowID: WindowID) -> [SpaceID] {
-        spaces(ofWindows: [windowID])[windowID] ?? []
+        if let spaces = windowServerAccess.readSpaces(for: [windowID])?[windowID] {
+            return spaces
+        }
+        return SkyLightBridge.spacesForWindow(windowID: windowID)
     }
 
     public func spaces(ofWindows windowIDs: [WindowID]) -> [WindowID: [SpaceID]] {
