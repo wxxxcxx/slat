@@ -472,12 +472,15 @@ private enum ProductionCapabilityCatalog {
                 guard let alternate = context.alternateSpaceID else {
                     return .unverified("requires a distinct alternate Space")
                 }
-                guard api.spaces(of: context.windowID).count == 1 else {
+                let targetSpaces = api.spaces(of: context.windowID)
+                guard targetSpaces.count == 1, let baseline = targetSpaces.first else {
                     return .unverified("requires a single-Space baseline for reversible membership test")
                 }
-                guard let baseline = api.spaces(of: context.windowID).first,
-                      baseline != alternate else {
+                guard baseline != alternate else {
                     return .unverified("alternate Space must differ from the baseline Space")
+                }
+                guard api.singleProcessSpace(context.pid) == baseline else {
+                    return .unverified("requires every window in the process to share one baseline Space")
                 }
                 return api.preflight(.space)
             },
@@ -684,5 +687,27 @@ private final class PrivateWindowServerAPI: @unchecked Sendable {
     func assignProcess(_ pid: ProcessID, to spaceID: SpaceID) -> Int32 {
         guard let main, let assignSpace else { return -1 }
         return assignSpace(main(), pid.rawValue, spaceID.rawValue).rawValue
+    }
+
+    /// `SLSProcessAssignToSpace` changes every window owned by the process. Automatic restore is
+    /// only reversible when all normal windows currently agree on exactly one baseline Space.
+    func singleProcessSpace(_ pid: ProcessID) -> SpaceID? {
+        let allWindows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
+            as? [[CFString: Any]] ?? []
+        let ids = allWindows.compactMap { entry -> WindowID? in
+            guard let owner = entry[kCGWindowOwnerPID] as? NSNumber, owner.int32Value == pid.rawValue,
+                  let layer = entry[kCGWindowLayer] as? NSNumber, layer.intValue == 0,
+                  let number = entry[kCGWindowNumber] as? NSNumber else { return nil }
+            return WindowID(number.uint32Value)
+        }
+        guard !ids.isEmpty else { return nil }
+        var baseline: SpaceID?
+        for id in ids {
+            let windowSpaces = spaces(of: id)
+            guard windowSpaces.count == 1, let first = windowSpaces.first else { return nil }
+            if let baseline, baseline != first { return nil }
+            baseline = first
+        }
+        return baseline
     }
 }

@@ -33,7 +33,7 @@ swift run spool-windowserver-lab \
 | transform | `SLSGetWindowTransform` + `SLSSetWindowTransform` | transform readback 变化并恢复 |
 | order | CG 完整层序 + `SLSOrderWindow` | 真实层序变化、完整恢复 |
 | brightness | `SLSSetWindowListBrightness` | 必须另有截图/像素差证据；当前为 `unverified` |
-| space | `SLSCopySpacesForWindows` + `SLSProcessAssignToSpace` | 多 Space 可逆 membership；单 baseline 才能自动恢复 |
+| space | `SLSCopySpacesForWindows` + `SLSProcessAssignToSpace` | 多 Space 可逆 membership；整个进程的所有普通窗口必须共享单一 baseline Space 才能自动恢复 |
 
 2026-11-14 的 macOS 27 SIP-on 实测记录见：
 

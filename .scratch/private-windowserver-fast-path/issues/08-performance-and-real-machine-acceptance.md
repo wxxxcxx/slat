@@ -21,8 +21,8 @@
 
 已实现内部 A/B 与可观测性：
 
-- `SPOOL_WINDOWSERVER_PRIVATE_READS=off` 在同一构建强制跳过私有 WindowServer read；默认 `auto`。
-- `SPOOL_WINDOWSERVER_METRICS_PATH=/path.json` 在 daemon 退出时导出 AFK 指标：AX position/size 读取、WindowServer snapshot、private hit/fallback、`place` readback p50/p95、desktop batch p50/p95、布局 pass p50/p95、每个布局 pass 的计数增量、进程 CPU user/system 与 max RSS。
+- `SPOOL_WINDOWSERVER_PRIVATE_READS=off` 在同一构建强制关闭新的 WindowServer frame/readback 与 window→display 快路径；既有 Space/display topology 与尺寸约束读取在两组保持同一基线；默认 `auto`。
+- `SPOOL_WINDOWSERVER_METRICS_PATH=/path.json` 在 daemon 退出时导出 A/B 指标：AX position/size 读取、WindowServer snapshot、private hit/fallback、`place` readback p50/p95、desktop batch p50/p95、布局 pass p50/p95、每个布局 pass 的计数增量、进程 CPU user/system 与 max RSS。
 - `spool-windowserver-lab --benchmark-reads <ids> --iterations 50` 提供只读、同进程 auto/public A/B。
 - 详细运行方式和结果见 `docs/reference/windowserver-ab.md`。
 

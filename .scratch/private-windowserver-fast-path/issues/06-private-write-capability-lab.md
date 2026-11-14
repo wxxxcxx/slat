@@ -23,7 +23,7 @@
 - 生产目录独立覆盖 `frame`、`alpha`、`subLevel`、`tags`、`transform`、`order`、`brightness`、`space`。原始 dlsym、C/CF 类型和写入函数全部留在 OS 层私有 adapter 中，不进入 `WindowWriting` 或 Core。
 - move/alpha/sub-level/tags/transform/order 候选会保存原状态、执行候选写入、真实 readback、再恢复；返回 `0` 但状态未变化的候选判为 rejected。
 - brightness 当前固定 `unverified`：没有像素差证据提供器时不允许依据返回值准入。
-- Space 候选要求 `--alternate-space`、基线恰好一个 Space 且与目标 Space 不同，才执行可逆 membership 测试。
+- Space 候选要求 `--alternate-space`、目标基线恰好一个 Space、整个进程的所有普通窗口共享同一基线 Space，且与目标 Space 不同，才执行可逆 membership 测试。
 - 新增维护者可执行工具 `spool-windowserver-lab`，支持 `--list` 与 JSON 输出；使用说明在 `docs/reference/windowserver-capability-lab.md`。
 - 测试覆盖 eligible 的 20 次/稳定性/恢复协议、no-op、漂移、write error、restore failure、brightness 缺少视觉证据、Space 缺少可逆环境，以及 8 类能力全覆盖。
 - `spool-windowserver-lab --window-id 0 --pid <current>` smoke 正常输出完整 JSON；没有对用户真实窗口执行写探针，避免主动改变其 alpha/tags/order/Space。已证伪结论沿用 `docs/reference/` 中 2026-11-14 的真机记录。
