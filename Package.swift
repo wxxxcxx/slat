@@ -32,6 +32,11 @@ let package = Package(
             name: "OrcaLimitsExample",
             targets: ["OrcaLimitsExample"]
         ),
+        // Internal maintainer tool: reversible private-write capability cards.
+        .executable(
+            name: "spool-windowserver-lab",
+            targets: ["WindowServerCapabilityLab"]
+        ),
     ],
     targets: [
         // SpoolSettings: 用户配置值类型（布局、按键）。零模块依赖，只依赖 Foundation 与系统框架。
@@ -107,6 +112,11 @@ let package = Package(
             name: "OrcaLimitsExample",
             dependencies: ["SpoolOS"],
             path: "Examples/OrcaLimitsExample"
+        ),
+        .executableTarget(
+            name: "WindowServerCapabilityLab",
+            dependencies: ["SpoolOS"],
+            path: "Sources/WindowServerCapabilityLab"
         ),
         // 单元测试
         .testTarget(
