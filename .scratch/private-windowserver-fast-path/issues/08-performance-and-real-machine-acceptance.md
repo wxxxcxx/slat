@@ -26,7 +26,7 @@
 - `spool-windowserver-lab --benchmark-reads <ids> --iterations 50` 提供只读、同进程 auto/public A/B。
 - 详细运行方式和结果见 `docs/reference/windowserver-ab.md`。
 
-macOS 27.0.1 build 26A434、SIP enabled 的真机只读 A/B（Chrome 157.0.8103.51、TextEdit 1.21，2 个普通窗口，50 轮，连续两次）：
+macOS 27.0.1 build 26A434、SIP enabled 的首轮真机只读 A/B（Chrome 157.0.8103.51、TextEdit 1.21，2 个普通窗口，50 轮，连续两次）：
 
 | run | auto AX pos/size | public AX pos/size | auto batch p50/p95 | public batch p50/p95 |
 | --- | --- | --- | --- | --- |
@@ -35,10 +35,12 @@ macOS 27.0.1 build 26A434、SIP enabled 的真机只读 A/B（Chrome 157.0.8103.
 
 可重复改善是 **AX frame readback 往返数**：自动路径每次稳定为 0，强制公开路径稳定为每个窗口每轮 1 次 position + 1 次 size。wall-clock 延迟两次方向相反，不能宣称稳定胜过公开路径。
 
+多显示器补充：Built-in Retina 1470×956 + Mi Monitor 1920×1080，两块屏各有普通窗口。6 个跨屏 on-screen 窗口连续两次 50 轮，auto 均为 `0/0` AX frame reads、`300` private hits，forced public 均为 `300/300` AX reads。扩展到 9 个窗口（含 fullscreen Orca、非当前 Space 且 AX 不可读的 TextEdit/Chrome、on-screen=false 的 Thaw）后，auto 为 `0/0` AX reads、`450` private hits；forced public 为 `300/300` AX reads。`CoordinatorDisplayTargetingTests` 4 tests 与 Space membership 17 tests / 2 suites 均通过。
+
 仍需真人验收：
 
 - macOS 14 未验证。
-- 当前机器只有 1 块显示器和 2 个普通窗口；Electron、异步 resize、固定尺寸窗口、多显示器、非当前 Space、最小化/隐藏窗口组合未覆盖。
+- 多显示器、Chromium/Electron（Orca）、异步 resize（Zed）、fullscreen 和非当前 Space 已有真机读取证据；固定尺寸窗口、最小化窗口、应用隐藏组合仍未覆盖。
 - 当前机器已授予 Screen Recording，未验证无权限组合。
 - 本轮执行的是只读 benchmark，没有跑真实布局 A/B，因此没有把“无新增动画/闪烁”标成已观察事实。
 - 空闲唤醒次数暂无稳定、无额外权限的采集方式。

@@ -61,3 +61,29 @@ swift run spool-windowserver-lab \
 - macOS 14 未验证。
 - Electron、异步 resize、固定尺寸窗口、多显示器、非当前 Space、最小化/隐藏窗口仍需在具备这些对象的机器上补测。
 - 本轮只做只读 benchmark，没有执行真实布局，因此不能把“无新增动画/闪烁”写成已观察事实。
+
+## 多显示器补充记录（2026-11-14）
+
+显示器拓扑：
+
+- Built-in Retina Display：1470×956，display ID `37D8832A-2D66-02CA-B9F7-8F30A301B230`
+- Mi Monitor：1920×1080，display ID `E92F715F-CCDC-44E8-9CFF-F80F7B16005A`
+
+两块显示器各有普通窗口。跨两块显示器取 6 个 on-screen 普通窗口（Orca、CC Switch、Activity Monitor、Ghostty、Telegram、Zed），50 轮连续两次：
+
+| run | auto AX pos/size | public AX pos/size | auto batch p50/p95 | public batch p50/p95 |
+| --- | --- | --- | --- | --- |
+| 1 | 0 / 0 | 300 / 300 | 11.64 / 16.80 ms | 11.14 / 12.53 ms |
+| 2 | 0 / 0 | 300 / 300 | 10.53 / 16.62 ms | 10.65 / 13.78 ms |
+
+再取 9 个窗口，加入 fullscreen Orca、位于非当前 Space 且 AX 不可读的 TextEdit/Chrome，以及 on-screen=false 的 Thaw 窗口；50 轮：
+
+- auto：450 private hits，0 fallback，0 AX position/size reads
+- forced public：300 AX position reads + 300 AX size reads；另外 3 个不可读窗口没有 AX frame read
+
+相关自动化：
+
+- `CoordinatorDisplayTargetingTests`：4 tests 通过
+- `CoordinatorSpaceMembershipTests`：17 tests / 2 suites 通过
+
+多显示器、Chromium/Electron（Orca）、异步 resize（Zed）、fullscreen 和非当前 Space 已有真机读取证据。固定尺寸窗口、最小化窗口、应用隐藏组合仍需专门环境补测。
