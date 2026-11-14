@@ -64,6 +64,10 @@ public enum DiagnosticField {
     public static let title = "title"
     /// 应用进程标识。
     public static let pid = "pid"
+    /// 能力名：用于日志里按 fast-path capability 聚合。
+    public static let capability = "capability"
+    /// 事实来源：public accessibility、core graphics 或 window server。
+    public static let source = "source"
 }
 
 /// 引擎报告诊断事件的接口。

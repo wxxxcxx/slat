@@ -8,7 +8,18 @@ import AppKit
 /// 显示器与 Space 的读数在 ticket 03 落地；本阶段返回空值，但签名与值类型已经定型。
 public struct SystemDesktop: DesktopReading, Sendable {
 
-    public init() {}
+    private let windowServerAccess: WindowServerAccess
+
+    public init() {
+        self.windowServerAccess = WindowServerAccess(
+            backend: LiveWindowServerBackend(),
+            diagnostics: UnifiedLogDiagnostics(category: "desktop")
+        )
+    }
+
+    init(windowServerAccess: WindowServerAccess) {
+        self.windowServerAccess = windowServerAccess
+    }
 
     // MARK: - Windows
 
@@ -18,7 +29,19 @@ public struct SystemDesktop: DesktopReading, Sendable {
     }
 
     public func window(_ windowID: WindowID) -> LiveWindow? {
-        WindowEnumerator.findLiveWindow(by: windowID)
+        guard let facts = WindowEnumerator.findWindow(by: windowID) else { return nil }
+
+        let privateFrame: Rect?
+        switch windowServerAccess.readFrame(for: windowID, knownBounds: facts.cgBounds) {
+        case .frame(let frame):
+            privateFrame = frame
+        case .missing, .unavailable, .rejected:
+            privateFrame = nil
+        }
+
+        // The WindowServer frame is only an optimization. AX/CG remain the correctness fallback,
+        // and the other LiveWindow facts still come from the existing AX adapter.
+        return WindowEnumerator.liveWindow(from: facts, frameOverride: privateFrame)
     }
 
     public func windowIDs(at point: Point) -> [WindowID] {
