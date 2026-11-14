@@ -276,10 +276,9 @@ final class WindowModel {
 
         // Space ownership is metadata-only. Query it once per candidate and use the same answer for
         // closed/departed cleanup and cross-Known-Space migration.
-        var ownedSpacesByWindow: [WindowID: Set<SpaceID>] = [:]
-        for id in sessionWindows.map(\.id) where candidateIDs.contains(id) {
-            ownedSpacesByWindow[id] = Set(desktop.spaces(ofWindow: id))
-        }
+        var ownedSpacesByWindow = desktop.spaces(
+            ofWindows: sessionWindows.map(\.id).filter { candidateIDs.contains($0) }
+        ).mapValues(Set.init)
         for id in candidateIDs where ownedSpacesByWindow[id] == nil {
             ownedSpacesByWindow[id] = Set(desktop.spaces(ofWindow: id))
         }

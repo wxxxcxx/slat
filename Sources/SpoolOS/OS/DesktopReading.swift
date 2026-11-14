@@ -59,6 +59,12 @@ public protocol DesktopReading {
     /// 一个窗口当前属于哪些 Space。
     func spaces(ofWindow windowID: WindowID) -> [SpaceID]
 
+    /// 批量读取窗口 Space membership。缺失键表示该窗口读不到；空数组表示窗口可见但没有成员。
+    func spaces(ofWindows windowIDs: [WindowID]) -> [WindowID: [SpaceID]]
+
+    /// 批量读取窗口所属显示器。缺失键表示归属未知。
+    func displays(ofWindows windowIDs: [WindowID]) -> [WindowID: DisplayID]
+
     /// 当前指针位置，引擎坐标系（左上原点、Y 向下）。
     ///
     /// 引擎不碰 AppKit 的全局坐标：生产实现用主屏完成翻转，假实现返回预设点。
@@ -81,5 +87,13 @@ public extension DesktopReading {
             }
         }
         return result
+    }
+
+    func spaces(ofWindows windowIDs: [WindowID]) -> [WindowID: [SpaceID]] {
+        Dictionary(uniqueKeysWithValues: windowIDs.map { ($0, spaces(ofWindow: $0)) })
+    }
+
+    func displays(ofWindows windowIDs: [WindowID]) -> [WindowID: DisplayID] {
+        [:]
     }
 }
