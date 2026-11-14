@@ -46,3 +46,26 @@ macOS 27.0.1 build 26A434、SIP enabled 的首轮真机只读 A/B（Chrome 157.0
 - 空闲唤醒次数暂无稳定、无额外权限的采集方式。
 
 `swift test --package-path .`：300 tests / 51 suites，全绿。
+
+## Manual run 1 — failed
+
+2026-11-14 自动路径真实 daemon 验收，用户先在屏内拖动交换，再尝试跨屏拖动交换。
+
+观察到：
+
+- Built-in Retina 上当前 Space 没有剩余普通窗口。
+- 6 个 TextEdit 窗口进入 Mi Monitor 的 Space `311`。
+- 其中两个最窄的窗口实际 frame 为 `227x317 at (1223,-259)` 与 `227x317 at (1461,-259)`；Mi Monitor 引擎 bounds 是 `y=-1080...0`，两者底部到达 `y=58`，越界 58pt。
+
+诊断结论：
+
+1. **跨屏拖动换位不属于本规格已实现能力。** `ModifierDragSwap.mouseUp` 只对活动显示器当前 Space 的 `model.tree` 做容器命中；另一块显示器有自己的 Space tree，因此跨屏松手没有换位目标。窗口随后作为普通跨屏拖动由 macOS 改属到目标屏的 Space。这属于 `.scratch/cross-display-migration/spec.md` 的未开工范围。
+2. **越界不是 Container Tree 算术错误。** 用真实 Mi Monitor bounds、默认 12pt padding/gap 和同数量 6 个窗口回放 `insertDwindle`，所有 leaf rect 均在 bounds 内；新增 `six-window dwindle stays inside a non-zero-origin display` 回归测试。
+3. **越界来自应用的实际横向依赖最小尺寸。** TextEdit 两个窄列的目标高是 255pt，实际被应用保持在 317pt；AX/SLS 同时只报告最小 `100x82`，四态评估无法预知“窄宽度导致工具栏换行后的最小高度”。写入最终 unconfirmed，按现有停手规则保留应用给出的越界 frame。
+4. daemon 指标显示本次 `place` readback p50/p95 为 `202.6/221.3 ms`，符合慢路径/未确认重试已发生。自动私有读本身仍大量命中，但不能绕过应用的最终几何拒绝。
+
+本次验收不能判定多显示器布局通过。继续验收前需要：
+
+- 在 Spool 停止时先把普通窗口重新摆到两块屏幕；
+- 第 1 项只做屏内拖动/换位和 Manual Reconcile，不做跨屏拖动换位；
+- 单一应用多到形成极窄列时的动态最小尺寸问题另开缺陷处理，不混入本次 WindowServer 快速路径验收。
