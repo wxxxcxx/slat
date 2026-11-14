@@ -30,4 +30,3 @@
 - `swift test --package-path .`：279 tests / 48 suites，全绿。
 
 未覆盖：brightness 的像素证据 adapter 仍不存在，因此它保持 `unverified`；实际执行能力卡必须由维护者显式指定目标窗口。
-

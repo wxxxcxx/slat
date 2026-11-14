@@ -27,4 +27,3 @@
 - 测试覆盖 false、true、not implemented 但 readback 生效、不可读、写后未变化、操作抛错仍恢复、恢复失败和 8 路同 pid 并发串行化。
 - 2026-11-14 macOS 27.0.1 只读 smoke：Google Chrome 与 TextEdit 的 application-level 属性均可读，当前值均为 false。没有对真实应用执行写 true/false，避免改变用户辅助功能状态；setter/readback 分支由注入 seam 覆盖。
 - `swift test --package-path .`：271 tests / 47 suites，全绿。
-

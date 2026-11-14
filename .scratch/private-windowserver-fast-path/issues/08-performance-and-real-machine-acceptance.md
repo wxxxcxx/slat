@@ -44,4 +44,3 @@ macOS 27.0.1 build 26A434、SIP enabled 的真机只读 A/B（Chrome 157.0.8103.
 - 空闲唤醒次数暂无稳定、无额外权限的采集方式。
 
 `swift test --package-path .`：300 tests / 51 suites，全绿。
-

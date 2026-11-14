@@ -27,4 +27,3 @@
 - `swift test --package-path .`：257 tests / 45 suites，全绿。
 
 未覆盖：没有自动化调用真实 WindowServer；生产 adapter 由上述只读 smoke 验证，模拟异常由注入 backend 测试覆盖。
-

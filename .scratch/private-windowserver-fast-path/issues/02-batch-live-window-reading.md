@@ -25,4 +25,3 @@
 - `swift test --package-path .`：259 tests / 45 suites，全绿。
 
 未覆盖：最低支持 macOS 14 的批量私有符号矩阵仍需后续真机验收；当前机器只验证了 macOS 27。
-

@@ -26,4 +26,3 @@
 - `swift test --package-path .`：263 tests / 46 suites，全绿。
 
 未覆盖：本轮没有通过第三方窗口做自动化真实写入；写协议仍由既有 AX 路径执行，WindowServer 只参与 readback。
-
