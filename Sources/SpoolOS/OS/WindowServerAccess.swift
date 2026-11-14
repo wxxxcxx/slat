@@ -76,12 +76,22 @@ final class WindowServerAccess: @unchecked Sendable {
     private static let consistencyTolerance = 8.0
     private static let coordinateLimit = 10_000_000.0
 
+    /// One production access object keeps capability state, diagnostics transitions and A/B metrics
+    /// process-wide instead of recreating them in every Desktop/Writer composition root.
+    static let production = WindowServerAccess(
+        backend: LiveWindowServerBackend(),
+        diagnostics: UnifiedLogDiagnostics(category: "desktop"),
+        mode: PrivateWindowServerMode.fromEnvironment()
+    )
+
     private let lock = NSLock()
     private let backend: any WindowServerBackend
     private let diagnostics: any DiagnosticsReporting
     private let mode: PrivateWindowServerMode
     private let metrics: SpoolPerformanceMetrics
     private var capabilityState: CapabilityState = .unknown
+
+    var isPrivateReadEnabled: Bool { mode == .automatic }
 
     init(
         backend: any WindowServerBackend,
@@ -192,6 +202,7 @@ final class WindowServerAccess: @unchecked Sendable {
                 result[windowID] = spaces.filter { $0.rawValue != 0 }
             }
         }
+        if !windowIDs.isEmpty, result.isEmpty { return nil }
         return result
     }
 
@@ -205,22 +216,21 @@ final class WindowServerAccess: @unchecked Sendable {
             guard !display.rawValue.isEmpty else { continue }
             result[windowID] = display
         }
+        if !windowIDs.isEmpty, result.isEmpty { return nil }
         return result
     }
 
+    // These metadata reads predate the frame fast path and remain the baseline in both A/B arms.
     func managedDisplaySpaces() -> [SkyLightBridge.ManagedDisplaySpaces] {
-        guard mode == .automatic else { return [] }
-        return SkyLightBridge.managedDisplaySpaces()
+        SkyLightBridge.managedDisplaySpaces()
     }
 
     func activeSpace() -> SpaceID {
-        guard mode == .automatic else { return SpaceID(1) }
-        return SkyLightBridge.activeSpaceID
+        SkyLightBridge.activeSpaceID
     }
 
     func queryConstraints(windowID: WindowID) -> WindowLimits? {
-        guard mode == .automatic else { return nil }
-        return SkyLightBridge.queryConstraints(windowID: windowID)
+        SkyLightBridge.queryConstraints(windowID: windowID)
     }
 
     private func reportRejection(

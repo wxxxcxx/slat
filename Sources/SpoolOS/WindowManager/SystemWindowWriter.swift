@@ -21,15 +21,10 @@ public struct SystemWindowWriter: WindowWriting {
     private let privateWriteDispatcher: PrivateWindowWriteDispatcher
 
     public init(desktop: DesktopReading = SystemDesktop()) {
-        let diagnostics = UnifiedLogDiagnostics(category: "desktop")
         self.desktop = desktop
-        self.windowServerAccess = WindowServerAccess(
-            backend: LiveWindowServerBackend(),
-            diagnostics: diagnostics,
-            mode: PrivateWindowServerMode.fromEnvironment()
-        )
-        self.enhancedUIScope = AXEnhancedUIScope(diagnostics: diagnostics)
-        self.privateWriteDispatcher = PrivateWindowWriteDispatcher(registry: .production)
+        self.windowServerAccess = .production
+        self.enhancedUIScope = .production
+        self.privateWriteDispatcher = .production
     }
 
     init(

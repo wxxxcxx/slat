@@ -32,6 +32,7 @@ struct PerformanceMetricsTests {
         #expect(access.readFrames(for: [id], knownBounds: [id: target]).isEmpty)
         #expect(access.readSpaces(for: [id]) == nil)
         #expect(access.readDisplays(for: [id]) == nil)
+        #expect(!access.isPrivateReadEnabled)
         #expect(backend.frameReads == 0)
         #expect(backend.batchReads == 0)
         #expect(backend.spaceReads == 0)

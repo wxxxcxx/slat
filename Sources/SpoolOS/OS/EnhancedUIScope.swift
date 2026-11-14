@@ -23,6 +23,10 @@ enum EnhancedUIScopeError: Error, Equatable {
 /// every scope that attempted a disable attempts to restore the original `true` value afterwards.
 final class AXEnhancedUIScope: @unchecked Sendable {
 
+    /// Per-pid gates must be shared by every production writer instance.
+    static let production = AXEnhancedUIScope(
+        diagnostics: UnifiedLogDiagnostics(category: "desktop")
+    )
 
     private let access: any EnhancedUIAccess
     private let diagnostics: any DiagnosticsReporting
