@@ -43,6 +43,13 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         }
     }
 
+    /// Replaces the size limits later reported for one window.
+    func setLimits(_ limits: WindowLimits, for windowID: WindowID) {
+        lock.lock()
+        defer { lock.unlock() }
+        limitsByWindow[windowID] = limits
+    }
+
     /// 模拟窗口被系统关掉：不再出现在任何枚举里，但读取单个窗口仍会得到旧事实。
     ///
     /// 这样"树里还握着它，系统已经不列它了"这个不变量破裂的分支才能被推到，而布局读到的
@@ -280,6 +287,21 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         return unreadableFrames.contains(windowID) ? entry.withFrame(nil) : entry
     }
 
+    /// Records batch reads so layout tests can prove a hot path did not fall back to per-window AX reads.
+    private(set) var liveWindowBatchRequests: [[WindowID]] = []
+
+    func liveWindows(_ windowIDs: [WindowID]) -> [WindowID: LiveWindow] {
+        lock.lock()
+        liveWindowBatchRequests.append(windowIDs)
+        var result: [WindowID: LiveWindow] = [:]
+        for windowID in windowIDs {
+            guard let entry = entries[windowID], !unresolvedLiveWindows.contains(windowID) else { continue }
+            result[windowID] = unreadableFrames.contains(windowID) ? entry.withFrame(nil) : entry
+        }
+        lock.unlock()
+        return result
+    }
+
     func windowIDs(at point: Point) -> [WindowID] {
         log.record(.read(.init(kind: .windowIDs(point))))
         lock.lock()
@@ -346,6 +368,15 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return spaceIDsByWindow[windowID] ?? []
+    }
+
+    private(set) var spaceBatchRequests: [[WindowID]] = []
+
+    func spaces(ofWindows windowIDs: [WindowID]) -> [WindowID: [SpaceID]] {
+        lock.lock()
+        spaceBatchRequests.append(windowIDs)
+        defer { lock.unlock() }
+        return Dictionary(uniqueKeysWithValues: windowIDs.map { ($0, spaceIDsByWindow[$0] ?? []) })
     }
 
     func pointerLocation() -> Point {

@@ -301,6 +301,9 @@ public final class TilingCoordinator: SyncTickRunner {
     /// Whether focus currently rests on a floating window.
     public var isFocusFloating: Bool { focus.isFloating }
 
+    /// Internal observability for the bounded constraint-refresh loop.
+    var needsConstraintRetry: Bool { managed.needsConstraintRetry }
+
     /// The tiling container that holds focus, ignoring the floating layer.
     public var focusedTiledNode: ContainerNode? { model.tree.focusedNode }
 
@@ -645,6 +648,7 @@ public final class TilingCoordinator: SyncTickRunner {
             ]
             : visibleSpaces.spaces
 
+        managed.beginLayoutPass()
         var activeLayouts: [UUID: Rect] = [:]
         for visibleSpace in layoutSpaces {
             guard let tree = model.spaces.tree(forSpace: visibleSpace.spaceID) else { continue }
@@ -664,6 +668,10 @@ public final class TilingCoordinator: SyncTickRunner {
             if visibleSpace.spaceID == model.spaces.currentSpaceID {
                 activeLayouts = layouts
             }
+        }
+
+        if managed.needsConstraintRetry {
+            scheduler.setNeedsLayout()
         }
 
         focus.updateBackdrop(config: config)

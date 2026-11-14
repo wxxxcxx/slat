@@ -16,33 +16,75 @@ import AppKit
 public struct SystemWindowWriter: WindowWriting {
 
     private let desktop: DesktopReading
+    private let windowServerAccess: WindowServerAccess
+    private let enhancedUIScope: AXEnhancedUIScope
+    private let privateWriteDispatcher: PrivateWindowWriteDispatcher
 
     public init(desktop: DesktopReading = SystemDesktop()) {
         self.desktop = desktop
+        self.windowServerAccess = .production
+        self.enhancedUIScope = .production
+        self.privateWriteDispatcher = .production
+    }
+
+    init(
+        desktop: DesktopReading,
+        windowServerAccess: WindowServerAccess,
+        enhancedUIScope: AXEnhancedUIScope,
+        privateWriteDispatcher: PrivateWindowWriteDispatcher
+    ) {
+        self.desktop = desktop
+        self.windowServerAccess = windowServerAccess
+        self.enhancedUIScope = enhancedUIScope
+        self.privateWriteDispatcher = privateWriteDispatcher
     }
 
     public func place(_ windowID: WindowID, at frame: Rect, clamping: Bool) throws {
-        guard let element = WindowEnumerator.resolveAXElement(forWindowID: windowID) else {
+        guard let facts = WindowEnumerator.findWindow(by: windowID),
+              let element = WindowEnumerator.resolveAXElement(for: facts) else {
             throw SpoolError.windowNotFound(windowID)
         }
 
         let targetSize = clamping ? desktop.limits(of: windowID).clamp(frame.size) : frame.size
         let origin = frame.origin.cgPoint
         let size = targetSize.cgSize
+        let target = Rect(origin: Point(origin), size: Size(size))
 
-        // Fast path: most apps apply this synchronously.
-        try runProtocol(on: element, origin: origin, size: size)
-        if waitForReadback(element, origin: origin, size: size, timeout: 0.05) {
-            return
-        }
-
-        // Slow path: some apps animate the move/resize and reset one write if the other arrives
-        // before it settles. Zed is one: origin-first immediately keeps its old width, while a
-        // position write during resize restores the old size. Give each phase time to land.
-        for _ in 0..<2 {
-            try runSettledProtocol(on: element, origin: origin, size: size, phaseDelay: 0.2)
-            if waitForReadback(element, origin: origin, size: size, timeout: 0.2) {
+        // Keep enhanced UI disabled for the whole stabilization protocol, including readback and
+        // slow-path retries. Restoring between phases would reintroduce animation and write merging.
+        try enhancedUIScope.withApplication(pid: facts.pid) {
+            // An admitted private writer is only a candidate, never proof. Accept it only when both
+            // WindowServer visual geometry and AX/app geometry converge on the target.
+            if case .success = privateWriteDispatcher.place(windowID: windowID, target: target),
+               WindowWriteReadback.privateWriteFramesAgree(
+                   windowID: windowID,
+                   target: target,
+                   access: windowServerAccess,
+                   axFallback: {
+                       readbackAgrees(
+                           element,
+                           origin: target.origin.cgPoint,
+                           size: target.size.cgSize
+                       )
+                   }
+               ) {
                 return
+            }
+
+            // Fast AX path: most apps apply this synchronously.
+            try runProtocol(on: element, origin: origin, size: size)
+            if waitForReadback(windowID: windowID, element: element, target: target, timeout: 0.05) {
+                return
+            }
+
+            // Slow path: some apps animate the move/resize and reset one write if the other arrives
+            // before it settles. Zed is one: origin-first immediately keeps its old width, while a
+            // position write during resize restores the old size. Give each phase time to land.
+            for _ in 0..<2 {
+                try runSettledProtocol(on: element, origin: origin, size: size, phaseDelay: 0.2)
+                if waitForReadback(windowID: windowID, element: element, target: target, timeout: 0.2) {
+                    return
+                }
             }
         }
     }
@@ -74,19 +116,47 @@ public struct SystemWindowWriter: WindowWriting {
     /// Polls the readback after a write. This handles apps that settle a little after the AX call
     /// returns, while keeping the common already-applied case fast.
     private func waitForReadback(
-        _ element: AXUIElement,
-        origin: CGPoint,
-        size: CGSize,
+        windowID: WindowID,
+        element: AXUIElement,
+        target: Rect,
         timeout: TimeInterval
     ) -> Bool {
+        let started = CFAbsoluteTimeGetCurrent()
+        defer {
+            SpoolPerformanceMetrics.shared.recordPlaceReadback(
+                milliseconds: (CFAbsoluteTimeGetCurrent() - started) * 1_000
+            )
+        }
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
-            if readbackAgrees(element, origin: origin, size: size) {
+            if WindowWriteReadback.agrees(
+                windowID: windowID,
+                target: target,
+                access: windowServerAccess,
+                axFallback: {
+                    readbackAgrees(
+                        element,
+                        origin: target.origin.cgPoint,
+                        size: target.size.cgSize
+                    )
+                }
+            ) {
                 return true
             }
             usleep(20_000)
         } while Date() < deadline
-        return readbackAgrees(element, origin: origin, size: size)
+        return WindowWriteReadback.agrees(
+            windowID: windowID,
+            target: target,
+            access: windowServerAccess,
+            axFallback: {
+                readbackAgrees(
+                    element,
+                    origin: target.origin.cgPoint,
+                    size: target.size.cgSize
+                )
+            }
+        )
     }
 
     /// 读回整帧并与目标比较：原点用 `WindowWriteTolerance.origin`，尺寸用 `WindowWriteTolerance.size`。
@@ -143,5 +213,51 @@ public struct SystemWindowWriter: WindowWriting {
         guard error == .success else {
             throw SpoolError.axError(code: error.rawValue, message: "Failed to minimize \(windowID).")
         }
+    }
+}
+
+
+/// Chooses the cheapest trustworthy readback for one placement stage.
+///
+/// A WindowServer frame that already agrees with the target is sufficient evidence and skips the
+/// cross-process AX reads. Everything else—missing symbols, malformed data, a stale frame or a frame
+/// outside the existing tolerance—falls through to the same AX readback used before this fast path.
+enum WindowWriteReadback {
+    static func agrees(
+        windowID: WindowID,
+        target: Rect,
+        access: WindowServerAccess,
+        axFallback: () -> Bool
+    ) -> Bool {
+        if case .frame(let actual) = access.readFrame(for: windowID, knownBounds: target),
+           frameAgrees(actual, target: target) {
+            return true
+        }
+        return axFallback()
+    }
+
+    static func frameAgrees(_ actual: Rect, target: Rect) -> Bool {
+        abs(actual.x - target.x) <= WindowWriteTolerance.origin
+            && abs(actual.y - target.y) <= WindowWriteTolerance.origin
+            && abs(actual.width - target.width) <= WindowWriteTolerance.size
+            && abs(actual.height - target.height) <= WindowWriteTolerance.size
+    }
+
+    /// Private writes must be confirmed by both sources; either one alone can hide compositor/app
+    /// divergence and therefore is not enough to avoid the AX fallback.
+    static func privateWriteFramesAgree(
+        windowID: WindowID,
+        target: Rect,
+        access: WindowServerAccess,
+        axFallback: () -> Bool
+    ) -> Bool {
+        let windowServerAgrees: Bool
+        if case .frame(let actual) = access.readFrame(for: windowID, knownBounds: target) {
+            windowServerAgrees = frameAgrees(actual, target: target)
+        } else {
+            windowServerAgrees = false
+        }
+        let axAgrees = axFallback()
+        return windowServerAgrees && axAgrees
     }
 }

@@ -61,14 +61,14 @@ public enum TilingEvaluator {
         let Wc = containerRect.width
         let Hc = containerRect.height
 
-        let minW = limits.minWidth ?? 0
-        let minH = limits.minHeight ?? 0
+        let minW = limits.minWidth.finiteValue ?? 0
+        let minH = limits.minHeight.finiteValue ?? 0
 
         // 1. Check Minimum Constraints: Does the window fit within the container?
         // Every declared minimum gets a small tolerance, so a container that is only a few
         // points narrower than the app's hard minimum still shows the real window.
-        let slackW = shrinkSlack(min: limits.minWidth)
-        let slackH = shrinkSlack(min: limits.minHeight)
+        let slackW = shrinkSlack(min: limits.minWidth.finiteValue)
+        let slackH = shrinkSlack(min: limits.minHeight.finiteValue)
 
         let exceedsMinW = minW > 0 && Wc < minW - slackW
         let exceedsMinH = minH > 0 && Hc < minH - slackH
@@ -110,12 +110,12 @@ public enum TilingEvaluator {
         }
 
         // 2. Check Maximum Constraints: Does the container exceed window's maximum dimensions?
-        let maxW = limits.maxWidth
-        let maxH = limits.maxHeight
-        let hasValidMaxW = (maxW != nil && maxW! > 0 && maxW! < maxConstraintSentinel)
-        let hasValidMaxH = (maxH != nil && maxH! > 0 && maxH! < maxConstraintSentinel)
-        let hasMaxW = hasValidMaxW && Wc > maxW!
-        let hasMaxH = hasValidMaxH && Hc > maxH!
+        let maxW = limits.maxWidth.finiteValue
+        let maxH = limits.maxHeight.finiteValue
+        let hasValidMaxW = maxW.map { $0 > 0 && $0 < maxConstraintSentinel } ?? false
+        let hasValidMaxH = maxH.map { $0 > 0 && $0 < maxConstraintSentinel } ?? false
+        let hasMaxW = hasValidMaxW && Wc > (maxW ?? 0)
+        let hasMaxH = hasValidMaxH && Hc > (maxH ?? 0)
 
         // An axis that only survived the minimum check thanks to `shrinkSlack` must still be
         // rendered at the window's hard minimum, not the smaller container. The app would
@@ -127,8 +127,8 @@ public enum TilingEvaluator {
         if hasMaxW || hasMaxH || underMinW || underMinH {
             // State 2: Centered (受限居中)
             let targetW: Double
-            if hasMaxW {
-                targetW = maxW!
+            if hasMaxW, let maxW {
+                targetW = maxW
             } else if underMinW {
                 targetW = minW
             } else {
@@ -136,8 +136,8 @@ public enum TilingEvaluator {
             }
 
             let targetH: Double
-            if hasMaxH {
-                targetH = maxH!
+            if hasMaxH, let maxH {
+                targetH = maxH
             } else if underMinH {
                 targetH = minH
             } else {

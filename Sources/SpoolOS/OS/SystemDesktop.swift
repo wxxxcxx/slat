@@ -8,17 +8,80 @@ import AppKit
 /// 显示器与 Space 的读数在 ticket 03 落地；本阶段返回空值，但签名与值类型已经定型。
 public struct SystemDesktop: DesktopReading, Sendable {
 
-    public init() {}
+    private let windowServerAccess: WindowServerAccess
+
+    public init() {
+        self.windowServerAccess = .production
+    }
+
+    init(windowServerAccess: WindowServerAccess) {
+        self.windowServerAccess = windowServerAccess
+    }
 
     // MARK: - Windows
 
     public func windows(filter: WindowFilterOptions, on display: DisplayID?) -> [Window] {
-        // 按显示器过滤要等显示器读数落地（ticket 03）；现在所有窗口都返回。
-        WindowEnumerator.enumerateWindows(filter: filter)
+        let windows = WindowEnumerator.enumerateWindows(filter: filter)
+        guard let display else { return windows }
+        let ownership = displays(ofWindows: windows.map(\.id))
+        return windows.filter { ownership[$0.id] == display }
     }
 
     public func window(_ windowID: WindowID) -> LiveWindow? {
-        WindowEnumerator.findLiveWindow(by: windowID)
+        guard let facts = WindowEnumerator.findWindow(by: windowID) else { return nil }
+
+        let privateFrame: Rect?
+        switch windowServerAccess.readFrame(for: windowID, knownBounds: facts.cgBounds) {
+        case .frame(let frame):
+            privateFrame = frame
+        case .missing, .unavailable, .rejected:
+            privateFrame = nil
+        }
+
+        // The WindowServer frame is only an optimization. AX/CG remain the correctness fallback,
+        // and the other LiveWindow facts still come from the existing AX adapter.
+        return WindowEnumerator.liveWindow(from: facts, frameOverride: privateFrame)
+    }
+
+    /// Reads the live AX semantics for a set of windows after one WindowServer frame snapshot.
+    ///
+    /// CG metadata is enumerated once. The private frame query is also issued once; any missing,
+    /// rejected or unavailable frame falls back to the existing AX frame read for that window only.
+    public func liveWindows(_ windowIDs: [WindowID]) -> [WindowID: LiveWindow] {
+        guard !windowIDs.isEmpty else { return [:] }
+        let started = CFAbsoluteTimeGetCurrent()
+        defer {
+            SpoolPerformanceMetrics.shared.recordDesktopBatchRead(
+                milliseconds: (CFAbsoluteTimeGetCurrent() - started) * 1_000
+            )
+        }
+        let requested = Set(windowIDs)
+        let factsByID = Dictionary(
+            uniqueKeysWithValues: WindowEnumerator.enumerateWindows()
+                .filter { requested.contains($0.id) }
+                .map { ($0.id, $0) }
+        )
+        guard !factsByID.isEmpty else { return [:] }
+
+        let knownBounds = Dictionary(
+            uniqueKeysWithValues: factsByID.compactMap { id, facts in
+                facts.cgBounds.map { (id, $0) }
+            }
+        )
+        let privateFrames = windowServerAccess.readFrames(
+            for: Array(factsByID.keys),
+            knownBounds: knownBounds
+        )
+
+        var result: [WindowID: LiveWindow] = [:]
+        result.reserveCapacity(factsByID.count)
+        for (id, facts) in factsByID {
+            result[id] = WindowEnumerator.liveWindow(
+                from: facts,
+                frameOverride: privateFrames[id]
+            )
+        }
+        return result
     }
 
     public func windowIDs(at point: Point) -> [WindowID] {
@@ -46,22 +109,28 @@ public struct SystemDesktop: DesktopReading, Sendable {
             )
         }
 
-        // 1. 无侵入读取 WindowServer 的约束（AppKit contentMin/Max）
-        var serverLimits = SkyLightBridge.queryConstraints(windowID: windowID) ?? WindowLimits()
+        // 1. An unavailable WindowServer query means all four endpoints are unknown, not unbounded.
+        let serverLimits = windowServerAccess.queryConstraints(windowID: windowID) ?? WindowLimits()
 
-        // 2. 用可访问性声明的尺寸属性补齐 / 回退
+        // 2. Merge Accessibility's answer field-by-field. Unknown fields stay unknown; finite
+        // minima are conservatively raised and finite maxima lowered by `merged(with:)`.
+        var axLimits = WindowLimits()
         if let element {
             if let axMin = AccessibilityBridge.getSizeAttribute("AXMinSize" as CFString, from: element) {
-                if serverLimits.minWidth == nil && axMin.width > 0 { serverLimits.minWidth = Double(axMin.width) }
-                if serverLimits.minHeight == nil && axMin.height > 0 { serverLimits.minHeight = Double(axMin.height) }
+                axLimits.minWidth = axMin.width > 0 ? .finite(Double(axMin.width)) : .unbounded
+                axLimits.minHeight = axMin.height > 0 ? .finite(Double(axMin.height)) : .unbounded
             }
             if let axMax = AccessibilityBridge.getSizeAttribute("AXMaxSize" as CFString, from: element) {
-                if serverLimits.maxWidth == nil && axMax.width > 0 && axMax.width < 50000 { serverLimits.maxWidth = Double(axMax.width) }
-                if serverLimits.maxHeight == nil && axMax.height > 0 && axMax.height < 50000 { serverLimits.maxHeight = Double(axMax.height) }
+                axLimits.maxWidth = axMax.width > 0 && axMax.width < 50000
+                    ? .finite(Double(axMax.width))
+                    : .unbounded
+                axLimits.maxHeight = axMax.height > 0 && axMax.height < 50000
+                    ? .finite(Double(axMax.height))
+                    : .unbounded
             }
         }
 
-        return serverLimits
+        return serverLimits.merged(with: axLimits)
     }
 
     public func focusedWindow() -> LiveWindow? {
@@ -81,7 +150,7 @@ public struct SystemDesktop: DesktopReading, Sendable {
 
         // AppKit 全局坐标以主屏左下角为原点，主屏的顶边就是 Y 翻转常量。
         let primaryHeight = screens.first?.frame.maxY ?? 0
-        let managed = SkyLightBridge.managedDisplaySpaces()
+        let managed = windowServerAccess.managedDisplaySpaces()
         let mainScreen = NSScreen.main
 
         return screens.map { screen in
@@ -122,11 +191,50 @@ public struct SystemDesktop: DesktopReading, Sendable {
     }
 
     public func activeSpace() -> SpaceID {
-        SkyLightBridge.activeSpaceID
+        windowServerAccess.activeSpace()
     }
 
     public func spaces(ofWindow windowID: WindowID) -> [SpaceID] {
-        SkyLightBridge.spacesForWindow(windowID: windowID)
+        if let spaces = windowServerAccess.readSpaces(for: [windowID])?[windowID] {
+            return spaces
+        }
+        return SkyLightBridge.spacesForWindow(windowID: windowID)
+    }
+
+    public func spaces(ofWindows windowIDs: [WindowID]) -> [WindowID: [SpaceID]] {
+        if let privateResult = windowServerAccess.readSpaces(for: windowIDs) {
+            return privateResult
+        }
+        return Dictionary(uniqueKeysWithValues: windowIDs.map { id in
+            (id, SkyLightBridge.spacesForWindow(windowID: id))
+        })
+    }
+
+    public func displays(ofWindows windowIDs: [WindowID]) -> [WindowID: DisplayID] {
+        if let privateResult = windowServerAccess.readDisplays(for: windowIDs) {
+            return privateResult
+        }
+
+        let allDisplays = displays()
+        let facts = Dictionary(
+            uniqueKeysWithValues: WindowEnumerator.enumerateWindows()
+                .filter { windowIDs.contains($0.id) }
+                .map { ($0.id, $0) }
+        )
+        var result: [WindowID: DisplayID] = [:]
+        for windowID in windowIDs {
+            guard let frame = facts[windowID]?.cgBounds else { continue }
+            let matches = allDisplays.compactMap { display -> (DisplayID, Double)? in
+                guard display.frame.intersects(frame) else { return nil }
+                let intersection = max(0, min(frame.maxX, display.frame.maxX) - max(frame.minX, display.frame.minX))
+                    * max(0, min(frame.maxY, display.frame.maxY) - max(frame.minY, display.frame.minY))
+                return (display.id, intersection)
+            }
+            if let best = matches.max(by: { $0.1 < $1.1 }) {
+                result[windowID] = best.0
+            }
+        }
+        return result
     }
 
     public func pointerLocation() -> Point {

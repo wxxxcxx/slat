@@ -56,13 +56,15 @@ struct OrcaLimitsExample {
                 print("  Current Frame: \(Int(frame.width)) x \(Int(frame.height)) at (\(Int(frame.x)), \(Int(frame.y)))")
             }
 
-            let minWStr = limits.minWidth.map { "\(Int($0))" } ?? "none"
-            let minHStr = limits.minHeight.map { "\(Int($0))" } ?? "none"
-            print("  Min Limits:    width: \(minWStr), height: \(minHStr)")
-
-            let maxWStr = limits.maxWidth.map { "\(Int($0))" } ?? "none (unlimited)"
-            let maxHStr = limits.maxHeight.map { "\(Int($0))" } ?? "none (unlimited)"
-            print("  Max Limits:    width: \(maxWStr), height: \(maxHStr)")
+            func display(_ bound: SizeBound, unlimited: String) -> String {
+                switch bound {
+                case .unknown: return "unknown"
+                case .unbounded: return unlimited
+                case .finite(let value): return "\(Int(value))"
+                }
+            }
+            print("  Min Limits:    width: \(display(limits.minWidth, unlimited: "none")), height: \(display(limits.minHeight, unlimited: "none"))")
+            print("  Max Limits:    width: \(display(limits.maxWidth, unlimited: "none (unlimited)")), height: \(display(limits.maxHeight, unlimited: "none (unlimited)"))")
 
             print("  Summary:       \(limits)")
         }

@@ -157,6 +157,75 @@ struct SpoolOSModelContractTests {
 
     // MARK: - Window facts and explicit adapter failures
 
+    @Test("each WindowLimits bound distinguishes unknown, unbounded, and finite")
+    func windowLimitBoundStates() {
+        let unknown = WindowLimits()
+        #expect(unknown.minWidth == .unknown)
+        #expect(unknown.minHeight == .unknown)
+        #expect(unknown.maxWidth == .unknown)
+        #expect(unknown.maxHeight == .unknown)
+
+        let explicit = WindowLimits.unconstrained
+        #expect(explicit.minWidth == .unbounded)
+        #expect(explicit.minHeight == .unbounded)
+        #expect(explicit.maxWidth == .unbounded)
+        #expect(explicit.maxHeight == .unbounded)
+
+        let partial = WindowLimits(
+            minWidth: .finite(100),
+            minHeight: .finite(82),
+            maxWidth: .unknown,
+            maxHeight: .unbounded
+        )
+        #expect(partial.minWidth == .finite(100))
+        #expect(partial.minHeight == .finite(82))
+        #expect(partial.maxWidth == .unknown)
+        #expect(partial.maxHeight == .unbounded)
+        #expect(partial.hasUnknownBounds)
+    }
+
+    @Test("unknown minimum bounds use the current frame only for layout")
+    func unknownMinimumUsesCurrentFrame() {
+        let limits = WindowLimits(
+            minWidth: .unknown,
+            minHeight: .unknown,
+            maxWidth: .unbounded,
+            maxHeight: .unbounded
+        )
+        let effective = limits.effectiveForLayout(
+            currentFrame: Rect(x: 20, y: 30, width: 100, height: 82)
+        )
+
+        #expect(effective.minWidth == .finite(100))
+        #expect(effective.minHeight == .finite(82))
+        #expect(effective.maxWidth == .unbounded)
+        #expect(effective.maxHeight == .unbounded)
+        #expect(limits.minWidth == .unknown, "the source snapshot must remain unknown")
+    }
+
+    @Test("partial constraints merge field by field without losing known values")
+    func windowLimitsMergeKeepsKnownFields() {
+        let windowServer = WindowLimits(
+            minWidth: .unknown,
+            minHeight: .finite(82),
+            maxWidth: .unknown,
+            maxHeight: .unbounded
+        )
+        let accessibility = WindowLimits(
+            minWidth: .finite(100),
+            minHeight: .unknown,
+            maxWidth: .finite(1200),
+            maxHeight: .unknown
+        )
+
+        #expect(windowServer.merged(with: accessibility) == WindowLimits(
+            minWidth: .finite(100),
+            minHeight: .finite(82),
+            maxWidth: .finite(1200),
+            maxHeight: .unbounded
+        ))
+    }
+
     @Test("WindowLimits clamps each axis independently")
     func windowLimitsClampContract() {
         #expect(WindowLimits().clamp(Size(width: 500, height: 400)) == Size(width: 500, height: 400))

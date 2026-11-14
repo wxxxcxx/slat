@@ -50,6 +50,22 @@ struct ContainerTreeContractTests {
         #expect(layouts[leafD.id] == Rect(x: 752.5, y: 405, width: 237.5, height: 385))
     }
 
+    @Test("six-window dwindle stays inside a non-zero-origin display")
+    func sixWindowDwindleStaysInsideDisplay() {
+        let bounds = Rect(x: -220, y: -1_080, width: 1_920, height: 1_080)
+        let tree = ContainerTree(config: LayoutConfig(padding: LayoutPadding(all: 12), gap: 12))
+        tree.insertDwindle(windowIDs: [92834, 92832, 92829, 92826, 92823, 51004], in: bounds)
+        let layouts = tree.computeLayout(in: bounds)
+        for (leaf, _) in tree.allLeaves() {
+            let rect = layouts[leaf.id]!
+            #expect(rect.minX >= bounds.minX)
+            #expect(rect.minY >= bounds.minY)
+            #expect(rect.maxX <= bounds.maxX)
+            #expect(rect.maxY <= bounds.maxY)
+        }
+        #expect(tree.allLeaves().count == 6)
+    }
+
     @Test("insertion splits only the focused slot and preserves the enclosing tree")
     func insertionPreservesEnclosingSlot() {
         let tree = ContainerTree(config: LayoutConfig(padding: LayoutPadding(all: 0), gap: 0))

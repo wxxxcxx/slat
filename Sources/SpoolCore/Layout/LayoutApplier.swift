@@ -138,17 +138,35 @@ enum LayoutApplier {
         writer: WindowWriting,
         diagnostics: DiagnosticsReporting
     ) -> [UUID: Rect] {
+        let started = CFAbsoluteTimeGetCurrent()
+        let metricsMark = SpoolPerformanceMetrics.shared.counterMark()
+        var layoutWrites = 0
+        var layoutSkips = 0
+        defer {
+            SpoolPerformanceMetrics.shared.recordLayoutPass(
+                milliseconds: (CFAbsoluteTimeGetCurrent() - started) * 1_000,
+                targets: tree.allLeaves().count,
+                writes: layoutWrites,
+                skips: layoutSkips,
+                startedAt: metricsMark
+            )
+        }
         let screenBounds = geometry.visibleFrame
         let layouts = tree.computeLayout(in: screenBounds)
         let leaves = tree.allLeaves()
+        let liveWindows = desktop.liveWindows(leaves.map(\.1))
 
         for (leafNode, winID) in leaves {
             guard let containerRect = layouts[leafNode.id] else { continue }
-            guard let live = desktop.window(winID) else { continue }
+            guard let live = liveWindows[winID] else { continue }
 
-            // Evaluate Four-State Window Rendering Mechanism
+            // Read the four endpoint states for this pass. Unknown is not a constraint value:
+            // the current frame is a conservative provisional minimum, and ManagedWindows keeps
+            // a bounded retry mark so a later successful read can replace that provisional bound.
+            let limits = desktop.limits(of: winID)
+            managed.observeConstraintSnapshot(limits, for: winID)
             let state = TilingEvaluator.evaluate(
-                limits: desktop.limits(of: winID),
+                limits: limits.effectiveForLayout(currentFrame: live.frame ?? live.cgBounds),
                 containerRect: containerRect,
                 screenBounds: screenBounds,
                 config: config
@@ -190,10 +208,12 @@ enum LayoutApplier {
             }
 
             guard needsApply(effect: effect, lastApplied: lastApplied, liveFrame: liveFrame) else {
+                layoutSkips += 1
                 reportSkip(winID, state: state, diagnostics: diagnostics)
                 continue
             }
 
+            layoutWrites += 1
             apply(
                 state,
                 to: live,

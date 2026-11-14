@@ -80,10 +80,17 @@ func handleStatus() {
             let title = live?.title ?? "<untitled>"
             let frameStr = live?.frame.map { "\(Int($0.width))x\(Int($0.height)) at (\(Int($0.x)), \(Int($0.y)))" } ?? "unknown"
             let limits = desktop.limits(of: facts.id)
-            let minW = limits.minWidth.map { "\(Int($0))" } ?? "none"
-            let minH = limits.minHeight.map { "\(Int($0))" } ?? "none"
-            let maxW = limits.maxWidth.map { "\(Int($0))" } ?? "none"
-            let maxH = limits.maxHeight.map { "\(Int($0))" } ?? "none"
+            func display(_ bound: SizeBound) -> String {
+                switch bound {
+                case .unknown: return "unknown"
+                case .unbounded: return "none"
+                case .finite(let value): return "\(Int(value))"
+                }
+            }
+            let minW = display(limits.minWidth)
+            let minH = display(limits.minHeight)
+            let maxW = display(limits.maxWidth)
+            let maxH = display(limits.maxHeight)
 
             print("  - [#\(facts.id.rawValue)] \(app): \"\(title)\"")
             print("    Frame: \(frameStr) | Min: \(minW)x\(minH) | Max: \(maxW)x\(maxH)")
