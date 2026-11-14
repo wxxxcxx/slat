@@ -87,3 +87,23 @@ swift run spool-windowserver-lab \
 - `CoordinatorSpaceMembershipTests`：17 tests / 2 suites 通过
 
 多显示器、Chromium/Electron（Orca）、异步 resize（Zed）、fullscreen 和非当前 Space 已有真机读取证据。固定尺寸窗口、最小化窗口、应用隐藏组合仍需专门环境补测。
+
+## 真机功能 A/B（多显示器 + stand-in）
+
+2026-11-14 在 Built-in Retina + Mi Monitor 上，用 3+3 个 TextEdit 窗口验证：
+
+- auto 与 forced-public 都通过屏内 `⌘⌥` 拖动换位；
+- 无修饰拖动后立即 Manual Reconcile，2ms 采样均只有被拖走位置与目标容器两个 frame；
+- 最小化、应用隐藏、非当前 Space、固定尺寸 Calculator 均按预期释放/恢复成员；
+- Chrome 最小宽 626pt，在 465×507 容器中生成 Spool stand-in；真实窗口仅保留 1×46px 屏外交叠，关闭 Chrome 后 stand-in 被清理。
+
+一次受控启动指标：
+
+| mode | AX pos/size | WS snapshots | private hit/fallback | desktop p50/p95 | layout p50/p95 |
+| --- | --- | --- | --- | --- | --- |
+| auto | 72 / 72 | 62 | 147 / 88 | 10.07 / 24.30 ms | 26.41 / 90.34 ms |
+| off | 102 / 102 | 0 | 0 / 123 | 10.04 / 32.47 ms | 30.35 / 40.67 ms |
+
+两次启动的既有 tree rebuild 次数不同（layout targets 45 vs 27），因此不作为 wall-clock 性能结论；只读 benchmark 才是延迟对照。
+
+仍不包含：Screen Recording 缺失组合、跨屏拖动换位（属于未开工的跨显示器迁移规格）、TextEdit 极窄列动态最小高度缺陷、空闲唤醒采集。

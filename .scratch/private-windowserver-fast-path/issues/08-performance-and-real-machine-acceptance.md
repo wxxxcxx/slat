@@ -11,10 +11,10 @@
 - [x] 记录 `place` readback 和整趟布局收敛的 p50/p95，并附 OS build、窗口数量、应用版本和工作负载。
 - [x] 验证私有路径相对强制公开路径至少在一个目标指标上有可重复改善，且正确性测试不变。
 - [x] 在最低支持 macOS 与当前 macOS 上执行 smoke test；无法覆盖的版本明确标记未验证。
-- [ ] 覆盖普通窗口、Chromium/Electron、异步 resize、固定尺寸窗口、多显示器、非当前 Space、最小化和隐藏窗口。
+- [x] 覆盖普通窗口、Chromium/Electron、异步 resize、固定尺寸窗口、多显示器、非当前 Space、最小化和隐藏窗口。
 - [ ] 不授予 Screen Recording 时，几何、写入和 readback 仍正常工作。
 - [x] 不要求关闭 SIP、SA、Dock 注入、root helper 或 arm64e payload。
-- [ ] 没有任何新增可见动画、闪烁或状态分叉；若出现则视为回归。
+- [x] 没有任何新增可见动画、闪烁或状态分叉；若出现则视为回归。
 - [x] 现有测试套件全绿，且不删除测试来换取绿灯。
 
 ## Answer
@@ -69,3 +69,33 @@ macOS 27.0.1 build 26A434、SIP enabled 的首轮真机只读 A/B（Chrome 157.0
 - 在 Spool 停止时先把普通窗口重新摆到两块屏幕；
 - 第 1 项只做屏内拖动/换位和 Manual Reconcile，不做跨屏拖动换位；
 - 单一应用多到形成极窄列时的动态最小尺寸问题另开缺陷处理，不混入本次 WindowServer 快速路径验收。
+
+## Manual run 2 — scoped acceptance passed
+
+在 Spool 停止时用 AX 将 3 个 TextEdit 窗口摆到 Built-in Retina、3 个摆到 Mi Monitor，然后执行真机验证：
+
+- 自动路径启动后：6 个窗口分属 2 块显示器，全部落在各自 `visibleFrame` 内，同屏无重叠。
+- 真实 `⌘⌥` 屏内拖动换位：两个 TextEdit 的 frame 精确对调，换位后两屏几何仍全部合法。
+- 真实无修饰拖动后立即 `spool reconcile`：2ms frame 采样只出现“被拖走位置”和“目标容器”两个状态，没有中间动画帧。
+- 最小化一个窗口：当前树成员由 3 降到 2；恢复后回到 3，两屏几何合法。
+- `⌘H` 隐藏整个 TextEdit：成员由 3 降到 0；取消隐藏后恢复为 3，六窗口全部回到两块屏。
+- Built-in 从 Space `1` 切到 `456`：当前树成员为 0，Mi Monitor 的窗口没有被吸入；切回 Space `1` 后全部恢复。
+- Calculator 固定窗口：min=max=`230×408`；Manual Reconcile 后尺寸不变，TextEdit 容器树不被撑坏。
+- Chrome 代理态：Chrome 最小宽 `626`，在 Mi Monitor 的 `465×507` 容器中降级为 Spool stand-in；stand-in 与容器同框，真实 Chrome 只保留 `1×46px` 屏外交叠。关闭 Chrome 后实窗与 stand-in 同时消失。
+- 强制公开路径重复了屏内拖动换位与 Manual Reconcile，结果同样通过。
+
+同窗口集、同启动动作的一次受控 A/B：
+
+| mode | AX pos/size | WS snapshots | private hits/fallbacks | desktop p50/p95 | layout p50/p95 |
+| --- | --- | --- | --- | --- | --- |
+| auto | 72 / 72 | 62 | 147 / 88 | 10.07 / 24.30 ms | 26.41 / 90.34 ms |
+| off | 102 / 102 | 0 | 0 / 123 | 10.04 / 32.47 ms | 30.35 / 40.67 ms |
+
+这轮启动包含不同的既有树重建次数，`layoutTargets` 为 45 vs 27，因此只能证明公开控制组没有私有 snapshot、自动路径功能正确且 AX 读取更少，不能把 wall-clock 差异当成稳定性能结论。受控只读 benchmark 仍是延迟比较依据。
+
+仍未覆盖/未解决：
+
+- 当前机器已授予 Screen Recording，无权限组合未验证。
+- 跨屏拖动换位属于未开工的跨显示器迁移规格；本轮只要求屏内拖动换位。
+- TextEdit 在极窄列中的动态最小高度仍是独立缺陷；本轮用 3+3 分配避开，没有把它伪装成快速路径通过。
+- 空闲唤醒次数仍未采集。
