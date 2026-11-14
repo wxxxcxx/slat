@@ -269,14 +269,18 @@ enum WindowEnumerator {
     }
 
     /// Builds the live state for a WindowServer fact, resolving its AX element when not supplied.
-    static func liveWindow(from window: Window, axElement: AXUIElement? = nil) -> LiveWindow {
+    static func liveWindow(
+        from window: Window,
+        axElement: AXUIElement? = nil,
+        frameOverride: Rect? = nil
+    ) -> LiveWindow {
         // 应用隐藏状态与 AX 元素无关：读不到 AX 的窗口同样要知道它的应用是不是被 Cmd+H 藏了。
         let isHidden = appIsHidden(pid: window.pid)
         let element = axElement ?? resolveAXElement(for: window)
         guard let element else {
             return LiveWindow(
                 facts: window,
-                frame: nil,
+                frame: frameOverride,
                 title: nil,
                 subrole: nil,
                 isMovable: false,
@@ -293,7 +297,7 @@ enum WindowEnumerator {
 
         return LiveWindow(
             facts: window,
-            frame: frame(of: element),
+            frame: resolveFrame(privateFrame: frameOverride, axElement: element),
             title: title,
             subrole: AccessibilityBridge.getStringAttribute(kAXSubroleAttribute as CFString, from: element),
             isMovable: AccessibilityBridge.isSettable(kAXPositionAttribute as CFString, on: element),
@@ -302,6 +306,13 @@ enum WindowEnumerator {
             isFullScreen: AccessibilityBridge.getBoolAttribute("AXFullScreen" as CFString, from: element) ?? false,
             isHidden: isHidden
         )
+    }
+
+    /// Prefers an already validated private frame; reads AX only when that frame is absent.
+    static func resolveFrame(privateFrame: Rect?, axElement: AXUIElement?) -> Rect? {
+        if let privateFrame { return privateFrame }
+        guard let axElement else { return nil }
+        return frame(of: axElement)
     }
 
     /// Finds the window facts matching the specified `WindowID`.
