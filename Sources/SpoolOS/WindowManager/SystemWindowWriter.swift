@@ -17,44 +17,56 @@ public struct SystemWindowWriter: WindowWriting {
 
     private let desktop: DesktopReading
     private let windowServerAccess: WindowServerAccess
+    private let enhancedUIScope: AXEnhancedUIScope
 
     public init(desktop: DesktopReading = SystemDesktop()) {
+        let diagnostics = UnifiedLogDiagnostics(category: "desktop")
         self.desktop = desktop
         self.windowServerAccess = WindowServerAccess(
             backend: LiveWindowServerBackend(),
-            diagnostics: UnifiedLogDiagnostics(category: "desktop")
+            diagnostics: diagnostics
         )
+        self.enhancedUIScope = AXEnhancedUIScope(diagnostics: diagnostics)
     }
 
-    init(desktop: DesktopReading, windowServerAccess: WindowServerAccess) {
+    init(
+        desktop: DesktopReading,
+        windowServerAccess: WindowServerAccess,
+        enhancedUIScope: AXEnhancedUIScope
+    ) {
         self.desktop = desktop
         self.windowServerAccess = windowServerAccess
+        self.enhancedUIScope = enhancedUIScope
     }
 
     public func place(_ windowID: WindowID, at frame: Rect, clamping: Bool) throws {
-        guard let element = WindowEnumerator.resolveAXElement(forWindowID: windowID) else {
+        guard let facts = WindowEnumerator.findWindow(by: windowID),
+              let element = WindowEnumerator.resolveAXElement(for: facts) else {
             throw SpoolError.windowNotFound(windowID)
         }
 
         let targetSize = clamping ? desktop.limits(of: windowID).clamp(frame.size) : frame.size
         let origin = frame.origin.cgPoint
         let size = targetSize.cgSize
-
         let target = Rect(origin: Point(origin), size: Size(size))
 
-        // Fast path: most apps apply this synchronously.
-        try runProtocol(on: element, origin: origin, size: size)
-        if waitForReadback(windowID: windowID, element: element, target: target, timeout: 0.05) {
-            return
-        }
-
-        // Slow path: some apps animate the move/resize and reset one write if the other arrives
-        // before it settles. Zed is one: origin-first immediately keeps its old width, while a
-        // position write during resize restores the old size. Give each phase time to land.
-        for _ in 0..<2 {
-            try runSettledProtocol(on: element, origin: origin, size: size, phaseDelay: 0.2)
-            if waitForReadback(windowID: windowID, element: element, target: target, timeout: 0.2) {
+        // Keep enhanced UI disabled for the whole stabilization protocol, including readback and
+        // slow-path retries. Restoring between phases would reintroduce animation and write merging.
+        try enhancedUIScope.withApplication(pid: facts.pid) {
+            // Fast path: most apps apply this synchronously.
+            try runProtocol(on: element, origin: origin, size: size)
+            if waitForReadback(windowID: windowID, element: element, target: target, timeout: 0.05) {
                 return
+            }
+
+            // Slow path: some apps animate the move/resize and reset one write if the other arrives
+            // before it settles. Zed is one: origin-first immediately keeps its old width, while a
+            // position write during resize restores the old size. Give each phase time to land.
+            for _ in 0..<2 {
+                try runSettledProtocol(on: element, origin: origin, size: size, phaseDelay: 0.2)
+                if waitForReadback(windowID: windowID, element: element, target: target, timeout: 0.2) {
+                    return
+                }
             }
         }
     }
