@@ -363,6 +363,15 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         return spaceIDsByWindow[windowID] ?? []
     }
 
+    private(set) var spaceBatchRequests: [[WindowID]] = []
+
+    func spaces(ofWindows windowIDs: [WindowID]) -> [WindowID: [SpaceID]] {
+        lock.lock()
+        spaceBatchRequests.append(windowIDs)
+        defer { lock.unlock() }
+        return Dictionary(uniqueKeysWithValues: windowIDs.map { ($0, spaceIDsByWindow[$0] ?? []) })
+    }
+
     func pointerLocation() -> Point {
         log.record(.read(.init(kind: .pointerLocation)))
         lock.lock()

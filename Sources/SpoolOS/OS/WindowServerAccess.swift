@@ -41,11 +41,19 @@ protocol WindowServerBackend: Sendable {
     var supportsBatchFrames: Bool { get }
     func readFrame(for windowID: WindowID) -> WindowServerFrame?
     func readFrames(for windowIDs: [WindowID]) -> [WindowServerFrame]
+    var supportsSpaceReads: Bool { get }
+    var supportsDisplayReads: Bool { get }
+    func readSpaces(for windowID: WindowID) -> [SpaceID]?
+    func readDisplay(for windowID: WindowID) -> DisplayID?
 }
 
 extension WindowServerBackend {
     var supportsBatchFrames: Bool { false }
+    var supportsSpaceReads: Bool { false }
+    var supportsDisplayReads: Bool { false }
     func readFrames(for windowIDs: [WindowID]) -> [WindowServerFrame] { [] }
+    func readSpaces(for windowID: WindowID) -> [SpaceID]? { nil }
+    func readDisplay(for windowID: WindowID) -> DisplayID? { nil }
 }
 
 /// The only OS-internal entry point for private WindowServer reads.
@@ -143,6 +151,45 @@ final class WindowServerAccess: @unchecked Sendable {
             frames[candidate.windowID] = candidate.frame
         }
         return frames
+    }
+
+    /// Reads Space membership through the same private capability entry as frame reads.
+    /// `nil` means the capability is unavailable; a present empty array means genuine no membership.
+    func readSpaces(for windowIDs: [WindowID]) -> [WindowID: [SpaceID]]? {
+        guard backend.supportsSpaceReads else { return nil }
+        var result: [WindowID: [SpaceID]] = [:]
+        result.reserveCapacity(windowIDs.count)
+        for windowID in windowIDs {
+            if let spaces = backend.readSpaces(for: windowID) {
+                result[windowID] = spaces.filter { $0.rawValue != 0 }
+            }
+        }
+        return result
+    }
+
+    /// Reads display ownership through the same private capability entry.
+    func readDisplays(for windowIDs: [WindowID]) -> [WindowID: DisplayID]? {
+        guard backend.supportsDisplayReads else { return nil }
+        var result: [WindowID: DisplayID] = [:]
+        result.reserveCapacity(windowIDs.count)
+        for windowID in windowIDs {
+            guard let display = backend.readDisplay(for: windowID) else { continue }
+            guard !display.rawValue.isEmpty else { continue }
+            result[windowID] = display
+        }
+        return result
+    }
+
+    func managedDisplaySpaces() -> [SkyLightBridge.ManagedDisplaySpaces] {
+        SkyLightBridge.managedDisplaySpaces()
+    }
+
+    func activeSpace() -> SpaceID {
+        SkyLightBridge.activeSpaceID
+    }
+
+    func queryConstraints(windowID: WindowID) -> WindowLimits? {
+        SkyLightBridge.queryConstraints(windowID: windowID)
     }
 
     private func reportRejection(
@@ -251,6 +298,8 @@ final class LiveWindowServerBackend: WindowServerBackend, @unchecked Sendable {
     private typealias WindowIteratorAdvanceFunc = @convention(c) (CFTypeRef) -> DarwinBoolean
     private typealias WindowIteratorGetWindowIDFunc = @convention(c) (CFTypeRef) -> UInt32
     private typealias WindowIteratorGetBoundsFunc = @convention(c) (CFTypeRef) -> CGRect
+    private typealias CopySpacesForWindowsFunc = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+    private typealias CopyManagedDisplayForWindowFunc = @convention(c) (Int32, UInt32) -> Unmanaged<CFString>?
 
     nonisolated(unsafe) private static let handle = dlopen(
         "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
@@ -299,6 +348,18 @@ final class LiveWindowServerBackend: WindowServerBackend, @unchecked Sendable {
         return unsafeBitCast(symbol, to: WindowIteratorGetBoundsFunc.self)
     }()
 
+    private static let copySpacesForWindows: CopySpacesForWindowsFunc? = {
+        guard let handle,
+              let symbol = dlsym(handle, "SLSCopySpacesForWindows") else { return nil }
+        return unsafeBitCast(symbol, to: CopySpacesForWindowsFunc.self)
+    }()
+
+    private static let copyManagedDisplayForWindow: CopyManagedDisplayForWindowFunc? = {
+        guard let handle,
+              let symbol = dlsym(handle, "SLSCopyManagedDisplayForWindow") else { return nil }
+        return unsafeBitCast(symbol, to: CopyManagedDisplayForWindowFunc.self)
+    }()
+
     var isAvailable: Bool {
         Self.mainConnectionID != nil && Self.getWindowBounds != nil
     }
@@ -310,6 +371,14 @@ final class LiveWindowServerBackend: WindowServerBackend, @unchecked Sendable {
             && Self.windowIteratorAdvance != nil
             && Self.windowIteratorGetWindowID != nil
             && Self.windowIteratorGetBounds != nil
+    }
+
+    var supportsSpaceReads: Bool {
+        Self.mainConnectionID != nil && Self.copySpacesForWindows != nil
+    }
+
+    var supportsDisplayReads: Bool {
+        Self.mainConnectionID != nil && Self.copyManagedDisplayForWindow != nil
     }
 
     func readFrame(for windowID: WindowID) -> WindowServerFrame? {
@@ -355,5 +424,27 @@ final class LiveWindowServerBackend: WindowServerBackend, @unchecked Sendable {
             frames.append(WindowServerFrame(windowID: id, frame: Rect(getBounds(iterator))))
         }
         return frames
+    }
+
+    func readSpaces(for windowID: WindowID) -> [SpaceID]? {
+        guard let mainConnectionID = Self.mainConnectionID,
+              let copySpacesForWindows = Self.copySpacesForWindows else {
+            return nil
+        }
+        var raw = windowID.rawValue
+        guard let number = CFNumberCreate(kCFAllocatorDefault, .sInt32Type, &raw),
+              let result = copySpacesForWindows(mainConnectionID(), 0x7, [number] as CFArray) else {
+            return nil
+        }
+        return (result.takeRetainedValue() as? [NSNumber] ?? []).map { SpaceID($0.uint64Value) }
+    }
+
+    func readDisplay(for windowID: WindowID) -> DisplayID? {
+        guard let mainConnectionID = Self.mainConnectionID,
+              let copyManagedDisplayForWindow = Self.copyManagedDisplayForWindow,
+              let result = copyManagedDisplayForWindow(mainConnectionID(), windowID.rawValue) else {
+            return nil
+        }
+        return DisplayID(result.takeRetainedValue() as String)
     }
 }

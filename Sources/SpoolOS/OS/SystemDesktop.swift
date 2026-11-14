@@ -24,8 +24,10 @@ public struct SystemDesktop: DesktopReading, Sendable {
     // MARK: - Windows
 
     public func windows(filter: WindowFilterOptions, on display: DisplayID?) -> [Window] {
-        // 按显示器过滤要等显示器读数落地（ticket 03）；现在所有窗口都返回。
-        WindowEnumerator.enumerateWindows(filter: filter)
+        let windows = WindowEnumerator.enumerateWindows(filter: filter)
+        guard let display else { return windows }
+        let ownership = displays(ofWindows: windows.map(\.id))
+        return windows.filter { ownership[$0.id] == display }
     }
 
     public func window(_ windowID: WindowID) -> LiveWindow? {
@@ -105,7 +107,7 @@ public struct SystemDesktop: DesktopReading, Sendable {
         }
 
         // 1. 无侵入读取 WindowServer 的约束（AppKit contentMin/Max）
-        var serverLimits = SkyLightBridge.queryConstraints(windowID: windowID) ?? WindowLimits()
+        var serverLimits = windowServerAccess.queryConstraints(windowID: windowID) ?? WindowLimits()
 
         // 2. 用可访问性声明的尺寸属性补齐 / 回退
         if let element {
@@ -139,7 +141,7 @@ public struct SystemDesktop: DesktopReading, Sendable {
 
         // AppKit 全局坐标以主屏左下角为原点，主屏的顶边就是 Y 翻转常量。
         let primaryHeight = screens.first?.frame.maxY ?? 0
-        let managed = SkyLightBridge.managedDisplaySpaces()
+        let managed = windowServerAccess.managedDisplaySpaces()
         let mainScreen = NSScreen.main
 
         return screens.map { screen in
@@ -180,11 +182,47 @@ public struct SystemDesktop: DesktopReading, Sendable {
     }
 
     public func activeSpace() -> SpaceID {
-        SkyLightBridge.activeSpaceID
+        windowServerAccess.activeSpace()
     }
 
     public func spaces(ofWindow windowID: WindowID) -> [SpaceID] {
-        SkyLightBridge.spacesForWindow(windowID: windowID)
+        spaces(ofWindows: [windowID])[windowID] ?? []
+    }
+
+    public func spaces(ofWindows windowIDs: [WindowID]) -> [WindowID: [SpaceID]] {
+        if let privateResult = windowServerAccess.readSpaces(for: windowIDs) {
+            return privateResult
+        }
+        return Dictionary(uniqueKeysWithValues: windowIDs.map { id in
+            (id, SkyLightBridge.spacesForWindow(windowID: id))
+        })
+    }
+
+    public func displays(ofWindows windowIDs: [WindowID]) -> [WindowID: DisplayID] {
+        if let privateResult = windowServerAccess.readDisplays(for: windowIDs) {
+            return privateResult
+        }
+
+        let allDisplays = displays()
+        let facts = Dictionary(
+            uniqueKeysWithValues: WindowEnumerator.enumerateWindows()
+                .filter { windowIDs.contains($0.id) }
+                .map { ($0.id, $0) }
+        )
+        var result: [WindowID: DisplayID] = [:]
+        for windowID in windowIDs {
+            guard let frame = facts[windowID]?.cgBounds else { continue }
+            let matches = allDisplays.compactMap { display -> (DisplayID, Double)? in
+                guard display.frame.intersects(frame) else { return nil }
+                let intersection = max(0, min(frame.maxX, display.frame.maxX) - max(frame.minX, display.frame.minX))
+                    * max(0, min(frame.maxY, display.frame.maxY) - max(frame.minY, display.frame.minY))
+                return (display.id, intersection)
+            }
+            if let best = matches.max(by: { $0.1 < $1.1 }) {
+                result[windowID] = best.0
+            }
+        }
+        return result
     }
 
     public func pointerLocation() -> Point {
