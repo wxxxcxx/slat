@@ -18,6 +18,12 @@ public protocol DesktopReading {
     /// 读一个窗口的活状态；窗口已不存在时返回 `nil`。
     func window(_ windowID: WindowID) -> LiveWindow?
 
+    /// 读取一组窗口的活状态，并按 WindowID 索引。
+    ///
+    /// 缺失或读不到的窗口不出现在结果中。默认实现逐项调用 `window(_:)`，所以旧的测试双胞胎
+    /// 和替代实现不需要为了新调用点同时重写单窗口与批量接口。
+    func liveWindows(_ windowIDs: [WindowID]) -> [WindowID: LiveWindow]
+
     /// 返回引擎坐标点下窗口 ID 的从前到后顺序。
     ///
     /// 这里只回答 WindowServer 的层序事实；哪个窗口属于当前 `Container Tree` 是引擎的判断。
@@ -63,4 +69,17 @@ public protocol DesktopReading {
     /// 语义是"目标 Space → 该屏 Space 顺序 → 该屏当前 Space → 索引差"，四个事实都能由本协议
     /// 已有的读数得到。实现本次不提供，返回 `.unsupported` 而不是抛错或假装成功。
     func switchSpace(to space: SpaceID, on display: DisplayID) -> SpaceSwitchOutcome
+}
+
+public extension DesktopReading {
+    func liveWindows(_ windowIDs: [WindowID]) -> [WindowID: LiveWindow] {
+        var result: [WindowID: LiveWindow] = [:]
+        result.reserveCapacity(windowIDs.count)
+        for windowID in windowIDs {
+            if let live = window(windowID) {
+                result[windowID] = live
+            }
+        }
+        return result
+    }
 }

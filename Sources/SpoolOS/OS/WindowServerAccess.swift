@@ -38,7 +38,14 @@ enum WindowServerFrameRejection: String, Equatable, Sendable {
 /// frame or a valid frame without touching WindowServer or Accessibility.
 protocol WindowServerBackend: Sendable {
     var isAvailable: Bool { get }
+    var supportsBatchFrames: Bool { get }
     func readFrame(for windowID: WindowID) -> WindowServerFrame?
+    func readFrames(for windowIDs: [WindowID]) -> [WindowServerFrame]
+}
+
+extension WindowServerBackend {
+    var supportsBatchFrames: Bool { false }
+    func readFrames(for windowIDs: [WindowID]) -> [WindowServerFrame] { [] }
 }
 
 /// The only OS-internal entry point for private WindowServer reads.
@@ -90,24 +97,71 @@ final class WindowServerAccess: @unchecked Sendable {
         }
 
         if let rejection = validate(candidate, requestedID: windowID, knownBounds: knownBounds) {
-            if diagnostics.isEnabled(.debug) {
-                diagnostics.report(
-                    DiagnosticEvent(
-                        level: .debug,
-                        message: "WindowServer frame rejected",
-                        fields: [
-                            DiagnosticField.window: "\(windowID.rawValue)",
-                            DiagnosticField.capability: "window-frame",
-                            DiagnosticField.source: "window-server",
-                            DiagnosticField.reason: rejection.rawValue
-                        ]
-                    )
-                )
-            }
+            reportRejection(rejection, windowID: windowID)
             return .rejected(rejection)
         }
 
         return .frame(candidate.frame)
+    }
+
+    /// Reads a set of frames through one backend snapshot. Per-window absence or malformed data
+    /// removes only that entry; it does not discard the other windows in the same pass.
+    func readFrames(
+        for windowIDs: [WindowID],
+        knownBounds: [WindowID: Rect]
+    ) -> [WindowID: Rect] {
+        guard !windowIDs.isEmpty else { return [:] }
+        guard backend.isAvailable else {
+            lock.lock()
+            transition(to: .unavailable(.symbolsMissing), windowID: windowIDs[0])
+            lock.unlock()
+            return [:]
+        }
+        guard backend.supportsBatchFrames else { return [:] }
+
+        lock.lock()
+        transition(to: .available, windowID: windowIDs[0])
+        let candidates = backend.readFrames(for: windowIDs)
+        lock.unlock()
+
+        let requestedIDs = Set(windowIDs)
+        var frames: [WindowID: Rect] = [:]
+        frames.reserveCapacity(candidates.count)
+        for candidate in candidates {
+            guard requestedIDs.contains(candidate.windowID) else {
+                reportRejection(.wrongWindow, windowID: candidate.windowID)
+                continue
+            }
+            if let rejection = validate(
+                candidate,
+                requestedID: candidate.windowID,
+                knownBounds: knownBounds[candidate.windowID]
+            ) {
+                reportRejection(rejection, windowID: candidate.windowID)
+                continue
+            }
+            frames[candidate.windowID] = candidate.frame
+        }
+        return frames
+    }
+
+    private func reportRejection(
+        _ rejection: WindowServerFrameRejection,
+        windowID: WindowID
+    ) {
+        guard diagnostics.isEnabled(.debug) else { return }
+        diagnostics.report(
+            DiagnosticEvent(
+                level: .debug,
+                message: "WindowServer frame rejected",
+                fields: [
+                    DiagnosticField.window: "\(windowID.rawValue)",
+                    DiagnosticField.capability: "window-frame-batch",
+                    DiagnosticField.source: "window-server",
+                    DiagnosticField.reason: rejection.rawValue
+                ]
+            )
+        )
     }
 
     private func validate(
@@ -186,6 +240,17 @@ final class LiveWindowServerBackend: WindowServerBackend, @unchecked Sendable {
         UInt32,
         UnsafeMutablePointer<CGRect>
     ) -> CGError
+    private typealias WindowQueryWindowsFunc = @convention(c) (
+        Int32,
+        CFArray,
+        Int32
+    ) -> Unmanaged<CFTypeRef>?
+    private typealias WindowQueryResultCopyWindowsFunc = @convention(c) (
+        CFTypeRef
+    ) -> Unmanaged<CFTypeRef>?
+    private typealias WindowIteratorAdvanceFunc = @convention(c) (CFTypeRef) -> DarwinBoolean
+    private typealias WindowIteratorGetWindowIDFunc = @convention(c) (CFTypeRef) -> UInt32
+    private typealias WindowIteratorGetBoundsFunc = @convention(c) (CFTypeRef) -> CGRect
 
     nonisolated(unsafe) private static let handle = dlopen(
         "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
@@ -204,8 +269,47 @@ final class LiveWindowServerBackend: WindowServerBackend, @unchecked Sendable {
         return unsafeBitCast(symbol, to: GetWindowBoundsFunc.self)
     }()
 
+    private static let windowQueryWindows: WindowQueryWindowsFunc? = {
+        guard let handle,
+              let symbol = dlsym(handle, "SLSWindowQueryWindows") else { return nil }
+        return unsafeBitCast(symbol, to: WindowQueryWindowsFunc.self)
+    }()
+
+    private static let windowQueryResultCopyWindows: WindowQueryResultCopyWindowsFunc? = {
+        guard let handle,
+              let symbol = dlsym(handle, "SLSWindowQueryResultCopyWindows") else { return nil }
+        return unsafeBitCast(symbol, to: WindowQueryResultCopyWindowsFunc.self)
+    }()
+
+    private static let windowIteratorAdvance: WindowIteratorAdvanceFunc? = {
+        guard let handle,
+              let symbol = dlsym(handle, "SLSWindowIteratorAdvance") else { return nil }
+        return unsafeBitCast(symbol, to: WindowIteratorAdvanceFunc.self)
+    }()
+
+    private static let windowIteratorGetWindowID: WindowIteratorGetWindowIDFunc? = {
+        guard let handle,
+              let symbol = dlsym(handle, "SLSWindowIteratorGetWindowID") else { return nil }
+        return unsafeBitCast(symbol, to: WindowIteratorGetWindowIDFunc.self)
+    }()
+
+    private static let windowIteratorGetBounds: WindowIteratorGetBoundsFunc? = {
+        guard let handle,
+              let symbol = dlsym(handle, "SLSWindowIteratorGetBounds") else { return nil }
+        return unsafeBitCast(symbol, to: WindowIteratorGetBoundsFunc.self)
+    }()
+
     var isAvailable: Bool {
         Self.mainConnectionID != nil && Self.getWindowBounds != nil
+    }
+
+    var supportsBatchFrames: Bool {
+        Self.mainConnectionID != nil
+            && Self.windowQueryWindows != nil
+            && Self.windowQueryResultCopyWindows != nil
+            && Self.windowIteratorAdvance != nil
+            && Self.windowIteratorGetWindowID != nil
+            && Self.windowIteratorGetBounds != nil
     }
 
     func readFrame(for windowID: WindowID) -> WindowServerFrame? {
@@ -218,5 +322,38 @@ final class LiveWindowServerBackend: WindowServerBackend, @unchecked Sendable {
         let error = getWindowBounds(mainConnectionID(), windowID.rawValue, &cgFrame)
         guard error == .success else { return nil }
         return WindowServerFrame(windowID: windowID, frame: Rect(cgFrame))
+    }
+
+    func readFrames(for windowIDs: [WindowID]) -> [WindowServerFrame] {
+        guard !windowIDs.isEmpty,
+              let mainConnectionID = Self.mainConnectionID,
+              let queryWindows = Self.windowQueryWindows,
+              let copyWindows = Self.windowQueryResultCopyWindows,
+              let advance = Self.windowIteratorAdvance,
+              let getWindowID = Self.windowIteratorGetWindowID,
+              let getBounds = Self.windowIteratorGetBounds else {
+            return []
+        }
+
+        let numbers = windowIDs.map { id -> CFNumber in
+            var raw = id.rawValue
+            return CFNumberCreate(kCFAllocatorDefault, .sInt32Type, &raw)!
+        }
+        let queryArray = numbers as CFArray
+        guard let queryResult = queryWindows(mainConnectionID(), queryArray, Int32(windowIDs.count)) else {
+            return []
+        }
+
+        let query = queryResult.takeRetainedValue()
+        guard let iteratorResult = copyWindows(query) else { return [] }
+        let iterator = iteratorResult.takeRetainedValue()
+        var frames: [WindowServerFrame] = []
+        frames.reserveCapacity(windowIDs.count)
+
+        while advance(iterator).boolValue {
+            let id = WindowID(getWindowID(iterator))
+            frames.append(WindowServerFrame(windowID: id, frame: Rect(getBounds(iterator))))
+        }
+        return frames
     }
 }

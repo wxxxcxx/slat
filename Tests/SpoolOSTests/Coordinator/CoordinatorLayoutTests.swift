@@ -34,6 +34,7 @@ struct CoordinatorLayoutTests {
 
             scenario.layout()
 
+            #expect(scenario.desktop.liveWindowBatchRequests.contains([id]))
             #expect(scenario.log.writes == [
                 .init(kind: .place, windowID: id, frame: Rect(x: 12, y: 12, width: 976, height: 776))
             ])

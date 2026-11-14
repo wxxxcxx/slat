@@ -98,6 +98,50 @@ struct WindowServerAccessTests {
         #expect(!log.diagnostics.contains { $0.level == .debug })
     }
 
+    @Test("a batch read accepts good entries and rejects each bad entry independently")
+    func batchReadIsPartialAndSingleQuery() {
+        let log = OrderedEventLog()
+        let diagnostics = FakeDiagnostics(log: log)
+        let secondID: WindowID = 7_000_002
+        let secondFrame = Rect(x: 40, y: 30, width: 640, height: 480)
+        let backend = ScriptedWindowServerBackend(
+            available: true,
+            results: [],
+            supportsBatch: true,
+            batchResults: [
+                WindowServerFrame(windowID: windowID, frame: goodFrame),
+                WindowServerFrame(windowID: 7_000_099, frame: goodFrame),
+                WindowServerFrame(windowID: secondID, frame: secondFrame)
+            ]
+        )
+        let access = WindowServerAccess(backend: backend, diagnostics: diagnostics)
+
+        let frames = access.readFrames(
+            for: [windowID, secondID, 7_000_003],
+            knownBounds: [
+                windowID: goodFrame,
+                secondID: secondFrame
+            ]
+        )
+
+        #expect(frames == [windowID: goodFrame, secondID: secondFrame])
+        #expect(backend.batchReadCount == 1)
+    }
+
+    @Test("the DesktopReading batch default preserves old test doubles")
+    func desktopBatchDefaultFallsBackPerWindow() {
+        let firstID: WindowID = 7_000_010
+        let secondID: WindowID = 7_000_011
+        let first = makeLiveWindow(firstID, frame: goodFrame)
+        let second = makeLiveWindow(secondID, frame: Rect(x: 20, y: 20, width: 500, height: 400))
+        let desktop = SingleWindowOnlyDesktop(windows: [first, second])
+
+        let result = desktop.liveWindows([firstID, 7_000_012, secondID])
+
+        #expect(result == [firstID: first, secondID: second])
+        #expect(desktop.singleReads == [firstID, 7_000_012, secondID])
+    }
+
     @Test("a private frame prevents the AX frame fallback")
     func privateFrameWinsOverAXFallback() {
         let resolved = WindowEnumerator.resolveFrame(
@@ -141,15 +185,64 @@ struct WindowServerAccessTests {
     }
 }
 
+private func makeLiveWindow(_ id: WindowID, frame: Rect) -> LiveWindow {
+    LiveWindow(
+        facts: Window(id: id, pid: 1, layer: .normal, isOnScreen: true, cgBounds: frame),
+        frame: frame,
+        title: "Window \(id.rawValue)",
+        subrole: "AXStandardWindow",
+        isMovable: true,
+        isResizable: true,
+        isMinimized: false,
+        isFullScreen: false
+    )
+}
+
+private final class SingleWindowOnlyDesktop: DesktopReading, @unchecked Sendable {
+    private let windowsByID: [WindowID: LiveWindow]
+    private(set) var singleReads: [WindowID] = []
+
+    init(windows: [LiveWindow]) {
+        self.windowsByID = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
+    }
+
+    func windows(filter: WindowFilterOptions, on display: DisplayID?) -> [Window] { [] }
+    func window(_ windowID: WindowID) -> LiveWindow? {
+        singleReads.append(windowID)
+        return windowsByID[windowID]
+    }
+    func windowIDs(at point: Point) -> [WindowID] { [] }
+    func limits(of windowID: WindowID) -> WindowLimits { WindowLimits() }
+    func focusedWindow() -> LiveWindow? { nil }
+    func displays() -> [DisplayInfo] { [] }
+    func spaces(on display: DisplayID) -> [SpaceID] { [] }
+    func currentSpace(on display: DisplayID) -> SpaceID? { nil }
+    func menuBarHeight(on display: DisplayID) -> Double? { nil }
+    func activeSpace() -> SpaceID { SpaceID(1) }
+    func spaces(ofWindow windowID: WindowID) -> [SpaceID] { [] }
+    func pointerLocation() -> Point { .zero }
+    func switchSpace(to space: SpaceID, on display: DisplayID) -> SpaceSwitchOutcome { .unsupported }
+}
+
 private final class ScriptedWindowServerBackend: WindowServerBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var available: Bool
     private var pendingResults: [WindowServerFrame?]
+    private var pendingBatchResults: [WindowServerFrame]
     private(set) var readCount = 0
+    private(set) var batchReadCount = 0
+    let supportsBatch: Bool
 
-    init(available: Bool, results: [WindowServerFrame?]) {
+    init(
+        available: Bool,
+        results: [WindowServerFrame?],
+        supportsBatch: Bool = false,
+        batchResults: [WindowServerFrame] = []
+    ) {
         self.available = available
         self.pendingResults = results
+        self.supportsBatch = supportsBatch
+        self.pendingBatchResults = batchResults
     }
 
     var isAvailable: Bool {
@@ -178,6 +271,8 @@ private final class ScriptedWindowServerBackend: WindowServerBackend, @unchecked
         }
     }
 
+    var supportsBatchFrames: Bool { supportsBatch }
+
     func readFrame(for windowID: WindowID) -> WindowServerFrame? {
         lock.lock()
         defer { lock.unlock() }
@@ -185,5 +280,13 @@ private final class ScriptedWindowServerBackend: WindowServerBackend, @unchecked
         guard available else { return nil }
         guard !pendingResults.isEmpty else { return nil }
         return pendingResults.removeFirst()
+    }
+
+    func readFrames(for windowIDs: [WindowID]) -> [WindowServerFrame] {
+        lock.lock()
+        defer { lock.unlock() }
+        batchReadCount += 1
+        guard available else { return [] }
+        return pendingBatchResults
     }
 }

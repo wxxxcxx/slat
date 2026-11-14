@@ -280,6 +280,21 @@ final class FakeDesktop: DesktopReading, @unchecked Sendable {
         return unreadableFrames.contains(windowID) ? entry.withFrame(nil) : entry
     }
 
+    /// Records batch reads so layout tests can prove a hot path did not fall back to per-window AX reads.
+    private(set) var liveWindowBatchRequests: [[WindowID]] = []
+
+    func liveWindows(_ windowIDs: [WindowID]) -> [WindowID: LiveWindow] {
+        lock.lock()
+        liveWindowBatchRequests.append(windowIDs)
+        var result: [WindowID: LiveWindow] = [:]
+        for windowID in windowIDs {
+            guard let entry = entries[windowID], !unresolvedLiveWindows.contains(windowID) else { continue }
+            result[windowID] = unreadableFrames.contains(windowID) ? entry.withFrame(nil) : entry
+        }
+        lock.unlock()
+        return result
+    }
+
     func windowIDs(at point: Point) -> [WindowID] {
         log.record(.read(.init(kind: .windowIDs(point))))
         lock.lock()
