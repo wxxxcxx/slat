@@ -18,6 +18,7 @@ public struct SystemWindowWriter: WindowWriting {
     private let desktop: DesktopReading
     private let windowServerAccess: WindowServerAccess
     private let enhancedUIScope: AXEnhancedUIScope
+    private let privateWriteDispatcher: PrivateWindowWriteDispatcher
 
     public init(desktop: DesktopReading = SystemDesktop()) {
         let diagnostics = UnifiedLogDiagnostics(category: "desktop")
@@ -27,16 +28,19 @@ public struct SystemWindowWriter: WindowWriting {
             diagnostics: diagnostics
         )
         self.enhancedUIScope = AXEnhancedUIScope(diagnostics: diagnostics)
+        self.privateWriteDispatcher = PrivateWindowWriteDispatcher(registry: .production)
     }
 
     init(
         desktop: DesktopReading,
         windowServerAccess: WindowServerAccess,
-        enhancedUIScope: AXEnhancedUIScope
+        enhancedUIScope: AXEnhancedUIScope,
+        privateWriteDispatcher: PrivateWindowWriteDispatcher
     ) {
         self.desktop = desktop
         self.windowServerAccess = windowServerAccess
         self.enhancedUIScope = enhancedUIScope
+        self.privateWriteDispatcher = privateWriteDispatcher
     }
 
     public func place(_ windowID: WindowID, at frame: Rect, clamping: Bool) throws {
@@ -53,7 +57,25 @@ public struct SystemWindowWriter: WindowWriting {
         // Keep enhanced UI disabled for the whole stabilization protocol, including readback and
         // slow-path retries. Restoring between phases would reintroduce animation and write merging.
         try enhancedUIScope.withApplication(pid: facts.pid) {
-            // Fast path: most apps apply this synchronously.
+            // An admitted private writer is only a candidate, never proof. Accept it only when both
+            // WindowServer visual geometry and AX/app geometry converge on the target.
+            if case .success = privateWriteDispatcher.place(windowID: windowID, target: target),
+               WindowWriteReadback.privateWriteFramesAgree(
+                   windowID: windowID,
+                   target: target,
+                   access: windowServerAccess,
+                   axFallback: {
+                       readbackAgrees(
+                           element,
+                           origin: target.origin.cgPoint,
+                           size: target.size.cgSize
+                       )
+                   }
+               ) {
+                return
+            }
+
+            // Fast AX path: most apps apply this synchronously.
             try runProtocol(on: element, origin: origin, size: size)
             if waitForReadback(windowID: windowID, element: element, target: target, timeout: 0.05) {
                 return
@@ -217,5 +239,23 @@ enum WindowWriteReadback {
             && abs(actual.y - target.y) <= WindowWriteTolerance.origin
             && abs(actual.width - target.width) <= WindowWriteTolerance.size
             && abs(actual.height - target.height) <= WindowWriteTolerance.size
+    }
+
+    /// Private writes must be confirmed by both sources; either one alone can hide compositor/app
+    /// divergence and therefore is not enough to avoid the AX fallback.
+    static func privateWriteFramesAgree(
+        windowID: WindowID,
+        target: Rect,
+        access: WindowServerAccess,
+        axFallback: () -> Bool
+    ) -> Bool {
+        let windowServerAgrees: Bool
+        if case .frame(let actual) = access.readFrame(for: windowID, knownBounds: target) {
+            windowServerAgrees = frameAgrees(actual, target: target)
+        } else {
+            windowServerAgrees = false
+        }
+        let axAgrees = axFallback()
+        return windowServerAgrees && axAgrees
     }
 }
