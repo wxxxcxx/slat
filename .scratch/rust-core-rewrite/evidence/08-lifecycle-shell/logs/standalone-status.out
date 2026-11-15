@@ -1,0 +1,13 @@
+{
+  "id": "prototype-cli",
+  "success": true,
+  "data": {
+    "daemon": "running",
+    "floatingWindows": "0",
+    "focusedWindowID": "none",
+    "managedWindows": "0",
+    "tiledWindows": "0",
+    "tilingEnabled": false,
+    "version": "0.0.0-lifecycle-prototype"
+  }
+}

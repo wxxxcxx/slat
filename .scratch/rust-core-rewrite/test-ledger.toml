@@ -1,0 +1,543 @@
+schema_version = 1
+phase = "migration"
+baseline_swift_tests = 447
+baseline_swift_suites = 49
+
+[[suite]]
+id = "appkitevententrytests-1"
+legacy_paths = ["Tests/SpoolOSTests/AppKitEventEntryTests.swift"]
+legacy_declaration_count = 3
+contracts = ["appkitevententrytests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "configfileoperationstests-1"
+legacy_paths = ["Tests/SpoolOSTests/ConfigFileOperationsTests.swift"]
+legacy_declaration_count = 13
+contracts = ["configfileoperationstests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "containertreetests-1"
+legacy_paths = ["Tests/SpoolOSTests/ContainerTreeTests.swift"]
+legacy_declaration_count = 32
+contracts = ["containertreetests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "containerundertests-1"
+legacy_paths = ["Tests/SpoolOSTests/ContainerUnderTests.swift"]
+legacy_declaration_count = 3
+contracts = ["containerundertests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "diagnosticstests-1"
+legacy_paths = ["Tests/SpoolOSTests/DiagnosticsTests.swift"]
+legacy_declaration_count = 8
+contracts = ["diagnosticstests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "displayspacetests-1"
+legacy_paths = ["Tests/SpoolOSTests/DisplaySpaceTests.swift"]
+legacy_declaration_count = 5
+contracts = ["displayspacetests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "displaytypetests-1"
+legacy_paths = ["Tests/SpoolOSTests/DisplayTypeTests.swift"]
+legacy_declaration_count = 11
+contracts = ["displaytypetests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "dragreconciletests-1"
+legacy_paths = ["Tests/SpoolOSTests/DragReconcileTests.swift"]
+legacy_declaration_count = 13
+contracts = ["dragreconciletests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "floatingdefecttests-1"
+legacy_paths = ["Tests/SpoolOSTests/FloatingDefectTests.swift"]
+legacy_declaration_count = 14
+contracts = ["floatingdefecttests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "floatinggeometrytests-1"
+legacy_paths = ["Tests/SpoolOSTests/FloatingGeometryTests.swift"]
+legacy_declaration_count = 11
+contracts = ["floatinggeometrytests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "floatinglayertests-1"
+legacy_paths = ["Tests/SpoolOSTests/FloatingLayerTests.swift"]
+legacy_declaration_count = 15
+contracts = ["floatinglayertests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "floatinglayertests-2"
+legacy_paths = ["Tests/SpoolOSTests/FloatingLayerTests.swift"]
+legacy_declaration_count = 4
+contracts = ["floatinglayertests-2"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "gracefulrestorerostertests-1"
+legacy_paths = ["Tests/SpoolOSTests/GracefulRestoreRosterTests.swift"]
+legacy_declaration_count = 7
+contracts = ["gracefulrestorerostertests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "gracefulrestoretests-1"
+legacy_paths = ["Tests/SpoolOSTests/GracefulRestoreTests.swift"]
+legacy_declaration_count = 5
+contracts = ["gracefulrestoretests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "ipctests-1"
+legacy_paths = ["Tests/SpoolOSTests/IPCTests.swift"]
+legacy_declaration_count = 9
+contracts = ["ipctests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "keybindingtests-1"
+legacy_paths = ["Tests/SpoolOSTests/KeyBindingTests.swift"]
+legacy_declaration_count = 27
+contracts = ["keybindingtests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "keychordtests-1"
+legacy_paths = ["Tests/SpoolOSTests/KeyChordTests.swift"]
+legacy_declaration_count = 27
+contracts = ["keychordtests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "layoutcommandtests-1"
+legacy_paths = ["Tests/SpoolOSTests/LayoutCommandTests.swift"]
+legacy_declaration_count = 7
+contracts = ["layoutcommandtests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "layoutconfigtests-1"
+legacy_paths = ["Tests/SpoolOSTests/LayoutConfigTests.swift"]
+legacy_declaration_count = 11
+contracts = ["layoutconfigtests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "layoutconvergencetests-1"
+legacy_paths = ["Tests/SpoolOSTests/LayoutConvergenceTests.swift"]
+legacy_declaration_count = 5
+contracts = ["layoutconvergencetests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "layoutschedulertests-1"
+legacy_paths = ["Tests/SpoolOSTests/LayoutSchedulerTests.swift"]
+legacy_declaration_count = 12
+contracts = ["layoutschedulertests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "layoutskiptests-1"
+legacy_paths = ["Tests/SpoolOSTests/LayoutSkipTests.swift"]
+legacy_declaration_count = 21
+contracts = ["layoutskiptests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "luaconfigtests-1"
+legacy_paths = ["Tests/SpoolOSTests/LuaConfigTests.swift"]
+legacy_declaration_count = 25
+contracts = ["luaconfigtests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "luaruntimetests-1"
+legacy_paths = ["Tests/SpoolOSTests/LuaRuntimeTests.swift"]
+legacy_declaration_count = 21
+contracts = ["luaruntimetests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "manualreconciletests-1"
+legacy_paths = ["Tests/SpoolOSTests/ManualReconcileTests.swift"]
+legacy_declaration_count = 14
+contracts = ["manualreconciletests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "manualreconcileusersurfacetests-1"
+legacy_paths = ["Tests/SpoolOSTests/ManualReconcileUserSurfaceTests.swift"]
+legacy_declaration_count = 5
+contracts = ["manualreconcileusersurfacetests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "menutests-1"
+legacy_paths = ["Tests/SpoolOSTests/MenuTests.swift"]
+legacy_declaration_count = 1
+contracts = ["menutests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "modifierdragswaptests-1"
+legacy_paths = ["Tests/SpoolOSTests/ModifierDragSwapTests.swift"]
+legacy_declaration_count = 4
+contracts = ["modifierdragswaptests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "multidisplayrestoretests-1"
+legacy_paths = ["Tests/SpoolOSTests/MultiDisplayRestoreTests.swift"]
+legacy_declaration_count = 3
+contracts = ["multidisplayrestoretests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "overlayplacementtests-1"
+legacy_paths = ["Tests/SpoolOSTests/OverlayPlacementTests.swift"]
+legacy_declaration_count = 5
+contracts = ["overlayplacementtests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "rescueownparkedtests-1"
+legacy_paths = ["Tests/SpoolOSTests/RescueOwnParkedTests.swift"]
+legacy_declaration_count = 2
+contracts = ["rescueownparkedtests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "rescueownparkedtests-2"
+legacy_paths = ["Tests/SpoolOSTests/RescueOwnParkedTests.swift"]
+legacy_declaration_count = 2
+contracts = ["rescueownparkedtests-2"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "rescuetests-1"
+legacy_paths = ["Tests/SpoolOSTests/RescueTests.swift"]
+legacy_declaration_count = 6
+contracts = ["rescuetests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "screencapturetests-1"
+legacy_paths = ["Tests/SpoolOSTests/ScreenCaptureTests.swift"]
+legacy_declaration_count = 3
+contracts = ["screencapturetests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "spaceidtests-1"
+legacy_paths = ["Tests/SpoolOSTests/SpaceIDTests.swift"]
+legacy_declaration_count = 6
+contracts = ["spaceidtests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "spaceswitchstandintests-1"
+legacy_paths = ["Tests/SpoolOSTests/SpaceSwitchStandInTests.swift"]
+legacy_declaration_count = 2
+contracts = ["spaceswitchstandintests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "spoolostests-1"
+legacy_paths = ["Tests/SpoolOSTests/SpoolOSTests.swift"]
+legacy_declaration_count = 7
+contracts = ["spoolostests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "standinpresentertests-1"
+legacy_paths = ["Tests/SpoolOSTests/StandInPresenterTests.swift"]
+legacy_declaration_count = 4
+contracts = ["standinpresentertests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "standinwindowbehaviortests-1"
+legacy_paths = ["Tests/SpoolOSTests/StandInWindowBehaviorTests.swift"]
+legacy_declaration_count = 2
+contracts = ["standinwindowbehaviortests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "standardwindowfallbacktests-1"
+legacy_paths = ["Tests/SpoolOSTests/StandardWindowFallbackTests.swift"]
+legacy_declaration_count = 6
+contracts = ["standardwindowfallbacktests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "swapcommandtests-1"
+legacy_paths = ["Tests/SpoolOSTests/SwapCommandTests.swift"]
+legacy_declaration_count = 5
+contracts = ["swapcommandtests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "syncticktests-1"
+legacy_paths = ["Tests/SpoolOSTests/SyncTickTests.swift"]
+legacy_declaration_count = 7
+contracts = ["syncticktests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "tilingevaluatortests-1"
+legacy_paths = ["Tests/SpoolOSTests/TilingEvaluatorTests.swift"]
+legacy_declaration_count = 8
+contracts = ["tilingevaluatortests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "windowclassifiertests-1"
+legacy_paths = ["Tests/SpoolOSTests/WindowClassifierTests.swift"]
+legacy_declaration_count = 9
+contracts = ["windowclassifiertests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "windowfiltertests-1"
+legacy_paths = ["Tests/SpoolOSTests/WindowFilterTests.swift"]
+legacy_declaration_count = 8
+contracts = ["windowfiltertests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "windowlayerordertests-1"
+legacy_paths = ["Tests/SpoolOSTests/WindowLayerOrderTests.swift"]
+legacy_declaration_count = 6
+contracts = ["windowlayerordertests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "windowobservationtests-1"
+legacy_paths = ["Tests/SpoolOSTests/WindowObservationTests.swift"]
+legacy_declaration_count = 4
+contracts = ["windowobservationtests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "windowportslayouttests-1"
+legacy_paths = ["Tests/SpoolOSTests/WindowPortsLayoutTests.swift"]
+legacy_declaration_count = 4
+contracts = ["windowportslayouttests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false
+
+[[suite]]
+id = "windowsizefiltertests-1"
+legacy_paths = ["Tests/SpoolOSTests/WindowSizeFilterTests.swift"]
+legacy_declaration_count = 15
+contracts = ["windowsizefiltertests-1"]
+owner = "pending"
+disposition = "pending"
+replacement = []
+evidence = []
+coverage_retained = false

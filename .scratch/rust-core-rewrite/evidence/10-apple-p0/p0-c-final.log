@@ -1,0 +1,4 @@
+P0-C cid=5390019 active_space=1 displays=1 spaces=4 active_in_managed=true order_symbol=true
+P0-C window_id=110299 spaces=[1]
+P0-C constraints=[(CGSize { width: 320.0, height: 200.0 }, CGSize { width: 900.0, height: 700.0 }, CGSize { width: 480.0, height: 352.0 })] ok=true
+P0-C constraints_stability samples=101 ok=true

@@ -1,0 +1,9 @@
+P0-B ax_trusted=true
+P0-B helper_expected_window_id=110307 ax_window_id=110307
+P0-B position before=CGPoint { x: 900.0, y: 508.0 } target=CGPoint { x: 950.0, y: 220.0 } after=CGPoint { x: 950.0, y: 220.0 } ok=true
+P0-B size before=CGSize { width: 400.0, height: 272.0 } target=CGSize { width: 520.0, height: 300.0 } after=CGSize { width: 520.0, height: 300.0 } ok=true
+P0-B ax_minimized_write true_err=AXError(0) minimized_read=Ok(false) false_err=AXError(0) restored_read=Ok(false)
+P0-B ax_ops raise=AXError(0) main=AXError(0) focused=AXError(0) close=Ok(())
+P0-B notification_counts created=1 moved=1 resized=1 mini=0 demini=0 destroyed=1
+P0-B helper_notification_scope=created,moved,resized,destroyed; mini-demini delegated to real-app probe
+P0-B hung_app_elapsed_ms=255 result=Some(AXError(-25204))

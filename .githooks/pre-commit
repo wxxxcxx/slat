@@ -1,0 +1,15 @@
+#!/bin/sh
+# Fast migration guardrails. Full tests run outside the hook.
+set -eu
+repo_root=$(git rev-parse --show-toplevel)
+cd "$repo_root"
+
+./scripts/check-ledger --staged
+
+if [ -f Cargo.toml ]; then
+    ./scripts/check-ipc-schema
+fi
+
+if [ -x ./scripts/test-pre-commit.sh ]; then
+    ./scripts/test-pre-commit.sh
+fi

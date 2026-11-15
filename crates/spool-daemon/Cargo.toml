@@ -1,0 +1,13 @@
+[package]
+name = "spool-daemon"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+spool-config = { path = "../spool-config" }
+spool-domain = { path = "../spool-domain" }
+spool-ipc = { path = "../spool-ipc" }
+spool-platform = { path = "../spool-platform" }

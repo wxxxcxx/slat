@@ -1,0 +1,8 @@
+#!/bin/sh
+# Deterministic daemon-variant parity harness.
+set -eu
+repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+cd "$repo_root"
+
+echo "E2E variant harness is not available until ticket 14 installs the lifecycle daemon and staging layout." >&2
+exit 2

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Complete deterministic verification. Real system probes remain separate.
+set -eu
+repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+cd "$repo_root"
+
+./scripts/test-fast
+./scripts/test-contract
+./scripts/test-e2e

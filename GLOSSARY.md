@@ -4,6 +4,28 @@ macOS 平铺窗口管理器：把窗口放进一棵 i3 风格的容器树，按�
 
 ## 语言
 
+### 运行进程（Runtime Processes）
+
+**App（菜单栏 App）**：
+Spool 的 macOS 菜单栏 UI 进程。负责应用生命周期、展示菜单与状态、拉起 daemon，并通过 **Local IPC** 驱动 daemon；不持有平铺引擎。
+_避免_：菜单栏客户端、前端、UI 层（当它们与 daemon 的职责混在一起时）
+
+**Daemon（Spool daemon）**：
+长期运行、唯一持有平铺引擎并监听 **Local IPC** 的 Spool 进程。CLI 与 App 都只能通过 IPC 驱动它。
+_避免_：服务端、后端（两者都没有说清引擎唯一宿主这一事实）
+
+**Lifecycle Shell（生命周期壳）**：
+迁移初期只包含 AppKit 主循环、Local IPC listener、`status`/`quit`、单实例、启动/停止诊断的最小 daemon 骨架，不包含容器树或窗口管理能力。
+_避免_：空 daemon、占位服务（两者没有说明它是可逐切片加深的迁移起点）
+
+**Migration Variant（迁移变体）**：
+迁移期为 Swift 与 Rust daemon 分别构建、但一次只运行一个的临时产物。变体由构建/验收选择，不是生产运行时开关，最终 cutover 后删除。
+_避免_：双 daemon、运行时 backend 切换（两者都暗示长期并存）
+
+**Final Cutover（最终切换）**：
+Rust 达到完整 parity 后成为唯一非 App production 实现，并在同一集成分支删除 Swift daemon/CLI 与迁移 selector 的边界。此后不长期维护两套实现。
+_避免_：灰度双实现、永久 backend selector（两者都保留两套生产能力）
+
 ### 布局（Layout）
 
 **Container Tree（容器树）**：
@@ -165,6 +187,20 @@ _避免_：needsRedraw、invalidate（两者都暗示界面重绘，这里是窗
 CLI 与菜单栏 app 驱动 daemon 的 Unix domain socket（`/tmp/spool.sock`），载荷是 JSON-RPC 形状的请求与响应。
 _避免_：LPC（代码注释里沿用了这个未定义的缩写）
 
+### 验证（Verification）
+
+**Coverage Ledger（覆盖账本）**：
+把每个现有测试 suite 的契约、最终 owner、终态去向和替代证据记录下来的机器可读账本。它回答“覆盖去了哪里”，不把测试总数当进度或 KPI。
+_避免_：测试数量门槛、coverage KPI（两者都只看数字，不看行为去向）
+
+**Parity Oracle（差分判据）**：
+对同一组输入，依次运行 Swift 与 Rust daemon 变体，比较规范化后的退出码、CLI 文本、RPC payload、status 与生命周期日志。两个 daemon 不同时运行。
+_避免_：双 daemon 联调（会争用 WindowServer 与 socket）
+
+**System Probe（真机探针）**：
+在真实 macOS 权限与 AppKit/AX/SkyLight 环境中运行的一次性验证程序，用来证明 fake 无法覆盖的平台边界。
+_避免_：系统测试桩、fake adapter（它们只能证明适配器契约，不能证明系统行为）
+
 ### 系统能力层（System Capability Layer）
 
 **System Capability Layer / 系统能力层（`SpoolOS`）**：
@@ -172,6 +208,10 @@ _避免_：LPC（代码注释里沿用了这个未定义的缩写）
 不含 Spool 自己的通信协议、不含产品视觉。判据："这个文件该不该放这里"＝它是不是对系统 API 的封装，
 或系统 API 返回的值。
 _避免_：基础库、SpoolKit、工具库
+
+**Platform Adapter（平台 adapter）**：
+`spool-platform` 中实现领域 port 的具体 Apple 平台代码。AX、CG、SkyLight、AppKit、ScreenCaptureKit 等框架类型只能停留在这一层，domain 调用方只看见能力与纯值。
+_避免_：系统工具、基础层（两者没有说明它实现 domain 的 port）
 
 **Desktop Reading（桌面读数）**：
 `DesktopReading`。回答系统事实的只读 port：窗口、窗口层序、限制、焦点、显示器、Space、指针位置。

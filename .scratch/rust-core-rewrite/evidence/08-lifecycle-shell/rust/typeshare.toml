@@ -1,0 +1,5 @@
+[swift]
+default_decorators = ["Sendable"]
+
+[swift.type_mappings]
+"Value" = "RPCValue"

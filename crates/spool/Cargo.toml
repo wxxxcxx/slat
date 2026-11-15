@@ -1,0 +1,15 @@
+[package]
+name = "spool"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "spool"
+path = "src/main.rs"
+
+[dependencies]
+spool-cli = { path = "../spool-cli" }
+spool-daemon = { path = "../spool-daemon" }

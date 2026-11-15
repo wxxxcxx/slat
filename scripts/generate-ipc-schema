@@ -1,0 +1,10 @@
+#!/bin/sh
+# Generate the checked-in Swift IPC contract from Rust protocol DTOs.
+set -eu
+repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+cd "$repo_root"
+./scripts/check-typeshare-version
+typeshare crates/spool-ipc/src \
+    --lang swift \
+    --config-file tools/typeshare.toml \
+    --output-file Sources/SpoolIPC/Generated/SpoolProtocol.generated.swift

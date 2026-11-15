@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Enforce the Rust crate DAG and transitional Swift package facts."""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+EXPECTED_DEPS = {
+    "spool-domain": set(),
+    "spool-config": {("spool-domain", "normal")},
+    "spool-ipc": {
+        ("serde", "normal"),
+        ("serde_json", "normal"),
+        ("typeshare", "normal"),
+    },
+    "spool-platform": {("objc2", "normal"), ("spool-domain", "normal")},
+    "spool-daemon": {
+        ("spool-config", "normal"),
+        ("spool-domain", "normal"),
+        ("spool-ipc", "normal"),
+        ("spool-platform", "normal"),
+    },
+    "spool-cli": {
+        ("spool-config", "normal"),
+        ("spool-domain", "normal"),
+        ("spool-ipc", "normal"),
+        ("spool-platform", "normal"),
+    },
+    "spool-testkit": {("spool-domain", "normal")},
+    "spool": {("spool-cli", "normal"), ("spool-daemon", "normal")},
+}
+EXPECTED_SWIFT_TARGETS = {
+    "CLua",
+    "OrcaLimitsExample",
+    "SpoolApp",
+    "SpoolAppCore",
+    "SpoolCore",
+    "SpoolIPC",
+    "SpoolLuaConfig",
+    "SpoolOS",
+    "SpoolOSTests",
+    "SpoolSettings",
+    "spool",
+}
+PUBLIC_FILE_ALLOWLIST = {Path("crates/spool-ipc/src/protocol.rs")}
+EXPECTED_PUBLIC_FACADE = {
+    "spool-domain": set(),
+    "spool-config": set(),
+    "spool-ipc": {"pub use protocol::{RPCMethod, RPCRequest, RPCResponse};"},
+    "spool-platform": set(),
+    "spool-daemon": set(),
+    "spool-cli": set(),
+    "spool-testkit": set(),
+    "spool": set(),
+}
+APPLE_TOKEN = re.compile(
+    r"\b(?:objc2(?:_[A-Za-z0-9_]+)?|core_foundation|core_graphics|"
+    r"application_services|screen_capture_kit|quartz_core|image_io|carbon|app_kit|"
+    r"AppKit|ApplicationServices|CoreGraphics|ScreenCaptureKit|QuartzCore|"
+    r"ImageIO|Carbon|SkyLight|IOKit|block2|dispatch2|Foundation|Cocoa|"
+    r"CoreFoundation|Security|NS[A-Z][a-z][A-Za-z0-9_]*|CG[A-Z][a-z][A-Za-z0-9_]*|"
+    r"CF[A-Z][a-z][A-Za-z0-9_]*|AX[A-Z][a-z][A-Za-z0-9_]*|SC[A-Z][a-z][A-Za-z0-9_]*|"
+    r"CA[A-Z][a-z][A-Za-z0-9_]*)\b|"
+    r'#\s*\[\s*link\s*\([^\]]*"(?:AppKit|ApplicationServices|CoreGraphics|'
+    r'ScreenCaptureKit|QuartzCore|ImageIO|Carbon|SkyLight|IOKit|Foundation|Security)"',
+)
+UNSAFE_CODE = re.compile(r"\bunsafe\b")
+MACRO_EXPORT = re.compile(r"#\s*\[\s*macro_export\s*\]")
+MACRO_EXPORT_ALLOWLIST: set[Path] = set()
+PUBLIC_ITEM = re.compile(
+    r"^\s*pub\s+(?!\(crate\)|\(super\)|\(in\s+)"
+    r"(mod|fn|struct|enum|trait|type|const|static|use|extern)\b",
+    re.MULTILINE,
+)
+PUBLIC_DECLARATION = re.compile(
+    r"^\s*pub\s+(?!\(crate\)|\(super\)|\(in\s+)", re.MULTILINE
+)
+
+
+def fail(message: str) -> None:
+    print(f"workspace check: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def run(*args: str) -> str:
+    result = subprocess.run(args, text=True, capture_output=True)
+    if result.returncode != 0:
+        fail(result.stderr.strip() or f"{' '.join(args)} failed")
+    return result.stdout
+
+
+def check_rust_graph() -> None:
+    metadata = json.loads(run("cargo", "metadata", "--no-deps", "--format-version", "1"))
+    packages = {package["name"]: package for package in metadata["packages"]}
+    if set(packages) != set(EXPECTED_DEPS):
+        fail(f"unexpected packages: {sorted(set(packages) ^ set(EXPECTED_DEPS))}")
+
+    for name, expected in EXPECTED_DEPS.items():
+        package = packages[name]
+        if package.get("publish") != []:
+            fail(f"{name} must set publish = false")
+        actual = {
+            (dependency["name"], dependency["kind"] or "normal")
+            for dependency in package["dependencies"]
+        }
+        if actual != expected:
+            fail(f"{name} dependencies: expected {sorted(expected)}, got {sorted(actual)}")
+        if any(
+            dependency_name == "spool-testkit" and kind != "dev"
+            for dependency_name, kind in actual
+        ):
+            fail(f"{name} may use spool-testkit only as a dev-dependency")
+
+
+def strip_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+    return re.sub(r"//.*", "", text)
+
+
+def public_facade_lines(source: Path) -> set[str]:
+    lines: set[str] = set()
+    for line in source.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if PUBLIC_DECLARATION.match(stripped):
+            lines.add(stripped)
+    return lines
+
+
+def check_facades() -> None:
+    for crate in EXPECTED_DEPS:
+        crate_dir = Path("crates") / crate / "src"
+        entry_name = "main.rs" if crate == "spool" else "lib.rs"
+        if not (crate_dir / entry_name).exists():
+            fail(f"missing crate façade: {crate_dir / entry_name}")
+
+    for source in sorted(Path("crates").rglob("*")):
+        if not source.is_file() or source.suffix not in {".rs", ".c", ".h", ".m", ".mm"}:
+            continue
+        if len(source.parts) < 2 or source.parts[1] not in EXPECTED_DEPS:
+            fail(f"unexpected crate source location: {source}")
+        if source.name == "build.rs" and "spool-platform" not in source.parts:
+            fail(f"non-platform crates cannot own build scripts: {source}")
+        if "spool-platform" not in source.parts:
+            text = strip_comments(source.read_text(encoding="utf-8", errors="replace"))
+            if APPLE_TOKEN.search(text):
+                fail(f"Apple binding referenced outside spool-platform: {source}")
+            if UNSAFE_CODE.search(text):
+                fail(f"unsafe code outside spool-platform: {source}")
+            if MACRO_EXPORT.search(text) and Path(*source.parts) not in MACRO_EXPORT_ALLOWLIST:
+                fail(f"macro export outside an explicit façade allowlist: {source}")
+
+        relative = Path(*source.parts)
+        if relative in PUBLIC_FILE_ALLOWLIST or source.name in {"lib.rs", "main.rs"}:
+            continue
+        if PUBLIC_ITEM.search(source.read_text(encoding="utf-8", errors="replace")):
+            fail(f"non-façade module exposes a public item: {source}")
+
+    for source in Path("crates").glob("*/src/lib.rs"):
+        crate = source.parts[1]
+        actual = public_facade_lines(source)
+        expected = EXPECTED_PUBLIC_FACADE[crate]
+        if actual != expected:
+            fail(
+                f"{crate} public façade changed: expected {sorted(expected)}, "
+                f"got {sorted(actual)}"
+            )
+        text = source.read_text(encoding="utf-8")
+        if re.search(r"^\s*pub\s+mod\s+[A-Za-z0-9_]+", text, re.MULTILINE):
+            fail(f"{source} publicly exposes a module instead of a curated façade")
+
+
+def check_swift_package() -> None:
+    package = json.loads(run("swift", "package", "dump-package"))
+    platforms = {entry["platformName"]: entry["version"] for entry in package["platforms"]}
+    if platforms.get("macos") != "27.0":
+        fail(f"Swift package macOS minimum must be 27.0, got {platforms.get('macos')}")
+
+    target_names = {target["name"] for target in package["targets"]}
+    if target_names != EXPECTED_SWIFT_TARGETS:
+        missing = sorted(EXPECTED_SWIFT_TARGETS - target_names)
+        extra = sorted(target_names - EXPECTED_SWIFT_TARGETS)
+        fail(f"unexpected Swift target set; missing={missing}, extra={extra}")
+
+
+def main() -> None:
+    root_text = Path("Cargo.toml").read_text(encoding="utf-8")
+    if re.search(r"^\[package\]", root_text, re.MULTILINE):
+        fail("workspace root must not also be a package")
+    check_rust_graph()
+    check_facades()
+    check_swift_package()
+    print("workspace checks passed")
+
+
+if __name__ == "__main__":
+    main()

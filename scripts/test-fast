@@ -1,0 +1,9 @@
+#!/bin/sh
+# Fast Rust and Swift unit/interface tests.
+set -eu
+repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+cd "$repo_root"
+
+./scripts/check
+cargo test --workspace
+swift test --package-path .

@@ -33,3 +33,6 @@ tmp/reviews/evidence/**/axwinid
 tmp/reviews/evidence/**/hiddenwid
 tmp/reviews/evidence/**/axclosewid
 tmp/reviews/evidence/**/hiddenobs
+
+# Rust build outputs
+/target

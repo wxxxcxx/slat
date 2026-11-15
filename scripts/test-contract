@@ -1,0 +1,16 @@
+#!/bin/sh
+# Cross-language IPC fixtures and generated Swift contract checks.
+set -eu
+repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+cd "$repo_root"
+
+./scripts/check-ipc-schema
+cargo test -p spool-ipc
+swift_binary=$(mktemp "${TMPDIR:-/tmp}/spool-ipc-contract.XXXXXX")
+trap 'rm -f "$swift_binary"' EXIT HUP INT TERM
+swiftc -o "$swift_binary" \
+    Sources/SpoolIPC/Generated/SpoolProtocol.generated.swift \
+    Sources/SpoolIPC/RPCValue.swift \
+    fixtures/ipc/ContractCheck.swift
+"$swift_binary" fixtures/ipc
+echo "IPC contract checks passed."

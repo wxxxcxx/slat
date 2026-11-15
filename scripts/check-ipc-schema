@@ -1,0 +1,19 @@
+#!/bin/sh
+# Verify the checked-in Swift IPC contract matches the Rust DTO source.
+set -eu
+repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+cd "$repo_root"
+expected=Sources/SpoolIPC/Generated/SpoolProtocol.generated.swift
+actual=$(mktemp "${TMPDIR:-/tmp}/spool-protocol.XXXXXX.swift")
+trap 'rm -f "$actual"' EXIT HUP INT TERM
+./scripts/check-typeshare-version
+typeshare crates/spool-ipc/src \
+    --lang swift \
+    --config-file tools/typeshare.toml \
+    --output-file "$actual" >/dev/null 2>&1
+if ! cmp -s "$actual" "$expected"; then
+    diff -u "$expected" "$actual" || true
+    echo "Generated Swift IPC contract is stale; run scripts/generate-ipc-schema." >&2
+    exit 1
+fi
+echo "Generated Swift IPC contract is current."

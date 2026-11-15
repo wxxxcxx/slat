@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""Validate the migration ledger and guard test changes in the Git index."""
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+import json
+import re
+import shutil
+from pathlib import Path
+
+LEDGER = Path(".scratch/rust-core-rewrite/test-ledger.toml")
+REQUIRED_SUITE_FIELDS = {
+    "id",
+    "legacy_paths",
+    "legacy_declaration_count",
+    "contracts",
+    "owner",
+    "disposition",
+    "replacement",
+    "evidence",
+    "coverage_retained",
+}
+VALID_DISPOSITIONS = {"pending", "K", "M", "R", "D", "X"}
+EVIDENCE_PATTERN = re.compile(
+    r"^(?:cargo (?:test|check|build|run|clippy|fmt)\b|swift (?:test|build|package)\b|"
+    r"(?:\./)?scripts/\S+|(?:probe|static):\S+)"
+)
+TEST_IDENTITY = re.compile(r'@Test\b.*?\bfunc\s+([A-Za-z_][A-Za-z0-9_]*)', re.DOTALL)
+RUST_TEST_IDENTITY = re.compile(
+    r'#\[(?:tokio::)?test(?:\([^]]*\))?\]'
+    r'(?:\s*#\[[^]]+\])*\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?'
+    r'fn\s+([A-Za-z_][A-Za-z0-9_]*)',
+    re.DOTALL,
+)
+SUITE_IDENTITY = re.compile(
+    r'@Suite(?:\(\"([^\"]*)\"\))?'
+    r'(?:\s*@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?)*'
+    r'\s*(?:(?:public|final|internal)\s+)*'
+    r'(?:struct|class|actor|enum)\s+([A-Za-z_][A-Za-z0-9_]*)',
+    re.DOTALL,
+)
+
+
+def git(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], text=True, capture_output=True, check=check)
+
+
+def read_ledger(staged: bool) -> bytes:
+    if not staged:
+        if not LEDGER.exists():
+            raise ValueError(f"migration ledger is missing: {LEDGER}")
+        return LEDGER.read_bytes()
+    result = git("show", f":{LEDGER}", check=False)
+    if result.returncode != 0:
+        raise ValueError(f"migration ledger is missing from commit: {LEDGER}")
+    return result.stdout.encode()
+
+
+def parse_value(raw: str, line_number: int):
+    raw = raw.strip()
+    if raw in {"true", "false"}:
+        return raw == "true"
+    if re.fullmatch(r"-?[0-9]+", raw):
+        return int(raw)
+    if raw.startswith(('"', "[")):
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"line {line_number}: invalid value: {error}") from error
+    raise ValueError(f"line {line_number}: unsupported TOML value")
+
+
+def parse_ledger_text(text: str) -> dict:
+    ledger: dict = {}
+    suite: dict | None = None
+    suites: list[dict] = []
+    for line_number, raw_line in enumerate(text.splitlines(), start=1):
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line == "[[suite]]":
+            suite = {}
+            suites.append(suite)
+            continue
+        if "=" not in line:
+            raise ValueError(f"line {line_number}: expected key = value")
+        key, raw_value = (part.strip() for part in line.split("=", 1))
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+            raise ValueError(f"line {line_number}: invalid key {key!r}")
+        target = ledger if suite is None else suite
+        if key in target:
+            raise ValueError(f"line {line_number}: duplicate key {key}")
+        target[key] = parse_value(raw_value, line_number)
+    ledger["suite"] = suites
+    return ledger
+
+
+def validate_evidence(entry: str) -> bool:
+    if "TODO" in entry.upper() or not EVIDENCE_PATTERN.match(entry):
+        return False
+    first = entry.split(maxsplit=1)[0]
+    if first.startswith(("scripts/", "./scripts/")):
+        path = Path(first)
+        return path.is_file() and path.stat().st_mode & 0o111 != 0
+    if first in {"cargo", "swift"}:
+        return shutil.which(first) is not None
+    if first.startswith(("probe:", "static:")):
+        path = Path(first.split(":", 1)[1].split(maxsplit=1)[0])
+        return path.exists()
+    return False
+
+
+def parse_ledger(data: bytes) -> dict:
+    try:
+        ledger = parse_ledger_text(data.decode("utf-8"))
+    except UnicodeDecodeError as error:
+        raise ValueError(f"migration ledger is not valid UTF-8: {error}") from error
+
+    if ledger.get("schema_version") != 1:
+        raise ValueError("migration ledger schema_version must be 1")
+    phase = ledger.get("phase")
+    if phase not in {"migration", "complete"}:
+        raise ValueError("migration ledger phase must be 'migration' or 'complete'")
+
+    baseline_tests = ledger.get("baseline_swift_tests")
+    baseline_suites = ledger.get("baseline_swift_suites")
+    if not isinstance(baseline_tests, int) or baseline_tests <= 0:
+        raise ValueError("baseline_swift_tests must be a positive integer")
+    if not isinstance(baseline_suites, int) or baseline_suites <= 0:
+        raise ValueError("baseline_swift_suites must be a positive integer")
+
+    suites = ledger.get("suite")
+    if not isinstance(suites, list) or len(suites) != baseline_suites:
+        raise ValueError(
+            f"migration ledger must contain exactly {baseline_suites} suite entries"
+        )
+
+    ids: set[str] = set()
+    contract_ids: set[str] = set()
+    declaration_sum = 0
+    for index, suite in enumerate(suites, start=1):
+        if not isinstance(suite, dict):
+            raise ValueError(f"suite entry {index} must be a table")
+        missing = sorted(REQUIRED_SUITE_FIELDS - suite.keys())
+        if missing:
+            raise ValueError(f"suite entry {index} is missing: {', '.join(missing)}")
+        suite_id = suite["id"]
+        if not isinstance(suite_id, str) or not suite_id:
+            raise ValueError(f"suite entry {index} has an empty id")
+        if suite_id in ids:
+            raise ValueError(f"duplicate suite id: {suite_id}")
+        ids.add(suite_id)
+
+        count = suite["legacy_declaration_count"]
+        if not isinstance(count, int) or count < 0:
+            raise ValueError(f"{suite_id}: legacy_declaration_count must be >= 0")
+        declaration_sum += count
+        for field in ("legacy_paths", "contracts", "replacement", "evidence"):
+            if not isinstance(suite[field], list):
+                raise ValueError(f"{suite_id}: {field} must be an array")
+            if any(not isinstance(item, str) or not item for item in suite[field]):
+                raise ValueError(f"{suite_id}: {field} items must be non-empty strings")
+        if not suite["legacy_paths"]:
+            raise ValueError(f"{suite_id}: legacy_paths must not be empty")
+        if not suite["contracts"]:
+            raise ValueError(f"{suite_id}: contracts must not be empty")
+        for contract_id in suite["contracts"]:
+            if contract_id in contract_ids:
+                raise ValueError(f"duplicate contract id: {contract_id}")
+            contract_ids.add(contract_id)
+        if not isinstance(suite["owner"], str) or not suite["owner"]:
+            raise ValueError(f"{suite_id}: owner must be a non-empty string")
+        if suite["disposition"] not in VALID_DISPOSITIONS:
+            raise ValueError(f"{suite_id}: invalid disposition {suite['disposition']!r}")
+        if not isinstance(suite["coverage_retained"], bool):
+            raise ValueError(f"{suite_id}: coverage_retained must be boolean")
+        for evidence in suite["evidence"]:
+            if not validate_evidence(evidence):
+                raise ValueError(f"{suite_id}: evidence is not executable: {evidence!r}")
+
+    if declaration_sum != baseline_tests:
+        raise ValueError(
+            f"legacy declaration count mismatch: {declaration_sum} != {baseline_tests}"
+        )
+
+    if phase == "complete":
+        unfinished = []
+        for suite in suites:
+            suite_id = suite["id"]
+            if suite["disposition"] == "pending" or suite["owner"] == "pending":
+                unfinished.append(f"{suite_id} (pending)")
+            elif not suite["evidence"]:
+                unfinished.append(f"{suite_id} (evidence is empty)")
+            elif suite["disposition"] in {"M", "R", "D", "X"} and not suite["replacement"]:
+                unfinished.append(f"{suite_id} (replacement is empty)")
+        if unfinished:
+            raise ValueError(
+                "phase=complete still has unfinished suites: " + ", ".join(unfinished)
+            )
+
+    return ledger
+
+
+def grep_count(treeish: str | None) -> int:
+    pattern = r"^[[:space:]]*@Test([[:space:](]|$)"
+    pathspec = ":(glob)Tests/**/*.swift"
+    if treeish is None:
+        args = ["grep", "--cached", "-h", "-E", pattern, "--", pathspec]
+    else:
+        args = ["grep", "-h", "-E", pattern, treeish, "--", pathspec]
+    result = git(*args, check=False)
+    if result.returncode not in (0, 1):
+        raise ValueError(result.stderr.strip() or "unable to count @Test declarations")
+    return len(result.stdout.splitlines())
+
+
+def ledger_changed() -> bool:
+    result = git("diff", "--cached", "--quiet", "HEAD", "--", str(LEDGER), check=False)
+    if result.returncode not in (0, 1):
+        raise ValueError(result.stderr.strip() or "unable to inspect staged ledger")
+    return result.returncode == 1
+
+
+def swift_tests_at(treeish: str | None) -> set[str]:
+    if treeish is None:
+        listing = git("ls-files", "--cached", "--", "Tests", check=True).stdout
+        read = lambda path: git("show", f":{path}", check=True).stdout
+    else:
+        listing = git("ls-tree", "-r", "--name-only", treeish, "--", "Tests", check=True).stdout
+        read = lambda path: git("show", f"{treeish}:{path}", check=True).stdout
+
+    identities: set[str] = set()
+    for path in listing.splitlines():
+        if not path.endswith(".swift"):
+            continue
+        text = read(path)
+        for name in TEST_IDENTITY.findall(text):
+            identities.add(f"{path}::{name}")
+    return identities
+
+
+def swift_suites_at(treeish: str | None) -> set[str]:
+    if treeish is None:
+        listing = git("ls-files", "--cached", "--", "Tests", check=True).stdout
+        read = lambda path: git("show", f":{path}", check=True).stdout
+    else:
+        listing = git("ls-tree", "-r", "--name-only", treeish, "--", "Tests", check=True).stdout
+        read = lambda path: git("show", f"{treeish}:{path}", check=True).stdout
+
+    identities: set[str] = set()
+    for path in listing.splitlines():
+        if not path.endswith(".swift"):
+            continue
+        text = read(path)
+        for label, type_name in SUITE_IDENTITY.findall(text):
+            identities.add(f"{path}::{label or type_name}")
+    return identities
+
+
+def rust_tests_at(treeish: str | None) -> set[str]:
+    if treeish is None:
+        listing = git("ls-files", "--cached", "--", "crates", check=True).stdout
+        read = lambda path: git("show", f":{path}", check=True).stdout
+    else:
+        listing = git("ls-tree", "-r", "--name-only", treeish, "--", "crates", check=True).stdout
+        read = lambda path: git("show", f"{treeish}:{path}", check=True).stdout
+
+    identities: set[str] = set()
+    for path in listing.splitlines():
+        if not path.endswith(".rs"):
+            continue
+        text = read(path)
+        for name in RUST_TEST_IDENTITY.findall(text):
+            identities.add(f"{path}::{name}")
+    return identities
+
+
+def changed_test_files() -> tuple[bool, set[str]]:
+    result = git(
+        "diff", "--cached", "--name-status", "--find-renames", "--", "Tests", check=True
+    )
+    destructive = False
+    paths: set[str] = set()
+    for line in result.stdout.splitlines():
+        fields = line.split("\t")
+        status = fields[0]
+        paths.update(fields[1:])
+        if status.startswith(("D", "R")):
+            destructive = True
+    return destructive, paths
+
+
+def validate_replacement_evidence(ledger: dict, changed_paths: set[str]) -> None:
+    affected = [
+        suite
+        for suite in ledger["suite"]
+        if changed_paths.intersection(suite["legacy_paths"])
+    ]
+    if not affected:
+        raise ValueError(
+            "changed test files have no matching migration ledger suite: "
+            + ", ".join(sorted(changed_paths))
+        )
+    incomplete = []
+    for suite in affected:
+        suite_id = suite["id"]
+        if suite["owner"] == "pending" or suite["disposition"] == "pending":
+            incomplete.append(f"{suite_id} (still pending)")
+            continue
+        if suite["disposition"] == "K":
+            incomplete.append(f"{suite_id} (K cannot authorize removed tests)")
+            continue
+        if not suite["evidence"]:
+            incomplete.append(f"{suite_id} (evidence is empty)")
+            continue
+        if suite["disposition"] in {"M", "R", "D", "X"} and not suite["replacement"]:
+            incomplete.append(f"{suite_id} (replacement is empty)")
+    if incomplete:
+        raise ValueError(
+            "replacement evidence is incomplete for removed/renamed tests: "
+            + ", ".join(incomplete)
+        )
+
+
+def has_head() -> bool:
+    return git("rev-parse", "--verify", "HEAD", check=False).returncode == 0
+
+
+def guard_staged_test_changes(ledger: dict) -> None:
+    if not has_head():
+        print(f"@Test declarations: 0 -> {grep_count(None)}")
+        return
+
+    staged = grep_count(None)
+    head = grep_count("HEAD")
+    print(f"@Test declarations: {head} -> {staged}")
+
+    file_deleted_or_renamed, changed_paths = changed_test_files()
+    removed_tests = swift_tests_at("HEAD") - swift_tests_at(None)
+    removed_suites = swift_suites_at("HEAD") - swift_suites_at(None)
+    removed_rust_tests = rust_tests_at("HEAD") - rust_tests_at(None)
+    destructive_change = (
+        staged < head
+        or file_deleted_or_renamed
+        or bool(removed_tests)
+        or bool(removed_suites)
+        or bool(removed_rust_tests)
+    )
+    if not destructive_change:
+        return
+    if not ledger_changed():
+        reasons = []
+        if staged < head:
+            reasons.append(f"declarations decreased ({head} -> {staged})")
+        if removed_tests:
+            reasons.append("tests removed or renamed")
+        if removed_suites:
+            reasons.append("suites removed or renamed")
+        if removed_rust_tests:
+            reasons.append("Rust tests removed or renamed")
+        if file_deleted_or_renamed:
+            reasons.append("test file deleted or renamed")
+        raise ValueError(
+            "refusing staged test change: "
+            + ", ".join(reasons)
+            + "; the migration ledger was not updated in the same commit"
+        )
+    if changed_paths:
+        validate_replacement_evidence(ledger, changed_paths)
+    if removed_rust_tests:
+        recorded = {
+            item
+            for suite in ledger["suite"]
+            for item in suite["replacement"] + suite["evidence"]
+        }
+        missing = sorted(
+            identity for identity in removed_rust_tests if not any(identity in item for item in recorded)
+        )
+        if missing:
+            raise ValueError(
+                "removed Rust tests are not recorded in ledger replacement/evidence: "
+                + ", ".join(missing)
+            )
+    print("migration ledger updated with replacement evidence")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--staged", action="store_true", help="validate the Git index")
+    args = parser.parse_args()
+    try:
+        ledger = parse_ledger(read_ledger(args.staged))
+        if args.staged:
+            guard_staged_test_changes(ledger)
+    except ValueError as error:
+        print(f"pre-commit: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

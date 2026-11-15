@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "Spool",
     platforms: [
-        .macOS(.v14)
+        .macOS(.v27)
     ],
     products: [
         // 1. SpoolOS: 系统能力层（读数、写入、抓取三个 port 与其值类型）
@@ -40,7 +40,8 @@ let package = Package(
         ),
         // SpoolIPC: 本地通信协议、载荷、客户端与服务端。零模块依赖。
         .target(
-            name: "SpoolIPC"
+            name: "SpoolIPC",
+            exclude: ["Generated"]
         ),
         // CLua: vendored Lua 5.4.7 C 源码 (MIT, 见 docs/third-party/LUA-LICENSE.txt)
         .target(

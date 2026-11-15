@@ -1,0 +1,35 @@
+#!/bin/sh
+# Build the Swift App and stage the selected transitional daemon variant side by side.
+set -eu
+repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+cd "$repo_root"
+
+variant=${1:-swift}
+if [ "${1:-}" = "--daemon" ]; then
+    variant=${2:-}
+elif [ "$#" -gt 0 ] && [ "$1" != "swift" ] && [ "$1" != "rust" ]; then
+    echo "usage: scripts/build [--daemon swift|rust]" >&2
+    exit 2
+fi
+case "$variant" in
+    swift)
+        swift build --product SpoolApp
+        swift build --product spool
+        daemon=.build/debug/spool
+        ;;
+    rust)
+        swift build --product SpoolApp
+        cargo build --bin spool
+        daemon=target/debug/spool
+        ;;
+    *)
+        echo "usage: scripts/build [--daemon swift|rust]" >&2
+        exit 2
+        ;;
+esac
+
+stage=.build/daemon-variants/$variant
+mkdir -p "$stage"
+install -m 755 .build/debug/SpoolApp "$stage/SpoolApp"
+install -m 755 "$daemon" "$stage/spool"
+echo "Staged $variant variant at $stage"

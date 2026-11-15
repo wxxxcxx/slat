@@ -1,0 +1,9 @@
+{"fields":{"log":"/tmp/spool-lifecycle-prototype-98943.log","socket":"/tmp/spool-lifecycle-prototype-98943.sock"},"pid":98944,"schema":"lifecycle-shell-v1","stage":"start","ts":"1794744158.532409","version":"0.0.0-lifecycle-prototype"}
+{"fields":{"accessory":true},"pid":98944,"schema":"lifecycle-shell-v1","stage":"appkit_ready","ts":"1794744158.584811","version":"0.0.0-lifecycle-prototype"}
+{"fields":{"socket":"/tmp/spool-lifecycle-prototype-98943.sock"},"pid":98944,"schema":"lifecycle-shell-v1","stage":"ipc_ready","ts":"1794744158.585078","version":"0.0.0-lifecycle-prototype"}
+{"fields":{"quit_calls":0,"status_calls":0},"pid":98944,"schema":"lifecycle-shell-v1","stage":"run_loop_enter","ts":"1794744158.585167","version":"0.0.0-lifecycle-prototype"}
+{"fields":{"id":"prototype-cli","method":"status"},"pid":98944,"schema":"lifecycle-shell-v1","stage":"rpc_received","ts":"1794744158.603207","version":"0.0.0-lifecycle-prototype"}
+{"fields":{"elapsed_ms":0,"id":"prototype-cli","method":"status","success":true},"pid":98944,"schema":"lifecycle-shell-v1","stage":"rpc_answered","ts":"1794744158.603325","version":"0.0.0-lifecycle-prototype"}
+{"fields":{"id":"prototype-cli","method":"quit"},"pid":98944,"schema":"lifecycle-shell-v1","stage":"rpc_received","ts":"1794744158.614432","version":"0.0.0-lifecycle-prototype"}
+{"fields":{"elapsed_ms":0,"id":"prototype-cli","method":"quit","success":true},"pid":98944,"schema":"lifecycle-shell-v1","stage":"rpc_answered","ts":"1794744158.614497","version":"0.0.0-lifecycle-prototype"}
+{"fields":{"quit_calls":1,"reason":"quit_rpc","status_calls":1},"pid":98944,"schema":"lifecycle-shell-v1","stage":"stopped","ts":"1794744158.724672","version":"0.0.0-lifecycle-prototype"}

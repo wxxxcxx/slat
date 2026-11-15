@@ -1,0 +1,29 @@
+[package]
+name = "spool-p0-probes"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+block2 = "0.6.2"
+dispatch2 = { version = "0.3.1", features = ["std"] }
+libc = "0.2"
+libloading = "0.9.1"
+objc2 = { version = "0.6.5", features = ["exception"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+  "std", "block2", "NSApplication", "NSRunningApplication", "NSWindow", "NSEvent", "NSResponder", "NSView", "NSScreen", "NSGraphics",
+] }
+objc2-application-services = { version = "0.3.2", default-features = false, features = [
+  "std", "libc", "objc2", "AXError", "AXUIElement", "AXValue", "AXValueConstants", "AXNotificationConstants", "Accessibility", "HIServices",
+] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+  "std", "alloc", "CFArray", "CFDictionary", "CFNumber", "CFString", "CFRunLoop", "CFDate", "CFCGTypes", "CFMachPort", "objc2",
+] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+  "std", "CGEvent", "CGEventSource", "CGEventTypes", "CGWindow", "CGError", "CGRemoteOperation",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+  "std", "NSString", "NSGeometry", "NSObjCRuntime", "NSObject",
+] }
+
+[profile.dev]
+debug = 1

@@ -1,0 +1,7 @@
+P0-B external_pid=81212 ax_window_id=110325
+P0-B external_minimize_button=Ok(())
+P0-B external_minimized_read=Ok(true)
+P0-B external_deminiaturize_write=AXError(0)
+P0-B external_restored_read=Ok(false)
+P0-B external_close=Ok(())
+P0-B external_notification_counts created=0 moved=0 resized=0 mini=1 demini=1 destroyed=1

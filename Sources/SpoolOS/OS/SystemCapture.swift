@@ -4,10 +4,8 @@ import ScreenCaptureKit
 
 /// 截图 port 的生产实现，也是唯一调用 ScreenCaptureKit 的地方。
 ///
-/// 只用最低支持版本（macOS 14）上可用的接口：单帧截图走
-/// `SCScreenshotManager.captureImage(contentFilter:configuration:completionHandler:)`（标注 macos(14.0)）。
-/// `captureImage(in:completionHandler:)` 是 macos(15.2)、`SCScreenshotConfiguration` 是 macos(26.0)，
-/// 都不能用。
+/// 单帧截图走 `SCScreenshotManager.captureImage(contentFilter:configuration:completionHandler:)`。
+/// 当前最低支持版本是 macOS 27；这段实现只依赖已经验证过的接口，不追随更新但未接入的截图 API。
 ///
 /// 回调折成同步结果时带 2 秒上限：宁可让这一拍失败，也不让 worker 的串行队列被一个永不返回的回调
 /// 占住。调用必须发生在后台队列上——`OffscreenSnapshotWorker` 本来就在自己的串行队列上跑。

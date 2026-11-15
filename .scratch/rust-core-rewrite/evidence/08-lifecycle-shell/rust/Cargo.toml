@@ -1,0 +1,18 @@
+[package]
+name = "spool-lifecycle-prototype"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "spool"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+objc2 = { version = "0.6.5", features = ["exception"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+  "std", "NSApplication", "NSResponder", "NSRunningApplication",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+typeshare = "=1.0.2"

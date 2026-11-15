@@ -1,0 +1,8 @@
+#!/bin/sh
+# Real AppKit/AX/SkyLight/ScreenCaptureKit probes.
+set -eu
+repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+cd "$repo_root"
+
+echo "System probes are not registered yet; platform slices begin in ticket 16." >&2
+exit 2

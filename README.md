@@ -19,14 +19,30 @@ Spool 把窗口放进一棵 i3 风格的容器树：树的形状决定屏幕怎�
 
 ## 安装与运行
 
-需要 macOS、Swift 6 工具链，以及辅助功能（Accessibility）权限。
+需要 macOS 27、Swift 6 与 Rust 1.95 工具链，以及辅助功能（Accessibility）权限。
 
 ```shell
 $ git clone https://github.com/wxxxcxx/spool.git
 $ cd spool
-$ swift build -c release
-$ swift run spool run          # 前台启动守护进程
+$ ./scripts/build --daemon swift
+$ swift run spool run          # 前台启动当前 Swift daemon 基线
 $ swift run SpoolApp           # 或者启动菜单栏应用
+```
+
+Rust schema 生成需要固定版本工具：
+
+```shell
+$ cargo install typeshare-cli --version 1.13.4 --locked
+```
+
+迁移期的完整验证入口：
+
+```shell
+$ ./scripts/check
+$ ./scripts/test-fast
+$ ./scripts/test-contract
+$ ./scripts/test              # e2e 在 ticket 14 起逐步启用
+$ ./scripts/test-system       # 真机 Apple probes
 ```
 
 首次运行时系统会弹出辅助功能授权对话框。也可以在「系统设置 → 隐私与安全性 → 辅助功能」里手动添加。
