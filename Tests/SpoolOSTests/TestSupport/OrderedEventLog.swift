@@ -75,6 +75,7 @@ final class OrderedEventLog: @unchecked Sendable {
     struct WriteEvent: Equatable {
         enum Kind: Equatable {
             case place
+            case interactivePlace
             case park
             case raise
             case activate

@@ -20,6 +20,7 @@ public enum SkyLightBridge {
     private typealias SLSOrderWindowFunc = @convention(c) (Int32, UInt32, Int32, UInt32) -> Int32
     private typealias SLSGetActiveSpaceFunc = @convention(c) (Int32) -> UInt64
     private typealias SLSCopyManagedDisplaySpacesFunc = @convention(c) (Int32) -> Unmanaged<CFArray>?
+    private typealias CGSSetConnectionPropertyFunc = @convention(c) (Int32, Int32, CFString, CFTypeRef) -> Int32
 
     nonisolated(unsafe) private static let slsHandle: UnsafeMutableRawPointer? = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
 
@@ -37,6 +38,30 @@ public enum SkyLightBridge {
         guard let sym = dlsym(slsHandle ?? UnsafeMutableRawPointer(bitPattern: -2), "SLSCopyManagedDisplaySpaces") else { return nil }
         return unsafeBitCast(sym, to: SLSCopyManagedDisplaySpacesFunc.self)
     }()
+
+    private static let p_CGSSetConnectionProperty: CGSSetConnectionPropertyFunc? = {
+        guard let sym = dlsym(slsHandle ?? UnsafeMutableRawPointer(bitPattern: -2), "CGSSetConnectionProperty") else { return nil }
+        return unsafeBitCast(sym, to: CGSSetConnectionPropertyFunc.self)
+    }()
+
+    /// Allows this accessory/background process to update the real hardware cursor.
+    ///
+    /// A non-activating overlay can update its own `NSCursor.currentCursor` while macOS continues to display
+    /// the owning application's arrow. WindowServer exposes this connection property specifically for background
+    /// cursor control. Missing symbols are non-fatal: cursor rects remain the public fallback.
+    public static func enableCursorUpdatesInBackground() {
+        guard let mainCID = p_SLSMainConnectionID,
+              let setProperty = p_CGSSetConnectionProperty else {
+            return
+        }
+        let cid = mainCID()
+        _ = setProperty(
+            cid,
+            cid,
+            "SetsCursorInBackground" as CFString,
+            kCFBooleanTrue
+        )
+    }
 
     /// Returns the unique 64-bit ID of the currently active macOS Space.
     public static var activeSpaceID: SpaceID {
@@ -264,4 +289,3 @@ public enum SkyLightBridge {
         _ = orderFunc(cid, windowID.rawValue, mode.rawValue, targetVal)
     }
 }
-

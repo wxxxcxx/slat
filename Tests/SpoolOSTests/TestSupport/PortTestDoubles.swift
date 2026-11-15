@@ -444,6 +444,10 @@ final class FakeWindowWriter: WindowWriting, @unchecked Sendable {
         try record(.place, windowID: windowID, frame: frame)
     }
 
+    func placeDuringInteractiveResize(_ windowID: WindowID, at frame: Rect, clamping: Bool) throws {
+        try record(.interactivePlace, windowID: windowID, frame: frame)
+    }
+
     func park(_ windowID: WindowID, at frame: Rect) throws {
         try record(.park, windowID: windowID, frame: frame)
     }

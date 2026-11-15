@@ -2,91 +2,153 @@ import SpoolOS
 import AppKit
 import SpoolSettings
 
-/// The gap hover split handles: which split nodes currently have one, and where each one sits.
+/// One visible Space's inputs for reconciling its split handles.
+struct SplitHandleSpaceLayout {
+    let spaceID: SpaceID
+    let root: ContainerNode?
+    let layouts: [UUID: Rect]
+    let geometry: ScreenGeometry
+}
+
+/// The always-visible split-handle table: one window per `(Space, split node, adjacent gap)`.
 ///
-/// The walk needs the tree and its computed layout, so both arrive as arguments on each pass; the
-/// handle table never leaves this type. That is why it needs no stored collaborator at all, and why
-/// the pass that already computed the layout can drive it directly.
+/// A split node owns one orientation but can have several adjacent boundaries. The child index is therefore
+/// part of the identity; keying only by split ID makes every later gap move the first handle and leaves all
+/// earlier gaps without one.
 ///
-/// A ratio drag is reported with the split's rectangle from the same pass, so the caller does not
-/// have to keep a layout around to apply it.
+/// Handles for invisible Spaces are ordered out but retained so switching back reuses the same windows. A
+/// visible Space is reconciled completely on every pass, including clearing its handles when its tree is nil.
 ///
-/// Spec: `.scratch/layout-core/spec.md` §4.3.
+/// Spec: `.scratch/layout-core/spec.md` §5, `.scratch/split-handle-bounds/spec.md`.
 @MainActor
 final class SplitHandles {
 
-    /// One handle per split node that has more than one child.
-    private var handles: [UUID: SplitHandleOverlay] = [:]
+    private struct HandleKey: Hashable {
+        let spaceID: SpaceID
+        let splitNodeID: UUID
+        let leftChildIndex: Int
+    }
 
-    /// Called on a ratio drag: (split node, left child index, ratio delta, split rect).
-    var onRatioDelta: ((UUID, Int, Double, Rect) -> Void)?
+    private var handles: [HandleKey: SplitHandleOverlay] = [:]
+    private let makeHandle: (UUID, Int, SplitOrientation) -> SplitHandleOverlay
 
-    /// Places a handle in every gap between adjacent siblings, and disposes the rest.
-    func update(layouts: [UUID: Rect], root: ContainerNode?, config: LayoutConfig, geometry: ScreenGeometry) {
-        guard let root else { return }
+    /// Called on a ratio drag: (Space, split node, left child index, ratio delta, split rect).
+    var onRatioDelta: ((SpaceID, UUID, Int, Double, Rect) -> Void)?
+    var onDragStateChange: ((SpaceID, Bool) -> Void)?
+    var onDragEnded: ((SpaceID) -> Void)?
 
-        var activeSplitIDs = Set<UUID>()
+    var handleCount: Int { handles.count }
+    var visibleHandleCount: Int { handles.values.lazy.filter(\.isVisible).count }
+
+    init(
+        makeHandle: @escaping (UUID, Int, SplitOrientation) -> SplitHandleOverlay = {
+            SplitHandleOverlay(
+                splitNodeID: $0,
+                leftChildIndex: $1,
+                orientation: $2
+            )
+        }
+    ) {
+        self.makeHandle = makeHandle
+    }
+
+    /// Places every handle for the currently visible Spaces and disposes stale handles in those Spaces.
+    ///
+    /// Handles belonging to Spaces absent from `spaces` are hidden instead of destroyed, because those Spaces
+    /// will need the same windows when the user switches back.
+    func update(spaces: [SplitHandleSpaceLayout], config: LayoutConfig) {
+        let visibleSpaceIDs = Set(spaces.map(\.spaceID))
+        var activeKeys = Set<HandleKey>()
+
+        for space in spaces {
+            reconcile(space: space, config: config, activeKeys: &activeKeys)
+        }
+
+        removeStaleHandles(
+            keys: handles.keys.filter { visibleSpaceIDs.contains($0.spaceID) && !activeKeys.contains($0) }
+        )
+
+        // A Space outside the visible set keeps its handles for reuse but must not leave one ordered in.
+        for (key, handle) in handles where !visibleSpaceIDs.contains(key.spaceID) {
+            handle.orderOut(nil)
+        }
+    }
+
+    /// Fast path for a live ratio drag: update this Space without hiding handles owned by other visible Spaces.
+    func update(space: SplitHandleSpaceLayout, config: LayoutConfig) {
+        var activeKeys = Set<HandleKey>()
+        reconcile(space: space, config: config, activeKeys: &activeKeys)
+        removeStaleHandles(
+            keys: handles.keys.filter { $0.spaceID == space.spaceID && !activeKeys.contains($0) }
+        )
+    }
+
+    private func reconcile(
+        space: SplitHandleSpaceLayout,
+        config: LayoutConfig,
+        activeKeys: inout Set<HandleKey>
+    ) {
+        let spaceID = space.spaceID
+        guard let root = space.root else { return }
 
         func inspectNode(_ node: ContainerNode) {
-            switch node {
-            case .leaf:
-                break
-            case .split(let sID, let orientation, let children, _):
-                guard children.count > 1, let parentRect = layouts[sID] else { return }
-                activeSplitIDs.insert(sID)
+            guard case .split(let splitNodeID, let orientation, let children, _) = node,
+                  children.count > 1,
+                  let parentRect = space.layouts[splitNodeID] else {
+                return
+            }
 
-                for childIndex in 0..<(children.count - 1) {
-                    let leftChild = children[childIndex]
-                    let rightChild = children[childIndex + 1]
-
-                    guard let leftRect = layouts[leftChild.id],
-                          layouts[rightChild.id] != nil else { continue }
-
-                    let gapRect: Rect
-                    if orientation == .horizontal {
-                        gapRect = Rect(
-                            x: leftRect.maxX,
-                            y: leftRect.y,
-                            width: config.gap,
-                            height: leftRect.height
-                        )
-                    } else {
-                        gapRect = Rect(
-                            x: leftRect.x,
-                            y: leftRect.maxY,
-                            width: leftRect.width,
-                            height: config.gap
-                        )
-                    }
-
-                    let handle = handles[sID] ?? SplitHandleOverlay(
-                        splitNodeID: sID,
-                        leftChildIndex: childIndex,
-                        orientation: orientation
-                    )
-
-                    handle.onRatioDelta = { [weak self] splitID, index, delta in
-                        Task { @MainActor [weak self] in
-                            self?.onRatioDelta?(splitID, index, delta, parentRect)
-                        }
-                    }
-
-                    handle.update(gapRect: gapRect, geometry: geometry)
-                    handles[sID] = handle
+            for leftChildIndex in 0..<(children.count - 1) {
+                let leftChild = children[leftChildIndex]
+                let rightChild = children[leftChildIndex + 1]
+                guard let leftRect = space.layouts[leftChild.id],
+                      let rightRect = space.layouts[rightChild.id] else {
+                    continue
                 }
 
-                for child in children {
-                    inspectNode(child)
+                let key = HandleKey(
+                    spaceID: spaceID,
+                    splitNodeID: splitNodeID,
+                    leftChildIndex: leftChildIndex
+                )
+                activeKeys.insert(key)
+
+                let handle = handles[key] ?? makeHandle(splitNodeID, leftChildIndex, orientation)
+                handle.updateOrientation(orientation)
+                handle.onRatioDelta = { [weak self] splitID, index, delta in
+                    self?.onRatioDelta?(spaceID, splitID, index, delta, parentRect)
                 }
+                handle.onDragStateChange = { [weak self] dragging in
+                    self?.onDragStateChange?(spaceID, dragging)
+                }
+                handle.onDragEnded = { [weak self] in
+                    self?.onDragEnded?(spaceID)
+                }
+
+                let handleBounds = SplitHandleMetrics.bounds(
+                    left: leftRect,
+                    right: rightRect,
+                    orientation: orientation,
+                    gap: config.gap
+                )
+                handle.update(handleBounds: handleBounds, geometry: space.geometry)
+                handles[key] = handle
+            }
+
+            for child in children {
+                inspectNode(child)
             }
         }
 
         inspectNode(root)
+    }
 
-        // Clean up unused handles
-        for (sID, handle) in handles where !activeSplitIDs.contains(sID) {
-            handle.orderOut(nil)
-            handles.removeValue(forKey: sID)
+    private func removeStaleHandles(keys: [HandleKey]) {
+        for key in keys {
+            if let handle = handles.removeValue(forKey: key) {
+                handle.cancelDragging()
+                handle.orderOut(nil)
+            }
         }
     }
 
@@ -94,6 +156,7 @@ final class SplitHandles {
     /// re-enabling reuses the same handle windows.
     func hideAll() {
         for handle in handles.values {
+            handle.cancelDragging()
             handle.orderOut(nil)
         }
     }
@@ -101,6 +164,7 @@ final class SplitHandles {
     /// Orders out and forgets every handle, used by `stop()`.
     func removeAll() {
         for handle in handles.values {
+            handle.cancelDragging()
             handle.orderOut(nil)
         }
         handles.removeAll()

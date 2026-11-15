@@ -74,6 +74,7 @@ final class ManagedWindows {
     private static let constraintRetryLimit = 5
     private var constraintRetryCounts: [WindowID: Int] = [:]
     private var constraintReadsThisPass: Set<WindowID> = []
+    private var constraintSnapshots: [WindowID: WindowLimits] = [:]
     private(set) var needsConstraintRetry = false
 
     /// The last `LayoutEffect` a layout pass actually carried out, per window.
@@ -187,6 +188,7 @@ final class ManagedWindows {
     /// Records one per-window constraint snapshot for the current layout pass. Missing fields trigger
     /// a bounded dirty mark; complete snapshots clear that window's retry budget.
     func observeConstraintSnapshot(_ limits: WindowLimits, for windowID: WindowID) {
+        constraintSnapshots[windowID] = limits
         guard constraintReadsThisPass.insert(windowID).inserted else { return }
         guard limits.hasUnknownBounds else {
             constraintRetryCounts.removeValue(forKey: windowID)
@@ -198,6 +200,12 @@ final class ManagedWindows {
         if attempts <= Self.constraintRetryLimit {
             needsConstraintRetry = true
         }
+    }
+
+    /// Returns the last constraint snapshot without crossing into the app again. Live drags use this cache so
+    /// they pay AX constraint reads once per ordinary layout pass, not once per mouse event.
+    func cachedLimits(for windowID: WindowID) -> WindowLimits? {
+        constraintSnapshots[windowID]
     }
 
     // MARK: - Classification
@@ -334,6 +342,7 @@ final class ManagedWindows {
         subroleCache.removeValue(forKey: windowID)
         lastAppliedEffects.removeValue(forKey: windowID)
         unconfirmedStreaks.removeValue(forKey: windowID)
+        constraintSnapshots.removeValue(forKey: windowID)
         floatingLayer.remove(windowID)
         onForget?(windowID)
     }
@@ -345,6 +354,7 @@ final class ManagedWindows {
         subroleCache = subroleCache.filter { liveIDs.contains($0.key) }
         lastAppliedEffects = lastAppliedEffects.filter { liveIDs.contains($0.key) }
         unconfirmedStreaks = unconfirmedStreaks.filter { liveIDs.contains($0.key) }
+        constraintSnapshots = constraintSnapshots.filter { liveIDs.contains($0.key) }
     }
 
     /// Drops floats that are no longer manageable.

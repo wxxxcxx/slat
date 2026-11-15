@@ -240,6 +240,143 @@ struct CoordinatorLayoutTests {
     @MainActor
     struct SkippedWork {
 
+        @Test("split drag previews without writes and lands once on mouse-up")
+        func splitDragPreviewsThenLandsOnce() throws {
+            let first: WindowID = 6_001_100
+            let second: WindowID = 6_001_101
+            let scenario = CoordinatorScenario(
+                config: LayoutConfig(padding: LayoutPadding(all: 0), gap: 12),
+                windows: [
+                    SharedFixtures.window(first, frame: Rect(x: 0, y: 0, width: 494, height: 800), title: "A"),
+                    SharedFixtures.window(second, frame: Rect(x: 506, y: 0, width: 494, height: 800), title: "B"),
+                ],
+                treeWindowIDs: [first, second]
+            )
+            scenario.layout()
+            let writesBeforeDrag = scenario.log.writes.count
+            let root = try #require(scenario.tree.root)
+            let layouts = scenario.tree.computeLayout(in: scenario.screen)
+            let splitID = root.id
+            let parentRect = try #require(layouts[splitID])
+
+            scenario.tree.adjustRatio(
+                splitNodeID: splitID,
+                leftIndex: 0,
+                delta: 0.1,
+                minSize: scenario.config.minContainerSize,
+                parentRect: parentRect
+            )
+            let spaceID = try #require(scenario.display.currentSpace)
+            scenario.coordinator.updateSplitHandlePreview(spaceID: spaceID)
+            scenario.tree.adjustRatio(
+                splitNodeID: splitID,
+                leftIndex: 0,
+                delta: 0.05,
+                minSize: scenario.config.minContainerSize,
+                parentRect: parentRect
+            )
+            scenario.coordinator.updateSplitHandlePreview(spaceID: spaceID)
+
+            #expect(scenario.log.writes.count == writesBeforeDrag)
+
+            scenario.coordinator.finishSplitHandleDrag(spaceID: spaceID)
+
+            let dragWrites = Array(scenario.log.writes.dropFirst(writesBeforeDrag))
+            #expect(dragWrites.count == 2)
+            #expect(dragWrites.allSatisfy { $0.kind == .interactivePlace })
+        }
+
+        @Test("interactive drag echoes do not schedule a full readback pass")
+        func interactiveDragEchoesDoNotDirtyTheScheduler() throws {
+            let first: WindowID = 6_001_102
+            let second: WindowID = 6_001_103
+            let session = TestSessionObserver()
+            let scenario = CoordinatorScenario(
+                windows: [
+                    SharedFixtures.window(first, frame: Rect(x: 12, y: 12, width: 482, height: 776), title: "A"),
+                    SharedFixtures.window(second, frame: Rect(x: 506, y: 12, width: 482, height: 776), title: "B"),
+                ],
+                treeWindowIDs: [first, second],
+                sessionWindowSetObserver: session
+            )
+            scenario.layout()
+            let spaceID = try #require(scenario.display.currentSpace)
+            let readsAfterLayout = scenario.log.reads.count
+
+            scenario.coordinator.setSplitHandleDragging(spaceID: spaceID, isDragging: true)
+            scenario.emitWindowFact(.resized(first))
+            scenario.scheduler.flushIfNeeded()
+            #expect(scenario.log.reads.count == readsAfterLayout)
+
+            scenario.coordinator.setSplitHandleDragging(spaceID: spaceID, isDragging: false)
+            scenario.emitWindowFact(.moved(second))
+            session.deliver([.onScreenChanged(first, isOnScreen: false)])
+            scenario.scheduler.flushIfNeeded()
+            #expect(scenario.log.reads.count == readsAfterLayout)
+        }
+
+        @Test("interactive drag parks a newly constrained window through the settled path")
+        func interactiveDragUsesSettledParking() throws {
+            let first: WindowID = 6_001_104
+            let second: WindowID = 6_001_105
+            let chromeLikeLimits = WindowLimits(
+                minWidth: .finite(626),
+                minHeight: .finite(469),
+                maxWidth: .unbounded,
+                maxHeight: .unbounded
+            )
+            let scenario = CoordinatorScenario(
+                screen: Rect(x: 0, y: 0, width: 1_920, height: 1_080),
+                config: LayoutConfig(padding: LayoutPadding(all: 0), gap: 12),
+                windows: [
+                    SharedFixtures.window(
+                        first,
+                        frame: Rect(x: 0, y: 0, width: 954, height: 1_080),
+                        title: "A",
+                        limits: chromeLikeLimits
+                    ),
+                    SharedFixtures.window(
+                        second,
+                        frame: Rect(x: 966, y: 0, width: 954, height: 1_080),
+                        title: "B",
+                        limits: chromeLikeLimits
+                    ),
+                ],
+                treeWindowIDs: [first, second]
+            )
+            scenario.layout()
+            let root = try #require(scenario.tree.root)
+            let parentRect = try #require(scenario.tree.computeLayout(in: scenario.screen)[root.id])
+            let before = scenario.log.writes.count
+
+            scenario.tree.adjustRatio(
+                splitNodeID: root.id,
+                leftIndex: 0,
+                delta: 0.4,
+                minSize: scenario.config.minContainerSize,
+                parentRect: parentRect
+            )
+            let spaceID = try #require(scenario.display.currentSpace)
+            scenario.coordinator.finishSplitHandleDrag(spaceID: spaceID)
+
+            let debugWrites = Array(scenario.log.writes.dropFirst(before))
+            #expect(debugWrites.contains { $0.windowID == second && $0.kind == .park })
+
+            let beforeRestore = scenario.log.writes.count
+            scenario.tree.adjustRatio(
+                splitNodeID: root.id,
+                leftIndex: 0,
+                delta: -0.4,
+                minSize: scenario.config.minContainerSize,
+                parentRect: parentRect
+            )
+            scenario.coordinator.finishSplitHandleDrag(spaceID: spaceID)
+
+            let restoreWrites = Array(scenario.log.writes.dropFirst(beforeRestore))
+            #expect(restoreWrites.contains { $0.windowID == second && $0.kind == .place })
+            #expect(!restoreWrites.contains { $0.windowID == second && $0.kind == .interactivePlace })
+        }
+
         @Test("an unchanged normal layout writes once and reports the skipped state")
         func unchangedNormalLayoutSkips() {
             let id: WindowID = 6_001_001

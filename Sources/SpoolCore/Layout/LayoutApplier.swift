@@ -136,7 +136,8 @@ enum LayoutApplier {
         geometry: ScreenGeometry,
         desktop: DesktopReading,
         writer: WindowWriting,
-        diagnostics: DiagnosticsReporting
+        diagnostics: DiagnosticsReporting,
+        interactive: Bool = false
     ) -> [UUID: Rect] {
         let started = CFAbsoluteTimeGetCurrent()
         let metricsMark = SpoolPerformanceMetrics.shared.counterMark()
@@ -163,7 +164,9 @@ enum LayoutApplier {
             // Read the four endpoint states for this pass. Unknown is not a constraint value:
             // the current frame is a conservative provisional minimum, and ManagedWindows keeps
             // a bounded retry mark so a later successful read can replace that provisional bound.
-            let limits = desktop.limits(of: winID)
+            let limits = interactive
+                ? (managed.cachedLimits(for: winID) ?? desktop.limits(of: winID))
+                : desktop.limits(of: winID)
             managed.observeConstraintSnapshot(limits, for: winID)
             let state = TilingEvaluator.evaluate(
                 limits: limits.effectiveForLayout(currentFrame: live.frame ?? live.cgBounds),
@@ -214,12 +217,16 @@ enum LayoutApplier {
             }
 
             layoutWrites += 1
+            // Crossing the proxy boundary is an appearance transition, not a continuous real-window resize.
+            // Restoring from offscreen must keep the enhanced-UI animation guard even during an interactive pass.
+            let interactiveWrite = interactive && lastApplied?.parksRealWindow != true
             apply(
                 state,
                 to: live,
                 managed: managed,
                 writer: writer,
-                diagnostics: diagnostics
+                diagnostics: diagnostics,
+                interactive: interactiveWrite
             )
             managed.recordAppliedEffect(effect, for: winID)
         }
@@ -346,7 +353,8 @@ enum LayoutApplier {
         to window: LiveWindow,
         managed: ManagedWindows,
         writer: WindowWriting,
-        diagnostics: DiagnosticsReporting
+        diagnostics: DiagnosticsReporting,
+        interactive: Bool
     ) {
         switch state {
         case .normal(let frame), .centered(let frame, _):
@@ -355,7 +363,11 @@ enum LayoutApplier {
 
             // Position real window on screen
             write(window, writer: writer, diagnostics: diagnostics) {
-                try writer.place(window.id, at: frame, clamping: false)
+                if interactive {
+                    try writer.placeDuringInteractiveResize(window.id, at: frame, clamping: false)
+                } else {
+                    try writer.place(window.id, at: frame, clamping: false)
+                }
             }
 
         case .blurSnapshotProxy(let proxyRect, let offscreenRect, let ratio, let captureSize):

@@ -35,6 +35,10 @@ public final class TilingCoordinator: SyncTickRunner {
     private let safety: SafetyRestorer
     private let splitHandles = SplitHandles()
     private let dragToSwap = DragToSwap()
+    private var isSplitHandleDragging = false
+    private var interactiveDragWindowIDs: Set<WindowID> = []
+    private var interactiveFactSuppressionDeadline: CFAbsoluteTime = 0
+    private var interactiveFactSuppressionHardDeadline: CFAbsoluteTime = 0
 
     /// 按住 `Option` 拖真实窗口换位的手势识别。
     ///
@@ -181,8 +185,20 @@ public final class TilingCoordinator: SyncTickRunner {
             guard let self else { return }
             self.focus.recoverFocusIfFloatLost(config: self.config)
         }
-        splitHandles.onRatioDelta = { [weak self] splitID, index, delta, parentRect in
-            self?.adjustSplitRatio(splitNodeID: splitID, leftIndex: index, delta: delta, parentRect: parentRect)
+        splitHandles.onRatioDelta = { [weak self] spaceID, splitID, index, delta, parentRect in
+            self?.adjustSplitRatio(
+                spaceID: spaceID,
+                splitNodeID: splitID,
+                leftIndex: index,
+                delta: delta,
+                parentRect: parentRect
+            )
+        }
+        splitHandles.onDragStateChange = { [weak self] spaceID, isDragging in
+            self?.setSplitHandleDragging(spaceID: spaceID, isDragging: isDragging)
+        }
+        splitHandles.onDragEnded = { [weak self] spaceID in
+            self?.finishSplitHandleDrag(spaceID: spaceID)
         }
         dragToSwap.onSwapped = { [weak self] in
             self?.applyLayout()
@@ -216,6 +232,9 @@ public final class TilingCoordinator: SyncTickRunner {
         // 参数名与属性同名，这里必须写 `self.`：`observer` 此刻指的是那个可选的构造参数。
         self.observer.onChange = { [weak self] change in
             guard let self else { return }
+            if self.suppressesOwnInteractiveWindowFact(change) {
+                return
+            }
             // 拖动期间"位置变了"不做任何事，也不许提前结束这次拖动：事实仍正常置脏，但纠正要等
             // 松手打开闸门后的下一趟。窗口消失是例外——它没得换了，闸门必须立刻放掉，否则后续所有对账都会被
             // 一扇永远关着的门挡住。替身拖动由 `DragToSwap` 记住真实来源；同一次本地 mouseDown 也会
@@ -232,8 +251,12 @@ public final class TilingCoordinator: SyncTickRunner {
         }
         // Session Window Set 是另一条事实源：一次非空差只置一次脏，不在这里执行对账。
         self.sessionWindowSetObserver.onChange = { [weak self] changes in
-            guard !changes.isEmpty else { return }
-            self?.scheduler.setNeedsLayout()
+            guard let self else { return }
+            let actionableChanges = changes.filter {
+                !self.suppressesOwnInteractiveSessionChange($0)
+            }
+            guard !actionableChanges.isEmpty else { return }
+            self.scheduler.setNeedsLayout()
         }
     }
 
@@ -410,18 +433,168 @@ public final class TilingCoordinator: SyncTickRunner {
 
     /// 把"有没有拖拽正在进行"折算成闸门。
     private func updateDraggingGate() {
-        scheduler.setGate(.dragging, open: !(dragToSwap.isDragging || modifierDragSwap.isDragging))
+        scheduler.setGate(
+            .dragging,
+            open: !(dragToSwap.isDragging || modifierDragSwap.isDragging || isSplitHandleDragging)
+        )
     }
 
-    private func adjustSplitRatio(splitNodeID: UUID, leftIndex: Int, delta: Double, parentRect: Rect) {
-        model.tree.adjustRatio(
+    /// Opens/closes the split-drag gate and remembers which window facts are echoes of our own interactive writes.
+    func setSplitHandleDragging(spaceID: SpaceID, isDragging: Bool) {
+        isSplitHandleDragging = isDragging
+        if isDragging {
+            interactiveDragWindowIDs = Set(model.spaces.tree(forSpace: spaceID)?.allWindowIDs ?? [])
+            interactiveFactSuppressionDeadline = .greatestFiniteMagnitude
+            interactiveFactSuppressionHardDeadline = .greatestFiniteMagnitude
+        } else {
+            writer.endInteractiveResize()
+            // AX can deliver resize/move notifications a little after mouse-up. Do not turn those echoes into a
+            // full readback pass that freezes the cursor behind a spinner.
+            let now = CFAbsoluteTimeGetCurrent()
+            interactiveFactSuppressionDeadline = now + 1.0
+            interactiveFactSuppressionHardDeadline = now + 3.0
+        }
+        updateDraggingGate()
+    }
+
+    private func suppressesOwnInteractiveWindowFact(_ change: WindowFactChange) -> Bool {
+        let windowID: WindowID
+        switch change {
+        case .moved(let id), .resized(let id):
+            windowID = id
+        default:
+            return false
+        }
+        guard interactiveDragWindowIDs.contains(windowID) else { return false }
+        if isSplitHandleDragging { return true }
+
+        let now = CFAbsoluteTimeGetCurrent()
+        guard now < interactiveFactSuppressionDeadline,
+              now < interactiveFactSuppressionHardDeadline else {
+            interactiveDragWindowIDs.removeAll()
+            return false
+        }
+        interactiveFactSuppressionDeadline = min(
+            interactiveFactSuppressionHardDeadline,
+            now + 1.0
+        )
+        return true
+    }
+
+    private func suppressesOwnInteractiveSessionChange(_ change: SessionWindowSetChange) -> Bool {
+        guard case .onScreenChanged(let windowID, _) = change,
+              interactiveDragWindowIDs.contains(windowID) else {
+            return false
+        }
+        if isSplitHandleDragging { return true }
+
+        let now = CFAbsoluteTimeGetCurrent()
+        guard now < interactiveFactSuppressionDeadline,
+              now < interactiveFactSuppressionHardDeadline else {
+            return false
+        }
+        interactiveFactSuppressionDeadline = min(
+            interactiveFactSuppressionHardDeadline,
+            now + 1.0
+        )
+        return true
+    }
+
+    private func adjustSplitRatio(
+        spaceID: SpaceID,
+        splitNodeID: UUID,
+        leftIndex: Int,
+        delta: Double,
+        parentRect: Rect
+    ) {
+        guard let tree = model.spaces.tree(forSpace: spaceID) else { return }
+        tree.adjustRatio(
             splitNodeID: splitNodeID,
             leftIndex: leftIndex,
             delta: delta,
             minSize: config.minContainerSize,
             parentRect: parentRect
         )
-        applyLayout()
+        updateSplitHandlePreview(spaceID: spaceID)
+    }
+
+    /// Drag-time preview: tree, handle and focus bubble only. Managed windows are deliberately untouched.
+    func updateSplitHandlePreview(spaceID: SpaceID) {
+        guard isEnabled else { return }
+        let displays = desktop.displays()
+        guard let visibleSpace = VisibleSpaceSet(displays: displays).spaces.first(where: {
+            $0.spaceID == spaceID
+        }), let tree = model.spaces.tree(forSpace: spaceID) else {
+            return
+        }
+        let geometry = ScreenGeometry(
+            display: visibleSpace.display,
+            appKitFlipHeight: ScreenGeometry.target(in: displays).appKitFlipHeight
+        )
+        splitHandles.update(
+            space: SplitHandleSpaceLayout(
+                spaceID: spaceID,
+                root: tree.root,
+                layouts: tree.computeLayout(in: geometry.visibleFrame),
+                geometry: geometry
+            ),
+            config: config
+        )
+        if spaceID == model.spaces.currentSpaceID {
+            focus.updateBackdrop(config: config)
+        }
+    }
+
+    /// Mouse-up landing: one interactive layout for the dragged Space, with the dragging gate still closed.
+    func finishSplitHandleDrag(spaceID: SpaceID) {
+        guard isEnabled, let tree = model.spaces.tree(forSpace: spaceID) else { return }
+        writer.beginInteractiveResize(tree.allWindowIDs)
+        applyInteractiveLayout(spaceID: spaceID)
+    }
+
+    /// The mouse-up landing path: one visible Space, no readback. Drag-time callers use the preview-only method
+    /// above; this method is the only part that writes managed windows during a split-handle gesture.
+    func applyInteractiveLayout(spaceID: SpaceID) {
+        guard isEnabled else { return }
+        let displays = desktop.displays()
+        guard let visibleSpace = VisibleSpaceSet(displays: displays).spaces.first(where: {
+            $0.spaceID == spaceID
+        }), let tree = model.spaces.tree(forSpace: spaceID) else {
+            return
+        }
+        let geometry = ScreenGeometry(
+            display: visibleSpace.display,
+            appKitFlipHeight: ScreenGeometry.target(in: displays).appKitFlipHeight
+        )
+        let layouts = tree.computeLayout(in: geometry.visibleFrame)
+        splitHandles.update(
+            space: SplitHandleSpaceLayout(
+                spaceID: spaceID,
+                root: tree.root,
+                layouts: layouts,
+                geometry: geometry
+            ),
+            config: config
+        )
+
+        managed.beginLayoutPass()
+        LayoutApplier.apply(
+            tree: tree,
+            managed: managed,
+            config: config,
+            geometry: geometry,
+            desktop: desktop,
+            writer: writer,
+            diagnostics: diagnostics,
+            interactive: true
+        )
+
+        if managed.needsConstraintRetry {
+            scheduler.setNeedsLayout()
+        }
+        if spaceID == model.spaces.currentSpaceID {
+            focus.updateBackdrop(config: config)
+        }
     }
     // MARK: - Lifecycle
 
@@ -645,7 +818,7 @@ public final class TilingCoordinator: SyncTickRunner {
             : visibleSpaces.spaces
 
         managed.beginLayoutPass()
-        var activeLayouts: [UUID: Rect] = [:]
+        var splitHandleSpaces: [SplitHandleSpaceLayout] = []
         for visibleSpace in layoutSpaces {
             guard let tree = model.spaces.tree(forSpace: visibleSpace.spaceID) else { continue }
             let geometry = ScreenGeometry(
@@ -661,9 +834,14 @@ public final class TilingCoordinator: SyncTickRunner {
                 writer: writer,
                 diagnostics: diagnostics
             )
-            if visibleSpace.spaceID == model.spaces.currentSpaceID {
-                activeLayouts = layouts
-            }
+            splitHandleSpaces.append(
+                SplitHandleSpaceLayout(
+                    spaceID: visibleSpace.spaceID,
+                    root: tree.root,
+                    layouts: layouts,
+                    geometry: geometry
+                )
+            )
         }
 
         if managed.needsConstraintRetry {
@@ -672,10 +850,8 @@ public final class TilingCoordinator: SyncTickRunner {
 
         focus.updateBackdrop(config: config)
         splitHandles.update(
-            layouts: activeLayouts,
-            root: model.tree.root,
-            config: config,
-            geometry: activeGeometry
+            spaces: splitHandleSpaces,
+            config: config
         )
     }
 

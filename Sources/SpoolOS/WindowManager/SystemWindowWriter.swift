@@ -15,10 +15,40 @@ import AppKit
 /// 快路径失败后支付，正常窗口不受影响；永久夹住写入时仍由布局层的 Unconfirmed Give-Up 止住重试。
 public struct SystemWindowWriter: WindowWriting {
 
+    private final class InteractiveElementCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var elements: [WindowID: AXUIElement] = [:]
+
+        func element(for windowID: WindowID) -> AXUIElement? {
+            lock.lock()
+            defer { lock.unlock() }
+            return elements[windowID]
+        }
+
+        func store(_ element: AXUIElement, for windowID: WindowID) {
+            lock.lock()
+            elements[windowID] = element
+            lock.unlock()
+        }
+
+        func remove(_ windowID: WindowID) {
+            lock.lock()
+            elements.removeValue(forKey: windowID)
+            lock.unlock()
+        }
+
+        func removeAll() {
+            lock.lock()
+            elements.removeAll(keepingCapacity: true)
+            lock.unlock()
+        }
+    }
+
     private let desktop: DesktopReading
     private let windowServerAccess: WindowServerAccess
     private let enhancedUIScope: AXEnhancedUIScope
     private let privateWriteDispatcher: PrivateWindowWriteDispatcher
+    private let interactiveElementCache = InteractiveElementCache()
 
     public init(desktop: DesktopReading = SystemDesktop()) {
         self.desktop = desktop
@@ -40,6 +70,7 @@ public struct SystemWindowWriter: WindowWriting {
     }
 
     public func place(_ windowID: WindowID, at frame: Rect, clamping: Bool) throws {
+        interactiveElementCache.remove(windowID)
         guard let facts = WindowEnumerator.findWindow(by: windowID),
               let element = WindowEnumerator.resolveAXElement(for: facts) else {
             throw SpoolError.windowNotFound(windowID)
@@ -87,6 +118,61 @@ public struct SystemWindowWriter: WindowWriting {
                 }
             }
         }
+    }
+
+    /// Real-time drag writes intentionally stop after the three AX geometry writes.
+    ///
+    /// Readback, enhanced-UI toggles and slow-path stabilization are correctness mechanisms for a settled
+    /// layout, not interactive rendering. Paying three cross-process round trips per mouse event was enough
+    /// to keep the main thread busy for the whole drag and leave a spinner behind. The next ordinary layout
+    /// pass confirms the final geometry.
+    public func placeDuringInteractiveResize(_ windowID: WindowID, at frame: Rect, clamping: Bool) throws {
+        let element: AXUIElement
+        if let cached = interactiveElementCache.element(for: windowID) {
+            element = cached
+        } else {
+            guard let facts = WindowEnumerator.findWindow(by: windowID),
+                  let resolved = WindowEnumerator.resolveAXElement(for: facts) else {
+                throw SpoolError.windowNotFound(windowID)
+            }
+            interactiveElementCache.store(resolved, for: windowID)
+            element = resolved
+        }
+
+        let targetSize = clamping ? desktop.limits(of: windowID).clamp(frame.size) : frame.size
+        do {
+            // Two writes are enough for a live frame: size first, then pin the final origin. The settled path
+            // keeps its origin-size-origin protocol for screen-edge clamping; paying it on every drag event was
+            // the difference between interactive and visibly stepped resizing.
+            try AccessibilityBridge.setSizeAttribute(
+                kAXSizeAttribute as CFString,
+                value: targetSize.cgSize,
+                on: element
+            )
+            try AccessibilityBridge.setPointAttribute(
+                kAXPositionAttribute as CFString,
+                value: frame.origin.cgPoint,
+                on: element
+            )
+        } catch {
+            interactiveElementCache.remove(windowID)
+            throw error
+        }
+    }
+
+    public func beginInteractiveResize(_ windowIDs: [WindowID]) {
+        interactiveElementCache.removeAll()
+        for windowID in windowIDs {
+            guard let facts = WindowEnumerator.findWindow(by: windowID),
+                  let element = WindowEnumerator.resolveAXElement(for: facts) else {
+                continue
+            }
+            interactiveElementCache.store(element, for: windowID)
+        }
+    }
+
+    public func endInteractiveResize() {
+        interactiveElementCache.removeAll()
     }
 
     /// The original three-step protocol: give the window room, resize, then pin the origin.

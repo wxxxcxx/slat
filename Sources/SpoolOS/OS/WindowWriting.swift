@@ -37,6 +37,18 @@ public protocol WindowWriting {
     /// 把窗口摆到指定矩形。`clamping` 为真时先按窗口尺寸限制收敛目标尺寸。
     func place(_ windowID: WindowID, at frame: Rect, clamping: Bool) throws
 
+    /// 实时拖拽专用写入：只发出几何写入，不做逐事件读回或稳定化等待。
+    ///
+    /// 调用方必须在交互结束后再跑一次普通 `place`，由那条路径确认真实窗口是否收敛。默认实现退回
+    /// `place`，因此测试替身和其他写入器无需复制实时协议。
+    func placeDuringInteractiveResize(_ windowID: WindowID, at frame: Rect, clamping: Bool) throws
+
+    /// Primes any per-window handles needed by a live resize session.
+    func beginInteractiveResize(_ windowIDs: [WindowID])
+
+    /// Releases all state primed by `beginInteractiveResize`.
+    func endInteractiveResize()
+
     /// 把窗口停到离屏矩形。语义等同 `place(..., clamping: false)`。
     func park(_ windowID: WindowID, at frame: Rect) throws
 
@@ -48,4 +60,14 @@ public protocol WindowWriting {
 
     /// 把窗口最小化到 Dock。
     func minimize(_ windowID: WindowID) throws
+}
+
+extension WindowWriting {
+    public func placeDuringInteractiveResize(_ windowID: WindowID, at frame: Rect, clamping: Bool) throws {
+        try place(windowID, at: frame, clamping: clamping)
+    }
+
+    public func beginInteractiveResize(_ windowIDs: [WindowID]) {}
+
+    public func endInteractiveResize() {}
 }

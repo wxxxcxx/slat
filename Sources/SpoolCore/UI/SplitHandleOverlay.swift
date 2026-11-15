@@ -1,33 +1,96 @@
 import SpoolOS
 import AppKit
 
-/// Hover Split Handle Window (Gap 悬浮分割把手)
+protocol SplitHandleCursorControlling {
+    func push(_ cursor: NSCursor)
+    func pop()
+    func set(_ cursor: NSCursor)
+}
+
+struct SystemSplitHandleCursorController: SplitHandleCursorControlling {
+    func push(_ cursor: NSCursor) {
+        cursor.push()
+    }
+
+    func pop() {
+        NSCursor.pop()
+    }
+
+    func set(_ cursor: NSCursor) {
+        cursor.set()
+    }
+}
+
+/// The pill view owns both the cursor rect and first-mouse acceptance.
 ///
-/// Implements `.scratch/layout-core/spec.md` §4.3:
-/// - Sits within the narrow rectangle of the `Gap` between adjacent sibling containers.
-/// - Default: Transparent.
-/// - Mouse Hover: Fades in a centered pill-shaped indicator bar and changes the cursor to double-arrow resize.
-/// - Mouse Drag: Real-time updates of adjacent container ratios respecting `minContainerSize`.
-public final class SplitHandleOverlay: NSWindow {
+/// Calling `NSCursor.set()` only from `mouseEntered` is not enough for a background daemon window: AppKit's
+/// cursor arbitration immediately restores the surrounding arrow. A registered cursor rect is the durable
+/// answer while the pointer is inside the pill.
+private final class SplitHandlePillView: NSView {
+    var resizeCursor: NSCursor = .arrow {
+        didSet {
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: resizeCursor)
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+}
+
+/// Always-visible Split Handle Window (常驻分割把手)
+///
+/// Implements `.scratch/layout-core/spec.md` §5:
+/// - Its window frame is the pill itself, never the whole Gap.
+/// - The visible pill is also the complete hover, cursor and drag hit area.
+/// - Idle, hover and drag states stay visible; hover immediately selects the axis resize cursor.
+/// - Dragging updates adjacent container ratios while `ContainerTree` enforces `minContainerSize`.
+public final class SplitHandleOverlay: NSPanel {
 
     public let splitNodeID: UUID
     public let leftChildIndex: Int
-    public let orientation: SplitOrientation
+    public private(set) var orientation: SplitOrientation
 
     private let handleContainerView: NSView
-    private let pillBarView: NSView
+    private let pillBarView: SplitHandlePillView
     private var trackingArea: NSTrackingArea?
 
-    /// Callbacks invoked during mouse drag interaction
+    /// Callbacks invoked during mouse drag interaction.
     public var onRatioDelta: ((UUID, Int, Double) -> Void)?
+    public var onDragStateChange: ((Bool) -> Void)?
+    public var onDragEnded: (() -> Void)?
 
-    private var initialMousePoint: NSPoint?
+    private var previousScreenPoint: NSPoint?
+    private var isHovered = false
+    private var isDragging = false
+    private var cursorIsPushed = false
+    var cursorController: any SplitHandleCursorControlling = SystemSplitHandleCursorController()
 
-    /// The gap rectangle this handle was last placed at, or `nil` before the first placement.
+    /// The pill rectangle this handle was last placed at, or `nil` before the first placement.
     ///
-    /// The layout pass runs on every 0.3s tick, so a handle whose gap did not change must not re-run
-    /// `setFrame` or rebuild its tracking area on each of those ticks. See `OverlayPlacement`.
-    private var placedGapRect: Rect?
+    /// The layout pass runs on every 0.3s tick, so a handle whose bounds did not change must not re-run
+    /// `setFrame` or rebuild its tracking area. See `OverlayPlacement`.
+    private var placedBounds: Rect?
+
+    var currentPillAlpha: Double {
+        Double(pillBarView.alphaValue)
+    }
+
+    var handleCursor: NSCursor {
+        pillBarView.resizeCursor
+    }
+
+    var acceptsFirstMouseForHandle: Bool {
+        pillBarView.acceptsFirstMouse(for: nil)
+    }
+
+    var isCursorPushed: Bool {
+        cursorIsPushed
+    }
 
     public init(
         splitNodeID: UUID,
@@ -39,11 +102,11 @@ public final class SplitHandleOverlay: NSWindow {
         self.orientation = orientation
 
         self.handleContainerView = NSView()
-        self.pillBarView = NSView()
+        self.pillBarView = SplitHandlePillView()
 
         super.init(
             contentRect: .zero,
-            styleMask: [.borderless],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -52,8 +115,13 @@ public final class SplitHandleOverlay: NSWindow {
         self.backgroundColor = .clear
         self.hasShadow = false
         self.level = .floating
-        self.collectionBehavior = [.canJoinAllSpaces, .transient]
+        self.isFloatingPanel = true
+        self.becomesKeyOnlyIfNeeded = true
+        // Each Space owns its own handles. `.canJoinAllSpaces` would leave a visible, out-of-date pill on the
+        // destination Space before the next layout pass catches up.
+        self.collectionBehavior = [.transient, .ignoresCycle]
         self.acceptsMouseMovedEvents = true
+        SkyLightBridge.enableCursorUpdatesInBackground()
 
         setupViewHierarchy()
     }
@@ -63,62 +131,40 @@ public final class SplitHandleOverlay: NSWindow {
         pillBarView.wantsLayer = true
 
         if let pillLayer = pillBarView.layer {
-            pillLayer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.45).cgColor
-            pillLayer.cornerRadius = 2.0
+            pillLayer.backgroundColor = NSColor.labelColor.cgColor
+            pillLayer.cornerRadius = SplitHandleMetrics.thickness / 2.0
             pillLayer.masksToBounds = true
         }
 
-        pillBarView.alphaValue = 0.0
+        pillBarView.alphaValue = CGFloat(SplitHandleMetrics.idleAlpha)
+        pillBarView.resizeCursor = Self.resizeCursor(for: orientation)
+        pillBarView.autoresizingMask = [.width, .height]
         handleContainerView.addSubview(pillBarView)
         self.contentView = handleContainerView
     }
 
-    /// Positions the split handle overlay within the gap rectangle between containers.
+    /// Positions the handle so its window and hit area are exactly the visible pill.
     ///
-    /// A handle that is already visible at exactly this gap is left alone: the layout pass now runs on every
-    /// 0.3s tick, and re-placing an unchanged handle would rebuild its tracking area three times a second.
     /// The flip constant arrives with `geometry`; this window never reads a screen list.
-    func update(gapRect: Rect, geometry: ScreenGeometry) {
-        guard OverlayPlacement.needsPlacing(current: placedGapRect, isVisible: isVisible, next: gapRect) else {
+    func update(handleBounds: Rect, geometry: ScreenGeometry) {
+        guard OverlayPlacement.needsPlacing(current: placedBounds, isVisible: isVisible, next: handleBounds) else {
             return
         }
-        let appKitFrame = geometry.appKitRect(for: gapRect)
+        let appKitFrame = geometry.appKitRect(for: handleBounds)
 
         // Recorded only after the geometry proved the placement can happen: a handle that could not be
         // placed yet must still be placed on the next tick.
-        placedGapRect = gapRect
+        placedBounds = handleBounds
 
         self.setFrame(appKitFrame.cgRect, display: true, animate: false)
+        pillBarView.frame = handleContainerView.bounds
+        self.invalidateCursorRects(for: pillBarView)
 
-        let bounds = handleContainerView.bounds
-        if orientation == .horizontal {
-            // Vertical pill bar in horizontal gap
-            let pillW: CGFloat = 4.0
-            let pillH: CGFloat = min(48.0, bounds.height * 0.4)
-            pillBarView.frame = NSRect(
-                x: (bounds.width - pillW) / 2.0,
-                y: (bounds.height - pillH) / 2.0,
-                width: pillW,
-                height: pillH
-            )
-        } else {
-            // Horizontal pill bar in vertical gap
-            let pillW: CGFloat = min(48.0, bounds.width * 0.4)
-            let pillH: CGFloat = 4.0
-            pillBarView.frame = NSRect(
-                x: (bounds.width - pillW) / 2.0,
-                y: (bounds.height - pillH) / 2.0,
-                width: pillW,
-                height: pillH
-            )
-        }
-
-        // Recreate tracking area
         if let oldTracking = trackingArea {
             handleContainerView.removeTrackingArea(oldTracking)
         }
         let tracking = NSTrackingArea(
-            rect: bounds,
+            rect: handleContainerView.bounds,
             options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .cursorUpdate],
             owner: self,
             userInfo: nil
@@ -131,66 +177,141 @@ public final class SplitHandleOverlay: NSWindow {
         }
     }
 
+    func updateOrientation(_ orientation: SplitOrientation) {
+        self.orientation = orientation
+        pillBarView.resizeCursor = Self.resizeCursor(for: orientation)
+        if cursorIsPushed {
+            popCursor()
+            updateCursor()
+        }
+    }
+
+    func cancelDragging() {
+        guard isDragging else { return }
+        isDragging = false
+        previousScreenPoint = nil
+        if !isHovered {
+            restoreArrowCursor()
+        }
+        onDragStateChange?(false)
+    }
+
     // MARK: - Hover Events & Cursor Management
 
     public override func mouseEntered(with event: NSEvent) {
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.15
-            pillBarView.animator().alphaValue = 1.0
-        }
+        isHovered = true
+        renderAppearance(animated: true)
         updateCursor()
     }
 
     public override func mouseExited(with event: NSEvent) {
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.2
-            pillBarView.animator().alphaValue = 0.0
+        isHovered = false
+        if !isDragging {
+            renderAppearance(animated: true)
+            restoreArrowCursor()
         }
-        NSCursor.arrow.set()
     }
 
     public override func cursorUpdate(with event: NSEvent) {
+        isHovered = true
         updateCursor()
     }
 
+    private func renderAppearance(animated: Bool) {
+        let alpha = CGFloat(SplitHandleMetrics.alpha(isHovered: isHovered, isDragging: isDragging))
+        guard animated else {
+            pillBarView.alphaValue = alpha
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = isHovered ? 0.12 : 0.18
+            pillBarView.animator().alphaValue = alpha
+        }
+    }
+
     private func updateCursor() {
+        let cursor = Self.resizeCursor(for: orientation)
+        pillBarView.resizeCursor = cursor
+        if !cursorIsPushed {
+            cursorController.push(cursor)
+            cursorIsPushed = true
+        }
+        cursorController.set(cursor)
+
+        // Some inactive panels apply the cursor only after AppKit finishes dispatching the current tracking
+        // event. Reassert once on the next main-loop turn so the hardware cursor does not snap back to arrow.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isHovered || self.isDragging else { return }
+            self.cursorController.set(cursor)
+        }
+    }
+
+    private func popCursor() {
+        guard cursorIsPushed else { return }
+        cursorController.pop()
+        cursorIsPushed = false
+    }
+
+    private func restoreArrowCursor() {
+        popCursor()
+        cursorController.set(.arrow)
+    }
+
+    static func resizeCursor(for orientation: SplitOrientation) -> NSCursor {
         if orientation == .horizontal {
-            NSCursor.resizeLeftRight.set()
+            return .resizeLeftRight
         } else {
-            NSCursor.resizeUpDown.set()
+            return .resizeUpDown
         }
     }
 
     // MARK: - Mouse Drag Interaction
 
     public override func mouseDown(with event: NSEvent) {
-        initialMousePoint = event.locationInWindow
+        if !isDragging {
+            isDragging = true
+            onDragStateChange?(true)
+        }
+        previousScreenPoint = convertPoint(toScreen: event.locationInWindow)
+        isHovered = true
+        renderAppearance(animated: false)
         updateCursor()
     }
 
     public override func mouseDragged(with event: NSEvent) {
-        guard let initial = initialMousePoint else { return }
-        let current = event.locationInWindow
-        let dx = current.x - initial.x
-        let dy = current.y - initial.y
+        guard let previous = previousScreenPoint else { return }
+        let current = convertPoint(toScreen: event.locationInWindow)
+        let delta = SplitHandleMetrics.ratioDelta(
+            from: previous,
+            to: current,
+            orientation: orientation
+        )
 
-        // Normalize delta based on screen scale
-        let delta: Double
-        if orientation == .horizontal {
-            delta = Double(dx) / 1000.0
-        } else {
-            // Invert dy because AppKit Y increases upwards
-            delta = Double(-dy) / 800.0
-        }
-
-        if abs(delta) > 0.001 {
+        if abs(delta) > 0.000_01 {
             onRatioDelta?(splitNodeID, leftChildIndex, delta)
-            initialMousePoint = current
+            previousScreenPoint = current
         }
     }
 
     public override func mouseUp(with event: NSEvent) {
-        initialMousePoint = nil
-        updateCursor()
+        let wasDragging = isDragging
+        isDragging = false
+        previousScreenPoint = nil
+        isHovered = handleContainerView.bounds.contains(event.locationInWindow)
+        renderAppearance(animated: false)
+        if isHovered {
+            updateCursor()
+        } else {
+            restoreArrowCursor()
+        }
+        if wasDragging {
+            onDragEnded?()
+            onDragStateChange?(false)
+        }
+    }
+
+    public override func orderOut(_ sender: Any?) {
+        restoreArrowCursor()
+        super.orderOut(sender)
     }
 }
