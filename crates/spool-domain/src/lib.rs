@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+mod capture;
 mod config;
 mod display;
 mod engine;
@@ -12,9 +13,11 @@ mod layout;
 mod observation;
 mod ports;
 mod reconcile;
+mod standin;
 mod tree;
 mod window;
 
+pub use capture::{Capture, CaptureFailure, WindowScreenshot};
 pub use config::{FocusWrapping, LayoutConfig, LayoutPadding, OffscreenCorner};
 pub use display::{DisplayInfo, SpaceSwitchOutcome};
 pub use engine::{
@@ -39,6 +42,7 @@ pub use reconcile::{
     DEFAULT_RECONCILE_INTERVAL, DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate,
     ReconcileScheduler, SyncStep,
 };
+pub use standin::{SnapshotTarget, StandIn, StandInContent, StandInPresenter};
 pub use tree::{ContainerNode, ContainerTree, NodeId, SplitOrientation};
 pub use window::{
     LiveWindow, Window, WindowFilterOptions, WindowLimits, WindowSnapshot, contains_point,

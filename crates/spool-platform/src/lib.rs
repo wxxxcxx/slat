@@ -4,9 +4,11 @@ mod accessibility;
 mod appkit;
 mod cg;
 mod skylight;
+mod system_capture;
 mod system_desktop;
 mod system_event_sources;
 mod system_observation;
+mod system_standin;
 mod system_window_writer;
 
 use dispatch2::{DispatchQueue, DispatchTime};
@@ -18,9 +20,11 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::Duration;
 
+pub use system_capture::SystemCapture;
 pub use system_desktop::SystemDesktop;
 pub use system_event_sources::SystemEventSources;
 pub use system_observation::SystemWindowObserver;
+pub use system_standin::{StandInWindowAttributes, SystemStandInPresenter};
 pub use system_window_writer::SystemWindowWriter;
 
 /// Cross-process daemon ownership lock shared by the Swift and Rust migration

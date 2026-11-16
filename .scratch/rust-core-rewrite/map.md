@@ -58,3 +58,5 @@
 - 支持或验证 macOS 14–26；最低支持版本固定为 macOS 27。相关 ticket 为 [在 macOS 14 复验 Apple P0 兼容门](issues/11-macos14-apple-p0-recheck.md)。
 - 在最终 cutover 后长期维护 Swift/Rust 两套 daemon 或保留生产 backend selector。
 - 向 crates.io 发布任何 Spool Rust crate；所有 crate 均 `publish = false`，本迁移不承担外部 API 兼容性。
+
+- [Ticket 22 — Stand-in、截图与四态代理](issues/22-standins-capture-four-state.md): Rust 复用单一四态与 per-Space 生命周期，新增 AppKit stand-in、后台 ScreenCaptureKit worker、generation 失效保护与真实系统证据；实际 Space 切换与 F3 保留为明确证据边界。

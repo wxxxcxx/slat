@@ -1,0 +1,217 @@
+//! AppKit implementation of the StandInPresenter engine port.
+
+use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, rc::Retained};
+use objc2_app_kit::{
+    NSBackingStoreType, NSColor, NSImage, NSImageView, NSNormalWindowLevel, NSRunningApplication,
+    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
+    NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
+};
+use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
+use spool_domain::{
+    DisplayAndSpaceReading, Rect, SnapshotTarget, StandIn, StandInContent, StandInPresenter,
+    WindowId, WindowReading,
+};
+use std::collections::BTreeMap;
+use std::ffi::c_void;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StandInWindowAttributes {
+    pub window_id: WindowId,
+    pub level: i64,
+    pub transient: bool,
+    pub managed: bool,
+    pub can_join_all_spaces: bool,
+}
+
+struct StandInWindow {
+    window: Retained<NSWindow>,
+    effect_view: Retained<NSVisualEffectView>,
+    snapshot_view: Retained<NSImageView>,
+    icon_view: Retained<NSImageView>,
+}
+
+pub struct SystemStandInPresenter {
+    marker: MainThreadMarker,
+    desktop: super::SystemDesktop,
+    windows: BTreeMap<WindowId, StandInWindow>,
+}
+
+impl SystemStandInPresenter {
+    pub fn new(desktop: super::SystemDesktop) -> Result<Self, String> {
+        let marker = MainThreadMarker::new().ok_or_else(|| {
+            "SystemStandInPresenter must be constructed on the main thread".to_string()
+        })?;
+        Ok(Self {
+            marker,
+            desktop,
+            windows: BTreeMap::new(),
+        })
+    }
+
+    pub fn window_attributes(&self, stand_in: StandIn) -> Option<StandInWindowAttributes> {
+        let window = &self.windows.get(&stand_in)?.window;
+        let behavior = window.collectionBehavior();
+        Some(StandInWindowAttributes {
+            window_id: WindowId(window.windowNumber().max(0) as u32),
+            level: window.level() as i64,
+            transient: behavior.contains(NSWindowCollectionBehavior::Transient),
+            managed: behavior.contains(NSWindowCollectionBehavior::Managed),
+            can_join_all_spaces: behavior.contains(NSWindowCollectionBehavior::CanJoinAllSpaces),
+        })
+    }
+
+    pub fn presented_count(&self) -> usize {
+        self.windows.len()
+    }
+
+    fn app_kit_rect(&self, rect: Rect) -> Result<NSRect, String> {
+        let displays = self
+            .desktop
+            .displays()
+            .map_err(|error| format!("read displays for stand-in placement: {error}"))?;
+        let display = displays
+            .iter()
+            .find(|display| display.is_active)
+            .or_else(|| displays.first())
+            .ok_or_else(|| "no display available for stand-in placement".to_string())?;
+        let flip_height = displays
+            .iter()
+            .find(|candidate| candidate.frame.origin.x == 0.0 && candidate.frame.origin.y == 0.0)
+            .map(|candidate| candidate.frame.origin.y + candidate.frame.size.height)
+            .unwrap_or(display.frame.origin.y + display.frame.size.height);
+        Ok(NSRect::new(
+            NSPoint::new(
+                rect.origin.x,
+                flip_height - rect.origin.y - rect.size.height,
+            ),
+            NSSize::new(rect.size.width, rect.size.height),
+        ))
+    }
+
+    fn proxy(&mut self, stand_in: StandIn) -> Result<&mut StandInWindow, String> {
+        if !self.windows.contains_key(&stand_in) {
+            let window = unsafe {
+                NSWindow::initWithContentRect_styleMask_backing_defer(
+                    NSWindow::alloc(self.marker),
+                    NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0)),
+                    NSWindowStyleMask::Borderless,
+                    NSBackingStoreType::Buffered,
+                    false,
+                )
+            };
+            window.setOpaque(false);
+            window.setBackgroundColor(Some(&NSColor::clearColor()));
+            window.setHasShadow(true);
+            window.setLevel(NSNormalWindowLevel);
+            window.setCollectionBehavior(
+                NSWindowCollectionBehavior::Transient | NSWindowCollectionBehavior::IgnoresCycle,
+            );
+            unsafe { window.setReleasedWhenClosed(false) };
+
+            let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
+            let effect_view =
+                NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(self.marker), frame);
+            effect_view.setMaterial(NSVisualEffectMaterial::HUDWindow);
+            effect_view.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+            effect_view.setState(NSVisualEffectState::Active);
+
+            let snapshot_view = NSImageView::initWithFrame(NSImageView::alloc(self.marker), frame);
+            let icon_view = NSImageView::initWithFrame(NSImageView::alloc(self.marker), frame);
+            snapshot_view.setHidden(true);
+            effect_view.addSubview(&snapshot_view);
+            effect_view.addSubview(&icon_view);
+            window.setContentView(Some(&effect_view));
+
+            let pid = self
+                .desktop
+                .live_window(stand_in)
+                .ok()
+                .flatten()
+                .map(|live| live.window.pid.0)
+                .unwrap_or(0);
+            if let Some(application) =
+                NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+                && let Some(icon) = application.icon()
+            {
+                icon_view.setImage(Some(&icon));
+            }
+
+            self.windows.insert(
+                stand_in,
+                StandInWindow {
+                    window,
+                    effect_view,
+                    snapshot_view,
+                    icon_view,
+                },
+            );
+        }
+        Ok(self.windows.get_mut(&stand_in).expect("stand-in inserted"))
+    }
+}
+
+impl StandInPresenter for SystemStandInPresenter {
+    fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent) {
+        let app_kit_rect = match self.app_kit_rect(rect) {
+            Ok(rect) => rect,
+            Err(_) => return,
+        };
+        let Ok(window) = self.proxy(stand_in) else {
+            return;
+        };
+        window.window.setFrame_display(app_kit_rect, true);
+        let bounds = NSRect::new(
+            NSPoint::new(0.0, 0.0),
+            NSSize::new(app_kit_rect.size.width, app_kit_rect.size.height),
+        );
+        window.effect_view.setFrame(bounds);
+        window.snapshot_view.setFrame(bounds);
+        let icon_side = bounds
+            .size
+            .width
+            .min(bounds.size.height)
+            .mul_add(0.4, 0.0)
+            .min(48.0);
+        window.icon_view.setFrame(NSRect::new(
+            NSPoint::new(
+                (bounds.size.width - icon_side) / 2.0,
+                (bounds.size.height - icon_side) / 2.0,
+            ),
+            NSSize::new(icon_side, icon_side),
+        ));
+
+        match content {
+            StandInContent::Snapshot(Some(screenshot)) => {
+                let data = unsafe {
+                    NSData::dataWithBytes_length(
+                        screenshot.data.as_ptr() as *const c_void,
+                        screenshot.data.len(),
+                    )
+                };
+                if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
+                    window.snapshot_view.setImage(Some(&image));
+                }
+                window.snapshot_view.setHidden(false);
+            }
+            StandInContent::Snapshot(None) => {
+                // Keep the last frame while the worker refreshes the proxy. The
+                // image is stretched to the new bounds by AppKit.
+                window.snapshot_view.setHidden(false);
+            }
+            StandInContent::IconOnly => {
+                window.snapshot_view.setHidden(true);
+            }
+        }
+        window.window.orderFrontRegardless();
+    }
+
+    fn dismiss(&mut self, stand_in: StandIn) {
+        if let Some(window) = self.windows.remove(&stand_in) {
+            window.window.orderOut(None);
+        }
+    }
+
+    fn register_snapshot(&mut self, _stand_in: StandIn, _target: SnapshotTarget) {}
+
+    fn unregister_snapshot(&mut self, _stand_in: StandIn) {}
+}

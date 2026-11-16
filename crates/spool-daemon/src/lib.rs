@@ -4,17 +4,21 @@
 
 mod engine_host;
 mod rpc_pump;
+mod snapshot_worker;
+mod standin_host;
 
 use engine_host::{EngineHost, FileDiagnostics};
 use rpc_pump::{MainThreadCall, MainThreadInput};
 use serde_json::{Value, json};
+use snapshot_worker::ThreadedSnapshotWorker;
 use spool_config::{load_startup, user_config_path};
 use spool_domain::{SystemEventObserving, WindowObserving};
 use spool_ipc::{RPCRequest, RPCResponse, ReceiveOutcome, RpcServer};
 use spool_platform::{
-    InstanceLock, SystemDesktop, SystemEventSources, SystemWindowObserver, SystemWindowWriter,
-    run_appkit_accessory,
+    InstanceLock, SystemCapture, SystemDesktop, SystemEventSources, SystemStandInPresenter,
+    SystemWindowObserver, SystemWindowWriter, run_appkit_accessory,
 };
+use standin_host::ManagedStandIns;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -115,6 +119,15 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             let _ = event_tx.send(MainThreadInput::SystemEvent(event));
         })));
 
+        let presenter = SystemStandInPresenter::new(SystemDesktop::new())?;
+        let snapshots = ThreadedSnapshotWorker::new(
+            engine_config.snapshot_refresh_interval_ms,
+            SystemDesktop::new(),
+            SystemWindowWriter::new(),
+            SystemCapture::new(),
+            FileDiagnostics::new(run_config.log_path.clone()),
+        );
+        let standins = ManagedStandIns::new(Box::new(presenter), Box::new(snapshots));
         let mut engine = EngineHost::new(
             engine_config,
             SystemDesktop::new(),
@@ -122,6 +135,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             FileDiagnostics::new(run_config.log_path.clone()),
             Box::new(observer),
             Box::new(events),
+            Box::new(standins),
         );
         if !e2e_empty_desktop() {
             engine.start();

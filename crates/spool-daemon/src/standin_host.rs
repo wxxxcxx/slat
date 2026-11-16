@@ -1,0 +1,400 @@
+//! Main-thread owner of stand-in windows and background snapshot generations.
+
+use crate::snapshot_worker::{SnapshotWorkerEvent, ThreadedSnapshotWorker};
+use spool_domain::{
+    Capture, DiagnosticsReporting, Rect, SnapshotTarget, StandIn, StandInContent, StandInPresenter,
+    WindowId, WindowReading, WindowWriting,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) trait SnapshotRuntime {
+    fn start(&mut self);
+    fn stop(&mut self);
+    fn register(&self, window_id: WindowId, generation: u64, target: SnapshotTarget);
+    fn unregister(&self, window_id: WindowId);
+    fn drain_events(&self) -> Vec<SnapshotWorkerEvent>;
+}
+
+impl<D, W, C, G> SnapshotRuntime for ThreadedSnapshotWorker<D, W, C, G>
+where
+    D: WindowReading + Clone + Send + 'static,
+    W: WindowWriting + Clone + Send + 'static,
+    C: Capture + Clone + Send + 'static,
+    G: DiagnosticsReporting + Clone + Send + 'static,
+{
+    fn start(&mut self) {
+        ThreadedSnapshotWorker::start(self);
+    }
+
+    fn stop(&mut self) {
+        ThreadedSnapshotWorker::stop(self);
+    }
+
+    fn register(&self, window_id: WindowId, generation: u64, target: SnapshotTarget) {
+        ThreadedSnapshotWorker::register(self, window_id, generation, target);
+    }
+
+    fn unregister(&self, window_id: WindowId) {
+        ThreadedSnapshotWorker::unregister(self, window_id);
+    }
+
+    fn drain_events(&self) -> Vec<SnapshotWorkerEvent> {
+        ThreadedSnapshotWorker::drain_events(self)
+    }
+}
+
+pub(crate) trait EngineStandIns: StandInPresenter {
+    fn start(&mut self);
+    fn stop(&mut self);
+    fn drain_events(&mut self);
+    fn dismiss_all(&mut self);
+    fn retain_presented(&mut self, keep: &BTreeSet<WindowId>);
+}
+
+pub(crate) struct ManagedStandIns {
+    presenter: Box<dyn StandInPresenter>,
+    snapshots: Box<dyn SnapshotRuntime>,
+    presented_rects: BTreeMap<WindowId, Rect>,
+    snapshot_targets: BTreeMap<WindowId, (u64, SnapshotTarget)>,
+    next_generation: u64,
+}
+
+impl ManagedStandIns {
+    pub(crate) fn new(
+        presenter: Box<dyn StandInPresenter>,
+        snapshots: Box<dyn SnapshotRuntime>,
+    ) -> Self {
+        Self {
+            presenter,
+            snapshots,
+            presented_rects: BTreeMap::new(),
+            snapshot_targets: BTreeMap::new(),
+            next_generation: 0,
+        }
+    }
+
+    fn next_generation(&mut self) -> u64 {
+        self.next_generation = self.next_generation.wrapping_add(1).max(1);
+        self.next_generation
+    }
+
+    #[cfg(test)]
+    fn generation_for(&self, window_id: WindowId) -> Option<u64> {
+        self.snapshot_targets
+            .get(&window_id)
+            .map(|(generation, _)| *generation)
+    }
+}
+
+impl StandInPresenter for ManagedStandIns {
+    fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent) {
+        self.presented_rects.insert(stand_in, rect);
+        self.presenter.present(stand_in, rect, content);
+    }
+
+    fn dismiss(&mut self, stand_in: StandIn) {
+        self.unregister_snapshot(stand_in);
+        if self.presented_rects.remove(&stand_in).is_some() {
+            self.presenter.dismiss(stand_in);
+        }
+    }
+
+    fn register_snapshot(&mut self, stand_in: StandIn, target: SnapshotTarget) {
+        if self
+            .snapshot_targets
+            .get(&stand_in)
+            .is_some_and(|(_, existing)| *existing == target)
+        {
+            return;
+        }
+        let generation = self.next_generation();
+        self.snapshot_targets.insert(stand_in, (generation, target));
+        self.snapshots.register(stand_in, generation, target);
+    }
+
+    fn unregister_snapshot(&mut self, stand_in: StandIn) {
+        if self.snapshot_targets.remove(&stand_in).is_some() {
+            self.next_generation();
+            self.snapshots.unregister(stand_in);
+        }
+    }
+}
+
+impl EngineStandIns for ManagedStandIns {
+    fn start(&mut self) {
+        self.snapshots.start();
+    }
+
+    fn stop(&mut self) {
+        self.snapshots.stop();
+        self.presented_rects.clear();
+        self.snapshot_targets.clear();
+    }
+
+    fn drain_events(&mut self) {
+        for event in self.snapshots.drain_events() {
+            let window_id = event.window_id();
+            let Some((generation, _)) = self.snapshot_targets.get(&window_id) else {
+                continue;
+            };
+            if *generation != event.generation() {
+                continue;
+            }
+            let Some(rect) = self.presented_rects.get(&window_id).copied() else {
+                continue;
+            };
+            match event {
+                SnapshotWorkerEvent::Ready { screenshot, .. } => {
+                    self.presenter.present(
+                        window_id,
+                        rect,
+                        StandInContent::Snapshot(Some(screenshot)),
+                    );
+                }
+                SnapshotWorkerEvent::PermissionDenied { .. } => {
+                    self.presenter
+                        .present(window_id, rect, StandInContent::IconOnly);
+                }
+                SnapshotWorkerEvent::Unavailable { reason, .. } => {
+                    let _ = reason;
+                }
+            }
+        }
+    }
+
+    fn dismiss_all(&mut self) {
+        let ids = self.presented_rects.keys().copied().collect::<Vec<_>>();
+        for window_id in ids {
+            self.dismiss(window_id);
+        }
+        self.snapshot_targets.clear();
+    }
+
+    fn retain_presented(&mut self, keep: &BTreeSet<WindowId>) {
+        let ids = self.presented_rects.keys().copied().collect::<Vec<_>>();
+        for window_id in ids {
+            if !keep.contains(&window_id) {
+                self.dismiss(window_id);
+            }
+        }
+        let snapshot_ids = self.snapshot_targets.keys().copied().collect::<Vec<_>>();
+        for window_id in snapshot_ids {
+            if !keep.contains(&window_id) {
+                self.unregister_snapshot(window_id);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EngineStandIns, ManagedStandIns, SnapshotRuntime};
+    use crate::snapshot_worker::SnapshotWorkerEvent;
+    use spool_domain::{
+        Rect, Size, SnapshotTarget, StandIn, StandInContent, StandInPresenter, WindowId,
+        WindowScreenshot,
+    };
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[derive(Default)]
+    struct Presenter {
+        events: Rc<RefCell<Vec<(WindowId, StandInContent)>>>,
+        dismissed: Rc<RefCell<Vec<WindowId>>>,
+    }
+
+    impl StandInPresenter for Presenter {
+        fn present(&mut self, stand_in: StandIn, _rect: Rect, content: StandInContent) {
+            self.events.borrow_mut().push((stand_in, content));
+        }
+
+        fn dismiss(&mut self, stand_in: StandIn) {
+            self.dismissed.borrow_mut().push(stand_in);
+        }
+    }
+
+    #[derive(Default)]
+    struct Runtime {
+        events: RefCell<Vec<SnapshotWorkerEvent>>,
+        registrations: RefCell<Vec<(WindowId, u64)>>,
+        unregistered: RefCell<Vec<WindowId>>,
+    }
+
+    impl SnapshotRuntime for Rc<RefCell<Runtime>> {
+        fn start(&mut self) {}
+        fn stop(&mut self) {}
+        fn register(&self, window_id: WindowId, generation: u64, _target: SnapshotTarget) {
+            self.borrow_mut()
+                .registrations
+                .borrow_mut()
+                .push((window_id, generation));
+        }
+        fn unregister(&self, window_id: WindowId) {
+            self.borrow_mut().unregistered.borrow_mut().push(window_id);
+        }
+        fn drain_events(&self) -> Vec<SnapshotWorkerEvent> {
+            std::mem::take(&mut *self.borrow().events.borrow_mut())
+        }
+    }
+
+    fn screenshot(byte: u8) -> WindowScreenshot {
+        WindowScreenshot {
+            data: vec![byte],
+            pixel_width: 100,
+            pixel_height: 50,
+        }
+    }
+
+    #[test]
+    fn late_events_from_an_older_generation_cannot_replace_the_current_snapshot() {
+        let presented = Rc::new(RefCell::new(Vec::new()));
+        let dismissed = Rc::new(RefCell::new(Vec::new()));
+        let presenter = Presenter {
+            events: presented.clone(),
+            dismissed,
+        };
+        let runtime = Rc::new(RefCell::new(Runtime::default()));
+        let mut managed = ManagedStandIns::new(Box::new(presenter), Box::new(runtime.clone()));
+        let window_id = WindowId(60);
+        managed.present(
+            window_id,
+            Rect::new(0.0, 0.0, 400.0, 200.0),
+            StandInContent::Snapshot(None),
+        );
+        managed.register_snapshot(
+            window_id,
+            SnapshotTarget {
+                target_aspect_ratio: 2.0,
+                best_capture_size: Size::new(800.0, 400.0),
+            },
+        );
+        let first_generation = managed.generation_for(window_id).unwrap();
+        managed.register_snapshot(
+            window_id,
+            SnapshotTarget {
+                target_aspect_ratio: 1.0,
+                best_capture_size: Size::new(500.0, 500.0),
+            },
+        );
+        let second_generation = managed.generation_for(window_id).unwrap();
+        assert!(second_generation > first_generation);
+
+        runtime.borrow().events.borrow_mut().extend([
+            SnapshotWorkerEvent::Ready {
+                window_id,
+                generation: first_generation,
+                screenshot: screenshot(1),
+            },
+            SnapshotWorkerEvent::Ready {
+                window_id,
+                generation: second_generation,
+                screenshot: screenshot(2),
+            },
+        ]);
+        managed.drain_events();
+
+        let events = presented.borrow();
+        assert_eq!(events.len(), 2, "initial present + only current generation");
+        assert_eq!(events[1].1, StandInContent::Snapshot(Some(screenshot(2))));
+    }
+
+    #[test]
+    fn dismiss_invalidates_inflight_work_and_destroys_the_stand_in_exactly_once() {
+        let presented = Rc::new(RefCell::new(Vec::new()));
+        let dismissed = Rc::new(RefCell::new(Vec::new()));
+        let presenter = Presenter {
+            events: presented.clone(),
+            dismissed: dismissed.clone(),
+        };
+        let runtime = Rc::new(RefCell::new(Runtime::default()));
+        let mut managed = ManagedStandIns::new(Box::new(presenter), Box::new(runtime.clone()));
+        let window_id = WindowId(61);
+        managed.present(
+            window_id,
+            Rect::new(0.0, 0.0, 400.0, 200.0),
+            StandInContent::Snapshot(None),
+        );
+        managed.register_snapshot(
+            window_id,
+            SnapshotTarget {
+                target_aspect_ratio: 2.0,
+                best_capture_size: Size::new(800.0, 400.0),
+            },
+        );
+        let generation = managed.generation_for(window_id).unwrap();
+
+        managed.dismiss(window_id);
+        managed.dismiss(window_id);
+        runtime
+            .borrow()
+            .events
+            .borrow_mut()
+            .push(SnapshotWorkerEvent::Ready {
+                window_id,
+                generation,
+                screenshot: screenshot(9),
+            });
+        managed.drain_events();
+
+        assert_eq!(dismissed.borrow().as_slice(), &[window_id]);
+        assert_eq!(
+            presented.borrow().len(),
+            1,
+            "late frame must not resurrect a dismissed stand-in"
+        );
+        assert_eq!(
+            runtime.borrow().unregistered.borrow().as_slice(),
+            &[window_id]
+        );
+    }
+
+    #[test]
+    fn permission_denial_degrades_in_place_and_a_later_frame_restores_snapshot_content() {
+        let presented = Rc::new(RefCell::new(Vec::new()));
+        let presenter = Presenter {
+            events: presented.clone(),
+            dismissed: Rc::default(),
+        };
+        let runtime = Rc::new(RefCell::new(Runtime::default()));
+        let mut managed = ManagedStandIns::new(Box::new(presenter), Box::new(runtime.clone()));
+        let window_id = WindowId(62);
+        managed.present(
+            window_id,
+            Rect::new(5.0, 6.0, 400.0, 200.0),
+            StandInContent::Snapshot(None),
+        );
+        managed.register_snapshot(
+            window_id,
+            SnapshotTarget {
+                target_aspect_ratio: 2.0,
+                best_capture_size: Size::new(800.0, 400.0),
+            },
+        );
+        let generation = managed.generation_for(window_id).unwrap();
+        runtime.borrow().events.borrow_mut().extend([
+            SnapshotWorkerEvent::PermissionDenied {
+                window_id,
+                generation,
+            },
+            SnapshotWorkerEvent::Ready {
+                window_id,
+                generation,
+                screenshot: screenshot(7),
+            },
+        ]);
+        managed.drain_events();
+
+        assert_eq!(
+            presented
+                .borrow()
+                .iter()
+                .map(|event| event.1.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                StandInContent::Snapshot(None),
+                StandInContent::IconOnly,
+                StandInContent::Snapshot(Some(screenshot(7))),
+            ]
+        );
+    }
+}

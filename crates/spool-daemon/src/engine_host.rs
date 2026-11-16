@@ -1,3 +1,4 @@
+use crate::standin_host::EngineStandIns;
 use serde_json::{Value, json};
 use spool_domain::{
     DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayInfo, EngineCommand,
@@ -26,6 +27,7 @@ where
     diagnostics: G,
     observer: Box<dyn WindowObserving>,
     events: Box<dyn SystemEventObserving>,
+    standins: Box<dyn EngineStandIns>,
     scheduler: ReconcileScheduler,
     managed_processes: Vec<ProcessId>,
 }
@@ -43,6 +45,7 @@ where
         diagnostics: G,
         observer: Box<dyn WindowObserving>,
         events: Box<dyn SystemEventObserving>,
+        standins: Box<dyn EngineStandIns>,
     ) -> Self {
         Self {
             engine: EngineState::new(config),
@@ -51,12 +54,14 @@ where
             diagnostics,
             observer,
             events,
+            standins,
             scheduler: ReconcileScheduler::new(),
             managed_processes: Vec::new(),
         }
     }
 
     pub(crate) fn start(&mut self) {
+        self.standins.start();
         if let Err(error) = self.events.start() {
             self.report_error("system event observation unavailable", error);
         }
@@ -69,6 +74,8 @@ where
     pub(crate) fn stop(&mut self) {
         self.observer.stop();
         self.events.stop();
+        self.standins.stop();
+        self.standins.dismiss_all();
     }
 
     pub(crate) fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
@@ -79,7 +86,10 @@ where
             } => self.retile_and_apply(),
             EngineCommandResult::Toggled {
                 tiling_enabled: false,
-            } => self.engine.model_mut().layout_memory.clear(),
+            } => {
+                self.engine.model_mut().layout_memory.clear();
+                self.standins.dismiss_all();
+            }
             EngineCommandResult::Layout {
                 status: spool_domain::LayoutCommandStatus::Changed,
                 ..
@@ -101,6 +111,7 @@ where
     }
 
     pub(crate) fn on_tick(&mut self) {
+        self.standins.drain_events();
         if self.scheduler.take_for_tick().is_some() {
             self.sync_windows();
         }
@@ -171,6 +182,7 @@ where
         }
         self.engine.retile(&window_ids, display.visible_frame);
         self.observe_managed_applications(&window_ids);
+        self.retain_current_standins();
         self.apply_layout_for(&display);
     }
 
@@ -195,6 +207,7 @@ where
                 return;
             }
         };
+        self.retain_current_standins();
         for step in SyncStep::steps(membership_changed) {
             match step {
                 SyncStep::Layout => self.apply_layout_for(&display),
@@ -253,6 +266,9 @@ where
         if self.engine.current_space() == Some(active_space) {
             return;
         }
+        // Old-Space stand-ins must die before the new tree is adopted. Otherwise
+        // the first layout of the new Space can reuse their old geometry/content.
+        self.standins.dismiss_all();
         self.engine.switch_space(active_space);
         self.report_state_transition("space changed", "space", active_space.0.to_string());
 
@@ -489,8 +505,20 @@ where
             &self.desktop,
             &self.writer,
             &self.diagnostics,
+            self.standins.as_mut(),
             &mut model.layout_memory,
         );
+    }
+
+    fn retain_current_standins(&mut self) {
+        let keep = self
+            .engine
+            .model()
+            .tree
+            .all_window_ids()
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        self.standins.retain_presented(&keep);
     }
 
     fn report_observation_failure(&self, failure: &WindowObservationFailure) {
@@ -597,16 +625,18 @@ fn unix_time() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::EngineHost;
+    use crate::standin_host::EngineStandIns;
     use spool_domain::{
         DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId, DisplayInfo,
         EngineCommand, EngineCommandResult, LayoutConfig, LiveWindow, ManualReconcileOutcome,
-        Point, ProcessId, ReadError, ReconcileGate, Rect, SpaceId, SplitOrientation, Window,
+        Point, ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect, SnapshotTarget,
+        SpaceId, SplitOrientation, StandIn, StandInContent, StandInPresenter, Window,
         WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
         WindowObservationFailure, WindowObserving, WindowReading, WindowWriteError, WindowWriting,
     };
     use spool_domain::{SystemEvent, SystemEventObserving};
     use std::cell::RefCell;
-    use std::collections::HashMap;
+    use std::collections::{BTreeSet, HashMap};
     use std::rc::Rc;
 
     #[derive(Clone)]
@@ -812,6 +842,65 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct TestStandIns;
+
+    impl StandInPresenter for TestStandIns {
+        fn present(&mut self, _stand_in: StandIn, _rect: DomainRect, _content: StandInContent) {}
+        fn dismiss(&mut self, _stand_in: StandIn) {}
+        fn register_snapshot(&mut self, _stand_in: StandIn, _target: SnapshotTarget) {}
+        fn unregister_snapshot(&mut self, _stand_in: StandIn) {}
+    }
+
+    impl EngineStandIns for TestStandIns {
+        fn start(&mut self) {}
+        fn stop(&mut self) {}
+        fn drain_events(&mut self) {}
+        fn dismiss_all(&mut self) {}
+        fn retain_presented(&mut self, _keep: &BTreeSet<WindowId>) {}
+    }
+
+    #[derive(Clone, Default)]
+    struct RecordingEngineStandIns {
+        events: Rc<RefCell<Vec<String>>>,
+        presented: BTreeSet<WindowId>,
+    }
+
+    impl StandInPresenter for RecordingEngineStandIns {
+        fn present(&mut self, stand_in: StandIn, _rect: DomainRect, _content: StandInContent) {
+            self.presented.insert(stand_in);
+            self.events
+                .borrow_mut()
+                .push(format!("present:{}", stand_in.0));
+        }
+
+        fn dismiss(&mut self, stand_in: StandIn) {
+            if self.presented.remove(&stand_in) {
+                self.events
+                    .borrow_mut()
+                    .push(format!("dismiss:{}", stand_in.0));
+            }
+        }
+    }
+
+    impl EngineStandIns for RecordingEngineStandIns {
+        fn start(&mut self) {}
+        fn stop(&mut self) {}
+        fn drain_events(&mut self) {}
+        fn dismiss_all(&mut self) {
+            let ids = self.presented.iter().copied().collect::<Vec<_>>();
+            for window_id in ids {
+                self.dismiss(window_id);
+            }
+        }
+        fn retain_presented(&mut self, keep: &BTreeSet<WindowId>) {
+            let remove = self.presented.difference(keep).copied().collect::<Vec<_>>();
+            for window_id in remove {
+                self.dismiss(window_id);
+            }
+        }
+    }
+
     fn live_window(id: WindowId) -> LiveWindow {
         LiveWindow {
             window: Window {
@@ -874,6 +963,7 @@ mod tests {
             diagnostics.clone(),
             Box::new(TestObserver::default()),
             Box::new(TestEvents::default()),
+            Box::new(TestStandIns),
         );
         (host, state, diagnostics)
     }
@@ -1162,5 +1252,72 @@ mod tests {
         assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
         assert!(world.borrow().writes > writes);
         assert_eq!(world.borrow().frames[&WindowId(1)], expected);
+    }
+
+    #[test]
+    fn a_space_switch_dismisses_old_stand_ins_before_presenting_the_new_space() {
+        let window_id = WindowId(1);
+        let world = TestWorld {
+            windows: vec![live_window(window_id)],
+            limits: HashMap::from([(
+                window_id,
+                WindowLimits {
+                    min_width: Some(1_500.0),
+                    min_height: Some(1_200.0),
+                    ..WindowLimits::unconstrained()
+                },
+            )]),
+            frames: HashMap::new(),
+            spaces: HashMap::from([(window_id, vec![SpaceId(7)])]),
+            space: SpaceId(7),
+            reads: 0,
+            writes: 0,
+            fail_spaces_for: None,
+            clamp_frames_to: None,
+        };
+        let state = Rc::new(RefCell::new(world));
+        let standins = RecordingEngineStandIns::default();
+        let events = standins.events.clone();
+        let mut host = EngineHost::new(
+            LayoutConfig {
+                padding: spool_domain::LayoutPadding {
+                    top: 0.0,
+                    bottom: 0.0,
+                    left: 0.0,
+                    right: 0.0,
+                },
+                gap: 0.0,
+                ..LayoutConfig::default()
+            },
+            TestDesktop(state.clone()),
+            TestWriter(state.clone()),
+            TestDiagnostics::default(),
+            Box::new(TestObserver::default()),
+            Box::new(TestEvents::default()),
+            Box::new(standins),
+        );
+
+        host.start();
+        assert_eq!(events.borrow().as_slice(), &["present:1"]);
+
+        state.borrow_mut().space = SpaceId(8);
+        state
+            .borrow_mut()
+            .spaces
+            .insert(window_id, vec![SpaceId(8)]);
+        host.on_system_event(SystemEvent::SpaceChanged);
+        host.on_tick();
+
+        let kinds = events
+            .borrow()
+            .iter()
+            .map(|event| event.split(':').next().unwrap_or_default().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            kinds,
+            vec!["present", "dismiss", "present"],
+            "old Space stand-in must be destroyed before the new layout presents: {:?}",
+            events.borrow()
+        );
     }
 }
