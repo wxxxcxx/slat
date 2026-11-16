@@ -246,8 +246,8 @@ pub(crate) fn is_standard_window(facts: &AXWindowFacts) -> Option<bool> {
 }
 
 pub(crate) fn live_window(window: Window, facts: Option<&AXWindowFacts>) -> LiveWindow {
-    let hidden = application_is_hidden(window.pid)
-        .unwrap_or_else(|| super::appkit::app_is_hidden(window.pid.0));
+    let hidden = super::appkit::app_is_hidden(window.pid.0)
+        || application_is_hidden(window.pid).unwrap_or(false);
     LiveWindow {
         window,
         frame: facts.and_then(|facts| facts.frame),

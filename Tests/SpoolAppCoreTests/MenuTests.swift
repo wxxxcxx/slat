@@ -32,18 +32,17 @@ private final class RecordingMenuRPCTransport: MenuRPCTransport {
 @MainActor
 private final class RecordingDaemonLifecycle: DaemonLifecycleController {
     var launchCount = 0
-    var terminateCount = 0
     var forgetCount = 0
+    var ownedDaemonRunning = false
     var onLaunch: () -> Void = {}
 
     func launch() throws {
         launchCount += 1
+        ownedDaemonRunning = true
         onLaunch()
     }
 
-    func terminate() {
-        terminateCount += 1
-    }
+    func isOwnedDaemonRunning() -> Bool { ownedDaemonRunning }
 
     func forgetExitedProcess() {
         forgetCount += 1
@@ -117,6 +116,32 @@ struct MenuTests {
 
         #expect(transport.timeouts.last == 3)
         #expect(menu.items.contains { $0.title == "Daemon: not running" })
+    }
+
+    @Test("App exit quits only the daemon this App launched, through IPC")
+    func appExitUsesIPCOnlyForOwnedDaemon() throws {
+        let ownedTransport = RecordingMenuRPCTransport(running: false)
+        let lifecycle = RecordingDaemonLifecycle()
+        lifecycle.onLaunch = { ownedTransport.running = true }
+        let owned = AppDelegate(transport: ownedTransport, lifecycleController: lifecycle)
+        _ = owned.makeMenu()
+        performMenuItem("Start Daemon", in: owned.makeMenu())
+
+        #expect(owned.applicationShouldTerminate(NSApplication.shared) == .terminateNow)
+        #expect(ownedTransport.requests.map(\.method).suffix(2) == [
+            RPCMethod.status.rawValue,
+            RPCMethod.quit.rawValue,
+        ])
+        #expect(ownedTransport.timeouts.last == 30)
+
+        let externalTransport = RecordingMenuRPCTransport(running: true)
+        let external = AppDelegate(
+            transport: externalTransport,
+            lifecycleController: RecordingDaemonLifecycle()
+        )
+        _ = external.makeMenu()
+        #expect(external.applicationShouldTerminate(NSApplication.shared) == .terminateNow)
+        #expect(externalTransport.requests.isEmpty)
     }
 
     @Test("toggle, floating, and rescue menu items use the canonical RPC methods")

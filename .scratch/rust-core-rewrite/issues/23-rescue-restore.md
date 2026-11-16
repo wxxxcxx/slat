@@ -12,3 +12,7 @@ Status: resolved
 - [x] 多显示器、不可读 frame、被系统 clamp、隐藏/最小化窗口的恢复边界完成 parity。
 - [x] 每次无法恢复的窗口产生 error 诊断，不静默遗漏。
 - [x] 相关 Rescue、GracefulRestore、SafetyRestore 与 MultiDisplay suites 有终态替代，真实窗口 probe 通过。
+
+### Review follow-up
+
+隐藏边界不再以 `not_performed` 冒充通过：helper 通过真实 `NSWindow.orderOut/orderFront` 隐藏与恢复，probe 验证 restore 不移动隐藏窗口。单显示器时 `multi_display_restore` 明确输出 `skipped reason:single_display`，交付说明不声称该硬件边界已完成。

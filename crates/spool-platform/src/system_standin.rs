@@ -2,14 +2,13 @@
 
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
-    NSBackingStoreType, NSColor, NSImage, NSImageView, NSNormalWindowLevel, NSRunningApplication,
-    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
+    NSBackingStoreType, NSColor, NSImage, NSImageView, NSRunningApplication, NSVisualEffectView,
     NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
 use spool_domain::{
-    DisplayAndSpaceReading, Rect, SnapshotTarget, StandIn, StandInContent, StandInPresenter,
-    WindowId, WindowReading,
+    DisplayAndSpaceReading, Rect, SnapshotTarget, StandIn, StandInContent, StandInPresentationSpec,
+    StandInPresenter, WindowId, WindowReading,
 };
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -33,17 +32,22 @@ struct StandInWindow {
 pub struct SystemStandInPresenter {
     marker: MainThreadMarker,
     desktop: super::SystemDesktop,
+    presentation: StandInPresentationSpec,
     windows: BTreeMap<WindowId, StandInWindow>,
 }
 
 impl SystemStandInPresenter {
-    pub fn new(desktop: super::SystemDesktop) -> Result<Self, String> {
+    pub fn new(
+        desktop: super::SystemDesktop,
+        presentation: StandInPresentationSpec,
+    ) -> Result<Self, String> {
         let marker = MainThreadMarker::new().ok_or_else(|| {
             "SystemStandInPresenter must be constructed on the main thread".to_string()
         })?;
         Ok(Self {
             marker,
             desktop,
+            presentation,
             windows: BTreeMap::new(),
         })
     }
@@ -101,19 +105,21 @@ impl SystemStandInPresenter {
             };
             window.setOpaque(false);
             window.setBackgroundColor(Some(&NSColor::clearColor()));
-            window.setHasShadow(true);
-            window.setLevel(NSNormalWindowLevel);
-            window.setCollectionBehavior(
-                NSWindowCollectionBehavior::Transient | NSWindowCollectionBehavior::IgnoresCycle,
-            );
+            window.setHasShadow(self.presentation.has_shadow);
+            window.setLevel(super::presentation::window_level(
+                self.presentation.window_level,
+            ));
+            window.setCollectionBehavior(super::presentation::behavior(
+                self.presentation.collection_behavior,
+            ));
             unsafe { window.setReleasedWhenClosed(false) };
 
             let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
             let effect_view =
                 NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(self.marker), frame);
-            effect_view.setMaterial(NSVisualEffectMaterial::HUDWindow);
-            effect_view.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
-            effect_view.setState(NSVisualEffectState::Active);
+            effect_view.setMaterial(super::presentation::material(self.presentation.material));
+            effect_view.setBlendingMode(super::presentation::blending(self.presentation.blending));
+            effect_view.setState(super::presentation::state(self.presentation.state));
 
             let snapshot_view = NSImageView::initWithFrame(NSImageView::alloc(self.marker), frame);
             let icon_view = NSImageView::initWithFrame(NSImageView::alloc(self.marker), frame);
@@ -152,6 +158,7 @@ impl SystemStandInPresenter {
 
 impl StandInPresenter for SystemStandInPresenter {
     fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent) {
+        let presentation = self.presentation;
         let app_kit_rect = match self.app_kit_rect(rect) {
             Ok(rect) => rect,
             Err(_) => return,
@@ -170,8 +177,8 @@ impl StandInPresenter for SystemStandInPresenter {
             .size
             .width
             .min(bounds.size.height)
-            .mul_add(0.4, 0.0)
-            .min(48.0);
+            .mul_add(presentation.icon_side_fraction, 0.0)
+            .min(presentation.icon_max_side);
         window.icon_view.setFrame(NSRect::new(
             NSPoint::new(
                 (bounds.size.width - icon_side) / 2.0,

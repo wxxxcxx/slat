@@ -12,3 +12,7 @@ Status: resolved
 - [x] 无窗口或权限不足时有可区分的输出，不把失败伪装成空列表。
 - [x] 真实系统 probe 覆盖窗口枚举、约束、显示器/Space 和权限读取。
 - [x] 相关 Swift read-only suites 进入账本终态，Rust port/CLI/E2E 测试通过。
+
+### Review follow-up
+
+`spool status` 现在显示每个显示器、visible/full frame、managed Spaces 与当前 Space；daemon status 同时返回 `version` 和 `schema = spool-rpc-v1`，CLI 与 E2E golden/行为断言覆盖。

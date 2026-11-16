@@ -1,6 +1,6 @@
 use spool_domain::{
-    LiveWindow, PermissionReading, PermissionStatus, ReadError, WindowFilterOptions, WindowId,
-    WindowLimits, WindowReading,
+    DisplayAndSpaceReading, DisplayInfo, LiveWindow, PermissionReading, PermissionStatus,
+    ReadError, SpaceId, WindowFilterOptions, WindowId, WindowLimits, WindowReading,
 };
 use spool_ipc::RPCResponse;
 use std::fmt::Write;
@@ -8,7 +8,15 @@ use std::fmt::Write;
 #[derive(Debug, Clone)]
 pub(super) struct LocalStatus {
     pub permissions: PermissionStatus,
+    pub displays: Result<Vec<StatusDisplay>, ReadError>,
     pub windows: Result<Vec<StatusWindow>, ReadError>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct StatusDisplay {
+    pub display: DisplayInfo,
+    pub spaces: Result<Option<Vec<SpaceId>>, ReadError>,
+    pub current_space: Result<Option<SpaceId>, ReadError>,
 }
 
 #[derive(Debug, Clone)]
@@ -24,6 +32,7 @@ pub(super) struct StatusWindow {
 #[derive(Debug, Clone)]
 pub(super) struct DaemonDetails {
     pub version: String,
+    pub schema: String,
     pub tiling_enabled: bool,
     pub managed_windows: String,
     pub focused_window: String,
@@ -37,7 +46,7 @@ pub(super) enum DaemonStatus {
 
 pub(super) fn collect_local<D>(desktop: &D) -> LocalStatus
 where
-    D: PermissionReading + WindowReading,
+    D: PermissionReading + WindowReading + DisplayAndSpaceReading,
 {
     let windows = desktop
         .windows(WindowFilterOptions::standard_visible(), None)
@@ -57,8 +66,23 @@ where
                 .collect()
         });
 
+    let displays = desktop.displays().map(|displays| {
+        displays
+            .into_iter()
+            .map(|display| {
+                let display_id = display.id.clone();
+                StatusDisplay {
+                    spaces: desktop.spaces(&display_id),
+                    current_space: desktop.current_space(&display_id),
+                    display,
+                }
+            })
+            .collect()
+    });
+
     LocalStatus {
         permissions: desktop.permissions(),
+        displays,
         windows,
     }
 }
@@ -75,6 +99,7 @@ pub(super) fn daemon_from_response(response: RPCResponse) -> DaemonStatus {
     };
     DaemonStatus::Active(Ok(DaemonDetails {
         version: string_field(&data, "version").unwrap_or_else(|| "?".into()),
+        schema: string_field(&data, "schema").unwrap_or_else(|| "?".into()),
         tiling_enabled: data
             .get("tilingEnabled")
             .and_then(|value| value.as_bool())
@@ -137,6 +162,7 @@ pub(super) fn render_status(
             )
             .unwrap();
             writeln!(output, "  - Version:         {}", details.version).unwrap();
+            writeln!(output, "  - Schema:          {}", details.schema).unwrap();
             writeln!(
                 output,
                 "  - Tiling State:    {}",
@@ -157,6 +183,49 @@ pub(super) fn render_status(
             )
             .unwrap();
             writeln!(output, "  - Status query failed: {error}").unwrap();
+        }
+    }
+
+    writeln!(output, "\nDisplays and Spaces:").unwrap();
+    match &local.displays {
+        Err(error) => {
+            writeln!(output, "  (Display list unavailable: {error})").unwrap();
+        }
+        Ok(displays) if displays.is_empty() => {
+            writeln!(output, "  (No displays reported)").unwrap();
+        }
+        Ok(displays) => {
+            for display in displays {
+                let active = if display.display.is_active {
+                    " active"
+                } else {
+                    ""
+                };
+                writeln!(
+                    output,
+                    "  - {}{} [{}] {}",
+                    display.display.name,
+                    active,
+                    display.display.id.0,
+                    format_rect(display.display.frame)
+                )
+                .unwrap();
+                let spaces = match &display.spaces {
+                    Ok(Some(spaces)) => spaces
+                        .iter()
+                        .map(|space| space.0.to_string())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    Ok(None) => "unavailable".into(),
+                    Err(error) => format!("unavailable ({error})"),
+                };
+                let current = match &display.current_space {
+                    Ok(Some(space)) => format!("#{}", space.0),
+                    Ok(None) => "unknown".into(),
+                    Err(error) => format!("unavailable ({error})"),
+                };
+                writeln!(output, "    Spaces: [{}] | Current: {}", spaces, current).unwrap();
+            }
         }
     }
 
@@ -261,8 +330,8 @@ mod tests {
     use super::{DaemonDetails, DaemonStatus, StatusWindow, collect_local, render_status};
     use serde_json::json;
     use spool_domain::{
-        DisplayId, LiveWindow, PermissionReading, PermissionStatus, ReadError, Rect, Window,
-        WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading,
+        DisplayId, DisplayInfo, LiveWindow, PermissionReading, PermissionStatus, ReadError, Rect,
+        SpaceId, Window, WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading,
     };
     use spool_ipc::RPCResponse;
 
@@ -333,25 +402,34 @@ mod tests {
 
     impl spool_domain::DisplayAndSpaceReading for FakeDesktop {
         fn displays(&self) -> Result<Vec<spool_domain::DisplayInfo>, ReadError> {
-            Ok(Vec::new())
+            Ok(vec![DisplayInfo {
+                id: DisplayId("main-display".into()),
+                frame: Rect::new(0.0, 0.0, 1440.0, 900.0),
+                visible_frame: Rect::new(0.0, 25.0, 1440.0, 850.0),
+                menu_bar_height: 25.0,
+                spaces: Some(vec![SpaceId(7), SpaceId(8)]),
+                current_space: Some(SpaceId(7)),
+                name: "Built-in Display".into(),
+                is_active: true,
+            }])
         }
 
         fn spaces(
             &self,
             _display: &DisplayId,
         ) -> Result<Option<Vec<spool_domain::SpaceId>>, ReadError> {
-            Ok(None)
+            Ok(Some(vec![SpaceId(7), SpaceId(8)]))
         }
 
         fn current_space(
             &self,
             _display: &DisplayId,
         ) -> Result<Option<spool_domain::SpaceId>, ReadError> {
-            Ok(None)
+            Ok(Some(SpaceId(7)))
         }
 
         fn active_space(&self) -> Result<Option<spool_domain::SpaceId>, ReadError> {
-            Ok(None)
+            Ok(Some(SpaceId(7)))
         }
 
         fn menu_bar_height(&self, _display: &DisplayId) -> Result<Option<f64>, ReadError> {
@@ -423,7 +501,9 @@ mod tests {
         assert!(output.contains("[#42] Editor: \"Notes\""));
         assert!(output.contains("900x600 at (10, 20)"));
         assert!(output.contains("Min: 320x200 | Max: nonex1400"));
-        assert!(!output.contains("Active System Displays:"));
+        assert!(output.contains("Displays and Spaces:"));
+        assert!(output.contains("Built-in Display active [main-display]"));
+        assert!(output.contains("Spaces: [7, 8] | Current: #7"));
         assert!(!output.contains("Pointer:"));
     }
 
@@ -436,6 +516,7 @@ mod tests {
         };
         let daemon = DaemonStatus::Active(Ok(DaemonDetails {
             version: "0.5.0".into(),
+            schema: spool_ipc::RPC_SCHEMA.into(),
             tiling_enabled: true,
             managed_windows: "3".into(),
             focused_window: "42".into(),
@@ -443,6 +524,7 @@ mod tests {
         let output = render_status(&collect_local(&desktop), &daemon, "/tmp/spool.sock");
         assert!(output.contains("🟢 Active (/tmp/spool.sock)"));
         assert!(output.contains("Version:         0.5.0"));
+        assert!(output.contains("Schema:          spool-rpc-v1"));
         assert!(output.contains("Managed Windows: 3"));
     }
 

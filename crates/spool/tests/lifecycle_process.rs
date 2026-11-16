@@ -1,4 +1,6 @@
 use spool_ipc::{RPCRequest, RpcClient};
+use std::io::Write;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -144,4 +146,41 @@ fn sigkill_leaves_a_stale_socket_that_the_next_start_recovers() {
         .unwrap();
     assert!(quit.success);
     assert!(wait_for_exit(&mut recovered).success());
+}
+
+#[test]
+fn quit_without_a_connected_reader_still_cleans_up_and_exits() {
+    let (socket, log) = temp_paths("quit-disconnect");
+    let client = RpcClient::new(&socket);
+    let mut daemon = Command::new(env!("CARGO_BIN_EXE_spool"))
+        .arg("run")
+        .env("SPOOL_SOCKET_PATH", &socket)
+        .env("SPOOL_DAEMON_LOG", &log)
+        .env("SPOOL_E2E_EMPTY_DESKTOP", "1")
+        .env("SPOOL_E2E_QUIT_RESPONSE_DELAY_MS", "400")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    assert!(wait_for(|| client.is_live()), "daemon never became live");
+
+    {
+        let mut stream = UnixStream::connect(&socket).unwrap();
+        stream
+            .write_all(br#"{"id":"quit-no-reader","method":"quit"}"#)
+            .unwrap();
+        stream.flush().unwrap();
+        thread::sleep(Duration::from_millis(150));
+    }
+
+    let status = wait_for_exit(&mut daemon);
+    assert!(
+        status.success(),
+        "quit must finish cleanup even when the client disconnects"
+    );
+    assert!(!socket.exists(), "quit must remove the socket");
+    let log_text = std::fs::read_to_string(&log).unwrap();
+    assert!(log_text.contains("\"stage\":\"stopped\""));
+    assert!(log_text.contains("\"reason\":\"quit_rpc\""));
 }

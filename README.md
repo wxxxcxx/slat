@@ -55,7 +55,7 @@ $ ./scripts/test-system       # 真机 Apple probes
 
 ```text
 run               启动核心守护进程（默认）
-status            查看守护进程状态、权限、受管窗口的尺寸约束
+status            查看 daemon version/schema、权限、显示器/Space 与受管窗口事实
 focus <dir>       left | right | up | down | parent | child | next | prev
 focus floating    焦点移入浮动层（最近使用的那一个）
 focus tiling      焦点移回平铺层
@@ -131,10 +131,10 @@ crates/
 ├── spool-domain/     纯 Rust 领域模型、容器树、布局、焦点、浮动、对账、恢复
 ├── spool-config/     Lua 配置与唯一 bundled default
 ├── spool-ipc/        Rust Local IPC 协议、client/server、跨语言 fixtures
-├── spool-platform/   AX / CoreGraphics / SkyLight / AppKit / ScreenCaptureKit adapters
+├── spool-platform/   AX / CoreGraphics / SkyLight / AppKit / ScreenCaptureKit adapters（执行 domain presentation specs）
 ├── spool-daemon/     唯一窗口管理 daemon
 ├── spool-cli/        Rust CLI 用户面
-├── spool-testkit/    Rust 测试替身
+├── spool-testkit/    共享 fake ports、scripted desktop 与 parity harness（仅 dev-dependency）
 └── spool/            唯一 daemon/CLI 可执行入口
 ```
 

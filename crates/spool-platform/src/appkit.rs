@@ -69,6 +69,31 @@ pub(crate) fn app_is_hidden(pid: i32) -> bool {
         .is_some_and(|application| application.isHidden())
 }
 
+pub(crate) fn app_is_active(pid: i32) -> bool {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .is_some_and(|application| application.isActive())
+}
+
+pub(crate) fn activate_application_for_probe(pid: i32) -> bool {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid).is_some_and(|application| {
+        application.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows)
+    })
+}
+
+pub(crate) fn set_application_hidden(pid: i32, hidden: bool) -> Result<bool, String> {
+    let application = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .ok_or_else(|| format!("no running application for pid {pid}"))?;
+    if application.isHidden() == hidden {
+        return Ok(true);
+    }
+    let accepted = if hidden {
+        application.hide()
+    } else {
+        application.unhide()
+    };
+    Ok(accepted && application.isHidden() == hidden)
+}
+
 pub(crate) fn activate_application(pid: i32) -> bool {
     NSRunningApplication::runningApplicationWithProcessIdentifier(pid).is_some_and(|application| {
         application.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows)

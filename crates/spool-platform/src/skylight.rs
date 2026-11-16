@@ -2,7 +2,9 @@ use libloading::Library;
 use objc2_core_foundation::{
     CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGSize,
 };
-use spool_domain::{DisplayId, ReadError, SpaceId, SpaceType, WindowId, WindowLimits};
+use spool_domain::{
+    DisplayId, ReadError, SpaceId, SpaceSwitchOutcome, SpaceType, WindowId, WindowLimits,
+};
 use std::ptr::NonNull;
 use std::sync::OnceLock;
 
@@ -20,6 +22,7 @@ struct SkyLightApi {
     main_connection_id: unsafe extern "C" fn() -> i32,
     get_active_space: unsafe extern "C" fn(i32) -> u64,
     copy_managed_display_spaces: unsafe extern "C" fn(i32) -> *mut CFArray,
+    managed_display_set_current_space: Option<unsafe extern "C" fn(i32, *const CFString, u64)>,
     copy_spaces_for_windows: unsafe extern "C" fn(i32, i32, *const CFArray) -> *mut CFArray,
     window_query_windows: unsafe extern "C" fn(i32, *const CFArray, isize) -> *mut CFType,
     window_query_result_copy_windows: unsafe extern "C" fn(*const CFType) -> *mut CFType,
@@ -177,6 +180,14 @@ fn load_api() -> Result<SkyLightApi, String> {
             "SLSCopyManagedDisplaySpaces",
             unsafe extern "C" fn(i32) -> *mut CFArray
         ),
+        managed_display_set_current_space: unsafe {
+            library
+                .get::<unsafe extern "C" fn(i32, *const CFString, u64)>(
+                    b"SLSManagedDisplaySetCurrentSpace\0",
+                )
+                .ok()
+                .map(|symbol| *symbol)
+        },
         copy_spaces_for_windows: symbol!(
             "SLSCopySpacesForWindows",
             unsafe extern "C" fn(i32, i32, *const CFArray) -> *mut CFArray
@@ -202,6 +213,32 @@ fn load_api() -> Result<SkyLightApi, String> {
             unsafe extern "C" fn(*const CFType, *mut CGSize, *mut CGSize, *mut CGSize)
         ),
     })
+}
+
+pub(crate) fn switch_space(space: SpaceId, display: &DisplayId) -> SpaceSwitchOutcome {
+    let Ok(api) = api() else {
+        return SpaceSwitchOutcome::Unsupported;
+    };
+    let Some(setter) = api.managed_display_set_current_space else {
+        return SpaceSwitchOutcome::Unsupported;
+    };
+    let connection = unsafe { (api.main_connection_id)() };
+    let display_uuid = CFString::from_str(&display.0);
+    unsafe { setter(connection, &*display_uuid, space.0) };
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
+        if managed_display_spaces().is_ok_and(|displays| {
+            displays
+                .iter()
+                .find(|candidate| &candidate.display_id == display)
+                .is_some_and(|candidate| candidate.current_space == Some(space))
+        }) {
+            return SpaceSwitchOutcome::Switched;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    SpaceSwitchOutcome::Failed
 }
 
 fn created_array(pointer: *mut CFArray, operation: &str) -> Result<CFRetained<CFArray>, ReadError> {

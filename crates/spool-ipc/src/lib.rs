@@ -7,5 +7,5 @@ mod protocol;
 mod server;
 
 pub use client::RpcClient;
-pub use protocol::{RPCMethod, RPCRequest, RPCResponse};
+pub use protocol::{RPC_SCHEMA, RPCMethod, RPCRequest, RPCResponse};
 pub use server::{AfterResponse, ReceiveOutcome, RpcConnection, RpcServer};

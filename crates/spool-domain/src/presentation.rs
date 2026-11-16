@@ -1,0 +1,174 @@
+//! Product presentation values consumed by generic Apple window adapters.
+//!
+//! AppKit objects stay in `spool-platform`; visual choices such as material,
+//! color, level, and proportions live here as explicit engine-owned specs.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresentationMaterial {
+    HudWindow,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresentationBlending {
+    BehindWindow,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresentationState {
+    Active,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresentationColor {
+    White,
+    Label,
+    Accent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresentationWindowLevel {
+    Normal,
+    Floating,
+    BelowNormal(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PresentationCollectionBehavior {
+    pub transient: bool,
+    pub ignores_cycle: bool,
+    pub can_join_all_spaces: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StandInPresentationSpec {
+    pub material: PresentationMaterial,
+    pub blending: PresentationBlending,
+    pub state: PresentationState,
+    pub window_level: PresentationWindowLevel,
+    pub has_shadow: bool,
+    pub collection_behavior: PresentationCollectionBehavior,
+    pub icon_side_fraction: f64,
+    pub icon_max_side: f64,
+}
+
+impl Default for StandInPresentationSpec {
+    fn default() -> Self {
+        Self {
+            material: PresentationMaterial::HudWindow,
+            blending: PresentationBlending::BehindWindow,
+            state: PresentationState::Active,
+            window_level: PresentationWindowLevel::Normal,
+            has_shadow: true,
+            collection_behavior: PresentationCollectionBehavior {
+                transient: true,
+                ignores_cycle: true,
+                can_join_all_spaces: false,
+            },
+            icon_side_fraction: 0.4,
+            icon_max_side: 48.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FocusBackdropPresentationSpec {
+    pub material: PresentationMaterial,
+    pub blending: PresentationBlending,
+    pub state: PresentationState,
+    pub window_level: PresentationWindowLevel,
+    pub border_color: PresentationColor,
+    pub border_width: f64,
+    pub collection_behavior: PresentationCollectionBehavior,
+}
+
+impl Default for FocusBackdropPresentationSpec {
+    fn default() -> Self {
+        Self {
+            material: PresentationMaterial::HudWindow,
+            blending: PresentationBlending::BehindWindow,
+            state: PresentationState::Active,
+            window_level: PresentationWindowLevel::BelowNormal(1),
+            border_color: PresentationColor::White,
+            border_width: 1.0,
+            collection_behavior: PresentationCollectionBehavior {
+                transient: true,
+                ignores_cycle: true,
+                can_join_all_spaces: true,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct InteractionPresentationSpec {
+    pub material: PresentationMaterial,
+    pub blending: PresentationBlending,
+    pub state: PresentationState,
+    pub window_level: PresentationWindowLevel,
+    pub corner_radius: f64,
+    pub border_width: f64,
+    pub accent_color: PresentationColor,
+    pub fill_alpha: f64,
+    pub handle_window_level: PresentationWindowLevel,
+    pub handle_corner_radius: f64,
+    pub handle_thumb_thickness: f64,
+    pub handle_thumb_max_length: f64,
+    pub handle_thumb_fraction: f64,
+    pub handle_thumb_alpha: f64,
+    pub collection_behavior: PresentationCollectionBehavior,
+}
+
+impl Default for InteractionPresentationSpec {
+    fn default() -> Self {
+        Self {
+            material: PresentationMaterial::HudWindow,
+            blending: PresentationBlending::BehindWindow,
+            state: PresentationState::Active,
+            window_level: PresentationWindowLevel::Floating,
+            corner_radius: 12.0,
+            border_width: 2.0,
+            accent_color: PresentationColor::Accent,
+            fill_alpha: 0.15,
+            handle_window_level: PresentationWindowLevel::Floating,
+            handle_corner_radius: 2.0,
+            handle_thumb_thickness: 4.0,
+            handle_thumb_max_length: 48.0,
+            handle_thumb_fraction: 0.4,
+            handle_thumb_alpha: 0.45,
+            collection_behavior: PresentationCollectionBehavior {
+                transient: true,
+                ignores_cycle: false,
+                can_join_all_spaces: true,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        FocusBackdropPresentationSpec, InteractionPresentationSpec, PresentationColor,
+        PresentationWindowLevel, StandInPresentationSpec,
+    };
+
+    #[test]
+    fn product_presentation_choices_are_explicit_engine_values() {
+        let standin = StandInPresentationSpec::default();
+        assert_eq!(standin.window_level, PresentationWindowLevel::Normal);
+        assert!(standin.collection_behavior.transient);
+        assert!(!standin.collection_behavior.can_join_all_spaces);
+        assert_eq!(standin.icon_side_fraction, 0.4);
+        assert_eq!(standin.icon_max_side, 48.0);
+
+        let backdrop = FocusBackdropPresentationSpec::default();
+        assert_eq!(
+            backdrop.window_level,
+            PresentationWindowLevel::BelowNormal(1)
+        );
+        assert_eq!(backdrop.border_color, PresentationColor::White);
+
+        let interaction = InteractionPresentationSpec::default();
+        assert_eq!(interaction.corner_radius, 12.0);
+        assert_eq!(interaction.accent_color, PresentationColor::Accent);
+    }
+}

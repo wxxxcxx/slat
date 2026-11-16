@@ -17,6 +17,7 @@ mod layout;
 mod observation;
 mod overlay;
 mod ports;
+mod presentation;
 mod reconcile;
 mod restore;
 mod standin;
@@ -52,16 +53,22 @@ pub use layout::{
     apply_layout, evaluate_window_state,
 };
 pub use observation::{
-    SystemEvent, SystemEventObserving, WindowFactChange, WindowObservationFailure, WindowObserving,
+    PointerEventObserving, SystemEvent, SystemEventObserving, WindowFactChange,
+    WindowObservationFailure, WindowObserving,
 };
 pub use overlay::{
     InteractionPresenting, PointerCursor, SplitHandleDelta, SplitHandleDrag, SplitHandlePlacement,
     split_handle_at, split_handle_placements,
 };
 pub use ports::{
-    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading,
-    PermissionReading, PermissionStatus, PointerReading, ReadError, SpaceSwitching, WindowReading,
-    WindowWriteError, WindowWriting,
+    DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
+    DisplayAndSpaceReading, PermissionReading, PermissionStatus, PointerReading, ReadError,
+    SpaceSwitching, WindowReading, WindowWriteError, WindowWriting,
+};
+pub use presentation::{
+    FocusBackdropPresentationSpec, InteractionPresentationSpec, PresentationBlending,
+    PresentationCollectionBehavior, PresentationColor, PresentationMaterial, PresentationState,
+    PresentationWindowLevel, StandInPresentationSpec,
 };
 pub use reconcile::{
     DEFAULT_RECONCILE_INTERVAL, DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate,

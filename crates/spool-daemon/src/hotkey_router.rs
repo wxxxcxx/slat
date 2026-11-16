@@ -1,31 +1,29 @@
 //! Config actions become the same RPC requests used by CLI and App callers.
 
 use spool_domain::HotkeyAction;
-use spool_ipc::RPCRequest;
+use spool_ipc::{RPCMethod, RPCRequest};
 use std::collections::HashMap;
 
 pub(crate) fn request_for_action(action: HotkeyAction, id: impl Into<String>) -> RPCRequest {
     let (method, direction) = match action {
-        HotkeyAction::Reconcile => ("reconcile", None),
-        HotkeyAction::FocusLeft => ("focus", Some("left")),
-        HotkeyAction::FocusRight => ("focus", Some("right")),
-        HotkeyAction::FocusUp => ("focus", Some("up")),
-        HotkeyAction::FocusDown => ("focus", Some("down")),
-        HotkeyAction::FocusParent => ("focus", Some("parent")),
-        HotkeyAction::FocusChild => ("focus", Some("child")),
-        HotkeyAction::ToggleTiling => ("toggle", None),
-        HotkeyAction::FocusFloating => ("focus", Some("floating")),
-        HotkeyAction::FocusTiling => ("focus", Some("tiling")),
-        HotkeyAction::ToggleFloating => ("toggleFloating", None),
-        HotkeyAction::Quit => ("quit", None),
+        HotkeyAction::Reconcile => (RPCMethod::Reconcile, None),
+        HotkeyAction::FocusLeft => (RPCMethod::Focus, Some("left")),
+        HotkeyAction::FocusRight => (RPCMethod::Focus, Some("right")),
+        HotkeyAction::FocusUp => (RPCMethod::Focus, Some("up")),
+        HotkeyAction::FocusDown => (RPCMethod::Focus, Some("down")),
+        HotkeyAction::FocusParent => (RPCMethod::Focus, Some("parent")),
+        HotkeyAction::FocusChild => (RPCMethod::Focus, Some("child")),
+        HotkeyAction::ToggleTiling => (RPCMethod::Toggle, None),
+        HotkeyAction::FocusFloating => (RPCMethod::Focus, Some("floating")),
+        HotkeyAction::FocusTiling => (RPCMethod::Focus, Some("tiling")),
+        HotkeyAction::ToggleFloating => (RPCMethod::ToggleFloating, None),
+        HotkeyAction::Quit => (RPCMethod::Quit, None),
     };
     let params = direction
         .map(|direction| HashMap::from([("direction".to_string(), direction.to_string())]));
-    RPCRequest {
-        id: id.into(),
-        method: method.to_string(),
-        params,
-    }
+    let mut request = RPCRequest::with_method(id, method);
+    request.params = params;
+    request
 }
 
 #[cfg(test)]

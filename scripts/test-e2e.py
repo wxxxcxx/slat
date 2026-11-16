@@ -152,6 +152,7 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
     env["SPOOL_DAEMON_LOG"] = str(log_path)
     env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+    env["SPOOL_E2E_QUIT_RESPONSE_DELAY_MS"] = "400"
     no_daemon = run([str(binary), "status"], env=env)
     assert "Spool System & Daemon Status" in no_daemon.stdout
     assert "Daemon State (via Local IPC):      ⚪️ Not Running" in no_daemon.stdout
@@ -162,6 +163,7 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
         status = rpc(socket_path, "status", "e2e-status")
         assert status["success"] is True
         assert status["data"]["daemon"] == "running"
+        assert status["data"]["schema"] == "spool-rpc-v1"
         assert status["data"]["managedWindows"] == "0"
         assert status["data"]["tilingEnabled"] is True
         config_path = root / "init.lua"
@@ -173,6 +175,8 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
         status_cli = run([str(binary), "status"], env=env)
         assert "Daemon State (via Local IPC):      🟢 Active" in status_cli.stdout
         assert "Managed Windows: 0" in status_cli.stdout
+        assert "Schema:          spool-rpc-v1" in status_cli.stdout
+        assert "Displays and Spaces:" in status_cli.stdout
         assert "Active System Windows:" in status_cli.stdout
 
         second = subprocess.run(
@@ -196,6 +200,34 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
         assert text.index('"stage":"shutdown_restore_started"') < text.index(
             '"stage":"shutdown_restore_completed"'
         ) < text.rindex('"stage":"rpc_answered"') < text.index('"stage":"stopped"')
+    finally:
+        terminate(daemon)
+
+
+def quit_survives_client_disconnect(binary: Path, root: Path) -> None:
+    """The quit cleanup is command-driven even when the response cannot be delivered."""
+    socket_path = root / "spool.sock"
+    log_path = root / "daemon.log"
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(socket_path)
+    env["SPOOL_DAEMON_LOG"] = str(log_path)
+    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+    daemon = spawn([str(binary), "run"], env, root / "daemon.out")
+    try:
+        wait_until(lambda: is_live(socket_path), "daemon for disconnected quit")
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            client.connect(str(socket_path))
+            client.sendall(json.dumps({"id": "quit-without-reader", "method": "quit"}).encode())
+            time.sleep(0.15)
+        finally:
+            client.close()
+        wait_exit(daemon, expected=0)
+        wait_until(lambda: not socket_path.exists(), "disconnected quit socket cleanup")
+        daemon_log = read_log(log_path)
+        assert '"stage":"stopped"' in daemon_log
+        assert '"reason":"quit_rpc"' in daemon_log
     finally:
         terminate(daemon)
 
@@ -305,6 +337,71 @@ def real_app_autolaunch(root: Path) -> None:
         assert not socket_path.exists()
     finally:
         terminate(app)
+
+
+def real_app_exit_owned_daemon_over_ipc(root: Path) -> None:
+    """App ownership means termination sends one IPC quit and waits up to 30s."""
+    socket_path = root / "spool.sock"
+    log_path = root / "daemon.log"
+    report_path = root / "app-report.jsonl"
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(socket_path)
+    env["SPOOL_DAEMON_LOG"] = str(log_path)
+    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+    env["SPOOL_E2E_APP_SCENARIO"] = "app-exit"
+    env["SPOOL_E2E_APP_REPORT"] = str(report_path)
+    app = spawn([str(STAGE / "SpoolApp")], env, root / "SpoolApp.out")
+    try:
+        wait_until(lambda: is_live(socket_path), "App-owned daemon launch")
+        wait_exit(app, expected=0)
+        wait_until(lambda: not is_live(socket_path), "App exit to IPC-quit its daemon")
+        assert not socket_path.exists()
+        daemon_log = read_log(log_path)
+        assert '"method":"quit"' in daemon_log
+        assert '"category":"ipc"' in daemon_log
+        report = read_json_lines(report_path)
+        assert any(
+            entry.get("event") == "record-state" and entry.get("daemonRunning") is True
+            for entry in report
+        )
+    finally:
+        terminate(app)
+
+
+def real_app_exit_preserves_external_daemon(root: Path) -> None:
+    """An App that discovered an external daemon exits without owning or stopping it."""
+    socket_path = root / "spool.sock"
+    log_path = root / "daemon.log"
+    report_path = root / "app-report.jsonl"
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(socket_path)
+    env["SPOOL_DAEMON_LOG"] = str(log_path)
+    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+    daemon = spawn([str(STAGE / "spool"), "run"], env, root / "daemon.out")
+    app = None
+    try:
+        wait_until(lambda: is_live(socket_path), "external daemon")
+        app = spawn(
+            [str(STAGE / "SpoolApp")],
+            {
+                **env,
+                "SPOOL_E2E_APP_SCENARIO": "app-exit",
+                "SPOOL_E2E_APP_REPORT": str(report_path),
+            },
+            root / "SpoolApp.out",
+        )
+        wait_exit(app, expected=0)
+        assert is_live(socket_path), "App exit must not terminate an external daemon"
+        assert rpc(socket_path, "status", "external-after-app-exit")["success"] is True
+        daemon_log = read_log(log_path)
+        assert '"method":"quit"' not in daemon_log
+    finally:
+        terminate(app)
+        if is_live(socket_path):
+            rpc(socket_path, "quit", "external-cleanup", timeout=30)
+        terminate(daemon)
 
 
 
@@ -1279,10 +1376,13 @@ def main() -> int:
             name: root / name
             for name in (
                 "lifecycle",
+                "quit-disconnect",
                 "sigkill",
                 "signal",
                 "lock",
                 "app",
+                "app-exit-owned",
+                "app-exit-external",
                 "app-menu",
                 "app-timeout",
                 "config",
@@ -1299,6 +1399,8 @@ def main() -> int:
 
         print("Rust lifecycle status/quit/second-instance: ok")
         lifecycle_round_trip(binary, directories["lifecycle"])
+        print("Rust quit cleanup survives a disconnected client: ok")
+        quit_survives_client_disconnect(binary, directories["quit-disconnect"])
         print("SIGKILL stale-socket recovery: ok")
         sigkill_recovery(binary, directories["sigkill"])
         print("SIGTERM graceful restore and exactly-once shutdown: ok")
@@ -1307,6 +1409,10 @@ def main() -> int:
         instance_lock(binary, directories["lock"])
         print("Real SpoolApp auto-launch/status/quit: ok")
         real_app_autolaunch(directories["app"])
+        print("Real SpoolApp exit IPC-quits only its owned daemon: ok")
+        real_app_exit_owned_daemon_over_ipc(directories["app-exit-owned"])
+        print("Real SpoolApp exit preserves an external daemon: ok")
+        real_app_exit_preserves_external_daemon(directories["app-exit-external"])
         print("Real SpoolApp menu actions and all 11 RPC methods: ok")
         real_app_menu_all_actions(directories["app-menu"])
         print("Real SpoolApp three-second status timeout: ok")

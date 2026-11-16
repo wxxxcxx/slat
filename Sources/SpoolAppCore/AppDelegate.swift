@@ -25,7 +25,7 @@ private struct LiveMenuRPCTransport: MenuRPCTransport {
 @MainActor
 protocol DaemonLifecycleController: AnyObject {
     func launch() throws
-    func terminate()
+    func isOwnedDaemonRunning() -> Bool
     func forgetExitedProcess()
 }
 
@@ -48,15 +48,12 @@ private final class LiveDaemonLifecycleController: DaemonLifecycleController {
         daemonProcess = process
     }
 
-    func terminate() {
-        if let process = daemonProcess, process.isRunning {
-            process.terminate()
-        }
+    func forgetExitedProcess() {
         daemonProcess = nil
     }
 
-    func forgetExitedProcess() {
-        daemonProcess = nil
+    func isOwnedDaemonRunning() -> Bool {
+        daemonProcess?.isRunning == true
     }
 
     /// 找 `spool` 可执行文件，按三级回落。
@@ -119,6 +116,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// daemon 是否在跑，只由"连得上套接字与否"决定，不缓存成配置。
     private var daemonRunning = false
+    /// 只有这个 App 拉起的 daemon 才随 App 退出；外部 daemon 不归 App 所有。
+    private var ownsDaemon = false
 
     private weak var daemonStatusItem: NSMenuItem?
     private weak var enableTilingItem: NSMenuItem?
@@ -164,10 +163,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }
 
-    public func applicationWillTerminate(_ notification: Notification) {
-        // 只处理自己拉起的那个子进程：用户主动 `spool run` 起的 daemon 不该被菜单栏应用
-        // 的退出顺手杀掉，否则关掉图标就等于丢掉了平铺。
-        lifecycleController.terminate()
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // 退出 App 仍必须通过同一 Local IPC `.quit` seam，由 daemon 完成窗口复原。
+        // 外部启动的 daemon 不归这个 App 所有，退出菜单栏时保持运行。
+        if ownsDaemon && daemonRunning {
+            _ = send(.quit)
+        }
+        ownsDaemon = false
+        return .terminateNow
     }
 
     // MARK: - 与 daemon 通信
@@ -202,6 +205,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func launchDaemon() {
         guard !transport.isDaemonRunning() else {
             daemonRunning = true
+            ownsDaemon = false
             updateStatusItem()
             return
         }
@@ -224,11 +228,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func pollForDaemon(attemptsRemaining: Int = 20) {
         if transport.isDaemonRunning() {
             daemonRunning = true
+            ownsDaemon = lifecycleController.isOwnedDaemonRunning()
             updateStatusItem()
             return
         }
         guard attemptsRemaining > 0 else {
             daemonRunning = false
+            ownsDaemon = false
             updateStatusItem()
             return
         }
@@ -446,6 +452,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 .recordState,
                 .terminate,
             ]
+        case "app-exit":
+            steps = [
+                .waitForDaemon(true),
+                .recordState,
+                .terminate,
+            ]
         default:
             return
         }
@@ -649,8 +661,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func quitApp() {
-        // 应用和 daemon 一起退：留着无人使用的 daemon 只会让下一次启动撞上"已被占用"。
-        send(.quit)
         NSApp.terminate(nil)
     }
 }

@@ -2,12 +2,14 @@
 
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSBackingStoreType, NSColor, NSNormalWindowLevel, NSVisualEffectBlendingMode,
-    NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow,
-    NSWindowCollectionBehavior, NSWindowLevel, NSWindowStyleMask,
+    NSBackingStoreType, NSColor, NSVisualEffectView, NSWindow, NSWindowCollectionBehavior,
+    NSWindowLevel, NSWindowStyleMask,
 };
 use objc2_foundation::NSRect;
-use spool_domain::{FocusBackdropPlacement, FocusBackdropPresenting, Rect, needs_placement};
+use spool_domain::{
+    FocusBackdropPlacement, FocusBackdropPresentationSpec, FocusBackdropPresenting, Rect,
+    needs_placement,
+};
 
 /// One main-thread-owned AppKit window for the tiling focus bubble.
 pub struct SystemFocusBackdrop {
@@ -17,7 +19,7 @@ pub struct SystemFocusBackdrop {
 }
 
 impl SystemFocusBackdrop {
-    pub fn new() -> Result<Self, String> {
+    pub fn new(presentation: FocusBackdropPresentationSpec) -> Result<Self, String> {
         let marker = MainThreadMarker::new().ok_or_else(|| {
             "focus backdrop must be created on the AppKit main thread".to_string()
         })?;
@@ -37,12 +39,10 @@ impl SystemFocusBackdrop {
         window.setHasShadow(false);
         window.setIgnoresMouseEvents(true);
         window.setBackgroundColor(Some(&NSColor::clearColor()));
-        window.setLevel(NSNormalWindowLevel - 1);
-        window.setCollectionBehavior(
-            NSWindowCollectionBehavior::CanJoinAllSpaces
-                | NSWindowCollectionBehavior::Transient
-                | NSWindowCollectionBehavior::IgnoresCycle,
-        );
+        window.setLevel(super::presentation::window_level(presentation.window_level));
+        window.setCollectionBehavior(super::presentation::behavior(
+            presentation.collection_behavior,
+        ));
 
         let effect = NSVisualEffectView::initWithFrame(
             NSVisualEffectView::alloc(marker),
@@ -51,14 +51,14 @@ impl SystemFocusBackdrop {
                 objc2_foundation::NSSize::new(1.0, 1.0),
             ),
         );
-        effect.setMaterial(NSVisualEffectMaterial::HUDWindow);
-        effect.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
-        effect.setState(NSVisualEffectState::Active);
+        effect.setMaterial(super::presentation::material(presentation.material));
+        effect.setBlendingMode(super::presentation::blending(presentation.blending));
+        effect.setState(super::presentation::state(presentation.state));
         effect.setWantsLayer(true);
         if let Some(layer) = effect.layer() {
             layer.setMasksToBounds(true);
-            layer.setBorderWidth(1.0);
-            let border_color = NSColor::whiteColor();
+            layer.setBorderWidth(presentation.border_width);
+            let border_color = super::presentation::color(presentation.border_color);
             layer.setBorderColor(Some(&border_color.CGColor()));
         }
         window.setContentView(Some(&effect));

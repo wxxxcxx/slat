@@ -1,3 +1,429 @@
-//! Test doubles and deterministic scenarios shared by Spool tests.
+//! Reusable deterministic ports and scripted desktop scenarios for Spool tests.
 
 #![forbid(unsafe_code)]
+
+use spool_domain::{
+    DiagnosticCategory, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId,
+    DisplayInfo, LiveWindow, PermissionReading, PermissionStatus, PointerEvent,
+    PointerEventObserving, PointerReading, ProcessId, ReadError, Rect, SpaceId, SystemEvent,
+    SystemEventObserving, Window, WindowFilterOptions, WindowId, WindowLimits,
+    WindowObservationFailure, WindowObserving, WindowReading, WindowWriteError, WindowWriting,
+};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+#[derive(Debug, Clone)]
+pub struct ScriptedDesktopState {
+    pub permissions: PermissionStatus,
+    pub windows: Vec<LiveWindow>,
+    pub limits: BTreeMap<WindowId, WindowLimits>,
+    pub displays: Vec<DisplayInfo>,
+    pub current_space: SpaceId,
+    pub pointer: spool_domain::Point,
+    pub layer_order: Vec<WindowId>,
+    pub focused: Option<LiveWindow>,
+    pub reads: usize,
+}
+
+impl Default for ScriptedDesktopState {
+    fn default() -> Self {
+        Self {
+            permissions: PermissionStatus {
+                accessibility_granted: true,
+                screen_capture_granted: true,
+            },
+            windows: Vec::new(),
+            limits: BTreeMap::new(),
+            displays: vec![DisplayInfo {
+                id: DisplayId("scripted-display".into()),
+                frame: Rect::new(0.0, 0.0, 1440.0, 900.0),
+                visible_frame: Rect::new(0.0, 25.0, 1440.0, 850.0),
+                menu_bar_height: 25.0,
+                spaces: Some(vec![SpaceId(1), SpaceId(2)]),
+                current_space: Some(SpaceId(1)),
+                name: "Scripted Display".into(),
+                is_active: true,
+            }],
+            current_space: SpaceId(1),
+            pointer: spool_domain::Point::new(0.0, 0.0),
+            layer_order: Vec::new(),
+            focused: None,
+            reads: 0,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct ScriptedDesktop(Rc<RefCell<ScriptedDesktopState>>);
+
+impl ScriptedDesktop {
+    pub fn new(state: ScriptedDesktopState) -> Self {
+        Self(Rc::new(RefCell::new(state)))
+    }
+
+    pub fn state(&self) -> Rc<RefCell<ScriptedDesktopState>> {
+        Rc::clone(&self.0)
+    }
+}
+
+impl PermissionReading for ScriptedDesktop {
+    fn permissions(&self) -> PermissionStatus {
+        self.0.borrow().permissions
+    }
+}
+
+impl WindowReading for ScriptedDesktop {
+    fn windows(
+        &self,
+        filter: WindowFilterOptions,
+        _display: Option<&DisplayId>,
+    ) -> Result<Vec<Window>, ReadError> {
+        let mut state = self.0.borrow_mut();
+        state.reads += 1;
+        Ok(state
+            .windows
+            .iter()
+            .filter(|window| filter.allows_metadata(&window.window, ProcessId(i32::MAX)))
+            .map(|window| window.window.clone())
+            .collect())
+    }
+
+    fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
+        Ok(self
+            .0
+            .borrow()
+            .windows
+            .iter()
+            .find(|window| window.id() == window_id)
+            .cloned())
+    }
+
+    fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError> {
+        Ok(self
+            .0
+            .borrow()
+            .limits
+            .get(&window_id)
+            .copied()
+            .unwrap_or_else(WindowLimits::unconstrained))
+    }
+
+    fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError> {
+        Ok(self.0.borrow().focused.clone())
+    }
+
+    fn window_ids_at(&self, _point: spool_domain::Point) -> Result<Vec<WindowId>, ReadError> {
+        Ok(self.0.borrow().layer_order.clone())
+    }
+}
+
+impl DisplayAndSpaceReading for ScriptedDesktop {
+    fn displays(&self) -> Result<Vec<DisplayInfo>, ReadError> {
+        Ok(self.0.borrow().displays.clone())
+    }
+
+    fn spaces(&self, display: &DisplayId) -> Result<Option<Vec<SpaceId>>, ReadError> {
+        Ok(self
+            .0
+            .borrow()
+            .displays
+            .iter()
+            .find(|candidate| &candidate.id == display)
+            .and_then(|candidate| candidate.spaces.clone()))
+    }
+
+    fn current_space(&self, display: &DisplayId) -> Result<Option<SpaceId>, ReadError> {
+        Ok(self
+            .0
+            .borrow()
+            .displays
+            .iter()
+            .find(|candidate| &candidate.id == display)
+            .and_then(|candidate| candidate.current_space))
+    }
+
+    fn menu_bar_height(&self, display: &DisplayId) -> Result<Option<f64>, ReadError> {
+        Ok(self
+            .0
+            .borrow()
+            .displays
+            .iter()
+            .find(|candidate| &candidate.id == display)
+            .map(|candidate| candidate.menu_bar_height))
+    }
+
+    fn active_space(&self) -> Result<Option<SpaceId>, ReadError> {
+        Ok(Some(self.0.borrow().current_space))
+    }
+
+    fn spaces_of_window(&self, _window_id: WindowId) -> Result<Option<Vec<SpaceId>>, ReadError> {
+        Ok(Some(vec![self.0.borrow().current_space]))
+    }
+}
+
+impl PointerReading for ScriptedDesktop {
+    fn pointer_location(&self) -> Result<spool_domain::Point, ReadError> {
+        Ok(self.0.borrow().pointer)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScriptedWrite {
+    pub window_id: WindowId,
+    pub frame: Option<Rect>,
+    pub kind: ScriptedWriteKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScriptedWriteKind {
+    Place,
+    Park,
+    Raise,
+    Activate,
+    Minimize,
+}
+
+#[derive(Clone, Default)]
+pub struct ScriptedWindowWriter {
+    writes: Rc<RefCell<Vec<ScriptedWrite>>>,
+    reject: Rc<RefCell<Option<WindowId>>>,
+}
+
+impl ScriptedWindowWriter {
+    pub fn writes(&self) -> Rc<RefCell<Vec<ScriptedWrite>>> {
+        Rc::clone(&self.writes)
+    }
+
+    pub fn reject_window(&self, window_id: WindowId) {
+        *self.reject.borrow_mut() = Some(window_id);
+    }
+
+    fn record(
+        &self,
+        window_id: WindowId,
+        frame: Option<Rect>,
+        kind: ScriptedWriteKind,
+    ) -> Result<(), WindowWriteError> {
+        if *self.reject.borrow() == Some(window_id) {
+            return Err(WindowWriteError::Platform("scripted refusal".into()));
+        }
+        self.writes.borrow_mut().push(ScriptedWrite {
+            window_id,
+            frame,
+            kind,
+        });
+        Ok(())
+    }
+}
+
+impl WindowWriting for ScriptedWindowWriter {
+    fn place(
+        &self,
+        window_id: WindowId,
+        frame: Rect,
+        _clamping: bool,
+    ) -> Result<(), WindowWriteError> {
+        self.record(window_id, Some(frame), ScriptedWriteKind::Place)
+    }
+
+    fn park(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+        self.record(window_id, Some(frame), ScriptedWriteKind::Park)
+    }
+
+    fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        self.record(window_id, None, ScriptedWriteKind::Raise)
+    }
+
+    fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        self.record(window_id, None, ScriptedWriteKind::Activate)
+    }
+
+    fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        self.record(window_id, None, ScriptedWriteKind::Minimize)
+    }
+}
+
+#[derive(Clone)]
+pub struct RecordingDiagnostics {
+    category: DiagnosticCategory,
+    events: Rc<RefCell<Vec<DiagnosticEvent>>>,
+}
+
+impl Default for RecordingDiagnostics {
+    fn default() -> Self {
+        Self::new(DiagnosticCategory::Diagnostics)
+    }
+}
+
+impl RecordingDiagnostics {
+    pub fn new(category: DiagnosticCategory) -> Self {
+        Self {
+            category,
+            events: Rc::default(),
+        }
+    }
+
+    pub fn events(&self) -> Rc<RefCell<Vec<DiagnosticEvent>>> {
+        Rc::clone(&self.events)
+    }
+}
+
+impl DiagnosticsReporting for RecordingDiagnostics {
+    fn category(&self) -> DiagnosticCategory {
+        self.category
+    }
+
+    fn is_enabled(&self, level: spool_domain::DiagnosticLevel) -> bool {
+        level != spool_domain::DiagnosticLevel::Debug
+    }
+
+    fn report(&self, event: DiagnosticEvent) {
+        self.events.borrow_mut().push(event);
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct FakeSystemEvents {
+    events: Rc<RefCell<Vec<SystemEvent>>>,
+    started: Rc<RefCell<bool>>,
+}
+
+impl FakeSystemEvents {
+    pub fn events(&self) -> Rc<RefCell<Vec<SystemEvent>>> {
+        Rc::clone(&self.events)
+    }
+}
+
+impl SystemEventObserving for FakeSystemEvents {
+    fn set_on_event(&mut self, _on_event: Option<Box<dyn FnMut(SystemEvent)>>) {}
+
+    fn start(&mut self) -> Result<(), String> {
+        *self.started.borrow_mut() = true;
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        *self.started.borrow_mut() = false;
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct FakePointerInput {
+    started: Rc<RefCell<bool>>,
+}
+
+impl PointerEventObserving for FakePointerInput {
+    fn set_on_pointer_event(&mut self, _on_event: Option<Box<dyn FnMut(PointerEvent)>>) {}
+
+    fn start(&mut self) {
+        *self.started.borrow_mut() = true;
+    }
+
+    fn stop(&mut self) {
+        *self.started.borrow_mut() = false;
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct FakeWindowObserver;
+
+impl WindowObserving for FakeWindowObserver {
+    fn set_on_change(
+        &mut self,
+        _on_change: Option<Box<dyn FnMut(spool_domain::WindowFactChange)>>,
+    ) {
+    }
+
+    fn start(&mut self) -> Vec<WindowObservationFailure> {
+        Vec::new()
+    }
+
+    fn stop(&mut self) {}
+
+    fn observe_applications(&mut self, _pids: &[ProcessId]) -> Vec<WindowObservationFailure> {
+        Vec::new()
+    }
+
+    fn remove_application(&mut self, _pid: ProcessId) {}
+
+    fn observed_application_count(&self) -> usize {
+        0
+    }
+}
+
+/// Deterministic world shared by port-level tests and RPC parity harnesses.
+pub struct ScriptedScenario {
+    pub desktop: ScriptedDesktop,
+    pub writer: ScriptedWindowWriter,
+    pub diagnostics: RecordingDiagnostics,
+    pub events: FakeSystemEvents,
+    pub pointer: FakePointerInput,
+    pub observer: FakeWindowObserver,
+}
+
+impl Default for ScriptedScenario {
+    fn default() -> Self {
+        Self {
+            desktop: ScriptedDesktop::new(ScriptedDesktopState::default()),
+            writer: ScriptedWindowWriter::default(),
+            diagnostics: RecordingDiagnostics::new(DiagnosticCategory::Engine),
+            events: FakeSystemEvents::default(),
+            pointer: FakePointerInput::default(),
+            observer: FakeWindowObserver,
+        }
+    }
+}
+
+/// Minimal parity harness for comparing two independently produced outcomes.
+pub struct ParityHarness;
+
+impl ParityHarness {
+    pub fn compare<T, F, G>(&self, left: F, right: G) -> Result<T, String>
+    where
+        T: PartialEq + std::fmt::Debug,
+        F: FnOnce() -> T,
+        G: FnOnce() -> T,
+    {
+        let left = left();
+        let right = right();
+        if left == right {
+            Ok(left)
+        } else {
+            Err(format!("outcome mismatch: {left:?} != {right:?}"))
+        }
+    }
+}
+
+/// Compare two values without prescribing how either side is produced.
+pub fn assert_parity<T: PartialEq + std::fmt::Debug>(left: &T, right: &T) {
+    assert_eq!(left, right);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ParityHarness, ScriptedDesktop, ScriptedDesktopState, ScriptedWindowWriter};
+    use spool_domain::{Rect, WindowId, WindowWriting};
+
+    #[test]
+    fn scripted_ports_record_observable_desktop_and_write_facts() {
+        let desktop = ScriptedDesktop::new(ScriptedDesktopState::default());
+        let state = desktop.state();
+        state.borrow_mut().layer_order = vec![WindowId(4)];
+        assert_eq!(
+            spool_domain::WindowReading::window_ids_at(
+                &desktop,
+                spool_domain::Point::new(0.0, 0.0)
+            )
+            .unwrap(),
+            vec![WindowId(4)]
+        );
+
+        let writer = ScriptedWindowWriter::default();
+        writer
+            .place(WindowId(4), Rect::new(1.0, 2.0, 3.0, 4.0), true)
+            .unwrap();
+        assert_eq!(writer.writes().borrow().len(), 1);
+        assert_eq!(ParityHarness.compare(|| 7, || 7).unwrap(), 7);
+    }
+}

@@ -87,8 +87,16 @@ impl SystemEvent {
 
 pub trait SystemEventObserving {
     fn set_on_event(&mut self, on_event: Option<Box<dyn FnMut(SystemEvent)>>);
-    fn set_on_pointer_event(&mut self, _on_event: Option<Box<dyn FnMut(PointerEvent)>>) {}
     fn start(&mut self) -> Result<(), String>;
+    fn stop(&mut self);
+}
+
+/// Independent push port for pointer input. Pointer monitoring has a different
+/// lifecycle and failure surface from application/Space/display notifications,
+/// so consumers must not inherit an empty pointer callback by accident.
+pub trait PointerEventObserving {
+    fn set_on_pointer_event(&mut self, on_event: Option<Box<dyn FnMut(PointerEvent)>>);
+    fn start(&mut self);
     fn stop(&mut self);
 }
 
