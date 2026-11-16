@@ -1,4 +1,0 @@
-module CLua {
-    header "shims.h"
-    export *
-}

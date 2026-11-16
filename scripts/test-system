@@ -1,5 +1,5 @@
 #!/bin/sh
-# Real AppKit/AX/CoreGraphics/SkyLight probes.
+# Real Rust AppKit/AX/CoreGraphics/SkyLight/ScreenCaptureKit probes.
 set -eu
 repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$repo_root"

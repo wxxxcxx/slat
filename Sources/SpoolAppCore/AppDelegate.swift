@@ -1,5 +1,5 @@
 import AppKit
-import SpoolIPC
+import SpoolIPCClient
 
 /// 菜单栏应用实际发出的 RPC 请求。抽成 port 后，测试不必启动 daemon 或套接字，
 /// 仍能断言点击某个菜单项时发出的命令。
@@ -12,11 +12,11 @@ protocol MenuRPCTransport {
 @MainActor
 private struct LiveMenuRPCTransport: MenuRPCTransport {
     func isDaemonRunning() -> Bool {
-        IPCClient.isDaemonRunning()
+        SpoolIPCClient.isDaemonRunning()
     }
 
     func send(_ request: RPCRequest, timeoutSeconds: Int) throws -> RPCResponse {
-        try IPCClient.send(request: request, timeoutSeconds: timeoutSeconds)
+        try SpoolIPCClient.send(request: request, timeoutSeconds: timeoutSeconds)
     }
 }
 
@@ -61,30 +61,35 @@ private final class LiveDaemonLifecycleController: DaemonLifecycleController {
 
     /// 找 `spool` 可执行文件，按三级回落。
     ///
-    /// 三级都写全，是因为三种安装方式并存：打包成 `.app` 时 `spool` 与 bundle 并排；
-    /// `swift build` 后两个可执行文件都在 `.build/debug/`；用户也可能手工装到了 PATH 里。
-    /// 只认其中一种，剩下两种场景的用户会看到"菜单点了没反应"。
+    /// 三级都写全，是因为打包、`./scripts/build` staging 与手工安装三种场景并存。
+    /// 只认其中一种，剩下场景的用户会看到"菜单点了没反应"。
     private func daemonExecutableURL() -> URL? {
         let fileManager = FileManager.default
+        func executableFile(at url: URL) -> Bool {
+            var isDirectory: ObjCBool = false
+            return fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory)
+                && !isDirectory.boolValue
+                && fileManager.isExecutableFile(atPath: url.path)
+        }
 
         let besideBundle = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("spool")
-        if fileManager.isExecutableFile(atPath: besideBundle.path) {
+        if executableFile(at: besideBundle) {
             return besideBundle
         }
 
         if let executableURL = Bundle.main.executableURL {
             let sibling = executableURL.deletingLastPathComponent().appendingPathComponent("spool")
-            if fileManager.isExecutableFile(atPath: sibling.path) {
+            if executableFile(at: sibling) {
                 return sibling
             }
         }
 
         for candidate in ["/usr/local/bin/spool", "/opt/homebrew/bin/spool"] {
-            if fileManager.isExecutableFile(atPath: candidate) {
-                return URL(fileURLWithPath: candidate)
+            let url = URL(fileURLWithPath: candidate)
+            if executableFile(at: url) {
+                return url
             }
         }
-
         let alert = NSAlert()
         alert.messageText = "未找到 spool 可执行文件"
         alert.informativeText = """
@@ -94,7 +99,7 @@ private final class LiveDaemonLifecycleController: DaemonLifecycleController {
             • /usr/local/bin/spool
             • /opt/homebrew/bin/spool
 
-            请先执行 `swift build`，或把 `spool` 装到上面任一路径后重试。
+            请先执行 `./scripts/build`，或把 Rust `spool` 装到上面任一路径后重试。
             """
         alert.addButton(withTitle: "好")
         alert.runModal()
@@ -391,7 +396,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Debug-only App automation used by `scripts/test-e2e`. It drives real
-    /// NSMenu actions and the production `IPCClient` against a staged UDS, but
+    /// NSMenu actions and the production `SpoolIPCClient` against a staged UDS, but
     /// is inert unless the E2E environment explicitly opts in.
     private func beginE2EAutomationIfRequested() {
         guard

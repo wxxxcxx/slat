@@ -1,3 +1,5 @@
+> **Final Cutover note:** This ADR records the historical Swift module split. In the final repository, these values live in the pure Rust `spool-domain` crate; the Swift `SpoolOS`, `SpoolSettings`, and `SpoolCore` targets are deleted.
+
 # 几何值类型留在配置模块，能力层用具名别名转发
 
 `Point` / `Size` / `Rect` 是 `SpoolOS` 里读数、写入、抓取三个 port 的返回值与参数类型，按"能力层承载系统能力返回的值类型"这条规则它们该住 `SpoolOS`。但它们同时是配置值：`LayoutConfig.iconOnlyThreshold` 与 `LayoutConfig.minContainerSize` 都是 `Size`，而配置模块 `SpoolSettings` 的规定是"纯值类型，零依赖"。

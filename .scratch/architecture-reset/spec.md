@@ -1,8 +1,8 @@
-> **Scope update (2026-11-15):** The Rust daemon migration supersedes the macOS 14 minimum recorded in this document. Ticket 13 raised `Package.swift` to `.v27` and synchronized the minimum-version facts below.
+> **Final cutover (2026-11-16):** The Rust daemon migration is complete. Rust is the only daemon/CLI and owns every non-App production module. Swift is limited to the menu-bar App shell, AppCore, its tests, and `SpoolIPCClient`. The minimum macOS version is 27. References below to removed Swift production targets are historical rationale, not current repository structure.
 
-# Spool 架构重置规格（`SpoolOS` 能力层、窗口事实与注入、模块重划、可诊断性）
+# Spool 架构重置规格（历史 Swift 分层；最终结构见上方 Final Cutover note）
 
-> **Status:** `ready-for-agent`
+> **Status:** `resolved`
 > **来源：** 一轮 18 题的拷问记录，所有决策由维护者逐题确认。本文件是那些决策的载体；每条决策都记录了被否决的选项与理由。
 
 ## 问题陈述
@@ -71,19 +71,23 @@ daemon 是唯一引擎宿主，菜单栏应用是纯外壳：启动时尝试拉�
 
 ## 实现决策
 
-### 模块划分
+### 最终模块划分
 
-重构后共六个模块，依赖关系单向：
+依赖关系单向；Swift Package 只保留 App 外壳，Rust workspace 持有全部非 App production：
 
-- **`SpoolOS`**：系统能力层。承载五个 port 中的三个（读数、写入、抓取）以及它们返回的值类型。零 Lua 依赖，零 Spool 协议依赖。
-- **`SpoolSettings`**：配置值。布局配置、键位组合、键位绑定、动作名。纯值类型，零依赖。
-- **`SpoolLuaConfig`**：用户配置的 Lua 求值与文件操作。依赖 `CLua` 与 `SpoolSettings`。
-- **`SpoolIPC`**：本地通信协议、客户端与服务端骨架。零依赖。
-- **`SpoolCore`**：引擎。依赖 `SpoolOS` 与 `SpoolSettings`，不依赖 Lua，不依赖通信协议。
-- **`spool`**（可执行）：唯一引擎宿主。依赖 `SpoolCore`、`SpoolIPC`、`SpoolLuaConfig`、`SpoolSettings`。
-- **`SpoolApp`**（可执行）：纯外壳。依赖 `SpoolIPC`，不依赖 `SpoolCore`。
+- **`spool-domain`**：纯 Rust 领域模型与行为，不依赖 Apple framework。
+- **`spool-config`**：Lua 5.4 配置求值、文件操作与唯一 bundled default。
+- **`spool-ipc`**：Rust Local IPC DTO、client/server 与 typeshare Swift DTO 的来源。
+- **`spool-platform`**：AX / CoreGraphics / SkyLight / AppKit / ScreenCaptureKit capability adapters。
+- **`spool-daemon`**：唯一窗口管理引擎宿主、生命周期、热键与系统副作用。
+- **`spool-cli`**：`spool` 的 Rust 用户命令面。
+- **`spool-testkit`**：Rust deterministic test doubles。
+- **`spool`**（Rust executable）：唯一 daemon/CLI 入口。
+- **`SpoolIPCClient`**（Swift target）：typeshare DTO、`RPCValue`、socket helper 与最小 UDS client。
+- **`SpoolAppCore` / `SpoolApp`**（Swift targets）：菜单行为、daemon 生命周期与菜单栏入口。
+- **`SpoolAppCoreTests`**：仅覆盖 App 菜单与最小 IPC client。
 
-`SpoolKit` 这个名称消失。基础库的配置目录整体迁出，Lua 依赖随之离开引擎。
+旧 `SpoolOS`、`SpoolSettings`、`SpoolLuaConfig`、`CLua`、`SpoolCore`、Swift `spool`、`SpoolIPC` server 与 Orca 示例均已删除；不存在 Swift/Rust daemon 变体 selector。
 
 ### 能力层的接口形态
 

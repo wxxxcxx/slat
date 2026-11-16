@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const BACKUP_SUFFIX: &str = ".bak";
-const DEFAULT_SOURCE: &str = include_str!("../../../Sources/SpoolLuaConfig/Resources/default.lua");
+const DEFAULT_SOURCE: &str = include_str!("../resources/default.lua");
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,40 +1,20 @@
 #!/bin/sh
-# Build the Swift App and stage the selected transitional daemon variant side by side.
+# Build the Swift App and the Rust daemon, then stage the final product pair.
 set -eu
 repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 
-variant=${1:-swift}
-if [ "${1:-}" = "--daemon" ]; then
-    variant=${2:-}
-elif [ "$#" -gt 0 ] && [ "$1" != "swift" ] && [ "$1" != "rust" ]; then
-    echo "usage: scripts/build [--daemon swift|rust]" >&2
-    exit 2
+if [ "$#" -ne 0 ]; then
+    echo "usage: scripts/build" >&2
+    exit 1
 fi
-case "$variant" in
-    swift)
-        swift build --product SpoolApp
-        swift build --product spool
-        daemon=.build/debug/spool
-        ;;
-    rust)
-        swift build --product SpoolApp
-        cargo build --bin spool
-        daemon=target/debug/spool
-        ;;
-    *)
-        echo "usage: scripts/build [--daemon swift|rust]" >&2
-        exit 2
-        ;;
-esac
 
-swift_bin=$(swift build --show-bin-path)
-stage=.build/daemon-variants/$variant
+swift build --product SpoolApp
+cargo build -p spool --bin spool
+
+stage=.build/product
 rm -rf "$stage"
 mkdir -p "$stage"
 install -m 755 .build/debug/SpoolApp "$stage/SpoolApp"
-install -m 755 "$daemon" "$stage/spool"
-if [ -d "$swift_bin/Spool_SpoolLuaConfig.bundle" ]; then
-    cp -R "$swift_bin/Spool_SpoolLuaConfig.bundle" "$stage/"
-fi
-echo "Staged $variant variant at $stage"
+install -m 755 target/debug/spool "$stage/spool"
+echo "Staged Swift App and Rust daemon at $stage"

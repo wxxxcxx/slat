@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fast migration guardrails. Full tests run outside the hook.
+# Fast final-repository guardrails. Full tests run outside the hook.
 set -eu
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"

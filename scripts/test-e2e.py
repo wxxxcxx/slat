@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Sequential migration-variant lifecycle E2E with isolated sockets."""
+"""Rust-only daemon/CLI and staged Swift App E2E over isolated sockets."""
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import signal
@@ -15,8 +14,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-RUST_STAGE = ROOT / ".build/daemon-variants/rust"
-SWIFT_STAGE = ROOT / ".build/daemon-variants/swift"
+STAGE = ROOT / ".build/product"
 TIMEOUT = 8.0
 
 
@@ -130,14 +128,6 @@ def terminate(process: subprocess.Popen | None) -> None:
     except subprocess.TimeoutExpired:
         process.kill()
         process.wait(timeout=2)
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def read_log(path: Path) -> str:
@@ -266,7 +256,7 @@ def signal_shutdown(binary: Path, root: Path) -> None:
         terminate(daemon)
 
 
-def shared_instance_lock(rust_binary: Path, swift_binary: Path, root: Path) -> None:
+def instance_lock(binary: Path, root: Path) -> None:
     socket_path = root / "spool.sock"
     log_path = root / "daemon.log"
     env = os.environ.copy()
@@ -275,33 +265,13 @@ def shared_instance_lock(rust_binary: Path, swift_binary: Path, root: Path) -> N
     env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
 
-    rust = spawn([str(rust_binary), "run"], env, root / "rust-holder.out")
-    try:
-        wait_until(lambda: is_live(socket_path), "Rust lock holder")
-        swift_contender = subprocess.run(
-            [str(swift_binary), "run"],
-            cwd=ROOT,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=TIMEOUT,
-        )
-        assert swift_contender.returncode != 0, "Swift daemon ignored the Rust-held shared lock"
-        assert rpc(socket_path, "quit", "lock-holder-quit")["success"] is True
-        wait_exit(rust, 0)
-    finally:
-        terminate(rust)
-
-    # Hold the same lock through the OS API, then prove Rust refuses it. The
-    # Swift unit suite separately proves DaemonInstanceLock uses this exact path.
     lock_path = Path(str(socket_path) + ".lock")
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
     try:
         import fcntl
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         contender = subprocess.run(
-            [str(rust_binary), "run"],
+            [str(binary), "run"],
             cwd=ROOT,
             env=env,
             stdout=subprocess.PIPE,
@@ -309,7 +279,7 @@ def shared_instance_lock(rust_binary: Path, swift_binary: Path, root: Path) -> N
             text=True,
             timeout=TIMEOUT,
         )
-        assert contender.returncode != 0, "Rust daemon ignored an externally held shared lock"
+        assert contender.returncode != 0, "Rust daemon ignored an externally held instance lock"
     finally:
         os.close(fd)
 
@@ -322,7 +292,7 @@ def real_app_autolaunch(root: Path) -> None:
     env["SPOOL_DAEMON_LOG"] = str(log_path)
     env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
-    app = spawn([str(RUST_STAGE / "SpoolApp")], env, root / "SpoolApp.out")
+    app = spawn([str(STAGE / "SpoolApp")], env, root / "SpoolApp.out")
     try:
         wait_until(lambda: is_live(socket_path), "real SpoolApp to launch its sibling Rust daemon")
         wait_until(
@@ -357,7 +327,7 @@ def real_app_menu_all_actions(root: Path) -> None:
     env["SPOOL_E2E_FLOATING_TREE"] = "1"
     env["SPOOL_E2E_APP_SCENARIO"] = "menu-all"
     env["SPOOL_E2E_APP_REPORT"] = str(report_path)
-    app = spawn([str(RUST_STAGE / "SpoolApp")], env, root / "SpoolApp.out")
+    app = spawn([str(STAGE / "SpoolApp")], env, root / "SpoolApp.out")
     try:
         try:
             status = app.wait(timeout=35)
@@ -502,7 +472,7 @@ def real_app_status_timeout(root: Path) -> None:
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_E2E_APP_SCENARIO"] = "status-timeout"
     env["SPOOL_E2E_APP_REPORT"] = str(report_path)
-    app = spawn([str(RUST_STAGE / "SpoolApp")], env, root / "SpoolApp.out")
+    app = spawn([str(STAGE / "SpoolApp")], env, root / "SpoolApp.out")
     try:
         try:
             status = app.wait(timeout=15)
@@ -582,106 +552,135 @@ def fake_rpc_round_trip(
     return result, captured
 
 
-def command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
+def command_surface(binary: Path, root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(root / "fake.sock")
     env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
 
-    def parity(label: str, args: list[str], data: dict) -> None:
-        swift, swift_request = fake_rpc_round_trip(swift_binary, args, env, data)
-        rust, rust_request = fake_rpc_round_trip(rust_binary, args, env, data)
-        if rust != swift:
-            raise AssertionError(
-                f"{label} CLI parity mismatch:\nSwift={swift!r}\nRust={rust!r}"
-            )
-        swift_shape = {key: value for key, value in swift_request.items() if key != "id"}
-        rust_shape = {key: value for key, value in rust_request.items() if key != "id"}
-        if rust_shape != swift_shape:
-            raise AssertionError(
-                f"{label} UDS request parity mismatch:\nSwift={swift_shape!r}\nRust={rust_shape!r}"
-            )
+    def check(
+        label: str,
+        args: list[str],
+        data: dict,
+        *,
+        stdout: str | None = None,
+        request_method: str | None = None,
+        params: dict[str, str] | None = None,
+        expected_code: int = 0,
+    ) -> None:
+        result, request = fake_rpc_round_trip(binary, args, env, data)
+        code, output, error = result
+        if code != expected_code or error:
+            raise AssertionError(f"{label} failed: {result!r}")
+        if stdout is not None and stdout not in output:
+            raise AssertionError(f"{label} stdout missing {stdout!r}: {output!r}")
+        expected_method = request_method or args[0]
+        if request.get("method") != expected_method:
+            raise AssertionError(f"{label} sent {request!r}, expected method {expected_method!r}")
+        if request.get("params") != params:
+            raise AssertionError(f"{label} params {request.get('params')!r} != {params!r}")
 
-    parity(
+    check(
         "rescue complete",
         ["rescue"],
         {"status": "rescued", "scanned": 4, "offscreen": 4, "moved": 4, "unreadable": 0},
+        stdout="Rescued all offscreen parked windows",
     )
-    parity(
+    check(
         "rescue partial",
         ["rescue"],
         {"status": "rescued", "scanned": 4, "offscreen": 4, "moved": 3, "unreadable": 0},
+        stdout="moved 3 of 4",
+        expected_code=1,
     )
-    parity(
+    check(
         "rescue unreadable",
         ["rescue"],
         {"status": "rescued", "scanned": 3, "offscreen": 0, "moved": 0, "unreadable": 3},
+        stdout="could not be read",
+        expected_code=1,
     )
-    parity(
+    check(
         "rescue empty",
         ["rescue"],
         {"status": "rescued", "scanned": 2, "offscreen": 0, "moved": 0, "unreadable": 0},
+        stdout="Nothing to rescue",
     )
-    parity("quit restored", ["quit"], {"status": "shutting_down", "unrestored": 0})
-    parity("quit incomplete", ["quit"], {"status": "shutting_down", "unrestored": 2})
-    parity("reconcile ran", ["reconcile"], {"status": "ran"})
-    parity("reconcile queued", ["reconcile"], {"status": "queued"})
-    parity("reconcile disabled", ["reconcile"], {"status": "disabled"})
-    parity("toggle enabled", ["toggle"], {"tiling": True})
-    parity("toggle paused", ["toggle"], {"tiling": False})
-    parity(
+    check("quit restored", ["quit"], {"status": "shutting_down", "unrestored": 0}, stdout="terminated")
+    check("quit incomplete", ["quit"], {"status": "shutting_down", "unrestored": 2}, stdout="2 window(s)")
+    check("reconcile ran", ["reconcile"], {"status": "ran"}, stdout="Reconcile ran")
+    check("reconcile queued", ["reconcile"], {"status": "queued"}, stdout="Reconcile queued")
+    check("reconcile disabled", ["reconcile"], {"status": "disabled"}, stdout="Reconcile disabled")
+    check("toggle enabled", ["toggle"], {"tiling": True}, stdout="Enabled")
+    check("toggle paused", ["toggle"], {"tiling": False}, stdout="Paused")
+    check(
         "layout changed",
         ["layout", "horizontal"],
         {"status": "changed", "orientation": "horizontal"},
+        stdout="Flipped orientation chain",
+        params={"orientation": "horizontal"},
     )
-    parity(
+    check(
         "layout unchanged",
         ["layout", "vertical"],
         {"status": "unchanged", "orientation": "vertical"},
+        stdout="Layout unchanged",
+        params={"orientation": "vertical"},
     )
-    for direction in (
-        "left",
-        "right",
-        "up",
-        "down",
-        "parent",
-        "child",
-        "next",
-        "prev",
-        "floating",
-        "tiling",
-    ):
-        parity(
+    for direction in ("left", "right", "up", "down", "parent", "child", "next", "prev", "floating", "tiling"):
+        check(
             f"focus {direction}",
             ["focus", direction],
             {"focusedWindow": "42"},
+            stdout=f"Focus shifted {direction}",
+            params={"direction": direction},
         )
-    parity(
+    check(
         "swap direction",
         ["swap", "right"],
         {"status": "swapped", "windowA": "101", "windowB": "102"},
+        stdout="Swapped windows #101 and #102",
+        params={"direction": "right"},
     )
-    parity("swap no neighbour", ["swap", "left"], {"outcome": "noNeighbour"})
-    parity("swap explicit", ["swap", "101", "102"], {"status": "swapped"})
-
-    for outcome in ("applied", "refused", "clamped(Rect(x: 1.0, y: 2.0, w: 300.0, h: 200.0))", "noFloatingFocus"):
-        parity(
-            f"move outcome {outcome}",
-            ["move", "right"],
-            {"outcome": outcome},
+    check(
+        "swap no neighbour",
+        ["swap", "left"],
+        {"outcome": "noNeighbour"},
+        stdout="no window in that direction",
+        params={"direction": "left"},
+    )
+    check(
+        "swap explicit",
+        ["swap", "101", "102"],
+        {"status": "swapped"},
+        stdout="Swapped windows #101 and #102",
+        params={"windowA": "101", "windowB": "102"},
+    )
+    for command, method in (("move", "moveWindow"), ("resize", "resizeWindow")):
+        for outcome in ("applied", "refused", "clamped(Rect(x: 1.0, y: 2.0, w: 300.0, h: 200.0))", "noFloatingFocus"):
+            check(
+                f"{command} outcome {outcome}",
+                [command, "right"],
+                {"outcome": outcome},
+                stdout=outcome,
+                request_method=method,
+                params={"direction": "right"},
+            )
+    for layer, text in (
+        ("tiled", "now tiled"),
+        ("floating", "now floating"),
+        ("none", "no switchable window"),
+        ("future", "unknown layer"),
+    ):
+        check(
+            f"toggle floating {layer}",
+            ["toggleFloating"],
+            {"layer": layer},
+            stdout=text,
+            request_method="toggleFloating",
         )
-        parity(
-            f"resize outcome {outcome}",
-            ["resize", "left"],
-            {"outcome": outcome},
-        )
-    parity("toggle floating tiled", ["toggleFloating"], {"layer": "tiled"})
-    parity("toggle floating floating", ["toggleFloating"], {"layer": "floating"})
-    parity("toggle floating none", ["toggleFloating"], {"layer": "none"})
-    parity("toggle floating unknown", ["toggleFloating"], {"layer": "future"})
 
-    # Argument failures are decided before touching UDS transport.
-    for args in (
+    argument_failures = (
         ["layout"],
         ["layout", "diagonal"],
         ["layout", "horizontal", "extra"],
@@ -691,20 +690,15 @@ def command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
         ["swap", "4200123"],
         ["move"],
         ["resize"],
-    ):
-        swift = capture([str(swift_binary), *args], env)
-        rust = capture([str(rust_binary), *args], env)
-        if rust != swift:
-            raise AssertionError(f"layout argument parity mismatch for {args}: {swift!r} != {rust!r}")
+    )
+    for args in argument_failures:
+        code, output, error = capture([str(binary), *args], env)
+        if code != 1 or error:
+            raise AssertionError(f"expected a pre-transport argument failure for {args}: {(code, output, error)!r}")
 
-    # The fake server above still answers success, so exercise the missing
-    # count branch with an otherwise successful but incomplete payload.
-    missing_swift, _ = fake_rpc_round_trip(swift_binary, ["rescue"], env, {})
-    missing_rust, _ = fake_rpc_round_trip(rust_binary, ["rescue"], env, {})
-    if missing_rust != missing_swift:
-        raise AssertionError(
-            f"rescue missing-payload parity mismatch: {missing_swift!r} != {missing_rust!r}"
-        )
+    missing, _ = fake_rpc_round_trip(binary, ["rescue"], env, {})
+    if missing[0] != 1 or "returned no outcome counts" not in missing[1]:
+        raise AssertionError(f"rescue missing payload did not fail explicitly: {missing!r}")
 
     dead_env = env.copy()
     dead_env["SPOOL_SOCKET_PATH"] = str(root / "not-running.sock")
@@ -723,35 +717,32 @@ def command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
         ["rescue"],
         ["quit"],
     ):
-        swift = capture([str(swift_binary), *args], dead_env)
-        rust = capture([str(rust_binary), *args], dead_env)
-        if rust != swift:
-            raise AssertionError(
-                f"daemon-not-running parity mismatch for {args}: {swift!r} != {rust!r}"
-            )
+        code, output, error = capture([str(binary), *args], dead_env)
+        if error:
+            raise AssertionError(f"daemon-missing command emitted stderr for {args}: {error!r}")
+        expected = "Spool daemon is not running" if args == ["quit"] else "Could not connect"
+        if expected not in output:
+            raise AssertionError(f"daemon-missing command text missing for {args}: {output!r}")
+        expected_code = 1 if args == ["reconcile"] else 0
+        if code != expected_code:
+            raise AssertionError(f"daemon-missing exit for {args}: {code}, expected {expected_code}")
 
 
-
-def cli_surface_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
-    """Compare every non-daemon CLI surface that is not covered by command_parity."""
+def cli_surface(binary: Path, root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(root / "not-running.sock")
     env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
 
-    def exact(label: str, args: list[str]) -> None:
-        swift = capture([str(swift_binary), *args], env)
-        rust = capture([str(rust_binary), *args], env)
-        if rust != swift:
-            raise AssertionError(f"{label} CLI surface mismatch:\nSwift={swift!r}\nRust={rust!r}")
-
+    for args in (["--help"], ["-h"], ["help"]):
+        code, output, error = capture([str(binary), *args], env)
+        if code != 0 or error or "Modern macOS Tiling Window Manager (Rust + i3wm)" not in output:
+            raise AssertionError(f"help surface failed for {args}: {(code, output, error)!r}")
+    for args in (["--version"], ["-v"], ["version"]):
+        code, output, error = capture([str(binary), *args], env)
+        if code != 0 or error or not output.startswith("Spool (i3wm-style Tiling Window Manager for macOS)"):
+            raise AssertionError(f"version surface failed for {args}: {(code, output, error)!r}")
     for args in (
-        ["--help"],
-        ["-h"],
-        ["help"],
-        ["--version"],
-        ["-v"],
-        ["version"],
         ["retile"],
         ["rpc"],
         ["config"],
@@ -760,52 +751,40 @@ def cli_surface_parity(rust_binary: Path, swift_binary: Path, root: Path) -> Non
         ["config", "check", "extra"],
         ["config", "reset", "extra"],
         ["config", "show", "extra"],
+        ["layout", "horizontal", "extra"],
+    ):
+        code, output, error = capture([str(binary), *args], env)
+        if code != 1 or error or not output:
+            raise AssertionError(f"argument/help exit mismatch for {args}: {(code, output, error)!r}")
+    for args in (
         ["focus", "right", "extra"],
         ["move", "right", "extra"],
         ["resize", "right", "extra"],
         ["swap", "left", "extra", "ignored"],
-        ["layout", "horizontal", "extra"],
     ):
-        exact("argument/help", args)
+        code, output, error = capture([str(binary), *args], env)
+        if code != 0 or error or "Could not connect" not in output:
+            raise AssertionError(f"forwarded-argument surface failed for {args}: {(code, output, error)!r}")
 
-    # `rpc` prints the raw response envelope and must preserve nested JSON types.
-    response_data = {
-        "nested": [1, True, "value", None],
-        "object": {"ok": True, "count": 2},
-    }
-    for args in (
-        ["rpc", "status"],
-        ["rpc", "focus", "direction:left"],
-        ["rpc", "status", "malformed", "direction:left:right"],
-        ["rpc", "status", "direction:left", "direction:right"],
-    ):
-        swift, swift_request = fake_rpc_round_trip(swift_binary, args, env, response_data)
-        rust, rust_request = fake_rpc_round_trip(rust_binary, args, env, response_data)
-        if swift[0] != rust[0] or swift[2] != rust[2]:
-            raise AssertionError(f"rpc exit/stderr mismatch for {args}: {swift!r} != {rust!r}")
-        try:
-            swift_json = json.loads(swift[1])
-            rust_json = json.loads(rust[1])
-        except json.JSONDecodeError as error:
-            raise AssertionError(f"rpc did not print one JSON response for {args}: {swift!r} != {rust!r}") from error
-        swift_json.pop("id", None)
-        rust_json.pop("id", None)
-        if swift_json != rust_json:
-            raise AssertionError(f"rpc stdout mismatch for {args}: {swift!r} != {rust!r}")
-        swift_shape = {key: value for key, value in swift_request.items() if key != "id"}
-        rust_shape = {key: value for key, value in rust_request.items() if key != "id"}
-        if rust_shape != swift_shape:
-            raise AssertionError(
-                f"rpc request shape mismatch for {args}: {swift_shape!r} != {rust_shape!r}"
-            )
+    response_data = {"nested": [1, True, "value", None], "object": {"ok": True, "count": 2}}
+    result, request = fake_rpc_round_trip(binary, ["rpc", "focus", "direction:left"], env, response_data)
+    code, output, error = result
+    if code != 0 or error:
+        raise AssertionError(f"rpc surface failed: {result!r}")
+    envelope = json.loads(output)
+    envelope.pop("id", None)
+    if envelope != {"success": True, "data": response_data}:
+        raise AssertionError(f"rpc nested response changed shape: {envelope!r}")
+    if request.get("method") != "focus" or request.get("params") != {"direction": "left"}:
+        raise AssertionError(f"rpc request shape mismatch: {request!r}")
 
-    # Transport failure is a user-visible CLI surface too.
-    exact("rpc daemon missing", ["rpc", "status"])
-    exact("status daemon missing", ["status"])
+    for args in (["rpc", "status"], ["status"]):
+        code, output, error = capture([str(binary), *args], env)
+        if code != 0 or error or ("RPC call failed" if args[0] == "rpc" else "Not Running") not in output:
+            raise AssertionError(f"daemon-missing CLI surface failed for {args}: {(code, output, error)!r}")
 
 
-
-def _rpc_matrix_variant(binary: Path, root: Path) -> list[dict]:
+def rpc_matrix(binary: Path, root: Path) -> None:
     socket_path = root / "spool.sock"
     log_path = root / "daemon.log"
     env = os.environ.copy()
@@ -815,11 +794,7 @@ def _rpc_matrix_variant(binary: Path, root: Path) -> list[dict]:
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
     try:
-        wait_until(lambda: is_live(socket_path), f"{binary.parent.name} daemon socket")
-        wait_until(
-            lambda: rpc(socket_path, "status", "matrix-ready").get("success") is True,
-            f"{binary.parent.name} coordinator readiness",
-        )
+        wait_until(lambda: is_live(socket_path), "RPC matrix daemon")
         calls = [
             ("status", None),
             ("focus", None),
@@ -849,67 +824,23 @@ def _rpc_matrix_variant(binary: Path, root: Path) -> list[dict]:
             ("retile", {"direction": "left"}),
             ("status", None),
         ]
-        responses = []
+        methods = set()
         for index, (method, params) in enumerate(calls):
             response = rpc(socket_path, method, f"matrix-{index}", params=params)
-            responses.append(
-                {
-                    "method": method,
-                    "success": response.get("success"),
-                    "data": response.get("data"),
-                    "error": response.get("error"),
-                }
-            )
+            methods.add(method)
+            if not isinstance(response.get("success"), bool):
+                raise AssertionError(f"RPC matrix response missing success for {method}: {response!r}")
+            if response["success"] is False and not response.get("error"):
+                raise AssertionError(f"RPC matrix failure missing error for {method}: {response!r}")
+        expected = {method for method, _ in calls}
+        if methods != expected:
+            raise AssertionError(f"RPC matrix missed methods: {expected - methods}")
         quit_response = rpc(socket_path, "quit", "matrix-quit", timeout=30)
-        responses.append(
-            {
-                "method": "quit",
-                "success": quit_response.get("success"),
-                "data": quit_response.get("data"),
-                "error": quit_response.get("error"),
-            }
-        )
+        assert quit_response["success"] is True
         wait_exit(daemon, 0)
         assert not socket_path.exists()
-        return responses
     finally:
         terminate(daemon)
-
-
-def rpc_matrix_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
-    """Run the same 11-method matrix against each real daemon, sequentially."""
-    swift_root = root / "swift"
-    rust_root = root / "rust"
-    swift_root.mkdir()
-    rust_root.mkdir()
-    swift = _rpc_matrix_variant(swift_binary, swift_root)
-    rust = _rpc_matrix_variant(rust_binary, rust_root)
-    if rust != swift:
-        for index, (swift_response, rust_response) in enumerate(zip(swift, rust, strict=True)):
-            if rust_response != swift_response:
-                raise AssertionError(
-                    f"RPC parity mismatch at matrix item {index}:\n"
-                    f"Swift={swift_response!r}\nRust={rust_response!r}"
-                )
-        raise AssertionError(f"RPC matrix length mismatch: {len(swift)} != {len(rust)}")
-
-    methods = {response["method"] for response in swift}
-    expected = {
-        "status",
-        "reconcile",
-        "focus",
-        "toggle",
-        "rescue",
-        "swap",
-        "layout",
-        "quit",
-        "moveWindow",
-        "resizeWindow",
-        "toggleFloating",
-        "retile",
-    }
-    if methods != expected:
-        raise AssertionError(f"RPC matrix missed methods: {expected - methods}")
 
 
 def rust_engine_uds_round_trip(binary: Path, root: Path) -> None:
@@ -1223,7 +1154,7 @@ def rust_floating_uds_round_trip(binary: Path, root: Path) -> None:
         terminate(daemon)
 
 
-def config_command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
+def config_surface(binary: Path, root: Path) -> None:
     home = root / "config-home"
     home.mkdir()
     config_path = home / ".config/spool/init.lua"
@@ -1232,64 +1163,65 @@ def config_command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> 
     env["HOME"] = str(home)
     env["CFFIXED_USER_HOME"] = str(home)
     env["SPOOL_SOCKET_PATH"] = str(dead_socket)
-    default_path = ROOT / "Sources/SpoolLuaConfig/Resources/default.lua"
+    default_path = ROOT / "crates/spool-config/resources/default.lua"
 
-    def parity(label: str, args: list[str]) -> tuple[int, str, str]:
-        swift = capture([str(swift_binary), *args], env)
-        rust = capture([str(rust_binary), *args], env)
-        if rust != swift:
-            raise AssertionError(
-                f"config {label} parity mismatch:\nSwift={swift!r}\nRust={rust!r}"
-            )
+    def check(args: list[str], expected_code: int, stdout: str | None = None) -> tuple[int, str, str]:
+        result = capture([str(binary), *args], env)
+        code, output, error = result
+        if code != expected_code:
+            raise AssertionError(f"config command {args} exited {code}, expected {expected_code}: {result!r}")
+        if stdout is not None and stdout not in output:
+            raise AssertionError(f"config command {args} missing {stdout!r}: {output!r}")
         if is_live(dead_socket):
-            raise AssertionError(f"config {label} unexpectedly connected to a daemon")
-        return rust
+            raise AssertionError(f"config command {args} unexpectedly connected to a daemon")
+        return result
 
-    parity("path", ["config", "path"])
-    parity("check missing", ["config", "check"])
-    parity("show", ["config", "show"])
-    parity("usage", ["config"])
-    parity("unknown", ["config", "unknown"])
+    path_result = check(["config", "path"], 0)
+    if path_result[1].strip() != str(config_path):
+        raise AssertionError(f"config path mismatch: {path_result!r}")
+    missing_check = check(["config", "check"], 1)
+    if "no config file" not in missing_check[2]:
+        raise AssertionError(f"config check missing-file diagnostic mismatch: {missing_check!r}")
+    show_result = check(["config", "show"], 0)
+    if show_result[1].encode() != default_path.read_bytes():
+        raise AssertionError("config show did not print the bundled default byte-for-byte")
+    check(["config"], 1)
+    check(["config", "unknown"], 1)
     if config_path.exists():
-        raise AssertionError("read-only config parity commands must not create init.lua")
+        raise AssertionError("read-only config commands must not create init.lua")
 
     config_path.parent.mkdir(parents=True)
     config_path.write_text("gap = 21\n")
-    parity("check valid", ["config", "check"])
+    check(["config", "check"], 0, "ok")
     if config_path.read_text() != "gap = 21\n":
         raise AssertionError("config check rewrote a valid file")
 
     for label, source in (
-        ("check type error", "gap = 'wide'\n"),
-        ("check syntax error", "gap = = 3\n"),
-        ("check runtime error", "assert(false, 'boom')\n"),
-        ("check budget error", "while true do end\n"),
-        ("check binding error", "keys = { { chord = 'cmd+alt+h', action = 'retile' } }\n"),
+        ("type error", "gap = 'wide'\n"),
+        ("syntax error", "gap = = 3\n"),
+        ("runtime error", "assert(false, 'boom')\n"),
+        ("budget error", "while true do end\n"),
+        ("binding error", "keys = { { chord = 'cmd+alt+h', action = 'retile' } }\n"),
     ):
         config_path.write_text(source)
-        parity(label, ["config", "check"])
+        result = check(["config", "check"], 1)
+        if "spool:" not in result[2]:
+            raise AssertionError(f"config {label} did not report a diagnostic: {result!r}")
         if config_path.read_text() != source:
             raise AssertionError(f"config check rewrote an invalid file during {label}")
 
     original = "gap = 99\n"
     config_path.write_text(original)
-    swift_reset = capture([str(swift_binary), "config", "reset"], env)
-    swift_backup = Path(str(config_path) + ".bak").read_bytes()
-    swift_written = config_path.read_bytes()
-
-    config_path.write_text(original)
-    rust_reset = capture([str(rust_binary), "config", "reset"], env)
-    rust_backup = Path(str(config_path) + ".bak").read_bytes()
-    rust_written = config_path.read_bytes()
-    if rust_reset != swift_reset:
-        raise AssertionError(
-            f"config reset parity mismatch:\nSwift={swift_reset!r}\nRust={rust_reset!r}"
-        )
-    if rust_backup != swift_backup or rust_backup.decode() != original:
-        raise AssertionError("config reset did not back up the original bytes identically")
-    if rust_written != swift_written or rust_written != default_path.read_bytes():
+    reset = check(["config", "reset"], 0, "Restart the daemon")
+    backup = Path(str(config_path) + ".bak").read_bytes()
+    written = config_path.read_bytes()
+    if reset[1].count("Reset") != 1:
+        raise AssertionError(f"config reset output mismatch: {reset!r}")
+    if backup.decode() != original:
+        raise AssertionError("config reset did not back up the original bytes")
+    if written != default_path.read_bytes():
         raise AssertionError("config reset did not write the bundled default byte-for-byte")
-    parity("check after reset", ["config", "check"])
+    check(["config", "check"], 0, "ok")
 
 
 def deterministic_standin_slices() -> None:
@@ -1332,87 +1264,75 @@ def deterministic_hotkey_slices() -> None:
 
 
 def main() -> int:
-    print("Building Swift and Rust migration variants...")
-    run(["./scripts/build", "--daemon", "swift"])
-    swift_binary = SWIFT_STAGE / "spool"
-    swift_stage_before_rust = sha256(swift_binary)
-    run(["./scripts/build", "--daemon", "rust"])
-    rust_binary = RUST_STAGE / "spool"
-    if sha256(swift_binary) != swift_stage_before_rust:
-        raise AssertionError("building the Rust variant modified the staged Swift variant")
-    if sha256(rust_binary) == swift_stage_before_rust:
-        raise AssertionError("Swift and Rust variants unexpectedly staged the same executable")
+    print("Building final Swift App and Rust spool product pair...")
+    run(["./scripts/build"])
+    binary = STAGE / "spool"
+    app_binary = STAGE / "SpoolApp"
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        raise AssertionError("scripts/build did not stage the Rust spool executable")
+    if not app_binary.is_file() or not os.access(app_binary, os.X_OK):
+        raise AssertionError("scripts/build did not stage the Swift SpoolApp executable")
 
     with tempfile.TemporaryDirectory(prefix="spool-e2e-", dir="/tmp") as temp:
         root = Path(temp)
-        lifecycle_dir = root / "lifecycle"
-        sigkill_dir = root / "sigkill"
-        signal_dir = root / "signal"
-        lock_dir = root / "lock"
-        app_dir = root / "app"
-        config_dir = root / "config"
-        command_dir = root / "commands"
-        engine_dir = root / "engine"
-        queued_dir = root / "queued"
-        focus_dir = root / "focus"
-        floating_dir = root / "floating"
-        rpc_matrix_dir = root / "rpc-matrix"
-        for directory in (
-            lifecycle_dir,
-            sigkill_dir,
-            signal_dir,
-            lock_dir,
-            app_dir,
-            config_dir,
-            command_dir,
-            engine_dir,
-            queued_dir,
-            focus_dir,
-            floating_dir,
-            rpc_matrix_dir,
-        ):
+        directories = {
+            name: root / name
+            for name in (
+                "lifecycle",
+                "sigkill",
+                "signal",
+                "lock",
+                "app",
+                "app-menu",
+                "app-timeout",
+                "config",
+                "commands",
+                "engine",
+                "queued",
+                "focus",
+                "floating",
+                "rpc-matrix",
+            )
+        }
+        for directory in directories.values():
             directory.mkdir()
 
         print("Rust lifecycle status/quit/second-instance: ok")
-        lifecycle_round_trip(rust_binary, lifecycle_dir)
+        lifecycle_round_trip(binary, directories["lifecycle"])
         print("SIGKILL stale-socket recovery: ok")
-        sigkill_recovery(rust_binary, sigkill_dir)
+        sigkill_recovery(binary, directories["sigkill"])
         print("SIGTERM graceful restore and exactly-once shutdown: ok")
-        signal_shutdown(rust_binary, signal_dir)
-        print("Shared Swift/Rust instance lock: ok")
-        shared_instance_lock(rust_binary, swift_binary, lock_dir)
+        signal_shutdown(binary, directories["signal"])
+        print("Rust daemon instance lock: ok")
+        instance_lock(binary, directories["lock"])
         print("Real SpoolApp auto-launch/status/quit: ok")
-        real_app_autolaunch(app_dir)
+        real_app_autolaunch(directories["app"])
         print("Real SpoolApp menu actions and all 11 RPC methods: ok")
-        menu_dir = root / "app-menu"
-        menu_dir.mkdir()
-        real_app_menu_all_actions(menu_dir)
+        real_app_menu_all_actions(directories["app-menu"])
         print("Real SpoolApp three-second status timeout: ok")
-        timeout_dir = root / "app-timeout"
-        timeout_dir.mkdir()
-        real_app_status_timeout(timeout_dir)
-        print("Rust/Swift reconcile/toggle/layout/swap CLI and UDS request parity: ok")
-        command_parity(rust_binary, swift_binary, command_dir)
-        print("CLI help/version/unknown/rpc/config surfaces: ok")
-        cli_surface_parity(rust_binary, swift_binary, command_dir)
-        print("All 11 RPC methods plus unknown method over sequential real UDS daemons: ok")
-        rpc_matrix_parity(rust_binary, swift_binary, root / "rpc-matrix")
+        real_app_status_timeout(directories["app-timeout"])
+        print("Rust CLI command text and UDS request shapes: ok")
+        command_surface(binary, directories["commands"])
+        print("Rust CLI help/version/argument/rpc surfaces: ok")
+        cli_surface(binary, directories["commands"])
+        print("All 11 RPC methods plus unknown method over real Rust UDS: ok")
+        rpc_matrix(binary, directories["rpc-matrix"])
         print("Rust daemon reconcile/toggle/layout engine RPC over UDS: ok")
-        rust_engine_uds_round_trip(rust_binary, engine_dir)
+        rust_engine_uds_round_trip(binary, directories["engine"])
         print("Rust focus CLI/RPC text, direction graph, and focus state: ok")
-        rust_focus_uds_round_trip(rust_binary, focus_dir)
+        rust_focus_uds_round_trip(binary, directories["focus"])
         print("Rust floating RPC/CLI stack, transfer, and accepted outcomes: ok")
-        rust_floating_uds_round_trip(rust_binary, floating_dir)
+        rust_floating_uds_round_trip(binary, directories["floating"])
         print("Rust daemon reconcile queued behind closed gate: ok")
-        rust_queued_reconcile(rust_binary, queued_dir)
-        print("Rust/Swift config order and daemon-independent parity: ok")
-        config_command_parity(rust_binary, swift_binary, config_dir)
+        rust_queued_reconcile(binary, directories["queued"])
+        print("Rust Lua config command surface without a daemon: ok")
+        config_surface(binary, directories["config"])
         print("Deterministic drag/swap/split-handle/four-state slices: ok")
         deterministic_standin_slices()
         print("Deterministic Lua-to-hotkey command and tap fallback slices: ok")
         deterministic_hotkey_slices()
 
-    print("Lifecycle E2E checks passed.")
+    print("Rust-only lifecycle E2E checks passed.")
     return 0
 
 

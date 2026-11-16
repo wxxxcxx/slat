@@ -18,12 +18,16 @@ _避免_：服务端、后端（两者都没有说清引擎唯一宿主这一事
 迁移初期只包含 AppKit 主循环、Local IPC listener、`status`/`quit`、单实例、启动/停止诊断的最小 daemon 骨架，不包含容器树或窗口管理能力。
 _避免_：空 daemon、占位服务（两者没有说明它是可逐切片加深的迁移起点）
 
-**Migration Variant（迁移变体）**：
-迁移期为 Swift 与 Rust daemon 分别构建、但一次只运行一个的临时产物。变体由构建/验收选择，不是生产运行时开关，最终 cutover 后删除。
-_避免_：双 daemon、运行时 backend 切换（两者都暗示长期并存）
+**Rust Core（Rust 核心）**：
+`crates/` 中唯一的非 App production：domain、config、IPC server、platform adapters、daemon、CLI 与 testkit。`spool` 是唯一 daemon/CLI 可执行入口。
+_避免_：Rust backend、迁移实现（两者都暗示旁边还有一套 production）
 
-**Final Cutover（最终切换）**：
-Rust 达到完整 parity 后成为唯一非 App production 实现，并在同一集成分支删除 Swift daemon/CLI 与迁移 selector 的边界。此后不长期维护两套实现。
+**Swift App Shell（Swift 菜单栏外壳）**：
+只包含 `SpoolApp`、`SpoolAppCore`、`SpoolIPCClient` 与 `SpoolAppCoreTests`。它展示菜单和状态、拉起 daemon，并经 Local IPC 发命令；不持有窗口引擎。
+_避免_：Swift daemon、备用引擎宿主（两者都会造成第二个窗口所有者）
+
+**Final Cutover（最终切换，已完成）**：
+Rust 已成为唯一 daemon/CLI，Swift 非 App production target、IPC server 与 `swift|rust` selector 已删除。仓库不提供运行时 backend 选择或 Swift fallback。
 _避免_：灰度双实现、永久 backend selector（两者都保留两套生产能力）
 
 ### 布局（Layout）
@@ -193,9 +197,8 @@ _避免_：LPC（代码注释里沿用了这个未定义的缩写）
 把每个现有测试 suite 的契约、最终 owner、终态去向和替代证据记录下来的机器可读账本。它回答“覆盖去了哪里”，不把测试总数当进度或 KPI。
 _避免_：测试数量门槛、coverage KPI（两者都只看数字，不看行为去向）
 
-**Parity Oracle（差分判据）**：
-对同一组输入，依次运行 Swift 与 Rust daemon 变体，比较规范化后的退出码、CLI 文本、RPC payload、status 与生命周期日志。两个 daemon 不同时运行。
-_避免_：双 daemon 联调（会争用 WindowServer 与 socket）
+**Parity Oracle（差分判据，迁移期历史）**：
+迁移期曾用独立 Swift daemon 作为行为 oracle，比较退出码、CLI 文本、RPC payload 与生命周期。Final Cutover 后该 oracle 已删除；当前用 Rust 自有行为测试、共享 IPC fixtures、staged App E2E 与真机 probes 证明行为。
 
 **System Probe（真机探针）**：
 在真实 macOS 权限与 AppKit/AX/SkyLight 环境中运行的一次性验证程序，用来证明 fake 无法覆盖的平台边界。
@@ -203,11 +206,10 @@ _避免_：系统测试桩、fake adapter（它们只能证明适配器契约，
 
 ### 系统能力层（System Capability Layer）
 
-**System Capability Layer / 系统能力层（`SpoolOS`）**：
-只装操作系统能力与这些能力返回的值类型：读数、写入、抓取三个 port 及其值类型。不含配置、不含 Lua、
-不含 Spool 自己的通信协议、不含产品视觉。判据："这个文件该不该放这里"＝它是不是对系统 API 的封装，
-或系统 API 返回的值。
-_避免_：基础库、SpoolKit、工具库
+**System Capability Layer / 系统能力层（`spool-platform`）**：
+Rust crate，只装操作系统能力 adapter 与这些能力返回的值类型。AX / CoreGraphics / SkyLight / AppKit /
+ScreenCaptureKit framework 类型只能留在这里；纯 domain port 在 `spool-domain`。不含 Lua、IPC 协议或产品视觉。
+_避免_：SpoolOS、基础库、SpoolKit、工具库（`SpoolOS` 是已删除的 Swift 历史实现）
 
 **Platform Adapter（平台 adapter）**：
 `spool-platform` 中实现领域 port 的具体 Apple 平台代码。AX、CG、SkyLight、AppKit、ScreenCaptureKit 等框架类型只能停留在这一层，domain 调用方只看见能力与纯值。
@@ -244,7 +246,7 @@ _避免_：窗口事件、AX 通知（那是实现手段）
 `~/.config/spool/init.lua`。一段 Lua 脚本，把配置写成全局变量。
 
 **Bundled Default（随包默认）**：
-`Sources/SpoolLuaConfig/Resources/default.lua`。首次启动时被复制成 `init.lua`，也是"整份回退"时使用的值。
+`crates/spool-config/resources/default.lua`。首次启动时被复制成 `init.lua`，也是"整份回退"时使用的值；仓库只保留这一份 default。
 
 **All-or-Nothing Fallback（整份回退）**：
 配置里任何一处非法（语法、运行时错误、超时、类型不符、非法 chord、重复 chord），都放弃整份配置改用内置默认，而不是只忽略出错的那个字段。

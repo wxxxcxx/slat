@@ -24,9 +24,9 @@ Spool 把窗口放进一棵 i3 风格的容器树：树的形状决定屏幕怎�
 ```shell
 $ git clone https://github.com/wxxxcxx/spool.git
 $ cd spool
-$ ./scripts/build --daemon swift
-$ swift run spool run          # 前台启动当前 Swift daemon 基线
-$ swift run SpoolApp           # 或者启动菜单栏应用
+$ ./scripts/build
+$ .build/product/spool run     # 前台启动唯一的 Rust daemon
+$ .build/product/SpoolApp      # 或者启动菜单栏应用（会自动拉起 spool）
 ```
 
 Rust schema 生成需要固定版本工具：
@@ -35,13 +35,13 @@ Rust schema 生成需要固定版本工具：
 $ cargo install typeshare-cli --version 1.13.4 --locked
 ```
 
-迁移期的完整验证入口：
+完整验证入口：
 
 ```shell
 $ ./scripts/check
 $ ./scripts/test-fast
 $ ./scripts/test-contract
-$ ./scripts/test              # fast + contract + lifecycle E2E（后续 ticket 继续扩展）
+$ ./scripts/test              # fast + contract + Rust lifecycle/App E2E
 $ ./scripts/test-system       # 真机 Apple probes
 ```
 
@@ -121,18 +121,21 @@ keys = {
 
 ```text
 Sources/
-├── SpoolOS/          系统能力层：读数 / 写入 / 抓取三个 port、系统桥、领域模型
-├── SpoolSettings/    配置值类型：布局配置、键位组合、键位绑定
-├── SpoolIPC/         本地通信协议、客户端与服务端骨架
-├── SpoolLuaConfig/   用户配置的 Lua 求值与文件操作（含 Resources/default.lua）
-├── SpoolCore/        核心引擎：容器树、四态评估、浮动层、焦点、浮层窗口、对账
-├── CLua/             vendored Lua 5.4.7（MIT，见 docs/third-party/LUA-LICENSE.txt）
-├── spool/            CLI 与守护进程
-└── SpoolApp/         菜单栏应用（daemon 的通信客户端）
-Examples/
-└── OrcaLimitsExample/   窗口尺寸限制的无感探测示例
+├── SpoolApp/         菜单栏应用入口
+├── SpoolAppCore/     菜单、daemon 生命周期与 App 状态管理
+└── SpoolIPCClient/   typeshare DTO、RPCValue、UDS client（无 server / 无引擎）
 Tests/
-└── SpoolOSTests/       单元测试
+└── SpoolAppCoreTests/ App 菜单与最小 IPC client 测试
+
+crates/
+├── spool-domain/     纯 Rust 领域模型、容器树、布局、焦点、浮动、对账、恢复
+├── spool-config/     Lua 配置与唯一 bundled default
+├── spool-ipc/        Rust Local IPC 协议、client/server、跨语言 fixtures
+├── spool-platform/   AX / CoreGraphics / SkyLight / AppKit / ScreenCaptureKit adapters
+├── spool-daemon/     唯一窗口管理 daemon
+├── spool-cli/        Rust CLI 用户面
+├── spool-testkit/    Rust 测试替身
+└── spool/            唯一 daemon/CLI 可执行入口
 ```
 
 三份外部参考（不是需求，是实现时对照的上游资料）：

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fast Rust and Swift unit/interface tests.
+# Fast Rust workspace and Swift App-client tests.
 set -eu
 repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$repo_root"

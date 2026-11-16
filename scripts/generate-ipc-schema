@@ -7,4 +7,4 @@ cd "$repo_root"
 typeshare crates/spool-ipc/src \
     --lang swift \
     --config-file tools/typeshare.toml \
-    --output-file Sources/SpoolIPC/Generated/SpoolProtocol.generated.swift
+    --output-file Sources/SpoolIPCClient/Generated/SpoolProtocol.generated.swift

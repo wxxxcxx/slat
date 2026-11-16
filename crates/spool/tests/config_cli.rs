@@ -51,7 +51,7 @@ fn run(home: &TempHome, args: &[&str]) -> Output {
 fn bundled_default() -> String {
     fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../Sources/SpoolLuaConfig/Resources/default.lua"),
+            .join("../../crates/spool-config/resources/default.lua"),
     )
     .unwrap()
 }
