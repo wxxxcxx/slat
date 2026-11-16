@@ -7,16 +7,17 @@ use objc2_app_kit::{
 use objc2_core_foundation::{CFRunLoop, kCFRunLoopDefaultMode};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use spool_domain::{
-    ContainerNode, ContainerTree, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading,
-    FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection, FocusOwner, LayoutConfig,
-    LayoutMemory, LayoutPadding, ManualReconcileOutcome, NodeId, PermissionReading, Point,
-    PointerReading, ReconcileScheduler, Rect, SplitOrientation, SystemEvent, SystemEventObserving,
+    Capture, ContainerNode, ContainerTree, DiagnosticEvent, DiagnosticsReporting,
+    DisplayAndSpaceReading, FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection,
+    FocusOwner, LayoutConfig, LayoutMemory, LayoutPadding, ManualReconcileOutcome, NodeId,
+    PermissionReading, Point, PointerReading, ReconcileScheduler, Rect, SnapshotTarget,
+    SplitOrientation, StandIn, StandInContent, StandInPresenter, SystemEvent, SystemEventObserving,
     WindowFactChange, WindowFilterOptions, WindowId, WindowObserving, WindowReading,
     WindowTileState, WindowWriting, apply_layout, evaluate_window_state,
 };
 use spool_platform::{
-    SystemDesktop, SystemEventSources, SystemFocusBackdrop, SystemWindowObserver,
-    SystemWindowWriter, dispatch_after_to_main,
+    SystemCapture, SystemDesktop, SystemEventSources, SystemFocusBackdrop, SystemStandInPresenter,
+    SystemWindowObserver, SystemWindowWriter, dispatch_after_to_main,
 };
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -27,7 +28,7 @@ use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const WINDOW_MARKER: &str = "Spool Ticket 18 System Probe";
+const WINDOW_MARKER: &str = "Spool Ticket 22 System Probe";
 const MIN_SIZE: f64 = 320.0;
 const MAX_SIZE: f64 = 900.0;
 
@@ -80,6 +81,11 @@ fn run_probe() -> Result<(), ProbeFailure> {
             "Accessibility is denied to the system probe process".into(),
         ));
     }
+    if !permissions.screen_capture_granted {
+        return Err(ProbeFailure::Permission(
+            "Screen Recording is denied to the system probe process".into(),
+        ));
+    }
     let marker = MainThreadMarker::new()
         .ok_or_else(|| ProbeFailure::Failed("system probe must run on the main thread".into()))?;
     let probe_application = NSApplication::sharedApplication(marker);
@@ -87,7 +93,7 @@ fn run_probe() -> Result<(), ProbeFailure> {
     probe_application.finishLaunching();
 
     let root = std::env::temp_dir().join(format!(
-        "spool-ticket20-probe-{}-{}",
+        "spool-ticket22-probe-{}-{}",
         std::process::id(),
         now_nanos()
     ));
@@ -131,10 +137,10 @@ fn run_probe() -> Result<(), ProbeFailure> {
         );
     }
 
-    let app_bundle = root.join("SpoolTicket20Probe.app");
+    let app_bundle = root.join("SpoolTicket22Probe.app");
     let macos_dir = app_bundle.join("Contents/MacOS");
     fs::create_dir_all(&macos_dir).map_err(|error| format!("create probe app bundle: {error}"))?;
-    let helper_executable = macos_dir.join("SpoolTicket20Probe");
+    let helper_executable = macos_dir.join("SpoolTicket22Probe");
     fs::copy(
         std::env::current_exe().expect("probe executable path"),
         &helper_executable,
@@ -145,9 +151,9 @@ fn run_probe() -> Result<(), ProbeFailure> {
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>SpoolTicket20Probe</string>
-<key>CFBundleIdentifier</key><string>com.example.spool.ticket20.probe</string>
-<key>CFBundleName</key><string>SpoolTicket20Probe</string>
+<key>CFBundleExecutable</key><string>SpoolTicket22Probe</string>
+<key>CFBundleIdentifier</key><string>com.example.spool.ticket22.probe</string>
+<key>CFBundleName</key><string>SpoolTicket22Probe</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>
 "#,
@@ -286,7 +292,7 @@ fn run_probe() -> Result<(), ProbeFailure> {
     // for the real window-fact and geometry probes below.
     let _ = observer.observe_applications(&[helper_pid]);
 
-    let result = probe_window(&desktop, window_id).and_then(|_| {
+    let result = probe_window(&desktop, window_id, &root).and_then(|_| {
         let displays = desktop
             .displays()
             .map_err(|error| ProbeFailure::Failed(format!("display enumeration: {error}")))?;
@@ -344,7 +350,11 @@ fn fact_kind(change: &WindowFactChange) -> &'static str {
     }
 }
 
-fn probe_window(desktop: &SystemDesktop, expected_id: WindowId) -> Result<(), ProbeFailure> {
+fn probe_window(
+    desktop: &SystemDesktop,
+    expected_id: WindowId,
+    probe_root: &Path,
+) -> Result<(), ProbeFailure> {
     let mut filter = WindowFilterOptions::on_screen_any_window();
     filter.excludes_own_process_windows = false;
     let windows = desktop
@@ -501,6 +511,24 @@ fn probe_window(desktop: &SystemDesktop, expected_id: WindowId) -> Result<(), Pr
         "space_membership=active:{} window:{:?}",
         active_space.0, window_spaces
     );
+    if spaces.len() < 2 {
+        return Err(ProbeFailure::Failed(format!(
+            "the probe needs at least two managed Spaces to exercise lifecycle evidence, got {spaces:?}"
+        )));
+    }
+    println!(
+        "space_switch=not_performed reason:preserve_user_desktop managed_spaces:{} active:{}",
+        spaces.len(),
+        active_space.0
+    );
+
+    probe_capture_and_standin(
+        desktop,
+        expected_id,
+        display.visible_frame,
+        active_space,
+        probe_root,
+    )?;
 
     let pointer = desktop
         .pointer_location()
@@ -511,6 +539,112 @@ fn probe_window(desktop: &SystemDesktop, expected_id: WindowId) -> Result<(), Pr
         )));
     }
     println!("pointer_location={:.0},{:.0}", pointer.x, pointer.y);
+    Ok(())
+}
+
+fn probe_capture_and_standin(
+    desktop: &SystemDesktop,
+    helper_window_id: WindowId,
+    visible_frame: Rect,
+    active_space: spool_domain::SpaceId,
+    probe_root: &Path,
+) -> Result<(), ProbeFailure> {
+    let capture = SystemCapture::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let screenshot = loop {
+        match capture.capture(helper_window_id) {
+            Ok(screenshot) => break screenshot,
+            Err(spool_domain::CaptureFailure::PermissionDenied) => {
+                return Err(ProbeFailure::Permission(
+                    "ScreenCaptureKit reported missing Screen Recording permission".into(),
+                ));
+            }
+            Err(error) if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(100));
+                if Instant::now() >= deadline {
+                    return Err(ProbeFailure::Failed(format!(
+                        "ScreenCaptureKit capture did not become available: {error}"
+                    )));
+                }
+            }
+            Err(error) => {
+                return Err(ProbeFailure::Failed(format!(
+                    "ScreenCaptureKit capture failed: {error}"
+                )));
+            }
+        }
+    };
+    if screenshot.data.is_empty() || screenshot.pixel_width == 0 || screenshot.pixel_height == 0 {
+        return Err(ProbeFailure::Failed(
+            "ScreenCaptureKit returned an empty screenshot".into(),
+        ));
+    }
+    let screenshot_path = probe_root.join("helper-window.png");
+    fs::write(&screenshot_path, &screenshot.data)
+        .map_err(|error| format!("write captured screenshot: {error}"))?;
+    println!(
+        "screencapturekit=passed window:{} bytes:{} pixels:{}x{} path:{}",
+        helper_window_id.0,
+        screenshot.data.len(),
+        screenshot.pixel_width,
+        screenshot.pixel_height,
+        screenshot_path.display()
+    );
+
+    let mut presenter =
+        SystemStandInPresenter::new(SystemDesktop::new()).map_err(ProbeFailure::Failed)?;
+    let standin_rect = Rect::new(
+        visible_frame.origin.x + 40.0,
+        visible_frame.origin.y + 40.0,
+        320.0,
+        180.0,
+    );
+    presenter.present(
+        helper_window_id,
+        standin_rect,
+        StandInContent::Snapshot(Some(screenshot)),
+    );
+    let attributes = presenter
+        .window_attributes(helper_window_id)
+        .ok_or_else(|| ProbeFailure::Failed("production stand-in window was not found".into()))?;
+    if attributes.level != 0
+        || !attributes.transient
+        || attributes.managed
+        || attributes.can_join_all_spaces
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "stand-in NSWindow attributes mismatch: {attributes:?}"
+        )));
+    }
+    let standin_spaces = desktop
+        .spaces_of_window(attributes.window_id)
+        .map_err(|error| format!("stand-in Space membership: {error}"))?;
+    if let Some(membership) = &standin_spaces
+        && !membership.is_empty()
+        && !membership.contains(&active_space)
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "stand-in #{} belonged to {:?}, not active Space #{}",
+            attributes.window_id.0, membership, active_space.0
+        )));
+    }
+    println!(
+        "standin_window=id:{} level:{} transient:{} managed:{} can_join_all_spaces:{} spaces:{:?}",
+        attributes.window_id.0,
+        attributes.level,
+        attributes.transient,
+        attributes.managed,
+        attributes.can_join_all_spaces,
+        standin_spaces
+    );
+    presenter.dismiss(helper_window_id);
+    presenter.dismiss(helper_window_id);
+    if presenter.presented_count() != 0 {
+        return Err(ProbeFailure::Failed(
+            "stand-in dismissal did not destroy the window exactly once".into(),
+        ));
+    }
+    println!("standin_lifecycle=presented,dismissed,idempotent_dismiss");
     Ok(())
 }
 
@@ -532,7 +666,8 @@ fn probe_window_writes(
             "visible frame is too small for the Normal write probe: {visible_frame:?}"
         )));
     }
-    let normal_state = evaluate_window_state(limits, normal_container);
+    let config = LayoutConfig::default();
+    let normal_state = evaluate_window_state(limits, normal_container, visible_frame, &config);
     if normal_state
         != (WindowTileState::Normal {
             frame: normal_container,
@@ -573,7 +708,7 @@ fn probe_window_writes(
         centered_container,
         "Centered container before write",
     )?;
-    let centered_state = evaluate_window_state(limits, centered_container);
+    let centered_state = evaluate_window_state(limits, centered_container, visible_frame, &config);
     let WindowTileState::Centered {
         frame,
         container_rect,
@@ -602,11 +737,11 @@ fn probe_window_writes(
     let minimum_container = Rect::new(
         visible_frame.origin.x + 20.0,
         visible_frame.origin.y + 20.0,
-        300.0,
+        MIN_SIZE - 5.0,
         300.0,
     );
     let minimum_before = container_geometry_for(window_id, minimum_container);
-    let minimum_state = evaluate_window_state(limits, minimum_container);
+    let minimum_state = evaluate_window_state(limits, minimum_container, visible_frame, &config);
     let WindowTileState::Centered { frame, .. } = minimum_state else {
         return Err(ProbeFailure::Failed(format!(
             "minimum-clamp probe selected the wrong state: {minimum_state:?}"
@@ -636,6 +771,45 @@ fn probe_window_writes(
         "system_clamp=min requested:{:.0} observed:{:.0} container:{:.0}",
         frame.size.width, clamped.size.width, minimum_container.size.width
     );
+
+    let proxy_container = Rect::new(
+        visible_frame.origin.x + 20.0,
+        visible_frame.origin.y + 20.0,
+        300.0,
+        300.0,
+    );
+    let proxy_state = evaluate_window_state(limits, proxy_container, visible_frame, &config);
+    let WindowTileState::SnapshotProxy {
+        target_aspect_ratio,
+        best_capture_size,
+        ..
+    } = proxy_state
+    else {
+        return Err(ProbeFailure::Failed(format!(
+            "Proxy probe selected the wrong state: {proxy_state:?}"
+        )));
+    };
+    let icon_state = evaluate_window_state(
+        limits,
+        Rect::new(
+            visible_frame.origin.x + 20.0,
+            visible_frame.origin.y + 20.0,
+            150.0,
+            120.0,
+        ),
+        visible_frame,
+        &config,
+    );
+    if !matches!(icon_state, WindowTileState::IconOnlyProxy { .. }) {
+        return Err(ProbeFailure::Failed(format!(
+            "Icon-Only probe selected the wrong state: {icon_state:?}"
+        )));
+    }
+    println!(
+        "write_state=SnapshotProxy ratio:{target_aspect_ratio:.2} capture:{:.0}x{:.0}",
+        best_capture_size.width, best_capture_size.height
+    );
+    println!("write_state=IconOnlyProxy");
 
     probe_manual_reconcile(desktop, &writer, window_id, visible_frame)?;
     Ok(())
@@ -688,12 +862,14 @@ fn probe_manual_reconcile(
     }
     let mut memory = LayoutMemory::default();
     let diagnostics = ProbeDiagnostics;
+    let mut standins = ProbeStandIns;
     let report = apply_layout(
         &tree,
         manual_container,
         desktop,
         writer,
         &diagnostics,
+        &mut standins,
         &mut memory,
     );
     if report.errors != 0 {
@@ -712,6 +888,15 @@ fn probe_manual_reconcile(
         expected.origin.y
     );
     Ok(())
+}
+
+struct ProbeStandIns;
+
+impl StandInPresenter for ProbeStandIns {
+    fn present(&mut self, _stand_in: StandIn, _rect: Rect, _content: StandInContent) {}
+    fn dismiss(&mut self, _stand_in: StandIn) {}
+    fn register_snapshot(&mut self, _stand_in: StandIn, _target: SnapshotTarget) {}
+    fn unregister_snapshot(&mut self, _stand_in: StandIn) {}
 }
 
 struct ProbeDiagnostics;

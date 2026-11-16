@@ -3,6 +3,7 @@ phase = "migration"
 baseline_swift_tests = 447
 baseline_swift_suites = 49
 
+
 [[suite]]
 id = "appkitevententrytests-1"
 legacy_paths = ["Tests/SpoolOSTests/AppKitEventEntryTests.swift"]
@@ -13,6 +14,7 @@ disposition = "X"
 replacement = ["cargo test -p spool --test lifecycle_process", "crates/spool-platform/src/lib.rs"]
 evidence = ["cargo test -p spool --test lifecycle_process", "./scripts/test-e2e"]
 coverage_retained = true
+
 
 [[suite]]
 id = "configfileoperationstests-1"
@@ -25,6 +27,7 @@ replacement = ["crates/spool-config/src/files.rs", "crates/spool/tests/config_cl
 evidence = ["cargo test -p spool-config files::tests", "cargo test -p spool --test config_cli", "./scripts/test-e2e"]
 coverage_retained = true
 
+
 [[suite]]
 id = "containertreetests-1"
 legacy_paths = ["Tests/SpoolOSTests/ContainerTreeTests.swift"]
@@ -35,6 +38,7 @@ disposition = "X"
 replacement = [ "crates/spool-domain/src/tree.rs dwindle/insert/remove/orientation/ratio tests", "crates/spool-domain/src/tree.rs focus-stack, directional navigation, wrapping and focus-parent/child tests", "crates/spool-domain/src/layout.rs Normal/Centered pass tests" ]
 evidence = [ "cargo test -p spool-domain tree::tests", "cargo test -p spool-domain layout::tests", "./scripts/test-e2e" ]
 coverage_retained = true
+
 
 [[suite]]
 id = "containerundertests-1"
@@ -47,6 +51,7 @@ replacement = [ "crates/spool-domain/src/focus.rs click hit-testing tests", "cra
 evidence = [ "cargo test -p spool-domain focus::tests" ]
 coverage_retained = true
 
+
 [[suite]]
 id = "diagnosticstests-1"
 legacy_paths = ["Tests/SpoolOSTests/DiagnosticsTests.swift"]
@@ -54,9 +59,10 @@ legacy_declaration_count = 8
 contracts = ["diagnosticstests-1"]
 owner = "17 + 20 + 22"
 disposition = "X"
-replacement = [ "crates/spool-domain/src/layout.rs write-refusal/private-title/unconfirmed/skip diagnostics tests", "crates/spool-daemon/src/engine_host.rs stale-window fault and unreadable-membership diagnostics tests", "ticket 22 retains proxy-state diagnostic labels" ]
-evidence = [ "cargo test -p spool-domain layout::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-system" ]
-coverage_retained = false
+replacement = [ "crates/spool-domain/src/layout.rs write-refusal/private-title/unconfirmed/skip diagnostics tests cover all four state labels", "crates/spool-daemon/src/engine_host.rs stale-window fault and unreadable-membership diagnostics tests", "crates/spool-daemon/src/snapshot_worker.rs missing-permission and unavailable-capture diagnostics tests" ]
+evidence = [ "cargo test -p spool-domain layout::tests", "cargo test -p spool-daemon engine_host::tests", "cargo test -p spool-daemon snapshot_worker::tests", "./scripts/test-system" ]
+coverage_retained = true
+
 
 [[suite]]
 id = "displayspacetests-1"
@@ -68,6 +74,7 @@ disposition = "X"
 replacement = [ "crates/spool-domain/src/display.rs display/Space read values", "crates/spool-platform/src/system_desktop.rs display and Space adapter", "crates/spool-platform/src/bin/spool-system-probe.rs display/Space probe", "crates/spool-daemon/src/engine_host.rs active-display visible-frame layout", "crates/spool-domain/src/layout.rs layout-use tests" ]
 evidence = [ "cargo test -p spool-domain", "cargo test -p spool-daemon", "./scripts/test-system" ]
 coverage_retained = true
+
 
 [[suite]]
 id = "displaytypetests-1"
@@ -92,6 +99,7 @@ replacement = [ "crates/spool-domain/src/reconcile.rs dirty-mark and gate-surviv
 evidence = [ "cargo test -p spool-domain reconcile::tests", "cargo test -p spool-domain observation::tests", "./scripts/test-system" ]
 coverage_retained = false
 
+
 [[suite]]
 id = "floatingdefecttests-1"
 legacy_paths = ["Tests/SpoolOSTests/FloatingDefectTests.swift"]
@@ -102,6 +110,7 @@ disposition = "pending"
 replacement = []
 evidence = []
 coverage_retained = false
+
 
 [[suite]]
 id = "floatinggeometrytests-1"
@@ -114,6 +123,7 @@ replacement = []
 evidence = []
 coverage_retained = false
 
+
 [[suite]]
 id = "floatinglayertests-1"
 legacy_paths = ["Tests/SpoolOSTests/FloatingLayerTests.swift"]
@@ -124,6 +134,7 @@ disposition = "pending"
 replacement = []
 evidence = []
 coverage_retained = false
+
 
 [[suite]]
 id = "floatinglayertests-2"
@@ -136,6 +147,7 @@ replacement = [ "crates/spool-domain/src/focus.rs FocusOwner tiling/floating/non
 evidence = [ "cargo test -p spool-domain focus::tests", "./scripts/test-e2e" ]
 coverage_retained = false
 
+
 [[suite]]
 id = "gracefulrestorerostertests-1"
 legacy_paths = ["Tests/SpoolOSTests/GracefulRestoreRosterTests.swift"]
@@ -146,6 +158,7 @@ disposition = "pending"
 replacement = []
 evidence = []
 coverage_retained = false
+
 
 [[suite]]
 id = "gracefulrestoretests-1"
@@ -158,6 +171,7 @@ replacement = []
 evidence = []
 coverage_retained = false
 
+
 [[suite]]
 id = "ipctests-1"
 legacy_paths = ["Tests/SpoolOSTests/IPCTests.swift"]
@@ -168,6 +182,7 @@ disposition = "K"
 replacement = ["cargo test -p spool-ipc", "fixtures/ipc/ContractCheck.swift"]
 evidence = ["cargo test -p spool-ipc", "./scripts/test-contract", "swift test --package-path . --filter IPCTests"]
 coverage_retained = true
+
 
 [[suite]]
 id = "keybindingtests-1"
@@ -180,6 +195,7 @@ replacement = ["crates/spool-domain/src/keybinding.rs", "crates/spool-config/src
 evidence = ["cargo test -p spool-domain keybinding::tests", "cargo test -p spool-config parse::tests", "swift test --package-path . --filter KeyBindingTests", "./scripts/test-e2e"]
 coverage_retained = true
 
+
 [[suite]]
 id = "keychordtests-1"
 legacy_paths = ["Tests/SpoolOSTests/KeyChordTests.swift"]
@@ -190,6 +206,7 @@ disposition = "X"
 replacement = ["crates/spool-domain/src/keybinding.rs"]
 evidence = ["cargo test -p spool-domain keybinding::tests", "./scripts/test-e2e"]
 coverage_retained = true
+
 
 [[suite]]
 id = "layoutcommandtests-1"
@@ -202,6 +219,7 @@ replacement = [ "crates/spool-domain/src/tree.rs orientation parser and whole-ch
 evidence = [ "cargo test -p spool-domain tree::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-e2e" ]
 coverage_retained = true
 
+
 [[suite]]
 id = "layoutconfigtests-1"
 legacy_paths = ["Tests/SpoolOSTests/LayoutConfigTests.swift"]
@@ -212,6 +230,7 @@ disposition = "R"
 replacement = ["crates/spool-domain/src/config.rs", "crates/spool-config/src/parse.rs", "crates/spool-config/src/files.rs"]
 evidence = ["cargo test -p spool-config parse::tests", "cargo test -p spool-config files::tests", "./scripts/test-e2e"]
 coverage_retained = true
+
 
 [[suite]]
 id = "layoutconvergencetests-1"
@@ -224,6 +243,7 @@ replacement = [ "crates/spool-domain/src/layout.rs tolerance/readback/unconfirme
 evidence = [ "cargo test -p spool-domain layout::tests", "./scripts/test-system" ]
 coverage_retained = true
 
+
 [[suite]]
 id = "layoutschedulertests-1"
 legacy_paths = ["Tests/SpoolOSTests/LayoutSchedulerTests.swift"]
@@ -235,16 +255,18 @@ replacement = [ "crates/spool-domain/src/reconcile.rs dirty mark, two gates, man
 evidence = [ "cargo test -p spool-domain reconcile::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-e2e" ]
 coverage_retained = true
 
+
 [[suite]]
 id = "layoutskiptests-1"
 legacy_paths = ["Tests/SpoolOSTests/LayoutSkipTests.swift"]
 legacy_declaration_count = 21
 contracts = ["layoutskiptests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "22"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/layout.rs all-four-effect skip tests", "crates/spool-domain/src/layout.rs parked-origin-only and changed capture-target tests", "crates/spool-domain/src/layout.rs present-before-park and exactly-once-dismiss tests" ]
+evidence = [ "cargo test -p spool-domain layout::tests", "./scripts/test-e2e" ]
+coverage_retained = true
+
 
 [[suite]]
 id = "luaconfigtests-1"
@@ -257,6 +279,7 @@ replacement = ["crates/spool-config/src/parse.rs", "crates/spool-config/src/file
 evidence = ["cargo test -p spool-config parse::tests", "cargo test -p spool-config files::tests", "cargo test -p spool --test config_cli", "./scripts/test-e2e"]
 coverage_retained = true
 
+
 [[suite]]
 id = "luaruntimetests-1"
 legacy_paths = ["Tests/SpoolOSTests/LuaRuntimeTests.swift"]
@@ -267,6 +290,7 @@ disposition = "X"
 replacement = ["crates/spool-config/src/lua.rs"]
 evidence = ["cargo test -p spool-config lua::tests", "cargo test -p spool --test config_cli", "./scripts/test-e2e"]
 coverage_retained = true
+
 
 [[suite]]
 id = "manualreconciletests-1"
@@ -279,6 +303,7 @@ replacement = [ "crates/spool-domain/src/reconcile.rs ran/queued/disabled and ma
 evidence = [ "cargo test -p spool-domain reconcile::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-e2e", "./scripts/test-system" ]
 coverage_retained = true
 
+
 [[suite]]
 id = "manualreconcileusersurfacetests-1"
 legacy_paths = ["Tests/SpoolOSTests/ManualReconcileUserSurfaceTests.swift"]
@@ -289,6 +314,7 @@ disposition = "X"
 replacement = [ "crates/spool-cli/src/lib.rs and scripts/test-e2e.py reconcile CLI wording, exit codes, Local IPC request, ran/queued/disabled, and daemon-missing parity", "ticket 25 retains menu/help documentation surface" ]
 evidence = [ "./scripts/test-e2e" ]
 coverage_retained = false
+
 
 [[suite]]
 id = "menutests-1"
@@ -301,6 +327,7 @@ replacement = ["Tests/SpoolOSTests/MenuTests.swift", "ticket 18 focus menu direc
 evidence = ["swift test --package-path . --filter MenuTests", "./scripts/test-e2e"]
 coverage_retained = true
 
+
 [[suite]]
 id = "modifierdragswaptests-1"
 legacy_paths = ["Tests/SpoolOSTests/ModifierDragSwapTests.swift"]
@@ -311,6 +338,7 @@ disposition = "pending"
 replacement = []
 evidence = []
 coverage_retained = false
+
 
 [[suite]]
 id = "multidisplayrestoretests-1"
@@ -323,6 +351,7 @@ replacement = []
 evidence = []
 coverage_retained = false
 
+
 [[suite]]
 id = "overlayplacementtests-1"
 legacy_paths = ["Tests/SpoolOSTests/OverlayPlacementTests.swift"]
@@ -333,6 +362,7 @@ disposition = "X"
 replacement = [ "crates/spool-domain/src/focus.rs focus-backdrop placement/redraw tests", "ticket 21 retains split-handle overlay placement and redraw coverage" ]
 evidence = [ "cargo test -p spool-domain focus::tests", "./scripts/test-system" ]
 coverage_retained = false
+
 
 [[suite]]
 id = "rescueownparkedtests-1"
@@ -345,6 +375,7 @@ replacement = []
 evidence = []
 coverage_retained = false
 
+
 [[suite]]
 id = "rescueownparkedtests-2"
 legacy_paths = ["Tests/SpoolOSTests/RescueOwnParkedTests.swift"]
@@ -355,6 +386,7 @@ disposition = "pending"
 replacement = []
 evidence = []
 coverage_retained = false
+
 
 [[suite]]
 id = "rescuetests-1"
@@ -367,16 +399,18 @@ replacement = []
 evidence = []
 coverage_retained = false
 
+
 [[suite]]
 id = "screencapturetests-1"
 legacy_paths = ["Tests/SpoolOSTests/ScreenCaptureTests.swift"]
 legacy_declaration_count = 3
 contracts = ["screencapturetests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "22"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/capture.rs distinguishable permission/unavailable failures and PNG-byte equality", "crates/spool-daemon/src/snapshot_worker.rs background capture, ratio refresh, permission degradation and restored-frame tests", "crates/spool-platform/src/system_capture.rs and spool-system-probe.rs real ScreenCaptureKit screenshot" ]
+evidence = [ "cargo test -p spool-domain capture::tests", "cargo test -p spool-daemon snapshot_worker::tests", "./scripts/test-system" ]
+coverage_retained = true
+
 
 [[suite]]
 id = "spaceidtests-1"
@@ -395,11 +429,12 @@ id = "spaceswitchstandintests-1"
 legacy_paths = ["Tests/SpoolOSTests/SpaceSwitchStandInTests.swift"]
 legacy_declaration_count = 2
 contracts = ["spaceswitchstandintests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "22"
+disposition = "X"
+replacement = [ "crates/spool-daemon/src/engine_host.rs dismiss-before-present Space switch test", "crates/spool-daemon/src/standin_host.rs dismiss-all and stale-generation cleanup tests", "spool-system-probe.rs current multi-Space inventory and real stand-in lifecycle evidence" ]
+evidence = [ "cargo test -p spool-daemon engine_host::tests", "cargo test -p spool-daemon standin_host::tests", "./scripts/test-system" ]
+coverage_retained = true
+
 
 [[suite]]
 id = "spoolostests-1"
@@ -408,8 +443,8 @@ legacy_declaration_count = 7
 contracts = ["spoolostests-1"]
 owner = "16 + 18 + 22 + 26"
 disposition = "R"
-replacement = [ "crates/spool-domain/src/geometry.rs and window.rs value tests", "crates/spool-platform/src/system_desktop.rs read ports", "crates/spool-platform/src/focus_backdrop.rs AppKit focus visual adapter", "crates/spool-platform/src/bin/spool-system-probe.rs real window/focus/permission facts", "ticket 22 retains capture failure coverage; ticket 26 removes the transitional facade" ]
-evidence = [ "cargo test -p spool-domain", "cargo test -p spool-cli", "./scripts/test-system" ]
+replacement = [ "crates/spool-domain/src/geometry.rs and window.rs value tests", "crates/spool-platform/src/system_desktop.rs read ports", "crates/spool-platform/src/focus_backdrop.rs AppKit focus visual adapter", "crates/spool-platform/src/bin/spool-system-probe.rs real window/focus/permission/ScreenCaptureKit facts", "ticket 22 retains capture failure coverage; ticket 26 still owns transitional facade removal" ]
+evidence = [ "cargo test -p spool-domain", "cargo test -p spool-cli", "cargo test -p spool-daemon snapshot_worker::tests", "./scripts/test-system" ]
 coverage_retained = false
 
 
@@ -418,22 +453,24 @@ id = "standinpresentertests-1"
 legacy_paths = ["Tests/SpoolOSTests/StandInPresenterTests.swift"]
 legacy_declaration_count = 4
 contracts = ["standinpresentertests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "22"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/layout.rs snapshot/icon content, present-before-park ordering and one-time dismissal tests", "crates/spool-daemon/src/standin_host.rs permission degradation, restoration and exactly-once lifecycle tests", "spool-system-probe.rs real production stand-in presentation and dismissal" ]
+evidence = [ "cargo test -p spool-domain layout::tests", "cargo test -p spool-daemon standin_host::tests", "./scripts/test-system" ]
+coverage_retained = true
+
 
 [[suite]]
 id = "standinwindowbehaviortests-1"
 legacy_paths = ["Tests/SpoolOSTests/StandInWindowBehaviorTests.swift"]
 legacy_declaration_count = 2
 contracts = ["standinwindowbehaviortests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "22"
+disposition = "X"
+replacement = [ "crates/spool-platform/src/system_standin.rs production NSWindow transient/ignores-cycle behavior", "spool-system-probe.rs real level=normal, transient, not-managed and not-canJoinAllSpaces assertions", "Ticket 22 records actual Mission Control/Space-switch boundary in its Answer" ]
+evidence = [ "./scripts/test-system" ]
+coverage_retained = true
+
 
 [[suite]]
 id = "standardwindowfallbacktests-1"
@@ -446,6 +483,7 @@ replacement = []
 evidence = []
 coverage_retained = false
 
+
 [[suite]]
 id = "swapcommandtests-1"
 legacy_paths = ["Tests/SpoolOSTests/SwapCommandTests.swift"]
@@ -456,6 +494,7 @@ disposition = "pending"
 replacement = []
 evidence = []
 coverage_retained = false
+
 
 [[suite]]
 id = "syncticktests-1"
@@ -468,6 +507,7 @@ replacement = [ "crates/spool-domain/src/reconcile.rs SyncStep ordering plus lay
 evidence = [ "cargo test -p spool-domain reconcile::tests", "cargo test -p spool-daemon engine_host::tests" ]
 coverage_retained = false
 
+
 [[suite]]
 id = "tilingevaluatortests-1"
 legacy_paths = ["Tests/SpoolOSTests/TilingEvaluatorTests.swift"]
@@ -475,9 +515,10 @@ legacy_declaration_count = 8
 contracts = ["tilingevaluatortests-1"]
 owner = "17 + 22"
 disposition = "X"
-replacement = [ "crates/spool-domain/src/layout.rs Normal/Centered and fixed-size near-minimum tests", "ticket 22 retains Snapshot Proxy, Icon-Only Proxy and exhaustive four-state cases" ]
-evidence = [ "cargo test -p spool-domain layout::tests", "./scripts/test-system" ]
-coverage_retained = false
+replacement = [ "crates/spool-domain/src/layout.rs Normal/Centered and eight-point minimum-slack tests", "crates/spool-domain/src/layout.rs Snapshot Proxy, Icon-Only Proxy, all corners and best-capture-size tests", "spool-system-probe.rs real Normal/Centered/Snapshot/Icon state selection" ]
+evidence = [ "cargo test -p spool-domain layout::tests", "./scripts/test-e2e", "./scripts/test-system" ]
+coverage_retained = true
+
 
 [[suite]]
 id = "windowclassifiertests-1"
@@ -489,6 +530,7 @@ disposition = "pending"
 replacement = []
 evidence = []
 coverage_retained = false
+
 
 [[suite]]
 id = "windowfiltertests-1"
@@ -513,6 +555,7 @@ replacement = [ "crates/spool-domain/src/window.rs hit-test order test", "crates
 evidence = [ "cargo test -p spool-domain", "./scripts/test-system" ]
 coverage_retained = false
 
+
 [[suite]]
 id = "windowobservationtests-1"
 legacy_paths = ["Tests/SpoolOSTests/WindowObservationTests.swift"]
@@ -524,6 +567,7 @@ replacement = [ "crates/spool-domain/src/observation.rs six fact variants and di
 evidence = [ "cargo test -p spool-domain observation::tests", "cargo test -p spool-domain reconcile::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-system" ]
 coverage_retained = true
 
+
 [[suite]]
 id = "windowportslayouttests-1"
 legacy_paths = ["Tests/SpoolOSTests/WindowPortsLayoutTests.swift"]
@@ -534,6 +578,7 @@ disposition = "X"
 replacement = [ "crates/spool-domain/src/layout.rs injected WindowReading/WindowWriting pass tests", "crates/spool-daemon/src/engine_host.rs engine command integration tests", "crates/spool-platform/src/bin/spool-system-probe.rs real AX write adapter" ]
 evidence = [ "cargo test -p spool-domain layout::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-e2e", "./scripts/test-system" ]
 coverage_retained = true
+
 
 [[suite]]
 id = "windowsizefiltertests-1"

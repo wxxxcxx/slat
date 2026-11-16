@@ -1,7 +1,8 @@
 //! Pure four-state layout selection and the injected layout pass.
 
 use crate::{
-    ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, Rect, WindowId,
+    ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LayoutConfig,
+    OffscreenCorner, Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId,
     WindowLimits, WindowReading, WindowWriting,
 };
 use std::collections::{BTreeMap, HashMap};
@@ -9,18 +10,44 @@ use std::collections::{BTreeMap, HashMap};
 pub const ORIGIN_TOLERANCE: f64 = 1.0;
 pub const SIZE_TOLERANCE: f64 = 2.0;
 const MAX_CONSTRAINT_SENTINEL: f64 = 50_000.0;
+const MINIMUM_SIZE_SHRINK_SLACK: f64 = 8.0;
 const UNCONFIRMED_RETRY_LIMIT: u8 = 2;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum WindowTileState {
-    Normal { frame: Rect },
-    Centered { frame: Rect, container_rect: Rect },
+    Normal {
+        frame: Rect,
+    },
+    Centered {
+        frame: Rect,
+        container_rect: Rect,
+    },
+    SnapshotProxy {
+        proxy_rect: Rect,
+        offscreen_rect: Rect,
+        target_aspect_ratio: f64,
+        best_capture_size: Size,
+    },
+    IconOnlyProxy {
+        proxy_rect: Rect,
+        offscreen_rect: Rect,
+    },
 }
 
 impl WindowTileState {
     pub fn target_frame(&self) -> Rect {
         match self {
             Self::Normal { frame } | Self::Centered { frame, .. } => *frame,
+            Self::SnapshotProxy { offscreen_rect, .. }
+            | Self::IconOnlyProxy { offscreen_rect, .. } => *offscreen_rect,
+        }
+    }
+
+    pub fn offscreen_frame(&self) -> Option<Rect> {
+        match self {
+            Self::SnapshotProxy { offscreen_rect, .. }
+            | Self::IconOnlyProxy { offscreen_rect, .. } => Some(*offscreen_rect),
+            Self::Normal { .. } | Self::Centered { .. } => None,
         }
     }
 
@@ -28,36 +55,71 @@ impl WindowTileState {
         match self {
             Self::Normal { .. } => "normal",
             Self::Centered { .. } => "centered",
+            Self::SnapshotProxy { .. } => "snapshot proxy",
+            Self::IconOnlyProxy { .. } => "icon only proxy",
         }
     }
 }
 
-/// Ticket 17 owns Normal/Centered. Snapshot and icon proxies are the ticket-22
-/// continuation of this same evaluator; below-minimum containers deliberately stay
-/// real windows here rather than being reported as proxy states that do not exist yet.
-pub fn evaluate_window_state(limits: WindowLimits, container_rect: Rect) -> WindowTileState {
+/// Select one of the four rendering states without mutating the Container Tree.
+pub fn evaluate_window_state(
+    limits: WindowLimits,
+    container_rect: Rect,
+    screen_bounds: Rect,
+    config: &LayoutConfig,
+) -> WindowTileState {
     let width = container_rect.size.width;
     let height = container_rect.size.height;
     let min_width = limits.min_width.unwrap_or(0.0);
     let min_height = limits.min_height.unwrap_or(0.0);
     let max_width = valid_max(limits.max_width);
     let max_height = valid_max(limits.max_height);
-    let under_min_width = min_width > 0.0 && width < min_width;
-    let under_min_height = min_height > 0.0 && height < min_height;
+
+    // A few points below a hard minimum is a rounding/drag artifact: keep the
+    // real window and overhang by at most half the slack on each side.
+    let below_min_width = min_width > 0.0 && width < min_width;
+    let below_min_height = min_height > 0.0 && height < min_height;
+    let beyond_min_width = min_width > 0.0 && width < min_width - MINIMUM_SIZE_SHRINK_SLACK;
+    let beyond_min_height = min_height > 0.0 && height < min_height - MINIMUM_SIZE_SHRINK_SLACK;
+
+    if beyond_min_width || beyond_min_height {
+        let target_aspect_ratio = if height > 0.0 { width / height } else { 1.0 };
+        let base_min_width = min_width.max(50.0);
+        let base_min_height = min_height.max(50.0);
+        let best_capture_size = Size::new(
+            base_min_width.max(base_min_height * target_aspect_ratio),
+            base_min_height.max(base_min_width / target_aspect_ratio),
+        );
+        let offscreen_rect =
+            calculate_offscreen_rect(best_capture_size, screen_bounds, config.offscreen_corner);
+
+        if width < config.icon_only_threshold.width || height < config.icon_only_threshold.height {
+            return WindowTileState::IconOnlyProxy {
+                proxy_rect: container_rect,
+                offscreen_rect,
+            };
+        }
+        return WindowTileState::SnapshotProxy {
+            proxy_rect: container_rect,
+            offscreen_rect,
+            target_aspect_ratio,
+            best_capture_size,
+        };
+    }
+
     let over_max_width = max_width.is_some_and(|maximum| width > maximum);
     let over_max_height = max_height.is_some_and(|maximum| height > maximum);
-
-    if under_min_width || under_min_height || over_max_width || over_max_height {
+    if over_max_width || over_max_height || below_min_width || below_min_height {
         let target_width = if over_max_width {
             max_width.unwrap()
-        } else if under_min_width {
+        } else if below_min_width {
             min_width
         } else {
             width
         };
         let target_height = if over_max_height {
             max_height.unwrap()
-        } else if under_min_height {
+        } else if below_min_height {
             min_height
         } else {
             height
@@ -79,6 +141,41 @@ pub fn evaluate_window_state(limits: WindowLimits, container_rect: Rect) -> Wind
     }
 }
 
+pub fn calculate_offscreen_rect(
+    window_size: Size,
+    screen_bounds: Rect,
+    corner: OffscreenCorner,
+) -> Rect {
+    let width = window_size.width;
+    let height = window_size.height;
+    match corner {
+        OffscreenCorner::BottomRight => Rect::new(
+            screen_bounds.origin.x + screen_bounds.size.width - 1.0,
+            screen_bounds.origin.y + screen_bounds.size.height - 1.0,
+            width,
+            height,
+        ),
+        OffscreenCorner::BottomLeft => Rect::new(
+            screen_bounds.origin.x - width + 1.0,
+            screen_bounds.origin.y + screen_bounds.size.height - 1.0,
+            width,
+            height,
+        ),
+        OffscreenCorner::Right => Rect::new(
+            screen_bounds.origin.x + screen_bounds.size.width - 1.0,
+            screen_bounds.origin.y + screen_bounds.size.height / 2.0 - height / 2.0,
+            width,
+            height,
+        ),
+        OffscreenCorner::Left => Rect::new(
+            screen_bounds.origin.x - width + 1.0,
+            screen_bounds.origin.y + screen_bounds.size.height / 2.0 - height / 2.0,
+            width,
+            height,
+        ),
+    }
+}
+
 fn valid_max(value: Option<f64>) -> Option<f64> {
     value.filter(|maximum| *maximum > 0.0 && *maximum < MAX_CONSTRAINT_SENTINEL)
 }
@@ -86,17 +183,56 @@ fn valid_max(value: Option<f64>) -> Option<f64> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum LayoutEffect {
     PlaceRealWindow(Rect),
+    SnapshotProxy {
+        proxy_rect: Rect,
+        offscreen_rect: Rect,
+        target_aspect_ratio: f64,
+        best_capture_size: Size,
+    },
+    IconProxy {
+        proxy_rect: Rect,
+        offscreen_rect: Rect,
+    },
 }
 
 impl LayoutEffect {
     fn from_state(state: &WindowTileState) -> Self {
-        Self::PlaceRealWindow(state.target_frame())
+        match state {
+            WindowTileState::Normal { frame } | WindowTileState::Centered { frame, .. } => {
+                Self::PlaceRealWindow(*frame)
+            }
+            WindowTileState::SnapshotProxy {
+                proxy_rect,
+                offscreen_rect,
+                target_aspect_ratio,
+                best_capture_size,
+            } => Self::SnapshotProxy {
+                proxy_rect: *proxy_rect,
+                offscreen_rect: *offscreen_rect,
+                target_aspect_ratio: *target_aspect_ratio,
+                best_capture_size: *best_capture_size,
+            },
+            WindowTileState::IconOnlyProxy {
+                proxy_rect,
+                offscreen_rect,
+            } => Self::IconProxy {
+                proxy_rect: *proxy_rect,
+                offscreen_rect: *offscreen_rect,
+            },
+        }
     }
 
     const fn frame(self) -> Rect {
         match self {
             Self::PlaceRealWindow(frame) => frame,
+            Self::SnapshotProxy { offscreen_rect, .. } | Self::IconProxy { offscreen_rect, .. } => {
+                offscreen_rect
+            }
         }
+    }
+
+    const fn parks_real_window(self) -> bool {
+        !matches!(self, Self::PlaceRealWindow(_))
     }
 }
 
@@ -147,6 +283,77 @@ impl LayoutMemory {
     }
 }
 
+fn apply_effect(
+    window_id: WindowId,
+    title: Option<&str>,
+    effect: LayoutEffect,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    report: &mut LayoutPassReport,
+) {
+    match effect {
+        LayoutEffect::PlaceRealWindow(frame) => {
+            standins.dismiss(window_id);
+            standins.unregister_snapshot(window_id);
+            if let Err(error) = writer.place(window_id, frame, false) {
+                report_error(
+                    diagnostics,
+                    "window write refused",
+                    window_id,
+                    error.to_string(),
+                    title,
+                    report,
+                );
+            }
+        }
+        LayoutEffect::SnapshotProxy {
+            proxy_rect,
+            offscreen_rect,
+            target_aspect_ratio,
+            best_capture_size,
+        } => {
+            // Cover first, then park: the user must never see an empty
+            // container or the real window jump across the display.
+            standins.present(window_id, proxy_rect, StandInContent::Snapshot(None));
+            if let Err(error) = writer.park(window_id, offscreen_rect) {
+                report_error(
+                    diagnostics,
+                    "window write refused",
+                    window_id,
+                    error.to_string(),
+                    title,
+                    report,
+                );
+            }
+            standins.register_snapshot(
+                window_id,
+                SnapshotTarget {
+                    target_aspect_ratio,
+                    best_capture_size,
+                },
+            );
+        }
+        LayoutEffect::IconProxy {
+            proxy_rect,
+            offscreen_rect,
+        } => {
+            standins.present(window_id, proxy_rect, StandInContent::IconOnly);
+            if let Err(error) = writer.park(window_id, offscreen_rect) {
+                report_error(
+                    diagnostics,
+                    "window write refused",
+                    window_id,
+                    error.to_string(),
+                    title,
+                    report,
+                );
+            }
+            standins.unregister_snapshot(window_id);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LayoutPassReport {
     pub layouts: HashMap<crate::NodeId, Rect>,
@@ -161,6 +368,7 @@ pub fn apply_layout(
     desktop: &dyn WindowReading,
     writer: &dyn WindowWriting,
     diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
 ) -> LayoutPassReport {
     let layouts = tree.compute_layout(screen_bounds);
@@ -202,7 +410,7 @@ pub fn apply_layout(
                 WindowLimits::unconstrained()
             }
         };
-        let state = evaluate_window_state(limits, container_rect);
+        let state = evaluate_window_state(limits, container_rect, screen_bounds, &tree.config);
         let effect = LayoutEffect::from_state(&state);
         let last_applied = memory.last_applied.get(&window_id).copied();
         let live_frame = if last_applied == Some(effect) {
@@ -253,16 +461,15 @@ pub fn apply_layout(
         }
 
         report.writes += 1;
-        if let Err(error) = writer.place(window_id, effect.frame(), false) {
-            report_error(
-                diagnostics,
-                "window write refused",
-                window_id,
-                error.to_string(),
-                live.title.as_deref(),
-                &mut report,
-            );
-        }
+        apply_effect(
+            window_id,
+            live.title.as_deref(),
+            effect,
+            writer,
+            diagnostics,
+            standins,
+            &mut report,
+        );
         memory.record_applied(window_id, effect);
     }
 
@@ -300,6 +507,10 @@ fn in_place(effect: LayoutEffect, live_frame: Option<Rect>) -> bool {
         return false;
     };
     let expected = effect.frame();
+    if effect.parks_real_window() {
+        return (live.origin.x - expected.origin.x).abs() <= ORIGIN_TOLERANCE
+            && (live.origin.y - expected.origin.y).abs() <= ORIGIN_TOLERANCE;
+    }
     (live.origin.x - expected.origin.x).abs() <= ORIGIN_TOLERANCE
         && (live.origin.y - expected.origin.y).abs() <= ORIGIN_TOLERANCE
         && (live.size.width - expected.size.width).abs() <= SIZE_TOLERANCE
@@ -312,8 +523,9 @@ mod tests {
     use crate::{
         ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayId,
         DisplayInfo, LayoutConfig, LayoutPadding, LiveWindow, Point, ProcessId, ReadError, Rect,
-        SpaceId, Window, WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading,
-        WindowWriteError, WindowWriting,
+        SnapshotTarget, SpaceId, StandIn, StandInContent, StandInPresenter, Window,
+        WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading, WindowWriteError,
+        WindowWriting,
     };
     use std::cell::RefCell;
     use std::collections::HashMap;
@@ -324,6 +536,7 @@ mod tests {
         windows: HashMap<WindowId, LiveWindow>,
         limits: HashMap<WindowId, WindowLimits>,
         writes: Vec<(WindowId, Rect)>,
+        events: Vec<String>,
         reject_writes: bool,
         clamped_width: Option<f64>,
         unreadable_frame: bool,
@@ -386,6 +599,7 @@ mod tests {
         ) -> Result<(), WindowWriteError> {
             let mut state = self.0.borrow_mut();
             state.writes.push((window_id, frame));
+            state.events.push(format!("write:{}", window_id.0));
             if state.reject_writes {
                 return Err(WindowWriteError::Platform("synthetic refusal".into()));
             }
@@ -426,11 +640,53 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct RecordingStandIns {
+        state: Option<Rc<RefCell<DesktopState>>>,
+        presentations: RefCell<Vec<(WindowId, Rect, StandInContent)>>,
+        dismissals: RefCell<Vec<WindowId>>,
+    }
+
+    impl RecordingStandIns {
+        fn attached(state: Rc<RefCell<DesktopState>>) -> Self {
+            Self {
+                state: Some(state),
+                ..Self::default()
+            }
+        }
+
+        fn note(&self, event: impl Into<String>) {
+            if let Some(state) = &self.state {
+                state.borrow_mut().events.push(event.into());
+            }
+        }
+    }
+
+    impl StandInPresenter for RecordingStandIns {
+        fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent) {
+            self.note(format!("standin:present:{}", stand_in.0));
+            self.presentations
+                .borrow_mut()
+                .push((stand_in, rect, content));
+        }
+
+        fn dismiss(&mut self, stand_in: StandIn) {
+            self.note(format!("standin:dismiss:{}", stand_in.0));
+            self.dismissals.borrow_mut().push(stand_in);
+        }
+
+        fn register_snapshot(&mut self, stand_in: StandIn, target: SnapshotTarget) {
+            let _ = target;
+            self.note(format!("standin:snapshot:{}", stand_in.0));
+        }
+    }
+
     struct Fixture {
         tree: ContainerTree,
         desktop: FakeDesktop,
         writer: FakeWriter,
         diagnostics: RecordingDiagnostics,
+        standins: RecordingStandIns,
         state: Rc<RefCell<DesktopState>>,
         screen: Rect,
     }
@@ -477,6 +733,7 @@ mod tests {
             desktop: FakeDesktop(state.clone()),
             writer: FakeWriter(state.clone()),
             diagnostics: RecordingDiagnostics::default(),
+            standins: RecordingStandIns::attached(state.clone()),
             state,
             screen,
         }
@@ -489,6 +746,7 @@ mod tests {
             &fixture.desktop,
             &fixture.writer,
             &fixture.diagnostics,
+            &mut fixture.standins,
             memory,
         )
     }
@@ -573,7 +831,12 @@ mod tests {
         };
         let container = Rect::new(100.0, 100.0, 1000.0, 800.0);
 
-        let state = evaluate_window_state(limits, container);
+        let state = evaluate_window_state(
+            limits,
+            container,
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+            &LayoutConfig::default(),
+        );
 
         assert_eq!(
             state,
@@ -645,7 +908,12 @@ mod tests {
         };
         let container = Rect::new(100.0, 100.0, 352.5, 443.0);
 
-        let state = evaluate_window_state(limits, container);
+        let state = evaluate_window_state(
+            limits,
+            container,
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+            &LayoutConfig::default(),
+        );
 
         assert_eq!(
             state,
@@ -714,5 +982,212 @@ mod tests {
                 is_active: true,
             },
         );
+    }
+
+    #[test]
+    fn snapshot_and_icon_proxy_use_the_container_ratio_and_offscreen_anchor() {
+        let screen = Rect::new(0.0, 0.0, 1920.0, 1080.0);
+        let config = LayoutConfig::default();
+        let limits = WindowLimits {
+            min_width: Some(500.0),
+            min_height: Some(400.0),
+            ..WindowLimits::unconstrained()
+        };
+
+        let snapshot = evaluate_window_state(
+            limits,
+            Rect::new(100.0, 100.0, 300.0, 300.0),
+            screen,
+            &config,
+        );
+        let WindowTileState::SnapshotProxy {
+            proxy_rect,
+            offscreen_rect,
+            target_aspect_ratio,
+            best_capture_size,
+        } = snapshot
+        else {
+            panic!("expected snapshot proxy, got {snapshot:?}");
+        };
+        assert_eq!(proxy_rect, Rect::new(100.0, 100.0, 300.0, 300.0));
+        assert_eq!(target_aspect_ratio, 1.0);
+        assert_eq!(best_capture_size, crate::Size::new(500.0, 500.0));
+        assert_eq!(offscreen_rect.origin, Point::new(1919.0, 1079.0));
+
+        let icon =
+            evaluate_window_state(limits, Rect::new(50.0, 50.0, 150.0, 120.0), screen, &config);
+        assert_eq!(
+            icon,
+            WindowTileState::IconOnlyProxy {
+                proxy_rect: Rect::new(50.0, 50.0, 150.0, 120.0),
+                offscreen_rect: Rect::new(1919.0, 1079.0, 500.0, 400.0),
+            }
+        );
+    }
+
+    #[test]
+    fn a_container_within_eight_points_of_the_minimum_stays_centered() {
+        let state = evaluate_window_state(
+            WindowLimits {
+                min_width: Some(360.0),
+                min_height: Some(240.0),
+                ..WindowLimits::unconstrained()
+            },
+            Rect::new(100.0, 100.0, 352.5, 443.0),
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+            &LayoutConfig::default(),
+        );
+
+        assert_eq!(
+            state,
+            WindowTileState::Centered {
+                frame: Rect::new(96.25, 100.0, 360.0, 443.0),
+                container_rect: Rect::new(100.0, 100.0, 352.5, 443.0),
+            }
+        );
+    }
+
+    #[test]
+    fn proxy_offscreen_anchor_obeys_each_configured_corner() {
+        let size = crate::Size::new(400.0, 300.0);
+        let screen = Rect::new(10.0, 20.0, 1000.0, 800.0);
+        assert_eq!(
+            super::calculate_offscreen_rect(size, screen, crate::OffscreenCorner::BottomRight),
+            Rect::new(1009.0, 819.0, 400.0, 300.0)
+        );
+        assert_eq!(
+            super::calculate_offscreen_rect(size, screen, crate::OffscreenCorner::BottomLeft),
+            Rect::new(-389.0, 819.0, 400.0, 300.0)
+        );
+        assert_eq!(
+            super::calculate_offscreen_rect(size, screen, crate::OffscreenCorner::Right),
+            Rect::new(1009.0, 270.0, 400.0, 300.0)
+        );
+        assert_eq!(
+            super::calculate_offscreen_rect(size, screen, crate::OffscreenCorner::Left),
+            Rect::new(-389.0, 270.0, 400.0, 300.0)
+        );
+    }
+
+    #[test]
+    fn proxy_states_cover_before_parking_and_repeat_only_when_the_effect_changes() {
+        let id = WindowId(5_300_101);
+        let mut fixture = fixture(
+            id,
+            WindowLimits {
+                min_width: Some(1500.0),
+                min_height: Some(1200.0),
+                ..WindowLimits::unconstrained()
+            },
+        );
+        let mut memory = LayoutMemory::default();
+
+        let first = run(&mut fixture, &mut memory);
+        assert_eq!(first.writes, 1);
+        assert_eq!(fixture.state.borrow().writes.len(), 1);
+        let events = fixture.state.borrow().events.clone();
+        let present = events
+            .iter()
+            .position(|event| event == "standin:present:5300101")
+            .expect("snapshot proxy presented");
+        let park = events
+            .iter()
+            .position(|event| event == "write:5300101")
+            .expect("real window parked");
+        assert!(present < park, "cover-first ordering: {events:?}");
+        assert_eq!(
+            fixture.standins.presentations.borrow()[0].2,
+            StandInContent::Snapshot(None)
+        );
+
+        let second = run(&mut fixture, &mut memory);
+        assert_eq!(second.skipped, 1);
+        assert_eq!(fixture.state.borrow().writes.len(), 1);
+        assert_eq!(fixture.standins.presentations.borrow().len(), 1);
+
+        fixture
+            .state
+            .borrow_mut()
+            .limits
+            .insert(id, WindowLimits::unconstrained());
+        let third = run(&mut fixture, &mut memory);
+        assert_eq!(third.writes, 1);
+        assert_eq!(fixture.standins.dismissals.borrow().as_slice(), &[id]);
+
+        let fourth = run(&mut fixture, &mut memory);
+        assert_eq!(fourth.skipped, 1);
+        assert_eq!(
+            fixture.standins.dismissals.borrow().len(),
+            1,
+            "a fitting window dismisses its old stand-in exactly once"
+        );
+    }
+
+    #[test]
+    fn icon_only_proxy_registers_icon_content_and_unregisters_snapshots() {
+        let id = WindowId(5_300_102);
+        let mut fixture = fixture(
+            id,
+            WindowLimits {
+                min_width: Some(500.0),
+                min_height: Some(400.0),
+                ..WindowLimits::unconstrained()
+            },
+        );
+        fixture.screen = Rect::new(0.0, 0.0, 180.0, 140.0);
+        fixture.tree = ContainerTree::new(LayoutConfig {
+            padding: LayoutPadding {
+                top: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+                right: 0.0,
+            },
+            gap: 0.0,
+            ..LayoutConfig::default()
+        });
+        fixture.tree.insert_dwindle(&[id], fixture.screen);
+        let mut memory = LayoutMemory::default();
+
+        run(&mut fixture, &mut memory);
+
+        assert_eq!(
+            fixture.standins.presentations.borrow()[0].2,
+            StandInContent::IconOnly
+        );
+        let events = &fixture.state.borrow().events;
+        assert!(
+            events
+                .iter()
+                .any(|event| event == "standin:present:5300102")
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| event.starts_with("standin:snapshot:"))
+        );
+    }
+
+    #[test]
+    fn best_capture_size_respects_minimums_and_container_ratio() {
+        let state = evaluate_window_state(
+            WindowLimits {
+                min_width: Some(500.0),
+                min_height: Some(400.0),
+                ..WindowLimits::unconstrained()
+            },
+            Rect::new(0.0, 0.0, 300.0, 200.0),
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+            &LayoutConfig::default(),
+        );
+        let WindowTileState::SnapshotProxy {
+            target_aspect_ratio,
+            best_capture_size,
+            ..
+        } = state
+        else {
+            panic!("expected snapshot proxy, got {state:?}");
+        };
+        assert_eq!(target_aspect_ratio, 1.5);
+        assert_eq!(best_capture_size, crate::Size::new(600.0, 400.0));
     }
 }

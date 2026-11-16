@@ -653,6 +653,17 @@ def config_command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> 
     parity("check after reset", ["config", "check"])
 
 
+def deterministic_standin_slices() -> None:
+    """Exercise the four-state, stand-in port and worker slices without Apple APIs.
+
+    Real ScreenCaptureKit and NSWindow evidence belongs to `./scripts/test-system`;
+    these commands are deterministic and therefore allowed in the default E2E lane.
+    """
+    run(["cargo", "test", "-p", "spool-domain", "layout::tests"])
+    run(["cargo", "test", "-p", "spool-daemon", "snapshot_worker::tests"])
+    run(["cargo", "test", "-p", "spool-daemon", "standin_host::tests"])
+
+
 def main() -> int:
     print("Building Swift and Rust migration variants...")
     run(["./scripts/build", "--daemon", "swift"])
@@ -702,6 +713,8 @@ def main() -> int:
         rust_queued_reconcile(rust_binary, queued_dir)
         print("Rust/Swift config order and daemon-independent parity: ok")
         config_command_parity(rust_binary, swift_binary, config_dir)
+        print("Deterministic four-state/stand-in-port/snapshot-worker slices: ok")
+        deterministic_standin_slices()
 
     print("Lifecycle E2E checks passed.")
     return 0
