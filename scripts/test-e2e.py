@@ -2,6 +2,7 @@
 """Sequential migration-variant lifecycle E2E with isolated sockets."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import signal
@@ -129,6 +130,14 @@ def terminate(process: subprocess.Popen | None) -> None:
     except subprocess.TimeoutExpired:
         process.kill()
         process.wait(timeout=2)
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def read_log(path: Path) -> str:
@@ -326,6 +335,195 @@ def real_app_autolaunch(root: Path) -> None:
         assert not socket_path.exists()
     finally:
         terminate(app)
+
+
+
+
+def read_json_lines(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def real_app_menu_all_actions(root: Path) -> None:
+    """Drive every real App menu action and all 11 RPCs over the staged Rust UDS."""
+    socket_path = root / "spool.sock"
+    log_path = root / "daemon.log"
+    report_path = root / "app-report.jsonl"
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(socket_path)
+    env["SPOOL_DAEMON_LOG"] = str(log_path)
+    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_E2E_FLOATING_TREE"] = "1"
+    env["SPOOL_E2E_APP_SCENARIO"] = "menu-all"
+    env["SPOOL_E2E_APP_REPORT"] = str(report_path)
+    app = spawn([str(RUST_STAGE / "SpoolApp")], env, root / "SpoolApp.out")
+    try:
+        try:
+            status = app.wait(timeout=35)
+        except subprocess.TimeoutExpired:
+            app.kill()
+            app.wait(timeout=2)
+            raise AssertionError("real SpoolApp menu automation did not finish")
+        assert status == 0, f"SpoolApp menu automation exited {status}"
+        wait_until(lambda: not is_live(socket_path), "menu automation daemon shutdown")
+        assert not socket_path.exists()
+
+        report = read_json_lines(report_path)
+        menu_titles = {
+            entry["title"]
+            for entry in report
+            if entry.get("event") == "menu-action"
+        }
+        expected_titles = {
+            "Reconcile",
+            "Enable Tiling",
+            "Focus Left",
+            "Focus Right",
+            "Focus Up",
+            "Focus Down",
+            "Focus Parent (Wrap Bubble)",
+            "Focus Child",
+            "Focus Floating Window",
+            "Focus Tiling Window",
+            "Toggle Floating",
+            "Rescue Offscreen Windows",
+            "Stop Daemon",
+            "Start Daemon",
+            "Quit Spool",
+        }
+        if menu_titles != expected_titles:
+            raise AssertionError(
+                f"App menu actions missing: {expected_titles - menu_titles}; "
+                f"unexpected: {menu_titles - expected_titles}"
+            )
+        direct_methods = {
+            entry["method"]
+            for entry in report
+            if entry.get("event") == "rpc"
+        }
+        if direct_methods != {"moveWindow", "resizeWindow", "swap", "layout", "status"}:
+            raise AssertionError(f"App direct RPC coverage mismatch: {direct_methods}")
+        states = [
+            (entry.get("running"), entry.get("reached"))
+            for entry in report
+            if entry.get("event") == "daemon-state"
+        ]
+        assert states == [(True, True), (False, True), (True, True)], states
+        assert any(
+            entry.get("event") == "record-state" and entry.get("daemonRunning") is True
+            for entry in report
+        )
+
+        daemon_log = read_log(log_path)
+        methods = set()
+        for line in daemon_log.splitlines():
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if event.get("stage") == "rpc_received":
+                methods.add(event.get("fields", {}).get("method"))
+        expected_methods = {
+            "status",
+            "reconcile",
+            "focus",
+            "toggle",
+            "rescue",
+            "swap",
+            "layout",
+            "quit",
+            "moveWindow",
+            "resizeWindow",
+            "toggleFloating",
+        }
+        if methods != expected_methods:
+            raise AssertionError(
+                f"App emitted RPC coverage missing {expected_methods - methods}: {methods}"
+            )
+    finally:
+        terminate(app)
+
+
+def real_app_status_timeout(root: Path) -> None:
+    """Prove the App's real 3-second UDS timeout flips the menu to not running."""
+    socket_path = root / "spool.sock"
+    report_path = root / "app-report.jsonl"
+    stop = threading.Event()
+
+    def serve() -> None:
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.settimeout(0.1)
+        try:
+            server.bind(str(socket_path))
+            server.listen(8)
+            while not stop.is_set():
+                try:
+                    client, _ = server.accept()
+                except socket.timeout:
+                    continue
+                with client:
+                    chunks = bytearray()
+                    while not stop.is_set():
+                        try:
+                            chunk = client.recv(4096)
+                        except socket.timeout:
+                            continue
+                        if not chunk:
+                            break
+                        chunks.extend(chunk)
+                        try:
+                            request = json.loads(chunks)
+                            break
+                        except json.JSONDecodeError:
+                            continue
+                    if not chunks:
+                        continue
+                    method = request.get("method")
+                    if method == "status":
+                        response = {
+                            "id": request["id"],
+                            "success": True,
+                            "data": {"tilingEnabled": True, "managedWindows": "0"},
+                        }
+                        client.sendall(json.dumps(response).encode())
+                    elif method == "reconcile":
+                        # Keep the connection open beyond the App's three-second
+                        # timeout. This is the real IPCClient timeout path.
+                        time.sleep(5)
+        finally:
+            server.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    wait_until(lambda: is_live(socket_path), "timeout fake UDS")
+
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(socket_path)
+    env["SPOOL_E2E_APP_SCENARIO"] = "status-timeout"
+    env["SPOOL_E2E_APP_REPORT"] = str(report_path)
+    app = spawn([str(RUST_STAGE / "SpoolApp")], env, root / "SpoolApp.out")
+    try:
+        try:
+            status = app.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            app.kill()
+            app.wait(timeout=2)
+            raise AssertionError("real SpoolApp timeout scenario did not finish")
+        assert status == 0, f"SpoolApp timeout scenario exited {status}"
+        report = read_json_lines(report_path)
+        assert any(entry.get("event") == "menu-action" and entry.get("title") == "Reconcile" for entry in report)
+        assert any(
+            entry.get("event") == "record-state" and entry.get("daemonRunning") is False
+            for entry in report
+        ), report
+    finally:
+        stop.set()
+        terminate(app)
+        try:
+            socket_path.unlink()
+        except FileNotFoundError:
+            pass
 
 
 
@@ -531,6 +729,187 @@ def command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
             raise AssertionError(
                 f"daemon-not-running parity mismatch for {args}: {swift!r} != {rust!r}"
             )
+
+
+
+def cli_surface_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
+    """Compare every non-daemon CLI surface that is not covered by command_parity."""
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(root / "not-running.sock")
+    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+
+    def exact(label: str, args: list[str]) -> None:
+        swift = capture([str(swift_binary), *args], env)
+        rust = capture([str(rust_binary), *args], env)
+        if rust != swift:
+            raise AssertionError(f"{label} CLI surface mismatch:\nSwift={swift!r}\nRust={rust!r}")
+
+    for args in (
+        ["--help"],
+        ["-h"],
+        ["help"],
+        ["--version"],
+        ["-v"],
+        ["version"],
+        ["retile"],
+        ["rpc"],
+        ["config"],
+        ["config", "unknown"],
+        ["config", "path", "extra"],
+        ["config", "check", "extra"],
+        ["config", "reset", "extra"],
+        ["config", "show", "extra"],
+        ["focus", "right", "extra"],
+        ["move", "right", "extra"],
+        ["resize", "right", "extra"],
+        ["swap", "left", "extra", "ignored"],
+        ["layout", "horizontal", "extra"],
+    ):
+        exact("argument/help", args)
+
+    # `rpc` prints the raw response envelope and must preserve nested JSON types.
+    response_data = {
+        "nested": [1, True, "value", None],
+        "object": {"ok": True, "count": 2},
+    }
+    for args in (
+        ["rpc", "status"],
+        ["rpc", "focus", "direction:left"],
+        ["rpc", "status", "malformed", "direction:left:right"],
+        ["rpc", "status", "direction:left", "direction:right"],
+    ):
+        swift, swift_request = fake_rpc_round_trip(swift_binary, args, env, response_data)
+        rust, rust_request = fake_rpc_round_trip(rust_binary, args, env, response_data)
+        if swift[0] != rust[0] or swift[2] != rust[2]:
+            raise AssertionError(f"rpc exit/stderr mismatch for {args}: {swift!r} != {rust!r}")
+        try:
+            swift_json = json.loads(swift[1])
+            rust_json = json.loads(rust[1])
+        except json.JSONDecodeError as error:
+            raise AssertionError(f"rpc did not print one JSON response for {args}: {swift!r} != {rust!r}") from error
+        swift_json.pop("id", None)
+        rust_json.pop("id", None)
+        if swift_json != rust_json:
+            raise AssertionError(f"rpc stdout mismatch for {args}: {swift!r} != {rust!r}")
+        swift_shape = {key: value for key, value in swift_request.items() if key != "id"}
+        rust_shape = {key: value for key, value in rust_request.items() if key != "id"}
+        if rust_shape != swift_shape:
+            raise AssertionError(
+                f"rpc request shape mismatch for {args}: {swift_shape!r} != {rust_shape!r}"
+            )
+
+    # Transport failure is a user-visible CLI surface too.
+    exact("rpc daemon missing", ["rpc", "status"])
+    exact("status daemon missing", ["status"])
+
+
+
+def _rpc_matrix_variant(binary: Path, root: Path) -> list[dict]:
+    socket_path = root / "spool.sock"
+    log_path = root / "daemon.log"
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(socket_path)
+    env["SPOOL_DAEMON_LOG"] = str(log_path)
+    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+    daemon = spawn([str(binary), "run"], env, root / "daemon.out")
+    try:
+        wait_until(lambda: is_live(socket_path), f"{binary.parent.name} daemon socket")
+        wait_until(
+            lambda: rpc(socket_path, "status", "matrix-ready").get("success") is True,
+            f"{binary.parent.name} coordinator readiness",
+        )
+        calls = [
+            ("status", None),
+            ("focus", None),
+            ("focus", {"direction": "right"}),
+            ("focus", {"direction": "diagonal"}),
+            ("reconcile", None),
+            ("toggle", None),
+            ("reconcile", None),
+            ("toggle", None),
+            ("moveWindow", None),
+            ("moveWindow", {"direction": "right"}),
+            ("moveWindow", {"direction": "diagonal"}),
+            ("resizeWindow", None),
+            ("resizeWindow", {"direction": "left"}),
+            ("resizeWindow", {"direction": "diagonal"}),
+            ("toggleFloating", None),
+            ("swap", None),
+            ("swap", {"direction": "left"}),
+            ("swap", {"direction": "diagonal"}),
+            ("swap", {"windowA": "1", "windowB": "2"}),
+            ("swap", {"windowA": "1"}),
+            ("swap", {"windowA": "not-a-number", "windowB": "2"}),
+            ("layout", None),
+            ("layout", {"orientation": "diagonal"}),
+            ("layout", {"orientation": "horizontal"}),
+            ("rescue", None),
+            ("retile", {"direction": "left"}),
+            ("status", None),
+        ]
+        responses = []
+        for index, (method, params) in enumerate(calls):
+            response = rpc(socket_path, method, f"matrix-{index}", params=params)
+            responses.append(
+                {
+                    "method": method,
+                    "success": response.get("success"),
+                    "data": response.get("data"),
+                    "error": response.get("error"),
+                }
+            )
+        quit_response = rpc(socket_path, "quit", "matrix-quit", timeout=30)
+        responses.append(
+            {
+                "method": "quit",
+                "success": quit_response.get("success"),
+                "data": quit_response.get("data"),
+                "error": quit_response.get("error"),
+            }
+        )
+        wait_exit(daemon, 0)
+        assert not socket_path.exists()
+        return responses
+    finally:
+        terminate(daemon)
+
+
+def rpc_matrix_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
+    """Run the same 11-method matrix against each real daemon, sequentially."""
+    swift_root = root / "swift"
+    rust_root = root / "rust"
+    swift_root.mkdir()
+    rust_root.mkdir()
+    swift = _rpc_matrix_variant(swift_binary, swift_root)
+    rust = _rpc_matrix_variant(rust_binary, rust_root)
+    if rust != swift:
+        for index, (swift_response, rust_response) in enumerate(zip(swift, rust, strict=True)):
+            if rust_response != swift_response:
+                raise AssertionError(
+                    f"RPC parity mismatch at matrix item {index}:\n"
+                    f"Swift={swift_response!r}\nRust={rust_response!r}"
+                )
+        raise AssertionError(f"RPC matrix length mismatch: {len(swift)} != {len(rust)}")
+
+    methods = {response["method"] for response in swift}
+    expected = {
+        "status",
+        "reconcile",
+        "focus",
+        "toggle",
+        "rescue",
+        "swap",
+        "layout",
+        "quit",
+        "moveWindow",
+        "resizeWindow",
+        "toggleFloating",
+        "retile",
+    }
+    if methods != expected:
+        raise AssertionError(f"RPC matrix missed methods: {expected - methods}")
 
 
 def rust_engine_uds_round_trip(binary: Path, root: Path) -> None:
@@ -955,9 +1334,14 @@ def deterministic_hotkey_slices() -> None:
 def main() -> int:
     print("Building Swift and Rust migration variants...")
     run(["./scripts/build", "--daemon", "swift"])
+    swift_binary = SWIFT_STAGE / "spool"
+    swift_stage_before_rust = sha256(swift_binary)
     run(["./scripts/build", "--daemon", "rust"])
     rust_binary = RUST_STAGE / "spool"
-    swift_binary = SWIFT_STAGE / "spool"
+    if sha256(swift_binary) != swift_stage_before_rust:
+        raise AssertionError("building the Rust variant modified the staged Swift variant")
+    if sha256(rust_binary) == swift_stage_before_rust:
+        raise AssertionError("Swift and Rust variants unexpectedly staged the same executable")
 
     with tempfile.TemporaryDirectory(prefix="spool-e2e-", dir="/tmp") as temp:
         root = Path(temp)
@@ -972,6 +1356,7 @@ def main() -> int:
         queued_dir = root / "queued"
         focus_dir = root / "focus"
         floating_dir = root / "floating"
+        rpc_matrix_dir = root / "rpc-matrix"
         for directory in (
             lifecycle_dir,
             sigkill_dir,
@@ -984,6 +1369,7 @@ def main() -> int:
             queued_dir,
             focus_dir,
             floating_dir,
+            rpc_matrix_dir,
         ):
             directory.mkdir()
 
@@ -997,8 +1383,20 @@ def main() -> int:
         shared_instance_lock(rust_binary, swift_binary, lock_dir)
         print("Real SpoolApp auto-launch/status/quit: ok")
         real_app_autolaunch(app_dir)
+        print("Real SpoolApp menu actions and all 11 RPC methods: ok")
+        menu_dir = root / "app-menu"
+        menu_dir.mkdir()
+        real_app_menu_all_actions(menu_dir)
+        print("Real SpoolApp three-second status timeout: ok")
+        timeout_dir = root / "app-timeout"
+        timeout_dir.mkdir()
+        real_app_status_timeout(timeout_dir)
         print("Rust/Swift reconcile/toggle/layout/swap CLI and UDS request parity: ok")
         command_parity(rust_binary, swift_binary, command_dir)
+        print("CLI help/version/unknown/rpc/config surfaces: ok")
+        cli_surface_parity(rust_binary, swift_binary, command_dir)
+        print("All 11 RPC methods plus unknown method over sequential real UDS daemons: ok")
+        rpc_matrix_parity(rust_binary, swift_binary, root / "rpc-matrix")
         print("Rust daemon reconcile/toggle/layout engine RPC over UDS: ok")
         rust_engine_uds_round_trip(rust_binary, engine_dir)
         print("Rust focus CLI/RPC text, direction graph, and focus state: ok")

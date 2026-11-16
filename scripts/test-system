@@ -4,9 +4,24 @@ set -eu
 repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 
+cleanup() {
+    "$repo_root/scripts/cleanup-system-probes" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT HUP INT TERM
+cleanup
+
 echo "System probe environment:"
 /usr/bin/sw_vers
 /usr/bin/uname -m
 "$repo_root/scripts/build-system-probe"
+
+set +e
 SPOOL_RUST_DAEMON_PATH="$repo_root/target/debug/spool" \
-  exec "$repo_root/target/debug/spool-system-probe"
+  "$repo_root/target/debug/spool-system-probe"
+status=$?
+set -e
+
+cleanup
+trap - EXIT HUP INT TERM
+"$repo_root/scripts/cleanup-system-probes" --check
+exit "$status"

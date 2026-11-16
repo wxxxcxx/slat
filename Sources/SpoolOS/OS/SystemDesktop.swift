@@ -10,22 +10,42 @@ public struct SystemDesktop: DesktopReading, Sendable {
 
     public init() {}
 
+    #if DEBUG
+    /// Deterministic E2E seam: variants still exercise the real UDS and daemon
+    /// lifecycle, but never retile or park windows on the developer's desktop.
+    private static var isE2EEmptyDesktop: Bool {
+        ProcessInfo.processInfo.environment["SPOOL_E2E_EMPTY_DESKTOP"] == "1"
+    }
+    #endif
+
     // MARK: - Windows
 
     public func windows(filter: WindowFilterOptions, on display: DisplayID?) -> [Window] {
+        #if DEBUG
+        if Self.isE2EEmptyDesktop { return [] }
+        #endif
         // 按显示器过滤要等显示器读数落地（ticket 03）；现在所有窗口都返回。
-        WindowEnumerator.enumerateWindows(filter: filter)
+        return WindowEnumerator.enumerateWindows(filter: filter)
     }
 
     public func window(_ windowID: WindowID) -> LiveWindow? {
-        WindowEnumerator.findLiveWindow(by: windowID)
+        #if DEBUG
+        if Self.isE2EEmptyDesktop { return nil }
+        #endif
+        return WindowEnumerator.findLiveWindow(by: windowID)
     }
 
     public func windowIDs(at point: Point) -> [WindowID] {
-        WindowEnumerator.windowIDs(at: point)
+        #if DEBUG
+        if Self.isE2EEmptyDesktop { return [] }
+        #endif
+        return WindowEnumerator.windowIDs(at: point)
     }
 
     public func limits(of windowID: WindowID) -> WindowLimits {
+        #if DEBUG
+        if Self.isE2EEmptyDesktop { return WindowLimits() }
+        #endif
         guard let facts = WindowEnumerator.findWindow(by: windowID) else {
             return WindowLimits()
         }
@@ -65,7 +85,10 @@ public struct SystemDesktop: DesktopReading, Sendable {
     }
 
     public func focusedWindow() -> LiveWindow? {
-        WindowEnumerator.focusedWindow()
+        #if DEBUG
+        if Self.isE2EEmptyDesktop { return nil }
+        #endif
+        return WindowEnumerator.focusedWindow()
     }
 
     // MARK: - Displays and Spaces

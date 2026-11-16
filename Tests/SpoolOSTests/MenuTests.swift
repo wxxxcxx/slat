@@ -119,6 +119,26 @@ struct MenuTests {
         #expect(menu.items.contains { $0.title == "Daemon: not running" })
     }
 
+    @Test("toggle, floating, and rescue menu items use the canonical RPC methods")
+    func directActionMenuItemsSendRPC() throws {
+        let transport = RecordingMenuRPCTransport()
+        let delegate = AppDelegate(transport: transport)
+        let menu = delegate.makeMenu()
+
+        performMenuItem("Enable Tiling", in: menu)
+        let navigation = try #require(menu.items.first { $0.title == "Tree Navigation" }?.submenu)
+        performMenuItem("Toggle Floating", in: navigation)
+        performMenuItem("Rescue Offscreen Windows", in: menu)
+
+        #expect(transport.requests.map(\.method) == [
+            RPCMethod.toggle.rawValue,
+            RPCMethod.toggleFloating.rawValue,
+            RPCMethod.rescue.rawValue,
+        ])
+        #expect(transport.timeouts == [3, 3, 3])
+        #expect(menu.items.contains { $0.title == "Quit Spool" && $0.action != nil })
+    }
+
     @Test("navigation menu focus actions send the existing focus RPC directions")
     func focusMenuItemsSendRPC() throws {
         let transport = RecordingMenuRPCTransport()

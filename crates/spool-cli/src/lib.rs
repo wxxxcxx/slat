@@ -20,7 +20,7 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         "--version" | "-v" | "version" => {
-            println!("spool {}", env!("CARGO_PKG_VERSION"));
+            println!("{BUILD_NAME} {}", env!("CARGO_PKG_VERSION"));
             0
         }
         "status" => status(),
@@ -34,11 +34,15 @@ pub fn run(args: &[String]) -> i32 {
         "reconcile" => reconcile(),
         "rescue" => rescue(),
         "quit" => quit(),
+        "rpc" => rpc(&args[1..]),
         "config" => config::run(&args[1..]),
         unknown => {
-            eprintln!("Unknown command: '{unknown}'");
+            println!(
+                "Unknown command: '{unknown}'
+"
+            );
             print_help();
-            2
+            1
         }
     }
 }
@@ -373,8 +377,8 @@ fn reconcile() -> i32 {
         "ran" => println!("✅ Reconcile ran."),
         "queued" => println!("⏳ Reconcile queued until layout gates open."),
         "disabled" => println!("⏸ Reconcile disabled: tiling is paused."),
-        other => {
-            println!("❌ Invalid reconcile response status '{other}'");
+        _ => {
+            println!("❌ Invalid reconcile response: missing or unknown status");
             return 1;
         }
     }
@@ -434,6 +438,43 @@ fn rescue() -> i32 {
     if summary.is_failure { 1 } else { 0 }
 }
 
+fn rpc(args: &[String]) -> i32 {
+    let Some(method) = args.first() else {
+        println!("Usage: spool rpc <method> [key:value ...]");
+        return 1;
+    };
+
+    let mut params = std::collections::HashMap::new();
+    for parameter in &args[1..] {
+        if let Some((key, value)) = parameter.split_once(':') {
+            params.insert(key.to_owned(), value.to_owned());
+        }
+    }
+
+    let mut request = request(method);
+    request.params = (!params.is_empty()).then_some(params);
+    match RpcClient::new(socket_path()).call(request, Duration::from_secs(3)) {
+        Ok(response) => match serde_json::to_string(&response) {
+            Ok(json) => println!("{json}"),
+            Err(error) => println!("❌ RPC call failed: {error}"),
+        },
+        Err(error) => println!("❌ RPC call failed: {}", swift_style_io_error(&error)),
+    }
+    0
+}
+
+fn swift_style_io_error(error: &std::io::Error) -> String {
+    let Some(code) = error.raw_os_error() else {
+        return error.to_string();
+    };
+    let rendered = error.to_string();
+    let message = rendered
+        .split(" (os error ")
+        .next()
+        .unwrap_or("Unknown error");
+    format!("Error Domain=NSPOSIXErrorDomain Code={code} \"{message}\"")
+}
+
 fn quit() -> i32 {
     let client = RpcClient::new(socket_path());
     let response = match client.call(request("quit"), Duration::from_secs(30)) {
@@ -483,32 +524,43 @@ fn socket_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/tmp/spool.sock"))
 }
 
+const BUILD_NAME: &str = "Spool (i3wm-style Tiling Window Manager for macOS)";
+
 fn print_help() {
-    println!("Spool CLI");
     println!(
-        "Usage: spool <run|status|focus|swap|move|resize|reconcile|toggle|toggleFloating|rescue|layout|quit|config>"
+        r#"Spool - Modern macOS Tiling Window Manager (Swift + i3wm)
+
+Usage: spool <command> [arguments]
+
+Daemon Commands:
+  run               Start the Spool core daemon with Local IPC / RPC server (default)
+
+CLI -> Local IPC / RPC Commands (interacts with running daemon):
+  status            Check daemon status, system permissions, and managed window constraints
+  focus <dir>       Move focus: left | right | up | down | parent | child | next | prev
+  focus floating    Move focus into the floating layer (most recently used float)
+  focus tiling      Move focus back to the tiling layer
+  move <dir>        Nudge the focused floating window 20px: left | right | up | down
+  resize <dir>      Grow/shrink the focused floating window 20px: left | right | up | down
+  reconcile         Reconcile system facts without rebuilding the existing layout (default: ⌥⌘R)
+  toggle            Toggle tiling on/off (enable / pause)
+  toggleFloating    Toggle the focused window between the tiling tree and the floating layer
+  rescue            Recall all offscreen windows back to screen center
+  swap <dir>        Swap the focused window with the nearest window in that
+                    direction: left | right | up | down (aliases h | l | k | j)
+  swap <id1> <id2>  Swap positions of two windows in the container tree
+  layout <orient>   Flip the focused container's orientation chain: horizontal | vertical
+  quit              Gracefully terminate the running daemon
+  rpc <method> [k:v] Send a custom JSON-RPC request over the local IPC socket
+
+Config Commands (operate on ~/.config/spool/init.lua, no daemon needed):
+  config path       Print the config file path
+  config check      Evaluate the config without touching any file
+  config reset      Back up the current config and replace it with the bundled default
+  config show       Print the bundled default config
+
+Application:
+  SpoolApp          Run MenuBar status item GUI application:
+                    $ swift run SpoolApp"#
     );
-    println!(
-        "  spool focus <dir>       Move focus: left | right | up | down | parent | child | next | prev | floating | tiling"
-    );
-    println!(
-        "  spool move <dir>        Nudge the focused floating window 20px: left | right | up | down"
-    );
-    println!("{SWAP_USAGE}");
-    println!(
-        "  spool resize <dir>      Grow/shrink the focused floating window 20px: left | right | up | down"
-    );
-    println!("  spool reconcile         Reconcile system facts without rebuilding the tree");
-    println!("  spool toggle            Toggle tiling on/off (enable / pause)");
-    println!("  spool toggleFloating    Toggle the focused window between tree and floating layer");
-    println!("  spool rescue            Recall all offscreen windows back to screen center");
-    println!("  spool layout <orient>   Flip the focused container's orientation chain");
-    println!();
-    println!("Config Commands (no daemon needed):");
-    println!("  spool config path       Print the config file path");
-    println!("  spool config check      Evaluate the config without touching any file");
-    println!(
-        "  spool config reset      Back up the config and replace it with the bundled default"
-    );
-    println!("  spool config show       Print the bundled default config");
 }

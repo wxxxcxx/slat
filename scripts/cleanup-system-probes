@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Kill orphaned Spool probe helpers and remove their temporary app bundles."""
+from __future__ import annotations
+
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+PATTERNS = (
+    "spool-system-probe",
+    "SpoolSystemProbe.app/Contents/MacOS",
+    "SpoolTicket20Probe.app/Contents/MacOS",
+    "SpoolTicket21Probe.app/Contents/MacOS",
+)
+TEMP_PREFIXES = (
+    "spool-system-probe-",
+    "spool-ticket20-probe-",
+    "spool-ticket21-probe-",
+)
+
+
+def matching_processes() -> list[tuple[int, str]]:
+    output = subprocess.run(
+        ["/bin/ps", "-axo", "pid=,command="],
+        text=True,
+        capture_output=True,
+        check=True,
+    ).stdout
+    matches: list[tuple[int, str]] = []
+    for line in output.splitlines():
+        fields = line.strip().split(maxsplit=1)
+        if len(fields) != 2:
+            continue
+        pid_text, command = fields
+        try:
+            pid = int(pid_text)
+        except ValueError:
+            continue
+        if pid == os.getpid() or "cleanup-system-probes" in command:
+            continue
+        if any(pattern in command for pattern in PATTERNS):
+            matches.append((pid, command))
+    return matches
+
+
+def main() -> int:
+    check_only = "--check" in sys.argv[1:]
+    if not check_only:
+        for pid, _ in matching_processes():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        for prefix in TEMP_PREFIXES:
+            for path in Path(tempfile.gettempdir()).glob(f"{prefix}*"):
+                if path.is_dir():
+                    shutil.rmtree(path, ignore_errors=True)
+
+    leftovers = matching_processes()
+    dirs = [
+        path
+        for prefix in TEMP_PREFIXES
+        for path in Path(tempfile.gettempdir()).glob(f"{prefix}*")
+    ]
+    if leftovers or dirs:
+        for pid, command in leftovers:
+            print(f"orphaned probe process: {pid} {command}", file=sys.stderr)
+        for path in dirs:
+            print(f"orphaned probe path: {path}", file=sys.stderr)
+        return 1
+    print("system probe cleanup: no orphaned helpers or temporary bundles")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

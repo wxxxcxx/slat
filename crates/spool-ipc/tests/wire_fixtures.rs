@@ -31,7 +31,7 @@ fn response_data_preserves_nested_json_types() {
     assert!(response.success);
     assert_eq!(
         response.data,
-        Some(json!({"nested":[1,true,"value"],"object":{"ok":true}}))
+        Some(json!({"nested":[1,true,"value",null],"object":{"ok":true}}))
     );
 }
 
@@ -48,6 +48,15 @@ fn unknown_methods_round_trip_as_strings() {
 }
 
 #[test]
+fn request_unknown_fields_are_ignored() {
+    let request: RPCRequest =
+        serde_json::from_slice(&std::fs::read(fixture("request-with-unknown-field.json")).unwrap())
+            .unwrap();
+    assert_eq!(request.method, "focus");
+    assert_eq!(request.params.unwrap()["direction"], "left");
+}
+
+#[test]
 fn success_response_round_trips() {
     let response: RPCResponse =
         serde_json::from_slice(&std::fs::read(fixture("response-success-nested.json")).unwrap())
@@ -58,6 +67,8 @@ fn success_response_round_trips() {
     assert_eq!(decoded.success, response.success);
     assert_eq!(decoded.data, response.data);
     assert_eq!(decoded.error, response.error);
+    let encoded_value: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(encoded_value.get("error"), None);
 }
 
 #[test]

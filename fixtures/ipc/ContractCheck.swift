@@ -30,7 +30,7 @@ struct ContractCheck {
         precondition(success.success)
         precondition(
             success.data == .object([
-                "nested": .array([.number(1), .bool(true), .string("value")]),
+                "nested": .array([.number(1), .bool(true), .string("value"), .null]),
                 "object": .object(["ok": .bool(true)]),
             ])
         )
@@ -45,12 +45,21 @@ struct ContractCheck {
         precondition(unknownRoundTrip.method == "retile")
         precondition(unknownRoundTrip.params?["direction"] == "left")
 
+        let unknownRequest = try decoder.decode(
+            RPCRequest.self,
+            from: data(directory, "request-with-unknown-field.json")
+        )
+        precondition(unknownRequest.method == "focus")
+        precondition(unknownRequest.params?["direction"] == "left")
+
         let successEncoded = try JSONEncoder().encode(success)
         let successRoundTrip = try decoder.decode(RPCResponse.self, from: successEncoded)
         precondition(successRoundTrip.id == success.id)
         precondition(successRoundTrip.success == success.success)
         precondition(successRoundTrip.data == success.data)
         precondition(successRoundTrip.error == success.error)
+        let successObject = try unwrapJSONObject(successEncoded)
+        precondition(successObject["error"] == nil)
 
         let failure = try decoder.decode(
             RPCResponse.self,
