@@ -147,11 +147,14 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             EngineUiPorts::new(Box::new(standins), Box::new(focus_backdrop)),
         );
         #[cfg(debug_assertions)]
-        if e2e_empty_desktop() || e2e_focus_tree() {
+        if e2e_empty_desktop() || e2e_focus_tree() || e2e_floating_tree() {
             engine.disable_desktop_io_for_e2e();
         }
         if e2e_focus_tree() {
             engine.seed_focus_tree_for_e2e();
+        } else if e2e_floating_tree() {
+            engine.set_e2e_geometry_outcomes(e2e_geometry_outcomes());
+            engine.seed_floating_tree_for_e2e();
         } else if !e2e_empty_desktop() {
             engine.start();
         }
@@ -306,16 +309,26 @@ fn dispatch_value(
         FileDiagnostics,
     >,
 ) -> RPCResponse {
+    if engine.is_floating_geometry_settling()
+        && request.method != "status"
+        && request.method != "reconcile"
+    {
+        return RPCResponse::failure(
+            request.id.clone(),
+            "Server is busy applying floating geometry",
+        );
+    }
     match request.method.as_str() {
         "status" => {
             let tiled_count = engine.tiled_window_count();
+            let floating_count = engine.floating_window_count();
             RPCResponse::success(
                 request.id.clone(),
                 json!({
                     "daemon": "running",
                     "version": version,
                     "tilingEnabled": engine.is_enabled(),
-                    "managedWindows": tiled_count.to_string(),
+                    "managedWindows": (tiled_count + floating_count).to_string(),
                     "tiledWindows": tiled_count.to_string(),
                     "floatingWindows": engine.floating_window_count().to_string(),
                     "focusedWindowID": engine
@@ -411,6 +424,58 @@ fn dispatch_value(
                 ),
             }
         }
+        "moveWindow" => {
+            let raw_direction = request
+                .params
+                .as_ref()
+                .and_then(|params| params.get("direction"))
+                .map(String::as_str)
+                .unwrap_or("right");
+            let Some(direction) = spool_domain::FocusCommand::parse(raw_direction)
+                .and_then(spool_domain::FocusCommand::direction)
+            else {
+                return RPCResponse::failure(
+                    request.id.clone(),
+                    format!("Unknown move direction '{raw_direction}'"),
+                );
+            };
+            let outcome = engine
+                .move_floating(direction)
+                .map(|outcome| outcome.to_string())
+                .unwrap_or_else(|| "noFloatingFocus".into());
+            RPCResponse::success(request.id.clone(), json!({"outcome": outcome}))
+        }
+        "resizeWindow" => {
+            let raw_direction = request
+                .params
+                .as_ref()
+                .and_then(|params| params.get("direction"))
+                .map(String::as_str)
+                .unwrap_or("right");
+            let Some(direction) = spool_domain::FocusCommand::parse(raw_direction)
+                .and_then(spool_domain::FocusCommand::direction)
+            else {
+                return RPCResponse::failure(
+                    request.id.clone(),
+                    format!("Unknown resize direction '{raw_direction}'"),
+                );
+            };
+            let outcome = engine
+                .resize_floating(direction)
+                .map(|outcome| outcome.to_string())
+                .unwrap_or_else(|| "noFloatingFocus".into());
+            RPCResponse::success(request.id.clone(), json!({"outcome": outcome}))
+        }
+        "toggleFloating" => match engine.execute(spool_domain::EngineCommand::ToggleFloating) {
+            spool_domain::EngineCommandResult::ToggledFloating { layer } => RPCResponse::success(
+                request.id.clone(),
+                json!({"layer": layer.map(spool_domain::WindowClass::as_str).unwrap_or("none")}),
+            ),
+            _ => RPCResponse::failure(
+                request.id.clone(),
+                "Toggle floating returned a non-layer result",
+            ),
+        },
         "quit" => {
             engine.stop();
             RPCResponse::success(
@@ -444,6 +509,30 @@ fn e2e_focus_tree() -> bool {
     {
         false
     }
+}
+
+fn e2e_floating_tree() -> bool {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var_os("SPOOL_E2E_FLOATING_TREE").is_some_and(|value| value == "1")
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        false
+    }
+}
+
+#[cfg(debug_assertions)]
+fn e2e_geometry_outcomes() -> Vec<spool_domain::GeometryOutcome> {
+    std::env::var("SPOOL_E2E_FLOATING_GEOMETRY")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|word| match word.trim() {
+            "applied" => Some(spool_domain::GeometryOutcome::Applied),
+            "refused" => Some(spool_domain::GeometryOutcome::Refused),
+            _ => None,
+        })
+        .collect()
 }
 
 fn ensure_parent(path: &Path) -> Result<(), String> {

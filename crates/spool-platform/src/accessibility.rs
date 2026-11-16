@@ -21,6 +21,10 @@ pub(crate) struct AXWindowFacts {
     pub min_height: Option<f64>,
     pub max_width: Option<f64>,
     pub max_height: Option<f64>,
+    pub is_movable: bool,
+    pub is_resizable: bool,
+    pub is_minimized: bool,
+    pub is_full_screen: bool,
 }
 
 pub(crate) fn accessibility_granted() -> bool {
@@ -112,6 +116,10 @@ pub(crate) fn read_facts(element: &AXUIElement) -> Result<AXWindowFacts, ReadErr
         max_height: max_size
             .map(|size| size.height)
             .filter(|value| *value > 0.0 && *value < 50_000.0),
+        is_movable: is_attribute_settable(element, "AXPosition")?,
+        is_resizable: is_attribute_settable(element, "AXSize")?,
+        is_minimized: boolean_attribute(element, "AXMinimized")?.unwrap_or(false),
+        is_full_screen: boolean_attribute(element, "AXFullScreen")?.unwrap_or(false),
     })
 }
 
@@ -230,10 +238,10 @@ pub(crate) fn live_window(window: Window, facts: Option<&AXWindowFacts>) -> Live
         frame: facts.and_then(|facts| facts.frame),
         title: facts.and_then(|facts| facts.title.clone()),
         subrole: facts.and_then(|facts| facts.subrole.clone()),
-        is_movable: false,
-        is_resizable: true,
-        is_minimized: false,
-        is_full_screen: false,
+        is_movable: facts.is_some_and(|facts| facts.is_movable),
+        is_resizable: facts.is_some_and(|facts| facts.is_resizable),
+        is_minimized: facts.is_some_and(|facts| facts.is_minimized),
+        is_full_screen: facts.is_some_and(|facts| facts.is_full_screen),
         is_hidden: hidden,
     }
 }
@@ -251,6 +259,29 @@ pub(crate) fn apply_attribute_limits(limits: &mut WindowLimits, facts: &AXWindow
     if limits.max_height.is_none() {
         limits.max_height = facts.max_height;
     }
+}
+
+fn is_attribute_settable(element: &AXUIElement, name: &str) -> Result<bool, ReadError> {
+    let attribute = CFString::from_str(name);
+    let mut settable: u8 = 0;
+    let error = unsafe { element.is_attribute_settable(&attribute, NonNull::from(&mut settable)) };
+    match error {
+        AXError::Success => Ok(settable != 0),
+        AXError::NoValue | AXError::AttributeUnsupported => Ok(false),
+        AXError::APIDisabled => Err(ReadError::AccessibilityDenied),
+        AXError::CannotComplete => Err(ReadError::Timeout(format!("AX attribute {name}"))),
+        other => Err(ax_error(other, name)),
+    }
+}
+
+fn boolean_attribute(element: &AXUIElement, name: &str) -> Result<Option<bool>, ReadError> {
+    let Some(value) = copy_attribute(element, name)? else {
+        return Ok(None);
+    };
+    value
+        .downcast::<CFBoolean>()
+        .map(|value| Some(value.value()))
+        .map_err(|_| ReadError::Platform(format!("AX attribute {name} was not a boolean")))
 }
 
 pub(crate) fn copy_attribute(

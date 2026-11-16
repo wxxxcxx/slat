@@ -105,11 +105,11 @@ id = "floatingdefecttests-1"
 legacy_paths = ["Tests/SpoolOSTests/FloatingDefectTests.swift"]
 legacy_declaration_count = 14
 contracts = ["floatingdefecttests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "19"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/floating.rs classification cache and subrole-change tests", "crates/spool-domain/src/engine.rs focus fallback, single-leaf toggle, and tree/floating transfer tests", "crates/spool-daemon/src/engine_host.rs settle reentrancy, refused-outcome, raise-order, and clamped-write tests" ]
+evidence = [ "cargo test -p spool-domain floating::tests", "cargo test -p spool-domain engine::tests", "cargo test -p spool-daemon", "./scripts/test-e2e", "./scripts/test-system" ]
+coverage_retained = true
 
 
 [[suite]]
@@ -117,11 +117,11 @@ id = "floatinggeometrytests-1"
 legacy_paths = ["Tests/SpoolOSTests/FloatingGeometryTests.swift"]
 legacy_declaration_count = 11
 contracts = ["floatinggeometrytests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "19"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/floating_geometry.rs 20pt targets, 250ms settle, tolerance, and applied/refused/clamped tests", "crates/spool-daemon/src/engine_host.rs real/injected AX write outcome tests" ]
+evidence = [ "cargo test -p spool-domain floating_geometry::tests", "cargo test -p spool-daemon", "./scripts/test-system" ]
+coverage_retained = true
 
 
 [[suite]]
@@ -129,11 +129,11 @@ id = "floatinglayertests-1"
 legacy_paths = ["Tests/SpoolOSTests/FloatingLayerTests.swift"]
 legacy_declaration_count = 15
 contracts = ["floatinglayertests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "19"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/floating.rs stack order, MRU, entry point, navigation, cache, and raise-sequence tests" ]
+evidence = [ "cargo test -p spool-domain floating::tests", "./scripts/test-system" ]
+coverage_retained = true
 
 
 [[suite]]
@@ -143,9 +143,9 @@ legacy_declaration_count = 4
 contracts = ["floatinglayertests-2"]
 owner = "18 + 19"
 disposition = "X"
-replacement = [ "crates/spool-domain/src/focus.rs FocusOwner tiling/floating/none tests", "ticket 19 retains floating stack, MRU, navigation and cross-layer transfer coverage" ]
-evidence = [ "cargo test -p spool-domain focus::tests", "./scripts/test-e2e" ]
-coverage_retained = false
+replacement = [ "crates/spool-domain/src/focus.rs FocusOwner tiling/floating/none tests", "crates/spool-domain/src/floating.rs separate stack/MRU and cross-layer navigation tests", "crates/spool-domain/src/engine.rs focus floating/tiling and tree/floating transfer tests" ]
+evidence = [ "cargo test -p spool-domain focus::tests", "cargo test -p spool-domain floating::tests", "cargo test -p spool-domain engine::tests", "./scripts/test-e2e", "./scripts/test-system" ]
+coverage_retained = true
 
 
 [[suite]]
@@ -381,11 +381,11 @@ id = "rescueownparkedtests-2"
 legacy_paths = ["Tests/SpoolOSTests/RescueOwnParkedTests.swift"]
 legacy_declaration_count = 2
 contracts = ["rescueownparkedtests-2"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "19 + 20"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/floating.rs unreadable/unknown subrole classification tests", "crates/spool-domain/src/engine.rs reconciliation keeps user-floated windows outside the tree", "crates/spool-daemon/src/engine_host.rs broad window enumeration and float pruning during reconcile" ]
+evidence = [ "cargo test -p spool-domain floating::tests", "cargo test -p spool-domain engine::tests", "cargo test -p spool-daemon", "./scripts/test-e2e" ]
+coverage_retained = true
 
 
 [[suite]]
@@ -477,11 +477,11 @@ id = "standardwindowfallbacktests-1"
 legacy_paths = ["Tests/SpoolOSTests/StandardWindowFallbackTests.swift"]
 legacy_declaration_count = 6
 contracts = ["standardwindowfallbacktests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "16 + 19"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/window.rs normal-layer fallback and CG-bounds-priority tests", "crates/spool-domain/src/floating.rs local classifier layer gate and unidentified-window tests", "crates/spool-platform/src/bin/spool-system-probe.rs real AX/CG standard-window probe" ]
+evidence = [ "cargo test -p spool-domain window::tests", "cargo test -p spool-domain floating::tests", "./scripts/test-system" ]
+coverage_retained = true
 
 
 [[suite]]
@@ -525,11 +525,11 @@ id = "windowclassifiertests-1"
 legacy_paths = ["Tests/SpoolOSTests/WindowClassifierTests.swift"]
 legacy_declaration_count = 9
 contracts = ["windowclassifiertests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "19"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/floating.rs layer/on-screen gates, subrole routing, stage-two resize check, and WindowFacts projection tests" ]
+evidence = [ "cargo test -p spool-domain floating::tests", "./scripts/test-system" ]
+coverage_retained = true
 
 
 [[suite]]
@@ -538,10 +538,10 @@ legacy_paths = ["Tests/SpoolOSTests/WindowFilterTests.swift"]
 legacy_declaration_count = 8
 contracts = ["windowfiltertests-1"]
 owner = "16 + 19"
-disposition = "pending"
-replacement = [ "crates/spool-domain/src/window.rs filter preset and metadata tests", "crates/spool-platform/src/bin/spool-system-probe.rs real CG/AX filter probe", "ticket 19 retains ManagedWindows classifier membership" ]
-evidence = [ "cargo test -p spool-domain", "./scripts/test-system" ]
-coverage_retained = false
+disposition = "X"
+replacement = [ "crates/spool-domain/src/window.rs filter preset and metadata tests", "crates/spool-platform/src/bin/spool-system-probe.rs real CG/AX filter probe", "crates/spool-domain/src/engine.rs and crates/spool-daemon/src/engine_host.rs broad-enumeration classifier membership tests" ]
+evidence = [ "cargo test -p spool-domain", "cargo test -p spool-daemon", "./scripts/test-system" ]
+coverage_retained = true
 
 
 [[suite]]
