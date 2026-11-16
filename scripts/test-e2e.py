@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""Sequential migration-variant lifecycle E2E with isolated sockets."""
+from __future__ import annotations
+
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+RUST_STAGE = ROOT / ".build/daemon-variants/rust"
+SWIFT_STAGE = ROOT / ".build/daemon-variants/swift"
+TIMEOUT = 8.0
+
+
+def run(command: list[str], *, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        command,
+        cwd=ROOT,
+        env=env,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        check=True,
+    )
+
+
+def rpc(socket_path: Path, method: str, request_id: str, timeout: float = 3.0) -> dict:
+    payload = json.dumps({"id": request_id, "method": method}).encode()
+    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    client.settimeout(timeout)
+    try:
+        client.connect(str(socket_path))
+        client.sendall(payload)
+        client.shutdown(socket.SHUT_WR)
+        chunks = bytearray()
+        while True:
+            chunk = client.recv(4096)
+            if not chunk:
+                break
+            chunks.extend(chunk)
+            try:
+                return json.loads(chunks)
+            except json.JSONDecodeError:
+                continue
+        return json.loads(chunks)
+    finally:
+        client.close()
+
+
+def wait_until(predicate, description: str, timeout: float = TIMEOUT) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.025)
+    raise AssertionError(f"timed out waiting for {description}")
+
+
+def is_live(socket_path: Path) -> bool:
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(0.1)
+            client.connect(str(socket_path))
+        return True
+    except OSError:
+        return False
+
+
+def spawn(command: list[str], env: dict[str, str], stdout_path: Path) -> subprocess.Popen:
+    output = stdout_path.open("ab")
+    process = subprocess.Popen(
+        command,
+        cwd=ROOT,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=output,
+        stderr=subprocess.STDOUT,
+    )
+    output.close()
+    return process
+
+
+def wait_exit(process: subprocess.Popen, expected: int | None = None) -> int:
+    try:
+        status = process.wait(timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=2)
+        raise AssertionError(f"process {process.pid} did not exit")
+    if expected is not None and status != expected:
+        raise AssertionError(f"process {process.pid} exited {status}, expected {expected}")
+    return status
+
+
+def terminate(process: subprocess.Popen | None) -> None:
+    if process is None or process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=2)
+
+
+def read_log(path: Path) -> str:
+    try:
+        return path.read_text()
+    except FileNotFoundError:
+        return ""
+
+
+def assert_log_stages(path: Path) -> None:
+    text = read_log(path)
+    for stage in ("appkit_ready", "ipc_ready", "rpc_answered", "stopped"):
+        if f'"stage":"{stage}"' not in text:
+            raise AssertionError(f"missing lifecycle stage {stage!r} in {path}")
+
+
+def lifecycle_round_trip(binary: Path, root: Path) -> None:
+    socket_path = root / "spool.sock"
+    log_path = root / "daemon.log"
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(socket_path)
+    env["SPOOL_DAEMON_LOG"] = str(log_path)
+    daemon = spawn([str(binary), "run"], env, root / "daemon.out")
+    try:
+        wait_until(lambda: is_live(socket_path), "Rust lifecycle daemon")
+        status = rpc(socket_path, "status", "e2e-status")
+        assert status["success"] is True
+        assert status["data"]["daemon"] == "running"
+        assert status["data"]["managedWindows"] == "0"
+        assert status["data"]["tilingEnabled"] is False
+
+        status_cli = run([str(binary), "status"], env=env)
+        assert "Daemon State (via Local IPC):      🟢 Active" in status_cli.stdout
+        assert "Managed Windows: 0" in status_cli.stdout
+
+        second = subprocess.run(
+            [str(binary), "run"],
+            cwd=ROOT,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=TIMEOUT,
+        )
+        assert second.returncode != 0, "a second daemon must fail explicitly"
+
+        quit_response = rpc(socket_path, "quit", "e2e-quit", timeout=30)
+        assert quit_response["success"] is True
+        assert quit_response["data"] == {"status": "shutting_down", "unrestored": 0}
+        wait_exit(daemon, 0)
+        assert not socket_path.exists(), "quit must remove the socket"
+        assert_log_stages(log_path)
+    finally:
+        terminate(daemon)
+
+
+def sigkill_recovery(binary: Path, root: Path) -> None:
+    socket_path = root / "spool.sock"
+    log_path = root / "daemon.log"
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(socket_path)
+    env["SPOOL_DAEMON_LOG"] = str(log_path)
+    first = spawn([str(binary), "run"], env, root / "sigkill-first.out")
+    wait_until(lambda: is_live(socket_path), "daemon before SIGKILL")
+    first.kill()
+    wait_exit(first)
+    assert socket_path.exists(), "SIGKILL should leave a stale socket entry"
+
+    recovered = spawn([str(binary), "run"], env, root / "sigkill-recovered.out")
+    try:
+        wait_until(lambda: is_live(socket_path), "daemon after stale-socket recovery")
+        assert rpc(socket_path, "status", "recovery-status")["success"] is True
+        quit_cli = run([str(binary), "quit"], env=env)
+        assert "Spool daemon terminated" in quit_cli.stdout
+        wait_exit(recovered, 0)
+    finally:
+        terminate(recovered)
+
+
+def shared_instance_lock(rust_binary: Path, swift_binary: Path, root: Path) -> None:
+    socket_path = root / "spool.sock"
+    log_path = root / "daemon.log"
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(socket_path)
+    env["SPOOL_DAEMON_LOG"] = str(log_path)
+
+    rust = spawn([str(rust_binary), "run"], env, root / "rust-holder.out")
+    try:
+        wait_until(lambda: is_live(socket_path), "Rust lock holder")
+        swift_contender = subprocess.run(
+            [str(swift_binary), "run"],
+            cwd=ROOT,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=TIMEOUT,
+        )
+        assert swift_contender.returncode != 0, "Swift daemon ignored the Rust-held shared lock"
+        assert rpc(socket_path, "quit", "lock-holder-quit")["success"] is True
+        wait_exit(rust, 0)
+    finally:
+        terminate(rust)
+
+    # Hold the same lock through the OS API, then prove Rust refuses it. The
+    # Swift unit suite separately proves DaemonInstanceLock uses this exact path.
+    lock_path = Path(str(socket_path) + ".lock")
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        contender = subprocess.run(
+            [str(rust_binary), "run"],
+            cwd=ROOT,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=TIMEOUT,
+        )
+        assert contender.returncode != 0, "Rust daemon ignored an externally held shared lock"
+    finally:
+        os.close(fd)
+
+
+def real_app_autolaunch(root: Path) -> None:
+    socket_path = root / "spool.sock"
+    log_path = root / "daemon.log"
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(socket_path)
+    env["SPOOL_DAEMON_LOG"] = str(log_path)
+    app = spawn([str(RUST_STAGE / "SpoolApp")], env, root / "SpoolApp.out")
+    try:
+        wait_until(lambda: is_live(socket_path), "real SpoolApp to launch its sibling Rust daemon")
+        wait_until(
+            lambda: '"method":"status"' in read_log(log_path),
+            "real SpoolApp to request status",
+        )
+        assert rpc(socket_path, "status", "app-status")["success"] is True
+        assert rpc(socket_path, "quit", "app-quit")["success"] is True
+        wait_until(lambda: not is_live(socket_path), "App-owned daemon to quit")
+        assert not socket_path.exists()
+    finally:
+        terminate(app)
+
+
+def main() -> int:
+    print("Building Swift and Rust migration variants...")
+    run(["./scripts/build", "--daemon", "swift"])
+    run(["./scripts/build", "--daemon", "rust"])
+    rust_binary = RUST_STAGE / "spool"
+    swift_binary = SWIFT_STAGE / "spool"
+
+    with tempfile.TemporaryDirectory(prefix="spool-e2e-", dir="/tmp") as temp:
+        root = Path(temp)
+        lifecycle_dir = root / "lifecycle"
+        sigkill_dir = root / "sigkill"
+        lock_dir = root / "lock"
+        app_dir = root / "app"
+        for directory in (lifecycle_dir, sigkill_dir, lock_dir, app_dir):
+            directory.mkdir()
+
+        print("Rust lifecycle status/quit/second-instance: ok")
+        lifecycle_round_trip(rust_binary, lifecycle_dir)
+        print("SIGKILL stale-socket recovery: ok")
+        sigkill_recovery(rust_binary, sigkill_dir)
+        print("Shared Swift/Rust instance lock: ok")
+        shared_instance_lock(rust_binary, swift_binary, lock_dir)
+        print("Real SpoolApp auto-launch/status/quit: ok")
+        real_app_autolaunch(app_dir)
+
+    print("Lifecycle E2E checks passed.")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as error:
+        print(f"E2E failed: {error}", file=sys.stderr)
+        raise

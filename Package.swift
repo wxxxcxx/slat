@@ -40,8 +40,7 @@ let package = Package(
         ),
         // SpoolIPC: 本地通信协议、载荷、客户端与服务端。零模块依赖。
         .target(
-            name: "SpoolIPC",
-            exclude: ["Generated"]
+            name: "SpoolIPC"
         ),
         // CLua: vendored Lua 5.4.7 C 源码 (MIT, 见 docs/third-party/LUA-LICENSE.txt)
         .target(

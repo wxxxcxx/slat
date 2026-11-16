@@ -5,13 +5,48 @@ import Testing
 
 @MainActor
 private final class RecordingMenuRPCTransport: MenuRPCTransport {
+    var running: Bool
     var requests: [RPCRequest] = []
+    var timeouts: [Int] = []
+    var shouldFail = false
 
-    func isDaemonRunning() -> Bool { true }
+    init(running: Bool = true) {
+        self.running = running
+    }
+
+    func isDaemonRunning() -> Bool { running }
 
     func send(_ request: RPCRequest, timeoutSeconds: Int) throws -> RPCResponse {
         requests.append(request)
-        return RPCResponse.ok(id: request.id)
+        timeouts.append(timeoutSeconds)
+        if shouldFail {
+            throw POSIXError(.ETIMEDOUT)
+        }
+        return RPCResponse.ok(
+            id: request.id,
+            data: .object(["tilingEnabled": .bool(false)])
+        )
+    }
+}
+
+@MainActor
+private final class RecordingDaemonLifecycle: DaemonLifecycleController {
+    var launchCount = 0
+    var terminateCount = 0
+    var forgetCount = 0
+    var onLaunch: () -> Void = {}
+
+    func launch() throws {
+        launchCount += 1
+        onLaunch()
+    }
+
+    func terminate() {
+        terminateCount += 1
+    }
+
+    func forgetExitedProcess() {
+        forgetCount += 1
     }
 }
 
@@ -35,5 +70,60 @@ struct MenuTests {
         target.perform(action, with: item)
 
         #expect(transport.requests.map(\.method) == [RPCMethod.reconcile.rawValue])
+    }
+
+    @Test("Stop uses quit with the restore timeout; Start launches and probes status")
+    func startStopLifecycleFromMenu() throws {
+        let transport = RecordingMenuRPCTransport(running: false)
+        let lifecycle = RecordingDaemonLifecycle()
+        lifecycle.onLaunch = { transport.running = true }
+        let delegate = AppDelegate(
+            transport: transport,
+            lifecycleController: lifecycle
+        )
+        let menu = delegate.makeMenu()
+
+        performMenuItem("Start Daemon", in: menu)
+        #expect(lifecycle.launchCount == 1)
+        #expect(transport.requests.map(\.method) == [RPCMethod.status.rawValue])
+        #expect(transport.timeouts == [3])
+        #expect(menu.items.contains { $0.title == "Daemon: running" })
+
+        performMenuItem("Stop Daemon", in: menu)
+        #expect(transport.requests.map(\.method) == [
+            RPCMethod.status.rawValue,
+            RPCMethod.quit.rawValue,
+        ])
+        #expect(transport.timeouts == [3, 30])
+        #expect(lifecycle.forgetCount == 1)
+        #expect(menu.items.contains { $0.title == "Daemon: not running" })
+    }
+
+    @Test("a three-second status timeout changes the menu to not running")
+    func statusTimeoutMarksNotRunning() throws {
+        let transport = RecordingMenuRPCTransport(running: false)
+        let lifecycle = RecordingDaemonLifecycle()
+        lifecycle.onLaunch = { transport.running = true }
+        let delegate = AppDelegate(
+            transport: transport,
+            lifecycleController: lifecycle
+        )
+        let menu = delegate.makeMenu()
+        performMenuItem("Start Daemon", in: menu)
+        #expect(menu.items.contains { $0.title == "Daemon: running" })
+
+        transport.shouldFail = true
+        performMenuItem("Reconcile", in: menu)
+
+        #expect(transport.timeouts.last == 3)
+        #expect(menu.items.contains { $0.title == "Daemon: not running" })
+    }
+
+    private func performMenuItem(_ title: String, in menu: NSMenu) {
+        guard let item = menu.items.first(where: { $0.title == title }) else {
+            Issue.record("missing menu item: \(title)")
+            return
+        }
+        NSApplication.shared.sendAction(item.action!, to: item.target, from: item)
     }
 }

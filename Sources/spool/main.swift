@@ -553,7 +553,9 @@ case "config":
     handleConfig(args: commandArgs)
 
 case "run":
-    SpoolServer.shared.start()
+    if !SpoolServer.shared.start() {
+        exit(1)
+    }
 
 default:
     print("Unknown command: '\(command)'\n")
