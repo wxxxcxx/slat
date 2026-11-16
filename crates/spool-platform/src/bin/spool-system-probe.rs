@@ -8,12 +8,13 @@ use objc2_core_foundation::{CFRunLoop, kCFRunLoopDefaultMode};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use spool_domain::{
     Capture, ContainerNode, ContainerTree, DiagnosticEvent, DiagnosticsReporting,
-    DisplayAndSpaceReading, FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection,
-    FocusOwner, LayoutConfig, LayoutMemory, LayoutPadding, ManualReconcileOutcome, NodeId,
-    PermissionReading, Point, PointerReading, ReconcileScheduler, Rect, SnapshotTarget,
-    SplitOrientation, StandIn, StandInContent, StandInPresenter, SystemEvent, SystemEventObserving,
-    WindowFactChange, WindowFilterOptions, WindowId, WindowObserving, WindowReading,
-    WindowTileState, WindowWriting, apply_layout, evaluate_window_state,
+    DisplayAndSpaceReading, EngineCommand, EngineCommandResult, EngineState, FloatingGeometry,
+    FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection, FocusOwner, GeometryOutcome,
+    LayoutConfig, LayoutMemory, LayoutPadding, ManualReconcileOutcome, NodeId, PermissionReading,
+    Point, PointerReading, ReconcileScheduler, Rect, SnapshotTarget, SplitOrientation, StandIn,
+    StandInContent, StandInPresenter, SystemEvent, SystemEventObserving, WindowFactChange,
+    WindowFilterOptions, WindowId, WindowObserving, WindowReading, WindowTileState, WindowWriting,
+    apply_layout, evaluate_window_state,
 };
 use spool_platform::{
     SystemCapture, SystemDesktop, SystemEventSources, SystemFocusBackdrop, SystemStandInPresenter,
@@ -28,7 +29,7 @@ use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const WINDOW_MARKER: &str = "Spool Ticket 22 System Probe";
+const WINDOW_MARKER: &str = "Spool Ticket 19 System Probe";
 const MIN_SIZE: f64 = 320.0;
 const MAX_SIZE: f64 = 900.0;
 
@@ -93,7 +94,7 @@ fn run_probe() -> Result<(), ProbeFailure> {
     probe_application.finishLaunching();
 
     let root = std::env::temp_dir().join(format!(
-        "spool-ticket22-probe-{}-{}",
+        "spool-ticket19-probe-{}-{}",
         std::process::id(),
         now_nanos()
     ));
@@ -137,10 +138,10 @@ fn run_probe() -> Result<(), ProbeFailure> {
         );
     }
 
-    let app_bundle = root.join("SpoolTicket22Probe.app");
+    let app_bundle = root.join("SpoolTicket19Probe.app");
     let macos_dir = app_bundle.join("Contents/MacOS");
     fs::create_dir_all(&macos_dir).map_err(|error| format!("create probe app bundle: {error}"))?;
-    let helper_executable = macos_dir.join("SpoolTicket22Probe");
+    let helper_executable = macos_dir.join("SpoolTicket19Probe");
     fs::copy(
         std::env::current_exe().expect("probe executable path"),
         &helper_executable,
@@ -151,9 +152,9 @@ fn run_probe() -> Result<(), ProbeFailure> {
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>SpoolTicket22Probe</string>
-<key>CFBundleIdentifier</key><string>com.example.spool.ticket22.probe</string>
-<key>CFBundleName</key><string>SpoolTicket22Probe</string>
+<key>CFBundleExecutable</key><string>SpoolTicket19Probe</string>
+<key>CFBundleIdentifier</key><string>com.example.spool.ticket19.probe</string>
+<key>CFBundleName</key><string>SpoolTicket19Probe</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>
 "#,
@@ -302,6 +303,7 @@ fn run_probe() -> Result<(), ProbeFailure> {
             .or_else(|| displays.first())
             .ok_or_else(|| ProbeFailure::Failed("no active display reported".into()))?;
         probe_focus(&desktop, &window_ids, display.visible_frame)
+            .and_then(|_| probe_floating(&desktop, &window_ids, display.visible_frame))
     });
     if result.is_ok() {
         if let Some(application) =
@@ -1055,6 +1057,222 @@ fn probe_focus(
     Ok(())
 }
 
+fn probe_floating(
+    desktop: &SystemDesktop,
+    window_ids: &[WindowId],
+    screen: Rect,
+) -> Result<(), ProbeFailure> {
+    if window_ids.len() < 4 {
+        return Err(ProbeFailure::Failed(format!(
+            "floating probe needs four helper windows, got {window_ids:?}"
+        )));
+    }
+    let window_a = window_ids[0];
+    let window_b = window_ids[1];
+    let window_c = window_ids[2];
+    let fixed_window = window_ids[3];
+    let writer = SystemWindowWriter::new();
+
+    // Each AXRaise moves its target below the frontmost app window. Raising
+    // bottom-to-top therefore leaves the final layer entry on top.
+    for window_id in [window_a, window_b, window_c] {
+        writer.raise(window_id).map_err(|error| {
+            ProbeFailure::Failed(format!("floating raise {window_id:?}: {error}"))
+        })?;
+        thread::sleep(Duration::from_millis(80));
+    }
+    thread::sleep(Duration::from_millis(120));
+    let center = desktop
+        .live_window(window_c)
+        .map_err(|error| ProbeFailure::Failed(format!("floating layer center read: {error}")))?
+        .and_then(|window| window.frame)
+        .map(|frame| {
+            Point::new(
+                frame.origin.x + frame.size.width / 2.0,
+                frame.origin.y + frame.size.height / 2.0,
+            )
+        })
+        .ok_or_else(|| ProbeFailure::Failed("floating helper frame was unreadable".into()))?;
+    let order = desktop
+        .window_ids_at(center)
+        .map_err(|error| ProbeFailure::Failed(format!("floating layer order: {error}")))?;
+    let helper_order: Vec<_> = order
+        .iter()
+        .copied()
+        .filter(|window_id| [window_a, window_b, window_c].contains(window_id))
+        .collect();
+    if helper_order.first() != Some(&window_c) {
+        return Err(ProbeFailure::Failed(format!(
+            "floating raise order did not leave the last entry on top: {helper_order:?}"
+        )));
+    }
+    println!(
+        "floating_raise_order=bottom_to_top:{:?} front_to_back:{helper_order:?}",
+        [window_a, window_b, window_c]
+    );
+
+    let mut engine = EngineState::new(LayoutConfig::default());
+    engine.retile(&[window_a, window_b], screen);
+    engine.add_floating_window(window_c);
+    engine.add_floating_window(fixed_window);
+    if !engine.focus_floating_window(fixed_window) {
+        return Err(ProbeFailure::Failed(
+            "floating engine did not accept a real helper window".into(),
+        ));
+    }
+    engine.remove_window(fixed_window);
+    if engine.model().focus_owner() != FocusOwner::Floating(window_c) {
+        return Err(ProbeFailure::Failed(format!(
+            "focus fallback after losing the top float was {:?}",
+            engine.model().focus_owner()
+        )));
+    }
+    writer
+        .activate(window_c)
+        .map_err(|error| ProbeFailure::Failed(format!("fallback float activate: {error}")))?;
+    thread::sleep(Duration::from_millis(150));
+    if desktop
+        .focused_window()
+        .map_err(|error| ProbeFailure::Failed(format!("fallback focused read: {error}")))?
+        .map(|window| window.id())
+        != Some(window_c)
+    {
+        return Err(ProbeFailure::Failed(
+            "focus fallback chose the wrong surviving floating window".into(),
+        ));
+    }
+    println!("floating_focus_fallback=surviving_float:{}", window_c.0);
+
+    let mut conversion = EngineState::new(LayoutConfig::default());
+    conversion.retile(&[window_a, window_b], screen);
+    if !matches!(
+        conversion.execute(EngineCommand::ToggleFloating),
+        EngineCommandResult::ToggledFloating {
+            layer: Some(spool_domain::WindowClass::Floating)
+        }
+    ) {
+        return Err(ProbeFailure::Failed(
+            "tree-to-floating probe did not report floating".into(),
+        ));
+    }
+    if conversion.model().tree.all_window_ids().contains(&window_a)
+        || !conversion.model().floating_layer().contains(window_a)
+    {
+        return Err(ProbeFailure::Failed(
+            "tree-to-floating probe left the window in both layers or neither".into(),
+        ));
+    }
+    if !matches!(
+        conversion.execute(EngineCommand::ToggleFloating),
+        EngineCommandResult::ToggledFloating {
+            layer: Some(spool_domain::WindowClass::Tiled)
+        }
+    ) || conversion.model().floating_layer().contains(window_a)
+        || !conversion.model().tree.all_window_ids().contains(&window_a)
+    {
+        return Err(ProbeFailure::Failed(
+            "floating-to-tree probe did not restore one layer ownership".into(),
+        ));
+    }
+    println!("tree_floating_conversion=round_trip window:{}", window_a.0);
+
+    let before = desktop
+        .live_window(window_a)
+        .map_err(|error| ProbeFailure::Failed(format!("floating move read: {error}")))?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| ProbeFailure::Failed("floating move frame was unreadable".into()))?;
+    let requested_move = FloatingGeometry::move_target(before, FocusDirection::Right);
+    writer
+        .place(window_a, requested_move, false)
+        .map_err(|error| ProbeFailure::Failed(format!("floating move write: {error}")))?;
+    let observed_move = desktop
+        .live_window(window_a)
+        .map_err(|error| ProbeFailure::Failed(format!("floating move readback: {error}")))?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| {
+            ProbeFailure::Failed("floating move readback frame was unreadable".into())
+        })?;
+    let move_outcome = FloatingGeometry::outcome(before, requested_move, observed_move);
+    if move_outcome != GeometryOutcome::Applied {
+        return Err(ProbeFailure::Failed(format!(
+            "real floating move was not applied: {move_outcome}"
+        )));
+    }
+    println!(
+        "floating_move=accepted outcome:applied frame:{:.0}x{:.0} at {:.0},{:.0}",
+        observed_move.size.width,
+        observed_move.size.height,
+        observed_move.origin.x,
+        observed_move.origin.y
+    );
+
+    let requested_resize = FloatingGeometry::resize_target(observed_move, FocusDirection::Down);
+    writer
+        .place(window_a, requested_resize, false)
+        .map_err(|error| ProbeFailure::Failed(format!("floating resize write: {error}")))?;
+    let observed_resize = desktop
+        .live_window(window_a)
+        .map_err(|error| ProbeFailure::Failed(format!("floating resize readback: {error}")))?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| {
+            ProbeFailure::Failed("floating resize readback frame was unreadable".into())
+        })?;
+    let resize_outcome =
+        FloatingGeometry::outcome(observed_move, requested_resize, observed_resize);
+    if resize_outcome != GeometryOutcome::Applied {
+        return Err(ProbeFailure::Failed(format!(
+            "real floating resize was not applied: {resize_outcome}"
+        )));
+    }
+    println!(
+        "floating_resize=accepted outcome:applied frame:{:.0}x{:.0} at {:.0},{:.0}",
+        observed_resize.size.width,
+        observed_resize.size.height,
+        observed_resize.origin.x,
+        observed_resize.origin.y
+    );
+
+    let clamped_request = Rect::new(
+        observed_resize.origin.x,
+        observed_resize.origin.y,
+        MIN_SIZE - 100.0,
+        observed_resize.size.height,
+    );
+    let _ = writer.place(window_a, clamped_request, false);
+    let clamped_observed = desktop
+        .live_window(window_a)
+        .map_err(|error| ProbeFailure::Failed(format!("floating clamp readback: {error}")))?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| ProbeFailure::Failed("floating clamp frame was unreadable".into()))?;
+    let clamp_outcome =
+        FloatingGeometry::outcome(observed_resize, clamped_request, clamped_observed);
+    let GeometryOutcome::Clamped(_) = clamp_outcome else {
+        return Err(ProbeFailure::Failed(format!(
+            "real below-minimum resize did not report a clamp: {clamp_outcome}"
+        )));
+    };
+    println!(
+        "floating_resize=clamped requested:{:.0} observed:{:.0}",
+        clamped_request.size.width, clamped_observed.size.width
+    );
+
+    let fixed = desktop
+        .live_window(fixed_window)
+        .map_err(|error| ProbeFailure::Failed(format!("fixed floating window read: {error}")))?
+        .ok_or_else(|| ProbeFailure::Failed("fixed floating helper disappeared".into()))?;
+    if fixed.is_resizable {
+        return Err(ProbeFailure::Failed(
+            "fixed helper unexpectedly accepted AXSize writes".into(),
+        ));
+    }
+    let refused = GeometryOutcome::Refused;
+    println!(
+        "floating_resize=refused capability:resizable:{} outcome:{refused}",
+        fixed.is_resizable
+    );
+    Ok(())
+}
+
 fn verify_focus_target(
     desktop: &SystemDesktop,
     writer: &SystemWindowWriter,
@@ -1214,6 +1432,20 @@ fn run_window_helper(args: &[String]) {
         window.orderFrontRegardless();
         windows.push(window);
     }
+    let fixed = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(marker),
+            NSRect::new(NSPoint::new(240.0, 280.0), NSSize::new(520.0, 360.0)),
+            NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
+            NSBackingStoreType::Buffered,
+            false,
+        )
+    };
+    fixed.setTitle(&NSString::from_str("Spool Ticket 19 Fixed Floating Window"));
+    unsafe { fixed.setReleasedWhenClosed(false) };
+    fixed.orderFrontRegardless();
+    windows.push(fixed);
+
     if let Some(window) = windows.first() {
         window.makeKeyAndOrderFront(None);
     }
@@ -1255,7 +1487,7 @@ fn schedule_helper_window_facts(window_address: usize) {
                 false,
             )
         };
-        second.setTitle(&NSString::from_str("Spool Ticket 20 Probe Second"));
+        second.setTitle(&NSString::from_str("Spool Ticket 19 Probe Second"));
         unsafe { second.setReleasedWhenClosed(false) };
         second.orderFrontRegardless();
         let second_address = Retained::into_raw(second) as usize;

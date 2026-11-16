@@ -6,6 +6,8 @@ mod capture;
 mod config;
 mod display;
 mod engine;
+mod floating;
+mod floating_geometry;
 mod focus;
 mod geometry;
 mod ids;
@@ -23,6 +25,11 @@ pub use config::{FocusWrapping, LayoutConfig, LayoutPadding, OffscreenCorner};
 pub use display::{DisplayInfo, SpaceSwitchOutcome};
 pub use engine::{
     EngineCommand, EngineCommandResult, EngineState, LayoutCommandStatus, WindowModel,
+};
+pub use floating::{FloatingLayer, WindowClass, WindowClassifier, WindowFacts};
+pub use floating_geometry::{
+    FloatingGeometry, GeometryOutcome, MOVE_STEP, RESIZE_STEP, SETTLE_POLL_INTERVAL_MILLIS,
+    SETTLE_TIMEOUT_MILLIS,
 };
 pub use focus::{
     FocusBackdropPlacement, FocusBackdropPresenting, FocusCommand, FocusDirection, FocusOwner,
