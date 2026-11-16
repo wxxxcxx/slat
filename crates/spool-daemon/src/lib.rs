@@ -6,6 +6,7 @@ mod rpc_pump;
 
 use rpc_pump::MainThreadCall;
 use serde_json::{Value, json};
+use spool_config::{load_startup, user_config_path};
 use spool_ipc::{RPCRequest, RPCResponse, ReceiveOutcome, RpcServer};
 use spool_platform::{InstanceLock, run_appkit_accessory};
 use std::fs::{self, OpenOptions};
@@ -42,11 +43,21 @@ impl LifecycleConfig {
 pub fn run(config: LifecycleConfig) -> Result<(), String> {
     ensure_parent(&config.socket_path)?;
     ensure_parent(&config.log_path)?;
+    let config_path = std::env::var_os("SPOOL_CONFIG_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(user_config_path);
+    let layout_config: spool_domain::LayoutConfig = load_startup(&config_path);
     log_event(
         &config.log_path,
         &config.version,
         "start",
-        json!({"socket": config.socket_path, "log": config.log_path}),
+        json!({
+            "socket": config.socket_path,
+            "log": config.log_path,
+            "config": config_path,
+            "configGap": layout_config.gap,
+            "keyBindings": layout_config.key_bindings.len(),
+        }),
     );
 
     let lock_path = PathBuf::from(format!("{}.lock", config.socket_path.display()));

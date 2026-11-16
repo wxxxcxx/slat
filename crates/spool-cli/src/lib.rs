@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+mod config;
+
 use spool_ipc::{RPCRequest, RpcClient};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -19,6 +21,7 @@ pub fn run(args: &[String]) -> i32 {
         }
         "status" => status(),
         "quit" => quit(),
+        "config" => config::run(&args[1..]),
         unknown => {
             eprintln!("Unknown command: '{unknown}'");
             print_help();
@@ -109,5 +112,13 @@ fn socket_path() -> PathBuf {
 
 fn print_help() {
     println!("Spool lifecycle migration CLI");
-    println!("Usage: spool <run|status|quit>");
+    println!("Usage: spool <run|status|quit|config>");
+    println!();
+    println!("Config Commands (no daemon needed):");
+    println!("  spool config path       Print the config file path");
+    println!("  spool config check      Evaluate the config without touching any file");
+    println!(
+        "  spool config reset      Back up the config and replace it with the bundled default"
+    );
+    println!("  spool config show       Print the bundled default config");
 }

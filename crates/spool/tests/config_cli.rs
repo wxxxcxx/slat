@@ -1,0 +1,152 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const CONFIG_USAGE: &str = "Usage:\n  spool config path     Print the config file path\n  spool config check    Evaluate the config without touching any file\n  spool config reset    Back up the current config and replace it with the bundled default\n  spool config show     Print the bundled default config\n";
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+struct TempHome(PathBuf);
+
+impl TempHome {
+    fn new(name: &str) -> Self {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "spool-config-cli-{name}-{}-{nonce}-{counter}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn config_path(&self) -> PathBuf {
+        self.0.join(".config/spool/init.lua")
+    }
+}
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn run(home: &TempHome, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_spool"))
+        .args(args)
+        .env("CFFIXED_USER_HOME", &home.0)
+        .env("HOME", &home.0)
+        .env(
+            "SPOOL_SOCKET_PATH",
+            home.0.join("daemon-is-not-running.sock"),
+        )
+        .output()
+        .unwrap()
+}
+
+fn bundled_default() -> String {
+    fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../Sources/SpoolLuaConfig/Resources/default.lua"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn path_check_show_and_help_never_require_a_running_daemon() {
+    let home = TempHome::new("read-only");
+    let path = home.config_path();
+
+    let path_output = run(&home, &["config", "path"]);
+    assert!(path_output.status.success());
+    assert_eq!(
+        String::from_utf8(path_output.stdout).unwrap(),
+        format!("{}\n", path.display())
+    );
+    assert!(path_output.stderr.is_empty());
+
+    let check_output = run(&home, &["config", "check"]);
+    assert_eq!(check_output.status.code(), Some(1));
+    assert!(check_output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(check_output.stderr).unwrap(),
+        format!("spool: no config file at {}\n", path.display())
+    );
+    assert!(!path.exists());
+
+    let show_output = run(&home, &["config", "show"]);
+    assert!(show_output.status.success());
+    assert_eq!(
+        String::from_utf8(show_output.stdout).unwrap(),
+        bundled_default()
+    );
+    assert!(show_output.stderr.is_empty());
+    assert!(!path.exists());
+
+    for args in [vec!["config"], vec!["config", "unknown"]] {
+        let output = run(&home, &args);
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), CONFIG_USAGE);
+        assert!(output.stderr.is_empty());
+    }
+}
+
+#[test]
+fn check_accepts_valid_files_and_rejects_invalid_files_without_rewriting_them() {
+    let home = TempHome::new("check");
+    let path = home.config_path();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+    fs::write(&path, "gap = 21\n").unwrap();
+    let valid = run(&home, &["config", "check"]);
+    assert!(valid.status.success());
+    assert_eq!(String::from_utf8(valid.stdout).unwrap(), "ok\n");
+    assert!(valid.stderr.is_empty());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "gap = 21\n");
+
+    let invalid_source = "gap = 'wide'\n";
+    fs::write(&path, invalid_source).unwrap();
+    let invalid = run(&home, &["config", "check"]);
+    assert_eq!(invalid.status.code(), Some(1));
+    assert!(invalid.stdout.is_empty());
+    let stderr = String::from_utf8(invalid.stderr).unwrap();
+    assert_eq!(
+        stderr,
+        format!(
+            "spool: config error at {}: config.lua: global 'gap' is string, expected a number\n",
+            path.display()
+        )
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), invalid_source);
+}
+
+#[test]
+fn reset_reports_the_backup_and_installs_the_single_bundled_default() {
+    let home = TempHome::new("reset");
+    let path = home.config_path();
+    let backup = PathBuf::from(format!("{}.bak", path.display()));
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "gap = 99\n").unwrap();
+
+    let output = run(&home, &["config", "reset"]);
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!(
+            "✅ Reset {} from the bundled default\n   Previous config backed up to {}\n   Restart the daemon for it to take effect.\n",
+            path.display(),
+            backup.display()
+        )
+    );
+    assert!(output.stderr.is_empty());
+    assert_eq!(fs::read_to_string(&backup).unwrap(), "gap = 99\n");
+    assert_eq!(fs::read_to_string(&path).unwrap(), bundled_default());
+
+    let checked = run(&home, &["config", "check"]);
+    assert!(checked.status.success());
+    assert_eq!(String::from_utf8(checked.stdout).unwrap(), "ok\n");
+}
