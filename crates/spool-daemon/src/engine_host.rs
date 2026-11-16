@@ -1,10 +1,12 @@
 use serde_json::{Value, json};
 use spool_domain::{
     DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayInfo, EngineCommand,
-    EngineCommandResult, EngineState, LayoutConfig, WindowFilterOptions, WindowId, WindowReading,
-    WindowWriting, apply_layout,
+    EngineCommandResult, EngineState, LayoutConfig, ManualReconcileOutcome, ProcessId,
+    ReconcileGate, ReconcileScheduler, SyncStep, SystemEvent, SystemEventObserving,
+    WindowFactChange, WindowFilterOptions, WindowId, WindowObservationFailure, WindowObserving,
+    WindowReading, WindowWriting, apply_layout,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -22,6 +24,10 @@ where
     desktop: D,
     writer: W,
     diagnostics: G,
+    observer: Box<dyn WindowObserving>,
+    events: Box<dyn SystemEventObserving>,
+    scheduler: ReconcileScheduler,
+    managed_processes: Vec<ProcessId>,
 }
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -30,17 +36,39 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
-    pub(crate) fn new(config: LayoutConfig, desktop: D, writer: W, diagnostics: G) -> Self {
+    pub(crate) fn new(
+        config: LayoutConfig,
+        desktop: D,
+        writer: W,
+        diagnostics: G,
+        observer: Box<dyn WindowObserving>,
+        events: Box<dyn SystemEventObserving>,
+    ) -> Self {
         Self {
             engine: EngineState::new(config),
             desktop,
             writer,
             diagnostics,
+            observer,
+            events,
+            scheduler: ReconcileScheduler::new(),
+            managed_processes: Vec::new(),
         }
     }
 
     pub(crate) fn start(&mut self) {
+        if let Err(error) = self.events.start() {
+            self.report_error("system event observation unavailable", error);
+        }
+        for failure in self.observer.start() {
+            self.report_observation_failure(&failure);
+        }
         self.retile_and_apply();
+    }
+
+    pub(crate) fn stop(&mut self) {
+        self.observer.stop();
+        self.events.stop();
     }
 
     pub(crate) fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
@@ -61,12 +89,49 @@ where
         result
     }
 
+    pub(crate) fn on_window_fact(&mut self, change: WindowFactChange) {
+        self.scheduler.mark_dirty(change.dirty_reason());
+    }
+
+    pub(crate) fn on_system_event(&mut self, event: SystemEvent) {
+        if let SystemEvent::ApplicationTerminated(pid) = event {
+            self.observer.remove_application(pid);
+        }
+        self.scheduler.mark_dirty(event.dirty_reason());
+    }
+
+    pub(crate) fn on_tick(&mut self) {
+        if self.scheduler.take_for_tick().is_some() {
+            self.sync_windows();
+        }
+    }
+
+    pub(crate) fn request_reconcile(&mut self) -> ManualReconcileOutcome {
+        let outcome = self.scheduler.request_manual(self.is_enabled());
+        if outcome == ManualReconcileOutcome::Ran {
+            self.engine
+                .model_mut()
+                .layout_memory
+                .retry_all_unconfirmed();
+            self.sync_windows();
+        }
+        outcome
+    }
+
+    pub(crate) fn set_gate(&mut self, gate: ReconcileGate, open: bool) {
+        self.scheduler.set_gate(gate, open);
+    }
+
     pub(crate) fn is_enabled(&self) -> bool {
         self.engine.tiling_enabled()
     }
 
     pub(crate) fn tiled_window_count(&self) -> usize {
         self.engine.model().tree.all_window_ids().len()
+    }
+
+    pub(crate) fn floating_window_count(&self) -> usize {
+        0
     }
 
     pub(crate) fn focused_window_id(&self) -> Option<WindowId> {
@@ -77,30 +142,346 @@ where
         if !self.engine.tiling_enabled() {
             return;
         }
-        let Some(display) = self.target_display() else {
-            self.report_error(
-                "active display unreadable",
-                format!("{:?}", self.desktop.displays()),
-            );
-            return;
-        };
-        let active_space = self.desktop.active_space().ok().flatten();
-        let window_ids = self.current_space_window_ids(&display, active_space);
-        self.engine.retile(&window_ids, display.visible_frame);
-        self.apply_current_layout();
-    }
-
-    fn apply_current_layout(&mut self) {
-        if !self.engine.tiling_enabled() {
+        if e2e_empty_desktop() {
             return;
         }
         let Some(display) = self.target_display() else {
-            self.report_error(
-                "active display unreadable",
-                format!("{:?}", self.desktop.displays()),
-            );
             return;
         };
+        let Some(active_space) = self.read_active_space() else {
+            return;
+        };
+        self.engine.switch_space(active_space);
+        let window_ids = match self
+            .desktop
+            .windows(WindowFilterOptions::standard_visible(), Some(&display.id))
+        {
+            Ok(windows) => windows
+                .into_iter()
+                .map(|window| window.id)
+                .collect::<Vec<_>>(),
+            Err(error) => {
+                self.report_error("current Space windows unreadable", error.to_string());
+                return;
+            }
+        };
+        for window_id in &window_ids {
+            self.engine
+                .forget_from_other_spaces(*window_id, active_space);
+        }
+        self.engine.retile(&window_ids, display.visible_frame);
+        self.observe_managed_applications(&window_ids);
+        self.apply_layout_for(&display);
+    }
+
+    fn sync_windows(&mut self) {
+        if !self.engine.tiling_enabled() {
+            return;
+        }
+        if e2e_empty_desktop() {
+            return;
+        }
+        let Some(display) = self.target_display() else {
+            return;
+        };
+        let Some(active_space) = self.read_active_space() else {
+            return;
+        };
+        self.adopt_space_if_needed(active_space, &display);
+        let membership_changed = match self.reconcile_membership(active_space, &display) {
+            Ok(changed) => changed,
+            Err(error) => {
+                self.report_error("reconcile read failed", error);
+                return;
+            }
+        };
+        for step in SyncStep::steps(membership_changed) {
+            match step {
+                SyncStep::Layout => self.apply_layout_for(&display),
+                // Ticket 18 replaces this no-op with focus reconciliation. Keeping the
+                // ordered step boundary here prevents membership-dependent layout skips.
+                SyncStep::FocusCheck => {}
+            }
+        }
+    }
+
+    fn target_display(&self) -> Option<DisplayInfo> {
+        match self.desktop.displays() {
+            Ok(displays) => {
+                let target = displays
+                    .iter()
+                    .find(|display| display.is_active)
+                    .or_else(|| displays.first())
+                    .cloned();
+                if target.is_none() {
+                    self.report_error(
+                        "active display unreadable",
+                        "display inventory was empty".into(),
+                    );
+                }
+                target
+            }
+            Err(error) => {
+                self.report_error("active display unreadable", error.to_string());
+                None
+            }
+        }
+    }
+
+    fn read_active_space(&self) -> Option<spool_domain::SpaceId> {
+        match self.desktop.active_space() {
+            Ok(Some(space)) => Some(space),
+            Ok(None) => {
+                self.report_error(
+                    "active Space unreadable",
+                    "the active Space reader returned no Space".into(),
+                );
+                None
+            }
+            Err(error) => {
+                self.report_error("active Space unreadable", error.to_string());
+                None
+            }
+        }
+    }
+
+    fn adopt_space_if_needed(
+        &mut self,
+        active_space: spool_domain::SpaceId,
+        display: &DisplayInfo,
+    ) {
+        if self.engine.current_space() == Some(active_space) {
+            return;
+        }
+        self.engine.switch_space(active_space);
+        self.report_state_transition("space changed", "space", active_space.0.to_string());
+
+        let tree_is_empty = self.engine.model().tree.all_window_ids().is_empty();
+        if !tree_is_empty {
+            return;
+        }
+        let windows = match self
+            .desktop
+            .windows(WindowFilterOptions::standard_visible(), Some(&display.id))
+        {
+            Ok(windows) => windows,
+            Err(error) => {
+                self.report_error("first visit to Space unreadable", error.to_string());
+                return;
+            }
+        };
+        let mut seen = BTreeSet::new();
+        let window_ids = windows
+            .into_iter()
+            .filter_map(|window| seen.insert(window.id).then_some(window.id))
+            .collect::<Vec<_>>();
+        for window_id in &window_ids {
+            self.engine
+                .forget_from_other_spaces(*window_id, active_space);
+        }
+        self.engine
+            .model_mut()
+            .tree
+            .insert_dwindle(&window_ids, display.visible_frame);
+    }
+
+    fn reconcile_membership(
+        &mut self,
+        current_space: spool_domain::SpaceId,
+        display: &DisplayInfo,
+    ) -> Result<bool, String> {
+        let current_windows = self
+            .desktop
+            .windows(WindowFilterOptions::standard_visible(), Some(&display.id))
+            .map_err(|error| error.to_string())?;
+        let all_open = self
+            .desktop
+            .windows(WindowFilterOptions::all(), None)
+            .map_err(|error| error.to_string())?;
+        let current_ids = current_windows
+            .iter()
+            .map(|window| window.id)
+            .collect::<BTreeSet<_>>();
+        let all_open_ids = all_open
+            .iter()
+            .map(|window| window.id)
+            .collect::<BTreeSet<_>>();
+
+        let mut changed = false;
+
+        // A window moving between Spaces must leave any already initialized
+        // tree before joining the current one. This preserves both trees while
+        // ensuring a window has exactly one tree owner.
+        for window in &current_windows {
+            for space in self.engine.initialized_spaces() {
+                if space != current_space
+                    && self
+                        .engine
+                        .tree_for_space(space)
+                        .is_some_and(|tree| tree.find_leaf(window.id).is_some())
+                {
+                    self.engine.remove_from_space(space, window.id);
+                    changed = true;
+                }
+            }
+            if self.engine.model().tree.find_leaf(window.id).is_none() {
+                self.engine
+                    .model_mut()
+                    .tree
+                    .insert(window.id, display.visible_frame);
+                changed = true;
+            }
+        }
+
+        let current_tree_ids = self
+            .engine
+            .model()
+            .tree
+            .all_window_ids()
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        for window_id in current_tree_ids
+            .difference(&current_ids)
+            .copied()
+            .collect::<Vec<_>>()
+        {
+            if !all_open_ids.contains(&window_id) {
+                let mut fields = BTreeMap::new();
+                fields.insert("window".into(), window_id.0.to_string());
+                self.diagnostics.report(DiagnosticEvent::new(
+                    spool_domain::DiagnosticLevel::Fault,
+                    "window in tree is no longer open",
+                    fields,
+                    BTreeMap::new(),
+                ));
+                self.engine.model_mut().tree.remove(window_id);
+                changed = true;
+                continue;
+            }
+
+            let live = match self.desktop.live_window(window_id) {
+                Ok(live) => live,
+                Err(error) => {
+                    self.report_window_error(
+                        "window fact unreadable",
+                        window_id,
+                        error.to_string(),
+                    );
+                    continue;
+                }
+            };
+            let Some(live) = live else {
+                // The wider all-open read just named it. A single-window race is
+                // not proof that ownership should be dropped.
+                continue;
+            };
+            if live.is_hidden || live.is_minimized || live.is_full_screen {
+                self.engine.model_mut().tree.remove(window_id);
+                changed = true;
+                continue;
+            }
+
+            match self.desktop.spaces_of_window(window_id) {
+                Ok(Some(spaces)) if !spaces.is_empty() && spaces.contains(&current_space) => {}
+                Ok(Some(spaces)) => {
+                    self.engine.model_mut().tree.remove(window_id);
+                    changed = true;
+                    if !live.is_hidden
+                        && !live.is_minimized
+                        && !live.is_full_screen
+                        && let Some(target_space) = spaces.first().copied()
+                    {
+                        self.engine.insert_into_initialized_space(
+                            target_space,
+                            window_id,
+                            display.visible_frame,
+                        );
+                    }
+                }
+                Ok(None) => {
+                    self.engine.model_mut().tree.remove(window_id);
+                    changed = true;
+                }
+                Err(error) => {
+                    self.report_window_error(
+                        "window Space membership unreadable",
+                        window_id,
+                        error.to_string(),
+                    );
+                }
+            }
+        }
+
+        // Closed windows leave every parked Space tree; a window whose Space
+        // read fails is retained and diagnosed rather than treated as empty.
+        for space in self.engine.initialized_spaces() {
+            let Some(tree) = self.engine.tree_for_space(space) else {
+                continue;
+            };
+            let ids = tree.all_window_ids();
+            for window_id in ids {
+                if !all_open_ids.contains(&window_id) {
+                    self.engine.remove_from_space(space, window_id);
+                    changed |= space == current_space;
+                    continue;
+                }
+                match self.desktop.spaces_of_window(window_id) {
+                    Ok(Some(spaces)) if spaces.contains(&space) => {}
+                    Ok(Some(_)) => {
+                        self.engine.remove_from_space(space, window_id);
+                        changed |= space == current_space;
+                    }
+                    Ok(None) => {
+                        self.engine.remove_from_space(space, window_id);
+                        changed |= space == current_space;
+                    }
+                    Err(error) => {
+                        self.report_window_error(
+                            "window Space membership unreadable",
+                            window_id,
+                            error.to_string(),
+                        );
+                    }
+                }
+            }
+        }
+
+        let managed_ids = current_tree_ids
+            .union(&current_ids)
+            .copied()
+            .collect::<Vec<_>>();
+        self.observe_managed_applications(&managed_ids);
+        Ok(changed)
+    }
+
+    fn observe_managed_applications(&mut self, window_ids: &[WindowId]) {
+        let mut seen = BTreeSet::new();
+        let mut pids = Vec::new();
+        for window_id in window_ids {
+            let Ok(Some(live)) = self.desktop.live_window(*window_id) else {
+                continue;
+            };
+            if seen.insert(live.window.pid) {
+                pids.push(live.window.pid);
+            }
+        }
+        self.managed_processes = pids.clone();
+        for failure in self.observer.observe_applications(&pids) {
+            self.report_observation_failure(&failure);
+        }
+    }
+
+    fn apply_current_layout(&mut self) {
+        let Some(display) = self.target_display() else {
+            return;
+        };
+        self.apply_layout_for(&display);
+    }
+
+    fn apply_layout_for(&mut self, display: &DisplayInfo) {
+        if !self.engine.tiling_enabled() {
+            return;
+        }
         let model = self.engine.model_mut();
         let _ = apply_layout(
             &model.tree,
@@ -112,39 +493,39 @@ where
         );
     }
 
-    fn target_display(&self) -> Option<DisplayInfo> {
-        let displays = self.desktop.displays().ok()?;
-        displays
-            .iter()
-            .find(|display| display.is_active)
-            .or_else(|| displays.first())
-            .cloned()
+    fn report_observation_failure(&self, failure: &WindowObservationFailure) {
+        let mut fields = BTreeMap::new();
+        fields.insert("pid".into(), failure.pid.0.to_string());
+        fields.insert("reason".into(), failure.reason.clone());
+        self.diagnostics.report(DiagnosticEvent::new(
+            spool_domain::DiagnosticLevel::Error,
+            "window observation could not be established",
+            fields,
+            BTreeMap::new(),
+        ));
     }
 
-    fn current_space_window_ids(
-        &self,
-        display: &DisplayInfo,
-        active_space: Option<spool_domain::SpaceId>,
-    ) -> Vec<WindowId> {
-        let Ok(windows) = self
-            .desktop
-            .windows(WindowFilterOptions::standard_visible(), Some(&display.id))
-        else {
-            return Vec::new();
-        };
-        windows
-            .into_iter()
-            .filter(|window| {
-                let Some(active_space) = active_space else {
-                    return true;
-                };
-                match self.desktop.spaces_of_window(window.id) {
-                    Ok(Some(spaces)) => spaces.is_empty() || spaces.contains(&active_space),
-                    Ok(None) | Err(_) => true,
-                }
-            })
-            .map(|window| window.id)
-            .collect()
+    fn report_window_error(&self, message: &str, window_id: WindowId, reason: String) {
+        let mut fields = BTreeMap::new();
+        fields.insert("window".into(), window_id.0.to_string());
+        fields.insert("reason".into(), reason);
+        self.diagnostics.report(DiagnosticEvent::new(
+            spool_domain::DiagnosticLevel::Error,
+            message,
+            fields,
+            BTreeMap::new(),
+        ));
+    }
+
+    fn report_state_transition(&self, message: &str, key: &str, value: String) {
+        let mut fields = BTreeMap::new();
+        fields.insert(key.into(), value);
+        self.diagnostics.report(DiagnosticEvent::new(
+            spool_domain::DiagnosticLevel::Notice,
+            message,
+            fields,
+            BTreeMap::new(),
+        ));
     }
 
     fn report_error(&self, message: &str, reason: String) {
@@ -156,6 +537,17 @@ where
             fields,
             BTreeMap::new(),
         ));
+    }
+}
+
+fn e2e_empty_desktop() -> bool {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var_os("SPOOL_E2E_EMPTY_DESKTOP").is_some_and(|value| value == "1")
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        false
     }
 }
 
@@ -207,10 +599,12 @@ mod tests {
     use super::EngineHost;
     use spool_domain::{
         DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId, DisplayInfo,
-        EngineCommand, EngineCommandResult, LayoutConfig, LiveWindow, Point, ProcessId, ReadError,
-        Rect, SpaceId, SplitOrientation, Window, WindowFilterOptions, WindowId, WindowLayer,
-        WindowLimits, WindowReading, WindowWriteError, WindowWriting,
+        EngineCommand, EngineCommandResult, LayoutConfig, LiveWindow, ManualReconcileOutcome,
+        Point, ProcessId, ReadError, ReconcileGate, Rect, SpaceId, SplitOrientation, Window,
+        WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
+        WindowObservationFailure, WindowObserving, WindowReading, WindowWriteError, WindowWriting,
     };
+    use spool_domain::{SystemEvent, SystemEventObserving};
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::rc::Rc;
@@ -222,20 +616,34 @@ mod tests {
         windows: Vec<LiveWindow>,
         limits: HashMap<WindowId, WindowLimits>,
         frames: HashMap<WindowId, Rect>,
+        spaces: HashMap<WindowId, Vec<SpaceId>>,
         space: SpaceId,
+        reads: usize,
+        writes: usize,
+        fail_spaces_for: Option<WindowId>,
+        clamp_frames_to: Option<Rect>,
     }
 
     impl WindowReading for TestDesktop {
         fn windows(
             &self,
-            _filter: WindowFilterOptions,
-            _display: Option<&DisplayId>,
+            filter: WindowFilterOptions,
+            display: Option<&DisplayId>,
         ) -> Result<Vec<Window>, ReadError> {
-            Ok(self
-                .0
-                .borrow()
+            let mut world = self.0.borrow_mut();
+            world.reads += 1;
+            let current_space = world.space;
+            Ok(world
                 .windows
                 .iter()
+                .filter(|live| {
+                    filter.allows_metadata(&live.window, ProcessId(999))
+                        && (display.is_none()
+                            || world
+                                .spaces
+                                .get(&live.id())
+                                .is_some_and(|spaces| spaces.contains(&current_space)))
+                })
                 .map(|live| live.window.clone())
                 .collect())
         }
@@ -302,11 +710,12 @@ mod tests {
             Ok(Some(self.0.borrow().space))
         }
 
-        fn spaces_of_window(
-            &self,
-            _window_id: WindowId,
-        ) -> Result<Option<Vec<SpaceId>>, ReadError> {
-            Ok(Some(vec![self.0.borrow().space]))
+        fn spaces_of_window(&self, window_id: WindowId) -> Result<Option<Vec<SpaceId>>, ReadError> {
+            let world = self.0.borrow();
+            if world.fail_spaces_for == Some(window_id) {
+                return Err(ReadError::Unavailable("synthetic Space read".into()));
+            }
+            Ok(world.spaces.get(&window_id).cloned())
         }
     }
 
@@ -320,7 +729,10 @@ mod tests {
             frame: Rect,
             _clamping: bool,
         ) -> Result<(), WindowWriteError> {
-            self.0.borrow_mut().frames.insert(window_id, frame);
+            let mut world = self.0.borrow_mut();
+            world.writes += 1;
+            let stored_frame = world.clamp_frames_to.unwrap_or(frame);
+            world.frames.insert(window_id, stored_frame);
             Ok(())
         }
 
@@ -334,6 +746,56 @@ mod tests {
 
         fn minimize(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
             Ok(())
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct TestObserver {
+        calls: Rc<RefCell<Vec<Vec<ProcessId>>>>,
+        starts: Rc<RefCell<usize>>,
+        stops: Rc<RefCell<usize>>,
+    }
+
+    impl WindowObserving for TestObserver {
+        fn set_on_change(&mut self, _on_change: Option<Box<dyn FnMut(WindowFactChange)>>) {}
+
+        fn start(&mut self) -> Vec<WindowObservationFailure> {
+            *self.starts.borrow_mut() += 1;
+            Vec::new()
+        }
+
+        fn stop(&mut self) {
+            *self.stops.borrow_mut() += 1;
+        }
+
+        fn observe_applications(&mut self, pids: &[ProcessId]) -> Vec<WindowObservationFailure> {
+            self.calls.borrow_mut().push(pids.to_vec());
+            Vec::new()
+        }
+
+        fn remove_application(&mut self, _pid: ProcessId) {}
+
+        fn observed_application_count(&self) -> usize {
+            0
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct TestEvents {
+        starts: Rc<RefCell<usize>>,
+        stops: Rc<RefCell<usize>>,
+    }
+
+    impl SystemEventObserving for TestEvents {
+        fn set_on_event(&mut self, _on_event: Option<Box<dyn FnMut(SystemEvent)>>) {}
+
+        fn start(&mut self) -> Result<(), String> {
+            *self.starts.borrow_mut() += 1;
+            Ok(())
+        }
+
+        fn stop(&mut self) {
+            *self.stops.borrow_mut() += 1;
         }
     }
 
@@ -372,7 +834,11 @@ mod tests {
         }
     }
 
-    fn host() -> EngineHost<TestDesktop, TestWriter, TestDiagnostics> {
+    fn host_with_state() -> (
+        EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+        Rc<RefCell<TestWorld>>,
+        TestDiagnostics,
+    ) {
         let world = TestWorld {
             windows: vec![live_window(WindowId(1)), live_window(WindowId(2))],
             limits: HashMap::from([
@@ -380,10 +846,19 @@ mod tests {
                 (WindowId(2), WindowLimits::unconstrained()),
             ]),
             frames: HashMap::new(),
+            spaces: HashMap::from([
+                (WindowId(1), vec![SpaceId(7)]),
+                (WindowId(2), vec![SpaceId(7)]),
+            ]),
             space: SpaceId(7),
+            reads: 0,
+            writes: 0,
+            fail_spaces_for: None,
+            clamp_frames_to: None,
         };
         let state = Rc::new(RefCell::new(world));
-        EngineHost::new(
+        let diagnostics = TestDiagnostics::default();
+        let host = EngineHost::new(
             LayoutConfig {
                 padding: spool_domain::LayoutPadding {
                     top: 0.0,
@@ -395,9 +870,16 @@ mod tests {
                 ..LayoutConfig::default()
             },
             TestDesktop(state.clone()),
-            TestWriter(state),
-            TestDiagnostics::default(),
-        )
+            TestWriter(state.clone()),
+            diagnostics.clone(),
+            Box::new(TestObserver::default()),
+            Box::new(TestEvents::default()),
+        );
+        (host, state, diagnostics)
+    }
+
+    fn host() -> EngineHost<TestDesktop, TestWriter, TestDiagnostics> {
+        host_with_state().0
     }
 
     #[test]
@@ -438,5 +920,247 @@ mod tests {
             }
         );
         assert!(host.is_enabled());
+    }
+
+    #[test]
+    fn manual_reconcile_corrects_geometry_before_returning_ran() {
+        let (mut host, world, _) = host_with_state();
+        host.start();
+        let leaf_id = host.engine.model().tree.find_leaf(WindowId(1)).unwrap().0;
+        let expected = host
+            .engine
+            .model()
+            .tree
+            .compute_layout(Rect::new(0.0, 25.0, 1000.0, 750.0))[&leaf_id];
+        let displaced = Rect::new(
+            expected.origin.x + 120.0,
+            expected.origin.y,
+            expected.size.width,
+            expected.size.height,
+        );
+        world.borrow_mut().frames.insert(WindowId(1), displaced);
+
+        assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+        assert_eq!(world.borrow().frames[&WindowId(1)], expected);
+    }
+
+    #[test]
+    fn manual_reconcile_queues_behind_a_gate_and_disabled_does_no_work() {
+        let (mut host, world, _) = host_with_state();
+        host.start();
+        host.set_gate(ReconcileGate::Dragging, false);
+        let reads = world.borrow().reads;
+        let writes = world.borrow().writes;
+        assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Queued);
+        assert_eq!(world.borrow().reads, reads);
+        assert_eq!(world.borrow().writes, writes);
+
+        host.set_gate(ReconcileGate::Dragging, true);
+        assert_eq!(
+            host.execute(EngineCommand::Toggle),
+            EngineCommandResult::Toggled {
+                tiling_enabled: false
+            }
+        );
+        let reads = world.borrow().reads;
+        let writes = world.borrow().writes;
+        assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Disabled);
+        assert_eq!(world.borrow().reads, reads);
+        assert_eq!(world.borrow().writes, writes);
+    }
+
+    #[test]
+    fn window_facts_only_mark_dirty_until_the_next_tick() {
+        let (mut host, world, _) = host_with_state();
+        host.start();
+        let reads = world.borrow().reads;
+        host.on_window_fact(spool_domain::WindowFactChange::Moved(WindowId(1)));
+        assert_eq!(
+            world.borrow().reads,
+            reads,
+            "the event itself must not reconcile"
+        );
+        host.on_tick();
+        assert!(
+            world.borrow().reads > reads,
+            "the next tick runs the sync pass"
+        );
+    }
+
+    #[test]
+    fn switching_spaces_keeps_each_tree_and_ratios_then_reconciles_new_members() {
+        let (mut host, world, _) = host_with_state();
+        host.start();
+        assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
+        let space_one_tree = host.engine.model().tree.clone();
+
+        for window_id in [WindowId(3), WindowId(4)] {
+            world.borrow_mut().windows.push(live_window(window_id));
+            world
+                .borrow_mut()
+                .spaces
+                .insert(window_id, vec![SpaceId(8)]);
+        }
+        world.borrow_mut().space = SpaceId(8);
+        assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+        assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+        assert_eq!(
+            host.engine.model().tree.all_window_ids(),
+            vec![WindowId(3), WindowId(4)]
+        );
+
+        let root = host.engine.model().tree.root().unwrap().clone();
+        world.borrow_mut().windows.push(live_window(WindowId(5)));
+        world
+            .borrow_mut()
+            .spaces
+            .insert(WindowId(5), vec![SpaceId(8)]);
+        assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+        assert_eq!(host.engine.model().tree.root().unwrap().id(), root.id());
+        assert_eq!(
+            host.engine.model().tree.all_window_ids(),
+            vec![WindowId(3), WindowId(5), WindowId(4)]
+        );
+
+        world.borrow_mut().space = SpaceId(7);
+        assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+        assert_eq!(host.engine.model().tree, space_one_tree);
+    }
+
+    #[test]
+    fn hidden_and_minimized_windows_release_their_slot_and_rejoin() {
+        let (mut host, world, _) = host_with_state();
+        host.start();
+        world.borrow_mut().windows[0].is_hidden = true;
+        world.borrow_mut().windows[0].window.is_on_screen = false;
+        assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+        assert!(
+            !host
+                .engine
+                .model()
+                .tree
+                .all_window_ids()
+                .contains(&WindowId(1))
+        );
+
+        world.borrow_mut().windows[0].is_hidden = false;
+        world.borrow_mut().windows[0].window.is_on_screen = true;
+        assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+        assert!(
+            host.engine
+                .model()
+                .tree
+                .all_window_ids()
+                .contains(&WindowId(1))
+        );
+
+        world.borrow_mut().windows[0].is_minimized = true;
+        world.borrow_mut().windows[0].window.is_on_screen = false;
+        assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+        assert!(
+            !host
+                .engine
+                .model()
+                .tree
+                .all_window_ids()
+                .contains(&WindowId(1))
+        );
+    }
+
+    #[test]
+    fn unreadable_space_membership_is_diagnosed_not_treated_as_empty() {
+        let (mut host, world, diagnostics) = host_with_state();
+        host.start();
+        world.borrow_mut().fail_spaces_for = Some(WindowId(1));
+        world.borrow_mut().windows[0].window.is_on_screen = false;
+        assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+        assert!(
+            host.engine
+                .model()
+                .tree
+                .all_window_ids()
+                .contains(&WindowId(1)),
+            "a read failure is not evidence that the window left"
+        );
+        assert!(diagnostics.0.borrow().iter().any(|event| {
+            event.level == spool_domain::DiagnosticLevel::Error
+                && event.fields.get("window") == Some(&"1".into())
+        }));
+    }
+
+    #[test]
+    fn manual_reconcile_preserves_tree_ratios_while_correcting_members_and_geometry() {
+        let (mut host, world, _) = host_with_state();
+        host.start();
+        let leaf_a = spool_domain::ContainerNode::leaf(spool_domain::NodeId(101), WindowId(1));
+        let leaf_b = spool_domain::ContainerNode::leaf(spool_domain::NodeId(102), WindowId(2));
+        let root = spool_domain::ContainerNode::Split {
+            id: spool_domain::NodeId(103),
+            orientation: SplitOrientation::Horizontal,
+            children: vec![leaf_a.clone(), leaf_b],
+            ratios: vec![0.35, 0.65],
+        };
+        host.engine.model_mut().tree.set_root(Some(root.clone()));
+        let initial_expected = host
+            .engine
+            .model()
+            .tree
+            .compute_layout(Rect::new(0.0, 25.0, 1000.0, 750.0))[&leaf_a.id()];
+        world.borrow_mut().frames.insert(
+            WindowId(1),
+            Rect::new(
+                initial_expected.origin.x + 80.0,
+                initial_expected.origin.y,
+                initial_expected.size.width,
+                initial_expected.size.height,
+            ),
+        );
+        world.borrow_mut().windows.push(live_window(WindowId(3)));
+        world
+            .borrow_mut()
+            .spaces
+            .insert(WindowId(3), vec![SpaceId(7)]);
+
+        assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+        let current_root = host.engine.model().tree.root().unwrap();
+        assert_eq!(current_root.id(), root.id());
+        assert_eq!(current_root.ratios(), &[0.35, 0.65]);
+        assert!(host.engine.model().tree.find_leaf(WindowId(3)).is_some());
+        let corrected_leaf = host.engine.model().tree.find_leaf(WindowId(1)).unwrap().0;
+        let corrected = host
+            .engine
+            .model()
+            .tree
+            .compute_layout(Rect::new(0.0, 25.0, 1000.0, 750.0))[&corrected_leaf];
+        assert_eq!(world.borrow().frames[&WindowId(1)], corrected);
+    }
+
+    #[test]
+    fn manual_reconcile_retries_an_effect_after_timed_unconfirmed_give_up() {
+        let (mut host, world, diagnostics) = host_with_state();
+        host.start();
+        let expected = world.borrow().frames[&WindowId(1)];
+        let clamped = Rect::new(
+            expected.origin.x + 100.0,
+            expected.origin.y,
+            expected.size.width,
+            expected.size.height,
+        );
+        world.borrow_mut().frames.insert(WindowId(1), clamped);
+        world.borrow_mut().clamp_frames_to = Some(clamped);
+
+        for _ in 0..2 {
+            host.on_window_fact(spool_domain::WindowFactChange::Moved(WindowId(1)));
+            host.on_tick();
+        }
+        assert!(diagnostics.0.borrow().iter().any(|event| {
+            event.level == spool_domain::DiagnosticLevel::Error
+                && event.message == "window frame not as requested on consecutive passes"
+        }));
+        world.borrow_mut().clamp_frames_to = None;
+        let writes = world.borrow().writes;
+        assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+        assert!(world.borrow().writes > writes);
+        assert_eq!(world.borrow().frames[&WindowId(1)], expected);
     }
 }

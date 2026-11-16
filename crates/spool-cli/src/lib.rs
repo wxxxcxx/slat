@@ -26,6 +26,7 @@ pub fn run(args: &[String]) -> i32 {
         "status" => status(),
         "toggle" => toggle(),
         "layout" => layout(&args[1..]),
+        "reconcile" => reconcile(),
         "quit" => quit(),
         "config" => config::run(&args[1..]),
         unknown => {
@@ -142,6 +143,42 @@ fn layout(args: &[String]) -> i32 {
     0
 }
 
+fn reconcile() -> i32 {
+    let client = RpcClient::new(socket_path());
+    let response = match client.call(request("reconcile"), Duration::from_secs(3)) {
+        Ok(response) => response,
+        Err(_) => {
+            println!(
+                "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
+            );
+            return 1;
+        }
+    };
+    if !response.success {
+        println!(
+            "❌ {}",
+            response.error.unwrap_or_else(|| "Unknown error".into())
+        );
+        return 1;
+    }
+    let status = response
+        .data
+        .as_ref()
+        .and_then(|data| data.get("status"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    match status {
+        "ran" => println!("✅ Reconcile ran."),
+        "queued" => println!("⏳ Reconcile queued until layout gates open."),
+        "disabled" => println!("⏸ Reconcile disabled: tiling is paused."),
+        other => {
+            println!("❌ Invalid reconcile response status '{other}'");
+            return 1;
+        }
+    }
+    0
+}
+
 fn quit() -> i32 {
     let client = RpcClient::new(socket_path());
     let response = match client.call(request("quit"), Duration::from_secs(30)) {
@@ -175,7 +212,8 @@ fn socket_path() -> PathBuf {
 
 fn print_help() {
     println!("Spool CLI");
-    println!("Usage: spool <run|status|toggle|layout|quit|config>");
+    println!("Usage: spool <run|status|reconcile|toggle|layout|quit|config>");
+    println!("  spool reconcile         Reconcile system facts without rebuilding the tree");
     println!("  spool toggle            Toggle tiling on/off (enable / pause)");
     println!("  spool layout <orient>   Flip the focused container's orientation chain");
     println!();

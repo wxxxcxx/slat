@@ -54,8 +54,8 @@ legacy_declaration_count = 8
 contracts = ["diagnosticstests-1"]
 owner = "17 + 20 + 22"
 disposition = "X"
-replacement = [ "crates/spool-domain/src/layout.rs write-refusal/private-title/unconfirmed/skip diagnostics tests", "ticket 20 retains stale-window fault membership coverage", "ticket 22 retains proxy-state diagnostic labels" ]
-evidence = [ "cargo test -p spool-domain layout::tests", "./scripts/test-system" ]
+replacement = [ "crates/spool-domain/src/layout.rs write-refusal/private-title/unconfirmed/skip diagnostics tests", "crates/spool-daemon/src/engine_host.rs stale-window fault and unreadable-membership diagnostics tests", "ticket 22 retains proxy-state diagnostic labels" ]
+evidence = [ "cargo test -p spool-domain layout::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-system" ]
 coverage_retained = false
 
 [[suite]]
@@ -86,10 +86,10 @@ id = "dragreconciletests-1"
 legacy_paths = ["Tests/SpoolOSTests/DragReconcileTests.swift"]
 legacy_declaration_count = 13
 contracts = ["dragreconciletests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
+owner = "20 + 21"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/reconcile.rs dirty-mark and gate-survival tests", "crates/spool-domain/src/observation.rs fact-to-dirty classification tests", "ticket 21 retains drag target selection, shared-gate release, and swap preview behavior" ]
+evidence = [ "cargo test -p spool-domain reconcile::tests", "cargo test -p spool-domain observation::tests", "./scripts/test-system" ]
 coverage_retained = false
 
 [[suite]]
@@ -229,11 +229,11 @@ id = "layoutschedulertests-1"
 legacy_paths = ["Tests/SpoolOSTests/LayoutSchedulerTests.swift"]
 legacy_declaration_count = 12
 contracts = ["layoutschedulertests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "20"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/reconcile.rs dirty mark, two gates, manual request, mid-flush survival, and 0.3s interval tests", "crates/spool-daemon/src/engine_host.rs tick-driven reconcile tests" ]
+evidence = [ "cargo test -p spool-domain reconcile::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-e2e" ]
+coverage_retained = true
 
 [[suite]]
 id = "layoutskiptests-1"
@@ -273,21 +273,21 @@ id = "manualreconciletests-1"
 legacy_paths = ["Tests/SpoolOSTests/ManualReconcileTests.swift"]
 legacy_declaration_count = 14
 contracts = ["manualreconciletests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "20"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/reconcile.rs ran/queued/disabled and manual reset tests", "crates/spool-daemon/src/engine_host.rs tree-preserving membership, Space-switch, hidden/minimized, geometry correction, and read-failure tests", "crates/spool-platform/src/bin/spool-system-probe.rs real Manual Reconcile geometry probe" ]
+evidence = [ "cargo test -p spool-domain reconcile::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-e2e", "./scripts/test-system" ]
+coverage_retained = true
 
 [[suite]]
 id = "manualreconcileusersurfacetests-1"
 legacy_paths = ["Tests/SpoolOSTests/ManualReconcileUserSurfaceTests.swift"]
 legacy_declaration_count = 5
 contracts = ["manualreconcileusersurfacetests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
+owner = "20 + 25"
+disposition = "X"
+replacement = [ "crates/spool-cli/src/lib.rs and scripts/test-e2e.py reconcile CLI wording, exit codes, Local IPC request, ran/queued/disabled, and daemon-missing parity", "ticket 25 retains menu/help documentation surface" ]
+evidence = [ "./scripts/test-e2e" ]
 coverage_retained = false
 
 [[suite]]
@@ -462,10 +462,10 @@ id = "syncticktests-1"
 legacy_paths = ["Tests/SpoolOSTests/SyncTickTests.swift"]
 legacy_declaration_count = 7
 contracts = ["syncticktests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
+owner = "18 + 20"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/reconcile.rs SyncStep ordering plus layout-on-every-tick tests", "crates/spool-daemon/src/engine_host.rs unchanged-membership layout pass tests", "ticket 18 retains focus re-check behavior while ticket 20 retains the layout step" ]
+evidence = [ "cargo test -p spool-domain reconcile::tests", "cargo test -p spool-daemon engine_host::tests" ]
 coverage_retained = false
 
 [[suite]]
@@ -507,23 +507,22 @@ id = "windowlayerordertests-1"
 legacy_paths = ["Tests/SpoolOSTests/WindowLayerOrderTests.swift"]
 legacy_declaration_count = 6
 contracts = ["windowlayerordertests-1"]
-owner = "16 + 21"
-disposition = "pending"
-replacement = [ "crates/spool-domain/src/window.rs hit-test order test", "crates/spool-platform/src/cg.rs front-to-back window IDs", "crates/spool-platform/src/bin/spool-system-probe.rs layer-order probe", "ticket 21 retains drag-target tree membership" ]
+owner = "16 + 20 + 21"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/window.rs hit-test order test", "crates/spool-platform/src/cg.rs front-to-back window IDs", "crates/spool-platform/src/bin/spool-system-probe.rs layer-order and AX/CG identity probe", "ticket 21 retains drag-target tree membership" ]
 evidence = [ "cargo test -p spool-domain", "./scripts/test-system" ]
 coverage_retained = false
-
 
 [[suite]]
 id = "windowobservationtests-1"
 legacy_paths = ["Tests/SpoolOSTests/WindowObservationTests.swift"]
 legacy_declaration_count = 4
 contracts = ["windowobservationtests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "20"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/observation.rs six fact variants and dirty classification tests", "crates/spool-domain/src/reconcile.rs event-only dirty marking and failure retry seams", "crates/spool-platform/src/system_observation.rs AX observer lifecycle, element mapping, and retry implementation", "crates/spool-platform/src/bin/spool-system-probe.rs six real AX notifications, observer start/stop, AX↔CGWindowID, and application lifecycle source" ]
+evidence = [ "cargo test -p spool-domain observation::tests", "cargo test -p spool-domain reconcile::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-system" ]
+coverage_retained = true
 
 [[suite]]
 id = "windowportslayouttests-1"

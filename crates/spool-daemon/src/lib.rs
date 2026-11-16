@@ -6,11 +6,15 @@ mod engine_host;
 mod rpc_pump;
 
 use engine_host::{EngineHost, FileDiagnostics};
-use rpc_pump::MainThreadCall;
+use rpc_pump::{MainThreadCall, MainThreadInput};
 use serde_json::{Value, json};
 use spool_config::{load_startup, user_config_path};
+use spool_domain::{SystemEventObserving, WindowObserving};
 use spool_ipc::{RPCRequest, RPCResponse, ReceiveOutcome, RpcServer};
-use spool_platform::{InstanceLock, SystemDesktop, SystemWindowWriter, run_appkit_accessory};
+use spool_platform::{
+    InstanceLock, SystemDesktop, SystemEventSources, SystemWindowObserver, SystemWindowWriter,
+    run_appkit_accessory,
+};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -99,28 +103,47 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         // Bind the socket before touching any real window: a fatal IPC setup
         // failure must not leave the desktop half-retiled by a daemon that can
         // never serve commands. The accept loop starts only after engine setup.
+        let (call_tx, call_rx) = mpsc::channel();
+        let mut observer = SystemWindowObserver::new();
+        let observer_tx = call_tx.clone();
+        observer.set_on_change(Some(Box::new(move |change| {
+            let _ = observer_tx.send(MainThreadInput::WindowFact(change));
+        })));
+        let mut events = SystemEventSources::new();
+        let event_tx = call_tx.clone();
+        events.set_on_event(Some(Box::new(move |event| {
+            let _ = event_tx.send(MainThreadInput::SystemEvent(event));
+        })));
+
         let mut engine = EngineHost::new(
             engine_config,
             SystemDesktop::new(),
             SystemWindowWriter::new(),
             FileDiagnostics::new(run_config.log_path.clone()),
+            Box::new(observer),
+            Box::new(events),
         );
         if !e2e_empty_desktop() {
             engine.start();
         }
 
-        let (call_tx, call_rx) = mpsc::channel();
-        rpc_pump::start(call_rx, {
+        rpc_pump::start(call_rx, call_tx.clone(), {
             let log_path = run_config.log_path.clone();
             let version = run_config.version.clone();
-            move |request| {
-                log_event(
-                    &log_path,
-                    &version,
-                    "rpc_received",
-                    json!({"id": request.id, "method": request.method}),
-                );
-                dispatch_value(&request, &version, &mut engine)
+            move |input| match input {
+                MainThreadInput::Rpc(call) => {
+                    log_event(
+                        &log_path,
+                        &version,
+                        "rpc_received",
+                        json!({"id": call.request.id, "method": call.request.method}),
+                    );
+                    let response = dispatch_value(&call.request, &version, &mut engine);
+                    let _ = call.response.send(response);
+                }
+                MainThreadInput::WindowFact(change) => engine.on_window_fact(change),
+                MainThreadInput::SystemEvent(event) => engine.on_system_event(event),
+                MainThreadInput::Tick => engine.on_tick(),
             }
         });
 
@@ -145,7 +168,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
 
 fn accept_loop(
     server: RpcServer,
-    call_tx: mpsc::Sender<MainThreadCall>,
+    call_tx: mpsc::Sender<MainThreadInput>,
     log_path: PathBuf,
     version: String,
 ) {
@@ -186,10 +209,10 @@ fn accept_loop(
         let method = request.method.clone();
         let (response_tx, response_rx) = mpsc::sync_channel(1);
         if call_tx
-            .send(MainThreadCall {
+            .send(MainThreadInput::Rpc(MainThreadCall {
                 request,
                 response: response_tx,
-            })
+            }))
             .is_err()
         {
             let response = RPCResponse::failure(request_id, "Daemon main thread is unavailable");
@@ -265,13 +288,21 @@ fn dispatch_value(
                     "tilingEnabled": engine.is_enabled(),
                     "managedWindows": tiled_count.to_string(),
                     "tiledWindows": tiled_count.to_string(),
-                    "floatingWindows": "0",
+                    "floatingWindows": engine.floating_window_count().to_string(),
                     "focusedWindowID": engine
                         .focused_window_id()
                         .map(|window_id| window_id.0.to_string())
                         .unwrap_or_else(|| "none".into()),
                 }),
             )
+        }
+        "reconcile" => {
+            #[cfg(debug_assertions)]
+            if std::env::var_os("SPOOL_E2E_QUEUE_RECONCILE").is_some() {
+                engine.set_gate(spool_domain::ReconcileGate::Dragging, false);
+            }
+            let outcome = engine.request_reconcile();
+            RPCResponse::success(request.id.clone(), json!({"status": outcome.as_str()}))
         }
         "toggle" => match engine.execute(spool_domain::EngineCommand::Toggle) {
             spool_domain::EngineCommandResult::Toggled { tiling_enabled } => {
@@ -318,10 +349,13 @@ fn dispatch_value(
                 ),
             }
         }
-        "quit" => RPCResponse::success(
-            request.id.clone(),
-            json!({"status": "shutting_down", "unrestored": 0}),
-        ),
+        "quit" => {
+            engine.stop();
+            RPCResponse::success(
+                request.id.clone(),
+                json!({"status": "shutting_down", "unrestored": 0}),
+            )
+        }
         method => {
             RPCResponse::failure(request.id.clone(), format!("Unknown RPC method '{method}'"))
         }

@@ -1,0 +1,127 @@
+//! Push-style system observation ports and value-only event payloads.
+
+use crate::{DirtyReason, ProcessId, WindowId};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowFactChange {
+    Appeared(WindowId),
+    Moved(WindowId),
+    Resized(WindowId),
+    Minimized(WindowId),
+    Restored(WindowId),
+    Vanished(WindowId),
+}
+
+impl WindowFactChange {
+    pub const fn window_id(self) -> WindowId {
+        match self {
+            Self::Appeared(window_id)
+            | Self::Moved(window_id)
+            | Self::Resized(window_id)
+            | Self::Minimized(window_id)
+            | Self::Restored(window_id)
+            | Self::Vanished(window_id) => window_id,
+        }
+    }
+
+    pub const fn dirty_reason(self) -> DirtyReason {
+        match self {
+            Self::Appeared(_) => DirtyReason::WindowAppeared,
+            Self::Moved(_) => DirtyReason::WindowMoved,
+            Self::Resized(_) => DirtyReason::WindowResized,
+            Self::Minimized(_) => DirtyReason::WindowMinimized,
+            Self::Restored(_) => DirtyReason::WindowRestored,
+            Self::Vanished(_) => DirtyReason::WindowVanished,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowObservationFailure {
+    pub pid: ProcessId,
+    pub reason: String,
+}
+
+impl WindowObservationFailure {
+    pub fn new(pid: ProcessId, reason: impl Into<String>) -> Self {
+        Self {
+            pid,
+            reason: reason.into(),
+        }
+    }
+}
+
+pub trait WindowObserving {
+    fn set_on_change(&mut self, on_change: Option<Box<dyn FnMut(WindowFactChange)>>);
+    fn start(&mut self) -> Vec<WindowObservationFailure>;
+    fn stop(&mut self);
+    fn observe_applications(&mut self, pids: &[ProcessId]) -> Vec<WindowObservationFailure>;
+    fn remove_application(&mut self, pid: ProcessId);
+    fn observed_application_count(&self) -> usize;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemEvent {
+    ApplicationActivated,
+    ApplicationLaunched,
+    ApplicationTerminated(ProcessId),
+    ApplicationHidden,
+    ApplicationUnhidden,
+    SpaceChanged,
+    DisplaysChanged,
+}
+
+impl SystemEvent {
+    pub const fn dirty_reason(self) -> DirtyReason {
+        match self {
+            Self::ApplicationActivated => DirtyReason::ApplicationActivated,
+            Self::ApplicationLaunched => DirtyReason::ApplicationLaunched,
+            Self::ApplicationTerminated(_) => DirtyReason::ApplicationTerminated,
+            Self::ApplicationHidden => DirtyReason::ApplicationHidden,
+            Self::ApplicationUnhidden => DirtyReason::ApplicationUnhidden,
+            Self::SpaceChanged => DirtyReason::SpaceChanged,
+            Self::DisplaysChanged => DirtyReason::DisplaysChanged,
+        }
+    }
+}
+
+pub trait SystemEventObserving {
+    fn set_on_event(&mut self, on_event: Option<Box<dyn FnMut(SystemEvent)>>);
+    fn start(&mut self) -> Result<(), String>;
+    fn stop(&mut self);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DirtyReason, WindowFactChange};
+    use crate::WindowId;
+
+    #[test]
+    fn six_window_fact_changes_map_to_distinct_dirty_reasons() {
+        let id = WindowId(42);
+        assert_eq!(
+            WindowFactChange::Appeared(id).dirty_reason(),
+            DirtyReason::WindowAppeared
+        );
+        assert_eq!(
+            WindowFactChange::Moved(id).dirty_reason(),
+            DirtyReason::WindowMoved
+        );
+        assert_eq!(
+            WindowFactChange::Resized(id).dirty_reason(),
+            DirtyReason::WindowResized
+        );
+        assert_eq!(
+            WindowFactChange::Minimized(id).dirty_reason(),
+            DirtyReason::WindowMinimized
+        );
+        assert_eq!(
+            WindowFactChange::Restored(id).dirty_reason(),
+            DirtyReason::WindowRestored
+        );
+        assert_eq!(
+            WindowFactChange::Vanished(id).dirty_reason(),
+            DirtyReason::WindowVanished
+        );
+    }
+}

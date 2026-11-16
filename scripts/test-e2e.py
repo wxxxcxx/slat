@@ -369,6 +369,9 @@ def command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
                 f"{label} UDS request parity mismatch:\nSwift={swift_shape!r}\nRust={rust_shape!r}"
             )
 
+    parity("reconcile ran", ["reconcile"], {"status": "ran"})
+    parity("reconcile queued", ["reconcile"], {"status": "queued"})
+    parity("reconcile disabled", ["reconcile"], {"status": "disabled"})
     parity("toggle enabled", ["toggle"], {"tiling": True})
     parity("toggle paused", ["toggle"], {"tiling": False})
     parity(
@@ -391,7 +394,7 @@ def command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
 
     dead_env = env.copy()
     dead_env["SPOOL_SOCKET_PATH"] = str(root / "not-running.sock")
-    for args in (["toggle"], ["layout", "horizontal"]):
+    for args in (["reconcile"], ["toggle"], ["layout", "horizontal"]):
         swift = capture([str(swift_binary), *args], dead_env)
         rust = capture([str(rust_binary), *args], dead_env)
         if rust != swift:
@@ -416,11 +419,24 @@ def rust_engine_uds_round_trip(binary: Path, root: Path) -> None:
         assert status["data"]["tilingEnabled"] is True
         assert status["data"]["managedWindows"] == "0"
 
+        ran = rpc(socket_path, "reconcile", "engine-reconcile-ran")
+        assert ran == {
+            "id": "engine-reconcile-ran",
+            "success": True,
+            "data": {"status": "ran"},
+        }
+
         paused = rpc(socket_path, "toggle", "engine-toggle-off")
         assert paused == {
             "id": "engine-toggle-off",
             "success": True,
             "data": {"tiling": False},
+        }
+        disabled = rpc(socket_path, "reconcile", "engine-reconcile-disabled")
+        assert disabled == {
+            "id": "engine-reconcile-disabled",
+            "success": True,
+            "data": {"status": "disabled"},
         }
         enabled = rpc(socket_path, "toggle", "engine-toggle-on")
         assert enabled["success"] is True and enabled["data"] == {"tiling": True}
@@ -453,6 +469,32 @@ def rust_engine_uds_round_trip(binary: Path, root: Path) -> None:
         toggle_cli = run([str(binary), "toggle"], env=env)
         assert "✅ Tiling state toggled: Paused" in toggle_cli.stdout
         assert rpc(socket_path, "quit", "engine-quit")["success"] is True
+        wait_exit(daemon, 0)
+    finally:
+        terminate(daemon)
+
+
+def rust_queued_reconcile(binary: Path, root: Path) -> None:
+    socket_path = root / "spool.sock"
+    log_path = root / "daemon.log"
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(socket_path)
+    env["SPOOL_DAEMON_LOG"] = str(log_path)
+    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+    env["SPOOL_E2E_QUEUE_RECONCILE"] = "1"
+    daemon = spawn([str(binary), "run"], env, root / "daemon.out")
+    try:
+        wait_until(lambda: is_live(socket_path), "queued-reconcile daemon")
+        queued = rpc(socket_path, "reconcile", "engine-reconcile-queued")
+        assert queued == {
+            "id": "engine-reconcile-queued",
+            "success": True,
+            "data": {"status": "queued"},
+        }
+        queued_cli = run([str(binary), "reconcile"], env=env)
+        assert "⏳ Reconcile queued until layout gates open." in queued_cli.stdout
+        assert rpc(socket_path, "quit", "queued-reconcile-quit")["success"] is True
         wait_exit(daemon, 0)
     finally:
         terminate(daemon)
@@ -543,7 +585,17 @@ def main() -> int:
         config_dir = root / "config"
         command_dir = root / "commands"
         engine_dir = root / "engine"
-        for directory in (lifecycle_dir, sigkill_dir, lock_dir, app_dir, config_dir, command_dir, engine_dir):
+        queued_dir = root / "queued"
+        for directory in (
+            lifecycle_dir,
+            sigkill_dir,
+            lock_dir,
+            app_dir,
+            config_dir,
+            command_dir,
+            engine_dir,
+            queued_dir,
+        ):
             directory.mkdir()
 
         print("Rust lifecycle status/quit/second-instance: ok")
@@ -554,10 +606,12 @@ def main() -> int:
         shared_instance_lock(rust_binary, swift_binary, lock_dir)
         print("Real SpoolApp auto-launch/status/quit: ok")
         real_app_autolaunch(app_dir)
-        print("Rust/Swift toggle/layout CLI and UDS request parity: ok")
+        print("Rust/Swift reconcile/toggle/layout CLI and UDS request parity: ok")
         command_parity(rust_binary, swift_binary, command_dir)
-        print("Rust daemon toggle/layout engine RPC over UDS: ok")
+        print("Rust daemon reconcile/toggle/layout engine RPC over UDS: ok")
         rust_engine_uds_round_trip(rust_binary, engine_dir)
+        print("Rust daemon reconcile queued behind closed gate: ok")
+        rust_queued_reconcile(rust_binary, queued_dir)
         print("Rust/Swift config order and daemon-independent parity: ok")
         config_command_parity(rust_binary, swift_binary, config_dir)
 

@@ -9,7 +9,9 @@ mod geometry;
 mod ids;
 mod keybinding;
 mod layout;
+mod observation;
 mod ports;
+mod reconcile;
 mod tree;
 mod window;
 
@@ -25,10 +27,17 @@ pub use layout::{
     LayoutMemory, LayoutPassReport, ORIGIN_TOLERANCE, SIZE_TOLERANCE, WindowTileState,
     apply_layout, evaluate_window_state,
 };
+pub use observation::{
+    SystemEvent, SystemEventObserving, WindowFactChange, WindowObservationFailure, WindowObserving,
+};
 pub use ports::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading,
     PermissionReading, PermissionStatus, PointerReading, ReadError, SpaceSwitching, WindowReading,
     WindowWriteError, WindowWriting,
+};
+pub use reconcile::{
+    DEFAULT_RECONCILE_INTERVAL, DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate,
+    ReconcileScheduler, SyncStep,
 };
 pub use tree::{ContainerNode, ContainerTree, NodeId, SplitOrientation};
 pub use window::{
