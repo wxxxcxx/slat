@@ -528,7 +528,7 @@ const BUILD_NAME: &str = "Spool (i3wm-style Tiling Window Manager for macOS)";
 
 fn print_help() {
     println!(
-        r#"Spool - Modern macOS Tiling Window Manager (Swift + i3wm)
+        r#"Spool - Modern macOS Tiling Window Manager (Rust + i3wm)
 
 Usage: spool <command> [arguments]
 
@@ -560,7 +560,7 @@ Config Commands (operate on ~/.config/spool/init.lua, no daemon needed):
   config show       Print the bundled default config
 
 Application:
-  SpoolApp          Run MenuBar status item GUI application:
-                    $ swift run SpoolApp"#
+  SpoolApp          Run the staged MenuBar status item GUI application:
+                    $ ./scripts/build && .build/product/SpoolApp"#
     );
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enforce the Rust crate DAG and transitional Swift package facts."""
+"""Enforce the final Rust workspace DAG and Swift App-only package facts."""
 from __future__ import annotations
 
 import json
@@ -57,18 +57,24 @@ EXPECTED_DEPS = {
     },
 }
 EXPECTED_SWIFT_TARGETS = {
-    "CLua",
-    "OrcaLimitsExample",
     "SpoolApp",
     "SpoolAppCore",
+    "SpoolAppCoreTests",
+    "SpoolIPCClient",
+}
+EXPECTED_SWIFT_PRODUCTS = {"SpoolApp", "SpoolIPCClient"}
+EXPECTED_SWIFT_SOURCE_ROOTS = {"SpoolApp", "SpoolAppCore", "SpoolIPCClient"}
+FORBIDDEN_SWIFT_ROOTS = {
+    "CLua",
+    "OrcaLimitsExample",
     "SpoolCore",
     "SpoolIPC",
     "SpoolLuaConfig",
     "SpoolOS",
-    "SpoolOSTests",
     "SpoolSettings",
     "spool",
 }
+FORBIDDEN_SWIFT_TEST_ROOTS = {"SpoolOSTests"}
 PUBLIC_FILE_ALLOWLIST = {
     Path("crates/spool-config/src/error.rs"),
     Path("crates/spool-config/src/files.rs"),
@@ -296,6 +302,50 @@ def check_swift_package() -> None:
         missing = sorted(EXPECTED_SWIFT_TARGETS - target_names)
         extra = sorted(target_names - EXPECTED_SWIFT_TARGETS)
         fail(f"unexpected Swift target set; missing={missing}, extra={extra}")
+
+    product_names = {product["name"] for product in package["products"]}
+    if product_names != EXPECTED_SWIFT_PRODUCTS:
+        missing = sorted(EXPECTED_SWIFT_PRODUCTS - product_names)
+        extra = sorted(product_names - EXPECTED_SWIFT_PRODUCTS)
+        fail(f"unexpected Swift product set; missing={missing}, extra={extra}")
+
+    source_roots = {path.name for path in Path("Sources").iterdir() if path.is_dir()}
+    if source_roots != EXPECTED_SWIFT_SOURCE_ROOTS:
+        missing = sorted(EXPECTED_SWIFT_SOURCE_ROOTS - source_roots)
+        extra = sorted(source_roots - EXPECTED_SWIFT_SOURCE_ROOTS)
+        fail(f"unexpected Swift source roots; missing={missing}, extra={extra}")
+
+    for root in sorted(FORBIDDEN_SWIFT_ROOTS):
+        if (Path("Sources") / root).exists():
+            fail(f"legacy Swift production root must not exist: Sources/{root}")
+    if Path("Examples/OrcaLimitsExample").exists():
+        fail("legacy OrcaLimitsExample source must not exist")
+    for root in sorted(FORBIDDEN_SWIFT_TEST_ROOTS):
+        if (Path("Tests") / root).exists():
+            fail(f"legacy Swift test root must not exist: Tests/{root}")
+
+    build_script = Path("scripts/build").read_text(encoding="utf-8")
+    e2e_script = Path("scripts/test-e2e.py").read_text(encoding="utf-8")
+    for name, text in (("scripts/build", build_script), ("scripts/test-e2e.py", e2e_script)):
+        if "swift|rust" in text or "daemon-variants" in text:
+            fail(f"{name} still contains a Swift/Rust daemon selector")
+        if "exit 2" in text:
+            fail(f"{name} still contains an exit-2 placeholder")
+
+    forbidden_source_tokens = (
+        "import SpoolOS",
+        "import SpoolCore",
+        "import SpoolSettings",
+        "import SpoolLuaConfig",
+        "import CLua",
+        "IPCServer",
+        "DaemonInstanceLock",
+    )
+    for source in Path("Sources").rglob("*.swift"):
+        text = source.read_text(encoding="utf-8")
+        for token in forbidden_source_tokens:
+            if token in text:
+                fail(f"legacy Swift production token {token!r} remains in {source}")
 
 
 def main() -> None:

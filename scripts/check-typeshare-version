@@ -3,10 +3,10 @@
 set -eu
 if ! command -v typeshare >/dev/null 2>&1; then
     echo "typeshare-cli 1.13.4 is required but was not found on PATH" >&2
-    exit 2
+    exit 1
 fi
 version=$(typeshare --version 2>/dev/null || true)
 if [ "$version" != "typeshare 1.13.4" ]; then
     echo "typeshare-cli 1.13.4 is required; found: ${version:-missing}" >&2
-    exit 2
+    exit 1
 fi

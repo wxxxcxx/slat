@@ -1,5 +1,5 @@
 #!/bin/bash
-# Exercise the migration pre-commit hook through real commits in throwaway repos.
+# Exercise the final coverage-ledger pre-commit hook through real commits in throwaway repos.
 set -eu
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
 

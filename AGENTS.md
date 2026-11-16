@@ -2,6 +2,14 @@
 
 本文档为参与 Spool 项目的 AI Agent 提供开发规范与指引。
 
+## Architecture
+
+Rust 是唯一的非 App production 实现：`spool` 同时是 daemon 与 CLI 入口，窗口引擎、Local IPC server、Lua 配置、Apple platform adapters、全局热键、对账和恢复全部位于 `crates/`。
+
+Swift Package 只允许四个 target：`SpoolApp`、`SpoolAppCore`、`SpoolIPCClient`、`SpoolAppCoreTests`。App 只能通过 Local IPC 驱动 Rust daemon；`SpoolIPCClient` 只保留 typeshare DTO、`RPCValue`、socket helper 与 client。不要恢复 Swift daemon、CLI、server、业务引擎、旧业务 DTO、Swift/Rust backend selector 或运行时 fallback。
+
+`scripts/check-workspace` 是这套边界的机械 guard：Cargo DAG、`publish = false`、Apple token/`unsafe` 隔离、Swift target/product/source-root 集合与已删除目录都会检查。改动边界时必须在同一提交同步 guard。
+
 ## Agent skills
 
 ### Issue tracker
@@ -16,18 +24,26 @@
 
 单上下文（single-context）布局：仓库根目录 `GLOSSARY.md` 加 `docs/adr/`。See `docs/agents/domain.md`.
 
-### Rust migration
-
-实现 App 以外的 Rust 迁移时，先读 `.scratch/rust-core-rewrite/spec.md`、当前 ticket 与 Coverage Ledger。按 ticket 的阻塞边推进；不得把未实现的测试层级当成功。
-
 ## Verification
 
-每张 ticket 开工前与提交前各跑一次 `swift test --package-path .`。提交前还必须运行 `./scripts/check`，以及当前 ticket 涉及的测试层级：`test-fast`、`test-contract`、`test-e2e`、`test-system`。若某个层级明确返回 exit 2 表示尚未实现，记录该证据边界，不得改写成通过。
+开工前与提交前各跑一次 `swift test --package-path .`。提交前还必须运行：
 
-覆盖变化由 `.scratch/rust-core-rewrite/test-ledger.toml` 记录：删除、合并或改名测试时，必须在同一提交更新账本并写明替代 evidence。Swift 与 Rust 测试数量只作诊断，不是质量 KPI。pre-commit 由 `./scripts/install-pre-commit.sh` 安装；不要使用 `--no-verify` 绕过。
+```shell
+cargo test --workspace
+./scripts/check
+./scripts/test-fast
+./scripts/test-contract
+./scripts/test-e2e
+./scripts/test-system
+./scripts/build
+```
+
+`test-e2e` 覆盖 Rust-only 真实 UDS/CLI 与 staged Swift App 菜单、自动启停和 3 秒超时；`test-system` 覆盖 fake 无法证明的 AX/CG/SkyLight/AppKit/ScreenCaptureKit 真机行为。不得把未运行的层级写成通过。
+
+覆盖变化由 `.scratch/rust-core-rewrite/test-ledger.toml` 记录。当前账本 `phase = "complete"`，49 个 suite 全部 terminal；删除、合并或改名测试时，必须在同一提交更新账本并写明可执行替代 evidence。Swift 与 Rust 测试数量只作诊断，不是质量 KPI。pre-commit 由 `./scripts/install-pre-commit.sh` 安装；不要使用 `--no-verify` 绕过。
 
 ## Build
 
-`swift build`、`swift test`、`cargo build --workspace` 与 `cargo test --workspace` 都在仓库根目录执行。完整产品构建使用 `./scripts/build --daemon swift|rust`，完整确定性验证使用 `./scripts/test`，真机系统 probes 使用 `./scripts/test-system`。
+`swift build`、`swift test`、`cargo build --workspace` 与 `cargo test --workspace` 都在仓库根目录执行。完整产品构建使用 `./scripts/build`，它只构建 Swift `SpoolApp` 与 Rust `spool`，并把最终一对外置于 `.build/product/`。完整确定性验证使用 `./scripts/test`，真机系统 probes 使用 `./scripts/test-system`。
 
 不要用 `swift build -c release` 验证改动，它比 debug 慢一个数量级且不增加证据。当前最低支持版本是 macOS 27，记录在 `Package.swift` 的 `platforms` 里；改动它必须同时更新 `.scratch/architecture-reset/spec.md` 中记录的事实。

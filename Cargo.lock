@@ -608,7 +608,7 @@ checksum = "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46"
 
 [[package]]
 name = "spool"
-version = "0.2.0-swift-alpha"
+version = "0.3.0"
 dependencies = [
  "spool-cli",
  "spool-daemon",
@@ -617,7 +617,7 @@ dependencies = [
 
 [[package]]
 name = "spool-cli"
-version = "0.2.0-swift-alpha"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "spool-config",
@@ -628,7 +628,7 @@ dependencies = [
 
 [[package]]
 name = "spool-config"
-version = "0.2.0-swift-alpha"
+version = "0.3.0"
 dependencies = [
  "mlua",
  "spool-domain",
@@ -636,7 +636,7 @@ dependencies = [
 
 [[package]]
 name = "spool-daemon"
-version = "0.2.0-swift-alpha"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "spool-config",
@@ -647,11 +647,11 @@ dependencies = [
 
 [[package]]
 name = "spool-domain"
-version = "0.2.0-swift-alpha"
+version = "0.3.0"
 
 [[package]]
 name = "spool-ipc"
-version = "0.2.0-swift-alpha"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -660,7 +660,7 @@ dependencies = [
 
 [[package]]
 name = "spool-platform"
-version = "0.2.0-swift-alpha"
+version = "0.3.0"
 dependencies = [
  "block2",
  "dispatch2",
@@ -680,7 +680,7 @@ dependencies = [
 
 [[package]]
 name = "spool-testkit"
-version = "0.2.0-swift-alpha"
+version = "0.3.0"
 dependencies = [
  "spool-domain",
 ]

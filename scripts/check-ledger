@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the migration ledger and guard test changes in the Git index."""
+"""Validate the final coverage ledger and guard test changes in the Git index."""
 from __future__ import annotations
 
 import argparse

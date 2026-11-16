@@ -34,9 +34,9 @@ pub use system_observation::SystemWindowObserver;
 pub use system_standin::{StandInWindowAttributes, SystemStandInPresenter};
 pub use system_window_writer::SystemWindowWriter;
 
-/// Cross-process daemon ownership lock shared by the Swift and Rust migration
-/// variants. Closing the file descriptor releases the lock, including after
-/// SIGKILL, so a crash cannot permanently prevent the next launch.
+/// Cross-process daemon ownership lock. Closing the file descriptor releases
+/// the lock, including after SIGKILL, so a crash cannot permanently prevent the
+/// next launch.
 pub struct InstanceLock {
     _file: File,
 }
