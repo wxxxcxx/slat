@@ -5,6 +5,7 @@
 mod config;
 mod display;
 mod engine;
+mod focus;
 mod geometry;
 mod ids;
 mod keybinding;
@@ -19,6 +20,10 @@ pub use config::{FocusWrapping, LayoutConfig, LayoutPadding, OffscreenCorner};
 pub use display::{DisplayInfo, SpaceSwitchOutcome};
 pub use engine::{
     EngineCommand, EngineCommandResult, EngineState, LayoutCommandStatus, WindowModel,
+};
+pub use focus::{
+    FocusBackdropPlacement, FocusBackdropPresenting, FocusCommand, FocusDirection, FocusOwner,
+    container_under_point, needs_placement,
 };
 pub use geometry::{Point, Rect, Size};
 pub use ids::{DisplayId, ProcessId, SpaceId, SpaceType, WindowId, WindowLayer};

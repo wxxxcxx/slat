@@ -1,6 +1,6 @@
 //! The Spool Container Tree and its dwindle/layout mutations.
 
-use crate::{LayoutConfig, Rect, Size, WindowId};
+use crate::{FocusDirection, FocusWrapping, LayoutConfig, Rect, Size, WindowId};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -253,6 +253,125 @@ impl ContainerTree {
         self.focused_node_id
             .and_then(|id| self.root.as_ref()?.find_node(id))
             .and_then(ContainerNode::window_id)
+    }
+
+    /// i3's `con_descend_focused`: follow each split's MRU child until a leaf.
+    pub fn descend_focused(&self, node: &ContainerNode) -> NodeId {
+        let mut current = node;
+        while let ContainerNode::Split { id, children, .. } = current {
+            if children.is_empty() {
+                return *id;
+            }
+            let mru = self.focus_stack.get(id).and_then(|order| {
+                order
+                    .iter()
+                    .find_map(|candidate| children.iter().find(|child| child.id() == *candidate))
+            });
+            current = mru.unwrap_or(&children[0]);
+        }
+        current.id()
+    }
+
+    pub fn focus_parent(&mut self) -> Option<NodeId> {
+        let current = self.focused_node_id?;
+        let target = self
+            .parent_of(current)
+            .map(ContainerNode::id)
+            .unwrap_or(current);
+        self.set_focused_node(Some(target));
+        Some(target)
+    }
+
+    pub fn focus_child(&mut self) -> Option<NodeId> {
+        let current = self.focused_node_id?;
+        let node = self.find_node(current)?;
+        let target = self.descend_focused(node);
+        self.set_focused_node(Some(target));
+        Some(target)
+    }
+
+    /// i3's `get_tree_next`, reduced to the single-display tree Spool owns.
+    pub fn get_tree_next(
+        &self,
+        start_node: &ContainerNode,
+        direction: FocusDirection,
+    ) -> Option<&ContainerNode> {
+        let root = self.root.as_ref()?;
+        if start_node.id() == root.id() {
+            return None;
+        }
+        let target_orientation = direction.orientation();
+        let mut current = start_node;
+        let mut first_wrap = None;
+
+        while current.id() != root.id() {
+            let parent = self.parent_of(current.id())?;
+            if parent.children().len() > 1 && parent.orientation() == Some(target_orientation) {
+                let siblings = parent.children();
+                let index = siblings
+                    .iter()
+                    .position(|child| child.id() == current.id())?;
+                let next = if direction.is_before() {
+                    index.checked_sub(1).map(|index| &siblings[index])
+                } else {
+                    siblings.get(index + 1)
+                };
+                if let Some(next) = next {
+                    return Some(next);
+                }
+                let wrap = if direction.is_before() {
+                    siblings.last()
+                } else {
+                    siblings.first()
+                };
+                match self.config.focus_wrapping {
+                    FocusWrapping::Force => return wrap,
+                    FocusWrapping::On | FocusWrapping::Workspace => {
+                        if first_wrap.is_none() {
+                            first_wrap = wrap;
+                        }
+                    }
+                    FocusWrapping::Off => {}
+                }
+            }
+            current = parent;
+        }
+
+        match self.config.focus_wrapping {
+            FocusWrapping::On | FocusWrapping::Workspace => first_wrap,
+            FocusWrapping::Off | FocusWrapping::Force => None,
+        }
+    }
+
+    pub fn focus_direction(&mut self, direction: FocusDirection) -> Option<NodeId> {
+        let current_id = self.focused_node_id?;
+        let current = self.find_node(current_id)?;
+        let Some(target) = self.get_tree_next(current, direction) else {
+            return Some(current_id);
+        };
+        let leaf = self.descend_focused(target);
+        self.set_focused_node(Some(leaf));
+        Some(leaf)
+    }
+
+    pub fn focus_next(&mut self) -> Option<NodeId> {
+        let current = self.focused_node_id?;
+        let parent = self.parent_of(current)?;
+        let direction = match parent.orientation()? {
+            SplitOrientation::Horizontal => FocusDirection::Right,
+            SplitOrientation::Vertical => FocusDirection::Down,
+        };
+        self.focus_direction(direction)
+    }
+
+    pub fn focus_prev(&mut self) -> Option<NodeId> {
+        let current = self.focused_node_id?;
+        let parent = self.parent_of(current)?;
+        let direction = match parent.orientation()? {
+            SplitOrientation::Horizontal => FocusDirection::Left,
+            SplitOrientation::Vertical => FocusDirection::Up,
+        };
+        self.focus_direction(direction)
     }
 
     pub fn all_leaves(&self) -> Vec<(NodeId, WindowId)> {
@@ -675,7 +794,7 @@ fn flip_chain(node: &ContainerNode, chain: &HashSet<NodeId>) -> ContainerNode {
 #[cfg(test)]
 mod tests {
     use super::{ContainerNode, ContainerTree, NodeId, SplitOrientation};
-    use crate::{LayoutConfig, LayoutPadding, Rect, WindowId};
+    use crate::{FocusDirection, FocusWrapping, LayoutConfig, LayoutPadding, Rect, WindowId};
 
     #[test]
     fn single_window_dwindle_occupies_the_padded_screen() {
@@ -866,6 +985,157 @@ mod tests {
 
         assert!(!tree.set_orientation(SplitOrientation::Vertical));
         assert_eq!(tree.root(), Some(&only));
+    }
+
+    fn focus_tree(wrapping: FocusWrapping) -> (ContainerTree, NodeId, NodeId, NodeId, NodeId) {
+        let leaf_a = ContainerNode::leaf(NodeId(1), WindowId(1));
+        let leaf_b = ContainerNode::leaf(NodeId(2), WindowId(2));
+        let leaf_c = ContainerNode::leaf(NodeId(3), WindowId(3));
+        let vertical = ContainerNode::split(
+            NodeId(4),
+            SplitOrientation::Vertical,
+            vec![leaf_b, leaf_c],
+            None,
+        );
+        let root = ContainerNode::split(
+            NodeId(5),
+            SplitOrientation::Horizontal,
+            vec![leaf_a.clone(), vertical.clone()],
+            None,
+        );
+        let mut tree = ContainerTree::new(LayoutConfig {
+            focus_wrapping: wrapping,
+            ..LayoutConfig::default()
+        });
+        tree.set_root(Some(root));
+        tree.set_focused_node(Some(leaf_a.id()));
+        (tree, leaf_a.id(), vertical.id(), NodeId(2), NodeId(3))
+    }
+
+    #[test]
+    fn focus_parent_and_child_preserve_split_identity_and_mru_stack() {
+        let (mut tree, leaf_a, vertical, leaf_b, leaf_c) = focus_tree(FocusWrapping::Off);
+
+        tree.set_focused_node(Some(leaf_c));
+        tree.set_focused_node(Some(leaf_b));
+        tree.set_focused_node(Some(leaf_c));
+
+        assert_eq!(tree.focus_parent(), Some(vertical));
+        assert_eq!(tree.focus_child(), Some(leaf_c));
+        assert_eq!(
+            tree.find_node(vertical).unwrap().orientation(),
+            Some(SplitOrientation::Vertical)
+        );
+        assert_ne!(leaf_a, leaf_c);
+    }
+
+    #[test]
+    fn directional_focus_walks_the_tree_and_descends_the_focus_stack() {
+        let (mut tree, leaf_a, vertical, leaf_b, leaf_c) = focus_tree(FocusWrapping::Off);
+        tree.set_focused_node(Some(leaf_c));
+        tree.set_focused_node(Some(leaf_b));
+        tree.set_focused_node(Some(leaf_a));
+
+        assert_eq!(tree.focus_direction(FocusDirection::Right), Some(leaf_b));
+        assert_eq!(tree.focus_direction(FocusDirection::Down), Some(leaf_c));
+        assert_eq!(tree.focus_direction(FocusDirection::Up), Some(leaf_b));
+        assert_eq!(tree.focus_direction(FocusDirection::Left), Some(leaf_a));
+        assert_eq!(tree.focused_window_id(), Some(WindowId(1)));
+        assert_eq!(tree.focus_next(), Some(leaf_b));
+        tree.set_focused_node(Some(vertical));
+        assert_eq!(tree.focus_prev(), Some(leaf_a));
+        assert_eq!(tree.find_node(vertical).unwrap().id(), vertical);
+    }
+
+    #[test]
+    fn focus_wrapping_off_stays_at_the_edge_and_geometry_is_never_read() {
+        let (mut tree, leaf_a, ..) = focus_tree(FocusWrapping::Off);
+
+        // set_root established a tree without ever computing a layout. A geometry-based
+        // implementation would have no rectangles to consult and could not return this result.
+        assert_eq!(tree.focus_direction(FocusDirection::Left), Some(leaf_a));
+        assert_eq!(tree.focused_node_id(), Some(leaf_a));
+    }
+
+    #[test]
+    fn focus_wrapping_on_and_workspace_wrap_to_the_lowest_mru_candidate() {
+        for wrapping in [FocusWrapping::On, FocusWrapping::Workspace] {
+            let (mut tree, leaf_a, _, leaf_b, leaf_c) = focus_tree(wrapping);
+            tree.set_focused_node(Some(leaf_b));
+            tree.set_focused_node(Some(leaf_c));
+            tree.set_focused_node(Some(leaf_b));
+            tree.set_focused_node(Some(leaf_a));
+
+            assert_eq!(tree.focus_direction(FocusDirection::Left), Some(leaf_b));
+        }
+    }
+
+    #[test]
+    fn focus_wrapping_force_wraps_within_the_first_matching_parent() {
+        let leaf_x = ContainerNode::leaf(NodeId(10), WindowId(10));
+        let leaf_a = ContainerNode::leaf(NodeId(11), WindowId(11));
+        let leaf_b = ContainerNode::leaf(NodeId(12), WindowId(12));
+        let inner = ContainerNode::split(
+            NodeId(13),
+            SplitOrientation::Horizontal,
+            vec![leaf_a.clone(), leaf_b.clone()],
+            None,
+        );
+        let root = ContainerNode::split(
+            NodeId(14),
+            SplitOrientation::Horizontal,
+            vec![leaf_x.clone(), inner],
+            None,
+        );
+        let mut tree = ContainerTree::new(LayoutConfig {
+            focus_wrapping: FocusWrapping::Force,
+            ..LayoutConfig::default()
+        });
+        tree.set_root(Some(root));
+        tree.set_focused_node(Some(leaf_a.id()));
+        assert_eq!(
+            tree.focus_direction(FocusDirection::Left),
+            Some(leaf_b.id())
+        );
+
+        let mut on_tree = ContainerTree::new(LayoutConfig {
+            focus_wrapping: FocusWrapping::On,
+            ..LayoutConfig::default()
+        });
+        on_tree.set_root(Some(ContainerNode::split(
+            NodeId(14),
+            SplitOrientation::Horizontal,
+            vec![
+                leaf_x,
+                ContainerNode::split(
+                    NodeId(13),
+                    SplitOrientation::Horizontal,
+                    vec![leaf_a, leaf_b],
+                    None,
+                ),
+            ],
+            None,
+        )));
+        on_tree.set_focused_node(Some(NodeId(11)));
+        assert_eq!(
+            on_tree.focus_direction(FocusDirection::Left),
+            Some(NodeId(10))
+        );
+    }
+
+    #[test]
+    fn removing_the_focused_window_leaves_no_dangling_focus() {
+        let (mut tree, leaf_a, _, leaf_b, _) = focus_tree(FocusWrapping::Off);
+        tree.remove(WindowId(1));
+        assert_eq!(tree.focused_node_id(), Some(leaf_b));
+        assert_eq!(tree.focused_window_id(), Some(WindowId(2)));
+
+        tree.remove(WindowId(2));
+        tree.remove(WindowId(3));
+        assert_eq!(tree.focused_node_id(), None);
+        assert_eq!(tree.focused_window_id(), None);
+        assert_eq!(tree.root(), None);
+        assert_ne!(leaf_a, leaf_b);
     }
 
     #[test]

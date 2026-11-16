@@ -1,5 +1,5 @@
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSEvent, NSRunningApplication, NSScreen};
+use objc2_app_kit::{NSApplicationActivationOptions, NSEvent, NSRunningApplication, NSScreen};
 use objc2_core_foundation::CFUUID;
 use objc2_foundation::NSRect;
 use spool_domain::{DisplayId, Point, Rect};
@@ -62,6 +62,12 @@ pub(crate) fn pointer_location() -> Result<Point, String> {
 pub(crate) fn app_is_hidden(pid: i32) -> bool {
     NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
         .is_some_and(|application| application.isHidden())
+}
+
+pub(crate) fn activate_application(pid: i32) -> bool {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid).is_some_and(|application| {
+        application.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows)
+    })
 }
 
 fn display_id(cg_display_id: u32) -> Option<DisplayId> {
