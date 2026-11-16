@@ -1,3 +1,8 @@
+use block2::RcBlock;
+use dispatch2::{
+    _dispatch_source_type_signal, DispatchObject, DispatchQueue, DispatchRetained, DispatchSource,
+    dispatch_source_type_t,
+};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplicationActivationOptions, NSEvent, NSRunningApplication, NSScreen};
 use objc2_core_foundation::CFUUID;
@@ -68,6 +73,40 @@ pub(crate) fn activate_application(pid: i32) -> bool {
     NSRunningApplication::runningApplicationWithProcessIdentifier(pid).is_some_and(|application| {
         application.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows)
     })
+}
+
+/// Retained signal sources for the lifetime of the AppKit main loop.
+pub struct ExitSignalSources {
+    _sources: Vec<DispatchRetained<DispatchSource>>,
+}
+
+/// Install SIGINT/SIGTERM as main-queue callbacks. The signals are ignored at
+/// the POSIX default level so libdispatch coalesces them into one callback.
+pub fn install_exit_signal_sources(
+    handler: impl Fn(i32) + Clone + Send + 'static,
+) -> Result<ExitSignalSources, String> {
+    unsafe {
+        libc::signal(libc::SIGINT, libc::SIG_IGN);
+        libc::signal(libc::SIGTERM, libc::SIG_IGN);
+    }
+    let queue = DispatchQueue::main();
+    let mut sources = Vec::with_capacity(2);
+    for signal in [libc::SIGINT, libc::SIGTERM] {
+        let source = unsafe {
+            DispatchSource::new(
+                std::ptr::addr_of!(_dispatch_source_type_signal) as dispatch_source_type_t,
+                signal as usize,
+                0,
+                Some(queue),
+            )
+        };
+        let callback = handler.clone();
+        let block = RcBlock::new(move || callback(signal));
+        unsafe { source.set_event_handler_with_block(RcBlock::as_ptr(&block)) };
+        source.resume();
+        sources.push(source);
+    }
+    Ok(ExitSignalSources { _sources: sources })
 }
 
 fn display_id(cg_display_id: u32) -> Option<DisplayId> {

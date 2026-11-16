@@ -153,11 +153,11 @@ id = "gracefulrestorerostertests-1"
 legacy_paths = ["Tests/SpoolOSTests/GracefulRestoreRosterTests.swift"]
 legacy_declaration_count = 7
 contracts = ["gracefulrestorerostertests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "23"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/restore.rs managed offscreen roster, visibility/clamp rules, per-window verification and hidden/minimized skips", "crates/spool-daemon/src/engine_host.rs floating/multi-display roster, diagnostic counts and exactly-once shutdown tests", "crates/spool-platform/src/bin/spool-system-probe.rs real visible-area, system-clamp, quit and signal restore probes" ]
+evidence = [ "cargo test -p spool-domain restore::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-system" ]
+coverage_retained = true
 
 
 [[suite]]
@@ -165,11 +165,11 @@ id = "gracefulrestoretests-1"
 legacy_paths = ["Tests/SpoolOSTests/GracefulRestoreTests.swift"]
 legacy_declaration_count = 5
 contracts = ["gracefulrestoretests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "23"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/restore.rs write refusal/non-landing diagnostics and readback-based success tests", "crates/spool-daemon/src/engine_host.rs one-error-per-window and exactly-once shutdown restore tests", "crates/spool-platform/src/bin/spool-system-probe.rs real AX write/readback restore evidence" ]
+evidence = [ "cargo test -p spool-domain restore::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-system" ]
+coverage_retained = true
 
 
 [[suite]]
@@ -321,9 +321,9 @@ id = "menutests-1"
 legacy_paths = ["Tests/SpoolOSTests/MenuTests.swift"]
 legacy_declaration_count = 1
 contracts = ["menutests-1"]
-owner = "14 + 18 + 25"
+owner = "14 + 18 + 23 + 25"
 disposition = "K"
-replacement = ["Tests/SpoolOSTests/MenuTests.swift", "ticket 18 focus menu direction mapping tests"]
+replacement = ["Tests/SpoolOSTests/MenuTests.swift", "ticket 18 focus menu direction mapping tests", "ticket 23 Stop/Quit restore timeout and incomplete-restore warning surface"]
 evidence = ["swift test --package-path . --filter MenuTests", "./scripts/test-e2e"]
 coverage_retained = true
 
@@ -345,11 +345,11 @@ id = "multidisplayrestoretests-1"
 legacy_paths = ["Tests/SpoolOSTests/MultiDisplayRestoreTests.swift"]
 legacy_declaration_count = 3
 contracts = ["multidisplayrestoretests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "23"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/restore.rs all-display offscreen/visible predicates and centered target behavior", "crates/spool-daemon/src/engine_host.rs secondary-display roster test", "crates/spool-platform/src/bin/spool-system-probe.rs real secondary-display probe when hardware is available, explicit single-display boundary otherwise" ]
+evidence = [ "cargo test -p spool-domain restore::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-system" ]
+coverage_retained = true
 
 
 [[suite]]
@@ -369,11 +369,11 @@ id = "rescueownparkedtests-1"
 legacy_paths = ["Tests/SpoolOSTests/RescueOwnParkedTests.swift"]
 legacy_declaration_count = 2
 contracts = ["rescueownparkedtests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "23"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/layout.rs parks_real_window/parked_window_ids projections from existing LayoutMemory", "crates/spool-daemon/src/engine_host.rs rescue skips own parked windows and still moves a genuine orphan", "crates/spool-platform/src/bin/spool-system-probe.rs real parked-window restore lifecycle" ]
+evidence = [ "cargo test -p spool-domain restore::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-system" ]
+coverage_retained = true
 
 
 [[suite]]
@@ -393,11 +393,11 @@ id = "rescuetests-1"
 legacy_paths = ["Tests/SpoolOSTests/RescueTests.swift"]
 legacy_declaration_count = 6
 contracts = ["rescuetests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "23"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/restore.rs RescueOutcome counts and all CLI summary/exit-code branches", "crates/spool-daemon/src/engine_host.rs rescue scanned/readable/offscreen/moved behavior and diagnostics", "crates/spool-cli/src/lib.rs rescue payload handling", "scripts/test-e2e.py Swift/Rust rescue text, errors, exit codes, UDS payload and daemon-missing parity" ]
+evidence = [ "cargo test -p spool-domain restore::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-e2e" ]
+coverage_retained = true
 
 
 [[suite]]
@@ -441,10 +441,10 @@ id = "spoolostests-1"
 legacy_paths = ["Tests/SpoolOSTests/SpoolOSTests.swift"]
 legacy_declaration_count = 7
 contracts = ["spoolostests-1"]
-owner = "16 + 18 + 22 + 26"
+owner = "16 + 18 + 22 + 23 + 26"
 disposition = "R"
-replacement = [ "crates/spool-domain/src/geometry.rs and window.rs value tests", "crates/spool-platform/src/system_desktop.rs read ports", "crates/spool-platform/src/focus_backdrop.rs AppKit focus visual adapter", "crates/spool-platform/src/bin/spool-system-probe.rs real window/focus/permission/ScreenCaptureKit facts", "ticket 22 retains capture failure coverage; ticket 26 still owns transitional facade removal" ]
-evidence = [ "cargo test -p spool-domain", "cargo test -p spool-cli", "cargo test -p spool-daemon snapshot_worker::tests", "./scripts/test-system" ]
+replacement = [ "crates/spool-domain/src/geometry.rs and window.rs value tests", "crates/spool-platform/src/system_desktop.rs read ports including movable/minimized/hidden facts", "crates/spool-platform/src/focus_backdrop.rs AppKit focus visual adapter", "crates/spool-platform/src/bin/spool-system-probe.rs real window/focus/permission/ScreenCaptureKit/restore facts", "ticket 22 retains capture failure coverage; ticket 23 retains rescue/restore facts; ticket 26 still owns transitional facade removal" ]
+evidence = [ "cargo test -p spool-domain", "cargo test -p spool-cli", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-system" ]
 coverage_retained = false
 
 

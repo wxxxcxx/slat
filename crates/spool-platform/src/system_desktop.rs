@@ -52,6 +52,13 @@ impl WindowReading for SystemDesktop {
             if !filter.allows_metadata(&window, own_process) {
                 continue;
             }
+            // Restore's broad inventory must stay a cheap WindowServer scan:
+            // it asks Accessibility only for the few managed candidates it
+            // later reads and writes.
+            if !filter.standard_windows_only {
+                output.push(window);
+                continue;
+            }
             let (standard, accessibility_frame) =
                 match super::accessibility::locate_window(window.pid, window.id) {
                     Ok(Some(element)) => match super::accessibility::read_facts(&element) {

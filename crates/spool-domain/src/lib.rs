@@ -16,6 +16,7 @@ mod layout;
 mod observation;
 mod ports;
 mod reconcile;
+mod restore;
 mod standin;
 mod tree;
 mod window;
@@ -53,6 +54,10 @@ pub use ports::{
 pub use reconcile::{
     DEFAULT_RECONCILE_INTERVAL, DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate,
     ReconcileScheduler, SyncStep,
+};
+pub use restore::{
+    RESCUE_SIZE, RESTORE_ATTEMPTS, RESTORE_SETTLE, RESTORE_SIZE, RescueOutcome, RescueSummary,
+    RestoreService, centered, frame_is_visible, is_offscreen,
 };
 pub use standin::{SnapshotTarget, StandIn, StandInContent, StandInPresenter};
 pub use tree::{ContainerNode, ContainerTree, NodeId, SplitOrientation};

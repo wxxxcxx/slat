@@ -257,6 +257,22 @@ impl LayoutMemory {
         self.unconfirmed_streak.clear();
     }
 
+    /// Windows whose last applied effect parked the real window offscreen.
+    /// Rescue uses this projection instead of introducing a second parked-state
+    /// record.
+    pub fn parked_window_ids(&self) -> Vec<WindowId> {
+        self.last_applied
+            .iter()
+            .filter_map(|(window_id, effect)| effect.parks_real_window().then_some(*window_id))
+            .collect()
+    }
+
+    pub fn parks_real_window(&self, window_id: WindowId) -> bool {
+        self.last_applied
+            .get(&window_id)
+            .is_some_and(|effect| effect.parks_real_window())
+    }
+
     fn record_applied(&mut self, window_id: WindowId, effect: LayoutEffect) {
         self.last_applied.insert(window_id, effect);
     }

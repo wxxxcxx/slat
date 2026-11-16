@@ -283,6 +283,31 @@ impl WindowModel {
         }
     }
 
+    /// Membership across the current tree, every retained Space tree, and the
+    /// floating layer. This answers the past-tense question "has Spool managed
+    /// this window?" without consulting classification for an offscreen window.
+    pub fn all_managed_window_ids(&self) -> Vec<WindowId> {
+        let mut ids = self
+            .tree
+            .all_window_ids()
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        for tree in self.space_trees.values() {
+            ids.extend(tree.all_window_ids());
+        }
+        ids.extend(self.floating_layer.order().iter().copied());
+        ids.into_iter().collect()
+    }
+
+    pub fn contains_window(&self, window_id: WindowId) -> bool {
+        self.tree.find_leaf(window_id).is_some()
+            || self
+                .space_trees
+                .values()
+                .any(|tree| tree.find_leaf(window_id).is_some())
+            || self.floating_layer.contains(window_id)
+    }
+
     pub fn initialized_spaces(&self) -> Vec<SpaceId> {
         let mut spaces: Vec<_> = self.space_trees.keys().copied().collect();
         if let Some(current) = self.current_space {
@@ -992,5 +1017,19 @@ mod tests {
         );
         assert!(engine.model().tree.all_window_ids().is_empty());
         assert_eq!(engine.model().floating_layer().order(), &[WindowId(1)]);
+    }
+
+    #[test]
+    fn managed_membership_includes_retained_space_trees_and_floating_windows() {
+        let mut engine = focusable_engine();
+        engine.switch_space(SpaceId(2));
+        engine.add_floating_window(WindowId(8));
+        assert!(engine.model().tree.all_window_ids().is_empty());
+        assert_eq!(
+            engine.model().all_managed_window_ids(),
+            vec![WindowId(1), WindowId(2), WindowId(3), WindowId(8)]
+        );
+        assert!(engine.model().contains_window(WindowId(2)));
+        assert!(engine.model().contains_window(WindowId(8)));
     }
 }

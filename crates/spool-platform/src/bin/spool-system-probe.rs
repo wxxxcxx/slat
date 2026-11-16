@@ -11,10 +11,11 @@ use spool_domain::{
     DisplayAndSpaceReading, EngineCommand, EngineCommandResult, EngineState, FloatingGeometry,
     FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection, FocusOwner, GeometryOutcome,
     LayoutConfig, LayoutMemory, LayoutPadding, ManualReconcileOutcome, NodeId, PermissionReading,
-    Point, PointerReading, ReconcileScheduler, Rect, SnapshotTarget, SplitOrientation, StandIn,
-    StandInContent, StandInPresenter, SystemEvent, SystemEventObserving, WindowFactChange,
-    WindowFilterOptions, WindowId, WindowObserving, WindowReading, WindowTileState, WindowWriting,
-    apply_layout, evaluate_window_state,
+    Point, PointerReading, ReconcileScheduler, Rect, RestoreService, SnapshotTarget,
+    SplitOrientation, StandIn, StandInContent, StandInPresenter, SystemEvent, SystemEventObserving,
+    WindowFactChange, WindowFilterOptions, WindowId, WindowObserving, WindowReading,
+    WindowTileState, WindowWriting, apply_layout, evaluate_window_state, frame_is_visible,
+    is_offscreen,
 };
 use spool_platform::{
     SystemCapture, SystemDesktop, SystemEventSources, SystemFocusBackdrop, SystemStandInPresenter,
@@ -23,8 +24,10 @@ use spool_platform::{
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
-use std::process::Command;
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
 use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -58,6 +61,7 @@ fn main() {
     }
 }
 
+#[derive(Debug)]
 enum ProbeFailure {
     Permission(String),
     Failed(String),
@@ -102,6 +106,7 @@ fn run_probe() -> Result<(), ProbeFailure> {
     let id_path = root.join("window-id");
     let ready_path = root.join("ready");
     let pid_path = root.join("helper-pid");
+    let control_path = root.join("helper-control");
 
     let events = Rc::new(RefCell::new(Vec::<SystemEvent>::new()));
     let mut event_source = SystemEventSources::new();
@@ -168,6 +173,7 @@ fn run_probe() -> Result<(), ProbeFailure> {
         .arg(&id_path)
         .arg(&ready_path)
         .arg(&pid_path)
+        .arg(&control_path)
         .status()
         .map_err(|error| format!("launch AppKit helper through LaunchServices: {error}"))?;
     if !open_status.success() {
@@ -293,7 +299,7 @@ fn run_probe() -> Result<(), ProbeFailure> {
     // for the real window-fact and geometry probes below.
     let _ = observer.observe_applications(&[helper_pid]);
 
-    let result = probe_window(&desktop, window_id, &root).and_then(|_| {
+    let result = probe_window(&desktop, &window_ids, &root).and_then(|_| {
         let displays = desktop
             .displays()
             .map_err(|error| ProbeFailure::Failed(format!("display enumeration: {error}")))?;
@@ -306,6 +312,18 @@ fn run_probe() -> Result<(), ProbeFailure> {
             .and_then(|_| probe_floating(&desktop, &window_ids, display.visible_frame))
     });
     if result.is_ok() {
+        let shutdown_result = probe_shutdown_restore_paths(&desktop, &window_ids, &root)
+            .and_then(|_| probe_restore_skip_boundaries(&desktop, &window_ids, helper_pid, &root));
+        if let Err(error) = shutdown_result {
+            unsafe { libc::kill(helper_pid.0, libc::SIGKILL) };
+            eprintln!(
+                "system probe root retained for diagnosis: {}",
+                root.display()
+            );
+            observer.stop();
+            event_source.stop();
+            return Err(error);
+        }
         if let Some(application) =
             NSRunningApplication::runningApplicationWithProcessIdentifier(helper_pid.0)
         {
@@ -354,9 +372,12 @@ fn fact_kind(change: &WindowFactChange) -> &'static str {
 
 fn probe_window(
     desktop: &SystemDesktop,
-    expected_id: WindowId,
+    window_ids: &[WindowId],
     probe_root: &Path,
 ) -> Result<(), ProbeFailure> {
+    let expected_id = *window_ids
+        .first()
+        .ok_or_else(|| ProbeFailure::Failed("helper reported no windows".into()))?;
     let mut filter = WindowFilterOptions::on_screen_any_window();
     filter.excludes_own_process_windows = false;
     let windows = desktop
@@ -469,6 +490,15 @@ fn probe_window(
         )));
     }
     probe_window_writes(desktop, expected_id, display.visible_frame, limits)?;
+    probe_restore_visible_and_clamp(
+        desktop,
+        window_ids[0],
+        *window_ids.get(2).ok_or_else(|| {
+            ProbeFailure::Failed("restore probe needs three helper windows".into())
+        })?,
+        display.visible_frame,
+    )?;
+    probe_multidisplay_restore(desktop, window_ids[1], &displays)?;
 
     let spaces = display
         .spaces
@@ -541,6 +571,129 @@ fn probe_window(
         )));
     }
     println!("pointer_location={:.0},{:.0}", pointer.x, pointer.y);
+    Ok(())
+}
+
+fn probe_restore_visible_and_clamp(
+    desktop: &SystemDesktop,
+    visible_id: WindowId,
+    clamped_id: WindowId,
+    visible_frame: Rect,
+) -> Result<(), ProbeFailure> {
+    let writer = SystemWindowWriter::new();
+    let offscreen = Rect::new(
+        visible_frame.origin.x + visible_frame.size.width - 1.0,
+        visible_frame.origin.y + visible_frame.size.height / 2.0 - 300.0,
+        600.0,
+        600.0,
+    );
+    writer
+        .park(visible_id, offscreen)
+        .map_err(|error| ProbeFailure::Failed(format!("park visible-restore probe: {error}")))?;
+    let parked = desktop
+        .live_window(visible_id)
+        .map_err(|error| ProbeFailure::Failed(format!("parked frame readback: {error}")))?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| ProbeFailure::Failed("parked frame was unreadable".into()))?;
+    if !is_offscreen(parked, &[visible_frame]) {
+        return Err(ProbeFailure::Failed(format!(
+            "the restore probe could not park the helper offscreen: {parked:?}"
+        )));
+    }
+    let diagnostics = ProbeDiagnostics::default();
+    let service = RestoreService::new(desktop, desktop, &writer, &diagnostics);
+    let unrestored = service.graceful_restore(&[visible_id], &[visible_id]);
+    let restored = desktop
+        .live_window(visible_id)
+        .map_err(|error| ProbeFailure::Failed(format!("restored frame readback: {error}")))?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| ProbeFailure::Failed("restored frame was unreadable".into()))?;
+    if unrestored != 0 || !frame_is_visible(restored, &[visible_frame]) {
+        return Err(ProbeFailure::Failed(format!(
+            "graceful restore did not place helper #{} in the visible area: unrestored={unrestored} frame={restored:?}",
+            visible_id.0
+        )));
+    }
+    println!(
+        "graceful_restore=visible window:{} frame:{:.0}x{:.0} at {:.0},{:.0}",
+        visible_id.0,
+        restored.size.width,
+        restored.size.height,
+        restored.origin.x,
+        restored.origin.y
+    );
+
+    writer
+        .park(clamped_id, offscreen)
+        .map_err(|error| ProbeFailure::Failed(format!("park clamped-restore probe: {error}")))?;
+    let unrestored = service.graceful_restore(&[clamped_id], &[clamped_id]);
+    let clamped = desktop
+        .live_window(clamped_id)
+        .map_err(|error| ProbeFailure::Failed(format!("clamped frame readback: {error}")))?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| ProbeFailure::Failed("clamped frame was unreadable".into()))?;
+    if unrestored != 0 || !frame_is_visible(clamped, &[visible_frame]) {
+        return Err(ProbeFailure::Failed(format!(
+            "system-clamped restore was not accepted as visible: unrestored={unrestored} frame={clamped:?}"
+        )));
+    }
+    println!(
+        "graceful_restore=systemClamp window:{} frame:{:.0}x{:.0} at {:.0},{:.0}",
+        clamped_id.0, clamped.size.width, clamped.size.height, clamped.origin.x, clamped.origin.y
+    );
+    Ok(())
+}
+
+fn probe_multidisplay_restore(
+    desktop: &SystemDesktop,
+    window_id: WindowId,
+    displays: &[spool_domain::DisplayInfo],
+) -> Result<(), ProbeFailure> {
+    let Some(second_display) = displays.iter().find(|display| !display.is_active) else {
+        println!("multi_display_restore=not_performed reason:single_display");
+        return Ok(());
+    };
+    let visible = second_display.visible_frame;
+    let destination = Rect::new(
+        visible.origin.x + 30.0,
+        visible.origin.y + 30.0,
+        500.0,
+        350.0,
+    );
+    let writer = SystemWindowWriter::new();
+    writer
+        .place(window_id, destination, false)
+        .map_err(|error| ProbeFailure::Failed(format!("move helper to second display: {error}")))?;
+    let before = desktop
+        .live_window(window_id)
+        .map_err(|error| ProbeFailure::Failed(format!("second-display readback: {error}")))?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| ProbeFailure::Failed("second-display frame was unreadable".into()))?;
+    if !frame_is_visible(before, &[visible]) {
+        return Err(ProbeFailure::Failed(format!(
+            "helper did not land in the second display visible frame: {before:?}"
+        )));
+    }
+    let diagnostics = ProbeDiagnostics::default();
+    let service = RestoreService::new(desktop, desktop, &writer, &diagnostics);
+    let unrestored = service.graceful_restore(&[window_id], &[]);
+    let after = desktop
+        .live_window(window_id)
+        .map_err(|error| ProbeFailure::Failed(format!("second-display restore readback: {error}")))?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| {
+            ProbeFailure::Failed("second-display restore frame was unreadable".into())
+        })?;
+    if unrestored != 0 || after != before || !diagnostics.0.borrow().is_empty() {
+        return Err(ProbeFailure::Failed(format!(
+            "a visible second-display window was not left alone: before={before:?} after={after:?} unrestored={unrestored} diagnostics={:?}",
+            diagnostics.0.borrow()
+        )));
+    }
+    println!(
+        "multi_display_restore=passed display:{} frame:{:.0}x{:.0} at {:.0},{:.0}",
+        second_display.id.0, after.size.width, after.size.height, after.origin.x, after.origin.y
+    );
     Ok(())
 }
 
@@ -863,7 +1016,7 @@ fn probe_manual_reconcile(
         ));
     }
     let mut memory = LayoutMemory::default();
-    let diagnostics = ProbeDiagnostics;
+    let diagnostics = ProbeDiagnostics::default();
     let mut standins = ProbeStandIns;
     let report = apply_layout(
         &tree,
@@ -901,7 +1054,8 @@ impl StandInPresenter for ProbeStandIns {
     fn unregister_snapshot(&mut self, _stand_in: StandIn) {}
 }
 
-struct ProbeDiagnostics;
+#[derive(Clone, Default)]
+struct ProbeDiagnostics(Rc<RefCell<Vec<DiagnosticEvent>>>);
 
 impl DiagnosticsReporting for ProbeDiagnostics {
     fn is_enabled(&self, level: spool_domain::DiagnosticLevel) -> bool {
@@ -913,7 +1067,410 @@ impl DiagnosticsReporting for ProbeDiagnostics {
             "probe_diagnostic={:?} message:{:?} fields:{:?}",
             event.level, event.message, event.fields
         );
+        self.0.borrow_mut().push(event);
     }
+}
+
+fn probe_shutdown_restore_paths(
+    desktop: &SystemDesktop,
+    window_ids: &[WindowId],
+    root: &Path,
+) -> Result<(), ProbeFailure> {
+    let daemon = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
+        .map(PathBuf::from)
+        .ok_or_else(|| ProbeFailure::Failed("SPOOL_RUST_DAEMON_PATH is not set".into()))?;
+    let displays = desktop
+        .displays()
+        .map_err(|error| ProbeFailure::Failed(format!("shutdown display read: {error}")))?;
+    let visible = displays
+        .iter()
+        .find(|display| display.is_active)
+        .or_else(|| displays.first())
+        .map(|display| display.visible_frame)
+        .ok_or_else(|| ProbeFailure::Failed("no display for shutdown restore probe".into()))?;
+
+    park_for_restore(desktop, window_ids[0], visible)?;
+    let quit_root = root.join("daemon-quit");
+    fs::create_dir_all(&quit_root).map_err(|error| format!("create quit probe dir: {error}"))?;
+    let quit_socket = probe_socket_path("quit");
+    let mut quit_child = spawn_restore_daemon(&daemon, window_ids[0], &quit_root, &quit_socket)?;
+    if let Err(error) = wait_for_live_socket(&quit_socket, Duration::from_secs(5)) {
+        let _ = quit_child.kill();
+        let _ = quit_child.wait();
+        let output = fs::read_to_string(quit_root.join("daemon.out")).unwrap_or_default();
+        let log = fs::read_to_string(quit_root.join("daemon.log")).unwrap_or_default();
+        return Err(ProbeFailure::Failed(format!(
+            "{error:?}; daemon output: {output}; daemon log: {log}"
+        )));
+    }
+    wait_for_log_stage(
+        &quit_root.join("daemon.log"),
+        "run_loop_enter",
+        Duration::from_secs(3),
+    )?;
+    let quit_response = send_probe_rpc(
+        &quit_socket,
+        r#"{"id":"system-probe-quit","method":"quit"}"#,
+        Duration::from_secs(12),
+    )?;
+    if !quit_response.contains(r#""success":true"#) || !quit_response.contains(r#""unrestored":0"#)
+    {
+        let _ = quit_child.kill();
+        return Err(ProbeFailure::Failed(format!(
+            "quit RPC did not report a completed restore: {quit_response}"
+        )));
+    }
+    wait_for_child_exit(&mut quit_child, Duration::from_secs(8))?;
+    assert_restore_log(&quit_root.join("daemon.log"), "quit_rpc", true)?;
+    assert_restored_visible(desktop, window_ids[0], visible, "quit")?;
+
+    park_for_restore(desktop, window_ids[1], visible)?;
+    let signal_root = root.join("daemon-signal");
+    fs::create_dir_all(&signal_root)
+        .map_err(|error| format!("create signal probe dir: {error}"))?;
+    let signal_socket = probe_socket_path("signal");
+    let mut signal_child =
+        spawn_restore_daemon(&daemon, window_ids[1], &signal_root, &signal_socket)?;
+    if let Err(error) = wait_for_live_socket(&signal_socket, Duration::from_secs(5)) {
+        let _ = signal_child.kill();
+        let _ = signal_child.wait();
+        let output = fs::read_to_string(signal_root.join("daemon.out")).unwrap_or_default();
+        let log = fs::read_to_string(signal_root.join("daemon.log")).unwrap_or_default();
+        return Err(ProbeFailure::Failed(format!(
+            "{error:?}; daemon output: {output}; daemon log: {log}"
+        )));
+    }
+    wait_for_log_stage(
+        &signal_root.join("daemon.log"),
+        "run_loop_enter",
+        Duration::from_secs(3),
+    )?;
+    unsafe { libc::kill(signal_child.id() as i32, libc::SIGTERM) };
+    wait_for_child_exit(&mut signal_child, Duration::from_secs(8))?;
+    assert_restore_log(&signal_root.join("daemon.log"), "signal", false)?;
+    assert_restored_visible(desktop, window_ids[1], visible, "signal")?;
+    println!("quit_signal_restore=quitRpc,signal exactly_once");
+    Ok(())
+}
+
+fn spawn_restore_daemon(
+    daemon: &Path,
+    window_id: WindowId,
+    root: &Path,
+    socket: &Path,
+) -> Result<Child, ProbeFailure> {
+    let output = std::fs::File::create(root.join("daemon.out"))
+        .map_err(|error| format!("create daemon output: {error}"))?;
+    let error_output = output
+        .try_clone()
+        .map_err(|error| format!("clone daemon output: {error}"))?;
+    Command::new(daemon)
+        .arg("run")
+        .env("SPOOL_SOCKET_PATH", socket)
+        .env("SPOOL_DAEMON_LOG", root.join("daemon.log"))
+        .env("SPOOL_CONFIG_PATH", root.join("init.lua"))
+        .env("SPOOL_SYSTEM_PROBE_WINDOW_IDS", window_id.0.to_string())
+        .stdin(std::process::Stdio::null())
+        .stdout(output)
+        .stderr(error_output)
+        .spawn()
+        .map_err(|error| ProbeFailure::Failed(format!("spawn restore daemon: {error}")))
+}
+
+fn probe_socket_path(label: &str) -> PathBuf {
+    PathBuf::from(format!(
+        "/tmp/spool-t23-{label}-{}-{}.sock",
+        std::process::id(),
+        now_nanos()
+    ))
+}
+
+fn wait_for_log_stage(path: &Path, stage: &str, timeout: Duration) -> Result<(), ProbeFailure> {
+    let needle = format!(r#""stage":"{stage}""#);
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if fs::read_to_string(path).is_ok_and(|text| text.contains(&needle)) {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    Err(ProbeFailure::Failed(format!(
+        "daemon did not reach {stage}: {}",
+        path.display()
+    )))
+}
+
+fn wait_for_live_socket(socket: &Path, timeout: Duration) -> Result<(), ProbeFailure> {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if UnixStream::connect(socket).is_ok() {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Err(ProbeFailure::Failed(format!(
+        "restore daemon socket did not become live: {}",
+        socket.display()
+    )))
+}
+
+fn send_probe_rpc(socket: &Path, payload: &str, timeout: Duration) -> Result<String, ProbeFailure> {
+    let mut client = UnixStream::connect(socket)
+        .map_err(|error| format!("connect to restore daemon: {error}"))?;
+    client
+        .set_read_timeout(Some(timeout))
+        .map_err(|error| format!("set probe RPC timeout: {error}"))?;
+    client
+        .write_all(payload.as_bytes())
+        .map_err(|error| format!("write probe RPC: {error}"))?;
+    client
+        .shutdown(std::net::Shutdown::Write)
+        .map_err(|error| format!("finish probe RPC: {error}"))?;
+    let mut response = String::new();
+    client
+        .read_to_string(&mut response)
+        .map_err(|error| format!("read probe RPC response: {error}"))?;
+    Ok(response)
+}
+
+fn wait_for_child_exit(child: &mut Child, timeout: Duration) -> Result<(), ProbeFailure> {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|error| format!("wait for restore daemon: {error}"))?
+        {
+            if status.success() {
+                return Ok(());
+            }
+            return Err(ProbeFailure::Failed(format!(
+                "restore daemon exited with {status}"
+            )));
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    Err(ProbeFailure::Failed(
+        "restore daemon did not exit after shutdown".into(),
+    ))
+}
+
+fn assert_restore_log(path: &Path, reason: &str, expect_rpc: bool) -> Result<(), ProbeFailure> {
+    let text = fs::read_to_string(path).map_err(|error| format!("read restore log: {error}"))?;
+    for stage in [
+        "shutdown_restore_started",
+        "shutdown_restore_completed",
+        "stopped",
+    ] {
+        let count = text.matches(&format!(r#""stage":"{stage}""#)).count();
+        if count != 1 {
+            return Err(ProbeFailure::Failed(format!(
+                "shutdown stage {stage} ran {count} times: {text}"
+            )));
+        }
+    }
+    let started = text
+        .find(r#""stage":"shutdown_restore_started""#)
+        .expect("checked start stage");
+    let completed = text
+        .find(r#""stage":"shutdown_restore_completed""#)
+        .expect("checked completion stage");
+    let stopped = text
+        .find(r#""stage":"stopped""#)
+        .expect("checked stopped stage");
+    if !(started < completed && completed < stopped && text.contains(reason)) {
+        return Err(ProbeFailure::Failed(format!(
+            "shutdown restore ordering/reason mismatch: {text}"
+        )));
+    }
+    let rpc_answered = text.matches(r#""stage":"rpc_answered""#).count();
+    if expect_rpc {
+        let answered = text
+            .find(r#""stage":"rpc_answered""#)
+            .ok_or_else(|| ProbeFailure::Failed("quit log omitted RPC response".into()))?;
+        if !(completed < answered && answered < stopped) {
+            return Err(ProbeFailure::Failed(
+                "quit response was not written after restore completed".into(),
+            ));
+        }
+        if rpc_answered != 1 {
+            return Err(ProbeFailure::Failed(format!(
+                "quit response was written {rpc_answered} times"
+            )));
+        }
+    } else if rpc_answered != 0 {
+        return Err(ProbeFailure::Failed(
+            "signal shutdown wrote an RPC response".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn park_for_restore(
+    desktop: &SystemDesktop,
+    window_id: WindowId,
+    visible: Rect,
+) -> Result<(), ProbeFailure> {
+    let offscreen = Rect::new(
+        visible.origin.x + visible.size.width - 1.0,
+        visible.origin.y + visible.size.height / 2.0 - 300.0,
+        600.0,
+        600.0,
+    );
+    SystemWindowWriter::new()
+        .park(window_id, offscreen)
+        .map_err(|error| ProbeFailure::Failed(format!("park shutdown helper: {error}")))?;
+    let frame = desktop
+        .live_window(window_id)
+        .map_err(|error| ProbeFailure::Failed(format!("shutdown park readback: {error}")))?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| ProbeFailure::Failed("shutdown parked frame unreadable".into()))?;
+    if !is_offscreen(frame, &[visible]) {
+        return Err(ProbeFailure::Failed(format!(
+            "shutdown helper did not remain parked: {frame:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn assert_restored_visible(
+    desktop: &SystemDesktop,
+    window_id: WindowId,
+    visible: Rect,
+    label: &str,
+) -> Result<(), ProbeFailure> {
+    let frame = desktop
+        .live_window(window_id)
+        .map_err(|error| ProbeFailure::Failed(format!("{label} restore readback: {error}")))?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| ProbeFailure::Failed(format!("{label} restore frame unreadable")))?;
+    if !frame_is_visible(frame, &[visible]) {
+        return Err(ProbeFailure::Failed(format!(
+            "{label} left helper offscreen: {frame:?}"
+        )));
+    }
+    println!(
+        "shutdown_restore={label} window:{} frame:{:.0}x{:.0} at {:.0},{:.0}",
+        window_id.0, frame.size.width, frame.size.height, frame.origin.x, frame.origin.y
+    );
+    Ok(())
+}
+
+fn probe_restore_skip_boundaries(
+    desktop: &SystemDesktop,
+    window_ids: &[WindowId],
+    helper_pid: spool_domain::ProcessId,
+    probe_root: &Path,
+) -> Result<(), ProbeFailure> {
+    let displays = desktop
+        .displays()
+        .map_err(|error| ProbeFailure::Failed(format!("boundary display read: {error}")))?;
+    let visible = displays
+        .iter()
+        .find(|display| display.is_active)
+        .or_else(|| displays.first())
+        .map(|display| display.visible_frame)
+        .ok_or_else(|| ProbeFailure::Failed("no display for restore boundaries".into()))?;
+    let writer = SystemWindowWriter::new();
+    let diagnostics = ProbeDiagnostics::default();
+    let service = RestoreService::new(desktop, desktop, &writer, &diagnostics);
+
+    park_for_restore(desktop, window_ids[2], visible)?;
+    writer
+        .minimize(window_ids[2])
+        .map_err(|error| ProbeFailure::Failed(format!("minimize restore boundary: {error}")))?;
+    wait_for_window_fact(window_ids[2], Duration::from_secs(3), |window| {
+        window.is_minimized
+    })?;
+    let before_minimized = desktop
+        .live_window(window_ids[2])
+        .ok()
+        .flatten()
+        .and_then(|window| window.frame);
+    let unrestored = service.graceful_restore(window_ids, &[]);
+    let after_minimized = desktop
+        .live_window(window_ids[2])
+        .ok()
+        .flatten()
+        .and_then(|window| window.frame);
+    if unrestored != 0 || before_minimized != after_minimized {
+        return Err(ProbeFailure::Failed(format!(
+            "minimized helper was treated as unrestored or moved: before={before_minimized:?} after={after_minimized:?} count={unrestored}"
+        )));
+    }
+    println!("graceful_restore_boundary=minimized left_alone");
+
+    park_for_restore(desktop, window_ids[0], visible)?;
+    let application = NSRunningApplication::runningApplicationWithProcessIdentifier(helper_pid.0)
+        .ok_or_else(|| {
+        ProbeFailure::Failed("helper NSRunningApplication unavailable".into())
+    })?;
+    fs::write(probe_root.join("helper-control"), b"hide\n")
+        .map_err(|error| format!("request helper hide: {error}"))?;
+    wait_for_window_fact(window_ids[0], Duration::from_secs(3), |window| {
+        window.is_hidden
+    })?;
+    let before_hidden = desktop
+        .live_window(window_ids[0])
+        .ok()
+        .flatten()
+        .and_then(|window| window.frame);
+    let unrestored = service.graceful_restore(&[window_ids[0]], &[]);
+    let after_hidden = desktop
+        .live_window(window_ids[0])
+        .ok()
+        .flatten()
+        .and_then(|window| window.frame);
+    if unrestored != 0 || before_hidden != after_hidden {
+        return Err(ProbeFailure::Failed(format!(
+            "hidden helper was treated as unrestored or moved: before={before_hidden:?} after={after_hidden:?} count={unrestored}"
+        )));
+    }
+    println!("graceful_restore_boundary=hidden left_alone");
+
+    let mut filter = WindowFilterOptions::anywhere_any_window();
+    filter.excludes_own_process_windows = false;
+    let unreadable = desktop
+        .windows(filter, None)
+        .map_err(|error| ProbeFailure::Failed(format!("unreadable scan: {error}")))?
+        .into_iter()
+        .filter_map(|window| desktop.live_window(window.id).ok().flatten())
+        .filter(|window| window.frame.is_none())
+        .count();
+    if unreadable == 0 {
+        println!("unreadable_frame=not_observed reason:no_safe_real_window_with_missing_ax_frame");
+    } else {
+        println!("unreadable_frame=observed count:{unreadable} no_write_attempted");
+    }
+    fs::write(probe_root.join("helper-control"), b"unhide\n")
+        .map_err(|error| format!("request helper unhide: {error}"))?;
+    let _ = application;
+    Ok(())
+}
+
+fn wait_for_window_fact(
+    window_id: WindowId,
+    timeout: Duration,
+    predicate: impl Fn(&spool_domain::LiveWindow) -> bool,
+) -> Result<(), ProbeFailure> {
+    let desktop = SystemDesktop::new();
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if let Ok(Some(window)) = desktop.live_window(window_id)
+            && predicate(&window)
+        {
+            return Ok(());
+        }
+        if CFRunLoop::current().is_some() {
+            CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, 0.05, false);
+        } else {
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    Err(ProbeFailure::Failed(format!(
+        "timed out waiting for restore boundary fact on window #{}",
+        window_id.0
+    )))
 }
 
 fn container_geometry_for(window_id: WindowId, screen_bounds: Rect) -> Rect {
@@ -1402,6 +1959,7 @@ fn run_window_helper(args: &[String]) {
     let id_path = Path::new(args.get(2).expect("window id path"));
     let ready_path = Path::new(args.get(3).expect("ready path"));
     let pid_path = Path::new(args.get(4).expect("pid path"));
+    let control_path = Path::new(args.get(5).expect("control path")).to_path_buf();
     let marker = MainThreadMarker::new().expect("AppKit helper must run on the main thread");
     let application = NSApplication::sharedApplication(marker);
     application.finishLaunching();
@@ -1424,9 +1982,10 @@ fn run_window_helper(args: &[String]) {
             true,
         );
         window.setTitle(&NSString::from_str(&format!("{WINDOW_MARKER} {index}")));
-        window.setMinSize(NSSize::new(MIN_SIZE, 200.0));
+        let minimum_height = if index == 3 { 550.0 } else { 200.0 };
+        window.setMinSize(NSSize::new(MIN_SIZE, minimum_height));
         window.setMaxSize(NSSize::new(MAX_SIZE, 700.0));
-        window.setContentMinSize(NSSize::new(MIN_SIZE, 200.0));
+        window.setContentMinSize(NSSize::new(MIN_SIZE, minimum_height));
         window.setContentMaxSize(NSSize::new(MAX_SIZE, 700.0));
         unsafe { window.setReleasedWhenClosed(false) };
         window.orderFrontRegardless();
@@ -1469,7 +2028,27 @@ fn run_window_helper(args: &[String]) {
         let _ = Retained::into_raw(window);
     }
     schedule_helper_window_facts(window_address);
+    schedule_helper_control(control_path);
     application.run();
+}
+
+fn schedule_helper_control(control_path: PathBuf) {
+    dispatch_after_to_main(Duration::from_millis(100), move || {
+        if let Ok(command) = fs::read_to_string(&control_path) {
+            let marker = MainThreadMarker::new().expect("helper control runs on main thread");
+            let application = NSApplication::sharedApplication(marker);
+            match command.trim() {
+                "hide" => {
+                    application.hide(None);
+                }
+                "unhide" => {
+                    application.unhide(None);
+                }
+                _ => {}
+            }
+        }
+        schedule_helper_control(control_path);
+    });
 }
 
 fn schedule_helper_window_facts(window_address: usize) {

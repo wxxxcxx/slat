@@ -193,6 +193,10 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
         wait_exit(daemon, 0)
         assert not socket_path.exists(), "quit must remove the socket"
         assert_log_stages(log_path)
+        text = read_log(log_path)
+        assert text.index('"stage":"shutdown_restore_started"') < text.index(
+            '"stage":"shutdown_restore_completed"'
+        ) < text.rindex('"stage":"rpc_answered"') < text.index('"stage":"stopped"')
     finally:
         terminate(daemon)
 
@@ -220,6 +224,37 @@ def sigkill_recovery(binary: Path, root: Path) -> None:
         wait_exit(recovered, 0)
     finally:
         terminate(recovered)
+
+
+def signal_shutdown(binary: Path, root: Path) -> None:
+    socket_path = root / "spool.sock"
+    log_path = root / "daemon.log"
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(socket_path)
+    env["SPOOL_DAEMON_LOG"] = str(log_path)
+    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+    daemon = spawn([str(binary), "run"], env, root / "daemon.out")
+    try:
+        wait_until(lambda: is_live(socket_path), "daemon before SIGTERM")
+        wait_until(
+            lambda: '"stage":"run_loop_enter"' in read_log(log_path),
+            "daemon signal handlers to become ready",
+        )
+        daemon.terminate()
+        wait_exit(daemon, 0)
+        assert not socket_path.exists(), "signal shutdown must remove the socket"
+        text = read_log(log_path)
+        for stage in ("shutdown_restore_started", "shutdown_restore_completed", "stopped"):
+            count = text.count(f'"stage":"{stage}"')
+            assert count == 1, f"expected exactly one {stage!r}, got {count}"
+        assert '"stage":"rpc_answered"' not in text, "signal shutdown must not invent an RPC response"
+        assert text.index('"stage":"shutdown_restore_started"') < text.index(
+            '"stage":"shutdown_restore_completed"'
+        ) < text.index('"stage":"stopped"')
+        assert '"reason":"signal"' in text
+    finally:
+        terminate(daemon)
 
 
 def shared_instance_lock(rust_binary: Path, swift_binary: Path, root: Path) -> None:
@@ -369,6 +404,28 @@ def command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
                 f"{label} UDS request parity mismatch:\nSwift={swift_shape!r}\nRust={rust_shape!r}"
             )
 
+    parity(
+        "rescue complete",
+        ["rescue"],
+        {"status": "rescued", "scanned": 4, "offscreen": 4, "moved": 4, "unreadable": 0},
+    )
+    parity(
+        "rescue partial",
+        ["rescue"],
+        {"status": "rescued", "scanned": 4, "offscreen": 4, "moved": 3, "unreadable": 0},
+    )
+    parity(
+        "rescue unreadable",
+        ["rescue"],
+        {"status": "rescued", "scanned": 3, "offscreen": 0, "moved": 0, "unreadable": 3},
+    )
+    parity(
+        "rescue empty",
+        ["rescue"],
+        {"status": "rescued", "scanned": 2, "offscreen": 0, "moved": 0, "unreadable": 0},
+    )
+    parity("quit restored", ["quit"], {"status": "shutting_down", "unrestored": 0})
+    parity("quit incomplete", ["quit"], {"status": "shutting_down", "unrestored": 2})
     parity("reconcile ran", ["reconcile"], {"status": "ran"})
     parity("reconcile queued", ["reconcile"], {"status": "queued"})
     parity("reconcile disabled", ["reconcile"], {"status": "disabled"})
@@ -432,6 +489,15 @@ def command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
         if rust != swift:
             raise AssertionError(f"layout argument parity mismatch for {args}: {swift!r} != {rust!r}")
 
+    # The fake server above still answers success, so exercise the missing
+    # count branch with an otherwise successful but incomplete payload.
+    missing_swift, _ = fake_rpc_round_trip(swift_binary, ["rescue"], env, {})
+    missing_rust, _ = fake_rpc_round_trip(rust_binary, ["rescue"], env, {})
+    if missing_rust != missing_swift:
+        raise AssertionError(
+            f"rescue missing-payload parity mismatch: {missing_swift!r} != {missing_rust!r}"
+        )
+
     dead_env = env.copy()
     dead_env["SPOOL_SOCKET_PATH"] = str(root / "not-running.sock")
     for args in (
@@ -444,6 +510,8 @@ def command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
         ["focus", "tiling"],
         ["move", "right"],
         ["resize", "down"],
+        ["rescue"],
+        ["quit"],
     ):
         swift = capture([str(swift_binary), *args], dead_env)
         rust = capture([str(rust_binary), *args], dead_env)
@@ -468,6 +536,21 @@ def rust_engine_uds_round_trip(binary: Path, root: Path) -> None:
         assert status["success"] is True
         assert status["data"]["tilingEnabled"] is True
         assert status["data"]["managedWindows"] == "0"
+
+        rescue = rpc(socket_path, "rescue", "engine-rescue")
+        assert rescue == {
+            "id": "engine-rescue",
+            "success": True,
+            "data": {
+                "status": "rescued",
+                "scanned": 0,
+                "offscreen": 0,
+                "moved": 0,
+                "unreadable": 0,
+            },
+        }
+        rescue_cli = run([str(binary), "rescue"], env=env)
+        assert "Nothing to rescue" in rescue_cli.stdout
 
         ran = rpc(socket_path, "reconcile", "engine-reconcile-ran")
         assert ran == {
@@ -775,6 +858,8 @@ def deterministic_standin_slices() -> None:
     run(["cargo", "test", "-p", "spool-domain", "layout::tests"])
     run(["cargo", "test", "-p", "spool-daemon", "snapshot_worker::tests"])
     run(["cargo", "test", "-p", "spool-daemon", "standin_host::tests"])
+    run(["cargo", "test", "-p", "spool-domain", "restore::tests"])
+    run(["cargo", "test", "-p", "spool-daemon", "engine_host::tests"])
 
 
 def main() -> int:
@@ -788,6 +873,7 @@ def main() -> int:
         root = Path(temp)
         lifecycle_dir = root / "lifecycle"
         sigkill_dir = root / "sigkill"
+        signal_dir = root / "signal"
         lock_dir = root / "lock"
         app_dir = root / "app"
         config_dir = root / "config"
@@ -799,6 +885,7 @@ def main() -> int:
         for directory in (
             lifecycle_dir,
             sigkill_dir,
+            signal_dir,
             lock_dir,
             app_dir,
             config_dir,
@@ -814,6 +901,8 @@ def main() -> int:
         lifecycle_round_trip(rust_binary, lifecycle_dir)
         print("SIGKILL stale-socket recovery: ok")
         sigkill_recovery(rust_binary, sigkill_dir)
+        print("SIGTERM graceful restore and exactly-once shutdown: ok")
+        signal_shutdown(rust_binary, signal_dir)
         print("Shared Swift/Rust instance lock: ok")
         shared_instance_lock(rust_binary, swift_binary, lock_dir)
         print("Real SpoolApp auto-launch/status/quit: ok")
