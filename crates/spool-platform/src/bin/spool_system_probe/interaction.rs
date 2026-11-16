@@ -71,7 +71,7 @@ pub(super) fn probe_mouse_monitors(
             "global mouse down lost event-time modifiers: {global_down}"
         )));
     }
-    println!("mouse_monitor=global down/up event_time_modifiers:option");
+    probe_log!("mouse_monitor=global down/up event_time_modifiers:option");
 
     let marker_app = NSApplication::sharedApplication(marker);
     let window = unsafe {
@@ -121,7 +121,7 @@ pub(super) fn probe_mouse_monitors(
         )
     })?;
     window.close();
-    println!("mouse_monitor=local down/up");
+    probe_log!("mouse_monitor=local down/up");
 
     if let Some(application) =
         NSRunningApplication::runningApplicationWithProcessIdentifier(helper_pid.0)
@@ -290,9 +290,10 @@ pub(super) fn probe_drag_swap_and_overlays(
             picked.0, window_a.0
         )));
     }
-    println!(
+    probe_log!(
         "drag_target=layer_order tree_window:{} ignored_unrelated:{} spool_standin_present:true",
-        picked.0, unrelated.0
+        picked.0,
+        unrelated.0
     );
     standin.dismiss(window_a);
     standin.dismiss(window_a);
@@ -326,7 +327,7 @@ pub(super) fn probe_drag_swap_and_overlays(
             "split handle window attributes mismatch: {handle_attributes:?}; placements={placements:?}"
         )));
     }
-    println!(
+    probe_log!(
         "split_handles=visible:{} level:3 tracking_areas:{}",
         handle_attributes.len(),
         handle_attributes
@@ -384,7 +385,7 @@ pub(super) fn probe_drag_swap_and_overlays(
             "split ratio did not follow the real drag: {before_ratio} -> {after_ratio}"
         )));
     }
-    println!(
+    probe_log!(
         "split_handle_drag=mouse_events ratio:{before_ratio:.3}->{after_ratio:.3} cursor:horizontal_resize"
     );
 
@@ -407,9 +408,10 @@ pub(super) fn probe_drag_swap_and_overlays(
             "drag target overlay remained visible after dismissal".into(),
         ));
     }
-    println!(
+    probe_log!(
         "drag_overlay=visible level:3 ignores_mouse_events:true frame:{:.0}x{:.0} dismissed:true",
-        overlay.frame.size.width, overlay.frame.size.height
+        overlay.frame.size.width,
+        overlay.frame.size.height
     );
 
     // A real Option-only drag over WindowServer-visible helper windows completes a swap.
@@ -467,9 +469,10 @@ pub(super) fn probe_drag_swap_and_overlays(
             "real drag swap order mismatch: {swapped_order:?}"
         )));
     }
-    println!(
+    probe_log!(
         "drag_drop=success source:{} target:{} modifiers:option order:{swapped_order:?}",
-        window_a.0, window_b.0
+        window_a.0,
+        window_b.0
     );
 
     let mut miss_tree = tree.clone();
@@ -497,7 +500,7 @@ pub(super) fn probe_drag_swap_and_overlays(
             "real drag miss unexpectedly changed the tree".into(),
         ));
     }
-    println!("drag_drop=miss tree_unchanged:true");
+    probe_log!("drag_drop=miss tree_unchanged:true");
     interaction.present_drag_target(None);
     interaction.update_split_handles(&[]);
     Ok(())

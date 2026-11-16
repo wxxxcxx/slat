@@ -37,6 +37,7 @@ use spool_platform::{
 };
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::fmt;
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -44,7 +45,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::ptr::NonNull;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -52,6 +53,143 @@ use std::time::{Duration, Instant};
 const WINDOW_MARKER: &str = "Spool System Probe";
 const MIN_SIZE: f64 = 320.0;
 const MAX_SIZE: f64 = 900.0;
+const EVIDENCE_DIR_ENV: &str = "SPOOL_SYSTEM_PROBE_EVIDENCE_DIR";
+
+static JSON_OUTPUT: AtomicBool = AtomicBool::new(false);
+
+macro_rules! probe_log {
+    ($($arg:tt)*) => {
+        log_probe_line(format_args!($($arg)*))
+    };
+}
+
+fn log_probe_line(args: fmt::Arguments<'_>) {
+    if JSON_OUTPUT.load(Ordering::Relaxed) {
+        eprintln!("{args}");
+    } else {
+        println!("{args}");
+    }
+}
+
+fn json_string(value: &str) -> String {
+    let mut output = String::with_capacity(value.len() + 2);
+    output.push('"');
+    for character in value.chars() {
+        match character {
+            '"' => output.push_str("\\\""),
+            '\\' => output.push_str("\\\\"),
+            '\n' => output.push_str("\\n"),
+            '\r' => output.push_str("\\r"),
+            '\t' => output.push_str("\\t"),
+            character if character.is_control() => {
+                output.push_str(&format!("\\u{:04x}", character as u32));
+            }
+            character => output.push(character),
+        }
+    }
+    output.push('"');
+    output
+}
+
+fn emit_probe_event(event: &str) {
+    if JSON_OUTPUT.load(Ordering::Relaxed) {
+        println!("{event}");
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProbeCase {
+    Env,
+    Event,
+    Ax,
+    Desktop,
+    Write,
+    Capture,
+    Input,
+    Focus,
+    Reconcile,
+    Restore,
+    Space,
+    Display,
+}
+
+impl ProbeCase {
+    const ALL: [Self; 12] = [
+        Self::Env,
+        Self::Event,
+        Self::Ax,
+        Self::Desktop,
+        Self::Write,
+        Self::Capture,
+        Self::Input,
+        Self::Focus,
+        Self::Reconcile,
+        Self::Restore,
+        Self::Space,
+        Self::Display,
+    ];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Env => "RM-ENV-001",
+            Self::Event => "RM-EVT-001",
+            Self::Ax => "RM-AX-001",
+            Self::Desktop => "RM-DESKTOP-001",
+            Self::Write => "RM-WRITE-001",
+            Self::Capture => "RM-CAPTURE-001",
+            Self::Input => "RM-INPUT-001",
+            Self::Focus => "RM-FOCUS-001",
+            Self::Reconcile => "RM-RECON-001",
+            Self::Restore => "RM-RESTORE-001",
+            Self::Space => "RM-SPACE-001",
+            Self::Display => "RM-DISPLAY-001",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|case| case.id() == value)
+    }
+}
+
+#[derive(Debug, Default)]
+struct ProbeOptions {
+    case: Option<ProbeCase>,
+    json: bool,
+    list: bool,
+}
+
+fn parse_probe_options(args: &[String]) -> Result<ProbeOptions, String> {
+    let mut options = ProbeOptions::default();
+    let mut index = 1;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--json" => options.json = true,
+            "--list" => options.list = true,
+            "--case" => {
+                let value = args
+                    .get(index + 1)
+                    .ok_or_else(|| "--case requires a regression case ID".to_string())?;
+                options.case = Some(
+                    ProbeCase::parse(value)
+                        .ok_or_else(|| format!("unknown regression case: {value}"))?,
+                );
+                index += 1;
+            }
+            argument => return Err(format!("unknown system-probe argument: {argument}")),
+        }
+        index += 1;
+    }
+    Ok(options)
+}
+
+fn print_probe_case_list() {
+    let cases = ProbeCase::ALL
+        .into_iter()
+        .map(|case| format!("{{\"id\":{},\"backed\":true}}", json_string(case.id())))
+        .collect::<Vec<_>>()
+        .join(",");
+    println!("{{\"schema\":\"spool-real-machine-v1\",\"cases\":[{cases}]}}");
+}
 
 #[path = "spool_system_probe/focus_floating.rs"]
 mod focus_floating_probes;
@@ -83,33 +221,87 @@ fn main() {
         run_window_helper(&args);
         return;
     }
+    let options = match parse_probe_options(&args) {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
+    if options.list {
+        print_probe_case_list();
+        return;
+    }
+    JSON_OUTPUT.store(options.json, Ordering::Relaxed);
+    if options.json {
+        emit_probe_event(&format!(
+            "{{\"event\":\"case_start\",\"case\":{},\"mode\":{}}}",
+            json_string(options.case.map_or("legacy-all", ProbeCase::id)),
+            json_string(if options.case.is_some() {
+                "case"
+            } else {
+                "legacy-all"
+            })
+        ));
+    }
     let marker = MainThreadMarker::new().expect("system probe must run on the main thread");
     let application = NSApplication::sharedApplication(marker);
     let _ = application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     application.finishLaunching();
+    let case = options.case;
     dispatch_after_to_main(Duration::from_millis(100), move || {
-        report_probe_result(run_probe());
+        report_probe_result(case, run_probe(case));
     });
     application.run();
 }
 
-fn report_probe_result(result: Result<(), ProbeFailure>) -> ! {
+fn report_probe_result(case: Option<ProbeCase>, result: Result<ProbeOutcome, ProbeFailure>) -> ! {
+    let case_id = case.map_or("legacy-all", ProbeCase::id);
     match result {
-        Ok(()) => {
-            println!("system_probe=passed");
+        Ok(ProbeOutcome::Passed) => {
+            probe_log!("system_probe=passed");
+            emit_probe_event(&format!(
+                "{{\"event\":\"case_result\",\"case\":{},\"status\":\"PASS\",\"reason\":null}}",
+                json_string(case_id)
+            ));
             std::process::exit(0);
         }
+        Ok(ProbeOutcome::Skipped(reason)) => {
+            probe_log!("system_probe=skipped reason={reason}");
+            emit_probe_event(&format!(
+                "{{\"event\":\"case_result\",\"case\":{},\"status\":\"SKIPPED\",\"reason\":{}}}",
+                json_string(case_id),
+                json_string(&reason)
+            ));
+            std::process::exit(4);
+        }
         Err(ProbeFailure::Permission(message)) => {
-            println!("system_probe=blocked reason={message}");
+            probe_log!("system_probe=blocked reason={message}");
             eprintln!("Accessibility permission is required for window facts: {message}");
+            emit_probe_event(&format!(
+                "{{\"event\":\"case_result\",\"case\":{},\"status\":\"BLOCKED\",\"reason\":{}}}",
+                json_string(case_id),
+                json_string(&message)
+            ));
             std::process::exit(3);
         }
         Err(ProbeFailure::Failed(message)) => {
-            println!("system_probe=failed reason={message}");
+            probe_log!("system_probe=failed reason={message}");
             eprintln!("system probe failed: {message}");
+            emit_probe_event(&format!(
+                "{{\"event\":\"case_result\",\"case\":{},\"status\":\"FAIL\",\"reason\":{}}}",
+                json_string(case_id),
+                json_string(&message)
+            ));
             std::process::exit(1);
         }
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ProbeOutcome {
+    Passed,
+    Skipped(String),
 }
 
 #[derive(Debug)]
@@ -174,23 +366,74 @@ impl From<String> for ProbeFailure {
     }
 }
 
-fn run_probe() -> Result<(), ProbeFailure> {
+fn probe_environment(desktop: &SystemDesktop) -> Result<(), ProbeFailure> {
+    let displays = desktop
+        .displays()
+        .map_err(|error| ProbeFailure::Failed(format!("display enumeration: {error}")))?;
+    if displays.is_empty() {
+        return Err(ProbeFailure::Failed(
+            "the system reported no displays".into(),
+        ));
+    }
+    let active_display = displays
+        .iter()
+        .find(|display| display.is_active)
+        .or_else(|| displays.first())
+        .ok_or_else(|| ProbeFailure::Failed("no active display reported".into()))?;
+    let active_space = desktop
+        .active_space()
+        .map_err(|error| ProbeFailure::Failed(format!("active Space: {error}")))?;
+    let space_count = active_display
+        .spaces
+        .as_ref()
+        .map(Vec::len)
+        .unwrap_or_default();
+    probe_log!(
+        "environment displays:{} active_display:{} active_space:{:?} active_display_spaces:{}",
+        displays.len(),
+        active_display.id.0,
+        active_space,
+        space_count
+    );
+    emit_probe_event(&format!(
+        "{{\"event\":\"environment\",\"display_count\":{},\"active_display\":{},\"active_space\":{},\"active_display_spaces\":{}}}",
+        displays.len(),
+        json_string(&active_display.id.0),
+        active_space
+            .map(|space| space.0.to_string())
+            .unwrap_or_else(|| "null".into()),
+        space_count
+    ));
+    Ok(())
+}
+
+fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
     let desktop = SystemDesktop::new();
     let permissions = desktop.permissions();
-    println!(
+    probe_log!(
         "accessibility_permission={} screen_capture_permission={}",
         yes_no(permissions.accessibility_granted),
         yes_no(permissions.screen_capture_granted)
     );
+    emit_probe_event(&format!(
+        "{{\"event\":\"permissions\",\"accessibility\":{},\"screen_capture\":{}}}",
+        json_string(yes_no(permissions.accessibility_granted)),
+        json_string(yes_no(permissions.screen_capture_granted))
+    ));
     if !permissions.accessibility_granted {
         return Err(ProbeFailure::Permission(
             "Accessibility is denied to the system probe process".into(),
         ));
     }
-    if !permissions.screen_capture_granted {
+    let requires_screen_capture = case.is_none_or(|case| case == ProbeCase::Capture);
+    if requires_screen_capture && !permissions.screen_capture_granted {
         return Err(ProbeFailure::Permission(
             "Screen Recording is denied to the system probe process".into(),
         ));
+    }
+    if case == Some(ProbeCase::Env) {
+        probe_environment(&desktop)?;
+        return Ok(ProbeOutcome::Passed);
     }
     let marker = MainThreadMarker::new()
         .ok_or_else(|| ProbeFailure::Failed("system probe must run on the main thread".into()))?;
@@ -247,7 +490,7 @@ fn run_probe() -> Result<(), ProbeFailure> {
         )));
     }
     if !initial_failures.is_empty() {
-        println!(
+        probe_log!(
             "observer_start_failures={}",
             initial_failures
                 .iter()
@@ -301,6 +544,11 @@ fn run_probe() -> Result<(), ProbeFailure> {
         .expect("helper reports at least one window");
     let helper_pid = wait_for_pid_path(&pid_path, Duration::from_secs(8))?;
     cleanup.helper_pid = Some(helper_pid);
+    if let Some(application) =
+        NSRunningApplication::runningApplicationWithProcessIdentifier(helper_pid.0)
+    {
+        let _ = application.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+    }
 
     if !wait_for_ax_window_id(helper_pid, window_id)? {
         return Err(ProbeFailure::Failed(format!(
@@ -308,9 +556,10 @@ fn run_probe() -> Result<(), ProbeFailure> {
             window_id.0, helper_pid.0
         )));
     }
-    println!(
+    probe_log!(
         "ax_cg_window_id=matched:{} pid:{}",
-        window_id.0, helper_pid.0
+        window_id.0,
+        helper_pid.0
     );
 
     let helper_failures = observer.observe_applications(&[helper_pid]);
@@ -376,38 +625,28 @@ fn run_probe() -> Result<(), ProbeFailure> {
             expected_facts, seen_facts
         )));
     }
-    println!(
+    probe_log!(
         "ax_window_notifications={:?}",
         expected_facts.iter().copied().collect::<Vec<_>>()
     );
 
-    if !events.borrow().contains(&SystemEvent::ApplicationActivated) {
-        return Err(ProbeFailure::Failed(format!(
-            "system event source did not report application activation; got {:?}",
-            events.borrow()
-        )));
+    if let Some(case) = case {
+        let fixture = ProbeFixture {
+            desktop: &desktop,
+            marker,
+            window_ids: &window_ids,
+            helper_pid,
+            root: &root,
+            events: &events,
+            pointer_events: &pointer_events,
+        };
+        let outcome = run_selected_case(case, &fixture)?;
+        observer.stop();
+        event_source.stop();
+        return Ok(outcome);
     }
 
-    let hide_deadline = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < hide_deadline
-        && (!events.borrow().contains(&SystemEvent::ApplicationHidden)
-            || !events.borrow().contains(&SystemEvent::ApplicationUnhidden))
-    {
-        CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, 0.1, false);
-    }
-    for event in [
-        SystemEvent::ApplicationActivated,
-        SystemEvent::ApplicationHidden,
-        SystemEvent::ApplicationUnhidden,
-    ] {
-        if !events.borrow().contains(&event) {
-            return Err(ProbeFailure::Failed(format!(
-                "system event source did not report {event:?}; got {:?}",
-                events.borrow()
-            )));
-        }
-    }
-    println!("system_event_sources=applicationActivated,hidden,unhidden");
+    verify_system_events(&events)?;
 
     probe_mouse_monitors(&desktop, marker, window_id, helper_pid, &pointer_events)?;
 
@@ -470,28 +709,214 @@ fn run_probe() -> Result<(), ProbeFailure> {
                 "system event source did not report application termination".into(),
             ));
         }
-        println!("system_event_sources=applicationTerminated");
+        probe_log!("system_event_sources=applicationTerminated");
     }
 
     observer.stop();
     event_source.stop();
-    result
+    result.map(|()| ProbeOutcome::Passed)
 }
 
-fn probe_window(
+struct ProbeFixture<'a> {
+    desktop: &'a SystemDesktop,
+    marker: MainThreadMarker,
+    window_ids: &'a [WindowId],
+    helper_pid: spool_domain::ProcessId,
+    root: &'a Path,
+    events: &'a Rc<RefCell<Vec<SystemEvent>>>,
+    pointer_events: &'a Arc<Mutex<Vec<PointerEvent>>>,
+}
+
+fn run_selected_case(
+    case: ProbeCase,
+    fixture: &ProbeFixture<'_>,
+) -> Result<ProbeOutcome, ProbeFailure> {
+    match case {
+        ProbeCase::Env => unreachable!("environment case exits before AppKit fixture setup"),
+        ProbeCase::Ax => Ok(ProbeOutcome::Passed),
+        ProbeCase::Event => {
+            verify_system_events(fixture.events)?;
+            probe_mouse_monitors(
+                fixture.desktop,
+                fixture.marker,
+                fixture.window_ids[0],
+                fixture.helper_pid,
+                fixture.pointer_events,
+            )?;
+            Ok(ProbeOutcome::Passed)
+        }
+        ProbeCase::Input => {
+            probe_mouse_monitors(
+                fixture.desktop,
+                fixture.marker,
+                fixture.window_ids[0],
+                fixture.helper_pid,
+                fixture.pointer_events,
+            )?;
+            probe_global_hotkeys(fixture.root)?;
+            let display = active_display(fixture.desktop)?;
+            probe_drag_swap_and_overlays(
+                fixture.desktop,
+                fixture.window_ids,
+                display.frame,
+                display.visible_frame,
+                fixture.pointer_events,
+            )?;
+            Ok(ProbeOutcome::Passed)
+        }
+        ProbeCase::Desktop => {
+            probe_desktop_reads(fixture.desktop, fixture.window_ids)?;
+            Ok(ProbeOutcome::Passed)
+        }
+        ProbeCase::Write => {
+            let context = probe_desktop_reads(fixture.desktop, fixture.window_ids)?;
+            probe_window_writes(
+                fixture.desktop,
+                fixture.window_ids[0],
+                context.display.visible_frame,
+                context.limits,
+            )?;
+            Ok(ProbeOutcome::Passed)
+        }
+        ProbeCase::Capture => {
+            let context = probe_desktop_reads(fixture.desktop, fixture.window_ids)?;
+            probe_capture_and_standin(
+                fixture.desktop,
+                fixture.window_ids[0],
+                context.display.visible_frame,
+                context.active_space,
+                fixture.root,
+            )?;
+            Ok(ProbeOutcome::Passed)
+        }
+        ProbeCase::Focus => {
+            let display = active_display(fixture.desktop)?;
+            probe_focus(fixture.desktop, fixture.window_ids, display.visible_frame)?;
+            probe_floating(fixture.desktop, fixture.window_ids, display.visible_frame)?;
+            Ok(ProbeOutcome::Passed)
+        }
+        ProbeCase::Reconcile => {
+            let context = probe_desktop_reads(fixture.desktop, fixture.window_ids)?;
+            let writer = SystemWindowWriter::new();
+            probe_manual_reconcile(
+                fixture.desktop,
+                &writer,
+                fixture.window_ids[0],
+                context.display.visible_frame,
+            )?;
+            Ok(ProbeOutcome::Passed)
+        }
+        ProbeCase::Restore => {
+            let context = probe_desktop_reads(fixture.desktop, fixture.window_ids)?;
+            probe_restore_visible_and_clamp(
+                fixture.desktop,
+                fixture.window_ids[0],
+                fixture.window_ids[2],
+                context.display.visible_frame,
+            )?;
+            probe_shutdown_restore_paths(fixture.desktop, fixture.window_ids, fixture.root)?;
+            probe_restore_skip_boundaries(
+                fixture.desktop,
+                fixture.window_ids,
+                fixture.helper_pid,
+                fixture.root,
+            )?;
+            Ok(ProbeOutcome::Passed)
+        }
+        ProbeCase::Space => {
+            let context = probe_desktop_reads(fixture.desktop, fixture.window_ids)?;
+            let switched = probe_space_switch(
+                fixture.desktop,
+                &context.display,
+                &context.spaces,
+                context.active_space,
+            )?;
+            Ok(if switched {
+                ProbeOutcome::Passed
+            } else {
+                ProbeOutcome::Skipped("Space switching requires another managed Space".into())
+            })
+        }
+        ProbeCase::Display => {
+            let displays = fixture
+                .desktop
+                .displays()
+                .map_err(|error| ProbeFailure::Failed(format!("display enumeration: {error}")))?;
+            if !displays.iter().any(|display| !display.is_active) {
+                return Ok(ProbeOutcome::Skipped(
+                    "multi-display restore requires a second display".into(),
+                ));
+            }
+            probe_multidisplay_restore(fixture.desktop, fixture.window_ids[1], &displays)?;
+            Ok(ProbeOutcome::Passed)
+        }
+    }
+}
+
+fn verify_system_events(events: &Rc<RefCell<Vec<SystemEvent>>>) -> Result<(), ProbeFailure> {
+    if !events.borrow().contains(&SystemEvent::ApplicationActivated) {
+        return Err(ProbeFailure::Failed(format!(
+            "system event source did not report application activation; got {:?}",
+            events.borrow()
+        )));
+    }
+
+    let hide_deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < hide_deadline
+        && (!events.borrow().contains(&SystemEvent::ApplicationHidden)
+            || !events.borrow().contains(&SystemEvent::ApplicationUnhidden))
+    {
+        CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, 0.1, false);
+    }
+    for event in [
+        SystemEvent::ApplicationActivated,
+        SystemEvent::ApplicationHidden,
+        SystemEvent::ApplicationUnhidden,
+    ] {
+        if !events.borrow().contains(&event) {
+            return Err(ProbeFailure::Failed(format!(
+                "system event source did not report {event:?}; got {:?}",
+                events.borrow()
+            )));
+        }
+    }
+    probe_log!("system_event_sources=applicationActivated,hidden,unhidden");
+    Ok(())
+}
+
+struct ProbeDesktopContext {
+    display: spool_domain::DisplayInfo,
+    limits: spool_domain::WindowLimits,
+    spaces: Vec<spool_domain::SpaceId>,
+    active_space: spool_domain::SpaceId,
+}
+
+fn active_display(desktop: &SystemDesktop) -> Result<spool_domain::DisplayInfo, ProbeFailure> {
+    let displays = desktop
+        .displays()
+        .map_err(|error| ProbeFailure::Failed(format!("display enumeration: {error}")))?;
+    displays
+        .iter()
+        .find(|display| display.is_active)
+        .cloned()
+        .or_else(|| displays.into_iter().next())
+        .ok_or_else(|| ProbeFailure::Failed("no active display reported".into()))
+}
+
+fn probe_desktop_reads(
     desktop: &SystemDesktop,
     window_ids: &[WindowId],
-    probe_root: &Path,
-) -> Result<(), ProbeFailure> {
+) -> Result<ProbeDesktopContext, ProbeFailure> {
     let expected_id = *window_ids
         .first()
         .ok_or_else(|| ProbeFailure::Failed("helper reported no windows".into()))?;
+    wait_for_onscreen_helper(desktop, expected_id)?;
     let mut filter = WindowFilterOptions::on_screen_any_window();
     filter.excludes_own_process_windows = false;
     let windows = desktop
         .windows(filter, None)
         .map_err(|error| ProbeFailure::Failed(format!("window enumeration: {error}")))?;
-    println!("window_enumeration_count={}", windows.len());
+    probe_log!("window_enumeration_count={}", windows.len());
     let window = windows
         .iter()
         .find(|window| window.id == expected_id)
@@ -513,7 +938,7 @@ fn probe_window(
             expected_id.0
         )));
     }
-    println!(
+    probe_log!(
         "window_enumeration=id:{} app:{} layer:{:?} onscreen:true",
         window.id.0,
         window.app_name.as_deref().unwrap_or("<unknown>"),
@@ -542,9 +967,11 @@ fn probe_window(
             live.title
         )));
     }
-    println!(
+    probe_log!(
         "window_facts=title:{:?} frame:{:.0}x{:.0}",
-        live.title, frame.size.width, frame.size.height
+        live.title,
+        frame.size.width,
+        frame.size.height
     );
 
     let center = Point::new(
@@ -560,7 +987,7 @@ fn probe_window(
             expected_id.0, center, layer_order
         )));
     }
-    println!(
+    probe_log!(
         "layer_order_at_frame_center={:?}",
         layer_order
             .iter()
@@ -581,36 +1008,18 @@ fn probe_window(
             "maximum constraints mismatch: {limits:?}"
         )));
     }
-    println!("window_constraints={limits:?}");
+    probe_log!("window_constraints={limits:?}");
 
-    let displays = desktop
-        .displays()
-        .map_err(|error| ProbeFailure::Failed(format!("display enumeration: {error}")))?;
-    let display = displays
-        .iter()
-        .find(|display| display.is_active)
-        .or_else(|| displays.first())
-        .ok_or_else(|| ProbeFailure::Failed("no active display reported".into()))?;
+    let display = active_display(desktop)?;
     if display.visible_frame.size.width <= 0.0 || display.visible_frame.size.height <= 0.0 {
         return Err(ProbeFailure::Failed(format!(
             "display visible frame was not measurable: {:?}",
             display.visible_frame
         )));
     }
-    probe_window_writes(desktop, expected_id, display.visible_frame, limits)?;
-    probe_restore_visible_and_clamp(
-        desktop,
-        window_ids[0],
-        *window_ids.get(2).ok_or_else(|| {
-            ProbeFailure::Failed("restore probe needs three helper windows".into())
-        })?,
-        display.visible_frame,
-    )?;
-    probe_multidisplay_restore(desktop, window_ids[1], &displays)?;
-
     let spaces = display
         .spaces
-        .as_ref()
+        .clone()
         .ok_or_else(|| ProbeFailure::Failed("SkyLight Space inventory was unavailable".into()))?;
     if spaces.is_empty() {
         return Err(ProbeFailure::Failed(
@@ -622,9 +1031,12 @@ fn probe_window(
             "SkyLight reported no current Space for the active display".into(),
         ));
     }
-    println!(
+    probe_log!(
         "display_space=display:{} menu_bar:{:.0} spaces:{:?} current:{:?}",
-        display.id.0, display.menu_bar_height, spaces, display.current_space
+        display.id.0,
+        display.menu_bar_height,
+        spaces,
+        display.current_space
     );
 
     let active_space = desktop
@@ -647,19 +1059,11 @@ fn probe_window(
             expected_id.0, window_spaces, active_space.0
         )));
     }
-    println!(
+    probe_log!(
         "space_membership=active:{} window:{:?}",
-        active_space.0, window_spaces
+        active_space.0,
+        window_spaces
     );
-    probe_space_switch(desktop, display, spaces, active_space)?;
-
-    probe_capture_and_standin(
-        desktop,
-        expected_id,
-        display.visible_frame,
-        active_space,
-        probe_root,
-    )?;
 
     let pointer = desktop
         .pointer_location()
@@ -669,7 +1073,86 @@ fn probe_window(
             "pointer location was not finite: {pointer:?}"
         )));
     }
-    println!("pointer_location={:.0},{:.0}", pointer.x, pointer.y);
+    probe_log!("pointer_location={:.0},{:.0}", pointer.x, pointer.y);
+
+    Ok(ProbeDesktopContext {
+        display,
+        limits,
+        spaces,
+        active_space,
+    })
+}
+
+fn wait_for_onscreen_helper(
+    desktop: &SystemDesktop,
+    expected_id: WindowId,
+) -> Result<(), ProbeFailure> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut last_count = 0;
+    while Instant::now() < deadline {
+        let mut filter = WindowFilterOptions::on_screen_any_window();
+        filter.excludes_own_process_windows = false;
+        let windows = desktop.windows(filter, None).unwrap_or_default();
+        last_count = windows.len();
+        if windows
+            .iter()
+            .any(|window| window.id == expected_id && window.is_on_screen)
+        {
+            return Ok(());
+        }
+        pump_main_loop(Duration::from_millis(50));
+    }
+    Err(ProbeFailure::Failed(format!(
+        "helper #{} did not enter on-screen enumeration within 5s; last count={last_count}",
+        expected_id.0
+    )))
+}
+
+fn probe_window(
+    desktop: &SystemDesktop,
+    window_ids: &[WindowId],
+    probe_root: &Path,
+) -> Result<(), ProbeFailure> {
+    let context = probe_desktop_reads(desktop, window_ids)?;
+    let expected_id = window_ids[0];
+    let displays = desktop
+        .displays()
+        .map_err(|error| ProbeFailure::Failed(format!("display enumeration: {error}")))?;
+    probe_window_writes(
+        desktop,
+        expected_id,
+        context.display.visible_frame,
+        context.limits,
+    )?;
+    probe_manual_reconcile(
+        desktop,
+        &SystemWindowWriter::new(),
+        expected_id,
+        context.display.visible_frame,
+    )?;
+    probe_restore_visible_and_clamp(
+        desktop,
+        window_ids[0],
+        *window_ids.get(2).ok_or_else(|| {
+            ProbeFailure::Failed("restore probe needs three helper windows".into())
+        })?,
+        context.display.visible_frame,
+    )?;
+    probe_multidisplay_restore(desktop, window_ids[1], &displays)?;
+    let _ = probe_space_switch(
+        desktop,
+        &context.display,
+        &context.spaces,
+        context.active_space,
+    )?;
+
+    probe_capture_and_standin(
+        desktop,
+        expected_id,
+        context.display.visible_frame,
+        context.active_space,
+        probe_root,
+    )?;
     Ok(())
 }
 
@@ -678,14 +1161,14 @@ fn probe_space_switch(
     display: &spool_domain::DisplayInfo,
     spaces: &[spool_domain::SpaceId],
     original: spool_domain::SpaceId,
-) -> Result<(), ProbeFailure> {
+) -> Result<bool, ProbeFailure> {
     let Some(target) = spaces.iter().copied().find(|space| *space != original) else {
-        println!(
+        probe_log!(
             "space_switch=skipped reason:single_space managed_spaces:{} active:{}",
             spaces.len(),
             original.0
         );
-        return Ok(());
+        return Ok(false);
     };
 
     let outcome = desktop.switch_space(target, &display.id);
@@ -712,18 +1195,21 @@ fn probe_space_switch(
 
     match (outcome, target_observed, restore, original_observed) {
         (SpaceSwitchOutcome::Switched, true, SpaceSwitchOutcome::Switched, true) => {
-            println!(
+            probe_log!(
                 "space_switch=passed original:{} target:{} restored:{}",
-                original.0, target.0, original.0
+                original.0,
+                target.0,
+                original.0
             );
-            Ok(())
+            Ok(true)
         }
         (SpaceSwitchOutcome::Unsupported, _, _, true) => {
-            println!(
+            probe_log!(
                 "space_switch=skipped reason:setter_unavailable original:{} target:{}",
-                original.0, target.0
+                original.0,
+                target.0
             );
-            Ok(())
+            Ok(false)
         }
         (outcome, target_observed, restore, original_observed) => {
             Err(ProbeFailure::Failed(format!(
@@ -773,7 +1259,7 @@ fn probe_restore_visible_and_clamp(
             visible_id.0
         )));
     }
-    println!(
+    probe_log!(
         "graceful_restore=visible window:{} frame:{:.0}x{:.0} at {:.0},{:.0}",
         visible_id.0,
         restored.size.width,
@@ -796,9 +1282,13 @@ fn probe_restore_visible_and_clamp(
             "system-clamped restore was not accepted as visible: unrestored={unrestored} frame={clamped:?}"
         )));
     }
-    println!(
+    probe_log!(
         "graceful_restore=systemClamp window:{} frame:{:.0}x{:.0} at {:.0},{:.0}",
-        clamped_id.0, clamped.size.width, clamped.size.height, clamped.origin.x, clamped.origin.y
+        clamped_id.0,
+        clamped.size.width,
+        clamped.size.height,
+        clamped.origin.x,
+        clamped.origin.y
     );
     Ok(())
 }
@@ -809,7 +1299,7 @@ fn probe_multidisplay_restore(
     displays: &[spool_domain::DisplayInfo],
 ) -> Result<(), ProbeFailure> {
     let Some(second_display) = displays.iter().find(|display| !display.is_active) else {
-        println!("multi_display_restore=skipped reason:single_display");
+        probe_log!("multi_display_restore=skipped reason:single_display");
         return Ok(());
     };
     let visible = second_display.visible_frame;
@@ -849,9 +1339,13 @@ fn probe_multidisplay_restore(
             diagnostics.0.borrow()
         )));
     }
-    println!(
+    probe_log!(
         "multi_display_restore=passed display:{} frame:{:.0}x{:.0} at {:.0},{:.0}",
-        second_display.id.0, after.size.width, after.size.height, after.origin.x, after.origin.y
+        second_display.id.0,
+        after.size.width,
+        after.size.height,
+        after.origin.x,
+        after.origin.y
     );
     Ok(())
 }
@@ -896,13 +1390,32 @@ fn probe_capture_and_standin(
     let screenshot_path = probe_root.join("helper-window.png");
     fs::write(&screenshot_path, &screenshot.data)
         .map_err(|error| format!("write captured screenshot: {error}"))?;
-    println!(
-        "screencapturekit=passed window:{} bytes:{} pixels:{}x{} path:{}",
+    let evidence_path = std::env::var_os(EVIDENCE_DIR_ENV).map(|directory| {
+        let directory = PathBuf::from(directory);
+        fs::create_dir_all(&directory)
+            .map_err(|error| format!("create probe evidence directory: {error}"))?;
+        let path = directory.join(format!(
+            "screencapturekit-window-{}.png",
+            helper_window_id.0
+        ));
+        fs::copy(&screenshot_path, &path)
+            .map_err(|error| format!("preserve captured screenshot: {error}"))?;
+        Ok::<_, String>(path)
+    });
+    let evidence_path = match evidence_path {
+        Some(result) => Some(result?),
+        None => None,
+    };
+    probe_log!(
+        "screencapturekit=passed window:{} bytes:{} pixels:{}x{} path:{} evidence:{}",
         helper_window_id.0,
         screenshot.data.len(),
         screenshot.pixel_width,
         screenshot.pixel_height,
-        screenshot_path.display()
+        screenshot_path.display(),
+        evidence_path
+            .as_deref()
+            .map_or_else(|| "<temporary>".into(), |path| path.display().to_string())
     );
 
     let mut presenter =
@@ -943,7 +1456,7 @@ fn probe_capture_and_standin(
             attributes.window_id.0, membership, active_space.0
         )));
     }
-    println!(
+    probe_log!(
         "standin_window=id:{} level:{} transient:{} managed:{} can_join_all_spaces:{} spaces:{:?}",
         attributes.window_id.0,
         attributes.level,
@@ -959,7 +1472,7 @@ fn probe_capture_and_standin(
             "stand-in dismissal did not destroy the window exactly once".into(),
         ));
     }
-    println!("standin_lifecycle=presented,dismissed,idempotent_dismiss");
+    probe_log!("standin_lifecycle=presented,dismissed,idempotent_dismiss");
     Ok(())
 }
 
@@ -996,7 +1509,7 @@ fn probe_window_writes(
         .place(window_id, normal_container, false)
         .map_err(|error| ProbeFailure::Failed(format!("Normal place: {error}")))?;
     assert_readback(desktop, window_id, normal_container, "Normal")?;
-    println!(
+    probe_log!(
         "write_state=Normal frame:{:.0}x{:.0} at {:.0},{:.0}",
         normal_container.size.width,
         normal_container.size.height,
@@ -1044,9 +1557,12 @@ fn probe_window_writes(
     assert_readback(desktop, window_id, frame, "Centered")?;
     let after = container_geometry_for(window_id, centered_container);
     assert_eq_rect(after, before, "Centered container after write")?;
-    println!(
+    probe_log!(
         "write_state=Centered window:{:.0}x{:.0} container:{:.0}x{:.0}",
-        frame.size.width, frame.size.height, container_rect.size.width, container_rect.size.height
+        frame.size.width,
+        frame.size.height,
+        container_rect.size.width,
+        container_rect.size.height
     );
 
     let minimum_container = Rect::new(
@@ -1082,9 +1598,11 @@ fn probe_window_writes(
         minimum_before,
         "minimum-clamped container after write",
     )?;
-    println!(
+    probe_log!(
         "system_clamp=min requested:{:.0} observed:{:.0} container:{:.0}",
-        frame.size.width, clamped.size.width, minimum_container.size.width
+        frame.size.width,
+        clamped.size.width,
+        minimum_container.size.width
     );
 
     let proxy_container = Rect::new(
@@ -1120,13 +1638,13 @@ fn probe_window_writes(
             "Icon-Only probe selected the wrong state: {icon_state:?}"
         )));
     }
-    println!(
+    probe_log!(
         "write_state=SnapshotProxy ratio:{target_aspect_ratio:.2} capture:{:.0}x{:.0}",
-        best_capture_size.width, best_capture_size.height
+        best_capture_size.width,
+        best_capture_size.height
     );
-    println!("write_state=IconOnlyProxy");
+    probe_log!("write_state=IconOnlyProxy");
 
-    probe_manual_reconcile(desktop, &writer, window_id, visible_frame)?;
     Ok(())
 }
 
@@ -1194,7 +1712,7 @@ fn probe_manual_reconcile(
         )));
     }
     assert_readback(desktop, window_id, expected, "ManualReconcile")?;
-    println!(
+    probe_log!(
         "manual_reconcile=ran window:{} frame:{:.0}x{:.0} at {:.0},{:.0}",
         window_id.0,
         expected.size.width,
@@ -1291,7 +1809,7 @@ fn run_window_helper(args: &[String]) {
         .join("\n");
     fs::write(id_path, format!("{text}\n")).expect("write helper window ids");
     fs::write(ready_path, b"ready\n").expect("write helper ready marker");
-    println!("appkit_helper=ready window_ids:{window_ids:?}");
+    probe_log!("appkit_helper=ready window_ids:{window_ids:?}");
 
     let window_address = Retained::into_raw(windows.remove(0)) as usize;
     for window in windows {
@@ -1480,4 +1998,42 @@ fn now_nanos() -> u128 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn case_ids_are_unique_and_parse_back_to_the_same_case() {
+        let ids = ProbeCase::ALL.map(ProbeCase::id);
+        let unique: BTreeSet<_> = ids.into_iter().collect();
+        assert_eq!(unique.len(), ProbeCase::ALL.len());
+        for case in ProbeCase::ALL {
+            assert_eq!(ProbeCase::parse(case.id()), Some(case));
+        }
+    }
+
+    #[test]
+    fn json_arguments_select_one_case_without_changing_legacy_defaults() {
+        let arguments = [
+            "probe".into(),
+            "--case".into(),
+            "RM-AX-001".into(),
+            "--json".into(),
+        ];
+        let options = parse_probe_options(&arguments).expect("parse probe arguments");
+        assert_eq!(options.case, Some(ProbeCase::Ax));
+        assert!(options.json);
+        assert!(!options.list);
+    }
+
+    #[test]
+    fn unknown_arguments_fail_closed() {
+        let result = parse_probe_options(&["probe".into(), "--case".into(), "RM-X-999".into()]);
+        assert_eq!(
+            result.expect_err("unknown case must fail"),
+            "unknown regression case: RM-X-999"
+        );
+    }
 }

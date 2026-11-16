@@ -217,6 +217,27 @@ _避免_：测试数量门槛、coverage KPI（两者都只看数字，不看行
 在真实 macOS 权限与 AppKit/AX/SkyLight 环境中运行的一次性验证程序，用来证明 fake 无法覆盖的平台边界。
 _避免_：系统测试桩、fake adapter（它们只能证明适配器契约，不能证明系统行为）
 
+**Real-machine Regression Runbook（真机回归手册）**：
+Agent 按环境 profile、稳定 case ID、执行方法、证据与 cleanup 运行真实 macOS 回归的权威流程。
+_避免_：人工验收清单、系统测试说明（两者都没有规定可重复执行与证据边界）
+
+**Real-machine Regression Case（真机回归用例）**：
+有稳定 `RM-<DOMAIN>-<NNN>` 标识、单一可判定行为、环境 profile、执行等级、操作方法和预期证据的一条回归单元。
+_避免_：测试项、检查步骤（两者都暗示可以没有独立结果与证据）
+
+**Environment Profile（环境档位）**：
+一条真机 case 所要求的最低系统事实集合，例如 Accessibility、双显示器或多个 managed Space。缺少必需 profile 时结果是 `BLOCKED`，不是 `PASS`。
+
+**Execution Class（执行等级）**：
+真机 case 对桌面影响的分级：`agent-safe`、`desktop-disruptive`、`human-required`。前两者默认允许 Agent 执行，第三类必须由人类完成物理输入、System Settings 或人眼判断。
+
+**Evidence Layer（证据层）**：
+一个结果来自 deterministic test、staged App E2E、System Probe 还是带证据的人类观察。不同证据层不能互相冒充。
+
+**Regression Run Result（回归结果）**：
+单条 case 的 `PASS`、`FAIL`、`BLOCKED`、`SKIPPED`、`NOT OBSERVED` 或 `UNVERIFIED`。只有 `PASS` 可计入通过；后三者表示证据不完整，不能写成通过。
+_避免_：测试通过、绿色（两者都会把未观察或证据缺失吞掉）
+
 ### 系统能力层（System Capability Layer）
 
 **System Capability Layer / 系统能力层（`spool-platform`）**：

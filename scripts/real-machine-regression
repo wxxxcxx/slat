@@ -1,0 +1,1252 @@
+#!/usr/bin/env python3
+"""Run Spool's agent-facing real-machine regression cases with durable evidence."""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import platform
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+BUILD_ROOT = REPO_ROOT / ".build" / "real-machine-regression"
+PROBE = REPO_ROOT / "target" / "debug" / "spool-system-probe"
+DAEMON = REPO_ROOT / "target" / "debug" / "spool"
+CLEANUP = REPO_ROOT / "scripts" / "cleanup-system-probes"
+BUILD_PROBE = REPO_ROOT / "scripts" / "build-system-probe"
+DOC = REPO_ROOT / "docs" / "agents" / "real-machine-regression.md"
+AGENTS = REPO_ROOT / "AGENTS.md"
+SCHEMA = "spool-real-machine-v1"
+
+STATUS_ORDER = {
+    "PASS": 0,
+    "SKIPPED": 1,
+    "NOT_OBSERVED": 2,
+    "UNVERIFIED": 3,
+    "BLOCKED": 4,
+    "FAIL": 5,
+}
+
+
+@dataclass(frozen=True)
+class RegressionCase:
+    case_id: str
+    title: str
+    suite: str
+    execution_class: str
+    runner: str
+    profiles: Tuple[str, ...]
+    purpose: str
+    steps: Tuple[str, ...]
+    expected: Tuple[str, ...]
+    cleanup: Tuple[str, ...]
+    timeout_seconds: int = 120
+
+
+CASES: Tuple[RegressionCase, ...] = (
+    RegressionCase(
+        "RM-ENV-001",
+        "System environment and permissions",
+        "core",
+        "agent-safe",
+        "probe",
+        ("macos-27", "gui-session"),
+        "Record the macOS build, architecture, TCC permissions, display count, active Space, and managed Space inventory before any destructive case.",
+        ("Run the repository preflight command.", "Confirm Accessibility and Screen Recording are granted.", "Record the active display and Space topology in the run manifest."),
+        ("The probe exits PASS with Accessibility granted.", "The manifest carries commit, OS build, architecture, both permission states, display count, active Space, and Space count."),
+        ("Run `scripts/cleanup-system-probes --check`.",),
+        45,
+    ),
+    RegressionCase(
+        "RM-EVT-001",
+        "AppKit event entry and pointer monitors",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "gui-session"),
+        "Prove the real AppKit main loop, system event source, and local/global mouse monitors work together.",
+        ("Run the single case.", "Observe application activation, hide, and unhide facts.", "Exercise a global and a local mouse-down/up pair."),
+        ("Both pointer monitors are installed.", "Option modifiers survive global mouse-down.", "The system event source reports activation, hide, and unhide."),
+        ("The probe kills its helper.", "Run cleanup check."),
+    ),
+    RegressionCase(
+        "RM-AX-001",
+        "AX and CG window identity plus window facts",
+        "core",
+        "agent-safe",
+        "probe",
+        ("macos-27", "accessibility"),
+        "Prove private AX-to-CG window identity and all six Window Fact Change classes against a real AppKit app.",
+        ("Launch the helper fixture.", "Observe appeared, moved, resized, minimized, restored, and vanished facts.", "Verify AX and CGWindowID map to the same window."),
+        ("The notification set equals all six facts.", "AX↔CGWindowID resolves the helper window.", "Observer lifecycle returns to zero observations after stop."),
+        ("Stop the observer.", "Kill the helper from the pid file.", "Delete the temporary bundle."),
+    ),
+    RegressionCase(
+        "RM-DESKTOP-001",
+        "Desktop reads: windows, constraints, displays, and Spaces",
+        "core",
+        "agent-safe",
+        "probe",
+        ("macos-27", "accessibility", "skylight"),
+        "Read the window, layer order, constraints, display, pointer, active Space, and window Space membership facts used by layout.",
+        ("Enumerate on-screen windows.", "Read helper frame, title, layer order, and constraints.", "Read display visible frame, managed Spaces, active Space, and window membership."),
+        ("The helper is present in enumeration and layer order.", "Constraints are 320x200 minimum and 900x700 maximum.", "The active Space belongs to the active display and contains the helper."),
+        ("Kill the helper and verify no orphan remains.",),
+    ),
+    RegressionCase(
+        "RM-WRITE-001",
+        "Geometry writes, readback, clamps, and four-state selection",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "accessibility", "skylight"),
+        "Write real AX geometry and verify Normal, Centered, minimum clamp, Snapshot Proxy, and Icon-Only selection.",
+        ("Write Normal and Centered frames to the helper.", "Request a frame below the application minimum.", "Evaluate proxy and icon-only states from the real constraints."),
+        ("Readback stays within domain tolerances.", "The system clamp is observed without mutating container geometry.", "Both proxy states are selected for their intended containers."),
+        ("Move/dismiss helper-owned windows through normal probe cleanup.",),
+    ),
+    RegressionCase(
+        "RM-CAPTURE-001",
+        "ScreenCaptureKit and stand-in lifecycle",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "screen-recording", "accessibility", "skylight"),
+        "Capture a real helper window and prove the production stand-in presenter creates, places, and dismisses an AppKit stand-in.",
+        ("Capture the helper window.", "Preserve a PNG in the run evidence directory.", "Present the stand-in and verify collection behavior and Space membership.", "Dismiss it twice."),
+        ("The screenshot is non-empty and has non-zero pixels.", "The stand-in is level 0, transient, unmanaged, and not all-Spaces.", "The second dismiss is idempotent and leaves no stand-in."),
+        ("Remove any remaining stand-in window.", "Verify no helper process remains."),
+    ),
+    RegressionCase(
+        "RM-INPUT-001",
+        "Global hotkeys, drag swap, split handles, and overlays",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "accessibility", "input-monitoring"),
+        "Exercise the real event tap, spoofed hardware path, drag target selection, split handles, drag overlay, and tree swap behavior.",
+        ("Verify exact hotkey matching and downstream event consumption.", "Drive a helper-window drag with the real coordinate conversion and SessionEventTap path.", "Inspect split-handle and drag-overlay AppKit attributes."),
+        ("Exact hotkeys are consumed and non-matches pass downstream.", "A successful drop swaps slots; a missed drop leaves the tree unchanged.", "Handles and overlays have the required visibility and attributes."),
+        ("Close overlays and clear handles.", "Kill the helper app."),
+    ),
+    RegressionCase(
+        "RM-FOCUS-001",
+        "Focus, focus backdrop, and floating layer",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "accessibility", "skylight"),
+        "Verify focus navigation writes, focus bubble placement, accepted floating raises, focus fallback, and tree/floating conversion.",
+        ("Activate and raise helper windows along a known tree.", "Present and verify the focus bubble.", "Exercise floating move, resize, clamp, focus fallback, and conversion."),
+        ("The focused window and helper layer membership match the requested focus target.", "The bubble frame, level, collection behavior, radius, and border match presentation specs.", "Floating raises are accepted, focus fallback selects the surviving float, and operations read back as requested."),
+        ("Dismiss focus and floating presentation resources.", "Kill the helper app."),
+    ),
+    RegressionCase(
+        "RM-RECON-001",
+        "Manual Reconcile geometry convergence",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "accessibility", "skylight"),
+        "Introduce deliberate frame drift and prove Manual Reconcile returns ran and the production layout path converges the real window.",
+        ("Place the helper away from its expected container frame.", "Request Manual Reconcile.", "Run the production layout writer and read back the frame."),
+        ("Manual Reconcile reports Ran.", "Layout reports zero errors.", "The final frame matches the expected container within tolerance."),
+        ("Kill the helper app.", "Run cleanup check."),
+    ),
+    RegressionCase(
+        "RM-RESTORE-001",
+        "Quit, signal restore, and restore boundaries",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "accessibility", "skylight"),
+        "Prove restore-before-exit for quit RPC and SIGTERM, plus minimized/hidden windows being left alone.",
+        ("Park helper-owned windows off-screen.", "Stop one temporary daemon through quit RPC and another through SIGTERM.", "Exercise minimized and hidden restore boundaries."),
+        ("Both daemons log one shutdown_restore_started/completed pair.", "Parked windows return on-screen exactly once.", "Minimized and hidden windows are not moved by graceful restore."),
+        ("Stop temporary daemons.", "Kill the helper app.", "Verify no socket, helper, or temporary bundle remains."),
+        180,
+    ),
+    RegressionCase(
+        "RM-CLEANUP-001",
+        "Regression cleanup and residue guard",
+        "core",
+        "agent-safe",
+        "local-cleanup",
+        ("macos-27",),
+        "Prove the run did not leave probe processes, temporary bundles, or a concurrent runner lock.",
+        ("Run cleanup-system-probes.", "Run its check-only mode.", "Inspect the runner lock and run artifacts."),
+        ("No helper process or temporary probe bundle exists.", "Cleanup check exits zero.", "The run lock is removed after completion."),
+        ("Remove stale probe artifacts only when no probe process is alive.",),
+        30,
+    ),
+    RegressionCase(
+        "RM-SPACE-001",
+        "Real Space switch and restore",
+        "conditional",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "multi-space", "skylight"),
+        "Switch to a second managed Space, observe it as active, and restore the original Space.",
+        ("Read managed Spaces for the active display.", "Switch to a different Space.", "Read back the target and restore the original.",
+        ),
+        ("The target becomes both current and active.", "The original Space is restored.", "A single-Space profile is BLOCKED, not PASS."),
+        ("Always attempt to switch back to the original Space.", "Verify active Space in the run report."),
+    ),
+    RegressionCase(
+        "RM-DISPLAY-001",
+        "Multi-display restore ownership",
+        "conditional",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "multi-display", "skylight"),
+        "Place a helper window on a second display and prove graceful restore leaves the already-visible window untouched.",
+        ("Move a helper window into the second display visible frame.", "Run graceful restore with an empty parked set.", "Read back the frame and diagnostics."),
+        ("The window remains in the second display visible frame.", "Restore reports zero unrestored windows.", "No diagnostics are emitted."),
+        ("Kill the helper app.", "Verify both displays remain connected."),
+    ),
+    RegressionCase(
+        "RM-APP-001",
+        "Representative real-application lifecycle",
+        "conditional",
+        "desktop-disruptive",
+        "unverified",
+        ("macos-27", "textedit", "chrome-or-electron"),
+        "Exercise hide, unhide, minimize, restore, red-button close, quit, and cross-Space movement on representative real applications.",
+        ("Open TextEdit and a Chromium/Electron app.", "Run each lifecycle action in a named order.", "Read Spool status and AX facts after each action."),
+        ("Only genuinely absent windows release slots.", "Hidden or minimized windows follow the documented membership rule.", "Cross-Space windows remain in the correct Known Space."),
+        ("Restore all applications to their initial windows.", "Close only fixture documents created by the case."),
+    ),
+    RegressionCase(
+        "RM-RESCUE-001",
+        "Orphan Rescue and write-refusal recovery",
+        "conditional",
+        "desktop-disruptive",
+        "unverified",
+        ("macos-27", "accessibility", "fault-fixture"),
+        "Prove rescue brings deliberately orphaned windows back on-screen and does not rescue Spool's own parked windows.",
+        ("Create or identify a safe orphaned helper window.", "Run rescue.", "Repeat with a Spool-parked helper and a write-refusal fixture."),
+        ("Orphaned helper returns on-screen.", "Spool-parked helper is not mistaken for an orphan.", "Unrestored counts and diagnostics are truthful."),
+        ("Return the helper to a safe frame.", "Kill all fixture processes."),
+    ),
+    RegressionCase(
+        "RM-FAIL-001",
+        "Permission denial and platform failure boundaries",
+        "conditional",
+        "human-required",
+        "unverified",
+        ("macos-27", "system-settings"),
+        "Exercise missing/revoked Accessibility, missing Screen Recording, unresponsive AX, and unavailable private-symbol fail-soft paths.",
+        ("Use a dedicated probe identity and record the initial TCC state.", "Revoke one permission at a time through System Settings.", "Exercise the associated capability and restore the permission."),
+        ("Missing capability returns BLOCKED or the documented degraded result.", "No empty snapshot is treated as all windows vanishing.", "Recovery works after permission restoration."),
+        ("Restore every changed permission.", "Stop and restart only test-owned daemons."),
+        300,
+    ),
+    RegressionCase(
+        "RM-PERF-001",
+        "Idle, change, and scale performance evidence",
+        "conditional",
+        "desktop-disruptive",
+        "unverified",
+        ("macos-27", "performance-tools"),
+        "Record CPU, wakeups, WindowServer activity, layout p50/p95, and convergence under controlled idle/change/large-window workloads.",
+        ("Record OS build, window count, app versions, and workload.", "Sample each workload with the documented metrics tool.", "Repeat once to expose obvious noise."),
+        ("Raw metrics and commands are preserved.", "The report distinguishes measured data from thresholds.", "No unsupported energy or latency claim is made."),
+        ("Stop metrics collection.", "Close fixture windows and daemons."),
+        300,
+    ),
+    RegressionCase(
+        "RM-VISUAL-001",
+        "Mission Control stand-in visibility",
+        "human",
+        "human-required",
+        "human",
+        ("macos-27", "multi-space", "physical-input"),
+        "Verify the stand-in has the intended Space ownership and appearance in the real F3/Mission Control UI.",
+        ("Run prepare and let the Agent create/diagnose the fixture.", "A human presses F3 and inspects the stand-in in its Space.", "Capture a screenshot or short recording and run verify."),
+        ("The stand-in appears in the intended Space.", "It is absent from unrelated Spaces.", "The evidence is attached to the run result."),
+        ("Exit Mission Control.", "Restore the original Space."),
+        300,
+    ),
+    RegressionCase(
+        "RM-VISUAL-002",
+        "Physical cursor, animation, flicker, and material",
+        "human",
+        "human-required",
+        "human",
+        ("macos-27", "physical-input", "visual-observation"),
+        "Verify the visible cursor, absence of unintended animation/flicker, and the final material/color/layering of Spool overlays.",
+        ("Run prepare and arrange a controlled fixture.", "A human moves the pointer over handles and observes proxy/restore transitions.", "Capture representative screenshots or a short recording and run verify."),
+        ("The physical cursor matches the split-handle direction.", "No unintended movement animation, flicker, or layering artifact is observed.", "Presentation matches the domain presentation spec."),
+        ("Move the pointer away.", "Restore fixture windows and Space."),
+        300,
+    ),
+    RegressionCase(
+        "RM-DRAG-001",
+        "Physical Chrome drag and tab merge",
+        "human",
+        "human-required",
+        "human",
+        ("macos-27", "chrome", "physical-input"),
+        "Verify an unmodified physical drag does not interrupt Chrome's native tab/window merge and Cmd+Alt drag swaps only after mouse-up.",
+        ("Open at least two Chrome windows and multiple tabs.", "Perform an unmodified drag between Chrome windows.", "Repeat with Cmd+Alt held from mouse-down."),
+        ("Chrome completes its native drag behavior without Spool interference.", "Cmd+Alt drag leaves the tree unchanged until mouse-up, then swaps once.", "No duplicate swap or stuck dragging gate remains."),
+        ("Restore Chrome windows.", "Run cleanup check."),
+        300,
+    ),
+    RegressionCase(
+        "RM-DISPLAY-002",
+        "Physical display plug, unplug, and cross-display focus",
+        "human",
+        "human-required",
+        "human",
+        ("macos-27", "multi-display", "physical-input"),
+        "Verify real display hot-plug, cross-display focus transfer, window ownership, and recovery from display disappearance.",
+        ("Prepare two displays and distinct Spaces.", "A human unplugs and replugs a display while the Agent records Spool facts.", "Verify focus and window visibility after each transition."),
+        ("No window is stranded off-screen.", "The remaining display does not absorb another display's windows.", "Focus and active Space recover after replug."),
+        ("Reconnect the display.", "Run Manual Reconcile only after recording pre-reconcile facts."),
+        300,
+    ),
+)
+
+
+def now_iso() -> str:
+    return dt.datetime.now(dt.timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def run_id() -> str:
+    return dt.datetime.now().strftime("%Y%m%dT%H%M%S%z") + f"-{os.getpid()}"
+
+
+def case_by_id(case_id: str) -> RegressionCase:
+    for case in CASES:
+        if case.case_id == case_id:
+            return case
+    raise RunnerError(f"unknown case: {case_id}")
+
+
+def selected_cases(case_id: Optional[str], suite: Optional[str]) -> List[RegressionCase]:
+    if case_id:
+        return [case_by_id(case_id)]
+    if suite == "core":
+        return [case for case in CASES if case.suite == "core"]
+    if suite == "full":
+        return list(CASES)
+    raise RunnerError("run requires --case or --suite core|full")
+
+
+class RunnerError(RuntimeError):
+    pass
+
+
+def write_json(path: Path, value: Dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
+    temporary.replace(path)
+
+
+def append_jsonl(path: Path, value: Dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(value, sort_keys=True) + "\n")
+
+
+def emit(value: Dict[str, Any], json_output: bool) -> None:
+    if json_output:
+        print(json.dumps(value, sort_keys=True), flush=True)
+
+
+def git_state() -> Dict[str, Any]:
+    def git(*args: str) -> str:
+        result = subprocess.run(
+            ["git", *args], cwd=REPO_ROOT, text=True, capture_output=True, check=False
+        )
+        return result.stdout.strip() if result.returncode == 0 else ""
+
+    commit = git("rev-parse", "HEAD")
+    status = git("status", "--porcelain")
+    return {"commit": commit or None, "dirty": bool(status)}
+
+
+def host_state() -> Dict[str, Any]:
+    mac_version = platform.mac_ver()
+    return {
+        "macos_version": mac_version[0] or None,
+        "macos_build": subprocess.run(
+            ["sw_vers", "-buildVersion"], text=True, capture_output=True, check=False
+        ).stdout.strip()
+        or None,
+        "architecture": platform.machine(),
+        "python": platform.python_version(),
+        "hostname": platform.node(),
+    }
+
+
+def acquire_lock(run_id_value: str) -> Path:
+    BUILD_ROOT.mkdir(parents=True, exist_ok=True)
+    lock = BUILD_ROOT / "run.lock"
+    if lock.exists() and not lock_owner_alive(lock):
+        lock.unlink()
+    try:
+        descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        owner = lock.read_text(errors="replace").strip() if lock.exists() else "<unknown>"
+        raise RunnerError(
+            f"another real-machine regression run owns {lock}: {owner}. "
+            "Wait for it to finish or run the cleanup command."
+        )
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(f"{os.getpid()} {run_id_value} {now_iso()}\n")
+    return lock
+
+
+def lock_owner_alive(lock: Path) -> bool:
+    try:
+        pid = int(lock.read_text(encoding="utf-8").split(maxsplit=1)[0])
+    except (OSError, ValueError, IndexError):
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def release_lock(lock: Path) -> None:
+    try:
+        owner = lock.read_text(encoding="utf-8").split(maxsplit=1)[0]
+        if int(owner) == os.getpid():
+            lock.unlink()
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, IndexError):
+        pass
+
+
+def command_result(command: Sequence[str], timeout: int = 60) -> Tuple[int, str, str]:
+    try:
+        result = subprocess.run(
+            list(command),
+            cwd=REPO_ROOT,
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+        return result.returncode, result.stdout, result.stderr
+    except subprocess.TimeoutExpired as error:
+        stdout = error.stdout or ""
+        stderr = error.stderr or ""
+        if isinstance(stdout, bytes):
+            stdout = stdout.decode(errors="replace")
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode(errors="replace")
+        return 124, stdout, stderr + f"\ncommand timed out after {timeout}s"
+
+
+def ensure_probe_built() -> None:
+    code, stdout, stderr = command_result([str(BUILD_PROBE)], timeout=180)
+    if code != 0:
+        raise RunnerError(f"build-system-probe failed ({code})\n{stdout}\n{stderr}")
+    if not PROBE.is_file() or not DAEMON.is_file():
+        raise RunnerError("system probe build completed without producing both binaries")
+
+
+def cleanup_probes(check_only: bool = False) -> Tuple[bool, str]:
+    command = [str(CLEANUP)]
+    if check_only:
+        command.append("--check")
+    code, stdout, stderr = command_result(command, timeout=30)
+    return code == 0, (stdout + stderr).strip()
+
+
+def parse_probe_events(stdout: str) -> List[Dict[str, Any]]:
+    events: List[Dict[str, Any]] = []
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            value = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict) and "event" in value:
+            events.append(value)
+    return events
+
+
+def run_probe_case(
+    case: RegressionCase,
+    evidence_dir: Path,
+    log_path: Path,
+    timeout_seconds: Optional[int] = None,
+) -> Tuple[Dict[str, Any], List[Dict[str, Any]], str, str]:
+    environment = os.environ.copy()
+    environment["SPOOL_RUST_DAEMON_PATH"] = str(DAEMON)
+    environment["SPOOL_SYSTEM_PROBE_EVIDENCE_DIR"] = str(evidence_dir)
+    command = [str(PROBE), "--case", case.case_id, "--json"]
+    timeout = timeout_seconds or case.timeout_seconds
+    process = subprocess.Popen(
+        command,
+        cwd=REPO_ROOT,
+        env=environment,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
+    timed_out = False
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        stdout, stderr = process.communicate()
+        stderr += f"\ncase timed out after {timeout}s\n"
+    except BaseException:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.communicate()
+        raise
+    events = parse_probe_events(stdout)
+    result_event = next(
+        (
+            event
+            for event in reversed(events)
+            if event.get("event") == "case_result" and event.get("case") == case.case_id
+        ),
+        None,
+    )
+    if timed_out:
+        status = "FAIL"
+        reason = f"timeout after {timeout}s"
+    elif result_event:
+        status = str(result_event.get("status", "FAIL"))
+        reason = result_event.get("reason")
+        if status == "SKIPPED":
+            status = "BLOCKED"
+            reason = reason or "required environment profile is unavailable"
+    else:
+        status = "FAIL"
+        reason = f"probe exited {process.returncode} without a case_result event"
+    record = {
+        "event": "case_result",
+        "case": case.case_id,
+        "title": case.title,
+        "status": status,
+        "reason": reason,
+        "execution_class": case.execution_class,
+        "exit_code": process.returncode,
+        "duration_seconds": None,
+    }
+    with log_path.open("a", encoding="utf-8") as handle:
+        handle.write(f"\n===== {case.case_id} command =====\n")
+        handle.write(" ".join(command) + "\n")
+        handle.write(f"----- {case.case_id} stdout -----\n{stdout}\n")
+        handle.write(f"----- {case.case_id} stderr -----\n{stderr}\n")
+    return record, events, stdout, stderr
+
+
+def execute_case(
+    case: RegressionCase,
+    run_dir: Path,
+    log_path: Path,
+    artifacts: Dict[str, Any],
+) -> Dict[str, Any]:
+    started = time.monotonic()
+    if case.runner == "probe":
+        return_record, events, _, _ = run_probe_case(case, run_dir / "evidence", log_path)
+        environment = next(
+            (event for event in events if event.get("event") == "environment"), None
+        )
+        permissions = next(
+            (event for event in events if event.get("event") == "permissions"), None
+        )
+        if environment:
+            artifacts.setdefault("environment", environment)
+        if permissions:
+            artifacts.setdefault("permissions", permissions)
+    elif case.runner == "local-cleanup":
+        ok, detail = cleanup_probes()
+        return_record = {
+            "event": "case_result",
+            "case": case.case_id,
+            "title": case.title,
+            "status": "PASS" if ok else "FAIL",
+            "reason": None if ok else detail,
+            "execution_class": case.execution_class,
+        }
+        with log_path.open("a", encoding="utf-8") as handle:
+            handle.write(f"\n===== {case.case_id} cleanup =====\n{detail}\n")
+    elif case.runner == "human":
+        return_record = {
+            "event": "case_result",
+            "case": case.case_id,
+            "title": case.title,
+            "status": "UNVERIFIED",
+            "reason": "human-required; run prepare and verify with evidence",
+            "execution_class": case.execution_class,
+        }
+    else:
+        return_record = {
+            "event": "case_result",
+            "case": case.case_id,
+            "title": case.title,
+            "status": "UNVERIFIED",
+            "reason": "case contract is documented but no executable fixture is implemented yet",
+            "execution_class": case.execution_class,
+        }
+    return_record["duration_seconds"] = round(time.monotonic() - started, 3)
+    return return_record
+
+
+def overall_status(records: Iterable[Dict[str, Any]]) -> str:
+    statuses = [str(record.get("status", "FAIL")) for record in records]
+    if not statuses:
+        return "BLOCKED"
+    worst = max(statuses, key=lambda status: STATUS_ORDER.get(status, STATUS_ORDER["FAIL"]))
+    if worst == "PASS":
+        return "PASS"
+    if worst in {"SKIPPED", "NOT_OBSERVED", "UNVERIFIED"}:
+        return "INCOMPLETE"
+    return worst
+
+
+def exit_code_for(status: str) -> int:
+    return {"PASS": 0, "FAIL": 1, "BLOCKED": 3, "INCOMPLETE": 4}.get(status, 1)
+
+
+def new_manifest(
+    run_id_value: str,
+    kind: str,
+    suite: Optional[str],
+    profile: str,
+    cases: Sequence[RegressionCase],
+) -> Dict[str, Any]:
+    return {
+        "schema": SCHEMA,
+        "schema_version": 1,
+        "run_id": run_id_value,
+        "kind": kind,
+        "suite": suite,
+        "profile": profile,
+        "status": "RUNNING",
+        "preflight": None,
+        "started_at": now_iso(),
+        "finished_at": None,
+        "git": git_state(),
+        "host": host_state(),
+        "cases": [
+            {
+                "case": case.case_id,
+                "title": case.title,
+                "execution_class": case.execution_class,
+                "status": "PENDING",
+                "reason": None,
+            }
+            for case in cases
+        ],
+        "artifacts": {
+            "manifest": "manifest.json",
+            "cases": "cases.jsonl",
+            "stdout": "stdout.log",
+            "evidence": "evidence/",
+        },
+    }
+
+
+def update_manifest_case(manifest: Dict[str, Any], record: Dict[str, Any]) -> None:
+    for entry in manifest["cases"]:
+        if entry["case"] == record["case"]:
+            entry["status"] = record["status"]
+            entry["reason"] = record.get("reason")
+            return
+    manifest["cases"].append(record)
+
+
+def print_case_line(record: Dict[str, Any], json_output: bool) -> None:
+    if json_output:
+        print(json.dumps(record, sort_keys=True), flush=True)
+        return
+    reason = record.get("reason")
+    suffix = f" - {reason}" if reason else ""
+    print(f"{record['case']:<16} {record['status']:<12}{suffix}")
+
+
+def command_list(args: argparse.Namespace) -> int:
+    payload = {
+        "schema": SCHEMA,
+        "cases": [
+            {
+                "id": case.case_id,
+                "title": case.title,
+                "suite": case.suite,
+                "execution_class": case.execution_class,
+                "runner": case.runner,
+                "profiles": list(case.profiles),
+                "purpose": case.purpose,
+                "steps": list(case.steps),
+                "expected": list(case.expected),
+                "cleanup": list(case.cleanup),
+                "timeout_seconds": case.timeout_seconds,
+            }
+            for case in CASES
+        ],
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        print(f"{'ID':<16} {'SUITE':<12} {'CLASS':<20} {'RUNNER':<14} TITLE")
+        for case in CASES:
+            print(
+                f"{case.case_id:<16} {case.suite:<12} {case.execution_class:<20} "
+                f"{case.runner:<14} {case.title}"
+            )
+    return 0
+
+
+def command_preflight(args: argparse.Namespace) -> int:
+    ensure_probe_built()
+    case = case_by_id("RM-ENV-001")
+    run_id_value = f"preflight-{run_id()}"
+    lock = acquire_lock(run_id_value)
+    run_dir = BUILD_ROOT / run_id_value
+    evidence = run_dir / "evidence"
+    record: Optional[Dict[str, Any]] = None
+    events: List[Dict[str, Any]] = []
+    try:
+        evidence.mkdir(parents=True, exist_ok=True)
+        cleanup_probes()
+        record, events, _, _ = run_probe_case(case, evidence, run_dir / "stdout.log")
+    finally:
+        cleanup_probes()
+        release_lock(lock)
+    if record is None:
+        raise RunnerError("preflight did not produce a case result")
+    environment = next(
+        (event for event in events if event.get("event") == "environment"), None
+    )
+    permissions = next(
+        (event for event in events if event.get("event") == "permissions"), None
+    )
+    payload = {
+        "event": "preflight",
+        "status": record["status"],
+        "reason": record.get("reason"),
+        "host": host_state(),
+        "git": git_state(),
+        "environment": environment,
+        "permissions": permissions,
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        print(f"status: {payload['status']}")
+        print(f"host: {payload['host']}")
+        print(f"environment: {payload['environment']}")
+        print(f"permissions: {payload['permissions']}")
+        if payload["reason"]:
+            print(f"reason: {payload['reason']}")
+    return exit_code_for(record["status"])
+
+
+def command_run(args: argparse.Namespace) -> int:
+    cases = selected_cases(args.case, args.suite)
+    ensure_probe_built()
+    run_id_value = run_id()
+    lock = acquire_lock(run_id_value)
+    run_dir = BUILD_ROOT / run_id_value
+    run_dir.mkdir(parents=True, exist_ok=False)
+    evidence = run_dir / "evidence"
+    evidence.mkdir()
+    cases_path = run_dir / "cases.jsonl"
+    log_path = run_dir / "stdout.log"
+    manifest_path = run_dir / "manifest.json"
+    manifest = new_manifest(run_id_value, "automated", args.suite, args.profile, cases)
+    artifacts: Dict[str, Any] = {}
+    records: List[Dict[str, Any]] = []
+    cleanup_failure = False
+    preflight_failure: Optional[str] = None
+    try:
+        initial_ok, initial_detail = cleanup_probes()
+        with log_path.open("a", encoding="utf-8") as handle:
+            handle.write(f"===== initial cleanup =====\n{initial_detail}\n")
+        if not initial_ok:
+            raise RunnerError(f"initial cleanup failed: {initial_detail}")
+        if any(case.runner in {"probe", "local-cleanup"} for case in cases) and not any(
+            case.case_id == "RM-ENV-001" for case in cases
+        ):
+            preflight_case = case_by_id("RM-ENV-001")
+            preflight_record, preflight_events, _, _ = run_probe_case(
+                preflight_case, evidence, log_path
+            )
+            preflight_environment = next(
+                (
+                    event
+                    for event in preflight_events
+                    if event.get("event") == "environment"
+                ),
+                None,
+            )
+            preflight_permissions = next(
+                (
+                    event
+                    for event in preflight_events
+                    if event.get("event") == "permissions"
+                ),
+                None,
+            )
+            manifest["preflight"] = {
+                "status": preflight_record["status"],
+                "reason": preflight_record.get("reason"),
+                "environment": preflight_environment,
+                "permissions": preflight_permissions,
+            }
+            if preflight_environment:
+                artifacts["environment"] = preflight_environment
+            if preflight_permissions:
+                artifacts["permissions"] = preflight_permissions
+            if preflight_record["status"] != "PASS":
+                preflight_failure = (
+                    f"preflight {preflight_record['status']}: "
+                    f"{preflight_record.get('reason') or 'no reason reported'}"
+                )
+        for case in cases:
+            emit(
+                {
+                    "event": "case_start",
+                    "case": case.case_id,
+                    "title": case.title,
+                    "execution_class": case.execution_class,
+                },
+                args.json,
+            )
+            if preflight_failure and case.runner in {"probe", "local-cleanup"}:
+                record = {
+                    "event": "case_result",
+                    "case": case.case_id,
+                    "title": case.title,
+                    "status": "BLOCKED",
+                    "reason": preflight_failure,
+                    "execution_class": case.execution_class,
+                    "duration_seconds": 0.0,
+                }
+            else:
+                record = execute_case(case, run_dir, log_path, artifacts)
+            records.append(record)
+            append_jsonl(cases_path, record)
+            update_manifest_case(manifest, record)
+            print_case_line(record, args.json)
+            if case.runner in {"probe", "local-cleanup"}:
+                cleanup_ok, cleanup_detail = cleanup_probes(check_only=True)
+                with log_path.open("a", encoding="utf-8") as handle:
+                    handle.write(
+                        f"\n===== cleanup check after {case.case_id} =====\n{cleanup_detail}\n"
+                    )
+                if not cleanup_ok:
+                    cleanup_failure = True
+                    _, forced_detail = cleanup_probes()
+                    with log_path.open("a", encoding="utf-8") as handle:
+                        handle.write(
+                            f"\n===== forced cleanup after {case.case_id} =====\n"
+                            f"{forced_detail}\n"
+                        )
+                    break
+        if cleanup_failure:
+            cleanup_case = case_by_id("RM-CLEANUP-001")
+            failure = {
+                "event": "case_result",
+                "case": cleanup_case.case_id,
+                "title": cleanup_case.title,
+                "status": "FAIL",
+                "reason": "probe cleanup check failed",
+                "execution_class": cleanup_case.execution_class,
+                "duration_seconds": 0.0,
+            }
+            if not any(record["case"] == cleanup_case.case_id for record in records):
+                records.append(failure)
+                append_jsonl(cases_path, failure)
+                update_manifest_case(manifest, failure)
+                print_case_line(failure, args.json)
+    finally:
+        cleanup_probes()
+        if manifest["preflight"] is None:
+            environment_record = next(
+                (record for record in records if record["case"] == "RM-ENV-001"),
+                None,
+            )
+            manifest["preflight"] = {
+                "status": environment_record["status"] if environment_record else "BLOCKED",
+                "reason": environment_record.get("reason") if environment_record else None,
+                "environment": artifacts.get("environment"),
+                "permissions": artifacts.get("permissions"),
+            }
+        manifest["artifacts"].update(artifacts)
+        manifest["status"] = overall_status(records)
+        manifest["finished_at"] = now_iso()
+        write_json(manifest_path, manifest)
+        release_lock(lock)
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "event": "run_result",
+                    "run_id": run_id_value,
+                    "suite": args.suite,
+                    "status": manifest["status"],
+                    "manifest": str(manifest_path),
+                    "cases": records,
+                },
+                sort_keys=True,
+            ),
+            flush=True,
+        )
+    else:
+        print(f"run: {run_id_value}")
+        print(f"status: {manifest['status']}")
+        print(f"manifest: {manifest_path}")
+    return exit_code_for(manifest["status"])
+
+
+def human_instructions(case: RegressionCase) -> str:
+    lines = [
+        f"# {case.case_id}: {case.title}",
+        "",
+        f"Execution class: `{case.execution_class}`",
+        "",
+        "## Purpose",
+        "",
+        case.purpose,
+        "",
+        "## Profiles",
+        "",
+        ", ".join(f"`{profile}`" for profile in case.profiles),
+        "",
+        "## Steps",
+        "",
+    ]
+    lines.extend(f"{index}. {step}" for index, step in enumerate(case.steps, 1))
+    lines.extend(["", "## Expected observations", ""])
+    lines.extend(f"- {expected}" for expected in case.expected)
+    lines.extend(["", "## Cleanup", ""])
+    lines.extend(f"- {cleanup}" for cleanup in case.cleanup)
+    lines.extend(
+        [
+            "",
+            "## Verification",
+            "",
+            "A human performs the physical or visual observation above. The Agent records screenshots or a short recording, then runs:",
+            "",
+            f"`./scripts/real-machine-regression verify {case.case_id} --result pass --evidence <path> --json`",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def command_prepare(args: argparse.Namespace) -> int:
+    case = case_by_id(args.case)
+    if case.runner != "human":
+        raise RunnerError(f"{case.case_id} is not a human-required case")
+    run_id_value = run_id()
+    run_dir = BUILD_ROOT / run_id_value
+    evidence = run_dir / "evidence"
+    evidence.mkdir(parents=True)
+    manifest = new_manifest(run_id_value, "human", None, args.profile, [case])
+    manifest["status"] = "PREPARED"
+    manifest["cases"][0]["status"] = "READY"
+    manifest_path = run_dir / "manifest.json"
+    instructions_path = run_dir / "human-instructions.md"
+    instructions_path.write_text(human_instructions(case), encoding="utf-8")
+    write_json(manifest_path, manifest)
+    payload = {
+        "event": "human_prepare",
+        "case": case.case_id,
+        "run_id": run_id_value,
+        "manifest": str(manifest_path),
+        "instructions": str(instructions_path),
+        "evidence": str(evidence),
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        print(human_instructions(case))
+        print(f"run: {run_id_value}")
+    return 0
+
+
+def find_human_run(case: RegressionCase, explicit_run_id: Optional[str]) -> Path:
+    if explicit_run_id:
+        manifest_path = BUILD_ROOT / explicit_run_id / "manifest.json"
+        if not manifest_path.is_file():
+            raise RunnerError(f"human run manifest not found: {manifest_path}")
+        return manifest_path
+    candidates = []
+    for manifest_path in BUILD_ROOT.glob("*/manifest.json"):
+        try:
+            manifest = json.loads(manifest_path.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        if manifest.get("kind") != "human":
+            continue
+        if any(entry.get("case") == case.case_id for entry in manifest.get("cases", [])):
+            candidates.append(manifest_path)
+    if not candidates:
+        raise RunnerError(f"no prepared human run found for {case.case_id}")
+    return max(candidates, key=lambda path: path.stat().st_mtime)
+
+
+def copy_evidence(paths: Sequence[str], destination: Path) -> List[str]:
+    copied: List[str] = []
+    destination.mkdir(parents=True, exist_ok=True)
+    for value in paths:
+        source = Path(value).expanduser().resolve()
+        if not source.exists():
+            raise RunnerError(f"evidence path does not exist: {source}")
+        target = destination / source.name
+        if source.is_dir():
+            if target.exists():
+                shutil.rmtree(target)
+            shutil.copytree(source, target)
+        else:
+            shutil.copy2(source, target)
+        copied.append(str(target))
+    return copied
+
+
+def command_verify(args: argparse.Namespace) -> int:
+    case = case_by_id(args.case)
+    if case.runner != "human":
+        raise RunnerError(f"{case.case_id} is not a human-required case")
+    if args.result == "pass" and not args.evidence:
+        raise RunnerError("a PASS human verification requires at least one evidence path")
+    manifest_path = find_human_run(case, args.run_id)
+    run_dir = manifest_path.parent
+    manifest = json.loads(manifest_path.read_text())
+    copied = copy_evidence(args.evidence, run_dir / "evidence")
+    status = {"pass": "PASS", "fail": "FAIL", "blocked": "BLOCKED"}[args.result]
+    record = {
+        "event": "case_result",
+        "case": case.case_id,
+        "title": case.title,
+        "status": status,
+        "reason": args.notes,
+        "execution_class": case.execution_class,
+        "evidence": copied,
+        "verified_at": now_iso(),
+    }
+    append_jsonl(run_dir / "cases.jsonl", record)
+    update_manifest_case(manifest, record)
+    manifest["status"] = status
+    manifest["finished_at"] = now_iso()
+    manifest["artifacts"]["human_evidence"] = copied
+    write_json(manifest_path, manifest)
+    payload = {
+        "event": "human_verify",
+        "case": case.case_id,
+        "status": status,
+        "run_id": manifest["run_id"],
+        "manifest": str(manifest_path),
+        "evidence": copied,
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        print(f"{case.case_id}: {status}")
+        print(f"manifest: {manifest_path}")
+    return exit_code_for(status)
+
+
+def command_cleanup(args: argparse.Namespace) -> int:
+    lock = BUILD_ROOT / "run.lock"
+    lock_detail = "no run lock"
+    if lock.exists() and lock_owner_alive(lock):
+        payload = {
+            "event": "cleanup",
+            "status": "FAIL",
+            "detail": "probe cleanup skipped because another regression run is active",
+            "lock": f"active run still owns {lock}",
+        }
+        if args.json:
+            print(json.dumps(payload, indent=2, sort_keys=True))
+        else:
+            print(payload["lock"], file=sys.stderr)
+        return 1
+    if lock.exists():
+        lock.unlink()
+        lock_detail = f"removed stale run lock {lock}"
+    ok, detail = cleanup_probes()
+    payload = {
+        "event": "cleanup",
+        "status": "PASS" if ok else "FAIL",
+        "detail": detail,
+        "lock": lock_detail,
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        print(detail)
+    return 0 if ok else 1
+
+
+def command_check(args: argparse.Namespace) -> int:
+    errors: List[str] = []
+    ids = [case.case_id for case in CASES]
+    if len(ids) != len(set(ids)):
+        errors.append("case IDs are not unique")
+    for case in CASES:
+        if not case.purpose or not case.steps or not case.expected or not case.cleanup:
+            errors.append(f"{case.case_id} has incomplete case metadata")
+        if case.runner == "human" and case.execution_class != "human-required":
+            errors.append(f"{case.case_id} human runner must use human-required")
+        if case.runner == "probe" and not case.case_id.startswith("RM-"):
+            errors.append(f"{case.case_id} is not a canonical probe case ID")
+    if not DOC.is_file():
+        errors.append(f"missing agent document: {DOC.relative_to(REPO_ROOT)}")
+    else:
+        document = DOC.read_text(encoding="utf-8")
+        for case_id in ids:
+            if case_id not in document:
+                errors.append(f"{case_id} is missing from {DOC.relative_to(REPO_ROOT)}")
+    if not AGENTS.is_file() or "docs/agents/real-machine-regression.md" not in AGENTS.read_text(
+        encoding="utf-8"
+    ):
+        errors.append("AGENTS.md does not point at docs/agents/real-machine-regression.md")
+    probe_list_command = (
+        [str(PROBE), "--list"]
+        if PROBE.is_file() and os.access(PROBE, os.X_OK)
+        else [
+            "cargo",
+            "run",
+            "-q",
+            "-p",
+            "spool-platform",
+            "--bin",
+            "spool-system-probe",
+            "--",
+            "--list",
+        ]
+    )
+    code, stdout, stderr = command_result(probe_list_command, timeout=180)
+    if code != 0:
+        errors.append(f"spool-system-probe --list failed: {stderr.strip()}")
+    else:
+        try:
+            probe_ids = {
+                entry["id"]
+                for entry in json.loads(stdout).get("cases", [])
+                if entry.get("backed") is True
+            }
+        except (json.JSONDecodeError, KeyError, TypeError) as error:
+            errors.append(f"cannot parse spool-system-probe --list: {error}")
+        else:
+            runner_probe_ids = {case.case_id for case in CASES if case.runner == "probe"}
+            if probe_ids != runner_probe_ids:
+                errors.append(
+                    "probe-backed case mismatch: "
+                    f"probe-only={sorted(probe_ids - runner_probe_ids)}, "
+                    f"runner-only={sorted(runner_probe_ids - probe_ids)}"
+                )
+    payload = {
+        "event": "check",
+        "status": "PASS" if not errors else "FAIL",
+        "errors": errors,
+        "case_count": len(CASES),
+        "core_count": sum(case.suite == "core" for case in CASES),
+        "human_count": sum(case.runner == "human" for case in CASES),
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    elif errors:
+        for error in errors:
+            print(f"ERROR: {error}", file=sys.stderr)
+    else:
+        print(
+            f"real-machine regression metadata: {len(CASES)} cases, "
+            f"{payload['core_count']} core, {payload['human_count']} human"
+        )
+    return 0 if not errors else 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    list_parser = subparsers.add_parser("list", help="list regression cases")
+    list_parser.add_argument("--json", action="store_true")
+    list_parser.set_defaults(handler=command_list)
+
+    preflight_parser = subparsers.add_parser("preflight", help="inspect the current host")
+    preflight_parser.add_argument("--json", action="store_true")
+    preflight_parser.set_defaults(handler=command_preflight)
+
+    run_parser = subparsers.add_parser("run", help="run real-machine cases")
+    run_parser.add_argument("--case")
+    run_parser.add_argument("--suite", choices=("core", "full"))
+    run_parser.add_argument("--profile", default="current")
+    run_parser.add_argument("--json", action="store_true")
+    run_parser.set_defaults(handler=command_run)
+
+    prepare_parser = subparsers.add_parser("prepare", help="prepare a human-required case")
+    prepare_parser.add_argument("case")
+    prepare_parser.add_argument("--profile", default="current")
+    prepare_parser.add_argument("--json", action="store_true")
+    prepare_parser.set_defaults(handler=command_prepare)
+
+    verify_parser = subparsers.add_parser("verify", help="record a human verification result")
+    verify_parser.add_argument("case")
+    verify_parser.add_argument("--result", choices=("pass", "fail", "blocked"), required=True)
+    verify_parser.add_argument("--evidence", nargs="*", default=[])
+    verify_parser.add_argument("--run-id")
+    verify_parser.add_argument("--notes")
+    verify_parser.add_argument("--json", action="store_true")
+    verify_parser.set_defaults(handler=command_verify)
+
+    cleanup_parser = subparsers.add_parser("cleanup", help="remove probe residue")
+    cleanup_parser.add_argument("--json", action="store_true")
+    cleanup_parser.set_defaults(handler=command_cleanup)
+
+    check_parser = subparsers.add_parser("check", help="validate case metadata and agent docs")
+    check_parser.add_argument("--json", action="store_true")
+    check_parser.set_defaults(handler=command_check)
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return int(args.handler(args))
+    except RunnerError as error:
+        payload = {"event": "runner_error", "status": "FAIL", "reason": str(error)}
+        if getattr(args, "json", False):
+            print(json.dumps(payload, sort_keys=True), file=sys.stderr)
+        else:
+            print(f"real-machine regression error: {error}", file=sys.stderr)
+        return 1
+    except Exception as error:
+        payload = {"event": "runner_error", "status": "FAIL", "reason": repr(error)}
+        if getattr(args, "json", False):
+            print(json.dumps(payload, sort_keys=True), file=sys.stderr)
+        else:
+            print(f"real-machine regression error: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

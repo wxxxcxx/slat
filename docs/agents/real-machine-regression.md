@@ -1,0 +1,315 @@
+# Real-machine Regression Runbook
+
+本文件是 Agent 执行 Spool 真机回归的入口。它描述什么时候运行、如何选择 case、每项操作的最小方法、如何保留证据，以及在什么情况下必须交给人类完成观察。
+
+它不是普通 fake/E2E 测试的替代品。普通测试仍按 `AGENTS.md` 的 Verification 顺序执行；本文件只负责 fake 无法证明的真实 macOS 行为。
+
+## 何时读取
+
+修改以下任一区域后，读取本文件并运行受影响 case：
+
+- `spool-platform` 的 AX、CoreGraphics、SkyLight、AppKit、ScreenCaptureKit adapter；
+- 窗口写入、readback、约束、四态与 stand-in；
+- display、Known Space、Visible Space、Space 切换与跨屏行为；
+- 焦点、方向导航、focus backdrop、floating layer；
+- 指针、全局热键、拖动换位、split handle 与 overlay；
+- Manual Reconcile、自动对账、rescue、graceful restore 或退出生命周期；
+- `spool-domain::presentation` 的视觉与 interaction spec；
+- App 启动/退出 daemon、staged App 行为或 Local IPC 生命周期。
+
+完整回归运行 `core`。只改文档、Lua 配置解析或纯 domain 逻辑时，可以运行对应普通测试和受影响 case；提交前仍须满足 `AGENTS.md` 的 `./scripts/test-system` 要求。
+
+## 执行契约
+
+`desktop-disruptive` 默认允许 Agent 执行。Agent 可以直接切换 Space、抢焦点、移动指针和操作测试窗口，不需要额外的确认参数。
+
+以下保护始终生效：
+
+- 只使用临时 socket、临时配置、临时日志与测试自有窗口；
+- 不修改 `~/.config/spool/init.lua`；
+- 不终止非本次 run 拉起的用户 daemon；
+- 不修改 TCC、显示器配置或系统设置；
+- 每个 case 有超时；
+- run 前后执行 probe cleanup；
+- 失败、超时或中断后仍检查 helper、临时 bundle、socket 和 lock 残留；
+- `human-required` 的视觉或物理结论不能由 Agent 自动记为 `PASS`。
+
+### Execution Class
+
+| Class | 含义 | 默认行为 |
+| --- | --- | --- |
+| `agent-safe` | 只读系统事实，或只操作临时 fixture | Agent 直接执行 |
+| `desktop-disruptive` | 会切换 Space、抢焦点、移动指针、写窗口或操作前台应用 | Agent 默认执行，记录环境并清理 |
+| `human-required` | 需要真实物理输入、System Settings、拔插硬件或人眼判断 | Agent 执行 `prepare`，人类操作，Agent 再 `verify` |
+
+### Environment Profile
+
+| Profile | 最低事实 |
+| --- | --- |
+| `macos-27` | macOS 27 交互式 GUI 会话 |
+| `gui-session` | 有可用的 WindowServer、LaunchServices 与 AppKit 会话 |
+| `accessibility` | probe 进程自身拥有 Accessibility |
+| `screen-recording` | probe 进程自身拥有 Screen Recording |
+| `skylight` | 当前系统所需 SkyLight 符号可读 |
+| `input-monitoring` | consuming `CGEventTap` 可建立 |
+| `multi-space` | 当前显示器至少有两个 managed Space |
+| `multi-display` | 至少一块活动显示器和一块副屏 |
+| `physical-input` | 人类可使用真实键盘、鼠标与显示器 |
+
+环境不满足时，必需 case 是 `BLOCKED`，不是 `PASS`。可选条件只有在 run manifest 明确记录原因时才允许 `SKIPPED`。
+
+## Agent 流程
+
+### 1. 检查当前状态
+
+```sh
+./scripts/real-machine-regression check
+./scripts/real-machine-regression preflight --json
+```
+
+完成标准：`check` 为 `PASS`，preflight 记录 commit、OS build、架构、Accessibility/Screen Recording 状态、显示器数量、活动 Space 与 Space 数。Accessibility 缺失时自动 case 为 `BLOCKED`；Screen Recording 缺失时 `RM-CAPTURE-001` 为 `BLOCKED`，其他不依赖截图权限的 case 仍可执行。
+
+### 2. 运行自动 case
+
+完整自动回归：
+
+```sh
+./scripts/real-machine-regression run --suite core --json
+```
+
+定向诊断：
+
+```sh
+./scripts/real-machine-regression run --case RM-AX-001 --json
+```
+
+定向 case 会先隐式运行 `RM-ENV-001` preflight；preflight 失败时，请求的 case 写为 `BLOCKED`，不会继续扰动桌面。
+
+`run` 会把原始 stdout/stderr 和证据写到：
+
+```text
+.build/real-machine-regression/<run-id>/
+├── manifest.json
+├── cases.jsonl
+├── stdout.log
+└── evidence/
+```
+
+完成标准：每个选中 case 都有 `PASS / FAIL / BLOCKED / SKIPPED / NOT OBSERVED / UNVERIFIED` 之一；manifest 写出 commit、host、case 状态和 artifact 路径；`RM-CLEANUP-001` 为 `PASS`。
+
+### 3. 处理 human-required case
+
+准备 fixture 和操作说明：
+
+```sh
+./scripts/real-machine-regression prepare RM-VISUAL-001 --json
+```
+
+Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布置，然后请人类执行物理或视觉操作。收到截图或录像后：
+
+```sh
+./scripts/real-machine-regression verify RM-VISUAL-001 \
+  --result pass \
+  --evidence /absolute/path/to/evidence.png \
+  --json
+```
+
+完成标准：证据被复制进该 run 的 `evidence/`，manifest 更新为 `PASS/FAIL/BLOCKED`，`PASS` 至少有一份证据。
+
+### 4. 结束本次回归
+
+```sh
+./scripts/real-machine-regression cleanup --json
+```
+
+完成标准：无残留 probe 进程、临时 bundle、临时 daemon socket 或 run lock；如果曾切换 Space，当前 Space 已恢复；如果曾抢焦点，测试结束后的焦点不再停留在 helper 上。
+
+## 命令参考
+
+```sh
+./scripts/real-machine-regression list [--json]
+./scripts/real-machine-regression check [--json]
+./scripts/real-machine-regression preflight [--json]
+./scripts/real-machine-regression run --suite core|full [--json]
+./scripts/real-machine-regression run --case <RM-ID> [--json]
+./scripts/real-machine-regression prepare <human RM-ID> [--json]
+./scripts/real-machine-regression verify <human RM-ID> --result pass|fail|blocked --evidence <path...> [--json]
+./scripts/real-machine-regression cleanup [--json]
+```
+
+`list --json` 是 case 元数据的机器可读入口。`spool-system-probe --list` 只列 Rust probe 已实现的 case；runner 的 registry 还包含本地 cleanup、human 与尚未实现的 conditional case。
+
+在单屏机器上运行 `full` 会因 `RM-DISPLAY-001` 返回 `BLOCKED`，同时把 unimplemented/human case 保持为 `UNVERIFIED`。这是完整矩阵对当前环境的诚实结果，不是基础设施故障。
+
+## 结果语义
+
+| Result | 含义 | 能否计入通过 |
+| --- | --- | --- |
+| `PASS` | 该 case 的自动断言或带证据的人类观察已完成 | 是 |
+| `FAIL` | 断言失败、超时、崩溃或清理失败 | 否 |
+| `BLOCKED` | 必需权限、硬件、Space、应用或 fixture 不可用 | 否 |
+| `SKIPPED` | 可选用例因已记录原因未执行 | 否；整体为 `INCOMPLETE` |
+| `NOT OBSERVED` | 工具运行了，但没有构造出要观察的条件 | 否；整体为 `INCOMPLETE` |
+| `UNVERIFIED` | case 有文档契约，但尚无可靠执行 fixture 或人类证据 | 否；整体为 `INCOMPLETE` |
+
+不得把 `test-system` 的绿色退出码、条件 skip、fake 测试或历史 run 当作当前 commit 的 `PASS`。
+
+## Core Cases
+
+### RM-ENV-001 — System environment and permissions
+
+- Profile：`macos-27`、`gui-session`
+- Method：`run --case RM-ENV-001` 或 preflight。
+- Pass：probe 进程 Accessibility 已授权；Screen Recording 状态被如实记录；至少一块活动显示器；活动 Space 属于 managed Space 集合；manifest 记录 permissions、host 和 topology。Screen Recording 缺失不会让本 case 假失败，但会让 `RM-CAPTURE-001` 明确 blocked。
+
+### RM-EVT-001 — AppKit event entry and pointer monitors
+
+- Profile：`macos-27`、`accessibility`
+- Method：运行单 case，等待 application activated/hidden/unhidden，并接收 global/local mouse down/up。
+- Pass：global 和 local monitor 均安装；global mouse-down 保留 Option；三类 lifecycle event 均出现。
+
+### RM-AX-001 — AX and CG window identity plus window facts
+
+- Profile：`macos-27`、`accessibility`
+- Method：启动 AppKit helper，观察 appeared、moved、resized、minimized、restored、vanished，并验证 AX↔CGWindowID。
+- Pass：六类 Window Fact Change 全部出现；AX 与 CGWindowID 指向同一 helper 窗口；observer stop 后观察数为零。
+
+### RM-DESKTOP-001 — Desktop reads
+
+- Profile：`macos-27`、`accessibility`、`skylight`
+- Method：枚举 on-screen 窗口，读取 helper frame/title/层序/约束，再读取 display visible frame、managed Space、active Space 和窗口 Space membership。
+- Pass：helper 出现在枚举和层序中；约束为 320x200 到 900x700；active Space 属于当前显示器且窗口归属一致；pointer location 为有限值。
+
+### RM-WRITE-001 — Geometry writes and four-state selection
+
+- Profile：`macos-27`、`accessibility`、`skylight`
+- Method：向 helper 写入 Normal 和 Centered frame，请求低于最小尺寸的 frame，再用真实 constraints 评估 Snapshot Proxy 与 Icon-Only。
+- Pass：所有 readback 在 domain tolerance 内；系统最小值夹取被观察到；写入不改变 container geometry；两个 proxy 状态被正确选中。
+
+### RM-CAPTURE-001 — ScreenCaptureKit and stand-in lifecycle
+
+- Profile：`macos-27`、`screen-recording`、`accessibility`、`skylight`
+- Method：抓取 helper 窗口，保存 PNG 到 evidence，呈现 production stand-in，读取 AppKit attributes 和 Space membership，然后连续 dismiss 两次。
+- Pass：截图非空且像素尺寸非零；stand-in 为 level 0、transient、非 managed、非 all-Spaces；第二次 dismiss 幂等；证据文件保留。
+
+### RM-INPUT-001 — Hotkeys, drag swap, split handles, overlays
+
+- Profile：`macos-27`、`accessibility`、`input-monitoring`
+- Method：验证 exact hotkey、downstream event consumption、合成硬件路径的 mouse down/drag/up、drag target、split handle 和 overlay。
+- Pass：精确热键只派发一次并被消费；非精确组合仍下传；成功 drop 只换一次槽位；miss 不改变树；handle/overlay 的 frame、level、cursor 和可见性符合 specs。
+
+### RM-FOCUS-001 — Focus, backdrop, floating layer
+
+- Profile：`macos-27`、`accessibility`、`skylight`
+- Method：按已知树执行方向焦点、AX activate/raise，呈现 focus bubble，再执行 floating raise、fallback、move、resize、clamp 与 tree/floating conversion。
+- Pass：焦点窗口和 helper 层成员关系符合目标；bubble frame、level、collection behavior、radius、border 符合 presentation spec；AXRaise 被接受，focus fallback 选中存活浮窗，floating 操作 readback 一致。
+- Evidence boundary：同 App helper 的 `AXRaise` 返回成功但 WindowServer 前后顺序不会稳定改变；真实可见层级由 `RM-VISUAL-002` 人工观察，不能从本 case 冒充。
+
+### RM-RECON-001 — Manual Reconcile convergence
+
+- Profile：`macos-27`、`accessibility`、`skylight`
+- Method：把 helper 放到与期望容器不同的 frame，请求 Manual Reconcile，再走 production `apply_layout`。
+- Pass：Manual Reconcile 返回 `Ran`；layout report 为 0 errors；最终 frame 与目标在 tolerance 内。
+
+### RM-RESTORE-001 — Quit, signal restore, boundaries
+
+- Profile：`macos-27`、`accessibility`、`skylight`
+- Method：用两个临时 daemon 分别执行 quit RPC 与 SIGTERM restore；再验证普通屏外窗口、系统 clamp、最小化与隐藏边界。
+- Pass：两个 daemon 各记录一次 restore started/completed；屏外 helper 回到 visible area exactly once；最小化与隐藏窗口不被误移动。
+
+### RM-CLEANUP-001 — Residue guard
+
+- Profile：`macos-27`
+- Method：runner 在前后执行 `cleanup-system-probes`，并在每个 probe case 后运行 `--check`。
+- Pass：无 orphan helper、临时 bundle、临时 daemon socket 或 run lock；失败会使整体 run 为 `FAIL`。
+
+## Conditional Cases
+
+### RM-SPACE-001 — Real Space switch
+
+- Profile：`multi-space`、`skylight`
+- Method：切换到一个不同的 managed Space，读回 current/active Space，再切回原 Space。
+- Pass：目标 Space 成为 current 与 active；原 Space 恢复。单 Space profile 是 `BLOCKED`。
+
+### RM-DISPLAY-001 — Multi-display restore ownership
+
+- Profile：`multi-display`
+- Method：把 helper 放到副屏 visible frame，执行空 parked set 的 graceful restore。
+- Pass：helper 留在副屏；`unrestored = 0`；无 diagnostics。单屏 profile 是 `BLOCKED`。
+
+### RM-APP-001 — Representative application lifecycle
+
+- Profile：TextEdit 与 Chromium/Electron
+- Method：对隐藏、恢复、最小化、恢复、红点关闭、完全退出和跨 Space 移动逐项记录前后 `spool status` 与 AX facts。
+- Status：当前 `UNVERIFIED`；尚无通用工具时不得手填 `PASS`。
+
+### RM-RESCUE-001 — Orphan Rescue
+
+- Profile：安全 orphan fixture、Accessibility
+- Method：构造屏外 orphan，运行 rescue；再用 Spool 自己 parked 的 helper 重复。
+- Status：当前 `UNVERIFIED`；不能用 Restore 用例冒充 Rescue。
+
+### RM-FAIL-001 — Permission and platform failure boundaries
+
+- Profile：专门测试身份、System Settings
+- Method：一次只改变一种权限或故障；记录 capability 结果、日志与恢复流程。
+- Status：`human-required` 且当前 `UNVERIFIED`。修改 TCC 前必须有显式人工操作。
+
+### RM-PERF-001 — Performance evidence
+
+- Profile：性能工具
+- Method：在固定窗口集和工作负载下记录 CPU、wakeups、WindowServer activity、layout p50/p95 与 convergence，至少重复一次。
+- Status：当前 `UNVERIFIED`；度量值不等于通过阈值。
+
+## Human-required Cases
+
+### RM-VISUAL-001 — Mission Control stand-in visibility
+
+- Method：Agent `prepare`，人类按 F3 检查 stand-in 在目标 Space 的可见性，保存截图，Agent `verify`。
+- Pass：目标 Space 可见，其他 Space 不可见，证据已附加。
+
+### RM-VISUAL-002 — Cursor, animation, flicker, material
+
+- Method：人类用真实 pointer 经过 split handle，并观察 proxy/restore 与 overlay 视觉；保存截图或短录像。
+- Pass：cursor 方向正确；无不预期动画、闪烁或层级错误；最终材质符合 presentation spec。
+
+### RM-DRAG-001 — Physical Chrome drag
+
+- Method：人类先无修饰拖动 Chrome 标签/窗口，再按住 Cmd+Alt 拖动窗口；Agent 在操作前后读取树与窗口事实。
+- Pass：无修饰拖动不被 Spool 打断，Chrome 原生合并成功；Cmd+Alt 只在 mouse-up 后交换一次；无 stuck dragging gate。
+
+### RM-DISPLAY-002 — Physical display hot-plug
+
+- Method：人类拔插副屏，Agent 在每次变化前后记录 display、Space、window membership、focus 与最终可见性。
+- Pass：无窗口滞留屏外；副屏窗口不被错误吸到主屏；replug 后 Space 与焦点可恢复。
+
+## Evidence 与报告
+
+一次自动 run 的最低证据：
+
+- git commit 与 dirty 状态；
+- macOS version/build、架构；
+- 权限、显示器数量、active Space 与 managed Space 数；
+- 每个 case 的 command、exit code、duration、status、reason；
+- probe stdout/stderr；
+- ScreenCaptureKit PNG；
+- cleanup check。
+
+一次 human run 的最低证据：
+
+- `human-instructions.md`；
+- 人类执行前后的 machine facts；
+- 至少一份截图或短录像；
+- 执行时间、operator 说明、最终结果。
+
+`.build/real-machine-regression/` 是运行产物，不作为源码提交。历史结果可以作为基线，但只有 manifest 中记录当前 commit、host、profile 和证据的 run 才能用于当前回归结论。
+
+## 维护规则
+
+- 新 case 使用稳定 ID：`RM-<DOMAIN>-<NNN>`。
+- 一个 case 只验证一个可独立判定的行为。
+- 新 case 必须同时更新 runner registry、本文件与至少一个可执行 evidence path。
+- 删除、合并或改名 case 时，说明旧 case 的替代 evidence。
+- `human-required` case 必须提供 `prepare` 与 `verify` 流程。
+- 结果状态词不得互相替代：`SKIPPED`、`NOT OBSERVED`、`UNVERIFIED` 都不是 `PASS`。
+- `./scripts/real-machine-regression check` 必须保持通过。

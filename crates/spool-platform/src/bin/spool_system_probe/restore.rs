@@ -18,9 +18,11 @@ impl DiagnosticsReporting for ProbeDiagnostics {
     }
 
     fn report(&self, event: DiagnosticEvent) {
-        println!(
+        probe_log!(
             "probe_diagnostic={:?} message:{:?} fields:{:?}",
-            event.level, event.message, event.fields
+            event.level,
+            event.message,
+            event.fields
         );
         self.0.borrow_mut().push(event);
     }
@@ -104,7 +106,7 @@ pub(super) fn probe_shutdown_restore_paths(
     wait_for_child_exit(&mut signal_child, Duration::from_secs(8))?;
     assert_restore_log(&signal_root.join("daemon.log"), "signal", false)?;
     assert_restored_visible(desktop, window_ids[1], visible, "signal")?;
-    println!("quit_signal_restore=quitRpc,signal exactly_once");
+    probe_log!("quit_signal_restore=quitRpc,signal exactly_once");
     Ok(())
 }
 
@@ -315,9 +317,13 @@ fn assert_restored_visible(
             "{label} left helper offscreen: {frame:?}"
         )));
     }
-    println!(
+    probe_log!(
         "shutdown_restore={label} window:{} frame:{:.0}x{:.0} at {:.0},{:.0}",
-        window_id.0, frame.size.width, frame.size.height, frame.origin.x, frame.origin.y
+        window_id.0,
+        frame.size.width,
+        frame.size.height,
+        frame.origin.x,
+        frame.origin.y
     );
     Ok(())
 }
@@ -364,7 +370,7 @@ pub(super) fn probe_restore_skip_boundaries(
             "minimized helper was treated as unrestored or moved: before={before_minimized:?} after={after_minimized:?} count={unrestored}"
         )));
     }
-    println!("graceful_restore_boundary=minimized left_alone");
+    probe_log!("graceful_restore_boundary=minimized left_alone");
 
     park_for_restore(desktop, window_ids[0], visible)?;
     let frame = desktop
@@ -445,7 +451,7 @@ pub(super) fn probe_restore_skip_boundaries(
                 "hidden helper was treated as unrestored or moved: before={before_hidden:?} after={after_hidden:?} count={unrestored}"
             )));
         }
-        println!("graceful_restore_boundary=hidden left_alone");
+        probe_log!("graceful_restore_boundary=hidden left_alone");
     } else {
         let _ = unsafe { libc::kill(helper_pid.0, libc::SIGUSR2) };
         return Err(ProbeFailure::Failed(format!(
@@ -469,9 +475,11 @@ pub(super) fn probe_restore_skip_boundaries(
         .filter(|window| window.frame.is_none())
         .count();
     if unreadable == 0 {
-        println!("unreadable_frame=not_observed reason:no_safe_real_window_with_missing_ax_frame");
+        probe_log!(
+            "unreadable_frame=not_observed reason:no_safe_real_window_with_missing_ax_frame"
+        );
     } else {
-        println!("unreadable_frame=observed count:{unreadable} no_write_attempted");
+        probe_log!("unreadable_frame=observed count:{unreadable} no_write_attempted");
     }
     let _ = unsafe { libc::kill(helper_pid.0, libc::SIGUSR2) };
     wait_for_window_fact(window_ids[0], Duration::from_secs(3), |window| {

@@ -145,7 +145,7 @@ pub(super) fn probe_global_hotkeys(root: &Path) -> Result<(), ProbeFailure> {
         ));
     }
 
-    println!(
+    probe_log!(
         "global_hotkey_tap=created consume=pass exact_modifiers=pass recovery=disabled->enabled:{}",
         recovered.recovery_count
     );
@@ -360,7 +360,7 @@ pub(super) fn probe_daemon_only_hotkeys(root: &Path) -> Result<(), ProbeFailure>
             )));
         }
     }
-    println!(
+    probe_log!(
         "global_hotkey_daemon_only=app-absent toggle=pass reconcile=pass focus=pass quit=pass"
     );
     Ok(())

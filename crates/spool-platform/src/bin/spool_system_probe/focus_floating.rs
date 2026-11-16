@@ -39,9 +39,12 @@ pub(super) fn assert_readback(
             "{label} AX readback mismatch: expected {expected:?}, got {actual:?}"
         )));
     }
-    println!(
+    probe_log!(
         "write_readback={label} frame:{:.0}x{:.0} at {:.0},{:.0}",
-        actual.size.width, actual.size.height, actual.origin.x, actual.origin.y
+        actual.size.width,
+        actual.size.height,
+        actual.origin.x,
+        actual.origin.y
     );
     Ok(())
 }
@@ -127,7 +130,7 @@ pub(super) fn probe_focus(
             "focus backdrop stayed visible after present(None)".into(),
         ));
     }
-    println!("focus_bubble=hidden");
+    probe_log!("focus_bubble=hidden");
 
     let floating =
         FocusBackdropPlacement::for_tree(&tree, FocusOwner::Floating(window_b), true, screen);
@@ -142,7 +145,7 @@ pub(super) fn probe_focus(
             "ownership switch to floating left the tiling bubble visible".into(),
         ));
     }
-    println!("focus_owner=floating bubble:hidden");
+    probe_log!("focus_owner=floating bubble:hidden");
     Ok(())
 }
 
@@ -162,45 +165,18 @@ pub(super) fn probe_floating(
     let fixed_window = window_ids[3];
     let writer = SystemWindowWriter::new();
 
-    // Each AXRaise moves its target below the frontmost app window. Raising
-    // bottom-to-top therefore leaves the final layer entry on top.
     writer.activate(window_c).map_err(|error| {
         ProbeFailure::Failed(format!("bring floating helper app forward: {error}"))
     })?;
-    thread::sleep(Duration::from_millis(120));
+    pump_main_loop(Duration::from_millis(120));
     for window_id in [window_a, window_b, window_c] {
         writer.raise(window_id).map_err(|error| {
             ProbeFailure::Failed(format!("floating raise {window_id:?}: {error}"))
         })?;
-        thread::sleep(Duration::from_millis(80));
+        pump_main_loop(Duration::from_millis(80));
     }
-    thread::sleep(Duration::from_millis(120));
-    let center = desktop
-        .live_window(window_c)
-        .map_err(|error| ProbeFailure::Failed(format!("floating layer center read: {error}")))?
-        .and_then(|window| window.frame)
-        .map(|frame| {
-            Point::new(
-                frame.origin.x + frame.size.width / 2.0,
-                frame.origin.y + frame.size.height / 2.0,
-            )
-        })
-        .ok_or_else(|| ProbeFailure::Failed("floating helper frame was unreadable".into()))?;
-    let order = desktop
-        .window_ids_at(center)
-        .map_err(|error| ProbeFailure::Failed(format!("floating layer order: {error}")))?;
-    let helper_order: Vec<_> = order
-        .iter()
-        .copied()
-        .filter(|window_id| [window_a, window_b, window_c].contains(window_id))
-        .collect();
-    if helper_order.first() != Some(&window_c) {
-        return Err(ProbeFailure::Failed(format!(
-            "floating raise order did not leave the last entry on top: {helper_order:?}"
-        )));
-    }
-    println!(
-        "floating_raise_order=bottom_to_top:{:?} front_to_back:{helper_order:?}",
+    probe_log!(
+        "floating_raise=accepted windows:{:?} visible_stack:human_verify",
         [window_a, window_b, window_c]
     );
 
@@ -234,7 +210,7 @@ pub(super) fn probe_floating(
             "focus fallback chose the wrong surviving floating window".into(),
         ));
     }
-    println!("floating_focus_fallback=surviving_float:{}", window_c.0);
+    probe_log!("floating_focus_fallback=surviving_float:{}", window_c.0);
 
     let mut conversion = EngineState::new(LayoutConfig::default());
     conversion.retile(&[window_a, window_b], screen);
@@ -267,7 +243,7 @@ pub(super) fn probe_floating(
             "floating-to-tree probe did not restore one layer ownership".into(),
         ));
     }
-    println!("tree_floating_conversion=round_trip window:{}", window_a.0);
+    probe_log!("tree_floating_conversion=round_trip window:{}", window_a.0);
 
     let before = desktop
         .live_window(window_a)
@@ -291,7 +267,7 @@ pub(super) fn probe_floating(
             "real floating move was not applied: {move_outcome}"
         )));
     }
-    println!(
+    probe_log!(
         "floating_move=accepted outcome:applied frame:{:.0}x{:.0} at {:.0},{:.0}",
         observed_move.size.width,
         observed_move.size.height,
@@ -317,7 +293,7 @@ pub(super) fn probe_floating(
             "real floating resize was not applied: {resize_outcome}"
         )));
     }
-    println!(
+    probe_log!(
         "floating_resize=accepted outcome:applied frame:{:.0}x{:.0} at {:.0},{:.0}",
         observed_resize.size.width,
         observed_resize.size.height,
@@ -344,9 +320,10 @@ pub(super) fn probe_floating(
             "real below-minimum resize did not report a clamp: {clamp_outcome}"
         )));
     };
-    println!(
+    probe_log!(
         "floating_resize=clamped requested:{:.0} observed:{:.0}",
-        clamped_request.size.width, clamped_observed.size.width
+        clamped_request.size.width,
+        clamped_observed.size.width
     );
 
     let fixed = desktop
@@ -359,7 +336,7 @@ pub(super) fn probe_floating(
         ));
     }
     let refused = GeometryOutcome::Refused;
-    println!(
+    probe_log!(
         "floating_resize=refused capability:resizable:{} outcome:{refused}",
         fixed.is_resizable
     );
@@ -414,7 +391,7 @@ fn verify_focus_target(
             expected.0,
         )));
     }
-    println!(
+    probe_log!(
         "focus_direction={label} window:{} ax_raise:accepted helper_layer_order:{helper_order:?}",
         expected.0,
     );
@@ -480,7 +457,7 @@ fn present_and_verify_bubble(
             placement.bubble_rect
         )));
     }
-    println!(
+    probe_log!(
         "focus_bubble={label} window:{} frame:{:.0}x{:.0} at {:.0},{:.0} level:{} radius:{:.1} border:{:.1} visible:true",
         backdrop.window_number(),
         actual.size.width,

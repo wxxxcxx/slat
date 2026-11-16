@@ -43,7 +43,12 @@ $ ./scripts/test-fast
 $ ./scripts/test-contract
 $ ./scripts/test              # fast + contract + Rust lifecycle/App E2E
 $ ./scripts/test-system       # 真机 Apple probes
+$ ./scripts/real-machine-regression run --suite core --json
 ```
+
+Agent 执行真机回归、选择单例或处理必须人工观察的 case 时，先读
+[`docs/agents/real-machine-regression.md`](docs/agents/real-machine-regression.md)；运行产物写入
+`.build/real-machine-regression/`。
 
 首次运行时系统会弹出辅助功能授权对话框。也可以在「系统设置 → 隐私与安全性 → 辅助功能」里手动添加。
 
