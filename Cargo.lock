@@ -643,6 +643,7 @@ dependencies = [
  "spool-domain",
  "spool-ipc",
  "spool-platform",
+ "spool-testkit",
 ]
 
 [[package]]

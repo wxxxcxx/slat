@@ -2,14 +2,13 @@
 
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
-    NSBackingStoreType, NSColor, NSCursor, NSFloatingWindowLevel, NSNormalWindowLevel,
-    NSTrackingArea, NSTrackingAreaOptions, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
-    NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowCollectionBehavior,
-    NSWindowStyleMask,
+    NSBackingStoreType, NSColor, NSCursor, NSTrackingArea, NSTrackingAreaOptions,
+    NSVisualEffectView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use spool_domain::{
-    InteractionPresenting, NodeId, PointerCursor, Rect, SplitHandlePlacement, needs_placement,
+    InteractionPresentationSpec, InteractionPresenting, NodeId, PointerCursor, Rect,
+    SplitHandlePlacement, needs_placement,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,38 +45,47 @@ pub struct SystemInteraction {
     drag_placed_rect: Option<Rect>,
     handles: BTreeMap<HandleKey, SplitHandleWindow>,
     cursor: PointerCursor,
+    presentation: InteractionPresentationSpec,
 }
 
 impl SystemInteraction {
-    pub fn new() -> Result<Self, String> {
+    pub fn new(presentation: InteractionPresentationSpec) -> Result<Self, String> {
         let marker = MainThreadMarker::new().ok_or_else(|| {
             "interaction overlays must be created on the AppKit main thread".to_string()
         })?;
-        let drag_window = borderless_window(marker, true, NSFloatingWindowLevel);
-        drag_window.setCollectionBehavior(
-            NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::Transient,
+        let drag_window = borderless_window(
+            marker,
+            true,
+            super::presentation::window_level(presentation.window_level),
         );
+        drag_window.setCollectionBehavior(super::presentation::behavior(
+            presentation.collection_behavior,
+        ));
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
         let drag_effect =
             NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(marker), frame);
-        drag_effect.setMaterial(NSVisualEffectMaterial::HUDWindow);
-        drag_effect.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
-        drag_effect.setState(NSVisualEffectState::Active);
+        drag_effect.setMaterial(super::presentation::material(presentation.material));
+        drag_effect.setBlendingMode(super::presentation::blending(presentation.blending));
+        drag_effect.setState(super::presentation::state(presentation.state));
         drag_effect.setWantsLayer(true);
         if let Some(layer) = drag_effect.layer() {
-            layer.setCornerRadius(12.0);
+            layer.setCornerRadius(presentation.corner_radius);
             layer.setMasksToBounds(true);
         }
         let drag_aura =
             objc2_app_kit::NSView::initWithFrame(objc2_app_kit::NSView::alloc(marker), frame);
         drag_aura.setWantsLayer(true);
         if let Some(layer) = drag_aura.layer() {
-            layer.setCornerRadius(12.0);
+            layer.setCornerRadius(presentation.corner_radius);
             layer.setMasksToBounds(true);
-            layer.setBorderWidth(2.0);
-            let accent = NSColor::controlAccentColor();
+            layer.setBorderWidth(presentation.border_width);
+            let accent = super::presentation::color(presentation.accent_color);
             layer.setBorderColor(Some(&accent.CGColor()));
-            layer.setBackgroundColor(Some(&accent.colorWithAlphaComponent(0.15).CGColor()));
+            layer.setBackgroundColor(Some(
+                &accent
+                    .colorWithAlphaComponent(presentation.fill_alpha)
+                    .CGColor(),
+            ));
         }
         drag_effect.addSubview(&drag_aura);
         drag_window.setContentView(Some(&drag_effect));
@@ -89,6 +97,7 @@ impl SystemInteraction {
             drag_placed_rect: None,
             handles: BTreeMap::new(),
             cursor: PointerCursor::Arrow,
+            presentation,
         })
     }
 
@@ -139,10 +148,9 @@ impl InteractionPresenting for SystemInteraction {
                 split_id: placement.split_id,
                 left_child_index: placement.left_child_index,
             };
-            let handle = self
-                .handles
-                .entry(key)
-                .or_insert_with(|| SplitHandleWindow::new(self.marker, placement));
+            let handle = self.handles.entry(key).or_insert_with(|| {
+                SplitHandleWindow::new(self.marker, placement, self.presentation)
+            });
             if !needs_placement(
                 handle.placed_rect,
                 handle.window.isVisible(),
@@ -157,20 +165,34 @@ impl InteractionPresenting for SystemInteraction {
                 .content
                 .setFrame(NSRect::new(NSPoint::new(0.0, 0.0), frame.size));
             let bounds = handle.content.bounds();
+            let presentation = self.presentation;
             let pill_frame = match placement.orientation {
                 spool_domain::SplitOrientation::Horizontal => NSRect::new(
                     NSPoint::new(
-                        (bounds.size.width - 4.0) / 2.0,
-                        (bounds.size.height - bounds.size.height.min(48.0) * 0.4) / 2.0,
+                        (bounds.size.width - presentation.handle_thumb_thickness) / 2.0,
+                        (bounds.size.height
+                            - bounds.size.height.min(presentation.handle_thumb_max_length)
+                                * presentation.handle_thumb_fraction)
+                            / 2.0,
                     ),
-                    NSSize::new(4.0, bounds.size.height.min(48.0) * 0.4),
+                    NSSize::new(
+                        presentation.handle_thumb_thickness,
+                        bounds.size.height.min(presentation.handle_thumb_max_length)
+                            * presentation.handle_thumb_fraction,
+                    ),
                 ),
                 spool_domain::SplitOrientation::Vertical => NSRect::new(
                     NSPoint::new(
-                        (bounds.size.width - bounds.size.width.min(48.0) * 0.4) / 2.0,
-                        (bounds.size.height - 4.0) / 2.0,
+                        (bounds.size.width
+                            - bounds.size.width.min(presentation.handle_thumb_max_length))
+                            / 2.0,
+                        (bounds.size.height - presentation.handle_thumb_thickness) / 2.0,
                     ),
-                    NSSize::new(bounds.size.width.min(48.0) * 0.4, 4.0),
+                    NSSize::new(
+                        bounds.size.width.min(presentation.handle_thumb_max_length)
+                            * presentation.handle_thumb_fraction,
+                        presentation.handle_thumb_thickness,
+                    ),
                 ),
             };
             handle.pill.setFrame(pill_frame);
@@ -201,11 +223,19 @@ impl InteractionPresenting for SystemInteraction {
 }
 
 impl SplitHandleWindow {
-    fn new(marker: MainThreadMarker, placement: &SplitHandlePlacement) -> Self {
-        let window = borderless_window(marker, false, NSFloatingWindowLevel);
-        window.setCollectionBehavior(
-            NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::Transient,
+    fn new(
+        marker: MainThreadMarker,
+        placement: &SplitHandlePlacement,
+        presentation: InteractionPresentationSpec,
+    ) -> Self {
+        let window = borderless_window(
+            marker,
+            false,
+            super::presentation::window_level(presentation.handle_window_level),
         );
+        window.setCollectionBehavior(super::presentation::behavior(
+            presentation.collection_behavior,
+        ));
         window.setAcceptsMouseMovedEvents(true);
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
         let content =
@@ -216,11 +246,11 @@ impl SplitHandleWindow {
         pill.setWantsLayer(true);
         if let Some(layer) = pill.layer() {
             layer.setBackgroundColor(Some(
-                &NSColor::labelColor()
-                    .colorWithAlphaComponent(0.45)
+                &super::presentation::color(spool_domain::PresentationColor::Label)
+                    .colorWithAlphaComponent(presentation.handle_thumb_alpha)
                     .CGColor(),
             ));
-            layer.setCornerRadius(2.0);
+            layer.setCornerRadius(presentation.handle_corner_radius);
             layer.setMasksToBounds(true);
         }
         content.addSubview(&pill);
@@ -315,6 +345,3 @@ fn primary_display_height() -> f64 {
         .size
         .height
 }
-
-#[allow(dead_code)]
-const _: isize = NSNormalWindowLevel;

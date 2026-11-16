@@ -12,7 +12,8 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol};
 use spool_domain::{
-    KeyModifiers, PointerEvent, PointerOrigin, ProcessId, SystemEvent, SystemEventObserving,
+    KeyModifiers, PointerEvent, PointerEventObserving, PointerOrigin, ProcessId, SystemEvent,
+    SystemEventObserving,
 };
 use std::cell::RefCell;
 use std::ptr::NonNull;
@@ -31,10 +32,7 @@ enum PointerMonitorBlock {
 /// Production source for application, Space, and display lifecycle events.
 pub struct SystemEventSources {
     on_event: EventCallback,
-    on_pointer_event: PointerCallback,
     registrations: Vec<(Retained<NSNotificationCenter>, ObserverToken)>,
-    monitors: Vec<Retained<AnyObject>>,
-    pointer_blocks: Vec<PointerMonitorBlock>,
 }
 
 impl Default for SystemEventSources {
@@ -47,15 +45,8 @@ impl SystemEventSources {
     pub fn new() -> Self {
         Self {
             on_event: Rc::new(RefCell::new(None)),
-            on_pointer_event: Rc::new(RefCell::new(None)),
             registrations: Vec::new(),
-            monitors: Vec::new(),
-            pointer_blocks: Vec::new(),
         }
-    }
-
-    pub fn pointer_monitor_count(&self) -> usize {
-        self.monitors.len()
     }
 
     fn register(
@@ -93,6 +84,33 @@ impl SystemEventSources {
             center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block)
         };
         self.registrations.push((center, token));
+    }
+}
+
+/// Production source for global and local pointer input.
+pub struct SystemPointerInput {
+    on_pointer_event: PointerCallback,
+    monitors: Vec<Retained<AnyObject>>,
+    pointer_blocks: Vec<PointerMonitorBlock>,
+}
+
+impl Default for SystemPointerInput {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SystemPointerInput {
+    pub fn new() -> Self {
+        Self {
+            on_pointer_event: Rc::new(RefCell::new(None)),
+            monitors: Vec::new(),
+            pointer_blocks: Vec::new(),
+        }
+    }
+
+    pub fn pointer_monitor_count(&self) -> usize {
+        self.monitors.len()
     }
 
     fn install_pointer_monitors(&mut self) {
@@ -136,10 +154,6 @@ impl SystemEventObserving for SystemEventSources {
         *self.on_event.borrow_mut() = on_event;
     }
 
-    fn set_on_pointer_event(&mut self, on_event: Option<Box<dyn FnMut(PointerEvent)>>) {
-        *self.on_pointer_event.borrow_mut() = on_event;
-    }
-
     fn start(&mut self) -> Result<(), String> {
         if !self.registrations.is_empty() {
             return Ok(());
@@ -178,7 +192,6 @@ impl SystemEventObserving for SystemEventSources {
             unsafe { NSApplicationDidChangeScreenParametersNotification },
             SystemEvent::DisplaysChanged,
         );
-        self.install_pointer_monitors();
         Ok(())
     }
 
@@ -186,6 +199,21 @@ impl SystemEventObserving for SystemEventSources {
         for (center, token) in self.registrations.drain(..) {
             unsafe { center.removeObserver(token.as_ref()) };
         }
+    }
+}
+
+impl PointerEventObserving for SystemPointerInput {
+    fn set_on_pointer_event(&mut self, on_event: Option<Box<dyn FnMut(PointerEvent)>>) {
+        *self.on_pointer_event.borrow_mut() = on_event;
+    }
+
+    fn start(&mut self) {
+        if self.monitors.is_empty() {
+            self.install_pointer_monitors();
+        }
+    }
+
+    fn stop(&mut self) {
         for monitor in self.monitors.drain(..) {
             unsafe { NSEvent::removeMonitor(&monitor) };
         }

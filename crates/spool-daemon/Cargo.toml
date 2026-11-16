@@ -12,3 +12,6 @@ spool-config = { path = "../spool-config" }
 spool-domain = { path = "../spool-domain" }
 spool-ipc = { path = "../spool-ipc" }
 spool-platform = { path = "../spool-platform" }
+
+[dev-dependencies]
+spool-testkit = { path = "../spool-testkit" }

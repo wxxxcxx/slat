@@ -51,3 +51,7 @@ Status: resolved
 - 自动化没有实际从当前 Space 切到另一个 Space，以免扰动用户桌面。真实证据覆盖当前多 Space 清单、active Space 归属、替身创建/销毁和 transient 属性；`engine_host` 的 fake port 测试证明旧 Space 的 dismiss 严格先于新 Space 的 present。
 - 没有自动发送 F3 检查 Mission Control 铺排；真机证据断言 `.transient` 且非 `.managed`，但未把属性检查冒充成完整 Mission Control 交互验证。
 - 当前机器 TCC 已授权，拒绝路径由 fake capture 的 `CaptureFailure::PermissionDenied` 与 Icon-Only 降级/恢复测试覆盖；probe 在未授权时以可区分 permission failure 退出。
+
+### Review follow-up
+
+产品视觉与策略已从 platform adapter 移入 `spool-domain::presentation`；platform 仅映射显式 specs。真机 probe 实际切换到另一个 Space 并恢复原 Space，输出 `space_switch=passed`。

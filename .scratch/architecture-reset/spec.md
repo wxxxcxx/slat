@@ -131,6 +131,12 @@ daemon 是唯一引擎宿主，菜单栏应用是纯外壳：启动时尝试拉�
 
 九处静默失败改为"失败即报告"。级别判断集中在报告处，不下放给九个调用点各自决定。
 
+**Review follow-up（已实现）：** 生产 JSON/OSLog 事件统一带 subsystem `com.spool` 与显式 category；engine、desktop、capture 与 IPC 使用各自注入的 `DiagnosticsReporting` 实例，不再共享无类别实现。
+
+### 呈现规格
+
+替身、焦点气泡、拖拽光圈和分割把手的材质、层级、颜色、圆角、图标比例与 collection behavior 定义在 `spool-domain::presentation`。`spool-platform` 只执行显式 `PresentationSpec` 并映射 AppKit 类型；产品视觉与策略不得回到 capability adapter 内硬编码。
+
 ### 显示器与 Space
 
 新增显示器领域模型：显示器标识、矩形、可用区域、菜单栏高度、其 Space 列表、当前 Space。
@@ -291,7 +297,7 @@ daemon 是唯一引擎宿主，菜单栏应用是纯外壳：启动时尝试拉�
 
 ### R7 生产只装配了 `engine` 一个日志类别
 
-规格 `:114` 要求"子系统统一标识，类别按层划分"（`engine` / `desktop` / `capture` / `ipc`），`UnifiedLogDiagnostics(category:)` 也支持四个，但唯一的生产装配点是 `TilingCoordinator` 的便捷构造，只传了 `"engine"`。原因不是漏写：`desktop` / `capture` / `ipc` 三层今天没有诊断注入点（`SystemDesktop` / `SystemCapture` 是 struct，`IPCServer` 不持有诊断），给它们加注入点是"一次只引入一条接缝"之外的新接缝。**不修**：加那三个注入点属新接缝，不在本轮。**将来**：要按类别筛日志时再补，那时每个类别各自拿到一个构造点即可，`UnifiedLogDiagnostics` 本身不用改。
+规格 `:114` 要求"子系统统一标识，类别按层划分"（`engine` / `desktop` / `capture` / `ipc` / `diagnostics`）。**Review follow-up 已修**：Rust 迁移后的 `FileDiagnostics` 携带 category，daemon 分别为 engine、desktop、capture 装配实例；IPC lifecycle 日志直接写 `category = "ipc"`。
 
 ### R8 `info` 只落了"对账节拍起停"，没落"配置加载"与"权限检查"
 

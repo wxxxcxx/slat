@@ -2,24 +2,29 @@
 
 #![forbid(unsafe_code)]
 
+mod debug_seam;
 mod engine_host;
 mod hotkey_router;
 mod rpc_pump;
 mod snapshot_worker;
 mod standin_host;
 
-use engine_host::{EngineHost, EngineUiPorts, FileDiagnostics};
+use debug_seam::e2e_empty_desktop;
+use engine_host::{EngineHost, EngineHostDependencies, EngineUiPorts, FileDiagnostics};
 use hotkey_router::request_for_action;
 use rpc_pump::{MainThreadCall, MainThreadInput};
 use serde_json::{Value, json};
 use snapshot_worker::ThreadedSnapshotWorker;
 use spool_config::{load_startup, user_config_path};
-use spool_domain::{HotkeyAction, SystemEventObserving, WindowObserving};
-use spool_ipc::{RPCRequest, RPCResponse, ReceiveOutcome, RpcServer};
+use spool_domain::{
+    HotkeyAction, PointerEventObserving, StandInPresentationSpec, SystemEventObserving,
+    WindowObserving,
+};
+use spool_ipc::{RPC_SCHEMA, RPCMethod, RPCRequest, RPCResponse, ReceiveOutcome, RpcServer};
 use spool_platform::{
     GlobalHotkeyManager, InstanceLock, SystemCapture, SystemDesktop, SystemEventSources,
-    SystemFocusBackdrop, SystemInteraction, SystemStandInPresenter, SystemWindowObserver,
-    SystemWindowWriter, install_exit_signal_sources, run_appkit_accessory,
+    SystemFocusBackdrop, SystemInteraction, SystemPointerInput, SystemStandInPresenter,
+    SystemWindowObserver, SystemWindowWriter, install_exit_signal_sources, run_appkit_accessory,
 };
 use standin_host::ManagedStandIns;
 use std::cell::RefCell;
@@ -123,20 +128,26 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         events.set_on_event(Some(Box::new(move |event| {
             let _ = event_tx.send(MainThreadInput::SystemEvent(event));
         })));
+        let mut pointer = SystemPointerInput::new();
         let pointer_tx = call_tx.clone();
-        events.set_on_pointer_event(Some(Box::new(move |event| {
+        pointer.set_on_pointer_event(Some(Box::new(move |event| {
             let _ = pointer_tx.send(MainThreadInput::Pointer(event));
         })));
-        let focus_backdrop = SystemFocusBackdrop::new().map_err(|error| {
-            log_event(
-                &run_config.log_path,
-                &run_config.version,
-                "focus_backdrop_failed",
-                json!({"error": error}),
-            );
-            format!("create focus backdrop: {error}")
-        })?;
-        let interaction = SystemInteraction::new().map_err(|error| {
+        let focus_backdrop =
+            SystemFocusBackdrop::new(spool_domain::FocusBackdropPresentationSpec::default())
+                .map_err(|error| {
+                    log_event(
+                        &run_config.log_path,
+                        &run_config.version,
+                        "focus_backdrop_failed",
+                        json!({"error": error}),
+                    );
+                    format!("create focus backdrop: {error}")
+                })?;
+        let interaction = SystemInteraction::new(
+            spool_domain::InteractionPresentationSpec::default(),
+        )
+        .map_err(|error| {
             log_event(
                 &run_config.log_path,
                 &run_config.version,
@@ -146,28 +157,42 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             format!("create interaction overlays: {error}")
         })?;
 
-        let presenter = SystemStandInPresenter::new(SystemDesktop::new())?;
+        let presenter =
+            SystemStandInPresenter::new(SystemDesktop::new(), StandInPresentationSpec::default())?;
         let snapshots = ThreadedSnapshotWorker::new(
             engine_config.snapshot_refresh_interval_ms,
             SystemDesktop::new(),
             SystemWindowWriter::new(),
             SystemCapture::new(),
-            FileDiagnostics::new(run_config.log_path.clone()),
+            FileDiagnostics::new(
+                run_config.log_path.clone(),
+                spool_domain::DiagnosticCategory::Capture,
+            ),
         );
         let standins = ManagedStandIns::new(Box::new(presenter), Box::new(snapshots));
         let hotkey_bindings = engine_config.key_bindings.clone();
         let mut engine = EngineHost::new(
             engine_config,
-            SystemDesktop::new(),
-            SystemWindowWriter::new(),
-            FileDiagnostics::new(run_config.log_path.clone()),
-            Box::new(observer),
-            Box::new(events),
-            EngineUiPorts::new(
-                Box::new(standins),
-                Box::new(focus_backdrop),
-                Box::new(interaction),
-            ),
+            EngineHostDependencies {
+                desktop: SystemDesktop::new(),
+                writer: SystemWindowWriter::new(),
+                diagnostics: FileDiagnostics::new(
+                    run_config.log_path.clone(),
+                    spool_domain::DiagnosticCategory::Engine,
+                ),
+                desktop_diagnostics: FileDiagnostics::new(
+                    run_config.log_path.clone(),
+                    spool_domain::DiagnosticCategory::Desktop,
+                ),
+                observer: Box::new(observer),
+                events: Box::new(events),
+                pointer: Box::new(pointer),
+                ui: EngineUiPorts::new(
+                    Box::new(standins),
+                    Box::new(focus_backdrop),
+                    Box::new(interaction),
+                ),
+            },
         );
         #[cfg(debug_assertions)]
         if e2e_empty_desktop() || e2e_focus_tree() || e2e_floating_tree() {
@@ -199,7 +224,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             let mut hotkey_sequence = 0_u64;
             move |input| match input {
                 MainThreadInput::Rpc(call) => {
-                    let is_quit = call.request.method == "quit";
+                    let is_quit = call.request.typed_method() == Some(RPCMethod::Quit);
                     log_event(
                         &log_path,
                         &version,
@@ -417,6 +442,7 @@ fn accept_loop(
 
         let request_id = request.id.clone();
         let method = request.method.clone();
+        let is_quit = request.typed_method() == Some(RPCMethod::Quit);
         let (response_tx, response_rx) = mpsc::sync_channel(1);
         if call_tx
             .send(MainThreadInput::Rpc(MainThreadCall {
@@ -437,28 +463,44 @@ fn accept_loop(
                 format!("Daemon main thread did not answer: {error}"),
             ),
         };
-        if let Err(error) = connection.respond(&response) {
+        #[cfg(debug_assertions)]
+        if is_quit
+            && let Some(milliseconds) = std::env::var("SPOOL_E2E_QUIT_RESPONSE_DELAY_MS")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+        {
+            thread::sleep(Duration::from_millis(milliseconds));
+        }
+        let response_written = match connection.respond(&response) {
+            Ok(()) => true,
+            Err(error) => {
+                log_event(
+                    &log_path,
+                    &version,
+                    "response_write_failed",
+                    json!({"id": request_id, "method": method, "error": error.to_string()}),
+                );
+                false
+            }
+        };
+        if response_written {
             log_event(
                 &log_path,
                 &version,
-                "response_write_failed",
-                json!({"id": request_id, "method": method, "error": error.to_string()}),
+                "rpc_answered",
+                json!({
+                    "id": request_id,
+                    "method": method,
+                    "success": response.success,
+                    "error": response.error,
+                }),
             );
-            continue;
         }
-        log_event(
-            &log_path,
-            &version,
-            "rpc_answered",
-            json!({
-                "id": request_id,
-                "method": method,
-                "success": response.success,
-                "error": response.error,
-            }),
-        );
 
-        if method == "quit" {
+        // Quit cleanup is driven by the accepted command, not by whether the
+        // client is still present to read its response. The engine has already
+        // completed the one restore before this listener writes back.
+        if is_quit {
             if let Err(error) = server.remove_socket() {
                 log_event(
                     &log_path,
@@ -486,28 +528,14 @@ enum RpcAdmission {
     Unknown,
 }
 
-fn rpc_admission(method: &str, settling: bool) -> RpcAdmission {
-    let known = matches!(
-        method,
-        "status"
-            | "reconcile"
-            | "focus"
-            | "toggle"
-            | "rescue"
-            | "swap"
-            | "layout"
-            | "quit"
-            | "moveWindow"
-            | "resizeWindow"
-            | "toggleFloating"
-    );
-    if !known {
+fn rpc_admission(method: Option<RPCMethod>, settling: bool) -> RpcAdmission {
+    let Some(method) = method else {
         return RpcAdmission::Unknown;
-    }
-    if !settling || method == "status" || method == "reconcile" {
+    };
+    if !settling || matches!(method, RPCMethod::Status | RPCMethod::Reconcile) {
         return RpcAdmission::Handle;
     }
-    if method == "moveWindow" || method == "resizeWindow" {
+    if matches!(method, RPCMethod::MoveWindow | RPCMethod::ResizeWindow) {
         return RpcAdmission::GeometryBusy;
     }
     RpcAdmission::Busy
@@ -522,7 +550,13 @@ fn dispatch_value(
         FileDiagnostics,
     >,
 ) -> RPCResponse {
-    match rpc_admission(&request.method, engine.is_floating_geometry_settling()) {
+    let Some(method) = request.typed_method() else {
+        return RPCResponse::failure(
+            request.id.clone(),
+            format!("Unknown RPC method '{}'", request.method),
+        );
+    };
+    match rpc_admission(Some(method), engine.is_floating_geometry_settling()) {
         RpcAdmission::Unknown => {
             return RPCResponse::failure(
                 request.id.clone(),
@@ -540,8 +574,8 @@ fn dispatch_value(
         }
         RpcAdmission::Handle => {}
     }
-    match request.method.as_str() {
-        "status" => {
+    match method {
+        RPCMethod::Status => {
             let tiled_count = engine.tiled_window_count();
             let floating_count = engine.floating_window_count();
             RPCResponse::success(
@@ -549,6 +583,7 @@ fn dispatch_value(
                 json!({
                     "daemon": "running",
                     "version": version,
+                    "schema": RPC_SCHEMA,
                     "tilingEnabled": engine.is_enabled(),
                     "managedWindows": (tiled_count + floating_count).to_string(),
                     "tiledWindows": tiled_count.to_string(),
@@ -560,7 +595,7 @@ fn dispatch_value(
                 }),
             )
         }
-        "reconcile" => {
+        RPCMethod::Reconcile => {
             #[cfg(debug_assertions)]
             if std::env::var_os("SPOOL_E2E_QUEUE_RECONCILE").is_some() {
                 engine.set_gate(spool_domain::ReconcileGate::Dragging, false);
@@ -568,7 +603,7 @@ fn dispatch_value(
             let outcome = engine.request_reconcile();
             RPCResponse::success(request.id.clone(), json!({"status": outcome.as_str()}))
         }
-        "rescue" => {
+        RPCMethod::Rescue => {
             let outcome = engine.rescue();
             RPCResponse::success(
                 request.id.clone(),
@@ -581,7 +616,7 @@ fn dispatch_value(
                 }),
             )
         }
-        "toggle" => match engine.execute(spool_domain::EngineCommand::Toggle) {
+        RPCMethod::Toggle => match engine.execute(spool_domain::EngineCommand::Toggle) {
             spool_domain::EngineCommandResult::Toggled { tiling_enabled } => {
                 RPCResponse::success(request.id.clone(), json!({"tiling": tiling_enabled}))
             }
@@ -590,7 +625,7 @@ fn dispatch_value(
                 "Toggle command returned a non-toggle result",
             ),
         },
-        "layout" => {
+        RPCMethod::Layout => {
             let params = request.params.as_ref();
             let Some(raw_orientation) = params.and_then(|params| params.get("orientation")) else {
                 return RPCResponse::failure(
@@ -626,7 +661,7 @@ fn dispatch_value(
                 ),
             }
         }
-        "focus" => {
+        RPCMethod::Focus => {
             let raw_direction = request
                 .params
                 .as_ref()
@@ -659,7 +694,7 @@ fn dispatch_value(
                 ),
             }
         }
-        "swap" => {
+        RPCMethod::Swap => {
             let params = request.params.as_ref();
             if let Some(raw_direction) = params.and_then(|params| params.get("direction")) {
                 let Some(direction) = spool_domain::FocusCommand::parse(raw_direction)
@@ -731,7 +766,7 @@ fn dispatch_value(
                 "Missing parameters. Try 'swap direction:<left|right|up|down>' or 'swap windowA:<id> windowB:<id>'",
             )
         }
-        "moveWindow" => {
+        RPCMethod::MoveWindow => {
             let raw_direction = request
                 .params
                 .as_ref()
@@ -752,7 +787,7 @@ fn dispatch_value(
                 .unwrap_or_else(|| "noFloatingFocus".into());
             RPCResponse::success(request.id.clone(), json!({"outcome": outcome}))
         }
-        "resizeWindow" => {
+        RPCMethod::ResizeWindow => {
             let raw_direction = request
                 .params
                 .as_ref()
@@ -773,7 +808,9 @@ fn dispatch_value(
                 .unwrap_or_else(|| "noFloatingFocus".into());
             RPCResponse::success(request.id.clone(), json!({"outcome": outcome}))
         }
-        "toggleFloating" => match engine.execute(spool_domain::EngineCommand::ToggleFloating) {
+        RPCMethod::ToggleFloating => match engine
+            .execute(spool_domain::EngineCommand::ToggleFloating)
+        {
             spool_domain::EngineCommandResult::ToggledFloating { layer } => RPCResponse::success(
                 request.id.clone(),
                 json!({"layer": layer.map(spool_domain::WindowClass::as_str).unwrap_or("none")}),
@@ -783,27 +820,13 @@ fn dispatch_value(
                 "Toggle floating returned a non-layer result",
             ),
         },
-        "quit" => {
+        RPCMethod::Quit => {
             let report = engine.shutdown();
             RPCResponse::success(
                 request.id.clone(),
                 json!({"status": "shutting_down", "unrestored": report.unrestored}),
             )
         }
-        method => {
-            RPCResponse::failure(request.id.clone(), format!("Unknown RPC method '{method}'"))
-        }
-    }
-}
-
-fn e2e_empty_desktop() -> bool {
-    #[cfg(debug_assertions)]
-    {
-        std::env::var_os("SPOOL_E2E_EMPTY_DESKTOP").is_some_and(|value| value == "1")
-    }
-    #[cfg(not(debug_assertions))]
-    {
-        false
     }
 }
 
@@ -873,6 +896,8 @@ fn log_event(log_path: &Path, version: &str, stage: &str, fields: Value) {
     let entry = json!({
         "ts": format!("{:.6}", unix_time()),
         "schema": SCHEMA,
+        "subsystem": "com.spool",
+        "category": "ipc",
         "version": version,
         "pid": std::process::id(),
         "stage": stage,
@@ -899,25 +924,38 @@ fn unix_time() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::{RpcAdmission, rpc_admission};
+    use spool_ipc::RPCMethod;
 
     #[test]
     fn unknown_method_is_classified_before_the_busy_gate() {
-        assert_eq!(rpc_admission("retile", true), RpcAdmission::Unknown);
+        assert_eq!(rpc_admission(None, true), RpcAdmission::Unknown);
     }
 
     #[test]
     fn floating_geometry_busy_outcomes_match_the_swift_dispatcher() {
-        assert_eq!(rpc_admission("status", true), RpcAdmission::Handle);
-        assert_eq!(rpc_admission("reconcile", true), RpcAdmission::Handle);
         assert_eq!(
-            rpc_admission("moveWindow", true),
+            rpc_admission(Some(RPCMethod::Status), true),
+            RpcAdmission::Handle
+        );
+        assert_eq!(
+            rpc_admission(Some(RPCMethod::Reconcile), true),
+            RpcAdmission::Handle
+        );
+        assert_eq!(
+            rpc_admission(Some(RPCMethod::MoveWindow), true),
             RpcAdmission::GeometryBusy
         );
         assert_eq!(
-            rpc_admission("resizeWindow", true),
+            rpc_admission(Some(RPCMethod::ResizeWindow), true),
             RpcAdmission::GeometryBusy
         );
-        assert_eq!(rpc_admission("toggle", true), RpcAdmission::Busy);
-        assert_eq!(rpc_admission("toggle", false), RpcAdmission::Handle);
+        assert_eq!(
+            rpc_admission(Some(RPCMethod::Toggle), true),
+            RpcAdmission::Busy
+        );
+        assert_eq!(
+            rpc_admission(Some(RPCMethod::Toggle), false),
+            RpcAdmission::Handle
+        );
     }
 }

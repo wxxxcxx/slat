@@ -10,13 +10,33 @@ use std::collections::HashMap;
 pub struct SystemDesktop;
 
 impl SystemDesktop {
+    /// Test-probe hook for proving real NSRunningApplication activation.
+    pub fn activate_application(&self, process_id: ProcessId) -> bool {
+        super::appkit::activate_application_for_probe(process_id.0)
+    }
+
+    pub fn application_is_active(&self, process_id: ProcessId) -> bool {
+        super::appkit::app_is_active(process_id.0)
+    }
+
     /// Test-probe hook for the real Accessibility application-hidden attribute.
     pub fn set_application_hidden(
         &self,
         process_id: ProcessId,
         hidden: bool,
     ) -> Result<(), String> {
-        super::accessibility::set_application_hidden(process_id, hidden)
+        super::accessibility::set_application_hidden(process_id, hidden)?;
+        if super::appkit::app_is_hidden(process_id.0) == hidden {
+            return Ok(());
+        }
+        if super::appkit::set_application_hidden(process_id.0, hidden)? {
+            Ok(())
+        } else {
+            Err(format!(
+                "AppKit did not change hidden state for pid {} to {hidden}",
+                process_id.0
+            ))
+        }
     }
 }
 
@@ -253,8 +273,8 @@ impl PointerReading for SystemDesktop {
 }
 
 impl SpaceSwitching for SystemDesktop {
-    fn switch_space(&self, _space: SpaceId, _display: &DisplayId) -> SpaceSwitchOutcome {
-        SpaceSwitchOutcome::Unsupported
+    fn switch_space(&self, space: SpaceId, display: &DisplayId) -> SpaceSwitchOutcome {
+        super::skylight::switch_space(space, display)
     }
 }
 

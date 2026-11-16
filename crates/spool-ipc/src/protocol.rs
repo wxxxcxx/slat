@@ -4,6 +4,9 @@ use serde_json::Value;
 use std::collections::HashMap;
 use typeshare::typeshare;
 
+/// Stable wire schema exposed by `status` and shared contract tests.
+pub const RPC_SCHEMA: &str = "spool-rpc-v1";
+
 #[typeshare]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RPCRequest {
@@ -59,4 +62,79 @@ pub enum RPCMethod {
     MoveWindow,
     ResizeWindow,
     ToggleFloating,
+}
+
+impl RPCMethod {
+    pub const ALL: [Self; 11] = [
+        Self::Status,
+        Self::Reconcile,
+        Self::Focus,
+        Self::Toggle,
+        Self::Rescue,
+        Self::Swap,
+        Self::Layout,
+        Self::Quit,
+        Self::MoveWindow,
+        Self::ResizeWindow,
+        Self::ToggleFloating,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Status => "status",
+            Self::Reconcile => "reconcile",
+            Self::Focus => "focus",
+            Self::Toggle => "toggle",
+            Self::Rescue => "rescue",
+            Self::Swap => "swap",
+            Self::Layout => "layout",
+            Self::Quit => "quit",
+            Self::MoveWindow => "moveWindow",
+            Self::ResizeWindow => "resizeWindow",
+            Self::ToggleFloating => "toggleFloating",
+        }
+    }
+
+    pub fn parse(method: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.as_str() == method)
+    }
+}
+
+impl RPCRequest {
+    pub fn with_method(id: impl Into<String>, method: RPCMethod) -> Self {
+        Self {
+            id: id.into(),
+            method: method.as_str().into(),
+            params: None,
+        }
+    }
+
+    pub fn typed_method(&self) -> Option<RPCMethod> {
+        RPCMethod::parse(&self.method)
+    }
+}
+
+impl std::fmt::Display for RPCMethod {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RPCMethod, RPCRequest};
+
+    #[test]
+    fn typed_methods_are_the_single_wire_vocabulary() {
+        for method in RPCMethod::ALL {
+            assert_eq!(RPCMethod::parse(method.as_str()), Some(method));
+            assert_eq!(
+                RPCRequest::with_method("id", method).typed_method(),
+                Some(method)
+            );
+        }
+        assert_eq!(RPCMethod::parse("custom"), None);
+    }
 }

@@ -36,3 +36,7 @@ Status: resolved
 - `./scripts/test-system`：仍按 ticket 16 边界返回 exit 2；本 ticket 不新增 AX/容器/Overlay/window 写入，因此该层不作为通过证据。
 
 真机边界：自动 E2E 覆盖真实 AppKit accessory 进程、真实 UDS 和 App 自动拉起；菜单 Start/Stop 与 3 秒超时状态转换由 AppCore 的注入式进程/RPC seam 确定验证。未用 AX 自动点击菜单栏，也未把 fake transport 当作 AppKit/TCC 系统 probe。
+
+### Review follow-up
+
+`quit` 响应写失败时不再 `continue` 跳过清理。进程回归测试与 E2E 用 debug-only 响应延迟让客户端在读响应前断开，验证 restore exactly once、socket cleanup、`stopped` 日志和 exit 0 仍全部发生。

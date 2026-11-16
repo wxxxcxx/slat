@@ -41,6 +41,7 @@ EXPECTED_DEPS = {
         ("spool-domain", "normal"),
         ("spool-ipc", "normal"),
         ("spool-platform", "normal"),
+        ("spool-testkit", "dev"),
     },
     "spool-cli": {
         ("serde_json", "normal"),
@@ -94,6 +95,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/spool-domain/src/observation.rs"),
     Path("crates/spool-domain/src/overlay.rs"),
     Path("crates/spool-domain/src/ports.rs"),
+    Path("crates/spool-domain/src/presentation.rs"),
     Path("crates/spool-domain/src/reconcile.rs"),
     Path("crates/spool-domain/src/restore.rs"),
     Path("crates/spool-domain/src/standin.rs"),
@@ -107,6 +109,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/spool-platform/src/system_desktop.rs"),
     Path("crates/spool-platform/src/focus_backdrop.rs"),
     Path("crates/spool-platform/src/hotkeys.rs"),
+    Path("crates/spool-platform/src/presentation.rs"),
     Path("crates/spool-platform/src/system_event_sources.rs"),
     Path("crates/spool-platform/src/system_interaction.rs"),
     Path("crates/spool-platform/src/system_observation.rs"),
@@ -130,6 +133,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use observation::{",
         "pub use overlay::{",
         "pub use ports::{",
+        "pub use presentation::{",
         "pub use reconcile::{",
         "pub use restore::{",
         "pub use standin::{SnapshotTarget, StandIn, StandInContent, StandInPresenter};",
@@ -143,7 +147,7 @@ EXPECTED_PUBLIC_FACADE = {
     },
     "spool-ipc": {
         "pub use client::RpcClient;",
-        "pub use protocol::{RPCMethod, RPCRequest, RPCResponse};",
+        "pub use protocol::{RPC_SCHEMA, RPCMethod, RPCRequest, RPCResponse};",
         "pub use server::{AfterResponse, ReceiveOutcome, RpcConnection, RpcServer};",
     },
     "spool-platform": {
@@ -157,7 +161,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use system_desktop::SystemDesktop;",
         "pub use focus_backdrop::SystemFocusBackdrop;",
         "pub use hotkeys::{GlobalHotkeyManager, HotkeyRecoveryStatus, HotkeyStartReport, ModifierSnapshot};",
-        "pub use system_event_sources::SystemEventSources;",
+        "pub use system_event_sources::{SystemEventSources, SystemPointerInput};",
         "pub use system_interaction::{InteractionWindowAttributes, SystemInteraction};",
         "pub use system_observation::SystemWindowObserver;",
         "pub use system_standin::{StandInWindowAttributes, SystemStandInPresenter};",
@@ -172,7 +176,46 @@ EXPECTED_PUBLIC_FACADE = {
         "pub fn run(config: LifecycleConfig) -> Result<(), String> {",
     },
     "spool-cli": {"pub fn run(args: &[String]) -> i32 {"},
-    "spool-testkit": set(),
+    "spool-testkit": {
+        "pub current_space: SpaceId,",
+        "pub desktop: ScriptedDesktop,",
+        "pub diagnostics: RecordingDiagnostics,",
+        "pub displays: Vec<DisplayInfo>,",
+        "pub enum ScriptedWriteKind {",
+        "pub events: FakeSystemEvents,",
+        "pub fn assert_parity<T: PartialEq + std::fmt::Debug>(left: &T, right: &T) {",
+        "pub fn compare<T, F, G>(&self, left: F, right: G) -> Result<T, String>",
+        "pub fn events(&self) -> Rc<RefCell<Vec<DiagnosticEvent>>> {",
+        "pub fn events(&self) -> Rc<RefCell<Vec<SystemEvent>>> {",
+        "pub fn new(category: DiagnosticCategory) -> Self {",
+        "pub fn new(state: ScriptedDesktopState) -> Self {",
+        "pub fn reject_window(&self, window_id: WindowId) {",
+        "pub fn state(&self) -> Rc<RefCell<ScriptedDesktopState>> {",
+        "pub fn writes(&self) -> Rc<RefCell<Vec<ScriptedWrite>>> {",
+        "pub focused: Option<LiveWindow>,",
+        "pub frame: Option<Rect>,",
+        "pub kind: ScriptedWriteKind,",
+        "pub layer_order: Vec<WindowId>,",
+        "pub limits: BTreeMap<WindowId, WindowLimits>,",
+        "pub observer: FakeWindowObserver,",
+        "pub permissions: PermissionStatus,",
+        "pub pointer: FakePointerInput,",
+        "pub pointer: spool_domain::Point,",
+        "pub reads: usize,",
+        "pub struct FakePointerInput {",
+        "pub struct FakeSystemEvents {",
+        "pub struct FakeWindowObserver;",
+        "pub struct ParityHarness;",
+        "pub struct RecordingDiagnostics {",
+        "pub struct ScriptedDesktop(Rc<RefCell<ScriptedDesktopState>>);",
+        "pub struct ScriptedDesktopState {",
+        "pub struct ScriptedScenario {",
+        "pub struct ScriptedWindowWriter {",
+        "pub struct ScriptedWrite {",
+        "pub window_id: WindowId,",
+        "pub windows: Vec<LiveWindow>,",
+        "pub writer: ScriptedWindowWriter,",
+    },
     "spool": set(),
 }
 APPLE_TOKEN = re.compile(
@@ -196,6 +239,14 @@ PUBLIC_ITEM = re.compile(
 )
 PUBLIC_DECLARATION = re.compile(
     r"^\s*pub\s+(?!\(crate\)|\(super\)|\(in\s+)", re.MULTILINE
+)
+PRODUCT_VISUAL_TOKENS = (
+    "NSVisualEffectMaterial::",
+    "NSVisualEffectBlendingMode::",
+    "NSVisualEffectState::",
+    "controlAccentColor",
+    "labelColor",
+    "whiteColor",
 )
 
 
@@ -277,6 +328,17 @@ def check_facades() -> None:
         if PUBLIC_ITEM.search(source.read_text(encoding="utf-8", errors="replace")):
             fail(f"non-façade module exposes a public item: {source}")
 
+    for source in Path("crates/spool-platform/src").glob("*.rs"):
+        if source.name == "presentation.rs":
+            continue
+        text = source.read_text(encoding="utf-8", errors="replace")
+        for token in PRODUCT_VISUAL_TOKENS:
+            if token in text:
+                fail(
+                    f"product visual token {token!r} belongs in domain presentation values, "
+                    f"not {source}"
+                )
+
     for source in Path("crates").glob("*/src/lib.rs"):
         crate = source.parts[1]
         actual = public_facade_lines(source)
@@ -346,6 +408,8 @@ def check_swift_package() -> None:
         for token in forbidden_source_tokens:
             if token in text:
                 fail(f"legacy Swift production token {token!r} remains in {source}")
+        if re.search(r"\b(?:process|daemonProcess)\.terminate\(\)", text):
+            fail(f"App daemon control must use Local IPC, not SIGTERM, in {source}")
 
 
 def main() -> None:

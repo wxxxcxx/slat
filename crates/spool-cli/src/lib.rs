@@ -6,7 +6,7 @@ mod config;
 mod status;
 
 use spool_domain::{RescueOutcome, RescueSummary, SplitOrientation};
-use spool_ipc::{RPCRequest, RpcClient};
+use spool_ipc::{RPCMethod, RPCRequest, RpcClient};
 use spool_platform::SystemDesktop;
 use status::{DaemonStatus, collect_local, daemon_from_response, render_status};
 use std::path::PathBuf;
@@ -51,7 +51,7 @@ const SWAP_USAGE: &str = "Usage:\n  spool swap <dir>              Swap the focus
 
 fn swap(args: &[String]) -> i32 {
     if args.len() >= 2 {
-        let mut request = request("swap");
+        let mut request = request(RPCMethod::Swap);
         request.params = Some(std::collections::HashMap::from([
             ("windowA".into(), args[0].clone()),
             ("windowB".into(), args[1].clone()),
@@ -87,7 +87,7 @@ fn swap(args: &[String]) -> i32 {
         println!("{SWAP_USAGE}");
         return 1;
     }
-    let mut request = request("swap");
+    let mut request = request(RPCMethod::Swap);
     request.params = Some(std::collections::HashMap::from([(
         "direction".into(),
         word.clone(),
@@ -132,7 +132,7 @@ fn focus(args: &[String]) -> i32 {
         );
         return 1;
     };
-    let mut request = request("focus");
+    let mut request = request(RPCMethod::Focus);
     request.params = Some(std::collections::HashMap::from([(
         "direction".into(),
         direction.clone(),
@@ -165,14 +165,14 @@ fn focus(args: &[String]) -> i32 {
 }
 
 fn move_floating(args: &[String]) -> i32 {
-    geometry_command(args, "moveWindow", "Move", "↔️", "move")
+    geometry_command(args, RPCMethod::MoveWindow, "Move", "↔️")
 }
 
 fn resize_floating(args: &[String]) -> i32 {
-    geometry_command(args, "resizeWindow", "Resize", "⤢", "resize")
+    geometry_command(args, RPCMethod::ResizeWindow, "Resize", "⤢")
 }
 
-fn geometry_command(args: &[String], method: &str, label: &str, icon: &str, verb: &str) -> i32 {
+fn geometry_command(args: &[String], method: RPCMethod, label: &str, icon: &str) -> i32 {
     let Some(direction) = args.first() else {
         println!("Error: Missing direction. Expected: left, right, up, down");
         return 1;
@@ -206,13 +206,12 @@ fn geometry_command(args: &[String], method: &str, label: &str, icon: &str, verb
             response.error.unwrap_or_else(|| "Unknown error".into())
         );
     }
-    let _ = verb;
     0
 }
 
 fn toggle_floating() -> i32 {
     let client = RpcClient::new(socket_path());
-    let response = match client.call(request("toggleFloating"), Duration::from_secs(3)) {
+    let response = match client.call(request(RPCMethod::ToggleFloating), Duration::from_secs(3)) {
         Ok(response) => response,
         Err(_) => {
             println!(
@@ -249,7 +248,7 @@ fn status() -> i32 {
     let local = collect_local(&desktop);
     let client = RpcClient::new(&socket);
     let daemon = if client.is_live() {
-        match client.call(request("status"), Duration::from_secs(3)) {
+        match client.call(request(RPCMethod::Status), Duration::from_secs(3)) {
             Ok(response) => daemon_from_response(response),
             Err(error) => DaemonStatus::Active(Err(error.to_string())),
         }
@@ -265,7 +264,7 @@ fn status() -> i32 {
 
 fn toggle() -> i32 {
     let client = RpcClient::new(socket_path());
-    let response = match client.call(request("toggle"), Duration::from_secs(3)) {
+    let response = match client.call(request(RPCMethod::Toggle), Duration::from_secs(3)) {
         Ok(response) => response,
         Err(_) => {
             println!(
@@ -308,7 +307,7 @@ fn layout(args: &[String]) -> i32 {
         return 1;
     }
 
-    let mut request = request("layout");
+    let mut request = request(RPCMethod::Layout);
     request.params = Some(std::collections::HashMap::from([(
         "orientation".into(),
         word.clone(),
@@ -351,7 +350,7 @@ fn layout(args: &[String]) -> i32 {
 
 fn reconcile() -> i32 {
     let client = RpcClient::new(socket_path());
-    let response = match client.call(request("reconcile"), Duration::from_secs(3)) {
+    let response = match client.call(request(RPCMethod::Reconcile), Duration::from_secs(3)) {
         Ok(response) => response,
         Err(_) => {
             println!(
@@ -387,7 +386,7 @@ fn reconcile() -> i32 {
 
 fn rescue() -> i32 {
     let client = RpcClient::new(socket_path());
-    let response = match client.call(request("rescue"), Duration::from_secs(3)) {
+    let response = match client.call(request(RPCMethod::Rescue), Duration::from_secs(3)) {
         Ok(response) => response,
         Err(_) => {
             println!(
@@ -451,7 +450,11 @@ fn rpc(args: &[String]) -> i32 {
         }
     }
 
-    let mut request = request(method);
+    let mut request = RPCRequest {
+        id: format!("cli-{}", std::process::id()),
+        method: method.clone(),
+        params: None,
+    };
     request.params = (!params.is_empty()).then_some(params);
     match RpcClient::new(socket_path()).call(request, Duration::from_secs(3)) {
         Ok(response) => match serde_json::to_string(&response) {
@@ -477,7 +480,7 @@ fn swift_style_io_error(error: &std::io::Error) -> String {
 
 fn quit() -> i32 {
     let client = RpcClient::new(socket_path());
-    let response = match client.call(request("quit"), Duration::from_secs(30)) {
+    let response = match client.call(request(RPCMethod::Quit), Duration::from_secs(30)) {
         Ok(response) => response,
         Err(_) => {
             println!("❌ Spool daemon is not running.");
@@ -510,12 +513,8 @@ fn quit() -> i32 {
     0
 }
 
-fn request(method: &str) -> RPCRequest {
-    RPCRequest {
-        id: format!("cli-{}", std::process::id()),
-        method: method.into(),
-        params: None,
-    }
+fn request(method: RPCMethod) -> RPCRequest {
+    RPCRequest::with_method(format!("cli-{}", std::process::id()), method)
 }
 
 fn socket_path() -> PathBuf {

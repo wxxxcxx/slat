@@ -231,11 +231,14 @@ _避免_：窗口事件、AX 通知（那是实现手段）
 
 **Stand-In Presenter（替身呈现器）**：
 `StandInPresenter`。呈现与销毁替身窗口的 port，`StandIn` 是窗口标识，`StandInContent` 只有带截图与纯图标。
-**属引擎层**，不进系统能力层——它承载 Spool 的产品视觉（毛玻璃、圆角、图标尺寸）与策略。
+port 与产品策略属引擎层；`spool-platform` 的 AppKit adapter 只执行显式 `StandInPresentationSpec`。毛玻璃材质、层级、collection behavior、图标比例与最大尺寸都不得在 adapter 内硬编码。
+
+**Presentation Spec（呈现规格）**：
+`spool-domain::presentation` 中的纯值规格：材质、blending、effect state、window level、collection behavior、颜色与几何比例。替身、焦点气泡、拖拽光圈和分割把手共享这一层；平台 adapter 只负责把枚举映射为 AppKit 类型。
 
 **Diagnostics Reporting（诊断报告）**：
 `DiagnosticsReporting`。单一方法报告带级别的诊断事件，五档 fault/error/notice/info/debug。
-窗口标题与 bundle 标识走私有字段，不进日志正文。
+窗口标题与 bundle 标识走私有字段，不进日志正文。JSON/OSLog 事件统一 subsystem `com.spool`，并由实例 category 区分 `engine`、`desktop`、`capture`、`ipc`、`diagnostics`。
 
 **Capture（窗口抓取）**：
 `Capture`。取指定窗口一帧。缺屏幕录制权限时返回可区分的错误，而不是空值。
