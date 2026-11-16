@@ -153,19 +153,22 @@
 
 **§7.8 命中即返回 `nil` 吞掉事件。** 事件回调在命中绑定后必须返回 `nil`，阻止同一组合继续派发给系统。判据：`⌥⌘H` 是 macOS 的「隐藏其他应用」，不吞掉的话用户按「向左选择窗口」会顺带把其他应用藏起来。
 
-**§7.9 默认快捷键表。** 空列表是 fail-safe（见 §2.2），下表是内置 `default.lua` 曾经写出的那 9 条，只作行为参照，**不是 Swift 里的兜底值**：
+**§7.9 默认快捷键表。** 空列表是 fail-safe（见 §2.2），下表是内置 `default.lua` 当前写出的 12 条，只作行为参照，**不是 Swift 里的兜底值**：
 
 | 组合 | 动作 | 说明 |
 | :--- | :--- | :--- |
-| `⌥⌘R` | Retile | 按活跃顺序螺旋二分重排当前桌面 |
-| `⌥⌘H` | Focus Left | 向左选择窗口 |
-| `⌥⌘L` | Focus Right | 向右选择窗口 |
-| `⌥⌘K` | Focus Up | 向上选择窗口 |
-| `⌥⌘J` | Focus Down | 向下选择窗口 |
-| `⌥⌘P` | Focus Parent | 聚焦祖先 split 容器 |
-| `⌥⌘C` | Focus Child | 聚焦子叶容器 |
-| `⌥⌘T` | Toggle Tiling | 开启 / 暂停平铺管理 |
-| `⌥⌘Q` | Quit & Restore | 优雅复原所有离屏窗口后退出 |
+| `⌥R` | Reconcile | 手工执行全局成员对账与可见 Space 完整对账 |
+| `⌥H` | Focus Left | 向左选择窗口 |
+| `⌥L` | Focus Right | 向右选择窗口 |
+| `⌥K` | Focus Up | 向上选择窗口 |
+| `⌥J` | Focus Down | 向下选择窗口 |
+| `⌥P` | Focus Parent | 聚焦祖先 split 容器 |
+| `⌥C` | Focus Child | 聚焦子叶容器 |
+| `⌥T` | Toggle Tiling | 开启 / 暂停平铺管理 |
+| `⌥F` | Focus Floating | 聚焦最近使用的浮动窗口 |
+| `⌥G` | Focus Tiling | 回到平铺层焦点 |
+| `⌥V` | Toggle Floating | 在树与浮动层之间移动当前窗口 |
+| `⌥Q` | Quit & Restore | 优雅复原所有离屏窗口后退出 |
 
 回环行为由 `focusWrapping` 决定（见焦点导航规格 §2），与键位无关。若用户把 `focusWrapping` 设成 `off`，边界处按键不产生任何效果。
 ### §8 实现约束（每份相关任务书都要抄进去）

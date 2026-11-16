@@ -139,11 +139,19 @@ pub(crate) fn constraints(window_id: WindowId) -> Result<WindowLimits, ReadError
                 &mut current,
             )
         }
+        let (min_width, min_width_known) = constraint_minimum(minimum.width);
+        let (min_height, min_height_known) = constraint_minimum(minimum.height);
+        let (max_width, max_width_known) = constraint_maximum(maximum.width);
+        let (max_height, max_height_known) = constraint_maximum(maximum.height);
         return Ok(WindowLimits {
-            min_width: constrained_minimum(minimum.width),
-            min_height: constrained_minimum(minimum.height),
-            max_width: constrained_maximum(maximum.width),
-            max_height: constrained_maximum(maximum.height),
+            min_width,
+            min_height,
+            max_width,
+            max_height,
+            min_width_known,
+            min_height_known,
+            max_width_known,
+            max_height_known,
         });
     }
     Err(ReadError::Platform(format!(
@@ -273,10 +281,20 @@ fn space_id(dictionary: &CFDictionary<CFString, CFType>) -> Option<SpaceId> {
         .map(|value| SpaceId(value as u64))
 }
 
-fn constrained_minimum(value: f64) -> Option<f64> {
-    (value.is_finite() && value > 0.0).then_some(value)
+fn constraint_minimum(value: f64) -> (Option<f64>, bool) {
+    if !value.is_finite() || value <= 0.0 {
+        (None, false)
+    } else {
+        (Some(value), true)
+    }
 }
 
-fn constrained_maximum(value: f64) -> Option<f64> {
-    (value.is_finite() && value > 0.0 && value < 50_000.0).then_some(value)
+fn constraint_maximum(value: f64) -> (Option<f64>, bool) {
+    if !value.is_finite() || value >= 50_000.0 {
+        (None, true)
+    } else if value > 0.0 {
+        (Some(value), true)
+    } else {
+        (None, false)
+    }
 }

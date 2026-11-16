@@ -7,12 +7,20 @@ use objc2_app_kit::{
 };
 use objc2_foundation::NSRect;
 use spool_domain::{
-    FocusBackdropPlacement, FocusBackdropPresentationSpec, FocusBackdropPresenting, Rect,
+    FocusBackdropPlacement, FocusBackdropPresentationSpec, FocusBackdropPresenting, Rect, SpaceId,
     needs_placement,
 };
+use std::collections::BTreeMap;
 
-/// One main-thread-owned AppKit window for the tiling focus bubble.
+/// Main-thread-owned AppKit windows, lazily allocated and reused per Space.
 pub struct SystemFocusBackdrop {
+    marker: MainThreadMarker,
+    presentation: FocusBackdropPresentationSpec,
+    windows: BTreeMap<SpaceId, FocusBackdropWindow>,
+    active_space: Option<SpaceId>,
+}
+
+struct FocusBackdropWindow {
     window: objc2::rc::Retained<NSWindow>,
     effect: objc2::rc::Retained<NSVisualEffectView>,
     placed_rect: Option<Rect>,
@@ -23,6 +31,71 @@ impl SystemFocusBackdrop {
         let marker = MainThreadMarker::new().ok_or_else(|| {
             "focus backdrop must be created on the AppKit main thread".to_string()
         })?;
+        Ok(Self {
+            marker,
+            presentation,
+            windows: BTreeMap::new(),
+            active_space: None,
+        })
+    }
+
+    fn active_window(&self) -> Option<&FocusBackdropWindow> {
+        self.active_space.and_then(|space| self.windows.get(&space))
+    }
+
+    pub fn window_number(&self) -> isize {
+        self.active_window()
+            .map(|window| window.window.windowNumber())
+            .unwrap_or_default()
+    }
+
+    pub fn frame(&self) -> Rect {
+        self.active_window()
+            .map(|window| appkit_rect_to_engine(window.window.frame()))
+            .unwrap_or_else(|| Rect::new(0.0, 0.0, 0.0, 0.0))
+    }
+
+    pub fn level(&self) -> NSWindowLevel {
+        self.active_window()
+            .map(|window| window.window.level())
+            .unwrap_or_else(|| super::presentation::window_level(self.presentation.window_level))
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.active_window()
+            .is_some_and(|window| window.window.isVisible())
+    }
+
+    pub fn collection_behavior(&self) -> NSWindowCollectionBehavior {
+        self.active_window()
+            .map(|window| window.window.collectionBehavior())
+            .unwrap_or_else(|| super::presentation::behavior(self.presentation.collection_behavior))
+    }
+
+    pub fn corner_radius(&self) -> f64 {
+        self.active_window()
+            .and_then(|window| window.effect.layer())
+            .map(|layer| layer.cornerRadius())
+            .unwrap_or(0.0)
+    }
+
+    pub fn border_width(&self) -> f64 {
+        self.active_window()
+            .and_then(|window| window.effect.layer())
+            .map(|layer| layer.borderWidth())
+            .unwrap_or(0.0)
+    }
+
+    fn window_for_space(&mut self, space: SpaceId) -> &mut FocusBackdropWindow {
+        self.windows.entry(space).or_insert_with(|| {
+            let presentation = self.presentation;
+            FocusBackdropWindow::new(self.marker, presentation)
+        })
+    }
+}
+
+impl FocusBackdropWindow {
+    fn new(marker: MainThreadMarker, presentation: FocusBackdropPresentationSpec) -> Self {
         let window = unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
                 NSWindow::alloc(marker),
@@ -63,58 +136,14 @@ impl SystemFocusBackdrop {
         }
         window.setContentView(Some(&effect));
 
-        Ok(Self {
+        Self {
             window,
             effect,
             placed_rect: None,
-        })
+        }
     }
 
-    pub fn window_number(&self) -> isize {
-        self.window.windowNumber()
-    }
-
-    pub fn frame(&self) -> Rect {
-        appkit_rect_to_engine(self.window.frame())
-    }
-
-    pub fn level(&self) -> NSWindowLevel {
-        self.window.level()
-    }
-
-    pub fn is_visible(&self) -> bool {
-        self.window.isVisible()
-    }
-
-    pub fn collection_behavior(&self) -> NSWindowCollectionBehavior {
-        self.window.collectionBehavior()
-    }
-
-    pub fn corner_radius(&self) -> f64 {
-        self.effect
-            .layer()
-            .map(|layer| layer.cornerRadius())
-            .unwrap_or(0.0)
-    }
-
-    pub fn border_width(&self) -> f64 {
-        self.effect
-            .layer()
-            .map(|layer| layer.borderWidth())
-            .unwrap_or(0.0)
-    }
-
-    fn hide(&mut self) {
-        self.window.orderOut(None);
-    }
-}
-
-impl FocusBackdropPresenting for SystemFocusBackdrop {
-    fn present(&mut self, placement: Option<FocusBackdropPlacement>) {
-        let Some(placement) = placement else {
-            self.hide();
-            return;
-        };
+    fn present(&mut self, placement: FocusBackdropPlacement) {
         if !needs_placement(
             self.placed_rect,
             self.window.isVisible(),
@@ -129,6 +158,28 @@ impl FocusBackdropPresenting for SystemFocusBackdrop {
         self.window
             .setFrame_display(engine_rect_to_appkit(placement.bubble_rect), true);
         self.window.orderFront(None);
+    }
+
+    fn hide(&mut self) {
+        self.window.orderOut(None);
+    }
+}
+
+impl FocusBackdropPresenting for SystemFocusBackdrop {
+    fn present(&mut self, space: Option<SpaceId>, placement: Option<FocusBackdropPlacement>) {
+        match (space, placement) {
+            (Some(space), Some(placement)) => {
+                self.active_space = Some(space);
+                self.window_for_space(space).present(placement);
+            }
+            _ => {
+                // Pause/quit hides every retained bubble. A normal Space switch
+                // keeps each transient window available for reuse.
+                for window in self.windows.values_mut() {
+                    window.hide();
+                }
+            }
+        }
     }
 }
 

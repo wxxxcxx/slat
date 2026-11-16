@@ -71,7 +71,12 @@ where
                     min_size,
                     change.parent_rect,
                 );
-                self.apply_current_layout();
+                let placements = self.current_split_handle_placements();
+                if let Some(space) = self.engine.current_space() {
+                    self.interaction
+                        .update_split_handles_for_space(space, &placements);
+                }
+                self.present_focus_backdrop();
             }
         } else {
             self.update_drag_preview(point);
@@ -87,6 +92,7 @@ where
         if self.split_handle_drag.end() {
             self.scheduler.set_gate(ReconcileGate::Dragging, true);
             self.refresh_pointer_cursor();
+            self.apply_current_layout();
             return;
         }
 

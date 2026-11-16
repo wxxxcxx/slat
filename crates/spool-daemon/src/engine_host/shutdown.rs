@@ -40,7 +40,7 @@ where
                 BTreeMap::new(),
             ));
         }
-        self.backdrop.present(None);
+        self.backdrop.present(None, None);
         self.standins.dismiss_all();
         self.restore_outcome = Some(unrestored);
         ShutdownReport {

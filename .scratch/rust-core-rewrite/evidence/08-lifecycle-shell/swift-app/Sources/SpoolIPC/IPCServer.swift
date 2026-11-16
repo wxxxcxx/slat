@@ -11,7 +11,7 @@ public final class IPCServer: @unchecked Sendable {
     /// Synchronous handler callback invoked on each incoming RPC request.
     public var onRPCRequest: (@Sendable (RPCRequest) -> RPCResponse)?
 
-    public init(socketPath: String = defaultSpoolSocketPath) {
+    public init(socketPath: String = configuredSpoolSocketPath()) {
         self.socketPath = socketPath
     }
 

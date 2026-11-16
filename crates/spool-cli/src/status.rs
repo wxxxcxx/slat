@@ -310,16 +310,19 @@ fn format_limits(limits: &Result<WindowLimits, ReadError>) -> String {
     match limits {
         Ok(limits) => format!(
             "Min: {}x{} | Max: {}x{}",
-            optional_dimension(limits.min_width),
-            optional_dimension(limits.min_height),
-            optional_dimension(limits.max_width),
-            optional_dimension(limits.max_height)
+            optional_dimension(limits.min_width, limits.min_width_known),
+            optional_dimension(limits.min_height, limits.min_height_known),
+            optional_dimension(limits.max_width, limits.max_width_known),
+            optional_dimension(limits.max_height, limits.max_height_known)
         ),
         Err(error) => format!("Min/Max unavailable ({error})"),
     }
 }
 
-fn optional_dimension(value: Option<f64>) -> String {
+fn optional_dimension(value: Option<f64>, known: bool) -> String {
+    if !known {
+        return "unknown".into();
+    }
     value
         .map(|value| format!("{}", value as i64))
         .unwrap_or_else(|| "none".into())
@@ -479,6 +482,10 @@ mod tests {
                 min_height: Some(200.0),
                 max_width: None,
                 max_height: Some(1400.0),
+                min_width_known: true,
+                min_height_known: true,
+                max_width_known: true,
+                max_height_known: true,
             },
         )
     }

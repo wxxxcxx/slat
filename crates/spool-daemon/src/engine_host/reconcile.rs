@@ -25,6 +25,7 @@ where
     }
 
     pub(crate) fn on_tick(&mut self) {
+        self.poll_session_window_set_if_due();
         self.standins.drain_events();
         if self.scheduler.take_for_tick().is_some() {
             self.sync_windows();

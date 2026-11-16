@@ -93,7 +93,7 @@ impl Default for FocusBackdropPresentationSpec {
             collection_behavior: PresentationCollectionBehavior {
                 transient: true,
                 ignores_cycle: true,
-                can_join_all_spaces: true,
+                can_join_all_spaces: false,
             },
         }
     }
@@ -138,7 +138,7 @@ impl Default for InteractionPresentationSpec {
             collection_behavior: PresentationCollectionBehavior {
                 transient: true,
                 ignores_cycle: false,
-                can_join_all_spaces: true,
+                can_join_all_spaces: false,
             },
         }
     }
@@ -166,9 +166,12 @@ mod tests {
             PresentationWindowLevel::BelowNormal(1)
         );
         assert_eq!(backdrop.border_color, PresentationColor::White);
+        assert!(backdrop.collection_behavior.transient);
+        assert!(!backdrop.collection_behavior.can_join_all_spaces);
 
         let interaction = InteractionPresentationSpec::default();
         assert_eq!(interaction.corner_radius, 12.0);
         assert_eq!(interaction.accent_color, PresentationColor::Accent);
+        assert!(!interaction.collection_behavior.can_join_all_spaces);
     }
 }

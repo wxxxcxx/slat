@@ -13,16 +13,16 @@ focusWrapping = "off"
 -- Keybindings. Change the chords, or delete an entry to drop that binding.
 -- Set keys = {} to have no global hotkeys at all.
 keys = {
-  { chord = "cmd+alt+r", action = "reconcile" },
-  { chord = "cmd+alt+h", action = "focusLeft" },
-  { chord = "cmd+alt+l", action = "focusRight" },
-  { chord = "cmd+alt+k", action = "focusUp" },
-  { chord = "cmd+alt+j", action = "focusDown" },
-  { chord = "cmd+alt+p", action = "focusParent" },
-  { chord = "cmd+alt+c", action = "focusChild" },
-  { chord = "cmd+alt+t", action = "toggleTiling" },
-  { chord = "cmd+alt+f", action = "focusFloating" },
-  { chord = "cmd+alt+g", action = "focusTiling" },
-  { chord = "cmd+alt+v", action = "toggleFloating" },
-  { chord = "cmd+alt+q", action = "quit" },
+  { chord = "alt+r", action = "reconcile" },
+  { chord = "alt+h", action = "focusLeft" },
+  { chord = "alt+l", action = "focusRight" },
+  { chord = "alt+k", action = "focusUp" },
+  { chord = "alt+j", action = "focusDown" },
+  { chord = "alt+p", action = "focusParent" },
+  { chord = "alt+c", action = "focusChild" },
+  { chord = "alt+t", action = "toggleTiling" },
+  { chord = "alt+f", action = "focusFloating" },
+  { chord = "alt+g", action = "focusTiling" },
+  { chord = "alt+v", action = "toggleFloating" },
+  { chord = "alt+q", action = "quit" },
 }

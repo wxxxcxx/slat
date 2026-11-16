@@ -51,17 +51,18 @@ impl SystemWindowWriter {
     }
 
     fn wait_for_readback(
+        window_id: WindowId,
         element: &objc2_application_services::AXUIElement,
         frame: Rect,
         timeout: Duration,
     ) -> bool {
         let deadline = Instant::now() + timeout;
         loop {
-            if readback_agrees(element, frame) {
+            if readback_agrees(window_id, element, frame) {
                 return true;
             }
             if Instant::now() >= deadline {
-                return readback_agrees(element, frame);
+                return readback_agrees(window_id, element, frame);
             }
             thread::sleep(Duration::from_millis(20));
         }
@@ -75,6 +76,9 @@ impl WindowWriting for SystemWindowWriter {
         frame: Rect,
         clamping: bool,
     ) -> Result<(), WindowWriteError> {
+        let window = super::cg::window_by_id(window_id)
+            .map_err(|error| WindowWriteError::Platform(error.to_string()))?
+            .ok_or(WindowWriteError::WindowNotFound(window_id))?;
         let element = self.element(window_id)?;
         let target = if clamping {
             let limits = SystemDesktop::new()
@@ -90,17 +94,20 @@ impl WindowWriting for SystemWindowWriter {
             frame
         };
 
-        Self::run_protocol(&element, target)?;
-        if Self::wait_for_readback(&element, target, Duration::from_millis(50)) {
-            return Ok(());
-        }
-        for _ in 0..2 {
-            Self::run_settled_protocol(&element, target, Duration::from_millis(200))?;
-            if Self::wait_for_readback(&element, target, Duration::from_millis(200)) {
+        super::accessibility::with_enhanced_ui_disabled(window.pid, || {
+            Self::run_protocol(&element, target)?;
+            if Self::wait_for_readback(window_id, &element, target, Duration::from_millis(50)) {
                 return Ok(());
             }
-        }
-        Err(WindowWriteError::NotApplied(target))
+            for _ in 0..2 {
+                Self::run_settled_protocol(&element, target, Duration::from_millis(200))?;
+                if Self::wait_for_readback(window_id, &element, target, Duration::from_millis(200))
+                {
+                    return Ok(());
+                }
+            }
+            Err(WindowWriteError::NotApplied(target))
+        })
     }
 
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
@@ -130,17 +137,28 @@ impl WindowWriting for SystemWindowWriter {
     }
 }
 
-fn readback_agrees(element: &objc2_application_services::AXUIElement, frame: Rect) -> bool {
-    let Ok(facts) = super::accessibility::read_facts(element) else {
-        return false;
+fn readback_agrees(
+    window_id: WindowId,
+    element: &objc2_application_services::AXUIElement,
+    frame: Rect,
+) -> bool {
+    let frame_agrees = |actual: Rect| {
+        (actual.origin.x - frame.origin.x).abs() <= spool_domain::ORIGIN_TOLERANCE
+            && (actual.origin.y - frame.origin.y).abs() <= spool_domain::ORIGIN_TOLERANCE
+            && (actual.size.width - frame.size.width).abs() <= spool_domain::SIZE_TOLERANCE
+            && (actual.size.height - frame.size.height).abs() <= spool_domain::SIZE_TOLERANCE
     };
-    let Some(actual) = facts.frame else {
-        return false;
-    };
-    (actual.origin.x - frame.origin.x).abs() <= spool_domain::ORIGIN_TOLERANCE
-        && (actual.origin.y - frame.origin.y).abs() <= spool_domain::ORIGIN_TOLERANCE
-        && (actual.size.width - frame.size.width).abs() <= spool_domain::SIZE_TOLERANCE
-        && (actual.size.height - frame.size.height).abs() <= spool_domain::SIZE_TOLERANCE
+    // WindowServer geometry avoids waiting for a slow application AX queue. AX
+    // remains the fallback when the private/public window snapshot is absent.
+    if let Ok(Some(window)) = super::cg::window_by_id(window_id)
+        && window.cg_bounds.is_some_and(frame_agrees)
+    {
+        return true;
+    }
+    super::accessibility::read_facts(element)
+        .ok()
+        .and_then(|facts| facts.frame)
+        .is_some_and(frame_agrees)
 }
 
 fn clamp_axis(value: f64, minimum: Option<f64>, maximum: Option<f64>) -> f64 {

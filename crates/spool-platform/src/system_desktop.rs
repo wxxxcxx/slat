@@ -73,46 +73,63 @@ impl WindowReading for SystemDesktop {
             None => None,
         };
         let own_process = ProcessId(std::process::id() as i32);
-        let mut output = Vec::new();
-        for window in super::cg::enumerate_all()? {
-            if let Some(bounds) = display_bounds
-                && !rects_intersect(bounds, window.cg_bounds)
-            {
-                continue;
-            }
-            if !filter.allows_metadata(&window, own_process) {
-                continue;
-            }
-            // Restore's broad inventory must stay a cheap WindowServer scan:
-            // it asks Accessibility only for the few managed candidates it
-            // later reads and writes.
-            if !filter.standard_windows_only {
-                output.push(window);
-                continue;
-            }
-            let (standard, accessibility_frame) =
-                match super::accessibility::locate_window(window.pid, window.id) {
-                    Ok(Some(element)) => match super::accessibility::read_facts(&element) {
-                        Ok(facts) => (
+        let candidates = super::cg::enumerate_all()?
+            .into_iter()
+            .filter(|window| {
+                display_bounds.is_none_or(|bounds| rects_intersect(bounds, window.cg_bounds))
+                    && filter.allows_metadata(window, own_process)
+            })
+            .collect::<Vec<_>>();
+
+        // Restore's broad inventory must stay a cheap WindowServer scan.
+        if !filter.standard_windows_only {
+            return Ok(candidates);
+        }
+
+        // Read AXWindows once per application, then resolve every candidate
+        // from that batch. Calling locate_window per window repeats the same
+        // application read and makes large window sets quadratic.
+        let mut pids = candidates
+            .iter()
+            .map(|window| window.pid)
+            .collect::<Vec<_>>();
+        pids.sort_unstable();
+        pids.dedup();
+        let mut facts_by_window = HashMap::new();
+        for pid in pids {
+            let elements = match super::accessibility::window_elements(pid) {
+                Ok(elements) => elements,
+                Err(ReadError::AccessibilityDenied) => {
+                    return Err(ReadError::AccessibilityDenied);
+                }
+                Err(_) => continue,
+            };
+            for element in elements {
+                let Ok(Some(window_id)) = super::accessibility::window_id_of(&element) else {
+                    continue;
+                };
+                if let Ok(facts) = super::accessibility::read_facts(&element) {
+                    facts_by_window.insert(
+                        window_id,
+                        (
                             super::accessibility::is_standard_window(&facts),
                             facts.frame,
                         ),
-                        Err(error) if error == ReadError::AccessibilityDenied => {
-                            return Err(error);
-                        }
-                        Err(_) => (None, None),
-                    },
-                    Ok(None) => (None, None),
-                    Err(ReadError::AccessibilityDenied) => {
-                        return Err(ReadError::AccessibilityDenied);
-                    }
-                    Err(_) => (None, None),
-                };
-            if filter.allows(&window, own_process, standard, accessibility_frame) {
-                output.push(window);
+                    );
+                }
             }
         }
-        Ok(output)
+
+        Ok(candidates
+            .into_iter()
+            .filter(|window| {
+                let (standard, accessibility_frame) = facts_by_window
+                    .get(&window.id)
+                    .copied()
+                    .unwrap_or((None, None));
+                filter.allows(window, own_process, standard, accessibility_frame)
+            })
+            .collect())
     }
 
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
@@ -146,9 +163,9 @@ impl WindowReading for SystemDesktop {
                 Ok(limits)
             }
             Err(error) => {
-                let mut limits = WindowLimits::unconstrained();
+                let mut limits = WindowLimits::unknown();
                 super::accessibility::apply_attribute_limits(&mut limits, &facts);
-                if limits == WindowLimits::unconstrained() {
+                if !limits.any_known() {
                     Err(error)
                 } else {
                     Ok(limits)

@@ -5,8 +5,10 @@ use spool_domain::{
     LiveWindow, ProcessId, ReadError, Rect, Window, WindowId, WindowLimits, WindowWriteError,
 };
 use std::ptr::{self, NonNull};
+use std::sync::Mutex;
 
 const MESSAGING_TIMEOUT_SECONDS: f32 = 0.25;
+static ENHANCED_UI_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 unsafe extern "C" {
     fn _AXUIElementGetWindow(element: &AXUIElement, window_id: *mut u32) -> AXError;
@@ -21,6 +23,10 @@ pub(crate) struct AXWindowFacts {
     pub min_height: Option<f64>,
     pub max_width: Option<f64>,
     pub max_height: Option<f64>,
+    pub min_width_known: bool,
+    pub min_height_known: bool,
+    pub max_width_known: bool,
+    pub max_height_known: bool,
     pub is_movable: bool,
     pub is_resizable: bool,
     pub is_minimized: bool,
@@ -37,6 +43,54 @@ pub(crate) fn application_element(pid: ProcessId) -> CFRetained<AXUIElement> {
         let _ = element.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
     }
     element
+}
+
+/// Temporarily disables the undocumented enhanced-UI attribute around one
+/// complete frame-write protocol. The attribute is advisory: unsupported or
+/// unreadable applications continue through the normal AX path. A confirmed
+/// restoration failure is surfaced after the frame operation completes.
+pub(crate) fn with_enhanced_ui_disabled<T>(
+    pid: ProcessId,
+    operation: impl FnOnce() -> Result<T, WindowWriteError>,
+) -> Result<T, WindowWriteError> {
+    let _guard = ENHANCED_UI_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let application = application_element(pid);
+    let original = boolean_attribute(&application, "AXEnhancedUserInterface")
+        .ok()
+        .flatten();
+    let attempted = original == Some(true);
+    if attempted {
+        let _ = set_boolean(&application, "AXEnhancedUserInterface", false);
+    }
+    let operation_result = operation();
+    let restored = if attempted {
+        let restore_result = set_boolean(&application, "AXEnhancedUserInterface", true);
+        let confirmed = boolean_attribute(&application, "AXEnhancedUserInterface")
+            .ok()
+            .flatten()
+            == Some(true);
+        if !confirmed {
+            Some(restore_result.err().unwrap_or_else(|| {
+                WindowWriteError::Platform(format!(
+                    "AXEnhancedUserInterface restoration was not confirmed for pid {}",
+                    pid.0
+                ))
+            }))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    match operation_result {
+        Ok(value) => match restored {
+            Some(error) => Err(error),
+            None => Ok(value),
+        },
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) fn set_application_hidden(pid: ProcessId, hidden: bool) -> Result<(), String> {
@@ -130,6 +184,10 @@ pub(crate) fn read_facts(element: &AXUIElement) -> Result<AXWindowFacts, ReadErr
         max_height: max_size
             .map(|size| size.height)
             .filter(|value| *value > 0.0 && *value < 50_000.0),
+        min_width_known: min_size.is_some(),
+        min_height_known: min_size.is_some(),
+        max_width_known: max_size.is_some(),
+        max_height_known: max_size.is_some(),
         is_movable: is_attribute_settable(element, "AXPosition")?,
         is_resizable: is_attribute_settable(element, "AXSize")?,
         is_minimized: boolean_attribute(element, "AXMinimized")?.unwrap_or(false),
@@ -262,18 +320,16 @@ pub(crate) fn live_window(window: Window, facts: Option<&AXWindowFacts>) -> Live
 }
 
 pub(crate) fn apply_attribute_limits(limits: &mut WindowLimits, facts: &AXWindowFacts) {
-    if limits.min_width.is_none() {
-        limits.min_width = facts.min_width;
-    }
-    if limits.min_height.is_none() {
-        limits.min_height = facts.min_height;
-    }
-    if limits.max_width.is_none() {
-        limits.max_width = facts.max_width;
-    }
-    if limits.max_height.is_none() {
-        limits.max_height = facts.max_height;
-    }
+    *limits = limits.conservative_merge(WindowLimits {
+        min_width: facts.min_width,
+        min_height: facts.min_height,
+        max_width: facts.max_width,
+        max_height: facts.max_height,
+        min_width_known: facts.min_width_known,
+        min_height_known: facts.min_height_known,
+        max_width_known: facts.max_width_known,
+        max_height_known: facts.max_height_known,
+    });
 }
 
 fn is_attribute_settable(element: &AXUIElement, name: &str) -> Result<bool, ReadError> {

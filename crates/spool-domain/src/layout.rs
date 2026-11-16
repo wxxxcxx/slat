@@ -12,6 +12,7 @@ pub const SIZE_TOLERANCE: f64 = 2.0;
 const MAX_CONSTRAINT_SENTINEL: f64 = 50_000.0;
 const MINIMUM_SIZE_SHRINK_SLACK: f64 = 8.0;
 const UNCONFIRMED_RETRY_LIMIT: u8 = 2;
+const UNKNOWN_CONSTRAINT_RETRY_LIMIT: u8 = 5;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum WindowTileState {
@@ -68,12 +69,41 @@ pub fn evaluate_window_state(
     screen_bounds: Rect,
     config: &LayoutConfig,
 ) -> WindowTileState {
+    evaluate_window_state_with_frame(limits, None, container_rect, screen_bounds, config)
+}
+
+/// Evaluate a window using the live frame as the temporary projection for
+/// unknown minimum constraints. Unknown maxima are treated as unbounded for
+/// this pass only; the original snapshot remains unknown so a later pass retries.
+pub fn evaluate_window_state_with_frame(
+    limits: WindowLimits,
+    live_frame: Option<Rect>,
+    container_rect: Rect,
+    screen_bounds: Rect,
+    config: &LayoutConfig,
+) -> WindowTileState {
     let width = container_rect.size.width;
     let height = container_rect.size.height;
-    let min_width = limits.min_width.unwrap_or(0.0);
-    let min_height = limits.min_height.unwrap_or(0.0);
-    let max_width = valid_max(limits.max_width);
-    let max_height = valid_max(limits.max_height);
+    let min_width = if limits.min_width_known {
+        limits.min_width.unwrap_or(0.0)
+    } else {
+        live_frame.map(|frame| frame.size.width).unwrap_or(0.0)
+    };
+    let min_height = if limits.min_height_known {
+        limits.min_height.unwrap_or(0.0)
+    } else {
+        live_frame.map(|frame| frame.size.height).unwrap_or(0.0)
+    };
+    let max_width = if limits.max_width_known {
+        valid_max(limits.max_width)
+    } else {
+        None
+    };
+    let max_height = if limits.max_height_known {
+        valid_max(limits.max_height)
+    } else {
+        None
+    };
 
     // A few points below a hard minimum is a rounding/drag artifact: keep the
     // real window and overhang by at most half the slack on each side.
@@ -284,14 +314,14 @@ impl LayoutMemory {
             .unwrap_or(0)
     }
 
-    fn record_unconfirmed(&mut self, window_id: WindowId) -> bool {
+    fn record_unconfirmed(&mut self, window_id: WindowId, retry_limit: u8) -> bool {
         let streak = self.streak(window_id);
-        if streak >= UNCONFIRMED_RETRY_LIMIT {
+        if streak >= retry_limit {
             return false;
         }
         let next = streak + 1;
         self.unconfirmed_streak.insert(window_id, next);
-        next == UNCONFIRMED_RETRY_LIMIT
+        next == retry_limit
     }
 
     fn clear_unconfirmed(&mut self, window_id: WindowId) {
@@ -426,8 +456,19 @@ pub fn apply_layout(
                 WindowLimits::unconstrained()
             }
         };
-        let state = evaluate_window_state(limits, container_rect, screen_bounds, &tree.config);
+        let state = evaluate_window_state_with_frame(
+            limits,
+            live.frame,
+            container_rect,
+            screen_bounds,
+            &tree.config,
+        );
         let effect = LayoutEffect::from_state(&state);
+        let constraint_retry_limit = if limits.any_unknown() {
+            UNKNOWN_CONSTRAINT_RETRY_LIMIT
+        } else {
+            UNCONFIRMED_RETRY_LIMIT
+        };
         let last_applied = memory.last_applied.get(&window_id).copied();
         let live_frame = if last_applied == Some(effect) {
             live.frame
@@ -436,10 +477,10 @@ pub fn apply_layout(
         };
 
         if last_applied == Some(effect) && !in_place(effect, live_frame) {
-            if memory.streak(window_id) >= UNCONFIRMED_RETRY_LIMIT {
+            if memory.streak(window_id) >= constraint_retry_limit {
                 continue;
             }
-            if memory.record_unconfirmed(window_id) {
+            if memory.record_unconfirmed(window_id, constraint_retry_limit) {
                 let message = if live_frame.is_none() {
                     "window frame unreadable on consecutive passes"
                 } else {
@@ -844,6 +885,10 @@ mod tests {
             min_height: Some(200.0),
             max_width: Some(740.0),
             max_height: Some(600.0),
+            min_width_known: true,
+            min_height_known: true,
+            max_width_known: true,
+            max_height_known: true,
         };
         let container = Rect::new(100.0, 100.0, 1000.0, 800.0);
 
@@ -921,6 +966,10 @@ mod tests {
             min_height: Some(240.0),
             max_width: Some(360.0),
             max_height: None,
+            min_width_known: true,
+            min_height_known: true,
+            max_width_known: true,
+            max_height_known: true,
         };
         let container = Rect::new(100.0, 100.0, 352.5, 443.0);
 

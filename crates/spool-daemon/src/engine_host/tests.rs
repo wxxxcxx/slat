@@ -37,6 +37,7 @@ struct TestWorld {
     pointer: Point,
     layer_order: Vec<WindowId>,
     displays: Vec<DisplayInfo>,
+    focused_window: Option<WindowId>,
 }
 
 impl WindowReading for TestDesktop {
@@ -47,7 +48,15 @@ impl WindowReading for TestDesktop {
     ) -> Result<Vec<Window>, ReadError> {
         let mut world = self.0.borrow_mut();
         world.reads += 1;
-        let current_space = world.space;
+        let current_space = display
+            .and_then(|display_id| {
+                world
+                    .displays
+                    .iter()
+                    .find(|candidate| &candidate.id == display_id)
+                    .and_then(|display| display.current_space)
+            })
+            .unwrap_or(world.space);
         Ok(world
             .windows
             .iter()
@@ -87,7 +96,19 @@ impl WindowReading for TestDesktop {
     }
 
     fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError> {
-        Ok(None)
+        let world = self.0.borrow();
+        let Some(window_id) = world.focused_window else {
+            return Ok(None);
+        };
+        let mut live = world
+            .windows
+            .iter()
+            .find(|live| live.id() == window_id)
+            .cloned();
+        if let Some(live) = live.as_mut() {
+            live.frame = world.frames.get(&window_id).copied();
+        }
+        Ok(live)
     }
 
     fn window_ids_at(&self, _point: Point) -> Result<Vec<WindowId>, ReadError> {
@@ -183,7 +204,7 @@ impl WindowWriting for TestWriter {
 struct TestBackdrop(Rc<RefCell<TestWorld>>);
 
 impl FocusBackdropPresenting for TestBackdrop {
-    fn present(&mut self, placement: Option<FocusBackdropPlacement>) {
+    fn present(&mut self, _space: Option<SpaceId>, placement: Option<FocusBackdropPlacement>) {
         self.0.borrow_mut().backdrop.push(placement);
     }
 }
@@ -274,10 +295,11 @@ struct RecordingEngineStandIns {
 
 impl StandInPresenter for RecordingEngineStandIns {
     fn present(&mut self, stand_in: StandIn, _rect: DomainRect, _content: StandInContent) {
-        self.presented.insert(stand_in);
-        self.events
-            .borrow_mut()
-            .push(format!("present:{}", stand_in.0));
+        if self.presented.insert(stand_in) {
+            self.events
+                .borrow_mut()
+                .push(format!("present:{}", stand_in.0));
+        }
     }
 
     fn dismiss(&mut self, stand_in: StandIn) {
@@ -367,6 +389,7 @@ fn host_with_state_and_stand_ins(
         pointer: Point::new(0.0, 0.0),
         layer_order: Vec::new(),
         displays: Vec::new(),
+        focused_window: None,
     };
     let state = Rc::new(RefCell::new(world));
     let diagnostics = TestDiagnostics::default();
@@ -401,6 +424,113 @@ fn host_with_state_and_stand_ins(
 
 fn host() -> EngineHost<TestDesktop, TestWriter, TestDiagnostics> {
     host_with_state().0
+}
+
+#[test]
+fn system_focus_can_adopt_a_window_on_another_visible_display() {
+    let left = WindowId(51);
+    let right = WindowId(52);
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows = vec![live_window(left), live_window(right)];
+    world.borrow_mut().spaces =
+        HashMap::from([(left, vec![SpaceId(1)]), (right, vec![SpaceId(2)])]);
+    world.borrow_mut().displays = vec![
+        DisplayInfo {
+            id: DisplayId("left".into()),
+            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceId(1)]),
+            current_space: Some(SpaceId(1)),
+            name: "Left".into(),
+            is_active: true,
+        },
+        DisplayInfo {
+            id: DisplayId("right".into()),
+            frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+            visible_frame: Rect::new(1000.0, 0.0, 1200.0, 875.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceId(2)]),
+            current_space: Some(SpaceId(2)),
+            name: "Right".into(),
+            is_active: false,
+        },
+    ];
+    host.start();
+    world.borrow_mut().focused_window = Some(right);
+
+    host.on_tick();
+
+    assert_eq!(host.engine.current_space(), Some(SpaceId(2)));
+    assert_eq!(host.focused_window_id(), Some(right));
+}
+
+#[test]
+fn session_window_set_poll_marks_only_real_collection_changes() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+
+    host.poll_session_window_set();
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .expect("the first real snapshot establishes a baseline mark")
+            .contains(spool_domain::DirtyReason::SessionWindowSetChanged)
+    );
+    host.poll_session_window_set();
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "an unchanged poll must stay idle"
+    );
+
+    world.borrow_mut().windows[0].window.is_on_screen = false;
+    host.poll_session_window_set();
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .expect("an on-screen membership change marks dirty")
+            .contains(spool_domain::DirtyReason::SessionWindowSetChanged)
+    );
+}
+
+#[test]
+fn each_display_current_visible_space_gets_a_full_layout() {
+    let first = WindowId(41);
+    let second = WindowId(42);
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows = vec![live_window(first), live_window(second)];
+    world.borrow_mut().spaces =
+        HashMap::from([(first, vec![SpaceId(1)]), (second, vec![SpaceId(2)])]);
+    world.borrow_mut().displays = vec![
+        DisplayInfo {
+            id: DisplayId("left".into()),
+            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceId(1), SpaceId(2)]),
+            current_space: Some(SpaceId(1)),
+            name: "Left".into(),
+            is_active: true,
+        },
+        DisplayInfo {
+            id: DisplayId("right".into()),
+            frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+            visible_frame: Rect::new(1000.0, 0.0, 1200.0, 875.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceId(1), SpaceId(2)]),
+            current_space: Some(SpaceId(2)),
+            name: "Right".into(),
+            is_active: false,
+        },
+    ];
+
+    host.start();
+
+    assert!(world.borrow().frames.contains_key(&first));
+    assert!(world.borrow().frames.contains_key(&second));
+    assert!(host.engine.tree_for_space(SpaceId(1)).is_some());
+    assert!(host.engine.tree_for_space(SpaceId(2)).is_some());
 }
 
 #[test]
@@ -686,20 +816,31 @@ fn manual_reconcile_retries_an_effect_after_timed_unconfirmed_give_up() {
 }
 
 #[test]
-fn a_space_switch_dismisses_old_stand_ins_before_presenting_the_new_space() {
-    let window_id = WindowId(1);
+fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
+    let first = WindowId(1);
+    let second = WindowId(2);
     let world = TestWorld {
-        windows: vec![live_window(window_id)],
-        limits: HashMap::from([(
-            window_id,
-            WindowLimits {
-                min_width: Some(1_500.0),
-                min_height: Some(1_200.0),
-                ..WindowLimits::unconstrained()
-            },
-        )]),
+        windows: vec![live_window(first), live_window(second)],
+        limits: HashMap::from([
+            (
+                first,
+                WindowLimits {
+                    min_width: Some(1_500.0),
+                    min_height: Some(1_200.0),
+                    ..WindowLimits::unconstrained()
+                },
+            ),
+            (
+                second,
+                WindowLimits {
+                    min_width: Some(1_500.0),
+                    min_height: Some(1_200.0),
+                    ..WindowLimits::unconstrained()
+                },
+            ),
+        ]),
         frames: HashMap::new(),
-        spaces: HashMap::from([(window_id, vec![SpaceId(7)])]),
+        spaces: HashMap::from([(first, vec![SpaceId(7)]), (second, vec![SpaceId(8)])]),
         space: SpaceId(7),
         reads: 0,
         writes: 0,
@@ -712,6 +853,7 @@ fn a_space_switch_dismisses_old_stand_ins_before_presenting_the_new_space() {
         pointer: Point::new(0.0, 0.0),
         layer_order: Vec::new(),
         displays: Vec::new(),
+        focused_window: None,
     };
     let state = Rc::new(RefCell::new(world));
     let standins = RecordingEngineStandIns::default();
@@ -744,25 +886,17 @@ fn a_space_switch_dismisses_old_stand_ins_before_presenting_the_new_space() {
     );
 
     host.start();
-    assert_eq!(events.borrow().as_slice(), &["present:1"]);
-
     state.borrow_mut().space = SpaceId(8);
-    state
-        .borrow_mut()
-        .spaces
-        .insert(window_id, vec![SpaceId(8)]);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    state.borrow_mut().space = SpaceId(7);
     host.on_system_event(SystemEvent::SpaceChanged);
     host.on_tick();
 
-    let kinds = events
-        .borrow()
-        .iter()
-        .map(|event| event.split(':').next().unwrap_or_default().to_string())
-        .collect::<Vec<_>>();
     assert_eq!(
-        kinds,
-        vec!["present", "dismiss", "present"],
-        "old Space stand-in must be destroyed before the new layout presents: {:?}",
+        events.borrow().as_slice(),
+        &["present:1", "present:2"],
+        "Space switches must reuse stand-ins instead of dismiss/recreate: {:?}",
         events.borrow()
     );
 }
@@ -1184,7 +1318,7 @@ fn layer_order_drives_real_drag_source_and_success_swaps_once() {
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(9001), WindowId(202), WindowId(1)];
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: spool_domain::KeyModifiers::COMMAND | spool_domain::KeyModifiers::OPTION,
+        modifiers: spool_domain::KeyModifiers::OPTION,
         origin: PointerOrigin::Global,
     });
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Queued);
@@ -1214,6 +1348,7 @@ fn layer_order_drives_real_drag_source_and_success_swaps_once() {
 #[test]
 fn armed_miss_and_unarmed_drag_leave_no_drag_dirty_mark() {
     for modifiers in [
+        spool_domain::KeyModifiers::OPTION,
         spool_domain::KeyModifiers::COMMAND | spool_domain::KeyModifiers::OPTION,
         spool_domain::KeyModifiers::empty(),
     ] {
@@ -1336,7 +1471,7 @@ fn a_stand_in_drag_uses_the_same_tree_swap_and_reconcile_request() {
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order.clear();
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: spool_domain::KeyModifiers::COMMAND | spool_domain::KeyModifiers::OPTION,
+        modifiers: spool_domain::KeyModifiers::OPTION,
         origin: PointerOrigin::Local,
     });
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Queued);

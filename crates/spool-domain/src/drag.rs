@@ -91,8 +91,7 @@ impl DragGesture {
         source_window: Option<WindowId>,
         pressed_modifiers: KeyModifiers,
     ) -> Self {
-        let armed = source_window.is_some()
-            && pressed_modifiers.contains(KeyModifiers::COMMAND | KeyModifiers::OPTION);
+        let armed = source_window.is_some() && pressed_modifiers == KeyModifiers::OPTION;
         Self {
             source,
             source_window,
@@ -254,20 +253,22 @@ mod tests {
         let gesture = DragGesture::begin(
             DragSource::Real,
             Some(WindowId(101)),
-            crate::KeyModifiers::COMMAND | crate::KeyModifiers::OPTION,
+            crate::KeyModifiers::OPTION,
         );
         assert!(gesture.is_armed());
-        assert_eq!(
-            gesture.pressed_modifiers(),
-            crate::KeyModifiers::COMMAND | crate::KeyModifiers::OPTION
-        );
+        assert_eq!(gesture.pressed_modifiers(), crate::KeyModifiers::OPTION);
         assert!(
-            !DragGesture::begin(
-                DragSource::Real,
-                None,
-                crate::KeyModifiers::COMMAND | crate::KeyModifiers::OPTION,
-            )
-            .is_armed()
+            !DragGesture::begin(DragSource::Real, None, crate::KeyModifiers::OPTION,).is_armed()
         );
+        for modifiers in [
+            crate::KeyModifiers::COMMAND,
+            crate::KeyModifiers::COMMAND | crate::KeyModifiers::OPTION,
+            crate::KeyModifiers::OPTION | crate::KeyModifiers::SHIFT,
+            crate::KeyModifiers::empty(),
+        ] {
+            assert!(
+                !DragGesture::begin(DragSource::Real, Some(WindowId(101)), modifiers).is_armed()
+            );
+        }
     }
 }

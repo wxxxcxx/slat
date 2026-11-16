@@ -21,6 +21,7 @@ pub enum DirtyReason {
     ApplicationUnhidden,
     SpaceChanged,
     DisplaysChanged,
+    SessionWindowSetChanged,
     ManualReconcile,
 }
 

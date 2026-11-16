@@ -35,10 +35,7 @@ pub(super) fn probe_mouse_monitors(
     }
     pump_main_loop(Duration::from_millis(150));
     let before_global = events.lock().expect("pointer event lock").len();
-    let global_poster = post_mouse_pair_async(
-        helper_point,
-        CGEventFlags::MaskCommand | CGEventFlags::MaskAlternate,
-    );
+    let global_poster = post_mouse_pair_async(helper_point, CGEventFlags::MaskAlternate);
     let global_wait = wait_for_pointer_event(events, before_global, |event| {
         matches!(
             event,
@@ -69,14 +66,12 @@ pub(super) fn probe_mouse_monitors(
             _ => None,
         })
         .ok_or_else(|| ProbeFailure::Failed("global mouse down event was not captured".into()))?;
-    if !global_down.contains(spool_domain::KeyModifiers::COMMAND)
-        || !global_down.contains(spool_domain::KeyModifiers::OPTION)
-    {
+    if global_down != spool_domain::KeyModifiers::OPTION {
         return Err(ProbeFailure::Failed(format!(
             "global mouse down lost event-time modifiers: {global_down}"
         )));
     }
-    println!("mouse_monitor=global down/up event_time_modifiers:cmd+alt");
+    println!("mouse_monitor=global down/up event_time_modifiers:option");
 
     let marker_app = NSApplication::sharedApplication(marker);
     let window = unsafe {
@@ -417,14 +412,14 @@ pub(super) fn probe_drag_swap_and_overlays(
         overlay.frame.size.width, overlay.frame.size.height
     );
 
-    // A real cmd+alt drag over WindowServer-visible helper windows completes a swap.
+    // A real Option-only drag over WindowServer-visible helper windows completes a swap.
     let before_drag_events = pointer_events.lock().expect("pointer event lock").len();
     let drop_point = center(layouts[&leaf_b.id()]);
     let swap_poster = post_mouse_sequence_async(
         source_point,
         drop_point,
         drop_point,
-        CGEventFlags::MaskCommand | CGEventFlags::MaskAlternate,
+        CGEventFlags::MaskAlternate,
     );
     wait_for_pointer_event(pointer_events, before_drag_events, |event| {
         matches!(
@@ -453,7 +448,7 @@ pub(super) fn probe_drag_swap_and_overlays(
     let gesture = DragGesture::begin(DragSource::Real, Some(window_a), down_modifiers);
     if !gesture.is_armed() {
         return Err(ProbeFailure::Failed(format!(
-            "real drag did not latch cmd+alt at mouse down: {down_modifiers}"
+            "real drag did not latch Option at mouse down: {down_modifiers}"
         )));
     }
     let drop = desktop
@@ -473,7 +468,7 @@ pub(super) fn probe_drag_swap_and_overlays(
         )));
     }
     println!(
-        "drag_drop=success source:{} target:{} modifiers:cmd+alt order:{swapped_order:?}",
+        "drag_drop=success source:{} target:{} modifiers:option order:{swapped_order:?}",
         window_a.0, window_b.0
     );
 
@@ -486,7 +481,7 @@ pub(super) fn probe_drag_swap_and_overlays(
         center(layouts[&leaf_a.id()]),
         miss_point,
         miss_point,
-        CGEventFlags::MaskCommand | CGEventFlags::MaskAlternate,
+        CGEventFlags::MaskAlternate,
     );
     wait_for_pointer_event(pointer_events, before_miss_events, |event| {
         matches!(event, PointerEvent::MouseUp { .. })

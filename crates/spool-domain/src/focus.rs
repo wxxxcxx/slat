@@ -155,7 +155,8 @@ pub fn container_under_point(
 }
 
 pub trait FocusBackdropPresenting {
-    fn present(&mut self, placement: Option<FocusBackdropPlacement>);
+    /// Hides every bubble when `space` and `placement` are both `None`.
+    fn present(&mut self, space: Option<crate::SpaceId>, placement: Option<FocusBackdropPlacement>);
 }
 
 #[cfg(test)]

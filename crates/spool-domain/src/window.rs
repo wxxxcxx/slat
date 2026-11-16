@@ -51,21 +51,50 @@ impl LiveWindow {
     }
 }
 
+/// Per-dimension constraint fact.
+///
+/// `None` is not enough to distinguish "WindowServer has not produced a
+/// constraint snapshot yet" from "this application has no bound". The four
+/// `*_known` flags on `WindowLimits` make that distinction explicit while
+/// keeping the public numeric projection simple.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct WindowLimits {
     pub min_width: Option<f64>,
     pub min_height: Option<f64>,
     pub max_width: Option<f64>,
     pub max_height: Option<f64>,
+    pub min_width_known: bool,
+    pub min_height_known: bool,
+    pub max_width_known: bool,
+    pub max_height_known: bool,
 }
 
 impl WindowLimits {
+    /// All dimensions are definitively unbounded.
     pub const fn unconstrained() -> Self {
         Self {
             min_width: None,
             min_height: None,
             max_width: None,
             max_height: None,
+            min_width_known: true,
+            min_height_known: true,
+            max_width_known: true,
+            max_height_known: true,
+        }
+    }
+
+    /// No constraint snapshot is available yet.
+    pub const fn unknown() -> Self {
+        Self {
+            min_width: None,
+            min_height: None,
+            max_width: None,
+            max_height: None,
+            min_width_known: false,
+            min_height_known: false,
+            max_width_known: false,
+            max_height_known: false,
         }
     }
 
@@ -87,7 +116,112 @@ impl WindowLimits {
                 Some(size) => Some(size.height),
                 None => None,
             },
+            min_width_known: true,
+            min_height_known: true,
+            max_width_known: true,
+            max_height_known: true,
         }
+    }
+
+    pub const fn all_known(self) -> bool {
+        self.min_width_known
+            && self.min_height_known
+            && self.max_width_known
+            && self.max_height_known
+    }
+
+    pub const fn any_unknown(self) -> bool {
+        !(self.min_width_known
+            && self.min_height_known
+            && self.max_width_known
+            && self.max_height_known)
+    }
+
+    pub const fn any_known(self) -> bool {
+        self.min_width_known
+            || self.min_height_known
+            || self.max_width_known
+            || self.max_height_known
+    }
+
+    /// Merge a newer partial snapshot without letting `unknown` overwrite a
+    /// previously known value. Finite bounds win over unbounded bounds because
+    /// they are the conservative value for layout convergence.
+    pub fn conservative_merge(self, newer: Self) -> Self {
+        let (min_width, min_width_known) = merge_minimum(
+            self.min_width,
+            self.min_width_known,
+            newer.min_width,
+            newer.min_width_known,
+        );
+        let (min_height, min_height_known) = merge_minimum(
+            self.min_height,
+            self.min_height_known,
+            newer.min_height,
+            newer.min_height_known,
+        );
+        let (max_width, max_width_known) = merge_maximum(
+            self.max_width,
+            self.max_width_known,
+            newer.max_width,
+            newer.max_width_known,
+        );
+        let (max_height, max_height_known) = merge_maximum(
+            self.max_height,
+            self.max_height_known,
+            newer.max_height,
+            newer.max_height_known,
+        );
+        Self {
+            min_width,
+            min_height,
+            max_width,
+            max_height,
+            min_width_known,
+            min_height_known,
+            max_width_known,
+            max_height_known,
+        }
+    }
+}
+
+fn merge_minimum(
+    current: Option<f64>,
+    current_known: bool,
+    newer: Option<f64>,
+    newer_known: bool,
+) -> (Option<f64>, bool) {
+    if !current_known {
+        return (newer, newer_known);
+    }
+    if !newer_known {
+        return (current, true);
+    }
+    match (current, newer) {
+        (Some(current), Some(newer)) => (Some(current.max(newer)), true),
+        (Some(current), None) => (Some(current), true),
+        (None, Some(newer)) => (Some(newer), true),
+        (None, None) => (None, true),
+    }
+}
+
+fn merge_maximum(
+    current: Option<f64>,
+    current_known: bool,
+    newer: Option<f64>,
+    newer_known: bool,
+) -> (Option<f64>, bool) {
+    if !current_known {
+        return (newer, newer_known);
+    }
+    if !newer_known {
+        return (current, true);
+    }
+    match (current, newer) {
+        (Some(current), Some(newer)) => (Some(current.min(newer)), true),
+        (Some(current), None) => (Some(current), true),
+        (None, Some(newer)) => (Some(newer), true),
+        (None, None) => (None, true),
     }
 }
 
@@ -225,6 +359,35 @@ const _: SizeKey = SizeKey::from_size(Size::new(50.0, 50.0));
 #[cfg(test)]
 mod tests {
     use super::{LiveWindow, Window, WindowFilterOptions, WindowLimits, WindowSnapshot};
+
+    #[test]
+    fn unknown_and_unbounded_limits_are_distinct_and_merge_fieldwise() {
+        let unknown = WindowLimits::unknown();
+        let partial = WindowLimits {
+            min_width: Some(420.0),
+            min_width_known: true,
+            max_height: None,
+            max_height_known: true,
+            ..WindowLimits::unknown()
+        };
+        let merged = unknown.conservative_merge(partial);
+        assert!(merged.min_width_known);
+        assert_eq!(merged.min_width, Some(420.0));
+        assert!(!merged.min_height_known);
+        assert!(merged.max_height_known);
+        assert_eq!(merged.max_height, None);
+
+        let conservative = merged.conservative_merge(WindowLimits {
+            min_width: Some(640.0),
+            min_width_known: true,
+            max_width: Some(900.0),
+            max_width_known: true,
+            ..WindowLimits::unknown()
+        });
+        assert_eq!(conservative.min_width, Some(640.0));
+        assert_eq!(conservative.max_width, Some(900.0));
+        assert!(!conservative.min_height_known);
+    }
     use crate::{Point, ProcessId, Rect, Size, WindowId, WindowLayer};
 
     fn window(

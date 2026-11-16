@@ -121,7 +121,7 @@ pub(super) fn probe_focus(
     assert_eq!(tree.focus_prev(), Some(leaf_a.id()));
     verify_focus_target(desktop, &writer, window_a, window_ids, "next-prev")?;
 
-    backdrop.present(None);
+    backdrop.present(None, None);
     if backdrop.is_visible() {
         return Err(ProbeFailure::Failed(
             "focus backdrop stayed visible after present(None)".into(),
@@ -136,7 +136,7 @@ pub(super) fn probe_focus(
             "floating focus owner produced a tiling bubble placement".into(),
         ));
     }
-    backdrop.present(floating);
+    backdrop.present(Some(spool_domain::SpaceId(1)), floating);
     if backdrop.is_visible() {
         return Err(ProbeFailure::Failed(
             "ownership switch to floating left the tiling bubble visible".into(),
@@ -431,7 +431,7 @@ fn present_and_verify_bubble(
     let placement =
         FocusBackdropPlacement::for_tree(tree, FocusOwner::Tiling(node_id), true, screen)
             .ok_or_else(|| ProbeFailure::Failed(format!("{label} produced no bubble placement")))?;
-    backdrop.present(Some(placement));
+    backdrop.present(Some(spool_domain::SpaceId(1)), Some(placement));
     if !backdrop.is_visible() {
         return Err(ProbeFailure::Failed(format!(
             "{label} focus bubble was not visible after placement"
@@ -444,10 +444,13 @@ fn present_and_verify_bubble(
             NSNormalWindowLevel - 1
         )));
     }
-    let required_behavior = NSWindowCollectionBehavior::CanJoinAllSpaces
-        | NSWindowCollectionBehavior::Transient
-        | NSWindowCollectionBehavior::IgnoresCycle;
-    if !backdrop.collection_behavior().contains(required_behavior) {
+    let required_behavior =
+        NSWindowCollectionBehavior::Transient | NSWindowCollectionBehavior::IgnoresCycle;
+    if !backdrop.collection_behavior().contains(required_behavior)
+        || backdrop
+            .collection_behavior()
+            .contains(NSWindowCollectionBehavior::CanJoinAllSpaces)
+    {
         return Err(ProbeFailure::Failed(format!(
             "{label} focus bubble collection behavior was {:?}",
             backdrop.collection_behavior()

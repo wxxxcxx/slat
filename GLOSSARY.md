@@ -46,7 +46,7 @@ _避免_：布局树、窗口树、layout tree
 split 容器中每个子容器分到的可用空间份额，归一化后总和为 1。比例绑在**槽位**上，不绑窗口；交换两个窗口后比例留在原地。
 
 **Gap（间隙）**：
-相邻容器之间的间距。同一块空间同时承担三个职责：视觉留白、分割把手热区、聚焦气泡底板的外扩区。
+相邻容器之间的布局间距，同时是聚焦气泡底板外扩量的来源。Gap 可以是 0；它不定义分割把手的尺寸或命中区域。
 
 **Padding（边距）**：
 屏幕可用区（`visibleFrame`，已排除菜单栏与 Dock）向内再收缩的距离。
@@ -114,7 +114,10 @@ _避免_：缩略图窗口、镜像窗口、ghost window、预览窗口
 底板比聚焦容器每边多出的宽度，默认 `gap / 2`。
 
 **Split Handle（分割把手）**：
-悬浮在 Gap 上的拖拽热区，拖动它改变相邻容器的比例。平时完全透明。
+覆盖在相邻容器交界处的常驻拖拽控件，拖动它改变相邻容器的比例。它不参与容器布局计算，因此不改变 Gap 或两侧容器的几何；Gap 为 0 时覆盖在两侧窗口的交界处。只要对应边界存在且仍可调整，它就一直可见；鼠标进入其边界即显示方向对应的 resize 光标，但仍需按住后才能拖动。
+
+**Split Handle Bounds（分割把手边界）**：
+分割把手药丸条的可见区域，同时也是它接收 hover、cursor 与拖动输入的唯一区域。它不是 Gap：Gap 较窄时，把手边界可以覆盖到两侧窗口上。
 
 **Focus Parent / Focus Child**：
 `focus parent` 把焦点从当前容器上移一层到父 split 容器；`focus child` 下沉回具体子容器。气泡底板随焦点缩放或膨胀。
@@ -142,8 +145,8 @@ _避免_：缩略图窗口、镜像窗口、ghost window、预览窗口
 **Drag to Swap（拖拽交换）**：
 把一个窗口拖到另一个容器上再松手，交换两者**在树里的槽位**（比例留在槽位上，树形不变）。两条路径，判据相同、入口不同：
 
-- **拖替身**：按住 `cmd+alt` 拖 Spool 自己的代理窗口，拖动期间在目标容器背后显示预览气泡，松手时按光标位置判定。
-- **拖真实窗口**：按住 `cmd+alt` 拖一扇真窗口（`ModifierDragSwap`），松手时按光标位置判定。
+- **拖替身**：按住 `Option` 拖 Spool 自己的代理窗口，拖动期间在目标容器背后显示预览气泡，松手时按光标位置判定。
+- **拖真实窗口**：按住 `Option` 拖一扇真窗口（`ModifierDragSwap`），松手时按光标位置判定。
 
 两条路径都只认按下那一刻的修饰键。不按修饰键时，替身拖动与真实窗口拖动都只关闭 `dragging` Gate，不显示换位预览、不换树，也不从手势本身额外置脏。两条**不能合并**成一个手势：判据的输入仍不一样——替身通过 Spool 自己的窗口事件上报，真实窗口通过全局鼠标监视器与窗口层序识别；但换位门槛必须一致，否则同一个普通拖动会因窗口当前是否降级成替身而表现不同。
 _避免_：拖动重排（这不是 Retile，见 **Retile**）、拖拽移动
@@ -156,15 +159,25 @@ macOS 的虚拟桌面，用 `SpaceID`（包一个 `UInt64`，取自系统报告�
 **SpaceTrees（分 Space 树表）**：
 `SpaceID → ContainerTree` 的映射，外加"哪个 Space 当前活动"。保证活动 Space 的树一定存在。
 
+**Known Space（已知 Space）**：
+Spool 已经为它创建过 `ContainerTree` 的 Space。未访问过的 Space 不是 Known Space；全局成员对账只遍历 Known Space。
+
+**Visible Space（可见 Space）**：
+某块活动显示器当前显示的 Space。多显示器时可能同时存在多个，不等于单一的"当前 Space"，也不等于 On-Screen Window Set。每个 Visible Space 只有一个 owner display，其几何取该屏的 `visibleFrame`；同一 Space 出现在多块屏时，活动显示器优先，否则取显示器列表中的第一块。
+
+**Global Membership Reconcile（全局成员对账）**：
+用一次 session-wide 窗口存在性与 Space 归属事实，把每个 Known Space 的树、浮动层、分类缓存与 proxy 注册收敛到一致。它只修改内存成员状态，不执行真实窗口布局写入；不可见 Space 的 `onscreen=false` 不等于关闭。
+_避免_：全局重排（它不重建 Container Tree）
+
 **Display（显示器）**：
 一块物理或虚拟屏幕，带一个 `DisplayID` 与其拥有的 Space 列表。
 
 **Reconcile / Sync Tick（对账 / 对账节拍）**：
 把"我们认为在管的窗口集合"与"macOS 说存在的窗口集合"对齐一次的过程。它保留现有 Container Tree 及其布局形状，只修正成员、焦点与几何。
-什么时候跑由 **Layout Scheduler（布局调度器）** 决定：系统事件置脏后，定时器每 0.3 秒查一次标记；漏报由 **Manual Reconcile** 补救。
+什么时候跑由 **Layout Scheduler（布局调度器）** 决定：AX 窗口事实或 **Session Window Set Observer** 置脏后，scheduler 定时器每 0.3 秒查一次标记。**Manual Reconcile** 仍是用户显式请求一趟完整对账的入口。
 
 **Manual Reconcile（手动对账）**：
-用户通过 `spool reconcile` / `⌥⌘R` 请求的一趟完整 Reconcile / Sync Tick。它不重建 Container Tree，也不绕过 Gate。
+用户通过 `spool reconcile` / `⌥⌘R` 请求的一趟完整 Reconcile / Sync Tick。它先对全部 Known Space 执行 **Global Membership Reconcile**，再对全部 Visible Space 执行 **Visible Full Reconcile**；不重建 Container Tree，也不绕过 Gate。
 
 **Orphan Rescue（孤儿召回）**：
 启动时把上次异常中止遗留在屏幕外的窗口拉回屏幕内。
@@ -173,7 +186,7 @@ macOS 的虚拟桌面，用 `SpaceID`（包一个 `UInt64`，取自系统报告�
 正常退出前把所有离屏停放的窗口移回可视区域。
 
 **Layout Scheduler（布局调度器）**：
-决定"现在该不该跑一趟对账"的唯一地方。持有脏标记与闸门，定时器每 0.3 秒查一次；Manual Reconcile 也只向它提出请求。
+决定"现在该不该跑一趟对账"的唯一地方。持有脏标记与闸门，定时器每 0.3 秒查一次；AX 快速路径、Session Window Set Observer 与 Manual Reconcile 都只向它提供输入。
 它只回答"什么时候跑"，跑什么由对账步骤表决定。
 _避免_：定时器、sync timer、ticker（那些是它的实现手段，不是它）
 
@@ -222,8 +235,17 @@ _避免_：系统工具、基础层（两者没有说明它实现 domain 的 por
 **Window Fact Change（窗口事实变化）**：
 系统主动报告的一条"某个窗口的事实变了"：出现了、移动了、改变了尺寸、最小化了、从最小化恢复、消失了。
 **只报事实，不报意图**——它不说"该重排"，那是引擎的判断。
-由 `WindowObserving` 推送，与拉取式的 `DesktopReading` 是同一族的两个方向。
+由 `WindowObserving` 推送，与拉取式的 `DesktopReading` 是同一族的两个方向。它是 AX 快速路径，不保证覆盖所有应用或所有关闭方式；漏报由 **Session Window Set Observer** 兜底。
 _避免_：窗口事件、AX 通知（那是实现手段）
+
+**On-Screen Window Set（在屏窗口集合）**：
+整个用户会话中 `kCGWindowIsOnscreen == true` 的窗口标识并集，覆盖所有显示器和所有 Space 的当前可见结果；不等于单个 Space 的窗口集合，也不说明窗口属于哪块显示器。
+_避免_：当前 Space 窗口列表、屏上窗口（容易读成某一块屏）
+
+**Session Window Set Observer（会话窗口集合观察器）**：
+`SessionWindowSetObserving`。每 1 秒读取整个用户会话的窗口元数据，把窗口出现、消失和 on-screen 变化以非空事实差推给 Core；快照不变不回调，查询失败保留上一份有效快照并留下诊断。
+它只回答窗口存在性与 on-screen 事实，不执行对账；`TilingCoordinator` 收到事实后只置 **Dirty Mark**。
+_避免_：窗口关闭事件（不存在这样的通用公开事件）、轮询对账器（那是 Layout Scheduler 的职责）
 
 **Window Writer（窗口写入器）**：
 `WindowWriting`。以任务为单位的写入 port：`place`/`park`/`raise`/`activate`/`minimize`。

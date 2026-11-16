@@ -14,7 +14,7 @@ Spool 把窗口放进一棵 i3 风格的容器树：树的形状决定屏幕怎�
 - **方向聚焦**：照抄 i3 的 `get_tree_next` 树遍历，四档回环策略（`off` / `on` / `force` / `workspace`），默认 `off`。
 - **浮动层**：与容器树并列的扁平列表，左右导航、`AXRaise` 倒序抬升的 Z 序、独立于平铺层的焦点归属。
 - **每 Space 一棵树**：macOS 接管 Space 的拓扑与可见性，Spool 为每个原生 Space 维护独立的容器树与对账节拍。
-- **Manual Reconcile**：执行 `spool reconcile` 或按 `⌥⌘R`，按系统事实修正窗口，同时保留现有容器树与比例。
+- **Manual Reconcile**：执行 `spool reconcile` 或按 `⌥⌘R`，对所有 Known Space 做内存成员对账，并对全部 Visible Space 完成布局与真实窗口写入，同时保留现有容器树与比例。
 - **Lua 配置**：`~/.config/spool/init.lua`，字段直接写成全局变量，`keys` 表列出快捷键。
 
 ## 安装与运行
@@ -78,6 +78,8 @@ config show       打印内置默认配置
 
 地址是本地 Unix Domain Socket；`rpc` 是逃生口，也是补命令之前的临时手段。`spool reconcile` 与默认的 `⌥⌘R` 请求同一次 Manual Reconcile。
 
+Manual Reconcile 分两段执行：**Global Membership Reconcile** 遍历全部 Known Space，只修正树、浮动层与缓存成员，不写不可见 Space 的真实窗口；**Visible Full Reconcile** 再对每块显示器当前显示的 Space 计算并写入几何。暂停平铺时不会运行这两段，Session Window Set 轮询也会停止；恢复时先重新建树，再重新启动轮询。
+
 ## 配置
 
 配置文件是 `~/.config/spool/init.lua`。全部字段都可以省略，省略的取内置默认；未知字段被忽略；任何一处的值非法都会让**整份配置**回退到内置默认，并在 stderr 打一行带行号的错误。
@@ -94,15 +96,18 @@ minContainerSize = { width = 80, height = 80 }
 iconOnlyThreshold = { width = 200, height = 150 }
 
 keys = {
-  { chord = "cmd+alt+r", action = "reconcile" },
-  { chord = "cmd+alt+h", action = "focusLeft" },
-  { chord = "cmd+alt+l", action = "focusRight" },
-  { chord = "cmd+alt+k", action = "focusUp" },
-  { chord = "cmd+alt+j", action = "focusDown" },
-  { chord = "cmd+alt+p", action = "focusParent" },
-  { chord = "cmd+alt+c", action = "focusChild" },
-  { chord = "cmd+alt+t", action = "toggleTiling" },
-  { chord = "cmd+alt+q", action = "quit" },
+  { chord = "alt+r", action = "reconcile" },
+  { chord = "alt+h", action = "focusLeft" },
+  { chord = "alt+l", action = "focusRight" },
+  { chord = "alt+k", action = "focusUp" },
+  { chord = "alt+j", action = "focusDown" },
+  { chord = "alt+p", action = "focusParent" },
+  { chord = "alt+c", action = "focusChild" },
+  { chord = "alt+t", action = "toggleTiling" },
+  { chord = "alt+f", action = "focusFloating" },
+  { chord = "alt+g", action = "focusTiling" },
+  { chord = "alt+v", action = "toggleFloating" },
+  { chord = "alt+q", action = "quit" },
 }
 ```
 

@@ -82,6 +82,8 @@ where
     split_handle_drag: SplitHandleDrag,
     desktop_io_enabled: bool,
     floating_geometry_settling: bool,
+    session_window_set: Option<BTreeSet<(WindowId, bool)>>,
+    last_session_poll: Option<Instant>,
     #[cfg(debug_assertions)]
     e2e_geometry_outcomes: VecDeque<GeometryOutcome>,
     restore_outcome: Option<usize>,
@@ -129,6 +131,8 @@ where
             split_handle_drag: SplitHandleDrag::default(),
             desktop_io_enabled: true,
             floating_geometry_settling: false,
+            session_window_set: None,
+            last_session_poll: None,
             #[cfg(debug_assertions)]
             e2e_geometry_outcomes: VecDeque::new(),
             restore_outcome: None,
@@ -169,12 +173,12 @@ where
             } => {
                 self.engine.model_mut().layout_memory.clear();
                 self.standins.dismiss_all();
-                self.backdrop.present(None);
+                self.backdrop.present(None, None);
                 self.cancel_all_pointer_interactions();
             }
             EngineCommandResult::ToggledFloating { layer: Some(_) } => {
                 self.apply_current_layout();
-                self.retain_current_standins();
+                self.retain_managed_standins();
                 if let Some(window_id) = self.focused_window_id() {
                     self.activate_window(window_id);
                 }
@@ -332,7 +336,10 @@ where
         );
         self.present_focus_backdrop();
         let placements = split_handle_placements(&self.engine.model().tree, display.visible_frame);
-        self.interaction.update_split_handles(&placements);
+        if let Some(space) = self.engine.current_space() {
+            self.interaction
+                .update_split_handles_for_space(space, &placements);
+        }
     }
 
     #[cfg(debug_assertions)]
@@ -377,38 +384,10 @@ where
     }
 
     fn retile_and_apply(&mut self) {
-        if !self.engine.tiling_enabled() || !self.desktop_io_enabled {
+        if !self.engine.tiling_enabled() || !self.desktop_io_enabled || e2e_empty_desktop() {
             return;
         }
-        if e2e_empty_desktop() {
-            return;
-        }
-        let Some(display) = self.target_display() else {
-            return;
-        };
-        let Some(active_space) = self.read_active_space() else {
-            return;
-        };
-        self.engine.switch_space(active_space);
-        let live_windows = match self.current_managed_live_windows(&display) {
-            Ok(windows) => windows,
-            Err(error) => {
-                self.report_error("current Space windows unreadable", error);
-                return;
-            }
-        };
-        let mut window_ids = Vec::new();
-        for live in live_windows {
-            let window_id = live.id();
-            self.engine
-                .forget_from_other_spaces(window_id, active_space);
-            self.engine
-                .reconcile_live_window(&live, display.visible_frame);
-            window_ids.push(window_id);
-        }
-        self.observe_managed_applications(&window_ids);
-        self.retain_current_standins();
-        self.apply_layout_for(&display);
+        self.sync_visible_spaces();
     }
 
     fn current_managed_live_windows(
@@ -444,41 +423,95 @@ where
     }
 
     pub(super) fn sync_windows(&mut self) {
-        if !self.engine.tiling_enabled() || !self.desktop_io_enabled {
+        if !self.engine.tiling_enabled() || !self.desktop_io_enabled || e2e_empty_desktop() {
             return;
         }
-        if e2e_empty_desktop() {
-            return;
-        }
-        let Some(display) = self.target_display() else {
-            return;
-        };
-        let Some(active_space) = self.read_active_space() else {
-            return;
-        };
-        self.adopt_space_if_needed(active_space, &display);
-        let membership_changed = match self.reconcile_membership(active_space, &display) {
-            Ok(changed) => changed,
+        self.sync_visible_spaces();
+    }
+
+    fn sync_visible_spaces(&mut self) {
+        let visible = match self.visible_spaces() {
+            Ok(visible) => visible,
             Err(error) => {
-                self.report_error("reconcile read failed", error);
+                self.report_error("visible display Spaces unreadable", error);
                 return;
             }
         };
-        self.retain_current_standins();
+        if visible.is_empty() {
+            self.report_error(
+                "visible display Spaces unreadable",
+                "no display reported a current Space".into(),
+            );
+            return;
+        }
+
+        let mut membership_changed = false;
+        for (space, display) in visible {
+            self.adopt_space_if_needed(space, &display);
+            match self.reconcile_membership(space, &display) {
+                Ok(changed) => membership_changed |= changed,
+                Err(error) => {
+                    self.report_error("reconcile read failed", error);
+                    continue;
+                }
+            }
+            self.apply_layout_for(&display);
+        }
+        self.retain_managed_standins();
+        // Processing several visible Spaces temporarily changes the model's
+        // current tree. Restore the active display's Space before focus
+        // adoption, which may then intentionally move to the focused display.
+        if let Ok(displays) = self.desktop.displays()
+            && let Some(space) = displays
+                .iter()
+                .find(|display| display.is_active)
+                .or_else(|| displays.first())
+                .and_then(|display| display.current_space)
+            && self.engine.current_space() != Some(space)
+        {
+            self.engine.switch_space(space);
+        }
         for step in SyncStep::steps(membership_changed) {
-            match step {
-                SyncStep::Layout => self.apply_layout_for(&display),
-                SyncStep::FocusCheck => self.check_and_update_focus(),
+            if step == SyncStep::FocusCheck {
+                self.check_and_update_focus();
             }
         }
+    }
+
+    fn visible_spaces(&self) -> Result<Vec<(spool_domain::SpaceId, DisplayInfo)>, String> {
+        let displays = self.desktop.displays().map_err(|error| error.to_string())?;
+        let mut by_space: BTreeMap<spool_domain::SpaceId, DisplayInfo> = BTreeMap::new();
+        for display in displays {
+            let Some(space) = display.current_space else {
+                continue;
+            };
+            match by_space.get(&space) {
+                Some(existing) if existing.is_active || !display.is_active => {}
+                _ => {
+                    by_space.insert(space, display);
+                }
+            }
+        }
+        if by_space.is_empty()
+            && let Some(space) = self.read_active_space()
+            && let Some(display) = self.target_display()
+        {
+            by_space.insert(space, display);
+        }
+        Ok(by_space.into_iter().collect())
     }
 
     fn target_display(&self) -> Option<DisplayInfo> {
         match self.desktop.displays() {
             Ok(displays) => {
-                let target = displays
-                    .iter()
-                    .find(|display| display.is_active)
+                let current_space = self.engine.current_space();
+                let target = current_space
+                    .and_then(|space| {
+                        displays
+                            .iter()
+                            .find(|display| display.current_space == Some(space))
+                    })
+                    .or_else(|| displays.iter().find(|display| display.is_active))
                     .or_else(|| displays.first())
                     .cloned();
                 if target.is_none() {
@@ -521,9 +554,9 @@ where
         if self.engine.current_space() == Some(active_space) {
             return;
         }
-        // Old-Space stand-ins must die before the new tree is adopted. Otherwise
-        // the first layout of the new Space can reuse their old geometry/content.
-        self.standins.dismiss_all();
+        // Stand-ins are transient windows tied to their own Space. Keep them
+        // alive while switching so returning to a Space can reuse them; only
+        // actual removal from the managed roster dismisses a stand-in.
         self.engine.switch_space(active_space);
         self.report_state_transition("space changed", "space", active_space.0.to_string());
 
@@ -697,6 +730,62 @@ where
             }
         }
 
+        // Global membership reconcile also catches windows that appeared or
+        // moved into an already-initialized but currently invisible Space.
+        // It only mutates the retained tree; layouts for invisible Spaces are
+        // intentionally deferred until that Space becomes visible.
+        let initialized = self.engine.initialized_spaces();
+        if !initialized.is_empty() {
+            let displays = self.desktop.displays().unwrap_or_default();
+            for window in &all_open {
+                let Ok(Some(live)) = self.desktop.live_window(window.id) else {
+                    continue;
+                };
+                if live.is_hidden || live.is_minimized || live.is_full_screen {
+                    continue;
+                }
+                let standard = live
+                    .subrole
+                    .as_deref()
+                    .is_some_and(|subrole| subrole.ends_with("StandardWindow"));
+                if !standard || !live.is_resizable {
+                    continue;
+                }
+                let Ok(Some(spaces)) = self.desktop.spaces_of_window(window.id) else {
+                    continue;
+                };
+                for target_space in spaces
+                    .into_iter()
+                    .filter(|space| initialized.contains(space))
+                {
+                    if self
+                        .engine
+                        .tree_for_space(target_space)
+                        .is_some_and(|tree| tree.find_leaf(window.id).is_some())
+                        || self.engine.model().floating_layer().contains(window.id)
+                    {
+                        continue;
+                    }
+                    let bounds = displays
+                        .iter()
+                        .find(|candidate| {
+                            candidate
+                                .spaces
+                                .as_ref()
+                                .is_some_and(|spaces| spaces.contains(&target_space))
+                        })
+                        .map(|candidate| candidate.visible_frame)
+                        .unwrap_or(display.visible_frame);
+                    if self
+                        .engine
+                        .insert_into_initialized_space(target_space, window.id, bounds)
+                    {
+                        changed |= target_space == current_space;
+                    }
+                }
+            }
+        }
+
         let mut managed_ids = self
             .engine
             .model()
@@ -749,6 +838,12 @@ where
                 &mut model.layout_memory,
             );
         }
+        if let Some(space) = self.engine.current_space() {
+            let placements =
+                split_handle_placements(&self.engine.model().tree, display.visible_frame);
+            self.interaction
+                .update_split_handles_for_space(space, &placements);
+        }
         self.present_focus_backdrop();
     }
 
@@ -777,6 +872,18 @@ where
         {
             self.present_focus_backdrop();
             return;
+        }
+        let focused_space = self.engine.initialized_spaces().into_iter().find(|space| {
+            self.engine
+                .tree_for_space(*space)
+                .is_some_and(|tree| tree.find_leaf(focused.id()).is_some())
+        });
+        let Some(space) = focused_space else {
+            self.present_focus_backdrop();
+            return;
+        };
+        if self.engine.current_space() != Some(space) {
+            self.engine.switch_space(space);
         }
         let Some((leaf_id, _)) = self.engine.model().tree.find_leaf(focused.id()) else {
             self.present_focus_backdrop();
@@ -817,11 +924,11 @@ where
 
     fn present_focus_backdrop(&mut self) {
         if !self.engine.tiling_enabled() || !self.desktop_io_enabled {
-            self.backdrop.present(None);
+            self.backdrop.present(None, None);
             return;
         }
         let Some(display) = self.target_display() else {
-            self.backdrop.present(None);
+            self.backdrop.present(None, None);
             return;
         };
         let owner = self.engine.model().focus_owner();
@@ -831,7 +938,7 @@ where
             true,
             display.visible_frame,
         ) else {
-            self.backdrop.present(None);
+            self.backdrop.present(None, None);
             return;
         };
         if let Some(node) = self.engine.model().tree.find_node(placement.node_id)
@@ -846,19 +953,48 @@ where
                         && frame.size.height >= display.visible_frame.size.height - 10.0
                 });
             if window.is_full_screen || covers_screen {
-                self.backdrop.present(None);
+                self.backdrop.present(None, None);
                 return;
             }
         }
-        self.backdrop.present(Some(placement));
+        self.backdrop
+            .present(self.engine.current_space(), Some(placement));
     }
 
-    fn retain_current_standins(&mut self) {
+    pub(crate) fn poll_session_window_set(&mut self) {
+        if !self.desktop_io_enabled {
+            return;
+        }
+        let Ok(windows) = self.desktop.windows(WindowFilterOptions::all(), None) else {
+            return;
+        };
+        let snapshot = windows
+            .into_iter()
+            .map(|window| (window.id, window.is_on_screen))
+            .collect::<BTreeSet<_>>();
+        if self.session_window_set.as_ref() != Some(&snapshot) {
+            self.session_window_set = Some(snapshot);
+            self.scheduler
+                .mark_dirty(spool_domain::DirtyReason::SessionWindowSetChanged);
+        }
+    }
+
+    fn poll_session_window_set_if_due(&mut self) {
+        let now = Instant::now();
+        let due = self
+            .last_session_poll
+            .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1));
+        if due {
+            self.last_session_poll = Some(now);
+            self.poll_session_window_set();
+        }
+    }
+
+    fn retain_managed_standins(&mut self) {
         let keep = self
             .engine
             .model()
-            .tree
-            .all_window_ids()
+            .all_managed_window_ids()
             .into_iter()
             .collect::<BTreeSet<_>>();
         self.standins.retain_presented(&keep);

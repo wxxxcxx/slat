@@ -7,7 +7,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use spool_domain::{
-    InteractionPresentationSpec, InteractionPresenting, NodeId, PointerCursor, Rect,
+    InteractionPresentationSpec, InteractionPresenting, NodeId, PointerCursor, Rect, SpaceId,
     SplitHandlePlacement, needs_placement,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,6 +24,7 @@ pub struct InteractionWindowAttributes {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct HandleKey {
+    space_id: SpaceId,
     split_id: NodeId,
     left_child_index: usize,
 }
@@ -136,28 +137,36 @@ impl InteractionPresenting for SystemInteraction {
     }
 
     fn update_split_handles(&mut self, placements: &[SplitHandlePlacement]) {
+        self.update_split_handles_for_space(SpaceId(0), placements);
+    }
+
+    fn update_split_handles_for_space(
+        &mut self,
+        space_id: SpaceId,
+        placements: &[SplitHandlePlacement],
+    ) {
         let active: BTreeSet<_> = placements
             .iter()
             .map(|placement| HandleKey {
+                space_id,
                 split_id: placement.split_id,
                 left_child_index: placement.left_child_index,
             })
             .collect();
+        // Transient windows in other Spaces stay allocated but hidden. The
+        // current Space's pills are the only visible interaction surfaces.
+        for handle in self.handles.values() {
+            handle.window.orderOut(None);
+        }
         for placement in placements {
             let key = HandleKey {
+                space_id,
                 split_id: placement.split_id,
                 left_child_index: placement.left_child_index,
             };
             let handle = self.handles.entry(key).or_insert_with(|| {
                 SplitHandleWindow::new(self.marker, placement, self.presentation)
             });
-            if !needs_placement(
-                handle.placed_rect,
-                handle.window.isVisible(),
-                placement.gap_rect,
-            ) {
-                continue;
-            }
             handle.placed_rect = Some(placement.gap_rect);
             let frame = engine_rect_to_appkit(placement.gap_rect);
             handle.window.setFrame_display(frame, true);
@@ -201,8 +210,8 @@ impl InteractionPresenting for SystemInteraction {
         let unused: Vec<_> = self
             .handles
             .keys()
+            .filter(|key| key.space_id == space_id && !active.contains(key))
             .copied()
-            .filter(|key| !active.contains(key))
             .collect();
         for key in unused {
             if let Some(handle) = self.handles.remove(&key) {

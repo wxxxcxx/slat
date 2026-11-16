@@ -359,7 +359,7 @@ legacy_declaration_count = 5
 contracts = ["overlayplacementtests-1"]
 owner = "18 + 21"
 disposition = "X"
-replacement = [ "crates/spool-domain/src/focus.rs focus-backdrop placement/redraw tests", "crates/spool-domain/src/overlay.rs split-handle placement, cursor, and drag-delta tests", "crates/spool-platform/src/system_interaction.rs drag target and split-handle AppKit windows", "crates/spool-platform/src/bin/spool-system-probe.rs real overlay, tracking-area, cursor, and split-handle drag probes" ]
+replacement = [ "renamed crates/spool-domain/src/overlay.rs::handles_are_placed_in_each_sibling_gap -> crates/spool-domain/src/overlay.rs::handles_use_one_visible_pill_per_sibling_boundary", "crates/spool-domain/src/focus.rs focus-backdrop placement/redraw tests", "crates/spool-platform/src/system_interaction.rs drag target and split-handle AppKit windows", "crates/spool-platform/src/bin/spool-system-probe.rs real overlay, tracking-area, cursor, and split-handle drag probes" ]
 evidence = [ "cargo test -p spool-domain focus::tests", "cargo test -p spool-domain overlay::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-system" ]
 coverage_retained = true
 
@@ -431,7 +431,7 @@ legacy_declaration_count = 2
 contracts = ["spaceswitchstandintests-1"]
 owner = "22"
 disposition = "X"
-replacement = [ "crates/spool-daemon/src/engine_host.rs dismiss-before-present Space switch test", "crates/spool-daemon/src/standin_host.rs dismiss-all and stale-generation cleanup tests", "spool-system-probe.rs current multi-Space inventory and real stand-in lifecycle evidence" ]
+replacement = [ "renamed crates/spool-daemon/src/engine_host/tests.rs::a_space_switch_dismisses_old_stand_ins_before_presenting_the_new_space -> crates/spool-daemon/src/engine_host/tests.rs::a_space_switch_preserves_each_spaces_stand_ins_for_reuse", "crates/spool-daemon/src/standin_host.rs dismiss-all and stale-generation cleanup tests", "spool-system-probe.rs current multi-Space inventory and real stand-in lifecycle evidence" ]
 evidence = [ "cargo test -p spool-daemon engine_host::tests", "cargo test -p spool-daemon standin_host::tests", "./scripts/test-system" ]
 coverage_retained = true
 

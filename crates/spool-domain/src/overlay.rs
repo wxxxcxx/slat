@@ -1,6 +1,9 @@
 //! Split-handle geometry and pointer interaction.
 
-use crate::{ContainerNode, ContainerTree, NodeId, Point, Rect, SplitOrientation};
+use crate::{
+    ContainerNode, ContainerTree, InteractionPresentationSpec, NodeId, Point, Rect,
+    SplitOrientation,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointerCursor {
@@ -12,6 +15,13 @@ pub enum PointerCursor {
 pub trait InteractionPresenting {
     fn present_drag_target(&mut self, target: Option<Rect>);
     fn update_split_handles(&mut self, placements: &[SplitHandlePlacement]);
+    fn update_split_handles_for_space(
+        &mut self,
+        _space: crate::SpaceId,
+        placements: &[SplitHandlePlacement],
+    ) {
+        self.update_split_handles(placements);
+    }
     fn set_cursor(&mut self, cursor: PointerCursor);
 }
 
@@ -50,7 +60,16 @@ pub fn split_handle_placements(
     };
     let layouts = tree.compute_layout(screen_bounds);
     let mut placements = Vec::new();
-    collect(root, &layouts, tree.config.gap, &mut placements);
+    let presentation = InteractionPresentationSpec::default();
+    collect(
+        root,
+        &layouts,
+        tree.config.gap,
+        presentation.handle_thumb_thickness,
+        presentation.handle_thumb_max_length,
+        presentation.handle_thumb_fraction,
+        &mut placements,
+    );
     placements
 }
 
@@ -58,6 +77,9 @@ fn collect(
     node: &ContainerNode,
     layouts: &std::collections::HashMap<NodeId, Rect>,
     gap: f64,
+    thickness: f64,
+    max_length: f64,
+    length_fraction: f64,
     placements: &mut Vec<SplitHandlePlacement>,
 ) {
     let ContainerNode::Split {
@@ -76,34 +98,64 @@ fn collect(
             let Some(left) = layouts.get(&pair[0].id()).copied() else {
                 continue;
             };
-            if !layouts.contains_key(&pair[1].id()) {
+            let Some(right) = layouts.get(&pair[1].id()).copied() else {
                 continue;
-            }
-            let gap_rect = match orientation {
-                SplitOrientation::Horizontal => Rect::new(
-                    left.origin.x + left.size.width,
-                    left.origin.y,
-                    gap,
-                    left.size.height,
-                ),
-                SplitOrientation::Vertical => Rect::new(
-                    left.origin.x,
-                    left.origin.y + left.size.height,
-                    left.size.width,
-                    gap,
-                ),
+            };
+            let handle_rect = match orientation {
+                SplitOrientation::Horizontal => {
+                    let boundary_start = left.origin.y.max(right.origin.y);
+                    let boundary_end =
+                        (left.origin.y + left.size.height).min(right.origin.y + right.size.height);
+                    let length = (boundary_end - boundary_start)
+                        .max(0.0)
+                        .mul_add(length_fraction, 0.0)
+                        .min(max_length);
+                    let center_x = left.origin.x + left.size.width + gap.max(0.0) / 2.0;
+                    let center_y = (boundary_start + boundary_end) / 2.0;
+                    Rect::new(
+                        center_x - thickness / 2.0,
+                        center_y - length / 2.0,
+                        thickness,
+                        length,
+                    )
+                }
+                SplitOrientation::Vertical => {
+                    let boundary_start = left.origin.x.max(right.origin.x);
+                    let boundary_end =
+                        (left.origin.x + left.size.width).min(right.origin.x + right.size.width);
+                    let length = (boundary_end - boundary_start)
+                        .max(0.0)
+                        .mul_add(length_fraction, 0.0)
+                        .min(max_length);
+                    let center_x = (boundary_start + boundary_end) / 2.0;
+                    let center_y = left.origin.y + left.size.height + gap.max(0.0) / 2.0;
+                    Rect::new(
+                        center_x - length / 2.0,
+                        center_y - thickness / 2.0,
+                        length,
+                        thickness,
+                    )
+                }
             };
             placements.push(SplitHandlePlacement {
                 split_id: *id,
                 left_child_index,
                 orientation: *orientation,
-                gap_rect,
+                gap_rect: handle_rect,
                 parent_rect,
             });
         }
     }
     for child in children {
-        collect(child, layouts, gap, placements);
+        collect(
+            child,
+            layouts,
+            gap,
+            thickness,
+            max_length,
+            length_fraction,
+            placements,
+        );
     }
 }
 
@@ -200,17 +252,21 @@ mod tests {
     }
 
     #[test]
-    fn handles_are_placed_in_each_sibling_gap() {
+    fn handles_use_one_visible_pill_per_sibling_boundary() {
         let tree = split_tree();
         let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
         let handles = split_handle_placements(&tree, screen);
         assert_eq!(handles.len(), 1);
         assert_eq!(handles[0].split_id, NodeId(3));
         assert_eq!(handles[0].left_child_index, 0);
-        assert_eq!(handles[0].gap_rect, Rect::new(495.0, 0.0, 10.0, 800.0));
+        assert_eq!(handles[0].gap_rect, Rect::new(498.0, 376.0, 4.0, 48.0));
         assert_eq!(
             split_handle_at(Point::new(500.0, 400.0), &handles).map(|handle| handle.split_id),
             Some(NodeId(3))
+        );
+        assert!(
+            split_handle_at(Point::new(500.0, 100.0), &handles).is_none(),
+            "the old full-gap hit area must not remain"
         );
     }
 

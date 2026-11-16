@@ -3,6 +3,12 @@ import Foundation
 /// Default Unix domain socket path for Spool daemon Local IPC.
 public let defaultSpoolSocketPath = "/tmp/spool-lifecycle-prototype.sock"
 
+/// Runtime socket path. `SPOOL_SOCKET_PATH` lets the CLI and daemon meet on an
+/// isolated socket without changing their command-line surface.
+public func configuredSpoolSocketPath() -> String {
+    ProcessInfo.processInfo.environment["SPOOL_SOCKET_PATH"] ?? defaultSpoolSocketPath
+}
+
 /// JSON-RPC 2.0 compatible request payload for Spool IPC.
 public struct RPCRequest: Codable, Sendable {
     public let id: String
@@ -47,6 +53,10 @@ public struct RPCResponse: Codable, Sendable {
     public static func failure(id: String, message: String) -> RPCResponse {
         RPCResponse(id: id, success: false, data: nil, error: message)
     }
+
+    public static func reconcile(id: String, status: ReconcileWireStatus) -> RPCResponse {
+        .ok(id: id, data: .flat(["status": status.rawValue]))
+    }
 }
 
 /// Known RPC method names supported by the Spool daemon.
@@ -68,7 +78,7 @@ public enum RPCMethod: String, CaseIterable, Sendable {
 ///
 /// 这是 CLI 与 daemon 之间的协议词汇，因此放在 IPC 层；引擎的 `ReconcileOutcome` 负责执行语义，
 /// 两者只在 RPC 边界通过 raw value 对齐。
-public enum ReconcileWireStatus: String, Sendable {
+public enum ReconcileWireStatus: String, CaseIterable, Sendable {
     case ran
     case queued
     case disabled
