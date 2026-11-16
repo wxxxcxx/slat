@@ -23,6 +23,7 @@ fn spawn_daemon(socket: &Path, log: &Path) -> Child {
         .arg("run")
         .env("SPOOL_SOCKET_PATH", socket)
         .env("SPOOL_DAEMON_LOG", log)
+        .env("SPOOL_E2E_EMPTY_DESKTOP", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -78,7 +79,7 @@ fn lifecycle_status_second_instance_and_quit_are_observable() {
     assert!(status.success);
     let data = status.data.unwrap();
     assert_eq!(data["daemon"], "running");
-    assert_eq!(data["tilingEnabled"], false);
+    assert_eq!(data["tilingEnabled"], true);
     assert_eq!(data["managedWindows"], "0");
 
     let mut second = spawn_daemon(&socket, &log);

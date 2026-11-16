@@ -4,21 +4,33 @@
 
 mod config;
 mod display;
+mod engine;
 mod geometry;
 mod ids;
 mod keybinding;
+mod layout;
 mod ports;
+mod tree;
 mod window;
 
 pub use config::{FocusWrapping, LayoutConfig, LayoutPadding, OffscreenCorner};
 pub use display::{DisplayInfo, SpaceSwitchOutcome};
+pub use engine::{
+    EngineCommand, EngineCommandResult, EngineState, LayoutCommandStatus, WindowModel,
+};
 pub use geometry::{Point, Rect, Size};
 pub use ids::{DisplayId, ProcessId, SpaceId, SpaceType, WindowId, WindowLayer};
 pub use keybinding::{HotkeyAction, KeyBinding, KeyChord, KeyChordError, KeyModifiers};
-pub use ports::{
-    DisplayAndSpaceReading, PermissionReading, PermissionStatus, PointerReading, ReadError,
-    SpaceSwitching, WindowReading,
+pub use layout::{
+    LayoutMemory, LayoutPassReport, ORIGIN_TOLERANCE, SIZE_TOLERANCE, WindowTileState,
+    apply_layout, evaluate_window_state,
 };
+pub use ports::{
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading,
+    PermissionReading, PermissionStatus, PointerReading, ReadError, SpaceSwitching, WindowReading,
+    WindowWriteError, WindowWriting,
+};
+pub use tree::{ContainerNode, ContainerTree, NodeId, SplitOrientation};
 pub use window::{
     LiveWindow, Window, WindowFilterOptions, WindowLimits, WindowSnapshot, contains_point,
 };

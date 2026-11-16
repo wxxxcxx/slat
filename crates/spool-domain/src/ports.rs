@@ -1,9 +1,10 @@
 //! Capability ports for read-only desktop facts.
 
 use crate::{
-    DisplayId, DisplayInfo, LiveWindow, Point, SpaceId, SpaceSwitchOutcome, Window,
+    DisplayId, DisplayInfo, LiveWindow, Point, Rect, SpaceId, SpaceSwitchOutcome, Window,
     WindowFilterOptions, WindowId, WindowLimits,
 };
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PermissionStatus {
@@ -34,6 +35,73 @@ impl std::fmt::Display for ReadError {
             Self::Platform(message) => formatter.write_str(message),
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum WindowWriteError {
+    AccessibilityDenied,
+    WindowNotFound(WindowId),
+    Platform(String),
+    NotApplied(Rect),
+}
+
+impl std::fmt::Display for WindowWriteError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AccessibilityDenied => {
+                write!(formatter, "Accessibility permission is not granted")
+            }
+            Self::WindowNotFound(window_id) => {
+                write!(formatter, "window #{} no longer exists", window_id.0)
+            }
+            Self::Platform(message) => formatter.write_str(message),
+            Self::NotApplied(frame) => write!(
+                formatter,
+                "window did not read back as requested at {:.1},{:.1} {:.1}x{:.1}",
+                frame.origin.x, frame.origin.y, frame.size.width, frame.size.height
+            ),
+        }
+    }
+}
+
+impl std::error::Error for WindowWriteError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DiagnosticLevel {
+    Fault,
+    Error,
+    Notice,
+    Info,
+    Debug,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiagnosticEvent {
+    pub level: DiagnosticLevel,
+    pub message: String,
+    pub fields: BTreeMap<String, String>,
+    pub private_fields: BTreeMap<String, String>,
+}
+
+impl DiagnosticEvent {
+    pub fn new(
+        level: DiagnosticLevel,
+        message: impl Into<String>,
+        fields: BTreeMap<String, String>,
+        private_fields: BTreeMap<String, String>,
+    ) -> Self {
+        Self {
+            level,
+            message: message.into(),
+            fields,
+            private_fields,
+        }
+    }
+}
+
+pub trait DiagnosticsReporting {
+    fn is_enabled(&self, level: DiagnosticLevel) -> bool;
+    fn report(&self, event: DiagnosticEvent);
 }
 
 pub trait PermissionReading {
@@ -71,6 +139,21 @@ pub trait PointerReading {
 
 pub trait SpaceSwitching {
     fn switch_space(&self, space: SpaceId, display: &DisplayId) -> SpaceSwitchOutcome;
+}
+
+pub trait WindowWriting {
+    fn place(
+        &self,
+        window_id: WindowId,
+        frame: Rect,
+        clamping: bool,
+    ) -> Result<(), WindowWriteError>;
+    fn park(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+        self.place(window_id, frame, false)
+    }
+    fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError>;
+    fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError>;
+    fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError>;
 }
 
 #[cfg(test)]
