@@ -46,13 +46,16 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const WINDOW_MARKER: &str = "Spool Ticket 21 System Probe";
+const WINDOW_MARKER: &str = "Spool System Probe";
 const MIN_SIZE: f64 = 320.0;
 const MAX_SIZE: f64 = 900.0;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--window-helper") {
+        let pid_path = Path::new(args.get(4).expect("pid path"));
+        fs::write(pid_path, format!("{}\n", std::process::id()))
+            .expect("write helper pid before AppKit startup");
         run_window_helper(&args);
         return;
     }
@@ -98,10 +101,46 @@ struct ProbeCleanup {
 
 impl Drop for ProbeCleanup {
     fn drop(&mut self) {
-        if let Some(pid) = self.helper_pid {
-            unsafe { libc::kill(pid.0, libc::SIGKILL) };
+        let pid = self
+            .helper_pid
+            .or_else(|| helper_pid_from_path(&self.root.join("helper-pid")));
+        if let Some(pid) = pid {
+            kill_helper_for_root(pid, &self.root);
         }
         let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn helper_pid_from_path(path: &Path) -> Option<spool_domain::ProcessId> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| text.trim().parse::<i32>().ok())
+        .map(spool_domain::ProcessId)
+}
+
+fn kill_helper_for_root(pid: spool_domain::ProcessId, root: &Path) {
+    let command = Command::new("/bin/ps")
+        .args(["-p", &pid.0.to_string(), "-o", "command="])
+        .output();
+    if let Ok(output) = command {
+        let command = String::from_utf8_lossy(&output.stdout);
+        if !command.contains(&root.display().to_string()) {
+            return;
+        }
+    } else {
+        return;
+    }
+
+    unsafe {
+        libc::kill(pid.0, libc::SIGKILL);
+    }
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        let alive = unsafe { libc::kill(pid.0, 0) == 0 };
+        if !alive {
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
     }
 }
 
@@ -133,7 +172,7 @@ fn run_probe() -> Result<(), ProbeFailure> {
         .ok_or_else(|| ProbeFailure::Failed("system probe must run on the main thread".into()))?;
 
     let root = std::env::temp_dir().join(format!(
-        "spool-ticket21-probe-{}-{}",
+        "spool-system-probe-{}-{}",
         std::process::id(),
         now_nanos()
     ));
@@ -192,10 +231,10 @@ fn run_probe() -> Result<(), ProbeFailure> {
         );
     }
 
-    let app_bundle = root.join("SpoolTicket21Probe.app");
+    let app_bundle = root.join("SpoolSystemProbe.app");
     let macos_dir = app_bundle.join("Contents/MacOS");
     fs::create_dir_all(&macos_dir).map_err(|error| format!("create probe app bundle: {error}"))?;
-    let helper_executable = macos_dir.join("SpoolTicket21Probe");
+    let helper_executable = macos_dir.join("SpoolSystemProbe");
     fs::copy(
         std::env::current_exe().expect("probe executable path"),
         &helper_executable,
@@ -206,9 +245,9 @@ fn run_probe() -> Result<(), ProbeFailure> {
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>SpoolTicket21Probe</string>
-<key>CFBundleIdentifier</key><string>com.example.spool.ticket21.probe</string>
-<key>CFBundleName</key><string>SpoolTicket21Probe</string>
+<key>CFBundleExecutable</key><string>SpoolSystemProbe</string>
+<key>CFBundleIdentifier</key><string>com.example.spool.system.probe</string>
+<key>CFBundleName</key><string>SpoolSystemProbe</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>
 "#,
@@ -374,11 +413,6 @@ fn run_probe() -> Result<(), ProbeFailure> {
         let shutdown_result = probe_shutdown_restore_paths(&desktop, &window_ids, &root)
             .and_then(|_| probe_restore_skip_boundaries(&desktop, &window_ids, helper_pid, &root));
         if let Err(error) = shutdown_result {
-            unsafe { libc::kill(helper_pid.0, libc::SIGKILL) };
-            eprintln!(
-                "system probe root retained for diagnosis: {}",
-                root.display()
-            );
             observer.stop();
             event_source.stop();
             return Err(error);
@@ -2948,7 +2982,7 @@ fn present_and_verify_bubble(
 fn run_window_helper(args: &[String]) {
     let id_path = Path::new(args.get(2).expect("window id path"));
     let ready_path = Path::new(args.get(3).expect("ready path"));
-    let pid_path = Path::new(args.get(4).expect("pid path"));
+    let _pid_path = Path::new(args.get(4).expect("pid path"));
     let marker = MainThreadMarker::new().expect("AppKit helper must run on the main thread");
     let application = NSApplication::sharedApplication(marker);
     application.finishLaunching();
@@ -2989,7 +3023,9 @@ fn run_window_helper(args: &[String]) {
             false,
         )
     };
-    fixed.setTitle(&NSString::from_str("Spool Ticket 21 Fixed Floating Window"));
+    fixed.setTitle(&NSString::from_str(
+        "Spool System Probe Fixed Floating Window",
+    ));
     unsafe { fixed.setReleasedWhenClosed(false) };
     fixed.orderFrontRegardless();
     windows.push(fixed);
@@ -3009,7 +3045,6 @@ fn run_window_helper(args: &[String]) {
         .join("\n");
     fs::write(id_path, format!("{text}\n")).expect("write helper window ids");
     fs::write(ready_path, b"ready\n").expect("write helper ready marker");
-    fs::write(pid_path, format!("{}\n", std::process::id())).expect("write helper pid");
     println!("appkit_helper=ready window_ids:{window_ids:?}");
 
     let window_address = Retained::into_raw(windows.remove(0)) as usize;
@@ -3035,7 +3070,7 @@ fn schedule_helper_window_facts(window_address: usize) {
                 false,
             )
         };
-        second.setTitle(&NSString::from_str("Spool Ticket 21 Probe Second"));
+        second.setTitle(&NSString::from_str("Spool System Probe Second"));
         unsafe { second.setReleasedWhenClosed(false) };
         second.orderFrontRegardless();
         let second_address = Retained::into_raw(second) as usize;

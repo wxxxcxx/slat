@@ -478,6 +478,41 @@ fn accept_loop(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RpcAdmission {
+    Handle,
+    Busy,
+    GeometryBusy,
+    Unknown,
+}
+
+fn rpc_admission(method: &str, settling: bool) -> RpcAdmission {
+    let known = matches!(
+        method,
+        "status"
+            | "reconcile"
+            | "focus"
+            | "toggle"
+            | "rescue"
+            | "swap"
+            | "layout"
+            | "quit"
+            | "moveWindow"
+            | "resizeWindow"
+            | "toggleFloating"
+    );
+    if !known {
+        return RpcAdmission::Unknown;
+    }
+    if !settling || method == "status" || method == "reconcile" {
+        return RpcAdmission::Handle;
+    }
+    if method == "moveWindow" || method == "resizeWindow" {
+        return RpcAdmission::GeometryBusy;
+    }
+    RpcAdmission::Busy
+}
+
 fn dispatch_value(
     request: &RPCRequest,
     version: &str,
@@ -487,14 +522,23 @@ fn dispatch_value(
         FileDiagnostics,
     >,
 ) -> RPCResponse {
-    if engine.is_floating_geometry_settling()
-        && request.method != "status"
-        && request.method != "reconcile"
-    {
-        return RPCResponse::failure(
-            request.id.clone(),
-            "Server is busy applying floating geometry",
-        );
+    match rpc_admission(&request.method, engine.is_floating_geometry_settling()) {
+        RpcAdmission::Unknown => {
+            return RPCResponse::failure(
+                request.id.clone(),
+                format!("Unknown RPC method '{}'", request.method),
+            );
+        }
+        RpcAdmission::Busy => {
+            return RPCResponse::failure(
+                request.id.clone(),
+                "Server is busy applying floating geometry",
+            );
+        }
+        RpcAdmission::GeometryBusy => {
+            return RPCResponse::success(request.id.clone(), json!({"outcome": "busy"}));
+        }
+        RpcAdmission::Handle => {}
     }
     match request.method.as_str() {
         "status" => {
@@ -850,4 +894,30 @@ fn unix_time() -> f64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs_f64()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RpcAdmission, rpc_admission};
+
+    #[test]
+    fn unknown_method_is_classified_before_the_busy_gate() {
+        assert_eq!(rpc_admission("retile", true), RpcAdmission::Unknown);
+    }
+
+    #[test]
+    fn floating_geometry_busy_outcomes_match_the_swift_dispatcher() {
+        assert_eq!(rpc_admission("status", true), RpcAdmission::Handle);
+        assert_eq!(rpc_admission("reconcile", true), RpcAdmission::Handle);
+        assert_eq!(
+            rpc_admission("moveWindow", true),
+            RpcAdmission::GeometryBusy
+        );
+        assert_eq!(
+            rpc_admission("resizeWindow", true),
+            RpcAdmission::GeometryBusy
+        );
+        assert_eq!(rpc_admission("toggle", true), RpcAdmission::Busy);
+        assert_eq!(rpc_admission("toggle", false), RpcAdmission::Handle);
+    }
 }

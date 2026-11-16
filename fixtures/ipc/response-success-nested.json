@@ -1,1 +1,1 @@
-{"id":"fixture-success","success":true,"data":{"nested":[1,true,"value"],"object":{"ok":true}}}
+{"id":"fixture-success","success":true,"data":{"nested":[1,true,"value",null],"object":{"ok":true}}}

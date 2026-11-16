@@ -11,8 +11,8 @@ legacy_declaration_count = 3
 contracts = ["appkitevententrytests-1"]
 owner = "14"
 disposition = "X"
-replacement = ["cargo test -p spool --test lifecycle_process", "crates/spool-platform/src/lib.rs"]
-evidence = ["cargo test -p spool --test lifecycle_process", "./scripts/test-e2e"]
+replacement = ["cargo test -p spool --test lifecycle_process", "crates/spool-platform/src/lib.rs", "crates/spool-platform/src/bin/spool-system-probe.rs ProbeCleanup SIGKILLs a launched AppKit helper from the pid file on success, error, panic, or early return", "scripts/cleanup-system-probes removes historical/current helper processes and temporary bundles before and after test-system"]
+evidence = ["cargo test -p spool --test lifecycle_process", "./scripts/test-e2e", "./scripts/test-system", "./scripts/cleanup-system-probes --check"]
 coverage_retained = true
 
 
@@ -179,8 +179,8 @@ legacy_declaration_count = 9
 contracts = ["ipctests-1"]
 owner = "14 + 25"
 disposition = "K"
-replacement = ["cargo test -p spool-ipc", "fixtures/ipc/ContractCheck.swift"]
-evidence = ["cargo test -p spool-ipc", "./scripts/test-contract", "swift test --package-path . --filter IPCTests"]
+replacement = ["crates/spool-ipc/tests/wire_fixtures.rs shared request/response fixtures for nested JSON, null, bool, number, string, omitted nil fields, unknown request/response fields, and unknown method", "fixtures/ipc/ContractCheck.swift Swift decoding of the same fixture corpus", "scripts/test-e2e.py sequential real-UDS 11-method parity plus unknown method"]
+evidence = ["cargo test -p spool-ipc", "./scripts/test-contract", "./scripts/test-e2e", "swift test --package-path . --filter IPCTests"]
 coverage_retained = true
 
 
@@ -311,9 +311,9 @@ legacy_declaration_count = 5
 contracts = ["manualreconcileusersurfacetests-1"]
 owner = "20 + 25"
 disposition = "X"
-replacement = [ "crates/spool-cli/src/lib.rs and scripts/test-e2e.py reconcile CLI wording, exit codes, Local IPC request, ran/queued/disabled, and daemon-missing parity", "ticket 25 retains menu/help documentation surface" ]
-evidence = [ "./scripts/test-e2e" ]
-coverage_retained = false
+replacement = [ "crates/spool-cli/src/lib.rs and scripts/test-e2e.py reconcile CLI wording, exit codes, Local IPC request, ran/queued/disabled, and daemon-missing parity", "scripts/test-e2e.py cli_surface_parity checks help/docs, missing and invalid response status, and exact command exit/status behavior", "Tests/SpoolOSTests/MenuTests.swift and scripts/test-e2e.py retain the App reconcile menu surface" ]
+evidence = [ "./scripts/test-e2e", "swift test --package-path . --filter MenuTests" ]
+coverage_retained = true
 
 
 [[suite]]
@@ -323,7 +323,7 @@ legacy_declaration_count = 1
 contracts = ["menutests-1"]
 owner = "14 + 18 + 23 + 24 + 25"
 disposition = "K"
-replacement = ["Tests/SpoolOSTests/MenuTests.swift", "ticket 18 focus menu direction mapping tests", "ticket 23 Stop/Quit restore timeout and incomplete-restore warning surface", "ticket 24 proves configured hotkey actions use the same reconcile/focus/toggle/quit command vocabulary as menu surfaces"]
+replacement = ["Tests/SpoolOSTests/MenuTests.swift", "ticket 18 focus menu direction mapping tests", "ticket 23 Stop/Quit restore timeout and incomplete-restore warning surface", "ticket 24 proves configured hotkey actions use the same reconcile/focus/toggle/quit command vocabulary as menu surfaces", "scripts/test-e2e.py drives real staged App NSMenu actions against the Rust UDS, including Start, Stop, Quit, all focus items, toggle, toggleFloating, reconcile, rescue, and a real 3-second timeout"]
 evidence = ["swift test --package-path . --filter MenuTests", "./scripts/test-e2e"]
 coverage_retained = true
 
@@ -443,8 +443,8 @@ legacy_declaration_count = 7
 contracts = ["spoolostests-1"]
 owner = "16 + 18 + 21 + 22 + 23 + 24 + 26"
 disposition = "R"
-replacement = [ "crates/spool-domain/src/geometry.rs and window.rs value tests", "crates/spool-platform/src/system_desktop.rs read ports including movable/minimized/hidden facts", "crates/spool-platform/src/focus_backdrop.rs AppKit focus visual adapter", "crates/spool-platform/src/system_interaction.rs drag overlay and split-handle AppKit windows", "crates/spool-platform/src/hotkeys.rs real CGEventTap matching/consume/recovery adapter", "crates/spool-platform/src/bin/spool-system-probe.rs real window/focus/permission/ScreenCaptureKit/drag interaction/restore/hotkey facts", "ticket 21 retains drag interactions; ticket 22 retains capture failure coverage; ticket 23 retains rescue/restore facts; ticket 24 retains global hotkey facts; ticket 26 still owns transitional facade removal" ]
-evidence = [ "cargo test -p spool-domain", "cargo test -p spool-cli", "cargo test -p spool-daemon snapshot_worker::tests", "cargo test -p spool-daemon engine_host::tests", "cargo test -p spool-platform hotkeys::tests", "./scripts/test-system" ]
+replacement = [ "crates/spool-domain/src/geometry.rs and window.rs value tests", "crates/spool-platform/src/system_desktop.rs read ports including movable/minimized/hidden facts", "crates/spool-platform/src/focus_backdrop.rs AppKit focus visual adapter", "crates/spool-platform/src/system_interaction.rs drag overlay and split-handle AppKit windows", "crates/spool-platform/src/hotkeys.rs real CGEventTap matching/consume/recovery adapter", "crates/spool-platform/src/bin/spool-system-probe.rs real window/focus/permission/ScreenCaptureKit/drag interaction/restore/hotkey facts", "ticket 21 retains drag interactions; ticket 22 retains capture failure coverage; ticket 23 retains rescue/restore facts; ticket 24 retains global hotkey facts; ticket 25 adds probe-helper cleanup and orphan verification; ticket 26 still owns transitional facade removal" ]
+evidence = [ "cargo test -p spool-domain", "cargo test -p spool-cli", "cargo test -p spool-daemon snapshot_worker::tests", "cargo test -p spool-daemon engine_host::tests", "cargo test -p spool-platform hotkeys::tests", "./scripts/test-system", "./scripts/cleanup-system-probes --check" ]
 coverage_retained = false
 
 
@@ -501,11 +501,11 @@ id = "syncticktests-1"
 legacy_paths = ["Tests/SpoolOSTests/SyncTickTests.swift"]
 legacy_declaration_count = 7
 contracts = ["syncticktests-1"]
-owner = "18 + 20"
+owner = "18 + 20 + 25"
 disposition = "X"
-replacement = [ "crates/spool-domain/src/reconcile.rs SyncStep ordering plus layout-on-every-tick tests", "crates/spool-daemon/src/engine_host.rs unchanged-membership layout pass tests", "ticket 18 retains focus re-check behavior while ticket 20 retains the layout step" ]
-evidence = [ "cargo test -p spool-domain reconcile::tests", "cargo test -p spool-daemon engine_host::tests" ]
-coverage_retained = false
+replacement = [ "crates/spool-domain/src/reconcile.rs SyncStep ordering plus layout-on-every-tick tests", "crates/spool-daemon/src/engine_host.rs unchanged-membership layout pass tests", "ticket 18 retains focus re-check behavior while ticket 20 retains the layout step", "scripts/test-e2e.py compares the reconcile ran/queued/disabled surfaces across sequential Swift and Rust daemon variants" ]
+evidence = [ "cargo test -p spool-domain reconcile::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-e2e" ]
+coverage_retained = true
 
 
 [[suite]]

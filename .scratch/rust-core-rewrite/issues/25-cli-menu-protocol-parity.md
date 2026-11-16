@@ -4,11 +4,11 @@
 
 Blocked by: 14, 15, 16, 18, 19, 21, 22, 23, 24
 
-Status: ready-for-agent
+Status: resolved
 
-- [ ] 11 个 RPC 方法全部由 Rust daemon 实现并通过顺序 parity。
-- [ ] 4 个 config 命令、`rpc` 逃生口、帮助文本、参数错误、正常输出和退出码全部完成 parity。
-- [ ] Swift App 的启动、探测、status、超时、Stop、Start、Quit 与菜单动作全部通过真实 UDS E2E。
-- [ ] Swift/Rust 共用 Golden fixtures，覆盖嵌套 JSON、布尔、数字、nil 字段省略、未知字段和未知 method。
-- [ ] `scripts/test-fast`、`test-contract`、`test-e2e` 与全部确定性测试通过。
-- [ ] Coverage Ledger 中没有该阶段未解释的 suite，剩余项只属于最终 cutover 删除。
+- [x] 11 个 RPC 方法全部由 Rust daemon 实现并通过顺序 parity。
+- [x] 4 个 config 命令、`rpc` 逃生口、帮助文本、参数错误、正常输出和退出码全部完成 parity。
+- [x] Swift App 的启动、探测、status、超时、Stop、Start、Quit 与菜单动作全部通过真实 UDS E2E。
+- [x] Swift/Rust 共用 Golden fixtures，覆盖嵌套 JSON、布尔、数字、nil 字段省略、未知字段和未知 method。
+- [x] `scripts/test-fast`、`test-contract`、`test-e2e` 与全部确定性测试通过。
+- [x] Coverage Ledger 中没有该阶段未解释的 suite，剩余项只属于最终 cutover 删除。

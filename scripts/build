@@ -30,6 +30,7 @@ esac
 
 swift_bin=$(swift build --show-bin-path)
 stage=.build/daemon-variants/$variant
+rm -rf "$stage"
 mkdir -p "$stage"
 install -m 755 .build/debug/SpoolApp "$stage/SpoolApp"
 install -m 755 "$daemon" "$stage/spool"

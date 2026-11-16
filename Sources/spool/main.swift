@@ -57,7 +57,7 @@ func handleStatus() {
 
     // Check daemon state via Local IPC
     if IPCClient.isDaemonRunning() {
-        print("Daemon State (via Local IPC):      🟢 Active (/tmp/spool.sock)")
+        print("Daemon State (via Local IPC):      🟢 Active (\(defaultSpoolSocketPath))")
         if let response = try? IPCClient.call(method: "status"), response.success, let data = response.data {
             print("  - Version:         \(data["version"]?.stringValue ?? "?")")
             print("  - Tiling State:    \(data["tilingEnabled"]?.boolValue == true ? "Enabled" : "Paused")")

@@ -1,6 +1,6 @@
 use spool_domain::{
-    DisplayAndSpaceReading, DisplayInfo, LiveWindow, PermissionReading, PermissionStatus,
-    PointerReading, ReadError, WindowFilterOptions, WindowId, WindowLimits, WindowReading,
+    LiveWindow, PermissionReading, PermissionStatus, ReadError, WindowFilterOptions, WindowId,
+    WindowLimits, WindowReading,
 };
 use spool_ipc::RPCResponse;
 use std::fmt::Write;
@@ -9,18 +9,13 @@ use std::fmt::Write;
 pub(super) struct LocalStatus {
     pub permissions: PermissionStatus,
     pub windows: Result<Vec<StatusWindow>, ReadError>,
-    #[allow(dead_code)]
-    pub displays: Result<Vec<DisplayInfo>, ReadError>,
-    #[allow(dead_code)]
-    pub focused_window: Result<Option<LiveWindow>, ReadError>,
-    #[allow(dead_code)]
-    pub pointer: Result<spool_domain::Point, ReadError>,
 }
 
 #[derive(Debug, Clone)]
 pub(super) struct StatusWindow {
     pub id: WindowId,
     pub app_name: Option<String>,
+    #[allow(dead_code)]
     pub layer: spool_domain::WindowLayer,
     pub live: Result<Option<LiveWindow>, ReadError>,
     pub limits: Result<WindowLimits, ReadError>,
@@ -42,7 +37,7 @@ pub(super) enum DaemonStatus {
 
 pub(super) fn collect_local<D>(desktop: &D) -> LocalStatus
 where
-    D: PermissionReading + WindowReading + DisplayAndSpaceReading + PointerReading,
+    D: PermissionReading + WindowReading,
 {
     let windows = desktop
         .windows(WindowFilterOptions::standard_visible(), None)
@@ -65,9 +60,6 @@ where
     LocalStatus {
         permissions: desktop.permissions(),
         windows,
-        displays: desktop.displays(),
-        focused_window: desktop.focused_window(),
-        pointer: desktop.pointer_location(),
     }
 }
 
@@ -168,68 +160,6 @@ pub(super) fn render_status(
         }
     }
 
-    writeln!(output, "\nActive System Displays:").unwrap();
-    match &local.displays {
-        Err(error) => {
-            writeln!(output, "  (Display list unavailable: {error})").unwrap();
-        }
-        Ok(displays) if displays.is_empty() => {
-            writeln!(output, "  (No active displays detected)").unwrap();
-        }
-        Ok(displays) => {
-            for display in displays {
-                writeln!(
-                    output,
-                    "  - [{}] {}: Frame: {} | Visible: {} | Menu bar: {}",
-                    display.id.0,
-                    display.name,
-                    format_rect(display.frame),
-                    format_rect(display.visible_frame),
-                    display.menu_bar_height as i64
-                )
-                .unwrap();
-                let spaces = display
-                    .spaces
-                    .as_ref()
-                    .map(|spaces| {
-                        spaces
-                            .iter()
-                            .map(|space| format!("#{}", space.0))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    })
-                    .unwrap_or_else(|| "unavailable".into());
-                writeln!(
-                    output,
-                    "    Current Space: {} | Spaces: {}",
-                    display
-                        .current_space
-                        .map(|space| format!("#{}", space.0))
-                        .unwrap_or_else(|| "none".into()),
-                    spaces
-                )
-                .unwrap();
-            }
-        }
-    }
-    match &local.pointer {
-        Ok(pointer) => writeln!(output, "Pointer: ({:.0}, {:.0})", pointer.x, pointer.y).unwrap(),
-        Err(error) => writeln!(output, "Pointer: unavailable ({error})").unwrap(),
-    }
-    match &local.focused_window {
-        Ok(Some(window)) => writeln!(
-            output,
-            "Focused Window: #{} {}: \"{}\" | Layer: {}",
-            window.id().0,
-            window.app_name().unwrap_or("Unknown"),
-            window.title.as_deref().unwrap_or("<untitled>"),
-            format_layer(window.layer())
-        )
-        .unwrap(),
-        Ok(None) => writeln!(output, "Focused Window: none").unwrap(),
-        Err(error) => writeln!(output, "Focused Window: unavailable ({error})").unwrap(),
-    }
-
     writeln!(output, "\nActive System Windows:").unwrap();
     match &local.windows {
         Err(ReadError::AccessibilityDenied) => {
@@ -263,7 +193,6 @@ pub(super) fn render_status(
                             format_limits(&window.limits)
                         )
                         .unwrap();
-                        writeln!(output, "    Layer: {}", format_layer(window.layer)).unwrap();
                     }
                     Ok(None) => {
                         writeln!(
@@ -278,7 +207,6 @@ pub(super) fn render_status(
                             format_limits(&window.limits)
                         )
                         .unwrap();
-                        writeln!(output, "    Layer: {}", format_layer(window.layer)).unwrap();
                     }
                     Err(error) => {
                         writeln!(
@@ -293,7 +221,6 @@ pub(super) fn render_status(
                             format_limits(&window.limits)
                         )
                         .unwrap();
-                        writeln!(output, "    Layer: {}", format_layer(window.layer)).unwrap();
                     }
                 }
             }
@@ -329,25 +256,13 @@ fn optional_dimension(value: Option<f64>) -> String {
         .unwrap_or_else(|| "none".into())
 }
 
-fn format_layer(layer: spool_domain::WindowLayer) -> String {
-    match layer {
-        spool_domain::WindowLayer::Normal => "normal".into(),
-        spool_domain::WindowLayer::Floating => "floating".into(),
-        spool_domain::WindowLayer::Dock => "dock".into(),
-        spool_domain::WindowLayer::MainMenu => "main-menu".into(),
-        spool_domain::WindowLayer::Desktop => "desktop".into(),
-        spool_domain::WindowLayer::Other(raw) => format!("other({raw})"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{DaemonDetails, DaemonStatus, StatusWindow, collect_local, render_status};
     use serde_json::json;
     use spool_domain::{
-        DisplayAndSpaceReading, DisplayId, DisplayInfo, LiveWindow, PermissionReading,
-        PermissionStatus, Point, PointerReading, ProcessId, ReadError, Rect, SpaceId, Window,
-        WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading, WindowSnapshot,
+        DisplayId, LiveWindow, PermissionReading, PermissionStatus, ReadError, Rect, Window,
+        WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading,
     };
     use spool_ipc::RPCResponse;
 
@@ -408,73 +323,63 @@ mod tests {
         }
 
         fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError> {
-            self.windows_result
-                .as_ref()
-                .map(|windows| windows.first().map(|(_, live, _)| live.clone()))
-                .map_err(Clone::clone)
+            Ok(None)
         }
 
-        fn window_ids_at(&self, _point: Point) -> Result<Vec<WindowId>, ReadError> {
+        fn window_ids_at(&self, _point: spool_domain::Point) -> Result<Vec<WindowId>, ReadError> {
             Ok(Vec::new())
         }
     }
 
-    impl DisplayAndSpaceReading for FakeDesktop {
-        fn displays(&self) -> Result<Vec<DisplayInfo>, ReadError> {
-            Ok(vec![DisplayInfo {
-                id: DisplayId("main".into()),
-                frame: Rect::new(0.0, 0.0, 1920.0, 1080.0),
-                visible_frame: Rect::new(0.0, 25.0, 1920.0, 1030.0),
-                menu_bar_height: 25.0,
-                spaces: Some(vec![SpaceId(1), SpaceId(2)]),
-                current_space: Some(SpaceId(1)),
-                name: "Main".into(),
-                is_active: true,
-            }])
+    impl spool_domain::DisplayAndSpaceReading for FakeDesktop {
+        fn displays(&self) -> Result<Vec<spool_domain::DisplayInfo>, ReadError> {
+            Ok(Vec::new())
         }
 
-        fn spaces(&self, _display: &DisplayId) -> Result<Option<Vec<SpaceId>>, ReadError> {
-            Ok(Some(vec![SpaceId(1)]))
+        fn spaces(
+            &self,
+            _display: &DisplayId,
+        ) -> Result<Option<Vec<spool_domain::SpaceId>>, ReadError> {
+            Ok(None)
         }
 
-        fn current_space(&self, _display: &DisplayId) -> Result<Option<SpaceId>, ReadError> {
-            Ok(Some(SpaceId(1)))
+        fn current_space(
+            &self,
+            _display: &DisplayId,
+        ) -> Result<Option<spool_domain::SpaceId>, ReadError> {
+            Ok(None)
+        }
+
+        fn active_space(&self) -> Result<Option<spool_domain::SpaceId>, ReadError> {
+            Ok(None)
         }
 
         fn menu_bar_height(&self, _display: &DisplayId) -> Result<Option<f64>, ReadError> {
-            Ok(Some(25.0))
-        }
-
-        fn active_space(&self) -> Result<Option<SpaceId>, ReadError> {
-            Ok(Some(SpaceId(1)))
+            Ok(None)
         }
 
         fn spaces_of_window(
             &self,
-            _window_id: WindowId,
-        ) -> Result<Option<Vec<SpaceId>>, ReadError> {
-            Ok(Some(vec![SpaceId(1)]))
+            _window: WindowId,
+        ) -> Result<Option<Vec<spool_domain::SpaceId>>, ReadError> {
+            Ok(None)
         }
     }
 
-    impl PointerReading for FakeDesktop {
-        fn pointer_location(&self) -> Result<Point, ReadError> {
-            Ok(Point::new(100.0, 200.0))
+    impl spool_domain::PointerReading for FakeDesktop {
+        fn pointer_location(&self) -> Result<spool_domain::Point, ReadError> {
+            Ok(spool_domain::Point::new(100.0, 200.0))
         }
     }
 
     fn window() -> (Window, LiveWindow, WindowLimits) {
         let facts = Window {
             id: WindowId(42),
-            pid: ProcessId(777),
+            pid: spool_domain::ProcessId(7),
             app_name: Some("Editor".into()),
             layer: WindowLayer::Normal,
             is_on_screen: true,
-            snapshot: Some(WindowSnapshot {
-                alpha: 1.0,
-                sharing_state: 1,
-                raw_layer: 0,
-            }),
+            snapshot: None,
             cg_bounds: Some(Rect::new(10.0, 20.0, 900.0, 600.0)),
         };
         let live = LiveWindow {
@@ -518,11 +423,8 @@ mod tests {
         assert!(output.contains("[#42] Editor: \"Notes\""));
         assert!(output.contains("900x600 at (10, 20)"));
         assert!(output.contains("Min: 320x200 | Max: nonex1400"));
-        assert!(output.contains("Active System Displays:"));
-        assert!(output.contains("[main] Main: Frame: 1920x1080 at (0, 0)"));
-        assert!(output.contains("Current Space: #1 | Spaces: #1, #2"));
-        assert!(output.contains("Pointer: (100, 200)"));
-        assert!(output.contains("Focused Window: #42 Editor: \"Notes\" | Layer: normal"));
+        assert!(!output.contains("Active System Displays:"));
+        assert!(!output.contains("Pointer:"));
     }
 
     #[test]
@@ -542,8 +444,6 @@ mod tests {
         assert!(output.contains("🟢 Active (/tmp/spool.sock)"));
         assert!(output.contains("Version:         0.5.0"));
         assert!(output.contains("Managed Windows: 3"));
-        assert!(output.contains("[#42] Editor: \"Notes\""));
-        assert!(output.contains("Layer: normal"));
     }
 
     #[test]

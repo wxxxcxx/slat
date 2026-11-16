@@ -153,6 +153,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         // 3. 菜单必须最后建：它的勾选状态和状态栏图标都读 `daemonRunning`。
         setupStatusItem()
         updateStatusItem()
+
+        #if DEBUG
+        beginE2EAutomationIfRequested()
+        #endif
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
@@ -373,6 +377,209 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         return menu
     }
+
+    #if DEBUG
+    // MARK: - Deterministic App/menu E2E automation
+
+    private enum E2EAutomationStep {
+        case waitForDaemon(Bool)
+        case delay(TimeInterval)
+        case menu(String)
+        case rpc(RPCMethod, [String: String]?)
+        case recordState
+        case terminate
+    }
+
+    /// Debug-only App automation used by `scripts/test-e2e`. It drives real
+    /// NSMenu actions and the production `IPCClient` against a staged UDS, but
+    /// is inert unless the E2E environment explicitly opts in.
+    private func beginE2EAutomationIfRequested() {
+        guard
+            let scenario = ProcessInfo.processInfo.environment["SPOOL_E2E_APP_SCENARIO"],
+            let reportPath = ProcessInfo.processInfo.environment["SPOOL_E2E_APP_REPORT"]
+        else { return }
+
+        let steps: [E2EAutomationStep]
+        switch scenario {
+        case "menu-all":
+            steps = [
+                .waitForDaemon(true),
+                .delay(0.3),
+                .menu("Reconcile"),
+                .menu("Enable Tiling"),
+                .menu("Reconcile"),
+                .menu("Enable Tiling"),
+                .rpc(.moveWindow, ["direction": "right"]),
+                .rpc(.resizeWindow, ["direction": "left"]),
+                .rpc(.swap, ["windowA": "1", "windowB": "2"]),
+                .rpc(.layout, ["orientation": "horizontal"]),
+                .menu("Focus Left"),
+                .menu("Focus Right"),
+                .menu("Focus Up"),
+                .menu("Focus Down"),
+                .menu("Focus Parent (Wrap Bubble)"),
+                .menu("Focus Child"),
+                .menu("Focus Floating Window"),
+                .menu("Focus Tiling Window"),
+                .menu("Toggle Floating"),
+                .menu("Rescue Offscreen Windows"),
+                .rpc(.status, nil),
+                .menu("Stop Daemon"),
+                .waitForDaemon(false),
+                .menu("Start Daemon"),
+                .waitForDaemon(true),
+                .delay(0.3),
+                .recordState,
+                .menu("Quit Spool"),
+            ]
+        case "status-timeout":
+            steps = [
+                .waitForDaemon(true),
+                .delay(0.8),
+                .menu("Reconcile"),
+                .delay(0.5),
+                .recordState,
+                .terminate,
+            ]
+        default:
+            return
+        }
+
+        let reportURL = URL(fileURLWithPath: reportPath)
+        DispatchQueue.main.async { [weak self] in
+            self?.runE2EAutomation(steps, index: 0, reportURL: reportURL)
+        }
+    }
+
+    private func runE2EAutomation(
+        _ steps: [E2EAutomationStep],
+        index: Int,
+        reportURL: URL
+    ) {
+        guard index < steps.count else {
+            writeE2EReport(["event": "finish"], to: reportURL)
+            return
+        }
+
+        let next = { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                self?.runE2EAutomation(steps, index: index + 1, reportURL: reportURL)
+            }
+        }
+
+        switch steps[index] {
+        case .waitForDaemon(let expected):
+            waitForE2EDaemonState(expected, attemptsRemaining: 200) { [weak self] reached in
+                self?.writeE2EReport(
+                    ["event": "daemon-state", "running": expected, "reached": reached],
+                    to: reportURL
+                )
+                next()
+            }
+        case .delay(let seconds):
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { next() }
+        case .menu(let title):
+            writeE2EReport(
+                ["event": "menu-action", "title": title],
+                to: reportURL
+            )
+            activateE2EMenuItem(title)
+            next()
+        case .rpc(let method, let params):
+            let response = send(method, params)
+            var entry: [String: Any] = ["event": "rpc", "method": method.rawValue]
+            if let response {
+                entry["response"] = e2eJSONObject(response)
+            } else {
+                entry["transportFailure"] = true
+            }
+            writeE2EReport(entry, to: reportURL)
+            next()
+        case .recordState:
+            writeE2EReport(
+                ["event": "record-state", "daemonRunning": daemonRunning],
+                to: reportURL
+            )
+            next()
+        case .terminate:
+            NSApp.terminate(nil)
+        }
+    }
+
+    private func waitForE2EDaemonState(
+        _ expected: Bool,
+        attemptsRemaining: Int,
+        completion: @escaping (Bool) -> Void
+    ) {
+        if transport.isDaemonRunning() == expected {
+            completion(true)
+            return
+        }
+        guard attemptsRemaining > 0 else {
+            completion(false)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            self?.waitForE2EDaemonState(
+                expected,
+                attemptsRemaining: attemptsRemaining - 1,
+                completion: completion
+            )
+        }
+    }
+
+    private func activateE2EMenuItem(_ title: String) {
+        guard
+            let menu = statusItem?.menu,
+            let item = findE2EMenuItem(title, in: menu),
+            let action = item.action,
+            let target = item.target as? NSObject
+        else {
+            return
+        }
+        NSApplication.shared.sendAction(action, to: target, from: item)
+    }
+
+    private func findE2EMenuItem(_ title: String, in menu: NSMenu) -> NSMenuItem? {
+        for item in menu.items {
+            if item.title == title { return item }
+            if let submenu = item.submenu, let found = findE2EMenuItem(title, in: submenu) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    private func e2eJSONObject<T: Encodable>(_ value: T) -> Any {
+        guard
+            let data = try? JSONEncoder().encode(value),
+            let object = try? JSONSerialization.jsonObject(with: data)
+        else {
+            return ["encoding": "failed"]
+        }
+        return object
+    }
+
+    private func writeE2EReport(_ entry: [String: Any], to url: URL) {
+        guard
+            let data = try? JSONSerialization.data(
+                withJSONObject: entry,
+                options: [.sortedKeys]
+            )
+        else { return }
+        if !FileManager.default.fileExists(atPath: url.path) {
+            FileManager.default.createFile(atPath: url.path, contents: nil)
+        }
+        guard let handle = try? FileHandle(forWritingTo: url) else { return }
+        defer { try? handle.close() }
+        do {
+            try handle.seekToEnd()
+            try handle.write(contentsOf: data + Data([0x0A]))
+        } catch {
+            return
+        }
+    }
+    #endif
 
     // MARK: - 菜单动作
 
