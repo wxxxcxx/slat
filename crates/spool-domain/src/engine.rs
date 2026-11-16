@@ -1,14 +1,15 @@
 //! Shared engine command entry for daemon and future migrated commands.
 
 use crate::{
-    ContainerTree, FocusCommand, FocusOwner, LayoutConfig, LayoutMemory, Rect, SpaceId,
-    SplitOrientation, WindowId,
+    ContainerTree, FloatingLayer, FocusCommand, FocusOwner, LayoutConfig, LayoutMemory, LiveWindow,
+    Rect, SpaceId, SplitOrientation, WindowClass, WindowFacts, WindowId,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineCommand {
     Toggle,
+    ToggleFloating,
     Layout(SplitOrientation),
     Focus {
         command: FocusCommand,
@@ -36,6 +37,9 @@ pub enum EngineCommandResult {
     Toggled {
         tiling_enabled: bool,
     },
+    ToggledFloating {
+        layer: Option<WindowClass>,
+    },
     Layout {
         status: LayoutCommandStatus,
         orientation: SplitOrientation,
@@ -56,6 +60,9 @@ pub struct WindowModel {
     current_space: Option<SpaceId>,
     space_trees: BTreeMap<SpaceId, ContainerTree>,
     focus_owner: FocusOwner,
+    floating_layer: FloatingLayer,
+    user_floating: BTreeSet<WindowId>,
+    screen_bounds: Rect,
 }
 
 impl WindowModel {
@@ -67,6 +74,9 @@ impl WindowModel {
             current_space: None,
             space_trees: BTreeMap::new(),
             focus_owner: FocusOwner::None,
+            floating_layer: FloatingLayer::new(),
+            user_floating: BTreeSet::new(),
+            screen_bounds: Rect::default(),
         }
     }
 
@@ -75,9 +85,122 @@ impl WindowModel {
     }
 
     pub fn retile(&mut self, window_ids: &[WindowId], screen_bounds: Rect) {
-        self.tree.insert_dwindle(window_ids, screen_bounds);
+        self.screen_bounds = screen_bounds;
+        let tiled: Vec<_> = window_ids
+            .iter()
+            .copied()
+            .filter(|window_id| !self.floating_layer.contains(*window_id))
+            .collect();
+        self.tree.insert_dwindle(&tiled, screen_bounds);
         self.layout_memory.clear();
-        self.synchronize_focus_from_tree();
+        if self.focus_owner.is_floating()
+            && self
+                .focus_owner
+                .floating_window_id()
+                .is_some_and(|window_id| !self.floating_layer.contains(window_id))
+        {
+            self.recover_lost_floating_focus();
+        } else if !self.focus_owner.is_floating() {
+            self.synchronize_focus_from_tree();
+        }
+    }
+
+    pub const fn floating_layer(&self) -> &FloatingLayer {
+        &self.floating_layer
+    }
+
+    pub fn floating_layer_mut(&mut self) -> &mut FloatingLayer {
+        &mut self.floating_layer
+    }
+
+    pub fn add_floating_window(&mut self, window_id: WindowId) {
+        if self.tree.find_leaf(window_id).is_some() {
+            self.tree.remove(window_id);
+        }
+        self.floating_layer.add(window_id);
+        self.user_floating.insert(window_id);
+    }
+
+    pub fn reconcile_live_window(&mut self, live: &LiveWindow, screen_bounds: Rect) -> WindowClass {
+        self.screen_bounds = screen_bounds;
+        let window_id = live.id();
+        let facts = WindowFacts::from(live);
+        let class = if self.user_floating.contains(&window_id) {
+            let class = WindowClass::Floating;
+            self.floating_layer
+                .record_class(window_id, class, facts, live.is_resizable);
+            class
+        } else {
+            self.floating_layer
+                .classify(window_id, facts, live.is_resizable)
+        };
+
+        let was_tree_focus = self
+            .focus_owner
+            .tiling_node_id()
+            .is_some_and(|_| self.tree.find_leaf(window_id).is_some());
+        match class {
+            WindowClass::Tiled => {
+                let was_floating = self.floating_layer.contains(window_id);
+                let previous_tree_focus = self.tree.focused_node_id();
+                self.user_floating.remove(&window_id);
+                self.floating_layer.remove(window_id);
+                if self.tree.find_leaf(window_id).is_none() {
+                    self.tree.insert(window_id, screen_bounds);
+                    self.layout_memory.forget(window_id);
+                    if was_floating {
+                        self.synchronize_focus_from_tree();
+                    } else if let Some(previous) = previous_tree_focus
+                        && self.tree.find_node(previous).is_some()
+                    {
+                        self.tree.set_focused_node(Some(previous));
+                    } else if self.focus_owner == FocusOwner::None {
+                        self.synchronize_focus_from_tree();
+                    }
+                }
+            }
+            WindowClass::Floating => {
+                if self.tree.find_leaf(window_id).is_some() {
+                    self.tree.remove(window_id);
+                    self.layout_memory.forget(window_id);
+                }
+                if !self.floating_layer.contains(window_id) {
+                    self.floating_layer.add(window_id);
+                }
+                if was_tree_focus || self.focus_owner == FocusOwner::None {
+                    self.focus_owner = FocusOwner::Floating(window_id);
+                }
+            }
+            WindowClass::Ignored => {
+                self.user_floating.remove(&window_id);
+                self.tree.remove(window_id);
+                self.floating_layer.remove(window_id);
+            }
+        }
+
+        if self
+            .focus_owner
+            .floating_window_id()
+            .is_some_and(|window_id| !self.floating_layer.contains(window_id))
+        {
+            self.recover_lost_floating_focus();
+        }
+        class
+    }
+
+    pub fn touch_floating_recency(&mut self, window_id: WindowId) {
+        if self.floating_layer.contains(window_id) {
+            self.floating_layer.touch_recency(window_id);
+        }
+    }
+
+    pub fn focus_floating_window(&mut self, window_id: WindowId) -> bool {
+        if !self.floating_layer.contains(window_id) {
+            return false;
+        }
+        self.focus_owner = FocusOwner::Floating(window_id);
+        self.floating_layer.touch_recency(window_id);
+        true
     }
 
     pub fn focused_window_id(&self) -> Option<WindowId> {
@@ -104,8 +227,24 @@ impl WindowModel {
     }
 
     pub fn remove_window(&mut self, window_id: WindowId) {
+        let was_focused_float = self.focus_owner == FocusOwner::Floating(window_id);
         self.tree.remove(window_id);
-        self.synchronize_focus_from_tree();
+        self.floating_layer.remove(window_id);
+        self.user_floating.remove(&window_id);
+        self.layout_memory.forget(window_id);
+        if was_focused_float {
+            self.recover_lost_floating_focus();
+        } else if !self.focus_owner.is_floating() {
+            self.synchronize_focus_from_tree();
+        }
+    }
+
+    fn recover_lost_floating_focus(&mut self) {
+        if let Some(window_id) = self.floating_layer.entry_point() {
+            self.focus_owner = FocusOwner::Floating(window_id);
+        } else {
+            self.synchronize_focus_from_tree();
+        }
     }
 
     pub const fn current_space(&self) -> Option<SpaceId> {
@@ -156,9 +295,15 @@ impl WindowModel {
 
     pub fn remove_from_space(&mut self, space: SpaceId, window_id: WindowId) {
         if self.current_space == Some(space) {
+            let was_focused_float = self.focus_owner == FocusOwner::Floating(window_id);
             self.tree.remove(window_id);
+            self.floating_layer.remove(window_id);
             self.layout_memory.forget(window_id);
-            self.synchronize_focus_from_tree();
+            if was_focused_float {
+                self.recover_lost_floating_focus();
+            } else if !self.focus_owner.is_floating() {
+                self.synchronize_focus_from_tree();
+            }
         } else if let Some(tree) = self.space_trees.get_mut(&space) {
             tree.remove(window_id);
         }
@@ -171,6 +316,9 @@ impl WindowModel {
         screen_bounds: Rect,
     ) -> bool {
         if self.current_space == Some(space) {
+            if self.floating_layer.contains(window_id) {
+                return true;
+            }
             if self.tree.find_leaf(window_id).is_none() {
                 self.tree.insert(window_id, screen_bounds);
             }
@@ -197,6 +345,9 @@ impl WindowModel {
                     tiling_enabled: self.tiling_enabled,
                 }
             }
+            EngineCommand::ToggleFloating => EngineCommandResult::ToggledFloating {
+                layer: self.toggle_floating(),
+            },
             EngineCommand::Layout(orientation) => {
                 let changed = self.tree.set_orientation(orientation);
                 EngineCommandResult::Layout {
@@ -223,14 +374,43 @@ impl WindowModel {
         }
     }
 
+    fn toggle_floating(&mut self) -> Option<WindowClass> {
+        if let Some(window_id) = self.focus_owner.floating_window_id() {
+            if !self.floating_layer.contains(window_id) {
+                self.recover_lost_floating_focus();
+                return None;
+            }
+            self.floating_layer.remove(window_id);
+            self.user_floating.remove(&window_id);
+            self.tree.insert(window_id, self.screen_bounds);
+            self.layout_memory.forget(window_id);
+            self.synchronize_focus_from_tree();
+            return Some(WindowClass::Tiled);
+        }
+
+        let window_id = self
+            .tree
+            .focused_window_id()
+            .or_else(|| self.tree.all_window_ids().first().copied())?;
+        self.tree.remove(window_id);
+        self.layout_memory.forget(window_id);
+        self.floating_layer.add(window_id);
+        self.user_floating.insert(window_id);
+        self.focus_owner = FocusOwner::Floating(window_id);
+        Some(WindowClass::Floating)
+    }
+
     fn execute_focus(&mut self, command: FocusCommand, floating_entry: Option<WindowId>) -> bool {
         let previous = self.focus_owner;
 
-        if self.focus_owner.is_floating() {
+        if let Some(current_id) = self.focus_owner.floating_window_id() {
             match command {
                 FocusCommand::Floating => {
-                    if let Some(window_id) = floating_entry {
+                    if let Some(window_id) =
+                        floating_entry.or_else(|| self.floating_layer.entry_point())
+                    {
                         self.focus_owner = FocusOwner::Floating(window_id);
+                        self.floating_layer.touch_recency(window_id);
                     }
                 }
                 FocusCommand::Tiling | FocusCommand::Parent | FocusCommand::Child => {
@@ -239,17 +419,44 @@ impl WindowModel {
                 FocusCommand::Left
                 | FocusCommand::Right
                 | FocusCommand::Up
-                | FocusCommand::Down
-                | FocusCommand::Next
-                | FocusCommand::Prev => {}
+                | FocusCommand::Down => {
+                    if let Some(direction) = command.direction()
+                        && let Some(window_id) =
+                            self.floating_layer.neighbour(current_id, direction)
+                    {
+                        self.focus_owner = FocusOwner::Floating(window_id);
+                        self.floating_layer.touch_recency(window_id);
+                    }
+                }
+                FocusCommand::Next => {
+                    if let Some(window_id) = self
+                        .floating_layer
+                        .neighbour(current_id, crate::FocusDirection::Right)
+                    {
+                        self.focus_owner = FocusOwner::Floating(window_id);
+                        self.floating_layer.touch_recency(window_id);
+                    }
+                }
+                FocusCommand::Prev => {
+                    if let Some(window_id) = self
+                        .floating_layer
+                        .neighbour(current_id, crate::FocusDirection::Left)
+                    {
+                        self.focus_owner = FocusOwner::Floating(window_id);
+                        self.floating_layer.touch_recency(window_id);
+                    }
+                }
             }
             return self.focus_owner != previous;
         }
 
         match command {
             FocusCommand::Floating => {
-                if let Some(window_id) = floating_entry {
+                if let Some(window_id) =
+                    floating_entry.or_else(|| self.floating_layer.entry_point())
+                {
                     self.focus_owner = FocusOwner::Floating(window_id);
+                    self.floating_layer.touch_recency(window_id);
                 }
             }
             FocusCommand::Tiling => self.synchronize_focus_from_tree(),
@@ -311,12 +518,28 @@ impl EngineState {
         self.model.retile(window_ids, screen_bounds);
     }
 
+    pub fn add_floating_window(&mut self, window_id: WindowId) {
+        self.model.add_floating_window(window_id);
+    }
+
+    pub fn touch_floating_recency(&mut self, window_id: WindowId) {
+        self.model.touch_floating_recency(window_id);
+    }
+
+    pub fn focus_floating_window(&mut self, window_id: WindowId) -> bool {
+        self.model.focus_floating_window(window_id)
+    }
+
     pub fn focused_window_id(&self) -> Option<WindowId> {
         self.model.focused_window_id()
     }
 
     pub fn remove_window(&mut self, window_id: WindowId) {
         self.model.remove_window(window_id);
+    }
+
+    pub fn reconcile_live_window(&mut self, live: &LiveWindow, screen_bounds: Rect) -> WindowClass {
+        self.model.reconcile_live_window(live, screen_bounds)
     }
 
     pub const fn current_space(&self) -> Option<SpaceId> {
@@ -358,8 +581,8 @@ impl EngineState {
 mod tests {
     use super::{EngineCommand, EngineCommandResult, EngineState, LayoutCommandStatus};
     use crate::{
-        ContainerNode, FocusCommand, FocusOwner, LayoutConfig, NodeId, Rect, SpaceId,
-        SplitOrientation, WindowId,
+        ContainerNode, FocusCommand, FocusOwner, LayoutConfig, LiveWindow, NodeId, Rect, SpaceId,
+        SplitOrientation, WindowClass, WindowId,
     };
 
     #[test]
@@ -586,5 +809,188 @@ mod tests {
         assert_eq!(engine.model().focus_owner(), FocusOwner::None);
         engine.switch_space(SpaceId(1));
         assert_eq!(engine.model().focus_owner(), FocusOwner::Tiling(NodeId(2)));
+    }
+
+    #[test]
+    fn floating_focus_uses_mru_and_preserves_the_last_tiling_owner() {
+        let mut engine = focusable_engine();
+        focus(&mut engine, FocusCommand::Right);
+        engine.add_floating_window(WindowId(71));
+        engine.add_floating_window(WindowId(72));
+        engine.add_floating_window(WindowId(73));
+        engine.touch_floating_recency(WindowId(71));
+
+        assert!(matches!(
+            focus(&mut engine, FocusCommand::Floating),
+            EngineCommandResult::Focused {
+                owner: FocusOwner::Floating(WindowId(71)),
+                focused_window: Some(WindowId(71)),
+                ..
+            }
+        ));
+        assert!(matches!(
+            focus(&mut engine, FocusCommand::Right),
+            EngineCommandResult::Focused {
+                owner: FocusOwner::Floating(WindowId(72)),
+                ..
+            }
+        ));
+        assert!(matches!(
+            focus(&mut engine, FocusCommand::Up),
+            EngineCommandResult::Focused {
+                owner: FocusOwner::Floating(WindowId(72)),
+                changed: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            focus(&mut engine, FocusCommand::Tiling),
+            EngineCommandResult::Focused {
+                owner: FocusOwner::Tiling(NodeId(2)),
+                focused_window: Some(WindowId(2)),
+                ..
+            }
+        ));
+        assert!(matches!(
+            focus(&mut engine, FocusCommand::Floating),
+            EngineCommandResult::Focused {
+                owner: FocusOwner::Floating(WindowId(72)),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn toggle_floating_moves_the_last_leaf_out_and_back_in() {
+        let mut engine = EngineState::new(LayoutConfig::default());
+        engine.switch_space(SpaceId(1));
+        engine.retile(&[WindowId(55)], Rect::new(0.0, 0.0, 800.0, 600.0));
+
+        assert_eq!(
+            engine.execute(EngineCommand::ToggleFloating),
+            EngineCommandResult::ToggledFloating {
+                layer: Some(WindowClass::Floating),
+            }
+        );
+        assert!(engine.model().tree.all_window_ids().is_empty());
+        assert_eq!(engine.model().floating_layer().order(), &[WindowId(55)]);
+        assert_eq!(
+            engine.model().focus_owner(),
+            FocusOwner::Floating(WindowId(55))
+        );
+
+        assert_eq!(
+            engine.execute(EngineCommand::ToggleFloating),
+            EngineCommandResult::ToggledFloating {
+                layer: Some(WindowClass::Tiled),
+            }
+        );
+        assert_eq!(engine.model().tree.all_window_ids(), vec![WindowId(55)]);
+        assert!(engine.model().floating_layer().is_empty());
+        assert_eq!(engine.focused_window_id(), Some(WindowId(55)));
+    }
+
+    #[test]
+    fn dropping_the_focused_float_falls_back_to_the_mru_survivor() {
+        let mut engine = EngineState::new(LayoutConfig::default());
+        engine.add_floating_window(WindowId(1));
+        engine.add_floating_window(WindowId(2));
+        focus(&mut engine, FocusCommand::Floating);
+        assert_eq!(
+            engine.model().focus_owner(),
+            FocusOwner::Floating(WindowId(2))
+        );
+
+        engine.remove_window(WindowId(2));
+        assert_eq!(
+            engine.model().focus_owner(),
+            FocusOwner::Floating(WindowId(1))
+        );
+        assert_eq!(engine.focused_window_id(), Some(WindowId(1)));
+    }
+
+    #[test]
+    fn dropping_the_last_float_falls_back_to_the_tree_focus() {
+        let mut engine = focusable_engine();
+        focus(&mut engine, FocusCommand::Right);
+        engine.add_floating_window(WindowId(77));
+        focus(&mut engine, FocusCommand::Floating);
+        engine.remove_window(WindowId(77));
+        assert_eq!(engine.model().focus_owner(), FocusOwner::Tiling(NodeId(2)));
+        assert_eq!(engine.focused_window_id(), Some(WindowId(2)));
+    }
+
+    fn live_window(id: WindowId, subrole: Option<&str>, is_resizable: bool) -> LiveWindow {
+        LiveWindow {
+            window: crate::Window {
+                id,
+                pid: crate::ProcessId(999),
+                app_name: Some("Synthetic".into()),
+                layer: crate::WindowLayer::Normal,
+                is_on_screen: true,
+                snapshot: None,
+                cg_bounds: Some(Rect::new(0.0, 0.0, 400.0, 300.0)),
+            },
+            frame: Some(Rect::new(20.0, 20.0, 400.0, 300.0)),
+            title: Some("Synthetic".into()),
+            subrole: subrole.map(str::to_owned),
+            is_movable: true,
+            is_resizable,
+            is_minimized: false,
+            is_full_screen: false,
+            is_hidden: false,
+        }
+    }
+
+    #[test]
+    fn reconciliation_classifies_dialogs_outside_the_tree_and_standard_windows_inside_it() {
+        let mut engine = EngineState::new(LayoutConfig::default());
+        let bounds = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let dialog = live_window(WindowId(1), Some(&["AX", "Dialog"].concat()), true);
+        assert_eq!(
+            engine.reconcile_live_window(&dialog, bounds),
+            WindowClass::Floating
+        );
+        assert!(engine.model().tree.all_window_ids().is_empty());
+        assert_eq!(engine.model().floating_layer().order(), &[WindowId(1)]);
+
+        let standard = live_window(WindowId(2), Some(&["AX", "StandardWindow"].concat()), true);
+        assert_eq!(
+            engine.reconcile_live_window(&standard, bounds),
+            WindowClass::Tiled
+        );
+        assert_eq!(engine.model().tree.all_window_ids(), vec![WindowId(2)]);
+        assert_eq!(engine.model().floating_layer().order(), &[WindowId(1)]);
+    }
+
+    #[test]
+    fn a_subrole_change_moves_a_window_across_the_layer_boundary() {
+        let mut engine = EngineState::new(LayoutConfig::default());
+        let bounds = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let standard = live_window(WindowId(1), Some(&["AX", "StandardWindow"].concat()), true);
+        engine.reconcile_live_window(&standard, bounds);
+        assert_eq!(engine.model().tree.all_window_ids(), vec![WindowId(1)]);
+
+        let dialog = live_window(WindowId(1), Some(&["AX", "Dialog"].concat()), true);
+        engine.reconcile_live_window(&dialog, bounds);
+        assert!(engine.model().tree.all_window_ids().is_empty());
+        assert_eq!(engine.model().floating_layer().order(), &[WindowId(1)]);
+    }
+
+    #[test]
+    fn a_user_floated_standard_window_stays_floating_during_reconciliation() {
+        let mut engine = EngineState::new(LayoutConfig::default());
+        let bounds = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let standard = live_window(WindowId(1), Some(&["AX", "StandardWindow"].concat()), true);
+        engine.reconcile_live_window(&standard, bounds);
+        engine.execute(EngineCommand::ToggleFloating);
+        assert_eq!(engine.model().floating_layer().order(), &[WindowId(1)]);
+
+        assert_eq!(
+            engine.reconcile_live_window(&standard, bounds),
+            WindowClass::Floating
+        );
+        assert!(engine.model().tree.all_window_ids().is_empty());
+        assert_eq!(engine.model().floating_layer().order(), &[WindowId(1)]);
     }
 }

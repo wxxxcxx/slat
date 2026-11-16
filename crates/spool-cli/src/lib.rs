@@ -25,7 +25,10 @@ pub fn run(args: &[String]) -> i32 {
         }
         "status" => status(),
         "focus" => focus(&args[1..]),
+        "move" => move_floating(&args[1..]),
+        "resize" => resize_floating(&args[1..]),
         "toggle" => toggle(),
+        "toggleFloating" => toggle_floating(),
         "layout" => layout(&args[1..]),
         "reconcile" => reconcile(),
         "quit" => quit(),
@@ -68,6 +71,85 @@ fn focus(args: &[String]) -> i32 {
             .and_then(serde_json::Value::as_str)
             .unwrap_or("none");
         println!("✅ Focus shifted {direction}. Current focused window: #{focused}");
+    } else {
+        println!(
+            "❌ Failed: {}",
+            response.error.unwrap_or_else(|| "Unknown error".into())
+        );
+    }
+    0
+}
+
+fn move_floating(args: &[String]) -> i32 {
+    geometry_command(args, "moveWindow", "Move", "↔️", "move")
+}
+
+fn resize_floating(args: &[String]) -> i32 {
+    geometry_command(args, "resizeWindow", "Resize", "⤢", "resize")
+}
+
+fn geometry_command(args: &[String], method: &str, label: &str, icon: &str, verb: &str) -> i32 {
+    let Some(direction) = args.first() else {
+        println!("Error: Missing direction. Expected: left, right, up, down");
+        return 1;
+    };
+    let mut request = request(method);
+    request.params = Some(std::collections::HashMap::from([(
+        "direction".into(),
+        direction.clone(),
+    )]));
+    let client = RpcClient::new(socket_path());
+    let response = match client.call(request, Duration::from_secs(3)) {
+        Ok(response) => response,
+        Err(_) => {
+            println!(
+                "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
+            );
+            return 0;
+        }
+    };
+    if response.success {
+        let outcome = response
+            .data
+            .as_ref()
+            .and_then(|data| data.get("outcome"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("unknown");
+        println!("{icon}  {label} {direction}: {outcome}");
+    } else {
+        println!(
+            "❌ Failed: {}",
+            response.error.unwrap_or_else(|| "Unknown error".into())
+        );
+    }
+    let _ = verb;
+    0
+}
+
+fn toggle_floating() -> i32 {
+    let client = RpcClient::new(socket_path());
+    let response = match client.call(request("toggleFloating"), Duration::from_secs(3)) {
+        Ok(response) => response,
+        Err(_) => {
+            println!(
+                "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
+            );
+            return 0;
+        }
+    };
+    if response.success {
+        let layer = response
+            .data
+            .as_ref()
+            .and_then(|data| data.get("layer"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("none");
+        match layer {
+            "tiled" => println!("✅ Focused window is now tiled."),
+            "floating" => println!("✅ Focused window is now floating."),
+            "none" => println!("↔️  Toggle floating: no switchable window is focused."),
+            other => println!("⚠️  Toggle floating: daemon reported an unknown layer '{other}'."),
+        }
     } else {
         println!(
             "❌ Failed: {}",
@@ -252,12 +334,21 @@ fn socket_path() -> PathBuf {
 
 fn print_help() {
     println!("Spool CLI");
-    println!("Usage: spool <run|status|focus|reconcile|toggle|layout|quit|config>");
+    println!(
+        "Usage: spool <run|status|focus|move|resize|reconcile|toggle|toggleFloating|layout|quit|config>"
+    );
     println!(
         "  spool focus <dir>       Move focus: left | right | up | down | parent | child | next | prev | floating | tiling"
     );
+    println!(
+        "  spool move <dir>        Nudge the focused floating window 20px: left | right | up | down"
+    );
+    println!(
+        "  spool resize <dir>      Grow/shrink the focused floating window 20px: left | right | up | down"
+    );
     println!("  spool reconcile         Reconcile system facts without rebuilding the tree");
     println!("  spool toggle            Toggle tiling on/off (enable / pause)");
+    println!("  spool toggleFloating    Toggle the focused window between tree and floating layer");
     println!("  spool layout <orient>   Flip the focused container's orientation chain");
     println!();
     println!("Config Commands (no daemon needed):");

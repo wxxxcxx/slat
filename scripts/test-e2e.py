@@ -402,12 +402,30 @@ def command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
             {"focusedWindow": "42"},
         )
 
+    for outcome in ("applied", "refused", "clamped(Rect(x: 1.0, y: 2.0, w: 300.0, h: 200.0))", "noFloatingFocus"):
+        parity(
+            f"move outcome {outcome}",
+            ["move", "right"],
+            {"outcome": outcome},
+        )
+        parity(
+            f"resize outcome {outcome}",
+            ["resize", "left"],
+            {"outcome": outcome},
+        )
+    parity("toggle floating tiled", ["toggleFloating"], {"layer": "tiled"})
+    parity("toggle floating floating", ["toggleFloating"], {"layer": "floating"})
+    parity("toggle floating none", ["toggleFloating"], {"layer": "none"})
+    parity("toggle floating unknown", ["toggleFloating"], {"layer": "future"})
+
     # Argument failures are decided before touching UDS transport.
     for args in (
         ["layout"],
         ["layout", "diagonal"],
         ["layout", "horizontal", "extra"],
         ["focus"],
+        ["move"],
+        ["resize"],
     ):
         swift = capture([str(swift_binary), *args], env)
         rust = capture([str(rust_binary), *args], env)
@@ -416,7 +434,17 @@ def command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
 
     dead_env = env.copy()
     dead_env["SPOOL_SOCKET_PATH"] = str(root / "not-running.sock")
-    for args in (["reconcile"], ["toggle"], ["layout", "horizontal"], ["focus", "right"]):
+    for args in (
+        ["reconcile"],
+        ["toggle"],
+        ["toggleFloating"],
+        ["layout", "horizontal"],
+        ["focus", "right"],
+        ["focus", "floating"],
+        ["focus", "tiling"],
+        ["move", "right"],
+        ["resize", "down"],
+    ):
         swift = capture([str(swift_binary), *args], dead_env)
         rust = capture([str(rust_binary), *args], dead_env)
         if rust != swift:
@@ -584,6 +612,91 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
         terminate(daemon)
 
 
+def rust_floating_uds_round_trip(binary: Path, root: Path) -> None:
+    socket_path = root / "spool.sock"
+    log_path = root / "daemon.log"
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(socket_path)
+    env["SPOOL_DAEMON_LOG"] = str(log_path)
+    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_E2E_FLOATING_TREE"] = "1"
+    env["SPOOL_E2E_FLOATING_GEOMETRY"] = "applied,refused,applied,applied"
+    daemon = spawn([str(binary), "run"], env, root / "daemon.out")
+    try:
+        wait_until(lambda: is_live(socket_path), "Rust floating daemon")
+        status = rpc(socket_path, "status", "floating-status")
+        assert status["success"] is True
+        assert status["data"]["managedWindows"] == "4"
+        assert status["data"]["tiledWindows"] == "2"
+        assert status["data"]["floatingWindows"] == "2"
+        assert status["data"]["focusedWindowID"] == "102"
+
+        focused = rpc(
+            socket_path,
+            "focus",
+            "floating-focus",
+            params={"direction": "floating"},
+        )
+        assert focused["success"] is True
+        assert focused["data"] == {"focusedWindow": "102"}
+
+        for method, identity, expected in (
+            ("moveWindow", "floating-move-applied", "applied"),
+            ("moveWindow", "floating-move-refused", "refused"),
+            ("resizeWindow", "floating-resize-applied", "applied"),
+        ):
+            response = rpc(
+                socket_path,
+                method,
+                identity,
+                params={"direction": "right"},
+            )
+            assert response == {
+                "id": identity,
+                "success": True,
+                "data": {"outcome": expected},
+            }, response
+
+        invalid = rpc(
+            socket_path,
+            "moveWindow",
+            "floating-move-invalid",
+            params={"direction": "diagonal"},
+        )
+        assert invalid == {
+            "id": "floating-move-invalid",
+            "success": False,
+            "error": "Unknown move direction 'diagonal'",
+        }
+
+        to_tiled = rpc(socket_path, "toggleFloating", "floating-toggle-tiled")
+        assert to_tiled == {
+            "id": "floating-toggle-tiled",
+            "success": True,
+            "data": {"layer": "tiled"},
+        }
+        to_floating = rpc(socket_path, "toggleFloating", "floating-toggle-floating")
+        assert to_floating == {
+            "id": "floating-toggle-floating",
+            "success": True,
+            "data": {"layer": "floating"},
+        }
+
+        cli = run([str(binary), "move", "right"], env=env)
+        assert "↔️  Move right: applied" in cli.stdout
+        resize_cli = run([str(binary), "resize", "down"], env=env)
+        assert "⤢  Resize down: noFloatingFocus" in resize_cli.stdout
+        floating_cli = run([str(binary), "toggleFloating"], env=env)
+        assert "✅ Focused window is now tiled." in floating_cli.stdout
+
+        final_status = rpc(socket_path, "status", "floating-status-final")
+        assert final_status["data"]["managedWindows"] == "4"
+        assert rpc(socket_path, "quit", "floating-quit")["success"] is True
+        wait_exit(daemon, 0)
+    finally:
+        terminate(daemon)
+
+
 def config_command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
     home = root / "config-home"
     home.mkdir()
@@ -682,6 +795,7 @@ def main() -> int:
         engine_dir = root / "engine"
         queued_dir = root / "queued"
         focus_dir = root / "focus"
+        floating_dir = root / "floating"
         for directory in (
             lifecycle_dir,
             sigkill_dir,
@@ -692,6 +806,7 @@ def main() -> int:
             engine_dir,
             queued_dir,
             focus_dir,
+            floating_dir,
         ):
             directory.mkdir()
 
@@ -709,6 +824,8 @@ def main() -> int:
         rust_engine_uds_round_trip(rust_binary, engine_dir)
         print("Rust focus CLI/RPC text, direction graph, and focus state: ok")
         rust_focus_uds_round_trip(rust_binary, focus_dir)
+        print("Rust floating RPC/CLI stack, transfer, and accepted outcomes: ok")
+        rust_floating_uds_round_trip(rust_binary, floating_dir)
         print("Rust daemon reconcile queued behind closed gate: ok")
         rust_queued_reconcile(rust_binary, queued_dir)
         print("Rust/Swift config order and daemon-independent parity: ok")

@@ -4,10 +4,10 @@
 
 Blocked by: 18
 
-Status: ready-for-agent
+Status: resolved
 
-- [ ] 实现浮动分类、栈序、MRU 序和单一 FocusOwner，不把浮动节点塞进 Container Tree。
-- [ ] `focus floating`、`focus tiling`、`move`、`resize`、`toggleFloating` 的 RPC、CLI 输出和退出码完成 parity。
-- [ ] 浮动窗口被拒绝写入时返回 accepted + outcome，不误报传输失败。
-- [ ] 浮动层 Z 序、焦点回退和树/浮层互转保持现有行为。
-- [ ] 相关 Floating、WindowClassifier、FloatingGeometry 与指令 wiring suites 有终态替代，真实窗口写入 probe 通过。
+- [x] 实现浮动分类、栈序、MRU 序和单一 FocusOwner，不把浮动节点塞进 Container Tree。
+- [x] `focus floating`、`focus tiling`、`move`、`resize`、`toggleFloating` 的 RPC、CLI 输出和退出码完成 parity。
+- [x] 浮动窗口被拒绝写入时返回 accepted + outcome，不误报传输失败。
+- [x] 浮动层 Z 序、焦点回退和树/浮层互转保持现有行为。
+- [x] 相关 Floating、WindowClassifier、FloatingGeometry 与指令 wiring suites 有终态替代，真实窗口写入 probe 通过。

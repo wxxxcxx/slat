@@ -2,16 +2,19 @@ use crate::standin_host::EngineStandIns;
 use serde_json::{Value, json};
 use spool_domain::{
     DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayInfo, EngineCommand,
-    EngineCommandResult, EngineState, FocusBackdropPlacement, FocusBackdropPresenting, FocusOwner,
-    LayoutConfig, ManualReconcileOutcome, ProcessId, ReconcileGate, ReconcileScheduler, SyncStep,
+    EngineCommandResult, EngineState, FloatingGeometry, FocusBackdropPlacement,
+    FocusBackdropPresenting, FocusDirection, FocusOwner, GeometryOutcome, LayoutConfig,
+    ManualReconcileOutcome, ProcessId, ReconcileGate, ReconcileScheduler, Rect, SyncStep,
     SystemEvent, SystemEventObserving, WindowFactChange, WindowFilterOptions, WindowId,
     WindowObservationFailure, WindowObserving, WindowReading, WindowWriting, apply_layout,
 };
+#[cfg(debug_assertions)]
+use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SCHEMA: &str = "engine-v1";
 
@@ -46,6 +49,9 @@ where
     managed_processes: Vec<ProcessId>,
     backdrop: Box<dyn FocusBackdropPresenting>,
     desktop_io_enabled: bool,
+    floating_geometry_settling: bool,
+    #[cfg(debug_assertions)]
+    e2e_geometry_outcomes: VecDeque<GeometryOutcome>,
 }
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -75,6 +81,9 @@ where
             managed_processes: Vec::new(),
             backdrop: ui.backdrop,
             desktop_io_enabled: true,
+            floating_geometry_settling: false,
+            #[cfg(debug_assertions)]
+            e2e_geometry_outcomes: VecDeque::new(),
         }
     }
 
@@ -97,6 +106,26 @@ where
     }
 
     pub(crate) fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
+        if self.floating_geometry_settling {
+            return match command {
+                EngineCommand::Toggle => EngineCommandResult::Toggled {
+                    tiling_enabled: self.engine.tiling_enabled(),
+                },
+                EngineCommand::ToggleFloating => {
+                    EngineCommandResult::ToggledFloating { layer: None }
+                }
+                EngineCommand::Layout(orientation) => EngineCommandResult::Layout {
+                    status: spool_domain::LayoutCommandStatus::Unchanged,
+                    orientation,
+                },
+                EngineCommand::Focus { command, .. } => EngineCommandResult::Focused {
+                    command,
+                    owner: self.engine.model().focus_owner(),
+                    focused_window: self.engine.focused_window_id(),
+                    changed: false,
+                },
+            };
+        }
         let result = self.engine.execute(command);
         match result {
             EngineCommandResult::Toggled {
@@ -109,19 +138,118 @@ where
                 self.standins.dismiss_all();
                 self.backdrop.present(None);
             }
+            EngineCommandResult::ToggledFloating { layer: Some(_) } => {
+                self.apply_current_layout();
+                self.retain_current_standins();
+                if let Some(window_id) = self.focused_window_id() {
+                    self.activate_window(window_id);
+                }
+                if self.engine.model().focus_owner().is_floating() {
+                    self.raise_floating_windows();
+                }
+                self.present_focus_backdrop();
+            }
+            EngineCommandResult::ToggledFloating { layer: None } => {
+                self.present_focus_backdrop();
+            }
             EngineCommandResult::Layout {
                 status: spool_domain::LayoutCommandStatus::Changed,
                 ..
             } => self.apply_current_layout(),
             EngineCommandResult::Layout { .. } => {}
-            EngineCommandResult::Focused { focused_window, .. } => {
+            EngineCommandResult::Focused {
+                focused_window,
+                owner,
+                ..
+            } => {
                 if let Some(window_id) = focused_window {
                     self.activate_window(window_id);
+                }
+                if owner.is_floating() {
+                    self.raise_floating_windows();
                 }
                 self.present_focus_backdrop();
             }
         }
         result
+    }
+
+    pub(crate) fn move_floating(&mut self, direction: FocusDirection) -> Option<GeometryOutcome> {
+        self.apply_floating_geometry(direction, false)
+    }
+
+    pub(crate) fn resize_floating(&mut self, direction: FocusDirection) -> Option<GeometryOutcome> {
+        self.apply_floating_geometry(direction, true)
+    }
+
+    fn apply_floating_geometry(
+        &mut self,
+        direction: FocusDirection,
+        resize: bool,
+    ) -> Option<GeometryOutcome> {
+        if self.floating_geometry_settling {
+            return None;
+        }
+        #[cfg(debug_assertions)]
+        if !self.desktop_io_enabled {
+            return self.e2e_geometry_outcomes.pop_front();
+        }
+        if !self.desktop_io_enabled {
+            return None;
+        }
+        let window_id = self.engine.model().focus_owner().floating_window_id()?;
+        let live = self.desktop.live_window(window_id).ok().flatten()?;
+        if (resize && !live.is_resizable) || (!resize && !live.is_movable) {
+            return Some(GeometryOutcome::Refused);
+        }
+        let before = live.frame?;
+        let requested = if resize {
+            FloatingGeometry::resize_target(before, direction)
+        } else {
+            FloatingGeometry::move_target(before, direction)
+        };
+
+        self.floating_geometry_settling = true;
+        self.scheduler.set_gate(ReconcileGate::Settling, false);
+        let write_result = self.writer.place(window_id, requested, false);
+        let observed = self.await_floating_geometry(window_id, before);
+        self.scheduler.set_gate(ReconcileGate::Settling, true);
+        self.floating_geometry_settling = false;
+
+        if let Err(error) = write_result {
+            let mut fields = BTreeMap::new();
+            fields.insert("window".into(), window_id.0.to_string());
+            fields.insert("reason".into(), error.to_string());
+            self.diagnostics.report(DiagnosticEvent::new(
+                spool_domain::DiagnosticLevel::Error,
+                "floating geometry write refused",
+                fields,
+                BTreeMap::new(),
+            ));
+        }
+        Some(FloatingGeometry::outcome(
+            before,
+            requested,
+            observed.unwrap_or(before),
+        ))
+    }
+
+    fn await_floating_geometry(&self, window_id: WindowId, before: Rect) -> Option<Rect> {
+        let deadline = Instant::now() + Duration::from_millis(spool_domain::SETTLE_TIMEOUT_MILLIS);
+        loop {
+            if let Ok(Some(live)) = self.desktop.live_window(window_id)
+                && let Some(current) = live.frame
+                && !FloatingGeometry::rects_equal(current, before)
+            {
+                return Some(current);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(
+                spool_domain::SETTLE_POLL_INTERVAL_MILLIS,
+            ));
+        }
     }
 
     pub(crate) fn on_window_fact(&mut self, change: WindowFactChange) {
@@ -158,6 +286,15 @@ where
         self.scheduler.set_gate(gate, open);
     }
 
+    pub(crate) fn is_floating_geometry_settling(&self) -> bool {
+        self.floating_geometry_settling
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_floating_geometry_settling_for_test(&mut self, settling: bool) {
+        self.floating_geometry_settling = settling;
+    }
+
     pub(crate) fn is_enabled(&self) -> bool {
         self.engine.tiling_enabled()
     }
@@ -167,7 +304,12 @@ where
     }
 
     pub(crate) fn floating_window_count(&self) -> usize {
-        0
+        self.engine.model().floating_layer().len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn floating_order(&self) -> Vec<WindowId> {
+        self.engine.model().floating_layer().order().to_vec()
     }
 
     pub(crate) fn focused_window_id(&self) -> Option<WindowId> {
@@ -184,6 +326,27 @@ where
             display.visible_frame,
         );
         self.present_focus_backdrop();
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn seed_floating_tree_for_e2e(&mut self) {
+        let Some(display) = self.target_display() else {
+            return;
+        };
+        self.engine
+            .retile(&[WindowId(1), WindowId(2)], display.visible_frame);
+        self.engine.add_floating_window(WindowId(101));
+        self.engine.add_floating_window(WindowId(102));
+        self.engine.focus_floating_window(WindowId(102));
+        self.present_focus_backdrop();
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn set_e2e_geometry_outcomes(
+        &mut self,
+        outcomes: impl IntoIterator<Item = GeometryOutcome>,
+    ) {
+        self.e2e_geometry_outcomes = outcomes.into_iter().collect();
     }
 
     #[cfg(debug_assertions)]
@@ -205,27 +368,57 @@ where
             return;
         };
         self.engine.switch_space(active_space);
-        let window_ids = match self
-            .desktop
-            .windows(WindowFilterOptions::standard_visible(), Some(&display.id))
-        {
-            Ok(windows) => windows
-                .into_iter()
-                .map(|window| window.id)
-                .collect::<Vec<_>>(),
+        let live_windows = match self.current_managed_live_windows(&display) {
+            Ok(windows) => windows,
             Err(error) => {
-                self.report_error("current Space windows unreadable", error.to_string());
+                self.report_error("current Space windows unreadable", error);
                 return;
             }
         };
-        for window_id in &window_ids {
+        let mut window_ids = Vec::new();
+        for live in live_windows {
+            let window_id = live.id();
             self.engine
-                .forget_from_other_spaces(*window_id, active_space);
+                .forget_from_other_spaces(window_id, active_space);
+            self.engine
+                .reconcile_live_window(&live, display.visible_frame);
+            window_ids.push(window_id);
         }
-        self.engine.retile(&window_ids, display.visible_frame);
         self.observe_managed_applications(&window_ids);
         self.retain_current_standins();
         self.apply_layout_for(&display);
+    }
+
+    fn current_managed_live_windows(
+        &self,
+        display: &DisplayInfo,
+    ) -> Result<Vec<spool_domain::LiveWindow>, String> {
+        let windows = self
+            .desktop
+            .windows(
+                WindowFilterOptions::on_screen_any_window(),
+                Some(&display.id),
+            )
+            .map_err(|error| error.to_string())?;
+        let mut seen = BTreeSet::new();
+        let mut live_windows = Vec::new();
+        for window in windows {
+            if !seen.insert(window.id) {
+                continue;
+            }
+            let Some(live) = self
+                .desktop
+                .live_window(window.id)
+                .map_err(|error| error.to_string())?
+            else {
+                continue;
+            };
+            if live.is_hidden || live.is_minimized || live.is_full_screen {
+                continue;
+            }
+            live_windows.push(live);
+        }
+        Ok(live_windows)
     }
 
     fn sync_windows(&mut self) {
@@ -312,34 +505,23 @@ where
         self.engine.switch_space(active_space);
         self.report_state_transition("space changed", "space", active_space.0.to_string());
 
-        let tree_is_empty = self.engine.model().tree.all_window_ids().is_empty();
-        if !tree_is_empty {
+        if !self.engine.model().tree.all_window_ids().is_empty() {
             return;
         }
-        let windows = match self
-            .desktop
-            .windows(WindowFilterOptions::standard_visible(), Some(&display.id))
-        {
+        let live_windows = match self.current_managed_live_windows(display) {
             Ok(windows) => windows,
             Err(error) => {
-                self.report_error("first visit to Space unreadable", error.to_string());
+                self.report_error("first visit to Space unreadable", error);
                 return;
             }
         };
-        let mut seen = BTreeSet::new();
-        let window_ids = windows
-            .into_iter()
-            .filter_map(|window| seen.insert(window.id).then_some(window.id))
-            .collect::<Vec<_>>();
-        for window_id in &window_ids {
+        for live in live_windows {
+            let window_id = live.id();
             self.engine
-                .forget_from_other_spaces(*window_id, active_space);
+                .forget_from_other_spaces(window_id, active_space);
+            self.engine
+                .reconcile_live_window(&live, display.visible_frame);
         }
-        self.engine
-            .model_mut()
-            .tree
-            .insert_dwindle(&window_ids, display.visible_frame);
-        self.engine.model_mut().synchronize_focus_from_tree();
     }
 
     fn reconcile_membership(
@@ -347,62 +529,53 @@ where
         current_space: spool_domain::SpaceId,
         display: &DisplayInfo,
     ) -> Result<bool, String> {
-        let current_windows = self
-            .desktop
-            .windows(WindowFilterOptions::standard_visible(), Some(&display.id))
-            .map_err(|error| error.to_string())?;
+        let current_windows = self.current_managed_live_windows(display)?;
+        let current_ids = current_windows
+            .iter()
+            .map(spool_domain::LiveWindow::id)
+            .collect::<BTreeSet<_>>();
         let all_open = self
             .desktop
             .windows(WindowFilterOptions::all(), None)
             .map_err(|error| error.to_string())?;
-        let current_ids = current_windows
-            .iter()
-            .map(|window| window.id)
-            .collect::<BTreeSet<_>>();
         let all_open_ids = all_open
             .iter()
             .map(|window| window.id)
             .collect::<BTreeSet<_>>();
 
-        let mut changed = false;
-
-        // A window moving between Spaces must leave any already initialized
-        // tree before joining the current one. This preserves both trees while
-        // ensuring a window has exactly one tree owner.
-        for window in &current_windows {
-            for space in self.engine.initialized_spaces() {
-                if space != current_space
-                    && self
-                        .engine
-                        .tree_for_space(space)
-                        .is_some_and(|tree| tree.find_leaf(window.id).is_some())
-                {
-                    self.engine.remove_from_space(space, window.id);
-                    changed = true;
-                }
-            }
-            if self.engine.model().tree.find_leaf(window.id).is_none() {
-                self.engine
-                    .model_mut()
-                    .tree
-                    .insert(window.id, display.visible_frame);
-                self.engine.model_mut().synchronize_focus_from_tree();
-                changed = true;
-            }
-        }
-
-        let current_tree_ids = self
+        let mut managed_before = self
             .engine
             .model()
             .tree
             .all_window_ids()
             .into_iter()
             .collect::<BTreeSet<_>>();
-        for window_id in current_tree_ids
+        managed_before.extend(self.engine.model().floating_layer().order().iter().copied());
+        let mut changed = false;
+
+        for live in &current_windows {
+            let window_id = live.id();
+            for space in self.engine.initialized_spaces() {
+                if space != current_space
+                    && self
+                        .engine
+                        .tree_for_space(space)
+                        .is_some_and(|tree| tree.find_leaf(window_id).is_some())
+                {
+                    self.engine.remove_from_space(space, window_id);
+                    changed = true;
+                }
+            }
+            self.engine
+                .reconcile_live_window(live, display.visible_frame);
+        }
+        changed |= current_ids.difference(&managed_before).next().is_some();
+
+        let missing = managed_before
             .difference(&current_ids)
             .copied()
-            .collect::<Vec<_>>()
-        {
+            .collect::<Vec<_>>();
+        for window_id in missing {
             if !all_open_ids.contains(&window_id) {
                 let mut fields = BTreeMap::new();
                 fields.insert("window".into(), window_id.0.to_string());
@@ -412,8 +585,7 @@ where
                     fields,
                     BTreeMap::new(),
                 ));
-                self.engine.model_mut().tree.remove(window_id);
-                self.engine.model_mut().synchronize_focus_from_tree();
+                self.remove_from_current_space(window_id);
                 changed = true;
                 continue;
             }
@@ -430,13 +602,10 @@ where
                 }
             };
             let Some(live) = live else {
-                // The wider all-open read just named it. A single-window race is
-                // not proof that ownership should be dropped.
                 continue;
             };
             if live.is_hidden || live.is_minimized || live.is_full_screen {
-                self.engine.model_mut().tree.remove(window_id);
-                self.engine.model_mut().synchronize_focus_from_tree();
+                self.remove_from_current_space(window_id);
                 changed = true;
                 continue;
             }
@@ -444,8 +613,7 @@ where
             match self.desktop.spaces_of_window(window_id) {
                 Ok(Some(spaces)) if !spaces.is_empty() && spaces.contains(&current_space) => {}
                 Ok(Some(spaces)) => {
-                    self.engine.model_mut().tree.remove(window_id);
-                    self.engine.model_mut().synchronize_focus_from_tree();
+                    self.remove_from_current_space(window_id);
                     changed = true;
                     if !live.is_hidden
                         && !live.is_minimized
@@ -460,8 +628,7 @@ where
                     }
                 }
                 Ok(None) => {
-                    self.engine.model_mut().tree.remove(window_id);
-                    self.engine.model_mut().synchronize_focus_from_tree();
+                    self.remove_from_current_space(window_id);
                     changed = true;
                 }
                 Err(error) => {
@@ -508,11 +675,15 @@ where
             }
         }
 
-        let managed_ids = current_tree_ids
-            .union(&current_ids)
-            .copied()
-            .collect::<Vec<_>>();
-        self.observe_managed_applications(&managed_ids);
+        let mut managed_ids = self
+            .engine
+            .model()
+            .tree
+            .all_window_ids()
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        managed_ids.extend(self.engine.model().floating_layer().order().iter().copied());
+        self.observe_managed_applications(&managed_ids.into_iter().collect::<Vec<_>>());
         Ok(changed)
     }
 
@@ -567,6 +738,12 @@ where
             self.present_focus_backdrop();
             return;
         };
+        if self.engine.model().floating_layer().contains(focused.id()) {
+            self.engine.focus_floating_window(focused.id());
+            self.raise_floating_windows();
+            self.present_focus_backdrop();
+            return;
+        }
         let owner = self.engine.model().focus_owner();
         if let FocusOwner::Tiling(node_id) = owner
             && let Some(node) = self.engine.model().tree.find_node(node_id)
@@ -592,6 +769,28 @@ where
         if let Err(error) = self.writer.activate(window_id) {
             self.report_window_error("focus activation refused", window_id, error.to_string());
         }
+    }
+
+    fn raise_floating_windows(&self) {
+        let order = self
+            .engine
+            .model()
+            .floating_layer()
+            .raise_sequence()
+            .to_vec();
+        for window_id in order {
+            if let Err(error) = self.writer.raise(window_id) {
+                self.report_window_error(
+                    "floating window raise refused",
+                    window_id,
+                    error.to_string(),
+                );
+            }
+        }
+    }
+
+    fn remove_from_current_space(&mut self, window_id: WindowId) {
+        self.engine.remove_window(window_id);
     }
 
     fn present_focus_backdrop(&mut self) {
@@ -751,11 +950,12 @@ mod tests {
     use spool_domain::{
         DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId, DisplayInfo,
         EngineCommand, EngineCommandResult, FocusBackdropPlacement, FocusBackdropPresenting,
-        FocusCommand, FocusOwner, LayoutConfig, LiveWindow, ManualReconcileOutcome, Point,
-        ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect, SnapshotTarget, SpaceId,
-        SplitOrientation, StandIn, StandInContent, StandInPresenter, Window, WindowFactChange,
-        WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowObservationFailure,
-        WindowObserving, WindowReading, WindowWriteError, WindowWriting,
+        FocusCommand, FocusDirection, FocusOwner, GeometryOutcome, LayoutConfig, LiveWindow,
+        ManualReconcileOutcome, Point, ProcessId, ReadError, ReconcileGate, Rect,
+        Rect as DomainRect, SnapshotTarget, SpaceId, SplitOrientation, StandIn, StandInContent,
+        StandInPresenter, Window, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
+        WindowLimits, WindowObservationFailure, WindowObserving, WindowReading, WindowWriteError,
+        WindowWriting,
     };
     use spool_domain::{SystemEvent, SystemEventObserving};
     use std::cell::RefCell;
@@ -775,7 +975,9 @@ mod tests {
         writes: usize,
         fail_spaces_for: Option<WindowId>,
         clamp_frames_to: Option<Rect>,
+        reject_writes_for: Option<WindowId>,
         activated: Vec<WindowId>,
+        raised: Vec<WindowId>,
         backdrop: Vec<Option<FocusBackdropPlacement>>,
     }
 
@@ -886,12 +1088,16 @@ mod tests {
         ) -> Result<(), WindowWriteError> {
             let mut world = self.0.borrow_mut();
             world.writes += 1;
+            if world.reject_writes_for == Some(window_id) {
+                return Err(WindowWriteError::Platform("synthetic refusal".into()));
+            }
             let stored_frame = world.clamp_frames_to.unwrap_or(frame);
             world.frames.insert(window_id, stored_frame);
             Ok(())
         }
 
-        fn raise(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+        fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+            self.0.borrow_mut().raised.push(window_id);
             Ok(())
         }
 
@@ -1079,7 +1285,9 @@ mod tests {
             writes: 0,
             fail_spaces_for: None,
             clamp_frames_to: None,
+            reject_writes_for: None,
             activated: Vec::new(),
+            raised: Vec::new(),
             backdrop: Vec::new(),
         };
         let state = Rc::new(RefCell::new(world));
@@ -1414,7 +1622,9 @@ mod tests {
             writes: 0,
             fail_spaces_for: None,
             clamp_frames_to: None,
+            reject_writes_for: None,
             activated: Vec::new(),
+            raised: Vec::new(),
             backdrop: Vec::new(),
         };
         let state = Rc::new(RefCell::new(world));
@@ -1489,5 +1699,124 @@ mod tests {
 
         host.execute(EngineCommand::Toggle);
         assert_eq!(world.borrow().backdrop.last(), Some(&None));
+    }
+
+    fn dialog_window(id: WindowId) -> LiveWindow {
+        let mut window = live_window(id);
+        window.subrole = Some(["AX", "Dialog"].concat());
+        window
+    }
+
+    fn host_with_dialog() -> (
+        EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+        Rc<RefCell<TestWorld>>,
+        TestDiagnostics,
+        WindowId,
+    ) {
+        let (mut host, world, diagnostics) = host_with_state();
+        let id = WindowId(3);
+        world.borrow_mut().windows.push(dialog_window(id));
+        world.borrow_mut().spaces.insert(id, vec![SpaceId(7)]);
+        world
+            .borrow_mut()
+            .frames
+            .insert(id, Rect::new(300.0, 200.0, 400.0, 300.0));
+        host.start();
+        let _ = host.execute(EngineCommand::Focus {
+            command: FocusCommand::Floating,
+            floating_entry: None,
+        });
+        assert_eq!(host.focused_window_id(), Some(id));
+        (host, world, diagnostics, id)
+    }
+
+    #[test]
+    fn move_and_resize_use_the_focused_float_and_report_geometry_outcomes() {
+        let (mut host, world, _, id) = host_with_dialog();
+        let before = world.borrow().frames[&id];
+        let moved = host
+            .move_floating(FocusDirection::Right)
+            .expect("a focused float accepts a move");
+        assert_eq!(moved, GeometryOutcome::Applied);
+        let after_move = world.borrow().frames[&id];
+        assert_eq!(
+            after_move.origin.x,
+            before.origin.x + spool_domain::MOVE_STEP
+        );
+        assert_eq!(after_move.origin.y, before.origin.y);
+
+        let resized = host
+            .resize_floating(FocusDirection::Down)
+            .expect("a focused float accepts a resize");
+        assert_eq!(resized, GeometryOutcome::Applied);
+        let after_resize = world.borrow().frames[&id];
+        assert_eq!(
+            after_resize.size.height,
+            after_move.size.height + spool_domain::RESIZE_STEP
+        );
+    }
+
+    #[test]
+    fn a_refused_floating_write_is_an_outcome_not_a_transport_failure() {
+        let (mut host, world, diagnostics, id) = host_with_dialog();
+        world.borrow_mut().reject_writes_for = Some(id);
+        assert_eq!(
+            host.move_floating(FocusDirection::Left),
+            Some(GeometryOutcome::Refused)
+        );
+        assert!(diagnostics.0.borrow().iter().any(|event| {
+            event.message == "floating geometry write refused"
+                && event.fields.get("window") == Some(&id.0.to_string())
+        }));
+    }
+
+    #[test]
+    fn a_partial_floating_write_is_reported_as_a_clamped_actual_frame() {
+        let (mut host, world, _, id) = host_with_dialog();
+        let before = world.borrow().frames[&id];
+        let clamped = Rect::new(
+            before.origin.x + 10.0,
+            before.origin.y,
+            before.size.width,
+            before.size.height,
+        );
+        world.borrow_mut().clamp_frames_to = Some(clamped);
+        assert_eq!(
+            host.move_floating(FocusDirection::Right),
+            Some(GeometryOutcome::Clamped(clamped))
+        );
+    }
+
+    #[test]
+    fn floating_raise_is_bottom_to_top_and_active_float_is_activated() {
+        let (mut host, world, _, id) = host_with_dialog();
+        world.borrow_mut().raised.clear();
+        world.borrow_mut().activated.clear();
+        host.execute(EngineCommand::Focus {
+            command: FocusCommand::Floating,
+            floating_entry: None,
+        });
+        assert_eq!(world.borrow().activated, vec![id]);
+        assert_eq!(host.floating_order(), vec![id]);
+        assert!(world.borrow().raised.contains(&id));
+    }
+
+    #[test]
+    fn active_floating_settle_rejects_reentrant_focus_toggle_and_geometry() {
+        let (mut host, _, _, id) = host_with_dialog();
+        host.set_floating_geometry_settling_for_test(true);
+        let focused_before = host.focused_window_id();
+        let _ = host.execute(EngineCommand::Focus {
+            command: FocusCommand::Tiling,
+            floating_entry: None,
+        });
+        assert_eq!(host.focused_window_id(), focused_before);
+        assert_eq!(
+            host.execute(EngineCommand::ToggleFloating),
+            EngineCommandResult::ToggledFloating { layer: None }
+        );
+        assert_eq!(host.move_floating(FocusDirection::Right), None);
+        assert_eq!(host.focused_window_id(), Some(id));
+        assert!(host.floating_order().contains(&id));
     }
 }
