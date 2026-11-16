@@ -60,3 +60,4 @@
 - 向 crates.io 发布任何 Spool Rust crate；所有 crate 均 `publish = false`，本迁移不承担外部 API 兼容性。
 
 - [Ticket 22 — Stand-in、截图与四态代理](issues/22-standins-capture-four-state.md): Rust 复用单一四态与 per-Space 生命周期，新增 AppKit stand-in、后台 ScreenCaptureKit worker、generation 失效保护与真实系统证据；实际 Space 切换与 F3 保留为明确证据边界。
+- [Ticket 24 — 全局热键](issues/24-global-hotkeys.md): Rust 使用配置驱动的 session `CGEventTap`、精确 chord 匹配、消费与 local-monitor fallback；所有 action 复用 canonical RPC 命令入口，真机 probe 覆盖下游消费、恢复及无 App 的 daemon-only 操作。

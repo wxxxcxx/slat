@@ -942,6 +942,16 @@ def deterministic_standin_slices() -> None:
     run(["cargo", "test", "-p", "spool-daemon", "engine_host::tests"])
 
 
+def deterministic_hotkey_slices() -> None:
+    """Exercise Lua configuration, exact action routing, and tap fallback wiring.
+
+    Real CGEventTap creation, event consumption, re-enable, and daemon-only
+    operation belong to `./scripts/test-system`.
+    """
+    run(["cargo", "test", "-p", "spool-daemon", "hotkey_router::tests"])
+    run(["cargo", "test", "-p", "spool-platform", "hotkeys::tests"])
+
+
 def main() -> int:
     print("Building Swift and Rust migration variants...")
     run(["./scripts/build", "--daemon", "swift"])
@@ -1001,6 +1011,8 @@ def main() -> int:
         config_command_parity(rust_binary, swift_binary, config_dir)
         print("Deterministic drag/swap/split-handle/four-state slices: ok")
         deterministic_standin_slices()
+        print("Deterministic Lua-to-hotkey command and tap fallback slices: ok")
+        deterministic_hotkey_slices()
 
     print("Lifecycle E2E checks passed.")
     return 0

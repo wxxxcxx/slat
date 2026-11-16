@@ -27,10 +27,11 @@ objc2-application-services = { version = "0.3.2", default-features = false, feat
 ] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
   "std", "alloc", "CFArray", "CFData", "CFDate", "CFDictionary", "CFNumber",
-  "CFString", "CFUUID", "CFCGTypes", "objc2",
+  "CFMachPort", "CFRunLoop", "CFString", "CFUUID", "CFCGTypes", "libc", "objc2",
 ] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
-  "std", "libc", "CGDirectDisplay", "CGEvent", "CGEventSource", "CGEventTypes", "CGImage", "CGWindow",
+  "std", "libc", "CGDirectDisplay", "CGEvent", "CGEventSource", "CGEventTypes", "CGImage",
+  "CGRemoteOperation", "CGWindow",
 ] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
   "std", "CALayer", "objc2-core-foundation", "objc2-core-graphics",
