@@ -1,7 +1,9 @@
 use objc2_application_services::{AXError, AXIsProcessTrusted, AXUIElement, AXValue, AXValueType};
-use objc2_core_foundation::{CFArray, CFRetained, CFString, CFType};
+use objc2_core_foundation::{CFArray, CFBoolean, CFRetained, CFString, CFType};
 use objc2_foundation::{NSPoint, NSSize};
-use spool_domain::{LiveWindow, ProcessId, ReadError, Rect, Window, WindowId, WindowLimits};
+use spool_domain::{
+    LiveWindow, ProcessId, ReadError, Rect, Window, WindowId, WindowLimits, WindowWriteError,
+};
 use std::ptr::{self, NonNull};
 
 const MESSAGING_TIMEOUT_SECONDS: f32 = 0.25;
@@ -120,6 +122,65 @@ pub(crate) fn focused_window()
         return Err(ax_error(error, "reading the focused window PID"));
     }
     Ok(Some((window_id, ProcessId(pid), window)))
+}
+
+pub(crate) fn set_position(
+    element: &AXUIElement,
+    name: &str,
+    origin: spool_domain::Point,
+) -> Result<(), WindowWriteError> {
+    let mut point = NSPoint::new(origin.x, origin.y);
+    let value = unsafe { AXValue::new(AXValueType::CGPoint, NonNull::from(&mut point).cast()) }
+        .ok_or_else(|| WindowWriteError::Platform("AXPosition could not be encoded".into()))?;
+    set_attribute(element, name, value.into())
+}
+
+pub(crate) fn set_size(
+    element: &AXUIElement,
+    name: &str,
+    size: spool_domain::Size,
+) -> Result<(), WindowWriteError> {
+    let mut ns_size = NSSize::new(size.width, size.height);
+    let value = unsafe { AXValue::new(AXValueType::CGSize, NonNull::from(&mut ns_size).cast()) }
+        .ok_or_else(|| WindowWriteError::Platform("AXSize could not be encoded".into()))?;
+    set_attribute(element, name, value.into())
+}
+
+pub(crate) fn set_boolean(
+    element: &AXUIElement,
+    name: &str,
+    value: bool,
+) -> Result<(), WindowWriteError> {
+    let value: CFRetained<CFType> = CFBoolean::new(value).into();
+    set_attribute(element, name, value)
+}
+
+pub(crate) fn perform_action(element: &AXUIElement, action: &str) -> Result<(), WindowWriteError> {
+    let error = unsafe { element.perform_action(&CFString::from_str(action)) };
+    write_result(error, action)
+}
+
+fn set_attribute(
+    element: &AXUIElement,
+    name: &str,
+    value: CFRetained<CFType>,
+) -> Result<(), WindowWriteError> {
+    let error = unsafe { element.set_attribute_value(&CFString::from_str(name), &value) };
+    write_result(error, name)
+}
+
+fn write_result(error: AXError, operation: &str) -> Result<(), WindowWriteError> {
+    match error {
+        AXError::Success => Ok(()),
+        AXError::APIDisabled => Err(WindowWriteError::AccessibilityDenied),
+        AXError::CannotComplete => {
+            Err(WindowWriteError::Platform(format!("{operation} timed out")))
+        }
+        other => Err(WindowWriteError::Platform(format!(
+            "{operation} failed with AXError({})",
+            other.0
+        ))),
+    }
 }
 
 pub(crate) fn is_standard_window(facts: &AXWindowFacts) -> Option<bool> {

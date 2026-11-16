@@ -2,13 +2,15 @@
 
 #![forbid(unsafe_code)]
 
+mod engine_host;
 mod rpc_pump;
 
+use engine_host::{EngineHost, FileDiagnostics};
 use rpc_pump::MainThreadCall;
 use serde_json::{Value, json};
 use spool_config::{load_startup, user_config_path};
 use spool_ipc::{RPCRequest, RPCResponse, ReceiveOutcome, RpcServer};
-use spool_platform::{InstanceLock, run_appkit_accessory};
+use spool_platform::{InstanceLock, SystemDesktop, SystemWindowWriter, run_appkit_accessory};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -72,6 +74,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
     })?;
 
     let run_config = config.clone();
+    let engine_config = layout_config.clone();
     run_appkit_accessory(move || {
         log_event(
             &run_config.log_path,
@@ -93,6 +96,19 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             )
         })?;
 
+        // Bind the socket before touching any real window: a fatal IPC setup
+        // failure must not leave the desktop half-retiled by a daemon that can
+        // never serve commands. The accept loop starts only after engine setup.
+        let mut engine = EngineHost::new(
+            engine_config,
+            SystemDesktop::new(),
+            SystemWindowWriter::new(),
+            FileDiagnostics::new(run_config.log_path.clone()),
+        );
+        if !e2e_empty_desktop() {
+            engine.start();
+        }
+
         let (call_tx, call_rx) = mpsc::channel();
         rpc_pump::start(call_rx, {
             let log_path = run_config.log_path.clone();
@@ -104,7 +120,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                     "rpc_received",
                     json!({"id": request.id, "method": request.method}),
                 );
-                dispatch_value(&request, &version)
+                dispatch_value(&request, &version, &mut engine)
             }
         });
 
@@ -229,20 +245,79 @@ fn accept_loop(
     }
 }
 
-fn dispatch_value(request: &RPCRequest, version: &str) -> RPCResponse {
+fn dispatch_value(
+    request: &RPCRequest,
+    version: &str,
+    engine: &mut EngineHost<
+        spool_platform::SystemDesktop,
+        spool_platform::SystemWindowWriter,
+        FileDiagnostics,
+    >,
+) -> RPCResponse {
     match request.method.as_str() {
-        "status" => RPCResponse::success(
-            request.id.clone(),
-            json!({
-                "daemon": "running",
-                "version": version,
-                "tilingEnabled": false,
-                "managedWindows": "0",
-                "tiledWindows": "0",
-                "floatingWindows": "0",
-                "focusedWindowID": "none",
-            }),
-        ),
+        "status" => {
+            let tiled_count = engine.tiled_window_count();
+            RPCResponse::success(
+                request.id.clone(),
+                json!({
+                    "daemon": "running",
+                    "version": version,
+                    "tilingEnabled": engine.is_enabled(),
+                    "managedWindows": tiled_count.to_string(),
+                    "tiledWindows": tiled_count.to_string(),
+                    "floatingWindows": "0",
+                    "focusedWindowID": engine
+                        .focused_window_id()
+                        .map(|window_id| window_id.0.to_string())
+                        .unwrap_or_else(|| "none".into()),
+                }),
+            )
+        }
+        "toggle" => match engine.execute(spool_domain::EngineCommand::Toggle) {
+            spool_domain::EngineCommandResult::Toggled { tiling_enabled } => {
+                RPCResponse::success(request.id.clone(), json!({"tiling": tiling_enabled}))
+            }
+            _ => RPCResponse::failure(
+                request.id.clone(),
+                "Toggle command returned a non-toggle result",
+            ),
+        },
+        "layout" => {
+            let params = request.params.as_ref();
+            let Some(raw_orientation) = params.and_then(|params| params.get("orientation")) else {
+                return RPCResponse::failure(
+                    request.id.clone(),
+                    "Missing 'orientation' parameter. Expected 'horizontal' or 'vertical'",
+                );
+            };
+            let Some(orientation) = spool_domain::SplitOrientation::parse(raw_orientation) else {
+                return RPCResponse::failure(
+                    request.id.clone(),
+                    format!(
+                        "Invalid orientation '{raw_orientation}'. Expected 'horizontal' or 'vertical'"
+                    ),
+                );
+            };
+            match engine.execute(spool_domain::EngineCommand::Layout(orientation)) {
+                spool_domain::EngineCommandResult::Layout {
+                    status,
+                    orientation,
+                } => RPCResponse::success(
+                    request.id.clone(),
+                    json!({
+                        "status": status.as_str(),
+                        "orientation": match orientation {
+                            spool_domain::SplitOrientation::Horizontal => "horizontal",
+                            spool_domain::SplitOrientation::Vertical => "vertical",
+                        },
+                    }),
+                ),
+                _ => RPCResponse::failure(
+                    request.id.clone(),
+                    "Layout command returned a non-layout result",
+                ),
+            }
+        }
         "quit" => RPCResponse::success(
             request.id.clone(),
             json!({"status": "shutting_down", "unrestored": 0}),
@@ -250,6 +325,17 @@ fn dispatch_value(request: &RPCRequest, version: &str) -> RPCResponse {
         method => {
             RPCResponse::failure(request.id.clone(), format!("Unknown RPC method '{method}'"))
         }
+    }
+}
+
+fn e2e_empty_desktop() -> bool {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var_os("SPOOL_E2E_EMPTY_DESKTOP").is_some_and(|value| value == "1")
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        false
     }
 }
 

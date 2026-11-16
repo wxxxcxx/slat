@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -42,8 +43,17 @@ def capture(command: list[str], env: dict[str, str]) -> tuple[int, str, str]:
     return result.returncode, result.stdout, result.stderr
 
 
-def rpc(socket_path: Path, method: str, request_id: str, timeout: float = 3.0) -> dict:
-    payload = json.dumps({"id": request_id, "method": method}).encode()
+def rpc(
+    socket_path: Path,
+    method: str,
+    request_id: str,
+    timeout: float = 3.0,
+    params: dict[str, str] | None = None,
+) -> dict:
+    request: dict[str, object] = {"id": request_id, "method": method}
+    if params is not None:
+        request["params"] = params
+    payload = json.dumps(request).encode()
     client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     client.settimeout(timeout)
     try:
@@ -142,6 +152,7 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
     env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
     no_daemon = run([str(binary), "status"], env=env)
     assert "Spool System & Daemon Status" in no_daemon.stdout
     assert "Daemon State (via Local IPC):      ⚪️ Not Running" in no_daemon.stdout
@@ -153,7 +164,7 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
         assert status["success"] is True
         assert status["data"]["daemon"] == "running"
         assert status["data"]["managedWindows"] == "0"
-        assert status["data"]["tilingEnabled"] is False
+        assert status["data"]["tilingEnabled"] is True
         config_path = root / "init.lua"
         if not config_path.exists():
             raise AssertionError("the Rust daemon did not create its bundled init.lua")
@@ -193,6 +204,7 @@ def sigkill_recovery(binary: Path, root: Path) -> None:
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
     env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
     first = spawn([str(binary), "run"], env, root / "sigkill-first.out")
     wait_until(lambda: is_live(socket_path), "daemon before SIGKILL")
     first.kill()
@@ -217,6 +229,7 @@ def shared_instance_lock(rust_binary: Path, swift_binary: Path, root: Path) -> N
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
     env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
 
     rust = spawn([str(rust_binary), "run"], env, root / "rust-holder.out")
     try:
@@ -264,6 +277,7 @@ def real_app_autolaunch(root: Path) -> None:
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
     env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
     app = spawn([str(RUST_STAGE / "SpoolApp")], env, root / "SpoolApp.out")
     try:
         wait_until(lambda: is_live(socket_path), "real SpoolApp to launch its sibling Rust daemon")
@@ -277,6 +291,171 @@ def real_app_autolaunch(root: Path) -> None:
         assert not socket_path.exists()
     finally:
         terminate(app)
+
+
+
+def fake_rpc_round_trip(
+    binary: Path,
+    args: list[str],
+    env: dict[str, str],
+    response_data: dict,
+) -> tuple[tuple[int, str, str], dict]:
+    socket_path = Path(env["SPOOL_SOCKET_PATH"])
+    try:
+        socket_path.unlink()
+    except FileNotFoundError:
+        pass
+    captured: dict = {}
+    ready = threading.Event()
+
+    def serve() -> None:
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            server.bind(str(socket_path))
+            server.listen(1)
+            ready.set()
+            client, _ = server.accept()
+            with client:
+                chunks = bytearray()
+                while True:
+                    chunk = client.recv(4096)
+                    if not chunk:
+                        break
+                    chunks.extend(chunk)
+                    try:
+                        captured.update(json.loads(chunks))
+                        break
+                    except json.JSONDecodeError:
+                        continue
+                payload = json.dumps(
+                    {"id": captured["id"], "success": True, "data": response_data}
+                ).encode()
+                try:
+                    client.sendall(payload)
+                except BrokenPipeError:
+                    pass
+        finally:
+            server.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    if not ready.wait(TIMEOUT):
+        raise AssertionError("fake UDS server did not bind")
+    result = capture([str(binary), *args], env)
+    thread.join(timeout=TIMEOUT)
+    if thread.is_alive():
+        raise AssertionError("fake UDS server did not finish")
+    socket_path.unlink(missing_ok=True)
+    return result, captured
+
+
+def command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(root / "fake.sock")
+    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+
+    def parity(label: str, args: list[str], data: dict) -> None:
+        swift, swift_request = fake_rpc_round_trip(swift_binary, args, env, data)
+        rust, rust_request = fake_rpc_round_trip(rust_binary, args, env, data)
+        if rust != swift:
+            raise AssertionError(
+                f"{label} CLI parity mismatch:\nSwift={swift!r}\nRust={rust!r}"
+            )
+        swift_shape = {key: value for key, value in swift_request.items() if key != "id"}
+        rust_shape = {key: value for key, value in rust_request.items() if key != "id"}
+        if rust_shape != swift_shape:
+            raise AssertionError(
+                f"{label} UDS request parity mismatch:\nSwift={swift_shape!r}\nRust={rust_shape!r}"
+            )
+
+    parity("toggle enabled", ["toggle"], {"tiling": True})
+    parity("toggle paused", ["toggle"], {"tiling": False})
+    parity(
+        "layout changed",
+        ["layout", "horizontal"],
+        {"status": "changed", "orientation": "horizontal"},
+    )
+    parity(
+        "layout unchanged",
+        ["layout", "vertical"],
+        {"status": "unchanged", "orientation": "vertical"},
+    )
+
+    # Argument failures are decided before touching UDS transport.
+    for args in (["layout"], ["layout", "diagonal"], ["layout", "horizontal", "extra"]):
+        swift = capture([str(swift_binary), *args], env)
+        rust = capture([str(rust_binary), *args], env)
+        if rust != swift:
+            raise AssertionError(f"layout argument parity mismatch for {args}: {swift!r} != {rust!r}")
+
+    dead_env = env.copy()
+    dead_env["SPOOL_SOCKET_PATH"] = str(root / "not-running.sock")
+    for args in (["toggle"], ["layout", "horizontal"]):
+        swift = capture([str(swift_binary), *args], dead_env)
+        rust = capture([str(rust_binary), *args], dead_env)
+        if rust != swift:
+            raise AssertionError(
+                f"daemon-not-running parity mismatch for {args}: {swift!r} != {rust!r}"
+            )
+
+
+def rust_engine_uds_round_trip(binary: Path, root: Path) -> None:
+    socket_path = root / "spool.sock"
+    log_path = root / "daemon.log"
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(socket_path)
+    env["SPOOL_DAEMON_LOG"] = str(log_path)
+    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+    daemon = spawn([str(binary), "run"], env, root / "daemon.out")
+    try:
+        wait_until(lambda: is_live(socket_path), "Rust engine daemon")
+        status = rpc(socket_path, "status", "engine-status")
+        assert status["success"] is True
+        assert status["data"]["tilingEnabled"] is True
+        assert status["data"]["managedWindows"] == "0"
+
+        paused = rpc(socket_path, "toggle", "engine-toggle-off")
+        assert paused == {
+            "id": "engine-toggle-off",
+            "success": True,
+            "data": {"tiling": False},
+        }
+        enabled = rpc(socket_path, "toggle", "engine-toggle-on")
+        assert enabled["success"] is True and enabled["data"] == {"tiling": True}
+
+        unchanged = rpc(
+            socket_path,
+            "layout",
+            "engine-layout",
+            params={"orientation": "horizontal"},
+        )
+        assert unchanged["success"] is True
+        assert unchanged["data"] == {"status": "unchanged", "orientation": "horizontal"}
+
+        invalid = rpc(
+            socket_path,
+            "layout",
+            "engine-layout-invalid",
+            params={"orientation": "diagonal"},
+        )
+        assert invalid["success"] is False
+        assert invalid["error"] == (
+            "Invalid orientation 'diagonal'. Expected 'horizontal' or 'vertical'"
+        )
+        missing = rpc(socket_path, "layout", "engine-layout-missing")
+        assert missing["success"] is False
+        assert missing["error"] == (
+            "Missing 'orientation' parameter. Expected 'horizontal' or 'vertical'"
+        )
+
+        toggle_cli = run([str(binary), "toggle"], env=env)
+        assert "✅ Tiling state toggled: Paused" in toggle_cli.stdout
+        assert rpc(socket_path, "quit", "engine-quit")["success"] is True
+        wait_exit(daemon, 0)
+    finally:
+        terminate(daemon)
 
 
 def config_command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
@@ -362,7 +541,9 @@ def main() -> int:
         lock_dir = root / "lock"
         app_dir = root / "app"
         config_dir = root / "config"
-        for directory in (lifecycle_dir, sigkill_dir, lock_dir, app_dir, config_dir):
+        command_dir = root / "commands"
+        engine_dir = root / "engine"
+        for directory in (lifecycle_dir, sigkill_dir, lock_dir, app_dir, config_dir, command_dir, engine_dir):
             directory.mkdir()
 
         print("Rust lifecycle status/quit/second-instance: ok")
@@ -373,6 +554,10 @@ def main() -> int:
         shared_instance_lock(rust_binary, swift_binary, lock_dir)
         print("Real SpoolApp auto-launch/status/quit: ok")
         real_app_autolaunch(app_dir)
+        print("Rust/Swift toggle/layout CLI and UDS request parity: ok")
+        command_parity(rust_binary, swift_binary, command_dir)
+        print("Rust daemon toggle/layout engine RPC over UDS: ok")
+        rust_engine_uds_round_trip(rust_binary, engine_dir)
         print("Rust/Swift config order and daemon-independent parity: ok")
         config_command_parity(rust_binary, swift_binary, config_dir)
 

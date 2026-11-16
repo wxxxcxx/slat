@@ -5,6 +5,7 @@
 mod config;
 mod status;
 
+use spool_domain::SplitOrientation;
 use spool_ipc::{RPCRequest, RpcClient};
 use spool_platform::SystemDesktop;
 use status::{DaemonStatus, collect_local, daemon_from_response, render_status};
@@ -23,6 +24,8 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         "status" => status(),
+        "toggle" => toggle(),
+        "layout" => layout(&args[1..]),
         "quit" => quit(),
         "config" => config::run(&args[1..]),
         unknown => {
@@ -50,6 +53,92 @@ fn status() -> i32 {
         "{}",
         render_status(&local, &daemon, &socket.display().to_string())
     );
+    0
+}
+
+fn toggle() -> i32 {
+    let client = RpcClient::new(socket_path());
+    let response = match client.call(request("toggle"), Duration::from_secs(3)) {
+        Ok(response) => response,
+        Err(_) => {
+            println!(
+                "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
+            );
+            return 0;
+        }
+    };
+    if response.success {
+        let enabled = response
+            .data
+            .as_ref()
+            .and_then(|data| data.get("tiling"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        println!(
+            "✅ Tiling state toggled: {}",
+            if enabled { "Enabled" } else { "Paused" }
+        );
+    } else {
+        println!(
+            "❌ Failed: {}",
+            response.error.unwrap_or_else(|| "Unknown error".into())
+        );
+    }
+    0
+}
+
+const LAYOUT_USAGE: &str = "Usage:
+  spool layout <orient>         Flip the focused container's orientation chain:
+                                horizontal | vertical";
+
+fn layout(args: &[String]) -> i32 {
+    let Some(word) = args.first() else {
+        println!("{LAYOUT_USAGE}");
+        return 1;
+    };
+    if args.len() != 1 || SplitOrientation::parse(word).is_none() {
+        println!("{LAYOUT_USAGE}");
+        return 1;
+    }
+
+    let mut request = request("layout");
+    request.params = Some(std::collections::HashMap::from([(
+        "orientation".into(),
+        word.clone(),
+    )]));
+    let client = RpcClient::new(socket_path());
+    let response = match client.call(request, Duration::from_secs(3)) {
+        Ok(response) => response,
+        Err(_) => {
+            println!(
+                "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
+            );
+            return 0;
+        }
+    };
+    if response.success {
+        let data = response.data.unwrap_or_default();
+        let status = data
+            .get("status")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let orientation = data
+            .get("orientation")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(word);
+        if status == "unchanged" {
+            println!(
+                "↔️  Layout unchanged: focused container's ancestor split is already {orientation}."
+            );
+        } else {
+            println!("✅ Flipped orientation chain for focused container (target: {orientation}).");
+        }
+    } else {
+        println!(
+            "❌ Failed: {}",
+            response.error.unwrap_or_else(|| "Unknown error".into())
+        );
+    }
     0
 }
 
@@ -86,7 +175,9 @@ fn socket_path() -> PathBuf {
 
 fn print_help() {
     println!("Spool CLI");
-    println!("Usage: spool <run|status|quit|config>");
+    println!("Usage: spool <run|status|toggle|layout|quit|config>");
+    println!("  spool toggle            Toggle tiling on/off (enable / pause)");
+    println!("  spool layout <orient>   Flip the focused container's orientation chain");
     println!();
     println!("Config Commands (no daemon needed):");
     println!("  spool config path       Print the config file path");

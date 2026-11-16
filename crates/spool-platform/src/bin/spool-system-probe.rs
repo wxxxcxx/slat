@@ -4,17 +4,18 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use spool_domain::{
-    DisplayAndSpaceReading, PermissionReading, Point, PointerReading, WindowFilterOptions,
-    WindowId, WindowReading,
+    ContainerTree, DisplayAndSpaceReading, LayoutConfig, LayoutPadding, PermissionReading, Point,
+    PointerReading, Rect, WindowFilterOptions, WindowId, WindowReading, WindowTileState,
+    WindowWriting, evaluate_window_state,
 };
-use spool_platform::SystemDesktop;
+use spool_platform::{SystemDesktop, SystemWindowWriter};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const WINDOW_MARKER: &str = "Spool Ticket 16 System Probe";
+const WINDOW_MARKER: &str = "Spool Ticket 17 System Probe";
 const MIN_SIZE: f64 = 320.0;
 const MAX_SIZE: f64 = 900.0;
 
@@ -69,7 +70,7 @@ fn run_probe() -> Result<(), ProbeFailure> {
     }
 
     let root = std::env::temp_dir().join(format!(
-        "spool-ticket16-probe-{}-{}",
+        "spool-ticket17-probe-{}-{}",
         std::process::id(),
         now_nanos()
     ));
@@ -203,6 +204,8 @@ fn probe_window(desktop: &SystemDesktop, expected_id: WindowId) -> Result<(), Pr
             display.visible_frame
         )));
     }
+    probe_window_writes(desktop, expected_id, display.visible_frame, limits)?;
+
     let spaces = display
         .spaces
         .as_ref()
@@ -256,6 +259,186 @@ fn probe_window(desktop: &SystemDesktop, expected_id: WindowId) -> Result<(), Pr
         )));
     }
     println!("pointer_location={:.0},{:.0}", pointer.x, pointer.y);
+    Ok(())
+}
+
+fn probe_window_writes(
+    desktop: &SystemDesktop,
+    window_id: WindowId,
+    visible_frame: Rect,
+    limits: spool_domain::WindowLimits,
+) -> Result<(), ProbeFailure> {
+    let writer = SystemWindowWriter::new();
+    let normal_container = Rect::new(
+        visible_frame.origin.x + 40.0,
+        visible_frame.origin.y + 40.0,
+        (visible_frame.size.width - 80.0).min(700.0),
+        500.0,
+    );
+    if visible_frame.size.width < 160.0 || visible_frame.size.height < 580.0 {
+        return Err(ProbeFailure::Failed(format!(
+            "visible frame is too small for the Normal write probe: {visible_frame:?}"
+        )));
+    }
+    let normal_state = evaluate_window_state(limits, normal_container);
+    if normal_state
+        != (WindowTileState::Normal {
+            frame: normal_container,
+        })
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "Normal probe selected the wrong state: {normal_state:?}"
+        )));
+    }
+    writer
+        .place(window_id, normal_container, false)
+        .map_err(|error| ProbeFailure::Failed(format!("Normal place: {error}")))?;
+    assert_readback(desktop, window_id, normal_container, "Normal")?;
+    println!(
+        "write_state=Normal frame:{:.0}x{:.0} at {:.0},{:.0}",
+        normal_container.size.width,
+        normal_container.size.height,
+        normal_container.origin.x,
+        normal_container.origin.y
+    );
+
+    let centered_width = (visible_frame.size.width - 40.0).min(1_100.0);
+    let centered_height = (visible_frame.size.height - 40.0).min(800.0);
+    if centered_width <= MAX_SIZE || centered_height <= 700.0 {
+        return Err(ProbeFailure::Failed(format!(
+            "visible frame cannot exercise the max constraint: {visible_frame:?}"
+        )));
+    }
+    let centered_container = Rect::new(
+        visible_frame.origin.x + 20.0,
+        visible_frame.origin.y + 20.0,
+        centered_width,
+        centered_height,
+    );
+    let before = container_geometry_for(window_id, centered_container);
+    assert_eq_rect(
+        before,
+        centered_container,
+        "Centered container before write",
+    )?;
+    let centered_state = evaluate_window_state(limits, centered_container);
+    let WindowTileState::Centered {
+        frame,
+        container_rect,
+    } = centered_state
+    else {
+        return Err(ProbeFailure::Failed(format!(
+            "Centered probe selected the wrong state: {centered_state:?}"
+        )));
+    };
+    if container_rect != centered_container {
+        return Err(ProbeFailure::Failed(
+            "Centered state mutated its container geometry".into(),
+        ));
+    }
+    writer
+        .place(window_id, frame, false)
+        .map_err(|error| ProbeFailure::Failed(format!("Centered place: {error}")))?;
+    assert_readback(desktop, window_id, frame, "Centered")?;
+    let after = container_geometry_for(window_id, centered_container);
+    assert_eq_rect(after, before, "Centered container after write")?;
+    println!(
+        "write_state=Centered window:{:.0}x{:.0} container:{:.0}x{:.0}",
+        frame.size.width, frame.size.height, container_rect.size.width, container_rect.size.height
+    );
+
+    let minimum_container = Rect::new(
+        visible_frame.origin.x + 20.0,
+        visible_frame.origin.y + 20.0,
+        300.0,
+        300.0,
+    );
+    let minimum_before = container_geometry_for(window_id, minimum_container);
+    let minimum_state = evaluate_window_state(limits, minimum_container);
+    let WindowTileState::Centered { frame, .. } = minimum_state else {
+        return Err(ProbeFailure::Failed(format!(
+            "minimum-clamp probe selected the wrong state: {minimum_state:?}"
+        )));
+    };
+    writer
+        .place(window_id, frame, false)
+        .map_err(|error| ProbeFailure::Failed(format!("minimum-clamp place: {error}")))?;
+    let clamped = desktop
+        .live_window(window_id)
+        .map_err(|error| ProbeFailure::Failed(format!("minimum readback: {error}")))?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| ProbeFailure::Failed("minimum-clamp frame was unreadable".into()))?;
+    if clamped.size.width + spool_domain::SIZE_TOLERANCE < MIN_SIZE {
+        return Err(ProbeFailure::Failed(format!(
+            "system minimum clamp was not observed: {:?}",
+            clamped.size
+        )));
+    }
+    let minimum_after = container_geometry_for(window_id, minimum_container);
+    assert_eq_rect(
+        minimum_after,
+        minimum_before,
+        "minimum-clamped container after write",
+    )?;
+    println!(
+        "system_clamp=min requested:{:.0} observed:{:.0} container:{:.0}",
+        frame.size.width, clamped.size.width, minimum_container.size.width
+    );
+    Ok(())
+}
+
+fn container_geometry_for(window_id: WindowId, screen_bounds: Rect) -> Rect {
+    let config = LayoutConfig {
+        padding: LayoutPadding {
+            top: 0.0,
+            bottom: 0.0,
+            left: 0.0,
+            right: 0.0,
+        },
+        gap: 0.0,
+        ..LayoutConfig::default()
+    };
+    let mut tree = ContainerTree::new(config);
+    tree.insert_dwindle(&[window_id], screen_bounds);
+    tree.compute_layout(screen_bounds)
+        .into_values()
+        .next()
+        .unwrap_or_default()
+}
+
+fn assert_readback(
+    desktop: &SystemDesktop,
+    window_id: WindowId,
+    expected: Rect,
+    label: &str,
+) -> Result<(), ProbeFailure> {
+    let actual = desktop
+        .live_window(window_id)
+        .map_err(|error| ProbeFailure::Failed(format!("{label} readback: {error}")))?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| ProbeFailure::Failed(format!("{label} readback frame was unreadable")))?;
+    if (actual.origin.x - expected.origin.x).abs() > spool_domain::ORIGIN_TOLERANCE
+        || (actual.origin.y - expected.origin.y).abs() > spool_domain::ORIGIN_TOLERANCE
+        || (actual.size.width - expected.size.width).abs() > spool_domain::SIZE_TOLERANCE
+        || (actual.size.height - expected.size.height).abs() > spool_domain::SIZE_TOLERANCE
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "{label} AX readback mismatch: expected {expected:?}, got {actual:?}"
+        )));
+    }
+    println!(
+        "write_readback={label} frame:{:.0}x{:.0} at {:.0},{:.0}",
+        actual.size.width, actual.size.height, actual.origin.x, actual.origin.y
+    );
+    Ok(())
+}
+
+fn assert_eq_rect(actual: Rect, expected: Rect, label: &str) -> Result<(), ProbeFailure> {
+    if actual != expected {
+        return Err(ProbeFailure::Failed(format!(
+            "{label} changed: expected {expected:?}, got {actual:?}"
+        )));
+    }
     Ok(())
 }
 
