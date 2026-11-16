@@ -15,10 +15,11 @@ mlua = { version = "=0.10.5", default-features = false, features = ["lua54", "ve
 libloading = "0.9.1"
 objc2 = { version = "0.6.5", features = ["exception"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
-  "std", "libc", "NSApplication", "NSColor", "NSControl", "NSEvent", "NSGraphics",
-  "NSImage", "NSImageView", "NSResponder", "NSRunningApplication", "NSScreen", "NSView",
+  "std", "libc", "block2", "NSApplication", "NSColor", "NSControl", "NSCursor", "NSEvent", "NSGraphics",
+  "NSImage", "NSImageView", "NSResponder", "NSRunningApplication", "NSScreen", "NSTrackingArea",
+  "NSView",
   "NSVisualEffectView", "NSWindow", "NSWorkspace",
-  "objc2-core-graphics", "objc2-quartz-core",
+  "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core",
 ] }
 objc2-application-services = { version = "0.3.2", default-features = false, features = [
   "std", "libc", "objc2", "AXError", "AXUIElement", "AXValue",
@@ -29,14 +30,14 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
   "CFString", "CFUUID", "CFCGTypes", "objc2",
 ] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
-  "std", "CGDirectDisplay", "CGImage", "CGWindow",
+  "std", "libc", "CGDirectDisplay", "CGEvent", "CGEventSource", "CGEventTypes", "CGImage", "CGWindow",
 ] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
   "std", "CALayer", "objc2-core-foundation", "objc2-core-graphics",
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
-  "std", "block2", "NSArray", "NSData", "NSError", "NSGeometry", "NSNotification",
-  "NSObjCRuntime", "NSObject", "NSOperation", "NSString",
+  "std", "block2", "NSArray", "NSData", "NSDate", "NSError", "NSGeometry", "NSNotification",
+  "NSObjCRuntime", "NSObject", "NSOperation", "NSRunLoop", "NSString",
 ] }
 objc2-image-io = { version = "0.3.2", default-features = false, features = [
   "std", "CGImageDestination", "objc2", "objc2-core-graphics",

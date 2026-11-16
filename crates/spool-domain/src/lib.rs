@@ -5,6 +5,7 @@
 mod capture;
 mod config;
 mod display;
+mod drag;
 mod engine;
 mod floating;
 mod floating_geometry;
@@ -14,6 +15,7 @@ mod ids;
 mod keybinding;
 mod layout;
 mod observation;
+mod overlay;
 mod ports;
 mod reconcile;
 mod standin;
@@ -23,6 +25,10 @@ mod window;
 pub use capture::{Capture, CaptureFailure, WindowScreenshot};
 pub use config::{FocusWrapping, LayoutConfig, LayoutPadding, OffscreenCorner};
 pub use display::{DisplayInfo, SpaceSwitchOutcome};
+pub use drag::{
+    DragGesture, DragSource, DragTarget, PointerEvent, PointerOrigin, SharedDragGate,
+    container_under, tiled_window_in_layer_order,
+};
 pub use engine::{
     EngineCommand, EngineCommandResult, EngineState, LayoutCommandStatus, WindowModel,
 };
@@ -44,6 +50,10 @@ pub use layout::{
 };
 pub use observation::{
     SystemEvent, SystemEventObserving, WindowFactChange, WindowObservationFailure, WindowObserving,
+};
+pub use overlay::{
+    InteractionPresenting, PointerCursor, SplitHandleDelta, SplitHandleDrag, SplitHandlePlacement,
+    split_handle_at, split_handle_placements,
 };
 pub use ports::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading,

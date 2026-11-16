@@ -25,6 +25,7 @@ pub fn run(args: &[String]) -> i32 {
         }
         "status" => status(),
         "focus" => focus(&args[1..]),
+        "swap" => swap(&args[1..]),
         "move" => move_floating(&args[1..]),
         "resize" => resize_floating(&args[1..]),
         "toggle" => toggle(),
@@ -39,6 +40,84 @@ pub fn run(args: &[String]) -> i32 {
             2
         }
     }
+}
+
+const SWAP_USAGE: &str = "Usage:\n  spool swap <dir>              Swap the focused window with the nearest window in that\n                                direction: left | right | up | down (aliases h | l | k | j)\n  spool swap <id1> <id2>        Swap positions of two explicit window IDs";
+
+fn swap(args: &[String]) -> i32 {
+    if args.len() >= 2 {
+        let mut request = request("swap");
+        request.params = Some(std::collections::HashMap::from([
+            ("windowA".into(), args[0].clone()),
+            ("windowB".into(), args[1].clone()),
+        ]));
+        let response = match RpcClient::new(socket_path()).call(request, Duration::from_secs(3)) {
+            Ok(response) => response,
+            Err(_) => {
+                println!(
+                    "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
+                );
+                return 0;
+            }
+        };
+        if response.success {
+            println!("✅ Swapped windows #{} and #{}.", args[0], args[1]);
+        } else {
+            println!(
+                "❌ Failed: {}",
+                response.error.unwrap_or_else(|| "Unknown error".into())
+            );
+        }
+        return 0;
+    }
+
+    let Some(word) = args.first() else {
+        println!("{SWAP_USAGE}");
+        return 1;
+    };
+    let valid_direction = spool_domain::FocusCommand::parse(word)
+        .and_then(spool_domain::FocusCommand::direction)
+        .is_some();
+    if !valid_direction {
+        println!("{SWAP_USAGE}");
+        return 1;
+    }
+    let mut request = request("swap");
+    request.params = Some(std::collections::HashMap::from([(
+        "direction".into(),
+        word.clone(),
+    )]));
+    let response = match RpcClient::new(socket_path()).call(request, Duration::from_secs(3)) {
+        Ok(response) => response,
+        Err(_) => {
+            println!(
+                "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
+            );
+            return 0;
+        }
+    };
+    if !response.success {
+        println!(
+            "❌ Failed: {}",
+            response.error.unwrap_or_else(|| "Unknown error".into())
+        );
+        return 0;
+    }
+    let data = response.data.unwrap_or_default();
+    if data.get("outcome").and_then(serde_json::Value::as_str) == Some("noNeighbour") {
+        println!("↔️  Swap {word}: no window in that direction.");
+    } else {
+        let window_a = data
+            .get("windowA")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("?");
+        let window_b = data
+            .get("windowB")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("?");
+        println!("✅ Swapped windows #{window_a} and #{window_b} ({word}).");
+    }
+    0
 }
 
 fn focus(args: &[String]) -> i32 {
@@ -335,7 +414,7 @@ fn socket_path() -> PathBuf {
 fn print_help() {
     println!("Spool CLI");
     println!(
-        "Usage: spool <run|status|focus|move|resize|reconcile|toggle|toggleFloating|layout|quit|config>"
+        "Usage: spool <run|status|focus|swap|move|resize|reconcile|toggle|toggleFloating|layout|quit|config>"
     );
     println!(
         "  spool focus <dir>       Move focus: left | right | up | down | parent | child | next | prev | floating | tiling"
@@ -343,6 +422,7 @@ fn print_help() {
     println!(
         "  spool move <dir>        Nudge the focused floating window 20px: left | right | up | down"
     );
+    println!("{SWAP_USAGE}");
     println!(
         "  spool resize <dir>      Grow/shrink the focused floating window 20px: left | right | up | down"
     );

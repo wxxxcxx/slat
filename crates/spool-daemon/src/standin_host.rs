@@ -49,6 +49,9 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     fn drain_events(&mut self);
     fn dismiss_all(&mut self);
     fn retain_presented(&mut self, keep: &BTreeSet<WindowId>);
+    fn stand_in_at(&self, _point: spool_domain::Point) -> Option<WindowId> {
+        None
+    }
 }
 
 pub(crate) struct ManagedStandIns {
@@ -183,6 +186,12 @@ impl EngineStandIns for ManagedStandIns {
                 self.unregister_snapshot(window_id);
             }
         }
+    }
+
+    fn stand_in_at(&self, point: spool_domain::Point) -> Option<WindowId> {
+        self.presented_rects
+            .iter()
+            .find_map(|(window_id, rect)| rect.contains(point).then_some(*window_id))
     }
 }
 

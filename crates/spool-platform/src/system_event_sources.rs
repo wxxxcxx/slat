@@ -2,27 +2,39 @@
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2_app_kit::{
-    NSApplicationDidChangeScreenParametersNotification, NSRunningApplication, NSWorkspace,
-    NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceApplicationKey,
-    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidHideApplicationNotification,
-    NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification,
-    NSWorkspaceDidUnhideApplicationNotification,
+    NSApplicationDidChangeScreenParametersNotification, NSEvent, NSEventMask, NSEventModifierFlags,
+    NSEventType, NSRunningApplication, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
+    NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
+    NSWorkspaceDidHideApplicationNotification, NSWorkspaceDidLaunchApplicationNotification,
+    NSWorkspaceDidTerminateApplicationNotification, NSWorkspaceDidUnhideApplicationNotification,
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol};
-use spool_domain::{ProcessId, SystemEvent, SystemEventObserving};
+use spool_domain::{
+    KeyModifiers, PointerEvent, PointerOrigin, ProcessId, SystemEvent, SystemEventObserving,
+};
 use std::cell::RefCell;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
 type ObserverToken = Retained<ProtocolObject<dyn NSObjectProtocol>>;
 type EventCallback = Rc<RefCell<Option<Box<dyn FnMut(SystemEvent)>>>>;
+type PointerCallback = Rc<RefCell<Option<Box<dyn FnMut(PointerEvent)>>>>;
+
+#[allow(dead_code)]
+enum PointerMonitorBlock {
+    Global(RcBlock<dyn Fn(NonNull<NSEvent>)>),
+    Local(RcBlock<dyn Fn(NonNull<NSEvent>) -> *mut NSEvent>),
+}
 
 /// Production source for application, Space, and display lifecycle events.
 pub struct SystemEventSources {
     on_event: EventCallback,
+    on_pointer_event: PointerCallback,
     registrations: Vec<(Retained<NSNotificationCenter>, ObserverToken)>,
+    monitors: Vec<Retained<AnyObject>>,
+    pointer_blocks: Vec<PointerMonitorBlock>,
 }
 
 impl Default for SystemEventSources {
@@ -35,8 +47,15 @@ impl SystemEventSources {
     pub fn new() -> Self {
         Self {
             on_event: Rc::new(RefCell::new(None)),
+            on_pointer_event: Rc::new(RefCell::new(None)),
             registrations: Vec::new(),
+            monitors: Vec::new(),
+            pointer_blocks: Vec::new(),
         }
+    }
+
+    pub fn pointer_monitor_count(&self) -> usize {
+        self.monitors.len()
     }
 
     fn register(
@@ -75,11 +94,50 @@ impl SystemEventSources {
         };
         self.registrations.push((center, token));
     }
+
+    fn install_pointer_monitors(&mut self) {
+        let mask = NSEventMask::LeftMouseDown
+            | NSEventMask::LeftMouseUp
+            | NSEventMask::LeftMouseDragged
+            | NSEventMask::MouseMoved;
+        let global_callback = Rc::clone(&self.on_pointer_event);
+        let global = RcBlock::new(move |event: NonNull<NSEvent>| {
+            if let Some(callback) = global_callback.borrow_mut().as_mut() {
+                dispatch_pointer_event(unsafe { event.as_ref() }, PointerOrigin::Global, callback);
+            }
+        });
+        if let Some(monitor) = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &global)
+        {
+            self.monitors.push(monitor);
+            self.pointer_blocks
+                .push(PointerMonitorBlock::Global(global));
+        }
+
+        let local_callback = Rc::clone(&self.on_pointer_event);
+        let local = RcBlock::new(move |event: NonNull<NSEvent>| {
+            if let Some(callback) = local_callback.borrow_mut().as_mut() {
+                dispatch_pointer_event(unsafe { event.as_ref() }, PointerOrigin::Local, callback);
+            }
+            event.as_ptr()
+        });
+        unsafe {
+            if let Some(monitor) =
+                NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &local)
+            {
+                self.monitors.push(monitor);
+                self.pointer_blocks.push(PointerMonitorBlock::Local(local));
+            }
+        }
+    }
 }
 
 impl SystemEventObserving for SystemEventSources {
     fn set_on_event(&mut self, on_event: Option<Box<dyn FnMut(SystemEvent)>>) {
         *self.on_event.borrow_mut() = on_event;
+    }
+
+    fn set_on_pointer_event(&mut self, on_event: Option<Box<dyn FnMut(PointerEvent)>>) {
+        *self.on_pointer_event.borrow_mut() = on_event;
     }
 
     fn start(&mut self) -> Result<(), String> {
@@ -120,6 +178,7 @@ impl SystemEventObserving for SystemEventSources {
             unsafe { NSApplicationDidChangeScreenParametersNotification },
             SystemEvent::DisplaysChanged,
         );
+        self.install_pointer_monitors();
         Ok(())
     }
 
@@ -127,7 +186,53 @@ impl SystemEventObserving for SystemEventSources {
         for (center, token) in self.registrations.drain(..) {
             unsafe { center.removeObserver(token.as_ref()) };
         }
+        for monitor in self.monitors.drain(..) {
+            unsafe { NSEvent::removeMonitor(&monitor) };
+        }
+        self.pointer_blocks.clear();
     }
+}
+
+fn dispatch_pointer_event(
+    event: &NSEvent,
+    origin: PointerOrigin,
+    callback: &mut Box<dyn FnMut(PointerEvent)>,
+) {
+    match event.r#type() {
+        event_type if event_type == NSEventType::LeftMouseDown => {
+            callback(PointerEvent::MouseDown {
+                modifiers: key_modifiers(event.modifierFlags()),
+                origin,
+            })
+        }
+        event_type if event_type == NSEventType::LeftMouseDragged => {
+            callback(PointerEvent::MouseDragged { origin })
+        }
+        event_type if event_type == NSEventType::MouseMoved => {
+            callback(PointerEvent::MouseMoved { origin })
+        }
+        event_type if event_type == NSEventType::LeftMouseUp => {
+            callback(PointerEvent::MouseUp { origin })
+        }
+        _ => {}
+    }
+}
+
+fn key_modifiers(flags: NSEventModifierFlags) -> KeyModifiers {
+    let mut modifiers = KeyModifiers::empty();
+    if flags.contains(NSEventModifierFlags::Command) {
+        modifiers.insert(KeyModifiers::COMMAND);
+    }
+    if flags.contains(NSEventModifierFlags::Option) {
+        modifiers.insert(KeyModifiers::OPTION);
+    }
+    if flags.contains(NSEventModifierFlags::Control) {
+        modifiers.insert(KeyModifiers::CONTROL);
+    }
+    if flags.contains(NSEventModifierFlags::Shift) {
+        modifiers.insert(KeyModifiers::SHIFT);
+    }
+    modifiers
 }
 
 fn application_pid(notification: &NSNotification) -> Option<ProcessId> {
