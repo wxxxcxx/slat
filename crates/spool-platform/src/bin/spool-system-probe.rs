@@ -1,17 +1,27 @@
-use objc2::{MainThreadMarker, MainThreadOnly};
+use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
+use objc2_app_kit::NSRunningApplication;
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSWindow, NSWindowStyleMask,
 };
+use objc2_core_foundation::{CFRunLoop, kCFRunLoopDefaultMode};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use spool_domain::{
-    ContainerTree, DisplayAndSpaceReading, LayoutConfig, LayoutPadding, PermissionReading, Point,
-    PointerReading, Rect, WindowFilterOptions, WindowId, WindowReading, WindowTileState,
-    WindowWriting, evaluate_window_state,
+    ContainerTree, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, LayoutConfig,
+    LayoutMemory, LayoutPadding, ManualReconcileOutcome, PermissionReading, Point, PointerReading,
+    ReconcileScheduler, Rect, SystemEvent, SystemEventObserving, WindowFactChange,
+    WindowFilterOptions, WindowId, WindowObserving, WindowReading, WindowTileState, WindowWriting,
+    apply_layout, evaluate_window_state,
 };
-use spool_platform::{SystemDesktop, SystemWindowWriter};
+use spool_platform::{
+    SystemDesktop, SystemEventSources, SystemWindowObserver, SystemWindowWriter,
+    dispatch_after_to_main,
+};
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
+use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -68,32 +78,255 @@ fn run_probe() -> Result<(), ProbeFailure> {
             "Accessibility is denied to the system probe process".into(),
         ));
     }
+    let marker = MainThreadMarker::new()
+        .ok_or_else(|| ProbeFailure::Failed("system probe must run on the main thread".into()))?;
+    let probe_application = NSApplication::sharedApplication(marker);
+    let _ = probe_application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    probe_application.finishLaunching();
 
     let root = std::env::temp_dir().join(format!(
-        "spool-ticket17-probe-{}-{}",
+        "spool-ticket20-probe-{}-{}",
         std::process::id(),
         now_nanos()
     ));
     fs::create_dir_all(&root).map_err(|error| format!("create probe directory: {error}"))?;
     let id_path = root.join("window-id");
     let ready_path = root.join("ready");
-    let mut helper = Command::new(std::env::current_exe().expect("probe executable path"))
+    let pid_path = root.join("helper-pid");
+
+    let events = Rc::new(RefCell::new(Vec::<SystemEvent>::new()));
+    let mut event_source = SystemEventSources::new();
+    let event_sink = Rc::clone(&events);
+    event_source.set_on_event(Some(Box::new(move |event| {
+        event_sink.borrow_mut().push(event);
+    })));
+    event_source
+        .start()
+        .map_err(|error| ProbeFailure::Failed(format!("start system event sources: {error}")))?;
+    let facts = Rc::new(RefCell::new(Vec::<WindowFactChange>::new()));
+    let mut observer = SystemWindowObserver::new();
+    let fact_sink = Rc::clone(&facts);
+    observer.set_on_change(Some(Box::new(move |change| {
+        fact_sink.borrow_mut().push(change);
+    })));
+    let initial_failures = observer.start();
+    let started_count = observer.observed_application_count();
+    observer.stop();
+    if started_count == 0 || observer.observed_application_count() != 0 {
+        return Err(ProbeFailure::Failed(format!(
+            "window observer lifecycle mismatch: started={started_count} after_stop={}",
+            observer.observed_application_count()
+        )));
+    }
+    if !initial_failures.is_empty() {
+        println!(
+            "observer_start_failures={}",
+            initial_failures
+                .iter()
+                .map(|failure| format!("{}:{}", failure.pid.0, failure.reason))
+                .collect::<Vec<_>>()
+                .join("|")
+        );
+    }
+
+    let app_bundle = root.join("SpoolTicket20Probe.app");
+    let macos_dir = app_bundle.join("Contents/MacOS");
+    fs::create_dir_all(&macos_dir).map_err(|error| format!("create probe app bundle: {error}"))?;
+    let helper_executable = macos_dir.join("SpoolTicket20Probe");
+    fs::copy(
+        std::env::current_exe().expect("probe executable path"),
+        &helper_executable,
+    )
+    .map_err(|error| format!("copy probe helper executable: {error}"))?;
+    fs::write(
+        app_bundle.join("Contents/Info.plist"),
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>SpoolTicket20Probe</string>
+<key>CFBundleIdentifier</key><string>com.example.spool.ticket20.probe</string>
+<key>CFBundleName</key><string>SpoolTicket20Probe</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+"#,
+    )
+    .map_err(|error| format!("write probe Info.plist: {error}"))?;
+    let open_status = Command::new("/usr/bin/open")
+        .arg("-n")
+        .arg(&app_bundle)
+        .arg("--args")
         .arg("--window-helper")
         .arg(&id_path)
         .arg(&ready_path)
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .map_err(|error| format!("spawn AppKit window helper: {error}"))?;
-    wait_for_file(&ready_path, &mut helper, Duration::from_secs(8))?;
-    let window_id = wait_for_window_id(&id_path, &mut helper, Duration::from_secs(8))?;
-    thread::sleep(Duration::from_millis(300));
+        .arg(&pid_path)
+        .status()
+        .map_err(|error| format!("launch AppKit helper through LaunchServices: {error}"))?;
+    if !open_status.success() {
+        return Err(ProbeFailure::Failed(format!(
+            "LaunchServices helper launch exited with {open_status}"
+        )));
+    }
+    wait_for_file_path(&ready_path, Duration::from_secs(8))?;
+    let window_id = wait_for_window_id_path(&id_path, Duration::from_secs(8))?;
+    let helper_pid = wait_for_pid_path(&pid_path, Duration::from_secs(8))?;
+
+    if !wait_for_ax_window_id(helper_pid, window_id)? {
+        return Err(ProbeFailure::Failed(format!(
+            "AX did not resolve CGWindowID #{} for pid {}",
+            window_id.0, helper_pid.0
+        )));
+    }
+    println!(
+        "ax_cg_window_id=matched:{} pid:{}",
+        window_id.0, helper_pid.0
+    );
+
+    let helper_failures = observer.observe_applications(&[helper_pid]);
+    if let Some(failure) = helper_failures
+        .iter()
+        .find(|failure| failure.pid == helper_pid)
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "could not observe helper pid {}: {}",
+            helper_pid.0, failure.reason
+        )));
+    }
+    if observer.observed_application_count() == 0 {
+        return Err(ProbeFailure::Failed(
+            "window observer did not retain the helper application".into(),
+        ));
+    }
+
+    if CFRunLoop::current().is_none() {
+        return Err(ProbeFailure::Failed("current CFRunLoop unavailable".into()));
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, 0.2, false);
+        let seen = facts
+            .borrow()
+            .iter()
+            .map(fact_kind)
+            .collect::<BTreeSet<_>>();
+        if [
+            "appeared",
+            "moved",
+            "resized",
+            "minimized",
+            "restored",
+            "vanished",
+        ]
+        .into_iter()
+        .all(|kind| seen.contains(kind))
+            && events.borrow().contains(&SystemEvent::ApplicationActivated)
+        {
+            break;
+        }
+    }
+    let seen_facts = facts
+        .borrow()
+        .iter()
+        .map(fact_kind)
+        .collect::<BTreeSet<_>>();
+    let expected_facts: BTreeSet<&str> = [
+        "appeared",
+        "moved",
+        "resized",
+        "minimized",
+        "restored",
+        "vanished",
+    ]
+    .into_iter()
+    .collect();
+    if seen_facts != expected_facts {
+        return Err(ProbeFailure::Failed(format!(
+            "AX window notification set mismatch: expected {:?}, got {:?}",
+            expected_facts, seen_facts
+        )));
+    }
+    println!(
+        "ax_window_notifications={:?}",
+        expected_facts.iter().copied().collect::<Vec<_>>()
+    );
+
+    if !events.borrow().contains(&SystemEvent::ApplicationActivated) {
+        return Err(ProbeFailure::Failed(format!(
+            "system event source did not report application activation; got {:?}",
+            events.borrow()
+        )));
+    }
+
+    let hide_deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < hide_deadline
+        && (!events.borrow().contains(&SystemEvent::ApplicationHidden)
+            || !events.borrow().contains(&SystemEvent::ApplicationUnhidden))
+    {
+        CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, 0.1, false);
+    }
+    for event in [
+        SystemEvent::ApplicationActivated,
+        SystemEvent::ApplicationHidden,
+        SystemEvent::ApplicationUnhidden,
+    ] {
+        if !events.borrow().contains(&event) {
+            return Err(ProbeFailure::Failed(format!(
+                "system event source did not report {event:?}; got {:?}",
+                events.borrow()
+            )));
+        }
+    }
+    println!("system_event_sources=applicationActivated,hidden,unhidden");
+
+    // The first lifecycle pass deliberately stopped the observer. Reattach it
+    // for the real window-fact and geometry probes below.
+    let _ = observer.observe_applications(&[helper_pid]);
 
     let result = probe_window(&desktop, window_id);
-    let _ = helper.kill();
-    let _ = helper.wait();
+    if result.is_ok() {
+        if let Some(application) =
+            NSRunningApplication::runningApplicationWithProcessIdentifier(helper_pid.0)
+        {
+            let _ = application.terminate();
+        }
+        let termination_deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < termination_deadline
+            && !events
+                .borrow()
+                .iter()
+                .any(|event| matches!(event, SystemEvent::ApplicationTerminated(_)))
+        {
+            CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, 0.1, false);
+        }
+        if !events
+            .borrow()
+            .iter()
+            .any(|event| matches!(event, SystemEvent::ApplicationTerminated(_)))
+        {
+            unsafe { libc::kill(helper_pid.0, libc::SIGKILL) };
+            let _ = fs::remove_dir_all(&root);
+            return Err(ProbeFailure::Failed(
+                "system event source did not report application termination".into(),
+            ));
+        }
+        println!("system_event_sources=applicationTerminated");
+    }
+
+    observer.stop();
+    event_source.stop();
+    unsafe { libc::kill(helper_pid.0, libc::SIGKILL) };
     let _ = fs::remove_dir_all(&root);
     result
+}
+
+fn fact_kind(change: &WindowFactChange) -> &'static str {
+    match change {
+        WindowFactChange::Appeared(_) => "appeared",
+        WindowFactChange::Moved(_) => "moved",
+        WindowFactChange::Resized(_) => "resized",
+        WindowFactChange::Minimized(_) => "minimized",
+        WindowFactChange::Restored(_) => "restored",
+        WindowFactChange::Vanished(_) => "vanished",
+    }
 }
 
 fn probe_window(desktop: &SystemDesktop, expected_id: WindowId) -> Result<(), ProbeFailure> {
@@ -384,7 +617,97 @@ fn probe_window_writes(
         "system_clamp=min requested:{:.0} observed:{:.0} container:{:.0}",
         frame.size.width, clamped.size.width, minimum_container.size.width
     );
+
+    probe_manual_reconcile(desktop, &writer, window_id, visible_frame)?;
     Ok(())
+}
+
+fn probe_manual_reconcile(
+    desktop: &SystemDesktop,
+    writer: &SystemWindowWriter,
+    window_id: WindowId,
+    visible_frame: Rect,
+) -> Result<(), ProbeFailure> {
+    let config = LayoutConfig {
+        padding: LayoutPadding {
+            top: 0.0,
+            bottom: 0.0,
+            left: 0.0,
+            right: 0.0,
+        },
+        gap: 0.0,
+        ..LayoutConfig::default()
+    };
+    let manual_container = Rect::new(
+        visible_frame.origin.x + 120.0,
+        visible_frame.origin.y + 100.0,
+        (visible_frame.size.width - 240.0).clamp(MIN_SIZE, 700.0),
+        (visible_frame.size.height - 200.0).clamp(200.0, 500.0),
+    );
+    let mut tree = ContainerTree::new(config);
+    tree.insert_dwindle(&[window_id], manual_container);
+    let expected = tree
+        .compute_layout(manual_container)
+        .into_values()
+        .next()
+        .unwrap();
+    let displaced = Rect::new(
+        expected.origin.x + 60.0,
+        expected.origin.y + 30.0,
+        (expected.size.width - 80.0).clamp(MIN_SIZE, MAX_SIZE),
+        (expected.size.height - 60.0).clamp(200.0, 700.0),
+    );
+    writer
+        .place(window_id, displaced, false)
+        .map_err(|error| ProbeFailure::Failed(format!("set up manual reconcile drift: {error}")))?;
+
+    let mut scheduler = ReconcileScheduler::new();
+    if scheduler.request_manual(true) != ManualReconcileOutcome::Ran {
+        return Err(ProbeFailure::Failed(
+            "manual reconcile did not report ran".into(),
+        ));
+    }
+    let mut memory = LayoutMemory::default();
+    let diagnostics = ProbeDiagnostics;
+    let report = apply_layout(
+        &tree,
+        manual_container,
+        desktop,
+        writer,
+        &diagnostics,
+        &mut memory,
+    );
+    if report.errors != 0 {
+        return Err(ProbeFailure::Failed(format!(
+            "manual reconcile layout reported {} errors",
+            report.errors
+        )));
+    }
+    assert_readback(desktop, window_id, expected, "ManualReconcile")?;
+    println!(
+        "manual_reconcile=ran window:{} frame:{:.0}x{:.0} at {:.0},{:.0}",
+        window_id.0,
+        expected.size.width,
+        expected.size.height,
+        expected.origin.x,
+        expected.origin.y
+    );
+    Ok(())
+}
+
+struct ProbeDiagnostics;
+
+impl DiagnosticsReporting for ProbeDiagnostics {
+    fn is_enabled(&self, level: spool_domain::DiagnosticLevel) -> bool {
+        level != spool_domain::DiagnosticLevel::Debug
+    }
+
+    fn report(&self, event: DiagnosticEvent) {
+        println!(
+            "probe_diagnostic={:?} message:{:?} fields:{:?}",
+            event.level, event.message, event.fields
+        );
+    }
 }
 
 fn container_geometry_for(window_id: WindowId, screen_bounds: Rect) -> Rect {
@@ -445,18 +768,18 @@ fn assert_eq_rect(actual: Rect, expected: Rect, label: &str) -> Result<(), Probe
 fn run_window_helper(args: &[String]) {
     let id_path = Path::new(args.get(2).expect("window id path"));
     let ready_path = Path::new(args.get(3).expect("ready path"));
+    let pid_path = Path::new(args.get(4).expect("pid path"));
     let marker = MainThreadMarker::new().expect("AppKit helper must run on the main thread");
     let application = NSApplication::sharedApplication(marker);
-    if !application.setActivationPolicy(NSApplicationActivationPolicy::Accessory) {
-        eprintln!("APPKIT_HELPER setActivationPolicy failed");
-        std::process::exit(1);
-    }
     application.finishLaunching();
     let window = unsafe {
         NSWindow::initWithContentRect_styleMask_backing_defer(
             NSWindow::alloc(marker),
             NSRect::new(NSPoint::new(180.0, 240.0), NSSize::new(640.0, 480.0)),
-            NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Resizable,
+            NSWindowStyleMask::Titled
+                | NSWindowStyleMask::Closable
+                | NSWindowStyleMask::Miniaturizable
+                | NSWindowStyleMask::Resizable,
             NSBackingStoreType::Buffered,
             false,
         )
@@ -473,27 +796,90 @@ fn run_window_helper(args: &[String]) {
     let window_id = window.windowNumber() as u32;
     fs::write(id_path, format!("{window_id}\n")).expect("write helper window id");
     fs::write(ready_path, b"ready\n").expect("write helper ready marker");
+    fs::write(pid_path, format!("{}\n", std::process::id())).expect("write helper pid");
     println!("appkit_helper=ready window_id:{window_id}");
+
+    let window_address = Retained::into_raw(window) as usize;
+    schedule_helper_window_facts(window_address);
     application.run();
 }
 
-fn wait_for_file(
-    path: &Path,
-    child: &mut std::process::Child,
-    timeout: Duration,
-) -> Result<(), ProbeFailure> {
+fn schedule_helper_window_facts(window_address: usize) {
+    dispatch_after_to_main(Duration::from_millis(500), move || {
+        let marker = MainThreadMarker::new().expect("helper step runs on main thread");
+        let second = unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                NSWindow::alloc(marker),
+                NSRect::new(NSPoint::new(260.0, 300.0), NSSize::new(480.0, 360.0)),
+                NSWindowStyleMask::Titled
+                    | NSWindowStyleMask::Closable
+                    | NSWindowStyleMask::Miniaturizable
+                    | NSWindowStyleMask::Resizable,
+                NSBackingStoreType::Buffered,
+                false,
+            )
+        };
+        second.setTitle(&NSString::from_str("Spool Ticket 20 Probe Second"));
+        unsafe { second.setReleasedWhenClosed(false) };
+        second.orderFrontRegardless();
+        let second_address = Retained::into_raw(second) as usize;
+        dispatch_after_to_main(Duration::from_millis(1_900), move || {
+            let second = unsafe { &*(second_address as *const NSWindow) };
+            second.close();
+        });
+    });
+
+    dispatch_after_to_main(Duration::from_millis(900), move || {
+        let window = unsafe { &*(window_address as *const NSWindow) };
+        window.setFrameOrigin(NSPoint::new(220.0, 210.0));
+    });
+    dispatch_after_to_main(Duration::from_millis(1_300), move || {
+        let window = unsafe { &*(window_address as *const NSWindow) };
+        window.setContentSize(NSSize::new(700.0, 520.0));
+    });
+    dispatch_after_to_main(Duration::from_millis(1_700), move || {
+        let window = unsafe { &*(window_address as *const NSWindow) };
+        window.miniaturize(None);
+    });
+    dispatch_after_to_main(Duration::from_millis(2_100), move || {
+        let window = unsafe { &*(window_address as *const NSWindow) };
+        window.deminiaturize(None);
+    });
+    dispatch_after_to_main(Duration::from_millis(2_700), move || {
+        let marker = MainThreadMarker::new().expect("helper hide runs on main thread");
+        NSApplication::sharedApplication(marker).hide(None);
+    });
+    dispatch_after_to_main(Duration::from_millis(3_100), move || {
+        let marker = MainThreadMarker::new().expect("helper unhide runs on main thread");
+        NSApplication::sharedApplication(marker).unhide(None);
+    });
+}
+
+fn wait_for_ax_window_id(
+    pid: spool_domain::ProcessId,
+    window_id: WindowId,
+) -> Result<bool, ProbeFailure> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        if SystemWindowObserver::verify_window_id(pid, window_id)
+            .map_err(|error| ProbeFailure::Failed(format!("AX↔CGWindowID lookup: {error}")))?
+        {
+            return Ok(true);
+        }
+        if CFRunLoop::current().is_some() {
+            CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, 0.1, false);
+        } else {
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    Ok(false)
+}
+
+fn wait_for_file_path(path: &Path, timeout: Duration) -> Result<(), ProbeFailure> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if path.exists() {
             return Ok(());
-        }
-        if let Some(status) = child
-            .try_wait()
-            .map_err(|error| format!("poll AppKit helper: {error}"))?
-        {
-            return Err(ProbeFailure::Failed(format!(
-                "AppKit helper exited before ready with {status}"
-            )));
         }
         thread::sleep(Duration::from_millis(25));
     }
@@ -502,11 +888,7 @@ fn wait_for_file(
     ))
 }
 
-fn wait_for_window_id(
-    path: &Path,
-    child: &mut std::process::Child,
-    timeout: Duration,
-) -> Result<WindowId, ProbeFailure> {
+fn wait_for_window_id_path(path: &Path, timeout: Duration) -> Result<WindowId, ProbeFailure> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if let Ok(text) = fs::read_to_string(path)
@@ -514,18 +896,28 @@ fn wait_for_window_id(
         {
             return Ok(WindowId(id));
         }
-        if let Some(status) = child
-            .try_wait()
-            .map_err(|error| format!("poll AppKit helper: {error}"))?
-        {
-            return Err(ProbeFailure::Failed(format!(
-                "AppKit helper exited before reporting a window ID with {status}"
-            )));
-        }
         thread::sleep(Duration::from_millis(25));
     }
     Err(ProbeFailure::Failed(
         "AppKit helper did not report a window ID".into(),
+    ))
+}
+
+fn wait_for_pid_path(
+    path: &Path,
+    timeout: Duration,
+) -> Result<spool_domain::ProcessId, ProbeFailure> {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if let Ok(text) = fs::read_to_string(path)
+            && let Ok(pid) = text.trim().parse::<i32>()
+        {
+            return Ok(spool_domain::ProcessId(pid));
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    Err(ProbeFailure::Failed(
+        "AppKit helper did not report its pid".into(),
     ))
 }
 

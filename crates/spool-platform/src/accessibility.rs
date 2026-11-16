@@ -27,6 +27,39 @@ pub(crate) fn accessibility_granted() -> bool {
     unsafe { AXIsProcessTrusted() }
 }
 
+pub(crate) fn application_element(pid: ProcessId) -> CFRetained<AXUIElement> {
+    let element = unsafe { AXUIElement::new_application(pid.0) };
+    unsafe {
+        let _ = element.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
+    }
+    element
+}
+
+pub(crate) fn window_elements(pid: ProcessId) -> Result<Vec<CFRetained<AXUIElement>>, ReadError> {
+    let application = application_element(pid);
+    let Some(windows) = copy_attribute(&application, "AXWindows")? else {
+        return Ok(Vec::new());
+    };
+    let windows = windows
+        .downcast::<CFArray>()
+        .map_err(|_| ReadError::Platform("AXWindows was not an array".into()))?;
+    let windows = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(windows) };
+    let mut output = Vec::with_capacity(windows.len());
+    for index in 0..windows.len() {
+        let Some(value) = windows.get(index) else {
+            continue;
+        };
+        let Ok(element) = value.downcast::<AXUIElement>() else {
+            continue;
+        };
+        unsafe {
+            let _ = element.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
+        }
+        output.push(element);
+    }
+    Ok(output)
+}
+
 pub(crate) fn locate_window(
     pid: ProcessId,
     window_id: WindowId,
@@ -220,7 +253,7 @@ pub(crate) fn apply_attribute_limits(limits: &mut WindowLimits, facts: &AXWindow
     }
 }
 
-fn copy_attribute(
+pub(crate) fn copy_attribute(
     element: &AXUIElement,
     name: &str,
 ) -> Result<Option<CFRetained<CFType>>, ReadError> {
@@ -292,7 +325,7 @@ fn point_attribute(element: &AXUIElement, name: &str) -> Result<Option<NSPoint>,
     }
 }
 
-fn window_id_of(element: &AXUIElement) -> Result<Option<WindowId>, ReadError> {
+pub(crate) fn window_id_of(element: &AXUIElement) -> Result<Option<WindowId>, ReadError> {
     let mut window_id = 0_u32;
     let error = unsafe { _AXUIElementGetWindow(element, &mut window_id) };
     match error {
