@@ -216,6 +216,62 @@ pub struct KeyBinding {
     pub action: HotkeyAction,
 }
 
+/// An immutable, exact-match table assembled from configured key bindings.
+///
+/// Configuration order is preserved. A repeated chord keeps its first
+/// binding, matching the programmatic-list contract; the Lua parser still
+/// rejects duplicate chords before this table is constructed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyBindingTable {
+    bindings: Vec<KeyBinding>,
+}
+
+impl KeyBindingTable {
+    pub fn new(bindings: impl IntoIterator<Item = KeyBinding>) -> Self {
+        Self {
+            bindings: bindings.into_iter().collect(),
+        }
+    }
+
+    pub fn bindings(&self) -> &[KeyBinding] {
+        &self.bindings
+    }
+
+    pub fn action(&self, modifiers: KeyModifiers, key_code: u16) -> Option<HotkeyAction> {
+        self.bindings
+            .iter()
+            .find(|binding| {
+                binding.chord.modifiers == modifiers && binding.chord.key_code == key_code
+            })
+            .map(|binding| binding.action)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.bindings.is_empty()
+    }
+
+    pub fn distinct_chord_count(&self) -> usize {
+        let mut chords = Vec::new();
+        for binding in &self.bindings {
+            if !chords.contains(&(binding.chord.modifiers, binding.chord.key_code)) {
+                chords.push((binding.chord.modifiers, binding.chord.key_code));
+            }
+        }
+        chords.len()
+    }
+
+    pub fn summary(&self) -> String {
+        if self.bindings.is_empty() {
+            return "(none)".into();
+        }
+        self.bindings
+            .iter()
+            .map(|binding| format!("{} ({})", binding.chord, binding.action.as_str()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
 fn modifier_for(name: &str) -> Option<KeyModifiers> {
     match name {
         "cmd" | "command" => Some(KeyModifiers::COMMAND),
@@ -299,7 +355,7 @@ fn key_for(name: &str) -> Option<(&'static str, u16)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{HotkeyAction, KeyChord, KeyChordError, KeyModifiers};
+    use super::{HotkeyAction, KeyBinding, KeyBindingTable, KeyChord, KeyChordError, KeyModifiers};
 
     #[test]
     fn parses_all_modifier_spellings_and_canonicalizes_order() {
@@ -430,5 +486,64 @@ mod tests {
         for action in HotkeyAction::ALL {
             assert_eq!(HotkeyAction::parse(action.as_str()), Some(action));
         }
+    }
+
+    #[test]
+    fn event_matching_requires_the_exact_modifiers_and_key_code() {
+        let chord = KeyChord::parse("cmd+alt+h").unwrap();
+        let table = KeyBindingTable::new([KeyBinding {
+            chord,
+            action: HotkeyAction::FocusLeft,
+        }]);
+
+        assert_eq!(
+            table.action(KeyModifiers::COMMAND | KeyModifiers::OPTION, chord.key_code),
+            Some(HotkeyAction::FocusLeft)
+        );
+        assert_eq!(
+            table.action(
+                KeyModifiers::COMMAND | KeyModifiers::OPTION | KeyModifiers::SHIFT,
+                chord.key_code
+            ),
+            None
+        );
+        assert_eq!(table.action(KeyModifiers::COMMAND, chord.key_code), None);
+        assert_eq!(
+            table.action(
+                KeyModifiers::COMMAND | KeyModifiers::OPTION,
+                chord.key_code + 1
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn programmatic_duplicate_chords_keep_the_first_binding() {
+        let chord = KeyChord::parse("cmd+alt+h").unwrap();
+        let table = KeyBindingTable::new([
+            KeyBinding {
+                chord,
+                action: HotkeyAction::FocusLeft,
+            },
+            KeyBinding {
+                chord,
+                action: HotkeyAction::FocusRight,
+            },
+        ]);
+
+        assert_eq!(table.bindings().len(), 2);
+        assert_eq!(table.distinct_chord_count(), 1);
+        assert_eq!(
+            table.action(KeyModifiers::COMMAND | KeyModifiers::OPTION, chord.key_code),
+            Some(HotkeyAction::FocusLeft)
+        );
+    }
+
+    #[test]
+    fn empty_binding_tables_match_nothing_and_summarize_explicitly() {
+        let table = KeyBindingTable::new([]);
+        assert!(table.is_empty());
+        assert_eq!(table.action(KeyModifiers::empty(), 0), None);
+        assert_eq!(table.summary(), "(none)");
     }
 }
