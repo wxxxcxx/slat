@@ -95,9 +95,9 @@ legacy_declaration_count = 13
 contracts = ["dragreconciletests-1"]
 owner = "20 + 21"
 disposition = "X"
-replacement = [ "crates/spool-domain/src/reconcile.rs dirty-mark and gate-survival tests", "crates/spool-domain/src/observation.rs fact-to-dirty classification tests", "ticket 21 retains drag target selection, shared-gate release, and swap preview behavior" ]
-evidence = [ "cargo test -p spool-domain reconcile::tests", "cargo test -p spool-domain observation::tests", "./scripts/test-system" ]
-coverage_retained = false
+replacement = [ "crates/spool-domain/src/reconcile.rs dirty-mark and gate-survival tests", "crates/spool-domain/src/observation.rs fact-to-dirty classification tests", "crates/spool-domain/src/drag.rs layer-order target, shared-gate, press-time modifier, success/miss drop tests", "crates/spool-daemon/src/engine_host.rs drag seam, one-reconcile request, and stand-in drag tests", "crates/spool-platform/src/bin/spool-system-probe.rs real global/local mouse and successful/missed drop probes" ]
+evidence = [ "cargo test -p spool-domain reconcile::tests", "cargo test -p spool-domain observation::tests", "cargo test -p spool-domain drag::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-system" ]
+coverage_retained = true
 
 
 [[suite]]
@@ -333,11 +333,11 @@ id = "modifierdragswaptests-1"
 legacy_paths = ["Tests/SpoolOSTests/ModifierDragSwapTests.swift"]
 legacy_declaration_count = 4
 contracts = ["modifierdragswaptests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "21"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/drag.rs press-time cmd+alt gesture and layer-order target tests", "crates/spool-daemon/src/engine_host.rs real and stand-in drag seam tests", "crates/spool-platform/src/system_event_sources.rs global/local NSEvent monitor", "crates/spool-platform/src/bin/spool-system-probe.rs real mouse-down/up and event-time modifier probes" ]
+evidence = [ "cargo test -p spool-domain drag::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-system" ]
+coverage_retained = true
 
 
 [[suite]]
@@ -359,9 +359,9 @@ legacy_declaration_count = 5
 contracts = ["overlayplacementtests-1"]
 owner = "18 + 21"
 disposition = "X"
-replacement = [ "crates/spool-domain/src/focus.rs focus-backdrop placement/redraw tests", "ticket 21 retains split-handle overlay placement and redraw coverage" ]
-evidence = [ "cargo test -p spool-domain focus::tests", "./scripts/test-system" ]
-coverage_retained = false
+replacement = [ "crates/spool-domain/src/focus.rs focus-backdrop placement/redraw tests", "crates/spool-domain/src/overlay.rs split-handle placement, cursor, and drag-delta tests", "crates/spool-platform/src/system_interaction.rs drag target and split-handle AppKit windows", "crates/spool-platform/src/bin/spool-system-probe.rs real overlay, tracking-area, cursor, and split-handle drag probes" ]
+evidence = [ "cargo test -p spool-domain focus::tests", "cargo test -p spool-domain overlay::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-system" ]
+coverage_retained = true
 
 
 [[suite]]
@@ -441,10 +441,10 @@ id = "spoolostests-1"
 legacy_paths = ["Tests/SpoolOSTests/SpoolOSTests.swift"]
 legacy_declaration_count = 7
 contracts = ["spoolostests-1"]
-owner = "16 + 18 + 22 + 23 + 24 + 26"
+owner = "16 + 18 + 21 + 22 + 23 + 24 + 26"
 disposition = "R"
-replacement = [ "crates/spool-domain/src/geometry.rs and window.rs value tests", "crates/spool-platform/src/system_desktop.rs read ports including movable/minimized/hidden facts", "crates/spool-platform/src/focus_backdrop.rs AppKit focus visual adapter", "crates/spool-platform/src/hotkeys.rs real CGEventTap matching/consume/recovery adapter", "crates/spool-platform/src/bin/spool-system-probe.rs real window/focus/permission/ScreenCaptureKit/restore/hotkey facts", "ticket 22 retains capture failure coverage; ticket 23 retains rescue/restore facts; ticket 24 retains global hotkey facts; ticket 26 still owns transitional facade removal" ]
-evidence = [ "cargo test -p spool-domain", "cargo test -p spool-cli", "cargo test -p spool-daemon engine_host::tests", "cargo test -p spool-platform hotkeys::tests", "./scripts/test-system" ]
+replacement = [ "crates/spool-domain/src/geometry.rs and window.rs value tests", "crates/spool-platform/src/system_desktop.rs read ports including movable/minimized/hidden facts", "crates/spool-platform/src/focus_backdrop.rs AppKit focus visual adapter", "crates/spool-platform/src/system_interaction.rs drag overlay and split-handle AppKit windows", "crates/spool-platform/src/hotkeys.rs real CGEventTap matching/consume/recovery adapter", "crates/spool-platform/src/bin/spool-system-probe.rs real window/focus/permission/ScreenCaptureKit/drag interaction/restore/hotkey facts", "ticket 21 retains drag interactions; ticket 22 retains capture failure coverage; ticket 23 retains rescue/restore facts; ticket 24 retains global hotkey facts; ticket 26 still owns transitional facade removal" ]
+evidence = [ "cargo test -p spool-domain", "cargo test -p spool-cli", "cargo test -p spool-daemon snapshot_worker::tests", "cargo test -p spool-daemon engine_host::tests", "cargo test -p spool-platform hotkeys::tests", "./scripts/test-system" ]
 coverage_retained = false
 
 
@@ -489,11 +489,11 @@ id = "swapcommandtests-1"
 legacy_paths = ["Tests/SpoolOSTests/SwapCommandTests.swift"]
 legacy_declaration_count = 5
 contracts = ["swapcommandtests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "21"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/tree.rs swap_windows/swap_direction ratios and focus tests", "crates/spool-domain/src/engine.rs unified swap command tests", "crates/spool-cli/src/lib.rs swap direction/explicit outputs", "crates/spool-daemon/src/lib.rs swap RPC direction/explicit validation", "scripts/test-e2e.py swap CLI/UDS parity and real daemon requests" ]
+evidence = [ "cargo test -p spool-domain tree::tests", "cargo test -p spool-domain engine::tests", "cargo test -p spool", "./scripts/test-e2e" ]
+coverage_retained = true
 
 
 [[suite]]
@@ -551,9 +551,9 @@ legacy_declaration_count = 6
 contracts = ["windowlayerordertests-1"]
 owner = "16 + 20 + 21"
 disposition = "X"
-replacement = [ "crates/spool-domain/src/window.rs hit-test order test", "crates/spool-platform/src/cg.rs front-to-back window IDs", "crates/spool-platform/src/bin/spool-system-probe.rs layer-order and AX/CG identity probe", "ticket 21 retains drag-target tree membership" ]
-evidence = [ "cargo test -p spool-domain", "./scripts/test-system" ]
-coverage_retained = false
+replacement = [ "crates/spool-domain/src/window.rs hit-test order test", "crates/spool-domain/src/drag.rs front-to-back tree-member selection tests", "crates/spool-platform/src/cg.rs front-to-back window IDs", "crates/spool-platform/src/bin/spool-system-probe.rs layer-order, AX/CG identity, Spool-stand-in exclusion, and tree-member drag-target probe", "crates/spool-daemon/src/engine_host.rs real layer-order drag source test" ]
+evidence = [ "cargo test -p spool-domain", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-system" ]
+coverage_retained = true
 
 
 [[suite]]

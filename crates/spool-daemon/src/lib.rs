@@ -18,8 +18,8 @@ use spool_domain::{HotkeyAction, SystemEventObserving, WindowObserving};
 use spool_ipc::{RPCRequest, RPCResponse, ReceiveOutcome, RpcServer};
 use spool_platform::{
     GlobalHotkeyManager, InstanceLock, SystemCapture, SystemDesktop, SystemEventSources,
-    SystemFocusBackdrop, SystemStandInPresenter, SystemWindowObserver, SystemWindowWriter,
-    install_exit_signal_sources, run_appkit_accessory,
+    SystemFocusBackdrop, SystemInteraction, SystemStandInPresenter, SystemWindowObserver,
+    SystemWindowWriter, install_exit_signal_sources, run_appkit_accessory,
 };
 use standin_host::ManagedStandIns;
 use std::cell::RefCell;
@@ -123,6 +123,10 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         events.set_on_event(Some(Box::new(move |event| {
             let _ = event_tx.send(MainThreadInput::SystemEvent(event));
         })));
+        let pointer_tx = call_tx.clone();
+        events.set_on_pointer_event(Some(Box::new(move |event| {
+            let _ = pointer_tx.send(MainThreadInput::Pointer(event));
+        })));
         let focus_backdrop = SystemFocusBackdrop::new().map_err(|error| {
             log_event(
                 &run_config.log_path,
@@ -131,6 +135,15 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                 json!({"error": error}),
             );
             format!("create focus backdrop: {error}")
+        })?;
+        let interaction = SystemInteraction::new().map_err(|error| {
+            log_event(
+                &run_config.log_path,
+                &run_config.version,
+                "interaction_overlay_failed",
+                json!({"error": error}),
+            );
+            format!("create interaction overlays: {error}")
         })?;
 
         let presenter = SystemStandInPresenter::new(SystemDesktop::new())?;
@@ -150,7 +163,11 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             FileDiagnostics::new(run_config.log_path.clone()),
             Box::new(observer),
             Box::new(events),
-            EngineUiPorts::new(Box::new(standins), Box::new(focus_backdrop)),
+            EngineUiPorts::new(
+                Box::new(standins),
+                Box::new(focus_backdrop),
+                Box::new(interaction),
+            ),
         );
         #[cfg(debug_assertions)]
         if e2e_empty_desktop() || e2e_focus_tree() || e2e_floating_tree() {
@@ -283,6 +300,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                 }
                 MainThreadInput::WindowFact(change) => engine.on_window_fact(change),
                 MainThreadInput::SystemEvent(event) => engine.on_system_event(event),
+                MainThreadInput::Pointer(event) => engine.on_pointer_event(event),
                 MainThreadInput::ExitSignal(signal) => {
                     hotkeys.borrow_mut().stop();
                     log_event(
@@ -596,6 +614,78 @@ fn dispatch_value(
                     "Focus command returned a non-focus result",
                 ),
             }
+        }
+        "swap" => {
+            let params = request.params.as_ref();
+            if let Some(raw_direction) = params.and_then(|params| params.get("direction")) {
+                let Some(direction) = spool_domain::FocusCommand::parse(raw_direction)
+                    .and_then(spool_domain::FocusCommand::direction)
+                else {
+                    return RPCResponse::failure(
+                        request.id.clone(),
+                        format!("Unknown swap direction '{raw_direction}'"),
+                    );
+                };
+                return match engine.execute(spool_domain::EngineCommand::Swap(direction)) {
+                    spool_domain::EngineCommandResult::Swapped {
+                        windows: Some((window_a, window_b)),
+                    } => RPCResponse::success(
+                        request.id.clone(),
+                        json!({
+                            "status": "swapped",
+                            "windowA": window_a.0.to_string(),
+                            "windowB": window_b.0.to_string(),
+                        }),
+                    ),
+                    spool_domain::EngineCommandResult::Swapped { windows: None } => {
+                        RPCResponse::success(request.id.clone(), json!({"outcome": "noNeighbour"}))
+                    }
+                    _ => RPCResponse::failure(
+                        request.id.clone(),
+                        "Swap command returned a non-swap result",
+                    ),
+                };
+            }
+
+            if params.is_some_and(|params| {
+                params.contains_key("windowA") || params.contains_key("windowB")
+            }) {
+                let Some(window_a) = params
+                    .and_then(|params| params.get("windowA"))
+                    .and_then(|value| value.parse::<u32>().ok())
+                else {
+                    return RPCResponse::failure(
+                        request.id.clone(),
+                        "Missing or invalid windowA / windowB parameters",
+                    );
+                };
+                let Some(window_b) = params
+                    .and_then(|params| params.get("windowB"))
+                    .and_then(|value| value.parse::<u32>().ok())
+                else {
+                    return RPCResponse::failure(
+                        request.id.clone(),
+                        "Missing or invalid windowA / windowB parameters",
+                    );
+                };
+                return match engine.execute(spool_domain::EngineCommand::SwapWindows {
+                    window_a: spool_domain::WindowId(window_a),
+                    window_b: spool_domain::WindowId(window_b),
+                }) {
+                    spool_domain::EngineCommandResult::Swapped { .. } => {
+                        RPCResponse::success(request.id.clone(), json!({"status": "swapped"}))
+                    }
+                    _ => RPCResponse::failure(
+                        request.id.clone(),
+                        "Swap command returned a non-swap result",
+                    ),
+                };
+            }
+
+            RPCResponse::failure(
+                request.id.clone(),
+                "Missing parameters. Try 'swap direction:<left|right|up|down>' or 'swap windowA:<id> windowB:<id>'",
+            )
         }
         "moveWindow" => {
             let raw_direction = request

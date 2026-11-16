@@ -1,4 +1,4 @@
-use spool_domain::{HotkeyAction, SystemEvent, WindowFactChange};
+use spool_domain::{HotkeyAction, PointerEvent, SystemEvent, WindowFactChange};
 use spool_ipc::{RPCRequest, RPCResponse};
 use spool_platform::{dispatch_after_to_main, dispatch_async_to_main};
 use std::cell::RefCell;
@@ -15,6 +15,7 @@ pub(crate) enum MainThreadInput {
     Hotkey(HotkeyAction),
     WindowFact(WindowFactChange),
     SystemEvent(SystemEvent),
+    Pointer(PointerEvent),
     ExitSignal(i32),
     Tick,
 }

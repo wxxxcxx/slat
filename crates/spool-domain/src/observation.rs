@@ -1,6 +1,6 @@
 //! Push-style system observation ports and value-only event payloads.
 
-use crate::{DirtyReason, ProcessId, WindowId};
+use crate::{DirtyReason, PointerEvent, ProcessId, WindowId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowFactChange {
@@ -87,6 +87,7 @@ impl SystemEvent {
 
 pub trait SystemEventObserving {
     fn set_on_event(&mut self, on_event: Option<Box<dyn FnMut(SystemEvent)>>);
+    fn set_on_pointer_event(&mut self, _on_event: Option<Box<dyn FnMut(PointerEvent)>>) {}
     fn start(&mut self) -> Result<(), String>;
     fn stop(&mut self);
 }

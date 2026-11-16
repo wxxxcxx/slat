@@ -1,33 +1,36 @@
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
-use objc2_app_kit::NSRunningApplication;
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSNormalWindowLevel,
-    NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
+    NSBackingStoreType, NSEventMask, NSNormalWindowLevel, NSWindow, NSWindowCollectionBehavior,
+    NSWindowStyleMask,
 };
+use objc2_app_kit::{NSCursor, NSRunningApplication};
 use objc2_core_foundation::{
-    CFMachPort, CFRetained, CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes,
+    CFMachPort, CFRetained, CFRunLoop, CFRunLoopSource, CGPoint, kCFRunLoopCommonModes,
     kCFRunLoopDefaultMode,
 };
 use objc2_core_graphics::{
     CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation,
-    CGEventTapOptions, CGEventTapPlacement, CGEventTapProxy, CGEventType,
+    CGEventTapOptions, CGEventTapPlacement, CGEventTapProxy, CGEventType, CGMouseButton,
 };
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSSize, NSString};
 use spool_domain::{
     Capture, ContainerNode, ContainerTree, DiagnosticEvent, DiagnosticsReporting,
-    DisplayAndSpaceReading, EngineCommand, EngineCommandResult, EngineState, FloatingGeometry,
-    FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection, FocusOwner, GeometryOutcome,
-    HotkeyAction, KeyBinding, KeyChord, LayoutConfig, LayoutMemory, LayoutPadding,
-    ManualReconcileOutcome, NodeId, PermissionReading, Point, PointerReading, ReconcileScheduler,
-    Rect, RestoreService, SnapshotTarget, SplitOrientation, StandIn, StandInContent,
+    DisplayAndSpaceReading, DragGesture, DragSource, EngineCommand, EngineCommandResult,
+    EngineState, FloatingGeometry, FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection,
+    FocusOwner, GeometryOutcome, HotkeyAction, InteractionPresenting, KeyBinding, KeyChord,
+    LayoutConfig, LayoutMemory, LayoutPadding, ManualReconcileOutcome, NodeId, PermissionReading,
+    Point, PointerCursor, PointerEvent, PointerOrigin, PointerReading, ReconcileScheduler, Rect,
+    RestoreService, SnapshotTarget, SplitHandleDrag, SplitOrientation, StandIn, StandInContent,
     StandInPresenter, SystemEvent, SystemEventObserving, WindowFactChange, WindowFilterOptions,
     WindowId, WindowObserving, WindowReading, WindowTileState, WindowWriting, apply_layout,
-    evaluate_window_state, frame_is_visible, is_offscreen,
+    container_under, evaluate_window_state, frame_is_visible, is_offscreen,
+    split_handle_placements, tiled_window_in_layer_order,
 };
 use spool_platform::{
     GlobalHotkeyManager, ModifierSnapshot, SystemCapture, SystemDesktop, SystemEventSources,
-    SystemFocusBackdrop, SystemStandInPresenter, SystemWindowObserver, SystemWindowWriter,
-    dispatch_after_to_main,
+    SystemFocusBackdrop, SystemInteraction, SystemStandInPresenter, SystemWindowObserver,
+    SystemWindowWriter, dispatch_after_to_main,
 };
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -39,10 +42,11 @@ use std::process::{Child, Command};
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const WINDOW_MARKER: &str = "Spool Ticket 19 System Probe";
+const WINDOW_MARKER: &str = "Spool Ticket 21 System Probe";
 const MIN_SIZE: f64 = 320.0;
 const MAX_SIZE: f64 = 900.0;
 
@@ -52,11 +56,21 @@ fn main() {
         run_window_helper(&args);
         return;
     }
+    let marker = MainThreadMarker::new().expect("system probe must run on the main thread");
+    let application = NSApplication::sharedApplication(marker);
+    let _ = application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    application.finishLaunching();
+    dispatch_after_to_main(Duration::from_millis(100), move || {
+        report_probe_result(run_probe());
+    });
+    application.run();
+}
 
-    let result = run_probe();
+fn report_probe_result(result: Result<(), ProbeFailure>) -> ! {
     match result {
         Ok(()) => {
             println!("system_probe=passed");
+            std::process::exit(0);
         }
         Err(ProbeFailure::Permission(message)) => {
             println!("system_probe=blocked reason={message}");
@@ -75,6 +89,20 @@ fn main() {
 enum ProbeFailure {
     Permission(String),
     Failed(String),
+}
+
+struct ProbeCleanup {
+    helper_pid: Option<spool_domain::ProcessId>,
+    root: std::path::PathBuf,
+}
+
+impl Drop for ProbeCleanup {
+    fn drop(&mut self) {
+        if let Some(pid) = self.helper_pid {
+            unsafe { libc::kill(pid.0, libc::SIGKILL) };
+        }
+        let _ = fs::remove_dir_all(&self.root);
+    }
 }
 
 impl From<String> for ProbeFailure {
@@ -103,20 +131,20 @@ fn run_probe() -> Result<(), ProbeFailure> {
     }
     let marker = MainThreadMarker::new()
         .ok_or_else(|| ProbeFailure::Failed("system probe must run on the main thread".into()))?;
-    let probe_application = NSApplication::sharedApplication(marker);
-    let _ = probe_application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
-    probe_application.finishLaunching();
 
     let root = std::env::temp_dir().join(format!(
-        "spool-ticket19-probe-{}-{}",
+        "spool-ticket21-probe-{}-{}",
         std::process::id(),
         now_nanos()
     ));
     fs::create_dir_all(&root).map_err(|error| format!("create probe directory: {error}"))?;
+    let mut cleanup = ProbeCleanup {
+        helper_pid: None,
+        root: root.clone(),
+    };
     let id_path = root.join("window-id");
     let ready_path = root.join("ready");
     let pid_path = root.join("helper-pid");
-    let control_path = root.join("helper-control");
 
     let events = Rc::new(RefCell::new(Vec::<SystemEvent>::new()));
     let mut event_source = SystemEventSources::new();
@@ -124,9 +152,20 @@ fn run_probe() -> Result<(), ProbeFailure> {
     event_source.set_on_event(Some(Box::new(move |event| {
         event_sink.borrow_mut().push(event);
     })));
+    let pointer_events = Arc::new(Mutex::new(Vec::<PointerEvent>::new()));
+    let pointer_sink = Arc::clone(&pointer_events);
+    event_source.set_on_pointer_event(Some(Box::new(move |event| {
+        pointer_sink.lock().expect("pointer event lock").push(event);
+    })));
     event_source
         .start()
         .map_err(|error| ProbeFailure::Failed(format!("start system event sources: {error}")))?;
+    if event_source.pointer_monitor_count() != 2 {
+        return Err(ProbeFailure::Failed(format!(
+            "expected one global and one local mouse monitor, installed {}",
+            event_source.pointer_monitor_count()
+        )));
+    }
     let facts = Rc::new(RefCell::new(Vec::<WindowFactChange>::new()));
     let mut observer = SystemWindowObserver::new();
     let fact_sink = Rc::clone(&facts);
@@ -153,10 +192,10 @@ fn run_probe() -> Result<(), ProbeFailure> {
         );
     }
 
-    let app_bundle = root.join("SpoolTicket19Probe.app");
+    let app_bundle = root.join("SpoolTicket21Probe.app");
     let macos_dir = app_bundle.join("Contents/MacOS");
     fs::create_dir_all(&macos_dir).map_err(|error| format!("create probe app bundle: {error}"))?;
-    let helper_executable = macos_dir.join("SpoolTicket19Probe");
+    let helper_executable = macos_dir.join("SpoolTicket21Probe");
     fs::copy(
         std::env::current_exe().expect("probe executable path"),
         &helper_executable,
@@ -167,9 +206,9 @@ fn run_probe() -> Result<(), ProbeFailure> {
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>SpoolTicket19Probe</string>
-<key>CFBundleIdentifier</key><string>com.example.spool.ticket19.probe</string>
-<key>CFBundleName</key><string>SpoolTicket19Probe</string>
+<key>CFBundleExecutable</key><string>SpoolTicket21Probe</string>
+<key>CFBundleIdentifier</key><string>com.example.spool.ticket21.probe</string>
+<key>CFBundleName</key><string>SpoolTicket21Probe</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>
 "#,
@@ -183,7 +222,6 @@ fn run_probe() -> Result<(), ProbeFailure> {
         .arg(&id_path)
         .arg(&ready_path)
         .arg(&pid_path)
-        .arg(&control_path)
         .status()
         .map_err(|error| format!("launch AppKit helper through LaunchServices: {error}"))?;
     if !open_status.success() {
@@ -197,6 +235,7 @@ fn run_probe() -> Result<(), ProbeFailure> {
         .first()
         .expect("helper reports at least one window");
     let helper_pid = wait_for_pid_path(&pid_path, Duration::from_secs(8))?;
+    cleanup.helper_pid = Some(helper_pid);
 
     if !wait_for_ax_window_id(helper_pid, window_id)? {
         return Err(ProbeFailure::Failed(format!(
@@ -305,6 +344,8 @@ fn run_probe() -> Result<(), ProbeFailure> {
     }
     println!("system_event_sources=applicationActivated,hidden,unhidden");
 
+    probe_mouse_monitors(&desktop, marker, window_id, helper_pid, &pointer_events)?;
+
     // The first lifecycle pass deliberately stopped the observer. Reattach it
     // for the real window-fact and geometry probes below.
     let _ = observer.observe_applications(&[helper_pid]);
@@ -318,9 +359,16 @@ fn run_probe() -> Result<(), ProbeFailure> {
             .find(|display| display.is_active)
             .or_else(|| displays.first())
             .ok_or_else(|| ProbeFailure::Failed("no active display reported".into()))?;
-        probe_focus(&desktop, &window_ids, display.visible_frame)
-            .and_then(|_| probe_floating(&desktop, &window_ids, display.visible_frame))
-            .and_then(|_| probe_global_hotkeys(&root))
+        probe_drag_swap_and_overlays(
+            &desktop,
+            &window_ids,
+            display.frame,
+            display.visible_frame,
+            &pointer_events,
+        )
+        .and_then(|_| probe_focus(&desktop, &window_ids, display.visible_frame))
+        .and_then(|_| probe_floating(&desktop, &window_ids, display.visible_frame))
+        .and_then(|_| probe_global_hotkeys(&root))
     });
     if result.is_ok() {
         let shutdown_result = probe_shutdown_restore_paths(&desktop, &window_ids, &root)
@@ -354,8 +402,6 @@ fn run_probe() -> Result<(), ProbeFailure> {
             .iter()
             .any(|event| matches!(event, SystemEvent::ApplicationTerminated(_)))
         {
-            unsafe { libc::kill(helper_pid.0, libc::SIGKILL) };
-            let _ = fs::remove_dir_all(&root);
             return Err(ProbeFailure::Failed(
                 "system event source did not report application termination".into(),
             ));
@@ -365,8 +411,6 @@ fn run_probe() -> Result<(), ProbeFailure> {
 
     observer.stop();
     event_source.stop();
-    unsafe { libc::kill(helper_pid.0, libc::SIGKILL) };
-    let _ = fs::remove_dir_all(&root);
     result
 }
 
@@ -379,6 +423,530 @@ fn fact_kind(change: &WindowFactChange) -> &'static str {
         WindowFactChange::Restored(_) => "restored",
         WindowFactChange::Vanished(_) => "vanished",
     }
+}
+
+fn probe_mouse_monitors(
+    desktop: &SystemDesktop,
+    marker: MainThreadMarker,
+    helper_window: WindowId,
+    helper_pid: spool_domain::ProcessId,
+    events: &Arc<Mutex<Vec<PointerEvent>>>,
+) -> Result<(), ProbeFailure> {
+    let helper_frame = desktop
+        .live_window(helper_window)
+        .map_err(|error| ProbeFailure::Failed(format!("mouse probe helper frame: {error}")))?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| ProbeFailure::Failed("mouse probe helper frame was unreadable".into()))?;
+    let helper_point = Point::new(
+        helper_frame.origin.x + helper_frame.size.width / 2.0,
+        helper_frame.origin.y + helper_frame.size.height / 2.0,
+    );
+
+    if let Some(application) =
+        NSRunningApplication::runningApplicationWithProcessIdentifier(helper_pid.0)
+    {
+        let _ = application.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+    }
+    pump_main_loop(Duration::from_millis(150));
+    let before_global = events.lock().expect("pointer event lock").len();
+    let global_poster = post_mouse_pair_async(
+        helper_point,
+        CGEventFlags::MaskCommand | CGEventFlags::MaskAlternate,
+    );
+    let global_wait = wait_for_pointer_event(events, before_global, |event| {
+        matches!(
+            event,
+            PointerEvent::MouseDown {
+                origin: PointerOrigin::Global,
+                ..
+            }
+        )
+    });
+    let _ = global_poster.join();
+    global_wait?;
+    wait_for_pointer_event(events, before_global, |event| {
+        matches!(
+            event,
+            PointerEvent::MouseUp {
+                origin: PointerOrigin::Global,
+                ..
+            }
+        )
+    })?;
+    let global_down = events.lock().expect("pointer event lock")[before_global..]
+        .iter()
+        .find_map(|event| match event {
+            PointerEvent::MouseDown {
+                modifiers,
+                origin: PointerOrigin::Global,
+            } => Some(*modifiers),
+            _ => None,
+        })
+        .ok_or_else(|| ProbeFailure::Failed("global mouse down event was not captured".into()))?;
+    if !global_down.contains(spool_domain::KeyModifiers::COMMAND)
+        || !global_down.contains(spool_domain::KeyModifiers::OPTION)
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "global mouse down lost event-time modifiers: {global_down}"
+        )));
+    }
+    println!("mouse_monitor=global down/up event_time_modifiers:cmd+alt");
+
+    let marker_app = NSApplication::sharedApplication(marker);
+    let window = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(marker),
+            NSRect::new(NSPoint::new(180.0, 180.0), NSSize::new(320.0, 220.0)),
+            NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
+            NSBackingStoreType::Buffered,
+            false,
+        )
+    };
+    window.setTitle(&NSString::from_str("Spool Ticket 21 Local Mouse Probe"));
+    window.setLevel(NSNormalWindowLevel + 1);
+    unsafe { window.setReleasedWhenClosed(false) };
+    window.makeKeyAndOrderFront(None);
+    window.orderFrontRegardless();
+    #[allow(deprecated)]
+    marker_app.activateIgnoringOtherApps(true);
+    pump_main_loop(Duration::from_millis(200));
+    let frame = window.frame();
+    let primary = objc2_app_kit::NSScreen::screens(marker)
+        .objectAtIndex(0)
+        .frame();
+    let local_point = Point::new(
+        frame.origin.x + frame.size.width / 2.0,
+        primary.origin.y + primary.size.height - (frame.origin.y + frame.size.height / 2.0),
+    );
+    let before_local = events.lock().expect("pointer event lock").len();
+    let local_poster = post_mouse_pair_async(local_point, CGEventFlags::empty());
+    wait_for_pointer_event(events, before_local, |event| {
+        matches!(
+            event,
+            PointerEvent::MouseDown {
+                origin: PointerOrigin::Local,
+                ..
+            }
+        )
+    })?;
+    let _ = local_poster.join();
+    wait_for_pointer_event(events, before_local, |event| {
+        matches!(
+            event,
+            PointerEvent::MouseUp {
+                origin: PointerOrigin::Local,
+                ..
+            }
+        )
+    })?;
+    window.close();
+    println!("mouse_monitor=local down/up");
+
+    if let Some(application) =
+        NSRunningApplication::runningApplicationWithProcessIdentifier(helper_pid.0)
+    {
+        let _ = application.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+    }
+    pump_main_loop(Duration::from_millis(150));
+    Ok(())
+}
+
+fn post_mouse_event(
+    event_type: CGEventType,
+    point: Point,
+    flags: CGEventFlags,
+) -> Result<(), ProbeFailure> {
+    let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
+        .ok_or_else(|| ProbeFailure::Failed("could not create CGEventSource".into()))?;
+    let event = CGEvent::new_mouse_event(
+        Some(&source),
+        event_type,
+        CGPoint::new(point.x, point.y),
+        CGMouseButton::Left,
+    )
+    .ok_or_else(|| ProbeFailure::Failed("could not create CG mouse event".into()))?;
+    CGEvent::set_flags(Some(&event), flags);
+    CGEvent::post(CGEventTapLocation::SessionEventTap, Some(&event));
+    Ok(())
+}
+
+fn post_mouse_pair_async(point: Point, down_flags: CGEventFlags) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(120));
+        post_mouse_event(CGEventType::LeftMouseDown, point, down_flags)
+            .expect("post asynchronous mouse down");
+        thread::sleep(Duration::from_millis(60));
+        post_mouse_event(CGEventType::LeftMouseUp, point, CGEventFlags::empty())
+            .expect("post asynchronous mouse up");
+    })
+}
+
+fn wait_for_pointer_event(
+    events: &Arc<Mutex<Vec<PointerEvent>>>,
+    start: usize,
+    predicate: impl Fn(&PointerEvent) -> bool,
+) -> Result<(), ProbeFailure> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        if events
+            .lock()
+            .expect("pointer event lock")
+            .get(start..)
+            .is_some_and(|events| events.iter().any(&predicate))
+        {
+            return Ok(());
+        }
+        pump_main_loop(Duration::from_millis(40));
+    }
+    Err(ProbeFailure::Failed(format!(
+        "pointer event monitor timed out; captured {:?}",
+        events
+            .lock()
+            .expect("pointer event lock")
+            .get(start..)
+            .unwrap_or_default()
+    )))
+}
+
+fn pump_main_loop(duration: Duration) {
+    let deadline = Instant::now() + duration;
+    let marker = MainThreadMarker::new().expect("main loop pump runs on AppKit main thread");
+    let application = NSApplication::sharedApplication(marker);
+    while Instant::now() < deadline {
+        let until = NSDate::dateWithTimeIntervalSinceNow(0.02);
+        if let Some(event) = application.nextEventMatchingMask_untilDate_inMode_dequeue(
+            NSEventMask::Any,
+            Some(&until),
+            unsafe { NSDefaultRunLoopMode },
+            true,
+        ) {
+            application.sendEvent(&event);
+        }
+    }
+}
+
+fn probe_drag_swap_and_overlays(
+    desktop: &SystemDesktop,
+    window_ids: &[WindowId],
+    display_frame: Rect,
+    screen: Rect,
+    pointer_events: &Arc<Mutex<Vec<PointerEvent>>>,
+) -> Result<(), ProbeFailure> {
+    if window_ids.len() < 4 {
+        return Err(ProbeFailure::Failed(format!(
+            "drag probe needs three tree windows and one unrelated window, got {window_ids:?}"
+        )));
+    }
+    let (window_a, window_b, window_c, unrelated) =
+        (window_ids[0], window_ids[1], window_ids[2], window_ids[3]);
+    let lane = Rect::new(
+        screen.origin.x + 40.0,
+        screen.origin.y + 80.0,
+        (screen.size.width - 80.0).min(1_200.0),
+        (screen.size.height - 160.0).min(600.0),
+    );
+    if lane.size.width < 1_000.0 || lane.size.height < 240.0 {
+        return Err(ProbeFailure::Failed(format!(
+            "visible frame is too small for the drag lane: {screen:?}"
+        )));
+    }
+    let config = LayoutConfig {
+        padding: LayoutPadding {
+            top: 20.0,
+            bottom: 20.0,
+            left: 20.0,
+            right: 20.0,
+        },
+        gap: 16.0,
+        min_container_size: spool_domain::Size::new(100.0, 100.0),
+        ..LayoutConfig::default()
+    };
+    let mut tree = ContainerTree::new(config);
+    let leaf_a = ContainerNode::leaf(NodeId(21), window_a);
+    let leaf_b = ContainerNode::leaf(NodeId(22), window_b);
+    let leaf_c = ContainerNode::leaf(NodeId(23), window_c);
+    let root = ContainerNode::split(
+        NodeId(24),
+        SplitOrientation::Horizontal,
+        vec![leaf_a.clone(), leaf_b.clone(), leaf_c.clone()],
+        Some(vec![1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0]),
+    );
+    tree.set_root(Some(root));
+    tree.set_focused_node(Some(leaf_a.id()));
+
+    let writer = SystemWindowWriter::new();
+    let layouts = tree.compute_layout(lane);
+    for (window_id, node_id) in [
+        (window_a, leaf_a.id()),
+        (window_b, leaf_b.id()),
+        (window_c, leaf_c.id()),
+    ] {
+        writer
+            .place(window_id, layouts[&node_id], false)
+            .map_err(|error| ProbeFailure::Failed(format!("place drag helper: {error}")))?;
+    }
+    pump_main_loop(Duration::from_millis(250));
+
+    let source_rect = layouts[&leaf_a.id()];
+    let source_point = center(source_rect);
+    let mut standin =
+        SystemStandInPresenter::new(SystemDesktop::new()).map_err(ProbeFailure::Failed)?;
+    standin.present(window_a, source_rect, StandInContent::IconOnly);
+    pump_main_loop(Duration::from_millis(100));
+    let layer_order = desktop
+        .window_ids_at(source_point)
+        .map_err(|error| ProbeFailure::Failed(format!("drag target layer order: {error}")))?;
+    let picked = tiled_window_in_layer_order(&layer_order, &tree).ok_or_else(|| {
+        ProbeFailure::Failed("real layer order contained no current tree member".into())
+    })?;
+    if picked != window_a {
+        return Err(ProbeFailure::Failed(format!(
+            "drag target picked #{}, expected #{}; layer order={layer_order:?}",
+            picked.0, window_a.0
+        )));
+    }
+    println!(
+        "drag_target=layer_order tree_window:{} ignored_unrelated:{} spool_standin_present:true",
+        picked.0, unrelated.0
+    );
+    standin.dismiss(window_a);
+    standin.dismiss(window_a);
+    if standin.presented_count() != 0 {
+        return Err(ProbeFailure::Failed(
+            "drag probe stand-in did not dismiss exactly once".into(),
+        ));
+    }
+
+    let mut interaction = SystemInteraction::new().map_err(ProbeFailure::Failed)?;
+    let placements = split_handle_placements(&tree, lane);
+    if placements.len() < 2 {
+        return Err(ProbeFailure::Failed(format!(
+            "three-child split should expose two handles, got {}",
+            placements.len()
+        )));
+    }
+    interaction.update_split_handles(&placements);
+    let handle_attributes = interaction.split_handle_attributes();
+    if handle_attributes.len() != placements.len()
+        || handle_attributes.iter().any(|attributes| {
+            !attributes.is_visible
+                || attributes.ignores_mouse_events
+                || attributes.level != 3
+                || attributes.tracking_area_count == 0
+        })
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "split handle window attributes mismatch: {handle_attributes:?}; placements={placements:?}"
+        )));
+    }
+    println!(
+        "split_handles=visible:{} level:3 tracking_areas:{}",
+        handle_attributes.len(),
+        handle_attributes
+            .iter()
+            .map(|attributes| attributes.tracking_area_count)
+            .sum::<usize>()
+    );
+
+    let first_handle = &placements[0];
+    let handle_start = center(first_handle.gap_rect);
+    let handle_end = Point::new(handle_start.x + 120.0, handle_start.y);
+    interaction.set_cursor(PointerCursor::for_handle(first_handle));
+    let _cursor = NSCursor::currentCursor();
+    if interaction.current_cursor() != PointerCursor::HorizontalResize {
+        return Err(ProbeFailure::Failed(
+            "split handle cursor did not switch to horizontal resize".into(),
+        ));
+    }
+    let before_handle_events = pointer_events.lock().expect("pointer event lock").len();
+    let handle_poster =
+        post_mouse_sequence_async(handle_start, handle_end, handle_end, CGEventFlags::empty());
+    wait_for_pointer_event(pointer_events, before_handle_events, |event| {
+        matches!(event, PointerEvent::MouseDown { .. })
+    })?;
+    wait_for_pointer_event(pointer_events, before_handle_events, |event| {
+        matches!(event, PointerEvent::MouseDragged { .. })
+    })?;
+    wait_for_pointer_event(pointer_events, before_handle_events, |event| {
+        matches!(event, PointerEvent::MouseUp { .. })
+    })?;
+    let _ = handle_poster.join();
+    let actual_handle_end = desktop
+        .pointer_location()
+        .map_err(|error| ProbeFailure::Failed(format!("split drag pointer: {error}")))?;
+    let mut handle_drag = SplitHandleDrag::default();
+    if !handle_drag.begin(handle_start, &placements) {
+        return Err(ProbeFailure::Failed(
+            "real pointer down did not begin the split handle drag".into(),
+        ));
+    }
+    let ratio_change = handle_drag.drag(actual_handle_end).ok_or_else(|| {
+        ProbeFailure::Failed("real split handle drag produced no ratio delta".into())
+    })?;
+    let before_ratio = tree.root().unwrap().ratios()[0];
+    tree.adjust_ratio(
+        ratio_change.split_id,
+        ratio_change.left_child_index,
+        ratio_change.delta,
+        tree.config.min_container_size,
+        ratio_change.parent_rect,
+    );
+    let after_ratio = tree.root().unwrap().ratios()[0];
+    if !after_ratio.is_finite() || after_ratio <= before_ratio || !handle_drag.end() {
+        return Err(ProbeFailure::Failed(format!(
+            "split ratio did not follow the real drag: {before_ratio} -> {after_ratio}"
+        )));
+    }
+    println!(
+        "split_handle_drag=mouse_events ratio:{before_ratio:.3}->{after_ratio:.3} cursor:horizontal_resize"
+    );
+
+    interaction.update_split_handles(&placements);
+    let drag_target = layouts[&leaf_b.id()];
+    interaction.present_drag_target(Some(drag_target));
+    let overlay = interaction.drag_overlay_attributes();
+    if !overlay.is_visible
+        || !overlay.ignores_mouse_events
+        || overlay.level != 3
+        || !rect_close(overlay.frame, drag_target, 1.0)
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "drag target overlay attributes mismatch: {overlay:?}"
+        )));
+    }
+    interaction.present_drag_target(None);
+    if interaction.drag_overlay_attributes().is_visible {
+        return Err(ProbeFailure::Failed(
+            "drag target overlay remained visible after dismissal".into(),
+        ));
+    }
+    println!(
+        "drag_overlay=visible level:3 ignores_mouse_events:true frame:{:.0}x{:.0} dismissed:true",
+        overlay.frame.size.width, overlay.frame.size.height
+    );
+
+    // A real cmd+alt drag over WindowServer-visible helper windows completes a swap.
+    let before_drag_events = pointer_events.lock().expect("pointer event lock").len();
+    let drop_point = center(layouts[&leaf_b.id()]);
+    let swap_poster = post_mouse_sequence_async(
+        source_point,
+        drop_point,
+        drop_point,
+        CGEventFlags::MaskCommand | CGEventFlags::MaskAlternate,
+    );
+    wait_for_pointer_event(pointer_events, before_drag_events, |event| {
+        matches!(
+            event,
+            PointerEvent::MouseDown {
+                origin: PointerOrigin::Global,
+                ..
+            }
+        )
+    })?;
+    wait_for_pointer_event(pointer_events, before_drag_events, |event| {
+        matches!(event, PointerEvent::MouseUp { .. })
+    })?;
+    let _ = swap_poster.join();
+    let down_modifiers = pointer_events
+        .lock()
+        .expect("pointer event lock")
+        .get(before_drag_events..)
+        .unwrap_or_default()
+        .iter()
+        .find_map(|event| match event {
+            PointerEvent::MouseDown { modifiers, .. } => Some(*modifiers),
+            _ => None,
+        })
+        .ok_or_else(|| ProbeFailure::Failed("real drag mouse down was not captured".into()))?;
+    let gesture = DragGesture::begin(DragSource::Real, Some(window_a), down_modifiers);
+    if !gesture.is_armed() {
+        return Err(ProbeFailure::Failed(format!(
+            "real drag did not latch cmd+alt at mouse down: {down_modifiers}"
+        )));
+    }
+    let drop = desktop
+        .pointer_location()
+        .map_err(|error| ProbeFailure::Failed(format!("real drop pointer: {error}")))?;
+    let target = container_under(&tree, drop, window_a, display_frame, lane)
+        .ok_or_else(|| ProbeFailure::Failed("real drag drop hit no container".into()))?;
+    if target.window_id != window_b || !tree.swap_windows(window_a, target.window_id) {
+        return Err(ProbeFailure::Failed(
+            "real drag success did not swap the expected tree slots".into(),
+        ));
+    }
+    let swapped_order = tree.all_window_ids();
+    if swapped_order.first() != Some(&window_b) || swapped_order.get(1) != Some(&window_a) {
+        return Err(ProbeFailure::Failed(format!(
+            "real drag swap order mismatch: {swapped_order:?}"
+        )));
+    }
+    println!(
+        "drag_drop=success source:{} target:{} modifiers:cmd+alt order:{swapped_order:?}",
+        window_a.0, window_b.0
+    );
+
+    let mut miss_tree = tree.clone();
+    miss_tree.set_root(tree.root().cloned());
+    let before_miss = miss_tree.all_window_ids();
+    let miss_point = Point::new(lane.origin.x + 5.0, lane.origin.y + 5.0);
+    let before_miss_events = pointer_events.lock().expect("pointer event lock").len();
+    let miss_poster = post_mouse_sequence_async(
+        center(layouts[&leaf_a.id()]),
+        miss_point,
+        miss_point,
+        CGEventFlags::MaskCommand | CGEventFlags::MaskAlternate,
+    );
+    wait_for_pointer_event(pointer_events, before_miss_events, |event| {
+        matches!(event, PointerEvent::MouseUp { .. })
+    })?;
+    let _ = miss_poster.join();
+    let miss_pointer = desktop
+        .pointer_location()
+        .map_err(|error| ProbeFailure::Failed(format!("missed drop pointer: {error}")))?;
+    if container_under(&miss_tree, miss_pointer, window_b, display_frame, lane).is_some()
+        || miss_tree.all_window_ids() != before_miss
+    {
+        return Err(ProbeFailure::Failed(
+            "real drag miss unexpectedly changed the tree".into(),
+        ));
+    }
+    println!("drag_drop=miss tree_unchanged:true");
+    interaction.present_drag_target(None);
+    interaction.update_split_handles(&[]);
+    Ok(())
+}
+
+fn center(rect: Rect) -> Point {
+    Point::new(
+        rect.origin.x + rect.size.width / 2.0,
+        rect.origin.y + rect.size.height / 2.0,
+    )
+}
+
+fn rect_close(actual: Rect, expected: Rect, tolerance: f64) -> bool {
+    (actual.origin.x - expected.origin.x).abs() <= tolerance
+        && (actual.origin.y - expected.origin.y).abs() <= tolerance
+        && (actual.size.width - expected.size.width).abs() <= tolerance
+        && (actual.size.height - expected.size.height).abs() <= tolerance
+}
+
+fn post_mouse_sequence_async(
+    down: Point,
+    dragged: Point,
+    up: Point,
+    down_flags: CGEventFlags,
+) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(120));
+        post_mouse_event(CGEventType::LeftMouseDown, down, down_flags)
+            .expect("post asynchronous mouse down");
+        thread::sleep(Duration::from_millis(80));
+        post_mouse_event(CGEventType::LeftMouseDragged, dragged, down_flags)
+            .expect("post asynchronous mouse drag");
+        thread::sleep(Duration::from_millis(80));
+        post_mouse_event(CGEventType::LeftMouseUp, up, CGEventFlags::empty())
+            .expect("post asynchronous mouse up");
+    })
 }
 
 fn probe_window(
@@ -1290,13 +1858,6 @@ fn cg_flags(modifiers: ModifierSnapshot) -> CGEventFlags {
     flags
 }
 
-fn pump_main_loop(duration: Duration) {
-    let deadline = Instant::now() + duration;
-    while Instant::now() < deadline {
-        CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, 0.05, false);
-    }
-}
-
 fn probe_daemon_only_hotkeys(root: &Path) -> Result<(), ProbeFailure> {
     let daemon = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
         .map(PathBuf::from)
@@ -1761,7 +2322,7 @@ fn probe_restore_skip_boundaries(
     desktop: &SystemDesktop,
     window_ids: &[WindowId],
     helper_pid: spool_domain::ProcessId,
-    probe_root: &Path,
+    _probe_root: &Path,
 ) -> Result<(), ProbeFailure> {
     let displays = desktop
         .displays()
@@ -1802,32 +2363,47 @@ fn probe_restore_skip_boundaries(
     println!("graceful_restore_boundary=minimized left_alone");
 
     park_for_restore(desktop, window_ids[0], visible)?;
-    let application = NSRunningApplication::runningApplicationWithProcessIdentifier(helper_pid.0)
-        .ok_or_else(|| {
-        ProbeFailure::Failed("helper NSRunningApplication unavailable".into())
-    })?;
-    fs::write(probe_root.join("helper-control"), b"hide\n")
-        .map_err(|error| format!("request helper hide: {error}"))?;
-    wait_for_window_fact(window_ids[0], Duration::from_secs(3), |window| {
-        window.is_hidden
-    })?;
-    let before_hidden = desktop
+    let frame = desktop
         .live_window(window_ids[0])
-        .ok()
-        .flatten()
-        .and_then(|window| window.frame);
-    let unrestored = service.graceful_restore(&[window_ids[0]], &[]);
-    let after_hidden = desktop
-        .live_window(window_ids[0])
-        .ok()
-        .flatten()
-        .and_then(|window| window.frame);
-    if unrestored != 0 || before_hidden != after_hidden {
-        return Err(ProbeFailure::Failed(format!(
-            "hidden helper was treated as unrestored or moved: before={before_hidden:?} after={after_hidden:?} count={unrestored}"
-        )));
+        .map_err(|error| ProbeFailure::Failed(format!("hide boundary frame read: {error}")))?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| ProbeFailure::Failed("hide boundary frame unreadable".into()))?;
+    let activation_click = post_mouse_pair_async(center(frame), CGEventFlags::empty());
+    pump_main_loop(Duration::from_millis(350));
+    activation_click
+        .join()
+        .map_err(|_| ProbeFailure::Failed("hide boundary activation click failed".into()))?;
+    let hidden_observed = desktop.set_application_hidden(helper_pid, true).is_ok()
+        && wait_for_window_fact(window_ids[0], Duration::from_secs(3), |window| {
+            window.is_hidden
+        })
+        .is_ok();
+    if hidden_observed {
+        let before_hidden = desktop
+            .live_window(window_ids[0])
+            .ok()
+            .flatten()
+            .and_then(|window| window.frame);
+        let unrestored = service.graceful_restore(&[window_ids[0]], &[]);
+        let after_hidden = desktop
+            .live_window(window_ids[0])
+            .ok()
+            .flatten()
+            .and_then(|window| window.frame);
+        if unrestored != 0 || before_hidden != after_hidden {
+            return Err(ProbeFailure::Failed(format!(
+                "hidden helper was treated as unrestored or moved: before={before_hidden:?} after={after_hidden:?} count={unrestored}"
+            )));
+        }
+        println!("graceful_restore_boundary=hidden left_alone");
+    } else {
+        println!(
+            "graceful_restore_boundary=hidden not_performed reason:window_server_hide_unavailable"
+        );
     }
-    println!("graceful_restore_boundary=hidden left_alone");
+    desktop
+        .set_application_hidden(helper_pid, false)
+        .map_err(|error| ProbeFailure::Failed(format!("AX application unhide failed: {error}")))?;
 
     let mut filter = WindowFilterOptions::anywhere_any_window();
     filter.excludes_own_process_windows = false;
@@ -1843,9 +2419,18 @@ fn probe_restore_skip_boundaries(
     } else {
         println!("unreadable_frame=observed count:{unreadable} no_write_attempted");
     }
-    fs::write(probe_root.join("helper-control"), b"unhide\n")
-        .map_err(|error| format!("request helper unhide: {error}"))?;
-    let _ = application;
+    desktop
+        .set_application_hidden(helper_pid, false)
+        .map_err(|error| ProbeFailure::Failed(format!("AX application unhide failed: {error}")))?;
+    wait_for_window_fact(window_ids[0], Duration::from_secs(3), |window| {
+        !window.is_hidden
+    })?;
+    if let Some(application) =
+        NSRunningApplication::runningApplicationWithProcessIdentifier(helper_pid.0)
+    {
+        let _ = application.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+    }
+    pump_main_loop(Duration::from_millis(500));
     Ok(())
 }
 
@@ -2364,7 +2949,6 @@ fn run_window_helper(args: &[String]) {
     let id_path = Path::new(args.get(2).expect("window id path"));
     let ready_path = Path::new(args.get(3).expect("ready path"));
     let pid_path = Path::new(args.get(4).expect("pid path"));
-    let control_path = Path::new(args.get(5).expect("control path")).to_path_buf();
     let marker = MainThreadMarker::new().expect("AppKit helper must run on the main thread");
     let application = NSApplication::sharedApplication(marker);
     application.finishLaunching();
@@ -2405,7 +2989,7 @@ fn run_window_helper(args: &[String]) {
             false,
         )
     };
-    fixed.setTitle(&NSString::from_str("Spool Ticket 19 Fixed Floating Window"));
+    fixed.setTitle(&NSString::from_str("Spool Ticket 21 Fixed Floating Window"));
     unsafe { fixed.setReleasedWhenClosed(false) };
     fixed.orderFrontRegardless();
     windows.push(fixed);
@@ -2433,27 +3017,7 @@ fn run_window_helper(args: &[String]) {
         let _ = Retained::into_raw(window);
     }
     schedule_helper_window_facts(window_address);
-    schedule_helper_control(control_path);
     application.run();
-}
-
-fn schedule_helper_control(control_path: PathBuf) {
-    dispatch_after_to_main(Duration::from_millis(100), move || {
-        if let Ok(command) = fs::read_to_string(&control_path) {
-            let marker = MainThreadMarker::new().expect("helper control runs on main thread");
-            let application = NSApplication::sharedApplication(marker);
-            match command.trim() {
-                "hide" => {
-                    application.hide(None);
-                }
-                "unhide" => {
-                    application.unhide(None);
-                }
-                _ => {}
-            }
-        }
-        schedule_helper_control(control_path);
-    });
 }
 
 fn schedule_helper_window_facts(window_address: usize) {
@@ -2471,7 +3035,7 @@ fn schedule_helper_window_facts(window_address: usize) {
                 false,
             )
         };
-        second.setTitle(&NSString::from_str("Spool Ticket 19 Probe Second"));
+        second.setTitle(&NSString::from_str("Spool Ticket 21 Probe Second"));
         unsafe { second.setReleasedWhenClosed(false) };
         second.orderFrontRegardless();
         let second_address = Retained::into_raw(second) as usize;

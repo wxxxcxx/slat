@@ -1,8 +1,8 @@
 //! Shared engine command entry for daemon and future migrated commands.
 
 use crate::{
-    ContainerTree, FloatingLayer, FocusCommand, FocusOwner, LayoutConfig, LayoutMemory, LiveWindow,
-    Rect, SpaceId, SplitOrientation, WindowClass, WindowFacts, WindowId,
+    ContainerTree, FloatingLayer, FocusCommand, FocusDirection, FocusOwner, LayoutConfig,
+    LayoutMemory, LiveWindow, Rect, SpaceId, SplitOrientation, WindowClass, WindowFacts, WindowId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,6 +14,11 @@ pub enum EngineCommand {
     Focus {
         command: FocusCommand,
         floating_entry: Option<WindowId>,
+    },
+    Swap(FocusDirection),
+    SwapWindows {
+        window_a: WindowId,
+        window_b: WindowId,
     },
 }
 
@@ -49,6 +54,9 @@ pub enum EngineCommandResult {
         owner: FocusOwner,
         focused_window: Option<WindowId>,
         changed: bool,
+    },
+    Swapped {
+        windows: Option<(WindowId, WindowId)>,
     },
 }
 
@@ -396,6 +404,16 @@ impl WindowModel {
                     changed,
                 }
             }
+            EngineCommand::Swap(direction) => {
+                let windows = self.tree.swap_direction(direction);
+                EngineCommandResult::Swapped { windows }
+            }
+            EngineCommand::SwapWindows { window_a, window_b } => {
+                self.tree.swap_windows(window_a, window_b);
+                EngineCommandResult::Swapped {
+                    windows: Some((window_a, window_b)),
+                }
+            }
         }
     }
 
@@ -606,8 +624,8 @@ impl EngineState {
 mod tests {
     use super::{EngineCommand, EngineCommandResult, EngineState, LayoutCommandStatus};
     use crate::{
-        ContainerNode, FocusCommand, FocusOwner, LayoutConfig, LiveWindow, NodeId, Rect, SpaceId,
-        SplitOrientation, WindowClass, WindowId,
+        ContainerNode, FocusCommand, FocusDirection, FocusOwner, LayoutConfig, LiveWindow, NodeId,
+        Rect, SpaceId, SplitOrientation, WindowClass, WindowId,
     };
 
     #[test]
@@ -943,6 +961,32 @@ mod tests {
         engine.remove_window(WindowId(77));
         assert_eq!(engine.model().focus_owner(), FocusOwner::Tiling(NodeId(2)));
         assert_eq!(engine.focused_window_id(), Some(WindowId(2)));
+    }
+
+    #[test]
+    fn swap_commands_share_the_tree_mutation_entry() {
+        let mut engine = focusable_engine();
+        assert_eq!(
+            engine.execute(EngineCommand::Swap(FocusDirection::Right)),
+            EngineCommandResult::Swapped {
+                windows: Some((WindowId(1), WindowId(2))),
+            }
+        );
+        assert_eq!(
+            engine.model().tree.all_window_ids(),
+            vec![WindowId(2), WindowId(1), WindowId(3)]
+        );
+
+        assert_eq!(
+            engine.execute(EngineCommand::SwapWindows {
+                window_a: WindowId(1),
+                window_b: WindowId(3),
+            }),
+            EngineCommandResult::Swapped {
+                windows: Some((WindowId(1), WindowId(3))),
+            }
+        );
+        assert!(engine.model().tree.all_window_ids().contains(&WindowId(3)));
     }
 
     fn live_window(id: WindowId, subrole: Option<&str>, is_resizable: bool) -> LiveWindow {

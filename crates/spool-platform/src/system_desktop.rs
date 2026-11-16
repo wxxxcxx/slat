@@ -10,6 +10,17 @@ use std::collections::HashMap;
 pub struct SystemDesktop;
 
 impl SystemDesktop {
+    /// Test-probe hook for the real Accessibility application-hidden attribute.
+    pub fn set_application_hidden(
+        &self,
+        process_id: ProcessId,
+        hidden: bool,
+    ) -> Result<(), String> {
+        super::accessibility::set_application_hidden(process_id, hidden)
+    }
+}
+
+impl SystemDesktop {
     pub const fn new() -> Self {
         Self
     }

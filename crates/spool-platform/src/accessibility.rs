@@ -39,6 +39,20 @@ pub(crate) fn application_element(pid: ProcessId) -> CFRetained<AXUIElement> {
     element
 }
 
+pub(crate) fn set_application_hidden(pid: ProcessId, hidden: bool) -> Result<(), String> {
+    let application = application_element(pid);
+    if hidden {
+        set_boolean(&application, "AXFrontmost", true).map_err(|error| error.to_string())?;
+    }
+    set_boolean(&application, "AXHidden", hidden).map_err(|error| error.to_string())
+}
+
+pub(crate) fn application_is_hidden(pid: ProcessId) -> Option<bool> {
+    boolean_attribute(&application_element(pid), "AXHidden")
+        .ok()
+        .flatten()
+}
+
 pub(crate) fn window_elements(pid: ProcessId) -> Result<Vec<CFRetained<AXUIElement>>, ReadError> {
     let application = application_element(pid);
     let Some(windows) = copy_attribute(&application, "AXWindows")? else {
@@ -232,7 +246,8 @@ pub(crate) fn is_standard_window(facts: &AXWindowFacts) -> Option<bool> {
 }
 
 pub(crate) fn live_window(window: Window, facts: Option<&AXWindowFacts>) -> LiveWindow {
-    let hidden = super::appkit::app_is_hidden(window.pid.0);
+    let hidden = application_is_hidden(window.pid)
+        .unwrap_or_else(|| super::appkit::app_is_hidden(window.pid.0));
     LiveWindow {
         window,
         frame: facts.and_then(|facts| facts.frame),

@@ -8,5 +8,5 @@ echo "System probe environment:"
 /usr/bin/sw_vers
 /usr/bin/uname -m
 "$repo_root/scripts/build-system-probe"
-SPOOL_RUST_DAEMON_PATH="$repo_root/.build/system-probes/spool" \
-  exec "$repo_root/.build/system-probes/spool-system-probe"
+SPOOL_RUST_DAEMON_PATH="$repo_root/target/debug/spool" \
+  exec "$repo_root/target/debug/spool-system-probe"

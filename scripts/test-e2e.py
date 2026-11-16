@@ -458,6 +458,13 @@ def command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
             ["focus", direction],
             {"focusedWindow": "42"},
         )
+    parity(
+        "swap direction",
+        ["swap", "right"],
+        {"status": "swapped", "windowA": "101", "windowB": "102"},
+    )
+    parity("swap no neighbour", ["swap", "left"], {"outcome": "noNeighbour"})
+    parity("swap explicit", ["swap", "101", "102"], {"status": "swapped"})
 
     for outcome in ("applied", "refused", "clamped(Rect(x: 1.0, y: 2.0, w: 300.0, h: 200.0))", "noFloatingFocus"):
         parity(
@@ -481,6 +488,9 @@ def command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
         ["layout", "diagonal"],
         ["layout", "horizontal", "extra"],
         ["focus"],
+        ["swap"],
+        ["swap", "diagonal"],
+        ["swap", "4200123"],
         ["move"],
         ["resize"],
     ):
@@ -508,6 +518,8 @@ def command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
         ["focus", "right"],
         ["focus", "floating"],
         ["focus", "tiling"],
+        ["swap", "left"],
+        ["swap", "101", "102"],
         ["move", "right"],
         ["resize", "down"],
         ["rescue"],
@@ -597,6 +609,24 @@ def rust_engine_uds_round_trip(binary: Path, root: Path) -> None:
         assert missing["success"] is False
         assert missing["error"] == (
             "Missing 'orientation' parameter. Expected 'horizontal' or 'vertical'"
+        )
+
+        no_neighbour = rpc(
+            socket_path,
+            "swap",
+            "engine-swap-no-neighbour",
+            params={"direction": "left"},
+        )
+        assert no_neighbour == {
+            "id": "engine-swap-no-neighbour",
+            "success": True,
+            "data": {"outcome": "noNeighbour"},
+        }
+        missing_swap = rpc(socket_path, "swap", "engine-swap-missing")
+        assert missing_swap["success"] is False
+        assert missing_swap["error"] == (
+            "Missing parameters. Try 'swap direction:<left|right|up|down>' or "
+            "'swap windowA:<id> windowB:<id>'"
         )
 
         toggle_cli = run([str(binary), "toggle"], env=env)
@@ -689,6 +719,40 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
 
         cli = run([str(binary), "focus", "right"], env=env)
         assert "✅ Focus shifted right. Current focused window: #2" in cli.stdout
+        no_neighbour = rpc(
+            socket_path,
+            "swap",
+            "swap-no-neighbour",
+            params={"direction": "right"},
+        )
+        assert no_neighbour == {
+            "id": "swap-no-neighbour",
+            "success": True,
+            "data": {"outcome": "noNeighbour"},
+        }
+        swapped = rpc(
+            socket_path,
+            "swap",
+            "swap-direction",
+            params={"direction": "left"},
+        )
+        assert swapped == {
+            "id": "swap-direction",
+            "success": True,
+            "data": {"status": "swapped", "windowA": "2", "windowB": "1"},
+        }
+        explicit = rpc(
+            socket_path,
+            "swap",
+            "swap-explicit",
+            params={"windowA": "1", "windowB": "3"},
+        )
+        assert explicit == {
+            "id": "swap-explicit",
+            "success": True,
+            "data": {"status": "swapped"},
+        }
+
         assert rpc(socket_path, "quit", "focus-quit")["success"] is True
         wait_exit(daemon, 0)
     finally:
@@ -858,6 +922,22 @@ def deterministic_standin_slices() -> None:
     run(["cargo", "test", "-p", "spool-domain", "layout::tests"])
     run(["cargo", "test", "-p", "spool-daemon", "snapshot_worker::tests"])
     run(["cargo", "test", "-p", "spool-daemon", "standin_host::tests"])
+    run(["cargo", "test", "-p", "spool-domain", "drag::tests"])
+    run(["cargo", "test", "-p", "spool-domain", "overlay::tests"])
+    run([
+        "cargo",
+        "test",
+        "-p",
+        "spool-daemon",
+        "engine_host::tests::layer_order_drives_real_drag_source_and_success_swaps_once",
+    ])
+    run([
+        "cargo",
+        "test",
+        "-p",
+        "spool-daemon",
+        "engine_host::tests::split_handle_drag_changes_only_the_adjacent_ratio",
+    ])
     run(["cargo", "test", "-p", "spool-domain", "restore::tests"])
     run(["cargo", "test", "-p", "spool-daemon", "engine_host::tests"])
 
@@ -917,7 +997,7 @@ def main() -> int:
         shared_instance_lock(rust_binary, swift_binary, lock_dir)
         print("Real SpoolApp auto-launch/status/quit: ok")
         real_app_autolaunch(app_dir)
-        print("Rust/Swift reconcile/toggle/layout CLI and UDS request parity: ok")
+        print("Rust/Swift reconcile/toggle/layout/swap CLI and UDS request parity: ok")
         command_parity(rust_binary, swift_binary, command_dir)
         print("Rust daemon reconcile/toggle/layout engine RPC over UDS: ok")
         rust_engine_uds_round_trip(rust_binary, engine_dir)
@@ -929,7 +1009,7 @@ def main() -> int:
         rust_queued_reconcile(rust_binary, queued_dir)
         print("Rust/Swift config order and daemon-independent parity: ok")
         config_command_parity(rust_binary, swift_binary, config_dir)
-        print("Deterministic four-state/stand-in-port/snapshot-worker slices: ok")
+        print("Deterministic drag/swap/split-handle/four-state slices: ok")
         deterministic_standin_slices()
         print("Deterministic Lua-to-hotkey command and tap fallback slices: ok")
         deterministic_hotkey_slices()

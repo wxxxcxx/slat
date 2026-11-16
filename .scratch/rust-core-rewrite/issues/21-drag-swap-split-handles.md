@@ -4,11 +4,11 @@
 
 Blocked by: 19, 20
 
-Status: ready-for-agent
+Status: resolved
 
-- [ ] 真实窗口拖动使用当前层序阅读选择光标下树内窗口，忽略 Spool 自身和其他层。
-- [ ] 修饰键只认按下时刻；中途按键不改变本次手势。
-- [ ] 拖动期间 Gate 保持关闭且不额外置脏；成功换树后只请求一次对账，未命中不换树。
-- [ ] 替身拖动与真实拖动共享 Gate，但不会错误提前结束另一方。
-- [ ] 分割把手、拖拽 Overlay、焦点气泡和光标更新完成 parity。
-- [ ] 真实 AppKit/WindowServer probe 与相关 Drag、ModifierDragSwap、SplitHandle suites 的终态替代通过。
+- [x] 真实窗口拖动使用当前层序阅读选择光标下树内窗口，忽略 Spool 自身和其他层。
+- [x] 修饰键只认按下时刻；中途按键不改变本次手势。
+- [x] 拖动期间 Gate 保持关闭且不额外置脏；成功换树后只请求一次对账，未命中不换树。
+- [x] 替身拖动与真实拖动共享 Gate，但不会错误提前结束另一方。
+- [x] 分割把手、拖拽 Overlay、焦点气泡和光标更新完成 parity。
+- [x] 真实 AppKit/WindowServer probe 与相关 Drag、ModifierDragSwap、SplitHandle suites 的终态替代通过。

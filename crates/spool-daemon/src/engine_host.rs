@@ -1,13 +1,15 @@
 use crate::standin_host::EngineStandIns;
 use serde_json::{Value, json};
 use spool_domain::{
-    DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayInfo, EngineCommand,
-    EngineCommandResult, EngineState, FloatingGeometry, FocusBackdropPlacement,
-    FocusBackdropPresenting, FocusDirection, FocusOwner, GeometryOutcome, LayoutConfig,
-    ManualReconcileOutcome, ProcessId, ReconcileGate, ReconcileScheduler, Rect, RescueOutcome,
-    RestoreService, SyncStep, SystemEvent, SystemEventObserving, WindowFactChange,
-    WindowFilterOptions, WindowId, WindowObservationFailure, WindowObserving, WindowReading,
-    WindowWriting, apply_layout,
+    DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayInfo, DragGesture,
+    DragSource, EngineCommand, EngineCommandResult, EngineState, FloatingGeometry,
+    FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection, FocusOwner, GeometryOutcome,
+    InteractionPresenting, LayoutConfig, ManualReconcileOutcome, PointerCursor, PointerEvent,
+    PointerReading, ProcessId, ReconcileGate, ReconcileScheduler, Rect, RescueOutcome,
+    RestoreService, SharedDragGate, SplitHandleDrag, SyncStep, SystemEvent, SystemEventObserving,
+    WindowFactChange, WindowFilterOptions, WindowId, WindowObservationFailure, WindowObserving,
+    WindowReading, WindowWriting, apply_layout, container_under, split_handle_at,
+    split_handle_placements, tiled_window_in_layer_order,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -22,20 +24,26 @@ const SCHEMA: &str = "engine-v1";
 pub(crate) struct EngineUiPorts {
     standins: Box<dyn EngineStandIns>,
     backdrop: Box<dyn FocusBackdropPresenting>,
+    interaction: Box<dyn InteractionPresenting>,
 }
 
 impl EngineUiPorts {
     pub(crate) fn new(
         standins: Box<dyn EngineStandIns>,
         backdrop: Box<dyn FocusBackdropPresenting>,
+        interaction: Box<dyn InteractionPresenting>,
     ) -> Self {
-        Self { standins, backdrop }
+        Self {
+            standins,
+            backdrop,
+            interaction,
+        }
     }
 }
 
 pub(crate) struct EngineHost<D, W, G>
 where
-    D: WindowReading + DisplayAndSpaceReading,
+    D: WindowReading + DisplayAndSpaceReading + PointerReading,
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
@@ -49,6 +57,10 @@ where
     scheduler: ReconcileScheduler,
     managed_processes: Vec<ProcessId>,
     backdrop: Box<dyn FocusBackdropPresenting>,
+    interaction: Box<dyn InteractionPresenting>,
+    drag: Option<DragGesture>,
+    drag_gate: SharedDragGate,
+    split_handle_drag: SplitHandleDrag,
     desktop_io_enabled: bool,
     floating_geometry_settling: bool,
     #[cfg(debug_assertions)]
@@ -64,7 +76,7 @@ pub(crate) struct ShutdownReport {
 
 impl<D, W, G> EngineHost<D, W, G>
 where
-    D: WindowReading + DisplayAndSpaceReading,
+    D: WindowReading + DisplayAndSpaceReading + PointerReading,
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
@@ -88,6 +100,10 @@ where
             scheduler: ReconcileScheduler::new(),
             managed_processes: Vec::new(),
             backdrop: ui.backdrop,
+            interaction: ui.interaction,
+            drag: None,
+            drag_gate: SharedDragGate::default(),
+            split_handle_drag: SplitHandleDrag::default(),
             desktop_io_enabled: true,
             floating_geometry_settling: false,
             #[cfg(debug_assertions)]
@@ -154,6 +170,7 @@ where
             };
         }
 
+        self.cancel_all_pointer_interactions();
         self.observer.stop();
         self.events.stop();
         self.standins.stop();
@@ -199,6 +216,9 @@ where
                     focused_window: self.engine.focused_window_id(),
                     changed: false,
                 },
+                EngineCommand::Swap(_) | EngineCommand::SwapWindows { .. } => {
+                    EngineCommandResult::Swapped { windows: None }
+                }
             };
         }
         let result = self.engine.execute(command);
@@ -212,6 +232,7 @@ where
                 self.engine.model_mut().layout_memory.clear();
                 self.standins.dismiss_all();
                 self.backdrop.present(None);
+                self.cancel_all_pointer_interactions();
             }
             EngineCommandResult::ToggledFloating { layer: Some(_) } => {
                 self.apply_current_layout();
@@ -245,6 +266,7 @@ where
                 }
                 self.present_focus_backdrop();
             }
+            EngineCommandResult::Swapped { .. } => self.apply_current_layout(),
         }
         result
     }
@@ -328,6 +350,9 @@ where
     }
 
     pub(crate) fn on_window_fact(&mut self, change: WindowFactChange) {
+        if let WindowFactChange::Vanished(window_id) = change {
+            self.cancel_drag_for_window(window_id);
+        }
         self.scheduler.mark_dirty(change.dirty_reason());
     }
 
@@ -343,6 +368,195 @@ where
         if self.scheduler.take_for_tick().is_some() {
             self.sync_windows();
         }
+    }
+
+    pub(crate) fn on_pointer_event(&mut self, event: PointerEvent) {
+        if !self.desktop_io_enabled || !self.engine.tiling_enabled() {
+            return;
+        }
+        match event {
+            PointerEvent::MouseDown { modifiers, .. } => {
+                self.begin_pointer_interaction(modifiers);
+            }
+            PointerEvent::MouseMoved { .. } => self.refresh_pointer_cursor(),
+            PointerEvent::MouseDragged { .. } => self.update_pointer_drag(),
+            PointerEvent::MouseUp { .. } => self.end_pointer_interaction(),
+        }
+    }
+
+    fn begin_pointer_interaction(&mut self, modifiers: spool_domain::KeyModifiers) {
+        let Some(point) = self.pointer_location() else {
+            return;
+        };
+        let placements = self.current_split_handle_placements();
+        if self.split_handle_drag.begin(point, &placements) {
+            self.scheduler.set_gate(ReconcileGate::Dragging, false);
+            self.refresh_pointer_cursor();
+            return;
+        }
+
+        let standin = self
+            .standins
+            .stand_in_at(point)
+            .filter(|window_id| self.engine.model().tree.find_leaf(*window_id).is_some());
+        let source_kind = if standin.is_some() {
+            DragSource::StandIn
+        } else {
+            DragSource::Real
+        };
+        let source_window = standin.or_else(|| {
+            let order = self.desktop.window_ids_at(point).unwrap_or_default();
+            tiled_window_in_layer_order(&order, &self.engine.model().tree)
+        });
+        let gesture = DragGesture::begin(source_kind, source_window, modifiers);
+        self.drag = Some(gesture);
+        self.drag_gate.begin(source_kind);
+        self.scheduler.set_gate(ReconcileGate::Dragging, false);
+        self.update_drag_preview(point);
+    }
+
+    fn update_pointer_drag(&mut self) {
+        let Some(point) = self.pointer_location() else {
+            return;
+        };
+        if self.split_handle_drag.is_active() {
+            if let Some(change) = self.split_handle_drag.drag(point) {
+                let min_size = self.engine.model().tree.config.min_container_size;
+                self.engine.model_mut().tree.adjust_ratio(
+                    change.split_id,
+                    change.left_child_index,
+                    change.delta,
+                    min_size,
+                    change.parent_rect,
+                );
+                self.apply_current_layout();
+            }
+        } else {
+            self.update_drag_preview(point);
+        }
+        self.refresh_pointer_cursor();
+    }
+
+    fn end_pointer_interaction(&mut self) {
+        let Some(point) = self.pointer_location() else {
+            self.cancel_all_pointer_interactions();
+            return;
+        };
+        if self.split_handle_drag.end() {
+            self.scheduler.set_gate(ReconcileGate::Dragging, true);
+            self.refresh_pointer_cursor();
+            return;
+        }
+
+        let Some(gesture) = self.drag.take() else {
+            return;
+        };
+        let target = gesture.source_window().and_then(|source| {
+            let display = self.target_display()?;
+            container_under(
+                &self.engine.model().tree,
+                point,
+                source,
+                display.frame,
+                display.visible_frame,
+            )
+        });
+        let swapped = gesture.is_armed()
+            && target.is_some_and(|hit| {
+                gesture.source_window().is_some_and(|source| {
+                    self.engine
+                        .model_mut()
+                        .tree
+                        .swap_windows(source, hit.window_id)
+                })
+            });
+
+        self.drag_gate.end(gesture.source());
+        self.scheduler
+            .set_gate(ReconcileGate::Dragging, !self.drag_gate.is_closed());
+        self.interaction.present_drag_target(None);
+        if swapped {
+            self.scheduler
+                .mark_dirty(spool_domain::DirtyReason::ManualReconcile);
+        }
+        self.refresh_pointer_cursor();
+    }
+
+    fn update_drag_preview(&mut self, point: spool_domain::Point) {
+        let Some(gesture) = self.drag else {
+            return;
+        };
+        let Some(source) = gesture.source_window().filter(|_| gesture.is_armed()) else {
+            self.interaction.present_drag_target(None);
+            return;
+        };
+        let Some(display) = self.target_display() else {
+            self.interaction.present_drag_target(None);
+            return;
+        };
+        let target = container_under(
+            &self.engine.model().tree,
+            point,
+            source,
+            display.frame,
+            display.visible_frame,
+        );
+        self.interaction
+            .present_drag_target(target.map(|hit| hit.rect));
+    }
+
+    fn refresh_pointer_cursor(&mut self) {
+        let cursor = self
+            .split_handle_drag
+            .cursor()
+            .or_else(|| {
+                let point = self.pointer_location()?;
+                split_handle_at(point, &self.current_split_handle_placements())
+                    .map(PointerCursor::for_handle)
+            })
+            .unwrap_or(PointerCursor::Arrow);
+        self.interaction.set_cursor(cursor);
+    }
+
+    fn current_split_handle_placements(&self) -> Vec<spool_domain::SplitHandlePlacement> {
+        let Some(display) = self.target_display() else {
+            return Vec::new();
+        };
+        split_handle_placements(&self.engine.model().tree, display.visible_frame)
+    }
+
+    fn pointer_location(&self) -> Option<spool_domain::Point> {
+        match self.desktop.pointer_location() {
+            Ok(point) => Some(point),
+            Err(error) => {
+                self.report_error("pointer location unreadable", error.to_string());
+                None
+            }
+        }
+    }
+
+    fn cancel_drag_for_window(&mut self, window_id: WindowId) {
+        let Some(gesture) = self.drag else {
+            return;
+        };
+        if gesture.source_window() != Some(window_id) {
+            return;
+        }
+        self.drag = None;
+        self.drag_gate.end(gesture.source());
+        self.scheduler
+            .set_gate(ReconcileGate::Dragging, !self.drag_gate.is_closed());
+        self.interaction.present_drag_target(None);
+    }
+
+    fn cancel_all_pointer_interactions(&mut self) {
+        self.drag = None;
+        self.drag_gate = SharedDragGate::default();
+        self.split_handle_drag.end();
+        self.scheduler.set_gate(ReconcileGate::Dragging, true);
+        self.interaction.present_drag_target(None);
+        self.interaction.update_split_handles(&[]);
+        self.interaction.set_cursor(PointerCursor::Arrow);
     }
 
     pub(crate) fn request_reconcile(&mut self) -> ManualReconcileOutcome {
@@ -401,6 +615,8 @@ where
             display.visible_frame,
         );
         self.present_focus_backdrop();
+        let placements = split_handle_placements(&self.engine.model().tree, display.visible_frame);
+        self.interaction.update_split_handles(&placements);
     }
 
     #[cfg(debug_assertions)]
@@ -1052,8 +1268,9 @@ mod tests {
     use spool_domain::{
         DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId, DisplayInfo,
         EngineCommand, EngineCommandResult, FocusBackdropPlacement, FocusBackdropPresenting,
-        FocusCommand, FocusDirection, FocusOwner, GeometryOutcome, LayoutConfig, LiveWindow,
-        ManualReconcileOutcome, Point, ProcessId, ReadError, ReconcileGate, Rect,
+        FocusCommand, FocusDirection, FocusOwner, GeometryOutcome, InteractionPresenting,
+        LayoutConfig, LiveWindow, ManualReconcileOutcome, Point, PointerCursor, PointerEvent,
+        PointerOrigin, PointerReading, ProcessId, ReadError, ReconcileGate, Rect,
         Rect as DomainRect, RescueOutcome, SnapshotTarget, SpaceId, SplitOrientation, StandIn,
         StandInContent, StandInPresenter, Window, WindowFactChange, WindowFilterOptions, WindowId,
         WindowLayer, WindowLimits, WindowObservationFailure, WindowObserving, WindowReading,
@@ -1081,6 +1298,8 @@ mod tests {
         activated: Vec<WindowId>,
         raised: Vec<WindowId>,
         backdrop: Vec<Option<FocusBackdropPlacement>>,
+        pointer: Point,
+        layer_order: Vec<WindowId>,
         displays: Vec<DisplayInfo>,
     }
 
@@ -1136,7 +1355,13 @@ mod tests {
         }
 
         fn window_ids_at(&self, _point: Point) -> Result<Vec<WindowId>, ReadError> {
-            Ok(Vec::new())
+            Ok(self.0.borrow().layer_order.clone())
+        }
+    }
+
+    impl PointerReading for TestDesktop {
+        fn pointer_location(&self) -> Result<Point, ReadError> {
+            Ok(self.0.borrow().pointer)
         }
     }
 
@@ -1227,6 +1452,15 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct TestInteraction;
+
+    impl InteractionPresenting for TestInteraction {
+        fn present_drag_target(&mut self, _target: Option<Rect>) {}
+        fn update_split_handles(&mut self, _placements: &[spool_domain::SplitHandlePlacement]) {}
+        fn set_cursor(&mut self, _cursor: PointerCursor) {}
+    }
+
     #[derive(Clone, Default)]
     struct TestObserver {
         calls: Rc<RefCell<Vec<Vec<ProcessId>>>>,
@@ -1291,7 +1525,9 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct TestStandIns;
+    struct TestStandIns {
+        stand_in: Option<(WindowId, Rect)>,
+    }
 
     impl StandInPresenter for TestStandIns {
         fn present(&mut self, _stand_in: StandIn, _rect: DomainRect, _content: StandInContent) {}
@@ -1306,6 +1542,11 @@ mod tests {
         fn drain_events(&mut self) {}
         fn dismiss_all(&mut self) {}
         fn retain_presented(&mut self, _keep: &BTreeSet<WindowId>) {}
+        fn stand_in_at(&self, point: Point) -> Option<WindowId> {
+            self.stand_in
+                .filter(|(_, rect)| rect.contains(point))
+                .map(|(window_id, _)| window_id)
+        }
     }
 
     #[derive(Clone, Default)]
@@ -1376,6 +1617,16 @@ mod tests {
         Rc<RefCell<TestWorld>>,
         TestDiagnostics,
     ) {
+        host_with_state_and_stand_ins(Box::new(TestStandIns::default()))
+    }
+
+    fn host_with_state_and_stand_ins(
+        stand_ins: Box<dyn EngineStandIns>,
+    ) -> (
+        EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+        Rc<RefCell<TestWorld>>,
+        TestDiagnostics,
+    ) {
         let world = TestWorld {
             windows: vec![live_window(WindowId(1)), live_window(WindowId(2))],
             limits: HashMap::from([
@@ -1396,6 +1647,8 @@ mod tests {
             activated: Vec::new(),
             raised: Vec::new(),
             backdrop: Vec::new(),
+            pointer: Point::new(0.0, 0.0),
+            layer_order: Vec::new(),
             displays: Vec::new(),
         };
         let state = Rc::new(RefCell::new(world));
@@ -1417,8 +1670,9 @@ mod tests {
             Box::new(TestObserver::default()),
             Box::new(TestEvents::default()),
             EngineUiPorts::new(
-                Box::new(TestStandIns),
+                stand_ins,
                 Box::new(TestBackdrop(state.clone())),
+                Box::new(TestInteraction),
             ),
         );
         (host, state, diagnostics)
@@ -1734,6 +1988,8 @@ mod tests {
             activated: Vec::new(),
             raised: Vec::new(),
             backdrop: Vec::new(),
+            pointer: Point::new(0.0, 0.0),
+            layer_order: Vec::new(),
             displays: Vec::new(),
         };
         let state = Rc::new(RefCell::new(world));
@@ -1755,7 +2011,11 @@ mod tests {
             TestDiagnostics::default(),
             Box::new(TestObserver::default()),
             Box::new(TestEvents::default()),
-            EngineUiPorts::new(Box::new(standins), Box::new(TestBackdrop(state.clone()))),
+            EngineUiPorts::new(
+                Box::new(standins),
+                Box::new(TestBackdrop(state.clone())),
+                Box::new(TestInteraction),
+            ),
         );
 
         host.start();
@@ -2171,5 +2431,204 @@ mod tests {
         assert_eq!(host.move_floating(FocusDirection::Right), None);
         assert_eq!(host.focused_window_id(), Some(id));
         assert!(host.floating_order().contains(&id));
+    }
+
+    fn install_drag_tree(host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>) {
+        let first = spool_domain::ContainerNode::leaf(spool_domain::NodeId(1), WindowId(1));
+        let second = spool_domain::ContainerNode::leaf(spool_domain::NodeId(2), WindowId(2));
+        let root = spool_domain::ContainerNode::split(
+            spool_domain::NodeId(3),
+            SplitOrientation::Horizontal,
+            vec![first.clone(), second],
+            Some(vec![0.5, 0.5]),
+        );
+        host.engine.model_mut().tree.set_root(Some(root));
+        host.engine
+            .model_mut()
+            .tree
+            .set_focused_node(Some(first.id()));
+    }
+
+    #[test]
+    fn layer_order_drives_real_drag_source_and_success_swaps_once() {
+        let (mut host, world, _) = host_with_state();
+        host.start();
+        install_drag_tree(&mut host);
+        let _ = host.scheduler.take_for_tick();
+
+        world.borrow_mut().pointer = Point::new(250.0, 400.0);
+        world.borrow_mut().layer_order = vec![WindowId(9001), WindowId(202), WindowId(1)];
+        host.on_pointer_event(PointerEvent::MouseDown {
+            modifiers: spool_domain::KeyModifiers::COMMAND | spool_domain::KeyModifiers::OPTION,
+            origin: PointerOrigin::Global,
+        });
+        assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Queued);
+
+        world.borrow_mut().pointer = Point::new(750.0, 400.0);
+        host.on_pointer_event(PointerEvent::MouseDragged {
+            origin: PointerOrigin::Global,
+        });
+        host.on_pointer_event(PointerEvent::MouseUp {
+            origin: PointerOrigin::Global,
+        });
+
+        assert_eq!(
+            host.engine.model().tree.all_window_ids(),
+            vec![WindowId(2), WindowId(1)]
+        );
+        let mark = host
+            .scheduler
+            .take_for_tick()
+            .expect("the successful drop requests one reconcile");
+        assert!(
+            mark.contains(spool_domain::DirtyReason::ManualReconcile),
+            "the tree change must request reconcile exactly through the drag path"
+        );
+    }
+
+    #[test]
+    fn armed_miss_and_unarmed_drag_leave_no_drag_dirty_mark() {
+        for modifiers in [
+            spool_domain::KeyModifiers::COMMAND | spool_domain::KeyModifiers::OPTION,
+            spool_domain::KeyModifiers::empty(),
+        ] {
+            let (mut host, world, _) = host_with_state();
+            host.start();
+            install_drag_tree(&mut host);
+            let _ = host.scheduler.take_for_tick();
+
+            world.borrow_mut().pointer = Point::new(250.0, 400.0);
+            world.borrow_mut().layer_order = vec![WindowId(1)];
+            host.on_pointer_event(PointerEvent::MouseDown {
+                modifiers,
+                origin: PointerOrigin::Local,
+            });
+            world.borrow_mut().pointer = Point::new(1100.0, 400.0);
+            host.on_pointer_event(PointerEvent::MouseUp {
+                origin: PointerOrigin::Local,
+            });
+
+            assert_eq!(
+                host.engine.model().tree.all_window_ids(),
+                vec![WindowId(1), WindowId(2)]
+            );
+            assert!(
+                host.scheduler.take_for_tick().is_none(),
+                "an unarmed or missed drop has no tree change to reconcile"
+            );
+        }
+    }
+
+    #[test]
+    fn modifiers_are_latched_at_mouse_down_not_read_at_mouse_up() {
+        let (mut host, world, _) = host_with_state();
+        host.start();
+        install_drag_tree(&mut host);
+        let _ = host.scheduler.take_for_tick();
+
+        world.borrow_mut().pointer = Point::new(250.0, 400.0);
+        world.borrow_mut().layer_order = vec![WindowId(1)];
+        host.on_pointer_event(PointerEvent::MouseDown {
+            modifiers: spool_domain::KeyModifiers::empty(),
+            origin: PointerOrigin::Global,
+        });
+        world.borrow_mut().pointer = Point::new(750.0, 400.0);
+        host.on_pointer_event(PointerEvent::MouseUp {
+            origin: PointerOrigin::Global,
+        });
+
+        assert_eq!(
+            host.engine.model().tree.all_window_ids(),
+            vec![WindowId(1), WindowId(2)]
+        );
+    }
+
+    #[test]
+    fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mouse_up() {
+        let (mut host, world, _) = host_with_state();
+        host.start();
+        install_drag_tree(&mut host);
+        host.engine.model_mut().tree.config.gap = 10.0;
+        let _ = host.scheduler.take_for_tick();
+
+        world.borrow_mut().pointer = Point::new(500.0, 400.0);
+        host.on_pointer_event(PointerEvent::MouseDown {
+            modifiers: spool_domain::KeyModifiers::empty(),
+            origin: PointerOrigin::Local,
+        });
+        assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Queued);
+
+        world.borrow_mut().pointer = Point::new(600.0, 400.0);
+        host.on_pointer_event(PointerEvent::MouseDragged {
+            origin: PointerOrigin::Local,
+        });
+        let ratios = host.engine.model().tree.root().unwrap().ratios().to_vec();
+        assert!(
+            ratios[0] > 0.5 && ratios[1] < 0.5,
+            "ratios must follow the drag: {ratios:?}"
+        );
+        assert_eq!(ratios[0] + ratios[1], 1.0);
+
+        host.on_pointer_event(PointerEvent::MouseUp {
+            origin: PointerOrigin::Local,
+        });
+        assert!(
+            host.scheduler
+                .take_for_tick()
+                .expect("the explicit queued manual reconcile survives the gate")
+                .contains(spool_domain::DirtyReason::ManualReconcile)
+        );
+    }
+
+    #[test]
+    fn a_vanished_drag_source_releases_the_gate_without_opening_early_for_another_drag() {
+        let (mut host, world, _) = host_with_state();
+        host.start();
+        install_drag_tree(&mut host);
+        let _ = host.scheduler.take_for_tick();
+
+        world.borrow_mut().pointer = Point::new(250.0, 400.0);
+        world.borrow_mut().layer_order = vec![WindowId(1)];
+        host.on_pointer_event(PointerEvent::MouseDown {
+            modifiers: spool_domain::KeyModifiers::empty(),
+            origin: PointerOrigin::Global,
+        });
+        host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
+
+        assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+    }
+
+    #[test]
+    fn a_stand_in_drag_uses_the_same_tree_swap_and_reconcile_request() {
+        let standins = TestStandIns {
+            stand_in: Some((WindowId(1), Rect::new(0.0, 25.0, 500.0, 750.0))),
+        };
+        let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(standins));
+        host.start();
+        install_drag_tree(&mut host);
+        let _ = host.scheduler.take_for_tick();
+
+        world.borrow_mut().pointer = Point::new(250.0, 400.0);
+        world.borrow_mut().layer_order.clear();
+        host.on_pointer_event(PointerEvent::MouseDown {
+            modifiers: spool_domain::KeyModifiers::COMMAND | spool_domain::KeyModifiers::OPTION,
+            origin: PointerOrigin::Local,
+        });
+        assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Queued);
+        world.borrow_mut().pointer = Point::new(750.0, 400.0);
+        host.on_pointer_event(PointerEvent::MouseUp {
+            origin: PointerOrigin::Local,
+        });
+
+        assert_eq!(
+            host.engine.model().tree.all_window_ids(),
+            vec![WindowId(2), WindowId(1)]
+        );
+        assert!(
+            host.scheduler
+                .take_for_tick()
+                .expect("a stand-in swap requests reconcile")
+                .contains(spool_domain::DirtyReason::ManualReconcile)
+        );
     }
 }

@@ -9,6 +9,7 @@ mod skylight;
 mod system_capture;
 mod system_desktop;
 mod system_event_sources;
+mod system_interaction;
 mod system_observation;
 mod system_standin;
 mod system_window_writer;
@@ -28,6 +29,7 @@ pub use hotkeys::{GlobalHotkeyManager, HotkeyRecoveryStatus, HotkeyStartReport, 
 pub use system_capture::SystemCapture;
 pub use system_desktop::SystemDesktop;
 pub use system_event_sources::SystemEventSources;
+pub use system_interaction::{InteractionWindowAttributes, SystemInteraction};
 pub use system_observation::SystemWindowObserver;
 pub use system_standin::{StandInWindowAttributes, SystemStandInPresenter};
 pub use system_window_writer::SystemWindowWriter;

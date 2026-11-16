@@ -153,6 +153,32 @@ impl ContainerNode {
         }
     }
 
+    fn swapping_nodes(&self, first: NodeId, second: NodeId, node_a: &Self, node_b: &Self) -> Self {
+        if self.id() == first {
+            return node_b.clone();
+        }
+        if self.id() == second {
+            return node_a.clone();
+        }
+        match self {
+            Self::Leaf { .. } => self.clone(),
+            Self::Split {
+                id,
+                orientation,
+                children,
+                ratios,
+            } => Self::Split {
+                id: *id,
+                orientation: *orientation,
+                children: children
+                    .iter()
+                    .map(|child| child.swapping_nodes(first, second, node_a, node_b))
+                    .collect(),
+                ratios: ratios.clone(),
+            },
+        }
+    }
+
     pub fn compute_layout(&self, bounding_box: Rect, gap: f64) -> HashMap<NodeId, Rect> {
         let mut result = HashMap::new();
         self.compute_layout_into(bounding_box, gap, &mut result);
@@ -541,6 +567,49 @@ impl ContainerTree {
                     .unwrap_or(root.id())
             });
         }
+    }
+
+    /// Swaps two leaf slots while preserving split shape, ratios, and the focused
+    /// node identity. Focus therefore follows the window into its new slot.
+    pub fn swap_windows(&mut self, first: WindowId, second: WindowId) -> bool {
+        if first == second {
+            return false;
+        }
+        let Some(root) = self.root.clone() else {
+            return false;
+        };
+        let Some((first_id, _)) = root.find_leaf(first) else {
+            return false;
+        };
+        let Some((second_id, _)) = root.find_leaf(second) else {
+            return false;
+        };
+        let Some(node_a) = root.find_node(first_id).cloned() else {
+            return false;
+        };
+        let Some(node_b) = root.find_node(second_id).cloned() else {
+            return false;
+        };
+        self.root = Some(root.swapping_nodes(first_id, second_id, &node_a, &node_b));
+        self.cleanup_focus_stack();
+        true
+    }
+
+    /// Swaps the focused leaf with the leaf reached by the same i3 tree walk used
+    /// for directional focus. This returns the pair in `(source, target)` order.
+    pub fn swap_direction(&mut self, direction: FocusDirection) -> Option<(WindowId, WindowId)> {
+        let focused_id = self.focused_node_id?;
+        let focused = self.find_node(focused_id)?;
+        let target = self.get_tree_next(focused, direction)?;
+        let source_leaf = self.descend_focused(focused);
+        let target_leaf = self.descend_focused(target);
+        if source_leaf == target_leaf {
+            return None;
+        }
+        let source_window = self.find_node(source_leaf)?.window_id()?;
+        let target_window = self.find_node(target_leaf)?.window_id()?;
+        self.swap_windows(source_window, target_window)
+            .then_some((source_window, target_window))
     }
 
     pub fn set_orientation(&mut self, orientation: SplitOrientation) -> bool {
@@ -1151,5 +1220,27 @@ mod tests {
         for invalid in ["diagonal", "", "horiz", "vert", "h", "v", "4300101"] {
             assert_eq!(SplitOrientation::parse(invalid), None);
         }
+    }
+
+    #[test]
+    fn swapping_windows_keeps_slot_ratios_and_window_focus() {
+        let leaf_a = ContainerNode::leaf(NodeId(1), WindowId(1));
+        let leaf_b = ContainerNode::leaf(NodeId(2), WindowId(2));
+        let root = ContainerNode::split(
+            NodeId(3),
+            SplitOrientation::Horizontal,
+            vec![leaf_a.clone(), leaf_b.clone()],
+            Some(vec![0.7, 0.3]),
+        );
+        let mut tree = ContainerTree::new(LayoutConfig::default());
+        tree.set_root(Some(root));
+        tree.set_focused_node(Some(leaf_a.id()));
+
+        assert!(tree.swap_windows(WindowId(1), WindowId(2)));
+
+        assert_eq!(tree.all_window_ids(), vec![WindowId(2), WindowId(1)]);
+        assert_eq!(tree.root().unwrap().ratios(), &[0.7, 0.3]);
+        assert_eq!(tree.focused_node_id(), Some(leaf_a.id()));
+        assert_eq!(tree.focused_window_id(), Some(WindowId(1)));
     }
 }
