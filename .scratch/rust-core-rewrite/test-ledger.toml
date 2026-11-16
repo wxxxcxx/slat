@@ -63,22 +63,24 @@ id = "displayspacetests-1"
 legacy_paths = ["Tests/SpoolOSTests/DisplaySpaceTests.swift"]
 legacy_declaration_count = 5
 contracts = ["displayspacetests-1"]
-owner = "pending"
+owner = "16 + 17"
 disposition = "pending"
-replacement = []
-evidence = []
+replacement = [ "crates/spool-domain/src/display.rs display/Space read values", "crates/spool-platform/src/system_desktop.rs display and Space adapter", "crates/spool-platform/src/bin/spool-system-probe.rs display/Space probe", "ticket 17 retains layout-use cases from the legacy suite" ]
+evidence = [ "cargo test -p spool-domain", "./scripts/test-system" ]
 coverage_retained = false
+
 
 [[suite]]
 id = "displaytypetests-1"
 legacy_paths = ["Tests/SpoolOSTests/DisplayTypeTests.swift"]
 legacy_declaration_count = 11
 contracts = ["displaytypetests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "16"
+disposition = "M"
+replacement = [ "crates/spool-domain/src/ids.rs SpaceId/DisplayId tests", "crates/spool-domain/src/display.rs SpaceType/DisplayInfo tests", "crates/spool-platform/src/bin/spool-system-probe.rs display UUID read" ]
+evidence = [ "cargo test -p spool-domain", "./scripts/test-system" ]
+coverage_retained = true
+
 
 [[suite]]
 id = "dragreconciletests-1"
@@ -382,11 +384,12 @@ id = "spaceidtests-1"
 legacy_paths = ["Tests/SpoolOSTests/SpaceIDTests.swift"]
 legacy_declaration_count = 6
 contracts = ["spaceidtests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "16"
+disposition = "M"
+replacement = [ "crates/spool-domain/src/ids.rs SpaceId and WindowId tests" ]
+evidence = [ "cargo test -p spool-domain" ]
+coverage_retained = true
+
 
 [[suite]]
 id = "spaceswitchstandintests-1"
@@ -404,11 +407,12 @@ id = "spoolostests-1"
 legacy_paths = ["Tests/SpoolOSTests/SpoolOSTests.swift"]
 legacy_declaration_count = 7
 contracts = ["spoolostests-1"]
-owner = "pending"
+owner = "16 + 22 + 26"
 disposition = "pending"
-replacement = []
-evidence = []
+replacement = [ "crates/spool-domain/src/geometry.rs and window.rs value tests", "crates/spool-platform/src/system_desktop.rs read ports", "crates/spool-platform/src/bin/spool-system-probe.rs real window/permission facts", "ticket 22 retains capture failure coverage; ticket 26 removes the transitional facade" ]
+evidence = [ "cargo test -p spool-domain", "cargo test -p spool-cli", "./scripts/test-system" ]
 coverage_retained = false
+
 
 [[suite]]
 id = "standinpresentertests-1"
@@ -492,22 +496,24 @@ id = "windowfiltertests-1"
 legacy_paths = ["Tests/SpoolOSTests/WindowFilterTests.swift"]
 legacy_declaration_count = 8
 contracts = ["windowfiltertests-1"]
-owner = "pending"
+owner = "16 + 19"
 disposition = "pending"
-replacement = []
-evidence = []
+replacement = [ "crates/spool-domain/src/window.rs filter preset and metadata tests", "crates/spool-platform/src/bin/spool-system-probe.rs real CG/AX filter probe", "ticket 19 retains ManagedWindows classifier membership" ]
+evidence = [ "cargo test -p spool-domain", "./scripts/test-system" ]
 coverage_retained = false
+
 
 [[suite]]
 id = "windowlayerordertests-1"
 legacy_paths = ["Tests/SpoolOSTests/WindowLayerOrderTests.swift"]
 legacy_declaration_count = 6
 contracts = ["windowlayerordertests-1"]
-owner = "pending"
+owner = "16 + 21"
 disposition = "pending"
-replacement = []
-evidence = []
+replacement = [ "crates/spool-domain/src/window.rs hit-test order test", "crates/spool-platform/src/cg.rs front-to-back window IDs", "crates/spool-platform/src/bin/spool-system-probe.rs layer-order probe", "ticket 21 retains drag-target tree membership" ]
+evidence = [ "cargo test -p spool-domain", "./scripts/test-system" ]
 coverage_retained = false
+
 
 [[suite]]
 id = "windowobservationtests-1"
@@ -536,8 +542,8 @@ id = "windowsizefiltertests-1"
 legacy_paths = ["Tests/SpoolOSTests/WindowSizeFilterTests.swift"]
 legacy_declaration_count = 15
 contracts = ["windowsizefiltertests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "16"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/window.rs CG-bounds-priority and size-floor tests", "crates/spool-platform/src/cg.rs bounds decoding", "crates/spool-platform/src/bin/spool-system-probe.rs real frame/bounds observation" ]
+evidence = [ "cargo test -p spool-domain", "./scripts/test-system" ]
+coverage_retained = true

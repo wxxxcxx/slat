@@ -1,0 +1,254 @@
+use objc2_application_services::{AXError, AXIsProcessTrusted, AXUIElement, AXValue, AXValueType};
+use objc2_core_foundation::{CFArray, CFRetained, CFString, CFType};
+use objc2_foundation::{NSPoint, NSSize};
+use spool_domain::{LiveWindow, ProcessId, ReadError, Rect, Window, WindowId, WindowLimits};
+use std::ptr::{self, NonNull};
+
+const MESSAGING_TIMEOUT_SECONDS: f32 = 0.25;
+
+unsafe extern "C" {
+    fn _AXUIElementGetWindow(element: &AXUIElement, window_id: *mut u32) -> AXError;
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AXWindowFacts {
+    pub frame: Option<Rect>,
+    pub title: Option<String>,
+    pub subrole: Option<String>,
+    pub min_width: Option<f64>,
+    pub min_height: Option<f64>,
+    pub max_width: Option<f64>,
+    pub max_height: Option<f64>,
+}
+
+pub(crate) fn accessibility_granted() -> bool {
+    unsafe { AXIsProcessTrusted() }
+}
+
+pub(crate) fn locate_window(
+    pid: ProcessId,
+    window_id: WindowId,
+) -> Result<Option<CFRetained<AXUIElement>>, ReadError> {
+    if !accessibility_granted() {
+        return Err(ReadError::AccessibilityDenied);
+    }
+    let application = unsafe { AXUIElement::new_application(pid.0) };
+    unsafe {
+        let _ = application.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
+    }
+    let Some(windows) = copy_attribute(&application, "AXWindows")? else {
+        return Ok(None);
+    };
+    let Ok(windows) = windows.downcast::<CFArray>() else {
+        return Err(ReadError::Platform("AXWindows was not an array".into()));
+    };
+    let windows = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(windows) };
+    for index in 0..windows.len() {
+        let Some(value) = windows.get(index) else {
+            continue;
+        };
+        let Ok(element) = value.downcast::<AXUIElement>() else {
+            continue;
+        };
+        unsafe {
+            let _ = element.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
+        }
+        if window_id_of(&element)? == Some(window_id) {
+            return Ok(Some(element));
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) fn read_facts(element: &AXUIElement) -> Result<AXWindowFacts, ReadError> {
+    let min_size = size_attribute(element, "AXMinSize")?;
+    let max_size = size_attribute(element, "AXMaxSize")?;
+    Ok(AXWindowFacts {
+        frame: frame(element),
+        title: string_attribute(element, "AXTitle")?.filter(|title| !title.is_empty()),
+        subrole: string_attribute(element, "AXSubrole")?,
+        min_width: min_size.map(|size| size.width).filter(|value| *value > 0.0),
+        min_height: min_size
+            .map(|size| size.height)
+            .filter(|value| *value > 0.0),
+        max_width: max_size
+            .map(|size| size.width)
+            .filter(|value| *value > 0.0 && *value < 50_000.0),
+        max_height: max_size
+            .map(|size| size.height)
+            .filter(|value| *value > 0.0 && *value < 50_000.0),
+    })
+}
+
+pub(crate) fn focused_window()
+-> Result<Option<(WindowId, ProcessId, CFRetained<AXUIElement>)>, ReadError> {
+    if !accessibility_granted() {
+        return Err(ReadError::AccessibilityDenied);
+    }
+    let system = unsafe { AXUIElement::new_system_wide() };
+    unsafe {
+        let _ = system.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
+    }
+    let Some(application) = copy_attribute(&system, "AXFocusedApplication")? else {
+        return Ok(None);
+    };
+    let Ok(application) = application.downcast::<AXUIElement>() else {
+        return Err(ReadError::Platform(
+            "AXFocusedApplication was not an accessibility element".into(),
+        ));
+    };
+    unsafe {
+        let _ = application.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
+    }
+    let Some(window) = copy_attribute(&application, "AXFocusedWindow")? else {
+        return Ok(None);
+    };
+    let Ok(window) = window.downcast::<AXUIElement>() else {
+        return Err(ReadError::Platform(
+            "AXFocusedWindow was not an accessibility element".into(),
+        ));
+    };
+    unsafe {
+        let _ = window.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
+    }
+    let Some(window_id) = window_id_of(&window)? else {
+        return Ok(None);
+    };
+    let mut pid = 0_i32;
+    let error = unsafe { AXUIElement::pid(&window, NonNull::from(&mut pid)) };
+    if error != AXError::Success {
+        return Err(ax_error(error, "reading the focused window PID"));
+    }
+    Ok(Some((window_id, ProcessId(pid), window)))
+}
+
+pub(crate) fn is_standard_window(facts: &AXWindowFacts) -> Option<bool> {
+    facts
+        .subrole
+        .as_deref()
+        .map(|subrole| subrole == "AXStandardWindow")
+}
+
+pub(crate) fn live_window(window: Window, facts: Option<&AXWindowFacts>) -> LiveWindow {
+    let hidden = super::appkit::app_is_hidden(window.pid.0);
+    LiveWindow {
+        window,
+        frame: facts.and_then(|facts| facts.frame),
+        title: facts.and_then(|facts| facts.title.clone()),
+        subrole: facts.and_then(|facts| facts.subrole.clone()),
+        is_movable: false,
+        is_resizable: true,
+        is_minimized: false,
+        is_full_screen: false,
+        is_hidden: hidden,
+    }
+}
+
+pub(crate) fn apply_attribute_limits(limits: &mut WindowLimits, facts: &AXWindowFacts) {
+    if limits.min_width.is_none() {
+        limits.min_width = facts.min_width;
+    }
+    if limits.min_height.is_none() {
+        limits.min_height = facts.min_height;
+    }
+    if limits.max_width.is_none() {
+        limits.max_width = facts.max_width;
+    }
+    if limits.max_height.is_none() {
+        limits.max_height = facts.max_height;
+    }
+}
+
+fn copy_attribute(
+    element: &AXUIElement,
+    name: &str,
+) -> Result<Option<CFRetained<CFType>>, ReadError> {
+    let attribute = CFString::from_str(name);
+    let mut raw: *const CFType = ptr::null();
+    let error = unsafe { element.copy_attribute_value(&attribute, NonNull::from(&mut raw)) };
+    match error {
+        AXError::Success => NonNull::new(raw as *mut CFType)
+            .map(|pointer| unsafe { CFRetained::from_raw(pointer) })
+            .map(Some)
+            .ok_or_else(|| ReadError::Platform(format!("AX attribute {name} returned null"))),
+        AXError::NoValue | AXError::AttributeUnsupported => Ok(None),
+        AXError::APIDisabled => Err(ReadError::AccessibilityDenied),
+        AXError::CannotComplete => Err(ReadError::Timeout(format!("AX attribute {name}"))),
+        other => Err(ax_error(other, name)),
+    }
+}
+
+fn string_attribute(element: &AXUIElement, name: &str) -> Result<Option<String>, ReadError> {
+    let Some(value) = copy_attribute(element, name)? else {
+        return Ok(None);
+    };
+    value
+        .downcast::<CFString>()
+        .map(|value| Some(value.to_string()))
+        .map_err(|_| ReadError::Platform(format!("AX attribute {name} was not a string")))
+}
+
+fn size_attribute(
+    element: &AXUIElement,
+    name: &str,
+) -> Result<Option<spool_domain::Size>, ReadError> {
+    let Some(value) = copy_attribute(element, name)? else {
+        return Ok(None);
+    };
+    let value = value
+        .downcast::<AXValue>()
+        .map_err(|_| ReadError::Platform(format!("AX attribute {name} was not an AXValue")))?;
+    let mut size = NSSize::new(0.0, 0.0);
+    if unsafe { value.value(AXValueType::CGSize, NonNull::from(&mut size).cast()) } {
+        Ok(Some(spool_domain::Size::new(size.width, size.height)))
+    } else {
+        Err(ReadError::Platform(format!(
+            "AX attribute {name} could not decode a size"
+        )))
+    }
+}
+
+fn frame(element: &AXUIElement) -> Option<Rect> {
+    let position = point_attribute(element, "AXPosition").ok().flatten()?;
+    let size = size_attribute(element, "AXSize").ok().flatten()?;
+    Some(Rect::new(position.x, position.y, size.width, size.height))
+}
+
+fn point_attribute(element: &AXUIElement, name: &str) -> Result<Option<NSPoint>, ReadError> {
+    let Some(value) = copy_attribute(element, name)? else {
+        return Ok(None);
+    };
+    let value = value
+        .downcast::<AXValue>()
+        .map_err(|_| ReadError::Platform(format!("AX attribute {name} was not an AXValue")))?;
+    let mut point = NSPoint::new(0.0, 0.0);
+    if unsafe { value.value(AXValueType::CGPoint, NonNull::from(&mut point).cast()) } {
+        Ok(Some(point))
+    } else {
+        Err(ReadError::Platform(format!(
+            "AX attribute {name} could not decode a point"
+        )))
+    }
+}
+
+fn window_id_of(element: &AXUIElement) -> Result<Option<WindowId>, ReadError> {
+    let mut window_id = 0_u32;
+    let error = unsafe { _AXUIElementGetWindow(element, &mut window_id) };
+    match error {
+        AXError::Success if window_id != 0 => Ok(Some(WindowId(window_id))),
+        AXError::Success | AXError::NoValue | AXError::InvalidUIElement => Ok(None),
+        AXError::APIDisabled => Err(ReadError::AccessibilityDenied),
+        AXError::CannotComplete => Err(ReadError::Timeout("AX window identifier".into())),
+        other => Err(ax_error(other, "AX window identifier")),
+    }
+}
+
+fn ax_error(error: AXError, operation: &str) -> ReadError {
+    if error == AXError::APIDisabled {
+        ReadError::AccessibilityDenied
+    } else if error == AXError::CannotComplete {
+        ReadError::Timeout(operation.into())
+    } else {
+        ReadError::Platform(format!("{operation} failed with AXError({})", error.0))
+    }
+}
