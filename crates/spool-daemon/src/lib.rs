@@ -3,26 +3,30 @@
 #![forbid(unsafe_code)]
 
 mod engine_host;
+mod hotkey_router;
 mod rpc_pump;
 mod snapshot_worker;
 mod standin_host;
 
 use engine_host::{EngineHost, EngineUiPorts, FileDiagnostics};
+use hotkey_router::request_for_action;
 use rpc_pump::{MainThreadCall, MainThreadInput};
 use serde_json::{Value, json};
 use snapshot_worker::ThreadedSnapshotWorker;
 use spool_config::{load_startup, user_config_path};
-use spool_domain::{SystemEventObserving, WindowObserving};
+use spool_domain::{HotkeyAction, SystemEventObserving, WindowObserving};
 use spool_ipc::{RPCRequest, RPCResponse, ReceiveOutcome, RpcServer};
 use spool_platform::{
-    InstanceLock, SystemCapture, SystemDesktop, SystemEventSources, SystemFocusBackdrop,
-    SystemStandInPresenter, SystemWindowObserver, SystemWindowWriter, install_exit_signal_sources,
-    run_appkit_accessory,
+    GlobalHotkeyManager, InstanceLock, SystemCapture, SystemDesktop, SystemEventSources,
+    SystemFocusBackdrop, SystemStandInPresenter, SystemWindowObserver, SystemWindowWriter,
+    install_exit_signal_sources, run_appkit_accessory,
 };
 use standin_host::ManagedStandIns;
+use std::cell::RefCell;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -138,6 +142,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             FileDiagnostics::new(run_config.log_path.clone()),
         );
         let standins = ManagedStandIns::new(Box::new(presenter), Box::new(snapshots));
+        let hotkey_bindings = engine_config.key_bindings.clone();
         let mut engine = EngineHost::new(
             engine_config,
             SystemDesktop::new(),
@@ -162,10 +167,19 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             engine.start();
         }
 
+        let hotkeys = Rc::new(RefCell::new(GlobalHotkeyManager::new(hotkey_bindings, {
+            let hotkey_tx = call_tx.clone();
+            move |action| {
+                let _ = hotkey_tx.send(MainThreadInput::Hotkey(action));
+            }
+        })));
+        let hotkeys_for_pump = Rc::clone(&hotkeys);
         rpc_pump::start(call_rx, call_tx.clone(), {
             let log_path = run_config.log_path.clone();
             let version = run_config.version.clone();
             let signal_socket_path = run_config.socket_path.clone();
+            let hotkeys = hotkeys_for_pump;
+            let mut hotkey_sequence = 0_u64;
             move |input| match input {
                 MainThreadInput::Rpc(call) => {
                     let is_quit = call.request.method == "quit";
@@ -176,6 +190,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                         json!({"id": call.request.id, "method": call.request.method}),
                     );
                     if is_quit {
+                        hotkeys.borrow_mut().stop();
                         log_event(
                             &log_path,
                             &version,
@@ -202,9 +217,74 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                     }
                     let _ = call.response.send(response);
                 }
+                MainThreadInput::Hotkey(action) => {
+                    hotkey_sequence += 1;
+                    let request = request_for_action(action, format!("hotkey-{hotkey_sequence}"));
+                    let method = request.method.clone();
+                    log_event(
+                        &log_path,
+                        &version,
+                        "hotkey_action",
+                        json!({"action": action.as_str(), "method": method}),
+                    );
+                    if action == HotkeyAction::Quit {
+                        hotkeys.borrow_mut().stop();
+                        log_event(
+                            &log_path,
+                            &version,
+                            "shutdown_restore_started",
+                            json!({"reason": "hotkey_quit"}),
+                        );
+                    }
+                    let response = dispatch_value(&request, &version, &mut engine);
+                    log_event(
+                        &log_path,
+                        &version,
+                        "hotkey_action_result",
+                        json!({
+                            "action": action.as_str(),
+                            "method": method,
+                            "success": response.success,
+                            "error": response.error,
+                            "data": response.data,
+                        }),
+                    );
+                    if action == HotkeyAction::Quit {
+                        log_event(
+                            &log_path,
+                            &version,
+                            "shutdown_restore_completed",
+                            json!({
+                                "reason": "hotkey_quit",
+                                "unrestored": response
+                                    .data
+                                    .as_ref()
+                                    .and_then(|data| data.get("unrestored"))
+                                    .and_then(Value::as_u64)
+                                    .unwrap_or(0),
+                            }),
+                        );
+                        if let Err(error) = fs::remove_file(&signal_socket_path) {
+                            log_event(
+                                &log_path,
+                                &version,
+                                "socket_cleanup_error",
+                                json!({"error": error.to_string()}),
+                            );
+                        }
+                        log_event(
+                            &log_path,
+                            &version,
+                            "stopped",
+                            json!({"reason": "hotkey_quit"}),
+                        );
+                        std::process::exit(0);
+                    }
+                }
                 MainThreadInput::WindowFact(change) => engine.on_window_fact(change),
                 MainThreadInput::SystemEvent(event) => engine.on_system_event(event),
                 MainThreadInput::ExitSignal(signal) => {
+                    hotkeys.borrow_mut().stop();
                     log_event(
                         &log_path,
                         &version,
@@ -242,6 +322,19 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             }
         });
 
+        let hotkey_report = hotkeys.borrow_mut().start();
+        log_event(
+            &run_config.log_path,
+            &run_config.version,
+            "hotkeys_started",
+            json!({
+                "tapCreated": hotkey_report.tap_created,
+                "localMonitorActive": hotkey_report.local_monitor_active,
+                "tapError": hotkey_report.tap_error,
+                "localMonitorError": hotkey_report.local_monitor_error,
+            }),
+        );
+
         let signal_tx = call_tx.clone();
         let signal_sources = install_exit_signal_sources(move |signal| {
             let _ = signal_tx.send(MainThreadInput::ExitSignal(signal));
@@ -261,7 +354,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             "run_loop_enter",
             json!({}),
         );
-        Ok(signal_sources)
+        Ok((signal_sources, hotkeys))
     })
 }
 

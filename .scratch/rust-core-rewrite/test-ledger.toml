@@ -191,8 +191,8 @@ legacy_declaration_count = 27
 contracts = ["keybindingtests-1"]
 owner = "15 + 24"
 disposition = "X"
-replacement = ["crates/spool-domain/src/keybinding.rs", "crates/spool-config/src/parse.rs", "Tests/SpoolOSTests/KeyBindingTests.swift"]
-evidence = ["cargo test -p spool-domain keybinding::tests", "cargo test -p spool-config parse::tests", "swift test --package-path . --filter KeyBindingTests", "./scripts/test-e2e"]
+replacement = ["crates/spool-domain/src/keybinding.rs exact table/matching tests", "crates/spool-config/src/parse.rs Lua binding/fallback tests", "crates/spool-platform/src/hotkeys.rs tap/local-monitor tests", "Tests/SpoolOSTests/KeyBindingTests.swift retained parity oracle"]
+evidence = ["cargo test -p spool-domain keybinding::tests", "cargo test -p spool-config parse::tests", "cargo test -p spool-platform hotkeys::tests", "swift test --package-path . --filter KeyBindingTests", "./scripts/test-e2e", "./scripts/test-system"]
 coverage_retained = true
 
 
@@ -201,10 +201,10 @@ id = "keychordtests-1"
 legacy_paths = ["Tests/SpoolOSTests/KeyChordTests.swift"]
 legacy_declaration_count = 27
 contracts = ["keychordtests-1"]
-owner = "15"
+owner = "15 + 24"
 disposition = "X"
-replacement = ["crates/spool-domain/src/keybinding.rs"]
-evidence = ["cargo test -p spool-domain keybinding::tests", "./scripts/test-e2e"]
+replacement = ["crates/spool-domain/src/keybinding.rs parser and exact event-match tests", "crates/spool-platform/src/hotkeys.rs platform modifier mapping and real CGEventTap probe"]
+evidence = ["cargo test -p spool-domain keybinding::tests", "cargo test -p spool-platform hotkeys::tests", "./scripts/test-e2e", "./scripts/test-system"]
 coverage_retained = true
 
 
@@ -297,10 +297,10 @@ id = "manualreconciletests-1"
 legacy_paths = ["Tests/SpoolOSTests/ManualReconcileTests.swift"]
 legacy_declaration_count = 14
 contracts = ["manualreconciletests-1"]
-owner = "20"
+owner = "20 + 24"
 disposition = "X"
-replacement = [ "crates/spool-domain/src/reconcile.rs ran/queued/disabled and manual reset tests", "crates/spool-daemon/src/engine_host.rs tree-preserving membership, Space-switch, hidden/minimized, geometry correction, and read-failure tests", "crates/spool-platform/src/bin/spool-system-probe.rs real Manual Reconcile geometry probe" ]
-evidence = [ "cargo test -p spool-domain reconcile::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-e2e", "./scripts/test-system" ]
+replacement = [ "crates/spool-domain/src/reconcile.rs ran/queued/disabled and manual reset tests", "crates/spool-daemon/src/engine_host.rs tree-preserving membership, Space-switch, hidden/minimized, geometry correction, and read-failure tests", "crates/spool-daemon/src/hotkey_router.rs configured reconcile action enters the canonical RPC dispatcher", "crates/spool-platform/src/bin/spool-system-probe.rs real Manual Reconcile geometry and daemon-only hotkey probes" ]
+evidence = [ "cargo test -p spool-domain reconcile::tests", "cargo test -p spool-daemon engine_host::tests", "cargo test -p spool-daemon hotkey_router::tests", "./scripts/test-e2e", "./scripts/test-system" ]
 coverage_retained = true
 
 
@@ -321,9 +321,9 @@ id = "menutests-1"
 legacy_paths = ["Tests/SpoolOSTests/MenuTests.swift"]
 legacy_declaration_count = 1
 contracts = ["menutests-1"]
-owner = "14 + 18 + 23 + 25"
+owner = "14 + 18 + 23 + 24 + 25"
 disposition = "K"
-replacement = ["Tests/SpoolOSTests/MenuTests.swift", "ticket 18 focus menu direction mapping tests", "ticket 23 Stop/Quit restore timeout and incomplete-restore warning surface"]
+replacement = ["Tests/SpoolOSTests/MenuTests.swift", "ticket 18 focus menu direction mapping tests", "ticket 23 Stop/Quit restore timeout and incomplete-restore warning surface", "ticket 24 proves configured hotkey actions use the same reconcile/focus/toggle/quit command vocabulary as menu surfaces"]
 evidence = ["swift test --package-path . --filter MenuTests", "./scripts/test-e2e"]
 coverage_retained = true
 
@@ -441,10 +441,10 @@ id = "spoolostests-1"
 legacy_paths = ["Tests/SpoolOSTests/SpoolOSTests.swift"]
 legacy_declaration_count = 7
 contracts = ["spoolostests-1"]
-owner = "16 + 18 + 22 + 23 + 26"
+owner = "16 + 18 + 22 + 23 + 24 + 26"
 disposition = "R"
-replacement = [ "crates/spool-domain/src/geometry.rs and window.rs value tests", "crates/spool-platform/src/system_desktop.rs read ports including movable/minimized/hidden facts", "crates/spool-platform/src/focus_backdrop.rs AppKit focus visual adapter", "crates/spool-platform/src/bin/spool-system-probe.rs real window/focus/permission/ScreenCaptureKit/restore facts", "ticket 22 retains capture failure coverage; ticket 23 retains rescue/restore facts; ticket 26 still owns transitional facade removal" ]
-evidence = [ "cargo test -p spool-domain", "cargo test -p spool-cli", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-system" ]
+replacement = [ "crates/spool-domain/src/geometry.rs and window.rs value tests", "crates/spool-platform/src/system_desktop.rs read ports including movable/minimized/hidden facts", "crates/spool-platform/src/focus_backdrop.rs AppKit focus visual adapter", "crates/spool-platform/src/hotkeys.rs real CGEventTap matching/consume/recovery adapter", "crates/spool-platform/src/bin/spool-system-probe.rs real window/focus/permission/ScreenCaptureKit/restore/hotkey facts", "ticket 22 retains capture failure coverage; ticket 23 retains rescue/restore facts; ticket 24 retains global hotkey facts; ticket 26 still owns transitional facade removal" ]
+evidence = [ "cargo test -p spool-domain", "cargo test -p spool-cli", "cargo test -p spool-daemon engine_host::tests", "cargo test -p spool-platform hotkeys::tests", "./scripts/test-system" ]
 coverage_retained = false
 
 
