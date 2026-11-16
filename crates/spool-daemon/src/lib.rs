@@ -12,8 +12,8 @@ use spool_config::{load_startup, user_config_path};
 use spool_domain::{SystemEventObserving, WindowObserving};
 use spool_ipc::{RPCRequest, RPCResponse, ReceiveOutcome, RpcServer};
 use spool_platform::{
-    InstanceLock, SystemDesktop, SystemEventSources, SystemWindowObserver, SystemWindowWriter,
-    run_appkit_accessory,
+    InstanceLock, SystemDesktop, SystemEventSources, SystemFocusBackdrop, SystemWindowObserver,
+    SystemWindowWriter, run_appkit_accessory,
 };
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -114,6 +114,15 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         events.set_on_event(Some(Box::new(move |event| {
             let _ = event_tx.send(MainThreadInput::SystemEvent(event));
         })));
+        let focus_backdrop = SystemFocusBackdrop::new().map_err(|error| {
+            log_event(
+                &run_config.log_path,
+                &run_config.version,
+                "focus_backdrop_failed",
+                json!({"error": error}),
+            );
+            format!("create focus backdrop: {error}")
+        })?;
 
         let mut engine = EngineHost::new(
             engine_config,
@@ -122,8 +131,15 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             FileDiagnostics::new(run_config.log_path.clone()),
             Box::new(observer),
             Box::new(events),
+            Box::new(focus_backdrop),
         );
-        if !e2e_empty_desktop() {
+        #[cfg(debug_assertions)]
+        if e2e_empty_desktop() || e2e_focus_tree() {
+            engine.disable_desktop_io_for_e2e();
+        }
+        if e2e_focus_tree() {
+            engine.seed_focus_tree_for_e2e();
+        } else if !e2e_empty_desktop() {
             engine.start();
         }
 
@@ -349,6 +365,39 @@ fn dispatch_value(
                 ),
             }
         }
+        "focus" => {
+            let raw_direction = request
+                .params
+                .as_ref()
+                .and_then(|params| params.get("direction"))
+                .map(String::as_str)
+                .unwrap_or("right");
+            let Some(command) = spool_domain::FocusCommand::parse(raw_direction) else {
+                return RPCResponse::failure(
+                    request.id.clone(),
+                    format!("Unknown focus direction '{raw_direction}'"),
+                );
+            };
+            match engine.execute(spool_domain::EngineCommand::Focus {
+                command,
+                floating_entry: None,
+            }) {
+                spool_domain::EngineCommandResult::Focused { focused_window, .. } => {
+                    RPCResponse::success(
+                        request.id.clone(),
+                        json!({
+                            "focusedWindow": focused_window
+                                .map(|window_id| window_id.0.to_string())
+                                .unwrap_or_else(|| "none".into()),
+                        }),
+                    )
+                }
+                _ => RPCResponse::failure(
+                    request.id.clone(),
+                    "Focus command returned a non-focus result",
+                ),
+            }
+        }
         "quit" => {
             engine.stop();
             RPCResponse::success(
@@ -366,6 +415,17 @@ fn e2e_empty_desktop() -> bool {
     #[cfg(debug_assertions)]
     {
         std::env::var_os("SPOOL_E2E_EMPTY_DESKTOP").is_some_and(|value| value == "1")
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        false
+    }
+}
+
+fn e2e_focus_tree() -> bool {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var_os("SPOOL_E2E_FOCUS_TREE").is_some_and(|value| value == "1")
     }
     #[cfg(not(debug_assertions))]
     {

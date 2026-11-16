@@ -24,6 +24,7 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         "status" => status(),
+        "focus" => focus(&args[1..]),
         "toggle" => toggle(),
         "layout" => layout(&args[1..]),
         "reconcile" => reconcile(),
@@ -35,6 +36,45 @@ pub fn run(args: &[String]) -> i32 {
             2
         }
     }
+}
+
+fn focus(args: &[String]) -> i32 {
+    let Some(direction) = args.first() else {
+        println!(
+            "Error: Missing direction. Expected: left, right, up, down, parent, child, next, prev"
+        );
+        return 1;
+    };
+    let mut request = request("focus");
+    request.params = Some(std::collections::HashMap::from([(
+        "direction".into(),
+        direction.clone(),
+    )]));
+    let client = RpcClient::new(socket_path());
+    let response = match client.call(request, Duration::from_secs(3)) {
+        Ok(response) => response,
+        Err(_) => {
+            println!(
+                "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
+            );
+            return 0;
+        }
+    };
+    if response.success {
+        let focused = response
+            .data
+            .as_ref()
+            .and_then(|data| data.get("focusedWindow"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("none");
+        println!("✅ Focus shifted {direction}. Current focused window: #{focused}");
+    } else {
+        println!(
+            "❌ Failed: {}",
+            response.error.unwrap_or_else(|| "Unknown error".into())
+        );
+    }
+    0
 }
 
 fn status() -> i32 {
@@ -212,7 +252,10 @@ fn socket_path() -> PathBuf {
 
 fn print_help() {
     println!("Spool CLI");
-    println!("Usage: spool <run|status|reconcile|toggle|layout|quit|config>");
+    println!("Usage: spool <run|status|focus|reconcile|toggle|layout|quit|config>");
+    println!(
+        "  spool focus <dir>       Move focus: left | right | up | down | parent | child | next | prev | floating | tiling"
+    );
     println!("  spool reconcile         Reconcile system facts without rebuilding the tree");
     println!("  spool toggle            Toggle tiling on/off (enable / pause)");
     println!("  spool layout <orient>   Flip the focused container's orientation chain");

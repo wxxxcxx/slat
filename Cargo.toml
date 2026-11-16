@@ -16,8 +16,9 @@ libloading = "0.9.1"
 objc2 = { version = "0.6.5", features = ["exception"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
   "std", "libc", "NSApplication", "NSEvent", "NSGraphics",
-  "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "NSWorkspace",
-  "objc2-core-graphics",
+  "NSColor", "NSResponder", "NSRunningApplication", "NSScreen", "NSView",
+  "NSVisualEffectView", "NSWindow", "NSWorkspace",
+  "objc2-core-graphics", "objc2-quartz-core",
 ] }
 objc2-application-services = { version = "0.3.2", default-features = false, features = [
   "std", "libc", "objc2", "AXError", "AXUIElement", "AXValue",
@@ -29,6 +30,9 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 ] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
   "std", "CGDirectDisplay", "CGWindow",
+] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
+  "std", "CALayer", "objc2-core-foundation", "objc2-core-graphics",
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "std", "block2", "NSArray", "NSGeometry", "NSNotification", "NSObjCRuntime", "NSObject", "NSOperation", "NSString",

@@ -109,6 +109,15 @@ impl WindowWriting for SystemWindowWriter {
     }
 
     fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        let window = super::cg::window_by_id(window_id)
+            .map_err(|error| WindowWriteError::Platform(error.to_string()))?
+            .ok_or(WindowWriteError::WindowNotFound(window_id))?;
+        if !super::appkit::activate_application(window.pid.0) {
+            return Err(WindowWriteError::Platform(format!(
+                "application for window #{} refused activation",
+                window_id.0
+            )));
+        }
         let element = self.element(window_id)?;
         super::accessibility::perform_action(&element, "AXRaise")?;
         super::accessibility::set_boolean(&element, "AXMain", true)?;
