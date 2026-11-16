@@ -1,21 +1,23 @@
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::NSRunningApplication;
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSWindow, NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSNormalWindowLevel,
+    NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CFRunLoop, kCFRunLoopDefaultMode};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use spool_domain::{
-    Capture, ContainerTree, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading,
-    LayoutConfig, LayoutMemory, LayoutPadding, ManualReconcileOutcome, PermissionReading, Point,
-    PointerReading, ReconcileScheduler, Rect, SnapshotTarget, StandIn, StandInContent,
-    StandInPresenter, SystemEvent, SystemEventObserving, WindowFactChange, WindowFilterOptions,
-    WindowId, WindowObserving, WindowReading, WindowTileState, WindowWriting, apply_layout,
-    evaluate_window_state,
+    Capture, ContainerNode, ContainerTree, DiagnosticEvent, DiagnosticsReporting,
+    DisplayAndSpaceReading, FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection,
+    FocusOwner, LayoutConfig, LayoutMemory, LayoutPadding, ManualReconcileOutcome, NodeId,
+    PermissionReading, Point, PointerReading, ReconcileScheduler, Rect, SnapshotTarget,
+    SplitOrientation, StandIn, StandInContent, StandInPresenter, SystemEvent, SystemEventObserving,
+    WindowFactChange, WindowFilterOptions, WindowId, WindowObserving, WindowReading,
+    WindowTileState, WindowWriting, apply_layout, evaluate_window_state,
 };
 use spool_platform::{
-    SystemCapture, SystemDesktop, SystemEventSources, SystemStandInPresenter, SystemWindowObserver,
-    SystemWindowWriter, dispatch_after_to_main,
+    SystemCapture, SystemDesktop, SystemEventSources, SystemFocusBackdrop, SystemStandInPresenter,
+    SystemWindowObserver, SystemWindowWriter, dispatch_after_to_main,
 };
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -173,7 +175,10 @@ fn run_probe() -> Result<(), ProbeFailure> {
         )));
     }
     wait_for_file_path(&ready_path, Duration::from_secs(8))?;
-    let window_id = wait_for_window_id_path(&id_path, Duration::from_secs(8))?;
+    let window_ids = wait_for_window_ids_path(&id_path, Duration::from_secs(8))?;
+    let window_id = *window_ids
+        .first()
+        .expect("helper reports at least one window");
     let helper_pid = wait_for_pid_path(&pid_path, Duration::from_secs(8))?;
 
     if !wait_for_ax_window_id(helper_pid, window_id)? {
@@ -287,7 +292,17 @@ fn run_probe() -> Result<(), ProbeFailure> {
     // for the real window-fact and geometry probes below.
     let _ = observer.observe_applications(&[helper_pid]);
 
-    let result = probe_window(&desktop, window_id, &root);
+    let result = probe_window(&desktop, window_id, &root).and_then(|_| {
+        let displays = desktop
+            .displays()
+            .map_err(|error| ProbeFailure::Failed(format!("display enumeration: {error}")))?;
+        let display = displays
+            .iter()
+            .find(|display| display.is_active)
+            .or_else(|| displays.first())
+            .ok_or_else(|| ProbeFailure::Failed("no active display reported".into()))?;
+        probe_focus(&desktop, &window_ids, display.visible_frame)
+    });
     if result.is_ok() {
         if let Some(application) =
             NSRunningApplication::runningApplicationWithProcessIdentifier(helper_pid.0)
@@ -386,7 +401,11 @@ fn probe_window(
             "helper frame was not measurable: {frame:?}"
         )));
     }
-    if live.title.as_deref() != Some(WINDOW_MARKER) {
+    if !live
+        .title
+        .as_deref()
+        .is_some_and(|title| title.starts_with(WINDOW_MARKER))
+    {
         return Err(ProbeFailure::Failed(format!(
             "helper title mismatch: {:?}",
             live.title
@@ -950,6 +969,217 @@ fn assert_eq_rect(actual: Rect, expected: Rect, label: &str) -> Result<(), Probe
     Ok(())
 }
 
+fn probe_focus(
+    desktop: &SystemDesktop,
+    window_ids: &[WindowId],
+    screen: Rect,
+) -> Result<(), ProbeFailure> {
+    if window_ids.len() < 3 {
+        return Err(ProbeFailure::Failed(format!(
+            "focus probe needs three helper windows, got {window_ids:?}"
+        )));
+    }
+    let (window_a, window_b, window_c) = (window_ids[0], window_ids[1], window_ids[2]);
+    let leaf_a = ContainerNode::leaf(NodeId(101), window_a);
+    let leaf_b = ContainerNode::leaf(NodeId(102), window_b);
+    let leaf_c = ContainerNode::leaf(NodeId(103), window_c);
+    let vertical = ContainerNode::split(
+        NodeId(104),
+        SplitOrientation::Vertical,
+        vec![leaf_b.clone(), leaf_c.clone()],
+        None,
+    );
+    let root = ContainerNode::split(
+        NodeId(105),
+        SplitOrientation::Horizontal,
+        vec![leaf_a.clone(), vertical.clone()],
+        None,
+    );
+    let mut tree = ContainerTree::new(LayoutConfig::default());
+    tree.set_root(Some(root.clone()));
+    tree.set_focused_node(Some(leaf_a.id()));
+    let writer = SystemWindowWriter::new();
+    let mut backdrop = SystemFocusBackdrop::new()
+        .map_err(|error| ProbeFailure::Failed(format!("create focus backdrop: {error}")))?;
+
+    assert_eq!(
+        tree.focus_direction(FocusDirection::Right),
+        Some(leaf_b.id())
+    );
+    verify_focus_target(desktop, &writer, window_b, window_ids, "right")?;
+    present_and_verify_bubble(&mut backdrop, &tree, leaf_b.id(), screen, "right leaf")?;
+
+    assert_eq!(
+        tree.focus_direction(FocusDirection::Down),
+        Some(leaf_c.id())
+    );
+    verify_focus_target(desktop, &writer, window_c, window_ids, "down")?;
+    assert_eq!(tree.focus_direction(FocusDirection::Up), Some(leaf_b.id()));
+    verify_focus_target(desktop, &writer, window_b, window_ids, "up")?;
+    assert_eq!(
+        tree.focus_direction(FocusDirection::Left),
+        Some(leaf_a.id())
+    );
+    verify_focus_target(desktop, &writer, window_a, window_ids, "left")?;
+
+    assert_eq!(tree.focus_parent(), Some(root.id()));
+    present_and_verify_bubble(&mut backdrop, &tree, root.id(), screen, "parent split")?;
+    assert_eq!(tree.focus_child(), Some(leaf_a.id()));
+    assert_eq!(tree.focus_next(), Some(leaf_b.id()));
+    tree.focus_parent();
+    assert_eq!(tree.focus_prev(), Some(leaf_a.id()));
+    verify_focus_target(desktop, &writer, window_a, window_ids, "next-prev")?;
+
+    backdrop.present(None);
+    if backdrop.is_visible() {
+        return Err(ProbeFailure::Failed(
+            "focus backdrop stayed visible after present(None)".into(),
+        ));
+    }
+    println!("focus_bubble=hidden");
+
+    let floating =
+        FocusBackdropPlacement::for_tree(&tree, FocusOwner::Floating(window_b), true, screen);
+    if floating.is_some() {
+        return Err(ProbeFailure::Failed(
+            "floating focus owner produced a tiling bubble placement".into(),
+        ));
+    }
+    backdrop.present(floating);
+    if backdrop.is_visible() {
+        return Err(ProbeFailure::Failed(
+            "ownership switch to floating left the tiling bubble visible".into(),
+        ));
+    }
+    println!("focus_owner=floating bubble:hidden");
+    Ok(())
+}
+
+fn verify_focus_target(
+    desktop: &SystemDesktop,
+    writer: &SystemWindowWriter,
+    expected: WindowId,
+    helper_windows: &[WindowId],
+    label: &str,
+) -> Result<(), ProbeFailure> {
+    writer
+        .activate(expected)
+        .map_err(|error| ProbeFailure::Failed(format!("{label} activate: {error}")))?;
+    thread::sleep(Duration::from_millis(120));
+    writer
+        .raise(expected)
+        .map_err(|error| ProbeFailure::Failed(format!("{label} AXRaise: {error}")))?;
+    thread::sleep(Duration::from_millis(250));
+    let focused = desktop
+        .focused_window()
+        .map_err(|error| ProbeFailure::Failed(format!("{label} focused read: {error}")))?
+        .map(|window| window.id());
+    if focused != Some(expected) {
+        return Err(ProbeFailure::Failed(format!(
+            "{label} focused window mismatch: expected #{}, got {focused:?}",
+            expected.0
+        )));
+    }
+    let frame = desktop
+        .live_window(expected)
+        .map_err(|error| ProbeFailure::Failed(format!("{label} frame read: {error}")))?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| ProbeFailure::Failed(format!("{label} frame was unreadable")))?;
+    let center = Point::new(
+        frame.origin.x + frame.size.width / 2.0,
+        frame.origin.y + frame.size.height / 2.0,
+    );
+    let order = desktop
+        .window_ids_at(center)
+        .map_err(|error| ProbeFailure::Failed(format!("{label} layer order: {error}")))?;
+    let helper_order: Vec<_> = order
+        .iter()
+        .copied()
+        .filter(|window_id| helper_windows.contains(window_id))
+        .collect();
+    if !helper_order.contains(&expected) {
+        return Err(ProbeFailure::Failed(format!(
+            "{label} AXRaise left #{} absent from the helper layer order: {helper_order:?}",
+            expected.0,
+        )));
+    }
+    println!(
+        "focus_direction={label} window:{} ax_raise:accepted helper_layer_order:{helper_order:?}",
+        expected.0,
+    );
+    Ok(())
+}
+
+fn present_and_verify_bubble(
+    backdrop: &mut SystemFocusBackdrop,
+    tree: &ContainerTree,
+    node_id: NodeId,
+    screen: Rect,
+    label: &str,
+) -> Result<(), ProbeFailure> {
+    let placement =
+        FocusBackdropPlacement::for_tree(tree, FocusOwner::Tiling(node_id), true, screen)
+            .ok_or_else(|| ProbeFailure::Failed(format!("{label} produced no bubble placement")))?;
+    backdrop.present(Some(placement));
+    if !backdrop.is_visible() {
+        return Err(ProbeFailure::Failed(format!(
+            "{label} focus bubble was not visible after placement"
+        )));
+    }
+    if backdrop.level() != NSNormalWindowLevel - 1 {
+        return Err(ProbeFailure::Failed(format!(
+            "{label} focus bubble level was {}, expected {}",
+            backdrop.level(),
+            NSNormalWindowLevel - 1
+        )));
+    }
+    let required_behavior = NSWindowCollectionBehavior::CanJoinAllSpaces
+        | NSWindowCollectionBehavior::Transient
+        | NSWindowCollectionBehavior::IgnoresCycle;
+    if !backdrop.collection_behavior().contains(required_behavior) {
+        return Err(ProbeFailure::Failed(format!(
+            "{label} focus bubble collection behavior was {:?}",
+            backdrop.collection_behavior()
+        )));
+    }
+    if (backdrop.corner_radius() - placement.corner_radius).abs() > 0.1 {
+        return Err(ProbeFailure::Failed(format!(
+            "{label} focus bubble corner radius was {}, expected {}",
+            backdrop.corner_radius(),
+            placement.corner_radius
+        )));
+    }
+    if (backdrop.border_width() - 1.0).abs() > 0.01 {
+        return Err(ProbeFailure::Failed(format!(
+            "{label} focus bubble border width was {}, expected 1",
+            backdrop.border_width()
+        )));
+    }
+    let actual = backdrop.frame();
+    if (actual.origin.x - placement.bubble_rect.origin.x).abs() > 1.0
+        || (actual.origin.y - placement.bubble_rect.origin.y).abs() > 1.0
+        || (actual.size.width - placement.bubble_rect.size.width).abs() > 1.0
+        || (actual.size.height - placement.bubble_rect.size.height).abs() > 1.0
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "{label} focus bubble frame mismatch: expected {:?}, got {actual:?}",
+            placement.bubble_rect
+        )));
+    }
+    println!(
+        "focus_bubble={label} window:{} frame:{:.0}x{:.0} at {:.0},{:.0} level:{} radius:{:.1} border:{:.1} visible:true",
+        backdrop.window_number(),
+        actual.size.width,
+        actual.size.height,
+        actual.origin.x,
+        actual.origin.y,
+        backdrop.level(),
+        backdrop.corner_radius(),
+        backdrop.border_width()
+    );
+    Ok(())
+}
+
 fn run_window_helper(args: &[String]) {
     let id_path = Path::new(args.get(2).expect("window id path"));
     let ready_path = Path::new(args.get(3).expect("ready path"));
@@ -957,34 +1187,55 @@ fn run_window_helper(args: &[String]) {
     let marker = MainThreadMarker::new().expect("AppKit helper must run on the main thread");
     let application = NSApplication::sharedApplication(marker);
     application.finishLaunching();
-    let window = unsafe {
-        NSWindow::initWithContentRect_styleMask_backing_defer(
-            NSWindow::alloc(marker),
+    let mut windows = Vec::new();
+    for index in 1..=3 {
+        let window = unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                NSWindow::alloc(marker),
+                NSRect::new(NSPoint::new(180.0, 240.0), NSSize::new(640.0, 480.0)),
+                NSWindowStyleMask::Titled
+                    | NSWindowStyleMask::Closable
+                    | NSWindowStyleMask::Miniaturizable
+                    | NSWindowStyleMask::Resizable,
+                NSBackingStoreType::Buffered,
+                false,
+            )
+        };
+        window.setFrame_display(
             NSRect::new(NSPoint::new(180.0, 240.0), NSSize::new(640.0, 480.0)),
-            NSWindowStyleMask::Titled
-                | NSWindowStyleMask::Closable
-                | NSWindowStyleMask::Miniaturizable
-                | NSWindowStyleMask::Resizable,
-            NSBackingStoreType::Buffered,
-            false,
-        )
-    };
-    window.setTitle(&NSString::from_str(WINDOW_MARKER));
-    window.setMinSize(NSSize::new(MIN_SIZE, 200.0));
-    window.setMaxSize(NSSize::new(MAX_SIZE, 700.0));
-    window.setContentMinSize(NSSize::new(MIN_SIZE, 200.0));
-    window.setContentMaxSize(NSSize::new(MAX_SIZE, 700.0));
-    unsafe { window.setReleasedWhenClosed(false) };
-    window.orderFrontRegardless();
-    window.makeKeyAndOrderFront(None);
+            true,
+        );
+        window.setTitle(&NSString::from_str(&format!("{WINDOW_MARKER} {index}")));
+        window.setMinSize(NSSize::new(MIN_SIZE, 200.0));
+        window.setMaxSize(NSSize::new(MAX_SIZE, 700.0));
+        window.setContentMinSize(NSSize::new(MIN_SIZE, 200.0));
+        window.setContentMaxSize(NSSize::new(MAX_SIZE, 700.0));
+        unsafe { window.setReleasedWhenClosed(false) };
+        window.orderFrontRegardless();
+        windows.push(window);
+    }
+    if let Some(window) = windows.first() {
+        window.makeKeyAndOrderFront(None);
+    }
     application.activate();
-    let window_id = window.windowNumber() as u32;
-    fs::write(id_path, format!("{window_id}\n")).expect("write helper window id");
+    let window_ids: Vec<_> = windows
+        .iter()
+        .map(|window| window.windowNumber() as u32)
+        .collect();
+    let text = window_ids
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(id_path, format!("{text}\n")).expect("write helper window ids");
     fs::write(ready_path, b"ready\n").expect("write helper ready marker");
     fs::write(pid_path, format!("{}\n", std::process::id())).expect("write helper pid");
-    println!("appkit_helper=ready window_id:{window_id}");
+    println!("appkit_helper=ready window_ids:{window_ids:?}");
 
-    let window_address = Retained::into_raw(window) as usize;
+    let window_address = Retained::into_raw(windows.remove(0)) as usize;
+    for window in windows {
+        let _ = Retained::into_raw(window);
+    }
     schedule_helper_window_facts(window_address);
     application.run();
 }
@@ -1073,18 +1324,22 @@ fn wait_for_file_path(path: &Path, timeout: Duration) -> Result<(), ProbeFailure
     ))
 }
 
-fn wait_for_window_id_path(path: &Path, timeout: Duration) -> Result<WindowId, ProbeFailure> {
+fn wait_for_window_ids_path(path: &Path, timeout: Duration) -> Result<Vec<WindowId>, ProbeFailure> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
-        if let Ok(text) = fs::read_to_string(path)
-            && let Ok(id) = text.trim().parse::<u32>()
-        {
-            return Ok(WindowId(id));
+        if let Ok(text) = fs::read_to_string(path) {
+            let ids: Vec<_> = text
+                .lines()
+                .filter_map(|line| line.trim().parse::<u32>().ok().map(WindowId))
+                .collect();
+            if !ids.is_empty() {
+                return Ok(ids);
+            }
         }
         thread::sleep(Duration::from_millis(25));
     }
     Err(ProbeFailure::Failed(
-        "AppKit helper did not report a window ID".into(),
+        "AppKit helper did not report any window IDs".into(),
     ))
 }
 

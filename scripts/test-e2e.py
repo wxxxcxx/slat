@@ -384,9 +384,31 @@ def command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
         ["layout", "vertical"],
         {"status": "unchanged", "orientation": "vertical"},
     )
+    for direction in (
+        "left",
+        "right",
+        "up",
+        "down",
+        "parent",
+        "child",
+        "next",
+        "prev",
+        "floating",
+        "tiling",
+    ):
+        parity(
+            f"focus {direction}",
+            ["focus", direction],
+            {"focusedWindow": "42"},
+        )
 
     # Argument failures are decided before touching UDS transport.
-    for args in (["layout"], ["layout", "diagonal"], ["layout", "horizontal", "extra"]):
+    for args in (
+        ["layout"],
+        ["layout", "diagonal"],
+        ["layout", "horizontal", "extra"],
+        ["focus"],
+    ):
         swift = capture([str(swift_binary), *args], env)
         rust = capture([str(rust_binary), *args], env)
         if rust != swift:
@@ -394,7 +416,7 @@ def command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
 
     dead_env = env.copy()
     dead_env["SPOOL_SOCKET_PATH"] = str(root / "not-running.sock")
-    for args in (["reconcile"], ["toggle"], ["layout", "horizontal"]):
+    for args in (["reconcile"], ["toggle"], ["layout", "horizontal"], ["focus", "right"]):
         swift = capture([str(swift_binary), *args], dead_env)
         rust = capture([str(rust_binary), *args], dead_env)
         if rust != swift:
@@ -500,6 +522,68 @@ def rust_queued_reconcile(binary: Path, root: Path) -> None:
         terminate(daemon)
 
 
+def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
+    socket_path = root / "spool.sock"
+    log_path = root / "daemon.log"
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(socket_path)
+    env["SPOOL_DAEMON_LOG"] = str(log_path)
+    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+    env["SPOOL_E2E_FOCUS_TREE"] = "1"
+    daemon = spawn([str(binary), "run"], env, root / "daemon.out")
+    try:
+        wait_until(lambda: is_live(socket_path), "Rust focus daemon")
+        status = rpc(socket_path, "status", "focus-status")
+        assert status["success"] is True
+        assert status["data"]["managedWindows"] == "3"
+        assert status["data"]["tiledWindows"] == "3"
+        assert status["data"]["focusedWindowID"] == "1"
+
+        sequence = (
+            ("right", "2"),
+            ("down", "3"),
+            ("parent", "none"),
+            ("child", "3"),
+            ("prev", "2"),
+            ("left", "1"),
+            ("floating", "1"),
+            ("tiling", "1"),
+        )
+        for index, (direction, expected) in enumerate(sequence):
+            response = rpc(
+                socket_path,
+                "focus",
+                f"focus-{index}",
+                params={"direction": direction},
+            )
+            assert response["success"] is True, response
+            assert response["data"] == {"focusedWindow": expected}, response
+
+        missing = rpc(socket_path, "focus", "focus-missing")
+        assert missing["success"] is True
+        assert missing["data"] == {"focusedWindow": "2"}
+
+        invalid = rpc(
+            socket_path,
+            "focus",
+            "focus-invalid",
+            params={"direction": "diagonal"},
+        )
+        assert invalid == {
+            "id": "focus-invalid",
+            "success": False,
+            "error": "Unknown focus direction 'diagonal'",
+        }
+
+        cli = run([str(binary), "focus", "right"], env=env)
+        assert "✅ Focus shifted right. Current focused window: #2" in cli.stdout
+        assert rpc(socket_path, "quit", "focus-quit")["success"] is True
+        wait_exit(daemon, 0)
+    finally:
+        terminate(daemon)
+
+
 def config_command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
     home = root / "config-home"
     home.mkdir()
@@ -597,6 +681,7 @@ def main() -> int:
         command_dir = root / "commands"
         engine_dir = root / "engine"
         queued_dir = root / "queued"
+        focus_dir = root / "focus"
         for directory in (
             lifecycle_dir,
             sigkill_dir,
@@ -606,6 +691,7 @@ def main() -> int:
             command_dir,
             engine_dir,
             queued_dir,
+            focus_dir,
         ):
             directory.mkdir()
 
@@ -621,6 +707,8 @@ def main() -> int:
         command_parity(rust_binary, swift_binary, command_dir)
         print("Rust daemon reconcile/toggle/layout engine RPC over UDS: ok")
         rust_engine_uds_round_trip(rust_binary, engine_dir)
+        print("Rust focus CLI/RPC text, direction graph, and focus state: ok")
+        rust_focus_uds_round_trip(rust_binary, focus_dir)
         print("Rust daemon reconcile queued behind closed gate: ok")
         rust_queued_reconcile(rust_binary, queued_dir)
         print("Rust/Swift config order and daemon-independent parity: ok")

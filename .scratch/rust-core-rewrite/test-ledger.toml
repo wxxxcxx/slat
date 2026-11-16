@@ -35,9 +35,9 @@ legacy_declaration_count = 32
 contracts = ["containertreetests-1"]
 owner = "17 + 18"
 disposition = "X"
-replacement = [ "crates/spool-domain/src/tree.rs dwindle/insert/remove/orientation/ratio tests", "crates/spool-domain/src/layout.rs Normal/Centered pass tests", "ticket 18 retains focus-stack, directional navigation and focus-parent/child cases" ]
+replacement = [ "crates/spool-domain/src/tree.rs dwindle/insert/remove/orientation/ratio tests", "crates/spool-domain/src/tree.rs focus-stack, directional navigation, wrapping and focus-parent/child tests", "crates/spool-domain/src/layout.rs Normal/Centered pass tests" ]
 evidence = [ "cargo test -p spool-domain tree::tests", "cargo test -p spool-domain layout::tests", "./scripts/test-e2e" ]
-coverage_retained = false
+coverage_retained = true
 
 
 [[suite]]
@@ -45,11 +45,11 @@ id = "containerundertests-1"
 legacy_paths = ["Tests/SpoolOSTests/ContainerUnderTests.swift"]
 legacy_declaration_count = 3
 contracts = ["containerundertests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "18"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/focus.rs click hit-testing tests", "crates/spool-domain/src/focus.rs leaf-layout/display-frame hit rules" ]
+evidence = [ "cargo test -p spool-domain focus::tests" ]
+coverage_retained = true
 
 
 [[suite]]
@@ -141,10 +141,10 @@ id = "floatinglayertests-2"
 legacy_paths = ["Tests/SpoolOSTests/FloatingLayerTests.swift"]
 legacy_declaration_count = 4
 contracts = ["floatinglayertests-2"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
+owner = "18 + 19"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/focus.rs FocusOwner tiling/floating/none tests", "ticket 19 retains floating stack, MRU, navigation and cross-layer transfer coverage" ]
+evidence = [ "cargo test -p spool-domain focus::tests", "./scripts/test-e2e" ]
 coverage_retained = false
 
 
@@ -321,9 +321,9 @@ id = "menutests-1"
 legacy_paths = ["Tests/SpoolOSTests/MenuTests.swift"]
 legacy_declaration_count = 1
 contracts = ["menutests-1"]
-owner = "14 + 25"
+owner = "14 + 18 + 25"
 disposition = "K"
-replacement = ["Tests/SpoolOSTests/MenuTests.swift"]
+replacement = ["Tests/SpoolOSTests/MenuTests.swift", "ticket 18 focus menu direction mapping tests"]
 evidence = ["swift test --package-path . --filter MenuTests", "./scripts/test-e2e"]
 coverage_retained = true
 
@@ -357,10 +357,10 @@ id = "overlayplacementtests-1"
 legacy_paths = ["Tests/SpoolOSTests/OverlayPlacementTests.swift"]
 legacy_declaration_count = 5
 contracts = ["overlayplacementtests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
+owner = "18 + 21"
+disposition = "X"
+replacement = [ "crates/spool-domain/src/focus.rs focus-backdrop placement/redraw tests", "ticket 21 retains split-handle overlay placement and redraw coverage" ]
+evidence = [ "cargo test -p spool-domain focus::tests", "./scripts/test-system" ]
 coverage_retained = false
 
 
@@ -441,9 +441,9 @@ id = "spoolostests-1"
 legacy_paths = ["Tests/SpoolOSTests/SpoolOSTests.swift"]
 legacy_declaration_count = 7
 contracts = ["spoolostests-1"]
-owner = "16 + 22 + 26"
-disposition = "X"
-replacement = [ "crates/spool-domain/src/geometry.rs and window.rs value tests", "crates/spool-platform/src/system_desktop.rs read ports", "crates/spool-platform/src/bin/spool-system-probe.rs real window/permission/ScreenCaptureKit facts", "ticket 22 retains capture failure coverage; ticket 26 still owns transitional facade removal" ]
+owner = "16 + 18 + 22 + 26"
+disposition = "R"
+replacement = [ "crates/spool-domain/src/geometry.rs and window.rs value tests", "crates/spool-platform/src/system_desktop.rs read ports", "crates/spool-platform/src/focus_backdrop.rs AppKit focus visual adapter", "crates/spool-platform/src/bin/spool-system-probe.rs real window/focus/permission/ScreenCaptureKit facts", "ticket 22 retains capture failure coverage; ticket 26 still owns transitional facade removal" ]
 evidence = [ "cargo test -p spool-domain", "cargo test -p spool-cli", "cargo test -p spool-daemon snapshot_worker::tests", "./scripts/test-system" ]
 coverage_retained = false
 

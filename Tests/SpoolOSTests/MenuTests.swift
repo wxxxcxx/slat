@@ -119,6 +119,31 @@ struct MenuTests {
         #expect(menu.items.contains { $0.title == "Daemon: not running" })
     }
 
+    @Test("navigation menu focus actions send the existing focus RPC directions")
+    func focusMenuItemsSendRPC() throws {
+        let transport = RecordingMenuRPCTransport()
+        let delegate = AppDelegate(transport: transport)
+        let menu = delegate.makeMenu()
+        let navigation = try #require(menu.items.first { $0.title == "Tree Navigation" }?.submenu)
+        let actions = [
+            ("Focus Left", "left"),
+            ("Focus Right", "right"),
+            ("Focus Up", "up"),
+            ("Focus Down", "down"),
+            ("Focus Parent (Wrap Bubble)", "parent"),
+            ("Focus Child", "child"),
+            ("Focus Floating Window", "floating"),
+            ("Focus Tiling Window", "tiling"),
+        ]
+
+        for (title, _) in actions {
+            performMenuItem(title, in: navigation)
+        }
+
+        #expect(transport.requests.map(\.method) == Array(repeating: RPCMethod.focus.rawValue, count: actions.count))
+        #expect(transport.requests.compactMap { $0.params?["direction"] } == actions.map(\.1))
+    }
+
     private func performMenuItem(_ title: String, in menu: NSMenu) {
         guard let item = menu.items.first(where: { $0.title == title }) else {
             Issue.record("missing menu item: \(title)")

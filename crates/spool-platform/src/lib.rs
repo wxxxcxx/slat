@@ -3,6 +3,7 @@
 mod accessibility;
 mod appkit;
 mod cg;
+mod focus_backdrop;
 mod skylight;
 mod system_capture;
 mod system_desktop;
@@ -20,6 +21,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::Duration;
 
+pub use focus_backdrop::SystemFocusBackdrop;
 pub use system_capture::SystemCapture;
 pub use system_desktop::SystemDesktop;
 pub use system_event_sources::SystemEventSources;

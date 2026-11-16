@@ -2,10 +2,10 @@ use crate::standin_host::EngineStandIns;
 use serde_json::{Value, json};
 use spool_domain::{
     DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayInfo, EngineCommand,
-    EngineCommandResult, EngineState, LayoutConfig, ManualReconcileOutcome, ProcessId,
-    ReconcileGate, ReconcileScheduler, SyncStep, SystemEvent, SystemEventObserving,
-    WindowFactChange, WindowFilterOptions, WindowId, WindowObservationFailure, WindowObserving,
-    WindowReading, WindowWriting, apply_layout,
+    EngineCommandResult, EngineState, FocusBackdropPlacement, FocusBackdropPresenting, FocusOwner,
+    LayoutConfig, ManualReconcileOutcome, ProcessId, ReconcileGate, ReconcileScheduler, SyncStep,
+    SystemEvent, SystemEventObserving, WindowFactChange, WindowFilterOptions, WindowId,
+    WindowObservationFailure, WindowObserving, WindowReading, WindowWriting, apply_layout,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
@@ -14,6 +14,20 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const SCHEMA: &str = "engine-v1";
+
+pub(crate) struct EngineUiPorts {
+    standins: Box<dyn EngineStandIns>,
+    backdrop: Box<dyn FocusBackdropPresenting>,
+}
+
+impl EngineUiPorts {
+    pub(crate) fn new(
+        standins: Box<dyn EngineStandIns>,
+        backdrop: Box<dyn FocusBackdropPresenting>,
+    ) -> Self {
+        Self { standins, backdrop }
+    }
+}
 
 pub(crate) struct EngineHost<D, W, G>
 where
@@ -30,6 +44,8 @@ where
     standins: Box<dyn EngineStandIns>,
     scheduler: ReconcileScheduler,
     managed_processes: Vec<ProcessId>,
+    backdrop: Box<dyn FocusBackdropPresenting>,
+    desktop_io_enabled: bool,
 }
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -45,7 +61,7 @@ where
         diagnostics: G,
         observer: Box<dyn WindowObserving>,
         events: Box<dyn SystemEventObserving>,
-        standins: Box<dyn EngineStandIns>,
+        ui: EngineUiPorts,
     ) -> Self {
         Self {
             engine: EngineState::new(config),
@@ -54,9 +70,11 @@ where
             diagnostics,
             observer,
             events,
-            standins,
+            standins: ui.standins,
             scheduler: ReconcileScheduler::new(),
             managed_processes: Vec::new(),
+            backdrop: ui.backdrop,
+            desktop_io_enabled: true,
         }
     }
 
@@ -89,12 +107,19 @@ where
             } => {
                 self.engine.model_mut().layout_memory.clear();
                 self.standins.dismiss_all();
+                self.backdrop.present(None);
             }
             EngineCommandResult::Layout {
                 status: spool_domain::LayoutCommandStatus::Changed,
                 ..
             } => self.apply_current_layout(),
             EngineCommandResult::Layout { .. } => {}
+            EngineCommandResult::Focused { focused_window, .. } => {
+                if let Some(window_id) = focused_window {
+                    self.activate_window(window_id);
+                }
+                self.present_focus_backdrop();
+            }
         }
         result
     }
@@ -149,8 +174,25 @@ where
         self.engine.focused_window_id()
     }
 
+    #[cfg(debug_assertions)]
+    pub(crate) fn seed_focus_tree_for_e2e(&mut self) {
+        let Some(display) = self.target_display() else {
+            return;
+        };
+        self.engine.retile(
+            &[WindowId(1), WindowId(2), WindowId(3)],
+            display.visible_frame,
+        );
+        self.present_focus_backdrop();
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn disable_desktop_io_for_e2e(&mut self) {
+        self.desktop_io_enabled = false;
+    }
+
     fn retile_and_apply(&mut self) {
-        if !self.engine.tiling_enabled() {
+        if !self.engine.tiling_enabled() || !self.desktop_io_enabled {
             return;
         }
         if e2e_empty_desktop() {
@@ -187,7 +229,7 @@ where
     }
 
     fn sync_windows(&mut self) {
-        if !self.engine.tiling_enabled() {
+        if !self.engine.tiling_enabled() || !self.desktop_io_enabled {
             return;
         }
         if e2e_empty_desktop() {
@@ -211,9 +253,7 @@ where
         for step in SyncStep::steps(membership_changed) {
             match step {
                 SyncStep::Layout => self.apply_layout_for(&display),
-                // Ticket 18 replaces this no-op with focus reconciliation. Keeping the
-                // ordered step boundary here prevents membership-dependent layout skips.
-                SyncStep::FocusCheck => {}
+                SyncStep::FocusCheck => self.check_and_update_focus(),
             }
         }
     }
@@ -299,6 +339,7 @@ where
             .model_mut()
             .tree
             .insert_dwindle(&window_ids, display.visible_frame);
+        self.engine.model_mut().synchronize_focus_from_tree();
     }
 
     fn reconcile_membership(
@@ -345,6 +386,7 @@ where
                     .model_mut()
                     .tree
                     .insert(window.id, display.visible_frame);
+                self.engine.model_mut().synchronize_focus_from_tree();
                 changed = true;
             }
         }
@@ -371,6 +413,7 @@ where
                     BTreeMap::new(),
                 ));
                 self.engine.model_mut().tree.remove(window_id);
+                self.engine.model_mut().synchronize_focus_from_tree();
                 changed = true;
                 continue;
             }
@@ -393,6 +436,7 @@ where
             };
             if live.is_hidden || live.is_minimized || live.is_full_screen {
                 self.engine.model_mut().tree.remove(window_id);
+                self.engine.model_mut().synchronize_focus_from_tree();
                 changed = true;
                 continue;
             }
@@ -401,6 +445,7 @@ where
                 Ok(Some(spaces)) if !spaces.is_empty() && spaces.contains(&current_space) => {}
                 Ok(Some(spaces)) => {
                     self.engine.model_mut().tree.remove(window_id);
+                    self.engine.model_mut().synchronize_focus_from_tree();
                     changed = true;
                     if !live.is_hidden
                         && !live.is_minimized
@@ -416,6 +461,7 @@ where
                 }
                 Ok(None) => {
                     self.engine.model_mut().tree.remove(window_id);
+                    self.engine.model_mut().synchronize_focus_from_tree();
                     changed = true;
                 }
                 Err(error) => {
@@ -495,19 +541,95 @@ where
     }
 
     fn apply_layout_for(&mut self, display: &DisplayInfo) {
-        if !self.engine.tiling_enabled() {
+        if !self.engine.tiling_enabled() || !self.desktop_io_enabled {
             return;
         }
-        let model = self.engine.model_mut();
-        let _ = apply_layout(
-            &model.tree,
+        {
+            let model = self.engine.model_mut();
+            let _ = apply_layout(
+                &model.tree,
+                display.visible_frame,
+                &self.desktop,
+                &self.writer,
+                &self.diagnostics,
+                self.standins.as_mut(),
+                &mut model.layout_memory,
+            );
+        }
+        self.present_focus_backdrop();
+    }
+
+    fn check_and_update_focus(&mut self) {
+        if !self.desktop_io_enabled {
+            return;
+        }
+        let Ok(Some(focused)) = self.desktop.focused_window() else {
+            self.present_focus_backdrop();
+            return;
+        };
+        let owner = self.engine.model().focus_owner();
+        if let FocusOwner::Tiling(node_id) = owner
+            && let Some(node) = self.engine.model().tree.find_node(node_id)
+            && node.is_split()
+            && node
+                .all_leaves()
+                .iter()
+                .any(|(_, window_id)| *window_id == focused.id())
+        {
+            self.present_focus_backdrop();
+            return;
+        }
+        let Some((leaf_id, _)) = self.engine.model().tree.find_leaf(focused.id()) else {
+            self.present_focus_backdrop();
+            return;
+        };
+        self.engine.model_mut().tree.set_focused_node(Some(leaf_id));
+        self.engine.model_mut().synchronize_focus_from_tree();
+        self.present_focus_backdrop();
+    }
+
+    fn activate_window(&self, window_id: WindowId) {
+        if let Err(error) = self.writer.activate(window_id) {
+            self.report_window_error("focus activation refused", window_id, error.to_string());
+        }
+    }
+
+    fn present_focus_backdrop(&mut self) {
+        if !self.engine.tiling_enabled() || !self.desktop_io_enabled {
+            self.backdrop.present(None);
+            return;
+        }
+        let Some(display) = self.target_display() else {
+            self.backdrop.present(None);
+            return;
+        };
+        let owner = self.engine.model().focus_owner();
+        let Some(placement) = FocusBackdropPlacement::for_tree(
+            &self.engine.model().tree,
+            owner,
+            true,
             display.visible_frame,
-            &self.desktop,
-            &self.writer,
-            &self.diagnostics,
-            self.standins.as_mut(),
-            &mut model.layout_memory,
-        );
+        ) else {
+            self.backdrop.present(None);
+            return;
+        };
+        if let Some(node) = self.engine.model().tree.find_node(placement.node_id)
+            && let Some(window_id) = node
+                .window_id()
+                .or_else(|| node.all_leaves().first().map(|(_, window_id)| *window_id))
+            && let Ok(Some(window)) = self.desktop.live_window(window_id)
+        {
+            let covers_screen = node.is_leaf()
+                && window.frame.is_some_and(|frame| {
+                    frame.size.width >= display.visible_frame.size.width - 10.0
+                        && frame.size.height >= display.visible_frame.size.height - 10.0
+                });
+            if window.is_full_screen || covers_screen {
+                self.backdrop.present(None);
+                return;
+            }
+        }
+        self.backdrop.present(Some(placement));
     }
 
     fn retain_current_standins(&mut self) {
@@ -624,15 +746,16 @@ fn unix_time() -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::EngineHost;
+    use super::{EngineHost, EngineUiPorts};
     use crate::standin_host::EngineStandIns;
     use spool_domain::{
         DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId, DisplayInfo,
-        EngineCommand, EngineCommandResult, LayoutConfig, LiveWindow, ManualReconcileOutcome,
-        Point, ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect, SnapshotTarget,
-        SpaceId, SplitOrientation, StandIn, StandInContent, StandInPresenter, Window,
-        WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
-        WindowObservationFailure, WindowObserving, WindowReading, WindowWriteError, WindowWriting,
+        EngineCommand, EngineCommandResult, FocusBackdropPlacement, FocusBackdropPresenting,
+        FocusCommand, FocusOwner, LayoutConfig, LiveWindow, ManualReconcileOutcome, Point,
+        ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect, SnapshotTarget, SpaceId,
+        SplitOrientation, StandIn, StandInContent, StandInPresenter, Window, WindowFactChange,
+        WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowObservationFailure,
+        WindowObserving, WindowReading, WindowWriteError, WindowWriting,
     };
     use spool_domain::{SystemEvent, SystemEventObserving};
     use std::cell::RefCell;
@@ -652,6 +775,8 @@ mod tests {
         writes: usize,
         fail_spaces_for: Option<WindowId>,
         clamp_frames_to: Option<Rect>,
+        activated: Vec<WindowId>,
+        backdrop: Vec<Option<FocusBackdropPlacement>>,
     }
 
     impl WindowReading for TestDesktop {
@@ -770,12 +895,22 @@ mod tests {
             Ok(())
         }
 
-        fn activate(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+        fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+            self.0.borrow_mut().activated.push(window_id);
             Ok(())
         }
 
         fn minimize(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
             Ok(())
+        }
+    }
+
+    #[derive(Clone)]
+    struct TestBackdrop(Rc<RefCell<TestWorld>>);
+
+    impl FocusBackdropPresenting for TestBackdrop {
+        fn present(&mut self, placement: Option<FocusBackdropPlacement>) {
+            self.0.borrow_mut().backdrop.push(placement);
         }
     }
 
@@ -944,6 +1079,8 @@ mod tests {
             writes: 0,
             fail_spaces_for: None,
             clamp_frames_to: None,
+            activated: Vec::new(),
+            backdrop: Vec::new(),
         };
         let state = Rc::new(RefCell::new(world));
         let diagnostics = TestDiagnostics::default();
@@ -963,7 +1100,10 @@ mod tests {
             diagnostics.clone(),
             Box::new(TestObserver::default()),
             Box::new(TestEvents::default()),
-            Box::new(TestStandIns),
+            EngineUiPorts::new(
+                Box::new(TestStandIns),
+                Box::new(TestBackdrop(state.clone())),
+            ),
         );
         (host, state, diagnostics)
     }
@@ -1274,6 +1414,8 @@ mod tests {
             writes: 0,
             fail_spaces_for: None,
             clamp_frames_to: None,
+            activated: Vec::new(),
+            backdrop: Vec::new(),
         };
         let state = Rc::new(RefCell::new(world));
         let standins = RecordingEngineStandIns::default();
@@ -1294,7 +1436,7 @@ mod tests {
             TestDiagnostics::default(),
             Box::new(TestObserver::default()),
             Box::new(TestEvents::default()),
-            Box::new(standins),
+            EngineUiPorts::new(Box::new(standins), Box::new(TestBackdrop(state.clone()))),
         );
 
         host.start();
@@ -1319,5 +1461,33 @@ mod tests {
             "old Space stand-in must be destroyed before the new layout presents: {:?}",
             events.borrow()
         );
+    }
+
+    #[test]
+    fn focus_command_activates_the_winner_and_presents_the_same_owner() {
+        let (mut host, world, _) = host_with_state();
+        host.start();
+
+        let result = host.execute(EngineCommand::Focus {
+            command: FocusCommand::Right,
+            floating_entry: None,
+        });
+        assert!(matches!(
+            result,
+            EngineCommandResult::Focused {
+                owner: FocusOwner::Tiling(_),
+                focused_window: Some(WindowId(2)),
+                ..
+            }
+        ));
+        assert_eq!(world.borrow().activated, vec![WindowId(2)]);
+        let last = world.borrow().backdrop.last().cloned().flatten();
+        assert_eq!(
+            last.as_ref().map(|placement| placement.node_id),
+            Some(host.engine.model().tree.find_leaf(WindowId(2)).unwrap().0)
+        );
+
+        host.execute(EngineCommand::Toggle);
+        assert_eq!(world.borrow().backdrop.last(), Some(&None));
     }
 }

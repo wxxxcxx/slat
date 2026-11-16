@@ -41,9 +41,9 @@ Status: resolved
 真机证据（macOS 27.0.1 / build 26A434 / arm64）：
 
 - Accessibility 与 Screen Recording 均 granted。
-- ScreenCaptureKit 对 helper 窗口返回 `1400x1000` PNG，共 `46028` bytes。
+- ScreenCaptureKit 对 helper 窗口返回 `1400x1000` PNG，共 `46360` bytes。
 - 生产替身窗口属性：`level=0`、`transient=true`、`managed=false`、`canJoinAllSpaces=false`。
-- 当前 display 报告 4 个 managed Spaces，helper 属于当前 active Space；替身 present 后执行两次 dismiss，最终无残留替身窗口。
+- 当前 display 报告 4 个 managed Spaces，helper 属于当前 active Space；替身 present 后执行两次 dismiss，最终无残留替身窗口。合并 ticket 18 后同一 probe 还通过真实焦点导航与 focus backdrop 检查。
 - Normal、Centered、近最小值 Centered、Snapshot Proxy、Icon-Only Proxy 判定在真实约束上均通过。
 
 证据边界：
