@@ -1,8 +1,11 @@
 #!/bin/sh
-# Real AppKit/AX/SkyLight/ScreenCaptureKit probes.
+# Real AppKit/AX/CoreGraphics/SkyLight probes.
 set -eu
 repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 
-echo "System probes are not registered yet; platform slices begin in ticket 16." >&2
-exit 2
+echo "System probe environment:"
+/usr/bin/sw_vers
+/usr/bin/uname -m
+"$repo_root/scripts/build-system-probe"
+exec "$repo_root/.build/system-probes/spool-system-probe"

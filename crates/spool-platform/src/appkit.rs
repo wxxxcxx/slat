@@ -1,0 +1,84 @@
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSEvent, NSRunningApplication, NSScreen};
+use objc2_core_foundation::CFUUID;
+use objc2_foundation::NSRect;
+use spool_domain::{DisplayId, Point, Rect};
+use std::ffi::c_void;
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGDisplayCreateUUIDFromDisplayID(display: u32) -> *mut CFUUID;
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct AppKitDisplay {
+    pub display_id: Option<DisplayId>,
+    pub frame: Rect,
+    pub visible_frame: Rect,
+    pub menu_bar_height: f64,
+    pub name: String,
+    pub is_main: bool,
+}
+
+pub(crate) fn displays() -> Result<Vec<AppKitDisplay>, String> {
+    let marker = MainThreadMarker::new()
+        .ok_or_else(|| "display reads must run on the AppKit main thread".to_string())?;
+    let screens = NSScreen::screens(marker);
+    if screens.is_empty() {
+        return Err("AppKit reported no screens".into());
+    }
+    let primary_frame = screens.objectAtIndex(0).frame();
+    let primary_height = primary_frame.origin.y + primary_frame.size.height;
+    let main_id = NSScreen::mainScreen(marker).map(|screen| screen.CGDirectDisplayID());
+    let mut displays = Vec::with_capacity(screens.count());
+    for index in 0..screens.count() {
+        let screen = screens.objectAtIndex(index);
+        let cg_display_id = screen.CGDirectDisplayID();
+        let frame = screen.frame();
+        let visible_frame = screen.visibleFrame();
+        displays.push(AppKitDisplay {
+            display_id: display_id(cg_display_id),
+            frame: engine_rect(frame, primary_height),
+            visible_frame: engine_rect(visible_frame, primary_height),
+            menu_bar_height: frame.origin.y + frame.size.height
+                - (visible_frame.origin.y + visible_frame.size.height),
+            name: screen.localizedName().to_string(),
+            is_main: main_id == Some(cg_display_id),
+        });
+    }
+    Ok(displays)
+}
+
+pub(crate) fn pointer_location() -> Result<Point, String> {
+    let marker = MainThreadMarker::new()
+        .ok_or_else(|| "pointer reads must run on the AppKit main thread".to_string())?;
+    let screens = NSScreen::screens(marker);
+    let primary_frame = screens.objectAtIndex(0).frame();
+    let flip_height = primary_frame.origin.y + primary_frame.size.height;
+    let mouse = NSEvent::mouseLocation();
+    Ok(Point::new(mouse.x, flip_height - mouse.y))
+}
+
+pub(crate) fn app_is_hidden(pid: i32) -> bool {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .is_some_and(|application| application.isHidden())
+}
+
+fn display_id(cg_display_id: u32) -> Option<DisplayId> {
+    let uuid_pointer = unsafe { CGDisplayCreateUUIDFromDisplayID(cg_display_id) };
+    let uuid = std::ptr::NonNull::new(uuid_pointer)?;
+    let uuid = unsafe { objc2_core_foundation::CFRetained::from_raw(uuid) };
+    CFUUID::new_string(None, Some(&uuid)).map(|string| DisplayId(string.to_string()))
+}
+
+fn engine_rect(rect: NSRect, primary_height: f64) -> Rect {
+    Rect::new(
+        rect.origin.x,
+        primary_height - rect.origin.y - rect.size.height,
+        rect.size.width,
+        rect.size.height,
+    )
+}
+
+#[allow(dead_code)]
+const _: Option<*mut c_void> = None;

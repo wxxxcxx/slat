@@ -142,6 +142,10 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
     env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    no_daemon = run([str(binary), "status"], env=env)
+    assert "Spool System & Daemon Status" in no_daemon.stdout
+    assert "Daemon State (via Local IPC):      ⚪️ Not Running" in no_daemon.stdout
+    assert "Active System Windows:" in no_daemon.stdout
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
     try:
         wait_until(lambda: is_live(socket_path), "Rust lifecycle daemon")
@@ -159,6 +163,7 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
         status_cli = run([str(binary), "status"], env=env)
         assert "Daemon State (via Local IPC):      🟢 Active" in status_cli.stdout
         assert "Managed Windows: 0" in status_cli.stdout
+        assert "Active System Windows:" in status_cli.stdout
 
         second = subprocess.run(
             [str(binary), "run"],

@@ -11,3 +11,4 @@ spool-config = { path = "../spool-config" }
 spool-domain = { path = "../spool-domain" }
 spool-ipc = { path = "../spool-ipc" }
 spool-platform = { path = "../spool-platform" }
+serde_json.workspace = true

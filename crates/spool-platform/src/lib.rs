@@ -1,5 +1,11 @@
 //! Apple platform adapters implementing Spool domain capability ports.
 
+mod accessibility;
+mod appkit;
+mod cg;
+mod skylight;
+mod system_desktop;
+
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
@@ -8,6 +14,8 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::Duration;
+
+pub use system_desktop::SystemDesktop;
 
 /// Cross-process daemon ownership lock shared by the Swift and Rust migration
 /// variants. Closing the file descriptor releases the lock, including after
