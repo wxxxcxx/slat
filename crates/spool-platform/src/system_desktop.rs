@@ -10,6 +10,17 @@ use std::collections::HashMap;
 pub struct SystemDesktop;
 
 impl SystemDesktop {
+    /// Test-probe hook for the real Accessibility application-hidden attribute.
+    pub fn set_application_hidden(
+        &self,
+        process_id: ProcessId,
+        hidden: bool,
+    ) -> Result<(), String> {
+        super::accessibility::set_application_hidden(process_id, hidden)
+    }
+}
+
+impl SystemDesktop {
     pub const fn new() -> Self {
         Self
     }
@@ -50,6 +61,13 @@ impl WindowReading for SystemDesktop {
                 continue;
             }
             if !filter.allows_metadata(&window, own_process) {
+                continue;
+            }
+            // Restore's broad inventory must stay a cheap WindowServer scan:
+            // it asks Accessibility only for the few managed candidates it
+            // later reads and writes.
+            if !filter.standard_windows_only {
+                output.push(window);
                 continue;
             }
             let (standard, accessibility_frame) =

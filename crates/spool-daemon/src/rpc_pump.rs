@@ -15,6 +15,7 @@ pub(crate) enum MainThreadInput {
     WindowFact(WindowFactChange),
     SystemEvent(SystemEvent),
     Pointer(PointerEvent),
+    ExitSignal(i32),
     Tick,
 }
 

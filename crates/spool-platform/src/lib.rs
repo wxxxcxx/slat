@@ -22,6 +22,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::Duration;
 
+pub use appkit::{ExitSignalSources, install_exit_signal_sources};
 pub use focus_backdrop::SystemFocusBackdrop;
 pub use system_capture::SystemCapture;
 pub use system_desktop::SystemDesktop;
@@ -76,14 +77,16 @@ pub fn dispatch_after_to_main(delay: Duration, work: impl FnOnce() + Send + 'sta
 
 /// Configure the process as an AppKit accessory, run the listener setup callback,
 /// then enter the AppKit main loop on the calling main thread.
-pub fn run_appkit_accessory(before_run: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+pub fn run_appkit_accessory<T: 'static>(
+    before_run: impl FnOnce() -> Result<T, String>,
+) -> Result<(), String> {
     let marker = MainThreadMarker::new().ok_or("Rust daemon must start on the main thread")?;
     let application = NSApplication::sharedApplication(marker);
     if !application.setActivationPolicy(NSApplicationActivationPolicy::Accessory) {
         return Err("AppKit rejected the accessory activation policy".into());
     }
     application.finishLaunching();
-    before_run()?;
+    let _keep_alive = before_run()?;
     application.run();
     Ok(())
 }

@@ -17,7 +17,7 @@ use spool_ipc::{RPCRequest, RPCResponse, ReceiveOutcome, RpcServer};
 use spool_platform::{
     InstanceLock, SystemCapture, SystemDesktop, SystemEventSources, SystemFocusBackdrop,
     SystemInteraction, SystemStandInPresenter, SystemWindowObserver, SystemWindowWriter,
-    run_appkit_accessory,
+    install_exit_signal_sources, run_appkit_accessory,
 };
 use standin_host::ManagedStandIns;
 use std::fs::{self, OpenOptions};
@@ -168,7 +168,9 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         if e2e_empty_desktop() || e2e_focus_tree() || e2e_floating_tree() {
             engine.disable_desktop_io_for_e2e();
         }
-        if e2e_focus_tree() {
+        if let Some(window_ids) = restore_probe_window_ids() {
+            engine.seed_restore_probe_windows(&window_ids);
+        } else if e2e_focus_tree() {
             engine.seed_focus_tree_for_e2e();
         } else if e2e_floating_tree() {
             engine.set_e2e_geometry_outcomes(e2e_geometry_outcomes());
@@ -180,24 +182,88 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         rpc_pump::start(call_rx, call_tx.clone(), {
             let log_path = run_config.log_path.clone();
             let version = run_config.version.clone();
+            let signal_socket_path = run_config.socket_path.clone();
             move |input| match input {
                 MainThreadInput::Rpc(call) => {
+                    let is_quit = call.request.method == "quit";
                     log_event(
                         &log_path,
                         &version,
                         "rpc_received",
                         json!({"id": call.request.id, "method": call.request.method}),
                     );
+                    if is_quit {
+                        log_event(
+                            &log_path,
+                            &version,
+                            "shutdown_restore_started",
+                            json!({"reason": "quit_rpc"}),
+                        );
+                    }
                     let response = dispatch_value(&call.request, &version, &mut engine);
+                    if is_quit {
+                        log_event(
+                            &log_path,
+                            &version,
+                            "shutdown_restore_completed",
+                            json!({
+                                "reason": "quit_rpc",
+                                "unrestored": response
+                                    .data
+                                    .as_ref()
+                                    .and_then(|data| data.get("unrestored"))
+                                    .and_then(Value::as_u64)
+                                    .unwrap_or(0),
+                            }),
+                        );
+                    }
                     let _ = call.response.send(response);
                 }
                 MainThreadInput::WindowFact(change) => engine.on_window_fact(change),
                 MainThreadInput::SystemEvent(event) => engine.on_system_event(event),
                 MainThreadInput::Pointer(event) => engine.on_pointer_event(event),
+                MainThreadInput::ExitSignal(signal) => {
+                    log_event(
+                        &log_path,
+                        &version,
+                        "shutdown_restore_started",
+                        json!({"reason": "signal", "signal": signal}),
+                    );
+                    let report = engine.shutdown();
+                    log_event(
+                        &log_path,
+                        &version,
+                        "shutdown_restore_completed",
+                        json!({
+                            "reason": "signal",
+                            "signal": signal,
+                            "unrestored": report.unrestored,
+                        }),
+                    );
+                    if let Err(error) = fs::remove_file(&signal_socket_path) {
+                        log_event(
+                            &log_path,
+                            &version,
+                            "socket_cleanup_error",
+                            json!({"error": error.to_string()}),
+                        );
+                    }
+                    log_event(
+                        &log_path,
+                        &version,
+                        "stopped",
+                        json!({"reason": "signal", "signal": signal}),
+                    );
+                    std::process::exit(0);
+                }
                 MainThreadInput::Tick => engine.on_tick(),
             }
         });
 
+        let signal_tx = call_tx.clone();
+        let signal_sources = install_exit_signal_sources(move |signal| {
+            let _ = signal_tx.send(MainThreadInput::ExitSignal(signal));
+        })?;
         log_event(
             &run_config.log_path,
             &run_config.version,
@@ -213,7 +279,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             "run_loop_enter",
             json!({}),
         );
-        Ok(())
+        Ok(signal_sources)
     })
 }
 
@@ -364,6 +430,19 @@ fn dispatch_value(
             }
             let outcome = engine.request_reconcile();
             RPCResponse::success(request.id.clone(), json!({"status": outcome.as_str()}))
+        }
+        "rescue" => {
+            let outcome = engine.rescue();
+            RPCResponse::success(
+                request.id.clone(),
+                json!({
+                    "status": "rescued",
+                    "scanned": outcome.scanned,
+                    "offscreen": outcome.offscreen,
+                    "moved": outcome.moved,
+                    "unreadable": outcome.unreadable(),
+                }),
+            )
         }
         "toggle" => match engine.execute(spool_domain::EngineCommand::Toggle) {
             spool_domain::EngineCommandResult::Toggled { tiling_enabled } => {
@@ -568,10 +647,10 @@ fn dispatch_value(
             ),
         },
         "quit" => {
-            engine.stop();
+            let report = engine.shutdown();
             RPCResponse::success(
                 request.id.clone(),
-                json!({"status": "shutting_down", "unrestored": 0}),
+                json!({"status": "shutting_down", "unrestored": report.unrestored}),
             )
         }
         method => {
@@ -588,6 +667,23 @@ fn e2e_empty_desktop() -> bool {
     #[cfg(not(debug_assertions))]
     {
         false
+    }
+}
+
+fn restore_probe_window_ids() -> Option<Vec<spool_domain::WindowId>> {
+    #[cfg(debug_assertions)]
+    {
+        let raw = std::env::var("SPOOL_SYSTEM_PROBE_WINDOW_IDS").ok()?;
+        let window_ids = raw
+            .split(',')
+            .filter_map(|value| value.trim().parse::<u32>().ok())
+            .map(spool_domain::WindowId)
+            .collect::<Vec<_>>();
+        (!window_ids.is_empty()).then_some(window_ids)
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        None
     }
 }
 
@@ -645,8 +741,14 @@ fn log_event(log_path: &Path, version: &str, stage: &str, fields: Value) {
         "stage": stage,
         "fields": fields,
     });
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(log_path) {
-        let _ = writeln!(file, "{entry}");
+    append_json_line(log_path, &entry);
+}
+
+fn append_json_line(path: &Path, value: &Value) {
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+        let mut line = serde_json::to_vec(value).unwrap_or_default();
+        line.push(b'\n');
+        let _ = file.write_all(&line);
     }
 }
 

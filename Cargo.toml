@@ -36,8 +36,9 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
   "std", "CALayer", "objc2-core-foundation", "objc2-core-graphics",
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
-  "std", "block2", "NSArray", "NSData", "NSDate", "NSError", "NSGeometry", "NSNotification",
-  "NSObjCRuntime", "NSObject", "NSOperation", "NSRunLoop", "NSString",
+  "std", "block2", "NSArray", "NSData", "NSDate", "NSError",
+  "NSGeometry", "NSNotification", "NSObjCRuntime", "NSObject", "NSOperation", "NSRunLoop",
+  "NSString",
 ] }
 objc2-image-io = { version = "0.3.2", default-features = false, features = [
   "std", "CGImageDestination", "objc2", "objc2-core-graphics",
