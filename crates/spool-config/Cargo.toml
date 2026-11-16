@@ -7,4 +7,5 @@ license.workspace = true
 publish = false
 
 [dependencies]
+mlua.workspace = true
 spool-domain = { path = "../spool-domain" }

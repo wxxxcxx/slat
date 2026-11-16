@@ -30,6 +30,18 @@ def run(command: list[str], *, env: dict[str, str] | None = None) -> subprocess.
     )
 
 
+def capture(command: list[str], env: dict[str, str]) -> tuple[int, str, str]:
+    result = subprocess.run(
+        command,
+        cwd=ROOT,
+        env=env,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    return result.returncode, result.stdout, result.stderr
+
+
 def rpc(socket_path: Path, method: str, request_id: str, timeout: float = 3.0) -> dict:
     payload = json.dumps({"id": request_id, "method": method}).encode()
     client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -129,6 +141,7 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
+    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
     try:
         wait_until(lambda: is_live(socket_path), "Rust lifecycle daemon")
@@ -137,6 +150,11 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
         assert status["data"]["daemon"] == "running"
         assert status["data"]["managedWindows"] == "0"
         assert status["data"]["tilingEnabled"] is False
+        config_path = root / "init.lua"
+        if not config_path.exists():
+            raise AssertionError("the Rust daemon did not create its bundled init.lua")
+        if '"configGap":12' not in read_log(log_path):
+            raise AssertionError("the Rust daemon did not load the shared LayoutConfig value")
 
         status_cli = run([str(binary), "status"], env=env)
         assert "Daemon State (via Local IPC):      🟢 Active" in status_cli.stdout
@@ -169,6 +187,7 @@ def sigkill_recovery(binary: Path, root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
+    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
     first = spawn([str(binary), "run"], env, root / "sigkill-first.out")
     wait_until(lambda: is_live(socket_path), "daemon before SIGKILL")
     first.kill()
@@ -192,6 +211,7 @@ def shared_instance_lock(rust_binary: Path, swift_binary: Path, root: Path) -> N
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
+    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
 
     rust = spawn([str(rust_binary), "run"], env, root / "rust-holder.out")
     try:
@@ -238,6 +258,7 @@ def real_app_autolaunch(root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
+    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
     app = spawn([str(RUST_STAGE / "SpoolApp")], env, root / "SpoolApp.out")
     try:
         wait_until(lambda: is_live(socket_path), "real SpoolApp to launch its sibling Rust daemon")
@@ -253,6 +274,75 @@ def real_app_autolaunch(root: Path) -> None:
         terminate(app)
 
 
+def config_command_parity(rust_binary: Path, swift_binary: Path, root: Path) -> None:
+    home = root / "config-home"
+    home.mkdir()
+    config_path = home / ".config/spool/init.lua"
+    dead_socket = root / "daemon-not-running.sock"
+    env = os.environ.copy()
+    env["HOME"] = str(home)
+    env["CFFIXED_USER_HOME"] = str(home)
+    env["SPOOL_SOCKET_PATH"] = str(dead_socket)
+    default_path = ROOT / "Sources/SpoolLuaConfig/Resources/default.lua"
+
+    def parity(label: str, args: list[str]) -> tuple[int, str, str]:
+        swift = capture([str(swift_binary), *args], env)
+        rust = capture([str(rust_binary), *args], env)
+        if rust != swift:
+            raise AssertionError(
+                f"config {label} parity mismatch:\nSwift={swift!r}\nRust={rust!r}"
+            )
+        if is_live(dead_socket):
+            raise AssertionError(f"config {label} unexpectedly connected to a daemon")
+        return rust
+
+    parity("path", ["config", "path"])
+    parity("check missing", ["config", "check"])
+    parity("show", ["config", "show"])
+    parity("usage", ["config"])
+    parity("unknown", ["config", "unknown"])
+    if config_path.exists():
+        raise AssertionError("read-only config parity commands must not create init.lua")
+
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text("gap = 21\n")
+    parity("check valid", ["config", "check"])
+    if config_path.read_text() != "gap = 21\n":
+        raise AssertionError("config check rewrote a valid file")
+
+    for label, source in (
+        ("check type error", "gap = 'wide'\n"),
+        ("check syntax error", "gap = = 3\n"),
+        ("check runtime error", "assert(false, 'boom')\n"),
+        ("check budget error", "while true do end\n"),
+        ("check binding error", "keys = { { chord = 'cmd+alt+h', action = 'retile' } }\n"),
+    ):
+        config_path.write_text(source)
+        parity(label, ["config", "check"])
+        if config_path.read_text() != source:
+            raise AssertionError(f"config check rewrote an invalid file during {label}")
+
+    original = "gap = 99\n"
+    config_path.write_text(original)
+    swift_reset = capture([str(swift_binary), "config", "reset"], env)
+    swift_backup = Path(str(config_path) + ".bak").read_bytes()
+    swift_written = config_path.read_bytes()
+
+    config_path.write_text(original)
+    rust_reset = capture([str(rust_binary), "config", "reset"], env)
+    rust_backup = Path(str(config_path) + ".bak").read_bytes()
+    rust_written = config_path.read_bytes()
+    if rust_reset != swift_reset:
+        raise AssertionError(
+            f"config reset parity mismatch:\nSwift={swift_reset!r}\nRust={rust_reset!r}"
+        )
+    if rust_backup != swift_backup or rust_backup.decode() != original:
+        raise AssertionError("config reset did not back up the original bytes identically")
+    if rust_written != swift_written or rust_written != default_path.read_bytes():
+        raise AssertionError("config reset did not write the bundled default byte-for-byte")
+    parity("check after reset", ["config", "check"])
+
+
 def main() -> int:
     print("Building Swift and Rust migration variants...")
     run(["./scripts/build", "--daemon", "swift"])
@@ -266,7 +356,8 @@ def main() -> int:
         sigkill_dir = root / "sigkill"
         lock_dir = root / "lock"
         app_dir = root / "app"
-        for directory in (lifecycle_dir, sigkill_dir, lock_dir, app_dir):
+        config_dir = root / "config"
+        for directory in (lifecycle_dir, sigkill_dir, lock_dir, app_dir, config_dir):
             directory.mkdir()
 
         print("Rust lifecycle status/quit/second-instance: ok")
@@ -277,6 +368,8 @@ def main() -> int:
         shared_instance_lock(rust_binary, swift_binary, lock_dir)
         print("Real SpoolApp auto-launch/status/quit: ok")
         real_app_autolaunch(app_dir)
+        print("Rust/Swift config order and daemon-independent parity: ok")
+        config_command_parity(rust_binary, swift_binary, config_dir)
 
     print("Lifecycle E2E checks passed.")
     return 0

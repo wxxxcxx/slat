@@ -19,11 +19,11 @@ id = "configfileoperationstests-1"
 legacy_paths = ["Tests/SpoolOSTests/ConfigFileOperationsTests.swift"]
 legacy_declaration_count = 13
 contracts = ["configfileoperationstests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "15"
+disposition = "X"
+replacement = ["crates/spool-config/src/files.rs", "crates/spool/tests/config_cli.rs"]
+evidence = ["cargo test -p spool-config files::tests", "cargo test -p spool --test config_cli", "./scripts/test-e2e"]
+coverage_retained = true
 
 [[suite]]
 id = "containertreetests-1"
@@ -173,22 +173,22 @@ id = "keybindingtests-1"
 legacy_paths = ["Tests/SpoolOSTests/KeyBindingTests.swift"]
 legacy_declaration_count = 27
 contracts = ["keybindingtests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "15 + 24"
+disposition = "X"
+replacement = ["crates/spool-domain/src/keybinding.rs", "crates/spool-config/src/parse.rs", "Tests/SpoolOSTests/KeyBindingTests.swift"]
+evidence = ["cargo test -p spool-domain keybinding::tests", "cargo test -p spool-config parse::tests", "swift test --package-path . --filter KeyBindingTests", "./scripts/test-e2e"]
+coverage_retained = true
 
 [[suite]]
 id = "keychordtests-1"
 legacy_paths = ["Tests/SpoolOSTests/KeyChordTests.swift"]
 legacy_declaration_count = 27
 contracts = ["keychordtests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "15"
+disposition = "X"
+replacement = ["crates/spool-domain/src/keybinding.rs"]
+evidence = ["cargo test -p spool-domain keybinding::tests", "./scripts/test-e2e"]
+coverage_retained = true
 
 [[suite]]
 id = "layoutcommandtests-1"
@@ -206,11 +206,11 @@ id = "layoutconfigtests-1"
 legacy_paths = ["Tests/SpoolOSTests/LayoutConfigTests.swift"]
 legacy_declaration_count = 11
 contracts = ["layoutconfigtests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "15"
+disposition = "R"
+replacement = ["crates/spool-domain/src/config.rs", "crates/spool-config/src/parse.rs", "crates/spool-config/src/files.rs"]
+evidence = ["cargo test -p spool-config parse::tests", "cargo test -p spool-config files::tests", "./scripts/test-e2e"]
+coverage_retained = true
 
 [[suite]]
 id = "layoutconvergencetests-1"
@@ -250,22 +250,22 @@ id = "luaconfigtests-1"
 legacy_paths = ["Tests/SpoolOSTests/LuaConfigTests.swift"]
 legacy_declaration_count = 25
 contracts = ["luaconfigtests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "15"
+disposition = "X"
+replacement = ["crates/spool-config/src/parse.rs", "crates/spool-config/src/files.rs"]
+evidence = ["cargo test -p spool-config parse::tests", "cargo test -p spool-config files::tests", "cargo test -p spool --test config_cli", "./scripts/test-e2e"]
+coverage_retained = true
 
 [[suite]]
 id = "luaruntimetests-1"
 legacy_paths = ["Tests/SpoolOSTests/LuaRuntimeTests.swift"]
 legacy_declaration_count = 21
 contracts = ["luaruntimetests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "15"
+disposition = "X"
+replacement = ["crates/spool-config/src/lua.rs"]
+evidence = ["cargo test -p spool-config lua::tests", "cargo test -p spool --test config_cli", "./scripts/test-e2e"]
+coverage_retained = true
 
 [[suite]]
 id = "manualreconciletests-1"

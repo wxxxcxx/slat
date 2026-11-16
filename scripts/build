@@ -28,8 +28,12 @@ case "$variant" in
         ;;
 esac
 
+swift_bin=$(swift build --show-bin-path)
 stage=.build/daemon-variants/$variant
 mkdir -p "$stage"
 install -m 755 .build/debug/SpoolApp "$stage/SpoolApp"
 install -m 755 "$daemon" "$stage/spool"
+if [ -d "$swift_bin/Spool_SpoolLuaConfig.bundle" ]; then
+    cp -R "$swift_bin/Spool_SpoolLuaConfig.bundle" "$stage/"
+fi
 echo "Staged $variant variant at $stage"
