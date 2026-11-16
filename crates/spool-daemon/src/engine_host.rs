@@ -4,9 +4,10 @@ use spool_domain::{
     DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayInfo, EngineCommand,
     EngineCommandResult, EngineState, FloatingGeometry, FocusBackdropPlacement,
     FocusBackdropPresenting, FocusDirection, FocusOwner, GeometryOutcome, LayoutConfig,
-    ManualReconcileOutcome, ProcessId, ReconcileGate, ReconcileScheduler, Rect, SyncStep,
-    SystemEvent, SystemEventObserving, WindowFactChange, WindowFilterOptions, WindowId,
-    WindowObservationFailure, WindowObserving, WindowReading, WindowWriting, apply_layout,
+    ManualReconcileOutcome, ProcessId, ReconcileGate, ReconcileScheduler, Rect, RescueOutcome,
+    RestoreService, SyncStep, SystemEvent, SystemEventObserving, WindowFactChange,
+    WindowFilterOptions, WindowId, WindowObservationFailure, WindowObserving, WindowReading,
+    WindowWriting, apply_layout,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -52,6 +53,13 @@ where
     floating_geometry_settling: bool,
     #[cfg(debug_assertions)]
     e2e_geometry_outcomes: VecDeque<GeometryOutcome>,
+    restore_outcome: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ShutdownReport {
+    pub unrestored: usize,
+    pub restore_executed: bool,
 }
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -84,6 +92,7 @@ where
             floating_geometry_settling: false,
             #[cfg(debug_assertions)]
             e2e_geometry_outcomes: VecDeque::new(),
+            restore_outcome: None,
         }
     }
 
@@ -95,14 +104,80 @@ where
         for failure in self.observer.start() {
             self.report_observation_failure(&failure);
         }
+        let _ = self.rescue();
         self.retile_and_apply();
     }
 
-    pub(crate) fn stop(&mut self) {
+    pub(crate) fn rescue(&mut self) -> RescueOutcome {
+        if !self.desktop_io_enabled {
+            return RescueOutcome::new(0, 0, 0, 0);
+        }
+        RestoreService::new(
+            &self.desktop,
+            &self.desktop,
+            &self.writer,
+            &self.diagnostics,
+        )
+        .with_policy(spool_domain::RESTORE_ATTEMPTS, restore_settle_delay())
+        .orphan_rescue(|window_id| {
+            self.engine
+                .model()
+                .layout_memory
+                .parks_real_window(window_id)
+        })
+    }
+
+    pub(crate) fn graceful_restore(&mut self) -> usize {
+        if !self.desktop_io_enabled {
+            return 0;
+        }
+        let managed = self.engine.model().all_managed_window_ids();
+        let parked = self.engine.model().layout_memory.parked_window_ids();
+        RestoreService::new(
+            &self.desktop,
+            &self.desktop,
+            &self.writer,
+            &self.diagnostics,
+        )
+        .with_policy(spool_domain::RESTORE_ATTEMPTS, restore_settle_delay())
+        .graceful_restore(&managed, &parked)
+    }
+
+    /// Stops re-entrant observation, restores exactly once, and dismisses all
+    /// Spool-owned visual surfaces. Both RPC quit and process signals call this
+    /// same method.
+    pub(crate) fn shutdown(&mut self) -> ShutdownReport {
+        if let Some(unrestored) = self.restore_outcome {
+            return ShutdownReport {
+                unrestored,
+                restore_executed: false,
+            };
+        }
+
         self.observer.stop();
         self.events.stop();
         self.standins.stop();
+        let unrestored = self.graceful_restore();
+        if unrestored > 0 {
+            let mut fields = BTreeMap::new();
+            fields.insert(
+                "reason".into(),
+                format!("{unrestored} window(s) stayed offscreen"),
+            );
+            self.diagnostics.report(DiagnosticEvent::new(
+                spool_domain::DiagnosticLevel::Error,
+                "graceful restore incomplete",
+                fields,
+                BTreeMap::new(),
+            ));
+        }
+        self.backdrop.present(None);
         self.standins.dismiss_all();
+        self.restore_outcome = Some(unrestored);
+        ShutdownReport {
+            unrestored,
+            restore_executed: true,
+        }
     }
 
     pub(crate) fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
@@ -352,6 +427,21 @@ where
     #[cfg(debug_assertions)]
     pub(crate) fn disable_desktop_io_for_e2e(&mut self) {
         self.desktop_io_enabled = false;
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn seed_restore_probe_windows(&mut self, window_ids: &[WindowId]) {
+        let Some(display) = self.target_display() else {
+            return;
+        };
+        if let Some(space) = self.read_active_space() {
+            self.engine.switch_space(space);
+        }
+        self.engine
+            .model_mut()
+            .tree
+            .insert_dwindle(window_ids, display.visible_frame);
+        self.engine.model_mut().synchronize_focus_from_tree();
     }
 
     fn retile_and_apply(&mut self) {
@@ -889,6 +979,16 @@ where
     }
 }
 
+#[cfg(test)]
+fn restore_settle_delay() -> std::time::Duration {
+    std::time::Duration::ZERO
+}
+
+#[cfg(not(test))]
+fn restore_settle_delay() -> std::time::Duration {
+    spool_domain::RESTORE_SETTLE
+}
+
 fn e2e_empty_desktop() -> bool {
     #[cfg(debug_assertions)]
     {
@@ -932,7 +1032,9 @@ impl DiagnosticsReporting for FileDiagnostics {
 
 fn append_json_line(path: &Path, value: &Value) {
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{value}");
+        let mut line = serde_json::to_vec(value).unwrap_or_default();
+        line.push(b'\n');
+        let _ = file.write_all(&line);
     }
 }
 
@@ -952,10 +1054,10 @@ mod tests {
         EngineCommand, EngineCommandResult, FocusBackdropPlacement, FocusBackdropPresenting,
         FocusCommand, FocusDirection, FocusOwner, GeometryOutcome, LayoutConfig, LiveWindow,
         ManualReconcileOutcome, Point, ProcessId, ReadError, ReconcileGate, Rect,
-        Rect as DomainRect, SnapshotTarget, SpaceId, SplitOrientation, StandIn, StandInContent,
-        StandInPresenter, Window, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
-        WindowLimits, WindowObservationFailure, WindowObserving, WindowReading, WindowWriteError,
-        WindowWriting,
+        Rect as DomainRect, RescueOutcome, SnapshotTarget, SpaceId, SplitOrientation, StandIn,
+        StandInContent, StandInPresenter, Window, WindowFactChange, WindowFilterOptions, WindowId,
+        WindowLayer, WindowLimits, WindowObservationFailure, WindowObserving, WindowReading,
+        WindowWriteError, WindowWriting, frame_is_visible,
     };
     use spool_domain::{SystemEvent, SystemEventObserving};
     use std::cell::RefCell;
@@ -979,6 +1081,7 @@ mod tests {
         activated: Vec<WindowId>,
         raised: Vec<WindowId>,
         backdrop: Vec<Option<FocusBackdropPlacement>>,
+        displays: Vec<DisplayInfo>,
     }
 
     impl WindowReading for TestDesktop {
@@ -1039,13 +1142,17 @@ mod tests {
 
     impl DisplayAndSpaceReading for TestDesktop {
         fn displays(&self) -> Result<Vec<DisplayInfo>, ReadError> {
+            let world = self.0.borrow();
+            if !world.displays.is_empty() {
+                return Ok(world.displays.clone());
+            }
             Ok(vec![DisplayInfo {
                 id: DisplayId("test".into()),
                 frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
                 visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
                 menu_bar_height: 25.0,
-                spaces: Some(vec![self.0.borrow().space]),
-                current_space: Some(self.0.borrow().space),
+                spaces: Some(vec![world.space]),
+                current_space: Some(world.space),
                 name: "Test".into(),
                 is_active: true,
             }])
@@ -1289,6 +1396,7 @@ mod tests {
             activated: Vec::new(),
             raised: Vec::new(),
             backdrop: Vec::new(),
+            displays: Vec::new(),
         };
         let state = Rc::new(RefCell::new(world));
         let diagnostics = TestDiagnostics::default();
@@ -1626,6 +1734,7 @@ mod tests {
             activated: Vec::new(),
             raised: Vec::new(),
             backdrop: Vec::new(),
+            displays: Vec::new(),
         };
         let state = Rc::new(RefCell::new(world));
         let standins = RecordingEngineStandIns::default();
@@ -1671,6 +1780,250 @@ mod tests {
             "old Space stand-in must be destroyed before the new layout presents: {:?}",
             events.borrow()
         );
+    }
+
+    #[test]
+    fn rescue_skips_the_engines_own_parked_window_and_moves_a_genuine_orphan() {
+        let (mut host, world, diagnostics) = host_with_state();
+        world.borrow_mut().windows.truncate(1);
+        world.borrow_mut().limits.insert(
+            WindowId(1),
+            WindowLimits {
+                min_width: Some(2_000.0),
+                min_height: Some(1_200.0),
+                ..WindowLimits::unconstrained()
+            },
+        );
+        host.start();
+        assert!(
+            host.engine
+                .model()
+                .layout_memory
+                .parks_real_window(WindowId(1))
+        );
+
+        let orphan = live_window(WindowId(9));
+        world.borrow_mut().windows.push(orphan);
+        world
+            .borrow_mut()
+            .frames
+            .insert(WindowId(9), Rect::new(2_000.0, 100.0, 500.0, 400.0));
+
+        let outcome = host.rescue();
+        assert_eq!(outcome, RescueOutcome::new(2, 2, 1, 1));
+        assert_eq!(
+            world.borrow().frames[&WindowId(1)],
+            Rect::new(999.0, 774.0, 2000.0, 1500.0)
+        );
+        assert!(world.borrow().frames[&WindowId(9)].origin.x < 1000.0);
+        assert!(!diagnostics.0.borrow().iter().any(|event| {
+            event.message == "window rescued from offscreen"
+                && event.fields.get("window") == Some(&"1".to_string())
+        }));
+    }
+
+    #[test]
+    fn startup_runs_orphan_rescue_before_the_initial_layout() {
+        let (mut host, world, diagnostics) = host_with_state();
+        world.borrow_mut().windows.truncate(1);
+        let offscreen = Rect::new(2_000.0, 100.0, 500.0, 400.0);
+        {
+            let mut world = world.borrow_mut();
+            world.frames.insert(WindowId(1), offscreen);
+            world
+                .windows
+                .iter_mut()
+                .find(|window| window.id() == WindowId(1))
+                .unwrap()
+                .window
+                .cg_bounds = Some(offscreen);
+        }
+        host.start();
+        assert!(diagnostics.0.borrow().iter().any(|event| {
+            event.message == "window rescued from offscreen"
+                && event.fields.get("window") == Some(&"1".to_string())
+        }));
+    }
+
+    #[test]
+    fn rescue_reports_an_unreadable_frame_instead_of_claiming_nothing_to_do() {
+        let (mut host, world, diagnostics) = host_with_state();
+        host.start();
+        world.borrow_mut().windows.push(live_window(WindowId(9)));
+        let outcome = host.rescue();
+        assert_eq!(outcome.scanned, 3);
+        assert_eq!(outcome.unreadable(), 1);
+        assert!(diagnostics.0.borrow().iter().any(|event| {
+            event.level == spool_domain::DiagnosticLevel::Error
+                && event.message == "window frame unreadable during rescue"
+                && event.fields.get("window") == Some(&"9".to_string())
+        }));
+    }
+
+    #[test]
+    fn graceful_restore_counts_each_refused_window_exactly_once() {
+        let (mut host, world, diagnostics) = host_with_state();
+        host.start();
+        {
+            let mut world = world.borrow_mut();
+            for (window_id, frame) in [
+                (WindowId(1), Rect::new(2_000.0, 100.0, 500.0, 400.0)),
+                (WindowId(2), Rect::new(2_100.0, 100.0, 500.0, 400.0)),
+            ] {
+                world.frames.insert(window_id, frame);
+                world
+                    .windows
+                    .iter_mut()
+                    .find(|window| window.id() == window_id)
+                    .unwrap()
+                    .window
+                    .cg_bounds = Some(frame);
+            }
+            world.reject_writes_for = Some(WindowId(2));
+        }
+        let before = diagnostics.0.borrow().len();
+        assert_eq!(host.graceful_restore(), 1);
+        assert_eq!(
+            diagnostics
+                .0
+                .borrow()
+                .iter()
+                .skip(before)
+                .filter(|event| {
+                    event.level == spool_domain::DiagnosticLevel::Error
+                        && event.fields.get("window") == Some(&"2".to_string())
+                })
+                .count(),
+            1
+        );
+        assert!(frame_is_visible(
+            world.borrow().frames[&WindowId(1)],
+            &[Rect::new(0.0, 25.0, 1000.0, 750.0)]
+        ));
+    }
+
+    #[test]
+    fn a_managed_window_visible_on_a_secondary_display_is_left_alone() {
+        let (mut host, world, diagnostics) = host_with_state();
+        world.borrow_mut().displays = vec![
+            DisplayInfo {
+                id: DisplayId("main".into()),
+                frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+                visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+                menu_bar_height: 25.0,
+                spaces: Some(vec![SpaceId(7)]),
+                current_space: Some(SpaceId(7)),
+                name: "Main".into(),
+                is_active: true,
+            },
+            DisplayInfo {
+                id: DisplayId("second".into()),
+                frame: Rect::new(1000.0, 0.0, 1000.0, 800.0),
+                visible_frame: Rect::new(1000.0, 0.0, 1000.0, 800.0),
+                menu_bar_height: 0.0,
+                spaces: Some(vec![SpaceId(7)]),
+                current_space: Some(SpaceId(7)),
+                name: "Second".into(),
+                is_active: false,
+            },
+        ];
+        host.start();
+        let secondary = Rect::new(1200.0, 100.0, 500.0, 400.0);
+        {
+            let mut world = world.borrow_mut();
+            world.frames.insert(WindowId(2), secondary);
+            let window = world
+                .windows
+                .iter_mut()
+                .find(|window| window.id() == WindowId(2))
+                .unwrap();
+            window.frame = Some(secondary);
+            window.window.cg_bounds = Some(secondary);
+        }
+        let writes = world.borrow().writes;
+        let errors = diagnostics.0.borrow().len();
+        assert_eq!(host.graceful_restore(), 0);
+        assert_eq!(world.borrow().writes, writes);
+        assert_eq!(world.borrow().frames[&WindowId(2)], secondary);
+        assert_eq!(diagnostics.0.borrow().len(), errors);
+    }
+
+    #[test]
+    fn graceful_restore_includes_managed_floating_windows() {
+        let (mut host, world, _) = host_with_state();
+        host.start();
+        host.engine.add_floating_window(WindowId(2));
+        let offscreen = Rect::new(2_000.0, 100.0, 500.0, 400.0);
+        {
+            let mut world = world.borrow_mut();
+            world.frames.insert(WindowId(2), offscreen);
+            let window = world
+                .windows
+                .iter_mut()
+                .find(|window| window.id() == WindowId(2))
+                .unwrap();
+            window.frame = Some(offscreen);
+            window.window.cg_bounds = Some(offscreen);
+        }
+        assert_eq!(host.graceful_restore(), 0);
+        assert!(frame_is_visible(
+            world.borrow().frames[&WindowId(2)],
+            &[Rect::new(0.0, 25.0, 1000.0, 750.0)]
+        ));
+    }
+
+    #[test]
+    fn hidden_and_minimized_managed_windows_are_not_restored() {
+        let (mut host, world, diagnostics) = host_with_state();
+        host.start();
+        {
+            let mut world = world.borrow_mut();
+            let hidden = world
+                .windows
+                .iter_mut()
+                .find(|window| window.id() == WindowId(1))
+                .unwrap();
+            hidden.is_hidden = true;
+            hidden.frame = Some(Rect::new(2_000.0, 100.0, 500.0, 400.0));
+            hidden.window.cg_bounds = hidden.frame;
+            let minimized = world
+                .windows
+                .iter_mut()
+                .find(|window| window.id() == WindowId(2))
+                .unwrap();
+            minimized.is_minimized = true;
+            minimized.frame = Some(Rect::new(2_100.0, 100.0, 500.0, 400.0));
+            minimized.window.cg_bounds = minimized.frame;
+            world
+                .frames
+                .insert(WindowId(1), Rect::new(2_000.0, 100.0, 500.0, 400.0));
+            world
+                .frames
+                .insert(WindowId(2), Rect::new(2_100.0, 100.0, 500.0, 400.0));
+        }
+        let before = diagnostics.0.borrow().len();
+        assert_eq!(host.graceful_restore(), 0);
+        assert_eq!(diagnostics.0.borrow().len(), before);
+    }
+
+    #[test]
+    fn shutdown_restores_once_and_reuses_the_same_result() {
+        let (mut host, world, diagnostics) = host_with_state();
+        host.start();
+        world
+            .borrow_mut()
+            .frames
+            .insert(WindowId(1), Rect::new(2_000.0, 100.0, 500.0, 400.0));
+        let first = host.shutdown();
+        assert!(first.restore_executed);
+        assert_eq!(first.unrestored, 0);
+        let writes = world.borrow().writes;
+        let diagnostics_after_first = diagnostics.0.borrow().len();
+        let second = host.shutdown();
+        assert!(!second.restore_executed);
+        assert_eq!(second.unrestored, first.unrestored);
+        assert_eq!(world.borrow().writes, writes);
+        assert_eq!(diagnostics.0.borrow().len(), diagnostics_after_first);
     }
 
     #[test]

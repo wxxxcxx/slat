@@ -5,7 +5,7 @@
 mod config;
 mod status;
 
-use spool_domain::SplitOrientation;
+use spool_domain::{RescueOutcome, RescueSummary, SplitOrientation};
 use spool_ipc::{RPCRequest, RpcClient};
 use spool_platform::SystemDesktop;
 use status::{DaemonStatus, collect_local, daemon_from_response, render_status};
@@ -31,6 +31,7 @@ pub fn run(args: &[String]) -> i32 {
         "toggleFloating" => toggle_floating(),
         "layout" => layout(&args[1..]),
         "reconcile" => reconcile(),
+        "rescue" => rescue(),
         "quit" => quit(),
         "config" => config::run(&args[1..]),
         unknown => {
@@ -301,20 +302,91 @@ fn reconcile() -> i32 {
     0
 }
 
+fn rescue() -> i32 {
+    let client = RpcClient::new(socket_path());
+    let response = match client.call(request("rescue"), Duration::from_secs(3)) {
+        Ok(response) => response,
+        Err(_) => {
+            println!(
+                "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
+            );
+            return 0;
+        }
+    };
+    if !response.success {
+        println!(
+            "❌ Failed: {}",
+            response.error.unwrap_or_else(|| "Unknown error".into())
+        );
+        return 0;
+    }
+    let data = response.data.unwrap_or_default();
+    let Some(scanned) = data.get("scanned").and_then(serde_json::Value::as_u64) else {
+        println!(
+            "❌ Failed: rescue returned no outcome counts (is the daemon or the CLI out of date? the rescue payload keys changed)"
+        );
+        return 1;
+    };
+    let Some(offscreen) = data.get("offscreen").and_then(serde_json::Value::as_u64) else {
+        println!(
+            "❌ Failed: rescue returned no outcome counts (is the daemon or the CLI out of date? the rescue payload keys changed)"
+        );
+        return 1;
+    };
+    let Some(moved) = data.get("moved").and_then(serde_json::Value::as_u64) else {
+        println!(
+            "❌ Failed: rescue returned no outcome counts (is the daemon or the CLI out of date? the rescue payload keys changed)"
+        );
+        return 1;
+    };
+    let Some(unreadable) = data.get("unreadable").and_then(serde_json::Value::as_u64) else {
+        println!(
+            "❌ Failed: rescue returned no outcome counts (is the daemon or the CLI out of date? the rescue payload keys changed)"
+        );
+        return 1;
+    };
+    let summary = RescueSummary::describe(RescueOutcome::new(
+        scanned as usize,
+        scanned.saturating_sub(unreadable) as usize,
+        offscreen as usize,
+        moved as usize,
+    ));
+    println!("{}", summary.message);
+    if summary.is_failure { 1 } else { 0 }
+}
+
 fn quit() -> i32 {
     let client = RpcClient::new(socket_path());
     let response = match client.call(request("quit"), Duration::from_secs(30)) {
         Ok(response) => response,
-        Err(error) => {
-            eprintln!("❌ Spool daemon is not running ({error}).");
-            return 1;
+        Err(_) => {
+            println!("❌ Spool daemon is not running.");
+            return 0;
         }
     };
     if !response.success {
-        eprintln!("❌ Failed: {}", response.error.unwrap_or_default());
-        return 1;
+        println!(
+            "❌ Failed: {}",
+            response.error.unwrap_or_else(|| "Unknown error".into())
+        );
+        return 0;
     }
-    println!("✅ Spool daemon terminated.");
+    let unrestored = response
+        .data
+        .as_ref()
+        .and_then(|data| data.get("unrestored"))
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    if unrestored > 0 {
+        println!(
+            "⚠️  Spool daemon terminated, but {unrestored} window(s) could not be moved back on screen."
+        );
+        println!(
+            "   See `log show --predicate 'subsystem == \"com.spool\"'` for which ones and why."
+        );
+    } else {
+        println!("✅ Spool daemon terminated.");
+    }
     0
 }
 
@@ -335,7 +407,7 @@ fn socket_path() -> PathBuf {
 fn print_help() {
     println!("Spool CLI");
     println!(
-        "Usage: spool <run|status|focus|move|resize|reconcile|toggle|toggleFloating|layout|quit|config>"
+        "Usage: spool <run|status|focus|move|resize|reconcile|toggle|toggleFloating|rescue|layout|quit|config>"
     );
     println!(
         "  spool focus <dir>       Move focus: left | right | up | down | parent | child | next | prev | floating | tiling"
@@ -349,6 +421,7 @@ fn print_help() {
     println!("  spool reconcile         Reconcile system facts without rebuilding the tree");
     println!("  spool toggle            Toggle tiling on/off (enable / pause)");
     println!("  spool toggleFloating    Toggle the focused window between tree and floating layer");
+    println!("  spool rescue            Recall all offscreen windows back to screen center");
     println!("  spool layout <orient>   Flip the focused container's orientation chain");
     println!();
     println!("Config Commands (no daemon needed):");

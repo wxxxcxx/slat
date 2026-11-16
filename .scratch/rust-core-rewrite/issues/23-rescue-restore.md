@@ -4,11 +4,11 @@
 
 Blocked by: 20, 22
 
-Status: ready-for-agent
+Status: resolved
 
-- [ ] `rescue` RPC/CLI 返回正确 restored 与 unrestored 计数，命令行分支完成 parity。
-- [ ] Rescue 不召回 Spool 自己停放的窗口。
-- [ ] 正常 `quit` 在写回 RPC 响应之前完成复原；信号退出走同一复原语义且只执行一次。
-- [ ] 多显示器、不可读 frame、被系统 clamp、隐藏/最小化窗口的恢复边界完成 parity。
-- [ ] 每次无法恢复的窗口产生 error 诊断，不静默遗漏。
-- [ ] 相关 Rescue、GracefulRestore、SafetyRestore 与 MultiDisplay suites 有终态替代，真实窗口 probe 通过。
+- [x] `rescue` RPC/CLI 返回正确 restored 与 unrestored 计数，命令行分支完成 parity。
+- [x] Rescue 不召回 Spool 自己停放的窗口。
+- [x] 正常 `quit` 在写回 RPC 响应之前完成复原；信号退出走同一复原语义且只执行一次。
+- [x] 多显示器、不可读 frame、被系统 clamp、隐藏/最小化窗口的恢复边界完成 parity。
+- [x] 每次无法恢复的窗口产生 error 诊断，不静默遗漏。
+- [x] 相关 Rescue、GracefulRestore、SafetyRestore 与 MultiDisplay suites 有终态替代，真实窗口 probe 通过。
