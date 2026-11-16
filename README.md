@@ -41,7 +41,7 @@ $ cargo install typeshare-cli --version 1.13.4 --locked
 $ ./scripts/check
 $ ./scripts/test-fast
 $ ./scripts/test-contract
-$ ./scripts/test              # e2e 在 ticket 14 起逐步启用
+$ ./scripts/test              # fast + contract + lifecycle E2E（后续 ticket 继续扩展）
 $ ./scripts/test-system       # 真机 Apple probes
 ```
 

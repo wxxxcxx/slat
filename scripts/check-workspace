@@ -16,8 +16,15 @@ EXPECTED_DEPS = {
         ("serde_json", "normal"),
         ("typeshare", "normal"),
     },
-    "spool-platform": {("objc2", "normal"), ("spool-domain", "normal")},
+    "spool-platform": {
+        ("dispatch2", "normal"),
+        ("libc", "normal"),
+        ("objc2", "normal"),
+        ("objc2-app-kit", "normal"),
+        ("spool-domain", "normal"),
+    },
     "spool-daemon": {
+        ("serde_json", "normal"),
         ("spool-config", "normal"),
         ("spool-domain", "normal"),
         ("spool-ipc", "normal"),
@@ -30,7 +37,11 @@ EXPECTED_DEPS = {
         ("spool-platform", "normal"),
     },
     "spool-testkit": {("spool-domain", "normal")},
-    "spool": {("spool-cli", "normal"), ("spool-daemon", "normal")},
+    "spool": {
+        ("spool-cli", "normal"),
+        ("spool-daemon", "normal"),
+        ("spool-ipc", "dev"),
+    },
 }
 EXPECTED_SWIFT_TARGETS = {
     "CLua",
@@ -45,14 +56,36 @@ EXPECTED_SWIFT_TARGETS = {
     "SpoolSettings",
     "spool",
 }
-PUBLIC_FILE_ALLOWLIST = {Path("crates/spool-ipc/src/protocol.rs")}
+PUBLIC_FILE_ALLOWLIST = {
+    Path("crates/spool-domain/src/geometry.rs"),
+    Path("crates/spool-ipc/src/client.rs"),
+    Path("crates/spool-ipc/src/protocol.rs"),
+    Path("crates/spool-ipc/src/server.rs"),
+}
 EXPECTED_PUBLIC_FACADE = {
-    "spool-domain": set(),
+    "spool-domain": {"pub use geometry::{Point, Rect, Size};"},
     "spool-config": set(),
-    "spool-ipc": {"pub use protocol::{RPCMethod, RPCRequest, RPCResponse};"},
-    "spool-platform": set(),
-    "spool-daemon": set(),
-    "spool-cli": set(),
+    "spool-ipc": {
+        "pub use client::RpcClient;",
+        "pub use protocol::{RPCMethod, RPCRequest, RPCResponse};",
+        "pub use server::{AfterResponse, ReceiveOutcome, RpcConnection, RpcServer};",
+    },
+    "spool-platform": {
+        "pub struct InstanceLock {",
+        "pub fn acquire(path: &Path) -> Result<Self, String> {",
+        "pub fn dispatch_async_to_main(work: impl FnOnce() + Send + 'static) {",
+        "pub fn dispatch_after_to_main(delay: Duration, work: impl FnOnce() + Send + 'static) {",
+        "pub fn run_appkit_accessory(before_run: impl FnOnce() -> Result<(), String>) -> Result<(), String> {",
+    },
+    "spool-daemon": {
+        "pub struct LifecycleConfig {",
+        "pub socket_path: PathBuf,",
+        "pub log_path: PathBuf,",
+        "pub version: String,",
+        "pub fn new(",
+        "pub fn run(config: LifecycleConfig) -> Result<(), String> {",
+    },
+    "spool-cli": {"pub fn run(args: &[String]) -> i32 {"},
     "spool-testkit": set(),
     "spool": set(),
 }

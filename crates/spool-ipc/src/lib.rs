@@ -2,6 +2,10 @@
 
 #![forbid(unsafe_code)]
 
+mod client;
 mod protocol;
+mod server;
 
+pub use client::RpcClient;
 pub use protocol::{RPCMethod, RPCRequest, RPCResponse};
+pub use server::{AfterResponse, ReceiveOutcome, RpcConnection, RpcServer};

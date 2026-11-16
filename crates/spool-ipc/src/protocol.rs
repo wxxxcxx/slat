@@ -24,6 +24,26 @@ pub struct RPCResponse {
     pub error: Option<String>,
 }
 
+impl RPCResponse {
+    pub fn success(id: impl Into<String>, data: Value) -> Self {
+        Self {
+            id: id.into(),
+            success: true,
+            data: Some(data),
+            error: None,
+        }
+    }
+
+    pub fn failure(id: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            success: false,
+            data: None,
+            error: Some(message.into()),
+        }
+    }
+}
+
 #[typeshare(swift = "CaseIterable")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

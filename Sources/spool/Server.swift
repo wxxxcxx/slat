@@ -16,6 +16,7 @@ public final class SpoolServer: @unchecked Sendable {
     public static let shared = SpoolServer()
 
     private var isRunning = false
+    private var instanceLock: DaemonInstanceLock?
     private let ipcServer = IPCServer()
     public private(set) var coordinator: TilingCoordinator?
 
@@ -56,15 +57,25 @@ public final class SpoolServer: @unchecked Sendable {
     }
 
     /// Starts the Spool window management service with Local IPC / RPC server.
-    public func start() {
-        guard !isRunning else { return }
+    @discardableResult
+    public func start() -> Bool {
+        guard !isRunning else { return true }
 
-        // 跨进程判定：另一个 daemon 已经占着套接字时，本进程绝不再起第二个引擎。
-        // `isRunning` 只挡得住同一进程里的重复调用；手工敲第二条 `spool run`、或菜单栏应用
-        // 误判"没在跑"都会走到这里。返回前不置 `isRunning`，因为本进程确实没有在服务。
+        // 第一道保护由 Swift/Rust 变体共享：同一 socket 的 `.lock` 文件上做非阻塞 flock。
+        // 即使两个实现同时越过 live-socket 探测，也只有一个能拿到所有权。
+        do {
+            instanceLock = try DaemonInstanceLock.acquire()
+        } catch {
+            print("⚠️ 已有 spool daemon 持有实例锁（\(defaultSpoolSocketPath).lock）：\(error)")
+            return false
+        }
+
+        // 第二道保护：只有无人监听时才允许清掉残留 socket。
         if IPCClient.isDaemonRunning() {
             print("⚠️ 已有 spool daemon 在运行（\(defaultSpoolSocketPath)）；本进程不启动第二个引擎。")
-            return
+            instanceLock?.release()
+            instanceLock = nil
+            return false
         }
 
         isRunning = true
@@ -78,7 +89,10 @@ public final class SpoolServer: @unchecked Sendable {
             print("   Requesting permission dialog...")
             SpoolOS.requestAccessibilityPermission()
             print("   Please grant Accessibility in System Settings -> Privacy & Security -> Accessibility, then re-launch.")
-            return
+            isRunning = false
+            instanceLock?.release()
+            instanceLock = nil
+            return false
         }
         print("✅ Accessibility permission verified.")
 
@@ -92,7 +106,17 @@ public final class SpoolServer: @unchecked Sendable {
         // 3. Register system exit signal handlers (SIGINT, SIGTERM)
         setupSignalHandlers()
 
-        // 4. Initialize Core Tiling Coordinator on MainActor
+        // 4. Start Local IPC / RPC Unix Domain Socket Server. Failure is fatal for
+        // this process: entering AppKit without a reachable socket would look alive
+        // while every App probe reports not running.
+        guard setupIPCServer() else {
+            isRunning = false
+            instanceLock?.release()
+            instanceLock = nil
+            return false
+        }
+
+        // 5. Initialize Core Tiling Coordinator on MainActor
         Task { @MainActor in
             // Read ~/.config/spool/config.json once at startup; no hot reload.
             let config = LayoutConfig.load()
@@ -113,9 +137,6 @@ public final class SpoolServer: @unchecked Sendable {
             GlobalHotkeyManager.shared.start()
         }
 
-        // 5. Start Local IPC / RPC Unix Domain Socket Server
-        setupIPCServer()
-
         print("📡 Local IPC Socket Server listening on \(ipcServer.socketPath)")
         print("✨ Spool Daemon is active. Ready for CLI and App interactions via Local IPC / RPC.")
         print("   Press Ctrl+C to terminate.")
@@ -130,6 +151,7 @@ public final class SpoolServer: @unchecked Sendable {
         // `.accessory` 而不是 `.regular`：daemon 不该出现在 Dock 与 Cmd+Tab 里，它没有自己的窗口要给
         // 用户看。这个形态与"后台进程 + 菜单栏应用"的分工一致，也不改变 `spool` 作为命令行工具的身份。
         DaemonAppKitEventLoop.run()
+        return true
     }
 
     /// Stops the server and gracefully restores windows and cleans up the socket.
@@ -183,12 +205,14 @@ public final class SpoolServer: @unchecked Sendable {
         }
 
         ipcServer.stop()
+        instanceLock?.release()
+        instanceLock = nil
         exit(0)
     }
 
     // MARK: - Local IPC / RPC Server Setup
 
-    private func setupIPCServer() {
+    private func setupIPCServer() -> Bool {
         ipcServer.onRPCRequest = { [weak self] request in
             DispatchQueue.main.sync {
                 MainActor.assumeIsolated {
@@ -199,8 +223,10 @@ public final class SpoolServer: @unchecked Sendable {
 
         do {
             try ipcServer.start()
+            return true
         } catch {
             print("⚠️ Failed to bind IPC socket at \(ipcServer.socketPath): \(error)")
+            return false
         }
     }
 

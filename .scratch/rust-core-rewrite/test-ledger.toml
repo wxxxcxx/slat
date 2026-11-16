@@ -8,11 +8,11 @@ id = "appkitevententrytests-1"
 legacy_paths = ["Tests/SpoolOSTests/AppKitEventEntryTests.swift"]
 legacy_declaration_count = 3
 contracts = ["appkitevententrytests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "14"
+disposition = "X"
+replacement = ["cargo test -p spool --test lifecycle_process", "crates/spool-platform/src/lib.rs"]
+evidence = ["cargo test -p spool --test lifecycle_process", "./scripts/test-e2e"]
+coverage_retained = true
 
 [[suite]]
 id = "configfileoperationstests-1"
@@ -162,11 +162,11 @@ id = "ipctests-1"
 legacy_paths = ["Tests/SpoolOSTests/IPCTests.swift"]
 legacy_declaration_count = 9
 contracts = ["ipctests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "14 + 25"
+disposition = "K"
+replacement = ["cargo test -p spool-ipc", "fixtures/ipc/ContractCheck.swift"]
+evidence = ["cargo test -p spool-ipc", "./scripts/test-contract", "swift test --package-path . --filter IPCTests"]
+coverage_retained = true
 
 [[suite]]
 id = "keybindingtests-1"
@@ -294,11 +294,11 @@ id = "menutests-1"
 legacy_paths = ["Tests/SpoolOSTests/MenuTests.swift"]
 legacy_declaration_count = 1
 contracts = ["menutests-1"]
-owner = "pending"
-disposition = "pending"
-replacement = []
-evidence = []
-coverage_retained = false
+owner = "14 + 25"
+disposition = "K"
+replacement = ["Tests/SpoolOSTests/MenuTests.swift"]
+evidence = ["swift test --package-path . --filter MenuTests", "./scripts/test-e2e"]
+coverage_retained = true
 
 [[suite]]
 id = "modifierdragswaptests-1"

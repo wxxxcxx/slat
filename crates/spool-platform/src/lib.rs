@@ -1,3 +1,67 @@
 //! Apple platform adapters implementing Spool domain capability ports.
 
-// Apple framework calls require unsafe FFI in this crate only.
+use dispatch2::{DispatchQueue, DispatchTime};
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+use std::fs::{File, OpenOptions};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+use std::time::Duration;
+
+/// Cross-process daemon ownership lock shared by the Swift and Rust migration
+/// variants. Closing the file descriptor releases the lock, including after
+/// SIGKILL, so a crash cannot permanently prevent the next launch.
+pub struct InstanceLock {
+    _file: File,
+}
+
+impl InstanceLock {
+    pub fn acquire(path: &Path) -> Result<Self, String> {
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|error| format!("open instance lock {}: {error}", path.display()))?;
+
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err(format!(
+                "instance lock busy at {}: {}",
+                path.display(),
+                std::io::Error::last_os_error()
+            ));
+        }
+
+        Ok(Self { _file: file })
+    }
+}
+
+/// Schedule a value-only task on the AppKit main queue.
+pub fn dispatch_async_to_main(work: impl FnOnce() + Send + 'static) {
+    DispatchQueue::main().exec_async(work);
+}
+
+/// Schedule a follow-up on the AppKit main queue after a short drain interval.
+pub fn dispatch_after_to_main(delay: Duration, work: impl FnOnce() + Send + 'static) {
+    let deadline = DispatchTime::try_from(delay).expect("dispatch delay fits in DispatchTime");
+    DispatchQueue::main()
+        .after(deadline, work)
+        .expect("main queue accepts dispatch time");
+}
+
+/// Configure the process as an AppKit accessory, run the listener setup callback,
+/// then enter the AppKit main loop on the calling main thread.
+pub fn run_appkit_accessory(before_run: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let marker = MainThreadMarker::new().ok_or("Rust daemon must start on the main thread")?;
+    let application = NSApplication::sharedApplication(marker);
+    if !application.setActivationPolicy(NSApplicationActivationPolicy::Accessory) {
+        return Err("AppKit rejected the accessory activation policy".into());
+    }
+    application.finishLaunching();
+    before_run()?;
+    application.run();
+    Ok(())
+}

@@ -20,6 +20,88 @@ private struct LiveMenuRPCTransport: MenuRPCTransport {
     }
 }
 
+/// Owns the one daemon process this App launched. Tests replace this controller
+/// so menu behavior can be observed without spawning a real child process.
+@MainActor
+protocol DaemonLifecycleController: AnyObject {
+    func launch() throws
+    func terminate()
+    func forgetExitedProcess()
+}
+
+@MainActor
+private final class LiveDaemonLifecycleController: DaemonLifecycleController {
+    private var daemonProcess: Process?
+
+    func launch() throws {
+        if daemonProcess?.isRunning == true { return }
+        guard let executableURL = daemonExecutableURL() else {
+            throw POSIXError(.ENOENT)
+        }
+
+        let process = Process()
+        process.executableURL = executableURL
+        process.arguments = ["run"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        daemonProcess = process
+    }
+
+    func terminate() {
+        if let process = daemonProcess, process.isRunning {
+            process.terminate()
+        }
+        daemonProcess = nil
+    }
+
+    func forgetExitedProcess() {
+        daemonProcess = nil
+    }
+
+    /// 找 `spool` 可执行文件，按三级回落。
+    ///
+    /// 三级都写全，是因为三种安装方式并存：打包成 `.app` 时 `spool` 与 bundle 并排；
+    /// `swift build` 后两个可执行文件都在 `.build/debug/`；用户也可能手工装到了 PATH 里。
+    /// 只认其中一种，剩下两种场景的用户会看到"菜单点了没反应"。
+    private func daemonExecutableURL() -> URL? {
+        let fileManager = FileManager.default
+
+        let besideBundle = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("spool")
+        if fileManager.isExecutableFile(atPath: besideBundle.path) {
+            return besideBundle
+        }
+
+        if let executableURL = Bundle.main.executableURL {
+            let sibling = executableURL.deletingLastPathComponent().appendingPathComponent("spool")
+            if fileManager.isExecutableFile(atPath: sibling.path) {
+                return sibling
+            }
+        }
+
+        for candidate in ["/usr/local/bin/spool", "/opt/homebrew/bin/spool"] {
+            if fileManager.isExecutableFile(atPath: candidate) {
+                return URL(fileURLWithPath: candidate)
+            }
+        }
+
+        let alert = NSAlert()
+        alert.messageText = "未找到 spool 可执行文件"
+        alert.informativeText = """
+            菜单栏应用需要 `spool` 来启动 daemon，但以下位置都没有它：
+            • \(besideBundle.path)
+            • \(Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("spool").path ?? "(未知)")
+            • /usr/local/bin/spool
+            • /opt/homebrew/bin/spool
+
+            请先执行 `swift build`，或把 `spool` 装到上面任一路径后重试。
+            """
+        alert.addButton(withTitle: "好")
+        alert.runModal()
+        return nil
+    }
+}
+
 /// SpoolApp 的菜单栏代理。
 ///
 /// 它只是 daemon 的通信客户端：不持有引擎、不装热键、不检查辅助功能权限。
@@ -30,10 +112,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var statusItem: NSStatusItem?
 
-    /// 由本应用拉起的那一个子进程，只用来记账；已经在跑的 daemon 不归我们管，
-    /// 也就可以在应用退出时安全地留在原地。
-    private var daemonProcess: Process?
-
     /// daemon 是否在跑，只由"连得上套接字与否"决定，不缓存成配置。
     private var daemonRunning = false
 
@@ -41,13 +119,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private weak var enableTilingItem: NSMenuItem?
 
     private let transport: any MenuRPCTransport
+    private let lifecycleController: any DaemonLifecycleController
 
     public override convenience init() {
-        self.init(transport: LiveMenuRPCTransport())
+        self.init(
+            transport: LiveMenuRPCTransport(),
+            lifecycleController: LiveDaemonLifecycleController()
+        )
     }
 
-    init(transport: any MenuRPCTransport) {
+    init(
+        transport: any MenuRPCTransport,
+        lifecycleController: any DaemonLifecycleController = LiveDaemonLifecycleController()
+    ) {
         self.transport = transport
+        self.lifecycleController = lifecycleController
         super.init()
     }
 
@@ -72,10 +158,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationWillTerminate(_ notification: Notification) {
         // 只处理自己拉起的那个子进程：用户主动 `spool run` 起的 daemon 不该被菜单栏应用
         // 的退出顺手杀掉，否则关掉图标就等于丢掉了平铺。
-        if let process = daemonProcess, process.isRunning {
-            process.terminate()
-        }
-        daemonProcess = nil
+        lifecycleController.terminate()
     }
 
     // MARK: - 与 daemon 通信
@@ -114,18 +197,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        guard let executableURL = daemonExecutableURL() else { return }
-
-        let process = Process()
-        process.executableURL = executableURL
-        process.arguments = ["run"]
-        // daemon 的输出是给终端看的；菜单栏应用没有终端，扔掉比塞进自己的 stdout 更干净。
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-
         do {
-            try process.run()
-            daemonProcess = process
+            try lifecycleController.launch()
         } catch {
             // 拉不起来就保持 `daemonRunning == false`：状态栏停在"没在跑"，用户看得见。
             print("⚠️ 无法启动 spool daemon: \(error)")
@@ -133,54 +206,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         pollForDaemon()
-    }
-
-    /// 找 `spool` 可执行文件，按三级回落。
-    ///
-    /// 三级都写全，是因为三种安装方式并存：打包成 `.app` 时 `spool` 与 bundle 并排；
-    /// `swift build` 后两个可执行文件都在 `.build/debug/`；用户也可能手工装到了 PATH 里。
-    /// 只认其中一种，剩下两种场景的用户会看到"菜单点了没反应"。
-    private func daemonExecutableURL() -> URL? {
-        let fileManager = FileManager.default
-
-        // 一级：与 `.app` bundle 并排（`/Applications/Spool.app` 旁边放 `/Applications/spool`）。
-        // 打包分发时这才是真正的布局，bundle 内部不放可执行工具。
-        let besideBundle = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("spool")
-        if fileManager.isExecutableFile(atPath: besideBundle.path) {
-            return besideBundle
-        }
-
-        // 二级：与本可执行文件同目录。`swift build` 的产物就是这种布局，
-        // 开发时 `swift run SpoolApp` 走的就是这一级。
-        if let executableURL = Bundle.main.executableURL {
-            let sibling = executableURL.deletingLastPathComponent().appendingPathComponent("spool")
-            if fileManager.isExecutableFile(atPath: sibling.path) {
-                return sibling
-            }
-        }
-
-        // 三级：常见的手工安装位置，按 Intel / Apple Silicon 的 Homebrew 前缀各试一次。
-        for candidate in ["/usr/local/bin/spool", "/opt/homebrew/bin/spool"] {
-            if fileManager.isExecutableFile(atPath: candidate) {
-                return URL(fileURLWithPath: candidate)
-            }
-        }
-
-        // 一处都找不到就明说，并把找过的地方写出来：静默失败会让用户以为是权限或引擎的问题。
-        let alert = NSAlert()
-        alert.messageText = "未找到 spool 可执行文件"
-        alert.informativeText = """
-            菜单栏应用需要 `spool` 来启动 daemon，但以下位置都没有它：
-            • \(besideBundle.path)
-            • \(Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("spool").path ?? "(未知)")
-            • /usr/local/bin/spool
-            • /opt/homebrew/bin/spool
-
-            请先执行 `swift build`，或把 `spool` 装到上面任一路径后重试。
-            """
-        alert.addButton(withTitle: "好")
-        alert.runModal()
-        return nil
     }
 
     /// 拉起之后每 100 毫秒探测一次，最多 20 次（约 2 秒）。
@@ -207,11 +232,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 图标与文案反映 daemon 在不在跑，并顺带同步 `Enable Tiling` 的勾选状态。
     private func updateStatusItem() {
-        guard let button = statusItem?.button else { return }
-        button.title = daemonRunning ? "🪟" : "⚪️"
-        button.toolTip = daemonRunning
-            ? "Spool - daemon 正在运行"
-            : "Spool - daemon 未运行（用 Start Daemon 启动）"
         daemonStatusItem?.title = daemonRunning ? "Daemon: running" : "Daemon: not running"
 
         if daemonRunning {
@@ -219,6 +239,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             enableTilingItem?.state = .off
         }
+
+        guard let button = statusItem?.button else { return }
+        button.title = daemonRunning ? "🪟" : "⚪️"
+        button.toolTip = daemonRunning
+            ? "Spool - daemon 正在运行"
+            : "Spool - daemon 未运行（用 Start Daemon 启动）"
     }
 
     /// 勾选状态只从 `status` 的 `tilingEnabled` 读：那是引擎的真实状态，
@@ -406,7 +432,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func stopDaemon() {
         guard send(.quit) != nil else { return }
         daemonRunning = false
-        daemonProcess = nil
+        lifecycleController.forgetExitedProcess()
         updateStatusItem()
     }
 

@@ -7,5 +7,8 @@ license.workspace = true
 publish = false
 
 [dependencies]
+dispatch2.workspace = true
+libc.workspace = true
 objc2.workspace = true
+objc2-app-kit.workspace = true
 spool-domain = { path = "../spool-domain" }

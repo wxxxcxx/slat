@@ -13,3 +13,6 @@ path = "src/main.rs"
 [dependencies]
 spool-cli = { path = "../spool-cli" }
 spool-daemon = { path = "../spool-daemon" }
+
+[dev-dependencies]
+spool-ipc = { path = "../spool-ipc" }
