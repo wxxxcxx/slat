@@ -266,6 +266,18 @@ impl WindowModel {
         self.focus_owner
     }
 
+    pub fn focus_owner_for_space(&self, space: SpaceId) -> FocusOwner {
+        if self.current_space == Some(space) {
+            self.focus_owner
+        } else {
+            Self::resolve_focus_owner(
+                self.tree_for_space(space),
+                self.floating_layer_for_space(space),
+                self.space_focus_owners.get(&space).copied(),
+            )
+        }
+    }
+
     pub fn synchronize_focus_from_tree(&mut self) {
         self.focus_owner = self
             .tree
@@ -273,16 +285,31 @@ impl WindowModel {
             .map(FocusOwner::Tiling)
             .unwrap_or(FocusOwner::None);
     }
-    fn valid_focus_owner(&self, owner: Option<FocusOwner>) -> Option<FocusOwner> {
-        match owner? {
-            FocusOwner::Tiling(node_id) if self.tree.find_node(node_id).is_some() => {
-                Some(FocusOwner::Tiling(node_id))
+    fn resolve_focus_owner(
+        tree: Option<&ContainerTree>,
+        floating_layer: Option<&FloatingLayer>,
+        remembered: Option<FocusOwner>,
+    ) -> FocusOwner {
+        let remembered = remembered.filter(|owner| match owner {
+            FocusOwner::Tiling(node_id) => {
+                tree.is_some_and(|tree| tree.find_node(*node_id).is_some())
             }
-            FocusOwner::Floating(window_id) if self.floating_layer.contains(window_id) => {
-                Some(FocusOwner::Floating(window_id))
+            FocusOwner::Floating(window_id) => {
+                floating_layer.is_some_and(|layer| layer.contains(*window_id))
             }
-            FocusOwner::Tiling(_) | FocusOwner::Floating(_) | FocusOwner::None => None,
-        }
+            FocusOwner::None => false,
+        });
+        remembered
+            .or_else(|| {
+                tree.and_then(ContainerTree::focused_node_id)
+                    .map(FocusOwner::Tiling)
+            })
+            .or_else(|| {
+                floating_layer
+                    .and_then(FloatingLayer::entry_point)
+                    .map(FocusOwner::Floating)
+            })
+            .unwrap_or(FocusOwner::None)
     }
 
     pub fn remove_window(&mut self, window_id: WindowId) {
@@ -399,16 +426,8 @@ impl WindowModel {
         self.current_space = Some(space);
         self.layout_memory.clear();
         let remembered = self.space_focus_owners.get(&space).copied();
-        self.focus_owner = self
-            .valid_focus_owner(remembered)
-            .or_else(|| {
-                self.tree
-                    .focused_node_id()
-                    .map(FocusOwner::Tiling)
-                    .filter(|owner| self.valid_focus_owner(Some(*owner)).is_some())
-            })
-            .or_else(|| self.floating_layer.entry_point().map(FocusOwner::Floating))
-            .unwrap_or(FocusOwner::None);
+        self.focus_owner =
+            Self::resolve_focus_owner(Some(&self.tree), Some(&self.floating_layer), remembered);
     }
 
     pub fn forget_from_other_spaces(&mut self, window_id: WindowId, keep: SpaceId) {
@@ -990,6 +1009,10 @@ impl EngineState {
 
     pub const fn current_space(&self) -> Option<SpaceId> {
         self.model.current_space()
+    }
+
+    pub fn focus_owner_for_space(&self, space: SpaceId) -> FocusOwner {
+        self.model.focus_owner_for_space(space)
     }
 
     pub fn tree_for_space(&self, space: SpaceId) -> Option<&ContainerTree> {

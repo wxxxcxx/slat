@@ -760,18 +760,19 @@ where
                 });
                 let tree = self.engine.tree_for_space(space);
                 let floating = self.engine.floating_layer_for_space(space);
+                let focus_owner = self.engine.focus_owner_for_space(space);
                 serde_json::json!({
                     "spaceId": space.0.to_string(),
                     "displayId": owner.map(|display| display.id.0.clone()).unwrap_or_default(),
                     "current": self.engine.current_space() == Some(space),
                     "tree": tree.and_then(|tree| tree.root()).map(|root| {
-                        container_json(root, self.engine.model().focus_owner())
+                        container_json(root, focus_owner)
                     }),
                     "floating": floating.map(|layer| layer.order().iter().map(|window_id| {
                         serde_json::json!({
                             "containerId": ContainerId::floating(*window_id).to_string(),
                             "windowId": window_id.0.to_string(),
-                            "focused": self.engine.model().focus_owner() == FocusOwner::Floating(*window_id),
+                            "focused": focus_owner == FocusOwner::Floating(*window_id),
                         })
                     }).collect::<Vec<_>>()).unwrap_or_default(),
                 })

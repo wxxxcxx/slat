@@ -1761,6 +1761,88 @@ fn focus_display_activates_a_window_on_the_directional_neighbour() {
 }
 
 #[test]
+fn tree_payload_reports_remembered_focus_for_each_initialized_space() {
+    fn focused_window(node: &serde_json::Value) -> Option<&str> {
+        if node["focused"].as_bool() == Some(true) {
+            return node["windowId"].as_str();
+        }
+        node["children"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find_map(focused_window)
+    }
+
+    let (mut host, _, _) = host_with_state();
+    host.start();
+    let _ = host.engine.execute(EngineCommand::Focus {
+        command: FocusCommand::Right,
+        floating_entry: None,
+    });
+
+    host.engine.switch_space(SpaceId(8));
+    host.engine.retile(
+        &[WindowId(3), WindowId(4)],
+        Rect::new(0.0, 0.0, 1000.0, 750.0),
+    );
+    let _ = host.engine.execute(EngineCommand::Focus {
+        command: FocusCommand::Right,
+        floating_entry: None,
+    });
+    host.engine.switch_space(SpaceId(7));
+
+    let payload = host.tree_payload();
+    let spaces = payload["spaces"].as_array().unwrap();
+    let focused_in = |space_id: &str| {
+        spaces
+            .iter()
+            .find(|space| space["spaceId"] == space_id)
+            .and_then(|space| focused_window(&space["tree"]))
+    };
+
+    assert_eq!(focused_in("7"), Some("2"));
+    assert_eq!(focused_in("8"), Some("4"));
+}
+
+#[test]
+fn tree_payload_falls_back_when_hidden_space_focused_container_is_removed() {
+    fn focused_window(node: &serde_json::Value) -> Option<&str> {
+        if node["focused"].as_bool() == Some(true) {
+            return node["windowId"].as_str();
+        }
+        node["children"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find_map(focused_window)
+    }
+
+    let (mut host, _, _) = host_with_state();
+    host.start();
+    host.engine.switch_space(SpaceId(8));
+    host.engine.retile(
+        &[WindowId(3), WindowId(4)],
+        Rect::new(0.0, 0.0, 1000.0, 750.0),
+    );
+    let _ = host.engine.execute(EngineCommand::Focus {
+        command: FocusCommand::Right,
+        floating_entry: None,
+    });
+    host.engine.switch_space(SpaceId(7));
+    host.engine.remove_from_space(SpaceId(8), WindowId(4));
+
+    let payload = host.tree_payload();
+    let hidden_space = payload["spaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|space| space["spaceId"] == "8")
+        .unwrap();
+
+    assert_eq!(focused_window(&hidden_space["tree"]), Some("3"));
+}
+
+#[test]
 fn tree_payload_exposes_namespaced_container_ids_and_structure() {
     let (mut host, _, _) = host_with_state();
     host.start();
