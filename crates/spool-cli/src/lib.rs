@@ -5,7 +5,7 @@
 mod config;
 mod status;
 
-use spool_domain::{RescueOutcome, RescueSummary, SplitOrientation};
+use spool_domain::{ContainerId, RescueOutcome, RescueSummary, SplitOrientation};
 use spool_ipc::{RPCMethod, RPCRequest, RpcClient};
 use spool_platform::SystemDesktop;
 use status::{DaemonStatus, collect_local, daemon_from_response, render_status};
@@ -26,6 +26,9 @@ pub fn run(args: &[String]) -> i32 {
         "status" => status(),
         "focus" => focus(&args[1..]),
         "swap" => swap(&args[1..]),
+        "tree" => tree(&args[1..]),
+        "space" => space(&args[1..]),
+        "display" => display(&args[1..]),
         "move" => move_floating(&args[1..]),
         "resize" => resize_floating(&args[1..]),
         "toggle" => toggle(),
@@ -47,14 +50,18 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
-const SWAP_USAGE: &str = "Usage:\n  spool swap <dir>              Swap the focused window with the nearest window in that\n                                direction: left | right | up | down (aliases h | l | k | j)\n  spool swap <id1> <id2>        Swap positions of two explicit window IDs";
+const SWAP_USAGE: &str = "Usage:\n  spool swap <dir>              Swap the focused tiling container with its nearest neighbour in that\n                                direction: left | right | up | down (aliases h | l | k | j)\n  spool swap <id1> <id2>        Swap two explicit tiling ContainerIDs (t:<node>)";
 
 fn swap(args: &[String]) -> i32 {
-    if args.len() >= 2 {
+    if args.len() == 2 {
+        if args[0].parse::<ContainerId>().is_err() || args[1].parse::<ContainerId>().is_err() {
+            println!("{SWAP_USAGE}");
+            return 1;
+        }
         let mut request = request(RPCMethod::Swap);
         request.params = Some(std::collections::HashMap::from([
-            ("windowA".into(), args[0].clone()),
-            ("windowB".into(), args[1].clone()),
+            ("containerA".into(), args[0].clone()),
+            ("containerB".into(), args[1].clone()),
         ]));
         let response = match RpcClient::new(socket_path()).call(request, Duration::from_secs(3)) {
             Ok(response) => response,
@@ -65,15 +72,24 @@ fn swap(args: &[String]) -> i32 {
                 return 0;
             }
         };
-        if response.success {
-            println!("✅ Swapped windows #{} and #{}.", args[0], args[1]);
-        } else {
+        if !response.success {
             println!(
                 "❌ Failed: {}",
                 response.error.unwrap_or_else(|| "Unknown error".into())
             );
+            return 1;
         }
-        return 0;
+        let data = response.data.unwrap_or_default();
+        if data.get("status").and_then(serde_json::Value::as_str) == Some("swapped") {
+            println!("✅ Swapped containers {} and {}.", args[0], args[1]);
+            return 0;
+        }
+        let outcome = data
+            .get("outcome")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("failed");
+        println!("❌ Swap {} and {}: {outcome}", args[0], args[1]);
+        return 1;
     }
 
     let Some(word) = args.first() else {
@@ -109,20 +125,29 @@ fn swap(args: &[String]) -> i32 {
         return 0;
     }
     let data = response.data.unwrap_or_default();
-    if data.get("outcome").and_then(serde_json::Value::as_str) == Some("noNeighbour") {
-        println!("↔️  Swap {word}: no window in that direction.");
-    } else {
-        let window_a = data
-            .get("windowA")
+    if data.get("status").and_then(serde_json::Value::as_str) == Some("swapped") {
+        let container_a = data
+            .get("containerA")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("?");
-        let window_b = data
-            .get("windowB")
+        let container_b = data
+            .get("containerB")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("?");
-        println!("✅ Swapped windows #{window_a} and #{window_b} ({word}).");
+        println!("✅ Swapped containers {container_a} and {container_b} ({word}).");
+        return 0;
     }
-    0
+    let outcome = data
+        .get("outcome")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("failed");
+    if outcome == "noNeighbour" {
+        println!("↔️  Swap {word}: no window in that direction.");
+        0
+    } else {
+        println!("❌ Swap {word}: {outcome}");
+        1
+    }
 }
 
 fn focus(args: &[String]) -> i32 {
@@ -207,6 +232,274 @@ fn geometry_command(args: &[String], method: RPCMethod, label: &str, icon: &str)
         );
     }
     0
+}
+
+fn tree(args: &[String]) -> i32 {
+    if args.len() > 1 || args.first().is_some_and(|arg| arg != "--json") {
+        println!("Usage: spool tree [--json]");
+        return 1;
+    }
+    let response = match RpcClient::new(socket_path())
+        .call(request(RPCMethod::Tree), Duration::from_secs(3))
+    {
+        Ok(response) => response,
+        Err(_) => {
+            println!(
+                "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
+            );
+            return 1;
+        }
+    };
+    if !response.success {
+        println!(
+            "❌ Failed: {}",
+            response.error.unwrap_or_else(|| "Unknown error".into())
+        );
+        return 1;
+    }
+    let data = response.data.unwrap_or_default();
+    if args.first().is_some_and(|arg| arg == "--json") {
+        match serde_json::to_string_pretty(&data) {
+            Ok(json) => println!("{json}"),
+            Err(error) => {
+                println!("❌ Failed to render tree JSON: {error}");
+                return 1;
+            }
+        }
+        return 0;
+    }
+    let Some(spaces) = data.get("spaces").and_then(serde_json::Value::as_array) else {
+        println!("(No initialized Spaces)");
+        return 0;
+    };
+    if spaces.is_empty() {
+        println!("(No initialized Spaces)");
+        return 0;
+    }
+    for space in spaces {
+        let space_id = space
+            .get("spaceId")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("?");
+        let display_id = space
+            .get("displayId")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("?");
+        let current = space
+            .get("current")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        println!(
+            "Space #{space_id} on {display_id}{}",
+            if current { " (current)" } else { "" }
+        );
+        if let Some(root) = space.get("tree").filter(|value| !value.is_null()) {
+            print_container(root, 1);
+        } else {
+            println!("  (no tiling containers)");
+        }
+        if let Some(floating) = space.get("floating").and_then(serde_json::Value::as_array)
+            && !floating.is_empty()
+        {
+            println!("  Floating:");
+            for container in floating {
+                println!(
+                    "    {} window={}{}",
+                    container
+                        .get("containerId")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("?"),
+                    container
+                        .get("windowId")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("?"),
+                    if container
+                        .get("focused")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false)
+                    {
+                        " (focused)"
+                    } else {
+                        ""
+                    }
+                );
+            }
+        }
+    }
+    0
+}
+
+fn print_container(container: &serde_json::Value, depth: usize) {
+    let indent = "  ".repeat(depth);
+    let container_id = container
+        .get("containerId")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("?");
+    let focused = if container
+        .get("focused")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        " (focused)"
+    } else {
+        ""
+    };
+    match container
+        .get("kind")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+    {
+        "leaf" => println!(
+            "{indent}{container_id} window={}{focused}",
+            container
+                .get("windowId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("?")
+        ),
+        "split" => {
+            println!(
+                "{indent}{container_id} split {} ratios={}{focused}",
+                container
+                    .get("orientation")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("?"),
+                container.get("ratios").cloned().unwrap_or_default()
+            );
+            for child in container
+                .get("children")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                print_container(child, depth + 1);
+            }
+        }
+        _ => println!("{indent}{container_id}"),
+    }
+}
+
+fn space(args: &[String]) -> i32 {
+    const USAGE: &str = "Usage:\n  spool space switch <next|prev|space-id>\n  spool space move <next|prev|space-id> [--follow]";
+    if args.len() < 2 {
+        println!("{USAGE}");
+        return 1;
+    }
+    let action = args[0].as_str();
+    let target = args[1].as_str();
+    let follow = args.iter().skip(2).any(|arg| arg == "--follow");
+    let valid_tail = args
+        .iter()
+        .skip(2)
+        .all(|arg| action == "move" && arg == "--follow");
+    if !valid_tail || !matches!(action, "switch" | "move") {
+        println!("{USAGE}");
+        return 1;
+    }
+    let mut params = std::collections::HashMap::new();
+    if matches!(target, "next" | "prev") {
+        params.insert("direction".into(), target.into());
+    } else if target.parse::<u64>().is_ok() {
+        params.insert("spaceId".into(), target.into());
+    } else {
+        println!("{USAGE}");
+        return 1;
+    }
+    if follow {
+        params.insert("follow".into(), "true".into());
+    }
+    let method = if action == "switch" {
+        RPCMethod::SwitchSpace
+    } else {
+        RPCMethod::MoveContainerToSpace
+    };
+    call_outcome(method, params, "space", target)
+}
+
+fn display(args: &[String]) -> i32 {
+    const USAGE: &str = "Usage:\n  spool display focus <left|right|up|down|display-id>\n  spool display move <left|right|up|down|display-id> [--follow]";
+    if args.len() < 2 {
+        println!("{USAGE}");
+        return 1;
+    }
+    let action = args[0].as_str();
+    let target = args[1].as_str();
+    let follow = args.iter().skip(2).any(|arg| arg == "--follow");
+    let valid_tail = args
+        .iter()
+        .skip(2)
+        .all(|arg| action == "move" && arg == "--follow");
+    if !valid_tail || !matches!(action, "focus" | "move") {
+        println!("{USAGE}");
+        return 1;
+    }
+    let mut params = std::collections::HashMap::new();
+    if matches!(target, "left" | "right" | "up" | "down") {
+        params.insert("direction".into(), target.into());
+    } else if !target.is_empty() {
+        params.insert("displayId".into(), target.into());
+    } else {
+        println!("{USAGE}");
+        return 1;
+    }
+    if follow {
+        params.insert("follow".into(), "true".into());
+    }
+    let method = if action == "focus" {
+        RPCMethod::FocusDisplay
+    } else {
+        RPCMethod::MoveContainerToDisplay
+    };
+    call_outcome(method, params, "display", target)
+}
+
+fn call_outcome(
+    method: RPCMethod,
+    params: std::collections::HashMap<String, String>,
+    kind: &str,
+    target: &str,
+) -> i32 {
+    let mut request = request(method);
+    request.params = Some(params);
+    let response = match RpcClient::new(socket_path()).call(request, Duration::from_secs(5)) {
+        Ok(response) => response,
+        Err(_) => {
+            println!(
+                "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
+            );
+            return 1;
+        }
+    };
+    if !response.success {
+        println!(
+            "❌ Failed: {}",
+            response.error.unwrap_or_else(|| "Unknown error".into())
+        );
+        return 1;
+    }
+    let outcome = response
+        .data
+        .as_ref()
+        .and_then(|data| data.get("outcome"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("failed");
+    match outcome {
+        "moved" | "switched" | "focused" => {
+            println!("✅ {kind} {target}: {outcome}");
+            0
+        }
+        "noop" => {
+            println!("↔️  {kind} {target}: no change");
+            0
+        }
+        "noNeighbour" | "noFocusedContainer" => {
+            println!("↔️  {kind} {target}: {outcome}");
+            0
+        }
+        other => {
+            println!("❌ {kind} {target}: {other}");
+            1
+        }
+    }
 }
 
 fn toggle_floating() -> i32 {
@@ -545,9 +838,13 @@ CLI -> Local IPC / RPC Commands (interacts with running daemon):
   toggle            Toggle tiling on/off (enable / pause)
   toggleFloating    Toggle the focused window between the tiling tree and the floating layer
   rescue            Recall all offscreen windows back to screen center
-  swap <dir>        Swap the focused window with the nearest window in that
-                    direction: left | right | up | down (aliases h | l | k | j)
-  swap <id1> <id2>  Swap positions of two windows in the container tree
+  swap <dir>        Swap the focused tiling container with its nearest directional neighbour
+  swap <id1> <id2>  Swap two tiling container subtrees by ContainerID
+  tree [--json]     Show initialized Spaces, ContainerIDs, focus, and trees
+  space switch <t>  Switch Focus Display Space: next | prev | <space-id>
+  space move <t>    Move Focused Container to a Space; optional --follow
+  display focus <t> Focus a Display: left | right | up | down | <display-id>
+  display move <t>  Move Focused Container to a Display; optional --follow
   layout <orient>   Flip the focused container's orientation chain: horizontal | vertical
   quit              Gracefully terminate the running daemon
   rpc <method> [k:v] Send a custom JSON-RPC request over the local IPC socket

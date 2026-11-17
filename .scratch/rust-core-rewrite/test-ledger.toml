@@ -191,7 +191,7 @@ legacy_declaration_count = 27
 contracts = ["keybindingtests-1"]
 owner = "15 + 24"
 disposition = "X"
-replacement = ["crates/spool-domain/src/keybinding.rs exact table/matching tests", "crates/spool-config/src/parse.rs Lua binding/fallback tests", "crates/spool-platform/src/hotkeys.rs tap/local-monitor tests", "scripts/test-e2e.py and scripts/test-system exercise configured hotkeys end to end after the Swift oracle was deleted"]
+replacement = ["crates/spool-domain/src/keybinding.rs exact table/matching tests", "renamed test identities: crates/spool-domain/src/keybinding.rs::all_twelve_actions_round_trip -> crates/spool-domain/src/keybinding.rs::every_action_round_trips", "crates/spool-daemon/src/hotkey_router.rs::every_action_uses_the_existing_rpc_vocabulary -> crates/spool-daemon/src/hotkey_router.rs::every_simple_action_uses_the_existing_rpc_vocabulary", "crates/spool-config/src/parse.rs Lua binding/fallback tests", "renamed test identity: crates/spool-config/src/parse.rs::bundled_default_has_documented_layout_values_and_twelve_bindings -> crates/spool-config/src/parse.rs::bundled_default_has_documented_layout_values_and_default_bindings", "crates/spool-platform/src/hotkeys.rs tap/local-monitor tests", "scripts/test-e2e.py and scripts/test-system exercise configured hotkeys end to end after the Swift oracle was deleted"]
 evidence = ["cargo test -p spool-domain keybinding::tests", "cargo test -p spool-config parse::tests", "cargo test -p spool-platform hotkeys::tests", "./scripts/test-e2e", "./scripts/test-system"]
 coverage_retained = true
 

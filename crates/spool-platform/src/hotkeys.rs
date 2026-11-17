@@ -8,13 +8,13 @@ use objc2_core_graphics::{
     CGEvent, CGEventField, CGEventFlags, CGEventTapLocation, CGEventTapOptions,
     CGEventTapPlacement, CGEventTapProxy, CGEventType,
 };
-use spool_domain::{HotkeyAction, KeyBindingTable, KeyModifiers};
+use spool_domain::{KeyBinding, KeyBindingTable, KeyModifiers};
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
-type ActionCallback = Rc<dyn Fn(HotkeyAction)>;
+type ActionCallback = Rc<dyn Fn(KeyBinding)>;
 
 /// What happened when the daemon requested global-hotkey registration.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,7 +77,7 @@ pub struct GlobalHotkeyManager {
 impl GlobalHotkeyManager {
     pub fn new(
         bindings: impl IntoIterator<Item = spool_domain::KeyBinding>,
-        on_action: impl Fn(HotkeyAction) + 'static,
+        on_action: impl Fn(KeyBinding) + 'static,
     ) -> Self {
         Self::with_backends(
             KeyBindingTable::new(bindings),
@@ -325,8 +325,8 @@ unsafe extern "C-unwind" fn event_tap_callback(
         Some(unsafe { event.as_ref() }),
         CGEventField::KeyboardEventKeycode,
     ) as u16;
-    if let Some(action) = context.table.action(modifiers, key_code) {
-        (context.on_action)(action);
+    if let Some(command) = context.table.command(modifiers, key_code) {
+        (context.on_action)(command);
         return std::ptr::null_mut();
     }
     event.as_ptr()
@@ -351,8 +351,8 @@ impl LocalMonitorBackend for SystemLocalMonitor {
         let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
             let event_ref = unsafe { event.as_ref() };
             let modifiers = modifiers_from_ns_flags(event_ref.modifierFlags());
-            if let Some(action) = table.action(modifiers, event_ref.keyCode()) {
-                on_action(action);
+            if let Some(command) = table.command(modifiers, event_ref.keyCode()) {
+                on_action(command);
                 std::ptr::null_mut()
             } else {
                 event.as_ptr()
@@ -437,7 +437,7 @@ mod tests {
         fn start(
             &mut self,
             _table: KeyBindingTable,
-            _on_action: Rc<dyn Fn(HotkeyAction)>,
+            _on_action: Rc<dyn Fn(KeyBinding)>,
         ) -> Result<(), String> {
             self.start_result.clone()?;
             self.started = true;
@@ -477,7 +477,7 @@ mod tests {
         fn start(
             &mut self,
             _table: KeyBindingTable,
-            _on_action: Rc<dyn Fn(HotkeyAction)>,
+            _on_action: Rc<dyn Fn(KeyBinding)>,
         ) -> Result<(), String> {
             *self.starts.borrow_mut() += 1;
             self.active = true;
@@ -493,6 +493,10 @@ mod tests {
         KeyBindingTable::new([KeyBinding {
             chord: KeyChord::parse("ctrl+alt+grave").unwrap(),
             action: HotkeyAction::Reconcile,
+            direction: None,
+            space_id: None,
+            display_id: None,
+            follow: false,
         }])
     }
 

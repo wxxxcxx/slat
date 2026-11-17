@@ -156,10 +156,15 @@ pub enum HotkeyAction {
     FocusTiling,
     ToggleFloating,
     Quit,
+    Swap,
+    SwitchSpace,
+    MoveContainerToSpace,
+    FocusDisplay,
+    MoveContainerToDisplay,
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 17] = [
         Self::Reconcile,
         Self::FocusLeft,
         Self::FocusRight,
@@ -172,6 +177,11 @@ impl HotkeyAction {
         Self::FocusTiling,
         Self::ToggleFloating,
         Self::Quit,
+        Self::Swap,
+        Self::SwitchSpace,
+        Self::MoveContainerToSpace,
+        Self::FocusDisplay,
+        Self::MoveContainerToDisplay,
     ];
 
     pub fn parse(value: &str) -> Option<Self> {
@@ -188,6 +198,11 @@ impl HotkeyAction {
             "focusTiling" => Some(Self::FocusTiling),
             "toggleFloating" => Some(Self::ToggleFloating),
             "quit" => Some(Self::Quit),
+            "swap" => Some(Self::Swap),
+            "switchSpace" => Some(Self::SwitchSpace),
+            "moveContainerToSpace" => Some(Self::MoveContainerToSpace),
+            "focusDisplay" => Some(Self::FocusDisplay),
+            "moveContainerToDisplay" => Some(Self::MoveContainerToDisplay),
             _ => None,
         }
     }
@@ -206,14 +221,23 @@ impl HotkeyAction {
             Self::FocusTiling => "focusTiling",
             Self::ToggleFloating => "toggleFloating",
             Self::Quit => "quit",
+            Self::Swap => "swap",
+            Self::SwitchSpace => "switchSpace",
+            Self::MoveContainerToSpace => "moveContainerToSpace",
+            Self::FocusDisplay => "focusDisplay",
+            Self::MoveContainerToDisplay => "moveContainerToDisplay",
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct KeyBinding {
     pub chord: KeyChord,
     pub action: HotkeyAction,
+    pub direction: Option<String>,
+    pub space_id: Option<String>,
+    pub display_id: Option<String>,
+    pub follow: bool,
 }
 
 /// An immutable, exact-match table assembled from configured key bindings.
@@ -237,12 +261,17 @@ impl KeyBindingTable {
         &self.bindings
     }
 
-    pub fn action(&self, modifiers: KeyModifiers, key_code: u16) -> Option<HotkeyAction> {
+    pub fn command(&self, modifiers: KeyModifiers, key_code: u16) -> Option<KeyBinding> {
         self.bindings
             .iter()
             .find(|binding| {
                 binding.chord.modifiers == modifiers && binding.chord.key_code == key_code
             })
+            .cloned()
+    }
+
+    pub fn action(&self, modifiers: KeyModifiers, key_code: u16) -> Option<HotkeyAction> {
+        self.command(modifiers, key_code)
             .map(|binding| binding.action)
     }
 
@@ -266,7 +295,22 @@ impl KeyBindingTable {
         }
         self.bindings
             .iter()
-            .map(|binding| format!("{} ({})", binding.chord, binding.action.as_str()))
+            .map(|binding| {
+                let mut command = binding.action.as_str().to_owned();
+                if let Some(direction) = &binding.direction {
+                    command.push_str(&format!(" direction={direction}"));
+                }
+                if let Some(space_id) = &binding.space_id {
+                    command.push_str(&format!(" spaceId={space_id}"));
+                }
+                if let Some(display_id) = &binding.display_id {
+                    command.push_str(&format!(" displayId={display_id}"));
+                }
+                if binding.follow {
+                    command.push_str(" follow=true");
+                }
+                format!("{} ({command})", binding.chord)
+            })
             .collect::<Vec<_>>()
             .join(", ")
     }
@@ -482,7 +526,7 @@ mod tests {
     }
 
     #[test]
-    fn all_twelve_actions_round_trip() {
+    fn every_action_round_trips() {
         for action in HotkeyAction::ALL {
             assert_eq!(HotkeyAction::parse(action.as_str()), Some(action));
         }
@@ -494,6 +538,10 @@ mod tests {
         let table = KeyBindingTable::new([KeyBinding {
             chord,
             action: HotkeyAction::FocusLeft,
+            direction: None,
+            space_id: None,
+            display_id: None,
+            follow: false,
         }]);
 
         assert_eq!(
@@ -524,10 +572,18 @@ mod tests {
             KeyBinding {
                 chord,
                 action: HotkeyAction::FocusLeft,
+                direction: None,
+                space_id: None,
+                display_id: None,
+                follow: false,
             },
             KeyBinding {
                 chord,
                 action: HotkeyAction::FocusRight,
+                direction: None,
+                space_id: None,
+                display_id: None,
+                follow: false,
             },
         ]);
 

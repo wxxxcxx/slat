@@ -32,7 +32,7 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 ] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
   "std", "libc", "CGDirectDisplay", "CGEvent", "CGEventSource", "CGEventTypes", "CGImage",
-  "CGRemoteOperation", "CGWindow",
+  "CGRemoteOperation", "CGError", "CGWindow",
 ] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
   "std", "CALayer", "objc2-core-foundation", "objc2-core-graphics",

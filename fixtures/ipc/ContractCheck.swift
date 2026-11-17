@@ -76,7 +76,7 @@ struct ContractCheck {
         )
         precondition(forward.success)
 
-        precondition(RPCMethod.allCases.count == 11)
+        precondition(RPCMethod.allCases.count == 16)
         print("Swift IPC contract checks passed.")
     }
 

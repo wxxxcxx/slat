@@ -116,6 +116,15 @@ fn spawn_restore_daemon(
     root: &Path,
     socket: &Path,
 ) -> Result<Child, ProbeFailure> {
+    spawn_probe_daemon_with_windows(daemon, &[window_id], root, socket)
+}
+
+pub(super) fn spawn_probe_daemon_with_windows(
+    daemon: &Path,
+    window_ids: &[WindowId],
+    root: &Path,
+    socket: &Path,
+) -> Result<Child, ProbeFailure> {
     let output = std::fs::File::create(root.join("daemon.out"))
         .map_err(|error| format!("create daemon output: {error}"))?;
     let error_output = output
@@ -126,7 +135,14 @@ fn spawn_restore_daemon(
         .env("SPOOL_SOCKET_PATH", socket)
         .env("SPOOL_DAEMON_LOG", root.join("daemon.log"))
         .env("SPOOL_CONFIG_PATH", root.join("init.lua"))
-        .env("SPOOL_SYSTEM_PROBE_WINDOW_IDS", window_id.0.to_string())
+        .env(
+            "SPOOL_SYSTEM_PROBE_WINDOW_IDS",
+            window_ids
+                .iter()
+                .map(|window_id| window_id.0.to_string())
+                .collect::<Vec<_>>()
+                .join(","),
+        )
         .stdin(std::process::Stdio::null())
         .stdout(output)
         .stderr(error_output)

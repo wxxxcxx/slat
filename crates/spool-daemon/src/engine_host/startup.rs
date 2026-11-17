@@ -1,12 +1,9 @@
 use super::{EngineHost, restore_settle_delay};
-use spool_domain::{
-    DiagnosticsReporting, DisplayAndSpaceReading, PointerReading, RescueOutcome, RestoreService,
-    WindowWriting,
-};
+use spool_domain::{DiagnosticsReporting, RescueOutcome, RestoreService, WindowWriting};
 
 impl<D, W, G> EngineHost<D, W, G>
 where
-    D: spool_domain::WindowReading + DisplayAndSpaceReading + PointerReading,
+    D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
 {

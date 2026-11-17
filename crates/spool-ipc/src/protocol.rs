@@ -62,10 +62,15 @@ pub enum RPCMethod {
     MoveWindow,
     ResizeWindow,
     ToggleFloating,
+    Tree,
+    SwitchSpace,
+    MoveContainerToSpace,
+    FocusDisplay,
+    MoveContainerToDisplay,
 }
 
 impl RPCMethod {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 16] = [
         Self::Status,
         Self::Reconcile,
         Self::Focus,
@@ -77,6 +82,11 @@ impl RPCMethod {
         Self::MoveWindow,
         Self::ResizeWindow,
         Self::ToggleFloating,
+        Self::Tree,
+        Self::SwitchSpace,
+        Self::MoveContainerToSpace,
+        Self::FocusDisplay,
+        Self::MoveContainerToDisplay,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -92,6 +102,11 @@ impl RPCMethod {
             Self::MoveWindow => "moveWindow",
             Self::ResizeWindow => "resizeWindow",
             Self::ToggleFloating => "toggleFloating",
+            Self::Tree => "tree",
+            Self::SwitchSpace => "switchSpace",
+            Self::MoveContainerToSpace => "moveContainerToSpace",
+            Self::FocusDisplay => "focusDisplay",
+            Self::MoveContainerToDisplay => "moveContainerToDisplay",
         }
     }
 

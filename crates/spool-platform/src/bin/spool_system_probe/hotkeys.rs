@@ -15,17 +15,29 @@ pub(super) fn probe_global_hotkeys(root: &Path) -> Result<(), ProbeFailure> {
             KeyBinding {
                 chord: reconcile_chord,
                 action: HotkeyAction::Reconcile,
+                direction: None,
+                space_id: None,
+                display_id: None,
+                follow: false,
             },
             KeyBinding {
                 chord: focus_chord,
                 action: HotkeyAction::FocusLeft,
+                direction: None,
+                space_id: None,
+                display_id: None,
+                follow: false,
             },
             KeyBinding {
                 chord: toggle_chord,
                 action: HotkeyAction::ToggleTiling,
+                direction: None,
+                space_id: None,
+                display_id: None,
+                follow: false,
             },
         ],
-        move |action| seen.borrow_mut().push(action),
+        move |binding| seen.borrow_mut().push(binding.action),
     );
     let report = manager.start();
     if !report.tap_created {

@@ -42,4 +42,9 @@ public enum RPCMethod: String, Codable, Sendable, CaseIterable {
 	case moveWindow
 	case resizeWindow
 	case toggleFloating
+	case tree
+	case switchSpace
+	case moveContainerToSpace
+	case focusDisplay
+	case moveContainerToDisplay
 }

@@ -14,6 +14,7 @@ mod geometry;
 mod ids;
 mod keybinding;
 mod layout;
+mod navigation;
 mod observation;
 mod overlay;
 mod ports;
@@ -26,13 +27,14 @@ mod window;
 
 pub use capture::{Capture, CaptureFailure, WindowScreenshot};
 pub use config::{FocusWrapping, LayoutConfig, LayoutPadding, OffscreenCorner};
-pub use display::{DisplayInfo, SpaceSwitchOutcome};
+pub use display::{DisplayInfo, SpaceInfo, SpaceSwitchOutcome};
 pub use drag::{
     DragGesture, DragSource, DragTarget, PointerEvent, PointerOrigin, SharedDragGate,
     container_under, tiled_window_in_layer_order,
 };
 pub use engine::{
-    EngineCommand, EngineCommandResult, EngineState, LayoutCommandStatus, WindowModel,
+    ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult, EngineState,
+    LayoutCommandStatus, WindowModel,
 };
 pub use floating::{FloatingLayer, WindowClass, WindowClassifier, WindowFacts};
 pub use floating_geometry::{
@@ -44,13 +46,21 @@ pub use focus::{
     container_under_point, needs_placement,
 };
 pub use geometry::{Point, Rect, Size};
-pub use ids::{DisplayId, ProcessId, SpaceId, SpaceType, WindowId, WindowLayer};
+pub use ids::{
+    ContainerId, ContainerIdParseError, DisplayId, NodeId, ProcessId, SpaceId, SpaceType, WindowId,
+    WindowLayer,
+};
 pub use keybinding::{
     HotkeyAction, KeyBinding, KeyBindingTable, KeyChord, KeyChordError, KeyModifiers,
 };
 pub use layout::{
     LayoutMemory, LayoutPassReport, ORIGIN_TOLERANCE, SIZE_TOLERANCE, WindowTileState,
     apply_layout, evaluate_window_state,
+};
+pub use navigation::{
+    ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,
+    SpaceTarget, active_display, adjacent_display, display_for_space, focus_display,
+    resolve_display_target, resolve_space_target, user_space_neighbour,
 };
 pub use observation::{
     PointerEventObserving, SystemEvent, SystemEventObserving, WindowFactChange,
@@ -62,8 +72,9 @@ pub use overlay::{
 };
 pub use ports::{
     DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
-    DisplayAndSpaceReading, PermissionReading, PermissionStatus, PointerReading, ReadError,
-    SpaceSwitching, WindowReading, WindowWriteError, WindowWriting,
+    DisplayAndSpaceReading, PermissionReading, PermissionStatus, PointerReading, PointerWriting,
+    ReadError, SpaceSwitching, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving,
+    WindowWriteError, WindowWriting,
 };
 pub use presentation::{
     FocusBackdropPresentationSpec, InteractionPresentationSpec, PresentationBlending,
@@ -79,7 +90,7 @@ pub use restore::{
     RestoreService, centered, frame_is_visible, is_offscreen,
 };
 pub use standin::{SnapshotTarget, StandIn, StandInContent, StandInPresenter};
-pub use tree::{ContainerNode, ContainerTree, NodeId, SplitOrientation};
+pub use tree::{ContainerNode, ContainerTree, SplitOrientation};
 pub use window::{
     LiveWindow, Window, WindowFilterOptions, WindowLimits, WindowSnapshot, contains_point,
 };

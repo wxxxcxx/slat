@@ -190,7 +190,7 @@ CASES: Tuple[RegressionCase, ...] = (
     RegressionCase(
         "RM-SPACE-001",
         "Real Space switch and restore",
-        "conditional",
+        "core",
         "desktop-disruptive",
         "probe",
         ("macos-27", "multi-space", "skylight"),
@@ -201,9 +201,21 @@ CASES: Tuple[RegressionCase, ...] = (
         ("Always attempt to switch back to the original Space.", "Verify active Space in the run report."),
     ),
     RegressionCase(
+        "RM-SPACE-002",
+        "Window-to-Space bridge and restore",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "multi-space", "skylight"),
+        "Move a helper window to another managed Space and restore its original membership.",
+        ("Read managed Spaces for the active display.", "Move the helper window to a different Space.", "Read membership back and restore the original Space."),
+        ("The helper reads back in the target Space.", "The helper restores to the original Space.", "A single-Space profile or missing bridge is BLOCKED, not PASS."),
+        ("Always attempt to move the helper back to the original Space.", "Verify helper Space membership in the run report."),
+    ),
+    RegressionCase(
         "RM-DISPLAY-001",
         "Multi-display restore ownership",
-        "conditional",
+        "core",
         "desktop-disruptive",
         "probe",
         ("macos-27", "multi-display", "skylight"),
@@ -211,6 +223,18 @@ CASES: Tuple[RegressionCase, ...] = (
         ("Move a helper window into the second display visible frame.", "Run graceful restore with an empty parked set.", "Read back the frame and diagnostics."),
         ("The window remains in the second display visible frame.", "Restore reports zero unrestored windows.", "No diagnostics are emitted."),
         ("Kill the helper app.", "Verify both displays remain connected."),
+    ),
+    RegressionCase(
+        "RM-DISPLAY-003",
+        "Container move-to-display command",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "multi-display", "multi-space", "skylight"),
+        "Move a real Floating Container through moveContainerToDisplay, verify follow, geometry, and target membership, then restore it.",
+        ("Spawn the daemon with two helper windows.", "Float the focused container.", "Move it right with follow=true.", "Verify target Space membership, status focus, tree Floating Container, and relative frame.", "Move it left back to the source display."),
+        ("The command returns moved.", "The target display current Space owns the container.", "The container remains floating.", "Follow focuses the moved window.", "The relative frame is preserved.", "The helper returns to the source Space."),
+        ("Always attempt moveContainerToDisplay left.", "Send quit to the probe daemon.", "Restore the helper's original frame."),
     ),
     RegressionCase(
         "RM-APP-001",
@@ -1109,6 +1133,16 @@ def command_check(args: argparse.Namespace) -> int:
     ids = [case.case_id for case in CASES]
     if len(ids) != len(set(ids)):
         errors.append("case IDs are not unique")
+    required_core_probe_ids = {
+        "RM-SPACE-001",
+        "RM-SPACE-002",
+        "RM-DISPLAY-001",
+        "RM-DISPLAY-003",
+    }
+    core_probe_ids = {case.case_id for case in CASES if case.suite == "core" and case.runner == "probe"}
+    missing_required = required_core_probe_ids - core_probe_ids
+    if missing_required:
+        errors.append(f"missing required core probe cases: {sorted(missing_required)}")
     for case in CASES:
         if not case.purpose or not case.steps or not case.expected or not case.cleanup:
             errors.append(f"{case.case_id} has incomplete case metadata")

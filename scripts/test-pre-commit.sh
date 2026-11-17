@@ -149,6 +149,35 @@ SWIFT
 
 
 
+test_worktree_rust_test_rename_without_ledger_is_rejected() {
+    repo=$(new_repo worktree-rust-test-rename)
+    mkdir -p "$repo/crates/sample/src"
+    cat > "$repo/crates/sample/src/lib.rs" <<'RUST'
+#[test]
+fn rust_contract() {}
+RUST
+    commit_baseline "$repo"
+    cat > "$repo/crates/sample/src/lib.rs" <<'RUST'
+#[test]
+fn rust_contract_renamed() {}
+RUST
+    if output=$(cd "$repo" && ./scripts/check-ledger --worktree 2>&1); then
+        printf '%s
+' "$output" >&2
+        fail "expected worktree Rust test rename to be rejected"
+    fi
+    case "$output" in
+        *"Rust tests removed or renamed"*) ;;
+        *)
+            printf '%s
+' "$output" >&2
+            fail "worktree rejection did not identify the Rust test rename"
+            ;;
+    esac
+    pass "rejects worktree Rust test renames without a ledger update"
+}
+
+
 test_rust_test_removal_without_ledger_is_rejected() {
     repo=$(new_repo rust-test-removal)
     mkdir -p "$repo/crates/sample/src"
@@ -396,6 +425,7 @@ test_complete_phase_rejects_pending() {
 }
 
 test_counts_test_declarations_only
+test_worktree_rust_test_rename_without_ledger_is_rejected
 test_rust_test_removal_without_ledger_is_rejected
 test_rust_test_removal_with_recorded_evidence_is_allowed
 test_equal_count_test_replacement_is_rejected

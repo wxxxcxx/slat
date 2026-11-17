@@ -735,8 +735,8 @@ def command_surface(binary: Path, root: Path) -> None:
     check(
         "swap direction",
         ["swap", "right"],
-        {"status": "swapped", "windowA": "101", "windowB": "102"},
-        stdout="Swapped windows #101 and #102",
+        {"status": "swapped", "containerA": "t:101", "containerB": "t:102"},
+        stdout="Swapped containers t:101 and t:102",
         params={"direction": "right"},
     )
     check(
@@ -748,10 +748,66 @@ def command_surface(binary: Path, root: Path) -> None:
     )
     check(
         "swap explicit",
-        ["swap", "101", "102"],
+        ["swap", "t:101", "t:102"],
         {"status": "swapped"},
-        stdout="Swapped windows #101 and #102",
-        params={"windowA": "101", "windowB": "102"},
+        stdout="Swapped containers t:101 and t:102",
+        params={"containerA": "t:101", "containerB": "t:102"},
+    )
+    check(
+        "swap rejected",
+        ["swap", "t:101", "t:101"],
+        {"outcome": "sameContainer"},
+        stdout="sameContainer",
+        params={"containerA": "t:101", "containerB": "t:101"},
+        expected_code=1,
+    )
+    check(
+        "tree human",
+        ["tree"],
+        {"spaces": []},
+        stdout="(No initialized Spaces)",
+        request_method="tree",
+        params=None,
+    )
+    check(
+        "tree json",
+        ["tree", "--json"],
+        {"spaces": []},
+        stdout='"spaces"',
+        request_method="tree",
+        params=None,
+    )
+    check(
+        "space switch next",
+        ["space", "switch", "next"],
+        {"outcome": "switched"},
+        stdout="space next: switched",
+        request_method="switchSpace",
+        params={"direction": "next"},
+    )
+    check(
+        "space move prev with follow",
+        ["space", "move", "prev", "--follow"],
+        {"outcome": "moved"},
+        stdout="space prev: moved",
+        request_method="moveContainerToSpace",
+        params={"direction": "prev", "follow": "true"},
+    )
+    check(
+        "display focus right",
+        ["display", "focus", "right"],
+        {"outcome": "focused"},
+        stdout="display right: focused",
+        request_method="focusDisplay",
+        params={"direction": "right"},
+    )
+    check(
+        "display move by id",
+        ["display", "move", "display-uuid"],
+        {"outcome": "noNeighbour"},
+        stdout="noNeighbour",
+        request_method="moveContainerToDisplay",
+        params={"displayId": "display-uuid"},
     )
     for command, method in (("move", "moveWindow"), ("resize", "resizeWindow")):
         for outcome in ("applied", "refused", "clamped(Rect(x: 1.0, y: 2.0, w: 300.0, h: 200.0))", "noFloatingFocus"):
@@ -808,7 +864,12 @@ def command_surface(binary: Path, root: Path) -> None:
         ["focus", "floating"],
         ["focus", "tiling"],
         ["swap", "left"],
-        ["swap", "101", "102"],
+        ["swap", "t:101", "t:102"],
+        ["tree"],
+        ["space", "switch", "next"],
+        ["space", "move", "prev", "--follow"],
+        ["display", "focus", "right"],
+        ["display", "move", "right"],
         ["move", "right"],
         ["resize", "down"],
         ["rescue"],
@@ -820,7 +881,7 @@ def command_surface(binary: Path, root: Path) -> None:
         expected = "Spool daemon is not running" if args == ["quit"] else "Could not connect"
         if expected not in output:
             raise AssertionError(f"daemon-missing command text missing for {args}: {output!r}")
-        expected_code = 1 if args == ["reconcile"] else 0
+        expected_code = 1 if args[0] in {"reconcile", "tree", "space", "display"} else 0
         if code != expected_code:
             raise AssertionError(f"daemon-missing exit for {args}: {code}, expected {expected_code}")
 
@@ -911,9 +972,9 @@ def rpc_matrix(binary: Path, root: Path) -> None:
             ("swap", None),
             ("swap", {"direction": "left"}),
             ("swap", {"direction": "diagonal"}),
-            ("swap", {"windowA": "1", "windowB": "2"}),
-            ("swap", {"windowA": "1"}),
-            ("swap", {"windowA": "not-a-number", "windowB": "2"}),
+            ("swap", {"containerA": "t:1", "containerB": "t:2"}),
+            ("swap", {"containerA": "t:1"}),
+            ("swap", {"containerA": "not-a-container", "containerB": "t:2"}),
             ("layout", None),
             ("layout", {"orientation": "diagonal"}),
             ("layout", {"orientation": "horizontal"}),
@@ -1027,13 +1088,13 @@ def rust_engine_uds_round_trip(binary: Path, root: Path) -> None:
         assert no_neighbour == {
             "id": "engine-swap-no-neighbour",
             "success": True,
-            "data": {"outcome": "noNeighbour"},
+            "data": {"outcome": "noFocusedContainer"},
         }
         missing_swap = rpc(socket_path, "swap", "engine-swap-missing")
         assert missing_swap["success"] is False
         assert missing_swap["error"] == (
-            "Missing parameters. Try 'swap direction:<left|right|up|down>' or "
-            "'swap windowA:<id> windowB:<id>'"
+            "Swap requires exactly one of 'direction' or paired "
+            "'containerA'/'containerB' parameters"
         )
 
         toggle_cli = run([str(binary), "toggle"], env=env)
@@ -1143,21 +1204,61 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
             "swap-direction",
             params={"direction": "left"},
         )
-        assert swapped == {
-            "id": "swap-direction",
-            "success": True,
-            "data": {"status": "swapped", "windowA": "2", "windowB": "1"},
-        }
+        assert swapped["id"] == "swap-direction"
+        assert swapped["success"] is True
+        assert swapped["data"]["status"] == "swapped"
+        assert swapped["data"]["containerA"].startswith("t:")
+        assert swapped["data"]["containerB"].startswith("t:")
+
+        tree = rpc(socket_path, "tree", "tree-focus")
+        assert tree["success"] is True
+
+        def leaf_container_ids(node):
+            if node["kind"] == "leaf":
+                return [node["containerId"]]
+            return [
+                container_id
+                for child in node["children"]
+                for container_id in leaf_container_ids(child)
+            ]
+
+        leaves = leaf_container_ids(tree["data"]["spaces"][0]["tree"])
         explicit = rpc(
             socket_path,
             "swap",
             "swap-explicit",
-            params={"windowA": "1", "windowB": "3"},
+            params={"containerA": leaves[0], "containerB": leaves[1]},
         )
         assert explicit == {
             "id": "swap-explicit",
             "success": True,
-            "data": {"status": "swapped"},
+            "data": {
+                "status": "swapped",
+                "containerA": leaves[0],
+                "containerB": leaves[1],
+            },
+        }
+        same_container = rpc(
+            socket_path,
+            "swap",
+            "swap-same-container",
+            params={"containerA": leaves[0], "containerB": leaves[0]},
+        )
+        assert same_container == {
+            "id": "swap-same-container",
+            "success": True,
+            "data": {"outcome": "sameContainer"},
+        }
+        missing_container = rpc(
+            socket_path,
+            "swap",
+            "swap-missing-container",
+            params={"containerA": "t:18446744073709551615", "containerB": leaves[0]},
+        )
+        assert missing_container == {
+            "id": "swap-missing-container",
+            "success": True,
+            "data": {"outcome": "notFound"},
         }
 
         assert rpc(socket_path, "quit", "focus-quit")["success"] is True

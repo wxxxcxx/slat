@@ -5,9 +5,10 @@
 use spool_domain::{
     DiagnosticCategory, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId,
     DisplayInfo, LiveWindow, PermissionReading, PermissionStatus, PointerEvent,
-    PointerEventObserving, PointerReading, ProcessId, ReadError, Rect, SpaceId, SystemEvent,
-    SystemEventObserving, Window, WindowFilterOptions, WindowId, WindowLimits,
-    WindowObservationFailure, WindowObserving, WindowReading, WindowWriteError, WindowWriting,
+    PointerEventObserving, PointerReading, PointerWriting, ProcessId, ReadError, Rect, SpaceId,
+    SpaceInfo, SpaceSwitchOutcome, SpaceSwitching, SpaceType, SystemEvent, SystemEventObserving,
+    Window, WindowFilterOptions, WindowId, WindowLimits, WindowObservationFailure, WindowObserving,
+    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -40,7 +41,16 @@ impl Default for ScriptedDesktopState {
                 frame: Rect::new(0.0, 0.0, 1440.0, 900.0),
                 visible_frame: Rect::new(0.0, 25.0, 1440.0, 850.0),
                 menu_bar_height: 25.0,
-                spaces: Some(vec![SpaceId(1), SpaceId(2)]),
+                spaces: Some(vec![
+                    SpaceInfo {
+                        id: SpaceId(1),
+                        kind: SpaceType::UserDesktop,
+                    },
+                    SpaceInfo {
+                        id: SpaceId(2),
+                        kind: SpaceType::UserDesktop,
+                    },
+                ]),
                 current_space: Some(SpaceId(1)),
                 name: "Scripted Display".into(),
                 is_active: true,
@@ -118,6 +128,38 @@ impl WindowReading for ScriptedDesktop {
     }
 }
 
+impl PointerWriting for ScriptedDesktop {
+    fn warp_pointer(&self, point: spool_domain::Point) -> Result<(), ReadError> {
+        self.0.borrow_mut().pointer = point;
+        Ok(())
+    }
+}
+
+impl SpaceSwitching for ScriptedDesktop {
+    fn switch_space(&self, space: SpaceId, display: &DisplayId) -> SpaceSwitchOutcome {
+        let mut state = self.0.borrow_mut();
+        if let Some(target) = state
+            .displays
+            .iter_mut()
+            .find(|candidate| &candidate.id == display)
+        {
+            target.current_space = Some(space);
+        }
+        state.current_space = space;
+        SpaceSwitchOutcome::Switched
+    }
+}
+
+impl WindowSpaceMoving for ScriptedDesktop {
+    fn move_windows_to_space(
+        &self,
+        _window_ids: &[WindowId],
+        _space: SpaceId,
+    ) -> WindowSpaceMoveOutcome {
+        WindowSpaceMoveOutcome::Dispatched
+    }
+}
+
 impl DisplayAndSpaceReading for ScriptedDesktop {
     fn displays(&self) -> Result<Vec<DisplayInfo>, ReadError> {
         Ok(self.0.borrow().displays.clone())
@@ -130,7 +172,12 @@ impl DisplayAndSpaceReading for ScriptedDesktop {
             .displays
             .iter()
             .find(|candidate| &candidate.id == display)
-            .and_then(|candidate| candidate.spaces.clone()))
+            .and_then(|candidate| {
+                candidate
+                    .spaces
+                    .as_ref()
+                    .map(|spaces| spaces.iter().map(|space| space.id).collect())
+            }))
     }
 
     fn current_space(&self, display: &DisplayId) -> Result<Option<SpaceId>, ReadError> {

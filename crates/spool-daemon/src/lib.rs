@@ -11,14 +11,13 @@ mod standin_host;
 
 use debug_seam::e2e_empty_desktop;
 use engine_host::{EngineHost, EngineHostDependencies, EngineUiPorts, FileDiagnostics};
-use hotkey_router::request_for_action;
+use hotkey_router::request_for_binding;
 use rpc_pump::{MainThreadCall, MainThreadInput};
 use serde_json::{Value, json};
 use snapshot_worker::ThreadedSnapshotWorker;
 use spool_config::{load_startup, user_config_path};
 use spool_domain::{
-    HotkeyAction, PointerEventObserving, StandInPresentationSpec, SystemEventObserving,
-    WindowObserving,
+    PointerEventObserving, StandInPresentationSpec, SystemEventObserving, WindowObserving,
 };
 use spool_ipc::{RPC_SCHEMA, RPCMethod, RPCRequest, RPCResponse, ReceiveOutcome, RpcServer};
 use spool_platform::{
@@ -261,15 +260,16 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                 }
                 MainThreadInput::Hotkey(action) => {
                     hotkey_sequence += 1;
-                    let request = request_for_action(action, format!("hotkey-{hotkey_sequence}"));
+                    let hotkey_action = action.action;
+                    let request = request_for_binding(action, format!("hotkey-{hotkey_sequence}"));
                     let method = request.method.clone();
                     log_event(
                         &log_path,
                         &version,
                         "hotkey_action",
-                        json!({"action": action.as_str(), "method": method}),
+                        json!({"action": hotkey_action.as_str(), "method": method}),
                     );
-                    if action == HotkeyAction::Quit {
+                    if hotkey_action == spool_domain::HotkeyAction::Quit {
                         hotkeys.borrow_mut().stop();
                         log_event(
                             &log_path,
@@ -284,14 +284,14 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                         &version,
                         "hotkey_action_result",
                         json!({
-                            "action": action.as_str(),
+                            "action": hotkey_action.as_str(),
                             "method": method,
                             "success": response.success,
                             "error": response.error,
                             "data": response.data,
                         }),
                     );
-                    if action == HotkeyAction::Quit {
+                    if hotkey_action == spool_domain::HotkeyAction::Quit {
                         log_event(
                             &log_path,
                             &version,
@@ -695,76 +695,30 @@ fn dispatch_value(
             }
         }
         RPCMethod::Swap => {
-            let params = request.params.as_ref();
-            if let Some(raw_direction) = params.and_then(|params| params.get("direction")) {
-                let Some(direction) = spool_domain::FocusCommand::parse(raw_direction)
-                    .and_then(spool_domain::FocusCommand::direction)
-                else {
-                    return RPCResponse::failure(
-                        request.id.clone(),
-                        format!("Unknown swap direction '{raw_direction}'"),
-                    );
-                };
-                return match engine.execute(spool_domain::EngineCommand::Swap(direction)) {
-                    spool_domain::EngineCommandResult::Swapped {
-                        windows: Some((window_a, window_b)),
-                    } => RPCResponse::success(
-                        request.id.clone(),
-                        json!({
-                            "status": "swapped",
-                            "windowA": window_a.0.to_string(),
-                            "windowB": window_b.0.to_string(),
-                        }),
-                    ),
-                    spool_domain::EngineCommandResult::Swapped { windows: None } => {
-                        RPCResponse::success(request.id.clone(), json!({"outcome": "noNeighbour"}))
+            let Some(swap) = parse_swap_request(request.params.as_ref()) else {
+                return RPCResponse::failure(
+                    request.id.clone(),
+                    "Swap requires exactly one of 'direction' or paired 'containerA'/'containerB' parameters",
+                );
+            };
+            let command = match swap {
+                SwapRequest::Direction(direction) => spool_domain::EngineCommand::Swap(direction),
+                SwapRequest::Containers(container_a, container_b) => {
+                    spool_domain::EngineCommand::SwapContainers {
+                        container_a,
+                        container_b,
                     }
-                    _ => RPCResponse::failure(
-                        request.id.clone(),
-                        "Swap command returned a non-swap result",
-                    ),
-                };
+                }
+            };
+            match engine.execute(command) {
+                spool_domain::EngineCommandResult::Swapped { outcome } => {
+                    RPCResponse::success(request.id.clone(), swap_outcome_payload(outcome))
+                }
+                _ => RPCResponse::failure(
+                    request.id.clone(),
+                    "Swap command returned a non-swap result",
+                ),
             }
-
-            if params.is_some_and(|params| {
-                params.contains_key("windowA") || params.contains_key("windowB")
-            }) {
-                let Some(window_a) = params
-                    .and_then(|params| params.get("windowA"))
-                    .and_then(|value| value.parse::<u32>().ok())
-                else {
-                    return RPCResponse::failure(
-                        request.id.clone(),
-                        "Missing or invalid windowA / windowB parameters",
-                    );
-                };
-                let Some(window_b) = params
-                    .and_then(|params| params.get("windowB"))
-                    .and_then(|value| value.parse::<u32>().ok())
-                else {
-                    return RPCResponse::failure(
-                        request.id.clone(),
-                        "Missing or invalid windowA / windowB parameters",
-                    );
-                };
-                return match engine.execute(spool_domain::EngineCommand::SwapWindows {
-                    window_a: spool_domain::WindowId(window_a),
-                    window_b: spool_domain::WindowId(window_b),
-                }) {
-                    spool_domain::EngineCommandResult::Swapped { .. } => {
-                        RPCResponse::success(request.id.clone(), json!({"status": "swapped"}))
-                    }
-                    _ => RPCResponse::failure(
-                        request.id.clone(),
-                        "Swap command returned a non-swap result",
-                    ),
-                };
-            }
-
-            RPCResponse::failure(
-                request.id.clone(),
-                "Missing parameters. Try 'swap direction:<left|right|up|down>' or 'swap windowA:<id> windowB:<id>'",
-            )
         }
         RPCMethod::MoveWindow => {
             let raw_direction = request
@@ -820,6 +774,59 @@ fn dispatch_value(
                 "Toggle floating returned a non-layer result",
             ),
         },
+        RPCMethod::Tree => RPCResponse::success(request.id.clone(), engine.tree_payload()),
+        RPCMethod::SwitchSpace => {
+            let Some(target) = parse_space_target(request.params.as_ref(), false) else {
+                return RPCResponse::failure(
+                    request.id.clone(),
+                    "switchSpace requires exactly one of 'direction' or 'spaceId'",
+                );
+            };
+            let outcome = engine.switch_space_target(target);
+            RPCResponse::success(request.id.clone(), json!({"outcome": outcome.as_str()}))
+        }
+        RPCMethod::MoveContainerToSpace => {
+            let Some(target) = parse_space_target(request.params.as_ref(), true) else {
+                return RPCResponse::failure(
+                    request.id.clone(),
+                    "moveContainerToSpace requires exactly one of 'direction' or 'spaceId'",
+                );
+            };
+            let Some(follow) = parse_follow(request.params.as_ref()) else {
+                return RPCResponse::failure(
+                    request.id.clone(),
+                    "Invalid 'follow' parameter; expected true or false",
+                );
+            };
+            let outcome = engine.move_focused_container_to_space(target, follow);
+            RPCResponse::success(request.id.clone(), json!({"outcome": outcome.as_str()}))
+        }
+        RPCMethod::FocusDisplay => {
+            let Some(target) = parse_display_target(request.params.as_ref(), false) else {
+                return RPCResponse::failure(
+                    request.id.clone(),
+                    "focusDisplay requires exactly one of 'direction' or 'displayId'",
+                );
+            };
+            let outcome = engine.focus_display_target(target);
+            RPCResponse::success(request.id.clone(), json!({"outcome": outcome.as_str()}))
+        }
+        RPCMethod::MoveContainerToDisplay => {
+            let Some(target) = parse_display_target(request.params.as_ref(), true) else {
+                return RPCResponse::failure(
+                    request.id.clone(),
+                    "moveContainerToDisplay requires exactly one of 'direction' or 'displayId'",
+                );
+            };
+            let Some(follow) = parse_follow(request.params.as_ref()) else {
+                return RPCResponse::failure(
+                    request.id.clone(),
+                    "Invalid 'follow' parameter; expected true or false",
+                );
+            };
+            let outcome = engine.move_focused_container_to_display(target, follow);
+            RPCResponse::success(request.id.clone(), json!({"outcome": outcome.as_str()}))
+        }
         RPCMethod::Quit => {
             let report = engine.shutdown();
             RPCResponse::success(
@@ -827,6 +834,115 @@ fn dispatch_value(
                 json!({"status": "shutting_down", "unrestored": report.unrestored}),
             )
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SwapRequest {
+    Direction(spool_domain::FocusDirection),
+    Containers(spool_domain::ContainerId, spool_domain::ContainerId),
+}
+
+fn parse_swap_request(
+    params: Option<&std::collections::HashMap<String, String>>,
+) -> Option<SwapRequest> {
+    let params = params?;
+    if params.len() == 1
+        && let Some(direction) = params.get("direction")
+    {
+        return spool_domain::FocusCommand::parse(direction)
+            .and_then(spool_domain::FocusCommand::direction)
+            .map(SwapRequest::Direction);
+    }
+    if params.len() == 2
+        && let Some(container_a) = params.get("containerA")
+        && let Some(container_b) = params.get("containerB")
+    {
+        return Some(SwapRequest::Containers(
+            container_a.parse().ok()?,
+            container_b.parse().ok()?,
+        ));
+    }
+    None
+}
+
+fn swap_outcome_payload(outcome: spool_domain::ContainerSwapOutcome) -> Value {
+    match outcome {
+        spool_domain::ContainerSwapOutcome::Swapped {
+            container_a,
+            container_b,
+        } => json!({
+            "status": "swapped",
+            "containerA": spool_domain::ContainerId::tiling(container_a).to_string(),
+            "containerB": spool_domain::ContainerId::tiling(container_b).to_string(),
+        }),
+        spool_domain::ContainerSwapOutcome::Rejected(rejection) => {
+            json!({"outcome": rejection.as_str()})
+        }
+    }
+}
+
+fn parse_space_target(
+    params: Option<&std::collections::HashMap<String, String>>,
+    allow_follow: bool,
+) -> Option<spool_domain::SpaceTarget> {
+    let params = params?;
+    if params.keys().any(|key| {
+        !(matches!(key.as_str(), "direction" | "spaceId") || allow_follow && key == "follow")
+    }) {
+        return None;
+    }
+    let direction = params.get("direction");
+    let space_id = params.get("spaceId");
+    match (direction, space_id) {
+        (Some(direction), None) => match direction.as_str() {
+            "next" => Some(spool_domain::SpaceTarget::Step(
+                spool_domain::SpaceStep::Next,
+            )),
+            "prev" => Some(spool_domain::SpaceTarget::Step(
+                spool_domain::SpaceStep::Prev,
+            )),
+            _ => None,
+        },
+        (None, Some(space_id)) => space_id
+            .parse::<u64>()
+            .ok()
+            .map(|id| spool_domain::SpaceTarget::Id(spool_domain::SpaceId(id))),
+        _ => None,
+    }
+}
+
+fn parse_display_target(
+    params: Option<&std::collections::HashMap<String, String>>,
+    allow_follow: bool,
+) -> Option<spool_domain::DisplayTarget> {
+    let params = params?;
+    if params.keys().any(|key| {
+        !(matches!(key.as_str(), "direction" | "displayId") || allow_follow && key == "follow")
+    }) {
+        return None;
+    }
+    let direction = params.get("direction");
+    let display_id = params.get("displayId");
+    match (direction, display_id) {
+        (Some(direction), None) => spool_domain::FocusCommand::parse(direction)
+            .and_then(spool_domain::FocusCommand::direction)
+            .map(spool_domain::DisplayTarget::Direction),
+        (None, Some(display_id)) => Some(spool_domain::DisplayTarget::Id(spool_domain::DisplayId(
+            display_id.clone(),
+        ))),
+        _ => None,
+    }
+}
+
+fn parse_follow(params: Option<&std::collections::HashMap<String, String>>) -> Option<bool> {
+    match params
+        .and_then(|params| params.get("follow"))
+        .map(String::as_str)
+    {
+        None | Some("false") => Some(false),
+        Some("true") => Some(true),
+        Some(_) => None,
     }
 }
 
@@ -923,12 +1039,166 @@ fn unix_time() -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{RpcAdmission, rpc_admission};
+    use super::{
+        RpcAdmission, parse_display_target, parse_follow, parse_space_target, rpc_admission,
+    };
+    use serde_json::json;
     use spool_ipc::RPCMethod;
+    use std::collections::HashMap;
 
     #[test]
     fn unknown_method_is_classified_before_the_busy_gate() {
         assert_eq!(rpc_admission(None, true), RpcAdmission::Unknown);
+    }
+
+    #[test]
+    fn swap_outcome_payload_reports_success_rejection_and_no_neighbour_truthfully() {
+        assert_eq!(
+            super::swap_outcome_payload(spool_domain::ContainerSwapOutcome::Swapped {
+                container_a: spool_domain::NodeId(11),
+                container_b: spool_domain::NodeId(12),
+            }),
+            json!({
+                "status": "swapped",
+                "containerA": "t:11",
+                "containerB": "t:12",
+            })
+        );
+        assert_eq!(
+            super::swap_outcome_payload(spool_domain::ContainerSwapOutcome::Rejected(
+                spool_domain::ContainerSwapRejection::OverlappingSubtrees,
+            )),
+            json!({"outcome": "overlappingSubtrees"})
+        );
+        assert_eq!(
+            super::swap_outcome_payload(spool_domain::ContainerSwapOutcome::Rejected(
+                spool_domain::ContainerSwapRejection::NoNeighbour,
+            )),
+            json!({"outcome": "noNeighbour"})
+        );
+    }
+
+    #[test]
+    fn space_and_display_parameter_names_are_distinct_and_validated() {
+        assert_eq!(
+            parse_space_target(
+                Some(&HashMap::from([("direction".into(), "next".into())])),
+                false
+            ),
+            Some(spool_domain::SpaceTarget::Step(
+                spool_domain::SpaceStep::Next
+            ))
+        );
+        assert_eq!(
+            parse_space_target(
+                Some(&HashMap::from([("spaceId".into(), "368".into())])),
+                false
+            ),
+            Some(spool_domain::SpaceTarget::Id(spool_domain::SpaceId(368)))
+        );
+        assert_eq!(
+            parse_space_target(
+                Some(&HashMap::from([
+                    ("direction".into(), "next".into()),
+                    ("spaceId".into(), "368".into())
+                ])),
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            parse_space_target(
+                Some(&HashMap::from([
+                    ("direction".into(), "next".into()),
+                    ("displayId".into(), "display-uuid".into())
+                ])),
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            parse_display_target(
+                Some(&HashMap::from([("direction".into(), "right".into())])),
+                false
+            ),
+            Some(spool_domain::DisplayTarget::Direction(
+                spool_domain::FocusDirection::Right
+            ))
+        );
+        assert_eq!(
+            parse_display_target(
+                Some(&HashMap::from([(
+                    "displayId".into(),
+                    "display-uuid".into()
+                )])),
+                false
+            ),
+            Some(spool_domain::DisplayTarget::Id(spool_domain::DisplayId(
+                "display-uuid".into()
+            )))
+        );
+        assert_eq!(
+            parse_display_target(
+                Some(&HashMap::from([
+                    ("direction".into(), "right".into()),
+                    ("spaceId".into(), "368".into())
+                ])),
+                false
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn swap_parameters_require_one_unambiguous_form() {
+        assert_eq!(
+            super::parse_swap_request(Some(&HashMap::from([("direction".into(), "left".into())]))),
+            Some(super::SwapRequest::Direction(
+                spool_domain::FocusDirection::Left
+            ))
+        );
+        assert_eq!(
+            super::parse_swap_request(Some(&HashMap::from([
+                ("containerA".into(), "t:1".into()),
+                ("containerB".into(), "t:2".into())
+            ]))),
+            Some(super::SwapRequest::Containers(
+                spool_domain::ContainerId::tiling(spool_domain::NodeId(1)),
+                spool_domain::ContainerId::tiling(spool_domain::NodeId(2)),
+            ))
+        );
+        for mixed in [
+            HashMap::from([
+                ("direction".into(), "left".into()),
+                ("containerA".into(), "t:1".into()),
+                ("containerB".into(), "t:2".into()),
+            ]),
+            HashMap::from([
+                ("containerA".into(), "t:1".into()),
+                ("containerB".into(), "t:2".into()),
+                ("extra".into(), "value".into()),
+            ]),
+            HashMap::from([("containerA".into(), "t:1".into())]),
+        ] {
+            assert_eq!(super::parse_swap_request(Some(&mixed)), None);
+        }
+    }
+
+    #[test]
+    fn follow_accepts_only_boolean_strings_and_defaults_to_false() {
+        assert_eq!(parse_follow(None), Some(false));
+        assert_eq!(
+            parse_follow(Some(&HashMap::from([("follow".into(), "true".into())]))),
+            Some(true)
+        );
+        assert_eq!(
+            parse_follow(Some(&HashMap::from([("follow".into(), "false".into())]))),
+            Some(false)
+        );
+        assert_eq!(
+            parse_follow(Some(&HashMap::from([("follow".into(), "yes".into())]))),
+            None
+        );
     }
 
     #[test]

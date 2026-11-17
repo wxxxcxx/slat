@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Check repository documents that encode executable or cross-file contracts."""
+from __future__ import annotations
+
+import re
+import runpy
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_KEYS = ROOT / "crates/spool-config/resources/default.lua"
+ADR_KEYS = ROOT / "docs/adr/0005-user-config-is-a-lua-script.md"
+LUA_SPEC = ROOT / ".scratch/lua-config/spec.md"
+RM_RUNNER = ROOT / "scripts/real-machine-regression"
+RM_DOC = ROOT / "docs/agents/real-machine-regression.md"
+REQUIRED_CORE_PROBES = {
+    "RM-SPACE-001",
+    "RM-SPACE-002",
+    "RM-DISPLAY-001",
+    "RM-DISPLAY-003",
+}
+
+
+def fail(message: str) -> None:
+    print(f"doc contract check: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def command(*args: str) -> str:
+    result = subprocess.run(args, cwd=ROOT, text=True, capture_output=True)
+    if result.returncode != 0:
+        fail(result.stderr.strip() or f"command failed: {' '.join(args)}")
+    return result.stdout
+
+
+def changed_paths() -> set[Path]:
+    paths = set()
+    diff = command("git", "diff", "--name-only", "HEAD", "--").splitlines()
+    paths.update(Path(path) for path in diff)
+    untracked = command("git", "ls-files", "--others", "--exclude-standard").splitlines()
+    paths.update(Path(path) for path in untracked)
+    return paths
+
+
+def check_default_key_contract() -> None:
+    text = DEFAULT_KEYS.read_text(encoding="utf-8")
+    count = len(re.findall(r"\{\s*chord\s*=", text))
+    if count == 0:
+        fail("default.lua contains no key bindings")
+    for path in (ADR_KEYS, LUA_SPEC):
+        source = path.read_text(encoding="utf-8")
+        numbers = {
+            int(value)
+            for value in re.findall(r"(\d+)\s*条默认快捷键", source)
+        }
+        numbers.update(
+            int(value)
+            for value in re.findall(r"当前写出的\s*(\d+)\s*条", source)
+        )
+        if numbers and numbers != {count}:
+            fail(f"{path.relative_to(ROOT)} records {sorted(numbers)} default bindings, file has {count}")
+
+
+def check_real_machine_core_contract() -> None:
+    module = runpy.run_path(str(RM_RUNNER))
+    cases = module["CASES"]
+    selected = {case.case_id for case in module["selected_cases"](None, "core")}
+    missing = REQUIRED_CORE_PROBES - selected
+    if missing:
+        fail(f"core suite is missing required probe cases: {sorted(missing)}")
+    document = RM_DOC.read_text(encoding="utf-8")
+    for case_id in sorted(REQUIRED_CORE_PROBES):
+        if not any(case.case_id == case_id and case.runner == "probe" for case in cases):
+            fail(f"{case_id} is not a probe-backed regression case")
+        if case_id not in document:
+            fail(f"{case_id} is missing from docs/agents/real-machine-regression.md")
+
+
+def check_changed_tickets() -> None:
+    for path in sorted(changed_paths()):
+        if not path.is_file() or path.suffix != ".md" or "/issues/" not in path.as_posix():
+            continue
+        text = path.read_text(encoding="utf-8")
+        if not re.search(r"^Status:\s*resolved\s*$", text, re.MULTILINE):
+            continue
+        if re.search(r"^\s*-\s*\[ \]", text, re.MULTILINE):
+            fail(f"{path.relative_to(ROOT)} is resolved with unchecked acceptance items")
+        if not re.search(r"^## Answer\s*$", text, re.MULTILINE):
+            fail(f"{path.relative_to(ROOT)} is resolved without an Answer section")
+
+
+def main() -> int:
+    check_default_key_contract()
+    check_real_machine_core_contract()
+    check_changed_tickets()
+    print("document contracts passed")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

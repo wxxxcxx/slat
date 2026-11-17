@@ -231,6 +231,12 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Method：切换到一个不同的 managed Space，读回 current/active Space，再切回原 Space。
 - Pass：目标 Space 成为 current 与 active；原 Space 恢复。单 Space profile 是 `BLOCKED`。
 
+### RM-SPACE-002 — Window-to-Space bridge
+
+- Profile：`multi-space`、`skylight`
+- Method：把一个 helper 窗口移到另一个 managed Space，读回 membership，再移回原 Space。
+- Pass：helper 在目标 Space 与原始 Space 的 membership 都能在规定时间内读回。单 Space 或 bridge 不可用时是 `BLOCKED`，不是 `PASS`。
+
 ### RM-DISPLAY-001 — Multi-display restore ownership
 
 - Profile：`multi-display`
@@ -277,6 +283,12 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 - Method：人类先无修饰拖动 Chrome 标签/窗口，再按住 Cmd+Alt 拖动窗口；Agent 在操作前后读取树与窗口事实。
 - Pass：无修饰拖动不被 Spool 打断，Chrome 原生合并成功；Cmd+Alt 只在 mouse-up 后交换一次；无 stuck dragging gate。
+
+### RM-DISPLAY-003 — Container move-to-display command
+
+- Profile：`multi-display`、`multi-space`、`skylight`
+- Method：把 focused helper 浮窗通过真实 daemon 的 `moveContainerToDisplay` 移到另一块显示器，验证 follow、membership、Floating Container 与相对 frame，再移回源显示器。
+- Pass：命令返回 `moved`；目标显示器当前 Space 拥有该容器；容器仍在 Floating Layer；follow 聚焦该窗口；相对几何保持；helper 恢复源 Space。缺少第二块显示器或普通 Space 时是 `BLOCKED`。
 
 ### RM-DISPLAY-002 — Physical display hot-plug
 

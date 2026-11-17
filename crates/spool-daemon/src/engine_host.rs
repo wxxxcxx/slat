@@ -14,18 +14,41 @@ pub(crate) use diagnostics::FileDiagnostics;
 use crate::debug_seam::e2e_empty_desktop;
 use crate::standin_host::EngineStandIns;
 use spool_domain::{
-    DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayInfo, DragGesture,
-    EngineCommand, EngineCommandResult, EngineState, FloatingGeometry, FocusBackdropPlacement,
-    FocusBackdropPresenting, FocusDirection, FocusOwner, GeometryOutcome, InteractionPresenting,
-    LayoutConfig, PointerEventObserving, PointerReading, ProcessId, ReconcileGate,
-    ReconcileScheduler, Rect, SharedDragGate, SplitHandleDrag, SyncStep, SystemEventObserving,
-    WindowFilterOptions, WindowId, WindowObservationFailure, WindowObserving, WindowReading,
-    WindowWriting, apply_layout, split_handle_placements,
+    ContainerId, ContainerMoveOutcome, ContainerSwapOutcome, ContainerSwapRejection,
+    DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome,
+    DisplayInfo, DisplayTarget, DragGesture, EngineCommand, EngineCommandResult, EngineState,
+    FloatingGeometry, FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection, FocusOwner,
+    GeometryOutcome, InteractionPresenting, LayoutConfig, PointerEventObserving, PointerReading,
+    PointerWriting, ProcessId, ReconcileGate, ReconcileScheduler, Rect, SharedDragGate,
+    SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag, SyncStep,
+    SystemEventObserving, WindowFilterOptions, WindowId, WindowObservationFailure, WindowObserving,
+    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriting, apply_layout,
+    focus_display, resolve_display_target, resolve_space_target, split_handle_placements,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
+
+pub(crate) trait EngineDesktop:
+    WindowReading
+    + DisplayAndSpaceReading
+    + PointerReading
+    + PointerWriting
+    + SpaceSwitching
+    + WindowSpaceMoving
+{
+}
+
+impl<T> EngineDesktop for T where
+    T: WindowReading
+        + DisplayAndSpaceReading
+        + PointerReading
+        + PointerWriting
+        + SpaceSwitching
+        + WindowSpaceMoving
+{
+}
 
 pub(crate) struct EngineUiPorts {
     standins: Box<dyn EngineStandIns>,
@@ -60,7 +83,7 @@ impl EngineUiPorts {
 
 pub(crate) struct EngineHost<D, W, G>
 where
-    D: WindowReading + DisplayAndSpaceReading + PointerReading,
+    D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
@@ -97,7 +120,7 @@ pub(crate) struct ShutdownReport {
 
 impl<D, W, G> EngineHost<D, W, G>
 where
-    D: WindowReading + DisplayAndSpaceReading + PointerReading,
+    D: EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
@@ -158,8 +181,10 @@ where
                     focused_window: self.engine.focused_window_id(),
                     changed: false,
                 },
-                EngineCommand::Swap(_) | EngineCommand::SwapWindows { .. } => {
-                    EngineCommandResult::Swapped { windows: None }
+                EngineCommand::Swap(_) | EngineCommand::SwapContainers { .. } => {
+                    EngineCommandResult::Swapped {
+                        outcome: ContainerSwapOutcome::Rejected(ContainerSwapRejection::Busy),
+                    }
                 }
             };
         }
@@ -208,7 +233,11 @@ where
                 }
                 self.present_focus_backdrop();
             }
-            EngineCommandResult::Swapped { .. } => self.apply_current_layout(),
+            EngineCommandResult::Swapped { outcome } => {
+                if matches!(outcome, ContainerSwapOutcome::Swapped { .. }) {
+                    self.apply_current_layout();
+                }
+            }
         }
         result
     }
@@ -324,12 +353,441 @@ where
     pub(crate) fn focused_window_id(&self) -> Option<WindowId> {
         self.engine.focused_window_id()
     }
+    pub(crate) fn switch_space_target(&mut self, target: SpaceTarget) -> SpaceSwitchOutcome {
+        let displays = match self.desktop.displays() {
+            Ok(displays) => displays,
+            Err(error) => {
+                self.report_error("display inventory unreadable", error.to_string());
+                return SpaceSwitchOutcome::Failed;
+            }
+        };
+        let Some(focus_display) = self.focus_display(&displays) else {
+            return SpaceSwitchOutcome::Failed;
+        };
+        let Some(resolved) = resolve_space_target(&displays, &focus_display.id, &target) else {
+            return SpaceSwitchOutcome::Failed;
+        };
+        if self.engine.current_space() == Some(resolved.space)
+            && resolved.display.current_space == Some(resolved.space)
+        {
+            return SpaceSwitchOutcome::Noop;
+        }
+        let outcome = self
+            .desktop
+            .switch_space(resolved.space, &resolved.display.id);
+        if outcome == SpaceSwitchOutcome::Switched {
+            self.engine.switch_space(resolved.space);
+            self.adopt_space_if_needed(resolved.space, &resolved.display);
+            self.apply_layout_for(&resolved.display);
+        }
+        outcome
+    }
+
+    pub(crate) fn focus_display_target(&mut self, target: DisplayTarget) -> DisplayFocusOutcome {
+        let displays = match self.desktop.displays() {
+            Ok(displays) => displays,
+            Err(error) => {
+                self.report_error("display inventory unreadable", error.to_string());
+                return DisplayFocusOutcome::Failed;
+            }
+        };
+        let Some(focus_display) = self.focus_display(&displays) else {
+            return DisplayFocusOutcome::Failed;
+        };
+        let Some(target_display) = resolve_display_target(&displays, &focus_display.id, &target)
+        else {
+            return DisplayFocusOutcome::NoNeighbour;
+        };
+        if target_display.id == focus_display.id {
+            return DisplayFocusOutcome::Noop;
+        }
+        let Some(target_space) = target_display.current_space else {
+            return DisplayFocusOutcome::Failed;
+        };
+        self.engine.switch_space(target_space);
+        self.adopt_space_if_needed(target_space, &target_display);
+        if let Some(window_id) = self
+            .focused_container_id()
+            .and_then(|container_id| self.active_window_in_container(target_space, container_id))
+        {
+            if let Err(error) = self.writer.activate(window_id) {
+                self.report_window_error(
+                    "display focus activation refused",
+                    window_id,
+                    error.to_string(),
+                );
+                return DisplayFocusOutcome::Failed;
+            }
+        } else {
+            let center = spool_domain::Point::new(
+                target_display.visible_frame.origin.x
+                    + target_display.visible_frame.size.width / 2.0,
+                target_display.visible_frame.origin.y
+                    + target_display.visible_frame.size.height / 2.0,
+            );
+            if let Err(error) = self.desktop.warp_pointer(center) {
+                self.report_error("pointer move refused", error.to_string());
+                return DisplayFocusOutcome::Failed;
+            }
+        }
+        self.apply_layout_for(&target_display);
+        DisplayFocusOutcome::Focused
+    }
+
+    pub(crate) fn move_focused_container_to_space(
+        &mut self,
+        target: SpaceTarget,
+        follow: bool,
+    ) -> ContainerMoveOutcome {
+        let displays = match self.desktop.displays() {
+            Ok(displays) => displays,
+            Err(error) => {
+                self.report_error("display inventory unreadable", error.to_string());
+                return ContainerMoveOutcome::Failed;
+            }
+        };
+        let Some(focus_display) = self.focus_display(&displays) else {
+            return ContainerMoveOutcome::Failed;
+        };
+        let Some(resolved) = resolve_space_target(&displays, &focus_display.id, &target) else {
+            return ContainerMoveOutcome::Failed;
+        };
+        self.move_focused_container_to_resolved_space(resolved, focus_display, follow)
+    }
+
+    pub(crate) fn move_focused_container_to_display(
+        &mut self,
+        target: DisplayTarget,
+        follow: bool,
+    ) -> ContainerMoveOutcome {
+        let displays = match self.desktop.displays() {
+            Ok(displays) => displays,
+            Err(error) => {
+                self.report_error("display inventory unreadable", error.to_string());
+                return ContainerMoveOutcome::Failed;
+            }
+        };
+        let Some(focus_display) = self.focus_display(&displays) else {
+            return ContainerMoveOutcome::Failed;
+        };
+        let Some(target_display) = resolve_display_target(&displays, &focus_display.id, &target)
+        else {
+            return ContainerMoveOutcome::NoNeighbour;
+        };
+        let Some(space) = target_display.current_space else {
+            return ContainerMoveOutcome::Failed;
+        };
+        self.move_focused_container_to_resolved_space(
+            spool_domain::ResolvedSpaceTarget {
+                display: target_display,
+                space,
+            },
+            focus_display,
+            follow,
+        )
+    }
+
+    fn move_focused_container_to_resolved_space(
+        &mut self,
+        target: spool_domain::ResolvedSpaceTarget,
+        source_display: DisplayInfo,
+        follow: bool,
+    ) -> ContainerMoveOutcome {
+        let Some(container_id) = self.focused_container_id() else {
+            return ContainerMoveOutcome::NoFocusedContainer;
+        };
+        let Some(source_space) = self.engine.current_space() else {
+            return ContainerMoveOutcome::Failed;
+        };
+        if source_space == target.space {
+            return ContainerMoveOutcome::Noop;
+        }
+        let Some(window_ids) = self.engine.container_window_ids(source_space, container_id) else {
+            return ContainerMoveOutcome::Failed;
+        };
+        if window_ids.is_empty() {
+            return ContainerMoveOutcome::Failed;
+        }
+        let floating_geometry = match self.floating_frame_for_transfer(
+            container_id,
+            &source_display,
+            &target.display,
+        ) {
+            Ok(frame) => frame,
+            Err((window_id, reason)) => {
+                self.report_window_error(
+                    "floating container cross-display geometry unreadable",
+                    window_id,
+                    reason,
+                );
+                return ContainerMoveOutcome::Failed;
+            }
+        };
+        match self
+            .desktop
+            .move_windows_to_space(&window_ids, target.space)
+        {
+            WindowSpaceMoveOutcome::Unsupported => return ContainerMoveOutcome::Unsupported,
+            WindowSpaceMoveOutcome::Failed => return ContainerMoveOutcome::Failed,
+            WindowSpaceMoveOutcome::Dispatched => {}
+        }
+
+        let deadline = Instant::now() + container_move_settle_timeout();
+        loop {
+            let observed = window_ids
+                .iter()
+                .filter(|window_id| {
+                    self.desktop
+                        .spaces_of_window(**window_id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|spaces| spaces.contains(&target.space))
+                })
+                .count();
+            if observed == window_ids.len() {
+                if !self.engine.move_container_to_space(
+                    source_space,
+                    target.space,
+                    container_id,
+                    target.display.visible_frame,
+                    false,
+                ) {
+                    self.report_error(
+                        "container move commit failed",
+                        "confirmed platform membership did not match engine container".into(),
+                    );
+                    return ContainerMoveOutcome::Failed;
+                }
+                if let Some((window_id, frame)) = floating_geometry
+                    && let Err(error) = self.writer.place(window_id, frame, false)
+                {
+                    self.report_window_error(
+                        "floating container cross-display geometry refused",
+                        window_id,
+                        error.to_string(),
+                    );
+                    self.scheduler
+                        .mark_dirty(spool_domain::DirtyReason::DisplaysChanged);
+                    return ContainerMoveOutcome::MovedGeometryFailed;
+                }
+                if follow {
+                    match self.desktop.switch_space(target.space, &target.display.id) {
+                        SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {
+                            self.engine.switch_space(target.space);
+                            self.adopt_space_if_needed(target.space, &target.display);
+                            let Some(window_id) =
+                                self.active_window_in_container(target.space, container_id)
+                            else {
+                                self.report_error(
+                                    "followed container has no activatable window",
+                                    "moved container exposed no leaf window".into(),
+                                );
+                                self.restore_follow_source(source_space, &source_display);
+                                return ContainerMoveOutcome::MovedFollowFailed;
+                            };
+                            if let Err(error) = self.writer.activate(window_id) {
+                                self.report_window_error(
+                                    "followed container activation refused",
+                                    window_id,
+                                    error.to_string(),
+                                );
+                                self.restore_follow_source(source_space, &source_display);
+                                return ContainerMoveOutcome::MovedFollowFailed;
+                            }
+                        }
+                        SpaceSwitchOutcome::Unsupported | SpaceSwitchOutcome::Failed => {
+                            self.scheduler
+                                .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
+                            return ContainerMoveOutcome::MovedFollowFailed;
+                        }
+                    }
+                }
+                self.sync_visible_spaces(true);
+                return ContainerMoveOutcome::Moved;
+            }
+            if Instant::now() >= deadline {
+                if observed > 0 {
+                    self.scheduler
+                        .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
+                    self.engine.ensure_space(target.space);
+                    self.sync_visible_spaces(false);
+                    return ContainerMoveOutcome::Partial;
+                }
+                return ContainerMoveOutcome::Failed;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    fn focused_container_id(&self) -> Option<ContainerId> {
+        match self.engine.model().focus_owner() {
+            FocusOwner::Tiling(node_id) => Some(ContainerId::tiling(node_id)),
+            FocusOwner::Floating(window_id) => Some(ContainerId::floating(window_id)),
+            FocusOwner::None => None,
+        }
+    }
+
+    fn restore_follow_source(
+        &mut self,
+        source_space: spool_domain::SpaceId,
+        source_display: &DisplayInfo,
+    ) {
+        match self.desktop.switch_space(source_space, &source_display.id) {
+            SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {}
+            SpaceSwitchOutcome::Unsupported | SpaceSwitchOutcome::Failed => {
+                self.report_error(
+                    "follow failure could not restore source Space",
+                    format!(
+                        "platform did not return to Space #{} on display {}",
+                        source_space.0, source_display.id.0
+                    ),
+                );
+                self.scheduler
+                    .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
+            }
+        }
+        self.engine.switch_space(source_space);
+    }
+
+    fn floating_frame_for_transfer(
+        &self,
+        container_id: ContainerId,
+        source_display: &DisplayInfo,
+        target_display: &DisplayInfo,
+    ) -> Result<Option<(WindowId, Rect)>, (WindowId, String)> {
+        let ContainerId::Floating(window_id) = container_id else {
+            return Ok(None);
+        };
+        if source_display.id == target_display.id {
+            return Ok(None);
+        }
+        let live = self
+            .desktop
+            .live_window(window_id)
+            .map_err(|error| (window_id, error.to_string()))?
+            .ok_or_else(|| (window_id, "window no longer exists".into()))?;
+        let frame = live
+            .frame
+            .ok_or_else(|| (window_id, "floating frame is unreadable".into()))?;
+        let old = source_display.visible_frame;
+        let new = target_display.visible_frame;
+        if old.size.width <= 0.0 || old.size.height <= 0.0 {
+            return Err((window_id, "source display visibleFrame is invalid".into()));
+        }
+        if new.size.width <= 0.0 || new.size.height <= 0.0 {
+            return Err((window_id, "target display visibleFrame is invalid".into()));
+        }
+        let center_x = frame.origin.x + frame.size.width / 2.0;
+        let center_y = frame.origin.y + frame.size.height / 2.0;
+        let rel_x = (center_x - old.origin.x) / old.size.width;
+        let rel_y = (center_y - old.origin.y) / old.size.height;
+        let mut x = new.origin.x + rel_x * new.size.width - frame.size.width / 2.0;
+        let mut y = new.origin.y + rel_y * new.size.height - frame.size.height / 2.0;
+        x = if frame.size.width >= new.size.width {
+            new.origin.x
+        } else {
+            x.clamp(
+                new.origin.x,
+                new.origin.x + new.size.width - frame.size.width,
+            )
+        };
+        y = if frame.size.height >= new.size.height {
+            new.origin.y
+        } else {
+            y.clamp(
+                new.origin.y,
+                new.origin.y + new.size.height - frame.size.height,
+            )
+        };
+        Ok(Some((
+            window_id,
+            Rect::new(x, y, frame.size.width, frame.size.height),
+        )))
+    }
+
+    fn active_window_in_container(
+        &self,
+        space: spool_domain::SpaceId,
+        container_id: ContainerId,
+    ) -> Option<WindowId> {
+        match container_id {
+            ContainerId::Floating(window_id) => Some(window_id),
+            ContainerId::Tiling(node_id) => {
+                let tree = self.engine.tree_for_space(space)?;
+                let node = tree.find_node(node_id)?;
+                let leaf_id = tree.descend_focused(node);
+                tree.find_node(leaf_id)?.window_id()
+            }
+        }
+    }
+
+    fn focus_display(&self, displays: &[DisplayInfo]) -> Option<DisplayInfo> {
+        let focused_spaces = match self.engine.model().focus_owner() {
+            FocusOwner::Floating(window_id) => {
+                self.desktop.spaces_of_window(window_id).ok().flatten()
+            }
+            FocusOwner::Tiling(node_id) => self
+                .engine
+                .model()
+                .tree
+                .find_node(node_id)
+                .map(|node| self.engine.model().tree.descend_focused(node))
+                .and_then(|leaf_id| {
+                    self.engine
+                        .model()
+                        .tree
+                        .find_node(leaf_id)
+                        .and_then(|node| node.window_id())
+                })
+                .and_then(|window_id| self.desktop.spaces_of_window(window_id).ok().flatten()),
+            FocusOwner::None => None,
+        };
+        focus_display(displays, focused_spaces.as_deref()).cloned()
+    }
+
+    pub(crate) fn tree_payload(&self) -> serde_json::Value {
+        let displays = self.desktop.displays().unwrap_or_default();
+        let spaces = self
+            .engine
+            .initialized_spaces()
+            .into_iter()
+            .map(|space| {
+                let owner = displays.iter().find(|display| {
+                    display
+                        .spaces
+                        .as_ref()
+                        .is_some_and(|spaces| spaces.iter().any(|item| item.id == space))
+                });
+                let tree = self.engine.tree_for_space(space);
+                let floating = self.engine.floating_layer_for_space(space);
+                serde_json::json!({
+                    "spaceId": space.0.to_string(),
+                    "displayId": owner.map(|display| display.id.0.clone()).unwrap_or_default(),
+                    "current": self.engine.current_space() == Some(space),
+                    "tree": tree.and_then(|tree| tree.root()).map(|root| {
+                        container_json(root, self.engine.model().focus_owner())
+                    }),
+                    "floating": floating.map(|layer| layer.order().iter().map(|window_id| {
+                        serde_json::json!({
+                            "containerId": ContainerId::floating(*window_id).to_string(),
+                            "windowId": window_id.0.to_string(),
+                            "focused": self.engine.model().focus_owner() == FocusOwner::Floating(*window_id),
+                        })
+                    }).collect::<Vec<_>>()).unwrap_or_default(),
+                })
+            })
+            .collect::<Vec<_>>();
+        serde_json::json!({"spaces": spaces})
+    }
 
     #[cfg(debug_assertions)]
     pub(crate) fn seed_focus_tree_for_e2e(&mut self) {
         let Some(display) = self.target_display() else {
             return;
         };
+        if let Some(space) = self.read_active_space() {
+            self.engine.switch_space(space);
+        }
         self.engine.retile(
             &[WindowId(1), WindowId(2), WindowId(3)],
             display.visible_frame,
@@ -347,6 +805,9 @@ where
         let Some(display) = self.target_display() else {
             return;
         };
+        if let Some(space) = self.read_active_space() {
+            self.engine.switch_space(space);
+        }
         self.engine
             .retile(&[WindowId(1), WindowId(2)], display.visible_frame);
         self.engine.add_floating_window(WindowId(101));
@@ -387,7 +848,7 @@ where
         if !self.engine.tiling_enabled() || !self.desktop_io_enabled || e2e_empty_desktop() {
             return;
         }
-        self.sync_visible_spaces();
+        self.sync_visible_spaces(true);
     }
 
     fn current_managed_live_windows(
@@ -426,10 +887,10 @@ where
         if !self.engine.tiling_enabled() || !self.desktop_io_enabled || e2e_empty_desktop() {
             return;
         }
-        self.sync_visible_spaces();
+        self.sync_visible_spaces(true);
     }
 
-    fn sync_visible_spaces(&mut self) {
+    fn sync_visible_spaces(&mut self, apply_layout: bool) {
         let visible = match self.visible_spaces() {
             Ok(visible) => visible,
             Err(error) => {
@@ -455,7 +916,9 @@ where
                     continue;
                 }
             }
-            self.apply_layout_for(&display);
+            if apply_layout {
+                self.apply_layout_for(&display);
+            }
         }
         self.retain_managed_standins();
         // Processing several visible Spaces temporarily changes the model's
@@ -551,14 +1014,13 @@ where
         active_space: spool_domain::SpaceId,
         display: &DisplayInfo,
     ) {
-        if self.engine.current_space() == Some(active_space) {
-            return;
-        }
         // Stand-ins are transient windows tied to their own Space. Keep them
         // alive while switching so returning to a Space can reuse them; only
         // actual removal from the managed roster dismisses a stand-in.
-        self.engine.switch_space(active_space);
-        self.report_state_transition("space changed", "space", active_space.0.to_string());
+        if self.engine.current_space() != Some(active_space) {
+            self.engine.switch_space(active_space);
+            self.report_state_transition("space changed", "space", active_space.0.to_string());
+        }
 
         if !self.engine.model().tree.all_window_ids().is_empty() {
             return;
@@ -668,6 +1130,7 @@ where
             match self.desktop.spaces_of_window(window_id) {
                 Ok(Some(spaces)) if !spaces.is_empty() && spaces.contains(&current_space) => {}
                 Ok(Some(spaces)) => {
+                    let was_floating = self.engine.is_floating_container(window_id);
                     self.remove_from_current_space(window_id);
                     changed = true;
                     if !live.is_hidden
@@ -675,11 +1138,16 @@ where
                         && !live.is_full_screen
                         && let Some(target_space) = spaces.first().copied()
                     {
-                        self.engine.insert_into_initialized_space(
-                            target_space,
-                            window_id,
-                            display.visible_frame,
-                        );
+                        if was_floating {
+                            self.engine
+                                .insert_floating_into_initialized_space(target_space, window_id);
+                        } else {
+                            self.engine.insert_into_initialized_space(
+                                target_space,
+                                window_id,
+                                display.visible_frame,
+                            );
+                        }
                     }
                 }
                 Ok(None) => {
@@ -698,11 +1166,9 @@ where
 
         // Closed windows leave every parked Space tree; a window whose Space
         // read fails is retained and diagnosed rather than treated as empty.
-        for space in self.engine.initialized_spaces() {
-            let Some(tree) = self.engine.tree_for_space(space) else {
-                continue;
-            };
-            let ids = tree.all_window_ids();
+        let initialized_spaces_now = self.engine.initialized_spaces();
+        for space in initialized_spaces_now.iter().copied() {
+            let ids = self.engine.window_ids_for_space(space);
             for window_id in ids {
                 if !all_open_ids.contains(&window_id) {
                     self.engine.remove_from_space(space, window_id);
@@ -711,9 +1177,19 @@ where
                 }
                 match self.desktop.spaces_of_window(window_id) {
                     Ok(Some(spaces)) if spaces.contains(&space) => {}
-                    Ok(Some(_)) => {
+                    Ok(Some(spaces)) => {
+                        let was_floating = self.engine.is_floating_container(window_id);
                         self.engine.remove_from_space(space, window_id);
                         changed |= space == current_space;
+                        if was_floating
+                            && let Some(target_space) = spaces
+                                .iter()
+                                .copied()
+                                .find(|candidate| initialized_spaces_now.contains(candidate))
+                        {
+                            self.engine
+                                .insert_floating_into_initialized_space(target_space, window_id);
+                        }
                     }
                     Ok(None) => {
                         self.engine.remove_from_space(space, window_id);
@@ -760,19 +1236,21 @@ where
                 {
                     if self
                         .engine
-                        .tree_for_space(target_space)
-                        .is_some_and(|tree| tree.find_leaf(window.id).is_some())
-                        || self.engine.model().floating_layer().contains(window.id)
+                        .contains_window_in_space(target_space, window.id)
                     {
+                        continue;
+                    }
+                    if self.engine.is_floating_container(window.id) {
+                        self.engine
+                            .insert_floating_into_initialized_space(target_space, window.id);
                         continue;
                     }
                     let bounds = displays
                         .iter()
                         .find(|candidate| {
-                            candidate
-                                .spaces
-                                .as_ref()
-                                .is_some_and(|spaces| spaces.contains(&target_space))
+                            candidate.spaces.as_ref().is_some_and(|spaces| {
+                                spaces.iter().any(|space| space.id == target_space)
+                            })
                         })
                         .map(|candidate| candidate.visible_frame)
                         .unwrap_or(display.visible_frame);
@@ -786,15 +1264,8 @@ where
             }
         }
 
-        let mut managed_ids = self
-            .engine
-            .model()
-            .tree
-            .all_window_ids()
-            .into_iter()
-            .collect::<BTreeSet<_>>();
-        managed_ids.extend(self.engine.model().floating_layer().order().iter().copied());
-        self.observe_managed_applications(&managed_ids.into_iter().collect::<Vec<_>>());
+        let managed_ids = self.engine.model().all_managed_window_ids();
+        self.observe_managed_applications(&managed_ids);
         Ok(changed)
     }
 
@@ -1045,6 +1516,50 @@ where
             BTreeMap::new(),
         ));
     }
+}
+
+fn container_json(
+    node: &spool_domain::ContainerNode,
+    focus_owner: FocusOwner,
+) -> serde_json::Value {
+    let container_id = ContainerId::tiling(node.id()).to_string();
+    let focused = focus_owner == FocusOwner::Tiling(node.id());
+    match node {
+        spool_domain::ContainerNode::Leaf { window_id, .. } => serde_json::json!({
+            "containerId": container_id,
+            "kind": "leaf",
+            "windowId": window_id.0.to_string(),
+            "focused": focused,
+        }),
+        spool_domain::ContainerNode::Split {
+            orientation,
+            children,
+            ratios,
+            ..
+        } => serde_json::json!({
+            "containerId": container_id,
+            "kind": "split",
+            "orientation": match orientation {
+                spool_domain::SplitOrientation::Horizontal => "horizontal",
+                spool_domain::SplitOrientation::Vertical => "vertical",
+            },
+            "ratios": ratios,
+            "focused": focused,
+            "children": children.iter().map(|child| {
+                container_json(child, focus_owner)
+            }).collect::<Vec<_>>(),
+        }),
+    }
+}
+
+#[cfg(test)]
+pub(super) fn container_move_settle_timeout() -> std::time::Duration {
+    std::time::Duration::ZERO
+}
+
+#[cfg(not(test))]
+pub(super) fn container_move_settle_timeout() -> std::time::Duration {
+    std::time::Duration::from_secs(2)
 }
 
 #[cfg(test)]

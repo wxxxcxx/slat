@@ -1,12 +1,10 @@
 use super::{EngineHost, ShutdownReport};
-use spool_domain::{
-    DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, PointerReading, WindowWriting,
-};
+use spool_domain::{DiagnosticEvent, DiagnosticsReporting, WindowWriting};
 use std::collections::BTreeMap;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
-    D: spool_domain::WindowReading + DisplayAndSpaceReading + PointerReading,
+    D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
 {

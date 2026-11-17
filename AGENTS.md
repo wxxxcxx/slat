@@ -30,6 +30,10 @@ App 退出时只能对本 App 拉起的 daemon 发送带 30 秒 timeout 的 `.qu
 
 单上下文（single-context）布局：仓库根目录 `GLOSSARY.md` 加 `docs/adr/`。See `docs/agents/domain.md`.
 
+### Feature slices
+
+实现跨 crate 或多层能力的 feature 前，读 `docs/agents/feature-slices.md`。Ticket 必须是用户可见的纵向切片；`Requires:` 指定的 environment profile 不可用时保持 blocked，不得把 deterministic tests 写成真机通过。连续 review 发现新的跨模块问题类时，停止打补丁并重新切片。
+
 ## Verification
 
 开工前与提交前各跑一次 `swift test --package-path .`。提交前还必须运行：

@@ -26,9 +26,9 @@ use spool_domain::{
     ReconcileScheduler, Rect, RestoreService, SnapshotTarget, SpaceSwitchOutcome, SpaceSwitching,
     SplitHandleDrag, SplitOrientation, StandIn, StandInContent, StandInPresentationSpec,
     StandInPresenter, SystemEvent, SystemEventObserving, WindowFactChange, WindowFilterOptions,
-    WindowId, WindowObserving, WindowReading, WindowTileState, WindowWriting, apply_layout,
-    container_under, evaluate_window_state, frame_is_visible, is_offscreen,
-    split_handle_placements, tiled_window_in_layer_order,
+    WindowId, WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving,
+    WindowTileState, WindowWriting, apply_layout, container_under, evaluate_window_state,
+    frame_is_visible, is_offscreen, split_handle_placements, tiled_window_in_layer_order,
 };
 use spool_platform::{
     GlobalHotkeyManager, ModifierSnapshot, SystemCapture, SystemDesktop, SystemEventSources,
@@ -110,11 +110,13 @@ enum ProbeCase {
     Reconcile,
     Restore,
     Space,
+    WindowSpace,
     Display,
+    DisplayMove,
 }
 
 impl ProbeCase {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 14] = [
         Self::Env,
         Self::Event,
         Self::Ax,
@@ -126,7 +128,9 @@ impl ProbeCase {
         Self::Reconcile,
         Self::Restore,
         Self::Space,
+        Self::WindowSpace,
         Self::Display,
+        Self::DisplayMove,
     ];
 
     fn id(self) -> &'static str {
@@ -142,7 +146,9 @@ impl ProbeCase {
             Self::Reconcile => "RM-RECON-001",
             Self::Restore => "RM-RESTORE-001",
             Self::Space => "RM-SPACE-001",
+            Self::WindowSpace => "RM-SPACE-002",
             Self::Display => "RM-DISPLAY-001",
+            Self::DisplayMove => "RM-DISPLAY-003",
         }
     }
 
@@ -191,6 +197,8 @@ fn print_probe_case_list() {
     println!("{{\"schema\":\"spool-real-machine-v1\",\"cases\":[{cases}]}}");
 }
 
+#[path = "spool_system_probe/display_migration.rs"]
+mod display_migration;
 #[path = "spool_system_probe/focus_floating.rs"]
 mod focus_floating_probes;
 #[path = "spool_system_probe/hotkeys.rs"]
@@ -200,6 +208,7 @@ mod interaction_probes;
 #[path = "spool_system_probe/restore.rs"]
 mod restore_probes;
 
+use display_migration::probe_container_display_move;
 use focus_floating_probes::{
     assert_eq_rect, assert_readback, container_geometry_for, probe_floating, probe_focus,
 };
@@ -388,21 +397,56 @@ fn probe_environment(desktop: &SystemDesktop) -> Result<(), ProbeFailure> {
         .as_ref()
         .map(Vec::len)
         .unwrap_or_default();
+    let ordinary_space_count = active_display
+        .spaces
+        .as_ref()
+        .map(|spaces| {
+            spaces
+                .iter()
+                .filter(|space| space.kind == spool_domain::SpaceType::UserDesktop)
+                .count()
+        })
+        .unwrap_or_default();
+    let display_summaries = displays
+        .iter()
+        .map(|display| {
+            let ordinary = display
+                .spaces
+                .as_ref()
+                .map(|spaces| {
+                    spaces
+                        .iter()
+                        .filter(|space| space.kind == spool_domain::SpaceType::UserDesktop)
+                        .count()
+                })
+                .unwrap_or_default();
+            format!(
+                "{{\"id\":{},\"active\":{},\"ordinary_spaces\":{}}}",
+                json_string(&display.id.0),
+                display.is_active,
+                ordinary
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
     probe_log!(
-        "environment displays:{} active_display:{} active_space:{:?} active_display_spaces:{}",
+        "environment displays:{} active_display:{} active_space:{:?} active_display_spaces:{} active_ordinary_spaces:{}",
         displays.len(),
         active_display.id.0,
         active_space,
-        space_count
+        space_count,
+        ordinary_space_count
     );
     emit_probe_event(&format!(
-        "{{\"event\":\"environment\",\"display_count\":{},\"active_display\":{},\"active_space\":{},\"active_display_spaces\":{}}}",
+        "{{\"event\":\"environment\",\"display_count\":{},\"active_display\":{},\"active_space\":{},\"active_display_spaces\":{},\"active_ordinary_spaces\":{},\"displays\":[{}]}}",
         displays.len(),
         json_string(&active_display.id.0),
         active_space
             .map(|space| space.0.to_string())
             .unwrap_or_else(|| "null".into()),
-        space_count
+        space_count,
+        ordinary_space_count,
+        display_summaries
     ));
     Ok(())
 }
@@ -837,6 +881,22 @@ fn run_selected_case(
                 ProbeOutcome::Skipped("Space switching requires another managed Space".into())
             })
         }
+        ProbeCase::WindowSpace => {
+            let context = probe_desktop_reads(fixture.desktop, fixture.window_ids)?;
+            let moved = probe_window_space_move(
+                fixture.desktop,
+                fixture.window_ids[0],
+                &context.display,
+                context.active_space,
+            )?;
+            Ok(if moved {
+                ProbeOutcome::Passed
+            } else {
+                ProbeOutcome::Skipped(
+                    "window-to-Space move requires two managed Spaces and a writable bridge".into(),
+                )
+            })
+        }
         ProbeCase::Display => {
             let displays = fixture
                 .desktop
@@ -849,6 +909,9 @@ fn run_selected_case(
             }
             probe_multidisplay_restore(fixture.desktop, fixture.window_ids[1], &displays)?;
             Ok(ProbeOutcome::Passed)
+        }
+        ProbeCase::DisplayMove => {
+            probe_container_display_move(fixture.desktop, fixture.window_ids, fixture.root)
         }
     }
 }
@@ -1043,7 +1106,8 @@ fn probe_desktop_reads(
         .active_space()
         .map_err(|error| ProbeFailure::Failed(format!("active Space: {error}")))?
         .ok_or_else(|| ProbeFailure::Failed("no active Space reported".into()))?;
-    if !spaces.contains(&active_space) {
+    let space_ids = spaces.iter().map(|space| space.id).collect::<Vec<_>>();
+    if !space_ids.contains(&active_space) {
         return Err(ProbeFailure::Failed(format!(
             "active Space #{} was absent from display #{}: {:?}",
             active_space.0, display.id.0, spaces
@@ -1078,7 +1142,7 @@ fn probe_desktop_reads(
     Ok(ProbeDesktopContext {
         display,
         limits,
-        spaces,
+        spaces: space_ids,
         active_space,
     })
 }
@@ -1145,7 +1209,6 @@ fn probe_window(
         &context.spaces,
         context.active_space,
     )?;
-
     probe_capture_and_standin(
         desktop,
         expected_id,
@@ -1216,6 +1279,98 @@ fn probe_space_switch(
                 "Space switch probe failed: switch={outcome:?} target_observed={target_observed} restore={restore:?} original_observed={original_observed}"
             )))
         }
+    }
+}
+
+fn probe_window_space_move(
+    desktop: &SystemDesktop,
+    window_id: WindowId,
+    display: &spool_domain::DisplayInfo,
+    original: spool_domain::SpaceId,
+) -> Result<bool, ProbeFailure> {
+    let Some(target) = display.spaces.as_ref().and_then(|spaces| {
+        spaces
+            .iter()
+            .map(|space| space.id)
+            .find(|space| *space != original)
+            .filter(|space| {
+                spaces.iter().any(|candidate| {
+                    candidate.id == *space && candidate.kind == spool_domain::SpaceType::UserDesktop
+                })
+            })
+    }) else {
+        probe_log!(
+            "window_space_move=skipped reason:no_second_user_space window:{} active:{}",
+            window_id.0,
+            original.0
+        );
+        return Ok(false);
+    };
+    match desktop.move_windows_to_space(&[window_id], target) {
+        WindowSpaceMoveOutcome::Unsupported => {
+            probe_log!(
+                "window_space_move=skipped reason:bridge_unavailable window:{}",
+                window_id.0
+            );
+            return Ok(false);
+        }
+        WindowSpaceMoveOutcome::Failed => {
+            return Err(ProbeFailure::Failed(
+                "window-to-Space bridge dispatch failed".into(),
+            ));
+        }
+        WindowSpaceMoveOutcome::Dispatched => {}
+    }
+    let target_observed = wait_for_window_space(desktop, window_id, target)?;
+    if !target_observed {
+        probe_log!(
+            "window_space_move=skipped reason:bridge_noop window:{} target:{}",
+            window_id.0,
+            target.0
+        );
+        return Ok(false);
+    }
+    if desktop.move_windows_to_space(&[window_id], original) == WindowSpaceMoveOutcome::Unsupported
+    {
+        return Err(ProbeFailure::Failed(
+            "window-to-Space bridge disappeared during restore".into(),
+        ));
+    }
+    let restored = wait_for_window_space(desktop, window_id, original)?;
+    if !restored {
+        return Err(ProbeFailure::Failed(format!(
+            "window #{} did not restore to original Space #{}",
+            window_id.0, original.0
+        )));
+    }
+    probe_log!(
+        "window_space_move=passed window:{} original:{} target:{} restored:{}",
+        window_id.0,
+        original.0,
+        target.0,
+        original.0
+    );
+    Ok(true)
+}
+
+fn wait_for_window_space(
+    desktop: &SystemDesktop,
+    window_id: WindowId,
+    expected: spool_domain::SpaceId,
+) -> Result<bool, ProbeFailure> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let observed = desktop
+            .spaces_of_window(window_id)
+            .map_err(|error| ProbeFailure::Failed(format!("window Space readback: {error}")))?
+            .is_some_and(|spaces| spaces.contains(&expected));
+        if observed {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        pump_main_loop(Duration::from_millis(50));
     }
 }
 

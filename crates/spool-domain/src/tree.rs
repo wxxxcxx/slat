@@ -1,10 +1,8 @@
 //! The Spool Container Tree and its dwindle/layout mutations.
 
-use crate::{FocusDirection, FocusWrapping, LayoutConfig, Rect, Size, WindowId};
+use crate::{FocusDirection, FocusWrapping, LayoutConfig, NodeId, Rect, Size, WindowId};
 use std::collections::{HashMap, HashSet};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct NodeId(pub u64);
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplitOrientation {
@@ -253,7 +251,6 @@ pub struct ContainerTree {
     root: Option<ContainerNode>,
     focused_node_id: Option<NodeId>,
     focus_stack: HashMap<NodeId, Vec<NodeId>>,
-    next_id: u64,
 }
 
 impl ContainerTree {
@@ -263,7 +260,6 @@ impl ContainerTree {
             root: None,
             focused_node_id: None,
             focus_stack: HashMap::new(),
-            next_id: 1,
         }
     }
 
@@ -424,7 +420,6 @@ impl ContainerTree {
 
     pub fn set_root(&mut self, root: Option<ContainerNode>) {
         self.root = root;
-        self.bump_next_id_above_root();
         self.cleanup_focus_stack();
         if self.focused_node_id.is_none()
             || self
@@ -569,6 +564,80 @@ impl ContainerTree {
         }
     }
 
+    /// Removes and returns an entire tiling container subtree. Focus follows
+    /// the confirmed fallback order: previous sibling, parent, first remaining
+    /// container, then none.
+    pub fn detach_container(&mut self, node_id: NodeId) -> Option<ContainerNode> {
+        let root = self.root.as_ref()?.clone();
+        let target = root.find_node(node_id)?.clone();
+        let fallback = self.focus_fallback_after_removal(node_id);
+        if root.id() == node_id {
+            self.root = None;
+            self.focused_node_id = None;
+            self.focus_stack.clear();
+            return Some(target);
+        }
+        self.root = prune(root, node_id);
+        self.cleanup_focus_stack();
+        self.focused_node_id = fallback
+            .into_iter()
+            .chain(
+                self.root
+                    .as_ref()
+                    .and_then(|root| root.all_leaves().first().map(|(id, _)| *id)),
+            )
+            .find(|candidate| self.find_node(*candidate).is_some());
+        if let Some(focused) = self.focused_node_id {
+            self.record_focus(focused);
+        }
+        Some(target)
+    }
+
+    /// Inserts a detached subtree at the focused slot without retiling the
+    /// destination. The destination and incoming subtrees become 50/50
+    /// siblings; an empty destination accepts the subtree as its root.
+    pub fn insert_subtree(&mut self, subtree: ContainerNode, screen_bounds: Rect) -> bool {
+        let incoming_id = subtree.id();
+        let Some(root) = self.root.clone() else {
+            self.root = Some(subtree);
+            self.focused_node_id = Some(incoming_id);
+            self.cleanup_focus_stack();
+            self.record_focus(incoming_id);
+            return true;
+        };
+        if root.find_node(incoming_id).is_some() {
+            return false;
+        }
+        let target_id = self
+            .focused_node_id
+            .filter(|id| root.find_node(*id).is_some())
+            .unwrap_or(root.id());
+        let layouts = self.compute_layout(screen_bounds);
+        let Some(target_rect) = layouts.get(&target_id).copied() else {
+            return false;
+        };
+        let orientation = if target_rect.size.width >= target_rect.size.height {
+            SplitOrientation::Horizontal
+        } else {
+            SplitOrientation::Vertical
+        };
+        let Some(target) = root.find_node(target_id).cloned() else {
+            return false;
+        };
+        let split_id = self.take_id();
+        let split = ContainerNode::split(
+            split_id,
+            orientation,
+            vec![target, subtree],
+            Some(vec![0.5, 0.5]),
+        );
+        self.root = Some(root.replacing_node(target_id, &split));
+        self.focused_node_id = Some(incoming_id);
+        self.cleanup_focus_stack();
+        self.record_focus(incoming_id);
+        true
+    }
+
     /// Swaps two leaf slots while preserving split shape, ratios, and the focused
     /// node identity. Focus therefore follows the window into its new slot.
     pub fn swap_windows(&mut self, first: WindowId, second: WindowId) -> bool {
@@ -595,21 +664,38 @@ impl ContainerTree {
         true
     }
 
-    /// Swaps the focused leaf with the leaf reached by the same i3 tree walk used
-    /// for directional focus. This returns the pair in `(source, target)` order.
-    pub fn swap_direction(&mut self, direction: FocusDirection) -> Option<(WindowId, WindowId)> {
+    /// Swaps two disjoint tiling-container subtrees. Parent split structure,
+    /// slot ratios, ContainerIDs, and both internal subtree shapes stay intact.
+    pub fn swap_containers(&mut self, first: NodeId, second: NodeId) -> bool {
+        if first == second {
+            return false;
+        }
+        let Some(root) = self.root.clone() else {
+            return false;
+        };
+        let Some(node_a) = root.find_node(first).cloned() else {
+            return false;
+        };
+        let Some(node_b) = root.find_node(second).cloned() else {
+            return false;
+        };
+        if node_a.find_node(second).is_some() || node_b.find_node(first).is_some() {
+            return false;
+        }
+        self.root = Some(root.swapping_nodes(first, second, &node_a, &node_b));
+        self.cleanup_focus_stack();
+        true
+    }
+
+    /// Swaps the focused container with the nearest container reached by the
+    /// same i3 tree walk used for directional focus. Unlike drag-to-swap, this
+    /// does not descend a focused split to one of its leaves.
+    pub fn swap_direction(&mut self, direction: FocusDirection) -> Option<(NodeId, NodeId)> {
         let focused_id = self.focused_node_id?;
         let focused = self.find_node(focused_id)?;
-        let target = self.get_tree_next(focused, direction)?;
-        let source_leaf = self.descend_focused(focused);
-        let target_leaf = self.descend_focused(target);
-        if source_leaf == target_leaf {
-            return None;
-        }
-        let source_window = self.find_node(source_leaf)?.window_id()?;
-        let target_window = self.find_node(target_leaf)?.window_id()?;
-        self.swap_windows(source_window, target_window)
-            .then_some((source_window, target_window))
+        let target_id = self.get_tree_next(focused, direction)?.id();
+        self.swap_containers(focused_id, target_id)
+            .then_some((focused_id, target_id))
     }
 
     pub fn set_orientation(&mut self, orientation: SplitOrientation) -> bool {
@@ -704,23 +790,25 @@ impl ContainerTree {
     }
 
     fn take_id(&mut self) -> NodeId {
-        let id = NodeId(self.next_id);
-        self.next_id += 1;
-        id
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1_u64 << 32);
+        NodeId(NEXT_ID.fetch_add(1, Ordering::Relaxed))
     }
 
-    fn bump_next_id_above_root(&mut self) {
-        fn max_id(node: &ContainerNode) -> u64 {
-            node.children()
-                .iter()
-                .map(max_id)
-                .max()
-                .unwrap_or(0)
-                .max(node.id().0)
+    fn focus_fallback_after_removal(&self, target: NodeId) -> Vec<NodeId> {
+        let Some(parent) = self.parent_of(target) else {
+            return Vec::new();
+        };
+        let mut fallback = Vec::new();
+        if let Some(index) = parent
+            .children()
+            .iter()
+            .position(|child| child.id() == target)
+            && let Some(previous) = index.checked_sub(1)
+        {
+            fallback.push(parent.children()[previous].id());
         }
-        if let Some(root) = self.root.as_ref() {
-            self.next_id = self.next_id.max(max_id(root) + 1);
-        }
+        fallback.push(parent.id());
+        fallback
     }
 
     fn parent_of(&self, child_id: NodeId) -> Option<&ContainerNode> {
@@ -816,20 +904,27 @@ fn prune(node: ContainerNode, target: NodeId) -> Option<ContainerNode> {
             id,
             orientation,
             children,
-            ..
+            ratios,
         } => {
-            let children: Vec<_> = children
-                .into_iter()
-                .filter_map(|child| prune(child, target))
-                .collect();
-            match children.len() {
+            let mut remaining_children = Vec::new();
+            let mut remaining_ratios = Vec::new();
+            for (index, child) in children.into_iter().enumerate() {
+                if child.id() == target {
+                    continue;
+                }
+                if let Some(child) = prune(child, target) {
+                    remaining_children.push(child);
+                    remaining_ratios.push(ratios.get(index).copied().unwrap_or(1.0));
+                }
+            }
+            match remaining_children.len() {
                 0 => None,
-                1 => children.into_iter().next(),
-                count => Some(ContainerNode::split(
+                1 => remaining_children.into_iter().next(),
+                _ => Some(ContainerNode::split(
                     id,
                     orientation,
-                    children,
-                    Some(vec![1.0 / count as f64; count]),
+                    remaining_children,
+                    Some(remaining_ratios),
                 )),
             }
         }
@@ -1220,6 +1315,153 @@ mod tests {
         for invalid in ["diagonal", "", "horiz", "vert", "h", "v", "4300101"] {
             assert_eq!(SplitOrientation::parse(invalid), None);
         }
+    }
+
+    #[test]
+    fn swapping_containers_moves_complete_disjoint_subtrees_by_slot() {
+        let deep_a = ContainerNode::split(
+            NodeId(1),
+            SplitOrientation::Horizontal,
+            vec![
+                ContainerNode::leaf(NodeId(2), WindowId(1)),
+                ContainerNode::leaf(NodeId(3), WindowId(2)),
+            ],
+            Some(vec![0.3, 0.7]),
+        );
+        let deep_b = ContainerNode::split(
+            NodeId(4),
+            SplitOrientation::Vertical,
+            vec![
+                ContainerNode::leaf(NodeId(5), WindowId(3)),
+                ContainerNode::leaf(NodeId(6), WindowId(4)),
+            ],
+            Some(vec![0.6, 0.4]),
+        );
+        let root = ContainerNode::split(
+            NodeId(7),
+            SplitOrientation::Horizontal,
+            vec![deep_a.clone(), deep_b.clone()],
+            Some(vec![0.25, 0.75]),
+        );
+        let mut tree = ContainerTree::new(LayoutConfig::default());
+        tree.set_root(Some(root));
+        tree.set_focused_node(Some(NodeId(2)));
+
+        assert!(tree.swap_containers(NodeId(1), NodeId(4)));
+        let root = tree.root().unwrap();
+        assert_eq!(root.ratios(), &[0.25, 0.75]);
+        assert_eq!(root.children()[0].id(), NodeId(4));
+        assert_eq!(root.children()[1].id(), NodeId(1));
+        assert_eq!(root.children()[0].ratios(), &[0.6, 0.4]);
+        assert_eq!(root.children()[1].ratios(), &[0.3, 0.7]);
+        assert_eq!(tree.focused_node_id(), Some(NodeId(2)));
+    }
+
+    #[test]
+    fn swapping_ancestor_and_descendant_is_rejected_without_mutation() {
+        let leaf = ContainerNode::leaf(NodeId(2), WindowId(1));
+        let root = ContainerNode::split(
+            NodeId(1),
+            SplitOrientation::Horizontal,
+            vec![leaf, ContainerNode::leaf(NodeId(3), WindowId(2))],
+            Some(vec![0.5, 0.5]),
+        );
+        let mut tree = ContainerTree::new(LayoutConfig::default());
+        tree.set_root(Some(root.clone()));
+        assert!(!tree.swap_containers(NodeId(1), NodeId(2)));
+        assert_eq!(tree.root(), Some(&root));
+    }
+
+    #[test]
+    fn directional_swap_uses_focused_container_not_descended_leaf() {
+        let branch = ContainerNode::split(
+            NodeId(1),
+            SplitOrientation::Vertical,
+            vec![
+                ContainerNode::leaf(NodeId(2), WindowId(1)),
+                ContainerNode::leaf(NodeId(3), WindowId(2)),
+            ],
+            Some(vec![0.5, 0.5]),
+        );
+        let root = ContainerNode::split(
+            NodeId(4),
+            SplitOrientation::Horizontal,
+            vec![branch, ContainerNode::leaf(NodeId(5), WindowId(3))],
+            Some(vec![0.5, 0.5]),
+        );
+        let mut tree = ContainerTree::new(LayoutConfig::default());
+        tree.set_root(Some(root));
+        tree.set_focused_node(Some(NodeId(1)));
+        assert_eq!(
+            tree.swap_direction(FocusDirection::Right),
+            Some((NodeId(1), NodeId(5)))
+        );
+        assert_eq!(tree.root().unwrap().children()[1].id(), NodeId(1));
+    }
+
+    #[test]
+    fn detaching_a_container_uses_previous_sibling_and_preserves_other_ratio() {
+        let branch = ContainerNode::split(
+            NodeId(1),
+            SplitOrientation::Horizontal,
+            vec![
+                ContainerNode::leaf(NodeId(2), WindowId(1)),
+                ContainerNode::leaf(NodeId(3), WindowId(2)),
+                ContainerNode::leaf(NodeId(4), WindowId(3)),
+            ],
+            Some(vec![0.2, 0.3, 0.5]),
+        );
+        let root = ContainerNode::split(
+            NodeId(5),
+            SplitOrientation::Vertical,
+            vec![branch, ContainerNode::leaf(NodeId(6), WindowId(4))],
+            Some(vec![0.6, 0.4]),
+        );
+        let mut tree = ContainerTree::new(LayoutConfig::default());
+        tree.set_root(Some(root));
+        tree.set_focused_node(Some(NodeId(3)));
+
+        let detached = tree.detach_container(NodeId(3)).unwrap();
+        assert_eq!(detached.all_leaves(), vec![(NodeId(3), WindowId(2))]);
+        assert_eq!(tree.focused_node_id(), Some(NodeId(2)));
+        assert_eq!(
+            tree.root().unwrap().children()[0].ratios(),
+            &[0.2 / 0.7, 0.5 / 0.7]
+        );
+    }
+
+    #[test]
+    fn inserting_a_subtree_splits_the_destination_focus_slot_50_50() {
+        let destination = ContainerNode::split(
+            NodeId(1),
+            SplitOrientation::Horizontal,
+            vec![
+                ContainerNode::leaf(NodeId(2), WindowId(1)),
+                ContainerNode::leaf(NodeId(3), WindowId(2)),
+            ],
+            Some(vec![0.7, 0.3]),
+        );
+        let incoming = ContainerNode::split(
+            NodeId(10),
+            SplitOrientation::Vertical,
+            vec![
+                ContainerNode::leaf(NodeId(11), WindowId(10)),
+                ContainerNode::leaf(NodeId(12), WindowId(11)),
+            ],
+            Some(vec![0.4, 0.6]),
+        );
+        let mut tree = ContainerTree::new(LayoutConfig::default());
+        tree.set_root(Some(destination));
+        tree.set_focused_node(Some(NodeId(3)));
+
+        assert!(tree.insert_subtree(incoming.clone(), Rect::new(0.0, 0.0, 1000.0, 500.0)));
+        let root = tree.root().unwrap();
+        let inserted = &root.children()[1];
+        assert!(inserted.is_split());
+        assert_eq!(inserted.ratios(), &[0.5, 0.5]);
+        assert!(inserted.find_node(NodeId(3)).is_some());
+        assert_eq!(inserted.find_node(NodeId(10)), Some(&incoming));
+        assert_eq!(tree.focused_node_id(), Some(NodeId(10)));
     }
 
     #[test]

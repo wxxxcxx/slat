@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Report the environment profiles required by hardware-dependent tickets."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PROBE = ROOT / "target/debug/spool-system-probe"
+
+
+def run_probe(case: str) -> list[dict]:
+    subprocess.run(
+        [
+            "cargo",
+            "build",
+            "-q",
+            "-p",
+            "spool-platform",
+            "--bin",
+            "spool-system-probe",
+        ],
+        cwd=ROOT,
+        check=True,
+    )
+    result = subprocess.run(
+        [str(PROBE), "--case", case, "--json"],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        env=os.environ.copy(),
+    )
+    events = []
+    for line in result.stdout.splitlines():
+        try:
+            value = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict) and "event" in value:
+            events.append(value)
+    if not events:
+        raise RuntimeError(
+            f"{case} produced no JSON events (exit {result.returncode}): "
+            f"{result.stderr.strip()}"
+        )
+    return events
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--deep",
+        action="store_true",
+        help="also run the disposable helper through the WindowServer Space bridge",
+    )
+    parser.add_argument(
+        "--require",
+        action="append",
+        default=[],
+        help="block with exit 3 unless this profile is PASS",
+    )
+    args = parser.parse_args()
+
+    environment_events = run_probe("RM-ENV-001")
+    permissions = next(
+        (event for event in environment_events if event.get("event") == "permissions"),
+        {},
+    )
+    environment = next(
+        (event for event in environment_events if event.get("event") == "environment"),
+        {},
+    )
+    displays = environment.get("displays", [])
+    display_count = int(environment.get("display_count", 0))
+    active_ordinary = int(environment.get("active_ordinary_spaces", 0))
+    active_has_user = active_ordinary > 0
+    secondary_has_user = any(
+        not display.get("active") and int(display.get("ordinary_spaces", 0)) > 0
+        for display in displays
+    )
+
+    profiles = {
+        "accessibility": "PASS"
+        if permissions.get("accessibility") == "granted"
+        else "BLOCKED",
+        "screen_capture": "PASS"
+        if permissions.get("screen_capture") == "granted"
+        else "BLOCKED",
+        "multi_display": "PASS" if display_count >= 2 else "BLOCKED",
+        "active_multi_space": "PASS" if active_ordinary >= 2 else "BLOCKED",
+        "display_move_targets": "PASS"
+        if active_has_user and secondary_has_user
+        else "BLOCKED",
+        "window_space_write": "UNKNOWN",
+    }
+    bridge_detail = "not probed"
+    if args.deep:
+        bridge_events = run_probe("RM-SPACE-002")
+        result = next(
+            (event for event in bridge_events if event.get("event") == "case_result"),
+            {},
+        )
+        status = result.get("status", "FAIL")
+        profiles["window_space_write"] = "PASS" if status == "PASS" else "BLOCKED"
+        bridge_detail = result.get("reason") or status
+
+    blocked = sorted(name for name, status in profiles.items() if status == "BLOCKED")
+    payload = {
+        "schema": "spool-feature-preflight-v1",
+        "profiles": profiles,
+        "blocked": blocked,
+        "display_count": display_count,
+        "active_ordinary_spaces": active_ordinary,
+        "displays": displays,
+        "window_space_write_detail": bridge_detail,
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        for name, status in profiles.items():
+            detail = f" ({bridge_detail})" if name == "window_space_write" else ""
+            print(f"{name:<22} {status}{detail}")
+    required = [name.replace("-", "_") for name in args.require]
+    missing_required = [name for name in required if profiles.get(name) != "PASS"]
+    return 3 if missing_required else 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (RuntimeError, subprocess.CalledProcessError) as error:
+        print(f"feature-preflight: {error}", file=sys.stderr)
+        raise SystemExit(1)

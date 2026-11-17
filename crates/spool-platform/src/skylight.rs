@@ -1,9 +1,13 @@
 use libloading::Library;
+use objc2::msg_send;
+use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, AnyObject};
 use objc2_core_foundation::{
     CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGSize,
 };
 use spool_domain::{
     DisplayId, ReadError, SpaceId, SpaceSwitchOutcome, SpaceType, WindowId, WindowLimits,
+    WindowSpaceMoveOutcome,
 };
 use std::ptr::NonNull;
 use std::sync::OnceLock;
@@ -21,6 +25,8 @@ pub(crate) struct ManagedDisplaySpaces {
 struct SkyLightApi {
     main_connection_id: unsafe extern "C" fn() -> i32,
     get_active_space: unsafe extern "C" fn(i32) -> u64,
+    perform_bridged_window_operation: Option<unsafe extern "C" fn(*mut AnyObject)>,
+    move_windows_to_managed_space: Option<unsafe extern "C" fn(i32, *const CFArray, u64)>,
     copy_managed_display_spaces: unsafe extern "C" fn(i32) -> *mut CFArray,
     managed_display_set_current_space: Option<unsafe extern "C" fn(i32, *const CFString, u64)>,
     copy_spaces_for_windows: unsafe extern "C" fn(i32, i32, *const CFArray) -> *mut CFArray,
@@ -184,6 +190,22 @@ fn load_api() -> Result<SkyLightApi, String> {
     Ok(SkyLightApi {
         main_connection_id: symbol!("SLSMainConnectionID", unsafe extern "C" fn() -> i32),
         get_active_space: symbol!("SLSGetActiveSpace", unsafe extern "C" fn(i32) -> u64),
+        perform_bridged_window_operation: unsafe {
+            library
+                .get::<unsafe extern "C" fn(*mut AnyObject)>(
+                    b"__ZL54SLSPerformAsynchronousBridgedWindowManagementOperationP47SLSAsynchronousBridgedWindowManagementOperation\0",
+                )
+                .ok()
+                .map(|symbol| *symbol)
+        },
+        move_windows_to_managed_space: unsafe {
+            library
+                .get::<unsafe extern "C" fn(i32, *const CFArray, u64)>(
+                    b"SLSMoveWindowsToManagedSpace\0",
+                )
+                .ok()
+                .map(|symbol| *symbol)
+        },
         copy_managed_display_spaces: symbol!(
             "SLSCopyManagedDisplaySpaces",
             unsafe extern "C" fn(i32) -> *mut CFArray
@@ -221,6 +243,52 @@ fn load_api() -> Result<SkyLightApi, String> {
             unsafe extern "C" fn(*const CFType, *mut CGSize, *mut CGSize, *mut CGSize)
         ),
     })
+}
+
+pub(crate) fn move_windows_to_space(
+    window_ids: &[WindowId],
+    space: SpaceId,
+) -> WindowSpaceMoveOutcome {
+    if window_ids.is_empty() {
+        return WindowSpaceMoveOutcome::Failed;
+    }
+    let Ok(api) = api() else {
+        return WindowSpaceMoveOutcome::Unsupported;
+    };
+    let numbers = window_ids
+        .iter()
+        .map(|window_id| CFNumber::new_i32(window_id.0 as i32))
+        .collect::<Vec<_>>();
+    let windows = CFArray::from_retained_objects(&numbers);
+
+    if let Some(perform) = api.perform_bridged_window_operation
+        && let Some(class) = AnyClass::get(c"SLSBridgedMoveWindowsToManagedSpaceOperation")
+    {
+        let allocated: *mut AnyObject = unsafe { msg_send![class, alloc] };
+        if allocated.is_null() {
+            return WindowSpaceMoveOutcome::Failed;
+        }
+        let operation: *mut AnyObject = unsafe {
+            msg_send![
+                allocated,
+                initWithWindows: windows.as_opaque(),
+                spaceID: space.0
+            ]
+        };
+        let Some(operation) = (unsafe { Retained::from_raw(operation) }) else {
+            let _ = unsafe { Retained::from_raw(allocated) };
+            return WindowSpaceMoveOutcome::Failed;
+        };
+        unsafe { perform(&*operation as *const AnyObject as *mut AnyObject) };
+        return WindowSpaceMoveOutcome::Dispatched;
+    }
+
+    let Some(move_windows) = api.move_windows_to_managed_space else {
+        return WindowSpaceMoveOutcome::Unsupported;
+    };
+    let connection = unsafe { (api.main_connection_id)() };
+    unsafe { move_windows(connection, windows.as_opaque(), space.0) };
+    WindowSpaceMoveOutcome::Dispatched
 }
 
 pub(crate) fn switch_space(space: SpaceId, display: &DisplayId) -> SpaceSwitchOutcome {

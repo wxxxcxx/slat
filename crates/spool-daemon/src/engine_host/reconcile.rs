@@ -1,12 +1,11 @@
 use super::EngineHost;
 use spool_domain::{
-    DiagnosticsReporting, DisplayAndSpaceReading, ManualReconcileOutcome, PointerReading,
-    SystemEvent, WindowFactChange, WindowReading, WindowWriting,
+    DiagnosticsReporting, ManualReconcileOutcome, SystemEvent, WindowFactChange, WindowWriting,
 };
 
 impl<D, W, G> EngineHost<D, W, G>
 where
-    D: WindowReading + DisplayAndSpaceReading + PointerReading,
+    D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
 {

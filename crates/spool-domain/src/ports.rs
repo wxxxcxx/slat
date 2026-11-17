@@ -161,8 +161,27 @@ pub trait PointerReading {
     fn pointer_location(&self) -> Result<Point, ReadError>;
 }
 
+pub trait PointerWriting {
+    fn warp_pointer(&self, point: Point) -> Result<(), ReadError>;
+}
+
 pub trait SpaceSwitching {
     fn switch_space(&self, space: SpaceId, display: &DisplayId) -> SpaceSwitchOutcome;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowSpaceMoveOutcome {
+    Dispatched,
+    Unsupported,
+    Failed,
+}
+
+pub trait WindowSpaceMoving {
+    fn move_windows_to_space(
+        &self,
+        window_ids: &[WindowId],
+        space: SpaceId,
+    ) -> WindowSpaceMoveOutcome;
 }
 
 pub trait WindowWriting {

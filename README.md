@@ -70,8 +70,13 @@ reconcile         请求一次 Manual Reconcile，修正系统事实并保留现
 toggle            开启 / 暂停平铺管理
 toggleFloating    焦点窗口在容器树与浮动层之间切换
 rescue            把所有离屏窗口召回屏幕中央
-swap <dir>        与指定方向上最近的窗口交换位置
-swap <id1> <id2>  交换容器树中两个窗口的位置
+swap <dir>        与指定方向上最近的 Tiling Container 交换完整子树
+swap <id1> <id2>  按 ContainerID 交换两个互不包含的 Tiling 子树
+tree [--json]     查看 Space、Display、ContainerID、焦点与容器结构
+space switch <t>  切换 Focus Display 的 Space：next | prev | <space-id>
+space move <t>    把 Focused Container 移到 Space；可选 --follow
+display focus <t> 切换 Focus Display：left | right | up | down | <display-id>
+display move <t>  把 Focused Container 移到显示器；可选 --follow
 layout <orient>   翻转焦点容器的朝向链：horizontal | vertical
 quit              优雅终止守护进程（先把停放窗口移回屏幕）
 rpc <method> [k:v] 直接发一条 JSON-RPC 请求
@@ -87,7 +92,7 @@ Manual Reconcile 分两段执行：**Global Membership Reconcile** 遍历全部 
 
 ## 配置
 
-配置文件是 `~/.config/spool/init.lua`。全部字段都可以省略，省略的取内置默认；未知字段被忽略；任何一处的值非法都会让**整份配置**回退到内置默认，并在 stderr 打一行带行号的错误。
+配置文件是 `~/.config/spool/init.lua`。全部字段都可以省略，省略的取内置默认；顶层未知字段被忽略，但 `keys` 条目里的未知字段会报错；任何一处的值非法都会让**整份配置**回退到内置默认，并在 stderr 打一行带行号的错误。
 
 ```lua
 padding = 12

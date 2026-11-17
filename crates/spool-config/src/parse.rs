@@ -197,6 +197,26 @@ fn read_key_bindings(globals: &Table) -> Result<Vec<KeyBinding>, ConfigError> {
                 )));
             }
         };
+        let allowed_fields = [
+            "chord",
+            "action",
+            "direction",
+            "spaceId",
+            "displayId",
+            "follow",
+        ];
+        for pair in entry.clone().pairs::<Value, Value>() {
+            let (key, _) = pair?;
+            let Value::String(key) = key else {
+                return Err(prefixed(format!(
+                    "keys[{index}] has a non-string field name"
+                )));
+            };
+            let key = key.to_str()?.to_owned();
+            if !allowed_fields.contains(&key.as_str()) {
+                return Err(prefixed(format!("keys[{index}] has unknown field '{key}'")));
+            }
+        }
         let chord_text = read_key_field(&entry, index, "chord")?;
         let action_text = read_key_field(&entry, index, "action")?;
         let chord = KeyChord::parse(&chord_text).map_err(|error| {
@@ -212,12 +232,31 @@ fn read_key_bindings(globals: &Table) -> Result<Vec<KeyBinding>, ConfigError> {
                 "keys[{index}].action is \"{action_text}\", expected one of {accepted}"
             ))
         })?;
+        let direction = read_optional_key_string(&entry, "direction")?;
+        let space_id = read_optional_key_string(&entry, "spaceId")?;
+        let display_id = read_optional_key_string(&entry, "displayId")?;
+        let follow = read_optional_key_bool(&entry, "follow")?;
+        validate_key_parameters(
+            index,
+            action,
+            direction.as_deref(),
+            space_id.as_deref(),
+            display_id.as_deref(),
+            follow,
+        )?;
         if let Some(earlier) = positions_by_chord.insert(chord, index) {
             return Err(prefixed(format!(
                 "keys[{index}].chord \"{chord}\" is already bound at keys[{earlier}]; each chord can appear once"
             )));
         }
-        bindings.push(KeyBinding { chord, action });
+        bindings.push(KeyBinding {
+            chord,
+            action,
+            direction,
+            space_id,
+            display_id,
+            follow: follow.unwrap_or(false),
+        });
     }
     Ok(bindings)
 }
@@ -233,6 +272,145 @@ fn read_key_field(entry: &Table, index: usize, field: &str) -> Result<String, Co
             value.type_name()
         ))),
     }
+}
+
+fn read_optional_key_string(entry: &Table, field: &str) -> Result<Option<String>, ConfigError> {
+    match entry.get::<Value>(field)? {
+        Value::Nil => Ok(None),
+        Value::String(value) => Ok(Some(value.to_str()?.to_owned())),
+        value => Err(prefixed(format!(
+            "key field '{field}' is {}, expected a string",
+            value.type_name()
+        ))),
+    }
+}
+
+fn read_optional_key_bool(entry: &Table, field: &str) -> Result<Option<bool>, ConfigError> {
+    match entry.get::<Value>(field)? {
+        Value::Nil => Ok(None),
+        Value::Boolean(value) => Ok(Some(value)),
+        value => Err(prefixed(format!(
+            "key field '{field}' is {}, expected a boolean",
+            value.type_name()
+        ))),
+    }
+}
+
+fn validate_key_parameters(
+    index: usize,
+    action: HotkeyAction,
+    direction: Option<&str>,
+    space_id: Option<&str>,
+    display_id: Option<&str>,
+    follow: Option<bool>,
+) -> Result<(), ConfigError> {
+    let has_direction = direction.is_some();
+    let has_space_id = space_id.is_some();
+    let has_display_id = display_id.is_some();
+    let has_follow = follow.is_some();
+    let reject_extra = |allowed: bool, field: &str| -> Result<(), ConfigError> {
+        if allowed {
+            Ok(())
+        } else {
+            Err(prefixed(format!(
+                "keys[{index}] action '{}' does not accept '{field}'",
+                action.as_str()
+            )))
+        }
+    };
+
+    match action {
+        HotkeyAction::Swap => {
+            reject_extra(has_direction, "direction")?;
+            reject_extra(!has_space_id, "spaceId")?;
+            reject_extra(!has_display_id, "displayId")?;
+            reject_extra(!has_follow, "follow")?;
+            if !direction.is_some_and(is_tree_direction) {
+                return Err(prefixed(format!(
+                    "keys[{index}].direction for swap must be left, right, up, or down"
+                )));
+            }
+        }
+        HotkeyAction::SwitchSpace | HotkeyAction::MoveContainerToSpace => {
+            reject_extra(!has_display_id, "displayId")?;
+            if has_direction == has_space_id {
+                return Err(prefixed(format!(
+                    "keys[{index}] action '{}' requires exactly one of direction or spaceId",
+                    action.as_str()
+                )));
+            }
+            if let Some(direction) = direction
+                && !matches!(direction, "next" | "prev")
+            {
+                return Err(prefixed(format!(
+                    "keys[{index}].direction for '{}' must be next or prev",
+                    action.as_str()
+                )));
+            }
+            if let Some(space_id) = space_id
+                && space_id.parse::<u64>().is_err()
+            {
+                return Err(prefixed(format!(
+                    "keys[{index}].spaceId must be an unsigned integer"
+                )));
+            }
+            reject_extra(
+                action == HotkeyAction::MoveContainerToSpace || !has_follow,
+                "follow",
+            )?;
+        }
+        HotkeyAction::FocusDisplay | HotkeyAction::MoveContainerToDisplay => {
+            reject_extra(!has_space_id, "spaceId")?;
+            if has_direction == has_display_id {
+                return Err(prefixed(format!(
+                    "keys[{index}] action '{}' requires exactly one of direction or displayId",
+                    action.as_str()
+                )));
+            }
+            if let Some(direction) = direction
+                && !is_tree_direction(direction)
+            {
+                return Err(prefixed(format!(
+                    "keys[{index}].direction for '{}' must be left, right, up, or down",
+                    action.as_str()
+                )));
+            }
+            if display_id.is_some_and(str::is_empty) {
+                return Err(prefixed(format!(
+                    "keys[{index}].displayId must not be empty"
+                )));
+            }
+            reject_extra(
+                action == HotkeyAction::MoveContainerToDisplay || !has_follow,
+                "follow",
+            )?;
+        }
+        HotkeyAction::Reconcile
+        | HotkeyAction::FocusLeft
+        | HotkeyAction::FocusRight
+        | HotkeyAction::FocusUp
+        | HotkeyAction::FocusDown
+        | HotkeyAction::FocusParent
+        | HotkeyAction::FocusChild
+        | HotkeyAction::ToggleTiling
+        | HotkeyAction::FocusFloating
+        | HotkeyAction::FocusTiling
+        | HotkeyAction::ToggleFloating
+        | HotkeyAction::Quit => {
+            reject_extra(!has_direction, "direction")?;
+            reject_extra(!has_space_id, "spaceId")?;
+            reject_extra(!has_display_id, "displayId")?;
+            reject_extra(!has_follow, "follow")?;
+        }
+    }
+    Ok(())
+}
+
+fn is_tree_direction(value: &str) -> bool {
+    matches!(
+        value,
+        "left" | "right" | "up" | "down" | "h" | "l" | "k" | "j"
+    )
 }
 
 fn global(globals: &Table, name: &str) -> Result<Value, ConfigError> {
@@ -267,7 +445,7 @@ mod tests {
     use spool_domain::{FocusWrapping, HotkeyAction, KeyModifiers, LayoutConfig, LayoutPadding};
 
     #[test]
-    fn bundled_default_has_documented_layout_values_and_twelve_bindings() {
+    fn bundled_default_has_documented_layout_values_and_default_bindings() {
         let config = parse_source(crate::bundled_default(), "config.lua").unwrap();
         let defaults = LayoutConfig::default();
         assert_eq!(
@@ -287,7 +465,7 @@ mod tests {
         assert_eq!(config.window_corner_radius, 10.0);
         assert_eq!(config.snapshot_refresh_interval_ms, 500);
         assert_eq!(config.offscreen_corner, defaults.offscreen_corner);
-        assert_eq!(config.key_bindings.len(), 12);
+        assert_eq!(config.key_bindings.len(), 28);
         assert_eq!(config.key_bindings[0].action, HotkeyAction::Reconcile);
     }
 
@@ -382,6 +560,45 @@ mod tests {
             "{duplicate}"
         );
         assert!(duplicate.to_string().contains("keys[1]"), "{duplicate}");
+    }
+
+    #[test]
+    fn parameterized_container_actions_keep_id_direction_and_follow_distinct() {
+        let bindings = parse_bindings(
+            r#"
+            keys = {
+              { chord = "alt+1", action = "switchSpace", spaceId = "368" },
+              { chord = "alt+2", action = "moveContainerToSpace", direction = "next", follow = true },
+              { chord = "ctrl+alt+h", action = "focusDisplay", direction = "left" },
+              { chord = "ctrl+alt+shift+l", action = "moveContainerToDisplay", displayId = "display-uuid" },
+              { chord = "alt+shift+h", action = "swap", direction = "left" },
+            }
+            "#,
+        )
+        .unwrap();
+        assert_eq!(bindings[0].space_id.as_deref(), Some("368"));
+        assert_eq!(bindings[0].direction, None);
+        assert_eq!(bindings[1].direction.as_deref(), Some("next"));
+        assert!(bindings[1].follow);
+        assert_eq!(bindings[2].direction.as_deref(), Some("left"));
+        assert_eq!(bindings[3].display_id.as_deref(), Some("display-uuid"));
+        assert_eq!(bindings[4].action, HotkeyAction::Swap);
+    }
+
+    #[test]
+    fn parameterized_actions_reject_mixed_ids_directions_and_unexpected_fields() {
+        for source in [
+            r#"keys = { { chord = "alt+1", action = "switchSpace", direction = "next", spaceId = "368" } }"#,
+            r#"keys = { { chord = "alt+1", action = "switchSpace", direction = "right" } }"#,
+            r#"keys = { { chord = "alt+1", action = "switchSpace" } }"#,
+            r#"keys = { { chord = "alt+1", action = "focusDisplay", direction = "left", displayId = "x" } }"#,
+            r#"keys = { { chord = "alt+1", action = "moveContainerToSpace", spaceId = "368", follow = "yes" } }"#,
+            r#"keys = { { chord = "alt+1", action = "focusLeft", direction = "left" } }"#,
+            r#"keys = { { chord = "alt+1", action = "swap" } }"#,
+            r#"keys = { { chord = "alt+1", action = "switchSpace", direction = "next", typo = "x" } }"#,
+        ] {
+            assert!(parse_bindings(source).is_err(), "accepted {source}");
+        }
     }
 
     #[test]

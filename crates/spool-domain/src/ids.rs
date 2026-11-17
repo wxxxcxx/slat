@@ -1,6 +1,70 @@
 //! Stable identifiers and WindowServer layer taxonomy shared by all read ports.
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NodeId(pub u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ContainerId {
+    Tiling(NodeId),
+    Floating(WindowId),
+}
+
+impl ContainerId {
+    pub const fn tiling(node_id: NodeId) -> Self {
+        Self::Tiling(node_id)
+    }
+
+    pub const fn floating(window_id: WindowId) -> Self {
+        Self::Floating(window_id)
+    }
+}
+
+impl std::fmt::Display for ContainerId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Tiling(node_id) => write!(formatter, "t:{}", node_id.0),
+            Self::Floating(window_id) => write!(formatter, "f:{}", window_id.0),
+        }
+    }
+}
+
+impl std::str::FromStr for ContainerId {
+    type Err = ContainerIdParseError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let Some((kind, raw_id)) = value.split_once(':') else {
+            return Err(ContainerIdParseError(value.into()));
+        };
+        match kind {
+            "t" => raw_id
+                .parse::<u64>()
+                .map(|id| Self::Tiling(NodeId(id)))
+                .map_err(|_| ContainerIdParseError(value.into())),
+            "f" => raw_id
+                .parse::<u32>()
+                .map(|id| Self::Floating(WindowId(id)))
+                .map_err(|_| ContainerIdParseError(value.into())),
+            _ => Err(ContainerIdParseError(value.into())),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContainerIdParseError(pub String);
+
+impl std::fmt::Display for ContainerIdParseError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "invalid ContainerID '{}' (expected t:<node> or f:<window>)",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for ContainerIdParseError {}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WindowId(pub u32);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -73,11 +137,12 @@ impl SpaceType {
 
 #[cfg(test)]
 mod tests {
-    use super::{DisplayId, SpaceId, SpaceType, WindowId, WindowLayer};
+    use super::{ContainerId, DisplayId, NodeId, SpaceId, SpaceType, WindowId, WindowLayer};
 
     #[test]
     fn identifiers_preserve_system_reported_values() {
         assert_eq!(WindowId(42).0, 42);
+        assert_eq!(NodeId(42).0, 42);
         assert_eq!(SpaceId(u64::MAX).0, u64::MAX);
         assert_eq!(DisplayId("Main".into()).0, "Main");
         assert_eq!(
@@ -96,6 +161,18 @@ mod tests {
         for raw in [0, 4, 6, -1] {
             assert_eq!(SpaceType::from_raw(raw).raw(), raw);
         }
+    }
+
+    #[test]
+    fn container_ids_distinguish_tiling_and_floating_across_parse_and_display() {
+        let tiling = ContainerId::tiling(NodeId(9));
+        let floating = ContainerId::floating(WindowId(9));
+        assert_eq!(tiling.to_string(), "t:9");
+        assert_eq!(floating.to_string(), "f:9");
+        assert_eq!("t:9".parse::<ContainerId>(), Ok(tiling));
+        assert_eq!("f:9".parse::<ContainerId>(), Ok(floating));
+        assert!("9".parse::<ContainerId>().is_err());
+        assert!("x:9".parse::<ContainerId>().is_err());
     }
 
     #[test]

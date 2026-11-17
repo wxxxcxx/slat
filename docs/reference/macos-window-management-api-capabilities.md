@@ -16,7 +16,8 @@
 4. **yabai 真正需要 SA 的核心是 Dock 的 universal-owner 权限和 Dock 内部 Space 数据模型。** 跨应用窗口的 opacity、shadow、sticky、layer、PiP 视觉变换、Space 创建/销毁/重排及部分 Space 聚焦路径，在源码结构中由注入 Dock 的 payload 执行。
 5. **“关闭 SIP”不是充分条件。** SA 还要安装 payload、以 root 执行 `yabai --load-sa`、通过 `task_for_pid` 注入 Dock；Apple Silicon 还要 `-arm64e_preview_abi`。窗口动画另需 Screen Recording。
 6. **当前 yabai HEAD 的 SA 明确不支持 macOS 27。** daemon 的版本表认识 macOS 27，但 SA 自己的 `verify_os_version()` 只接受到 26；Golden Gate 的 offset/patch 仍在 open issue 中，不应把上游 HEAD 的 SA 当作 macOS 27 可用。
-7. **当前 yabai 的“无 SA 能力”比旧 Wiki 清单更宽。** 7.1.19 起 `space --focus` 可用合成手势在 SIP-on 下工作；7.1.25 起 `window --space` 可用 `SLSBridgedMoveWindowsToManagedSpaceOperation` 在 SIP-on 下移动窗口。旧 Wiki 中“move/swap space 需要 SIP-off”的泛化结论已部分过期，但 create/destroy/reorder Space 仍是 SA 能力。
+7. **2026-11-17 的 Spool 运行时复核补充：** macOS 27.0.1 build 26A434、SIP-on 下 `SLSBridgedMoveWindowsToManagedSpaceOperation` ObjC class 仍存在，但 `__ZL54SLSPerformAsynchronousBridgedWindowManagementOperationP47SLSAsynchronousBridgedWindowManagementOperation` 不可由 `dlsym` 解析；`SLSMoveWindowsToManagedSpace` 符号仍可解析。Spool 因此采用 bridged 优先、旧 SLS 符号 fallback 和 membership 读回提交，不把 dispatch 返回当成功。
+8. **当前 yabai 的“无 SA 能力”比旧 Wiki 清单更宽。** 7.1.19 起 `space --focus` 可用合成手势在 SIP-on 下工作；7.1.25 起 `window --space` 可用 `SLSBridgedMoveWindowsToManagedSpaceOperation` 在 SIP-on 下移动窗口。旧 Wiki 中“move/swap space 需要 SIP-off”的泛化结论已部分过期，但 create/destroy/reorder Space 仍是 SA 能力。
 
 ### 1.2 证据与权限边界
 

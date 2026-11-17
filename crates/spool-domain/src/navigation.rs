@@ -1,0 +1,419 @@
+//! Pure Space and display target resolution shared by daemon commands.
+
+use crate::{DisplayId, DisplayInfo, FocusDirection, SpaceId, SpaceType};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpaceStep {
+    Next,
+    Prev,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpaceTarget {
+    Step(SpaceStep),
+    Id(SpaceId),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DisplayTarget {
+    Direction(FocusDirection),
+    Id(DisplayId),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedSpaceTarget {
+    pub display: DisplayInfo,
+    pub space: SpaceId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisplayFocusOutcome {
+    Focused,
+    Noop,
+    NoNeighbour,
+    Failed,
+}
+
+impl DisplayFocusOutcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Focused => "focused",
+            Self::Noop => "noop",
+            Self::NoNeighbour => "noNeighbour",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContainerMoveOutcome {
+    Moved,
+    MovedFollowFailed,
+    MovedGeometryFailed,
+    Noop,
+    NoFocusedContainer,
+    NoNeighbour,
+    Unsupported,
+    Failed,
+    Partial,
+}
+
+impl ContainerMoveOutcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Moved => "moved",
+            Self::MovedFollowFailed => "movedFollowFailed",
+            Self::MovedGeometryFailed => "movedGeometryFailed",
+            Self::Noop => "noop",
+            Self::NoFocusedContainer => "noFocusedContainer",
+            Self::NoNeighbour => "noNeighbour",
+            Self::Unsupported => "unsupported",
+            Self::Failed => "failed",
+            Self::Partial => "partial",
+        }
+    }
+}
+
+pub fn active_display(displays: &[DisplayInfo]) -> Option<&DisplayInfo> {
+    displays
+        .iter()
+        .find(|display| display.is_active)
+        .or_else(|| displays.first())
+}
+
+pub fn focus_display<'a>(
+    displays: &'a [DisplayInfo],
+    focused_window_spaces: Option<&[SpaceId]>,
+) -> Option<&'a DisplayInfo> {
+    focused_window_spaces
+        .and_then(|spaces| {
+            displays.iter().find(|display| {
+                display
+                    .current_space
+                    .is_some_and(|space| spaces.contains(&space))
+            })
+        })
+        .or_else(|| active_display(displays))
+}
+
+pub fn display_for_space(displays: &[DisplayInfo], space: SpaceId) -> Option<&DisplayInfo> {
+    displays.iter().find(|display| {
+        display
+            .spaces
+            .as_ref()
+            .is_some_and(|spaces| spaces.iter().any(|candidate| candidate.id == space))
+    })
+}
+
+pub fn resolve_space_target(
+    displays: &[DisplayInfo],
+    focus_display_id: &DisplayId,
+    target: &SpaceTarget,
+) -> Option<ResolvedSpaceTarget> {
+    match target {
+        SpaceTarget::Step(step) => {
+            let display = displays
+                .iter()
+                .find(|display| &display.id == focus_display_id)
+                .or_else(|| active_display(displays))?;
+            let current = display.current_space?;
+            let space = user_space_neighbour(display, current, *step).unwrap_or(current);
+            Some(ResolvedSpaceTarget {
+                display: display.clone(),
+                space,
+            })
+        }
+        SpaceTarget::Id(space) => {
+            let display = display_for_space(displays, *space)?;
+            Some(ResolvedSpaceTarget {
+                display: display.clone(),
+                space: *space,
+            })
+        }
+    }
+}
+
+pub fn resolve_display_target(
+    displays: &[DisplayInfo],
+    focus_display_id: &DisplayId,
+    target: &DisplayTarget,
+) -> Option<DisplayInfo> {
+    match target {
+        DisplayTarget::Direction(direction) => {
+            adjacent_display(displays, focus_display_id, *direction).cloned()
+        }
+        DisplayTarget::Id(display_id) => displays
+            .iter()
+            .find(|display| &display.id == display_id)
+            .cloned(),
+    }
+}
+
+pub fn user_space_neighbour(
+    display: &DisplayInfo,
+    current: SpaceId,
+    step: SpaceStep,
+) -> Option<SpaceId> {
+    let spaces = display.spaces.as_ref()?;
+    let current_index = spaces.iter().position(|space| space.id == current)?;
+    for offset in 1..=spaces.len() {
+        let index = match step {
+            SpaceStep::Next => (current_index + offset) % spaces.len(),
+            SpaceStep::Prev => {
+                (current_index + spaces.len() - offset % spaces.len()) % spaces.len()
+            }
+        };
+        let candidate = spaces[index];
+        if candidate.kind == SpaceType::UserDesktop && candidate.id != current {
+            return Some(candidate.id);
+        }
+    }
+    None
+}
+
+pub fn adjacent_display<'a>(
+    displays: &'a [DisplayInfo],
+    current: &DisplayId,
+    direction: FocusDirection,
+) -> Option<&'a DisplayInfo> {
+    let current = displays.iter().find(|display| &display.id == current)?;
+    displays
+        .iter()
+        .filter(|candidate| candidate.id != current.id)
+        .filter_map(|candidate| {
+            directional_gap(current, candidate, direction).map(|distance| (distance, candidate))
+        })
+        .min_by(|(distance_a, display_a), (distance_b, display_b)| {
+            distance_a
+                .total_cmp(distance_b)
+                .then_with(|| display_a.id.cmp(&display_b.id))
+        })
+        .map(|(_, display)| display)
+}
+
+fn directional_gap(
+    current: &DisplayInfo,
+    candidate: &DisplayInfo,
+    direction: FocusDirection,
+) -> Option<f64> {
+    let current_left = current.frame.origin.x;
+    let current_right = current.frame.origin.x + current.frame.size.width;
+    let current_top = current.frame.origin.y;
+    let current_bottom = current.frame.origin.y + current.frame.size.height;
+    let candidate_left = candidate.frame.origin.x;
+    let candidate_right = candidate.frame.origin.x + candidate.frame.size.width;
+    let candidate_top = candidate.frame.origin.y;
+    let candidate_bottom = candidate.frame.origin.y + candidate.frame.size.height;
+    let horizontal_overlap =
+        current_bottom.min(candidate_bottom) - current_top.max(candidate_top) > 0.0;
+    let vertical_overlap =
+        current_right.min(candidate_right) - current_left.max(candidate_left) > 0.0;
+
+    match direction {
+        FocusDirection::Left if horizontal_overlap && candidate_right <= current_left => {
+            Some(current_left - candidate_right)
+        }
+        FocusDirection::Right if horizontal_overlap && candidate_left >= current_right => {
+            Some(candidate_left - current_right)
+        }
+        FocusDirection::Up if vertical_overlap && candidate_bottom <= current_top => {
+            Some(current_top - candidate_bottom)
+        }
+        FocusDirection::Down if vertical_overlap && candidate_top >= current_bottom => {
+            Some(candidate_top - current_bottom)
+        }
+        FocusDirection::Left
+        | FocusDirection::Right
+        | FocusDirection::Up
+        | FocusDirection::Down => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        DisplayTarget, SpaceStep, SpaceTarget, adjacent_display, display_for_space, focus_display,
+        resolve_display_target, resolve_space_target, user_space_neighbour,
+    };
+    use crate::{DisplayId, DisplayInfo, FocusDirection, Rect, SpaceId, SpaceInfo, SpaceType};
+
+    fn display(id: &str, x: f64, width: f64, spaces: Vec<SpaceInfo>) -> DisplayInfo {
+        let current_space = spaces.first().map(|space| space.id);
+        DisplayInfo {
+            id: DisplayId(id.into()),
+            frame: Rect::new(x, 0.0, width, 900.0),
+            visible_frame: Rect::new(x, 25.0, width, 850.0),
+            menu_bar_height: 25.0,
+            spaces: Some(spaces),
+            current_space,
+            name: id.into(),
+            is_active: id == "main",
+        }
+    }
+
+    fn space(id: u64, kind: SpaceType) -> SpaceInfo {
+        SpaceInfo {
+            id: SpaceId(id),
+            kind,
+        }
+    }
+
+    #[test]
+    fn relative_space_skips_non_user_spaces_and_wraps() {
+        let display = display(
+            "main",
+            0.0,
+            1000.0,
+            vec![
+                space(1, SpaceType::UserDesktop),
+                space(2, SpaceType::FullscreenApp),
+                space(3, SpaceType::Other(6)),
+                space(4, SpaceType::UserDesktop),
+            ],
+        );
+        assert_eq!(
+            user_space_neighbour(&display, SpaceId(1), SpaceStep::Next),
+            Some(SpaceId(4))
+        );
+        assert_eq!(
+            user_space_neighbour(&display, SpaceId(1), SpaceStep::Prev),
+            Some(SpaceId(4))
+        );
+        assert_eq!(
+            user_space_neighbour(&display, SpaceId(4), SpaceStep::Next),
+            Some(SpaceId(1))
+        );
+    }
+
+    #[test]
+    fn relative_space_target_stays_on_current_space_when_no_other_user_space_exists() {
+        let displays = vec![display(
+            "main",
+            0.0,
+            1000.0,
+            vec![
+                space(1, SpaceType::UserDesktop),
+                space(2, SpaceType::FullscreenApp),
+            ],
+        )];
+        let resolved = resolve_space_target(
+            &displays,
+            &DisplayId("main".into()),
+            &SpaceTarget::Step(SpaceStep::Next),
+        )
+        .unwrap();
+        assert_eq!(resolved.space, SpaceId(1));
+    }
+
+    #[test]
+    fn exact_space_resolves_its_owning_display() {
+        let displays = vec![
+            display("main", 0.0, 1000.0, vec![space(1, SpaceType::UserDesktop)]),
+            display(
+                "right",
+                1000.0,
+                800.0,
+                vec![space(9, SpaceType::UserDesktop)],
+            ),
+        ];
+        let resolved = resolve_space_target(
+            &displays,
+            &DisplayId("main".into()),
+            &SpaceTarget::Id(SpaceId(9)),
+        )
+        .unwrap();
+        assert_eq!(resolved.display.id, DisplayId("right".into()));
+        assert_eq!(resolved.space, SpaceId(9));
+        assert_eq!(
+            display_for_space(&displays, SpaceId(9)).unwrap().id,
+            DisplayId("right".into())
+        );
+    }
+
+    #[test]
+    fn adjacent_display_requires_projection_overlap() {
+        let displays = vec![
+            display("main", 0.0, 1000.0, vec![space(1, SpaceType::UserDesktop)]),
+            display(
+                "right",
+                1000.0,
+                800.0,
+                vec![space(2, SpaceType::UserDesktop)],
+            ),
+            display(
+                "corner",
+                1000.0,
+                800.0,
+                vec![space(3, SpaceType::UserDesktop)],
+            ),
+        ];
+        let mut corner = displays[2].clone();
+        corner.frame.origin.y = 900.0;
+        let mut displays = displays;
+        displays[2] = corner;
+        assert_eq!(
+            adjacent_display(&displays, &DisplayId("main".into()), FocusDirection::Right)
+                .unwrap()
+                .id,
+            DisplayId("right".into())
+        );
+        assert_eq!(
+            adjacent_display(&displays, &DisplayId("main".into()), FocusDirection::Up),
+            None
+        );
+    }
+
+    #[test]
+    fn focus_display_prefers_the_display_owning_focused_window_space() {
+        let displays = vec![
+            display("main", 0.0, 1000.0, vec![space(1, SpaceType::UserDesktop)]),
+            display(
+                "right",
+                1000.0,
+                800.0,
+                vec![space(2, SpaceType::UserDesktop)],
+            ),
+        ];
+        assert_eq!(
+            focus_display(&displays, Some(&[SpaceId(2)])).unwrap().id,
+            DisplayId("right".into())
+        );
+        assert_eq!(
+            focus_display(&displays, None).unwrap().id,
+            DisplayId("main".into())
+        );
+    }
+
+    #[test]
+    fn display_targets_keep_id_and_direction_distinct() {
+        let displays = vec![
+            display("main", 0.0, 1000.0, vec![space(1, SpaceType::UserDesktop)]),
+            display(
+                "right",
+                1000.0,
+                800.0,
+                vec![space(2, SpaceType::UserDesktop)],
+            ),
+        ];
+        assert_eq!(
+            resolve_display_target(
+                &displays,
+                &DisplayId("main".into()),
+                &DisplayTarget::Direction(FocusDirection::Right)
+            )
+            .unwrap()
+            .id,
+            DisplayId("right".into())
+        );
+        assert_eq!(
+            resolve_display_target(
+                &displays,
+                &DisplayId("main".into()),
+                &DisplayTarget::Id(DisplayId("right".into()))
+            )
+            .unwrap()
+            .id,
+            DisplayId("right".into())
+        );
+    }
+}

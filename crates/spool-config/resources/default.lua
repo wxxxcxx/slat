@@ -25,4 +25,30 @@ keys = {
   { chord = "alt+g", action = "focusTiling" },
   { chord = "alt+v", action = "toggleFloating" },
   { chord = "alt+q", action = "quit" },
+
+  -- Swap the focused tiling container with its directional neighbour.
+  { chord = "alt+shift+h", action = "swap", direction = "left" },
+  { chord = "alt+shift+l", action = "swap", direction = "right" },
+  { chord = "alt+shift+k", action = "swap", direction = "up" },
+  { chord = "alt+shift+j", action = "swap", direction = "down" },
+
+  -- Switch the Focus Display between ordinary desktop Spaces.
+  { chord = "alt+cmd+left", action = "switchSpace", direction = "prev" },
+  { chord = "alt+cmd+right", action = "switchSpace", direction = "next" },
+
+  -- Move the focused container to another Space without following it.
+  { chord = "alt+cmd+shift+left", action = "moveContainerToSpace", direction = "prev" },
+  { chord = "alt+cmd+shift+right", action = "moveContainerToSpace", direction = "next" },
+
+  -- Move keyboard focus between displays.
+  { chord = "ctrl+alt+h", action = "focusDisplay", direction = "left" },
+  { chord = "ctrl+alt+l", action = "focusDisplay", direction = "right" },
+  { chord = "ctrl+alt+k", action = "focusDisplay", direction = "up" },
+  { chord = "ctrl+alt+j", action = "focusDisplay", direction = "down" },
+
+  -- Move the focused container to another display without following it.
+  { chord = "ctrl+alt+shift+h", action = "moveContainerToDisplay", direction = "left" },
+  { chord = "ctrl+alt+shift+l", action = "moveContainerToDisplay", direction = "right" },
+  { chord = "ctrl+alt+shift+k", action = "moveContainerToDisplay", direction = "up" },
+  { chord = "ctrl+alt+shift+j", action = "moveContainerToDisplay", direction = "down" },
 }

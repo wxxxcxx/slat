@@ -36,6 +36,26 @@ _避免_：灰度双实现、永久 backend selector（两者都保留两套生�
 n 叉树，节点要么装一个窗口，要么按权重比例装若干子节点。屏幕几何完全由树的形状与比例算出。
 _避免_：布局树、窗口树、layout tree
 
+**Container（容器）**：
+Spool 管理窗口时的有身份操作单元，只有两种：属于 Container Tree 的 Tiling Container，以及属于 Floating Layer 的 Floating Container。容器级移动以整个容器为单位；Tiling Container 交换时连同其整棵子树一起移动。
+_避免_：窗口（当实际操作对象可能是 split 子树时）
+
+**ContainerID（容器标识）**：
+容器在一次 daemon 会话中的稳定标识，跨所有 Space 的 Tiling Container 与 Floating Container 唯一。容器被销毁或 daemon 重启后失效。只有 Tiling Container 可以参与 swap。
+_避免_：WindowID（窗口存在不代表容器级操作身份不变）
+
+**Tiling Container（平铺容器）**：
+Container Tree 的节点，可以是直接装一个窗口的 Leaf Container，也可以是持有子容器与比例的 Split Container。
+_避免_：窗口容器（没有说明它位于平铺树）
+
+**Floating Container（浮动容器）**：
+恰好包含一个窗口的容器，没有子容器、ratio 或树内 parent，属于 Floating Layer；它不是 Container Tree 节点，也不是第二个 AppKit 窗口。它有独立的 ContainerID，可以聚焦并迁移到其他 Space 或显示器。
+_避免_：浮动窗口（当强调可操作容器身份时）
+
+**Focused Container（聚焦容器）**：
+当前焦点命令所指向的容器，可以是任意 Tiling Container 或 Floating Container。移动或迁移 Focused Container 时，它作为完整单位移动；Tiling split 的整棵子树随行。
+_避免_：焦点窗口（当焦点可能位于 split 容器时）
+
 **Leaf Container（叶容器）**：
 容器树中直接持有一个窗口的节点，没有子节点。
 
@@ -171,6 +191,10 @@ _避免_：全局重排（它不重建 Container Tree）
 
 **Display（显示器）**：
 一块物理或虚拟屏幕，带一个 `DisplayID` 与其拥有的 Space 列表。
+
+**Focus Display（焦点显示器）**：
+当前接收显示器级焦点命令、并作为相对 Space 切换默认作用域的显示器。焦点容器有可读显示器归属时以它为准；否则回退到系统报告的 active display。
+_避免_：主显示器（它同时描述菜单栏归属，不等同于键盘焦点）
 
 **Reconcile / Sync Tick（对账 / 对账节拍）**：
 把"我们认为在管的窗口集合"与"macOS 说存在的窗口集合"对齐一次的过程。它保留现有 Container Tree 及其布局形状，只修正成员、焦点与几何。

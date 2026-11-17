@@ -216,71 +216,74 @@ def grep_count(treeish: str | None) -> int:
     return len(result.stdout.splitlines())
 
 
-def ledger_changed() -> bool:
-    result = git("diff", "--cached", "--quiet", "HEAD", "--", str(LEDGER), check=False)
+def ledger_changed(worktree: bool = False) -> bool:
+    args = ["diff"]
+    if not worktree:
+        args.append("--cached")
+    args.extend(["--quiet", "HEAD", "--", str(LEDGER)])
+    result = git(*args, check=False)
     if result.returncode not in (0, 1):
         raise ValueError(result.stderr.strip() or "unable to inspect staged ledger")
     return result.returncode == 1
 
 
-def swift_tests_at(treeish: str | None) -> set[str]:
+def source_files(pathspec: str, treeish: str | None, worktree: bool = False) -> list[tuple[str, str]]:
+    if worktree:
+        listing = git(
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            pathspec,
+            check=True,
+        ).stdout
+        files = []
+        for path in listing.splitlines():
+            file = Path(path)
+            if file.is_file():
+                files.append((path, file.read_text(encoding="utf-8")))
+        return files
     if treeish is None:
-        listing = git("ls-files", "--cached", "--", "Tests", check=True).stdout
-        read = lambda path: git("show", f":{path}", check=True).stdout
-    else:
-        listing = git("ls-tree", "-r", "--name-only", treeish, "--", "Tests", check=True).stdout
-        read = lambda path: git("show", f"{treeish}:{path}", check=True).stdout
+        listing = git("ls-files", "--cached", "--", pathspec, check=True).stdout
+        return [(path, git("show", f":{path}", check=True).stdout) for path in listing.splitlines()]
+    listing = git("ls-tree", "-r", "--name-only", treeish, "--", pathspec, check=True).stdout
+    return [(path, git("show", f"{treeish}:{path}", check=True).stdout) for path in listing.splitlines()]
 
+
+def swift_tests_at(treeish: str | None, worktree: bool = False) -> set[str]:
     identities: set[str] = set()
-    for path in listing.splitlines():
-        if not path.endswith(".swift"):
-            continue
-        text = read(path)
-        for name in TEST_IDENTITY.findall(text):
-            identities.add(f"{path}::{name}")
+    for path, text in source_files("Tests", treeish, worktree):
+        if path.endswith(".swift"):
+            for name in TEST_IDENTITY.findall(text):
+                identities.add(f"{path}::{name}")
     return identities
 
 
-def swift_suites_at(treeish: str | None) -> set[str]:
-    if treeish is None:
-        listing = git("ls-files", "--cached", "--", "Tests", check=True).stdout
-        read = lambda path: git("show", f":{path}", check=True).stdout
-    else:
-        listing = git("ls-tree", "-r", "--name-only", treeish, "--", "Tests", check=True).stdout
-        read = lambda path: git("show", f"{treeish}:{path}", check=True).stdout
-
+def swift_suites_at(treeish: str | None, worktree: bool = False) -> set[str]:
     identities: set[str] = set()
-    for path in listing.splitlines():
-        if not path.endswith(".swift"):
-            continue
-        text = read(path)
-        for label, type_name in SUITE_IDENTITY.findall(text):
-            identities.add(f"{path}::{label or type_name}")
+    for path, text in source_files("Tests", treeish, worktree):
+        if path.endswith(".swift"):
+            for label, type_name in SUITE_IDENTITY.findall(text):
+                identities.add(f"{path}::{label or type_name}")
     return identities
 
 
-def rust_tests_at(treeish: str | None) -> set[str]:
-    if treeish is None:
-        listing = git("ls-files", "--cached", "--", "crates", check=True).stdout
-        read = lambda path: git("show", f":{path}", check=True).stdout
-    else:
-        listing = git("ls-tree", "-r", "--name-only", treeish, "--", "crates", check=True).stdout
-        read = lambda path: git("show", f"{treeish}:{path}", check=True).stdout
-
+def rust_tests_at(treeish: str | None, worktree: bool = False) -> set[str]:
     identities: set[str] = set()
-    for path in listing.splitlines():
-        if not path.endswith(".rs"):
-            continue
-        text = read(path)
-        for name in RUST_TEST_IDENTITY.findall(text):
-            identities.add(f"{path}::{name}")
+    for path, text in source_files("crates", treeish, worktree):
+        if path.endswith(".rs"):
+            for name in RUST_TEST_IDENTITY.findall(text):
+                identities.add(f"{path}::{name}")
     return identities
 
 
-def changed_test_files() -> tuple[bool, set[str]]:
-    result = git(
-        "diff", "--cached", "--name-status", "--find-renames", "--", "Tests", check=True
-    )
+def changed_test_files(worktree: bool = False) -> tuple[bool, set[str]]:
+    args = ["diff"]
+    if not worktree:
+        args.append("--cached")
+    args.extend(["--name-status", "--find-renames", "--", "Tests"])
+    result = git(*args, check=True)
     destructive = False
     paths: set[str] = set()
     for line in result.stdout.splitlines():
@@ -328,21 +331,21 @@ def has_head() -> bool:
     return git("rev-parse", "--verify", "HEAD", check=False).returncode == 0
 
 
-def guard_staged_test_changes(ledger: dict) -> None:
+def guard_test_changes(ledger: dict, worktree: bool = False) -> None:
     if not has_head():
         print(f"@Test declarations: 0 -> {grep_count(None)}")
         return
 
-    staged = grep_count(None)
+    current = grep_count(None)
     head = grep_count("HEAD")
-    print(f"@Test declarations: {head} -> {staged}")
+    print(f"@Test declarations: {head} -> {current}")
 
-    file_deleted_or_renamed, changed_paths = changed_test_files()
-    removed_tests = swift_tests_at("HEAD") - swift_tests_at(None)
-    removed_suites = swift_suites_at("HEAD") - swift_suites_at(None)
-    removed_rust_tests = rust_tests_at("HEAD") - rust_tests_at(None)
+    file_deleted_or_renamed, changed_paths = changed_test_files(worktree)
+    removed_tests = swift_tests_at("HEAD") - swift_tests_at(None, worktree)
+    removed_suites = swift_suites_at("HEAD") - swift_suites_at(None, worktree)
+    removed_rust_tests = rust_tests_at("HEAD") - rust_tests_at(None, worktree)
     destructive_change = (
-        staged < head
+        current < head
         or file_deleted_or_renamed
         or bool(removed_tests)
         or bool(removed_suites)
@@ -350,10 +353,10 @@ def guard_staged_test_changes(ledger: dict) -> None:
     )
     if not destructive_change:
         return
-    if not ledger_changed():
+    if not ledger_changed(worktree):
         reasons = []
-        if staged < head:
-            reasons.append(f"declarations decreased ({head} -> {staged})")
+        if current < head:
+            reasons.append(f"declarations decreased ({head} -> {current})")
         if removed_tests:
             reasons.append("tests removed or renamed")
         if removed_suites:
@@ -388,12 +391,14 @@ def guard_staged_test_changes(ledger: dict) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--staged", action="store_true", help="validate the Git index")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--staged", action="store_true", help="validate the Git index")
+    mode.add_argument("--worktree", action="store_true", help="validate working-tree changes")
     args = parser.parse_args()
     try:
         ledger = parse_ledger(read_ledger(args.staged))
-        if args.staged:
-            guard_staged_test_changes(ledger)
+        if args.staged or args.worktree:
+            guard_test_changes(ledger, worktree=args.worktree)
     except ValueError as error:
         print(f"pre-commit: {error}", file=sys.stderr)
         return 1

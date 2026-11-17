@@ -1,14 +1,13 @@
 use super::EngineHost;
 use spool_domain::{
-    DiagnosticsReporting, DisplayAndSpaceReading, DragGesture, DragSource, PointerCursor,
-    PointerEvent, PointerReading, ReconcileGate, SharedDragGate, WindowId, WindowReading,
-    WindowWriting, container_under, split_handle_at, split_handle_placements,
-    tiled_window_in_layer_order,
+    DiagnosticsReporting, DragGesture, DragSource, PointerCursor, PointerEvent, ReconcileGate,
+    SharedDragGate, WindowId, WindowWriting, container_under, split_handle_at,
+    split_handle_placements, tiled_window_in_layer_order,
 };
 
 impl<D, W, G> EngineHost<D, W, G>
 where
-    D: WindowReading + DisplayAndSpaceReading + PointerReading,
+    D: super::EngineDesktop,
     W: WindowWriting,
     G: DiagnosticsReporting,
 {

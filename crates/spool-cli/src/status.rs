@@ -334,7 +334,8 @@ mod tests {
     use serde_json::json;
     use spool_domain::{
         DisplayId, DisplayInfo, LiveWindow, PermissionReading, PermissionStatus, ReadError, Rect,
-        SpaceId, Window, WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading,
+        SpaceId, SpaceInfo, SpaceType, Window, WindowFilterOptions, WindowId, WindowLayer,
+        WindowLimits, WindowReading,
     };
     use spool_ipc::RPCResponse;
 
@@ -410,7 +411,16 @@ mod tests {
                 frame: Rect::new(0.0, 0.0, 1440.0, 900.0),
                 visible_frame: Rect::new(0.0, 25.0, 1440.0, 850.0),
                 menu_bar_height: 25.0,
-                spaces: Some(vec![SpaceId(7), SpaceId(8)]),
+                spaces: Some(vec![
+                    SpaceInfo {
+                        id: SpaceId(7),
+                        kind: SpaceType::UserDesktop,
+                    },
+                    SpaceInfo {
+                        id: SpaceId(8),
+                        kind: SpaceType::UserDesktop,
+                    },
+                ]),
                 current_space: Some(SpaceId(7)),
                 name: "Built-in Display".into(),
                 is_active: true,

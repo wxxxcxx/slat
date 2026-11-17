@@ -1,3 +1,5 @@
+> **2026-11-17 update:** 容器级跨 Space/显示器命令与 SIP-on window-to-Space bridge 已由 `.scratch/container-commands/spec.md` 实现。当前机器缺少第二个 ordinary desktop Space 与第二块显示器，因此 `RM-SPACE-002` 和多显示器迁移仍是 BLOCKED / 未真机证明；本文件保留为平台事实与早期边界说明。
+
 # Spool 跨屏与跨 Space 窗口迁移规格（未开工）
 
 > **状态：未开工。** 这是本 spec 集合里唯一一份描述**尚未实现**行为的规格。其中的平台事实已经实测确认，但实施被第二块物理显示器卡住。

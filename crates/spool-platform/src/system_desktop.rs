@@ -1,7 +1,8 @@
 use spool_domain::{
     DisplayAndSpaceReading, DisplayId, DisplayInfo, LiveWindow, PermissionReading,
-    PermissionStatus, PointerReading, ProcessId, ReadError, SpaceId, SpaceSwitchOutcome,
-    SpaceSwitching, Window, WindowFilterOptions, WindowId, WindowLimits, WindowReading,
+    PermissionStatus, PointerReading, PointerWriting, ProcessId, ReadError, SpaceId, SpaceInfo,
+    SpaceSwitchOutcome, SpaceSwitching, Window, WindowFilterOptions, WindowId, WindowLimits,
+    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving,
 };
 use std::collections::HashMap;
 
@@ -230,7 +231,10 @@ impl DisplayAndSpaceReading for SystemDesktop {
                     entry
                         .spaces
                         .iter()
-                        .map(|(space_id, _)| *space_id)
+                        .map(|(space_id, kind)| SpaceInfo {
+                            id: *space_id,
+                            kind: *kind,
+                        })
                         .collect::<Vec<_>>()
                 });
                 DisplayInfo {
@@ -255,7 +259,11 @@ impl DisplayAndSpaceReading for SystemDesktop {
             .displays()?
             .into_iter()
             .find(|candidate| &candidate.id == display)
-            .and_then(|candidate| candidate.spaces))
+            .and_then(|candidate| {
+                candidate
+                    .spaces
+                    .map(|spaces| spaces.into_iter().map(|space| space.id).collect())
+            }))
     }
 
     fn current_space(&self, display: &DisplayId) -> Result<Option<SpaceId>, ReadError> {
@@ -286,6 +294,31 @@ impl DisplayAndSpaceReading for SystemDesktop {
 impl PointerReading for SystemDesktop {
     fn pointer_location(&self) -> Result<spool_domain::Point, ReadError> {
         super::appkit::pointer_location().map_err(ReadError::Unavailable)
+    }
+}
+
+impl PointerWriting for SystemDesktop {
+    fn warp_pointer(&self, point: spool_domain::Point) -> Result<(), ReadError> {
+        let result = objc2_core_graphics::CGWarpMouseCursorPosition(
+            objc2_core_foundation::CGPoint::new(point.x, point.y),
+        );
+        if result == objc2_core_graphics::CGError::Success {
+            Ok(())
+        } else {
+            Err(ReadError::Platform(format!(
+                "CGWarpMouseCursorPosition returned {result:?}"
+            )))
+        }
+    }
+}
+
+impl WindowSpaceMoving for SystemDesktop {
+    fn move_windows_to_space(
+        &self,
+        window_ids: &[WindowId],
+        space: SpaceId,
+    ) -> WindowSpaceMoveOutcome {
+        super::skylight::move_windows_to_space(window_ids, space)
     }
 }
 

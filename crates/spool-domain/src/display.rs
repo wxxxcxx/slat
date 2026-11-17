@@ -1,6 +1,12 @@
 //! Display, Space, pointer, and Space-switching read values.
 
-use crate::{DisplayId, Rect, SpaceId};
+use crate::{DisplayId, Rect, SpaceId, SpaceType};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpaceInfo {
+    pub id: SpaceId,
+    pub kind: SpaceType,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DisplayInfo {
@@ -10,7 +16,7 @@ pub struct DisplayInfo {
     pub menu_bar_height: f64,
     /// `None` means the Space inventory could not be read. `Some(vec![])`
     /// is a real empty result and must remain distinguishable from failure.
-    pub spaces: Option<Vec<SpaceId>>,
+    pub spaces: Option<Vec<SpaceInfo>>,
     pub current_space: Option<SpaceId>,
     pub name: String,
     pub is_active: bool,
@@ -19,13 +25,25 @@ pub struct DisplayInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpaceSwitchOutcome {
     Switched,
+    Noop,
     Unsupported,
     Failed,
 }
 
+impl SpaceSwitchOutcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Switched => "switched",
+            Self::Noop => "noop",
+            Self::Unsupported => "unsupported",
+            Self::Failed => "failed",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{DisplayInfo, SpaceSwitchOutcome};
+    use super::{DisplayInfo, SpaceInfo, SpaceSwitchOutcome};
     use crate::{DisplayId, Rect, SpaceId};
 
     #[test]
@@ -36,7 +54,10 @@ mod tests {
                 frame: Rect::new(0.0, 0.0, 1920.0, 1080.0),
                 visible_frame: Rect::new(0.0, 25.0, 1920.0, 1030.0),
                 menu_bar_height: 25.0,
-                spaces: Some(vec![SpaceId(1)]),
+                spaces: Some(vec![SpaceInfo {
+                    id: SpaceId(1),
+                    kind: crate::SpaceType::UserDesktop,
+                }]),
                 current_space: Some(SpaceId(1)),
                 name: "Display".into(),
                 is_active: true,
