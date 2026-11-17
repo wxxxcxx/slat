@@ -93,3 +93,6 @@ pub fn run_appkit_accessory<T: 'static>(
     application.run();
     Ok(())
 }
+
+#[doc(hidden)]
+pub use skylight::prototype_move_windows_to_space_via_macho;

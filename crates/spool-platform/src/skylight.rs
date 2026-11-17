@@ -5,10 +5,12 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2_core_foundation::{
     CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGSize,
 };
+use objc2_foundation::{NSArray, NSNumber};
 use spool_domain::{
     DisplayId, ReadError, SpaceId, SpaceSwitchOutcome, SpaceType, WindowId, WindowLimits,
     WindowSpaceMoveOutcome,
 };
+use std::ffi::{CStr, c_char, c_void};
 use std::ptr::NonNull;
 use std::sync::OnceLock;
 
@@ -289,6 +291,162 @@ pub(crate) fn move_windows_to_space(
     let connection = unsafe { (api.main_connection_id)() };
     unsafe { move_windows(connection, windows.as_opaque(), space.0) };
     WindowSpaceMoveOutcome::Dispatched
+}
+
+/// PROTOTYPE: exercise yabai's Mach-O dispatcher path without changing the
+/// production fallback chain. Remove or promote only after RM-SPACE-002 proves
+/// membership actually changes on the target macOS.
+pub fn prototype_move_windows_to_space_via_macho(
+    window_ids: &[WindowId],
+    space: SpaceId,
+) -> Result<(), String> {
+    if window_ids.is_empty() {
+        return Err("empty window list".into());
+    }
+    let symbol = macho_symbol(
+        "/System/Library/PrivateFrameworks/SkyLight.framework",
+        "__ZL54SLSPerformAsynchronousBridgedWindowManagementOperationP47SLSAsynchronousBridgedWindowManagementOperation",
+    )
+    .ok_or_else(|| "macho dispatcher unavailable".to_string())?;
+    let class = AnyClass::get(c"SLSBridgedMoveWindowsToManagedSpaceOperation")
+        .ok_or_else(|| "move operation class unavailable".to_string())?;
+    let has_initializer: bool = unsafe {
+        msg_send![
+            class,
+            instancesRespondToSelector: objc2::sel!(initWithWindows:spaceID:)
+        ]
+    };
+    if !has_initializer {
+        return Err("move operation initializer unavailable".into());
+    }
+
+    let numbers = window_ids
+        .iter()
+        .map(|window_id| NSNumber::new_u32(window_id.0))
+        .collect::<Vec<_>>();
+    let windows = NSArray::from_retained_slice(&numbers);
+    let allocated: *mut AnyObject = unsafe { msg_send![class, alloc] };
+    if allocated.is_null() {
+        return Err("move operation allocation failed".into());
+    }
+    let operation: *mut AnyObject = unsafe {
+        msg_send![
+            allocated,
+            initWithWindows: &*windows,
+            spaceID: space.0
+        ]
+    };
+    let Some(operation) = (unsafe { Retained::from_raw(operation) }) else {
+        let _ = unsafe { Retained::from_raw(allocated) };
+        return Err("move operation initialization failed".into());
+    };
+    let perform: unsafe extern "C" fn(*mut AnyObject) = unsafe { std::mem::transmute(symbol) };
+    unsafe { perform(&*operation as *const AnyObject as *mut AnyObject) };
+    Ok(())
+}
+
+fn macho_symbol(image_suffix: &str, symbol: &str) -> Option<*mut c_void> {
+    #[repr(C)]
+    struct MachHeader64 {
+        magic: u32,
+        cputype: i32,
+        cpusubtype: i32,
+        filetype: u32,
+        ncmds: u32,
+        sizeofcmds: u32,
+        flags: u32,
+        reserved: u32,
+    }
+    #[repr(C)]
+    struct LoadCommand {
+        cmd: u32,
+        cmdsize: u32,
+    }
+    #[repr(C)]
+    struct SegmentCommand64 {
+        cmd: u32,
+        cmdsize: u32,
+        segname: [u8; 16],
+        vmaddr: u64,
+        vmsize: u64,
+        fileoff: u64,
+        filesize: u64,
+        maxprot: i32,
+        initprot: i32,
+        nsects: u32,
+        flags: u32,
+    }
+    #[repr(C)]
+    struct SymtabCommand {
+        cmd: u32,
+        cmdsize: u32,
+        symoff: u32,
+        nsyms: u32,
+        stroff: u32,
+        strsize: u32,
+    }
+    #[repr(C)]
+    struct Nlist64 {
+        n_strx: u32,
+        n_type: u8,
+        n_sect: u8,
+        n_desc: u16,
+        n_value: u64,
+    }
+    const MH_MAGIC_64: u32 = 0xfeed_facf;
+    const LC_SEGMENT_64: u32 = 0x19;
+    const LC_SYMTAB: u32 = 0x2;
+
+    unsafe {
+        for index in 0..libc::_dyld_image_count() {
+            let image_name = libc::_dyld_get_image_name(index);
+            if image_name.is_null() {
+                continue;
+            }
+            let image_name = CStr::from_ptr(image_name as *const c_char).to_string_lossy();
+            if !image_name.contains(image_suffix) {
+                continue;
+            }
+            let header = libc::_dyld_get_image_header(index) as *const MachHeader64;
+            if header.is_null() || (*header).magic != MH_MAGIC_64 {
+                continue;
+            }
+            let slide = libc::_dyld_get_image_vmaddr_slide(index) as usize;
+            let mut cursor = (header as *const u8).add(std::mem::size_of::<MachHeader64>());
+            let mut linkedit: *const SegmentCommand64 = std::ptr::null();
+            let mut symtab: *const SymtabCommand = std::ptr::null();
+            for _ in 0..(*header).ncmds {
+                let command = cursor as *const LoadCommand;
+                match (*command).cmd {
+                    LC_SEGMENT_64 => {
+                        let segment = cursor as *const SegmentCommand64;
+                        if &(*segment).segname == b"__LINKEDIT      " {
+                            linkedit = segment;
+                        }
+                    }
+                    LC_SYMTAB => symtab = cursor as *const SymtabCommand,
+                    _ => {}
+                }
+                cursor = cursor.add((*command).cmdsize as usize);
+            }
+            if linkedit.is_null() || symtab.is_null() {
+                continue;
+            }
+            let base = ((*linkedit).vmaddr as usize)
+                .wrapping_sub((*linkedit).fileoff as usize)
+                .wrapping_add(slide);
+            let symbols = (base + (*symtab).symoff as usize) as *const Nlist64;
+            let strings = (base + (*symtab).stroff as usize) as *const c_char;
+            for symbol_index in 0..(*symtab).nsyms as usize {
+                let entry = &*symbols.add(symbol_index);
+                let name = CStr::from_ptr(strings.add(entry.n_strx as usize));
+                if name.to_bytes() == symbol.as_bytes() {
+                    return Some((entry.n_value as usize + slide) as *mut c_void);
+                }
+            }
+        }
+    }
+    None
 }
 
 pub(crate) fn switch_space(space: SpaceId, display: &DisplayId) -> SpaceSwitchOutcome {

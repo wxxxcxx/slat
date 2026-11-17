@@ -1315,7 +1315,20 @@ fn probe_window_space_move(
         );
         return Ok(false);
     };
-    match desktop.move_windows_to_space(&[window_id], target) {
+    let move_window = |space| {
+        if std::env::var_os("SPOOL_PROTOTYPE_MACHO_SPACE_MOVE").is_some_and(|value| value == "1") {
+            match spool_platform::prototype_move_windows_to_space_via_macho(&[window_id], space) {
+                Ok(()) => WindowSpaceMoveOutcome::Dispatched,
+                Err(error) => {
+                    probe_log!("prototype_macho_move_error={error}");
+                    WindowSpaceMoveOutcome::Failed
+                }
+            }
+        } else {
+            desktop.move_windows_to_space(&[window_id], space)
+        }
+    };
+    match move_window(target) {
         WindowSpaceMoveOutcome::Unsupported => {
             probe_log!(
                 "window_space_move=skipped reason:bridge_unavailable window:{}",
@@ -1339,8 +1352,7 @@ fn probe_window_space_move(
         );
         return Ok(false);
     }
-    if desktop.move_windows_to_space(&[window_id], original) == WindowSpaceMoveOutcome::Unsupported
-    {
+    if move_window(original) == WindowSpaceMoveOutcome::Unsupported {
         return Err(ProbeFailure::Failed(
             "window-to-Space bridge disappeared during restore".into(),
         ));
