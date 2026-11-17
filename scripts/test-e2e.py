@@ -802,6 +802,23 @@ def command_surface(binary: Path, root: Path) -> None:
         params={"direction": "right"},
     )
     check(
+        "display focus by id",
+        ["display", "focus", "display-uuid"],
+        {"outcome": "focused"},
+        stdout="display display-uuid: focused",
+        request_method="focusDisplay",
+        params={"displayId": "display-uuid"},
+    )
+    check(
+        "display focus missing id",
+        ["display", "focus", "missing-display"],
+        {"outcome": "failed"},
+        stdout="failed",
+        request_method="focusDisplay",
+        params={"displayId": "missing-display"},
+        expected_code=1,
+    )
+    check(
         "display move by id",
         ["display", "move", "display-uuid"],
         {"outcome": "noNeighbour"},

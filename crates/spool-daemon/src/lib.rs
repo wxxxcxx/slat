@@ -928,9 +928,9 @@ fn parse_display_target(
         (Some(direction), None) => spool_domain::FocusCommand::parse(direction)
             .and_then(spool_domain::FocusCommand::direction)
             .map(spool_domain::DisplayTarget::Direction),
-        (None, Some(display_id)) => Some(spool_domain::DisplayTarget::Id(spool_domain::DisplayId(
-            display_id.clone(),
-        ))),
+        (None, Some(display_id)) if !display_id.is_empty() => Some(
+            spool_domain::DisplayTarget::Id(spool_domain::DisplayId(display_id.clone())),
+        ),
         _ => None,
     }
 }
@@ -1136,6 +1136,13 @@ mod tests {
             Some(spool_domain::DisplayTarget::Id(spool_domain::DisplayId(
                 "display-uuid".into()
             )))
+        );
+        assert_eq!(
+            parse_display_target(
+                Some(&HashMap::from([("displayId".into(), String::new())])),
+                false
+            ),
+            None
         );
         assert_eq!(
             parse_display_target(

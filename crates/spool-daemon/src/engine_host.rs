@@ -21,9 +21,10 @@ use spool_domain::{
     GeometryOutcome, InteractionPresenting, LayoutConfig, PointerEventObserving, PointerReading,
     PointerWriting, ProcessId, ReconcileGate, ReconcileScheduler, Rect, SharedDragGate,
     SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
-    SyncStep, SystemEventObserving, WindowFilterOptions, WindowId, WindowObservationFailure,
-    WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriting,
-    apply_layout, resolve_display_target, resolve_space_target, split_handle_placements,
+    SyncStep, SystemEventObserving, WindowFilterOptions, WindowId, WindowLayer,
+    WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
+    WindowSpaceMoving, WindowWriting, apply_layout, resolve_display_target, resolve_space_target,
+    split_handle_placements,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -89,6 +90,7 @@ where
 {
     engine: EngineState,
     focus_display_id: Option<DisplayId>,
+    suppressed_system_focus: Option<(WindowId, spool_domain::Point)>,
     desktop: D,
     writer: W,
     diagnostics: G,
@@ -139,6 +141,7 @@ where
         Self {
             engine: EngineState::new(config),
             focus_display_id: None,
+            suppressed_system_focus: None,
             desktop,
             writer,
             diagnostics,
@@ -383,14 +386,23 @@ where
                 self.engine.switch_space(resolved.space);
                 self.adopt_space_if_needed(resolved.space, &resolved.display);
                 self.apply_layout_for(&resolved.display);
-                if self
-                    .try_activate_focused_container(
-                        resolved.space,
-                        "space switch activation refused",
-                    )
-                    .is_err()
-                {
-                    return SpaceSwitchCommandOutcome::SwitchedFocusFailed;
+                match self.try_activate_focused_container(
+                    resolved.space,
+                    "space switch activation refused",
+                ) {
+                    Ok(true) => self.suppressed_system_focus = None,
+                    Ok(false) => {
+                        let focused = self
+                            .desktop
+                            .focused_window()
+                            .ok()
+                            .flatten()
+                            .map(|window| window.id());
+                        let pointer = self.desktop.pointer_location().unwrap_or_default();
+                        self.suppressed_system_focus =
+                            focused.map(|window_id| (window_id, pointer));
+                    }
+                    Err(()) => return SpaceSwitchCommandOutcome::SwitchedFocusFailed,
                 }
                 self.focus_display_id = Some(resolved.display.id.clone());
                 SpaceSwitchCommandOutcome::Switched
@@ -411,9 +423,21 @@ where
         let Some(focus_display) = self.focus_display(&displays) else {
             return DisplayFocusOutcome::Failed;
         };
-        let Some(target_display) = resolve_display_target(&displays, &focus_display.id, &target)
-        else {
-            return DisplayFocusOutcome::NoNeighbour;
+        let target_display = match &target {
+            DisplayTarget::Direction(_) => {
+                let Some(display) = resolve_display_target(&displays, &focus_display.id, &target)
+                else {
+                    return DisplayFocusOutcome::NoNeighbour;
+                };
+                display
+            }
+            DisplayTarget::Id(display_id) => {
+                let Some(display) = displays.iter().find(|display| &display.id == display_id)
+                else {
+                    return DisplayFocusOutcome::Failed;
+                };
+                display.clone()
+            }
         };
         if target_display.id == focus_display.id {
             self.focus_display_id = Some(target_display.id);
@@ -422,24 +446,73 @@ where
         let Some(target_space) = target_display.current_space else {
             return DisplayFocusOutcome::Failed;
         };
-        self.engine.switch_space(target_space);
-        self.adopt_space_if_needed(target_space, &target_display);
-        match self.try_activate_focused_container(target_space, "display focus activation refused")
-        {
-            Ok(true) => {}
-            Ok(false) => {
-                let center = spool_domain::Point::new(
-                    target_display.visible_frame.origin.x
-                        + target_display.visible_frame.size.width / 2.0,
-                    target_display.visible_frame.origin.y
-                        + target_display.visible_frame.size.height / 2.0,
+        let latest_window = match self.current_managed_live_windows(&target_display) {
+            Ok(windows) => windows.into_iter().next().map(|window| window.id()),
+            Err(error) => {
+                self.report_error("display focus windows unreadable", error);
+                return DisplayFocusOutcome::Failed;
+            }
+        };
+        let remembered_split = latest_window.and_then(|frontmost| {
+            let FocusOwner::Tiling(node_id) = self.engine.focus_owner_for_space(target_space)
+            else {
+                return None;
+            };
+            let node = self
+                .engine
+                .tree_for_space(target_space)?
+                .find_node(node_id)?;
+            (node.is_split()
+                && node
+                    .all_leaves()
+                    .iter()
+                    .any(|(_, window_id)| *window_id == frontmost))
+            .then_some(node_id)
+        });
+        let activation_window = remembered_split
+            .and_then(|node_id| {
+                self.active_window_in_container(target_space, ContainerId::tiling(node_id))
+            })
+            .or(latest_window);
+        if let Some(window_id) = activation_window {
+            if let Err(error) = self.writer.activate(window_id) {
+                self.report_window_error(
+                    "display focus activation refused",
+                    window_id,
+                    error.to_string(),
                 );
-                if let Err(error) = self.desktop.warp_pointer(center) {
-                    self.report_error("pointer move refused", error.to_string());
+                return DisplayFocusOutcome::Failed;
+            }
+            self.suppressed_system_focus = None;
+        } else {
+            let previous_system_focus = match self.desktop.focused_window() {
+                Ok(Some(window)) => Some(window.id()),
+                Ok(None) => None,
+                Err(error) => {
+                    self.report_error("focused window unreadable", error.to_string());
                     return DisplayFocusOutcome::Failed;
                 }
+            };
+            let center = spool_domain::Point::new(
+                target_display.visible_frame.origin.x
+                    + target_display.visible_frame.size.width / 2.0,
+                target_display.visible_frame.origin.y
+                    + target_display.visible_frame.size.height / 2.0,
+            );
+            if let Err(error) = self.desktop.warp_pointer(center) {
+                self.report_error("pointer move refused", error.to_string());
+                return DisplayFocusOutcome::Failed;
             }
-            Err(()) => return DisplayFocusOutcome::Failed,
+            self.suppressed_system_focus =
+                previous_system_focus.map(|window_id| (window_id, center));
+        }
+
+        self.engine.switch_space(target_space);
+        self.adopt_space_if_needed(target_space, &target_display);
+        if remembered_split.is_none()
+            && let Some(window_id) = latest_window
+        {
+            self.focus_window_in_current_space(window_id);
         }
         self.focus_display_id = Some(target_display.id.clone());
         self.apply_layout_for(&target_display);
@@ -718,6 +791,17 @@ where
         )))
     }
 
+    fn focus_window_in_current_space(&mut self, window_id: WindowId) {
+        if self.engine.model().floating_layer().contains(window_id) {
+            self.engine.focus_floating_window(window_id);
+            return;
+        }
+        if let Some((leaf_id, _)) = self.engine.model().tree.find_leaf(window_id) {
+            self.engine.model_mut().tree.set_focused_node(Some(leaf_id));
+            self.engine.model_mut().synchronize_focus_from_tree();
+        }
+    }
+
     fn active_window_in_container(
         &self,
         space: spool_domain::SpaceId,
@@ -905,7 +989,11 @@ where
             else {
                 continue;
             };
-            if live.is_hidden || live.is_minimized || live.is_full_screen {
+            if live.window.layer != WindowLayer::Normal
+                || live.is_hidden
+                || live.is_minimized
+                || live.is_full_screen
+            {
                 continue;
             }
             live_windows.push(live);
@@ -1356,6 +1444,26 @@ where
             self.present_focus_backdrop();
             return;
         };
+        if let Some((suppressed_window, suppressed_pointer)) = self.suppressed_system_focus {
+            let pointer_unchanged = self
+                .desktop
+                .pointer_location()
+                .is_ok_and(|pointer| pointer == suppressed_pointer);
+            if suppressed_window == focused.id() && pointer_unchanged {
+                if let Ok(displays) = self.desktop.displays()
+                    && let Some(space) = self
+                        .focus_display_id
+                        .as_ref()
+                        .and_then(|id| displays.iter().find(|display| &display.id == id))
+                        .and_then(|display| display.current_space)
+                {
+                    self.engine.switch_space(space);
+                }
+                self.present_focus_backdrop();
+                return;
+            }
+        }
+        self.suppressed_system_focus = None;
         if self.engine.model().floating_layer().contains(focused.id()) {
             self.engine.focus_floating_window(focused.id());
             self.raise_floating_windows();
@@ -1383,6 +1491,15 @@ where
             self.present_focus_backdrop();
             return;
         };
+        if let Ok(displays) = self.desktop.displays()
+            && let Some(display) = displays.iter().find(|display| {
+                display
+                    .current_space
+                    .is_some_and(|focused_space| focused_space == space)
+            })
+        {
+            self.focus_display_id = Some(display.id.clone());
+        }
         if self.engine.current_space() != Some(space) {
             self.engine.switch_space(space);
         }
