@@ -188,6 +188,7 @@ spool display move <left|right|up|down|display-id> [--follow]
 - 平台桥在 macOS 27.0.1 build 26A434、SIP-on 下发现 bridged ObjC class 存在，但 mangled perform symbol 不可由 `dlsym` 解析；实现改用 `SLSMoveWindowsToManagedSpace` fallback，并以 membership readback 判定成功。
 - 当前机器有两块显示器，Mi Monitor 已成为 main/Focus Display，两块屏各报告 2 个 ordinary Space。真实 `RM-SPACE-001` 在 run `20261117T235837-57486` 为 PASS，完成目标 Space 与恢复原 Space 的 current/active 读回。
 - `RM-SPACE-002` 在 run `20261118T000102-58100` 仍为 BLOCKED：平台写路径返回 `bridge_noop`，window-to-Space membership 无法读回；不得把 Space 切换 PASS 外推到窗口到 Space 的写能力。
+- 新增 `RM-FOCUS-002`，在 run `20261118T010151-82999` 为 PASS：真实 daemon 通过方向和精确 DisplayID 跨屏调用 `focusDisplay`，实际 AX focus 属于目标 Space，daemon focused window 与系统焦点一致。
 
 
 ## Review 2 fixes

@@ -30,10 +30,14 @@ struct TestWorld {
     reads: usize,
     writes: usize,
     fail_spaces_for: Option<WindowId>,
+    fail_live_window_for: Option<WindowId>,
     clamp_frames_to: Option<Rect>,
     reject_writes_for: Option<WindowId>,
     reject_activation_for: Option<WindowId>,
+    vanish_activation_for: Option<WindowId>,
+    vanish_all_activations: bool,
     reject_pointer_writes: bool,
+    ignore_space_filter_for_display_enumeration: bool,
     activated: Vec<WindowId>,
     raised: Vec<WindowId>,
     backdrop: Vec<Option<FocusBackdropPlacement>>,
@@ -70,6 +74,7 @@ impl WindowReading for TestDesktop {
             .filter(|live| {
                 filter.allows_metadata(&live.window, ProcessId(999))
                     && (display.is_none()
+                        || world.ignore_space_filter_for_display_enumeration
                         || world
                             .spaces
                             .get(&live.id())
@@ -81,6 +86,11 @@ impl WindowReading for TestDesktop {
 
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
         let world = self.0.borrow();
+        if world.fail_live_window_for == Some(window_id) {
+            return Err(ReadError::Unavailable(
+                "synthetic live-window refusal".into(),
+            ));
+        }
         Ok(world
             .windows
             .iter()
@@ -257,6 +267,9 @@ impl WindowWriting for TestWriter {
 
     fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         let mut world = self.0.borrow_mut();
+        if world.vanish_all_activations || world.vanish_activation_for == Some(window_id) {
+            return Err(WindowWriteError::WindowNotFound(window_id));
+        }
         if world.reject_activation_for == Some(window_id) {
             return Err(WindowWriteError::Platform(
                 "synthetic activation refusal".into(),
@@ -452,10 +465,14 @@ fn host_with_state_and_stand_ins(
         reads: 0,
         writes: 0,
         fail_spaces_for: None,
+        fail_live_window_for: None,
         clamp_frames_to: None,
         reject_writes_for: None,
         reject_activation_for: None,
+        vanish_activation_for: None,
+        vanish_all_activations: false,
         reject_pointer_writes: false,
+        ignore_space_filter_for_display_enumeration: false,
         activated: Vec::new(),
         raised: Vec::new(),
         backdrop: Vec::new(),
@@ -946,10 +963,14 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         reads: 0,
         writes: 0,
         fail_spaces_for: None,
+        fail_live_window_for: None,
         clamp_frames_to: None,
         reject_writes_for: None,
         reject_activation_for: None,
+        vanish_activation_for: None,
+        vanish_all_activations: false,
         reject_pointer_writes: false,
+        ignore_space_filter_for_display_enumeration: false,
         activated: Vec::new(),
         raised: Vec::new(),
         backdrop: Vec::new(),
@@ -1966,6 +1987,182 @@ fn focus_display_activates_a_window_on_the_directional_neighbour() {
 }
 
 #[test]
+fn focus_display_skips_wrong_space_and_unreadable_membership_candidates() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows = vec![
+        live_window(WindowId(9)),
+        live_window(WindowId(8)),
+        live_window(WindowId(2)),
+        live_window(WindowId(1)),
+    ];
+    world.borrow_mut().spaces = HashMap::from([
+        (WindowId(1), vec![SpaceId(7)]),
+        (WindowId(2), vec![SpaceId(8)]),
+        (WindowId(8), vec![SpaceId(8)]),
+        (WindowId(9), vec![SpaceId(10)]),
+    ]);
+    world.borrow_mut().displays = vec![
+        DisplayInfo {
+            id: DisplayId("left".into()),
+            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceInfo {
+                id: SpaceId(7),
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(SpaceId(7)),
+            name: "Left".into(),
+            is_active: true,
+        },
+        DisplayInfo {
+            id: DisplayId("right".into()),
+            frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+            visible_frame: Rect::new(1000.0, 25.0, 1200.0, 850.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![
+                SpaceInfo {
+                    id: SpaceId(8),
+                    kind: SpaceType::UserDesktop,
+                },
+                SpaceInfo {
+                    id: SpaceId(10),
+                    kind: SpaceType::UserDesktop,
+                },
+            ]),
+            current_space: Some(SpaceId(8)),
+            name: "Right".into(),
+            is_active: false,
+        },
+    ];
+    host.start();
+    world
+        .borrow_mut()
+        .ignore_space_filter_for_display_enumeration = true;
+    world.borrow_mut().fail_spaces_for = Some(WindowId(8));
+    world.borrow_mut().activated.clear();
+
+    assert_eq!(
+        host.focus_display_target(spool_domain::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
+        DisplayFocusOutcome::Focused
+    );
+    assert_eq!(host.focused_window_id(), Some(WindowId(2)));
+    assert_eq!(world.borrow().activated, vec![WindowId(2)]);
+}
+
+#[test]
+fn focus_display_skips_a_candidate_that_vanishes_before_activation() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows = vec![
+        live_window(WindowId(9)),
+        live_window(WindowId(2)),
+        live_window(WindowId(1)),
+    ];
+    world.borrow_mut().spaces = HashMap::from([
+        (WindowId(1), vec![SpaceId(7)]),
+        (WindowId(2), vec![SpaceId(8)]),
+        (WindowId(9), vec![SpaceId(8)]),
+    ]);
+    world.borrow_mut().vanish_activation_for = Some(WindowId(9));
+    world.borrow_mut().displays = vec![
+        DisplayInfo {
+            id: DisplayId("left".into()),
+            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceInfo {
+                id: SpaceId(7),
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(SpaceId(7)),
+            name: "Left".into(),
+            is_active: true,
+        },
+        DisplayInfo {
+            id: DisplayId("right".into()),
+            frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+            visible_frame: Rect::new(1000.0, 25.0, 1200.0, 850.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceInfo {
+                id: SpaceId(8),
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(SpaceId(8)),
+            name: "Right".into(),
+            is_active: false,
+        },
+    ];
+    host.start();
+    world.borrow_mut().activated.clear();
+
+    assert_eq!(
+        host.focus_display_target(spool_domain::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
+        DisplayFocusOutcome::Focused
+    );
+    assert_eq!(host.focused_window_id(), Some(WindowId(2)));
+    assert_eq!(world.borrow().activated, vec![WindowId(2)]);
+}
+
+#[test]
+fn focus_display_skips_unreadable_windows_before_the_frontmost_managed_window() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows = vec![
+        live_window(WindowId(9)),
+        live_window(WindowId(2)),
+        live_window(WindowId(1)),
+    ];
+    world.borrow_mut().spaces = HashMap::from([
+        (WindowId(1), vec![SpaceId(7)]),
+        (WindowId(2), vec![SpaceId(8)]),
+        (WindowId(9), vec![SpaceId(8)]),
+    ]);
+    world.borrow_mut().fail_live_window_for = Some(WindowId(9));
+    world.borrow_mut().displays = vec![
+        DisplayInfo {
+            id: DisplayId("left".into()),
+            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceInfo {
+                id: SpaceId(7),
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(SpaceId(7)),
+            name: "Left".into(),
+            is_active: true,
+        },
+        DisplayInfo {
+            id: DisplayId("right".into()),
+            frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+            visible_frame: Rect::new(1000.0, 25.0, 1200.0, 850.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceInfo {
+                id: SpaceId(8),
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(SpaceId(8)),
+            name: "Right".into(),
+            is_active: false,
+        },
+    ];
+    host.start();
+    world.borrow_mut().activated.clear();
+
+    assert_eq!(
+        host.focus_display_target(spool_domain::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
+        DisplayFocusOutcome::Focused
+    );
+    assert_eq!(host.focused_window_id(), Some(WindowId(2)));
+    assert_eq!(world.borrow().activated, vec![WindowId(2)]);
+}
+
+#[test]
 fn focus_display_ignores_non_normal_layer_windows_in_front() {
     let (mut host, world, _) = host_with_state();
     let mut dock = live_window(WindowId(9));
@@ -2015,6 +2212,141 @@ fn focus_display_ignores_non_normal_layer_windows_in_front() {
     );
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert_eq!(world.borrow().activated, vec![WindowId(2)]);
+}
+
+#[test]
+fn focus_display_all_vanished_candidates_fall_back_to_pointer_only() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows = vec![
+        live_window(WindowId(9)),
+        live_window(WindowId(2)),
+        live_window(WindowId(1)),
+    ];
+    world.borrow_mut().spaces = HashMap::from([
+        (WindowId(1), vec![SpaceId(7)]),
+        (WindowId(2), vec![SpaceId(8)]),
+        (WindowId(9), vec![SpaceId(8)]),
+    ]);
+    world.borrow_mut().displays = vec![
+        DisplayInfo {
+            id: DisplayId("left".into()),
+            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceInfo {
+                id: SpaceId(7),
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(SpaceId(7)),
+            name: "Left".into(),
+            is_active: true,
+        },
+        DisplayInfo {
+            id: DisplayId("right".into()),
+            frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+            visible_frame: Rect::new(1000.0, 25.0, 1200.0, 850.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceInfo {
+                id: SpaceId(8),
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(SpaceId(8)),
+            name: "Right".into(),
+            is_active: false,
+        },
+    ];
+    host.start();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().vanish_all_activations = true;
+    world.borrow_mut().activated.clear();
+
+    assert_eq!(
+        host.focus_display_target(spool_domain::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
+        DisplayFocusOutcome::Focused
+    );
+    assert_eq!(world.borrow().pointer, Point::new(1600.0, 450.0));
+    assert!(world.borrow().activated.is_empty());
+    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    assert_eq!(host.engine.model().focus_owner(), FocusOwner::None);
+    assert!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .unwrap()
+            .all_window_ids()
+            .is_empty()
+    );
+    assert_eq!(world.borrow().focused_window, Some(WindowId(1)));
+}
+
+#[test]
+fn focus_display_upserts_a_new_frontmost_window_into_an_existing_target_tree() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows = vec![
+        live_window(WindowId(1)),
+        live_window(WindowId(4)),
+        live_window(WindowId(3)),
+        live_window(WindowId(2)),
+    ];
+    world.borrow_mut().spaces = HashMap::from([
+        (WindowId(1), vec![SpaceId(7)]),
+        (WindowId(2), vec![SpaceId(8)]),
+        (WindowId(3), vec![SpaceId(8)]),
+        (WindowId(4), vec![SpaceId(8)]),
+    ]);
+    world.borrow_mut().displays = vec![
+        DisplayInfo {
+            id: DisplayId("left".into()),
+            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceInfo {
+                id: SpaceId(7),
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(SpaceId(7)),
+            name: "Left".into(),
+            is_active: true,
+        },
+        DisplayInfo {
+            id: DisplayId("right".into()),
+            frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+            visible_frame: Rect::new(1000.0, 25.0, 1200.0, 850.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceInfo {
+                id: SpaceId(8),
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(SpaceId(8)),
+            name: "Right".into(),
+            is_active: false,
+        },
+    ];
+    host.start();
+    host.engine.switch_space(SpaceId(8));
+    host.engine.retile(
+        &[WindowId(2), WindowId(3)],
+        Rect::new(1000.0, 25.0, 1200.0, 850.0),
+    );
+    host.engine.switch_space(SpaceId(7));
+    world.borrow_mut().activated.clear();
+
+    assert_eq!(
+        host.focus_display_target(spool_domain::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
+        DisplayFocusOutcome::Focused
+    );
+    assert_eq!(host.focused_window_id(), Some(WindowId(4)));
+    assert_eq!(world.borrow().activated, vec![WindowId(4)]);
+    assert!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .unwrap()
+            .find_leaf(WindowId(4))
+            .is_some()
+    );
 }
 
 #[test]
@@ -2490,6 +2822,20 @@ fn focus_display_direction_on_single_display_returns_no_neighbour() {
 }
 
 #[test]
+fn focus_display_same_display_noop_does_not_store_focus_display() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    world.borrow_mut().activated.clear();
+
+    assert_eq!(
+        host.focus_display_target(spool_domain::DisplayTarget::Id(DisplayId("test".into()))),
+        DisplayFocusOutcome::Noop
+    );
+    assert_eq!(host.focus_display_id, None);
+    assert!(world.borrow().activated.is_empty());
+}
+
+#[test]
 fn focus_display_empty_target_warps_pointer_and_persists_for_relative_space_switch() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![
@@ -2801,6 +3147,97 @@ fn follow_activation_failure_restores_source_space_and_reports_follow_failed() {
     assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
     assert_eq!(world.borrow().space, SpaceId(7));
     assert_eq!(world.borrow().displays[0].current_space, Some(SpaceId(7)));
+}
+
+#[test]
+fn focus_display_split_falls_back_to_a_live_sibling_leaf() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().spaces = HashMap::from([
+        (WindowId(1), vec![SpaceId(8)]),
+        (WindowId(2), vec![SpaceId(8)]),
+    ]);
+    world.borrow_mut().displays = vec![
+        DisplayInfo {
+            id: DisplayId("left".into()),
+            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceInfo {
+                id: SpaceId(7),
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(SpaceId(7)),
+            name: "Left".into(),
+            is_active: true,
+        },
+        DisplayInfo {
+            id: DisplayId("right".into()),
+            frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+            visible_frame: Rect::new(1000.0, 25.0, 1200.0, 850.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceInfo {
+                id: SpaceId(8),
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(SpaceId(8)),
+            name: "Right".into(),
+            is_active: false,
+        },
+    ];
+    host.start();
+    host.engine.switch_space(SpaceId(8));
+    let root = spool_domain::ContainerNode::split(
+        spool_domain::NodeId(500),
+        spool_domain::SplitOrientation::Horizontal,
+        vec![
+            spool_domain::ContainerNode::leaf(spool_domain::NodeId(501), WindowId(1)),
+            spool_domain::ContainerNode::leaf(spool_domain::NodeId(502), WindowId(2)),
+        ],
+        Some(vec![0.5, 0.5]),
+    );
+    host.engine.model_mut().tree.set_root(Some(root));
+    host.engine
+        .model_mut()
+        .tree
+        .set_focused_node(Some(spool_domain::NodeId(502)));
+    host.engine
+        .model_mut()
+        .tree
+        .set_focused_node(Some(spool_domain::NodeId(500)));
+    host.engine.model_mut().synchronize_focus_from_tree();
+    host.engine.switch_space(SpaceId(7));
+    world.borrow_mut().vanish_activation_for = Some(WindowId(2));
+    world.borrow_mut().activated.clear();
+
+    assert_eq!(
+        host.focus_display_target(spool_domain::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
+        DisplayFocusOutcome::Focused
+    );
+    assert_eq!(world.borrow().activated, vec![WindowId(1)]);
+    assert_eq!(host.focused_window_id(), Some(WindowId(1)));
+    assert!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .unwrap()
+            .find_node(spool_domain::NodeId(500))
+            .is_none()
+    );
+    assert!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .unwrap()
+            .find_leaf(WindowId(2))
+            .is_none()
+    );
+    assert!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .unwrap()
+            .find_leaf(WindowId(1))
+            .is_some()
+    );
 }
 
 #[test]

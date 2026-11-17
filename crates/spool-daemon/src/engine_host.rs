@@ -23,8 +23,8 @@ use spool_domain::{
     SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
     SyncStep, SystemEventObserving, WindowFilterOptions, WindowId, WindowLayer,
     WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
-    WindowSpaceMoving, WindowWriting, apply_layout, resolve_display_target, resolve_space_target,
-    split_handle_placements,
+    WindowSpaceMoving, WindowWriteError, WindowWriting, apply_layout, resolve_display_target,
+    resolve_space_target, split_handle_placements,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -440,20 +440,19 @@ where
             }
         };
         if target_display.id == focus_display.id {
-            self.focus_display_id = Some(target_display.id);
             return DisplayFocusOutcome::Noop;
         }
         let Some(target_space) = target_display.current_space else {
             return DisplayFocusOutcome::Failed;
         };
-        let latest_window = match self.current_managed_live_windows(&target_display) {
-            Ok(windows) => windows.into_iter().next().map(|window| window.id()),
+        let candidates = match self.focus_display_candidates(&target_display, target_space) {
+            Ok(windows) => windows,
             Err(error) => {
                 self.report_error("display focus windows unreadable", error);
                 return DisplayFocusOutcome::Failed;
             }
         };
-        let remembered_split = latest_window.and_then(|frontmost| {
+        let remembered_split_for = |frontmost| {
             let FocusOwner::Tiling(node_id) = self.engine.focus_owner_for_space(target_space)
             else {
                 return None;
@@ -468,21 +467,66 @@ where
                     .iter()
                     .any(|(_, window_id)| *window_id == frontmost))
             .then_some(node_id)
-        });
-        let activation_window = remembered_split
-            .and_then(|node_id| {
-                self.active_window_in_container(target_space, ContainerId::tiling(node_id))
-            })
-            .or(latest_window);
-        if let Some(window_id) = activation_window {
-            if let Err(error) = self.writer.activate(window_id) {
-                self.report_window_error(
-                    "display focus activation refused",
-                    window_id,
-                    error.to_string(),
-                );
-                return DisplayFocusOutcome::Failed;
+        };
+        let mut activation_window = None;
+        let mut remembered_split = None;
+        let mut attempted_windows = BTreeSet::new();
+        let mut vanished_windows = BTreeSet::new();
+        for window in &candidates {
+            let frontmost = window.id();
+            let split = remembered_split_for(frontmost);
+            let mut activation_targets = Vec::new();
+            if let Some(node_id) = split {
+                if let Some(active) =
+                    self.active_window_in_container(target_space, ContainerId::tiling(node_id))
+                {
+                    activation_targets.push(active);
+                }
+                if let Some(node) = self
+                    .engine
+                    .tree_for_space(target_space)
+                    .and_then(|tree| tree.find_node(node_id))
+                {
+                    let existing = activation_targets.iter().copied().collect::<BTreeSet<_>>();
+                    activation_targets.extend(
+                        node.all_leaves()
+                            .into_iter()
+                            .map(|(_, window_id)| window_id)
+                            .filter(|window_id| !existing.contains(window_id)),
+                    );
+                }
+            } else {
+                activation_targets.push(frontmost);
             }
+
+            for candidate in activation_targets {
+                if !attempted_windows.insert(candidate) {
+                    continue;
+                }
+                match self.writer.activate(candidate) {
+                    Ok(()) => {
+                        activation_window = Some(candidate);
+                        remembered_split = split;
+                        break;
+                    }
+                    Err(WindowWriteError::WindowNotFound(_)) => {
+                        vanished_windows.insert(candidate);
+                    }
+                    Err(error) => {
+                        self.report_window_error(
+                            "display focus activation refused",
+                            candidate,
+                            error.to_string(),
+                        );
+                        return DisplayFocusOutcome::Failed;
+                    }
+                }
+            }
+            if activation_window.is_some() {
+                break;
+            }
+        }
+        if activation_window.is_some() {
             self.suppressed_system_focus = None;
         } else {
             let previous_system_focus = match self.desktop.focused_window() {
@@ -508,10 +552,25 @@ where
         }
 
         self.engine.switch_space(target_space);
-        self.adopt_space_if_needed(target_space, &target_display);
-        if remembered_split.is_none()
-            && let Some(window_id) = latest_window
-        {
+        for window_id in &vanished_windows {
+            self.engine.remove_from_space(target_space, *window_id);
+        }
+        let live_candidates = candidates
+            .iter()
+            .filter(|window| !vanished_windows.contains(&window.id()))
+            .cloned()
+            .collect::<Vec<_>>();
+        self.adopt_focus_display_candidates(target_space, &target_display, &live_candidates);
+        let restored_split = remembered_split.filter(|node_id| {
+            self.engine
+                .tree_for_space(target_space)
+                .and_then(|tree| tree.find_node(*node_id))
+                .is_some_and(spool_domain::ContainerNode::is_split)
+        });
+        if let Some(node_id) = restored_split {
+            self.engine.model_mut().tree.set_focused_node(Some(node_id));
+            self.engine.model_mut().synchronize_focus_from_tree();
+        } else if let Some(window_id) = activation_window {
             self.focus_window_in_current_space(window_id);
         }
         self.focus_display_id = Some(target_display.id.clone());
@@ -965,9 +1024,40 @@ where
         self.sync_visible_spaces(true);
     }
 
+    fn adopt_focus_display_candidates(
+        &mut self,
+        space: spool_domain::SpaceId,
+        display: &DisplayInfo,
+        candidates: &[spool_domain::LiveWindow],
+    ) {
+        for live in candidates {
+            let window_id = live.id();
+            self.engine.forget_from_other_spaces(window_id, space);
+            self.engine
+                .reconcile_live_window(live, display.visible_frame);
+        }
+    }
+
+    fn focus_display_candidates(
+        &self,
+        display: &DisplayInfo,
+        space: spool_domain::SpaceId,
+    ) -> Result<Vec<spool_domain::LiveWindow>, String> {
+        self.display_live_windows(display, Some(space), true)
+    }
+
     fn current_managed_live_windows(
         &self,
         display: &DisplayInfo,
+    ) -> Result<Vec<spool_domain::LiveWindow>, String> {
+        self.display_live_windows(display, None, false)
+    }
+
+    fn display_live_windows(
+        &self,
+        display: &DisplayInfo,
+        required_space: Option<spool_domain::SpaceId>,
+        tolerate_window_errors: bool,
     ) -> Result<Vec<spool_domain::LiveWindow>, String> {
         let windows = self
             .desktop
@@ -982,12 +1072,11 @@ where
             if !seen.insert(window.id) {
                 continue;
             }
-            let Some(live) = self
-                .desktop
-                .live_window(window.id)
-                .map_err(|error| error.to_string())?
-            else {
-                continue;
+            let live = match self.desktop.live_window(window.id) {
+                Ok(Some(live)) => live,
+                Ok(None) => continue,
+                Err(_) if tolerate_window_errors => continue,
+                Err(error) => return Err(error.to_string()),
             };
             if live.window.layer != WindowLayer::Normal
                 || live.is_hidden
@@ -995,6 +1084,17 @@ where
                 || live.is_full_screen
             {
                 continue;
+            }
+            if let Some(space) = required_space {
+                let belongs = match self.desktop.spaces_of_window(window.id) {
+                    Ok(Some(spaces)) => spaces.contains(&space),
+                    Ok(None) => false,
+                    Err(_) if tolerate_window_errors => false,
+                    Err(error) => return Err(error.to_string()),
+                };
+                if !belongs {
+                    continue;
+                }
             }
             live_windows.push(live);
         }

@@ -205,6 +205,13 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Pass：焦点窗口和 helper 层成员关系符合目标；bubble frame、level、collection behavior、radius、border 符合 presentation spec；AXRaise 被接受，focus fallback 选中存活浮窗，floating 操作 readback 一致。
 - Evidence boundary：同 App helper 的 `AXRaise` 返回成功但 WindowServer 前后顺序不会稳定改变；真实可见层级由 `RM-VISUAL-002` 人工观察，不能从本 case 冒充。
 
+### RM-FOCUS-002 — Focus Display cross-display command
+
+- Profile：`macos-27`、`accessibility`、`multi-display`、`multi-space`
+- Method：在目标显示器当前 Space 放置 helper window，依次用方向与精确 `DisplayID` 调用真实 daemon 的 `focusDisplay`，读取系统 focused window、其 Space membership 与 daemon status。
+- Pass：命令返回 `focused`；实际 focused window 属于目标 Space；daemon `focusedWindowID` 与真实 AX focus 一致；exact ID 路径同样成立。
+- Evidence boundary：pointer-only 空显示器路径仍由 deterministic/fake 覆盖；该 case 只在目标 Space 存在可激活 managed window 时验证跨屏激活。缺少双显示器或两个 ordinary Space 时为 `BLOCKED`。
+
 ### RM-RECON-001 — Manual Reconcile convergence
 
 - Profile：`macos-27`、`accessibility`、`skylight`

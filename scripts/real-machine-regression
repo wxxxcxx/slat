@@ -150,6 +150,18 @@ CASES: Tuple[RegressionCase, ...] = (
         ("Dismiss focus and floating presentation resources.", "Kill the helper app."),
     ),
     RegressionCase(
+        "RM-FOCUS-002",
+        "Focus Display cross-display command",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "accessibility", "multi-display", "multi-space"),
+        "Exercise the real focusDisplay command by direction and exact DisplayID across displays, including Normal-layer selection, actual AX focus, and daemon focus agreement.",
+        ("Place helper windows on both displays.", "Focus the target display by direction.", "Focus the source display by exact DisplayID.", "Focus the target display by exact DisplayID.", "Read AX focus and daemon status after each target activation."),
+        ("Each command reports focused.", "The actual focused window belongs to the target display's current Space.", "Daemon focusedWindowID matches the real AX focus.", "A single-display or single-Space profile is BLOCKED, not PASS."),
+        ("Send quit to the probe daemon.", "Restore helper frames.", "Restore the target display's original Space."),
+    ),
+    RegressionCase(
         "RM-RECON-001",
         "Manual Reconcile geometry convergence",
         "core",
@@ -1136,6 +1148,7 @@ def command_check(args: argparse.Namespace) -> int:
     required_core_probe_ids = {
         "RM-SPACE-001",
         "RM-SPACE-002",
+        "RM-FOCUS-002",
         "RM-DISPLAY-001",
         "RM-DISPLAY-003",
     }

@@ -125,12 +125,32 @@ pub(super) fn spawn_probe_daemon_with_windows(
     root: &Path,
     socket: &Path,
 ) -> Result<Child, ProbeFailure> {
+    spawn_probe_daemon(daemon, window_ids, root, socket, false)
+}
+
+pub(super) fn spawn_focus_display_probe_daemon(
+    daemon: &Path,
+    window_ids: &[WindowId],
+    root: &Path,
+    socket: &Path,
+) -> Result<Child, ProbeFailure> {
+    spawn_probe_daemon(daemon, window_ids, root, socket, true)
+}
+
+fn spawn_probe_daemon(
+    daemon: &Path,
+    window_ids: &[WindowId],
+    root: &Path,
+    socket: &Path,
+    focus_display_probe: bool,
+) -> Result<Child, ProbeFailure> {
     let output = std::fs::File::create(root.join("daemon.out"))
         .map_err(|error| format!("create daemon output: {error}"))?;
     let error_output = output
         .try_clone()
         .map_err(|error| format!("clone daemon output: {error}"))?;
-    Command::new(daemon)
+    let mut command = Command::new(daemon);
+    command
         .arg("run")
         .env("SPOOL_SOCKET_PATH", socket)
         .env("SPOOL_DAEMON_LOG", root.join("daemon.log"))
@@ -142,7 +162,11 @@ pub(super) fn spawn_probe_daemon_with_windows(
                 .map(|window_id| window_id.0.to_string())
                 .collect::<Vec<_>>()
                 .join(","),
-        )
+        );
+    if focus_display_probe {
+        command.env("SPOOL_FOCUS_DISPLAY_PROBE", "1");
+    }
+    command
         .stdin(std::process::Stdio::null())
         .stdout(output)
         .stderr(error_output)
@@ -150,7 +174,7 @@ pub(super) fn spawn_probe_daemon_with_windows(
         .map_err(|error| ProbeFailure::Failed(format!("spawn restore daemon: {error}")))
 }
 
-fn probe_socket_path(label: &str) -> PathBuf {
+pub(super) fn probe_socket_path(label: &str) -> PathBuf {
     PathBuf::from(format!(
         "/tmp/spool-t23-{label}-{}-{}.sock",
         std::process::id(),

@@ -6,7 +6,7 @@ Blocked by: 01 强类型热键命令与共享 action 描述
 
 Requires: multi_display
 
-Status: ready-for-human
+Status: resolved
 
 - [x] `focusDisplay` 支持方向与精确 DisplayID。
 - [x] 优先激活目标显示器当前 Space 最新的 managed window；split 激活 active leaf。
@@ -48,8 +48,11 @@ cargo test --workspace
 frontmost 选择、非 Normal layer、跨 reconcile Focus Display、exact-ID 失败语义、
 读取失败和失败原子性问题均已修复。
 
-证据边界：仓库目前没有专门调用真实 `focusDisplay` 的 `RM-DISPLAY-*` case；
-`RM-FOCUS-001`、`RM-DISPLAY-001/003` 不覆盖方向/ID 跨屏激活、空显示器
-pointer-only 或后续相对 Space。因此本票保持 `ready-for-human`，不把 fake /
-test-system 结果写成 focusDisplay 真机 PASS；专属 core case 留到 Ticket 07
-统一加入并执行。
+真机闭环：新增 core case `RM-FOCUS-002 — Focus Display cross-display command`。
+它在两块显示器之间验证 `focusDisplay` 方向与精确 DisplayID 路径，确认实际
+AX focused window 属于目标显示器当前 Space，且 daemon `focusedWindowID` 与
+系统焦点一致。`./scripts/real-machine-regression run --case RM-FOCUS-002 --json`
+在 run `20261118T010151-82999` 为 PASS。
+
+空显示器 pointer-only 与 Focus Display 后续相对 Space 状态仍由 deterministic
+daemon tests 覆盖；RM-FOCUS-002 不伪造该环境结论。

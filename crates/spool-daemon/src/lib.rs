@@ -194,7 +194,11 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             },
         );
         #[cfg(debug_assertions)]
-        if e2e_empty_desktop() || e2e_focus_tree() || e2e_floating_tree() {
+        if e2e_empty_desktop()
+            || e2e_focus_tree()
+            || e2e_floating_tree()
+            || crate::debug_seam::focus_display_probe()
+        {
             engine.disable_desktop_io_for_e2e();
         }
         if let Some(window_ids) = restore_probe_window_ids() {
