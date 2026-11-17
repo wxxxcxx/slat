@@ -7,10 +7,10 @@ use spool_domain::{
     FocusCommand, FocusDirection, FocusOwner, GeometryOutcome, InteractionPresenting, LayoutConfig,
     LiveWindow, ManualReconcileOutcome, Point, PointerCursor, PointerEvent, PointerOrigin,
     PointerReading, PointerWriting, ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect,
-    RescueOutcome, SnapshotTarget, SpaceId, SpaceInfo, SpaceSwitchOutcome, SpaceSwitching,
-    SpaceType, SplitOrientation, StandIn, StandInContent, StandInPresenter, Window,
-    WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
-    WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
+    RescueOutcome, SnapshotTarget, SpaceId, SpaceInfo, SpaceSwitchCommandOutcome,
+    SpaceSwitchOutcome, SpaceSwitching, SpaceType, SplitOrientation, StandIn, StandInContent,
+    StandInPresenter, Window, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
+    WindowLimits, WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
     WindowSpaceMoving, WindowWriteError, WindowWriting, frame_is_visible,
 };
 use spool_testkit::{FakePointerInput, FakeSystemEvents};
@@ -137,15 +137,21 @@ impl PointerWriting for TestDesktop {
 impl SpaceSwitching for TestDesktop {
     fn switch_space(&self, space: SpaceId, display: &DisplayId) -> SpaceSwitchOutcome {
         let mut world = self.0.borrow_mut();
-        if let Some(target) = world
-            .displays
-            .iter_mut()
-            .find(|candidate| &candidate.id == display)
-        {
-            target.current_space = Some(space);
+        let outcome = world.switch_space_outcome;
+        if matches!(
+            outcome,
+            SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop
+        ) {
+            if let Some(target) = world
+                .displays
+                .iter_mut()
+                .find(|candidate| &candidate.id == display)
+            {
+                target.current_space = Some(space);
+            }
+            world.space = space;
         }
-        world.space = space;
-        world.switch_space_outcome
+        outcome
     }
 }
 
@@ -1661,6 +1667,31 @@ fn partial_window_space_move_immediately_reconciles_actual_membership() {
 }
 
 #[test]
+fn switch_space_platform_failures_do_not_mutate_engine_layout_or_focus() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+
+    for outcome in [SpaceSwitchOutcome::Failed, SpaceSwitchOutcome::Unsupported] {
+        let current_space = host.engine.current_space();
+        let tree = host.engine.model().tree.clone();
+        let activated = world.borrow().activated.clone();
+        let writes = world.borrow().writes;
+        world.borrow_mut().switch_space_outcome = outcome;
+
+        assert_eq!(
+            host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
+            SpaceSwitchCommandOutcome::from(outcome)
+        );
+        assert_eq!(host.engine.current_space(), current_space);
+        assert_eq!(host.engine.model().tree, tree);
+        assert_eq!(world.borrow().activated, activated);
+        assert_eq!(world.borrow().writes, writes);
+        assert_eq!(world.borrow().displays[0].current_space, Some(SpaceId(7)));
+    }
+}
+
+#[test]
 fn unsupported_window_space_bridge_does_not_mutate_the_container_tree() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
@@ -1702,14 +1733,142 @@ fn switch_space_target_updates_the_focus_display_space_and_can_be_a_noop() {
 
     assert_eq!(
         host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
-        SpaceSwitchOutcome::Switched
+        SpaceSwitchCommandOutcome::Switched
     );
     assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
     assert_eq!(world.borrow().displays[0].current_space, Some(SpaceId(8)));
     assert_eq!(
         host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
-        SpaceSwitchOutcome::Noop
+        SpaceSwitchCommandOutcome::Noop
     );
+}
+
+#[test]
+fn switch_space_to_empty_secondary_space_keeps_focus_display_for_relative_targets() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![
+        DisplayInfo {
+            id: DisplayId("left".into()),
+            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceInfo {
+                id: SpaceId(7),
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(SpaceId(7)),
+            name: "Left".into(),
+            is_active: true,
+        },
+        DisplayInfo {
+            id: DisplayId("right".into()),
+            frame: Rect::new(1000.0, 0.0, 1000.0, 800.0),
+            visible_frame: Rect::new(1000.0, 25.0, 1000.0, 750.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![
+                SpaceInfo {
+                    id: SpaceId(8),
+                    kind: SpaceType::UserDesktop,
+                },
+                SpaceInfo {
+                    id: SpaceId(9),
+                    kind: SpaceType::UserDesktop,
+                },
+            ]),
+            current_space: Some(SpaceId(8)),
+            name: "Right".into(),
+            is_active: false,
+        },
+    ];
+    host.start();
+
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(9))),
+        SpaceSwitchCommandOutcome::Switched
+    );
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Step(
+            spool_domain::SpaceStep::Next
+        )),
+        SpaceSwitchCommandOutcome::Switched
+    );
+    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    assert_eq!(world.borrow().displays[1].current_space, Some(SpaceId(8)));
+}
+
+#[test]
+fn switch_space_target_activates_the_active_leaf_of_remembered_split_focus() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows = vec![
+        live_window(WindowId(1)),
+        live_window(WindowId(2)),
+        live_window(WindowId(3)),
+        live_window(WindowId(4)),
+    ];
+    world.borrow_mut().spaces = HashMap::from([
+        (WindowId(1), vec![SpaceId(7)]),
+        (WindowId(2), vec![SpaceId(7)]),
+        (WindowId(3), vec![SpaceId(8)]),
+        (WindowId(4), vec![SpaceId(8)]),
+    ]);
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+
+    host.engine.switch_space(SpaceId(8));
+    host.engine.retile(
+        &[WindowId(3), WindowId(4)],
+        Rect::new(0.0, 0.0, 1000.0, 750.0),
+    );
+    let _ = host.engine.execute(EngineCommand::Focus {
+        command: FocusCommand::Right,
+        floating_entry: None,
+    });
+    let _ = host.engine.execute(EngineCommand::Focus {
+        command: FocusCommand::Parent,
+        floating_entry: None,
+    });
+    assert!(matches!(
+        host.engine.model().focus_owner(),
+        FocusOwner::Tiling(node_id) if host.engine.model().tree.find_node(node_id).is_some_and(|node| node.is_split())
+    ));
+    host.engine.switch_space(SpaceId(7));
+    let activated_before_switch = world.borrow().activated.len();
+
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
+        SpaceSwitchCommandOutcome::Switched
+    );
+    assert_eq!(
+        &world.borrow().activated[activated_before_switch..],
+        &[WindowId(4)]
+    );
+
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(7))),
+        SpaceSwitchCommandOutcome::Switched
+    );
+    world.borrow_mut().reject_activation_for = Some(WindowId(4));
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
+        SpaceSwitchCommandOutcome::SwitchedFocusFailed
+    );
+    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    assert_eq!(world.borrow().displays[0].current_space, Some(SpaceId(8)));
+}
+
+#[test]
+fn switch_space_platform_noop_commits_local_state_and_reports_switched() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    world.borrow_mut().displays[0].current_space = Some(SpaceId(8));
+    world.borrow_mut().switch_space_outcome = SpaceSwitchOutcome::Noop;
+
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
+        SpaceSwitchCommandOutcome::Switched
+    );
+    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
 }
 
 #[test]
@@ -2098,13 +2257,15 @@ fn relative_space_switch_without_another_user_space_is_a_noop() {
     }];
     host.start();
 
+    let activated_before = world.borrow().activated.clone();
     assert_eq!(
         host.switch_space_target(spool_domain::SpaceTarget::Step(
             spool_domain::SpaceStep::Next
         )),
-        SpaceSwitchOutcome::Noop
+        SpaceSwitchCommandOutcome::Noop
     );
     assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
+    assert_eq!(world.borrow().activated, activated_before);
 }
 
 #[test]
@@ -2121,16 +2282,21 @@ fn returning_to_a_space_restores_its_floating_focus() {
 
     assert_eq!(
         host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
-        SpaceSwitchOutcome::Switched
+        SpaceSwitchCommandOutcome::Switched
     );
+    let activated_before_return = world.borrow().activated.len();
     assert_eq!(
         host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(7))),
-        SpaceSwitchOutcome::Switched
+        SpaceSwitchCommandOutcome::Switched
     );
 
     assert_eq!(
         host.engine.model().focus_owner(),
         FocusOwner::Floating(WindowId(77))
+    );
+    assert_eq!(
+        &world.borrow().activated[activated_before_return..],
+        &[WindowId(77)]
     );
 }
 

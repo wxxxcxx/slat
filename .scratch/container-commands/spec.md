@@ -186,8 +186,8 @@ spool display move <left|right|up|down|display-id> [--follow]
 - RPC 新增 `tree`、`switchSpace`、`moveContainerToSpace`、`focusDisplay`、`moveContainerToDisplay`；`swap` 接受 `direction` 或精确 `containerA/containerB`。
 - Lua action 使用独立的 `direction`、`spaceId`、`displayId`、`follow` 字段；bundled default 增加到 28 条绑定。
 - 平台桥在 macOS 27.0.1 build 26A434、SIP-on 下发现 bridged ObjC class 存在，但 mangled perform symbol 不可由 `dlsym` 解析；实现改用 `SLSMoveWindowsToManagedSpace` fallback，并以 membership readback 判定成功。
-- 验证：`cargo test --workspace`、`swift test --package-path .`、`./scripts/check`、`test-fast`、`test-contract`、`test-e2e`、`test-system` 均通过；`real-machine-regression run --suite core --json` 现在纳入 Space/Display cases，结果为 `BLOCKED`，run `20261117T182554-55859`。
-- `RM-SPACE-001` 为 `PASS`；`RM-SPACE-002`、`RM-DISPLAY-001`、`RM-DISPLAY-003` 为 `BLOCKED`：本机只有一个可写 ordinary desktop Space profile 和一块显示器。没有把 bridge no-op、Fullscreen 迁移失败或单屏结果写成通过。
+- 当前机器不是单一显示器：preflight 能看到两块显示器，且非焦点屏有多个 ordinary Space。真实 `RM-SPACE-001` 仍为 `BLOCKED`（run `20261117T220608-23014`）：探针 helper 成为前台后，Focus Display 落在只有 1 个 ordinary Space 的内置屏，而不是拥有多个 Space 的副屏；没有把该结果写成 PASS。
+- `RM-SPACE-001` 的真实 current/active 切换证据仍需在 Focus Display 具备多 Space 的会话中重跑；`RM-SPACE-002`、`RM-DISPLAY-001`、`RM-DISPLAY-003` 也各自以最新 run manifest 为准，不能沿用旧环境结论。
 
 
 ## Review 2 fixes

@@ -15,15 +15,15 @@ use crate::debug_seam::e2e_empty_desktop;
 use crate::standin_host::EngineStandIns;
 use spool_domain::{
     ContainerId, ContainerMoveOutcome, ContainerSwapOutcome, ContainerSwapRejection,
-    DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome,
+    DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId,
     DisplayInfo, DisplayTarget, DragGesture, EngineCommand, EngineCommandResult, EngineState,
     FloatingGeometry, FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection, FocusOwner,
     GeometryOutcome, InteractionPresenting, LayoutConfig, PointerEventObserving, PointerReading,
     PointerWriting, ProcessId, ReconcileGate, ReconcileScheduler, Rect, SharedDragGate,
-    SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag, SyncStep,
-    SystemEventObserving, WindowFilterOptions, WindowId, WindowObservationFailure, WindowObserving,
-    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriting, apply_layout,
-    focus_display, resolve_display_target, resolve_space_target, split_handle_placements,
+    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
+    SyncStep, SystemEventObserving, WindowFilterOptions, WindowId, WindowObservationFailure,
+    WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriting,
+    apply_layout, resolve_display_target, resolve_space_target, split_handle_placements,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -88,6 +88,7 @@ where
     G: DiagnosticsReporting,
 {
     engine: EngineState,
+    focus_display_id: Option<DisplayId>,
     desktop: D,
     writer: W,
     diagnostics: G,
@@ -137,6 +138,7 @@ where
         } = dependencies;
         Self {
             engine: EngineState::new(config),
+            focus_display_id: None,
             desktop,
             writer,
             diagnostics,
@@ -353,34 +355,49 @@ where
     pub(crate) fn focused_window_id(&self) -> Option<WindowId> {
         self.engine.focused_window_id()
     }
-    pub(crate) fn switch_space_target(&mut self, target: SpaceTarget) -> SpaceSwitchOutcome {
+    pub(crate) fn switch_space_target(&mut self, target: SpaceTarget) -> SpaceSwitchCommandOutcome {
         let displays = match self.desktop.displays() {
             Ok(displays) => displays,
             Err(error) => {
                 self.report_error("display inventory unreadable", error.to_string());
-                return SpaceSwitchOutcome::Failed;
+                return SpaceSwitchCommandOutcome::Failed;
             }
         };
         let Some(focus_display) = self.focus_display(&displays) else {
-            return SpaceSwitchOutcome::Failed;
+            return SpaceSwitchCommandOutcome::Failed;
         };
         let Some(resolved) = resolve_space_target(&displays, &focus_display.id, &target) else {
-            return SpaceSwitchOutcome::Failed;
+            return SpaceSwitchCommandOutcome::Failed;
         };
         if self.engine.current_space() == Some(resolved.space)
             && resolved.display.current_space == Some(resolved.space)
         {
-            return SpaceSwitchOutcome::Noop;
+            self.focus_display_id = Some(resolved.display.id.clone());
+            return SpaceSwitchCommandOutcome::Noop;
         }
         let outcome = self
             .desktop
             .switch_space(resolved.space, &resolved.display.id);
-        if outcome == SpaceSwitchOutcome::Switched {
-            self.engine.switch_space(resolved.space);
-            self.adopt_space_if_needed(resolved.space, &resolved.display);
-            self.apply_layout_for(&resolved.display);
+        match outcome {
+            SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {
+                self.engine.switch_space(resolved.space);
+                self.adopt_space_if_needed(resolved.space, &resolved.display);
+                self.apply_layout_for(&resolved.display);
+                if self
+                    .try_activate_focused_container(
+                        resolved.space,
+                        "space switch activation refused",
+                    )
+                    .is_err()
+                {
+                    return SpaceSwitchCommandOutcome::SwitchedFocusFailed;
+                }
+                self.focus_display_id = Some(resolved.display.id.clone());
+                SpaceSwitchCommandOutcome::Switched
+            }
+            SpaceSwitchOutcome::Unsupported => SpaceSwitchCommandOutcome::Unsupported,
+            SpaceSwitchOutcome::Failed => SpaceSwitchCommandOutcome::Failed,
         }
-        outcome
     }
 
     pub(crate) fn focus_display_target(&mut self, target: DisplayTarget) -> DisplayFocusOutcome {
@@ -399,6 +416,7 @@ where
             return DisplayFocusOutcome::NoNeighbour;
         };
         if target_display.id == focus_display.id {
+            self.focus_display_id = Some(target_display.id);
             return DisplayFocusOutcome::Noop;
         }
         let Some(target_space) = target_display.current_space else {
@@ -406,30 +424,24 @@ where
         };
         self.engine.switch_space(target_space);
         self.adopt_space_if_needed(target_space, &target_display);
-        if let Some(window_id) = self
-            .focused_container_id()
-            .and_then(|container_id| self.active_window_in_container(target_space, container_id))
+        match self.try_activate_focused_container(target_space, "display focus activation refused")
         {
-            if let Err(error) = self.writer.activate(window_id) {
-                self.report_window_error(
-                    "display focus activation refused",
-                    window_id,
-                    error.to_string(),
+            Ok(true) => {}
+            Ok(false) => {
+                let center = spool_domain::Point::new(
+                    target_display.visible_frame.origin.x
+                        + target_display.visible_frame.size.width / 2.0,
+                    target_display.visible_frame.origin.y
+                        + target_display.visible_frame.size.height / 2.0,
                 );
-                return DisplayFocusOutcome::Failed;
+                if let Err(error) = self.desktop.warp_pointer(center) {
+                    self.report_error("pointer move refused", error.to_string());
+                    return DisplayFocusOutcome::Failed;
+                }
             }
-        } else {
-            let center = spool_domain::Point::new(
-                target_display.visible_frame.origin.x
-                    + target_display.visible_frame.size.width / 2.0,
-                target_display.visible_frame.origin.y
-                    + target_display.visible_frame.size.height / 2.0,
-            );
-            if let Err(error) = self.desktop.warp_pointer(center) {
-                self.report_error("pointer move refused", error.to_string());
-                return DisplayFocusOutcome::Failed;
-            }
+            Err(()) => return DisplayFocusOutcome::Failed,
         }
+        self.focus_display_id = Some(target_display.id.clone());
         self.apply_layout_for(&target_display);
         DisplayFocusOutcome::Focused
     }
@@ -574,6 +586,7 @@ where
                     match self.desktop.switch_space(target.space, &target.display.id) {
                         SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {
                             self.engine.switch_space(target.space);
+                            self.focus_display_id = Some(target.display.id.clone());
                             self.adopt_space_if_needed(target.space, &target.display);
                             let Some(window_id) =
                                 self.active_window_in_container(target.space, container_id)
@@ -742,7 +755,23 @@ where
                 .and_then(|window_id| self.desktop.spaces_of_window(window_id).ok().flatten()),
             FocusOwner::None => None,
         };
-        focus_display(displays, focused_spaces.as_deref()).cloned()
+        focused_spaces
+            .as_deref()
+            .and_then(|spaces| {
+                displays.iter().find(|display| {
+                    display
+                        .current_space
+                        .is_some_and(|space| spaces.contains(&space))
+                })
+            })
+            .or_else(|| {
+                self.focus_display_id
+                    .as_ref()
+                    .and_then(|id| displays.iter().find(|display| &display.id == id))
+            })
+            .or_else(|| displays.iter().find(|display| display.is_active))
+            .or_else(|| displays.first())
+            .cloned()
     }
 
     pub(crate) fn tree_payload(&self) -> serde_json::Value {
@@ -1364,6 +1393,23 @@ where
         self.engine.model_mut().tree.set_focused_node(Some(leaf_id));
         self.engine.model_mut().synchronize_focus_from_tree();
         self.present_focus_backdrop();
+    }
+
+    fn try_activate_focused_container(
+        &self,
+        space: spool_domain::SpaceId,
+        failure_message: &str,
+    ) -> Result<bool, ()> {
+        let Some(window_id) = self
+            .focused_container_id()
+            .and_then(|container_id| self.active_window_in_container(space, container_id))
+        else {
+            return Ok(false);
+        };
+        self.writer.activate(window_id).map_err(|error| {
+            self.report_window_error(failure_message, window_id, error.to_string());
+        })?;
+        Ok(true)
     }
 
     fn activate_window(&self, window_id: WindowId) {

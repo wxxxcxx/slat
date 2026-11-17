@@ -41,9 +41,41 @@ impl SpaceSwitchOutcome {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpaceSwitchCommandOutcome {
+    Switched,
+    SwitchedFocusFailed,
+    Noop,
+    Unsupported,
+    Failed,
+}
+
+impl SpaceSwitchCommandOutcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Switched => "switched",
+            Self::SwitchedFocusFailed => "switchedFocusFailed",
+            Self::Noop => "noop",
+            Self::Unsupported => "unsupported",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+impl From<SpaceSwitchOutcome> for SpaceSwitchCommandOutcome {
+    fn from(outcome: SpaceSwitchOutcome) -> Self {
+        match outcome {
+            SpaceSwitchOutcome::Switched => Self::Switched,
+            SpaceSwitchOutcome::Noop => Self::Noop,
+            SpaceSwitchOutcome::Unsupported => Self::Unsupported,
+            SpaceSwitchOutcome::Failed => Self::Failed,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{DisplayInfo, SpaceInfo, SpaceSwitchOutcome};
+    use super::{DisplayInfo, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome};
     use crate::{DisplayId, Rect, SpaceId};
 
     #[test]
@@ -88,5 +120,13 @@ mod tests {
             SpaceSwitchOutcome::Switched
         );
         assert_ne!(SpaceSwitchOutcome::Unsupported, SpaceSwitchOutcome::Failed);
+        assert_eq!(
+            SpaceSwitchCommandOutcome::from(SpaceSwitchOutcome::Switched).as_str(),
+            "switched"
+        );
+        assert_eq!(
+            SpaceSwitchCommandOutcome::SwitchedFocusFailed.as_str(),
+            "switchedFocusFailed"
+        );
     }
 }

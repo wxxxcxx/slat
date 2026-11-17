@@ -27,7 +27,7 @@ mod window;
 
 pub use capture::{Capture, CaptureFailure, WindowScreenshot};
 pub use config::{FocusWrapping, LayoutConfig, LayoutPadding, OffscreenCorner};
-pub use display::{DisplayInfo, SpaceInfo, SpaceSwitchOutcome};
+pub use display::{DisplayInfo, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome};
 pub use drag::{
     DragGesture, DragSource, DragTarget, PointerEvent, PointerOrigin, SharedDragGate,
     container_under, tiled_window_in_layer_order,

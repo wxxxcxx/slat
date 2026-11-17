@@ -121,7 +121,7 @@ EXPECTED_PUBLIC_FACADE = {
     "spool-domain": {
         "pub use capture::{Capture, CaptureFailure, WindowScreenshot};",
         "pub use config::{FocusWrapping, LayoutConfig, LayoutPadding, OffscreenCorner};",
-        "pub use display::{DisplayInfo, SpaceInfo, SpaceSwitchOutcome};",
+        "pub use display::{DisplayInfo, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome};",
         "pub use drag::{",
         "pub use engine::{",
         "pub use floating::{FloatingLayer, WindowClass, WindowClassifier, WindowFacts};",
