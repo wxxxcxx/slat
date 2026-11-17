@@ -260,7 +260,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                 }
                 MainThreadInput::Hotkey(action) => {
                     hotkey_sequence += 1;
-                    let hotkey_action = action.action;
+                    let hotkey_action = action.command.action();
                     let request = request_for_binding(action, format!("hotkey-{hotkey_sequence}"));
                     let method = request.method.clone();
                     log_event(

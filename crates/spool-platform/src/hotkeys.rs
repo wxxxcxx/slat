@@ -413,7 +413,7 @@ fn modifiers_from_ns_flags(flags: NSEventModifierFlags) -> KeyModifiers {
 #[cfg(test)]
 mod tests {
     use super::{GlobalHotkeyManager, LocalMonitorBackend, SessionTapBackend};
-    use spool_domain::{HotkeyAction, KeyBinding, KeyBindingTable, KeyChord, KeyModifiers};
+    use spool_domain::{HotkeyCommand, KeyBinding, KeyBindingTable, KeyChord, KeyModifiers};
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -492,11 +492,7 @@ mod tests {
     fn table() -> KeyBindingTable {
         KeyBindingTable::new([KeyBinding {
             chord: KeyChord::parse("ctrl+alt+grave").unwrap(),
-            action: HotkeyAction::Reconcile,
-            direction: None,
-            space_id: None,
-            display_id: None,
-            follow: false,
+            command: HotkeyCommand::Reconcile,
         }])
     }
 

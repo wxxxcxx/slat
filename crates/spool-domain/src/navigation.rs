@@ -2,19 +2,36 @@
 
 use crate::{DisplayId, DisplayInfo, FocusDirection, SpaceId, SpaceType};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SpaceStep {
     Next,
     Prev,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl SpaceStep {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "next" => Some(Self::Next),
+            "prev" => Some(Self::Prev),
+            _ => None,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Next => "next",
+            Self::Prev => "prev",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SpaceTarget {
     Step(SpaceStep),
     Id(SpaceId),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum DisplayTarget {
     Direction(FocusDirection),
     Id(DisplayId),

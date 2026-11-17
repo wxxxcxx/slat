@@ -51,7 +51,8 @@ pub use ids::{
     WindowLayer,
 };
 pub use keybinding::{
-    HotkeyAction, KeyBinding, KeyBindingTable, KeyChord, KeyChordError, KeyModifiers,
+    HotkeyAction, HotkeyCommand, HotkeyCommandError, KeyBinding, KeyBindingTable, KeyChord,
+    KeyChordError, KeyModifiers,
 };
 pub use layout::{
     LayoutMemory, LayoutPassReport, ORIGIN_TOLERANCE, SIZE_TOLERANCE, WindowTileState,

@@ -1,5 +1,8 @@
 //! Pure hotkey values and parsing shared by configuration and the event adapter.
 
+use crate::{
+    DisplayId, DisplayTarget, FocusCommand, FocusDirection, SpaceId, SpaceStep, SpaceTarget,
+};
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::LazyLock;
@@ -151,6 +154,8 @@ pub enum HotkeyAction {
     FocusDown,
     FocusParent,
     FocusChild,
+    FocusNext,
+    FocusPrev,
     ToggleTiling,
     FocusFloating,
     FocusTiling,
@@ -164,7 +169,7 @@ pub enum HotkeyAction {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 19] = [
         Self::Reconcile,
         Self::FocusLeft,
         Self::FocusRight,
@@ -172,6 +177,8 @@ impl HotkeyAction {
         Self::FocusDown,
         Self::FocusParent,
         Self::FocusChild,
+        Self::FocusNext,
+        Self::FocusPrev,
         Self::ToggleTiling,
         Self::FocusFloating,
         Self::FocusTiling,
@@ -193,6 +200,8 @@ impl HotkeyAction {
             "focusDown" => Some(Self::FocusDown),
             "focusParent" => Some(Self::FocusParent),
             "focusChild" => Some(Self::FocusChild),
+            "focusNext" => Some(Self::FocusNext),
+            "focusPrev" => Some(Self::FocusPrev),
             "toggleTiling" => Some(Self::ToggleTiling),
             "focusFloating" => Some(Self::FocusFloating),
             "focusTiling" => Some(Self::FocusTiling),
@@ -216,6 +225,8 @@ impl HotkeyAction {
             Self::FocusDown => "focusDown",
             Self::FocusParent => "focusParent",
             Self::FocusChild => "focusChild",
+            Self::FocusNext => "focusNext",
+            Self::FocusPrev => "focusPrev",
             Self::ToggleTiling => "toggleTiling",
             Self::FocusFloating => "focusFloating",
             Self::FocusTiling => "focusTiling",
@@ -230,14 +241,382 @@ impl HotkeyAction {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HotkeyCommand {
+    Reconcile,
+    Focus(FocusCommand),
+    ToggleTiling,
+    ToggleFloating,
+    Quit,
+    Swap(FocusDirection),
+    SwitchSpace(SpaceTarget),
+    MoveContainerToSpace { target: SpaceTarget, follow: bool },
+    FocusDisplay(DisplayTarget),
+    MoveContainerToDisplay { target: DisplayTarget, follow: bool },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HotkeyCommandError(pub String);
+
+impl fmt::Display for HotkeyCommandError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for HotkeyCommandError {}
+
+impl HotkeyCommand {
+    pub fn from_parts(
+        action: HotkeyAction,
+        direction: Option<&str>,
+        space_id: Option<&str>,
+        display_id: Option<&str>,
+        follow: Option<bool>,
+    ) -> Result<Self, HotkeyCommandError> {
+        let has_direction = direction.is_some();
+        let has_space_id = space_id.is_some();
+        let has_display_id = display_id.is_some();
+        let has_follow = follow.is_some();
+        let command = match action {
+            HotkeyAction::Reconcile => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::Reconcile
+            }
+            HotkeyAction::FocusLeft => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::Focus(FocusCommand::Left)
+            }
+            HotkeyAction::FocusRight => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::Focus(FocusCommand::Right)
+            }
+            HotkeyAction::FocusUp => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::Focus(FocusCommand::Up)
+            }
+            HotkeyAction::FocusDown => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::Focus(FocusCommand::Down)
+            }
+            HotkeyAction::FocusParent => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::Focus(FocusCommand::Parent)
+            }
+            HotkeyAction::FocusChild => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::Focus(FocusCommand::Child)
+            }
+            HotkeyAction::FocusNext => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::Focus(FocusCommand::Next)
+            }
+            HotkeyAction::FocusPrev => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::Focus(FocusCommand::Prev)
+            }
+            HotkeyAction::ToggleTiling => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::ToggleTiling
+            }
+            HotkeyAction::FocusFloating => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::Focus(FocusCommand::Floating)
+            }
+            HotkeyAction::FocusTiling => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::Focus(FocusCommand::Tiling)
+            }
+            HotkeyAction::ToggleFloating => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::ToggleFloating
+            }
+            HotkeyAction::Quit => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::Quit
+            }
+            HotkeyAction::Swap => {
+                reject_target_kinds(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                let direction = direction.and_then(tree_direction).ok_or_else(|| {
+                    command_error(action, "requires direction left|right|up|down")
+                })?;
+                Self::Swap(direction)
+            }
+            HotkeyAction::SwitchSpace => {
+                if has_display_id || has_follow {
+                    return Err(command_error(action, "accepts only direction or spaceId"));
+                }
+                let target = space_target(action, direction, space_id)?;
+                Self::SwitchSpace(target)
+            }
+            HotkeyAction::MoveContainerToSpace => {
+                if has_display_id {
+                    return Err(command_error(action, "does not accept displayId"));
+                }
+                let target = space_target(action, direction, space_id)?;
+                Self::MoveContainerToSpace {
+                    target,
+                    follow: follow.unwrap_or(false),
+                }
+            }
+            HotkeyAction::FocusDisplay => {
+                if has_space_id || has_follow {
+                    return Err(command_error(action, "accepts only direction or displayId"));
+                }
+                let target = display_target(action, direction, display_id)?;
+                Self::FocusDisplay(target)
+            }
+            HotkeyAction::MoveContainerToDisplay => {
+                if has_space_id {
+                    return Err(command_error(action, "does not accept spaceId"));
+                }
+                let target = display_target(action, direction, display_id)?;
+                Self::MoveContainerToDisplay {
+                    target,
+                    follow: follow.unwrap_or(false),
+                }
+            }
+        };
+        Ok(command)
+    }
+
+    pub const fn action(&self) -> HotkeyAction {
+        match self {
+            Self::Reconcile => HotkeyAction::Reconcile,
+            Self::Focus(FocusCommand::Left) => HotkeyAction::FocusLeft,
+            Self::Focus(FocusCommand::Right) => HotkeyAction::FocusRight,
+            Self::Focus(FocusCommand::Up) => HotkeyAction::FocusUp,
+            Self::Focus(FocusCommand::Down) => HotkeyAction::FocusDown,
+            Self::Focus(FocusCommand::Parent) => HotkeyAction::FocusParent,
+            Self::Focus(FocusCommand::Child) => HotkeyAction::FocusChild,
+            Self::Focus(FocusCommand::Next) => HotkeyAction::FocusNext,
+            Self::Focus(FocusCommand::Prev) => HotkeyAction::FocusPrev,
+            Self::Focus(FocusCommand::Floating) => HotkeyAction::FocusFloating,
+            Self::Focus(FocusCommand::Tiling) => HotkeyAction::FocusTiling,
+            Self::ToggleTiling => HotkeyAction::ToggleTiling,
+            Self::ToggleFloating => HotkeyAction::ToggleFloating,
+            Self::Quit => HotkeyAction::Quit,
+            Self::Swap(_) => HotkeyAction::Swap,
+            Self::SwitchSpace(_) => HotkeyAction::SwitchSpace,
+            Self::MoveContainerToSpace { .. } => HotkeyAction::MoveContainerToSpace,
+            Self::FocusDisplay(_) => HotkeyAction::FocusDisplay,
+            Self::MoveContainerToDisplay { .. } => HotkeyAction::MoveContainerToDisplay,
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        match self {
+            Self::Reconcile => "reconcile".into(),
+            Self::Focus(command) => {
+                format!("{} direction={}", self.action().as_str(), command.as_str())
+            }
+            Self::ToggleTiling => "toggleTiling".into(),
+            Self::ToggleFloating => "toggleFloating".into(),
+            Self::Quit => "quit".into(),
+            Self::Swap(direction) => format!("swap direction={}", direction.as_str()),
+            Self::SwitchSpace(target) => format!("switchSpace {}", target_summary(target)),
+            Self::MoveContainerToSpace { target, follow } => format!(
+                "moveContainerToSpace {}{}",
+                target_summary(target),
+                if *follow { " follow=true" } else { "" }
+            ),
+            Self::FocusDisplay(target) => {
+                format!("focusDisplay {}", display_target_summary(target))
+            }
+            Self::MoveContainerToDisplay { target, follow } => format!(
+                "moveContainerToDisplay {}{}",
+                display_target_summary(target),
+                if *follow { " follow=true" } else { "" }
+            ),
+        }
+    }
+}
+
+fn reject_extra(
+    action: HotkeyAction,
+    has_direction: bool,
+    has_space_id: bool,
+    has_display_id: bool,
+    has_follow: bool,
+) -> Result<(), HotkeyCommandError> {
+    if has_direction || has_space_id || has_display_id || has_follow {
+        return Err(command_error(action, "does not accept target fields"));
+    }
+    Ok(())
+}
+
+fn reject_target_kinds(
+    action: HotkeyAction,
+    has_direction: bool,
+    has_space_id: bool,
+    has_display_id: bool,
+    has_follow: bool,
+) -> Result<(), HotkeyCommandError> {
+    if has_space_id || has_display_id || has_follow || !has_direction {
+        return Err(command_error(
+            action,
+            "requires exactly one direction and no other fields",
+        ));
+    }
+    Ok(())
+}
+
+fn space_target(
+    action: HotkeyAction,
+    direction: Option<&str>,
+    space_id: Option<&str>,
+) -> Result<SpaceTarget, HotkeyCommandError> {
+    match (direction, space_id) {
+        (Some(direction), None) => SpaceStep::parse(direction)
+            .map(SpaceTarget::Step)
+            .ok_or_else(|| command_error(action, "direction must be next or prev")),
+        (None, Some(space_id)) => space_id
+            .parse::<u64>()
+            .map(|id| SpaceTarget::Id(SpaceId(id)))
+            .map_err(|_| command_error(action, "spaceId must be an unsigned integer")),
+        _ => Err(command_error(
+            action,
+            "requires exactly one of direction or spaceId",
+        )),
+    }
+}
+
+fn display_target(
+    action: HotkeyAction,
+    direction: Option<&str>,
+    display_id: Option<&str>,
+) -> Result<DisplayTarget, HotkeyCommandError> {
+    match (direction, display_id) {
+        (Some(direction), None) => tree_direction(direction)
+            .map(DisplayTarget::Direction)
+            .ok_or_else(|| command_error(action, "direction must be left, right, up, or down")),
+        (None, Some(display_id)) if !display_id.is_empty() => {
+            Ok(DisplayTarget::Id(DisplayId(display_id.into())))
+        }
+        (None, Some(_)) => Err(command_error(action, "displayId must not be empty")),
+        _ => Err(command_error(
+            action,
+            "requires exactly one of direction or displayId",
+        )),
+    }
+}
+
+fn tree_direction(value: &str) -> Option<FocusDirection> {
+    FocusCommand::parse(value).and_then(FocusCommand::direction)
+}
+
+fn command_error(action: HotkeyAction, message: &str) -> HotkeyCommandError {
+    HotkeyCommandError(format!("action '{}' {message}", action.as_str()))
+}
+
+fn target_summary(target: &SpaceTarget) -> String {
+    match target {
+        SpaceTarget::Step(step) => format!("direction={}", step.as_str()),
+        SpaceTarget::Id(space) => format!("spaceId={}", space.0),
+    }
+}
+
+fn display_target_summary(target: &DisplayTarget) -> String {
+    match target {
+        DisplayTarget::Direction(direction) => format!("direction={}", direction.as_str()),
+        DisplayTarget::Id(display) => format!("displayId={}", display.0),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyBinding {
     pub chord: KeyChord,
-    pub action: HotkeyAction,
-    pub direction: Option<String>,
-    pub space_id: Option<String>,
-    pub display_id: Option<String>,
-    pub follow: bool,
+    pub command: HotkeyCommand,
 }
 
 /// An immutable, exact-match table assembled from configured key bindings.
@@ -272,7 +651,7 @@ impl KeyBindingTable {
 
     pub fn action(&self, modifiers: KeyModifiers, key_code: u16) -> Option<HotkeyAction> {
         self.command(modifiers, key_code)
-            .map(|binding| binding.action)
+            .map(|binding| binding.command.action())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -295,22 +674,7 @@ impl KeyBindingTable {
         }
         self.bindings
             .iter()
-            .map(|binding| {
-                let mut command = binding.action.as_str().to_owned();
-                if let Some(direction) = &binding.direction {
-                    command.push_str(&format!(" direction={direction}"));
-                }
-                if let Some(space_id) = &binding.space_id {
-                    command.push_str(&format!(" spaceId={space_id}"));
-                }
-                if let Some(display_id) = &binding.display_id {
-                    command.push_str(&format!(" displayId={display_id}"));
-                }
-                if binding.follow {
-                    command.push_str(" follow=true");
-                }
-                format!("{} ({command})", binding.chord)
-            })
+            .map(|binding| format!("{} ({})", binding.chord, binding.command.summary()))
             .collect::<Vec<_>>()
             .join(", ")
     }
@@ -399,7 +763,10 @@ fn key_for(name: &str) -> Option<(&'static str, u16)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{HotkeyAction, KeyBinding, KeyBindingTable, KeyChord, KeyChordError, KeyModifiers};
+    use super::{
+        FocusCommand, HotkeyAction, HotkeyCommand, KeyBinding, KeyBindingTable, KeyChord,
+        KeyChordError, KeyModifiers,
+    };
 
     #[test]
     fn parses_all_modifier_spellings_and_canonicalizes_order() {
@@ -537,11 +904,7 @@ mod tests {
         let chord = KeyChord::parse("cmd+alt+h").unwrap();
         let table = KeyBindingTable::new([KeyBinding {
             chord,
-            action: HotkeyAction::FocusLeft,
-            direction: None,
-            space_id: None,
-            display_id: None,
-            follow: false,
+            command: HotkeyCommand::Focus(FocusCommand::Left),
         }]);
 
         assert_eq!(
@@ -571,19 +934,11 @@ mod tests {
         let table = KeyBindingTable::new([
             KeyBinding {
                 chord,
-                action: HotkeyAction::FocusLeft,
-                direction: None,
-                space_id: None,
-                display_id: None,
-                follow: false,
+                command: HotkeyCommand::Focus(FocusCommand::Left),
             },
             KeyBinding {
                 chord,
-                action: HotkeyAction::FocusRight,
-                direction: None,
-                space_id: None,
-                display_id: None,
-                follow: false,
+                command: HotkeyCommand::Focus(FocusCommand::Right),
             },
         ]);
 

@@ -2,6 +2,7 @@ use super::*;
 use crate::restore_probes::{
     send_probe_rpc, wait_for_child_exit, wait_for_live_socket, wait_for_log_stage,
 };
+use spool_domain::{FocusCommand, HotkeyCommand};
 
 pub(super) fn probe_global_hotkeys(root: &Path) -> Result<(), ProbeFailure> {
     let reconcile_chord = KeyChord::parse("ctrl+alt+grave").unwrap();
@@ -14,30 +15,18 @@ pub(super) fn probe_global_hotkeys(root: &Path) -> Result<(), ProbeFailure> {
         [
             KeyBinding {
                 chord: reconcile_chord,
-                action: HotkeyAction::Reconcile,
-                direction: None,
-                space_id: None,
-                display_id: None,
-                follow: false,
+                command: HotkeyCommand::Reconcile,
             },
             KeyBinding {
                 chord: focus_chord,
-                action: HotkeyAction::FocusLeft,
-                direction: None,
-                space_id: None,
-                display_id: None,
-                follow: false,
+                command: HotkeyCommand::Focus(FocusCommand::Left),
             },
             KeyBinding {
                 chord: toggle_chord,
-                action: HotkeyAction::ToggleTiling,
-                direction: None,
-                space_id: None,
-                display_id: None,
-                follow: false,
+                command: HotkeyCommand::ToggleTiling,
             },
         ],
-        move |binding| seen.borrow_mut().push(binding.action),
+        move |binding| seen.borrow_mut().push(binding.command.action()),
     );
     let report = manager.start();
     if !report.tap_created {

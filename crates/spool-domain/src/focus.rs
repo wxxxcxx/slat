@@ -2,7 +2,7 @@
 
 use crate::{ContainerTree, NodeId, Point, Rect, WindowId};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FocusDirection {
     Left,
     Right,
@@ -11,6 +11,15 @@ pub enum FocusDirection {
 }
 
 impl FocusDirection {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Up => "up",
+            Self::Down => "down",
+        }
+    }
+
     pub const fn is_before(self) -> bool {
         matches!(self, Self::Left | Self::Up)
     }
@@ -78,6 +87,21 @@ impl FocusCommand {
             "floating" | "float" => Some(Self::Floating),
             "tiling" | "tile" => Some(Self::Tiling),
             _ => None,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Up => "up",
+            Self::Down => "down",
+            Self::Parent => "parent",
+            Self::Child => "child",
+            Self::Next => "next",
+            Self::Prev => "prev",
+            Self::Floating => "floating",
+            Self::Tiling => "tiling",
         }
     }
 
