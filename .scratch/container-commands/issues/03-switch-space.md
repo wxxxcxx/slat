@@ -6,13 +6,13 @@ Blocked by: 01 强类型热键命令与共享 action 描述
 
 Requires: active_multi_space
 
-Status: ready-for-human
+Status: resolved
 
-- [ ] `switchSpace` 支持 `next`、`prev` 与精确 SpaceID。
+- [x] `switchSpace` 支持 `next`、`prev` 与精确 SpaceID。
 - [x] 相对切换只遍历 ordinary desktop Space 并循环。
 - [x] 单 ordinary Space 返回 `noop`。
 - [x] 切换后恢复 remembered Focused Container；split 会激活 active descendant window。
-- [ ] CLI、Lua hotkey 与真实 Space current/active 读回形成闭环。
+- [x] CLI、Lua hotkey 与真实 Space current/active 读回形成闭环。
 
 ## Answer
 
@@ -41,12 +41,11 @@ swift test --package-path .
 完整确定性门禁：`./scripts/check`、`./scripts/test-fast`、
 `./scripts/test-contract`、`./scripts/test-e2e`、`./scripts/build`。
 
-真机边界：`./scripts/real-machine-regression run --case RM-SPACE-001 --json`
-在 run `20261117T220608-23014` 仍为 `BLOCKED`。preflight 能看到两块显示器，
-但 helper 成为前台后 Focus Display 是有 1 个 ordinary Space 的内置屏；该
-profile 不满足本票真实 current/active 读回。未勾选真实闭环验收，也未把
-BLOCKED 写成 PASS；需人类在有多个 ordinary Space 的 Focus Display 上重跑。
+真机闭环：将 Mi Monitor 设为 main display，并确认两块屏都有 2 个 ordinary
+Space 后，`./scripts/real-machine-regression run --case RM-SPACE-001 --json`
+在 run `20261117T235837-57486` 为 PASS。manifest 记录 active display
+`E92F715F...`、active ordinary Spaces `2`、Accessibility/Screen Recording
+均 granted；目标 Space 与恢复后的 original Space 都完成 current/active 读回。
 
-`./scripts/test-system` 也按要求运行，但当前双屏环境仍在既有
-`multi_display_restore` fixture 报 `second-display frame was unreadable`；
-cleanup 每次通过。该失败与本票的 Space focus 逻辑无可归因证据，未写成 PASS。
+`./scripts/test-system` 在同一双屏会话最终 PASS，包括双屏 restore、AX/CG、
+输入、焦点和 capture probes。
