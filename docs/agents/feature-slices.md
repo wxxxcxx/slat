@@ -9,12 +9,18 @@ This document governs implementation slices for features that cross multiple cra
 - One implementation diff should complete and review one capability. Do not implement several independent commands in the same review window.
 - A ticket declares `Requires:` with the environment profiles needed to prove it, or `none`.
 
+## Frontier and review units
+
+A downstream ticket is unblocked when every blocker's implementation commit is merged into the integration branch. The blocker may stay `claimed` until the final integration review; waiting for `resolved` here creates a deadlock between dependency order and review order.
+
+In `/w-implement-spec`, each ticket commit range is the capability review unit. The final integration review verifies cross-ticket interactions and regressions; the intentional composition of already-reviewed ticket ranges is not retroactively a multi-capability slicing violation.
+
 ## Resolved means review-complete
 
 Set `Status: resolved` only when all of the following are true:
 
 - Every acceptance box is checked.
-- `## Answer` records executable commands and outcomes.
+- `## Answer` records executable commands and outcomes, backed by the structured `Evidence:` source.
 - The capability-specific code review has no remaining high- or medium-severity finding.
 - Required real-machine profiles are `PASS`, or the ticket explicitly remains blocked and does not claim the capability works.
 

@@ -1,6 +1,6 @@
 # 全局窗口事实轮询与全 Space 对账规格
 
-> **Status:** `ready-for-agent`
+> **Status:** `resolved`
 > **来源：** 2026-11-13 关于微信关闭窗口后空槽、Manual Reconcile、多显示器和 `CGWindowList` 轮询成本的连续讨论与真机实测。
 
 ## 问题陈述

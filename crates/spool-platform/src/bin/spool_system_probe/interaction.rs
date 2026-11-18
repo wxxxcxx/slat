@@ -320,7 +320,11 @@ pub(super) fn probe_drag_swap_and_overlays(
             !attributes.is_visible
                 || attributes.ignores_mouse_events
                 || attributes.level != 3
-                || attributes.tracking_area_count == 0
+                || attributes.tracking_area_count() == 0
+                || attributes
+                    .tracking_area_rects
+                    .iter()
+                    .any(|tracking| *tracking != attributes.content_bounds)
         })
     {
         return Err(ProbeFailure::Failed(format!(
@@ -332,7 +336,7 @@ pub(super) fn probe_drag_swap_and_overlays(
         handle_attributes.len(),
         handle_attributes
             .iter()
-            .map(|attributes| attributes.tracking_area_count)
+            .map(|attributes| attributes.tracking_area_count())
             .sum::<usize>()
     );
 

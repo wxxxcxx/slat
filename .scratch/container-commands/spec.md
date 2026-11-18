@@ -1,6 +1,6 @@
 # Spool 容器交换、Space 与显示器命令规格
 
-> **Status:** ready-for-agent
+> **Status:** resolved
 > **来源：** 2026-11-16/17 关于容器级交换、跨 Space/显示器迁移、Space 切换和 Focus Display 的连续拷问。所有决策均由维护者确认。
 > **2026-11-17 re-slice:** 旧的 6 张横向 tickets 已归档到 `issues-archive/v1/`。实现按 7 张纵向 tickets 重新交付；在 tickets 完成前，本 spec 不得回到 `resolved`。
 
@@ -167,7 +167,7 @@ spool display move <left|right|up|down|display-id> [--follow]
 - 配置：新旧 action 解析、字段互斥、缺失/多余字段、默认键位、hotkey 到 RPC 参数一一对应。
 - IPC/CLI：方法枚举、fixtures、参数错误、`tree` 输出、退出码和结果文案。
 - EngineHost fake：全成功、全失败、partial/readback timeout；不可见目标零布局写入；follow 与 no-follow 的焦点/Space 行为。
-- 平台 adapter：SIP-on 下 bridge 符号/运行时探测；Space switch 真机读回；窗口 Space membership 真机读回；单显示器/双显示器边界。
+- 平台 adapter：same-executable hidden worker 的版本化协议、完整 batch、硬超时、kill/reap、输出上限与 signal/截断分类；SIP-on 下 bridge/legacy capability 预检；Space switch 真机读回；窗口 Space membership 真机读回；单显示器/双显示器边界。
 - 真机分层：自动可测项进入 deterministic/e2e；`RM-SPACE-001/002` 与 `RM-DISPLAY-001/003` 属于 core suite，必须运行 `./scripts/real-machine-regression run --suite core --json`。`RM-DISPLAY-003` 通过真实 daemon 验证 Floating Container 的 `moveContainerToDisplay`、follow、目标 Floating Layer 与相对几何。缺少多显示器/多 Space profile 时记 `BLOCKED`，不能写 PASS。
 
 ## 不在范围
@@ -185,9 +185,9 @@ spool display move <left|right|up|down|display-id> [--follow]
 - 容器模型、子树交换、Frame 内 Space 树迁移、Floating Layer 按 Space 保存、Focus Display 目标解析和 `tree` payload 已实现。
 - RPC 新增 `tree`、`switchSpace`、`moveContainerToSpace`、`focusDisplay`、`moveContainerToDisplay`；`swap` 接受 `direction` 或精确 `containerA/containerB`。
 - Lua action 使用独立的 `direction`、`spaceId`、`displayId`、`follow` 字段；bundled default 增加到 28 条绑定。
-- 平台桥在 macOS 27.0.1 build 26A434、SIP-on 下发现 bridged ObjC class 存在，但 mangled perform symbol 不可由 `dlsym` 解析；实现改用 `SLSMoveWindowsToManagedSpace` fallback，并以 membership readback 判定成功。
+- Window-to-Space bridge 现在只在一个 same-executable one-shot hidden worker 中运行；daemon/probe 父进程使用版本化一帧协议监督 worker，并在 `Dispatched` 或 `Indeterminate` 后以 membership readback 决定 Engine 提交。bridge 预检不可用时才允许 legacy `SLSMoveWindowsToManagedSpace`；发出 `started` 后不再 fallback。
 - 当前机器有两块显示器，Mi Monitor 已成为 main/Focus Display，两块屏各报告 2 个 ordinary Space。真实 `RM-SPACE-001` 在 run `20261117T235837-57486` 为 PASS，完成目标 Space 与恢复原 Space 的 current/active 读回。
-- `RM-SPACE-002` 在 run `20261118T000102-58100` 仍为 BLOCKED：平台写路径返回 `bridge_noop`，window-to-Space membership 无法读回；不得把 Space 切换 PASS 外推到窗口到 Space 的写能力。
+- `RM-SPACE-002` 在最终 worker 隔离实现上的 run `20261118T133210-7359` 为 PASS：split helper windows `147832,147833` 从 Space #1 移到 #1397，再恢复到 #1；supervising probe process 完整存活并退出 0。进程级 signal/timeout/pipe-holder/协议测试另行证明 worker 异常不会杀死 supervising process。
 - 新增 `RM-FOCUS-002`，在 run `20261118T010151-82999` 为 PASS：真实 daemon 通过方向和精确 DisplayID 跨屏调用 `focusDisplay`，实际 AX focus 属于目标 Space，daemon focused window 与系统焦点一致。
 
 

@@ -184,6 +184,19 @@ mod tests {
     }
 
     #[test]
+    fn geometry_tolerance_remains_strict_at_the_one_point_boundary() {
+        let expected = rect(10.0, 20.0, 100.0, 200.0);
+        for observed in [
+            rect(11.0, 20.0, 100.0, 200.0),
+            rect(10.0, 21.0, 100.0, 200.0),
+            rect(10.0, 20.0, 101.0, 200.0),
+            rect(10.0, 20.0, 100.0, 201.0),
+        ] {
+            assert!(!FloatingGeometry::rects_equal(expected, observed));
+        }
+    }
+
+    #[test]
     fn settle_window_outlasts_measured_ax_latency() {
         let timeout = SETTLE_TIMEOUT_MILLIS;
         let poll_interval = SETTLE_POLL_INTERVAL_MILLIS;

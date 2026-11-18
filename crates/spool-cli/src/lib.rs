@@ -234,7 +234,16 @@ fn geometry_command(args: &[String], method: RPCMethod, label: &str, icon: &str)
     0
 }
 
+fn requests_help(args: &[String]) -> bool {
+    args.iter()
+        .any(|arg| matches!(arg.as_str(), "--help" | "-h" | "help"))
+}
+
 fn tree(args: &[String]) -> i32 {
+    if requests_help(args) {
+        println!("Usage: spool tree [--json]");
+        return 0;
+    }
     if args.len() > 1 || args.first().is_some_and(|arg| arg != "--json") {
         println!("Usage: spool tree [--json]");
         return 1;
@@ -380,6 +389,10 @@ fn print_container(container: &serde_json::Value, depth: usize) {
 
 fn space(args: &[String]) -> i32 {
     const USAGE: &str = "Usage:\n  spool space switch <next|prev|space-id>\n  spool space move <next|prev|space-id> [--follow]";
+    if requests_help(args) {
+        println!("{USAGE}");
+        return 0;
+    }
     if args.len() < 2 {
         println!("{USAGE}");
         return 1;
@@ -417,6 +430,10 @@ fn space(args: &[String]) -> i32 {
 
 fn display(args: &[String]) -> i32 {
     const USAGE: &str = "Usage:\n  spool display focus <left|right|up|down|display-id>\n  spool display move <left|right|up|down|display-id> [--follow]";
+    if requests_help(args) {
+        println!("{USAGE}");
+        return 0;
+    }
     if args.len() < 2 {
         println!("{USAGE}");
         return 1;
@@ -859,4 +876,28 @@ Application:
   SpoolApp          Run the staged MenuBar status item GUI application:
                     $ ./scripts/build && .build/product/SpoolApp"#
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_space_and_display_help_do_not_require_a_daemon() {
+        for help in ["--help", "-h", "help"] {
+            assert_eq!(space(&[help.to_string()]), 0, "space {help}");
+            assert_eq!(display(&[help.to_string()]), 0, "display {help}");
+            assert_eq!(
+                space(&["move".to_string(), help.to_string()]),
+                0,
+                "space move {help}"
+            );
+            assert_eq!(
+                display(&["move".to_string(), help.to_string()]),
+                0,
+                "display move {help}"
+            );
+            assert_eq!(tree(&[help.to_string()]), 0, "tree {help}");
+        }
+    }
 }

@@ -7,6 +7,7 @@ import datetime as dt
 import json
 import os
 import platform
+import runpy
 import shutil
 import signal
 import subprocess
@@ -16,13 +17,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from desktop_test_lock import exec_locked
+from system_probe_paths import BUILD_PROBE, DAEMON, PROBE, probe_environment
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BUILD_ROOT = REPO_ROOT / ".build" / "real-machine-regression"
-PROBE = REPO_ROOT / "target" / "debug" / "spool-system-probe"
-DAEMON = REPO_ROOT / "target" / "debug" / "spool"
 CLEANUP = REPO_ROOT / "scripts" / "cleanup-system-probes"
-BUILD_PROBE = REPO_ROOT / "scripts" / "build-system-probe"
 DOC = REPO_ROOT / "docs" / "agents" / "real-machine-regression.md"
+DOC_CONTRACTS = REPO_ROOT / "scripts" / "check-doc-contracts"
 AGENTS = REPO_ROOT / "AGENTS.md"
 SCHEMA = "spool-real-machine-v1"
 
@@ -49,6 +51,7 @@ class RegressionCase:
     expected: Tuple[str, ...]
     cleanup: Tuple[str, ...]
     timeout_seconds: int = 120
+    granularity_rationale: Optional[str] = None
 
 
 CASES: Tuple[RegressionCase, ...] = (
@@ -58,7 +61,7 @@ CASES: Tuple[RegressionCase, ...] = (
         "core",
         "agent-safe",
         "probe",
-        ("macos-27", "gui-session"),
+        ("macos-27", "gui-session", "accessibility"),
         "Record the macOS build, architecture, TCC permissions, display count, active Space, and managed Space inventory before any destructive case.",
         ("Run the repository preflight command.", "Confirm Accessibility and Screen Recording are granted.", "Record the active display and Space topology in the run manifest."),
         ("The probe exits PASS with Accessibility granted.", "The manifest carries commit, OS build, architecture, both permission states, display count, active Space, and Space count."),
@@ -71,7 +74,7 @@ CASES: Tuple[RegressionCase, ...] = (
         "core",
         "desktop-disruptive",
         "probe",
-        ("macos-27", "gui-session"),
+        ("macos-27", "gui-session", "accessibility"),
         "Prove the real AppKit main loop, system event source, and local/global mouse monitors work together.",
         ("Run the single case.", "Observe application activation, hide, and unhide facts.", "Exercise a global and a local mouse-down/up pair."),
         ("Both pointer monitors are installed.", "Option modifiers survive global mouse-down.", "The system event source reports activation, hide, and unhide."),
@@ -205,7 +208,7 @@ CASES: Tuple[RegressionCase, ...] = (
         "core",
         "desktop-disruptive",
         "probe",
-        ("macos-27", "multi-space", "skylight"),
+        ("macos-27", "accessibility", "multi-space", "skylight"),
         "Switch to a second managed Space, observe it as active, and restore the original Space.",
         ("Read managed Spaces for the active display.", "Switch to a different Space.", "Read back the target and restore the original.",
         ),
@@ -214,15 +217,16 @@ CASES: Tuple[RegressionCase, ...] = (
     ),
     RegressionCase(
         "RM-SPACE-002",
-        "Window-to-Space bridge and restore",
+        "Two-window Container Space move and restore",
         "core",
         "desktop-disruptive",
         "probe",
-        ("macos-27", "multi-space", "skylight"),
-        "Move a helper window to another managed Space and restore its original membership.",
-        ("Read managed Spaces for the active display.", "Move the helper window to a different Space.", "Read membership back and restore the original Space."),
-        ("The helper reads back in the target Space.", "The helper restores to the original Space.", "A single-Space profile or missing bridge is BLOCKED, not PASS."),
-        ("Always attempt to move the helper back to the original Space.", "Verify helper Space membership in the run report."),
+        ("macos-27", "accessibility", "multi-space", "skylight"),
+        "Move a focused two-window Tiling split into a nonempty target Space, read back both leaves and tree shape, then restore it.",
+        ("Seed a two-window source split and a target leaf; focus the split root.", "Send one moveContainerToSpace request with follow=false.", "Read back both memberships, the preserved target leaf, and the exact incoming split subtree.", "Switch to the target and restore the split with a second move request."),
+        ("Both split leaves enter the target Space and leave the source Space after one request.", "The target inserts the identical split subtree beside its unchanged leaf without Retile.", "Source focus falls back to none and the daemon remains in the source Space.", "Both memberships, the source split tree, and the target leaf are restored.", "A single-Space profile or missing bridge is BLOCKED, not PASS."),
+        ("Always attempt to move both helper windows back to the original Space.", "Verify memberships, ContainerID structure, request counts, and cleanup in the run report."),
+        granularity_rationale="Move and restore are two phases of the same reversible capability; the restore phase proves ownership without introducing a second user-visible command or independently actionable behavior.",
     ),
     RegressionCase(
         "RM-DISPLAY-001",
@@ -242,11 +246,12 @@ CASES: Tuple[RegressionCase, ...] = (
         "core",
         "desktop-disruptive",
         "probe",
-        ("macos-27", "multi-display", "multi-space", "skylight"),
-        "Move a real Floating Container through moveContainerToDisplay, verify follow, geometry, and target membership, then restore it.",
-        ("Spawn the daemon with two helper windows.", "Float the focused container.", "Move it right with follow=true.", "Verify target Space membership, status focus, tree Floating Container, and relative frame.", "Move it left back to the source display."),
-        ("The command returns moved.", "The target display current Space owns the container.", "The container remains floating.", "Follow focuses the moved window.", "The relative frame is preserved.", "The helper returns to the source Space."),
-        ("Always attempt moveContainerToDisplay left.", "Send quit to the probe daemon.", "Restore the helper's original frame."),
+        ("macos-27", "accessibility", "multi-display", "multi-space", "skylight"),
+        "Exercise moveContainerToDisplay by the actual display rectangle direction and by exact DisplayID, proving follow with real AX focus, Space membership, daemon focus, floating ownership, and geometry.",
+        ("Spawn the daemon with two helper windows.", "Float the focused container.", "Resolve the target direction from the live display rectangles and move with follow=true.", "Compare the real focused AX window, its target-Space membership, and daemon focusedWindowID.", "Move back using the dynamically resolved reverse direction.", "Repeat target and restore using exact DisplayIDs.", "Verify target Floating Container ownership and relative geometry across each move."),
+        ("Each command returns moved.", "The helper enters the target display's current Space and returns to the source Space.", "The real AX focus, target-Space membership, and daemon focusedWindowID agree after every follow.", "The target Space owns a Floating Container, not a tiling node.", "Relative floating geometry is preserved.", "A single-display or insufficient-Space profile is BLOCKED, not PASS."),
+        ("Always attempt both reverse-direction and exact-DisplayID restores.", "Send quit to the probe daemon.", "Restore the helper's original Space and frame."),
+        granularity_rationale="Direction and exact DisplayID are two selectors for the same moveContainerToDisplay capability; both move, follow, and restore invariants share one fixture and are not independently actionable.",
     ),
     RegressionCase(
         "RM-APP-001",
@@ -527,8 +532,7 @@ def run_probe_case(
     log_path: Path,
     timeout_seconds: Optional[int] = None,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]], str, str]:
-    environment = os.environ.copy()
-    environment["SPOOL_RUST_DAEMON_PATH"] = str(DAEMON)
+    environment = probe_environment()
     environment["SPOOL_SYSTEM_PROBE_EVIDENCE_DIR"] = str(evidence_dir)
     command = [str(PROBE), "--case", case.case_id, "--json"]
     timeout = timeout_seconds or case.timeout_seconds
@@ -709,10 +713,9 @@ def new_manifest(
 def update_manifest_case(manifest: Dict[str, Any], record: Dict[str, Any]) -> None:
     for entry in manifest["cases"]:
         if entry["case"] == record["case"]:
-            entry["status"] = record["status"]
-            entry["reason"] = record.get("reason")
+            entry.update(record)
             return
-    manifest["cases"].append(record)
+    manifest["cases"].append(dict(record))
 
 
 def print_case_line(record: Dict[str, Any], json_output: bool) -> None:
@@ -1167,9 +1170,10 @@ def command_check(args: argparse.Namespace) -> int:
         errors.append(f"missing agent document: {DOC.relative_to(REPO_ROOT)}")
     else:
         document = DOC.read_text(encoding="utf-8")
-        for case_id in ids:
-            if case_id not in document:
-                errors.append(f"{case_id} is missing from {DOC.relative_to(REPO_ROOT)}")
+        contract_module = runpy.run_path(str(DOC_CONTRACTS))
+        errors.extend(
+            contract_module["validate_real_machine_runbook_contract"](CASES, document)
+        )
     if not AGENTS.is_file() or "docs/agents/real-machine-regression.md" not in AGENTS.read_text(
         encoding="utf-8"
     ):
@@ -1296,4 +1300,5 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 if __name__ == "__main__":
+    exec_locked(__file__)
     raise SystemExit(main())

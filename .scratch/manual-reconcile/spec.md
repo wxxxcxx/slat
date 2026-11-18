@@ -1,6 +1,6 @@
 # Manual Reconcile、窗口层序与拖动手势规格（07/08 返工）
 
-> **Status:** `ready-for-agent`
+> **Status:** `resolved`
 > **来源：** 对 `standin-spaces` 分支 07、08 两张已关闭 ticket 的代码评审，以及评审后由维护者逐题确认的裁决。
 
 ## 问题陈述

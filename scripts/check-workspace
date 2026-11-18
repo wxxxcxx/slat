@@ -19,6 +19,10 @@ EXPECTED_DEPS = {
         ("serde_json", "normal"),
         ("typeshare", "normal"),
     },
+    "spool-window-space-worker-protocol": {
+        ("serde", "normal"),
+        ("serde_json", "normal"),
+    },
     "spool-platform": {
         ("block2", "normal"),
         ("dispatch2", "normal"),
@@ -33,7 +37,10 @@ EXPECTED_DEPS = {
         ("objc2-image-io", "normal"),
         ("objc2-quartz-core", "normal"),
         ("objc2-screen-capture-kit", "normal"),
+        ("serde", "normal"),
+        ("serde_json", "normal"),
         ("spool-domain", "normal"),
+        ("spool-window-space-worker-protocol", "normal"),
     },
     "spool-daemon": {
         ("serde_json", "normal"),
@@ -52,8 +59,10 @@ EXPECTED_DEPS = {
     },
     "spool-testkit": {("spool-domain", "normal")},
     "spool": {
+        ("spool-platform", "normal"),
         ("spool-cli", "normal"),
         ("spool-daemon", "normal"),
+        ("serde_json", "dev"),
         ("spool-ipc", "dev"),
     },
 }
@@ -152,6 +161,29 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use protocol::{RPC_SCHEMA, RPCMethod, RPCRequest, RPCResponse};",
         "pub use server::{AfterResponse, ReceiveOutcome, RpcConnection, RpcServer};",
     },
+    "spool-window-space-worker-protocol": {
+        "pub const MAX_PROTOCOL_BYTES: usize = 64 * 1024;",
+        "pub const MAX_WINDOW_BATCH: usize = 1024;",
+        "pub const PROTOCOL_VERSION: u32 = 1;",
+        "pub const WORKER_ARGUMENT: &str = \"__spool-window-space-worker-v1\";",
+        "pub enum WorkerEvent {",
+        "pub enum WorkerOutcome {",
+        "pub event: WorkerEvent,",
+        "pub fn apply(&mut self, event: WorkerEvent) -> Result<(), String> {",
+        "pub fn decode(bytes: &[u8]) -> Result<Self, String> {",
+        "pub fn encode(&self) -> Result<Vec<u8>, String> {",
+        "pub fn finish(&self, status_success: bool) -> WorkerOutcome {",
+        "pub fn new() -> Self {",
+        "pub fn new(event: WorkerEvent) -> Self {",
+        "pub fn new(space: u64, windows: Vec<u32>) -> Result<Self, String> {",
+        "pub fn reject_protocol(&mut self) {",
+        "pub space: u64,",
+        "pub struct WorkerReply {",
+        "pub struct WorkerRequest {",
+        "pub struct WorkerState {",
+        "pub version: u32,",
+        "pub windows: Vec<u32>,",
+    },
     "spool-platform": {
         "pub struct InstanceLock {",
         "pub use appkit::{ExitSignalSources, install_exit_signal_sources};",
@@ -159,6 +191,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub fn dispatch_async_to_main(work: impl FnOnce() + Send + 'static) {",
         "pub fn dispatch_after_to_main(delay: Duration, work: impl FnOnce() + Send + 'static) {",
         "pub fn run_appkit_accessory<T: 'static>(",
+        "pub fn run_window_space_worker_if_requested() -> Option<u8> {",
         "pub use system_capture::SystemCapture;",
         "pub use system_desktop::SystemDesktop;",
         "pub use focus_backdrop::SystemFocusBackdrop;",
@@ -311,6 +344,8 @@ def check_facades() -> None:
     for source in sorted(Path("crates").rglob("*")):
         if not source.is_file() or source.suffix not in {".rs", ".c", ".h", ".m", ".mm"}:
             continue
+        if source.suffix == ".rs" and b"\0" in source.read_bytes():
+            fail(f"Rust source contains a raw NUL byte and is not reviewable as text: {source}")
         if len(source.parts) < 2 or source.parts[1] not in EXPECTED_DEPS:
             fail(f"unexpected crate source location: {source}")
         if source.name == "build.rs" and "spool-platform" not in source.parts:
@@ -353,6 +388,36 @@ def check_facades() -> None:
         text = source.read_text(encoding="utf-8")
         if re.search(r"^\s*pub\s+mod\s+[A-Za-z0-9_]+", text, re.MULTILINE):
             fail(f"{source} publicly exposes a module instead of a curated façade")
+
+
+def check_window_space_worker_boundary() -> None:
+    worker_root = Path("crates/spool-platform/src/window_space_worker.rs")
+    worker_modules = Path("crates/spool-platform/src/window_space_worker")
+    expected_modules = {"backend.rs", "macho.rs", "supervisor.rs"}
+    actual_modules = {path.name for path in worker_modules.glob("*.rs")}
+    if actual_modules != expected_modules:
+        fail(
+            "window-space worker modules: "
+            f"expected {sorted(expected_modules)}, got {sorted(actual_modules)}"
+        )
+
+    adapter_sources = [worker_root, *worker_modules.glob("*.rs")]
+    wire_definition = re.compile(
+        r"\b(?:struct|enum|type)\s+(?:WorkerRequest|WorkerReply|WorkerEvent|WorkerState|WorkerOutcome)\b"
+    )
+    for source in adapter_sources:
+        text = source.read_text(encoding="utf-8")
+        if wire_definition.search(text):
+            fail(f"worker wire definition belongs in spool-window-space-worker-protocol: {source}")
+        if "serde_json" in text:
+            fail(f"worker wire framing/parsing belongs in spool-window-space-worker-protocol: {source}")
+
+    protocol = Path("crates/spool-window-space-worker-protocol/src/lib.rs").read_text(
+        encoding="utf-8"
+    )
+    for required in ("WorkerRequest", "WorkerReply", "WorkerEvent", "WorkerState"):
+        if required not in protocol:
+            fail(f"worker protocol crate is missing {required}")
 
 
 def check_swift_package() -> None:
@@ -420,6 +485,7 @@ def main() -> None:
         fail("workspace root must not also be a package")
     check_rust_graph()
     check_facades()
+    check_window_space_worker_boundary()
     check_swift_package()
     print("workspace checks passed")
 

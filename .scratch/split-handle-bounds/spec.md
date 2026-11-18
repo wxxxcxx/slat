@@ -1,5 +1,7 @@
 # Spool Split Handle Bounds 规格
 
+> **Status:** `resolved`
+
 ## 问题陈述
 
 当前分割把手把整个 `Gap` 矩形作为不可见 overlay 窗口：

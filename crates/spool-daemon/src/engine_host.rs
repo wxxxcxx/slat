@@ -673,7 +673,7 @@ where
         {
             WindowSpaceMoveOutcome::Unsupported => return ContainerMoveOutcome::Unsupported,
             WindowSpaceMoveOutcome::Failed => return ContainerMoveOutcome::Failed,
-            WindowSpaceMoveOutcome::Dispatched => {}
+            WindowSpaceMoveOutcome::Dispatched | WindowSpaceMoveOutcome::Indeterminate => {}
         }
 
         let deadline = Instant::now() + container_move_settle_timeout();
@@ -685,7 +685,9 @@ where
                         .spaces_of_window(**window_id)
                         .ok()
                         .flatten()
-                        .is_some_and(|spaces| spaces.contains(&target.space))
+                        .is_some_and(|spaces| {
+                            spaces.contains(&target.space) && !spaces.contains(&source_space)
+                        })
                 })
                 .count();
             if observed == window_ids.len() {
@@ -1007,6 +1009,8 @@ where
         let Some(display) = self.target_display() else {
             return;
         };
+        self.standins.start();
+        self.pointer.start();
         if let Some(space) = self.read_active_space() {
             self.engine.switch_space(space);
         }
@@ -1015,6 +1019,20 @@ where
             .tree
             .insert_dwindle(window_ids, display.visible_frame);
         self.engine.model_mut().synchronize_focus_from_tree();
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn seed_restore_probe_window_in_space(
+        &mut self,
+        space: spool_domain::SpaceId,
+        window_id: WindowId,
+    ) {
+        let Some(display) = self.target_display() else {
+            return;
+        };
+        self.engine.ensure_space(space);
+        self.engine
+            .insert_into_initialized_space(space, window_id, display.visible_frame);
     }
 
     fn retile_and_apply(&mut self) {
@@ -1109,6 +1127,9 @@ where
     }
 
     fn sync_visible_spaces(&mut self, apply_layout: bool) {
+        if !self.desktop_io_enabled {
+            return;
+        }
         let visible = match self.visible_spaces() {
             Ok(visible) => visible,
             Err(error) => {

@@ -1,0 +1,47 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "runtime_commit": "5b59760264533acf62d4df23fc4a17254127ed66",
+  "outcome": "PASS",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "screen_capture": "DENIED"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "target/debug/spool-system-probe --case RM-WRITE-001 --json",
+      "status": "PASS"
+    },
+    {
+      "command": "target/debug/spool-system-probe --case RM-DESKTOP-001 --json",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "stable-signed independent probe reports Accessibility granted and Screen Recording denied",
+      "status": "PASS"
+    },
+    {
+      "check": "RM-WRITE-001 geometry write, clamp, and readback without Screen Recording",
+      "status": "PASS"
+    },
+    {
+      "check": "RM-DESKTOP-001 desktop window and Space reads without Screen Recording",
+      "status": "PASS"
+    },
+    {
+      "check": "Orca Screen Recording permission remained unchanged",
+      "status": "PASS"
+    }
+  ]
+}

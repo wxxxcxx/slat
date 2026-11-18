@@ -610,9 +610,11 @@ checksum = "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46"
 name = "spool"
 version = "0.3.0"
 dependencies = [
+ "serde_json",
  "spool-cli",
  "spool-daemon",
  "spool-ipc",
+ "spool-platform",
 ]
 
 [[package]]
@@ -676,7 +678,10 @@ dependencies = [
  "objc2-image-io",
  "objc2-quartz-core",
  "objc2-screen-capture-kit",
+ "serde",
+ "serde_json",
  "spool-domain",
+ "spool-window-space-worker-protocol",
 ]
 
 [[package]]
@@ -684,6 +689,14 @@ name = "spool-testkit"
 version = "0.3.0"
 dependencies = [
  "spool-domain",
+]
+
+[[package]]
+name = "spool-window-space-worker-protocol"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

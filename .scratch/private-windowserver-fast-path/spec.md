@@ -1,6 +1,6 @@
 # SIP-on WindowServer 私有快速路径规格（读回、批量读取与能力门控写入）
 
-> **Status:** `ready-for-human`
+> **Status:** `resolved`
 >
 > **范围：** 在 SIP 保持开启、不注入 Dock、不要求 root、不引入 SA 的前提下，用私有 WindowServer 读写能力降低布局热路径延迟，并把所有探测、fallback 和原始类型隔离在 `SpoolOS` 内部。私有写入必须先通过真实状态变更测试与稳定性测试；任何需要 SA、Dock 注入或关闭 SIP 的能力，以及动画/代理窗口播放，都不在本规格内。
 
