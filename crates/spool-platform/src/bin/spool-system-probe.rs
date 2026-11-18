@@ -26,9 +26,9 @@ use spool_domain::{
     ReconcileScheduler, Rect, RestoreService, SnapshotTarget, SpaceSwitchOutcome, SpaceSwitching,
     SplitHandleDrag, SplitOrientation, StandIn, StandInContent, StandInPresentationSpec,
     StandInPresenter, SystemEvent, SystemEventObserving, WindowFactChange, WindowFilterOptions,
-    WindowId, WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving,
-    WindowTileState, WindowWriting, apply_layout, container_under, evaluate_window_state,
-    frame_is_visible, is_offscreen, split_handle_placements, tiled_window_in_layer_order,
+    WindowId, WindowObserving, WindowReading, WindowSpaceMoving, WindowTileState, WindowWriting,
+    apply_layout, container_under, evaluate_window_state, frame_is_visible, is_offscreen,
+    split_handle_placements, tiled_window_in_layer_order,
 };
 use spool_platform::{
     GlobalHotkeyManager, ModifierSnapshot, SystemCapture, SystemDesktop, SystemEventSources,
@@ -212,6 +212,8 @@ mod hotkey_probes;
 mod interaction_probes;
 #[path = "spool_system_probe/restore.rs"]
 mod restore_probes;
+#[path = "spool_system_probe/split_space_move.rs"]
+mod split_space_move_probes;
 
 use display_migration::probe_container_display_move;
 use focus_display_probes::probe_focus_display;
@@ -226,6 +228,7 @@ use interaction_probes::{
 use restore_probes::{
     ProbeDiagnostics, ProbeStandIns, probe_restore_skip_boundaries, probe_shutdown_restore_paths,
 };
+use split_space_move_probes::probe_split_container_space_move;
 
 fn main() {
     if let Some(code) = spool_platform::run_window_space_worker_if_requested() {
@@ -575,14 +578,18 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
 "#,
     )
     .map_err(|error| format!("write probe Info.plist: {error}"))?;
-    let open_status = Command::new("/usr/bin/open")
-        .arg("-n")
+    let mut open = Command::new("/usr/bin/open");
+    open.arg("-n")
         .arg(&app_bundle)
         .arg("--args")
         .arg("--window-helper")
         .arg(&id_path)
         .arg(&ready_path)
-        .arg(&pid_path)
+        .arg(&pid_path);
+    if case == Some(ProbeCase::WindowSpace) {
+        open.arg("--split-fixture");
+    }
+    let open_status = open
         .status()
         .map_err(|error| format!("launch AppKit helper through LaunchServices: {error}"))?;
     if !open_status.success() {
@@ -891,20 +898,7 @@ fn run_selected_case(
             })
         }
         ProbeCase::WindowSpace => {
-            let context = probe_desktop_reads(fixture.desktop, fixture.window_ids)?;
-            let moved = probe_window_space_move(
-                fixture.desktop,
-                fixture.window_ids[0],
-                &context.display,
-                context.active_space,
-            )?;
-            Ok(if moved {
-                ProbeOutcome::Passed
-            } else {
-                ProbeOutcome::Skipped(
-                    "window-to-Space move requires two managed Spaces and a writable bridge".into(),
-                )
-            })
+            probe_split_container_space_move(fixture.desktop, fixture.window_ids, fixture.root)
         }
         ProbeCase::Display => {
             let displays = fixture
@@ -1291,98 +1285,6 @@ fn probe_space_switch(
                 "Space switch probe failed: switch={outcome:?} target_observed={target_observed} restore={restore:?} original_observed={original_observed}"
             )))
         }
-    }
-}
-
-fn probe_window_space_move(
-    desktop: &SystemDesktop,
-    window_id: WindowId,
-    display: &spool_domain::DisplayInfo,
-    original: spool_domain::SpaceId,
-) -> Result<bool, ProbeFailure> {
-    let Some(target) = display.spaces.as_ref().and_then(|spaces| {
-        spaces
-            .iter()
-            .map(|space| space.id)
-            .find(|space| *space != original)
-            .filter(|space| {
-                spaces.iter().any(|candidate| {
-                    candidate.id == *space && candidate.kind == spool_domain::SpaceType::UserDesktop
-                })
-            })
-    }) else {
-        probe_log!(
-            "window_space_move=skipped reason:no_second_user_space window:{} active:{}",
-            window_id.0,
-            original.0
-        );
-        return Ok(false);
-    };
-    match desktop.move_windows_to_space(&[window_id], target) {
-        WindowSpaceMoveOutcome::Unsupported => {
-            probe_log!(
-                "window_space_move=skipped reason:bridge_unavailable window:{}",
-                window_id.0
-            );
-            return Ok(false);
-        }
-        WindowSpaceMoveOutcome::Failed => {
-            return Err(ProbeFailure::Failed(
-                "window-to-Space bridge dispatch failed".into(),
-            ));
-        }
-        WindowSpaceMoveOutcome::Dispatched | WindowSpaceMoveOutcome::Indeterminate => {}
-    }
-    let target_observed = wait_for_window_space(desktop, window_id, target)?;
-    if !target_observed {
-        probe_log!(
-            "window_space_move=skipped reason:bridge_noop window:{} target:{}",
-            window_id.0,
-            target.0
-        );
-        return Ok(false);
-    }
-    if desktop.move_windows_to_space(&[window_id], original) == WindowSpaceMoveOutcome::Unsupported
-    {
-        return Err(ProbeFailure::Failed(
-            "window-to-Space bridge disappeared during restore".into(),
-        ));
-    }
-    let restored = wait_for_window_space(desktop, window_id, original)?;
-    if !restored {
-        return Err(ProbeFailure::Failed(format!(
-            "window #{} did not restore to original Space #{}",
-            window_id.0, original.0
-        )));
-    }
-    probe_log!(
-        "window_space_move=passed window:{} original:{} target:{} restored:{}",
-        window_id.0,
-        original.0,
-        target.0,
-        original.0
-    );
-    Ok(true)
-}
-
-fn wait_for_window_space(
-    desktop: &SystemDesktop,
-    window_id: WindowId,
-    expected: spool_domain::SpaceId,
-) -> Result<bool, ProbeFailure> {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let observed = desktop
-            .spaces_of_window(window_id)
-            .map_err(|error| ProbeFailure::Failed(format!("window Space readback: {error}")))?
-            .is_some_and(|spaces| spaces.contains(&expected));
-        if observed {
-            return Ok(true);
-        }
-        if Instant::now() >= deadline {
-            return Ok(false);
-        }
-        pump_main_loop(Duration::from_millis(50));
     }
 }
 
@@ -1914,6 +1816,7 @@ fn run_window_helper(args: &[String]) {
     let id_path = Path::new(args.get(2).expect("window id path"));
     let ready_path = Path::new(args.get(3).expect("ready path"));
     let _pid_path = Path::new(args.get(4).expect("pid path"));
+    let split_fixture = args.get(5).map(String::as_str) == Some("--split-fixture");
     let marker = MainThreadMarker::new().expect("AppKit helper must run on the main thread");
     let application = NSApplication::sharedApplication(marker);
     application.finishLaunching();
@@ -1945,21 +1848,23 @@ fn run_window_helper(args: &[String]) {
         window.orderFrontRegardless();
         windows.push(window);
     }
-    let fixed = unsafe {
-        NSWindow::initWithContentRect_styleMask_backing_defer(
-            NSWindow::alloc(marker),
-            NSRect::new(NSPoint::new(240.0, 280.0), NSSize::new(520.0, 360.0)),
-            NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
-            NSBackingStoreType::Buffered,
-            false,
-        )
-    };
-    fixed.setTitle(&NSString::from_str(
-        "Spool System Probe Fixed Floating Window",
-    ));
-    unsafe { fixed.setReleasedWhenClosed(false) };
-    fixed.orderFrontRegardless();
-    windows.push(fixed);
+    if !split_fixture {
+        let fixed = unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                NSWindow::alloc(marker),
+                NSRect::new(NSPoint::new(240.0, 280.0), NSSize::new(520.0, 360.0)),
+                NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
+                NSBackingStoreType::Buffered,
+                false,
+            )
+        };
+        fixed.setTitle(&NSString::from_str(
+            "Spool System Probe Fixed Floating Window",
+        ));
+        unsafe { fixed.setReleasedWhenClosed(false) };
+        fixed.orderFrontRegardless();
+        windows.push(fixed);
+    }
 
     if let Some(window) = windows.first() {
         window.makeKeyAndOrderFront(None);
