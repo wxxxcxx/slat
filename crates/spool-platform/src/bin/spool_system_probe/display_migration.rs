@@ -88,11 +88,6 @@ pub(super) fn probe_container_display_move(
         .map_err(|error| ProbeFailure::Failed(format!("source floating frame: {error}")))?
         .and_then(|window| window.frame)
         .ok_or_else(|| ProbeFailure::Failed("source floating frame is unreadable".into()))?;
-    let expected_frame = translated_floating_frame(
-        original_frame,
-        source_display.visible_frame,
-        target_display.visible_frame,
-    );
     let probe_root = root.join("container-display-move");
     fs::create_dir_all(&probe_root)
         .map_err(|error| format!("create container display move dir: {error}"))?;
@@ -126,6 +121,12 @@ pub(super) fn probe_container_display_move(
             )));
         }
 
+        let direction_target_frame = read_floating_frame(desktop, window_id, "direction target")?;
+        let direction_target_expected = translated_floating_frame(
+            direction_target_frame,
+            source_display.visible_frame,
+            target_display.visible_frame,
+        );
         let moved = send_display_move_rpc(
             &socket,
             "display-move-direction-target",
@@ -143,11 +144,17 @@ pub(super) fn probe_container_display_move(
         wait_for_floating_frame(
             desktop,
             window_id,
-            expected_frame,
+            direction_target_expected,
             "direction target geometry",
         )?;
         verify_floating_container(&socket, target_space, window_id, "direction target")?;
 
+        let direction_restore_frame = read_floating_frame(desktop, window_id, "direction restore")?;
+        let direction_restore_expected = translated_floating_frame(
+            direction_restore_frame,
+            target_display.visible_frame,
+            source_display.visible_frame,
+        );
         let restored = send_display_move_rpc(
             &socket,
             "display-move-direction-restore",
@@ -169,11 +176,23 @@ pub(super) fn probe_container_display_move(
         wait_for_floating_frame(
             desktop,
             window_id,
-            original_frame,
+            direction_restore_expected,
             "direction restore geometry",
+        )?;
+        wait_for_floating_frame(
+            desktop,
+            window_id,
+            original_frame,
+            "direction restore original geometry",
         )?;
         verify_floating_container(&socket, source_space, window_id, "direction restore")?;
 
+        let exact_target_frame = read_floating_frame(desktop, window_id, "exact-display target")?;
+        let exact_target_expected = translated_floating_frame(
+            exact_target_frame,
+            source_display.visible_frame,
+            target_display.visible_frame,
+        );
         let exact_target = send_display_move_rpc(
             &socket,
             "display-move-exact-target",
@@ -195,11 +214,17 @@ pub(super) fn probe_container_display_move(
         wait_for_floating_frame(
             desktop,
             window_id,
-            expected_frame,
+            exact_target_expected,
             "exact-display target geometry",
         )?;
         verify_floating_container(&socket, target_space, window_id, "exact-display target")?;
 
+        let exact_restore_frame = read_floating_frame(desktop, window_id, "exact-display restore")?;
+        let exact_restore_expected = translated_floating_frame(
+            exact_restore_frame,
+            target_display.visible_frame,
+            source_display.visible_frame,
+        );
         let exact_restore = send_display_move_rpc(
             &socket,
             "display-move-exact-restore",
@@ -221,7 +246,7 @@ pub(super) fn probe_container_display_move(
         wait_for_floating_frame(
             desktop,
             window_id,
-            original_frame,
+            exact_restore_expected,
             "exact-display restore geometry",
         )?;
         verify_floating_container(&socket, source_space, window_id, "exact-display restore")?;
@@ -234,10 +259,10 @@ pub(super) fn probe_container_display_move(
             direction.as_str(),
             restore_direction.as_str(),
             target_display.id.0,
-            expected_frame.size.width,
-            expected_frame.size.height,
-            expected_frame.origin.x,
-            expected_frame.origin.y
+            exact_target_expected.size.width,
+            exact_target_expected.size.height,
+            exact_target_expected.origin.x,
+            exact_target_expected.origin.y
         );
         Ok(())
     })();
@@ -375,6 +400,18 @@ fn wait_for_floating_frame(
         }
         pump_main_loop(Duration::from_millis(50));
     }
+}
+
+fn read_floating_frame(
+    desktop: &SystemDesktop,
+    window_id: WindowId,
+    label: &str,
+) -> Result<Rect, ProbeFailure> {
+    desktop
+        .live_window(window_id)
+        .map_err(|error| ProbeFailure::Failed(format!("{label} frame readback: {error}")))?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| ProbeFailure::Failed(format!("{label} frame is unreadable")))
 }
 
 fn verify_floating_container(

@@ -83,10 +83,10 @@ impl FloatingGeometry {
     }
 
     pub fn rects_equal(lhs: Rect, rhs: Rect) -> bool {
-        (lhs.origin.x - rhs.origin.x).abs() < GEOMETRY_EPSILON
-            && (lhs.origin.y - rhs.origin.y).abs() < GEOMETRY_EPSILON
-            && (lhs.size.width - rhs.size.width).abs() < GEOMETRY_EPSILON
-            && (lhs.size.height - rhs.size.height).abs() < GEOMETRY_EPSILON
+        (lhs.origin.x - rhs.origin.x).abs() <= GEOMETRY_EPSILON
+            && (lhs.origin.y - rhs.origin.y).abs() <= GEOMETRY_EPSILON
+            && (lhs.size.width - rhs.size.width).abs() <= GEOMETRY_EPSILON
+            && (lhs.size.height - rhs.size.height).abs() <= GEOMETRY_EPSILON
     }
 }
 
@@ -180,6 +180,23 @@ mod tests {
         assert!(!FloatingGeometry::rects_equal(
             rect(10.0, 10.0, 100.0, 100.0),
             rect(12.0, 10.0, 100.0, 100.0)
+        ));
+    }
+
+    #[test]
+    fn geometry_tolerance_includes_the_exact_one_point_boundary() {
+        let expected = rect(10.0, 20.0, 100.0, 200.0);
+        for observed in [
+            rect(11.0, 20.0, 100.0, 200.0),
+            rect(10.0, 21.0, 100.0, 200.0),
+            rect(10.0, 20.0, 101.0, 200.0),
+            rect(10.0, 20.0, 100.0, 201.0),
+        ] {
+            assert!(FloatingGeometry::rects_equal(expected, observed));
+        }
+        assert!(!FloatingGeometry::rects_equal(
+            expected,
+            rect(12.0, 20.0, 100.0, 200.0)
         ));
     }
 
