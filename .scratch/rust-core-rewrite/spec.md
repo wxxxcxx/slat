@@ -1,6 +1,6 @@
 # Spool Rust daemon 迁移规格
 
-> **Status:** `ready-for-agent`
+> **Status:** `resolved`
 > **Source:** `.scratch/rust-core-rewrite/map.md` 及其 12 张已关闭的决策、研究和原型 ticket。所有架构选择均由维护者逐轮确认。
 
 ## 问题陈述
