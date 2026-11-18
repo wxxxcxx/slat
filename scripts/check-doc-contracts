@@ -368,7 +368,11 @@ def is_evidence_only_path(path: Path) -> bool:
 
 
 def is_allowed_post_runtime_path(path: Path) -> bool:
-    return is_evidence_only_path(path) or path in POST_RUNTIME_CONTRACT_PATHS
+    return (
+        is_evidence_only_path(path)
+        or path in POST_RUNTIME_CONTRACT_PATHS
+        or is_spec_path(path)
+    )
 
 
 def replace_markdown_section(text: str, heading: str, sentinel: str):
