@@ -28,7 +28,7 @@ TDD 按红→绿推进：
 
 验收命令与结果：
 
-- `cargo test --workspace`：PASS；`spool-platform` worker 29 tests 与协议 crate 3 tests 全绿（含 backend fallback 4 tests）。
+- `cargo test --workspace`：PASS；`spool-platform` worker 30 tests 与协议 crate 3 tests 全绿（含 backend fallback 4 tests）。
 - `swift test --package-path .`：PASS，12 tests / 3 suites。
 - `./scripts/check`：PASS，包含 Cargo DAG、worker protocol/module boundary、docs、deep feature preflight 与 ledger guards。
 - `./scripts/test-fast`：PASS。
@@ -36,7 +36,9 @@ TDD 按红→绿推进：
 - `./scripts/test-e2e`：PASS。
 - `./scripts/test-system`：PASS，`system_probe=passed`，cleanup 无残留。
 - `./scripts/build`：PASS，产物位于 `.build/product/`。
-- `RM-SPACE-002` clean-HEAD run `20261118T130312-90123`：PASS，commit `463c655cbfb88e5538add0a2e47357969746857d`，`dirty=false`；两窗口 split Container move/restore 11.373s，cleanup 无残留。
-- core clean-HEAD run `20261118T130523-90660`：PASS，commit 同上且 `dirty=false`；16/16 cases PASS，包含 `RM-SPACE-002` 与 `RM-CLEANUP-001`。
+- `RM-SPACE-002` clean-HEAD run `20261118T133210-7359`：PASS，commit `6be88d691dcd9b7bac153134043f940b4d6250ce`，`dirty=false`；两窗口 split Container move/restore duration `11.532s`，window IDs `147832,147833`，cleanup 无残留。
+- core clean-HEAD run `20261118T133440-7980`：PASS，commit 同上且 `dirty=false`；16/16 cases PASS，core 内 `RM-SPACE-002` window IDs `148131,148132`、duration `11.145s`。
 
 证据边界：legacy fallback、ABI mismatch 与 preparation failure 由可执行 capability planning 和 scripted process 测试确定性覆盖；当前 macOS 27 真机路径执行的是 bridged 成功路径，没有人为破坏系统 ABI 来触发真实 legacy fallback，因此真实 legacy dispatcher 的副作用仍以既有系统探针和代码路径为限。Ticket 06 的 runbook/profile/display probe/case granularity 未改动。
+
+最终 manifest 快照：runtime code commit `6be88d691dcd9b7bac153134043f940b4d6250ce`；`RM-SPACE-002` run `20261118T133210-7359` duration `11.532s`、window IDs `147832,147833`；`RM-DISPLAY-003` run `20261118T133302-7558` duration `15.095s`、window IDs `147874`；full core suite run `20261118T133440-7980` 为 16/16 PASS（core 内 Space `148131,148132` / `11.145s`，Display `148170` / `14.656s`）。

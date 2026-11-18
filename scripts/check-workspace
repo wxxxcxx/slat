@@ -344,6 +344,8 @@ def check_facades() -> None:
     for source in sorted(Path("crates").rglob("*")):
         if not source.is_file() or source.suffix not in {".rs", ".c", ".h", ".m", ".mm"}:
             continue
+        if source.suffix == ".rs" and b"\0" in source.read_bytes():
+            fail(f"Rust source contains a raw NUL byte and is not reviewable as text: {source}")
         if len(source.parts) < 2 or source.parts[1] not in EXPECTED_DEPS:
             fail(f"unexpected crate source location: {source}")
         if source.name == "build.rs" and "spool-platform" not in source.parts:

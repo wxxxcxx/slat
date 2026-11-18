@@ -37,4 +37,6 @@ TDD 按红→绿推进：
 - `./scripts/build`：PASS，产物位于 `.build/product/`。
 - `./scripts/check-ledger --worktree`：PASS；renamed domain test 已记录替代 evidence。
 
-最终真机证据：`RM-SPACE-002` run `20261118T130312-90123` PASS；`RM-DISPLAY-003` run `20261118T130336-90241` PASS；`test-system` PASS 且 cleanup 无残留；完整 core suite run `20261118T130523-90660` 为 16/16 PASS。最终 commit 为 `c32ba82506a998d04f77a2b11fb44994c76c62fc`。
+最终真机证据：`RM-SPACE-002` run `20261118T133210-7359` PASS，duration `11.532s`，window IDs `147832,147833`；`RM-DISPLAY-003` run `20261118T133302-7558` PASS，duration `15.095s`，window ID `147874`；`test-system` PASS 且 cleanup 无残留；完整 core suite run `20261118T133440-7980` 为 16/16 PASS。最终 runtime code commit 为 `6be88d691dcd9b7bac153134043f940b4d6250ce`，manifest 均为 `dirty=false`。
+
+Runbook 与机械检查现把 runtime code commit 与其后的 evidence-only descendant 分开：只允许本 runbook 和 `.scratch/container-commands*/**/*.md` 在该 code commit 后变化；同时从实际 manifest、`cases.jsonl` 与 stdout 机械核验 commit、dirty 状态、duration 和窗口 ID。Ticket 01–06 仍保持 `claimed`，由 orchestrator 最终复审后关闭。

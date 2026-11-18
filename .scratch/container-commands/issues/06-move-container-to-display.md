@@ -6,7 +6,7 @@ Blocked by: 02 查看容器树并交换容器；04 切换 Focus Display；05 移
 
 Requires: multi_display, window_space_write, display_move_targets
 
-Status: ready-for-agent
+Status: claimed
 
 - [x] 方向与精确 DisplayID 都解析到目标显示器当前 Space。
 - [x] Tiling 容器进入目标树；Floating Container 进入目标 Floating Layer。
@@ -20,8 +20,10 @@ Ticket 03 已把 `RM-DISPLAY-003` 收口为自动 core `desktop-disruptive` prob
 
 follow 证据不再只读 daemon status：每次移动后同时读取真实 AX focused window、该窗口的 WindowServer Space membership 和 daemon `focusedWindowID`，三者必须一致；目标 Space 的 `tree` payload 还必须显示 focused Floating Container，且该窗口不在 tiling tree。方向与 exact-ID 往返都校验相对 geometry 和源 Space 恢复。
 
-真机 run `20261118T130336-90241` 为 PASS。实际显示器方向为 `down/up`，方向和精确 DisplayID 两条路径均完成 target/follow/restore；真实 AX focus、WindowServer Space membership 与 daemon `focusedWindowID` 一致，目标 Space 保持 Floating Container，相对 geometry 与 cleanup 恢复通过。runbook/runner 均为自动 core `desktop-disruptive`。
+真机 run `20261118T133302-7558` 为 PASS，duration `15.095s`，窗口 ID 为 `147874`。实际显示器方向为 `down/up`，方向和精确 DisplayID 两条路径均完成 target/follow/restore；真实 AX focus、WindowServer Space membership 与 daemon `focusedWindowID` 一致，目标 Space 保持 Floating Container，相对 geometry 与 cleanup 恢复通过。runbook/runner 均为自动 core `desktop-disruptive`。
 
 证据边界：该 probe 不证明物理热插拔、Mission Control 中人眼可见性或真实硬件输入；这些仍不属于本 case。
 
-Ticket 06 hardening correction：run `20261118T130336-90241` 是上述历史证据，不覆盖后续的 domain tolerance 撤回、probe-local 1pt helper、display cycle 去重及 runner/runbook 合约修订。最终 HEAD 真机状态为 `PENDING_FINAL_ORCHESTRATION_RUN_ID`，不得把该历史 PASS 当作当前完成证据。
+Ticket 06 hardening correction：当前证据已使用 runtime code commit `6be88d691dcd9b7bac153134043f940b4d6250ce` 上的 `RM-DISPLAY-003` run `20261118T133302-7558`，覆盖 domain tolerance 撤回、probe-local 1pt helper、display cycle 去重及 runner/runbook 合约修订。此前的未决状态已由实际 manifest 取代；Ticket 保持 `claimed`，由 orchestrator 最终复审后关闭。
+
+最终 manifest 快照：runtime code commit `6be88d691dcd9b7bac153134043f940b4d6250ce`；`RM-SPACE-002` run `20261118T133210-7359` duration `11.532s`、window IDs `147832,147833`；`RM-DISPLAY-003` run `20261118T133302-7558` duration `15.095s`、window IDs `147874`；full core suite run `20261118T133440-7980` 为 16/16 PASS（core 内 Space `148131,148132` / `11.145s`，Display `148170` / `14.656s`）。

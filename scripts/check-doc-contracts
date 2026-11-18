@@ -2,6 +2,7 @@
 """Check repository documents that encode executable or cross-file contracts."""
 from __future__ import annotations
 
+import json
 import re
 import runpy
 import subprocess
@@ -14,6 +15,7 @@ ADR_KEYS = ROOT / "docs/adr/0005-user-config-is-a-lua-script.md"
 LUA_SPEC = ROOT / ".scratch/lua-config/spec.md"
 RM_RUNNER = ROOT / "scripts/real-machine-regression"
 RM_DOC = ROOT / "docs/agents/real-machine-regression.md"
+RM_BUILD = ROOT / ".build/real-machine-regression"
 REQUIRED_CORE_PROBES = {
     "RM-SPACE-001",
     "RM-SPACE-002",
@@ -31,7 +33,7 @@ def command(*args: str) -> str:
     result = subprocess.run(args, cwd=ROOT, text=True, capture_output=True)
     if result.returncode != 0:
         fail(result.stderr.strip() or f"command failed: {' '.join(args)}")
-    return result.stdout
+    return result.stdout.strip()
 
 
 def changed_paths() -> set[Path]:
@@ -206,6 +208,285 @@ def check_real_machine_execution_classes() -> None:
         fail("RM-DISPLAY-003 is incorrectly documented as human-required")
 
 
+CURRENT_EVIDENCE_HEADING = "## Current HEAD Evidence"
+RUNTIME_COMMIT_FIELD = re.compile(
+    r"^- Runtime code commit：`(?P<commit>[0-9a-f]{40})`，clean worktree。$"
+)
+CASE_EVIDENCE_FIELD = re.compile(
+    r"^- `(?P<case>RM-[A-Z]+-\d{3})`：run `(?P<run_id>[^`]+)`，PASS，"
+    r"duration `(?P<duration>[0-9]+(?:\.[0-9]+)?)s`，"
+    r"window IDs `(?P<windows>[0-9]+(?:,[0-9]+)*)`。$"
+)
+CORE_EVIDENCE_FIELD = re.compile(
+    r"^- Full core suite：run `(?P<run_id>[^`]+)`，"
+    r"(?P<passed>\d+)/(?P<total>\d+) PASS。$"
+)
+COMMIT_TOKEN = re.compile(r"\b[0-9a-f]{40}\b")
+RUN_ID_TOKEN = re.compile(r"\b20\d{6}T\d{6}-\d+\b")
+EVIDENCE_ONLY_ROOTS = (
+    Path(".scratch/container-commands"),
+    Path(".scratch/container-commands-hardening"),
+)
+EVIDENCE_TICKETS = tuple(
+    sorted((ROOT / ".scratch/container-commands-hardening/issues").glob("0[1-6]-*.md"))
+) + (
+    ROOT / ".scratch/container-commands/issues/05-move-container-to-space.md",
+    ROOT / ".scratch/container-commands/issues/06-move-container-to-display.md",
+)
+
+
+def current_evidence_section(document: str) -> str:
+    marker = f"{CURRENT_EVIDENCE_HEADING}\n"
+    if marker not in document:
+        raise ValueError("real-machine runbook is missing Current HEAD Evidence")
+    section = document.split(marker, 1)[1].split("\n## ", 1)[0].strip()
+    return section
+
+
+def parse_current_evidence(document: str):
+    section = current_evidence_section(document)
+    if "PENDING_FINAL_ORCHESTRATION_RUN_ID" in section:
+        return {"pending": True, "section": section}
+
+    lines = section.splitlines()
+    runtime_matches = [
+        match for line in lines if (match := RUNTIME_COMMIT_FIELD.fullmatch(line))
+    ]
+    if len(runtime_matches) != 1:
+        raise ValueError(
+            "Current HEAD Evidence must contain exactly one runtime code commit field"
+        )
+
+    cases = {}
+    for line in lines:
+        match = CASE_EVIDENCE_FIELD.fullmatch(line)
+        if match is None:
+            continue
+        value = match.groupdict()
+        if value["case"] in cases:
+            raise ValueError(f"duplicate evidence for {value['case']}")
+        cases[value["case"]] = {
+            "run_id": value["run_id"],
+            "duration_seconds": float(value["duration"]),
+            "windows": value["windows"].split(","),
+        }
+    core_matches = [
+        match for line in lines if (match := CORE_EVIDENCE_FIELD.fullmatch(line))
+    ]
+    if len(core_matches) != 1:
+        raise ValueError("Current HEAD Evidence must contain exactly one full core suite field")
+    core = core_matches[0].groupdict()
+    return {
+        "pending": False,
+        "runtime_commit": runtime_matches[0].group("commit"),
+        "cases": cases,
+        "core_run_id": core["run_id"],
+        "core_passed": int(core["passed"]),
+        "core_total": int(core["total"]),
+    }
+
+
+def is_evidence_only_path(path: Path) -> bool:
+    if path == Path("docs/agents/real-machine-regression.md"):
+        return True
+    if path.suffix != ".md":
+        return False
+    return any(path.is_relative_to(root) for root in EVIDENCE_ONLY_ROOTS)
+
+
+def validate_evidence_descendant(runtime_commit: str, current_commit: str, paths):
+    if runtime_commit == current_commit:
+        return []
+    errors = []
+    for raw_path in paths:
+        path = Path(raw_path)
+        if not is_evidence_only_path(path):
+            errors.append(
+                f"{path} changed after runtime code commit {runtime_commit}; "
+                "only evidence Markdown may change in an evidence-only descendant"
+            )
+    return errors
+
+
+def read_json(path: Path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(f"cannot read {path.relative_to(ROOT)}: {error}") from error
+
+
+def validate_case_manifest(case_id: str, evidence, runtime_commit: str):
+    errors = []
+    run_id = evidence["run_id"]
+    run_dir = RM_BUILD / run_id
+    manifest_path = run_dir / "manifest.json"
+    cases_path = run_dir / "cases.jsonl"
+    stdout_path = run_dir / "stdout.log"
+    try:
+        manifest = read_json(manifest_path)
+        records = [
+            json.loads(line)
+            for line in cases_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        stdout = stdout_path.read_text(encoding="utf-8")
+    except (OSError, json.JSONDecodeError) as error:
+        return [f"{case_id} run {run_id} evidence is unavailable: {error}"]
+
+    if manifest.get("git") != {"commit": runtime_commit, "dirty": False}:
+        errors.append(
+            f"{case_id} run {run_id} git state {manifest.get('git')!r} does not match "
+            f"clean runtime code commit {runtime_commit}"
+        )
+    record = next(
+        (entry for entry in records if entry.get("case") == case_id),
+        None,
+    )
+    if record is None:
+        errors.append(f"{case_id} is missing from run {run_id} cases.jsonl")
+        return errors
+    if record.get("status") != "PASS":
+        errors.append(f"{case_id} run {run_id} status is {record.get('status')!r}, not PASS")
+    if record.get("duration_seconds") != evidence["duration_seconds"]:
+        errors.append(
+            f"{case_id} duration {evidence['duration_seconds']} does not match manifest "
+            f"{record.get('duration_seconds')}"
+        )
+
+    pattern = {
+        "RM-SPACE-002": (
+            r"split_container_space_move=passed windows:(\d+),(\d+)"
+        ),
+        "RM-DISPLAY-003": r"container_display_move=passed window:(\d+)",
+    }.get(case_id)
+    if pattern is None:
+        errors.append(f"{case_id} has no mechanical window-ID evidence rule")
+    else:
+        match = re.search(pattern, stdout)
+        if match is None:
+            errors.append(f"{case_id} run {run_id} stdout has no window-ID evidence")
+        elif list(match.groups()) != evidence["windows"]:
+            errors.append(
+                f"{case_id} documented windows {evidence['windows']} do not match "
+                f"stdout {list(match.groups())}"
+            )
+    return errors
+
+
+def validate_core_manifest(parsed, runtime_commit: str):
+    errors = []
+    run_id = parsed["core_run_id"]
+    run_dir = RM_BUILD / run_id
+    try:
+        manifest = read_json(run_dir / "manifest.json")
+    except ValueError as error:
+        return [str(error)]
+    if manifest.get("git") != {"commit": runtime_commit, "dirty": False}:
+        errors.append(
+            f"core run {run_id} git state {manifest.get('git')!r} does not match "
+            f"clean runtime code commit {runtime_commit}"
+        )
+    if manifest.get("suite") != "core" or manifest.get("status") != "PASS":
+        errors.append(
+            f"core run {run_id} must be a PASS core suite, got "
+            f"suite={manifest.get('suite')!r} status={manifest.get('status')!r}"
+        )
+    records = manifest.get("cases", [])
+    passed = sum(record.get("status") == "PASS" for record in records)
+    if parsed["core_passed"] != passed or parsed["core_total"] != len(records):
+        errors.append(
+            f"documented core result {parsed['core_passed']}/{parsed['core_total']} "
+            f"does not match manifest {passed}/{len(records)}"
+        )
+    if passed != len(records):
+        errors.append(f"core run {run_id} contains non-PASS cases")
+    return errors
+
+
+def answer_section(text: str) -> str:
+    marker = "## Answer"
+    if marker not in text:
+        raise ValueError("ticket is missing Answer")
+    return text.split(marker, 1)[1].split("\n## ", 1)[0]
+
+
+def validate_evidence_tickets(parsed):
+    errors = []
+    allowed_runs = {
+        evidence["run_id"] for evidence in parsed["cases"].values()
+    } | {parsed["core_run_id"]}
+    required_tokens = {parsed["runtime_commit"], *allowed_runs}
+    for evidence in parsed["cases"].values():
+        required_tokens.add(str(evidence["duration_seconds"]))
+        required_tokens.update(evidence["windows"])
+
+    for path in EVIDENCE_TICKETS:
+        try:
+            text = path.read_text(encoding="utf-8")
+            answer = answer_section(text)
+        except (OSError, ValueError) as error:
+            errors.append(f"{path.relative_to(ROOT)}: {error}")
+            continue
+        relative = path.relative_to(ROOT)
+        if not re.search(r"^Status:\s*claimed\s*$", text, re.MULTILINE):
+            errors.append(f"{relative} must remain claimed pending final orchestration")
+        commits = set(COMMIT_TOKEN.findall(answer))
+        if commits != {parsed["runtime_commit"]}:
+            errors.append(
+                f"{relative} Answer commits {sorted(commits)} do not exclusively reference "
+                f"runtime code commit {parsed['runtime_commit']}"
+            )
+        run_ids = set(RUN_ID_TOKEN.findall(answer))
+        if not run_ids or not run_ids.issubset(allowed_runs):
+            errors.append(
+                f"{relative} Answer run IDs {sorted(run_ids)} are not all from the current manifest"
+            )
+        missing = sorted(token for token in required_tokens if token not in answer)
+        if missing:
+            errors.append(
+                f"{relative} Answer is missing current evidence tokens: {missing}"
+            )
+    return errors
+
+
+def check_real_machine_evidence_contract() -> None:
+    try:
+        parsed = parse_current_evidence(RM_DOC.read_text(encoding="utf-8"))
+    except ValueError as error:
+        fail(str(error))
+    if parsed["pending"]:
+        return
+
+    runtime_commit = parsed["runtime_commit"]
+    current_commit = command("git", "rev-parse", "HEAD")
+    ancestry = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", runtime_commit, current_commit],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if ancestry.returncode != 0:
+        fail(
+            f"runtime code commit {runtime_commit} is not an ancestor of HEAD {current_commit}"
+        )
+    changed = command("git", "diff", "--name-only", runtime_commit, current_commit, "--")
+    errors = validate_evidence_descendant(
+        runtime_commit,
+        current_commit,
+        changed.splitlines(),
+    )
+    for case_id in ("RM-SPACE-002", "RM-DISPLAY-003"):
+        evidence = parsed["cases"].get(case_id)
+        if evidence is None:
+            errors.append(f"Current HEAD Evidence is missing {case_id}")
+        else:
+            errors.extend(validate_case_manifest(case_id, evidence, runtime_commit))
+    errors.extend(validate_core_manifest(parsed, runtime_commit))
+    errors.extend(validate_evidence_tickets(parsed))
+    if errors:
+        fail("\n".join(errors))
+
+
 def check_changed_tickets() -> None:
     for path in sorted(changed_paths()):
         if not path.is_file() or path.suffix != ".md" or "/issues/" not in path.as_posix():
@@ -223,6 +504,7 @@ def main() -> int:
     check_default_key_contract()
     check_real_machine_core_contract()
     check_real_machine_execution_classes()
+    check_real_machine_evidence_contract()
     check_changed_tickets()
     print("document contracts passed")
     return 0

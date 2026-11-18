@@ -21,7 +21,7 @@ TDD 按红→绿推进了三个切片：
 
 - 先为 system-probe 增加“源显示器在目标下方、目标在右侧时分别解析 Up/Right，并解析各自反向方向”的行为测试；红态为 `display_move_directions` 不存在，随后用 `spool_domain::adjacent_display` 对四个方向逐一解析并返回目标/恢复方向。
 - 再为文档契约增加 `RM-DISPLAY-003` 分类检查；红态发现 runbook 仍把自动 core probe 放在 Human-required 章节，绿态将 case 移入 Core Cases，并在 runner/document 中统一为 `desktop-disruptive` + `accessibility` profile。
-- 真机 run `20261118T113646-40652` 曾发现位置恰差 1pt 被 `FloatingGeometry::rects_equal` 判为不等；Ticket 06 复核确认这是 probe 的 Accessibility 取整证据，不应改变全局 domain 语义。该全局 `<=` 修改已撤回，`FloatingGeometry` 恢复严格 `< GEOMETRY_EPSILON`，1pt 容忍只存在于 system-probe 的显式等待 helper 及单测中。
+- 早期真机 run 曾发现位置恰差 1pt 被 `FloatingGeometry::rects_equal` 判为不等；Ticket 06 复核确认这是 probe 的 Accessibility 取整证据，不应改变全局 domain 语义。该全局 `<=` 修改已撤回，`FloatingGeometry` 恢复严格 `< GEOMETRY_EPSILON`，1pt 容忍只存在于 system-probe 的显式等待 helper 及单测中。
 
 实现结果：
 
@@ -40,8 +40,10 @@ TDD 按红→绿推进了三个切片：
 - `swift test --package-path .`：PASS，12 tests / 3 suites。
 - `./scripts/check`、`./scripts/test-fast`：PASS。
 
-真机验收：`./scripts/real-machine-regression run --case RM-DISPLAY-003 --json` 在 run `20261118T130336-90241` 为 PASS。当前双显示器实际方向为 `down/up`，方向和 exact DisplayID 两条路径的 target/follow/restore 都完成了真实 AX focus、Space membership 与 daemon focus 三方一致检查；目标 Space 保持 Floating Container，相对 geometry 通过，cleanup 无残留。
+真机验收：`./scripts/real-machine-regression run --case RM-DISPLAY-003 --json` 在 run `20261118T133302-7558` 为 PASS，duration `15.095s`，窗口 ID 为 `147874`。当前双显示器实际方向为 `down/up`，方向和 exact DisplayID 两条路径的 target/follow/restore 都完成了真实 AX focus、Space membership 与 daemon focus 三方一致检查；目标 Space 保持 Floating Container，相对 geometry 通过，cleanup 无残留。
 
 证据边界：`RM-DISPLAY-003` 是自动 desktop-disruptive probe，不证明物理热插拔、Mission Control 中人眼可见性或真实硬件输入；这些仍不属于本 case。
 
-Ticket 06 correction：上述 1pt 差异推动 probe-local 取整容忍与 flow 去重。最终集成分支重新运行 `RM-DISPLAY-003` 为 PASS，run `20261118T130336-90241`；完整 core suite run `20261118T130523-90660` 为 16/16 PASS。
+Ticket 06 correction：上述 1pt 差异推动 probe-local 取整容忍与 flow 去重。最终集成分支重新运行 `RM-DISPLAY-003` 为 PASS，run `20261118T133302-7558`；完整 core suite run `20261118T133440-7980` 为 16/16 PASS，core 内 `RM-DISPLAY-003` 窗口 ID `148170`、duration `14.656s`。
+
+最终 manifest 快照：runtime code commit `6be88d691dcd9b7bac153134043f940b4d6250ce`；`RM-SPACE-002` run `20261118T133210-7359` duration `11.532s`、window IDs `147832,147833`；`RM-DISPLAY-003` run `20261118T133302-7558` duration `15.095s`、window IDs `147874`；full core suite run `20261118T133440-7980` 为 16/16 PASS（core 内 Space `148131,148132` / `11.145s`，Display `148170` / `14.656s`）。
