@@ -37,6 +37,10 @@ TDD 按红→绿推进：
 - `./scripts/build`：PASS，产物位于 `.build/product/`。
 - `./scripts/check-ledger --worktree`：PASS；renamed domain test 已记录替代 evidence。
 
-最终真机证据：`RM-SPACE-002` run `20261118T133210-7359` PASS，duration `11.532s`，window IDs `147832,147833`；`RM-DISPLAY-003` run `20261118T133302-7558` PASS，duration `15.095s`，window ID `147874`；`test-system` PASS 且 cleanup 无残留；完整 core suite run `20261118T133440-7980` 为 16/16 PASS。最终 runtime code commit 为 `6be88d691dcd9b7bac153134043f940b4d6250ce`，manifest 均为 `dirty=false`。
+Closeout 修复：证据 descendant 检查改为内容级比较，只允许 Ticket `Status`、验收框状态、`## Answer` 与 runbook `## Current HEAD Evidence` 改变；spec、capability、Ticket 正文和 test/runtime files 均被拒绝。Ticket 可为 `claimed` 或最终复审后的 `resolved`，但 resolved 必须验收框全选且 Answer 必须包含 Space、Display、core 三个 run ID 及完整证据 token。manifest `run_id`、case duration 和 stdout 窗口 ID 均与文档交叉核对。
+
+最终真机证据：`RM-SPACE-002` run `20261118T143915-39679` PASS，duration `11.569s`，window IDs `149845,149846`；`RM-DISPLAY-003` run `20261118T143927-39754` PASS，duration `15.422s`，window ID `149867`；`test-system` PASS 且 cleanup 无残留；完整 core suite run `20261118T144055-40097` 为 16/16 PASS。最终 runtime code commit 为 `2c7c58994432f74d5950796e72f0c896b8ae43d9`，manifest 均为 `dirty=false`。
 
 Runbook 与机械检查现把 runtime code commit 与其后的 evidence-only descendant 分开：只允许本 runbook 和 `.scratch/container-commands*/**/*.md` 在该 code commit 后变化；同时从实际 manifest、`cases.jsonl` 与 stdout 机械核验 commit、dirty 状态、duration 和窗口 ID。Ticket 01–06 仍保持 `claimed`，由 orchestrator 最终复审后关闭。
+
+最终 manifest 快照：runtime code commit `2c7c58994432f74d5950796e72f0c896b8ae43d9`；`RM-SPACE-002` run `20261118T143915-39679` duration `11.569s`、window IDs `149845,149846`；`RM-DISPLAY-003` run `20261118T143927-39754` duration `15.422s`、window IDs `149867`；full core suite run `20261118T144055-40097` 为 16/16 PASS（core 内 Space `150126,150127` / `11.246s`，Display `150165` / `14.918s`）。

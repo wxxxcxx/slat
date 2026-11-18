@@ -31,8 +31,10 @@ TDD 按红→绿推进：先以 `Indeterminate` membership readback 测试建立
 - `./scripts/test-e2e`：PASS。
 - `./scripts/test-system`：PASS，`system_probe=passed`，cleanup 无残留。
 - `./scripts/build`：PASS，产物位于 `.build/product/`。
-- `./scripts/real-machine-regression run --case RM-SPACE-002 --json`：PASS，run ID `20261118T133210-7359`，duration `11.532s`；日志记录 `split_container_space_move=passed windows:147832,147833 anchor:147834 source:1 target:1397`，supervising probe process 以 0 退出并完成 cleanup。
+- `./scripts/real-machine-regression run --case RM-SPACE-002 --json`：PASS，run ID `20261118T143915-39679`，duration `11.569s`；日志记录 `split_container_space_move=passed windows:149845,149846 anchor:149847 source:1 target:1397`，supervising probe process 以 0 退出并完成 cleanup。
 
 证据边界：signal/timeout/truncation/malformed 测试使用可注入的 scripted child 产生真实进程故障，不执行 private bridge 的真实副作用；这些测试证明 supervising process 在异常后继续存活。真实 ObjC/SLS 成功路径、多窗口 batched split 与跨显示器 follow 分别由 `RM-SPACE-002`、`RM-DISPLAY-003` 和完整 core suite 覆盖；本票本身只主张 worker 故障隔离与四态结果。
 
-最终 manifest 快照：runtime code commit `6be88d691dcd9b7bac153134043f940b4d6250ce`；`RM-SPACE-002` run `20261118T133210-7359` duration `11.532s`、window IDs `147832,147833`；`RM-DISPLAY-003` run `20261118T133302-7558` duration `15.095s`、window IDs `147874`；full core suite run `20261118T133440-7980` 为 16/16 PASS（core 内 Space `148131,148132` / `11.145s`，Display `148170` / `14.656s`）。
+Closeout 修复：supervisor 在 kill/reap 后对 stdout/stderr 两个 reader 的 `Finished` 事件做有界最终等待，并用真实调度窗口回归证明迟到的 `started` 不会被降级为 `Failed`；测试不 join 线程，等待有固定上限。
+
+最终 manifest 快照：runtime code commit `2c7c58994432f74d5950796e72f0c896b8ae43d9`；`RM-SPACE-002` run `20261118T143915-39679` duration `11.569s`、window IDs `149845,149846`；`RM-DISPLAY-003` run `20261118T143927-39754` duration `15.422s`、window IDs `149867`；full core suite run `20261118T144055-40097` 为 16/16 PASS（core 内 Space `150126,150127` / `11.246s`，Display `150165` / `14.918s`）。
