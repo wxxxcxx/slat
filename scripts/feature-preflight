@@ -4,35 +4,29 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
 
+from system_probe_paths import BUILD_PROBE, DAEMON, PROBE, probe_environment
+
 ROOT = Path(__file__).resolve().parent.parent
-PROBE = ROOT / "target/debug/spool-system-probe"
 
 
 def run_probe(case: str) -> list[dict]:
     subprocess.run(
-        [
-            "cargo",
-            "build",
-            "-q",
-            "-p",
-            "spool-platform",
-            "--bin",
-            "spool-system-probe",
-        ],
+        [str(BUILD_PROBE)],
         cwd=ROOT,
         check=True,
     )
+    if not PROBE.is_file() or not DAEMON.is_file():
+        raise RuntimeError("system probe build completed without producing both binaries")
     result = subprocess.run(
         [str(PROBE), "--case", case, "--json"],
         cwd=ROOT,
         text=True,
         capture_output=True,
-        env=os.environ.copy(),
+        env=probe_environment(),
     )
     events = []
     for line in result.stdout.splitlines():

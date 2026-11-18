@@ -623,13 +623,7 @@ fn wait_for_rpc_count(
     loop {
         let log = fs::read_to_string(log_path)
             .map_err(|error| format!("read daemon log {}: {error}", log_path.display()))?;
-        let count = log
-            .lines()
-            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-            .filter(|event| {
-                event["stage"] == "rpc_received" && event["method"].as_str() == Some(method)
-            })
-            .count();
+        let count = received_rpc_count(&log, method);
         if count == expected {
             return Ok(());
         }
@@ -640,6 +634,16 @@ fn wait_for_rpc_count(
         }
         thread::sleep(Duration::from_millis(25));
     }
+}
+
+fn received_rpc_count(log: &str, method: &str) -> usize {
+    log.lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|event| {
+            let fields = event.get("fields").unwrap_or(event);
+            event["stage"] == "rpc_received" && fields["method"].as_str() == Some(method)
+        })
+        .count()
 }
 
 fn restore_window_membership_if_needed(
@@ -762,5 +766,19 @@ mod tests {
             }),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn received_rpc_count_reads_nested_daemon_log_fields() {
+        let log = concat!(
+            r#"{"stage":"rpc_received","fields":{"method":"tree"}}"#,
+            "\n",
+            r#"{"stage":"rpc_received","fields":{"method":"moveContainerToSpace"}}"#,
+            "\n",
+            r#"{"stage":"rpc_answered","fields":{"method":"moveContainerToSpace"}}"#,
+            "\n",
+        );
+
+        assert_eq!(received_rpc_count(log, "moveContainerToSpace"), 1);
     }
 }
