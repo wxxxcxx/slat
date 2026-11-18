@@ -6,7 +6,7 @@ Blocked by: none
 
 Requires: macos-27, accessibility, active_multi_space, window_space_write
 
-Status: claimed
+Status: resolved
 
 - [x] `Dispatched`、`Unsupported`、`Failed` 与 `Indeterminate` 的语义与不变量成立。
 - [x] `Dispatched` 和 `Indeterminate` 都经过 membership 读回，只有全部窗口命中才提交 Engine。
@@ -38,3 +38,5 @@ TDD 按红→绿推进：先以 `Indeterminate` membership readback 测试建立
 Closeout 修复：supervisor 在 kill/reap 后对 stdout/stderr 两个 reader 的 `Finished` 事件做有界最终等待，并用真实调度窗口回归证明迟到的 `started` 不会被降级为 `Failed`；测试不 join 线程，等待有固定上限。
 
 最终 manifest 快照：runtime code commit `06bfd33a617e3a4fc9ac53ac2a12163679da84f4`；`RM-SPACE-002` run `20261118T151141-55126` duration `11.667s`、window IDs `150318,150319`；`RM-DISPLAY-003` run `20261118T151154-55192` duration `15.312s`、window IDs `150340`；full core suite run `20261118T151323-55528` 为 16/16 PASS（core 内 Space `150599,150600` / `11.138s`，Display `150638` / `15.158s`）。
+
+- Profile：`macos-27` PASS；`accessibility` PASS；`active_multi_space` PASS；`window_space_write` PASS。

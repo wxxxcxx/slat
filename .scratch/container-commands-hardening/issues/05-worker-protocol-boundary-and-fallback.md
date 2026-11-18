@@ -6,7 +6,7 @@ Blocked by: 04 — Uncertain dispatch 安全提交门禁
 
 Requires: macos-27, accessibility, active_multi_space, window_space_write
 
-Status: claimed
+Status: resolved
 
 - [x] 进程协议不再违反 `spool-platform` 不含 IPC 协议的成文边界，或通过明确 ADR 与 GLOSSARY 修订正式记录并验证该例外。
 - [x] 进程监督、backend dispatch 与 Mach-O symbol resolution 按变化原因拆分 module，协议事件使用 typed state machine。
@@ -44,3 +44,5 @@ TDD 按红→绿推进：
 Closeout 修复：`macho_symbol` 现在区分 valid-but-missing、malformed 与 unsupported Mach-O。明确 missing symbol 保持 `Unavailable` 并允许 legacy planning；malformed/unsupported 计划为 `Failed` 且不探测 legacy，并有 backend capability planning 回归测试。
 
 最终 manifest 快照：runtime code commit `06bfd33a617e3a4fc9ac53ac2a12163679da84f4`；`RM-SPACE-002` run `20261118T151141-55126` duration `11.667s`、window IDs `150318,150319`；`RM-DISPLAY-003` run `20261118T151154-55192` duration `15.312s`、window IDs `150340`；full core suite run `20261118T151323-55528` 为 16/16 PASS（core 内 Space `150599,150600` / `11.138s`，Display `150638` / `15.158s`）。
+
+- Profile：`macos-27` PASS；`accessibility` PASS；`active_multi_space` PASS；`window_space_write` PASS。

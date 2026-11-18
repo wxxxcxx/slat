@@ -6,7 +6,7 @@ Blocked by: none
 
 Requires: macos-27, accessibility, active_multi_space, window_space_write
 
-Status: claimed
+Status: resolved
 
 - [x] worker 发出 `started` 后，非法 UTF-8、截断或 malformed 输出都分类为 `Indeterminate`；`started` 前的同类错误分类为 `Failed`。
 - [x] membership 完整迁移的判定同时要求每个窗口包含目标 Space 且不包含源 Space。
@@ -39,3 +39,5 @@ TDD 按四个红→绿切片推进：
 证据边界：非法 UTF-8 与 membership transient 使用 scripted child 和 fake desktop 做确定性验证；真实 private bridge、两窗口 split、空间成员读回与恢复由当前工作树的 `RM-SPACE-002` 及 core suite 覆盖。未改变 Ticket 05/06 的 legacy/module-boundary/display case 范围。
 
 最终 manifest 快照：runtime code commit `06bfd33a617e3a4fc9ac53ac2a12163679da84f4`；`RM-SPACE-002` run `20261118T151141-55126` duration `11.667s`、window IDs `150318,150319`；`RM-DISPLAY-003` run `20261118T151154-55192` duration `15.312s`、window IDs `150340`；full core suite run `20261118T151323-55528` 为 16/16 PASS（core 内 Space `150599,150600` / `11.138s`，Display `150638` / `15.158s`）。
+
+- Profile：`macos-27` PASS；`accessibility` PASS；`active_multi_space` PASS；`window_space_write` PASS。

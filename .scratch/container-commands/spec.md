@@ -1,6 +1,6 @@
 # Spool 容器交换、Space 与显示器命令规格
 
-> **Status:** ready-for-agent
+> **Status:** resolved
 > **来源：** 2026-11-16/17 关于容器级交换、跨 Space/显示器迁移、Space 切换和 Focus Display 的连续拷问。所有决策均由维护者确认。
 > **2026-11-17 re-slice:** 旧的 6 张横向 tickets 已归档到 `issues-archive/v1/`。实现按 7 张纵向 tickets 重新交付；在 tickets 完成前，本 spec 不得回到 `resolved`。
 

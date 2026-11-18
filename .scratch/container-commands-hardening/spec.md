@@ -1,6 +1,6 @@
 # WindowSpace bridge 故障隔离与容器迁移证据
 
-> **Status:** ready-for-agent
+> **Status:** resolved
 > **来源：** `.scratch/container-commands/spec.md`、ADR-0013，以及 2026-11-18 双轴代码评审与随后完成的代码库设计。
 > **范围：** 只收敛 macOS 27 Window-to-Space bridge 的故障隔离、多窗口子树真机证据和跨显示器 follow 证据；不重新定义容器命令的领域语义。
 

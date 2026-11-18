@@ -6,7 +6,7 @@ Blocked by: 01 — 隔离 WindowServer bridge 并保留精确移动结果
 
 Requires: macos-27, accessibility, active_multi_space, window_space_write
 
-Status: claimed
+Status: resolved
 
 - [x] 真实 probe 聚焦 split 根容器并只发送一次 `moveContainerToSpace`。
 - [x] 两个叶子窗口的 membership 都进入目标 Space，并从源 Space 移除。
@@ -44,6 +44,8 @@ TDD 按红→绿推进三次：先证明 EngineHost 当前没有记录/提交两
 - `./scripts/real-machine-regression run --case RM-SPACE-002 --json`：PASS，run ID `20261118T151141-55126`，duration `11.667s`。
 - Probe 证据：`split_container_space_move=passed windows:150318,150319 anchor:150320 container:t:4294967298 source:1 target:1397 follow:false source_focus:none target_insert:noRetile requests:forward=1,total=2`；run cleanup check 为 `no orphaned helpers or temporary bundles`。
 
-Ticket 保持 `claimed`，不置 `resolved`。真机证据边界是该机器上的 macOS 27.0.1、双显示器、各 2 个普通 Space；cross-display follow 由 Ticket 03 的独立证据覆盖，本票不重复主张。
+最终双轴复审无高/中问题，本票关闭为 `resolved`。真机证据边界是该机器上的 macOS 27.0.1、双显示器、各 2 个普通 Space；cross-display follow 由 Ticket 03 的独立证据覆盖，本票不重复主张。
 
 最终 manifest 快照：runtime code commit `06bfd33a617e3a4fc9ac53ac2a12163679da84f4`；`RM-SPACE-002` run `20261118T151141-55126` duration `11.667s`、window IDs `150318,150319`；`RM-DISPLAY-003` run `20261118T151154-55192` duration `15.312s`、window IDs `150340`；full core suite run `20261118T151323-55528` 为 16/16 PASS（core 内 Space `150599,150600` / `11.138s`，Display `150638` / `15.158s`）。
+
+- Profile：`macos-27` PASS；`accessibility` PASS；`active_multi_space` PASS；`window_space_write` PASS。

@@ -6,7 +6,7 @@ Blocked by: 04 — Uncertain dispatch 安全提交门禁
 
 Requires: macos-27, accessibility, active_multi_space, multi_display, window_space_write, display_move_targets
 
-Status: claimed
+Status: resolved
 
 - [x] RM-SPACE-002 声明 `accessibility` profile，runner 与 runbook 一致。
 - [x] core/conditional 分类由机械检查保证，不只检查 case 名称存在。
@@ -41,6 +41,8 @@ Closeout 修复：证据 descendant 检查改为内容级比较，只允许 Tick
 
 最终真机证据：`RM-SPACE-002` run `20261118T151141-55126` PASS，duration `11.667s`，window IDs `150318,150319`；`RM-DISPLAY-003` run `20261118T151154-55192` PASS，duration `15.312s`，window ID `150340`；`test-system` PASS 且 cleanup 无残留；完整 core suite run `20261118T151323-55528` 为 16/16 PASS。最终 runtime code commit 为 `06bfd33a617e3a4fc9ac53ac2a12163679da84f4`，manifest 均为 `dirty=false`。
 
-Runbook 与机械检查现把 runtime code commit 与其后的 evidence-only descendant 分开：只允许本 runbook 和 `.scratch/container-commands*/**/*.md` 在该 code commit 后变化；同时从实际 manifest、`cases.jsonl` 与 stdout 机械核验 commit、dirty 状态、duration 和窗口 ID。Ticket 01–06 仍保持 `claimed`，由 orchestrator 最终复审后关闭。
+Runbook 与机械检查现把 runtime code commit 与其后的 evidence-only descendant 分开：只允许本 runbook 和 `.scratch/container-commands*/**/*.md` 在该 code commit 后变化；同时从实际 manifest、`cases.jsonl` 与 stdout 机械核验 commit、dirty 状态、duration 和窗口 ID。Ticket 01–06 已由 orchestrator 最终复审并全部关闭为 `resolved`。
 
 最终 manifest 快照：runtime code commit `06bfd33a617e3a4fc9ac53ac2a12163679da84f4`；`RM-SPACE-002` run `20261118T151141-55126` duration `11.667s`、window IDs `150318,150319`；`RM-DISPLAY-003` run `20261118T151154-55192` duration `15.312s`、window IDs `150340`；full core suite run `20261118T151323-55528` 为 16/16 PASS（core 内 Space `150599,150600` / `11.138s`，Display `150638` / `15.158s`）。
+
+- Profile：`macos-27` PASS；`accessibility` PASS；`active_multi_space` PASS；`multi_display` PASS；`window_space_write` PASS；`display_move_targets` PASS。

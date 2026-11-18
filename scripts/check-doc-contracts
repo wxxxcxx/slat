@@ -247,9 +247,13 @@ EVIDENCE_TICKET_PATHS = {
     path.relative_to(ROOT) for path in EVIDENCE_TICKETS
 }
 TICKET_07_PATH = Path(".scratch/container-commands/issues/07-container-commands-acceptance.md")
+SPEC_STATUS_PATHS = {
+    Path(".scratch/container-commands-hardening/spec.md"),
+    Path(".scratch/container-commands/spec.md"),
+}
 EVIDENCE_ONLY_PATHS = EVIDENCE_TICKET_PATHS | {
     RM_DOC.relative_to(ROOT),
-}
+} | SPEC_STATUS_PATHS
 POST_RUNTIME_CONTRACT_PATHS = {
     Path("scripts/check-doc-contracts"),
     Path("scripts/test-real-machine-doc-contracts.py"),
@@ -384,6 +388,19 @@ def normalize_current_evidence_runbook(text: str):
     )
 
 
+def normalize_spec_status(text: str):
+    statuses = re.findall(r"^> \*\*Status:\*\* (\S+)\s*$", text, re.MULTILINE)
+    if len(statuses) != 1:
+        return None
+    return re.sub(
+        r"^> \*\*Status:\*\* \S+\s*$",
+        "> **Status:** <STATUS>",
+        text,
+        count=1,
+        flags=re.MULTILINE,
+    )
+
+
 def validate_evidence_content(path: Path, before: str, after: str):
     path = Path(path)
     if path == RM_DOC.relative_to(ROOT):
@@ -395,6 +412,16 @@ def validate_evidence_content(path: Path, before: str, after: str):
             return [
                 "runbook changed outside Current HEAD Evidence in an evidence-only descendant"
             ]
+        return []
+    if path in SPEC_STATUS_PATHS:
+        before_normalized = normalize_spec_status(before)
+        after_normalized = normalize_spec_status(after)
+        if before_normalized is None or after_normalized is None:
+            return ["spec must contain exactly one valid Status line"]
+        if not re.search(r"^> \*\*Status:\*\* resolved\s*$", after, re.MULTILINE):
+            return ["spec closeout status must be resolved"]
+        if before_normalized != after_normalized:
+            return ["spec changed outside Status in an evidence-only descendant"]
         return []
     if path in EVIDENCE_TICKET_PATHS:
         if "## Answer" not in after:
@@ -846,14 +873,15 @@ def check_changed_tickets() -> None:
     for path in sorted(changed_paths()):
         if not path.is_file() or path.suffix != ".md" or "/issues/" not in path.as_posix():
             continue
+        relative = path.relative_to(ROOT) if path.is_absolute() else path
         text = path.read_text(encoding="utf-8")
         if not re.search(r"^Status:\s*resolved\s*$", text, re.MULTILINE):
             continue
         if re.search(r"^\s*-\s*\[ \]", text, re.MULTILINE):
-            fail(f"{path.relative_to(ROOT)} is resolved with unchecked acceptance items")
+            fail(f"{relative} is resolved with unchecked acceptance items")
         if not re.search(r"^## Answer\s*$", text, re.MULTILINE):
-            fail(f"{path.relative_to(ROOT)} is resolved without an Answer section")
-        errors = validate_resolved_evidence_answer(path.relative_to(ROOT), text, answer_section(text))
+            fail(f"{relative} is resolved without an Answer section")
+        errors = validate_resolved_evidence_answer(relative, text, answer_section(text))
         if errors:
             fail("\n".join(errors))
 

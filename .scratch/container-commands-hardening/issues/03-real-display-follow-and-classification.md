@@ -6,7 +6,7 @@ Blocked by: 01 — 隔离 WindowServer bridge 并保留精确移动结果
 
 Requires: macos-27, accessibility, multi_display, active_multi_space, window_space_write, display_move_targets
 
-Status: claimed
+Status: resolved
 
 - [x] 方向目标根据实际显示器矩形解析，不假定副屏位于右侧。
 - [x] `RM-DISPLAY-003` 同时覆盖方向与精确 DisplayID 的目标、follow 和恢复路径。
@@ -47,3 +47,5 @@ TDD 按红→绿推进了三个切片：
 Ticket 06 correction：上述 1pt 差异推动 probe-local 取整容忍与 flow 去重。最终集成分支重新运行 `RM-DISPLAY-003` 为 PASS，run `20261118T151154-55192`；完整 core suite run `20261118T151323-55528` 为 16/16 PASS，core 内 `RM-DISPLAY-003` 窗口 ID `150638`、duration `15.158s`。
 
 最终 manifest 快照：runtime code commit `06bfd33a617e3a4fc9ac53ac2a12163679da84f4`；`RM-SPACE-002` run `20261118T151141-55126` duration `11.667s`、window IDs `150318,150319`；`RM-DISPLAY-003` run `20261118T151154-55192` duration `15.312s`、window IDs `150340`；full core suite run `20261118T151323-55528` 为 16/16 PASS（core 内 Space `150599,150600` / `11.138s`，Display `150638` / `15.158s`）。
+
+- Profile：`macos-27` PASS；`accessibility` PASS；`multi_display` PASS；`active_multi_space` PASS；`window_space_write` PASS；`display_move_targets` PASS。

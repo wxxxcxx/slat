@@ -114,7 +114,7 @@ def test_evidence_descendant_may_only_change_evidence_documents():
         ],
     )
 
-    assert any("spec.md" in error and "runtime code" in error for error in errors), errors
+    assert not any("spec.md" in error for error in errors), errors
     assert any("supervisor.rs" in error and "runtime code" in error for error in errors), errors
     assert any("scripts/test-e2e" in error and "runtime code" in error for error in errors), errors
 
@@ -245,6 +245,24 @@ Stable reporting rules.
     assert contract["validate_evidence_content"](path, before, after) == []
     errors = contract["validate_evidence_content"](path, before, changed_instructions)
     assert any("outside Current HEAD Evidence" in error for error in errors), errors
+
+
+def test_evidence_content_allows_only_spec_status_closeout():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/spec.md")
+    before = """# Spec
+
+> **Status:** ready-for-agent
+> **Source:** stable
+
+Stable body.
+"""
+    after = before.replace("ready-for-agent", "resolved")
+    changed_body = after.replace("Stable body.", "Changed body.")
+
+    assert contract["validate_evidence_content"](path, before, after) == []
+    errors = contract["validate_evidence_content"](path, before, changed_body)
+    assert any("outside Status" in error for error in errors), errors
 
 
 def evidence_ticket_text(
