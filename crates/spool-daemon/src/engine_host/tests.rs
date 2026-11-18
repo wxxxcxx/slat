@@ -183,7 +183,10 @@ impl WindowSpaceMoving for TestDesktop {
         space: SpaceId,
     ) -> WindowSpaceMoveOutcome {
         let mut world = self.0.borrow_mut();
-        if world.window_move_outcome != WindowSpaceMoveOutcome::Dispatched {
+        if !matches!(
+            world.window_move_outcome,
+            WindowSpaceMoveOutcome::Dispatched | WindowSpaceMoveOutcome::Indeterminate
+        ) {
             return world.window_move_outcome;
         }
         let limit = world.move_window_limit.unwrap_or(window_ids.len());
@@ -1700,6 +1703,55 @@ fn partial_window_space_move_immediately_reconciles_actual_membership() {
             .take_for_tick()
             .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::SpaceChanged))
     );
+}
+
+#[test]
+fn indeterminate_window_space_move_still_requires_membership_readback() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    let root_id = host.engine.model().tree.root().unwrap().id();
+    host.engine.model_mut().tree.set_focused_node(Some(root_id));
+    host.engine.model_mut().synchronize_focus_from_tree();
+    let before = host.engine.model().tree.all_window_ids();
+    world.borrow_mut().window_move_outcome = WindowSpaceMoveOutcome::Indeterminate;
+
+    let outcome =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
+
+    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .unwrap()
+            .all_window_ids(),
+        before
+    );
+}
+
+#[test]
+fn indeterminate_partial_membership_is_not_committed_as_a_full_move() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    let root_id = host.engine.model().tree.root().unwrap().id();
+    host.engine.model_mut().tree.set_focused_node(Some(root_id));
+    host.engine.model_mut().synchronize_focus_from_tree();
+    world.borrow_mut().window_move_outcome = WindowSpaceMoveOutcome::Indeterminate;
+    world.borrow_mut().move_window_limit = Some(1);
+
+    let outcome =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
+
+    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Partial);
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .unwrap()
+            .all_window_ids(),
+        vec![WindowId(1)]
+    );
+    assert_eq!(host.engine.model().tree.all_window_ids(), vec![WindowId(2)]);
 }
 
 #[test]

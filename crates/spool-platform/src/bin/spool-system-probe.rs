@@ -228,6 +228,9 @@ use restore_probes::{
 };
 
 fn main() {
+    if let Some(code) = spool_platform::run_window_space_worker_if_requested() {
+        std::process::exit(i32::from(code));
+    }
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--window-helper") {
         let pid_path = Path::new(args.get(4).expect("pid path"));
@@ -1328,7 +1331,7 @@ fn probe_window_space_move(
                 "window-to-Space bridge dispatch failed".into(),
             ));
         }
-        WindowSpaceMoveOutcome::Dispatched => {}
+        WindowSpaceMoveOutcome::Dispatched | WindowSpaceMoveOutcome::Indeterminate => {}
     }
     let target_observed = wait_for_window_space(desktop, window_id, target)?;
     if !target_observed {
