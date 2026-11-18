@@ -40,8 +40,28 @@ struct MachoMetadata {
     executable_ranges: Vec<(u64, u64)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MachoSymbolError {
+    UnsupportedFormat,
+    Malformed(&'static str),
+}
+
+impl MachoSymbolError {
+    pub(super) fn reason(self) -> &'static str {
+        match self {
+            Self::UnsupportedFormat => "unsupported Mach-O format",
+            Self::Malformed(reason) => reason,
+        }
+    }
+}
+
+type MachoResult<T> = Result<T, MachoSymbolError>;
+
 #[allow(deprecated)]
-pub(super) fn macho_symbol(image_suffix: &str, wanted_symbol: &str) -> Option<*mut c_void> {
+pub(super) fn macho_symbol(
+    image_suffix: &str,
+    wanted_symbol: &str,
+) -> MachoResult<Option<*mut c_void>> {
     unsafe {
         for index in 0..libc::_dyld_image_count() {
             let image_name = libc::_dyld_get_image_name(index);
@@ -54,28 +74,42 @@ pub(super) fn macho_symbol(image_suffix: &str, wanted_symbol: &str) -> Option<*m
             }
             let header = libc::_dyld_get_image_header(index) as *const u8;
             if header.is_null() {
-                continue;
+                return Err(MachoSymbolError::Malformed(
+                    "dyld returned a null image header",
+                ));
             }
             let header_prefix = std::slice::from_raw_parts(header, MACH_HEADER_64_SIZE);
-            let commands_size = read_u32(header_prefix, 20)? as usize;
+            let commands_size = read_u32(header_prefix, 20)
+                .ok_or(MachoSymbolError::Malformed("truncated Mach-O header"))?
+                as usize;
             if commands_size > MAX_LOAD_COMMANDS_SIZE {
-                continue;
+                return Err(MachoSymbolError::Malformed(
+                    "load command table exceeds the supported size",
+                ));
             }
-            let image_size = MACH_HEADER_64_SIZE.checked_add(commands_size)?;
+            let image_size = MACH_HEADER_64_SIZE.checked_add(commands_size).ok_or(
+                MachoSymbolError::Malformed("load command table size overflowed"),
+            )?;
             let image = std::slice::from_raw_parts(header, image_size);
             let metadata = parse_macho_metadata(image)?;
             let slide = libc::_dyld_get_image_vmaddr_slide(index);
-            let linkedit_start = add_slide(metadata.linkedit.vmaddr, slide)?;
-            let linkedit_size = usize::try_from(metadata.linkedit.filesize).ok()?;
+            let linkedit_start = add_slide(metadata.linkedit.vmaddr, slide)
+                .ok_or(MachoSymbolError::Malformed("__LINKEDIT address overflowed"))?;
+            let linkedit_size = usize::try_from(metadata.linkedit.filesize)
+                .map_err(|_| MachoSymbolError::Malformed("__LINKEDIT size overflowed"))?;
             if linkedit_start == 0 || linkedit_size == 0 {
-                continue;
+                return Err(MachoSymbolError::Malformed("__LINKEDIT mapping is empty"));
             }
             let linkedit = std::slice::from_raw_parts(linkedit_start as *const u8, linkedit_size);
-            let address = macho_symbol_from_image(image, linkedit, wanted_symbol.as_bytes())?;
-            return Some(add_slide(address, slide)? as *mut c_void);
+            return match macho_symbol_from_image(image, linkedit, wanted_symbol.as_bytes())? {
+                Some(address) => add_slide(address, slide)
+                    .map(|address| Some(address as *mut c_void))
+                    .ok_or(MachoSymbolError::Malformed("symbol address overflowed")),
+                None => Ok(None),
+            };
         }
     }
-    None
+    Ok(None)
 }
 
 fn add_slide(address: u64, slide: isize) -> Option<usize> {
@@ -87,15 +121,33 @@ fn add_slide(address: u64, slide: isize) -> Option<usize> {
     }
 }
 
-fn parse_macho_metadata(image: &[u8]) -> Option<MachoMetadata> {
-    if image.len() < MACH_HEADER_64_SIZE || read_u32(image, 0)? != MH_MAGIC_64 {
-        return None;
+fn parse_macho_metadata(image: &[u8]) -> MachoResult<MachoMetadata> {
+    if image.len() < MACH_HEADER_64_SIZE {
+        return Err(MachoSymbolError::Malformed("truncated Mach-O header"));
     }
-    let command_count = read_u32(image, 16)?;
-    let commands_size = read_u32(image, 20)? as usize;
-    let commands_end = MACH_HEADER_64_SIZE.checked_add(commands_size)?;
+    if read_u32(image, 0) != Some(MH_MAGIC_64) {
+        return Err(MachoSymbolError::UnsupportedFormat);
+    }
+    let command_count =
+        read_u32(image, 16).ok_or(MachoSymbolError::Malformed("missing Mach-O command count"))?;
+    let commands_size = read_u32(image, 20)
+        .ok_or(MachoSymbolError::Malformed("missing Mach-O command size"))?
+        as usize;
+    if commands_size > MAX_LOAD_COMMANDS_SIZE {
+        return Err(MachoSymbolError::Malformed(
+            "load command table exceeds the supported size",
+        ));
+    }
+    let commands_end =
+        MACH_HEADER_64_SIZE
+            .checked_add(commands_size)
+            .ok_or(MachoSymbolError::Malformed(
+                "load command table size overflowed",
+            ))?;
     if commands_end > image.len() || command_count as usize > commands_size / 8 {
-        return None;
+        return Err(MachoSymbolError::Malformed(
+            "load command table extends beyond the image header",
+        ));
     }
 
     let mut linkedit = None;
@@ -103,43 +155,67 @@ fn parse_macho_metadata(image: &[u8]) -> Option<MachoMetadata> {
     let mut executable_ranges = Vec::new();
     let mut cursor = MACH_HEADER_64_SIZE;
     for _ in 0..command_count {
-        let cmd = read_u32(image, cursor)?;
-        let cmdsize = read_u32(image, cursor.checked_add(4)?)? as usize;
-        let next = cursor.checked_add(cmdsize)?;
+        let cmd =
+            read_u32(image, cursor).ok_or(MachoSymbolError::Malformed("truncated load command"))?;
+        let cmdsize = read_u32(
+            image,
+            cursor.checked_add(4).ok_or(MachoSymbolError::Malformed(
+                "load command offset overflowed",
+            ))?,
+        )
+        .ok_or(MachoSymbolError::Malformed("missing load command size"))?
+            as usize;
+        let next = cursor
+            .checked_add(cmdsize)
+            .ok_or(MachoSymbolError::Malformed("load command size overflowed"))?;
         if cmdsize < 8 || next > commands_end {
-            return None;
+            return Err(MachoSymbolError::Malformed("invalid load command size"));
         }
-        let command = image.get(cursor..next)?;
+        let command = image
+            .get(cursor..next)
+            .ok_or(MachoSymbolError::Malformed("truncated load command"))?;
         match cmd {
             LC_SEGMENT_64 => {
                 if cmdsize < SEGMENT_COMMAND_64_SIZE {
-                    return None;
+                    return Err(MachoSymbolError::Malformed(
+                        "truncated LC_SEGMENT_64 command",
+                    ));
                 }
                 let segment = parse_segment_command(command)?;
-                segment.fileoff.checked_add(segment.filesize)?;
-                if command[8..24].split(|byte| *byte == 0).next()? == b"__LINKEDIT"
+                segment
+                    .fileoff
+                    .checked_add(segment.filesize)
+                    .ok_or(MachoSymbolError::Malformed("segment file range overflowed"))?;
+                if command[8..24].split(|byte| *byte == 0).next() == Some(b"__LINKEDIT")
                     && (segment.filesize > segment.vmsize || linkedit.replace(segment).is_some())
                 {
-                    return None;
+                    return Err(MachoSymbolError::Malformed("invalid __LINKEDIT segment"));
                 }
-                let initprot = read_u32(command, 60)?;
+                let initprot = read_u32(command, 60)
+                    .ok_or(MachoSymbolError::Malformed("missing segment protection"))?;
                 if initprot & VM_PROT_EXECUTE != 0 && segment.vmsize != 0 {
-                    let end = segment.vmaddr.checked_add(segment.vmsize)?;
+                    let end = segment.vmaddr.checked_add(segment.vmsize).ok_or(
+                        MachoSymbolError::Malformed("executable segment range overflowed"),
+                    )?;
                     executable_ranges.push((segment.vmaddr, end));
                 }
             }
             LC_SYMTAB => {
                 if cmdsize < SYMTAB_COMMAND_SIZE {
-                    return None;
+                    return Err(MachoSymbolError::Malformed("truncated LC_SYMTAB command"));
                 }
                 let table = SymbolTable {
-                    symoff: read_u32(command, 8)?,
-                    nsyms: read_u32(command, 12)?,
-                    stroff: read_u32(command, 16)?,
-                    strsize: read_u32(command, 20)?,
+                    symoff: read_u32(command, 8)
+                        .ok_or(MachoSymbolError::Malformed("missing symbol table offset"))?,
+                    nsyms: read_u32(command, 12)
+                        .ok_or(MachoSymbolError::Malformed("missing symbol count"))?,
+                    stroff: read_u32(command, 16)
+                        .ok_or(MachoSymbolError::Malformed("missing string table offset"))?,
+                    strsize: read_u32(command, 20)
+                        .ok_or(MachoSymbolError::Malformed("missing string table size"))?,
                 };
                 if symtab.replace(table).is_some() {
-                    return None;
+                    return Err(MachoSymbolError::Malformed("duplicate LC_SYMTAB command"));
                 }
             }
             _ => {}
@@ -147,53 +223,112 @@ fn parse_macho_metadata(image: &[u8]) -> Option<MachoMetadata> {
         cursor = next;
     }
     if cursor != commands_end {
-        return None;
+        return Err(MachoSymbolError::Malformed(
+            "load command table has trailing bytes",
+        ));
     }
-    Some(MachoMetadata {
-        linkedit: linkedit?,
-        symtab: symtab?,
+    Ok(MachoMetadata {
+        linkedit: linkedit.ok_or(MachoSymbolError::Malformed("missing __LINKEDIT segment"))?,
+        symtab: symtab.ok_or(MachoSymbolError::Malformed("missing LC_SYMTAB command"))?,
         executable_ranges,
     })
 }
 
-fn parse_segment_command(command: &[u8]) -> Option<LinkeditSegment> {
-    Some(LinkeditSegment {
-        vmaddr: read_u64(command, 24)?,
-        vmsize: read_u64(command, 32)?,
-        fileoff: read_u64(command, 40)?,
-        filesize: read_u64(command, 48)?,
+fn parse_segment_command(command: &[u8]) -> MachoResult<LinkeditSegment> {
+    Ok(LinkeditSegment {
+        vmaddr: read_u64(command, 24)
+            .ok_or(MachoSymbolError::Malformed("missing segment vmaddr"))?,
+        vmsize: read_u64(command, 32)
+            .ok_or(MachoSymbolError::Malformed("missing segment vmsize"))?,
+        fileoff: read_u64(command, 40)
+            .ok_or(MachoSymbolError::Malformed("missing segment file offset"))?,
+        filesize: read_u64(command, 48)
+            .ok_or(MachoSymbolError::Malformed("missing segment file size"))?,
     })
 }
 
-fn macho_symbol_from_image(image: &[u8], linkedit: &[u8], wanted_symbol: &[u8]) -> Option<u64> {
+fn macho_symbol_from_image(
+    image: &[u8],
+    linkedit: &[u8],
+    wanted_symbol: &[u8],
+) -> MachoResult<Option<u64>> {
     let metadata = parse_macho_metadata(image)?;
-    let linkedit_size = usize::try_from(metadata.linkedit.filesize).ok()?;
+    let linkedit_size = usize::try_from(metadata.linkedit.filesize)
+        .map_err(|_| MachoSymbolError::Malformed("__LINKEDIT size overflowed"))?;
     if linkedit.len() < linkedit_size {
-        return None;
+        return Err(MachoSymbolError::Malformed(
+            "__LINKEDIT mapping is truncated",
+        ));
     }
     let symtab = metadata.symtab;
     let symoff = u64::from(symtab.symoff)
         .checked_sub(metadata.linkedit.fileoff)
-        .and_then(|offset| usize::try_from(offset).ok())?;
+        .and_then(|offset| usize::try_from(offset).ok())
+        .ok_or(MachoSymbolError::Malformed(
+            "symbol table lies outside __LINKEDIT",
+        ))?;
     let stroff = u64::from(symtab.stroff)
         .checked_sub(metadata.linkedit.fileoff)
-        .and_then(|offset| usize::try_from(offset).ok())?;
-    let symbols_size = (symtab.nsyms as usize).checked_mul(NLIST_64_SIZE)?;
-    let symbols_end = symoff.checked_add(symbols_size)?;
-    let strings_end = stroff.checked_add(symtab.strsize as usize)?;
+        .and_then(|offset| usize::try_from(offset).ok())
+        .ok_or(MachoSymbolError::Malformed(
+            "string table lies outside __LINKEDIT",
+        ))?;
+    let symbols_size = (symtab.nsyms as usize)
+        .checked_mul(NLIST_64_SIZE)
+        .ok_or(MachoSymbolError::Malformed("symbol table size overflowed"))?;
+    let symbols_end = symoff
+        .checked_add(symbols_size)
+        .ok_or(MachoSymbolError::Malformed("symbol table range overflowed"))?;
+    let strings_end = stroff
+        .checked_add(symtab.strsize as usize)
+        .ok_or(MachoSymbolError::Malformed("string table range overflowed"))?;
     if symbols_end > linkedit_size || strings_end > linkedit_size {
-        return None;
+        return Err(MachoSymbolError::Malformed(
+            "symbol or string table extends beyond __LINKEDIT",
+        ));
     }
-    let symbols = linkedit.get(symoff..symbols_end)?;
-    let strings = linkedit.get(stroff..strings_end)?;
+    let symbols = linkedit
+        .get(symoff..symbols_end)
+        .ok_or(MachoSymbolError::Malformed("invalid symbol table range"))?;
+    let strings = linkedit
+        .get(stroff..strings_end)
+        .ok_or(MachoSymbolError::Malformed("invalid string table range"))?;
 
     for index in 0..symtab.nsyms as usize {
-        let offset = index.checked_mul(NLIST_64_SIZE)?;
-        let entry = symbols.get(offset..offset.checked_add(NLIST_64_SIZE)?)?;
-        let n_strx = read_u32(entry, 0)? as usize;
-        let n_type = *entry.get(4)?;
-        let n_sect = *entry.get(5)?;
-        let n_value = read_u64(entry, 8)?;
+        let offset = index
+            .checked_mul(NLIST_64_SIZE)
+            .ok_or(MachoSymbolError::Malformed(
+                "symbol entry offset overflowed",
+            ))?;
+        let entry = symbols
+            .get(offset..offset + NLIST_64_SIZE)
+            .ok_or(MachoSymbolError::Malformed("truncated symbol entry"))?;
+        let n_strx = read_u32(entry, 0)
+            .ok_or(MachoSymbolError::Malformed("missing symbol string index"))?
+            as usize;
+        if n_strx >= strings.len() {
+            return Err(MachoSymbolError::Malformed(
+                "symbol string index lies outside the string table",
+            ));
+        }
+        let name = &strings[n_strx..];
+        let name_end =
+            name.iter()
+                .position(|byte| *byte == 0)
+                .ok_or(MachoSymbolError::Malformed(
+                    "symbol name is not NUL terminated",
+                ))?;
+        if &name[..name_end] != wanted_symbol {
+            continue;
+        }
+        let n_type = *entry
+            .get(4)
+            .ok_or(MachoSymbolError::Malformed("missing symbol type"))?;
+        let n_sect = *entry
+            .get(5)
+            .ok_or(MachoSymbolError::Malformed("missing symbol section"))?;
+        let n_value =
+            read_u64(entry, 8).ok_or(MachoSymbolError::Malformed("missing symbol address"))?;
         if n_type & N_STAB != 0
             || n_type & N_TYPE != N_SECT
             || n_sect == 0
@@ -201,17 +336,14 @@ fn macho_symbol_from_image(image: &[u8], linkedit: &[u8], wanted_symbol: &[u8]) 
                 .executable_ranges
                 .iter()
                 .any(|(start, end)| *start <= n_value && n_value < *end)
-            || n_strx >= strings.len()
         {
-            continue;
+            return Err(MachoSymbolError::Malformed(
+                "requested symbol is not in an executable section",
+            ));
         }
-        let name = strings.get(n_strx..)?;
-        let name_end = name.iter().position(|byte| *byte == 0)?;
-        if &name[..name_end] == wanted_symbol {
-            return Some(n_value);
-        }
+        return Ok(Some(n_value));
     }
-    None
+    Ok(None)
 }
 
 fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
@@ -255,7 +387,28 @@ mod macho_tests {
 
         assert_eq!(
             macho_symbol_from_image(&image, &linkedit, b"wanted"),
-            Some(WANTED_ADDRESS)
+            Ok(Some(WANTED_ADDRESS))
+        );
+    }
+
+    #[test]
+    fn valid_macho_without_requested_symbol_is_missing() {
+        let (image, linkedit) = valid_fixture();
+
+        assert_eq!(
+            macho_symbol_from_image(&image, &linkedit, b"absent"),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn unsupported_macho_format_is_not_reported_as_missing_symbol() {
+        let (mut image, linkedit) = valid_fixture();
+        write_u32(&mut image, 0, 0xfeed_face);
+
+        assert_eq!(
+            macho_symbol_from_image(&image, &linkedit, b"wanted"),
+            Err(MachoSymbolError::UnsupportedFormat)
         );
     }
 
@@ -264,7 +417,7 @@ mod macho_tests {
         let (mut image, linkedit) = valid_fixture();
         write_u32(&mut image, 20, IMAGE_SIZE as u32);
 
-        assert_eq!(macho_symbol_from_image(&image, &linkedit, b"wanted"), None);
+        assert!(macho_symbol_from_image(&image, &linkedit, b"wanted").is_err());
     }
 
     #[test]
@@ -272,7 +425,7 @@ mod macho_tests {
         let (mut image, linkedit) = valid_fixture();
         write_u32(&mut image, TEXT_CMD + 4, 0);
 
-        assert_eq!(macho_symbol_from_image(&image, &linkedit, b"wanted"), None);
+        assert!(macho_symbol_from_image(&image, &linkedit, b"wanted").is_err());
     }
 
     #[test]
@@ -280,7 +433,7 @@ mod macho_tests {
         let (mut image, linkedit) = valid_fixture();
         write_u64(&mut image, LINKEDIT_CMD + 48, 0x300);
 
-        assert_eq!(macho_symbol_from_image(&image, &linkedit, b"wanted"), None);
+        assert!(macho_symbol_from_image(&image, &linkedit, b"wanted").is_err());
     }
 
     #[test]
@@ -288,7 +441,7 @@ mod macho_tests {
         let (mut image, linkedit) = valid_fixture();
         write_u32(&mut image, SYMTAB_CMD + 8, 0x400);
 
-        assert_eq!(macho_symbol_from_image(&image, &linkedit, b"wanted"), None);
+        assert!(macho_symbol_from_image(&image, &linkedit, b"wanted").is_err());
     }
 
     #[test]
@@ -296,7 +449,7 @@ mod macho_tests {
         let (image, mut linkedit) = valid_fixture();
         write_u32(&mut linkedit, 16, STRINGS_SIZE as u32);
 
-        assert_eq!(macho_symbol_from_image(&image, &linkedit, b"wanted"), None);
+        assert!(macho_symbol_from_image(&image, &linkedit, b"wanted").is_err());
     }
 
     #[test]
@@ -304,7 +457,7 @@ mod macho_tests {
         let (image, mut linkedit) = valid_fixture();
         write_u64(&mut linkedit, 24, 0x9000);
 
-        assert_eq!(macho_symbol_from_image(&image, &linkedit, b"wanted"), None);
+        assert!(macho_symbol_from_image(&image, &linkedit, b"wanted").is_err());
     }
 
     #[test]
@@ -312,7 +465,7 @@ mod macho_tests {
         let (image, mut linkedit) = valid_fixture();
         linkedit[20] = 0x01;
 
-        assert_eq!(macho_symbol_from_image(&image, &linkedit, b"wanted"), None);
+        assert!(macho_symbol_from_image(&image, &linkedit, b"wanted").is_err());
     }
 
     #[test]
@@ -343,6 +496,7 @@ mod macho_tests {
                 "/System/Library/PrivateFrameworks/SkyLight.framework",
                 BRIDGED_MOVE_DISPATCHER,
             )
+            .expect("SkyLight Mach-O should be readable")
             .is_some()
         );
     }

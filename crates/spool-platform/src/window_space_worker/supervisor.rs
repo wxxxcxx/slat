@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const OUTPUT_CHANNEL_CAPACITY: usize = 16;
+const READER_FINALIZATION_TIMEOUT: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
 struct CapturedOutput {
@@ -66,7 +67,7 @@ pub(super) fn supervise_command(
     let mut stderr_finished = false;
     let mut timed_out = false;
     loop {
-        drain_output_events(
+        finish_output_after_reap(
             &receiver,
             &mut stdout,
             &mut stdout_finished,
@@ -196,6 +197,34 @@ fn drain_output_events(
 ) {
     while let Ok(event) = receiver.try_recv() {
         apply_output_event(event, stdout, stdout_finished, stderr_finished);
+    }
+}
+
+fn finish_output_after_reap(
+    receiver: &Receiver<OutputEvent>,
+    stdout: &mut CapturedOutput,
+    stdout_finished: &mut bool,
+    stderr_finished: &mut bool,
+) {
+    let deadline = Instant::now() + READER_FINALIZATION_TIMEOUT;
+    loop {
+        drain_output_events(receiver, stdout, stdout_finished, stderr_finished);
+        if *stdout_finished && *stderr_finished {
+            return;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return;
+        }
+        match receiver.recv_timeout(deadline - now) {
+            Ok(event) => apply_output_event(event, stdout, stdout_finished, stderr_finished),
+            Err(RecvTimeoutError::Timeout) => return,
+            Err(RecvTimeoutError::Disconnected) => {
+                *stdout_finished = true;
+                *stderr_finished = true;
+                return;
+            }
+        }
     }
 }
 
@@ -428,6 +457,58 @@ mod tests {
         assert_eq!(outcome, WindowSpaceMoveOutcome::Indeterminate);
         assert!(started.elapsed() < Duration::from_secs(1));
         assert!(std::process::id() > 0);
+    }
+
+    #[test]
+    fn delayed_started_output_is_collected_after_reap() {
+        let (sender, receiver) = mpsc::sync_channel(OUTPUT_CHANNEL_CAPACITY);
+        let (release_sender, release_receiver) = mpsc::sync_channel(0);
+        let producer = thread::spawn(move || {
+            release_receiver.recv().expect("collector started");
+            sender
+                .send(OutputEvent::Stdout(
+                    br#"{"version":1,"event":"started"}"#.to_vec(),
+                ))
+                .expect("started event");
+            sender
+                .send(OutputEvent::StdoutFinished {
+                    truncated: false,
+                    read_failed: false,
+                })
+                .expect("stdout finished");
+            sender
+                .send(OutputEvent::StderrFinished)
+                .expect("stderr finished");
+        });
+        let collector_started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let collector_started_by_worker = collector_started.clone();
+        let collector = thread::spawn(move || {
+            let mut stdout = CapturedOutput::default();
+            let mut stdout_finished = false;
+            let mut stderr_finished = false;
+            collector_started_by_worker.store(true, std::sync::atomic::Ordering::Release);
+            finish_output_after_reap(
+                &receiver,
+                &mut stdout,
+                &mut stdout_finished,
+                &mut stderr_finished,
+            );
+            (stdout, stdout_finished, stderr_finished)
+        });
+
+        while !collector_started.load(std::sync::atomic::Ordering::Acquire) {
+            thread::yield_now();
+        }
+        release_sender.send(()).expect("release producer");
+        let (stdout, stdout_finished, stderr_finished) = collector.join().unwrap();
+        producer.join().unwrap();
+
+        assert!(stdout_finished);
+        assert!(stderr_finished);
+        assert_eq!(
+            map_outcome(classify_output(&stdout, false)),
+            WindowSpaceMoveOutcome::Indeterminate
+        );
     }
 
     #[test]

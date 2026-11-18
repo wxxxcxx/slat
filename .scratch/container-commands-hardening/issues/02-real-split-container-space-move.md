@@ -41,9 +41,9 @@ TDD 按红→绿推进三次：先证明 EngineHost 当前没有记录/提交两
 真机验证：
 
 - `./scripts/feature-preflight --deep --json`：PASS；`accessibility`、`screen_capture`、`multi_display`、`active_multi_space`、`display_move_targets`、`window_space_write` 全部 PASS，`blocked = []`。
-- `./scripts/real-machine-regression run --case RM-SPACE-002 --json`：PASS，run ID `20261118T133210-7359`，duration `11.532s`。
-- Probe 证据：`split_container_space_move=passed windows:147832,147833 anchor:147834 container:t:4294967298 source:1 target:1397 follow:false source_focus:none target_insert:noRetile requests:forward=1,total=2`；run cleanup check 为 `no orphaned helpers or temporary bundles`。
+- `./scripts/real-machine-regression run --case RM-SPACE-002 --json`：PASS，run ID `20261118T143915-39679`，duration `11.569s`。
+- Probe 证据：`split_container_space_move=passed windows:149845,149846 anchor:149847 container:t:4294967298 source:1 target:1397 follow:false source_focus:none target_insert:noRetile requests:forward=1,total=2`；run cleanup check 为 `no orphaned helpers or temporary bundles`。
 
 Ticket 保持 `claimed`，不置 `resolved`。真机证据边界是该机器上的 macOS 27.0.1、双显示器、各 2 个普通 Space；cross-display follow 由 Ticket 03 的独立证据覆盖，本票不重复主张。
 
-最终 manifest 快照：runtime code commit `6be88d691dcd9b7bac153134043f940b4d6250ce`；`RM-SPACE-002` run `20261118T133210-7359` duration `11.532s`、window IDs `147832,147833`；`RM-DISPLAY-003` run `20261118T133302-7558` duration `15.095s`、window IDs `147874`；full core suite run `20261118T133440-7980` 为 16/16 PASS（core 内 Space `148131,148132` / `11.145s`，Display `148170` / `14.656s`）。
+最终 manifest 快照：runtime code commit `2c7c58994432f74d5950796e72f0c896b8ae43d9`；`RM-SPACE-002` run `20261118T143915-39679` duration `11.569s`、window IDs `149845,149846`；`RM-DISPLAY-003` run `20261118T143927-39754` duration `15.422s`、window IDs `149867`；full core suite run `20261118T144055-40097` 为 16/16 PASS（core 内 Space `150126,150127` / `11.246s`，Display `150165` / `14.918s`）。

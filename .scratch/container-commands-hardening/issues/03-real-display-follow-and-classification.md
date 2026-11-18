@@ -40,10 +40,10 @@ TDD 按红→绿推进了三个切片：
 - `swift test --package-path .`：PASS，12 tests / 3 suites。
 - `./scripts/check`、`./scripts/test-fast`：PASS。
 
-真机验收：`./scripts/real-machine-regression run --case RM-DISPLAY-003 --json` 在 run `20261118T133302-7558` 为 PASS，duration `15.095s`，窗口 ID 为 `147874`。当前双显示器实际方向为 `down/up`，方向和 exact DisplayID 两条路径的 target/follow/restore 都完成了真实 AX focus、Space membership 与 daemon focus 三方一致检查；目标 Space 保持 Floating Container，相对 geometry 通过，cleanup 无残留。
+真机验收：`./scripts/real-machine-regression run --case RM-DISPLAY-003 --json` 在 run `20261118T143927-39754` 为 PASS，duration `15.422s`，窗口 ID 为 `149867`。当前双显示器实际方向为 `down/up`，方向和 exact DisplayID 两条路径的 target/follow/restore 都完成了真实 AX focus、Space membership 与 daemon focus 三方一致检查；目标 Space 保持 Floating Container，相对 geometry 通过，cleanup 无残留。
 
 证据边界：`RM-DISPLAY-003` 是自动 desktop-disruptive probe，不证明物理热插拔、Mission Control 中人眼可见性或真实硬件输入；这些仍不属于本 case。
 
-Ticket 06 correction：上述 1pt 差异推动 probe-local 取整容忍与 flow 去重。最终集成分支重新运行 `RM-DISPLAY-003` 为 PASS，run `20261118T133302-7558`；完整 core suite run `20261118T133440-7980` 为 16/16 PASS，core 内 `RM-DISPLAY-003` 窗口 ID `148170`、duration `14.656s`。
+Ticket 06 correction：上述 1pt 差异推动 probe-local 取整容忍与 flow 去重。最终集成分支重新运行 `RM-DISPLAY-003` 为 PASS，run `20261118T143927-39754`；完整 core suite run `20261118T144055-40097` 为 16/16 PASS，core 内 `RM-DISPLAY-003` 窗口 ID `150165`、duration `14.918s`。
 
-最终 manifest 快照：runtime code commit `6be88d691dcd9b7bac153134043f940b4d6250ce`；`RM-SPACE-002` run `20261118T133210-7359` duration `11.532s`、window IDs `147832,147833`；`RM-DISPLAY-003` run `20261118T133302-7558` duration `15.095s`、window IDs `147874`；full core suite run `20261118T133440-7980` 为 16/16 PASS（core 内 Space `148131,148132` / `11.145s`，Display `148170` / `14.656s`）。
+最终 manifest 快照：runtime code commit `2c7c58994432f74d5950796e72f0c896b8ae43d9`；`RM-SPACE-002` run `20261118T143915-39679` duration `11.569s`、window IDs `149845,149846`；`RM-DISPLAY-003` run `20261118T143927-39754` duration `15.422s`、window IDs `149867`；full core suite run `20261118T144055-40097` 为 16/16 PASS（core 内 Space `150126,150127` / `11.246s`，Display `150165` / `14.918s`）。

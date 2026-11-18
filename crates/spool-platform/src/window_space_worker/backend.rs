@@ -1,5 +1,5 @@
 use crate::window_space_worker::macho::{
-    BRIDGED_MOVE_DISPATCHER, SKYLIGHT_FRAMEWORK_PATH, macho_symbol,
+    BRIDGED_MOVE_DISPATCHER, MachoSymbolError, SKYLIGHT_FRAMEWORK_PATH, macho_symbol,
 };
 use libloading::Library;
 use objc2::msg_send;
@@ -19,6 +19,7 @@ const DISPATCH_LINGER: Duration = Duration::from_secs(1);
 pub(super) enum BridgeProbe<T> {
     Available(T),
     Unavailable(String),
+    Malformed(String),
     AbiMismatch(String),
 }
 
@@ -55,6 +56,7 @@ where
         BridgeProbe::Available(dispatcher) => prepare_bridge(dispatcher)
             .map(BackendChoice::Bridged)
             .map_err(PrepareFailure::Failed),
+        BridgeProbe::Malformed(reason) => Err(PrepareFailure::Failed(reason)),
         BridgeProbe::AbiMismatch(reason) => Err(PrepareFailure::Unsupported(reason)),
         BridgeProbe::Unavailable(bridge_reason) => match probe_legacy() {
             LegacyProbe::Available(legacy) => prepare_legacy(legacy)
@@ -178,9 +180,28 @@ pub(super) fn prepare_dispatch(
     })
 }
 
+fn bridge_symbol_probe<T>(
+    lookup: Result<Option<T>, MachoSymbolError>,
+    missing_reason: &'static str,
+) -> BridgeProbe<T> {
+    match lookup {
+        Ok(Some(dispatcher)) => BridgeProbe::Available(dispatcher),
+        Ok(None) => BridgeProbe::Unavailable(missing_reason.into()),
+        Err(error) => {
+            BridgeProbe::Malformed(format!("Mach-O dispatcher malformed: {}", error.reason()))
+        }
+    }
+}
+
 fn probe_bridged_dispatch() -> BridgeProbe<BridgedDispatcher> {
-    let Some(dispatcher) = macho_symbol(SKYLIGHT_FRAMEWORK_PATH, BRIDGED_MOVE_DISPATCHER) else {
-        return BridgeProbe::Unavailable("Mach-O dispatcher unavailable".into());
+    let dispatcher = match bridge_symbol_probe(
+        macho_symbol(SKYLIGHT_FRAMEWORK_PATH, BRIDGED_MOVE_DISPATCHER),
+        "Mach-O dispatcher unavailable",
+    ) {
+        BridgeProbe::Available(dispatcher) => dispatcher,
+        BridgeProbe::Unavailable(reason) => return BridgeProbe::Unavailable(reason),
+        BridgeProbe::Malformed(reason) => return BridgeProbe::Malformed(reason),
+        BridgeProbe::AbiMismatch(reason) => return BridgeProbe::AbiMismatch(reason),
     };
     let Some(class) = AnyClass::get(c"SLSBridgedMoveWindowsToManagedSpaceOperation") else {
         return BridgeProbe::Unavailable("move operation class unavailable".into());
@@ -254,6 +275,54 @@ fn create_bridged_operation(request: &WorkerRequest) -> Result<Retained<AnyObjec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_macho_fails_without_legacy_fallback() {
+        let mut legacy_probed = false;
+        let mut legacy_prepared = false;
+        let bridge = bridge_symbol_probe::<&str>(
+            Err(MachoSymbolError::Malformed("bad load commands")),
+            "dispatcher missing",
+        );
+
+        let failure = prepare_backend::<&str, &str, &str, &str, _, _, _>(
+            bridge,
+            || {
+                legacy_probed = true;
+                LegacyProbe::Available("legacy")
+            },
+            |_| Ok("bridge"),
+            |legacy| {
+                legacy_prepared = true;
+                Ok(legacy)
+            },
+        )
+        .unwrap_err();
+
+        assert!(matches!(failure, PrepareFailure::Failed(_)));
+        assert!(!legacy_probed);
+        assert!(!legacy_prepared);
+    }
+
+    #[test]
+    fn missing_macho_symbol_is_unavailable_and_selects_legacy() {
+        let bridge = bridge_symbol_probe::<&str>(Ok(None), "dispatcher missing");
+        let mut legacy_prepared = false;
+
+        let selected = prepare_backend::<&str, &str, &str, &str, _, _, _>(
+            bridge,
+            || LegacyProbe::Available("legacy"),
+            |_| Ok("bridge"),
+            |legacy| {
+                legacy_prepared = true;
+                Ok(legacy)
+            },
+        )
+        .unwrap();
+
+        assert_eq!(selected, BackendChoice::Legacy("legacy"));
+        assert!(legacy_prepared);
+    }
 
     #[test]
     fn bridge_unavailable_selects_legacy() {

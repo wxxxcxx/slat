@@ -393,21 +393,23 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 ## Current HEAD Evidence
 
-- Runtime code commit：`6be88d691dcd9b7bac153134043f940b4d6250ce`，clean worktree。
-- `RM-SPACE-002`：run `20261118T133210-7359`，PASS，duration `11.532s`，window IDs `147832,147833`。
-- `RM-DISPLAY-003`：run `20261118T133302-7558`，PASS，duration `15.095s`，window IDs `147874`。
-- Full core suite：run `20261118T133440-7980`，16/16 PASS。
-- Core suite 内 `RM-SPACE-002` 为 `148131,148132`、`11.145s`；`RM-DISPLAY-003` 为 `148170`、`14.656s`。两处窗口 ID 不同是每次 fixture 真实创建新窗口的结果，不应互相替代。
-- `./scripts/feature-preflight --deep --json`：PASS，`blocked = []`；`./scripts/test-system`：PASS，`system_probe=passed`，cleanup 无残留。
+- Runtime code commit：`2c7c58994432f74d5950796e72f0c896b8ae43d9`，clean worktree。
+- `RM-SPACE-002`：run `20261118T143915-39679`，PASS，duration `11.569s`，window IDs `149845,149846`。
+- `RM-DISPLAY-003`：run `20261118T143927-39754`，PASS，duration `15.422s`，window IDs `149867`。
+- Full core suite：run `20261118T144055-40097`，16/16 PASS。
+- Core `RM-SPACE-002`：duration `11.246s`，window IDs `150126,150127`。
+- Core `RM-DISPLAY-003`：duration `14.918s`，window IDs `150165`。
+- `./scripts/feature-preflight --deep --json`：PASS，`blocked = []`；全部 required profiles PASS。
+- `./scripts/test-system`：PASS，`system_probe=passed`，cleanup 无残留。
 - 环境：macOS 27.0.1 build 26A434，arm64，双显示器，两块显示器各 2 个 ordinary Space，Accessibility/Screen Recording granted。
-- 证据边界：private bridge、Space/Display membership/focus 与 helper cleanup 由上述真实 run 覆盖；signal/timeout/非法协议和 lazy legacy planning 由 scripted process/capability tests 覆盖，未声称人为破坏真实系统 ABI。
+- 证据边界：private bridge、Space/Display membership/focus 与 helper cleanup 由上述真实 run 覆盖；signal/timeout/非法协议、supervisor reader 最终等待以及 malformed/unsupported versus missing Mach-O symbol planning 由确定性进程/capability tests 覆盖，未声称人为破坏真实系统 ABI。
 
 ### Runtime code commit 与 evidence-only descendant
 
 - **Runtime code commit** 是 manifest `git.commit` 记录的干净代码提交；代码、测试、脚本与 runbook 契约必须已包含在该 commit 中。
 - 真机完成后允许一个或多个 **evidence-only descendant** commit 只记录 manifest 的 run ID、时间、窗口 ID、duration、状态和 Ticket Answer；不得再修改代码、测试、脚本或 runtime 配置。
-- 机械契约只接受自 runtime code commit 至当前 `HEAD` 的变更路径为本 runbook 与 `.scratch/container-commands*/**/*.md`。任何 `crates/`、`scripts/`、`Package.swift`、`Cargo*` 或 runtime 资源变更都必须产生新的 runtime code commit 并重跑真机证据。
-- `scripts/check-doc-contracts` 会读取 `.build/real-machine-regression/` 的实际 manifest/cases/stdout，交叉校验 runtime commit、dirty=false、case duration 与窗口 ID；不得手工转录历史 run ID 冒充当前证据。
+- 机械契约从 runtime code commit 到 `HEAD` 做内容级比较：Ticket 只允许改变 `Status`、验收框状态和 `## Answer`；本 runbook 只允许改变 `## Current HEAD Evidence`。Ticket 正文、spec、capability、其他 Markdown 以及 test/runtime files 的任何变化都必须进入新的 runtime code commit 并重跑真机证据。
+- `scripts/check-doc-contracts` 会读取 `.build/real-machine-regression/` 的实际 manifest/cases/stdout，交叉校验 runtime commit、dirty=false、case 与 core duration、窗口 ID 和三个 run ID；不得手工转录历史 run ID 冒充当前证据。
 
 ## Evidence 与报告
 
