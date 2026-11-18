@@ -31,6 +31,6 @@ TDD 按红→绿推进：先以 `Indeterminate` membership readback 测试建立
 - `./scripts/test-e2e`：PASS。
 - `./scripts/test-system`：PASS，`system_probe=passed`，cleanup 无残留。
 - `./scripts/build`：PASS，产物位于 `.build/product/`。
-- `./scripts/real-machine-regression run --case RM-SPACE-002 --json`：PASS，run ID `20261118T105629-7763`；日志记录 `window_space_move=passed window:144919 original:1 target:1397 restored:1`，supervising probe process 以 0 退出并完成 cleanup。
+- `./scripts/real-machine-regression run --case RM-SPACE-002 --json`：PASS，run ID `20261118T130312-90123`；日志记录 `window_space_move=passed window:144919 original:1 target:1397 restored:1`，supervising probe process 以 0 退出并完成 cleanup。
 
 证据边界：signal/timeout/truncation/malformed 测试使用可注入的 scripted child 产生真实进程故障，不执行 private bridge 的真实副作用；这些测试证明 supervising process 在异常后继续存活。真实 ObjC/SLS 成功路径由 `RM-SPACE-002` 覆盖，但仅限单窗口 move/restore。多窗口 split 子树 batched 真机迁移和跨显示器 follow/AX 焦点仍是 Ticket 02/03 范围，本票未声称通过。

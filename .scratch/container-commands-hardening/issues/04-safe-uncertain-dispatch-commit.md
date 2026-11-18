@@ -33,7 +33,7 @@ TDD 按四个红→绿切片推进：
 - `./scripts/test-e2e`：PASS。
 - `./scripts/test-system`：PASS，`system_probe=passed`，cleanup 无残留。
 - `./scripts/build`：PASS，产物位于 `.build/product/`。
-- `./scripts/real-machine-regression run --case RM-SPACE-002 --json`：PASS，run ID `20261118T122441-58413`；two-window Container Space move and restore duration 11.79s。
-- `./scripts/real-machine-regression run --suite core --json`：PASS，run ID `20261118T122500-58502`；16/16 cases PASS，包含 `RM-SPACE-002` 与 `RM-CLEANUP-001`。
+- `./scripts/real-machine-regression run --case RM-SPACE-002 --json`：PASS，run ID `20261118T130312-90123`；two-window Container Space move and restore duration 11.79s。
+- `./scripts/real-machine-regression run --suite core --json`：PASS，run ID `20261118T130523-90660`；16/16 cases PASS，包含 `RM-SPACE-002` 与 `RM-CLEANUP-001`。
 
 证据边界：非法 UTF-8 与 membership transient 使用 scripted child 和 fake desktop 做确定性验证；真实 private bridge、两窗口 split、空间成员读回与恢复由当前工作树的 `RM-SPACE-002` 及 core suite 覆盖。未改变 Ticket 05/06 的 legacy/module-boundary/display case 范围。

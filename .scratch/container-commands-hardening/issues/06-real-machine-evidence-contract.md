@@ -13,8 +13,8 @@ Status: claimed
 - [x] RM-SPACE-002、RM-DISPLAY-003 的 case 粒度符合维护规则；若按 capability 聚合多个 invariant，则明确修订规则并说明为何仍可独立判定。
 - [x] 撤回未经 hardening spec 授权的全局 floating geometry 语义变化；真实 case 的 1pt 取整容忍留在 probe 的明确证据边界内。
 - [x] 收敛 display probe 中重复的 move/verify 流程。
-- [ ] Tickets 01–06、Ticket 05/06 与 runbook 记录最终 HEAD run ID、状态和剩余证据边界。
-- [ ] `RM-SPACE-002`、`RM-DISPLAY-003`、test-system 与完整 core suite 在最终代码上 PASS。
+- [x] Tickets 01–06、Ticket 05/06 与 runbook 记录最终 HEAD run ID、状态和剩余证据边界。
+- [x] `RM-SPACE-002`、`RM-DISPLAY-003`、test-system 与完整 core suite 在最终代码上 PASS。
 
 ## Answer
 
@@ -37,4 +37,4 @@ TDD 按红→绿推进：
 - `./scripts/build`：PASS，产物位于 `.build/product/`。
 - `./scripts/check-ledger --worktree`：PASS；renamed domain test 已记录替代 evidence。
 
-最终真机证据状态：`PENDING_FINAL_ORCHESTRATION_RUN_ID`。需要在最终集成 HEAD 串行运行 `RM-SPACE-002`、`RM-DISPLAY-003`、`test-system` 与完整 core suite；Ticket 01–04 及历史 Ticket 05/06 Answer 中的旧 run ID 不构成当前 HEAD PASS。本 ticket 保持 `claimed`，最后两项验收框保持未勾选。
+最终真机证据：`RM-SPACE-002` run `20261118T130312-90123` PASS；`RM-DISPLAY-003` run `20261118T130336-90241` PASS；`test-system` PASS 且 cleanup 无残留；完整 core suite run `20261118T130523-90660` 为 16/16 PASS。最终 commit 为 `c32ba82506a998d04f77a2b11fb44994c76c62fc`。

@@ -393,10 +393,13 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 ## Current HEAD Evidence
 
-- Status：`PENDING_FINAL_ORCHESTRATION_RUN_ID`。
-- 本表必须由最终集成分支上的串行真机 run 填写；Ticket 01–04 与历史 Ticket 05/06 Answer 中的旧 run ID 都不是当前 HEAD 的完成证据。
-- 必需运行：`./scripts/real-machine-regression run --case RM-SPACE-002 --json`、`./scripts/real-machine-regression run --case RM-DISPLAY-003 --json`、`./scripts/test-system`、`./scripts/real-machine-regression run --suite core --json`。
-- 每项必须记录最终 commit、run ID、状态、host/profile 与证据边界；环境不满足时保持 `BLOCKED`，不得用历史 PASS 或 deterministic 绿灯替代。
+- Final candidate commit：`c32ba82506a998d04f77a2b11fb44994c76c62fc`，clean worktree。
+- `RM-SPACE-002`：run `20261118T130312-90123`，PASS，两窗口 Container Space move/restore。
+- `RM-DISPLAY-003`：run `20261118T130336-90241`，PASS，方向与 exact DisplayID、真实 AX follow、Floating ownership/geometry/restore。
+- `./scripts/test-system`：PASS，`system_probe=passed`，cleanup 无残留。
+- Full core suite：run `20261118T130523-90660`，16/16 PASS。
+- 环境：macOS 27.0.1 build 26A434，arm64，双显示器，两块显示器各 2 个 ordinary Space，Accessibility/Screen Recording granted。
+- 证据边界：private bridge 的实际成功路径由真机覆盖；signal/timeout/非法协议与 legacy capability 选择由 scripted process/capability planning 测试覆盖，不声称人为破坏真实系统 ABI。
 
 ## Evidence 与报告
 

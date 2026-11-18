@@ -19,4 +19,4 @@ Status: claimed
 
 实现已由 `moveContainerToSpace` 的真实 daemon 路径与 `RM-SPACE-002` 多窗口闭环覆盖：focused Tiling split 的叶子窗口作为一个平台 batch 提交，只有全部 membership 读回目标 Space 后才提交 Engine；非空目标树保留既存 leaf，把完整 incoming split 作为 50/50 sibling 接纳而不 Retile，默认 `follow=false`，源树按完整根移除回退到 `none`，恢复阶段将同一 split 整体移回源树并恢复目标 leaf。`RM-SPACE-002` 的 Windows membership/helper 记录与 `scripts/real-machine-regression` 注册值更新为“两窗口 Container Space move and restore”，不再把单窗口 helper 语义作为完成证据。
 
-真机 `RM-SPACE-002` 已在 run `20261118T112951-34271` PASS：两个 split 窗口从 source Space #1 进入 target Space #1397，目标既存 anchor 保持不变，incoming split 以 `noRetile` 插入；默认 `follow=false`、源焦点 `none`，恢复后 membership 与树结构正确，最终 cleanup 无残留。证据边界为当前 macOS 27.0.1 双显示器、各 2 个普通 Space 的机器。当前不置 `resolved`，待 Ticket 02 修复提交合并后关闭。
+真机 `RM-SPACE-002` 已在 run `20261118T130312-90123` PASS：两个 split 窗口从 source Space #1 进入 target Space #1397，目标既存 anchor 保持不变，incoming split 以 `noRetile` 插入；默认 `follow=false`、源焦点 `none`，恢复后 membership 与树结构正确，最终 cleanup 无残留。证据边界为当前 macOS 27.0.1 双显示器、各 2 个普通 Space 的机器。当前不置 `resolved`，待 Ticket 02 修复提交合并后关闭。

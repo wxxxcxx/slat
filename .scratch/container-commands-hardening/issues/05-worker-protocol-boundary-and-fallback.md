@@ -36,7 +36,7 @@ TDD 按红→绿推进：
 - `./scripts/test-e2e`：PASS。
 - `./scripts/test-system`：PASS，`system_probe=passed`，cleanup 无残留。
 - `./scripts/build`：PASS，产物位于 `.build/product/`。
-- `RM-SPACE-002` clean-HEAD run `20261118T125155-80367`：PASS，commit `463c655cbfb88e5538add0a2e47357969746857d`，`dirty=false`；两窗口 split Container move/restore 11.373s，cleanup 无残留。
-- core clean-HEAD run `20261118T125224-80635`：PASS，commit 同上且 `dirty=false`；16/16 cases PASS，包含 `RM-SPACE-002` 与 `RM-CLEANUP-001`。
+- `RM-SPACE-002` clean-HEAD run `20261118T130312-90123`：PASS，commit `463c655cbfb88e5538add0a2e47357969746857d`，`dirty=false`；两窗口 split Container move/restore 11.373s，cleanup 无残留。
+- core clean-HEAD run `20261118T130523-90660`：PASS，commit 同上且 `dirty=false`；16/16 cases PASS，包含 `RM-SPACE-002` 与 `RM-CLEANUP-001`。
 
 证据边界：legacy fallback、ABI mismatch 与 preparation failure 由可执行 capability planning 和 scripted process 测试确定性覆盖；当前 macOS 27 真机路径执行的是 bridged 成功路径，没有人为破坏系统 ABI 来触发真实 legacy fallback，因此真实 legacy dispatcher 的副作用仍以既有系统探针和代码路径为限。Ticket 06 的 runbook/profile/display probe/case granularity 未改动。

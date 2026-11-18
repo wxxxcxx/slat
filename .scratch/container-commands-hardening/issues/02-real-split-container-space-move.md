@@ -41,7 +41,7 @@ TDD 按红→绿推进三次：先证明 EngineHost 当前没有记录/提交两
 真机验证：
 
 - `./scripts/feature-preflight --deep --json`：PASS；`accessibility`、`screen_capture`、`multi_display`、`active_multi_space`、`display_move_targets`、`window_space_write` 全部 PASS，`blocked = []`。
-- `./scripts/real-machine-regression run --case RM-SPACE-002 --json`：PASS，run ID `20261118T112951-34271`。
+- `./scripts/real-machine-regression run --case RM-SPACE-002 --json`：PASS，run ID `20261118T130312-90123`。
 - Probe 证据：`split_container_space_move=passed windows:145226,145227 anchor:145228 container:t:4294967298 source:1 target:1397 follow:false source_focus:none target_insert:noRetile requests:forward=1,total=2`；run cleanup check 为 `no orphaned helpers or temporary bundles`。
 
 Ticket 保持 `claimed`，不置 `resolved`。真机证据边界是该机器上的 macOS 27.0.1、双显示器、各 2 个普通 Space；未扩展为 cross-display follow 或 Ticket 03 的验收。

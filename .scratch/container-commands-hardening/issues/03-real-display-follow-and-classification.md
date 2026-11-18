@@ -40,8 +40,8 @@ TDD 按红→绿推进了三个切片：
 - `swift test --package-path .`：PASS，12 tests / 3 suites。
 - `./scripts/check`、`./scripts/test-fast`：PASS。
 
-真机验收：`./scripts/real-machine-regression run --case RM-DISPLAY-003 --json` 在 run `20261118T114200-41985` 为 PASS。当前双显示器实际方向为 `down/up`，方向和 exact DisplayID 两条路径的 target/follow/restore 都完成了真实 AX focus、Space membership 与 daemon focus 三方一致检查；目标 Space 保持 Floating Container，相对 geometry 通过，cleanup 无残留。
+真机验收：`./scripts/real-machine-regression run --case RM-DISPLAY-003 --json` 在 run `20261118T130336-90241` 为 PASS。当前双显示器实际方向为 `down/up`，方向和 exact DisplayID 两条路径的 target/follow/restore 都完成了真实 AX focus、Space membership 与 daemon focus 三方一致检查；目标 Space 保持 Floating Container，相对 geometry 通过，cleanup 无残留。
 
 证据边界：`RM-DISPLAY-003` 是自动 desktop-disruptive probe，不证明物理热插拔、Mission Control 中人眼可见性或真实硬件输入；这些仍不属于本 case。
 
-Ticket 06 correction：上述真机 run 早于最终 hardening HEAD，不能作为当前代码的最终证据。最终串行真机验收状态为 `PENDING_FINAL_ORCHESTRATION_RUN_ID`，需由最终集成分支重新运行并记录 `RM-DISPLAY-003` 与完整 core suite。
+Ticket 06 correction：上述 1pt 差异推动 probe-local 取整容忍与 flow 去重。最终集成分支重新运行 `RM-DISPLAY-003` 为 PASS，run `20261118T130336-90241`；完整 core suite run `20261118T130523-90660` 为 16/16 PASS。
