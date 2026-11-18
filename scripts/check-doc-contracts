@@ -388,12 +388,16 @@ def normalize_evidence_ticket(text: str, allow_missing_answer: bool = False):
         if not allow_missing_answer:
             return None
         answer = text.rstrip() + "\n\n## Answer\n<ANSWER>\n"
-    statuses = re.findall(r"^Status:\s*(\S+)\s*$", answer, re.MULTILINE)
+    statuses = re.findall(
+        r"^(?:Status:\s*\S+|\*\*状态：\*\*\s*\S+)\s*$",
+        answer,
+        re.MULTILINE,
+    )
     if len(statuses) != 1:
         return None
     answer = re.sub(
-        r"^Status:\s*\S+\s*$",
-        "Status: <STATUS>",
+        r"^(?:Status:\s*\S+|\*\*状态：\*\*\s*\S+)\s*\n?",
+        "",
         answer,
         count=1,
         flags=re.MULTILINE,
@@ -813,7 +817,9 @@ def validate_structured_evidence(
     if not isinstance(commands, list) or not commands:
         errors.append(f"{relative} Evidence commands must be a non-empty array")
     else:
-        executable = re.compile(r"^(?:\./scripts/|cargo |swift |target/debug/spool )")
+        executable = re.compile(
+            r"^(?:\./scripts/|cargo |swift |target/debug/spool(?:-system-probe)? )"
+        )
         for index, command in enumerate(commands):
             if not isinstance(command, dict):
                 errors.append(f"{relative} Evidence command #{index} must be an object")
@@ -832,8 +838,28 @@ def validate_structured_evidence(
             item["run_id"] for item in parsed["cases"].values()
         } | {parsed["core_run_id"]}
     runs = evidence.get("runs")
-    if not isinstance(runs, list) or not runs:
-        errors.append(f"{relative} Evidence runs must be a non-empty array")
+    manual_observations = evidence.get("manual_observations", [])
+    if not isinstance(manual_observations, list):
+        errors.append(f"{relative} Evidence manual_observations must be an array")
+        manual_observations = []
+    for index, observation in enumerate(manual_observations):
+        if not isinstance(observation, dict):
+            errors.append(
+                f"{relative} Evidence manual observation #{index} must be an object"
+            )
+            continue
+        if not isinstance(observation.get("check"), str) or not observation["check"]:
+            errors.append(
+                f"{relative} Evidence manual observation #{index} needs a check"
+            )
+        if observation.get("status") != "PASS":
+            errors.append(
+                f"{relative} Evidence manual observation #{index} must be PASS"
+            )
+    if not isinstance(runs, list) or (not runs and not manual_observations):
+        errors.append(
+            f"{relative} Evidence needs at least one run or manual observation"
+        )
     else:
         seen = set()
         for index, run in enumerate(runs):

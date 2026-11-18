@@ -472,6 +472,23 @@ def test_requires_none_skips_profile_pass_requirements():
     assert validate_structured(valid_structured_evidence(), profiles=()) == []
 
 
+def test_manual_evidence_can_replace_run_ids_for_non_container_tickets():
+    contract = evidence_contract()
+    evidence = valid_structured_evidence()
+    evidence["runtime_commit"] = "b" * 40
+    evidence["runs"] = []
+    evidence["manual_observations"] = [
+        {"check": "screen capture denied but geometry write passes", "status": "PASS"}
+    ]
+
+    assert contract["validate_structured_evidence"](
+        Path(".scratch/split-handle-bounds/issues/07-handle-drag-tracks-pointer.md"),
+        evidence,
+        ("macos-27", "accessibility"),
+        None,
+    ) == []
+
+
 def test_manifest_case_must_match_cases_jsonl_and_documented_case():
     contract = evidence_contract()
     evidence = {"status": "PASS", "duration_seconds": 11.448}
@@ -583,6 +600,7 @@ if __name__ == "__main__":
     test_profile_pass_false_is_rejected()
     test_profile_entry_with_blocked_status_is_rejected()
     test_requires_none_skips_profile_pass_requirements()
+    test_manual_evidence_can_replace_run_ids_for_non_container_tickets()
     test_manifest_case_must_match_cases_jsonl_and_documented_case()
     test_single_case_manifest_and_jsonl_collections_must_match()
     test_current_evidence_recognizes_pending_and_runtime_metadata()
