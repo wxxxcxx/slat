@@ -238,11 +238,11 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Method：切换到一个不同的 managed Space，读回 current/active Space，再切回原 Space。
 - Pass：目标 Space 成为 current 与 active；原 Space 恢复。单 Space profile 是 `BLOCKED`。
 
-### RM-SPACE-002 — Window-to-Space bridge
+### RM-SPACE-002 — Two-window Container Space move
 
 - Profile：`multi-space`、`skylight`
-- Method：把一个 helper 窗口移到另一个 managed Space，读回 membership，再移回原 Space。
-- Pass：helper 在目标 Space 与原始 Space 的 membership 都能在规定时间内读回。单 Space 或 bridge 不可用时是 `BLOCKED`，不是 `PASS`。
+- Method：让真实 daemon 管理一个两窗口 Tiling split 和一个非空目标 Space leaf，聚焦 split 根容器后只发送一次默认 `follow=false` 的 `moveContainerToSpace`；读回两个叶子窗口的 membership、目标与源树结构和 daemon 当前 Space，再切到目标 Space 把同一 split 整体移回并切回源 Space。
+- Pass：两个叶子都进入目标 Space 且从源 Space 移除；目标既存 leaf 保持原 ContainerID/WindowID，新父 split 以 50/50 接纳完整 incoming split，且其 ContainerID、orientation、ratio 与两个叶子组成保持不变，证明没有 Retile；完整根移除后源焦点为 `none`，daemon 仍停留源 Space；恢复后两个 membership、源 split 树和目标原 leaf 恢复，最终只观察到一次 forward 与一次 restore 的 `moveContainerToSpace` 请求。单 Space 或 bridge 不可用时是 `BLOCKED`，不是 `PASS`。
 
 ### RM-DISPLAY-001 — Multi-display restore ownership
 

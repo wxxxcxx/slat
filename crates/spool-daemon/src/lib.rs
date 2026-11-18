@@ -203,6 +203,9 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         }
         if let Some(window_ids) = restore_probe_window_ids() {
             engine.seed_restore_probe_windows(&window_ids);
+            if let Some((space, window_id)) = restore_probe_target_window() {
+                engine.seed_restore_probe_window_in_space(space, window_id);
+            }
         } else if e2e_focus_tree() {
             engine.seed_focus_tree_for_e2e();
         } else if e2e_floating_tree() {
@@ -960,6 +963,29 @@ fn restore_probe_window_ids() -> Option<Vec<spool_domain::WindowId>> {
             .map(spool_domain::WindowId)
             .collect::<Vec<_>>();
         (!window_ids.is_empty()).then_some(window_ids)
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        None
+    }
+}
+
+fn restore_probe_target_window() -> Option<(spool_domain::SpaceId, spool_domain::WindowId)> {
+    #[cfg(debug_assertions)]
+    {
+        let space = std::env::var("SPOOL_SYSTEM_PROBE_TARGET_SPACE_ID")
+            .ok()?
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .map(spool_domain::SpaceId)?;
+        let window_id = std::env::var("SPOOL_SYSTEM_PROBE_TARGET_WINDOW_ID")
+            .ok()?
+            .trim()
+            .parse::<u32>()
+            .ok()
+            .map(spool_domain::WindowId)?;
+        Some((space, window_id))
     }
     #[cfg(not(debug_assertions))]
     {

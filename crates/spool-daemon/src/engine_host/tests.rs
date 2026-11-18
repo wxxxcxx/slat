@@ -48,6 +48,7 @@ struct TestWorld {
     fail_focused_window: bool,
     window_move_outcome: WindowSpaceMoveOutcome,
     move_window_limit: Option<usize>,
+    window_move_requests: Vec<(Vec<WindowId>, SpaceId)>,
     switch_space_outcome: SpaceSwitchOutcome,
 }
 
@@ -183,6 +184,9 @@ impl WindowSpaceMoving for TestDesktop {
         space: SpaceId,
     ) -> WindowSpaceMoveOutcome {
         let mut world = self.0.borrow_mut();
+        world
+            .window_move_requests
+            .push((window_ids.to_vec(), space));
         if !matches!(
             world.window_move_outcome,
             WindowSpaceMoveOutcome::Dispatched | WindowSpaceMoveOutcome::Indeterminate
@@ -486,6 +490,7 @@ fn host_with_state_and_stand_ins(
         fail_focused_window: false,
         window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
         move_window_limit: None,
+        window_move_requests: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
     };
     let state = Rc::new(RefCell::new(world));
@@ -984,6 +989,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         fail_focused_window: false,
         window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
         move_window_limit: None,
+        window_move_requests: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
     };
     let state = Rc::new(RefCell::new(world));
@@ -1655,6 +1661,118 @@ fn moving_a_split_container_to_hidden_space_keeps_focus_on_the_source_space() {
     assert_eq!(host.engine.model().focus_owner(), FocusOwner::None);
     assert_eq!(world.borrow().spaces[&WindowId(1)], vec![SpaceId(8)]);
     assert_eq!(world.borrow().spaces[&WindowId(2)], vec![SpaceId(8)]);
+}
+
+#[test]
+fn moving_a_split_container_submits_the_complete_window_batch_once() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    let root_id = host.engine.model().tree.root().unwrap().id();
+    host.engine.model_mut().tree.set_focused_node(Some(root_id));
+    host.engine.model_mut().synchronize_focus_from_tree();
+    let windows = host.engine.model().tree.all_window_ids();
+
+    let outcome =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
+
+    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        world.borrow().window_move_requests,
+        vec![(windows, SpaceId(8))]
+    );
+}
+
+#[test]
+fn moving_a_split_into_a_nonempty_target_tree_inserts_without_retiling() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    world.borrow_mut().windows.push(live_window(WindowId(3)));
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(3), vec![SpaceId(8)]);
+    host.start();
+    host.engine.ensure_space(SpaceId(8));
+    assert!(host.engine.insert_into_initialized_space(
+        SpaceId(8),
+        WindowId(3),
+        Rect::new(0.0, 25.0, 1000.0, 750.0),
+    ));
+    let source_root = host.engine.model().tree.root().unwrap().clone();
+    host.engine
+        .model_mut()
+        .tree
+        .set_focused_node(Some(source_root.id()));
+    host.engine.model_mut().synchronize_focus_from_tree();
+
+    let outcome =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
+
+    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
+    assert!(host.engine.model().tree.root().is_none());
+    assert_eq!(host.engine.model().focus_owner(), FocusOwner::None);
+    let target = host.engine.tree_for_space(SpaceId(8)).unwrap();
+    let root = target.root().unwrap();
+    assert_eq!(root.ratios(), &[0.5, 0.5]);
+    assert_eq!(root.children().len(), 2);
+    assert_eq!(root.children()[0].window_id(), Some(WindowId(3)));
+    assert_eq!(root.children()[1].id(), source_root.id());
+    assert_eq!(root.children()[1].all_leaves(), source_root.all_leaves());
+    let target_leaf_before = host.tree_payload()["spaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|space| space["spaceId"] == "8")
+        .unwrap()["tree"]["children"][0]
+        .clone();
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
+        spool_domain::SpaceSwitchCommandOutcome::Switched
+    );
+    let restored =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(7)), false);
+
+    assert_eq!(restored, spool_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        host.engine.tree_for_space(SpaceId(7)).unwrap().root(),
+        Some(&source_root)
+    );
+    let payload = host.tree_payload();
+    let target_leaf = &payload["spaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|space| space["spaceId"] == "8")
+        .unwrap()["tree"];
+    assert_eq!(
+        target_leaf["containerId"],
+        target_leaf_before["containerId"]
+    );
+    assert_eq!(target_leaf["windowId"], target_leaf_before["windowId"]);
+    assert_eq!(target_leaf["focused"], true);
+}
+
+#[test]
+fn moving_a_split_with_desktop_io_disabled_does_not_adopt_unrelated_windows() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    let root_id = host.engine.model().tree.root().unwrap().id();
+    host.engine.model_mut().tree.set_focused_node(Some(root_id));
+    host.engine.model_mut().synchronize_focus_from_tree();
+    host.disable_desktop_io_for_e2e();
+    world.borrow_mut().windows.push(live_window(WindowId(3)));
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(3), vec![SpaceId(7)]);
+
+    let outcome =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
+
+    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
+    assert!(host.engine.model().tree.all_window_ids().is_empty());
 }
 
 #[test]

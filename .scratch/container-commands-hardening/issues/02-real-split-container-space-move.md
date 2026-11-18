@@ -6,7 +6,7 @@ Blocked by: 01 — 隔离 WindowServer bridge 并保留精确移动结果
 
 Requires: macos-27, accessibility, active_multi_space, window_space_write
 
-Status: ready-for-agent
+Status: claimed
 
 - [ ] 真实 probe 聚焦 split 根容器并只发送一次 `moveContainerToSpace`。
 - [ ] 两个叶子窗口的 membership 都进入目标 Space，并从源 Space 移除。
@@ -14,3 +14,26 @@ Status: ready-for-agent
 - [ ] 默认 `follow=false` 时 daemon 仍停留在源 Space。
 - [ ] helper 恢复后两侧 membership 和树结构正确。
 - [ ] Ticket 05 的 Answer 记录当前 run ID 与证据边界。
+
+## Answer
+
+TDD 按红→绿推进三次：先证明 EngineHost 当前没有记录/提交两窗口平台 batch，再补齐测试夹具并断言 `move_windows_to_space` 只收到一次 `[WindowId(1), WindowId(2)] -> target Space`；随后用 desktop-I/O-disabled case 复现 move 后错误接纳无关窗口，并在 `sync_visible_spaces` 入口增加 gate；最后先让 split JSON 校验测试因缺少 snapshot seam 变红，再实现只接受“split 根 + 两个 leaf”且能逐字段证明子树未 Retile 的解析器。
+
+实现把 `RM-SPACE-002` 从直接调用 `SystemDesktop` 的单窗口探针改为真实 daemon 闭环：
+
+- `RM-SPACE-002` 专用 AppKit helper 报告用于源 split 的两个窗口和一个目标树 anchor；probe 先通过真实 bridge 把 anchor 的 membership 放到目标 Space，临时真实 daemon 再通过 debug probe seed seam 建立“源 split + 非空目标 leaf”。probe 用 `focus parent` 聚焦源 split 根容器，再省略 `follow` 发送一次 `moveContainerToSpace`。
+- 读回两个 split 窗口都进入目标 Space 且不包含源 Space；目标既存 leaf 的 ContainerID/WindowID 保持不变，新 50/50 父 split 的 incoming child 与移动前 split 根的 ContainerID、orientation、ratio、children 和 focus 标志逐字段相同，证明插入而非 Retile。完整根移除后源 Space 无树、daemon `focusedWindowID = none` 且 active Space 仍是源 Space。
+- 恢复时先 `switchSpace` 到目标，再用第二个 `moveContainerToSpace` 将同一 split 整体移回；随后切回源 Space，验证两侧 membership、source split 树和 target 原 leaf。daemon 日志在 forward 后必须只有一条 `moveContainerToSpace` received，最终必须恰好两条（forward + restore）。
+- 失败路径始终尝试通过真实 bridge 将两个 helper 窗口移回源 Space；daemon 使用一次 `.quit` RPC 收尾，超时才 kill 本 probe 拉起的临时子进程。
+
+提交前确定性验证：
+
+- `cargo test -p spool-daemon moving_a_split_`：PASS，4 tests，覆盖双窗口单 batch、desktop-I/O gate、完整根源焦点回退及非空目标树 50/50 插入不 Retile。
+- `cargo test -p spool-platform --bin spool-system-probe`：PASS，6 tests，覆盖 split snapshot、Retile 拒绝与 target leaf/incoming split 保真。
+- `cargo test --workspace`：PASS。
+- `swift test --package-path .`：PASS，12 tests / 3 suites。
+- `./scripts/check`：PASS。
+- `./scripts/test-fast`：PASS。
+- `./scripts/build`：PASS，产物位于 `.build/product/`。
+
+真机 `RM-SPACE-002` 由 orchestrator 在合并后串行执行。本 Answer 不声称真机 PASS，run ID 与证据边界 pending orchestration；Ticket 保持 `claimed`，不置 `resolved`。
