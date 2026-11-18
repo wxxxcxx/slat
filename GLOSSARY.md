@@ -266,7 +266,9 @@ _避免_：测试通过、绿色（两者都会把未观察或证据缺失吞掉
 
 **System Capability Layer / 系统能力层（`spool-platform`）**：
 Rust crate，只装操作系统能力 adapter 与这些能力返回的值类型。AX / CoreGraphics / SkyLight / AppKit /
-ScreenCaptureKit framework 类型只能留在这里；纯 domain port 在 `spool-domain`。不含 Lua、IPC 协议或产品视觉。
+ScreenCaptureKit framework 类型只能留在这里；纯 domain port 在 `spool-domain`。不含 Lua、Local IPC
+协议或产品视觉；私有 WindowSpace worker 的 one-shot wire contract 位于专用 internal
+`spool-window-space-worker-protocol` crate，`spool-platform` 只能消费该边界。
 _避免_：SpoolOS、基础库、SpoolKit、工具库（`SpoolOS` 是已删除的 Swift 历史实现）
 
 **Platform Adapter（平台 adapter）**：
