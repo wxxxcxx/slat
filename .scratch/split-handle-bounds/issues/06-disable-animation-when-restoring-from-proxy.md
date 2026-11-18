@@ -16,13 +16,6 @@ Type: bug
 
 交互布局中的 `.normal` / `.centered` 无条件使用 `placeDuringInteractiveResize`。该路径不进入 `AXEnhancedUIScope`，因此“上一效果是 parked proxy，当前效果是 real window”的回场写入也绕过了无动画保护。
 
-## 验收
-
-- [x] normal → proxy 使用普通 `park`。
-- [x] proxy → normal 使用普通 `place`，不记录 `interactivePlace`。
-- [x] `swift test` 全绿。
-- [x] 人工确认 proxy → normal 没有回场动画。
-
 ## 修复
 
 - 交互布局检查该窗口上一次 `LayoutEffect`。
@@ -31,9 +24,9 @@ Type: bug
 
 ## 测试
 
-- normal → proxy 使用普通 `park`。
-- proxy → normal 使用普通 `place`，不能记录 `interactivePlace`。
-- 全量 `swift test` 不回退。
+- [x] normal → proxy 使用普通 `park`。
+- [x] proxy → normal 使用普通 `place`，不能记录 `interactivePlace`。
+- [x] 全量 `swift test` 不回退。
 
 ## Answer
 
