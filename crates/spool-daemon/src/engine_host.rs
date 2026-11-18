@@ -1017,6 +1017,20 @@ where
         self.engine.model_mut().synchronize_focus_from_tree();
     }
 
+    #[cfg(debug_assertions)]
+    pub(crate) fn seed_restore_probe_window_in_space(
+        &mut self,
+        space: spool_domain::SpaceId,
+        window_id: WindowId,
+    ) {
+        let Some(display) = self.target_display() else {
+            return;
+        };
+        self.engine.ensure_space(space);
+        self.engine
+            .insert_into_initialized_space(space, window_id, display.visible_frame);
+    }
+
     fn retile_and_apply(&mut self) {
         if !self.engine.tiling_enabled() || !self.desktop_io_enabled || e2e_empty_desktop() {
             return;
@@ -1109,6 +1123,9 @@ where
     }
 
     fn sync_visible_spaces(&mut self, apply_layout: bool) {
+        if !self.desktop_io_enabled {
+            return;
+        }
         let visible = match self.visible_spaces() {
             Ok(visible) => visible,
             Err(error) => {
