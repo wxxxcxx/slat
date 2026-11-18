@@ -55,6 +55,13 @@
 | `multi-space` | 当前显示器至少有两个 managed Space |
 | `multi-display` | 至少一块活动显示器和一块副屏 |
 | `physical-input` | 人类可使用真实键盘、鼠标与显示器 |
+| `textedit` | 可启动并操作 TextEdit fixture |
+| `chrome-or-electron` | 可启动并操作 Chromium 或 Electron fixture |
+| `fault-fixture` | 可安全构造 orphan 与写失败 fixture |
+| `system-settings` | 人类可检查并按需临时修改 TCC/System Settings |
+| `performance-tools` | 可采集 CPU、wakeups 与 WindowServer/收敛指标 |
+| `chrome` | 可启动并操作带多窗口/多标签页的 Chrome |
+| `visual-observation` | 人类可通过截图或人眼判定视觉结果 |
 
 环境不满足时，必需 case 是 `BLOCKED`，不是 `PASS`。可选条件只有在 run manifest 明确记录原因时才允许 `SKIPPED`。
 
@@ -158,126 +165,191 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 ### RM-ENV-001 — System environment and permissions
 
-- Profile：`macos-27`、`gui-session`
+- Class：agent-safe
+- Profile：macos-27、gui-session、accessibility
+- Capability：System environment and permissions
+
 - Method：`run --case RM-ENV-001` 或 preflight。
 - Pass：probe 进程 Accessibility 已授权；Screen Recording 状态被如实记录；至少一块活动显示器；活动 Space 属于 managed Space 集合；manifest 记录 permissions、host 和 topology。Screen Recording 缺失不会让本 case 假失败，但会让 `RM-CAPTURE-001` 明确 blocked。
 
 ### RM-EVT-001 — AppKit event entry and pointer monitors
 
-- Profile：`macos-27`、`accessibility`
+- Class：desktop-disruptive
+- Profile：macos-27、gui-session、accessibility
+- Capability：AppKit event entry and pointer monitors
+
 - Method：运行单 case，等待 application activated/hidden/unhidden，并接收 global/local mouse down/up。
 - Pass：global 和 local monitor 均安装；global mouse-down 保留 Option；三类 lifecycle event 均出现。
 
 ### RM-AX-001 — AX and CG window identity plus window facts
 
-- Profile：`macos-27`、`accessibility`
+- Class：agent-safe
+- Profile：macos-27、accessibility
+- Capability：AX and CG window identity plus window facts
+
 - Method：启动 AppKit helper，观察 appeared、moved、resized、minimized、restored、vanished，并验证 AX↔CGWindowID。
 - Pass：六类 Window Fact Change 全部出现；AX 与 CGWindowID 指向同一 helper 窗口；observer stop 后观察数为零。
 
-### RM-DESKTOP-001 — Desktop reads
+### RM-DESKTOP-001 — Desktop reads: windows, constraints, displays, and Spaces
 
-- Profile：`macos-27`、`accessibility`、`skylight`
+- Class：agent-safe
+- Profile：macos-27、accessibility、skylight
+- Capability：Desktop reads: windows, constraints, displays, and Spaces
+
 - Method：枚举 on-screen 窗口，读取 helper frame/title/层序/约束，再读取 display visible frame、managed Space、active Space 和窗口 Space membership。
 - Pass：helper 出现在枚举和层序中；约束为 320x200 到 900x700；active Space 属于当前显示器且窗口归属一致；pointer location 为有限值。
 
-### RM-WRITE-001 — Geometry writes and four-state selection
+### RM-WRITE-001 — Geometry writes, readback, clamps, and four-state selection
 
-- Profile：`macos-27`、`accessibility`、`skylight`
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、skylight
+- Capability：Geometry writes, readback, clamps, and four-state selection
+
 - Method：向 helper 写入 Normal 和 Centered frame，请求低于最小尺寸的 frame，再用真实 constraints 评估 Snapshot Proxy 与 Icon-Only。
 - Pass：所有 readback 在 domain tolerance 内；系统最小值夹取被观察到；写入不改变 container geometry；两个 proxy 状态被正确选中。
 
 ### RM-CAPTURE-001 — ScreenCaptureKit and stand-in lifecycle
 
-- Profile：`macos-27`、`screen-recording`、`accessibility`、`skylight`
+- Class：desktop-disruptive
+- Profile：macos-27、screen-recording、accessibility、skylight
+- Capability：ScreenCaptureKit and stand-in lifecycle
+
 - Method：抓取 helper 窗口，保存 PNG 到 evidence，呈现 production stand-in，读取 AppKit attributes 和 Space membership，然后连续 dismiss 两次。
 - Pass：截图非空且像素尺寸非零；stand-in 为 level 0、transient、非 managed、非 all-Spaces；第二次 dismiss 幂等；证据文件保留。
 
-### RM-INPUT-001 — Hotkeys, drag swap, split handles, overlays
+### RM-INPUT-001 — Global hotkeys, drag swap, split handles, and overlays
 
-- Profile：`macos-27`、`accessibility`、`input-monitoring`
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、input-monitoring
+- Capability：Global hotkeys, drag swap, split handles, and overlays
+
 - Method：验证 exact hotkey、downstream event consumption、合成硬件路径的 mouse down/drag/up、drag target、split handle 和 overlay。
 - Pass：精确热键只派发一次并被消费；非精确组合仍下传；成功 drop 只换一次槽位；miss 不改变树；handle/overlay 的 frame、level、cursor 和可见性符合 specs。
 
-### RM-FOCUS-001 — Focus, backdrop, floating layer
+### RM-FOCUS-001 — Focus, focus backdrop, and floating layer
 
-- Profile：`macos-27`、`accessibility`、`skylight`
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、skylight
+- Capability：Focus, focus backdrop, and floating layer
+
 - Method：按已知树执行方向焦点、AX activate/raise，呈现 focus bubble，再执行 floating raise、fallback、move、resize、clamp 与 tree/floating conversion。
 - Pass：焦点窗口和 helper 层成员关系符合目标；bubble frame、level、collection behavior、radius、border 符合 presentation spec；AXRaise 被接受，focus fallback 选中存活浮窗，floating 操作 readback 一致。
 - Evidence boundary：同 App helper 的 `AXRaise` 返回成功但 WindowServer 前后顺序不会稳定改变；真实可见层级由 `RM-VISUAL-002` 人工观察，不能从本 case 冒充。
 
 ### RM-FOCUS-002 — Focus Display cross-display command
 
-- Profile：`macos-27`、`accessibility`、`multi-display`、`multi-space`
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、multi-display、multi-space
+- Capability：Focus Display cross-display command
+
 - Method：在目标显示器当前 Space 放置 helper window，依次用方向与精确 `DisplayID` 调用真实 daemon 的 `focusDisplay`，读取系统 focused window、其 Space membership 与 daemon status。
 - Pass：命令返回 `focused`；实际 focused window 属于目标 Space；daemon `focusedWindowID` 与真实 AX focus 一致；exact ID 路径同样成立。
 - Evidence boundary：pointer-only 空显示器路径仍由 deterministic/fake 覆盖；该 case 只在目标 Space 存在可激活 managed window 时验证跨屏激活。缺少双显示器或两个 ordinary Space 时为 `BLOCKED`。
 
-### RM-DISPLAY-003 — Container move-to-display command
+### RM-RECON-001 — Manual Reconcile geometry convergence
 
-- Profile：`macos-27`、`accessibility`、`multi-display`、`multi-space`、`skylight`
-- Method：通过真实 daemon 把 focused helper 浮窗移动 `moveContainerToDisplay` 到另一块显示器；目标方向从实时显示器矩形解析，恢复方向也重新解析。方向路径完成后，再用精确 `DisplayID` 重复目标与恢复。每次 follow 都读取真实 AX focused window、其 Space membership、daemon `focusedWindowID` 和目标 Space 的 Floating Container/相对 geometry。
-- Pass：方向和 exact ID 命令均返回 `moved`；helper 进入目标显示器当前 Space 并恢复到源 Space；每次 follow 后实际 AX focus、目标 Space membership 与 daemon `focusedWindowID` 一致；容器留在目标 Floating Layer 而不是 tiling tree；相对 geometry 保持。缺少第二块显示器或所需普通 Space 时是 `BLOCKED`，不是 `PASS`。
-- Execution boundary：本 case 是自动 `desktop-disruptive` probe，允许切换 Space、抢焦点和写测试窗口；它不证明物理热插拔、Mission Control 中的人眼可见性或真实硬件输入，那些仍属于 `RM-DISPLAY-002` / visual cases。
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、skylight
+- Capability：Manual Reconcile geometry convergence
 
-### RM-RECON-001 — Manual Reconcile convergence
-
-- Profile：`macos-27`、`accessibility`、`skylight`
 - Method：把 helper 放到与期望容器不同的 frame，请求 Manual Reconcile，再走 production `apply_layout`。
 - Pass：Manual Reconcile 返回 `Ran`；layout report 为 0 errors；最终 frame 与目标在 tolerance 内。
 
-### RM-RESTORE-001 — Quit, signal restore, boundaries
+### RM-RESTORE-001 — Quit, signal restore, and restore boundaries
 
-- Profile：`macos-27`、`accessibility`、`skylight`
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、skylight
+- Capability：Quit, signal restore, and restore boundaries
+
 - Method：用两个临时 daemon 分别执行 quit RPC 与 SIGTERM restore；再验证普通屏外窗口、系统 clamp、最小化与隐藏边界。
 - Pass：两个 daemon 各记录一次 restore started/completed；屏外 helper 回到 visible area exactly once；最小化与隐藏窗口不被误移动。
 
-### RM-CLEANUP-001 — Residue guard
+### RM-CLEANUP-001 — Regression cleanup and residue guard
 
-- Profile：`macos-27`
+- Class：agent-safe
+- Profile：macos-27
+- Capability：Regression cleanup and residue guard
+
 - Method：runner 在前后执行 `cleanup-system-probes`，并在每个 probe case 后运行 `--check`。
 - Pass：无 orphan helper、临时 bundle、临时 daemon socket 或 run lock；失败会使整体 run 为 `FAIL`。
 
-## Conditional Cases
+### RM-SPACE-001 — Real Space switch and restore
 
-### RM-SPACE-001 — Real Space switch
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、multi-space、skylight
+- Capability：Real Space switch and restore
 
-- Profile：`multi-space`、`skylight`
 - Method：切换到一个不同的 managed Space，读回 current/active Space，再切回原 Space。
 - Pass：目标 Space 成为 current 与 active；原 Space 恢复。单 Space profile 是 `BLOCKED`。
 
-### RM-SPACE-002 — Two-window Container Space move
+### RM-SPACE-002 — Two-window Container Space move and restore
 
-- Profile：`multi-space`、`skylight`
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、multi-space、skylight
+- Capability：Two-window Container Space move and restore
+- Granularity：Move and restore are two phases of the same reversible capability; the restore phase proves ownership without introducing a second user-visible command or independently actionable behavior.
+- Spec basis：`.scratch/container-commands/spec.md` 的“跨 Space / 显示器移动”要求整个子树迁移、membership 完整后提交、目标树 no-Retile 接纳和源焦点回退；恢复阶段复用同一命令，证明本次 case 未遗留用户可见副作用，不是另一个独立能力。
+
 - Method：让真实 daemon 管理一个两窗口 Tiling split 和一个非空目标 Space leaf，聚焦 split 根容器后只发送一次默认 `follow=false` 的 `moveContainerToSpace`；读回两个叶子窗口的 membership、目标与源树结构和 daemon 当前 Space，再切到目标 Space 把同一 split 整体移回并切回源 Space。
 - Pass：两个叶子都进入目标 Space 且从源 Space 移除；目标既存 leaf 保持原 ContainerID/WindowID，新父 split 以 50/50 接纳完整 incoming split，且其 ContainerID、orientation、ratio 与两个叶子组成保持不变，证明没有 Retile；完整根移除后源焦点为 `none`，daemon 仍停留源 Space；恢复后两个 membership、源 split 树和目标原 leaf 恢复，最终只观察到一次 forward 与一次 restore 的 `moveContainerToSpace` 请求。单 Space 或 bridge 不可用时是 `BLOCKED`，不是 `PASS`。
 
 ### RM-DISPLAY-001 — Multi-display restore ownership
 
-- Profile：`multi-display`
+- Class：desktop-disruptive
+- Profile：macos-27、multi-display、skylight
+- Capability：Multi-display restore ownership
+
 - Method：把 helper 放到副屏 visible frame，执行空 parked set 的 graceful restore。
 - Pass：helper 留在副屏；`unrestored = 0`；无 diagnostics。单屏 profile 是 `BLOCKED`。
 
-### RM-APP-001 — Representative application lifecycle
+### RM-DISPLAY-003 — Container move-to-display command
 
-- Profile：TextEdit 与 Chromium/Electron
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、multi-display、multi-space、skylight
+- Capability：Container move-to-display command
+- Granularity：Direction and exact DisplayID are two selectors for the same moveContainerToDisplay capability; both move, follow, and restore invariants share one fixture and are not independently actionable.
+- Spec basis：`.scratch/container-commands/spec.md` 的“跨 Space / 显示器移动”同时规定方向/精确 DisplayID 选择器、真实 follow、Floating Container 归属和 relative geometry；其“测试决策”明确要求 `RM-DISPLAY-003` 在同一次真机 run 中验证这些不可分割的用户结果。
+
+- Method：通过真实 daemon 把 focused helper 浮窗移动 `moveContainerToDisplay` 到另一块显示器；目标方向从实时显示器矩形解析，恢复方向也重新解析。方向路径完成后，再用精确 `DisplayID` 重复目标与恢复。每次 follow 都读取真实 AX focused window、其 Space membership、daemon `focusedWindowID` 和目标 Space 的 Floating Container/相对 geometry。
+- Pass：方向和 exact ID 命令均返回 `moved`；helper 进入目标显示器当前 Space 并恢复到源 Space；每次 follow 后实际 AX focus、目标 Space membership 与 daemon `focusedWindowID` 一致；容器留在目标 Floating Layer 而不是 tiling tree；相对 geometry 保持。缺少第二块显示器或所需普通 Space 时是 `BLOCKED`，不是 `PASS`。
+- Execution boundary：本 case 是自动 `desktop-disruptive` probe，允许切换 Space、抢焦点和写测试窗口；它不证明物理热插拔、Mission Control 中的人眼可见性或真实硬件输入，那些仍属于 `RM-DISPLAY-002` / visual cases。
+- Geometry boundary：AX 读回可能把 requested frame 取整 1pt，因此 probe 的等待断言显式允许各轴 `<= 1pt`；`FloatingGeometry::rects_equal` 仍保持 domain 的严格 `< 1pt` 语义，不承担 Accessibility 取整容忍。
+
+## Conditional Cases
+
+### RM-APP-001 — Representative real-application lifecycle
+
+- Class：desktop-disruptive
+- Profile：macos-27、textedit、chrome-or-electron
+- Capability：Representative real-application lifecycle
+
 - Method：对隐藏、恢复、最小化、恢复、红点关闭、完全退出和跨 Space 移动逐项记录前后 `spool status` 与 AX facts。
 - Status：当前 `UNVERIFIED`；尚无通用工具时不得手填 `PASS`。
 
-### RM-RESCUE-001 — Orphan Rescue
+### RM-RESCUE-001 — Orphan Rescue and write-refusal recovery
 
-- Profile：安全 orphan fixture、Accessibility
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、fault-fixture
+- Capability：Orphan Rescue and write-refusal recovery
+
 - Method：构造屏外 orphan，运行 rescue；再用 Spool 自己 parked 的 helper 重复。
 - Status：当前 `UNVERIFIED`；不能用 Restore 用例冒充 Rescue。
 
-### RM-FAIL-001 — Permission and platform failure boundaries
+### RM-FAIL-001 — Permission denial and platform failure boundaries
 
-- Profile：专门测试身份、System Settings
+- Class：human-required
+- Profile：macos-27、system-settings
+- Capability：Permission denial and platform failure boundaries
+
 - Method：一次只改变一种权限或故障；记录 capability 结果、日志与恢复流程。
 - Status：`human-required` 且当前 `UNVERIFIED`。修改 TCC 前必须有显式人工操作。
 
-### RM-PERF-001 — Performance evidence
+### RM-PERF-001 — Idle, change, and scale performance evidence
 
-- Profile：性能工具
+- Class：desktop-disruptive
+- Profile：macos-27、performance-tools
+- Capability：Idle, change, and scale performance evidence
+
 - Method：在固定窗口集和工作负载下记录 CPU、wakeups、WindowServer activity、layout p50/p95 与 convergence，至少重复一次。
 - Status：当前 `UNVERIFIED`；度量值不等于通过阈值。
 
@@ -285,23 +357,46 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 ### RM-VISUAL-001 — Mission Control stand-in visibility
 
+- Class：human-required
+- Profile：macos-27、multi-space、physical-input
+- Capability：Mission Control stand-in visibility
+
 - Method：Agent `prepare`，人类按 F3 检查 stand-in 在目标 Space 的可见性，保存截图，Agent `verify`。
 - Pass：目标 Space 可见，其他 Space 不可见，证据已附加。
 
-### RM-VISUAL-002 — Cursor, animation, flicker, material
+### RM-VISUAL-002 — Physical cursor, animation, flicker, and material
+
+- Class：human-required
+- Profile：macos-27、physical-input、visual-observation
+- Capability：Physical cursor, animation, flicker, and material
 
 - Method：人类用真实 pointer 经过 split handle，并观察 proxy/restore 与 overlay 视觉；保存截图或短录像。
 - Pass：cursor 方向正确；无不预期动画、闪烁或层级错误；最终材质符合 presentation spec。
 
-### RM-DRAG-001 — Physical Chrome drag
+### RM-DRAG-001 — Physical Chrome drag and tab merge
+
+- Class：human-required
+- Profile：macos-27、chrome、physical-input
+- Capability：Physical Chrome drag and tab merge
 
 - Method：人类先无修饰拖动 Chrome 标签/窗口，再按住 Cmd+Alt 拖动窗口；Agent 在操作前后读取树与窗口事实。
 - Pass：无修饰拖动不被 Spool 打断，Chrome 原生合并成功；Cmd+Alt 只在 mouse-up 后交换一次；无 stuck dragging gate。
 
-### RM-DISPLAY-002 — Physical display hot-plug
+### RM-DISPLAY-002 — Physical display plug, unplug, and cross-display focus
+
+- Class：human-required
+- Profile：macos-27、multi-display、physical-input
+- Capability：Physical display plug, unplug, and cross-display focus
 
 - Method：人类拔插副屏，Agent 在每次变化前后记录 display、Space、window membership、focus 与最终可见性。
 - Pass：无窗口滞留屏外；副屏窗口不被错误吸到主屏；replug 后 Space 与焦点可恢复。
+
+## Current HEAD Evidence
+
+- Status：`PENDING_FINAL_ORCHESTRATION_RUN_ID`。
+- 本表必须由最终集成分支上的串行真机 run 填写；Ticket 01–04 与历史 Ticket 05/06 Answer 中的旧 run ID 都不是当前 HEAD 的完成证据。
+- 必需运行：`./scripts/real-machine-regression run --case RM-SPACE-002 --json`、`./scripts/real-machine-regression run --case RM-DISPLAY-003 --json`、`./scripts/test-system`、`./scripts/real-machine-regression run --suite core --json`。
+- 每项必须记录最终 commit、run ID、状态、host/profile 与证据边界；环境不满足时保持 `BLOCKED`，不得用历史 PASS 或 deterministic 绿灯替代。
 
 ## Evidence 与报告
 
@@ -327,7 +422,9 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 ## 维护规则
 
 - 新 case 使用稳定 ID：`RM-<DOMAIN>-<NNN>`。
-- 一个 case 只验证一个可独立判定的行为。
+- 一个 case 只验证一个 user-visible capability；该 capability 可以包含多个不可分割的 invariant。
+- 多个 invariant 只有在共享同一 fixture、同一用户动作，且任一项失败都会使该 capability 不能独立判为成立时才可聚合；能独立触发或独立恢复的行为必须拆成不同 case。
+- 聚合型 case 必须在 runner 与 runbook 中使用完全相同的 `Granularity` rationale，并写明对应 spec 依据；机械检查会比较 heading、suite、execution class、profile、capability 与 rationale。
 - 新 case 必须同时更新 runner registry、本文件与至少一个可执行 evidence path。
 - 删除、合并或改名 case 时，说明旧 case 的替代 evidence。
 - `human-required` case 必须提供 `prepare` 与 `verify` 流程。

@@ -23,3 +23,5 @@ follow 证据不再只读 daemon status：每次移动后同时读取真实 AX f
 真机 run `20261118T114200-41985` 为 PASS。实际显示器方向为 `down/up`，方向和精确 DisplayID 两条路径均完成 target/follow/restore；真实 AX focus、WindowServer Space membership 与 daemon `focusedWindowID` 一致，目标 Space 保持 Floating Container，相对 geometry 与 cleanup 恢复通过。runbook/runner 均为自动 core `desktop-disruptive`。
 
 证据边界：该 probe 不证明物理热插拔、Mission Control 中人眼可见性或真实硬件输入；这些仍不属于本 case。
+
+Ticket 06 hardening correction：run `20261118T114200-41985` 是上述历史证据，不覆盖后续的 domain tolerance 撤回、probe-local 1pt helper、display cycle 去重及 runner/runbook 合约修订。最终 HEAD 真机状态为 `PENDING_FINAL_ORCHESTRATION_RUN_ID`，不得把该历史 PASS 当作当前完成证据。

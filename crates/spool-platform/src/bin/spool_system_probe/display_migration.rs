@@ -17,6 +17,17 @@ enum DisplayMoveTarget<'a> {
     Id(&'a spool_domain::DisplayId),
 }
 
+struct FloatingDisplayMoveCycle<'a> {
+    label: &'a str,
+    target_request_id: &'a str,
+    restore_request_id: &'a str,
+    target: DisplayMoveTarget<'a>,
+    restore_target: DisplayMoveTarget<'a>,
+    source_space: spool_domain::SpaceId,
+    target_space: spool_domain::SpaceId,
+    verify_original_restore: Option<Rect>,
+}
+
 pub(super) fn probe_container_display_move(
     desktop: &SystemDesktop,
     window_ids: &[WindowId],
@@ -121,134 +132,43 @@ pub(super) fn probe_container_display_move(
             )));
         }
 
-        let direction_target_frame = read_floating_frame(desktop, window_id, "direction target")?;
-        let direction_target_expected = translated_floating_frame(
-            direction_target_frame,
-            source_display.visible_frame,
-            target_display.visible_frame,
-        );
-        let moved = send_display_move_rpc(
-            &socket,
-            "display-move-direction-target",
-            DisplayMoveTarget::Direction(direction),
-            true,
-        )?;
-        require_moved(&moved, "direction target", &probe_root.join("daemon.log"))?;
-        wait_for_follow_agreement(
+        run_floating_display_move_cycle(
             desktop,
             &socket,
             window_id,
-            target_space,
-            "direction target follow",
-        )?;
-        wait_for_floating_frame(
-            desktop,
-            window_id,
-            direction_target_expected,
-            "direction target geometry",
-        )?;
-        verify_floating_container(&socket, target_space, window_id, "direction target")?;
-
-        let direction_restore_frame = read_floating_frame(desktop, window_id, "direction restore")?;
-        let direction_restore_expected = translated_floating_frame(
-            direction_restore_frame,
-            target_display.visible_frame,
-            source_display.visible_frame,
-        );
-        let restored = send_display_move_rpc(
-            &socket,
-            "display-move-direction-restore",
-            DisplayMoveTarget::Direction(restore_direction),
-            true,
-        )?;
-        require_moved(
-            &restored,
-            "direction restore",
+            &source_display,
+            &target_display,
             &probe_root.join("daemon.log"),
+            FloatingDisplayMoveCycle {
+                label: "direction",
+                target_request_id: "display-move-direction-target",
+                restore_request_id: "display-move-direction-restore",
+                target: DisplayMoveTarget::Direction(direction),
+                restore_target: DisplayMoveTarget::Direction(restore_direction),
+                source_space,
+                target_space,
+                verify_original_restore: Some(original_frame),
+            },
         )?;
-        wait_for_follow_agreement(
+        let exact_target_expected = run_floating_display_move_cycle(
             desktop,
             &socket,
             window_id,
-            source_space,
-            "direction restore follow",
-        )?;
-        wait_for_floating_frame(
-            desktop,
-            window_id,
-            direction_restore_expected,
-            "direction restore geometry",
-        )?;
-        wait_for_floating_frame(
-            desktop,
-            window_id,
-            original_frame,
-            "direction restore original geometry",
-        )?;
-        verify_floating_container(&socket, source_space, window_id, "direction restore")?;
-
-        let exact_target_frame = read_floating_frame(desktop, window_id, "exact-display target")?;
-        let exact_target_expected = translated_floating_frame(
-            exact_target_frame,
-            source_display.visible_frame,
-            target_display.visible_frame,
-        );
-        let exact_target = send_display_move_rpc(
-            &socket,
-            "display-move-exact-target",
-            DisplayMoveTarget::Id(&target_display.id),
-            true,
-        )?;
-        require_moved(
-            &exact_target,
-            "exact-display target",
+            &source_display,
+            &target_display,
             &probe_root.join("daemon.log"),
+            FloatingDisplayMoveCycle {
+                label: "exact-display",
+                target_request_id: "display-move-exact-target",
+                restore_request_id: "display-move-exact-restore",
+                target: DisplayMoveTarget::Id(&target_display.id),
+                restore_target: DisplayMoveTarget::Id(&source_display.id),
+                source_space,
+                target_space,
+                verify_original_restore: None,
+            },
         )?;
-        wait_for_follow_agreement(
-            desktop,
-            &socket,
-            window_id,
-            target_space,
-            "exact-display target follow",
-        )?;
-        wait_for_floating_frame(
-            desktop,
-            window_id,
-            exact_target_expected,
-            "exact-display target geometry",
-        )?;
-        verify_floating_container(&socket, target_space, window_id, "exact-display target")?;
 
-        let exact_restore_frame = read_floating_frame(desktop, window_id, "exact-display restore")?;
-        let exact_restore_expected = translated_floating_frame(
-            exact_restore_frame,
-            target_display.visible_frame,
-            source_display.visible_frame,
-        );
-        let exact_restore = send_display_move_rpc(
-            &socket,
-            "display-move-exact-restore",
-            DisplayMoveTarget::Id(&source_display.id),
-            true,
-        )?;
-        require_moved(
-            &exact_restore,
-            "exact-display restore",
-            &probe_root.join("daemon.log"),
-        )?;
-        wait_for_follow_agreement(
-            desktop,
-            &socket,
-            window_id,
-            source_space,
-            "exact-display restore follow",
-        )?;
-        wait_for_floating_frame(
-            desktop,
-            window_id,
-            exact_restore_expected,
-            "exact-display restore geometry",
-        )?;
         verify_floating_container(&socket, source_space, window_id, "exact-display restore")?;
 
         probe_log!(
@@ -282,13 +202,8 @@ pub(super) fn probe_container_display_move(
     result.map(|_| ProbeOutcome::Passed)
 }
 
-fn send_display_move_rpc(
-    socket: &Path,
-    id: &str,
-    target: DisplayMoveTarget<'_>,
-    follow: bool,
-) -> Result<String, ProbeFailure> {
-    let params = match target {
+fn display_move_parameters(target: DisplayMoveTarget<'_>, follow: bool) -> serde_json::Value {
+    match target {
         DisplayMoveTarget::Direction(direction) => serde_json::json!({
             "direction": direction.as_str(),
             "follow": follow.to_string(),
@@ -297,7 +212,16 @@ fn send_display_move_rpc(
             "displayId": display_id.0,
             "follow": follow.to_string(),
         }),
-    };
+    }
+}
+
+fn send_display_move_rpc(
+    socket: &Path,
+    id: &str,
+    target: DisplayMoveTarget<'_>,
+    follow: bool,
+) -> Result<String, ProbeFailure> {
+    let params = display_move_parameters(target, follow);
     let request = serde_json::json!({
         "id": id,
         "method": "moveContainerToDisplay",
@@ -321,6 +245,76 @@ fn require_moved(response: &str, label: &str, daemon_log: &Path) -> Result<(), P
     Err(ProbeFailure::Failed(format!(
         "{label} returned unexpected response: {response}; daemon log: {log}"
     )))
+}
+
+fn run_floating_display_move_cycle(
+    desktop: &SystemDesktop,
+    socket: &Path,
+    window_id: WindowId,
+    source_display: &spool_domain::DisplayInfo,
+    target_display: &spool_domain::DisplayInfo,
+    daemon_log: &Path,
+    cycle: FloatingDisplayMoveCycle<'_>,
+) -> Result<Rect, ProbeFailure> {
+    let target_label = format!("{} target", cycle.label);
+    let target_frame = read_floating_frame(desktop, window_id, &target_label)?;
+    let expected_target_frame = translated_floating_frame(
+        target_frame,
+        source_display.visible_frame,
+        target_display.visible_frame,
+    );
+    let moved = send_display_move_rpc(socket, cycle.target_request_id, cycle.target, true)?;
+    require_moved(&moved, &target_label, daemon_log)?;
+    let follow_label = format!("{target_label} follow");
+    wait_for_follow_agreement(
+        desktop,
+        socket,
+        window_id,
+        cycle.target_space,
+        &follow_label,
+    )?;
+    wait_for_floating_frame(
+        desktop,
+        window_id,
+        expected_target_frame,
+        &format!("{target_label} geometry"),
+    )?;
+    verify_floating_container(socket, cycle.target_space, window_id, &target_label)?;
+
+    let restore_label = format!("{} restore", cycle.label);
+    let restore_frame = read_floating_frame(desktop, window_id, &restore_label)?;
+    let expected_restore_frame = translated_floating_frame(
+        restore_frame,
+        target_display.visible_frame,
+        source_display.visible_frame,
+    );
+    let restored =
+        send_display_move_rpc(socket, cycle.restore_request_id, cycle.restore_target, true)?;
+    require_moved(&restored, &restore_label, daemon_log)?;
+    let restore_follow_label = format!("{restore_label} follow");
+    wait_for_follow_agreement(
+        desktop,
+        socket,
+        window_id,
+        cycle.source_space,
+        &restore_follow_label,
+    )?;
+    wait_for_floating_frame(
+        desktop,
+        window_id,
+        expected_restore_frame,
+        &format!("{restore_label} geometry"),
+    )?;
+    if let Some(original_frame) = cycle.verify_original_restore {
+        wait_for_floating_frame(
+            desktop,
+            window_id,
+            original_frame,
+            &format!("{restore_label} original geometry"),
+        )?;
+    }
+    verify_floating_container(socket, cycle.source_space, window_id, &restore_label)?;
+    Ok(expected_target_frame)
 }
 
 fn wait_for_follow_agreement(
@@ -390,7 +384,9 @@ fn wait_for_floating_frame(
             .live_window(window_id)
             .map_err(|error| ProbeFailure::Failed(format!("{label} frame readback: {error}")))?
             .and_then(|window| window.frame);
-        if observed.is_some_and(|frame| FloatingGeometry::rects_equal(frame, expected)) {
+        if observed
+            .is_some_and(|frame| floating_frames_match_with_accessibility_rounding(frame, expected))
+        {
             return Ok(());
         }
         if Instant::now() >= deadline {
@@ -498,6 +494,14 @@ fn display_move_directions(
     Some((direction_to, direction_back))
 }
 
+fn floating_frames_match_with_accessibility_rounding(observed: Rect, expected: Rect) -> bool {
+    const ACCESSIBILITY_ROUNDING_TOLERANCE: f64 = 1.0;
+    (observed.origin.x - expected.origin.x).abs() <= ACCESSIBILITY_ROUNDING_TOLERANCE
+        && (observed.origin.y - expected.origin.y).abs() <= ACCESSIBILITY_ROUNDING_TOLERANCE
+        && (observed.size.width - expected.size.width).abs() <= ACCESSIBILITY_ROUNDING_TOLERANCE
+        && (observed.size.height - expected.size.height).abs() <= ACCESSIBILITY_ROUNDING_TOLERANCE
+}
+
 fn translated_floating_frame(frame: Rect, old: Rect, new: Rect) -> Rect {
     let center_x = frame.origin.x + frame.size.width / 2.0;
     let center_y = frame.origin.y + frame.size.height / 2.0;
@@ -542,6 +546,35 @@ mod tests {
             name: id.into(),
             is_active: id == "source",
         }
+    }
+
+    #[test]
+    fn accessibility_rounding_tolerance_is_explicit_to_the_probe() {
+        let expected = Rect::new(10.0, 20.0, 100.0, 200.0);
+        let one_point = Rect::new(11.0, 20.0, 100.0, 200.0);
+        let beyond_rounding = Rect::new(11.01, 20.0, 100.0, 200.0);
+
+        assert!(!FloatingGeometry::rects_equal(expected, one_point));
+        assert!(floating_frames_match_with_accessibility_rounding(
+            expected, one_point
+        ));
+        assert!(!floating_frames_match_with_accessibility_rounding(
+            expected,
+            beyond_rounding
+        ));
+    }
+
+    #[test]
+    fn display_move_parameters_preserve_direction_and_exact_display_id() {
+        assert_eq!(
+            display_move_parameters(DisplayMoveTarget::Direction(FocusDirection::Right), true),
+            serde_json::json!({"direction": "right", "follow": "true"})
+        );
+        let display_id = spool_domain::DisplayId("exact-target".into());
+        assert_eq!(
+            display_move_parameters(DisplayMoveTarget::Id(&display_id), false),
+            serde_json::json!({"displayId": "exact-target", "follow": "false"})
+        );
     }
 
     #[test]
