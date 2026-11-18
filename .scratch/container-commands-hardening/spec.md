@@ -26,6 +26,9 @@
 1. **01 — 隔离 WindowServer bridge 并保留精确移动结果。** 无前置；建立 worker seam、四态结果、进程级故障测试和单窗口真机闭环。
 2. **02 — 真实迁移 Tiling split 子树到另一个 Space。** 阻塞于 01；证明多窗口 Batch、目标树接纳、源焦点回退和恢复。
 3. **03 — 跨显示器移动的真实 follow 与测试分类。** 阻塞于 01；证明方向与精确 DisplayID、实际 follow 焦点、Floating 语义和 runbook 分类一致。
+4. **04 — Uncertain dispatch 安全提交门禁。** 无前置；修复 started 后非法协议误分类与源/目标 transient membership 下的过早提交。
+5. **05 — Worker 协议边界与 fallback 证据。** 阻塞于 04；收敛进程协议架构边界、module 拆分和 legacy fallback 测试。
+6. **06 — 真机 case 与证据契约收口。** 阻塞于 04；统一 profile/分类/粒度、当前 HEAD 证据，并撤回未经授权的全局 geometry 变更。
 
 ## 完成定义
 
