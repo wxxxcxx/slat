@@ -98,11 +98,174 @@ def test_evidence_descendant_may_only_change_evidence_documents():
         [
             "docs/agents/real-machine-regression.md",
             ".scratch/container-commands-hardening/issues/06-real-machine-evidence-contract.md",
+            ".scratch/container-commands-hardening/spec.md",
             "crates/spool-platform/src/window_space_worker/supervisor.rs",
         ],
     )
 
+    assert any("spec.md" in error and "runtime code" in error for error in errors), errors
     assert any("supervisor.rs" in error and "runtime code" in error for error in errors), errors
+
+
+def test_evidence_content_allows_only_ticket_evidence_fields():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+    before = """# 01: Worker
+
+Status: claimed
+
+- [ ] first acceptance
+- [x] second acceptance
+
+## Answer
+
+old answer
+
+## Notes
+
+unchanged body
+"""
+    after = """# 01: Worker
+
+Status: resolved
+
+- [x] first acceptance
+- [x] second acceptance
+
+## Answer
+
+new answer with evidence
+
+## Notes
+
+unchanged body
+"""
+
+    assert contract["validate_evidence_content"](path, before, after) == []
+
+
+def test_evidence_content_rejects_ticket_body_or_acceptance_text_changes():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+    before = """# 01: Worker
+
+Status: claimed
+
+- [ ] first acceptance
+
+## Answer
+
+old answer
+
+## Notes
+
+unchanged body
+"""
+    changed_acceptance = before.replace("first acceptance", "different acceptance")
+    changed_body = before.replace("unchanged body", "changed body")
+
+    errors = contract["validate_evidence_content"](path, before, changed_acceptance)
+    assert any("outside Status, acceptance boxes, or Answer" in error for error in errors), errors
+    errors = contract["validate_evidence_content"](path, before, changed_body)
+    assert any("outside Status, acceptance boxes, or Answer" in error for error in errors), errors
+
+
+def test_evidence_content_allows_only_current_head_evidence_in_runbook():
+    contract = evidence_contract()
+    path = Path("docs/agents/real-machine-regression.md")
+    before = """# Runbook
+
+Stable instructions.
+
+## Current HEAD Evidence
+
+- old evidence
+
+## Evidence 与报告
+
+Stable reporting rules.
+"""
+    after = """# Runbook
+
+Stable instructions.
+
+## Current HEAD Evidence
+
+- current evidence
+
+## Evidence 与报告
+
+Stable reporting rules.
+"""
+    changed_instructions = after.replace("Stable instructions.", "Changed instructions.")
+
+    assert contract["validate_evidence_content"](path, before, after) == []
+    errors = contract["validate_evidence_content"](path, before, changed_instructions)
+    assert any("outside Current HEAD Evidence" in error for error in errors), errors
+
+
+def evidence_ticket_text(status="claimed", checked=True):
+    marker = "x" if checked else " "
+    return f"""# 01: Worker
+
+Status: {status}
+
+- [{marker}] first acceptance
+- [x] second acceptance
+
+## Answer
+
+Runtime code commit `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`.
+RM-SPACE-002 `20261118T130312-90123` duration `11.448s` windows `147026,147027`.
+RM-DISPLAY-003 `20261118T130336-90241` duration `15.369s` windows `147048`.
+core `20261118T130523-90660` RM-SPACE-002 duration `11.145s` windows `148131,148132`;
+RM-DISPLAY-003 duration `14.656s` windows `148170`.
+"""
+
+
+def parsed_evidence():
+    return {
+        "runtime_commit": "a" * 40,
+        "cases": {
+            "RM-SPACE-002": {
+                "run_id": "20261118T130312-90123",
+                "duration_seconds": 11.448,
+                "windows": ["147026", "147027"],
+            },
+            "RM-DISPLAY-003": {
+                "run_id": "20261118T130336-90241",
+                "duration_seconds": 15.369,
+                "windows": ["147048"],
+            },
+        },
+        "core_run_id": "20261118T130523-90660",
+        "core_cases": {
+            "RM-SPACE-002": {
+                "duration_seconds": 11.145,
+                "windows": ["148131", "148132"],
+            },
+            "RM-DISPLAY-003": {
+                "duration_seconds": 14.656,
+                "windows": ["148170"],
+            },
+        },
+    }
+
+
+def test_evidence_ticket_status_may_be_claimed_or_resolved_with_complete_evidence():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+
+    assert contract["validate_evidence_ticket_text"](
+        path, evidence_ticket_text("claimed", checked=False), parsed_evidence()
+    ) == []
+    assert contract["validate_evidence_ticket_text"](
+        path, evidence_ticket_text("resolved", checked=True), parsed_evidence()
+    ) == []
+    unresolved_errors = contract["validate_evidence_ticket_text"](
+        path, evidence_ticket_text("resolved", checked=False), parsed_evidence()
+    )
+    assert any("unchecked acceptance" in error for error in unresolved_errors), unresolved_errors
 
 
 def test_current_evidence_recognizes_pending_and_runtime_metadata():
@@ -119,6 +282,8 @@ def test_current_evidence_recognizes_pending_and_runtime_metadata():
 - `RM-SPACE-002`：run `20261118T130312-90123`，PASS，duration `11.448s`，window IDs `147026,147027`。
 - `RM-DISPLAY-003`：run `20261118T130336-90241`，PASS，duration `15.369s`，window IDs `147048`。
 - Full core suite：run `20261118T130523-90660`，16/16 PASS。
+- Core `RM-SPACE-002`：duration `11.145s`，window IDs `148131,148132`。
+- Core `RM-DISPLAY-003`：duration `14.656s`，window IDs `148170`。
 
 ## Evidence 与报告
 """
@@ -129,6 +294,23 @@ def test_current_evidence_recognizes_pending_and_runtime_metadata():
     assert parsed["cases"]["RM-SPACE-002"]["windows"] == ["147026", "147027"], parsed
     assert parsed["cases"]["RM-DISPLAY-003"]["duration_seconds"] == 15.369, parsed
     assert parsed["core_run_id"] == "20261118T130523-90660", parsed
+    assert parsed["core_cases"]["RM-SPACE-002"]["windows"] == ["148131", "148132"], parsed
+    assert parsed["core_cases"]["RM-DISPLAY-003"]["duration_seconds"] == 14.656, parsed
+
+
+def test_manifest_retains_case_duration_for_core_contract_checks():
+    runner = runpy.run_path(str(ROOT / "scripts" / "real-machine-regression"))
+    manifest = {"cases": [{"case": "RM-SPACE-002", "status": "PENDING"}]}
+    record = {
+        "case": "RM-SPACE-002",
+        "status": "PASS",
+        "reason": None,
+        "duration_seconds": 11.145,
+    }
+
+    runner["update_manifest_case"](manifest, record)
+
+    assert manifest["cases"][0]["duration_seconds"] == 11.145, manifest
 
 
 def test_command_output_is_stripped_for_git_hashes():
@@ -141,6 +323,11 @@ if __name__ == "__main__":
     test_case_class_profile_and_capability_must_match_runner()
     test_aggregated_capability_requires_matching_granularity_rationale()
     test_evidence_descendant_may_only_change_evidence_documents()
+    test_evidence_content_allows_only_ticket_evidence_fields()
+    test_evidence_content_rejects_ticket_body_or_acceptance_text_changes()
+    test_evidence_content_allows_only_current_head_evidence_in_runbook()
+    test_evidence_ticket_status_may_be_claimed_or_resolved_with_complete_evidence()
     test_current_evidence_recognizes_pending_and_runtime_metadata()
+    test_manifest_retains_case_duration_for_core_contract_checks()
     test_command_output_is_stripped_for_git_hashes()
     print("real-machine doc contract tests passed")

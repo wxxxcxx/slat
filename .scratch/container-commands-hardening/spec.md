@@ -23,7 +23,7 @@
 
 ## Tickets
 
-1. **01 — 隔离 WindowServer bridge 并保留精确移动结果。** 无前置；建立 worker seam、四态结果、进程级故障测试和单窗口真机闭环。
+1. **01 — 隔离 WindowServer bridge 并保留精确移动结果。** 无前置；建立 worker seam、四态结果、进程级故障测试和两窗口真机闭环；同一 batch 路径同时覆盖单窗口能力。
 2. **02 — 真实迁移 Tiling split 子树到另一个 Space。** 阻塞于 01；证明多窗口 Batch、目标树接纳、源焦点回退和恢复。
 3. **03 — 跨显示器移动的真实 follow 与测试分类。** 阻塞于 01；证明方向与精确 DisplayID、实际 follow 焦点、Floating 语义和 runbook 分类一致。
 4. **04 — Uncertain dispatch 安全提交门禁。** 无前置；修复 started 后非法协议误分类与源/目标 transient membership 下的过早提交。
@@ -38,4 +38,4 @@
 
 - Ticket 01 已建立 same-executable hidden worker、版本化请求/事件协议、四态结果、硬超时与输出上限；daemon 与 system-probe 入口都在 AppKit/CLI startup 前路由 hidden worker。
 - 确定性进程测试使用可注入 child command 覆盖 spawn failure、dispatch 前 unsupported/failed、`started` 后 signal/timeout/stdout truncation/malformed protocol，并断言 supervising process 存活。成功 bridge/legacy 的真实 ObjC/SLS dispatch 不在这些 fake child 测试范围内。
-- `RM-SPACE-002` clean run `20261118T133210-7359` 为 PASS：两个 split 窗口 `147832,147833` 在 `11.532s` 内完成目标 Space 迁移与恢复；多窗口 split 和跨显示器 follow 分别由 Ticket 02/03 收口。
+- `RM-SPACE-002` 以两个 split 窗口完成目标 Space 迁移与恢复，同时覆盖多窗口 batch 与单窗口能力；最终 clean-HEAD run ID、窗口 ID 与 duration 以 runbook 的 Current HEAD Evidence 为准。多窗口 split 和跨显示器 follow 分别由 Ticket 02/03 收口。

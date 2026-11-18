@@ -712,10 +712,9 @@ def new_manifest(
 def update_manifest_case(manifest: Dict[str, Any], record: Dict[str, Any]) -> None:
     for entry in manifest["cases"]:
         if entry["case"] == record["case"]:
-            entry["status"] = record["status"]
-            entry["reason"] = record.get("reason")
+            entry.update(record)
             return
-    manifest["cases"].append(record)
+    manifest["cases"].append(dict(record))
 
 
 def print_case_line(record: Dict[str, Any], json_output: bool) -> None:
