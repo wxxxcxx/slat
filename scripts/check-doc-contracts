@@ -77,6 +77,32 @@ def check_real_machine_core_contract() -> None:
             fail(f"{case_id} is missing from docs/agents/real-machine-regression.md")
 
 
+def check_real_machine_execution_classes() -> None:
+    module = runpy.run_path(str(RM_RUNNER))
+    cases = module["CASES"]
+    document = RM_DOC.read_text(encoding="utf-8")
+    case = next((case for case in cases if case.case_id == "RM-DISPLAY-003"), None)
+    if case is None:
+        fail("RM-DISPLAY-003 is missing from the real-machine runner")
+    if case.suite != "core" or case.execution_class != "desktop-disruptive":
+        fail(
+            "RM-DISPLAY-003 must remain an automatic core desktop-disruptive case: "
+            f"suite={case.suite} class={case.execution_class}"
+        )
+    core_section = document.split("## Core Cases", 1)
+    if len(core_section) != 2:
+        fail("real-machine runbook is missing the core cases section")
+    core_text = core_section[1].split("\n## ", 1)[0]
+    human_section = document.split("## Human-required Cases", 1)
+    if len(human_section) != 2:
+        fail("real-machine runbook is missing the human-required cases section")
+    human_text = human_section[1].split("\n## ", 1)[0]
+    if "RM-DISPLAY-003" not in core_text:
+        fail("RM-DISPLAY-003 is missing from the runbook's automatic core cases")
+    if "RM-DISPLAY-003" in human_text:
+        fail("RM-DISPLAY-003 is incorrectly documented as human-required")
+
+
 def check_changed_tickets() -> None:
     for path in sorted(changed_paths()):
         if not path.is_file() or path.suffix != ".md" or "/issues/" not in path.as_posix():
@@ -93,6 +119,7 @@ def check_changed_tickets() -> None:
 def main() -> int:
     check_default_key_contract()
     check_real_machine_core_contract()
+    check_real_machine_execution_classes()
     check_changed_tickets()
     print("document contracts passed")
     return 0

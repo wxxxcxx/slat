@@ -212,6 +212,13 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Pass：命令返回 `focused`；实际 focused window 属于目标 Space；daemon `focusedWindowID` 与真实 AX focus 一致；exact ID 路径同样成立。
 - Evidence boundary：pointer-only 空显示器路径仍由 deterministic/fake 覆盖；该 case 只在目标 Space 存在可激活 managed window 时验证跨屏激活。缺少双显示器或两个 ordinary Space 时为 `BLOCKED`。
 
+### RM-DISPLAY-003 — Container move-to-display command
+
+- Profile：`macos-27`、`accessibility`、`multi-display`、`multi-space`、`skylight`
+- Method：通过真实 daemon 把 focused helper 浮窗移动 `moveContainerToDisplay` 到另一块显示器；目标方向从实时显示器矩形解析，恢复方向也重新解析。方向路径完成后，再用精确 `DisplayID` 重复目标与恢复。每次 follow 都读取真实 AX focused window、其 Space membership、daemon `focusedWindowID` 和目标 Space 的 Floating Container/相对 geometry。
+- Pass：方向和 exact ID 命令均返回 `moved`；helper 进入目标显示器当前 Space 并恢复到源 Space；每次 follow 后实际 AX focus、目标 Space membership 与 daemon `focusedWindowID` 一致；容器留在目标 Floating Layer 而不是 tiling tree；相对 geometry 保持。缺少第二块显示器或所需普通 Space 时是 `BLOCKED`，不是 `PASS`。
+- Execution boundary：本 case 是自动 `desktop-disruptive` probe，允许切换 Space、抢焦点和写测试窗口；它不证明物理热插拔、Mission Control 中的人眼可见性或真实硬件输入，那些仍属于 `RM-DISPLAY-002` / visual cases。
+
 ### RM-RECON-001 — Manual Reconcile convergence
 
 - Profile：`macos-27`、`accessibility`、`skylight`
@@ -290,12 +297,6 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 - Method：人类先无修饰拖动 Chrome 标签/窗口，再按住 Cmd+Alt 拖动窗口；Agent 在操作前后读取树与窗口事实。
 - Pass：无修饰拖动不被 Spool 打断，Chrome 原生合并成功；Cmd+Alt 只在 mouse-up 后交换一次；无 stuck dragging gate。
-
-### RM-DISPLAY-003 — Container move-to-display command
-
-- Profile：`multi-display`、`multi-space`、`skylight`
-- Method：把 focused helper 浮窗通过真实 daemon 的 `moveContainerToDisplay` 移到另一块显示器，验证 follow、membership、Floating Container 与相对 frame，再移回源显示器。
-- Pass：命令返回 `moved`；目标显示器当前 Space 拥有该容器；容器仍在 Floating Layer；follow 聚焦该窗口；相对几何保持；helper 恢复源 Space。缺少第二块显示器或普通 Space 时是 `BLOCKED`。
 
 ### RM-DISPLAY-002 — Physical display hot-plug
 
