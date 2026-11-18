@@ -1,0 +1,32 @@
+# WindowSpace bridge 故障隔离与容器迁移证据
+
+> **Status:** ready-for-agent
+> **来源：** `.scratch/container-commands/spec.md`、ADR-0013，以及 2026-11-18 双轴代码评审与随后完成的代码库设计。
+> **范围：** 只收敛 macOS 27 Window-to-Space bridge 的故障隔离、多窗口子树真机证据和跨显示器 follow 证据；不重新定义容器命令的领域语义。
+
+## 问题陈述
+
+现有生产路径直接在 daemon 地址空间调用私有 WindowServer dispatcher。ABI 检查不能防止 dispatcher 在运行时触发 signal、Objective-C exception 或协议失败；一旦发生，整个 daemon 可能退出。现有真机 case 又只移动单窗口，跨显示器 case 仅凭 daemon 状态声称 follow 成功，无法证明完整能力。
+
+## 核心决策
+
+- 保留 `WindowSpaceMoving` 这个外部 interface；不新增 domain port。
+- 私有 bridge 在一个由 Spool 控制的 one-shot child worker 中执行；daemon 只负责监督、membership 读回和 Engine 提交。
+- 移动结果为 `Dispatched`、`Unsupported`、`Failed` 或 `Indeterminate`：
+  - `Unsupported` 与 `Failed` 只在 dispatch 开始前产生；
+  - `Dispatched` 表示 dispatcher 已返回；
+  - `Indeterminate` 表示 worker 已开始 dispatch，但随后崩溃、超时或协议截断；
+  - `Dispatched` 和 `Indeterminate` 都必须以 membership 读回决定最终用户结果。
+- bridge 已开始后不得自动 fallback 到旧 SLS；旧 SLS 只用于调用前确认 bridged 能力不可用的旧系统。
+- 整个容器子树的窗口作为一个 Batch 一次提交，不拆成逐窗口重试。
+- 真机 follow 必须读回实际系统焦点，不能只相信 daemon 内部状态。
+
+## Tickets
+
+1. **01 — 隔离 WindowServer bridge 并保留精确移动结果。** 无前置；建立 worker seam、四态结果、进程级故障测试和单窗口真机闭环。
+2. **02 — 真实迁移 Tiling split 子树到另一个 Space。** 阻塞于 01；证明多窗口 Batch、目标树接纳、源焦点回退和恢复。
+3. **03 — 跨显示器移动的真实 follow 与测试分类。** 阻塞于 01；证明方向与精确 DisplayID、实际 follow 焦点、Floating 语义和 runbook 分类一致。
+
+## 完成定义
+
+全部 ticket 完成后，回到 `.scratch/container-commands/spec.md` 与 Ticket 07 做整体验收：相关 deterministic、contract、E2E、system 与完整 core 真机套件必须通过，最终代码评审不得遗留高/中严重度问题。
