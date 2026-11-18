@@ -393,7 +393,16 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 ## Current HEAD Evidence
 
-- Status：`PENDING_FINAL_ORCHESTRATION_RUN_ID`。closeout-fix runtime commit 完成后，再在 clean HEAD 上串行执行 deep preflight、Space/Display 定向 case、test-system 与完整 core，并只把实际 run ID、窗口 ID、duration 和结果写入本节。
+- Runtime code commit：`06bfd33a617e3a4fc9ac53ac2a12163679da84f4`，clean worktree。
+- `RM-SPACE-002`：run `20261118T151141-55126`，PASS，duration `11.667s`，window IDs `150318,150319`。
+- `RM-DISPLAY-003`：run `20261118T151154-55192`，PASS，duration `15.312s`，window IDs `150340`。
+- Full core suite：run `20261118T151323-55528`，16/16 PASS。
+- Core `RM-SPACE-002`：duration `11.138s`，window IDs `150599,150600`。
+- Core `RM-DISPLAY-003`：duration `15.158s`，window IDs `150638`。
+- `./scripts/feature-preflight --deep --json`：PASS，`blocked = []`；全部 required profiles PASS。
+- `./scripts/test-system`：PASS，`system_probe=passed`，cleanup 无残留。
+- 环境：macOS 27.0.1 build 26A434，arm64，双显示器，两块显示器各 2 个 ordinary Space，Accessibility/Screen Recording granted。
+- 证据边界：private bridge、Space/Display membership/focus 与 helper cleanup 由上述真实 run 覆盖；signal/timeout/非法协议、真实 kill/reap 后的迟到 reader `Finished` 收集以及 malformed/unsupported versus missing Mach-O symbol planning 由确定性进程/capability tests 覆盖，未声称人为破坏真实系统 ABI。
 
 ### Runtime code commit 与 evidence-only descendant
 

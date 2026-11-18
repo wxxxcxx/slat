@@ -36,11 +36,11 @@ TDD 按红→绿推进：
 - `./scripts/test-e2e`：PASS。
 - `./scripts/test-system`：PASS，`system_probe=passed`，cleanup 无残留。
 - `./scripts/build`：PASS，产物位于 `.build/product/`。
-- `RM-SPACE-002` clean-HEAD run `20261118T143915-39679`：PASS，commit `2c7c58994432f74d5950796e72f0c896b8ae43d9`，`dirty=false`；两窗口 split Container move/restore duration `11.569s`，window IDs `149845,149846`，cleanup 无残留。
-- core clean-HEAD run `20261118T144055-40097`：PASS，commit 同上且 `dirty=false`；16/16 cases PASS，core 内 `RM-SPACE-002` window IDs `150126,150127`、duration `11.246s`。
+- `RM-SPACE-002` clean-HEAD run `20261118T151141-55126`：PASS，commit `06bfd33a617e3a4fc9ac53ac2a12163679da84f4`，`dirty=false`；两窗口 split Container move/restore duration `11.667s`，window IDs `150318,150319`，cleanup 无残留。
+- core clean-HEAD run `20261118T151323-55528`：PASS，commit 同上且 `dirty=false`；16/16 cases PASS，core 内 `RM-SPACE-002` window IDs `150599,150600`、duration `11.138s`。
 
 证据边界：legacy fallback、ABI mismatch 与 preparation failure 由可执行 capability planning 和 scripted process 测试确定性覆盖；当前 macOS 27 真机路径执行的是 bridged 成功路径，没有人为破坏系统 ABI 来触发真实 legacy fallback，因此真实 legacy dispatcher 的副作用仍以既有系统探针和代码路径为限。Ticket 06 的 runbook/profile/display probe/case granularity 未改动。
 
 Closeout 修复：`macho_symbol` 现在区分 valid-but-missing、malformed 与 unsupported Mach-O。明确 missing symbol 保持 `Unavailable` 并允许 legacy planning；malformed/unsupported 计划为 `Failed` 且不探测 legacy，并有 backend capability planning 回归测试。
 
-最终 manifest 快照：runtime code commit `2c7c58994432f74d5950796e72f0c896b8ae43d9`；`RM-SPACE-002` run `20261118T143915-39679` duration `11.569s`、window IDs `149845,149846`；`RM-DISPLAY-003` run `20261118T143927-39754` duration `15.422s`、window IDs `149867`；full core suite run `20261118T144055-40097` 为 16/16 PASS（core 内 Space `150126,150127` / `11.246s`，Display `150165` / `14.918s`）。
+最终 manifest 快照：runtime code commit `06bfd33a617e3a4fc9ac53ac2a12163679da84f4`；`RM-SPACE-002` run `20261118T151141-55126` duration `11.667s`、window IDs `150318,150319`；`RM-DISPLAY-003` run `20261118T151154-55192` duration `15.312s`、window IDs `150340`；full core suite run `20261118T151323-55528` 为 16/16 PASS（core 内 Space `150599,150600` / `11.138s`，Display `150638` / `15.158s`）。
