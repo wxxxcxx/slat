@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from desktop_test_lock import exec_locked
 from system_probe_paths import BUILD_PROBE, DAEMON, PROBE, probe_environment
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -1299,4 +1300,5 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 if __name__ == "__main__":
+    exec_locked(__file__)
     raise SystemExit(main())

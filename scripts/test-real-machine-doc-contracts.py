@@ -208,9 +208,9 @@ unchanged body
     changed_body = before.replace("unchanged body", "changed body")
 
     errors = contract["validate_evidence_content"](path, before, changed_acceptance)
-    assert any("outside Status, acceptance boxes, or Answer" in error for error in errors), errors
+    assert any("outside Status, Evidence, acceptance boxes, or Answer" in error for error in errors), errors
     errors = contract["validate_evidence_content"](path, before, changed_body)
-    assert any("outside Status, acceptance boxes, or Answer" in error for error in errors), errors
+    assert any("outside Status, Evidence, acceptance boxes, or Answer" in error for error in errors), errors
 
 
 def test_evidence_content_allows_only_current_head_evidence_in_runbook():
@@ -294,44 +294,39 @@ def resolved_evidence_ticket_text(
     profile_line=None,
     requires="macos-27, accessibility, active_multi_space, window_space_write",
 ):
-    extra = []
-    if include_command:
-        extra.append("- `./scripts/test-fast`：PASS。")
-    if profile_line is None:
-        profile_line = (
-            "- Profile：`macos-27` PASS；`accessibility` PASS；"
-            "`active_multi_space` PASS；`window_space_write` PASS。"
-        )
-    if profile_line:
-        extra.append(profile_line)
-    base = evidence_ticket_text("resolved", checked=True, requires=requires).rstrip()
-    return base + "\n" + "\n".join(extra) + "\n"
+    del include_command, profile_line
+    base = evidence_ticket_text("resolved", checked=True, requires=requires)
+    return base.replace(
+        "\nRequires:",
+        "\nEvidence: .scratch/container-commands-hardening/evidence.json\nRequires:",
+        1,
+    )
 
 
 def parsed_evidence():
     return {
-        "runtime_commit": "a" * 40,
+        "runtime_commit": "06bfd33a617e3a4fc9ac53ac2a12163679da84f4",
         "cases": {
             "RM-SPACE-002": {
-                "run_id": "20261118T130312-90123",
-                "duration_seconds": 11.448,
-                "windows": ["147026", "147027"],
+                "run_id": "20261118T151141-55126",
+                "duration_seconds": 11.667,
+                "windows": ["150318", "150319"],
             },
             "RM-DISPLAY-003": {
-                "run_id": "20261118T130336-90241",
-                "duration_seconds": 15.369,
-                "windows": ["147048"],
+                "run_id": "20261118T151154-55192",
+                "duration_seconds": 15.312,
+                "windows": ["150340"],
             },
         },
-        "core_run_id": "20261118T130523-90660",
+        "core_run_id": "20261118T151323-55528",
         "core_cases": {
             "RM-SPACE-002": {
-                "duration_seconds": 11.145,
-                "windows": ["148131", "148132"],
+                "duration_seconds": 11.138,
+                "windows": ["150599", "150600"],
             },
             "RM-DISPLAY-003": {
-                "duration_seconds": 14.656,
-                "windows": ["148170"],
+                "duration_seconds": 15.158,
+                "windows": ["150638"],
             },
         },
     }
@@ -364,178 +359,117 @@ def test_ticket_07_may_remain_ready_for_agent_until_blockers_resolve():
     assert errors == [], errors
 
 
-def test_resolved_ticket_without_command_or_outcome_is_rejected():
+def valid_structured_evidence():
     contract = evidence_contract()
-    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
-
-    errors = contract["validate_evidence_ticket_text"](
-        path, evidence_ticket_text("resolved", checked=True), parsed_evidence()
+    return contract["load_structured_evidence"](
+        Path(".scratch/container-commands-hardening/evidence.json")
     )
 
-    assert any("executable command" in error for error in errors), errors
+
+def validate_structured(evidence, profiles=("macos-27", "accessibility", "active_multi_space", "window_space_write")):
+    contract = evidence_contract()
+    return contract["validate_structured_evidence"](
+        Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md"),
+        evidence,
+        profiles,
+        parsed_evidence(),
+    )
+
+
+def test_resolved_ticket_without_command_or_outcome_is_rejected():
+    evidence = valid_structured_evidence()
+    evidence["commands"] = []
+    evidence["outcome"] = "FAIL"
+
+    errors = validate_structured(evidence)
+
+    assert any("commands" in error for error in errors), errors
     assert any("outcome" in error and "PASS" in error for error in errors), errors
 
 
 def test_resolved_ticket_with_missing_required_profile_is_rejected():
-    contract = evidence_contract()
-    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
-    profile_line = (
-        "- Profile：`macos-27` PASS；`active_multi_space` PASS；"
-        "`window_space_write` PASS。"
-    )
+    evidence = valid_structured_evidence()
+    del evidence["profiles"]["accessibility"]
 
-    errors = contract["validate_evidence_ticket_text"](
-        path,
-        resolved_evidence_ticket_text(profile_line=profile_line),
-        parsed_evidence(),
-    )
+    errors = validate_structured(evidence)
 
     assert any("accessibility" in error and "PASS" in error for error in errors), errors
 
 
 def test_resolved_ticket_with_wrong_profile_is_rejected():
-    contract = evidence_contract()
-    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
-    profile_line = (
-        "- Profile：`macos-27` PASS；`screen_capture` PASS；"
-        "`active_multi_space` PASS；`window_space_write` PASS。"
-    )
+    evidence = valid_structured_evidence()
+    del evidence["profiles"]["accessibility"]
+    evidence["profiles"]["screen_capture"] = "PASS"
 
-    errors = contract["validate_evidence_ticket_text"](
-        path,
-        resolved_evidence_ticket_text(profile_line=profile_line),
-        parsed_evidence(),
-    )
+    errors = validate_structured(evidence)
 
     assert any("accessibility" in error and "PASS" in error for error in errors), errors
 
 
 def test_resolved_ticket_with_generic_profile_pass_is_rejected():
-    contract = evidence_contract()
-    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+    evidence = valid_structured_evidence()
+    evidence["profiles"] = {"PASS": "PASS"}
 
-    errors = contract["validate_evidence_ticket_text"](
-        path,
-        resolved_evidence_ticket_text(profile_line="- Profile：PASS。"),
-        parsed_evidence(),
-    )
+    errors = validate_structured(evidence)
 
     assert any("accessibility" in error and "PASS" in error for error in errors), errors
 
 
 def test_existing_preflight_profile_list_format_is_accepted():
-    contract = evidence_contract()
-    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
-    profile_line = (
-        "- 真机 profile：`./scripts/feature-preflight --deep --json` PASS，`blocked = []`；"
-        "`macos-27`、`accessibility`、`active_multi_space`、`window_space_write` 全部 PASS。"
-    )
-
-    errors = contract["validate_evidence_ticket_text"](
-        path,
-        resolved_evidence_ticket_text(profile_line=profile_line),
-        parsed_evidence(),
-    )
-
-    assert errors == [], errors
+    assert validate_structured(valid_structured_evidence()) == []
 
 
 def test_profile_fail_cannot_borrow_pass_from_later_entry():
-    contract = evidence_contract()
-    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
-    profile_line = (
-        "- Profile：`macos-27` PASS；`accessibility` FAIL；"
-        "`active_multi_space` PASS；`window_space_write` PASS。"
-    )
+    evidence = valid_structured_evidence()
+    evidence["profiles"]["accessibility"] = "FAIL"
 
-    errors = contract["validate_evidence_ticket_text"](
-        path,
-        resolved_evidence_ticket_text(profile_line=profile_line),
-        parsed_evidence(),
-    )
+    errors = validate_structured(evidence)
 
     assert any("accessibility" in error and "PASS" in error for error in errors), errors
 
 
 def test_duplicate_profile_fail_cannot_be_washed_by_later_pass():
     contract = evidence_contract()
-    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
-    profile_line = (
-        "- Profile：`macos-27` PASS；`accessibility` FAIL；`accessibility` PASS；"
-        "`active_multi_space` PASS；`window_space_write` PASS。"
-    )
 
-    errors = contract["validate_evidence_ticket_text"](
-        path,
-        resolved_evidence_ticket_text(profile_line=profile_line),
-        parsed_evidence(),
-    )
-
-    assert any("`accessibility`" in error for error in errors), errors
+    try:
+        contract["parse_structured_evidence"](
+            '{"profiles":{"accessibility":"FAIL","accessibility":"PASS"}}'
+        )
+    except ValueError as error:
+        assert "duplicate evidence key" in str(error), error
+    else:
+        raise AssertionError("duplicate evidence key was accepted")
 
 
 def test_profile_tokens_are_case_sensitive():
-    contract = evidence_contract()
-    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
-    profile_line = (
-        "- Profile：`macos-27` PASS；`Accessibility` PASS；"
-        "`active_multi_space` PASS；`window_space_write` PASS。"
-    )
+    evidence = valid_structured_evidence()
+    evidence["profiles"]["Accessibility"] = evidence["profiles"].pop("accessibility")
 
-    errors = contract["validate_evidence_ticket_text"](
-        path,
-        resolved_evidence_ticket_text(profile_line=profile_line),
-        parsed_evidence(),
-    )
+    errors = validate_structured(evidence)
 
     assert any("`accessibility`" in error for error in errors), errors
 
 
 def test_profile_pass_false_is_rejected():
-    contract = evidence_contract()
-    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
-    profile_line = (
-        "- Profile：`macos-27` PASS；`accessibility` PASS=false；"
-        "`active_multi_space` PASS；`window_space_write` PASS。"
-    )
+    evidence = valid_structured_evidence()
+    evidence["profiles"]["accessibility"] = "PASS=false"
 
-    errors = contract["validate_evidence_ticket_text"](
-        path,
-        resolved_evidence_ticket_text(profile_line=profile_line),
-        parsed_evidence(),
-    )
+    errors = validate_structured(evidence)
 
     assert any("`accessibility`" in error for error in errors), errors
 
 
 def test_profile_entry_with_blocked_status_is_rejected():
-    contract = evidence_contract()
-    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
-    profile_line = (
-        "- Profile：`macos-27` PASS；`accessibility` PASS but blocked；"
-        "`active_multi_space` PASS；`window_space_write` PASS。"
-    )
+    evidence = valid_structured_evidence()
+    evidence["profiles"]["accessibility"] = "BLOCKED"
 
-    errors = contract["validate_evidence_ticket_text"](
-        path,
-        resolved_evidence_ticket_text(profile_line=profile_line),
-        parsed_evidence(),
-    )
+    errors = validate_structured(evidence)
 
     assert any("`accessibility`" in error for error in errors), errors
 
 
 def test_requires_none_skips_profile_pass_requirements():
-    contract = evidence_contract()
-    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
-
-    errors = contract["validate_evidence_ticket_text"](
-        path,
-        resolved_evidence_ticket_text(profile_line="", requires="none"),
-        parsed_evidence(),
-    )
-
-    assert errors == [], errors
+    assert validate_structured(valid_structured_evidence(), profiles=()) == []
 
 
 def test_manifest_case_must_match_cases_jsonl_and_documented_case():

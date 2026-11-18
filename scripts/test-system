@@ -4,6 +4,10 @@ set -eu
 repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 
+if [ "${SPOOL_DESKTOP_TEST_LOCK_HELD:-}" != "1" ]; then
+    exec python3 "$repo_root/scripts/desktop-test-lock" "$0" "$@"
+fi
+
 cleanup() {
     "$repo_root/scripts/cleanup-system-probes" >/dev/null 2>&1 || true
 }

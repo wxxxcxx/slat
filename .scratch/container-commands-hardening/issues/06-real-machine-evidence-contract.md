@@ -4,6 +4,7 @@
 
 Blocked by: 04 — Uncertain dispatch 安全提交门禁
 
+Evidence: .scratch/container-commands-hardening/evidence.json
 Requires: macos-27, accessibility, active_multi_space, multi_display, window_space_write, display_move_targets
 
 Status: resolved

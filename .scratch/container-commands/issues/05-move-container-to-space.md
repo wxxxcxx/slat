@@ -4,6 +4,7 @@
 
 Blocked by: 02 查看容器树并交换容器；03 切换 Focus Display 的 Space
 
+Evidence: .scratch/container-commands-hardening/evidence.json
 Requires: active_multi_space, window_space_write
 
 Status: resolved

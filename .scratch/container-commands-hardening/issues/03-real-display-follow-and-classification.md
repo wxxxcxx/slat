@@ -4,6 +4,7 @@
 
 Blocked by: 01 — 隔离 WindowServer bridge 并保留精确移动结果
 
+Evidence: .scratch/container-commands-hardening/evidence.json
 Requires: macos-27, accessibility, multi_display, active_multi_space, window_space_write, display_move_targets
 
 Status: resolved

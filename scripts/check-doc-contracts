@@ -246,6 +246,8 @@ EVIDENCE_TICKETS = tuple(
 EVIDENCE_TICKET_PATHS = {
     path.relative_to(ROOT) for path in EVIDENCE_TICKETS
 }
+FEATURE_EVIDENCE_PATH = Path(".scratch/container-commands-hardening/evidence.json")
+FEATURE_EVIDENCE_SCHEMA = "spool-feature-evidence-v1"
 TICKET_07_PATH = Path(".scratch/container-commands/issues/07-container-commands-acceptance.md")
 SPEC_STATUS_PATHS = {
     Path(".scratch/container-commands-hardening/spec.md"),
@@ -253,10 +255,22 @@ SPEC_STATUS_PATHS = {
 }
 EVIDENCE_ONLY_PATHS = EVIDENCE_TICKET_PATHS | {
     RM_DOC.relative_to(ROOT),
+    FEATURE_EVIDENCE_PATH,
 } | SPEC_STATUS_PATHS
 POST_RUNTIME_CONTRACT_PATHS = {
+    Path("AGENTS.md"),
+    Path("docs/agents/desktop-testing.md"),
+    Path("docs/agents/feature-slices.md"),
+    Path("docs/agents/issue-tracker.md"),
+    Path("scripts/check"),
     Path("scripts/check-doc-contracts"),
+    Path("scripts/desktop-test-lock"),
+    Path("scripts/desktop_test_lock.py"),
+    Path("scripts/feature-preflight"),
+    Path("scripts/real-machine-regression"),
+    Path("scripts/test-desktop-test-lock.py"),
     Path("scripts/test-real-machine-doc-contracts.py"),
+    Path("scripts/test-system"),
 }
 
 
@@ -367,6 +381,17 @@ def normalize_evidence_ticket(text: str, allow_missing_answer: bool = False):
         count=1,
         flags=re.MULTILINE,
     )
+    evidence_paths = re.findall(r"^Evidence:\s*\S+\s*$", answer, re.MULTILINE)
+    if len(evidence_paths) > 1:
+        return None
+    if evidence_paths:
+        answer = re.sub(
+            r"^Evidence:\s*\S+\s*\n?",
+            "",
+            answer,
+            count=1,
+            flags=re.MULTILINE,
+        )
     answer = re.sub(
         r"^(\s*-\s*\[)[ xX](\]\s+.*)$",
         r"\1 \2",
@@ -404,6 +429,13 @@ def normalize_spec_status(text: str):
 def validate_evidence_content(path: Path, before: str, after: str):
     path = Path(path)
     if path == RM_DOC.relative_to(ROOT):
+        try:
+            before_evidence = current_evidence_section(before)
+            after_evidence = current_evidence_section(after)
+        except ValueError:
+            return ["runbook must contain exactly one Current HEAD Evidence section"]
+        if before_evidence == after_evidence:
+            return []
         before_normalized = normalize_current_evidence_runbook(before)
         after_normalized = normalize_current_evidence_runbook(after)
         if before_normalized is None or after_normalized is None:
@@ -432,8 +464,8 @@ def validate_evidence_content(path: Path, before: str, after: str):
             return ["ticket must contain exactly one valid Status line"]
         if before_normalized != after_normalized:
             return [
-                "ticket changed outside Status, acceptance boxes, or Answer in an "
-                "evidence-only descendant"
+                "ticket changed outside Status, Evidence, acceptance boxes, or Answer "
+                "in an evidence-only descendant"
             ]
         return []
     return [f"{path} is not an evidence-only ticket or runbook path"]
@@ -448,7 +480,7 @@ def validate_evidence_descendant(runtime_commit: str, current_commit: str, paths
         if not is_allowed_post_runtime_path(path):
             errors.append(
                 f"{path} changed after runtime code commit {runtime_commit}; "
-                "only ticket evidence fields, Current HEAD Evidence, and the "
+                "only ticket status/evidence fields, Current HEAD Evidence, and the "
                 "document-contract checker/tests may change without rerunning "
                 "real-machine evidence"
             )
@@ -688,43 +720,127 @@ def required_profiles(ticket_text: str):
     return tuple(dict.fromkeys(profiles))
 
 
-def profile_token_has_pass(answer: str, profile: str) -> bool:
-    token_pattern = re.compile(
-        rf"(?<![A-Za-z0-9_-]){re.escape(profile)}(?![A-Za-z0-9_-])"
-    )
-    negative_state = re.compile(
-        r"\b(?:FAIL|FAILED|BLOCKED|UNVERIFIED|SKIPPED|NOT)\b"
-        r"|\bPASS\s*=\s*(?:false|0|no)\b",
-        re.IGNORECASE,
-    )
-    entries = re.split(r"[;；,，\n]+", answer)
-    positive = False
-    for entry in entries:
-        if token_pattern.search(entry) is None:
-            continue
-        if negative_state.search(entry) is not None:
-            return False
-        if re.search(r"\bPASS\b", entry, re.IGNORECASE) is not None:
-            positive = True
-    return positive
+def evidence_reference(ticket_text: str):
+    references = re.findall(r"^Evidence:\s+(\S+)\s*$", ticket_text, re.MULTILINE)
+    if len(references) != 1:
+        return None
+    path = Path(references[0])
+    try:
+        path.relative_to(Path("."))
+    except ValueError:
+        return None
+    return path
 
 
-def validate_resolved_evidence_answer(relative: Path, ticket_text: str, answer: str):
+def parse_structured_evidence(text: str):
+    def unique_object(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError(f"duplicate evidence key {key!r}")
+            value[key] = item
+        return value
+
+    evidence = json.loads(text, object_pairs_hook=unique_object)
+    if not isinstance(evidence, dict):
+        raise ValueError("structured evidence must be a JSON object")
+    return evidence
+
+
+def load_structured_evidence(path: Path):
+    absolute = path if path.is_absolute() else ROOT / path
+    return parse_structured_evidence(absolute.read_text(encoding="utf-8"))
+
+
+def validate_structured_evidence(
+    relative: Path,
+    evidence: dict,
+    profiles: tuple[str, ...],
+    parsed,
+):
     errors = []
-    if RESOLVED_COMMAND_TOKEN.search(answer) is None:
-        errors.append(f"{relative} resolved Answer must record at least one executable command")
-    if RESOLVED_COMMAND_OUTCOME.search(answer) is None:
-        errors.append(f"{relative} resolved Answer command outcome must include PASS")
+    if evidence.get("schema") != FEATURE_EVIDENCE_SCHEMA:
+        errors.append(
+            f"{relative} Evidence schema must be {FEATURE_EVIDENCE_SCHEMA!r}"
+        )
+    if evidence.get("outcome") != "PASS":
+        errors.append(f"{relative} Evidence outcome must be PASS")
+    runtime_commit = evidence.get("runtime_commit")
+    if runtime_commit != parsed.get("runtime_commit"):
+        errors.append(
+            f"{relative} Evidence runtime_commit must match Current HEAD Evidence "
+            f"({parsed.get('runtime_commit')!r})"
+        )
+
+    evidence_profiles = evidence.get("profiles")
+    if not isinstance(evidence_profiles, dict):
+        errors.append(f"{relative} Evidence profiles must be an object")
+        evidence_profiles = {}
+    for profile in profiles:
+        if evidence_profiles.get(profile) != "PASS":
+            errors.append(
+                f"{relative} Evidence profile `{profile}` must be explicitly PASS"
+            )
+
+    commands = evidence.get("commands")
+    if not isinstance(commands, list) or not commands:
+        errors.append(f"{relative} Evidence commands must be a non-empty array")
+    else:
+        executable = re.compile(r"^(?:\./scripts/|cargo |swift |target/debug/spool )")
+        for index, command in enumerate(commands):
+            if not isinstance(command, dict):
+                errors.append(f"{relative} Evidence command #{index} must be an object")
+                continue
+            value = command.get("command")
+            if not isinstance(value, str) or executable.search(value) is None:
+                errors.append(
+                    f"{relative} Evidence command #{index} must be executable"
+                )
+            if command.get("status") != "PASS":
+                errors.append(f"{relative} Evidence command #{index} must be PASS")
+
+    allowed_runs = {
+        item["run_id"] for item in parsed["cases"].values()
+    } | {parsed["core_run_id"]}
+    runs = evidence.get("runs")
+    if not isinstance(runs, list) or not runs:
+        errors.append(f"{relative} Evidence runs must be a non-empty array")
+    else:
+        seen = set()
+        for index, run in enumerate(runs):
+            if not isinstance(run, dict):
+                errors.append(f"{relative} Evidence run #{index} must be an object")
+                continue
+            run_id = run.get("run_id")
+            if not isinstance(run_id, str) or RUN_ID_TOKEN.fullmatch(run_id) is None:
+                errors.append(f"{relative} Evidence run #{index} has invalid run_id")
+                continue
+            if run_id in seen:
+                errors.append(f"{relative} Evidence run #{index} duplicates {run_id}")
+            seen.add(run_id)
+            if run_id not in allowed_runs:
+                errors.append(
+                    f"{relative} Evidence run #{index} is not referenced by Current HEAD Evidence"
+                )
+            if run.get("status") != "PASS":
+                errors.append(f"{relative} Evidence run #{index} must be PASS")
+    return errors
+
+
+def validate_resolved_evidence_answer(relative: Path, ticket_text: str, parsed):
+    errors = []
+    path = evidence_reference(ticket_text)
+    if path is None:
+        return [f"{relative} resolved ticket must declare exactly one Evidence path"]
+    try:
+        evidence = load_structured_evidence(path)
+    except (OSError, ValueError, json.JSONDecodeError) as error:
+        return [f"{relative} Evidence cannot be loaded: {error}"]
     profiles = required_profiles(ticket_text)
     if profiles is None:
         errors.append(f"{relative} resolved ticket must declare a valid Requires profile list")
-    else:
-        for profile in profiles:
-            if not profile_token_has_pass(answer, profile):
-                errors.append(
-                    f"{relative} resolved Answer must record required profile "
-                    f"`{profile}` with explicit PASS"
-                )
+        profiles = ()
+    errors.extend(validate_structured_evidence(relative, evidence, profiles, parsed))
     return errors
 
 
@@ -753,34 +869,8 @@ def validate_evidence_ticket_text(path: Path, text: str, parsed):
     elif status == "resolved" and any(marker not in {"x", "X"} for marker in acceptance):
         errors.append(f"{relative} is resolved with unchecked acceptance boxes")
     if status == "resolved":
-        errors.extend(validate_resolved_evidence_answer(relative, text, answer))
+        errors.extend(validate_resolved_evidence_answer(relative, text, parsed))
 
-    allowed_runs = {
-        evidence["run_id"] for evidence in parsed["cases"].values()
-    } | {parsed["core_run_id"]}
-    required_tokens = {parsed["runtime_commit"], *allowed_runs}
-    for evidence in parsed["cases"].values():
-        required_tokens.add(str(evidence["duration_seconds"]))
-        required_tokens.update(evidence["windows"])
-    for evidence in parsed.get("core_cases", {}).values():
-        required_tokens.add(str(evidence["duration_seconds"]))
-        required_tokens.update(evidence["windows"])
-
-    commits = set(COMMIT_TOKEN.findall(answer))
-    if commits != {parsed["runtime_commit"]}:
-        errors.append(
-            f"{relative} Answer commits {sorted(commits)} do not exclusively reference "
-            f"runtime code commit {parsed['runtime_commit']}"
-        )
-    run_ids = set(RUN_ID_TOKEN.findall(answer))
-    if run_ids != allowed_runs:
-        errors.append(
-            f"{relative} Answer run IDs {sorted(run_ids)} must contain exactly the current "
-            f"Space, Display, and core run IDs {sorted(allowed_runs)}"
-        )
-    missing = sorted(token for token in required_tokens if token not in answer)
-    if missing:
-        errors.append(f"{relative} Answer is missing current evidence tokens: {missing}")
     return errors
 
 
@@ -881,7 +971,8 @@ def check_changed_tickets() -> None:
             fail(f"{relative} is resolved with unchecked acceptance items")
         if not re.search(r"^## Answer\s*$", text, re.MULTILINE):
             fail(f"{relative} is resolved without an Answer section")
-        errors = validate_resolved_evidence_answer(relative, text, answer_section(text))
+        parsed = parse_current_evidence(RM_DOC.read_text(encoding="utf-8"))
+        errors = validate_resolved_evidence_answer(relative, text, parsed)
         if errors:
             fail("\n".join(errors))
 

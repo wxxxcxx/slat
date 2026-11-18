@@ -4,6 +4,7 @@
 
 Blocked by: none
 
+Evidence: .scratch/container-commands-hardening/evidence.json
 Requires: macos-27, accessibility, active_multi_space, window_space_write
 
 Status: resolved

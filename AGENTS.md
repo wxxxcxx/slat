@@ -51,6 +51,7 @@ cargo test --workspace
 `test-e2e` 覆盖 Rust-only 真实 UDS/CLI 与 staged Swift App 菜单、自动启停和 3 秒超时；`test-system` 覆盖 fake 无法证明的 AX/CG/SkyLight/AppKit/ScreenCaptureKit 真机行为。不得把未运行的层级写成通过。
 
 修改 `spool-platform`、display/Space、窗口写入、输入/焦点、capture/stand-in、restore/lifecycle 或 `spool-domain::presentation` 后，读取 `docs/agents/real-machine-regression.md`，运行 `./scripts/real-machine-regression run --suite core --json`；`desktop-disruptive` case 默认允许执行，`human-required` case 必须走 prepare/verify 并附证据。
+修改桌面测试入口或 evidence 契约后，读取 `docs/agents/desktop-testing.md`；所有 desktop-disruptive 入口必须通过共享测试锁串行执行。
 
 覆盖变化由 `.scratch/rust-core-rewrite/test-ledger.toml` 记录。当前账本 `phase = "complete"`，49 个 suite 全部 terminal；删除、合并或改名测试时，必须在同一提交更新账本并写明可执行替代 evidence。Swift 与 Rust 测试数量只作诊断，不是质量 KPI。pre-commit 由 `./scripts/install-pre-commit.sh` 安装；不要使用 `--no-verify` 绕过。
 

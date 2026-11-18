@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Run one command while holding the repository-wide desktop test lock."""
+from __future__ import annotations
+
+import datetime as dt
+import fcntl
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MARKER = "SPOOL_DESKTOP_TEST_LOCK_HELD"
+
+
+def lock_path() -> Path:
+    configured = os.environ.get("SPOOL_DESKTOP_TEST_LOCK_PATH")
+    return Path(configured) if configured else ROOT / ".build" / "desktop-test.lock"
+
+
+def state_path(lock: Path) -> Path:
+    return lock.with_suffix(lock.suffix + ".json")
+
+
+def write_state(lock: Path, command: list[str], released: bool) -> None:
+    state = state_path(lock)
+    state.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "schema": "spool-desktop-test-lock-v1",
+        "pid": os.getpid(),
+        "command": command,
+        "released": released,
+        "updated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+    }
+    state.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def main(argv: list[str]) -> int:
+    if not argv:
+        print("usage: desktop-test-lock COMMAND [ARG...]", file=sys.stderr)
+        return 2
+    lock = lock_path()
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open("a+", encoding="utf-8") as handle:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(
+                f"desktop-test-lock: waiting for {lock}",
+                file=sys.stderr,
+                flush=True,
+            )
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        write_state(lock, argv, released=False)
+        env = os.environ.copy()
+        env[MARKER] = "1"
+        try:
+            result = subprocess.run(argv, cwd=ROOT, env=env)
+            return result.returncode if result.returncode >= 0 else 128 - result.returncode
+        finally:
+            write_state(lock, argv, released=True)
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
