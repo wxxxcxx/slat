@@ -411,16 +411,17 @@ fn capture_output(mut reader: impl Read) -> CapturedOutput {
 }
 
 fn classify_output(output: &CapturedOutput, status_success: bool) -> WindowSpaceMoveOutcome {
-    let Ok(text) = std::str::from_utf8(&output.bytes) else {
-        return WindowSpaceMoveOutcome::Failed;
-    };
     let mut started = false;
     let mut dispatched = false;
     let mut unsupported = false;
     let mut failed = false;
     let mut protocol_valid = !output.truncated && !output.read_failed;
-    for line in text.lines().filter(|line| !line.is_empty()) {
-        let Ok(reply) = serde_json::from_str::<WorkerReply>(line) else {
+    for line in output
+        .bytes
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+    {
+        let Ok(reply) = serde_json::from_slice::<WorkerReply>(line) else {
             protocol_valid = false;
             break;
         };
@@ -774,6 +775,39 @@ mod tests {
         );
 
         assert_eq!(outcome, WindowSpaceMoveOutcome::Indeterminate);
+        assert!(std::process::id() > 0);
+    }
+
+    #[test]
+    fn invalid_utf8_after_started_is_indeterminate() {
+        let mut command = Command::new("/bin/sh");
+        command.args([
+            "-c",
+            "cat >/dev/null; printf '%s\\n' '{\"version\":1,\"event\":\"started\"}'; printf '\\377\\n'",
+        ]);
+
+        let outcome = supervise_command(
+            &mut command,
+            br#"{"version":1,"space":8,"windows":[1,2]}"#,
+            Duration::from_secs(1),
+        );
+
+        assert_eq!(outcome, WindowSpaceMoveOutcome::Indeterminate);
+        assert!(std::process::id() > 0);
+    }
+
+    #[test]
+    fn invalid_utf8_before_started_is_failed() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "cat >/dev/null; printf '\\377\\n'"]);
+
+        let outcome = supervise_command(
+            &mut command,
+            br#"{"version":1,"space":8,"windows":[1,2]}"#,
+            Duration::from_secs(1),
+        );
+
+        assert_eq!(outcome, WindowSpaceMoveOutcome::Failed);
         assert!(std::process::id() > 0);
     }
 

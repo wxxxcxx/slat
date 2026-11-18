@@ -685,7 +685,9 @@ where
                         .spaces_of_window(**window_id)
                         .ok()
                         .flatten()
-                        .is_some_and(|spaces| spaces.contains(&target.space))
+                        .is_some_and(|spaces| {
+                            spaces.contains(&target.space) && !spaces.contains(&source_space)
+                        })
                 })
                 .count();
             if observed == window_ids.len() {

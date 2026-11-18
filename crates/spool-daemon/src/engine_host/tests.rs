@@ -48,6 +48,7 @@ struct TestWorld {
     fail_focused_window: bool,
     window_move_outcome: WindowSpaceMoveOutcome,
     move_window_limit: Option<usize>,
+    window_move_memberships: Option<HashMap<WindowId, Vec<SpaceId>>>,
     window_move_requests: Vec<(Vec<WindowId>, SpaceId)>,
     switch_space_outcome: SpaceSwitchOutcome,
 }
@@ -187,17 +188,26 @@ impl WindowSpaceMoving for TestDesktop {
         world
             .window_move_requests
             .push((window_ids.to_vec(), space));
+        let outcome = world.window_move_outcome;
         if !matches!(
-            world.window_move_outcome,
+            outcome,
             WindowSpaceMoveOutcome::Dispatched | WindowSpaceMoveOutcome::Indeterminate
         ) {
-            return world.window_move_outcome;
+            return outcome;
         }
         let limit = world.move_window_limit.unwrap_or(window_ids.len());
-        for window_id in window_ids.iter().take(limit) {
-            world.spaces.insert(*window_id, vec![space]);
+        if let Some(memberships) = world.window_move_memberships.clone() {
+            for window_id in window_ids {
+                if let Some(spaces) = memberships.get(window_id) {
+                    world.spaces.insert(*window_id, spaces.clone());
+                }
+            }
+        } else {
+            for window_id in window_ids.iter().take(limit) {
+                world.spaces.insert(*window_id, vec![space]);
+            }
         }
-        WindowSpaceMoveOutcome::Dispatched
+        outcome
     }
 }
 
@@ -490,6 +500,7 @@ fn host_with_state_and_stand_ins(
         fail_focused_window: false,
         window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
         move_window_limit: None,
+        window_move_memberships: None,
         window_move_requests: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
     };
@@ -989,6 +1000,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         fail_focused_window: false,
         window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
         move_window_limit: None,
+        window_move_memberships: None,
         window_move_requests: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
     };
@@ -1820,6 +1832,63 @@ fn partial_window_space_move_immediately_reconciles_actual_membership() {
         host.scheduler
             .take_for_tick()
             .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::SpaceChanged))
+    );
+}
+
+#[test]
+fn source_target_transient_membership_is_partial_not_committed_as_a_full_move() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    let root_id = host.engine.model().tree.root().unwrap().id();
+    host.engine.model_mut().tree.set_focused_node(Some(root_id));
+    host.engine.model_mut().synchronize_focus_from_tree();
+    let before = host.engine.model().tree.all_window_ids();
+    world.borrow_mut().window_move_memberships = Some(HashMap::from([
+        (WindowId(1), vec![SpaceId(7), SpaceId(8)]),
+        (WindowId(2), vec![SpaceId(8)]),
+    ]));
+
+    let outcome =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
+
+    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Partial);
+    assert_eq!(host.engine.model().tree.all_window_ids(), vec![WindowId(1)]);
+    assert!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .unwrap()
+            .all_window_ids()
+            .contains(&WindowId(2))
+    );
+    assert_eq!(before, vec![WindowId(1), WindowId(2)]);
+}
+
+#[test]
+fn source_removed_target_present_membership_commits_the_full_move() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    let root_id = host.engine.model().tree.root().unwrap().id();
+    host.engine.model_mut().tree.set_focused_node(Some(root_id));
+    host.engine.model_mut().synchronize_focus_from_tree();
+    let before = host.engine.model().tree.all_window_ids();
+    world.borrow_mut().window_move_memberships = Some(HashMap::from([
+        (WindowId(1), vec![SpaceId(8)]),
+        (WindowId(2), vec![SpaceId(8)]),
+    ]));
+
+    let outcome =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
+
+    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
+    assert!(host.engine.model().tree.all_window_ids().is_empty());
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .unwrap()
+            .all_window_ids(),
+        before
     );
 }
 
