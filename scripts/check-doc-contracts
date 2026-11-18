@@ -671,15 +671,15 @@ def profile_token_has_pass(answer: str, profile: str) -> bool:
         re.IGNORECASE,
     )
     entries = re.split(r"[;；,，\n]+", answer)
+    positive = False
     for entry in entries:
         if token_pattern.search(entry) is None:
             continue
-        if re.search(r"\bPASS\b", entry, re.IGNORECASE) is None:
-            continue
         if negative_state.search(entry) is not None:
-            continue
-        return True
-    return False
+            return False
+        if re.search(r"\bPASS\b", entry, re.IGNORECASE) is not None:
+            positive = True
+    return positive
 
 
 def validate_resolved_evidence_answer(relative: Path, ticket_text: str, answer: str):

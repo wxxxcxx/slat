@@ -439,6 +439,23 @@ def test_profile_fail_cannot_borrow_pass_from_later_entry():
     assert any("accessibility" in error and "PASS" in error for error in errors), errors
 
 
+def test_duplicate_profile_fail_cannot_be_washed_by_later_pass():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+    profile_line = (
+        "- Profile：`macos-27` PASS；`accessibility` FAIL；`accessibility` PASS；"
+        "`active_multi_space` PASS；`window_space_write` PASS。"
+    )
+
+    errors = contract["validate_evidence_ticket_text"](
+        path,
+        resolved_evidence_ticket_text(profile_line=profile_line),
+        parsed_evidence(),
+    )
+
+    assert any("`accessibility`" in error for error in errors), errors
+
+
 def test_profile_tokens_are_case_sensitive():
     contract = evidence_contract()
     path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
@@ -609,6 +626,7 @@ if __name__ == "__main__":
     test_resolved_ticket_with_generic_profile_pass_is_rejected()
     test_existing_preflight_profile_list_format_is_accepted()
     test_profile_fail_cannot_borrow_pass_from_later_entry()
+    test_duplicate_profile_fail_cannot_be_washed_by_later_pass()
     test_profile_tokens_are_case_sensitive()
     test_profile_pass_false_is_rejected()
     test_profile_entry_with_blocked_status_is_rejected()
