@@ -92,6 +92,16 @@ def test_evidence_descendant_may_only_change_evidence_documents():
         [],
     ) == []
 
+    contract_tooling_errors = contract["validate_evidence_descendant"](
+        runtime,
+        "b" * 40,
+        [
+            "scripts/check-doc-contracts",
+            "scripts/test-real-machine-doc-contracts.py",
+        ],
+    )
+    assert contract_tooling_errors == [], contract_tooling_errors
+
     errors = contract["validate_evidence_descendant"](
         runtime,
         "b" * 40,
@@ -100,11 +110,13 @@ def test_evidence_descendant_may_only_change_evidence_documents():
             ".scratch/container-commands-hardening/issues/06-real-machine-evidence-contract.md",
             ".scratch/container-commands-hardening/spec.md",
             "crates/spool-platform/src/window_space_worker/supervisor.rs",
+            "scripts/test-e2e",
         ],
     )
 
     assert any("spec.md" in error and "runtime code" in error for error in errors), errors
     assert any("supervisor.rs" in error and "runtime code" in error for error in errors), errors
+    assert any("scripts/test-e2e" in error and "runtime code" in error for error in errors), errors
 
 
 def test_evidence_content_allows_only_ticket_evidence_fields():
@@ -240,6 +252,7 @@ def evidence_ticket_text(status="claimed", checked=True):
     return f"""# 01: Worker
 
 Status: {status}
+Requires: macos-27, accessibility, active_multi_space, window_space_write
 
 - [{marker}] first acceptance
 - [x] second acceptance
@@ -254,12 +267,17 @@ RM-DISPLAY-003 duration `14.656s` windows `148170`.
 """
 
 
-def resolved_evidence_ticket_text(include_command=True, include_profile=True):
+def resolved_evidence_ticket_text(include_command=True, profile_line=None):
     extra = []
     if include_command:
         extra.append("- `./scripts/test-fast`：PASS。")
-    if include_profile:
-        extra.append("- Profile：`macos-27`、`accessibility`、`active_multi_space` PASS。")
+    if profile_line is None:
+        profile_line = (
+            "- Profile：`macos-27` PASS；`accessibility` PASS；"
+            "`active_multi_space` PASS；`window_space_write` PASS。"
+        )
+    if profile_line:
+        extra.append(profile_line)
     base = evidence_ticket_text("resolved", checked=True).rstrip()
     return base + "\n" + "\n".join(extra) + "\n"
 
@@ -332,17 +350,68 @@ def test_resolved_ticket_without_command_or_outcome_is_rejected():
     assert any("outcome" in error and "PASS" in error for error in errors), errors
 
 
-def test_resolved_ticket_without_profile_pass_is_rejected():
+def test_resolved_ticket_with_missing_required_profile_is_rejected():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+    profile_line = (
+        "- Profile：`macos-27` PASS；`active_multi_space` PASS；"
+        "`window_space_write` PASS。"
+    )
+
+    errors = contract["validate_evidence_ticket_text"](
+        path,
+        resolved_evidence_ticket_text(profile_line=profile_line),
+        parsed_evidence(),
+    )
+
+    assert any("accessibility" in error and "PASS" in error for error in errors), errors
+
+
+def test_resolved_ticket_with_wrong_profile_is_rejected():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+    profile_line = (
+        "- Profile：`macos-27` PASS；`screen_capture` PASS；"
+        "`active_multi_space` PASS；`window_space_write` PASS。"
+    )
+
+    errors = contract["validate_evidence_ticket_text"](
+        path,
+        resolved_evidence_ticket_text(profile_line=profile_line),
+        parsed_evidence(),
+    )
+
+    assert any("accessibility" in error and "PASS" in error for error in errors), errors
+
+
+def test_resolved_ticket_with_generic_profile_pass_is_rejected():
     contract = evidence_contract()
     path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
 
     errors = contract["validate_evidence_ticket_text"](
         path,
-        resolved_evidence_ticket_text(include_profile=False),
+        resolved_evidence_ticket_text(profile_line="- Profile：PASS。"),
         parsed_evidence(),
     )
 
-    assert any("profile" in error and "PASS" in error for error in errors), errors
+    assert any("accessibility" in error and "PASS" in error for error in errors), errors
+
+
+def test_existing_preflight_profile_list_format_is_accepted():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+    profile_line = (
+        "- 真机 profile：`./scripts/feature-preflight --deep --json` PASS，`blocked = []`；"
+        "`macos-27`、`accessibility`、`active_multi_space`、`window_space_write` 全部 PASS。"
+    )
+
+    errors = contract["validate_evidence_ticket_text"](
+        path,
+        resolved_evidence_ticket_text(profile_line=profile_line),
+        parsed_evidence(),
+    )
+
+    assert errors == [], errors
 
 
 def test_manifest_case_must_match_cases_jsonl_and_documented_case():
@@ -361,6 +430,27 @@ def test_manifest_case_must_match_cases_jsonl_and_documented_case():
 
     assert any("manifest status" in error and "cases.jsonl" in error for error in errors), errors
     assert any("manifest duration" in error and "cases.jsonl" in error for error in errors), errors
+
+
+def test_single_case_manifest_and_jsonl_collections_must_match():
+    contract = evidence_contract()
+    manifest = {
+        "cases": [
+            {"case": "RM-SPACE-002"},
+            {"case": "RM-DISPLAY-003"},
+        ]
+    }
+    records = [
+        {"case": "RM-SPACE-002"},
+        {"case": "RM-SPACE-002"},
+    ]
+
+    errors = contract["validate_single_case_collection"](
+        "RM-SPACE-002", manifest, records
+    )
+
+    assert any("manifest" in error and "exactly one" in error for error in errors), errors
+    assert any("cases.jsonl" in error and "exactly one" in error for error in errors), errors
 
 
 def test_current_evidence_recognizes_pending_and_runtime_metadata():
@@ -425,8 +515,12 @@ if __name__ == "__main__":
     test_evidence_ticket_status_may_be_claimed_or_resolved_with_complete_evidence()
     test_ticket_07_may_remain_ready_for_agent_until_blockers_resolve()
     test_resolved_ticket_without_command_or_outcome_is_rejected()
-    test_resolved_ticket_without_profile_pass_is_rejected()
+    test_resolved_ticket_with_missing_required_profile_is_rejected()
+    test_resolved_ticket_with_wrong_profile_is_rejected()
+    test_resolved_ticket_with_generic_profile_pass_is_rejected()
+    test_existing_preflight_profile_list_format_is_accepted()
     test_manifest_case_must_match_cases_jsonl_and_documented_case()
+    test_single_case_manifest_and_jsonl_collections_must_match()
     test_current_evidence_recognizes_pending_and_runtime_metadata()
     test_manifest_retains_case_duration_for_core_contract_checks()
     test_command_output_is_stripped_for_git_hashes()
