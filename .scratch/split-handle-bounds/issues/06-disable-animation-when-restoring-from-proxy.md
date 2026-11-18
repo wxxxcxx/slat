@@ -1,6 +1,6 @@
 # 06 — 从 proxy 恢复真实窗口也必须无动画
 
-Status: ready-for-human
+Status: resolved
 Blocked by: —
 
 Evidence: .scratch/split-handle-bounds/evidence.json
@@ -15,6 +15,13 @@ Type: bug
 ## 根因
 
 交互布局中的 `.normal` / `.centered` 无条件使用 `placeDuringInteractiveResize`。该路径不进入 `AXEnhancedUIScope`，因此“上一效果是 parked proxy，当前效果是 real window”的回场写入也绕过了无动画保护。
+
+## 验收
+
+- [x] normal → proxy 使用普通 `park`。
+- [x] proxy → normal 使用普通 `place`，不记录 `interactivePlace`。
+- [x] `swift test` 全绿。
+- [x] 人工确认 proxy → normal 没有回场动画。
 
 ## 修复
 

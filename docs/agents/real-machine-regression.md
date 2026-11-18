@@ -393,12 +393,12 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 ## Current HEAD Evidence
 
-- Runtime code commit：`06bfd33a617e3a4fc9ac53ac2a12163679da84f4`，clean worktree。
-- `RM-SPACE-002`：run `20261118T151141-55126`，PASS，duration `11.667s`，window IDs `150318,150319`。
-- `RM-DISPLAY-003`：run `20261118T151154-55192`，PASS，duration `15.312s`，window IDs `150340`。
-- Full core suite：run `20261118T151323-55528`，16/16 PASS。
-- Core `RM-SPACE-002`：duration `11.138s`，window IDs `150599,150600`。
-- Core `RM-DISPLAY-003`：duration `15.158s`，window IDs `150638`。
+- Runtime code commit：`5b59760264533acf62d4df23fc4a17254127ed66`，clean worktree。
+- `RM-SPACE-002`：run `20261118T183753-21994`，PASS，duration `11.828s`，window IDs `151744,151745`。
+- `RM-DISPLAY-003`：run `20261118T183814-22108`，PASS，duration `16.73s`，window IDs `151766`。
+- Full core suite：run `20261118T184552-24085`，16/16 PASS。
+- Core `RM-SPACE-002`：duration `11.548s`，window IDs `152551,152552`。
+- Core `RM-DISPLAY-003`：duration `16.163s`，window IDs `152590`。
 - `./scripts/feature-preflight --deep --json`：PASS，`blocked = []`；全部 required profiles PASS。
 - `./scripts/test-system`：PASS，`system_probe=passed`，cleanup 无残留。
 - 环境：macOS 27.0.1 build 26A434，arm64，双显示器，两块显示器各 2 个 ordinary Space，Accessibility/Screen Recording granted。

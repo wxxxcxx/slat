@@ -1,0 +1,44 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "runtime_commit": "5b59760264533acf62d4df23fc4a17254127ed66",
+  "outcome": "PASS",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "skylight": "PASS"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-INPUT-001 --json",
+      "status": "PASS"
+    }
+  ],
+  "runs": [
+    {
+      "run_id": "20261118T183624-21319",
+      "case": "RM-INPUT-001",
+      "status": "PASS",
+      "duration_seconds": 11.838
+    }
+  ],
+  "manual_observations": [
+    {
+      "check": "split handle horizontal drag tracks pointer 1:1",
+      "status": "PASS",
+      "detail": "mouse +200pt moved the window edge from 942pt to 1141pt"
+    },
+    {
+      "check": "proxy to real-window restoration has no animation",
+      "status": "PASS",
+      "detail": "stand-in replaced by the final real-window frame without a transition"
+    }
+  ]
+}

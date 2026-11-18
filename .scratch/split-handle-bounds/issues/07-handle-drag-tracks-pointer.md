@@ -5,12 +5,12 @@
 Evidence: .scratch/split-handle-bounds/evidence.json
 Requires: macos-27, accessibility, skylight
 
-Status: claimed
+Status: resolved
 
-- [ ] ratio delta 使用实际 split parent 的宽/高换算，不使用固定 1000/800 常量。
-- [ ] 水平与垂直拖动都有非基准尺寸回归测试。
-- [ ] 真实系统探针或人工拖动确认鼠标与边界位移一致。
-- [ ] `cargo test --workspace`、`swift test` 与相关 system probe 通过。
+- [x] ratio delta 使用实际 split parent 的宽/高换算，不使用固定 1000/800 常量。
+- [x] 水平与垂直拖动都有非基准尺寸回归测试。
+- [x] 真实系统探针或人工拖动确认鼠标与边界位移一致。
+- [x] `cargo test --workspace`、`swift test` 与相关 system probe 通过。
 
 ## Answer
 

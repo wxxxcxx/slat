@@ -1,6 +1,6 @@
 {
   "schema": "spool-feature-evidence-v1",
-  "runtime_commit": "06bfd33a617e3a4fc9ac53ac2a12163679da84f4",
+  "runtime_commit": "5b59760264533acf62d4df23fc4a17254127ed66",
   "outcome": "PASS",
   "profiles": {
     "macos-27": "PASS",
@@ -35,21 +35,26 @@
   ],
   "runs": [
     {
-      "run_id": "20261118T151141-55126",
+      "run_id": "20261118T183753-21994",
       "case": "RM-SPACE-002",
       "status": "PASS",
-      "duration_seconds": 11.667,
-      "window_ids": ["150318", "150319"]
+      "duration_seconds": 11.828,
+      "window_ids": [
+        "151744",
+        "151745"
+      ]
     },
     {
-      "run_id": "20261118T151154-55192",
+      "run_id": "20261118T183814-22108",
       "case": "RM-DISPLAY-003",
       "status": "PASS",
-      "duration_seconds": 15.312,
-      "window_ids": ["150340"]
+      "duration_seconds": 16.73,
+      "window_ids": [
+        "151766"
+      ]
     },
     {
-      "run_id": "20261118T151323-55528",
+      "run_id": "20261118T184552-24085",
       "case": "core",
       "status": "PASS",
       "passed": 16,
@@ -58,14 +63,19 @@
         {
           "case": "RM-SPACE-002",
           "status": "PASS",
-          "duration_seconds": 11.138,
-          "window_ids": ["150599", "150600"]
+          "duration_seconds": 11.548,
+          "window_ids": [
+            "152551",
+            "152552"
+          ]
         },
         {
           "case": "RM-DISPLAY-003",
           "status": "PASS",
-          "duration_seconds": 15.158,
-          "window_ids": ["150638"]
+          "duration_seconds": 16.163,
+          "window_ids": [
+            "152590"
+          ]
         }
       ]
     }
