@@ -11,4 +11,5 @@ cargo clippy --workspace --all-targets -- -D warnings
 ./scripts/check-ipc-schema
 ./scripts/check-doc-contracts
 ./scripts/real-machine-regression check
+python3 ./scripts/test-feature-preflight.py
 ./scripts/test-pre-commit.sh

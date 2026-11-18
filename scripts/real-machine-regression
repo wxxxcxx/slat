@@ -16,12 +16,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from system_probe_paths import BUILD_PROBE, DAEMON, PROBE, probe_environment
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BUILD_ROOT = REPO_ROOT / ".build" / "real-machine-regression"
-PROBE = REPO_ROOT / "target" / "debug" / "spool-system-probe"
-DAEMON = REPO_ROOT / "target" / "debug" / "spool"
 CLEANUP = REPO_ROOT / "scripts" / "cleanup-system-probes"
-BUILD_PROBE = REPO_ROOT / "scripts" / "build-system-probe"
 DOC = REPO_ROOT / "docs" / "agents" / "real-machine-regression.md"
 AGENTS = REPO_ROOT / "AGENTS.md"
 SCHEMA = "spool-real-machine-v1"
@@ -527,8 +526,7 @@ def run_probe_case(
     log_path: Path,
     timeout_seconds: Optional[int] = None,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]], str, str]:
-    environment = os.environ.copy()
-    environment["SPOOL_RUST_DAEMON_PATH"] = str(DAEMON)
+    environment = probe_environment()
     environment["SPOOL_SYSTEM_PROBE_EVIDENCE_DIR"] = str(evidence_dir)
     command = [str(PROBE), "--case", case.case_id, "--json"]
     timeout = timeout_seconds or case.timeout_seconds

@@ -8,12 +8,12 @@ Requires: macos-27, accessibility, active_multi_space, window_space_write
 
 Status: claimed
 
-- [ ] 真实 probe 聚焦 split 根容器并只发送一次 `moveContainerToSpace`。
-- [ ] 两个叶子窗口的 membership 都进入目标 Space，并从源 Space 移除。
-- [ ] 目标树接纳完整子树且不 Retile；源树焦点按 spec 回退。
-- [ ] 默认 `follow=false` 时 daemon 仍停留在源 Space。
-- [ ] helper 恢复后两侧 membership 和树结构正确。
-- [ ] Ticket 05 的 Answer 记录当前 run ID 与证据边界。
+- [x] 真实 probe 聚焦 split 根容器并只发送一次 `moveContainerToSpace`。
+- [x] 两个叶子窗口的 membership 都进入目标 Space，并从源 Space 移除。
+- [x] 目标树接纳完整子树且不 Retile；源树焦点按 spec 回退。
+- [x] 默认 `follow=false` 时 daemon 仍停留在源 Space。
+- [x] helper 恢复后两侧 membership 和树结构正确。
+- [x] Ticket 05 的 Answer 记录当前 run ID 与证据边界。
 
 ## Answer
 
@@ -29,11 +29,19 @@ TDD 按红→绿推进三次：先证明 EngineHost 当前没有记录/提交两
 提交前确定性验证：
 
 - `cargo test -p spool-daemon moving_a_split_`：PASS，4 tests，覆盖双窗口单 batch、desktop-I/O gate、完整根源焦点回退及非空目标树 50/50 插入不 Retile。
-- `cargo test -p spool-platform --bin spool-system-probe`：PASS，6 tests，覆盖 split snapshot、Retile 拒绝与 target leaf/incoming split 保真。
+- `cargo test -p spool-platform --bin spool-system-probe`：PASS，8 tests，覆盖 split snapshot、Retile 拒绝、target leaf/incoming split 保真、daemon JSON log request 计数及合并后的 display probe tests。
 - `cargo test --workspace`：PASS。
 - `swift test --package-path .`：PASS，12 tests / 3 suites。
 - `./scripts/check`：PASS。
 - `./scripts/test-fast`：PASS。
 - `./scripts/build`：PASS，产物位于 `.build/product/`。
 
-真机 `RM-SPACE-002` 由 orchestrator 在合并后串行执行。本 Answer 不声称真机 PASS，run ID 与证据边界 pending orchestration；Ticket 保持 `claimed`，不置 `resolved`。
+集成后发现 deep preflight 的 daemon 路径注入缺口：`feature-preflight` 直接启动 system probe，却未设置新版 `RM-SPACE-002` 必需的 `SPOOL_RUST_DAEMON_PATH`。先增加 `scripts/test-feature-preflight.py` 回归测试复现该遗漏，再抽出 `scripts/system_probe_paths.py`，让 `feature-preflight` 与 `real-machine-regression` 共用 `scripts/build-system-probe`、`target/debug/spool-system-probe`、`target/debug/spool` 及同一 probe environment。`scripts/check` 现在执行该回归测试，防止 deep 路径再次漏掉环境变量。preflight 首轮还暴露 daemon log 的 request 计数错误读取 top-level 而非 `fields.method`，已用 Rust 单测先红后绿修复。
+
+真机验证：
+
+- `./scripts/feature-preflight --deep --json`：PASS；`accessibility`、`screen_capture`、`multi_display`、`active_multi_space`、`display_move_targets`、`window_space_write` 全部 PASS，`blocked = []`。
+- `./scripts/real-machine-regression run --case RM-SPACE-002 --json`：PASS，run ID `20261118T112951-34271`。
+- Probe 证据：`split_container_space_move=passed windows:145226,145227 anchor:145228 container:t:4294967298 source:1 target:1397 follow:false source_focus:none target_insert:noRetile requests:forward=1,total=2`；run cleanup check 为 `no orphaned helpers or temporary bundles`。
+
+Ticket 保持 `claimed`，不置 `resolved`。真机证据边界是该机器上的 macOS 27.0.1、双显示器、各 2 个普通 Space；未扩展为 cross-display follow 或 Ticket 03 的验收。
