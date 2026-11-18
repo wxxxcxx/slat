@@ -144,6 +144,37 @@ unchanged body
     assert contract["validate_evidence_content"](path, before, after) == []
 
 
+def test_evidence_content_allows_adding_final_ticket_answer():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands/issues/07-container-commands-acceptance.md")
+    before = """# 07: Acceptance
+
+Status: claimed
+
+- [ ] first acceptance
+
+## Notes
+
+unchanged body
+"""
+    after = """# 07: Acceptance
+
+Status: claimed
+
+- [x] first acceptance
+
+## Notes
+
+unchanged body
+
+## Answer
+
+final answer
+"""
+
+    assert contract["validate_evidence_content"](path, before, after) == []
+
+
 def test_evidence_content_rejects_ticket_body_or_acceptance_text_changes():
     contract = evidence_contract()
     path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
@@ -325,6 +356,7 @@ if __name__ == "__main__":
     test_evidence_descendant_may_only_change_evidence_documents()
     test_evidence_content_allows_only_ticket_evidence_fields()
     test_evidence_content_rejects_ticket_body_or_acceptance_text_changes()
+    test_evidence_content_allows_adding_final_ticket_answer()
     test_evidence_content_allows_only_current_head_evidence_in_runbook()
     test_evidence_ticket_status_may_be_claimed_or_resolved_with_complete_evidence()
     test_current_evidence_recognizes_pending_and_runtime_metadata()
