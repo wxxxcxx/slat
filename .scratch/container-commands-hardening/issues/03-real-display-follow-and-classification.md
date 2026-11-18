@@ -17,10 +17,11 @@ Status: claimed
 
 ## Answer
 
-TDD 按红→绿推进了两个切片：
+TDD 按红→绿推进了三个切片：
 
 - 先为 system-probe 增加“源显示器在目标下方、目标在右侧时分别解析 Up/Right，并解析各自反向方向”的行为测试；红态为 `display_move_directions` 不存在，随后用 `spool_domain::adjacent_display` 对四个方向逐一解析并返回目标/恢复方向。
 - 再为文档契约增加 `RM-DISPLAY-003` 分类检查；红态发现 runbook 仍把自动 core probe 放在 Human-required 章节，绿态将 case 移入 Core Cases，并在 runner/document 中统一为 `desktop-disruptive` + `accessibility` profile。
+- 真机 run `20261118T113646-40652` 发现位置恰差 1pt 仍被 `FloatingGeometry::rects_equal` 判为不等。新增四个轴恰好 1pt 应相等、2pt 应不等的 domain 测试；红态失败后将边界改为 `<= GEOMETRY_EPSILON`，没有改动 probe 容差。
 
 实现结果：
 
@@ -28,16 +29,17 @@ TDD 按红→绿推进了两个切片：
 - probe 先完成方向目标、follow、方向恢复，再用精确目标 `DisplayID` 和精确源 `DisplayID` 重复目标/follow/恢复。
 - 每次 follow 都轮询真实 `SystemDesktop::focused_window()`、`spaces_of_window()` 与 daemon `status.focusedWindowID`，三者必须同时指向 helper 和期望 Space；不再以 daemon status 单独证明 follow。
 - 每次目标 follow 后解析 `tree` payload，要求期望 Space 的 `floating` 数组包含且聚焦 `f:<windowId>`，并确认该窗口不在 tiling tree。
-- 每次跨屏往返都读回 Floating Container 的相对 frame；方向与 exact-ID 路径均恢复原始 geometry 和源 Space。cleanup 仍以源 Space membership 与原 frame 为兜底。
+- 每次 move/restore 都从该次命令前的实时 frame 计算相对 geometry，避免前一次 AX 取整污染下一次 expected；方向单次往返还要求回到 original frame 的 1pt 契约内，exact 路径按即时 reverse translation 验证 relative geometry，cleanup 最终恢复 original frame 与源 Space。
 - runner 的 RM-DISPLAY-003 profiles 增加 `accessibility`；runbook 明确其为自动 `desktop-disruptive`，并写明不覆盖物理热插拔、人眼可见性或真实硬件输入。
 
 已执行的验证：
 
-- `cargo test -p spool-platform --bin spool-system-probe`：PASS，4 tests。
-- `cargo test -p spool-daemon moving_a_floating_container_across_displays_preserves_relative_position`：PASS。
-- `./scripts/check-doc-contracts`、`./scripts/real-machine-regression check`：PASS；后者仅校验 runner metadata，不是真机 run。
+- `cargo test -p spool-domain`：PASS，130 tests；包含 exact 1pt 相等且 2pt 不等的边界测试。
+- `cargo test -p spool-platform --bin spool-system-probe`：PASS，8 tests。
 - `cargo test --workspace`：PASS。
 - `swift test --package-path .`：PASS，12 tests / 3 suites。
-- `./scripts/check`、`./scripts/test-fast`、`./scripts/test-contract`、`./scripts/test-e2e`、`./scripts/build`：PASS。
+- `./scripts/check`、`./scripts/test-fast`：PASS。
 
-待串行真机验收：按任务编排要求，本分支未运行 `./scripts/test-system` 或 `./scripts/real-machine-regression run --case RM-DISPLAY-003 --json`，避免与 Ticket 02 并行争用桌面。RM-DISPLAY-003 的 run ID 为 **pending orchestration**；`test-system` 与真机 case 都未声称 PASS。
+真机验收：`./scripts/real-machine-regression run --case RM-DISPLAY-003 --json` 在 run `20261118T114200-41985` 为 PASS。当前双显示器实际方向为 `down/up`，方向和 exact DisplayID 两条路径的 target/follow/restore 都完成了真实 AX focus、Space membership 与 daemon focus 三方一致检查；目标 Space 保持 Floating Container，相对 geometry 通过，cleanup 无残留。
+
+证据边界：`RM-DISPLAY-003` 是自动 desktop-disruptive probe，不证明物理热插拔、Mission Control 中人眼可见性或真实硬件输入；这些仍不属于本 case。
