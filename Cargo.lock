@@ -681,6 +681,7 @@ dependencies = [
  "serde",
  "serde_json",
  "spool-domain",
+ "spool-window-space-worker-protocol",
 ]
 
 [[package]]
@@ -688,6 +689,14 @@ name = "spool-testkit"
 version = "0.3.0"
 dependencies = [
  "spool-domain",
+]
+
+[[package]]
+name = "spool-window-space-worker-protocol"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
